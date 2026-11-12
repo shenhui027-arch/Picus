@@ -262,7 +262,7 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 	if !ok {
 		return
 	}
-	filePath, err := m.store.remove(r.Context(), id)
+	err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, errNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
 		return
@@ -270,9 +270,6 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
-	}
-	if err := m.auth.Audit(r.Context(), user.Username, "knowledge.document.delete", filePath); err != nil {
-		m.log.Error("write audit log", "action", "knowledge.document.delete", "error", err)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

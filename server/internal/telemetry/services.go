@@ -31,7 +31,7 @@ const (
 	traceStaleAfter = 120 * time.Second
 
 	noTraceMetricsWarning = "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
-	staleReason           = "调用链指标已停止更新"
+	staleReason           = "调用链指标缺失或已停止更新"
 	staleCause            = "（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
 
 	demoEnvironment = "demo"
@@ -54,8 +54,8 @@ const serverKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"`
 // they are fresh. It looks at the newest sample's timestamp, not at whether rates are 0: Tempo's
 // generator keeps re-writing a series with its last value for about 15 minutes after its spans
 // stop, so a flat counter while samples keep arriving is a genuinely idle service; only when no
-// series gets new samples at all are the metrics broken. last is nil when the instant query saw no
-// sample within Prometheus' 5-minute lookback.
+// series for that service gets new samples are the metrics broken. last is nil when the instant
+// query saw no sample within Prometheus' 5-minute lookback.
 func traceStaleness(last *time.Time, end time.Time) string {
 	if last == nil {
 		return "调用链指标已经超过 5 分钟没有更新" + staleCause
@@ -127,8 +127,10 @@ func edgeStatus(total, failed float64) string {
 }
 
 type dependency struct {
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	Name        string `json:"name"`
+	Namespace   string `json:"namespace"`
+	Environment string `json:"environment"`
+	Status      string `json:"status"`
 }
 
 type serviceItem struct {
@@ -156,17 +158,23 @@ func markUnknown(item *serviceItem) {
 	}
 }
 
-type edge struct{ client, server string }
+type serviceIdentity struct{ namespace, environment, name string }
+
+func identity(metric model.Metric) serviceIdentity {
+	return serviceIdentity{string(metric["service_namespace"]), string(metric["deployment_environment"]), string(metric["service"])}
+}
+
+type edge struct{ client, server serviceIdentity }
 
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
 	end        time.Time
-	all        model.Vector // group by (service, service_namespace, deployment_environment)
-	lastSample *time.Time   // newest span metrics sample; nil when none within the lookback
-	rps        map[string]float64
-	errors     map[string]float64
-	p99        map[string]float64
-	instances  map[string]float64
+	all        model.Vector                // group by (service, service_namespace, deployment_environment)
+	lastSample map[serviceIdentity]float64 // newest sample per identity, within the lookback
+	rps        map[serviceIdentity]float64
+	errors     map[serviceIdentity]float64
+	p99        map[serviceIdentity]float64
+	instances  map[serviceIdentity]float64
 	trendErr   model.Matrix
 	trendTotal model.Matrix
 	edgeTotal  map[edge]float64
@@ -226,12 +234,24 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 			*into = sampleMap(v, func(s *model.Sample) string { return string(s.Metric[model.LabelName(label)]) })
 		}
 	}
+	byService := func(into *map[serviceIdentity]float64) func(model.Vector) {
+		return func(v model.Vector) {
+			*into = map[serviceIdentity]float64{}
+			for _, s := range v {
+				if id := identity(s.Metric); id.name != "" && !math.IsNaN(float64(s.Value)) {
+					(*into)[id] = float64(s.Value)
+				}
+			}
+		}
+	}
 	byEdge := func(into *map[edge]float64) func(model.Vector) {
 		return func(v model.Vector) {
 			*into = map[edge]float64{}
 			for _, s := range v {
 				if !math.IsNaN(float64(s.Value)) {
-					(*into)[edge{string(s.Metric["client"]), string(s.Metric["server"])}] = float64(s.Value)
+					client := serviceIdentity{string(s.Metric["client_service_namespace"]), string(s.Metric["client_deployment_environment"]), string(s.Metric["client"])}
+					server := serviceIdentity{string(s.Metric["server_service_namespace"]), string(s.Metric["server_deployment_environment"]), string(s.Metric["server"])}
+					(*into)[edge{client, server}] = float64(s.Value)
 				}
 			}
 		}
@@ -246,23 +266,18 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 
 	instant(fmt.Sprintf(`group by (service, service_namespace, deployment_environment) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`, k, tr.seconds()),
 		func(v model.Vector) { data.all = v })
-	instant(fmt.Sprintf(`max(timestamp(traces_spanmetrics_calls_total{%s}))`, k), func(v model.Vector) {
-		if len(v) > 0 && !math.IsNaN(float64(v[0].Value)) {
-			last := time.UnixMilli(int64(math.Round(float64(v[0].Value) * 1000)))
-			data.lastSample = &last
-		}
-	})
-	instant(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, win), byLabel(&data.rps, "service"))
-	instant(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, win), byLabel(&data.errors, "service"))
-	instant(fmt.Sprintf(`histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, k, win), byLabel(&data.p99, "service"))
-	instant(fmt.Sprintf(`count by (service) (group by (service, service_instance_id) (last_over_time(traces_spanmetrics_calls_total{%s,service_instance_id!=""}[%s])))`, k, win), byLabel(&data.instances, "service"))
-	instant(fmt.Sprintf(`sum by (client, server) (rate(traces_service_graph_request_total[%s]))`, win), byEdge(&data.edgeTotal))
-	instant(fmt.Sprintf(`sum by (client, server) (rate(traces_service_graph_request_failed_total[%s]))`, win), byEdge(&data.edgeFailed))
+	instant(fmt.Sprintf(`max by (service, service_namespace, deployment_environment) (timestamp(traces_spanmetrics_calls_total{%s}))`, k), byService(&data.lastSample))
+	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, win), byService(&data.rps))
+	instant(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, win), byService(&data.errors))
+	instant(fmt.Sprintf(`histogram_quantile(0.99, sum by (service, service_namespace, deployment_environment, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, k, win), byService(&data.p99))
+	instant(fmt.Sprintf(`count by (service, service_namespace, deployment_environment) (group by (service, service_namespace, deployment_environment, service_instance_id) (last_over_time(traces_spanmetrics_calls_total{%s,service_instance_id!=""}[%s])))`, k, win), byService(&data.instances))
+	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_total[%s]))`, win), byEdge(&data.edgeTotal))
+	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_failed_total[%s]))`, win), byEdge(&data.edgeFailed))
 	instant(`max by (job) (up)`, byLabel(&data.up, "job"))
 	// A service without errors has no numerator series, so dividing in PromQL would drop it
 	// from the trend; both sides are fetched and divided here.
-	trend(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
-	trend(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
+	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
+	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
 	// Loki only adds log-only services, so its failures must not fail the request.
 	group.Go(func() error {
@@ -316,18 +331,18 @@ func sampleMap(v model.Vector, key func(*model.Sample) string) map[string]float6
 
 // trendPoints divides the error series by the request series per timestamp. A missing numerator
 // means no errors; points without traffic are skipped.
-func trendPoints(errors, total model.Matrix) map[string][]point {
-	numerators := map[string]map[model.Time]float64{}
+func trendPoints(errors, total model.Matrix) map[serviceIdentity][]point {
+	numerators := map[serviceIdentity]map[model.Time]float64{}
 	for _, series := range errors {
 		values := map[model.Time]float64{}
 		for _, s := range series.Values {
 			values[s.Timestamp] = float64(s.Value)
 		}
-		numerators[string(series.Metric["service"])] = values
+		numerators[identity(series.Metric)] = values
 	}
-	out := map[string][]point{}
+	out := map[serviceIdentity][]point{}
 	for _, series := range total {
-		name := string(series.Metric["service"])
+		name := identity(series.Metric)
 		for _, s := range series.Values {
 			denominator := float64(s.Value)
 			numerator := numerators[name][s.Timestamp]
@@ -340,86 +355,116 @@ func trendPoints(errors, total model.Matrix) map[string][]point {
 	return out
 }
 
-// smallestNonEmpty keeps a label value stable when a service has several: the first non-empty
-// one in lexical order.
-func smallestNonEmpty(current, candidate string) string {
-	if candidate != "" && (current == "" || candidate < current) {
-		return candidate
-	}
-	return current
-}
-
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
-	type labels struct{ namespace, environment string }
 	warnings := []string{}
-	traced := map[string]labels{}
+	traced := map[serviceIdentity]bool{}
 	for _, s := range data.all {
-		name := string(s.Metric["service"])
-		if name == "" {
-			continue
-		}
-		l := traced[name]
-		l.namespace = smallestNonEmpty(l.namespace, string(s.Metric["service_namespace"]))
-		l.environment = smallestNonEmpty(l.environment, string(s.Metric["deployment_environment"]))
-		traced[name] = l
-	}
-	for name := range data.rps {
-		if _, ok := traced[name]; !ok {
-			traced[name] = labels{}
+		if id := identity(s.Metric); id.name != "" {
+			traced[id] = true
 		}
 	}
-	stale := ""
-	if len(traced) == 0 {
-		warnings = append(warnings, noTraceMetricsWarning)
-	} else if stale = traceStaleness(data.lastSample, data.end); stale != "" {
-		warnings = append(warnings, stale)
+	for id := range data.rps {
+		traced[id] = true
 	}
+	byName := map[string][]serviceIdentity{}
 
 	type verdict struct {
 		rps, errorRate, p99 *float64
 		status, reason      string
 	}
-	own := make(map[string]verdict, len(traced))
-	for name := range traced {
-		rps, errorRate, p99 := serviceMetrics(data.rps[name], data.errors[name], optional(data.p99, name))
-		status, reason := ownStatus(*rps, errorRate, p99)
-		own[name] = verdict{rps, errorRate, p99, status, reason}
-	}
-
-	dependencies := map[string][]dependency{}
-	for e, total := range data.edgeTotal {
-		if _, ok := traced[e.client]; !ok || e.client == e.server {
+	own := make(map[serviceIdentity]verdict, len(traced))
+	var newest *time.Time
+	for id := range traced {
+		byName[id.name] = append(byName[id.name], id)
+		var last *time.Time
+		if seconds, ok := data.lastSample[id]; ok {
+			at := time.UnixMilli(int64(math.Round(seconds * 1000)))
+			last = &at
+			if newest == nil || at.After(*newest) {
+				newest = last
+			}
+		}
+		rate, hasRate := data.rps[id]
+		if traceStaleness(last, data.end) != "" || !hasRate {
+			own[id] = verdict{status: statusUnknown, reason: staleReason}
 			continue
 		}
-		status := edgeStatus(total, data.edgeFailed[e])
-		if callee, ok := own[e.server]; ok {
-			status = callee.status
+		rps, errorRate, p99 := serviceMetrics(rate, data.errors[id], optional(data.p99, id))
+		status, reason := ownStatus(*rps, errorRate, p99)
+		own[id] = verdict{rps, errorRate, p99, status, reason}
+	}
+	if len(traced) == 0 {
+		warnings = append(warnings, noTraceMetricsWarning)
+	} else if warning := traceStaleness(newest, data.end); warning != "" {
+		warnings = append(warnings, warning)
+	}
+
+	// Labeled ends require an exact match; old generators can use names only when unique.
+	resolve := func(id serviceIdentity) (serviceIdentity, bool) {
+		if id.namespace != "" || id.environment != "" {
+			return id, traced[id]
 		}
-		dependencies[e.client] = append(dependencies[e.client], dependency{e.server, status})
+		if matches := byName[id.name]; len(matches) == 1 {
+			return matches[0], true
+		}
+		return id, false
+	}
+	dependencies := map[serviceIdentity][]dependency{}
+	ambiguousCaller := false
+	for e, total := range data.edgeTotal {
+		client, ok := resolve(e.client)
+		if !ok {
+			if e.client.namespace == "" && e.client.environment == "" && len(byName[e.client.name]) > 1 {
+				ambiguousCaller = true
+			}
+			continue
+		}
+		server, known := resolve(e.server)
+		if known && client == server {
+			continue
+		}
+		dep := dependency{Name: e.server.name, Status: edgeStatus(total, data.edgeFailed[e])}
+		if known {
+			dep.Namespace, dep.Environment = server.namespace, server.environment
+			dep.Status = own[server].status
+		}
+		dependencies[client] = append(dependencies[client], dep)
+	}
+	if ambiguousCaller {
+		warnings = append(warnings, "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix")
 	}
 
 	trends := trendPoints(data.trendErr, data.trendTotal)
 	items := make([]serviceItem, 0, len(traced))
-	for name, l := range traced {
-		v := own[name]
-		deps := dependencies[name]
-		sort.Slice(deps, func(i, j int) bool { return deps[i].Name < deps[j].Name })
+	for id := range traced {
+		v := own[id]
+		deps := dependencies[id]
+		sort.Slice(deps, func(i, j int) bool {
+			a, b := deps[i], deps[j]
+			if a.Name != b.Name {
+				return a.Name < b.Name
+			}
+			if a.Namespace != b.Namespace {
+				return a.Namespace < b.Namespace
+			}
+			return a.Environment < b.Environment
+		})
 		if deps == nil {
 			deps = []dependency{}
 		}
 		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
-			Name: name, Namespace: l.namespace, Environment: l.environment, Source: "traces", Status: status, Reason: reason,
-			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[name], Dependencies: deps,
+			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status, Reason: reason,
+			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
 		}
-		if n, ok := data.instances[name]; ok {
+		if n, ok := data.instances[id]; ok {
 			count := int(n)
 			item.Instances = &count
 		}
 		if item.Trend == nil {
 			item.Trend = []point{}
 		}
-		if stale != "" {
+		if v.status == statusUnknown {
 			markUnknown(&item)
 		}
 		items = append(items, item)
@@ -432,7 +477,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 	sort.Strings(jobs)
 	scraped := map[string]bool{}
 	for _, job := range jobs {
-		if _, ok := traced[job]; ok {
+		if len(byName[job]) > 0 {
 			continue
 		}
 		scraped[job] = true
@@ -455,8 +500,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		warnings = append(warnings, "Loki 查询失败，只有日志的服务没有列出："+message)
 	} else {
 		for _, name := range data.logNames {
-			_, ok := traced[name]
-			if name == "unknown_service" || ok || scraped[name] {
+			if name == "unknown_service" || len(byName[name]) > 0 || scraped[name] {
 				continue
 			}
 			environment := ""
@@ -481,7 +525,13 @@ func sortServices(items []serviceItem) {
 		if (a.Liveness == "down") != (b.Liveness == "down") {
 			return a.Liveness == "down"
 		}
-		return a.Name < b.Name
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		if a.Namespace != b.Namespace {
+			return a.Namespace < b.Namespace
+		}
+		return a.Environment < b.Environment
 	})
 }
 
@@ -492,7 +542,7 @@ func untraced(name, source, reason, liveness, environment string) serviceItem {
 	}
 }
 
-func optional(values map[string]float64, key string) *float64 {
+func optional(values map[serviceIdentity]float64, key serviceIdentity) *float64 {
 	v, ok := values[key]
 	if !ok || math.IsInf(v, 0) {
 		return nil

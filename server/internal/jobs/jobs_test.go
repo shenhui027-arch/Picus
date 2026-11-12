@@ -195,9 +195,14 @@ func TestUnfinishedArgsDropsFinishedJobs(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = testPool.Exec(ctx, `DELETE FROM river_job WHERE kind = 'test_ping' AND state = 'scheduled'`)
 	})
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
 
 	ids := func() map[int]bool {
-		raw, err := queue.UnfinishedArgs(ctx, pingArgs{}.Kind())
+		raw, err := queue.UnfinishedArgs(ctx, tx, pingArgs{}.Kind())
 		if err != nil {
 			t.Fatal(err)
 		}
