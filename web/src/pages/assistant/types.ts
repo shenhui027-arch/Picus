@@ -51,4 +51,22 @@ export type StreamEvent =
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
   | { type: 'notice'; message: string }
-  | { type: 'done'; message: Message };
+  | { type: 'done'; message: Message; usage?: Usage };
+
+/** Token use of a conversation; mirrors `assistant.usage` on the server. */
+export interface Usage {
+  /** Summed over the whole conversation. */
+  input_tokens: number;
+  output_tokens: number;
+  /** The size of the context the latest reply ended with. */
+  context_tokens: number;
+  /** Of the model in use; 0 when not known. */
+  context_window: number;
+  /** The context split by part, in estimated tokens; null when the provider reported no usage. */
+  parts: { system: number; tools: number; history: number; tool_results: number } | null;
+  /** The latest reply had to leave older turns out. */
+  truncated_history: boolean;
+}
+
+/** '' leaves the thinking level to the model. */
+export type Reasoning = '' | 'low' | 'medium' | 'high';

@@ -42,6 +42,10 @@
   --color-code-fg: #d4d4dc;
   /* Background of a search hit highlighted in a title, snippet or document body. */
   --color-mark: #3b2f73;
+  /* The user's own message bubble in the assistant, and the open conversation in the sidebar. */
+  --color-bubble: #1f1f29;
+  /* An icon or text on a solid `accent` fill (the assistant's send button). */
+  --color-on-accent: #ffffff;
   --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', 'Noto Sans CJK SC', sans-serif;
   /* Motion curves; with the three durations below they are the only timings the console uses. */
   --ease-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -148,6 +152,15 @@ body {
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) both; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
   .ui-skeleton { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
+}
+
+/* A detail pane switching to another item (`ui-swap`), and a row on its way out of a list (`ui-leave`:
+   take it out of the DOM on `animationend`, which still fires when motion is reduced). */
+@keyframes ui-swap { from { opacity: 0; transform: translateY(4px); } }
+@keyframes ui-leave { to { opacity: 0; transform: translateX(12px); } }
+.ui-leave { pointer-events: none; animation: ui-leave var(--motion-fast) ease-in both; }
+@media (prefers-reduced-motion: no-preference) {
+  .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) both; }
 }
 
 /* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
@@ -317,3 +330,39 @@ body {
 @keyframes sc-slide { from { opacity: 0; transform: translateX(-250px); } 30% { opacity: 1; } }
 @keyframes sc-peck { 0%, 30%, 60%, 100% { transform: rotate(0deg); } 16%, 46% { transform: rotate(-17deg); } }
 @keyframes sc-dwell { from { transform: scaleX(0); } }
+
+/* AI assistant (web/src/pages/assistant): messages arriving, the answer being written, rows opening. */
+
+/* A message that arrives while the conversation is open rises into place; history loads without it. */
+@keyframes chat-enter { from { opacity: 0; transform: translateY(8px); } }
+/* A finished step's icon replacing the spinner. */
+@keyframes chat-pop { from { opacity: 0; transform: scale(0.5); } }
+/* The quiet pulse of the writing caret and of the "thinking" dots. */
+@keyframes chat-breathe { 0%, 100% { opacity: 0.25; transform: scale(0.8); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: no-preference) {
+  .chat-enter { animation: chat-enter var(--motion-slow) var(--ease-smooth) both; }
+  .chat-pop { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+}
+
+/* The caret at the end of the text being written: after the last block, or inside the last list item. */
+.chat-caret > div > :last-child:not(ul, ol, div)::after,
+.chat-caret > div > :is(ul, ol):last-child > li:last-child::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 4px;
+  border-radius: 50%;
+  vertical-align: 1px;
+  background: var(--color-accent-fg);
+  animation: chat-breathe calc(var(--motion-slow) * 4) ease-in-out infinite;
+}
+.chat-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: currentColor; animation: chat-breathe calc(var(--motion-slow) * 4) ease-in-out infinite; }
+.chat-dot:nth-child(2) { animation-delay: calc(var(--motion-slow) * 0.6); }
+.chat-dot:nth-child(3) { animation-delay: calc(var(--motion-slow) * 1.2); }
+
+/* A row that opens to show its detail: the height follows the content (grid rows 0fr to 1fr). */
+.chat-fold { display: grid; grid-template-rows: 0fr; transition: grid-template-rows var(--motion-base) var(--ease-smooth); }
+.chat-fold[data-open='true'] { grid-template-rows: 1fr; }
+.chat-fold > * { min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--motion-fast) ease; }
+.chat-fold[data-open='true'] > * { opacity: 1; transition-duration: var(--motion-base); }

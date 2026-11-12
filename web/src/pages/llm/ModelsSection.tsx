@@ -1,287 +1,270 @@
-import { Info } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { formatTime, useTimezone } from '../incidents/time';
+import { Lock, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, StatusPill, type Tone } from '../../ui';
 import {
-  useCreateModel, useDeleteModel, useModels, useSetDefaults, useTestModel, useUpdateModel,
-  type Defaults, type Model, type Provider, type Purpose,
-} from './api';
+  Badge, Button, EmptyState, InfoTip, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, toast, Tooltip,
+} from '../../ui';
+import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
+import { AddProviderDialog } from './dialogs';
+import { ProviderDetail } from './ProviderDetail';
+import { ProviderMark, statusOf, StatusDot, useArrivals } from './parts';
 
-export { useModels, type Model } from './api';
+/** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
+export function ModelsSection() {
+  const me = useMe();
+  if (!me.data) return null;
+  return me.data.role === 'admin' ? <ProvidersView /> : <ReadOnlyView />;
+}
 
-const providerLabel: Record<Provider, string> = { anthropic: 'Anthropic', openai: 'OpenAI 兼容' };
-const purposeLabel: Record<Purpose, string> = { chat: '对话', investigation: '事件调查' };
+function ProvidersView() {
+  const { t } = useTranslation('llm');
+  const providers = useProviders();
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(false);
 
-/** Quick-fill addresses for OpenAI-compatible providers; the address stays editable afterwards. */
-const presets = [
-  { key: 'deepseek', label: 'DeepSeek', url: 'https://api.deepseek.com/v1' },
-  { key: 'zhipu', label: '智谱', url: 'https://open.bigmodel.cn/api/paas/v4' },
-  { key: 'kimi', label: 'Kimi', url: 'https://api.moonshot.cn/v1' },
-  { key: 'ollama', label: '本地 Ollama', url: 'http://127.0.0.1:11434/v1' },
-];
-
-const inputClass = 'h-8 w-full rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg placeholder:text-dim disabled:opacity-60';
-
-/** The host part of the address, shown as the server will reach it; local addresses are shown as they are. */
-function hostOf(baseURL: string): string {
-  if (!baseURL) return '官方地址';
-  try {
-    return new URL(baseURL).host || baseURL;
-  } catch {
-    return baseURL;
+  if (providers.isPending) return <Skeleton />;
+  if (providers.isError) {
+    return (
+      <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void providers.refetch()}>{t('retry')}</Button>}>
+        {providers.error.message}
+      </EmptyState>
+    );
   }
-}
 
-function usageOf(model: Model, defaults: Defaults): string {
-  const purposes = (Object.keys(purposeLabel) as Purpose[]).filter(purpose => defaults[purpose] === model.id);
-  return purposes.length === 0 ? '' : `默认：${purposes.map(purpose => purposeLabel[purpose]).join('与')}`;
-}
+  const { items, defaults } = providers.data;
+  const wanted = Number(params.get('provider'));
+  const selected = items.find(p => p.id === wanted) ?? items[0];
+  const select = (id: number | undefined) => setParams(id ? { provider: String(id) } : {}, { replace: true });
+  const afterDelete = () => {
+    const index = items.findIndex(p => p.id === selected.id);
+    select((items[index + 1] ?? items[index - 1])?.id);
+  };
 
-/** The status must never claim more than was tested: an untested model is "未测试", not usable. */
-function statusOf(model: Model): { label: string; tone: Tone } {
-  if (!model.enabled) return { label: '已停用', tone: 'neutral' };
-  if (!model.tested_at) return { label: '未测试', tone: 'warn' };
-  return model.test_ok ? { label: '可用', tone: 'ok' } : { label: '连接失败', tone: 'bad' };
-}
-
-function Field({ label, hint, children }: { label: string; hint?: string; children: (props: { id: string }) => ReactNode }) {
-  const id = useId();
   return (
-    <div className="flex flex-col gap-1">
-      <span className="flex items-center gap-1">
-        <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
-        {hint && <span title={hint} role="img" aria-label={hint} className="inline-flex text-dim"><Info size={13} aria-hidden /></span>}
-      </span>
-      {children({ id })}
+    <div className="@container flex max-w-[1120px] flex-col gap-4">
+      <DefaultsBar items={items} defaults={defaults} onAdd={() => setAdding(true)} />
+      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <ProviderList items={items} selectedId={selected?.id} onSelect={select} onAdd={() => setAdding(true)} />
+        {selected ? (
+          <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={afterDelete} />
+        ) : (
+          <div className="grid place-items-center p-8">
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-[13px] text-muted">{t('providers.empty')}</p>
+              <Button variant="primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />{t('providers.add')}</Button>
+            </div>
+          </div>
+        )}
+      </div>
+      <AddProviderDialog open={adding} onOpenChange={setAdding} onCreated={select} />
     </div>
   );
 }
 
-/** A modal dialog on the native element, which brings the focus trap, Escape and the backdrop. */
-function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
+const ROW = 40;
+const GAP = 2;
+
+/**
+ * The providers, one row each. The selected row's background is one element that slides to the
+ * row (a transform), so moving the selection reads as one motion rather than two flashes.
+ */
+function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[]; selectedId?: number; onSelect: (id: number) => void; onAdd: () => void }) {
+  const { t } = useTranslation('llm');
+  const index = items.findIndex(p => p.id === selectedId);
+  const isNew = useArrivals(items.map(p => p.id));
+  const scroller = useRef<HTMLDivElement>(null);
+  // A selection made elsewhere (a new provider, a link) is brought into view when the list scrolls.
   useEffect(() => {
-    const dialog = ref.current;
-    if (dialog && !dialog.open) dialog.showModal();
-  }, []);
+    scroller.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
   return (
-    <dialog
-      ref={ref} aria-labelledby={titleId} onClose={onClose}
-      className="m-auto w-[min(560px,calc(100vw-32px))] rounded-[10px] border border-line bg-panel p-0 text-fg backdrop:bg-black/60"
-    >
-      <h2 id={titleId} className="border-b border-panel-2 px-4 py-3 text-sm font-semibold">{title}</h2>
-      {children}
-    </dialog>
-  );
-}
-
-/** Adds a model, or edits one. The stored key is never shown: an empty key field means "keep it". */
-function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
-  const create = useCreateModel();
-  const update = useUpdateModel(model?.id ?? 0);
-  const mutation = model ? update : create;
-  // The dialog is only opened by admins, who get every field.
-  const [provider, setProvider] = useState<Provider>(model?.provider ?? 'openai');
-  const [name, setName] = useState(model?.name ?? '');
-  const [baseURL, setBaseURL] = useState(model?.base_url ?? '');
-  const [modelID, setModelID] = useState(model?.model ?? '');
-  const [apiKey, setApiKey] = useState('');
-  const [enabled, setEnabled] = useState(model?.enabled ?? true);
-  const preset = presets.find(item => item.url === baseURL)?.key ?? 'custom';
-  const keepsKey = !!model?.has_key;
-  // The server clears the stored key when the provider or address changes without a new key.
-  const losesKey = keepsKey && apiKey === '' && (provider !== model?.provider || baseURL.trim() !== (model?.base_url ?? ''));
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const body = { name: name.trim(), provider, base_url: baseURL.trim(), model: modelID.trim(), api_key: apiKey, enabled };
-    mutation.mutate(body, { onSuccess: onDone });
-  }
-
-  return (
-    <Dialog title={model ? `编辑模型：${model.name}` : '添加模型'} onClose={onDone}>
-      <form onSubmit={submit} className="grid gap-x-4 gap-y-3 px-4 py-3.5 sm:grid-cols-2">
-        <fieldset className="flex flex-col gap-1 sm:col-span-2">
-          <legend className="mb-1 text-[13px] font-medium">提供方</legend>
-          <div className="flex flex-wrap gap-x-5 gap-y-1">
-            {(Object.keys(providerLabel) as Provider[]).map(value => (
-              <label key={value} className="inline-flex items-center gap-2 text-[13px]">
-                <input type="radio" name="provider" value={value} checked={provider === value} onChange={() => setProvider(value)} className="accent-accent" />
-                {providerLabel[value]}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        {provider === 'openai' && (
-          <div className="sm:col-span-2">
-            <Field label="常用预设">
-              {props => (
-                <select
-                  {...props} value={preset} className={inputClass}
-                  onChange={event => setBaseURL(presets.find(item => item.key === event.target.value)?.url ?? '')}
+    <nav aria-label={t('providers.label')} className="flex min-w-0 flex-col border-b border-line @2xl:border-b-0 @2xl:border-r">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-2 @max-2xl:max-h-[220px]">
+        <ul className="relative flex flex-col" style={{ gap: GAP }}>
+          {index >= 0 && (
+            <span
+              aria-hidden
+              className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected shadow-[inset_0_0_0_1px_var(--color-line-strong)] transition-transform"
+              style={{ height: ROW, transform: `translateY(${index * (ROW + GAP)}px)` }}
+            />
+          )}
+          {items.map(provider => {
+            const status = statusOf(provider);
+            const active = provider.id === selectedId;
+            return (
+              <li key={provider.id} className={isNew(provider.id) ? 'ui-reveal' : ''}>
+                <button
+                  type="button"
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => onSelect(provider.id)}
+                  style={{ height: ROW }}
+                  className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
                 >
-                  {presets.map(item => <option key={item.key} value={item.key}>{item.label}</option>)}
-                  <option value="custom">自定义</option>
-                </select>
-              )}
-            </Field>
-          </div>
-        )}
-        <div className="sm:col-span-2">
-          <Field
-            label={provider === 'openai' ? '接口地址' : '接口地址（可选）'}
-            hint="平台服务器要能访问到这个地址"
-          >
-            {props => (
-              <input
-                {...props} type="text" required={provider === 'openai'} autoComplete="off" value={baseURL} onChange={event => setBaseURL(event.target.value)}
-                placeholder={provider === 'openai' ? 'https://' : '留空使用 Anthropic 官方地址'} className={`${inputClass} font-mono text-xs`}
-              />
-            )}
-          </Field>
-        </div>
-        <Field label="显示名">
-          {props => <input {...props} required value={name} onChange={event => setName(event.target.value)} className={inputClass} />}
-        </Field>
-        <Field label="模型名">
-          {props => <input {...props} required autoComplete="off" value={modelID} onChange={event => setModelID(event.target.value)} placeholder="如 deepseek-chat" className={`${inputClass} font-mono text-xs`} />}
-        </Field>
-        <div className="sm:col-span-2">
-          <Field
-            label="API 密钥"
-            hint={keepsKey ? '留空表示不修改' : '本地模型可以不填密钥'}
-          >
-            {props => (
-              <input
-                {...props} type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)}
-                placeholder={keepsKey ? '已保存，留空表示不改' : ''} className={inputClass}
-              />
-            )}
-          </Field>
-          {losesKey && <p role="status" className="m-0 mt-1 text-xs text-warn">地址或提供方变了，已保存的密钥会被清除，请重新填写</p>}
-        </div>
-        <label className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
-          <input type="checkbox" role="switch" checked={enabled} onChange={event => setEnabled(event.target.checked)} className="accent-accent" />启用
-        </label>
-        {mutation.isError && <p role="alert" className="text-[13px] text-bad sm:col-span-2">{mutation.error.message}</p>}
-        <div className="flex gap-2 sm:col-span-2">
-          <Button type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? '正在保存' : '保存'}</Button>
-          <Button onClick={onDone}>取消</Button>
-        </div>
-      </form>
-    </Dialog>
+                  <ProviderMark name={provider.name} muted={!provider.enabled} />
+                  <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
+                  <Tooltip content={t(`status.${status}`)} side="right">
+                    <span className="-m-1.5 grid size-5 place-items-center">
+                      <StatusDot status={status} />
+                    </span>
+                  </Tooltip>
+                  <span className="sr-only">{t(`status.${status}`)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="border-t border-line p-2">
+        <button
+          type="button"
+          onClick={onAdd}
+          className="motion-fast flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-panel-2/60 hover:text-fg"
+        >
+          <span className="grid size-6 place-items-center rounded-md border border-dashed border-line-strong"><Plus size={13} aria-hidden /></span>
+          {t('providers.add')}
+        </button>
+      </div>
+    </nav>
   );
 }
 
-function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults: Defaults; admin: boolean; onEdit: () => void }) {
-  const timezone = useTimezone();
-  const test = useTestModel(model.id);
-  const remove = useDeleteModel(model.id);
-  const setDefaults = useSetDefaults();
-  const [confirming, setConfirming] = useState(false);
-  const status = admin ? statusOf(model) : { label: model.enabled ? '已启用' : '已停用', tone: (model.enabled ? 'ok' : 'neutral') as Tone };
-  const usage = usageOf(model, defaults);
-  const isDefault = (purpose: Purpose) => defaults[purpose] === model.id;
-
-  function toggleDefault(purpose: Purpose) {
-    setDefaults.mutate({ ...defaults, [purpose]: isDefault(purpose) ? null : model.id });
-  }
-
+/** The two defaults on one line; with nothing usable yet, a sentence and the way to fix it. */
+function DefaultsBar({ items, defaults, onAdd }: { items: Provider[]; defaults: Defaults; onAdd: () => void }) {
+  const { t } = useTranslation('llm');
+  const groups = items
+    .filter(p => p.enabled)
+    .map(p => ({ provider: p, models: p.models.filter(m => m.enabled) }))
+    .filter(g => g.models.length > 0);
   return (
-    <article className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-panel px-3.5 py-3">
-      <div className="flex items-center gap-2">
-        <h3 className="min-w-0 flex-1 break-all font-mono text-sm font-semibold leading-[22px]">{model.name}</h3>
-        <StatusPill tone={status.tone}>{status.label}</StatusPill>
-      </div>
-      {admin && model.provider && (
-        <span className="break-all text-[13px] text-muted">
-          {providerLabel[model.provider]}
-          <span className="text-dim"> · </span>
-          <span className="font-mono text-xs">{hostOf(model.base_url ?? '')}</span>
+    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">
+      <span className="flex items-center gap-0.5 text-[13px] font-semibold">
+        {t('defaults.label')}
+        <InfoTip>{t('defaults.tip')}</InfoTip>
+      </span>
+      {groups.length === 0 ? (
+        <span className="flex items-center gap-2 text-[13px] text-muted">
+          {t('defaults.noModels')}
+          <Button size="sm" variant="ghost" onClick={onAdd}><Plus size={14} aria-hidden />{t('providers.add')}</Button>
         </span>
+      ) : (
+        <>
+          <DefaultPicker purpose="chat" groups={groups} defaults={defaults} />
+          <DefaultPicker purpose="investigation" groups={groups} defaults={defaults} />
+        </>
       )}
-      {admin && <span className="break-all text-xs text-dim">模型名 <span className="font-mono">{model.model}</span></span>}
-      <span className="min-h-4 text-xs text-dim">{usage}</span>
-      {admin && model.tested_at && !model.test_ok && (
-        <p className="break-words text-xs text-bad">
-          {model.test_detail || '连接失败'}
-          <span className="text-dim">（{formatTime(model.tested_at, timezone)} 测试）</span>
-        </p>
-      )}
-      {admin && model.tested_at && model.test_ok && <p className="text-xs text-dim">{formatTime(model.tested_at, timezone)} 测试通过</p>}
-      <div role="status" className="text-xs text-muted">
-        {test.isPending && '正在测试连接，最长需要 20 秒'}
-        {test.isError && <span className="text-bad">测试没有完成：{test.error.message}</span>}
-      </div>
-      {admin && (
-        confirming ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted">删除后不能恢复；如果它是默认模型，默认设置也会一并清除。确认？</span>
-            <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>确认删除</Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>取消</Button>
-          </div>
-        ) : (
-          <div className="mt-1 flex flex-wrap gap-1.5">
-            <Button size="sm" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? '正在测试' : '测试连接'}</Button>
-            <Button size="sm" onClick={onEdit}>编辑</Button>
-            {(Object.keys(purposeLabel) as Purpose[]).map(purpose => (
-              <Button
-                key={purpose} size="sm" variant="ghost" disabled={setDefaults.isPending || (!model.enabled && !isDefault(purpose))}
-                title={!model.enabled && !isDefault(purpose) ? '已停用的模型不能设为默认' : undefined} onClick={() => toggleDefault(purpose)}
-              >
-                {isDefault(purpose) ? `取消默认：${purposeLabel[purpose]}` : `设为默认：${purposeLabel[purpose]}`}
-              </Button>
-            ))}
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>删除</Button>
-          </div>
-        )
-      )}
-      {setDefaults.isError && <p role="alert" className="text-xs text-bad">{setDefaults.error.message}</p>}
-      {remove.isError && <p role="alert" className="text-xs text-bad">{remove.error.message}</p>}
-    </article>
+    </div>
   );
 }
 
-/** Settings → models: the language models the assistant and automatic investigations use. */
-export function ModelsSection() {
-  const me = useMe();
-  const models = useModels();
-  const [editing, setEditing] = useState<Model | 'new' | null>(null);
-  const admin = me.data?.role === 'admin';
+const NONE = 'none';
 
+function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups: { provider: Provider; models: Provider['models'] }[]; defaults: Defaults }) {
+  const { t } = useTranslation('llm');
+  const setDefaults = useSetDefaults();
+  const current = setDefaults.isPending ? setDefaults.variables[purpose] : defaults[purpose];
+  const id = `default-${purpose}`;
+  // The closed control names the provider too: two providers can serve models of the same name.
+  const chosen = groups.flatMap(g => g.models.map(m => ({ model: m, provider: g.provider }))).find(c => c.model.id === current);
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-[1_1_320px]">
-          <h2 className="text-base font-semibold leading-6">模型</h2>
-        </div>
-        {admin && models.data && models.data.total > 0 && <Button variant="primary" onClick={() => setEditing('new')}>添加模型</Button>}
+    <span className="flex min-w-0 items-center gap-2.5">
+      <label htmlFor={id} className="shrink-0 text-[13px] text-muted">{t(`defaults.${purpose}`)}</label>
+      <Select
+        value={current === null ? NONE : String(current)}
+        onValueChange={value =>
+          setDefaults.mutate({ ...defaults, [purpose]: value === NONE ? null : Number(value) }, { onError: error => toast({ title: error.message, tone: 'bad' }) })
+        }
+      >
+        <SelectTrigger id={id} className="!w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+          <SelectValue>
+            {chosen ? (
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="max-w-[65%] shrink-0 truncate font-mono">{chosen.model.name}</span>
+                <span className="min-w-0 truncate text-xs text-dim">{chosen.provider.name}</span>
+              </span>
+            ) : (
+              <span className="text-dim">{t('defaults.none')}</span>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE} className="text-muted">{t('defaults.none')}</SelectItem>
+          {groups.map(({ provider, models }) => (
+            <SelectGroup key={provider.id}>
+              <SelectSeparator />
+              <SelectLabel>{provider.name}</SelectLabel>
+              {models.map(m => <SelectItem key={m.id} value={String(m.id)} className="font-mono">{m.name}</SelectItem>)}
+            </SelectGroup>
+          ))}
+        </SelectContent>
+      </Select>
+    </span>
+  );
+}
+
+function Skeleton() {
+  return (
+    <div role="status" className="flex max-w-[1120px] flex-col gap-4">
+      <div className="flex h-[54px] items-center gap-6 rounded-[10px] border border-line bg-panel px-4">
+        <span className="ui-skeleton h-3.5 w-20 rounded" />
+        <span className="ui-skeleton h-8 w-[260px] rounded-lg" />
+        <span className="ui-skeleton h-8 w-[280px] rounded-lg" />
       </div>
-      {me.data && !admin && <p className="text-[13px] text-muted">只有管理员可以修改模型配置。</p>}
-      {models.isPending && <EmptyState title="正在载入模型" />}
-      {models.isError && (
-        <EmptyState tone="bad" title="模型配置读取失败" action={<Button onClick={() => void models.refetch()}>重试</Button>}>
-          {models.error.message}
-        </EmptyState>
-      )}
-      {models.data && models.data.total === 0 && (
-        <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState
-            title={admin ? '还没有配置模型' : '还没有配置模型，请联系管理员添加。'}
-            action={admin ? <Button variant="primary" onClick={() => setEditing('new')}>添加模型</Button> : undefined}
-          />
-        </div>
-      )}
-      {models.data && models.data.total > 0 && (
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
-          {models.data.items.map(model => (
-            <ModelCard key={model.id} model={model} defaults={models.data.defaults} admin={admin} onEdit={() => setEditing(model)} />
+      <div className="grid min-h-[480px] grid-cols-[232px_minmax(0,1fr)] overflow-hidden rounded-[10px] border border-line bg-panel">
+        <div className="flex flex-col gap-0.5 border-r border-line p-2">
+          {[70, 55, 80, 60, 45].map((w, i) => (
+            <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
+              <span className="ui-skeleton size-6 rounded-md" />
+              <span className="ui-skeleton h-3 rounded" style={{ width: `${w}%` }} />
+            </div>
           ))}
         </div>
-      )}
-      {editing && <ModelDialog key={editing === 'new' ? 'new' : editing.id} model={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
+        <div className="flex flex-col gap-5 p-5">
+          <div className="flex items-center gap-3"><span className="ui-skeleton size-9 rounded-lg" /><span className="ui-skeleton h-4 w-40 rounded" /></div>
+          <span className="ui-skeleton h-8 w-full rounded-lg" />
+          <span className="ui-skeleton h-8 w-2/3 rounded-lg" />
+          <span className="ui-skeleton mt-4 h-32 w-full rounded-lg" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** For everyone but admins: the models they can pick, and who can change them. */
+function ReadOnlyView() {
+  const { t } = useTranslation('llm');
+  const models = useChatModels();
+  const items = models.data?.items ?? [];
+  const defaults = models.data?.defaults;
+  return (
+    <div className="flex max-w-[720px] flex-col gap-4">
+      <Panel
+        title={t('viewer.title')}
+        actions={<span className="flex items-center gap-1.5 text-xs font-normal text-dim"><Lock size={13} aria-hidden />{t('viewer.adminOnly')}</span>}
+      >
+        {models.isPending ? (
+          <div role="status" className="flex flex-col gap-1 p-2">
+            {[50, 40, 60].map((w, i) => <span key={i} className="ui-skeleton m-1.5 h-4 rounded" style={{ width: `${w}%` }} />)}
+          </div>
+        ) : models.isError ? (
+          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void models.refetch()}>{t('retry')}</Button>}>{models.error.message}</EmptyState>
+        ) : items.length === 0 ? (
+          <p className="px-4 py-6 text-[13px] text-muted">{t('viewer.empty')}</p>
+        ) : (
+          <ul className="page-enter flex flex-col">
+            {items.map(model => (
+              <li key={model.id} className="flex h-11 items-center gap-3 border-b border-panel-2 px-4 last:border-b-0">
+                <ProviderMark name={model.provider} size="sm" />
+                <span className="min-w-0 truncate font-mono text-[13px]">{model.name}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-dim">{model.provider}</span>
+                {defaults?.chat === model.id && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
+                {defaults?.investigation === model.id && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }

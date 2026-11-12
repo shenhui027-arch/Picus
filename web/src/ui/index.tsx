@@ -15,7 +15,7 @@ export { InfoTip } from './InfoTip';
 export { Field, Input } from './Input';
 export { Pagination } from './Pagination';
 export { Popover, PopoverContent, PopoverTrigger } from './Popover';
-export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './Select';
+export { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue } from './Select';
 export { Switch } from './Switch';
 export { Table, TBody, Td, Th, THead, Tr } from './Table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';

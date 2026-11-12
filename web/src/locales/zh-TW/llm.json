@@ -1,0 +1,135 @@
+{
+  "defaults": {
+    "label": "預設模型",
+    "tip": "對話方塊和事件調查沒有指定模型時用它",
+    "chat": "對話",
+    "investigation": "事件調查",
+    "none": "不設定",
+    "noModels": "還沒有可用的模型"
+  },
+  "providers": {
+    "label": "提供方",
+    "add": "新增提供方",
+    "empty": "還沒有提供方"
+  },
+  "status": {
+    "untested": "未測試",
+    "ok": "可用",
+    "failed": "連線失敗",
+    "disabled": "已停用"
+  },
+  "kind": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI 相容"
+  },
+  "provider": {
+    "name": "提供方名稱",
+    "enabled": "啟用",
+    "delete": "刪除提供方"
+  },
+  "connection": {
+    "title": "連線",
+    "baseUrl": "介面地址",
+    "officialUrl": "官方地址",
+    "apiKey": "API 金鑰",
+    "keySaved": "已儲存",
+    "keyNone": "未設定",
+    "replace": "更換",
+    "set": "填寫",
+    "keyPlaceholder": "貼上新的 API 金鑰",
+    "urlClearsKey": "地址改了而沒填新金鑰，儲存後已存的金鑰會被清除",
+    "cancel": "取消",
+    "save": "儲存",
+    "saved": "已儲存",
+    "test": "測試連線",
+    "testing": "正在測試",
+    "ok": "連線正常",
+    "okIn": "連線正常 · {{ms}} ms",
+    "testedAt": "測試於 {{time}}",
+    "saveFirst": "先儲存改動再測試"
+  },
+  "models": {
+    "title": "模型",
+    "discover": "拉取模型列表",
+    "addManual": "手動新增模型",
+    "manualPlaceholder": "模型名，如 deepseek-chat",
+    "add": "新增",
+    "cancel": "取消",
+    "empty": "還沒有模型",
+    "defaultChat": "對話預設",
+    "defaultInvestigation": "調查預設",
+    "reasoning": "支援思考等級",
+    "context": "上下文視窗 {{tokens}} token",
+    "toggle": "啟用 {{name}}",
+    "more": "更多操作",
+    "setChat": "設為對話預設",
+    "unsetChat": "取消對話預設",
+    "setInvestigation": "設為調查預設",
+    "unsetInvestigation": "取消調查預設",
+    "edit": "編輯",
+    "delete": "刪除",
+    "added": "已新增 {{count}} 個模型"
+  },
+  "discover": {
+    "title": "選擇要新增的模型",
+    "search": "搜尋模型",
+    "loading": "正在拉取模型列表",
+    "empty": "提供方沒有返回模型",
+    "noMatch": "沒有匹配的模型",
+    "added": "已新增",
+    "selectAll": "全選",
+    "clearAll": "全不選",
+    "selected": "已選 {{count}}",
+    "confirm": "新增 {{count}} 個",
+    "retry": "重試",
+    "cancel": "取消",
+    "later": "稍後再說"
+  },
+  "edit": {
+    "title": "編輯模型",
+    "name": "顯示名",
+    "context": "上下文視窗",
+    "contextPlaceholder": "未知",
+    "contextTip": "token 數，留空表示不知道",
+    "contextInvalid": "請填一個整數",
+    "reasoning": "支援思考等級",
+    "reasoningTip": "開啟後，對話方塊裡可以為這個模型選擇思考等級",
+    "save": "儲存",
+    "cancel": "取消"
+  },
+  "add": {
+    "title": "新增提供方",
+    "preset": "服務",
+    "name": "名稱",
+    "baseUrl": "介面地址",
+    "apiKey": "API 金鑰",
+    "addKey": "填寫 API 金鑰",
+    "submit": "新增",
+    "cancel": "取消"
+  },
+  "delete": {
+    "providerTitle": "刪除「{{name}}」？",
+    "providerBody": "它名下的 {{count}} 個模型會一併刪除，其中用作預設的會被清空。不能撤銷。",
+    "modelTitle": "刪除模型「{{name}}」？",
+    "modelBody": "它目前是預設模型，刪除後對應的預設會被清空。",
+    "confirm": "刪除",
+    "cancel": "取消",
+    "deleted": "已刪除「{{name}}」"
+  },
+  "viewer": {
+    "title": "可用模型",
+    "adminOnly": "只有管理員可以修改",
+    "empty": "還沒有可用的模型"
+  },
+  "presets": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "deepseek": "DeepSeek",
+    "zhipu": "智譜",
+    "kimi": "Kimi",
+    "ollama": "本地 Ollama",
+    "custom": "其它 OpenAI 相容"
+  },
+  "failed": "模型配置讀取失敗",
+  "retry": "重試"
+}

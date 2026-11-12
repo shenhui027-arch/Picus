@@ -53,3 +53,14 @@ export function SelectItem({ className, children, ...props }: ComponentProps<typ
     </Primitive.Item>
   );
 }
+
+/** Items under a heading, such as the models of one provider. */
+export const SelectGroup = Primitive.Group;
+
+export function SelectLabel({ className, ...props }: ComponentProps<typeof Primitive.Label>) {
+  return <Primitive.Label {...props} className={cx('truncate px-2.5 pb-1 pt-2 text-xs text-dim', className)} />;
+}
+
+export function SelectSeparator({ className, ...props }: ComponentProps<typeof Primitive.Separator>) {
+  return <Primitive.Separator {...props} className={cx('-mx-1 my-1 h-px bg-line', className)} />;
+}

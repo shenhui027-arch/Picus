@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { sortSteps } from './live';
-import type { Conversation, Message, Step } from './types';
+import type { Conversation, Message, Step, Usage } from './types';
 
 export const conversationsKey = ['assistant', 'conversations'] as const;
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
@@ -21,6 +21,8 @@ export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   has_more: boolean;
+  /** Only on the newest page. */
+  usage?: Usage;
 }
 
 function orderSteps(detail: ConversationDetail): ConversationDetail {
@@ -55,6 +57,11 @@ export function createConversation() {
   return api<Conversation>('/assistant/conversations', { method: 'POST', body: {} });
 }
 
+/** Cancels the reply being written in a conversation; succeeds when there is none, too. */
+export function stopReply(id: string) {
+  return api<void>(`/assistant/conversations/${id}/stop`, { method: 'POST', body: {} });
+}
+
 export function useRenameConversation(id: string) {
   const client = useQueryClient();
   return useMutation({
@@ -79,6 +86,12 @@ export interface ModelOption {
   id: number;
   name: string;
   enabled: boolean;
+  /** In tokens; 0 when nobody filled it in. */
+  context_window: number;
+  /** Whether the model takes a thinking level. */
+  reasoning: boolean;
+  /** The name of the provider the model is configured under. */
+  provider: string;
 }
 
 export interface ModelList {

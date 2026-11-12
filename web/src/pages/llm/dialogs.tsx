@@ -1,0 +1,292 @@
+import { AlertCircle, Brain, Check, Search } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Switch, toast } from '../../ui';
+import { formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Model, type Preset } from './api';
+import { ProviderMark, Spinner } from './parts';
+
+/**
+ * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
+ * model picker for the new provider, so the next step needs no extra click.
+ */
+export function AddProviderDialog({ open, onOpenChange, onCreated }: { open: boolean; onOpenChange: (open: boolean) => void; onCreated: (id: number) => void }) {
+  const { t } = useTranslation('llm');
+  const [created, setCreated] = useState<number | null>(null);
+  return (
+    <Dialog open={open} onOpenChange={next => { onOpenChange(next); if (!next) setTimeout(() => setCreated(null), 200); }}>
+      <DialogContent size="lg" title={created === null ? t('add.title') : t('discover.title')}>
+        {created === null ? (
+          <AddProviderForm onCancel={() => onOpenChange(false)} onCreated={id => { setCreated(id); onCreated(id); }} />
+        ) : (
+          <div key={created} className="ui-swap flex flex-col gap-3">
+            <DiscoverPicker providerId={created} cancelLabel={t('discover.later')} onDone={() => onOpenChange(false)} />
+          </div>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function AddProviderForm({ onCancel, onCreated }: { onCancel: () => void; onCreated: (id: number) => void }) {
+  const { t } = useTranslation('llm');
+  const presets = usePresets();
+  const create = useCreateProvider();
+  const [preset, setPreset] = useState<Preset | null>(null);
+  const [name, setName] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
+  const presetName = (p: Preset) => t(`presets.${p.key}`, { defaultValue: p.name });
+
+  const choose = (p: Preset) => {
+    setPreset(p);
+    setName(presetName(p));
+    setBaseUrl(p.base_url);
+    setShowKey(p.needs_key);
+    create.reset();
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!preset) return;
+    create.mutate({ kind: preset.kind, name, base_url: baseUrl, api_key: apiKey, enabled: true }, { onSuccess: provider => onCreated(provider.id) });
+  };
+
+  return (
+    <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-4">
+      <div role="radiogroup" aria-label={t('add.preset')} className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {presets.isPending
+          ? Array.from({ length: 7 }, (_, i) => <span key={i} className="ui-skeleton h-10 rounded-lg" />)
+          : presets.data?.map((p, i, all) => {
+              const selected = preset?.key === p.key;
+              return (
+                <button
+                  key={p.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={presetName(p)}
+                  onClick={() => choose(p)}
+                  className={`motion-fast flex h-10 min-w-0 items-center ${i === all.length - 1 && all.length % 4 === 3 ? 'sm:col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
+                >
+                  <ProviderMark name={presetName(p)} size="sm" />
+                  <span className="truncate">{presetName(p)}</span>
+                </button>
+              );
+            })}
+      </div>
+
+      {preset && (
+        <div key={preset.key} className="ui-reveal flex flex-col gap-3">
+          <Field label={t('add.name')}>{control => <Input {...control} value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
+          <Field label={t('add.baseUrl')}>
+            {control => (
+              <Input
+                {...control}
+                value={baseUrl}
+                onChange={e => setBaseUrl(e.target.value)}
+                required={preset.kind === 'openai'}
+                placeholder={preset.kind === 'anthropic' ? 'https://api.anthropic.com' : 'http://host:port/v1'}
+                spellCheck={false}
+                className="font-mono"
+              />
+            )}
+          </Field>
+          {showKey ? (
+            <Field label={t('add.apiKey')}>
+              {control => <Input {...control} type="password" autoComplete="off" value={apiKey} onChange={e => setApiKey(e.target.value)} spellCheck={false} className="font-mono" />}
+            </Field>
+          ) : (
+            <button type="button" onClick={() => setShowKey(true)} className="motion-fast self-start text-[13px] text-accent-fg transition-colors hover:text-accent-text">
+              + {t('add.addKey')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
+
+      <DialogFooter>
+        <Button onClick={onCancel}>{t('add.cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={!preset || create.isPending}>
+          {create.isPending && <Spinner />}
+          {t('add.submit')}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export function DiscoverDialog({ providerId, open, onOpenChange }: { providerId: number; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation('llm');
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="lg" title={t('discover.title')}>
+        <DiscoverPicker providerId={providerId} cancelLabel={t('discover.cancel')} onDone={() => onOpenChange(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The provider's model list to tick: already added ones are ticked and greyed, the rest are added together. */
+function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: number; cancelLabel: string; onDone: () => void }) {
+  const { t } = useTranslation('llm');
+  const discover = useDiscover(providerId, true);
+  const add = useAddModels();
+  const [search, setSearch] = useState('');
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+
+  const items = discover.data?.items ?? [];
+  const needle = search.trim().toLowerCase();
+  const shown = items.filter(item => item.model.toLowerCase().includes(needle));
+  const selectable = shown.filter(item => !item.known);
+  const allChosen = selectable.length > 0 && selectable.every(item => chosen.has(item.model));
+
+  const toggle = (model: string) => setChosen(current => {
+    const next = new Set(current);
+    if (!next.delete(model)) next.add(model);
+    return next;
+  });
+  const toggleAll = () => setChosen(current => {
+    const next = new Set(current);
+    for (const item of selectable) if (allChosen) next.delete(item.model); else next.add(item.model);
+    return next;
+  });
+  const submit = () => {
+    const models = items.filter(item => chosen.has(item.model)).map(({ model, context_window, reasoning }) => ({ model, context_window, reasoning }));
+    add.mutate({ providerId, models }, {
+      onSuccess: result => {
+        toast({ title: t('models.added', { count: result.items.length }), tone: 'ok' });
+        onDone();
+      },
+    });
+  };
+
+  return (
+    <>
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" />
+          <Input autoFocus value={search} onChange={e => setSearch(e.target.value)} placeholder={t('discover.search')} aria-label={t('discover.search')} className="pl-8" />
+        </div>
+        <Button size="sm" variant="ghost" onClick={toggleAll} disabled={selectable.length === 0}>
+          {allChosen ? t('discover.clearAll') : t('discover.selectAll')}
+        </Button>
+      </div>
+
+      <div className="-mx-1 h-[320px] overflow-y-auto rounded-lg border border-line bg-bg p-1">
+        {discover.isPending ? (
+          <div role="status" aria-label={t('discover.loading')} className="flex flex-col gap-1 p-1">
+            {[62, 48, 70, 40, 56, 66, 44].map((w, i) => (
+              <div key={i} className="flex h-8 items-center gap-2.5 px-1.5">
+                <span className="ui-skeleton size-4 rounded" />
+                <span className="ui-skeleton h-3 rounded" style={{ width: `${w}%` }} />
+              </div>
+            ))}
+          </div>
+        ) : discover.isError ? (
+          <div role="alert" className="ui-reveal flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <p className="flex items-start gap-2 text-[13px] leading-5 text-bad-text">
+              <AlertCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />
+              <span className="break-words">{discover.error.message}</span>
+            </p>
+            <Button size="sm" onClick={() => void discover.refetch()} disabled={discover.isFetching}>
+              {discover.isFetching && <Spinner />}
+              {t('discover.retry')}
+            </Button>
+          </div>
+        ) : shown.length === 0 ? (
+          <p className="grid h-full place-items-center text-[13px] text-muted">{items.length === 0 ? t('discover.empty') : t('discover.noMatch')}</p>
+        ) : (
+          <ul className="ui-swap flex flex-col">
+            {shown.map(item => {
+              const checked = item.known || chosen.has(item.model);
+              return (
+                <li key={item.model}>
+                  <button
+                    type="button"
+                    role="checkbox"
+                    aria-checked={checked}
+                    disabled={item.known}
+                    onClick={() => toggle(item.model)}
+                    className="motion-fast group flex h-8 w-full items-center gap-2.5 rounded-md px-1.5 text-left transition-colors hover:bg-panel-2 disabled:hover:bg-transparent"
+                  >
+                    <span className={`motion-fast grid size-4 shrink-0 place-items-center rounded border transition-colors ${checked ? 'border-accent bg-accent text-white' : 'border-line-strong group-hover:border-dim'} ${item.known ? 'opacity-40' : ''}`}>
+                      {checked && <Check size={12} strokeWidth={3} aria-hidden />}
+                    </span>
+                    <span className={`min-w-0 flex-1 truncate font-mono text-[13px] ${item.known ? 'text-dim' : 'text-fg'}`}>{item.model}</span>
+                    {item.reasoning && <Brain size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
+                    {item.context_window > 0 && <span className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
+                    {item.known && <span className="shrink-0 text-xs text-dim">{t('discover.added')}</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {add.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{add.error.message}</p>}
+
+      <DialogFooter>
+        <span className="mr-auto self-center text-xs text-dim">{chosen.size > 0 && t('discover.selected', { count: chosen.size })}</span>
+        <Button onClick={onDone}>{cancelLabel}</Button>
+        <Button variant="primary" disabled={chosen.size === 0 || add.isPending} onClick={submit}>
+          {add.isPending && <Spinner />}
+          {chosen.size > 0 ? t('discover.confirm', { count: chosen.size }) : t('models.add')}
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
+/** Display name, context window and reasoning: the details of a model that are not worth a column. */
+export function EditModelDialog({ model, onOpenChange }: { model: Model | null; onOpenChange: (open: boolean) => void }) {
+  const { t } = useTranslation('llm');
+  return (
+    <Dialog open={model !== null} onOpenChange={onOpenChange}>
+      <DialogContent size="sm" title={t('edit.title')} description={model && <span className="break-all font-mono">{model.model}</span>}>
+        {model && <EditModelForm key={model.id} model={model} onDone={() => onOpenChange(false)} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) {
+  const { t } = useTranslation('llm');
+  const update = useUpdateModel();
+  const [name, setName] = useState(model.name);
+  const [context, setContext] = useState(model.context_window ? String(model.context_window) : '');
+  const [reasoning, setReasoning] = useState(model.reasoning);
+  const contextValid = /^\d*$/.test(context.trim());
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!contextValid) return;
+    update.mutate({ id: model.id, name, context_window: Number(context.trim() || 0), reasoning }, { onSuccess: onDone });
+  };
+
+  return (
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
+      <Field
+        label={<span className="inline-flex items-center gap-1">{t('edit.context')}<InfoTip side="right">{t('edit.contextTip')}</InfoTip></span>}
+        error={contextValid ? undefined : t('edit.contextInvalid')}
+      >
+        {control => <Input {...control} value={context} onChange={e => setContext(e.target.value)} inputMode="numeric" placeholder={t('edit.contextPlaceholder')} className="font-mono tabular-nums" />}
+      </Field>
+      <div className="flex items-center gap-2">
+        <label htmlFor="model-reasoning" className="text-[13px] font-medium">{t('edit.reasoning')}</label>
+        <InfoTip side="right">{t('edit.reasoningTip')}</InfoTip>
+        <Switch id="model-reasoning" className="ml-auto" checked={reasoning} onCheckedChange={setReasoning} />
+      </div>
+      {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
+      <DialogFooter>
+        <Button onClick={onDone}>{t('edit.cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={update.isPending || !contextValid}>
+          {update.isPending && <Spinner />}
+          {t('edit.save')}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

@@ -1,0 +1,135 @@
+{
+  "defaults": {
+    "label": "Default models",
+    "tip": "Used by chat and incident investigation when no model is chosen",
+    "chat": "Chat",
+    "investigation": "Investigation",
+    "none": "None",
+    "noModels": "No models available yet"
+  },
+  "providers": {
+    "label": "Providers",
+    "add": "Add provider",
+    "empty": "No providers yet"
+  },
+  "status": {
+    "untested": "Not tested",
+    "ok": "Available",
+    "failed": "Connection failed",
+    "disabled": "Disabled"
+  },
+  "kind": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI-compatible"
+  },
+  "provider": {
+    "name": "Provider name",
+    "enabled": "Enabled",
+    "delete": "Delete provider"
+  },
+  "connection": {
+    "title": "Connection",
+    "baseUrl": "Base URL",
+    "officialUrl": "Official endpoint",
+    "apiKey": "API key",
+    "keySaved": "Saved",
+    "keyNone": "Not set",
+    "replace": "Replace",
+    "set": "Set",
+    "keyPlaceholder": "Paste the new API key",
+    "urlClearsKey": "The URL changed without a new key: saving clears the stored key",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saved": "Saved",
+    "test": "Test connection",
+    "testing": "Testing",
+    "ok": "Connected",
+    "okIn": "Connected · {{ms}} ms",
+    "testedAt": "Tested {{time}}",
+    "saveFirst": "Save your changes before testing"
+  },
+  "models": {
+    "title": "Models",
+    "discover": "Fetch models",
+    "addManual": "Add a model by name",
+    "manualPlaceholder": "Model name, e.g. deepseek-chat",
+    "add": "Add",
+    "cancel": "Cancel",
+    "empty": "No models yet",
+    "defaultChat": "Chat default",
+    "defaultInvestigation": "Investigation default",
+    "reasoning": "Supports reasoning effort",
+    "context": "Context window {{tokens}} tokens",
+    "toggle": "Enable {{name}}",
+    "more": "More actions",
+    "setChat": "Set as chat default",
+    "unsetChat": "Unset chat default",
+    "setInvestigation": "Set as investigation default",
+    "unsetInvestigation": "Unset investigation default",
+    "edit": "Edit",
+    "delete": "Delete",
+    "added": "Models added: {{count}}"
+  },
+  "discover": {
+    "title": "Choose models to add",
+    "search": "Search models",
+    "loading": "Fetching the model list",
+    "empty": "The provider returned no models",
+    "noMatch": "No matching models",
+    "added": "Added",
+    "selectAll": "Select all",
+    "clearAll": "Select none",
+    "selected": "{{count}} selected",
+    "confirm": "Add {{count}}",
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "later": "Later"
+  },
+  "edit": {
+    "title": "Edit model",
+    "name": "Display name",
+    "context": "Context window",
+    "contextPlaceholder": "Unknown",
+    "contextTip": "In tokens; leave empty if unknown",
+    "contextInvalid": "Enter a whole number",
+    "reasoning": "Supports reasoning effort",
+    "reasoningTip": "When on, the chat box offers a reasoning effort for this model",
+    "save": "Save",
+    "cancel": "Cancel"
+  },
+  "add": {
+    "title": "Add provider",
+    "preset": "Service",
+    "name": "Name",
+    "baseUrl": "Base URL",
+    "apiKey": "API key",
+    "addKey": "Add an API key",
+    "submit": "Add",
+    "cancel": "Cancel"
+  },
+  "delete": {
+    "providerTitle": "Delete “{{name}}”?",
+    "providerBody": "Its {{count}} model(s) are deleted with it, and any of them used as a default is unset. This can't be undone.",
+    "modelTitle": "Delete model “{{name}}”?",
+    "modelBody": "It is a default model now; that default will be unset.",
+    "confirm": "Delete",
+    "cancel": "Cancel",
+    "deleted": "Deleted “{{name}}”"
+  },
+  "viewer": {
+    "title": "Available models",
+    "adminOnly": "Only administrators can make changes",
+    "empty": "No models available yet"
+  },
+  "presets": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "deepseek": "DeepSeek",
+    "zhipu": "Zhipu",
+    "kimi": "Kimi",
+    "ollama": "Ollama (local)",
+    "custom": "Other OpenAI-compatible"
+  },
+  "failed": "Couldn't load the model configuration",
+  "retry": "Retry"
+}

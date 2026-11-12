@@ -1,79 +1,182 @@
-import { formatTime, useTimezone } from '../incidents/time';
+import { CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '../../lib/format';
+import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { Button } from '../../ui';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message } from './types';
 
+/** A message as the list shows it: `key` keeps one element from the moment it is sent until the server's copy replaces it. */
+export type ShownMessage = Message & { key?: string };
+
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
+function day(value: Date, timezone: string | undefined): string {
+  let format = dayFormats.get(timezone ?? '');
+  if (!format) {
+    format = new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
+    dayFormats.set(timezone ?? '', format);
+  }
+  return format.format(value);
+}
+
+/** The time only for today, the date as well before that; in the site's time zone and the chosen language. */
+function when(iso: string, timezone: string | undefined): string {
+  if (!iso) return '';
+  const at = new Date(iso);
+  const now = new Date();
+  const zone = timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (day(at, timezone) === day(now, timezone)) return formatDateTime(at, zone, { hour: '2-digit', minute: '2-digit' });
+  const sameYear = day(at, timezone).slice(0, 4) === day(now, timezone).slice(0, 4);
+  return formatDateTime(at, zone, { ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
 function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
   return (
-    <div className="flex flex-col items-end gap-1">
-      <p className="m-0 max-w-[78%] whitespace-pre-wrap break-words rounded-xl bg-[#1f1f29] px-3.5 py-2.5 text-sm leading-[22px]">{message.content}</p>
-      <span className="text-xs text-dim">{formatTime(message.created_at, timezone)}</span>
+    <div className="group flex items-end justify-end gap-2.5">
+      <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{when(message.created_at, timezone)}</span>
+      <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
     </div>
   );
 }
 
-function AssistantMessage({ message, timezone, live, notices, loadStep }: { message: Message; timezone: string | undefined; live: boolean; notices: string[]; loadStep: LoadStep }) {
+function Thinking() {
+  const { t } = useTranslation('assistant');
+  return (
+    <p role="status" className="m-0 flex h-[22px] items-center gap-2 text-[13px] text-dim">
+      <span className="flex items-center gap-1 text-accent-fg" aria-hidden>
+        <span className="chat-dot" />
+        <span className="chat-dot" />
+        <span className="chat-dot" />
+      </span>
+      {t('message.thinking')}
+    </p>
+  );
+}
+
+/** Failed, stopped or cut short: what happened, and a retry when this is the reply that can be retried. */
+function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void }) {
+  const { t } = useTranslation('assistant');
+  let tone: string;
+  let icon;
+  let text: string;
+  if (message.status === 'failed') {
+    tone = 'text-bad-text';
+    icon = <CircleAlert size={14} className="shrink-0 text-bad" aria-hidden />;
+    text = t('message.failed', { error: message.error || t('message.unknown') });
+  } else if (message.status === 'limit') {
+    tone = 'text-warn';
+    icon = <TriangleAlert size={14} className="shrink-0" aria-hidden />;
+    text = message.notice || t('message.limit');
+  } else {
+    tone = 'text-muted';
+    icon = <CircleStop size={14} className="shrink-0 text-dim" aria-hidden />;
+    text = t('message.stopped');
+  }
+  return (
+    <div role={message.status === 'failed' ? 'alert' : undefined} className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] leading-5 ${tone}`}>
+      {icon}
+      <span className="min-w-0">{text}</span>
+      {onRetry && (
+        <Button size="sm" variant="ghost" onClick={onRetry} className="-my-1 h-7 px-2">
+          <RotateCcw size={13} aria-hidden />
+          {t('message.retry')}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: string[]; loadStep: LoadStep; onRetry?: () => void }) {
+  const { t } = useTranslation('assistant');
   const steps = message.steps ?? [];
-  const hasText = steps.some(step => step.kind === 'model' && step.text.trim() !== '');
+  const top = steps.filter(step => (step.parent_step_id ?? null) === null && !(step.kind === 'model' && step.text.trim() === ''));
+  const last = top[top.length - 1];
+  const streaming = live && message.status === 'streaming';
+  // Between calls and before the first word the model is working out of sight; say so quietly.
+  const waiting = streaming && (!last || (last.kind !== 'model' && last.status !== 'running'));
+  const writing = streaming && last?.kind === 'model';
   return (
     <div className="flex flex-col gap-3">
-      {steps.length > 0 ? <Steps steps={steps} parent={null} loadStep={loadStep} /> : message.content !== '' && message.status !== 'streaming' && <MarkdownView body={message.content} />}
-      {live && message.status === 'streaming' && !hasText && steps.length === 0 && <p role="status" className="m-0 text-[13px] text-dim">正在思考…</p>}
+      {steps.length > 0 ? (
+        <Steps steps={steps} parent={null} loadStep={loadStep} writing={writing} />
+      ) : (
+        message.content !== '' && message.status !== 'streaming' && <MarkdownView body={message.content} />
+      )}
+      {waiting && <Thinking />}
       {notices.map((notice, index) => (
-        <p key={index} className="m-0 text-xs text-dim">{notice}</p>
-      ))}
-      {message.status === 'failed' && (
-        <p role="alert" className="m-0 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">
-          回答未完成：{message.error || '未知原因'}
+        <p key={index} className="ui-reveal m-0 text-xs text-dim">
+          {notice}
         </p>
-      )}
-      {message.status === 'limit' && (
-        <p className="m-0 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{message.notice || '已达调用上限，回答可能不完整'}</p>
-      )}
-      {message.status === 'stopped' && <p className="m-0 text-xs text-dim">已停止</p>}
-      {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">回复已中断</p>}
+      ))}
+      {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
+      {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">{t('message.interrupted')}</p>}
       {message.status !== 'streaming' && (
         <span className="text-xs text-dim">
           {message.model_name && `${message.model_name} · `}
-          {formatTime(message.created_at, timezone)}
+          {when(message.created_at, timezone)}
         </span>
       )}
     </div>
   );
 }
 
-/** The conversation, oldest first. `liveId` is the assistant message still being streamed, if any. */
+/**
+ * The conversation, oldest first. `liveId` is the assistant message still being streamed, if any;
+ * messages newer than `enterAfter` (and the one being sent) rise in, the history does not.
+ */
 export function MessageList({
   messages,
   liveId,
   notices,
   loadStep,
   earlier,
+  enterAfter,
+  retryId,
+  onRetry,
 }: {
-  messages: Message[];
+  messages: ShownMessage[];
   liveId: number | null;
   notices: string[];
   loadStep: LoadStep;
   /** Given when older messages exist: shows the button at the top. */
   earlier?: { loading: boolean; error: string | null; onLoad: () => void };
+  enterAfter: number;
+  /** The reply that can be retried now, if any. */
+  retryId: number | null;
+  onRetry: () => void;
 }) {
+  const { t } = useTranslation('assistant');
   const timezone = useTimezone();
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-6">
       {earlier && (
         <div className="flex flex-col items-center gap-1">
-          <Button size="sm" disabled={earlier.loading} onClick={earlier.onLoad}>{earlier.loading ? '正在加载…' : '加载更早的消息'}</Button>
-          {earlier.error && <p role="alert" className="m-0 text-xs text-bad">加载失败：{earlier.error}</p>}
+          <Button size="sm" variant="ghost" disabled={earlier.loading} onClick={earlier.onLoad}>
+            {earlier.loading ? t('page.earlierLoading') : t('page.earlier')}
+          </Button>
+          {earlier.error && <p role="alert" className="m-0 text-xs text-bad">{t('page.earlierFailed', { error: earlier.error })}</p>}
         </div>
       )}
-      {messages.map(message =>
-        message.role === 'user' ? (
-          <UserMessage key={message.id} message={message} timezone={timezone} />
-        ) : (
-          <AssistantMessage key={message.id} message={message} timezone={timezone} live={message.id === liveId} notices={message.id === liveId ? notices : []} loadStep={loadStep} />
-        ),
-      )}
+      {messages.map(message => {
+        const enter = message.id < 0 || message.id > enterAfter ? 'chat-enter' : '';
+        return (
+          <div key={message.key ?? message.id} className={enter}>
+            {message.role === 'user' ? (
+              <UserMessage message={message} timezone={timezone} />
+            ) : (
+              <AssistantMessage
+                message={message}
+                timezone={timezone}
+                live={message.id === liveId}
+                notices={message.id === liveId ? notices : []}
+                loadStep={loadStep}
+                onRetry={message.id === retryId ? onRetry : undefined}
+              />
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -3,6 +3,7 @@
   "categories": "Settings categories",
   "sections": {
     "account": "Account",
+    "models": "Models",
     "about": "About"
   },
   "about": {
