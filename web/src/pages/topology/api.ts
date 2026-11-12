@@ -267,8 +267,9 @@ export function useDeleteNode() {
   });
 }
 
-export function useSnmpProfiles() {
-  return useQuery({ queryKey: snmpKey, queryFn: () => api<{ items: SnmpProfile[] | null; total: number }>('/topology/snmp-profiles') });
+/** Admins only: the server refuses everyone else, so the list is not even asked for then. */
+export function useSnmpProfiles(enabled: boolean) {
+  return useQuery({ queryKey: snmpKey, queryFn: () => api<{ items: SnmpProfile[] | null; total: number }>('/topology/snmp-profiles'), enabled });
 }
 
 export function useSaveSnmpProfile(id: number | null) {

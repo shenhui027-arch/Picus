@@ -13,8 +13,7 @@
     "unmanaged_other": "{{count}} 台未納管裝置",
     "rescan": "重新掃描",
     "scanning": "正在掃描",
-    "newNode": "新建節點",
-    "operatorOnly": "只有運維和管理員可以這樣做"
+    "newNode": "新增節點"
   },
   "filter": {
     "application": "業務系統",
@@ -39,9 +38,9 @@
     "retry": "重試",
     "refreshFailed": "重新整理失敗，顯示的是上一次讀到的拓撲",
     "emptyTitle": "還沒有發現任何節點",
-    "emptyHelp": "服務接入呼叫鏈、主機裝上 Edge、交換機配置 SNMP 後，節點會自動出現。",
+    "emptyHelp": "服務接入呼叫鏈、主機裝上 Edge、交換機設定 SNMP 後，節點會自動出現。",
     "emptyEdgeLink": "接入機器",
-    "emptySnmpLink": "配置 SNMP",
+    "emptySnmpLink": "設定 SNMP",
     "noMatchTitle": "沒有符合條件的節點",
     "showAll": "看全部"
   },
@@ -171,7 +170,7 @@
     "connects_in": "網路連線"
   },
   "source": {
-    "manual": "手工錄入",
+    "manual": "手動新增",
     "traces": "呼叫鏈",
     "devices": "裝置資訊",
     "edge": "{{reporter}} 的 Edge",
@@ -198,7 +197,7 @@
     "gone": "這個節點已經不存在",
     "deselect": "取消選擇",
     "stale": "已過期",
-    "manual": "手工錄入",
+    "manual": "手動新增",
     "ownedBy": "屬於 {{name}}",
     "impact": "影響面",
     "impactLoading": "正在計算影響面",
@@ -267,7 +266,7 @@
     "help": "滾輪縮放 · 拖動平移 · 按住 Shift 拖動框選 · 點層名摺疊"
   },
   "help": {
-    "impact": "沿依賴、呼叫、部署關係向上找：它不可用時，誰會跟著出問題。網路裝置隻影響直連的主機，不在交換機之間傳遞，所以只有直連主機的交換機才有影響面。",
+    "impact": "沿依賴、呼叫、部署關係向上找：它不可用時，誰會跟著出問題。網路裝置僅影響直連的主機，不在交換機之間傳遞，所以只有直連主機的交換機才有影響面。",
     "relations": "每條關係由誰發現、最後一次看到是什麼時候。長時間沒再看到的關係會標為已過期。",
     "unmanaged": "被別的裝置看到（如 LLDP 鄰居、ARP 表），但還沒裝 Edge、也沒有 SNMP 輪詢的機器。"
   },
@@ -280,7 +279,7 @@
     "stale": "已過期"
   },
   "newNode": {
-    "title": "新建節點",
+    "title": "新增節點",
     "kind": "類型",
     "name": "名稱",
     "subtype": "子類型（可選）",
@@ -307,7 +306,7 @@
   "runError": {
     "edge_outdated": "Edge 版本過舊，不支援拓撲採集",
     "edge_busy": "Edge 正忙或請求超時",
-    "device_offline": "裝置不線上",
+    "device_offline": "裝置離線",
     "device_missing": "執行的 Edge 已被移除",
     "upstream_unreachable": "資料來源連不上",
     "no_responders": "沒有任何裝置應答 SNMP",
@@ -321,22 +320,22 @@
     "neighbor_unidentified_device": "{{device}} 有 {{count}} 個 {{protocol}} 鄰居認不出是誰",
     "table_missing": "{{device}} 的{{table}}讀不到",
     "table_truncated": "{{device}} 的{{table}}太長，只讀了一部分",
-    "probe_summary": "探測了 {{probed}} 個地址，{{responders}} 個應答",
+    "probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
     "walk_failed": "{{address}} 讀取失敗",
     "walk_skipped": "{{address}} 這輪沒讀（{{reason}}），保留上次的結果",
-    "probe_truncated": "目標展開後超過 {{limit}} 個地址，只探測了前 {{limit}} 個",
+    "probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
     "targets_invalid": "這些目標無法解析：{{targets}}",
     "identity_conflict": "{{alias_type}} {{alias_value}} 同時出現在 {{node}} 和 {{kept}} 上，兩台沒有合併，這個地址歸 {{kept}}",
     "ambiguous_service": "有 {{count}} 個同名服務 {{name}}，而呼叫關係指標缺少名稱空間 / 環境標籤，這些呼叫沒有畫出來"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
-    "device_offline": "裝置不線上"
+    "device_offline": "裝置離線"
   },
   "aliasType": {
     "mac": "MAC",
     "ip": "IP",
-    "hostname": "主機名"
+    "hostname": "主機名稱"
   },
   "section": {
     "listeners": "監聽埠",
@@ -353,7 +352,7 @@
   },
   "table": {
     "interfaces": "介面表",
-    "addresses": "地址表",
+    "addresses": "位址表",
     "lldp": "LLDP 表",
     "cdp": "CDP 表",
     "bridge": "橋埠表",
@@ -362,17 +361,17 @@
   },
   "settings": {
     "title": "網路發現",
-    "about": "拓撲由呼叫鏈、Edge 和 SNMP 自動發現。交換機、路由器裝不了 Edge，在這裡配置 SNMP 後由指定的 Edge 去輪詢。",
-    "add": "新建 SNMP 配置",
+    "about": "拓撲由呼叫鏈、Edge 和 SNMP 自動發現。交換機、路由器裝不了 Edge，在這裡設定 SNMP 後由指定的 Edge 去輪詢。",
+    "add": "新增 SNMP 設定",
     "status": "發現狀態",
     "statusLoading": "正在讀取發現狀態",
     "statusFailed": "發現狀態讀取失敗",
     "retry": "重試",
     "profiles": "SNMP 輪詢",
-    "readOnly": "只有管理員可以修改",
-    "loading": "正在讀取 SNMP 配置",
-    "failed": "SNMP 配置讀取失敗",
-    "emptyTitle": "還沒有 SNMP 配置",
+    "adminOnly": "只有管理員可以檢視和修改 SNMP 設定",
+    "loading": "正在讀取 SNMP 設定",
+    "failed": "SNMP 設定讀取失敗",
+    "emptyTitle": "還沒有 SNMP 設定",
     "colName": "名稱",
     "colEdge": "執行的 Edge",
     "colTargets": "目標",
@@ -387,12 +386,12 @@
     "disabled": "停用",
     "edit": "編輯",
     "delete": "刪除",
-    "deleteTitle": "刪除 SNMP 配置「{{name}}」？",
+    "deleteTitle": "刪除 SNMP 設定「{{name}}」？",
     "deleteConfirm": "刪除後不能恢復，它發現的裝置會在一段時間後標為過期。",
     "confirmDelete": "刪除",
     "cancel": "取消",
-    "formNew": "新建 SNMP 配置",
-    "formEdit": "編輯 SNMP 配置：{{name}}",
+    "formNew": "新增 SNMP 設定",
+    "formEdit": "編輯 SNMP 設定：{{name}}",
     "name": "名稱",
     "edge": "執行的 Edge",
     "edgeHelp": "由這台機器上的 Edge 去輪詢目標，它要能訪問到目標的 UDP 161 埠。",

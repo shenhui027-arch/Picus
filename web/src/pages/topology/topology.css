@@ -12,15 +12,10 @@
   --xy-minimap-background-color: var(--color-panel);
   --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
   --xy-minimap-mask-stroke-color: var(--color-line-strong);
-  --xy-attribution-background-color: transparent;
   /* The Shift-drag selection box. */
   --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
   --xy-selection-border: 1px dashed var(--color-accent-fg);
   font-family: var(--font-sans);
-}
-
-.picus-topo .react-flow__attribution a {
-  color: var(--color-dim);
 }
 
 /* Containment keeps the minimap's repaint (it changes on every pan step) from spreading to the
@@ -74,6 +69,11 @@
 .topo-ring-warn { --topo-ring: var(--color-warn); }
 .topo-rest-stale { --topo-rest: 0.55; }
 .topo-rest-offline { --topo-rest: 0.6; filter: grayscale(1); }
+
+/* Fades with the node when it leaves or arrives during a relayout. */
+.topo-underlay {
+  transition: opacity var(--motion-base) var(--ease-smooth);
+}
 
 /* The stacked card behind a collapsed layer's summary. */
 .topo-stack {
