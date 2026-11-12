@@ -1,0 +1,227 @@
+package edgeproto
+
+import "time"
+
+// Topology discovery rides on request / response: the server asks, the Edge answers. Nothing
+// here is pushed by the Edge, and the Edge keeps no state between calls.
+//
+//	topology.observe   no params          -> HostObservation   what this machine sees of its own network
+//	snmp.probe         SNMPProbeParams    -> SNMPProbeResult   which of the given addresses answer SNMP
+//	snmp.walk          SNMPWalkParams     -> SNMPDevice        the tables of one SNMP device
+//
+// SNMP credentials travel in the request and are used for that call only: the Edge never stores
+// or logs them. Every answer is capped so that one frame stays well under the tunnel's read limit;
+// a list that was cut says so in Truncated.
+const (
+	MethodTopologyObserve = "topology.observe"
+	MethodSNMPProbe       = "snmp.probe"
+	MethodSNMPWalk        = "snmp.walk"
+)
+
+// Reason codes in HostObservation.Missing. The last three are followed by ": " and the original
+// error text (which may be absent); the console words the code, the text is passed through as is.
+const (
+	MissingUnsupportedOS = "unsupported_os"
+	MissingLLDPNotFound  = "lldpd_not_found"
+	MissingCommandFailed = "command_failed"
+	MissingReadFailed    = "read_failed"
+	MissingParseFailed   = "parse_failed"
+)
+
+// Caps on what one answer carries.
+const (
+	MaxListeners      = 1000
+	MaxConnections    = 2000
+	MaxARPEntries     = 4000
+	MaxProbeAddresses = 1024 // addresses one snmp.probe call expands to (a /22)
+	MaxFDBEntries     = 4096
+)
+
+// HostObservation is what one machine sees of its own network at one moment.
+//
+// A section the Edge could not read is nil and named in Missing with the reason; an empty,
+// non-nil list means it was read and there is nothing. Missing data stays missing.
+type HostObservation struct {
+	At          time.Time      `json:"at"`
+	Listeners   []Listener     `json:"listeners"`
+	Connections []Connection   `json:"connections"`
+	ARP         []ARPEntry     `json:"arp"`
+	LLDP        []LLDPNeighbor `json:"lldp"`
+	// Missing maps a section ("listeners", "connections", "arp", "lldp") to why it is absent: a
+	// Missing* code, or "<code>: <original error text>" for the codes that carry one.
+	Missing map[string]string `json:"missing,omitempty"`
+	// Truncated maps a section to how many entries were dropped by its cap.
+	Truncated map[string]int `json:"truncated,omitempty"`
+}
+
+// Listener is a socket accepting connections. PID is 0 and Process empty when the Edge may not
+// see the owner (it runs unprivileged and the socket belongs to another user).
+type Listener struct {
+	Protocol string `json:"protocol"` // "tcp" or "udp"
+	Address  string `json:"address"`  // bound IP; "0.0.0.0" or "::" for every interface
+	Port     uint16 `json:"port"`
+	PID      int32  `json:"pid"`
+	Process  string `json:"process"`
+}
+
+// Connection is the established TCP connections to one peer, folded: outbound ones by peer
+// address, peer port and local process; inbound ones by the local listening port and peer address.
+// Connections between two loopback addresses are left out.
+type Connection struct {
+	Inbound    bool   `json:"inbound"`     // the peer connected to one of this machine's listeners
+	LocalPort  uint16 `json:"local_port"`  // the listening port when Inbound, else 0
+	RemoteAddr string `json:"remote_addr"` // peer IP
+	RemotePort uint16 `json:"remote_port"` // the peer's port when outbound, else 0
+	PID        int32  `json:"pid"`
+	Process    string `json:"process"`
+	Count      int    `json:"count"` // how many connections were folded into this entry
+}
+
+// ARPEntry is one resolved neighbor from the kernel's neighbor table.
+type ARPEntry struct {
+	IP        string `json:"ip"`
+	MAC       string `json:"mac"` // lower case, colon separated
+	Interface string `json:"interface"`
+}
+
+// LLDPNeighbor is what the device at the other end of a cable announced about itself.
+type LLDPNeighbor struct {
+	LocalInterface string `json:"local_interface"`
+	// ChassisIDType and PortIDType are the LLDP subtype names: "mac", "ifname", "ifalias", "ip",
+	// "local", "chassis", "port", "agent" or "" when unknown. A "mac" id is lower case, colon separated.
+	ChassisID           string   `json:"chassis_id"`
+	ChassisIDType       string   `json:"chassis_id_type"`
+	PortID              string   `json:"port_id"`
+	PortIDType          string   `json:"port_id_type"`
+	PortDescription     string   `json:"port_description"`
+	SystemName          string   `json:"system_name"`
+	SystemDescription   string   `json:"system_description"`
+	ManagementAddresses []string `json:"management_addresses"`
+}
+
+// SNMPCredential is how to authenticate to a device. Version is "2c" (Community) or "3".
+type SNMPCredential struct {
+	Version      string `json:"version"`
+	Community    string `json:"community,omitempty"`
+	Username     string `json:"username,omitempty"`
+	AuthProtocol string `json:"auth_protocol,omitempty"` // "", "MD5", "SHA", "SHA224", "SHA256", "SHA384", "SHA512"
+	AuthPassword string `json:"auth_password,omitempty"`
+	PrivProtocol string `json:"priv_protocol,omitempty"` // "", "DES", "AES", "AES192", "AES256"
+	PrivPassword string `json:"priv_password,omitempty"`
+}
+
+// SNMPProbeParams asks which addresses answer. A target is an IP, "ip:port", a host name, or a
+// CIDR block; blocks expand to at most MaxProbeAddresses addresses over all targets.
+type SNMPProbeParams struct {
+	Targets       []string       `json:"targets"`
+	Credential    SNMPCredential `json:"credential"`
+	TimeoutMillis int            `json:"timeout_millis"` // per address; 0 means the Edge's default
+}
+
+type SNMPProbeResult struct {
+	Responders []SNMPResponder `json:"responders"`
+	Probed     int             `json:"probed"`    // addresses tried
+	Truncated  bool            `json:"truncated"` // the targets expanded past MaxProbeAddresses
+	// Invalid lists targets that could not be parsed, each with the reason.
+	Invalid map[string]string `json:"invalid,omitempty"`
+}
+
+type SNMPResponder struct {
+	Address string `json:"address"` // "ip:port", ready for SNMPWalkParams
+	SysName string `json:"sys_name"`
+}
+
+type SNMPWalkParams struct {
+	Address       string         `json:"address"` // "ip:port" or "host:port"
+	Credential    SNMPCredential `json:"credential"`
+	TimeoutMillis int            `json:"timeout_millis"` // per request; 0 means the Edge's default
+}
+
+// SNMPDevice is the raw tables of one device, already decoded but not interpreted: turning them
+// into nodes and links is the server's job. A table the device does not implement is an empty
+// list; a table that failed (timeout, error) is nil and named in Missing.
+type SNMPDevice struct {
+	Address     string `json:"address"`
+	SysName     string `json:"sys_name"`
+	SysDescr    string `json:"sys_descr"`
+	SysObjectID string `json:"sys_object_id"`
+	SysServices *int   `json:"sys_services"` // nil when the device does not report it
+
+	Interfaces []SNMPInterface `json:"interfaces"` // ifTable + ifXTable
+	Addresses  []SNMPAddress   `json:"addresses"`  // ipAddrTable
+
+	// LLDP-MIB. LLDPChassisID is the device's own chassis id; when its subtype is a MAC address
+	// it is lower case, colon separated.
+	LLDPChassisID string             `json:"lldp_chassis_id"`
+	LLDPPorts     []SNMPLLDPPort     `json:"lldp_ports"`     // lldpLocPortTable
+	LLDPNeighbors []SNMPLLDPNeighbor `json:"lldp_neighbors"` // lldpRemTable + lldpRemManAddrTable
+	CDPNeighbors  []SNMPCDPNeighbor  `json:"cdp_neighbors"`  // cdpCacheTable
+
+	BridgePorts  []SNMPBridgePort `json:"bridge_ports"` // dot1dBasePortIfIndex
+	FDB          []SNMPFDBEntry   `json:"fdb"`          // dot1qTpFdbTable, else dot1dTpFdbTable
+	FDBTruncated bool             `json:"fdb_truncated"`
+	ARP          []SNMPARPEntry   `json:"arp"` // ipNetToMediaTable
+
+	// Missing maps a table ("interfaces", "addresses", "lldp", "cdp", "bridge", "fdb", "arp") to why it failed.
+	Missing map[string]string `json:"missing,omitempty"`
+}
+
+type SNMPInterface struct {
+	Index     int    `json:"index"` // ifIndex
+	Name      string `json:"name"`  // ifName, e.g. "Gi0/1"; may be empty on old devices
+	Descr     string `json:"descr"` // ifDescr
+	Alias     string `json:"alias"` // ifAlias, the operator's description of the port
+	Type      int    `json:"type"`  // ifType
+	MAC       string `json:"mac"`   // ifPhysAddress, lower case, colon separated; empty when none
+	OperUp    *bool  `json:"oper_up"`
+	SpeedMbps *int64 `json:"speed_mbps"`
+}
+
+type SNMPAddress struct {
+	IP      string `json:"ip"`
+	IfIndex int    `json:"if_index"`
+}
+
+type SNMPLLDPPort struct {
+	PortNum    int    `json:"port_num"` // lldpLocPortNum
+	PortID     string `json:"port_id"`
+	PortIDType string `json:"port_id_type"` // as in LLDPNeighbor
+	PortDescr  string `json:"port_descr"`
+}
+
+type SNMPLLDPNeighbor struct {
+	LocalPortNum        int      `json:"local_port_num"` // lldpRemLocalPortNum
+	ChassisID           string   `json:"chassis_id"`
+	ChassisIDType       string   `json:"chassis_id_type"`
+	PortID              string   `json:"port_id"`
+	PortIDType          string   `json:"port_id_type"`
+	PortDescr           string   `json:"port_descr"`
+	SysName             string   `json:"sys_name"`
+	SysDescr            string   `json:"sys_descr"`
+	ManagementAddresses []string `json:"management_addresses"`
+}
+
+type SNMPCDPNeighbor struct {
+	IfIndex    int    `json:"if_index"`    // cdpCacheIfIndex
+	DeviceID   string `json:"device_id"`   // usually the neighbor's host name
+	DevicePort string `json:"device_port"` // the neighbor's port
+	Platform   string `json:"platform"`
+	Address    string `json:"address"` // the neighbor's IP, empty when not an IPv4 / IPv6 address
+}
+
+type SNMPBridgePort struct {
+	Port    int `json:"port"` // dot1dBasePort
+	IfIndex int `json:"if_index"`
+}
+
+type SNMPFDBEntry struct {
+	MAC  string `json:"mac"`
+	Port int    `json:"port"` // bridge port number, see SNMPBridgePort
+	VLAN int    `json:"vlan"` // 0 when read from the VLAN-unaware table
+}
+
+type SNMPARPEntry struct {
+	IP      string `json:"ip"`
+	MAC     string `json:"mac"`
+	IfIndex int    `json:"if_index"`
+}

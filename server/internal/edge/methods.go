@@ -1,0 +1,72 @@
+package edge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"picus/internal/edge/snmp"
+	"picus/internal/edgeproto"
+)
+
+// Upper bounds for one request, so a dead device or a huge block cannot hold a slot forever. The
+// server has its own, shorter deadline; these only protect the Edge.
+const (
+	probeDeadline = 2 * time.Minute
+	walkDeadline  = 3 * time.Minute
+)
+
+// DefaultMethods is the table of requests an Edge answers. Every method is read-only, and none
+// takes a program name or command line from the server.
+func DefaultMethods() map[string]Method {
+	return map[string]Method{
+		edgeproto.MethodPing: func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil },
+		// topology.observe takes no params at all: what to look at is not the server's choice.
+		edgeproto.MethodTopologyObserve: func(ctx context.Context, _ json.RawMessage) (any, error) {
+			return CollectTopology(ctx), nil
+		},
+		edgeproto.MethodSNMPProbe: snmpProbe,
+		edgeproto.MethodSNMPWalk:  snmpWalk,
+	}
+}
+
+func decodeParams(raw json.RawMessage, into any) error {
+	if len(raw) == 0 {
+		return errors.New("缺少请求参数")
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		// The decoder's message can quote input; say only that the shape is wrong.
+		return errors.New("请求参数格式不对")
+	}
+	return nil
+}
+
+func snmpProbe(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p edgeproto.SNMPProbeParams
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, probeDeadline)
+	defer cancel()
+	res, err := snmp.Probe(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("SNMP 探测失败：%w", err)
+	}
+	return res, nil
+}
+
+func snmpWalk(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p edgeproto.SNMPWalkParams
+	if err := decodeParams(raw, &p); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, walkDeadline)
+	defer cancel()
+	dev, err := snmp.Walk(ctx, p)
+	if err != nil {
+		return nil, fmt.Errorf("SNMP 读取失败：%w", err)
+	}
+	return dev, nil
+}
