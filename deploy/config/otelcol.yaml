@@ -5,9 +5,33 @@ receivers:
         endpoint: 0.0.0.0:4317
       http:
         endpoint: 0.0.0.0:4318
+  # CPU, memory, load, disk and network of the machine running the stack, read through the /hostfs mount.
+  hostmetrics:
+    collection_interval: 15s
+    root_path: /hostfs
+    scrapers:
+      cpu: {}
+      memory: {}
+      load: {}
+      disk: {}
+      filesystem:
+        # Skip virtual and container filesystems that only add noise series and error logs.
+        exclude_fs_types:
+          match_type: strict
+          fs_types: [autofs, binfmt_misc, bpf, cgroup, cgroup2, configfs, debugfs, devpts, devtmpfs, fusectl, hugetlbfs, iso9660, mqueue, nsfs, overlay, proc, procfs, pstore, rpc_pipefs, securityfs, selinuxfs, squashfs, sysfs, tracefs, tmpfs, 9p, fuse.lxcfs]
+        exclude_mount_points:
+          match_type: regexp
+          # Mount points are reported without the /hostfs prefix, so both spellings are matched.
+          mount_points: ["(/hostfs)?/(proc|sys|dev|run)(/.*)?", "(/hostfs)?/var/lib/(docker|containerd|kubelet)/.*", "(/hostfs)?/etc/.*", "(/hostfs)?/mnt/(wsl|host)(/.*)?", "(/hostfs)?/usr/lib/wsl(/.*)?", "/parent-distro(/.*)?"]
+      network: {}
 
 processors:
   batch: {}
+  # Stamps host.name on host metrics (becomes the host_name label via resource_to_telemetry_conversion).
+  resourcedetection:
+    detectors: [system]
+    system:
+      hostname_sources: [os]
 
 exporters:
   prometheusremotewrite:
@@ -34,6 +58,11 @@ service:
     metrics:
       receivers: [otlp]
       processors: [batch]
+      exporters: [prometheusremotewrite]
+    # Separate pipeline so host metrics get host detection without touching application telemetry.
+    metrics/host:
+      receivers: [hostmetrics]
+      processors: [resourcedetection, batch]
       exporters: [prometheusremotewrite]
     logs:
       receivers: [otlp]

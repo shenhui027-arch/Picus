@@ -19,3 +19,38 @@ storage:
 compactor:
   compaction:
     block_retention: 168h
+
+# Derives RED metrics and the service graph from incoming spans, so the console needs no extra instrumentation.
+metrics_generator:
+  registry:
+    # Marks series produced by Tempo so they are distinguishable from app-emitted metrics.
+    external_labels:
+      source: tempo
+  storage:
+    # Local WAL buffers samples while Prometheus is unreachable.
+    path: /var/tempo/generator/wal
+    remote_write:
+      # Prometheus runs with --web.enable-remote-write-receiver; exemplars link metrics to traces.
+      - url: http://prometheus:9090/api/v1/write
+        send_exemplars: true
+  traces_storage:
+    path: /var/tempo/generator/traces
+  processor:
+    span_metrics:
+      # Adds service_namespace and service_instance_id labels so metrics can be split per deployment and instance.
+      dimensions:
+        - service.namespace
+        - service.instance.id
+    service_graphs:
+      # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
+      peer_attributes:
+        - peer.service
+        - db.name
+        - db.system
+      enable_virtual_node_label: true
+
+overrides:
+  defaults:
+    metrics_generator:
+      # Without this the generator is idle; overrides decide which processors run per tenant.
+      processors: [service-graphs, span-metrics]
