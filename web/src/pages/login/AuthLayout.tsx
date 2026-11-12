@@ -20,7 +20,8 @@ export function AuthLayout({ children }: { children: ReactNode }) {
           <div className="flex w-full items-center gap-2.5 text-lg font-semibold text-white max-[899px]:max-w-[380px]">
             <PicusMark size={28} />Picus
           </div>
-          <main className="flex w-full flex-1 flex-col justify-center py-6 max-[899px]:max-w-[380px]">{children}</main>
+          {/* Anchored from the top, so a message appearing in the form moves only what is below it. */}
+          <main className="flex w-full flex-1 flex-col pb-6 pt-[clamp(40px,13vh,104px)] max-[899px]:max-w-[380px]">{children}</main>
           <footer className="flex min-h-8 w-full items-center max-[899px]:max-w-[380px]">
             {info.data && <span className="font-mono text-xs text-dim">{info.data.version}</span>}
             <span className="-mr-2.5 ml-auto"><LanguageSwitcher /></span>
