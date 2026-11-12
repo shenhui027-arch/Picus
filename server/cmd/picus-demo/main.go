@@ -1,6 +1,8 @@
 // Command picus-demo simulates a handful of services calling each other and sends their traces and logs over
 // OTLP gRPC, so the monitoring pages have something to show. No real work or sleeping happens: span timestamps are
 // computed, which lets a single goroutine produce a lot of data.
+//
+// `picus-demo snmp` instead plays a small simulated network (two switches) over SNMP, for the topology page.
 package main
 
 import (
@@ -18,6 +20,16 @@ import (
 
 func main() {
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	run := run
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "snmp":
+			run = runSNMP
+		default:
+			log.Error("picus-demo: unknown command", "command", os.Args[1], "usage", "picus-demo [snmp]")
+			os.Exit(2)
+		}
+	}
 	if err := run(log); err != nil {
 		log.Error("picus-demo stopped", "error", err)
 		os.Exit(1)

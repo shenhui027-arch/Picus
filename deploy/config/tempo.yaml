@@ -38,11 +38,17 @@ metrics_generator:
   processor:
     span_metrics:
       # Adds service_namespace and service_instance_id labels so metrics can be split per deployment and instance.
+      # host_name tells which machine an instance runs on, so the topology page can draw service -> host.
       dimensions:
         - service.namespace
         - service.instance.id
         - deployment.environment
+        - host.name
     service_graphs:
+      # Puts the database kind on the edge metrics (db_system label of traces_service_graph_request_total),
+      # so the topology page can name a middleware node "mysql" rather than just "database".
+      dimensions:
+        - db.system
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
         - peer.service
