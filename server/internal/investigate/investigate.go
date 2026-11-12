@@ -62,6 +62,11 @@ type Module struct {
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
+
+	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
 }
 
 // New registers the investigation job, so it must run before the queue starts. api is an
@@ -71,8 +76,21 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(),
 	}
-	addWorker(queue, m)
+	m.ctx, m.cancel = context.WithCancel(context.Background())
+	jobs.AddWorker(queue, worker{m: m})
 	return m
+}
+
+// Stop ends the investigations in flight: each is recorded as failed because the server stopped,
+// with the evidence it had gathered, and can be started again by a person.
+func (m *Module) Stop(ctx context.Context) {
+	m.cancel()
+	done := make(chan struct{})
+	go func() { m.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // SetLocation sets the time zone in which the incident's times are written for the model (the
@@ -172,9 +190,10 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 	return nil
 }
 
-// work carries out the job of one report. A job that finds every slot taken leaves its report
-// queued and ends: when a running investigation ends it queues the oldest waiting report again.
-func (m *Module) work(ctx context.Context, reportID int64) {
+// start carries out the job of one report: it claims the report and sets its investigation going.
+// A job that finds every slot taken leaves its report queued and ends: when a running
+// investigation ends it queues the oldest waiting report again.
+func (m *Module) start(ctx context.Context, reportID int64) {
 	if !m.acquire(ctx) {
 		return
 	}
@@ -186,9 +205,15 @@ func (m *Module) work(ctx context.Context, reportID int64) {
 		m.release()
 		return
 	}
-	m.investigate(ctx, reportID, incidentID)
-	m.release()
-	m.queueNext(ctx)
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		m.investigate(m.ctx, reportID, incidentID)
+		m.release()
+		if m.ctx.Err() == nil { // not while stopping: what is still queued is queued again at startup
+			m.queueNext(m.ctx)
+		}
+	}()
 }
 
 func (m *Module) acquire(ctx context.Context) bool {
