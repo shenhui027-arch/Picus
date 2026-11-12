@@ -11,6 +11,7 @@ export const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   '/metrics': lazy(() => import('../pages/telemetry/MetricsPage').then(module => ({ default: module.MetricsPage }))),
   '/logs': lazy(() => import('../pages/telemetry/LogsPage').then(module => ({ default: module.LogsPage }))),
   '/traces': lazy(() => import('../pages/telemetry/TracesPage').then(module => ({ default: module.TracesPage }))),
+  '/devices': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
   '/settings/*': lazy(() => import('../pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage }))),
 };
 

@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/store"
 	"picus/internal/telemetry"
@@ -52,6 +53,7 @@ func run(log *slog.Logger) error {
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		telemetry.New(cfg, log),
+		devices.New(pool, authService, cfg.EdgeDir, log),
 	}
 	server := &http.Server{
 		Addr:              cfg.Listen,

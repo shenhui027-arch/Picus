@@ -12,5 +12,6 @@ export interface SettingsSection {
  * own section (data sources, models, Edge enrollment, notification channels, users, ...).
  */
 export const settingsSections: SettingsSection[] = [
+  { path: 'edge', label: 'Edge 代理', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
   { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
 ];
