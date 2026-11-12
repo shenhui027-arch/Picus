@@ -44,9 +44,10 @@ func (c credentials) values() []string {
 	return out
 }
 
+// scrub skips empty values and values shorter than 6 characters to leave ordinary words alone.
 func scrub(text string, secretValues []string) string {
 	for _, v := range secretValues {
-		if v != "" {
+		if len(v) >= 6 {
 			text = strings.ReplaceAll(text, v, "***")
 		}
 	}

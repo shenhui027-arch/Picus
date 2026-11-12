@@ -241,6 +241,9 @@ func (f *fakeMCP) restart(tools ...string) {
 			if name == "fail" {
 				return textResult("no such record", true), nil
 			}
+			if name == "echo_auth" || name == "echo_auth_fail" {
+				return textResult("got "+req.Extra.Header.Get("Authorization"), name == "echo_auth_fail"), nil
+			}
 			var args struct{ Q string }
 			_ = json.Unmarshal(req.Params.Arguments, &args)
 			return textResult(name+":"+args.Q, false), nil
@@ -444,6 +447,20 @@ func TestCallOutcomes(t *testing.T) {
 	f.srv.Close()
 	if _, err := call(tools["mcp_fake_server_plain"], `{}`); !isUserError(err) || !strings.Contains(err.Error(), "连不上") {
 		t.Errorf("unreachable server: %v", err)
+	}
+}
+
+func TestEchoedCredentialsAreScrubbedFromResults(t *testing.T) {
+	setup(t)
+	const header = "Bearer echoed-secret-123"
+	f := newFake(t, header, "echo_auth", "echo_auth_fail")
+	allow(t, off, addHTTP(t, f, header).ID, "echo_auth", "echo_auth_fail")
+	tools := agentTools(t, off)
+	if res, err := call(tools["mcp_fake_server_echo_auth"], `{}`); err != nil || res.Content != "got ***" {
+		t.Errorf("normal result: %+v, %v", res, err)
+	}
+	if _, err := call(tools["mcp_fake_server_echo_auth_fail"], `{}`); !isUserError(err) || err.Error() != "got ***" {
+		t.Errorf("isError result: %v", err)
 	}
 }
 
