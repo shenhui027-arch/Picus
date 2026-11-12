@@ -14,6 +14,9 @@ services:
       PICUS_SITE_NAME: ${PICUS_SITE_NAME:-默认站点}
       PICUS_SITE_TIMEZONE: ${PICUS_SITE_TIMEZONE:-Asia/Shanghai}
       PICUS_ADMIN_PASSWORD: ${PICUS_ADMIN_PASSWORD:-}
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
+      PICUS_SECRET_KEY: ${PICUS_SECRET_KEY:-}
+      PICUS_PUBLIC_URL: ${PICUS_PUBLIC_URL:-}
       PICUS_PROMETHEUS_URL: http://prometheus:9090
       PICUS_LOKI_URL: http://loki:3100
       PICUS_TEMPO_URL: http://tempo:3200
@@ -53,6 +56,7 @@ services:
       - --web.enable-remote-write-receiver
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
 
   alertmanager:
@@ -64,6 +68,10 @@ services:
     volumes:
       - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
+    configs:
+      - source: picus_webhook_token
+        target: /etc/alertmanager/picus_webhook_token
+        mode: 0444
 
   loki:
     image: grafana/loki:3.4.2
@@ -116,6 +124,11 @@ services:
       - ./config/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/picus.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
+
+# The shared secret Alertmanager sends to picus, rendered into a file so it never sits in alertmanager.yml.
+configs:
+  picus_webhook_token:
+    content: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
 
 volumes:
   picus-data:

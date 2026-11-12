@@ -1,0 +1,46 @@
+# Alerts about the platform itself. Every rule carries a `service` label naming the component, which
+# picus shows on the incident; Alertmanager groups by [alertname, service, instance].
+groups:
+  - name: picus-platform
+    rules:
+      - alert: PlatformComponentDown
+        expr: up{job=~"prometheus|alertmanager|loki|tempo|otel-collector"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          service: '{{ $labels.job }}'
+        annotations:
+          summary: '平台组件 {{ $labels.job }} 不可用'
+          description: '{{ $labels.job }}（{{ $labels.instance }}）已连续 1 分钟无法抓取指标，当前 up = {{ $value }}。'
+
+      - alert: AlertmanagerNotificationsFailing
+        expr: increase(alertmanager_notifications_failed_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: alertmanager
+        annotations:
+          summary: 'Alertmanager 向 {{ $labels.integration }} 发送通知失败'
+          description: '过去 10 分钟发送失败 {{ $value | printf "%.0f" }} 次。告警可能没有送达啄木鸟，请检查 PICUS_ALERT_WEBHOOK_TOKEN 与 picus 服务状态。'
+
+      - alert: PrometheusRuleEvaluationFailing
+        expr: increase(prometheus_rule_evaluation_failures_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          service: prometheus
+        annotations:
+          summary: 'Prometheus 规则求值失败'
+          description: '过去 10 分钟规则求值失败 {{ $value | printf "%.0f" }} 次，部分告警可能不会触发。'
+
+      - alert: PrometheusNotificationsFailing
+        expr: |
+          increase(prometheus_notifications_errors_total[10m]) > 0
+          or increase(prometheus_notifications_dropped_total[10m]) > 0
+        for: 5m
+        labels:
+          severity: critical
+          service: prometheus
+        annotations:
+          summary: 'Prometheus 向 Alertmanager 发送告警出错或被丢弃'
+          description: '过去 10 分钟出错或丢弃的告警通知数为 {{ $value | printf "%.0f" }}，新告警可能无法到达 Alertmanager。'
