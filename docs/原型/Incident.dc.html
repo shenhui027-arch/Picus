@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>事件详情与 AI 调查</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 900px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="incident" hint-size="232px,900px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<header style="padding: 16px 28px 0; background: #121218; border-bottom: 1px solid #26262F; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px">
+<a href="Main.dc.html" style="display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: #A1A1AE; font-size: 13px; text-decoration: none"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"></path></svg>事件</a>
+<h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">订单服务 5xx 错误率升高</h1>
+<span style="padding: 0 6px; border-radius: 4px; background: #DC2626; color: #FFFFFF; font-size: 12px; font-weight: 600; line-height: 20px">P1</span>
+<span style="color: #A1A1AE; font-size: 13px">02:14 开始 · 持续 27 分钟 · 负责人 王磊</span>
+<span style="margin-left: auto; display: flex; gap: 8px">
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; font: 500 13px/20px inherit; cursor: pointer">通知相关人</button>
+<button type="button" style="min-height: 44px; padding: 0 14px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; font: 500 13px/20px inherit; cursor: pointer">标记已恢复</button>
+</span>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 14px; border: 1px solid #3B2F73; border-radius: 8px; background: #171327">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18l-1.8-5.4-5.7-1.8L10.2 9 12 3.5Z"></path></svg>
+<p style="margin: 0; flex: 1 1 420px; min-width: 0; font-size: 16px; line-height: 24px; font-weight: 600">mysql-order-01 磁盘 I/O 饱和，慢查询堆积，拖垮了 order-api 的连接池</p>
+<span style="color: #C4B5FD; font-size: 12px; font-weight: 600; line-height: 18px">AI 根因候选 · 依据 4 项 · 缺口 1 项</span>
+<button type="button" style="min-height: 44px; padding: 0 16px; border: 0; border-radius: 6px; background: #6D4AFF; color: #FFFFFF; font: 600 13px/20px inherit; cursor: pointer">确认根因</button>
+<button type="button" style="min-height: 44px; padding: 0 8px; border: 0; background: transparent; color: #C4B5FD; font: 500 13px/20px inherit; cursor: pointer">不是这个原因</button>
+</div>
+<nav aria-label="事件视图" style="display: flex; gap: 4px; font-size: 14px">
+<a href="#" aria-current="page" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid #A78BFA; color: #ECECF1; font-weight: 600; text-decoration: none">调查</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid transparent; color: #A1A1AE; text-decoration: none">时间线</a>
+<a href="Topology.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid transparent; color: #A1A1AE; text-decoration: none">影响面</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid transparent; color: #A1A1AE; text-decoration: none">处置与验证</a>
+<a href="#" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; border-bottom: 2px solid transparent; color: #A1A1AE; text-decoration: none">复盘</a>
+</nav>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 28px 28px">
+<section aria-label="调查过程" style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">AI 是怎么查到的 · 5 步，用时 1 分 48 秒</h2>
+<ol style="margin: 0; padding: 0; list-style: none; border: 1px solid #26262F; border-radius: 8px; background: #121218">
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: #1C1C24; color: #A1A1AE; font: 600 12px/24px 'JetBrains Mono',monospace; text-align: center">1</span>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600">告警：order-api 的 5xx 比例 12.4%，阈值 2%</p><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">从 02:14 起持续超过阈值，同时 P99 延迟从 180ms 升到 4.2s。</p></div>
+</li>
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; border-top: 1px solid #1C1C24">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: #1C1C24; color: #A1A1AE; font: 600 12px/24px 'JetBrains Mono',monospace; text-align: center">2</span>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600">沿拓扑往下查：order-api 的 3 个依赖里，只有 mysql-order-01 异常</p>
+<p style="margin: 6px 0 0; display: flex; flex-wrap: wrap; gap: 6px; font: 500 12px/22px 'JetBrains Mono',monospace"><span style="padding: 0 8px; border: 1px solid #26262F; border-radius: 4px; background: #0B0B0F">redis-cart 正常</span><span style="padding: 0 8px; border: 1px solid #26262F; border-radius: 4px; background: #0B0B0F">kafka-orders 正常</span><span style="padding: 0 8px; border: 1px solid #7F1D1D; border-radius: 4px; background: #2A1215; color: #FCA5A5">mysql-order-01 连接数 498/500</span></p></div>
+</li>
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; border-top: 1px solid #1C1C24">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: #1C1C24; color: #A1A1AE; font: 600 12px/24px 'JetBrains Mono',monospace; text-align: center">3</span>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600">指标：db-host-07 磁盘等待 380ms（平时 6ms），iowait 61%</p>
+<div style="margin-top: 8px; display: flex; align-items: flex-end; gap: 12px"><svg role="img" aria-label="磁盘等待时间在 02:09 之后陡升" width="260" height="48" viewBox="0 0 260 48" fill="none"><path d="M0 44h260" stroke="#26262F"></path><path d="M0 42 30 42 60 41 90 42 110 41 124 30 140 14 160 8 190 6 220 7 260 5" stroke="#F87171" stroke-width="2" stroke-linejoin="round"></path><path d="M112 0v44" stroke="#A1A1AE" stroke-dasharray="3 3"></path></svg><span style="color: #A1A1AE; font-size: 12px; line-height: 18px">虚线：02:05 发布</span><a href="#" style="margin-left: auto; font-size: 13px">在监控里打开</a></div></div>
+</li>
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; border-top: 1px solid #1C1C24">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: #1C1C24; color: #A1A1AE; font: 600 12px/24px 'JetBrains Mono',monospace; text-align: center">4</span>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600">日志：5 分钟内 1,284 条慢查询，集中在同一条语句</p>
+<pre style="margin: 8px 0 0; padding: 10px 12px; border-radius: 6px; background: #08080B; color: #D4D4DC; font: 400 12px/18px 'JetBrains Mono',monospace; overflow-x: auto"># Query_time: 11.42  Rows_examined: 8204115
+SELECT sku_id, SUM(qty) FROM order_items
+WHERE created_at &gt; '2026-11-11' GROUP BY sku_id;</pre></div>
+</li>
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; border-top: 1px solid #1C1C24">
+<span aria-hidden="true" style="width: 24px; height: 24px; border-radius: 50%; background: #1C1C24; color: #A1A1AE; font: 600 12px/24px 'JetBrains Mono',monospace; text-align: center">5</span>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600">变更：02:05 发布的 order-api v2.31.0 新增了这条按 SKU 汇总的查询</p><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">代码位置 <span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">order-api/report/sku_summary.go:48</span>，order_items 上没有 created_at 的索引。</p></div>
+</li>
+<li style="display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 0 12px; padding: 14px 16px; border-top: 1px solid #1C1C24; background: #2A1F0A; border-radius: 0 0 8px 8px">
+<svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"></circle><path d="M12 8v5M12 16v.2"></path></svg>
+<div style="min-width: 0"><p style="margin: 0; font-weight: 600; color: #FCD34D">还缺一项：没有拿到这条语句的执行计划</p><p style="margin: 2px 0 0; color: #FCD34D; font-size: 13px; line-height: 20px">需要对 mysql-order-01 的只读查询授权。<a href="#" style="color: #FCD34D; font-weight: 600">申请授权后补查</a></p></div>
+</li>
+</ol>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 48px; box-sizing: border-box; padding: 0 8px 0 14px; border: 1px solid #34343F; border-radius: 8px; background: #121218">
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">继续追问</span>
+<input type="text" placeholder="继续追问，或补充你知道的线索…" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: #ECECF1">
+<button type="button" style="min-height: 36px; padding: 0 14px; border: 0; border-radius: 6px; background: #6D4AFF; color: #FFFFFF; font: 600 13px/20px inherit; cursor: pointer">发送</button>
+</label>
+</section>
+
+<aside aria-label="影响与下一步" style="flex: 1 1 320px; max-width: 100%; display: flex; flex-direction: column; gap: 16px">
+<section style="display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218">
+<h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">影响面</h2>
+<p style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">3 个服务，约 12% 的下单请求失败</p>
+<ul style="margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 20px">
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid #1C1C24"><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">order-api</span><span style="color: #F87171; font-weight: 500">5xx 12.4%</span></li>
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid #1C1C24"><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">checkout-web</span><span style="color: #FBBF24; font-weight: 500">下单超时增多</span></li>
+<li style="display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid #1C1C24"><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">report-job</span><span style="color: #FBBF24; font-weight: 500">任务积压 41 个</span></li>
+</ul>
+<a href="Topology.dc.html" style="font-size: 13px; font-weight: 600">在拓扑上看影响面</a>
+</section>
+<section style="display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218">
+<h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">建议的下一步</h2>
+<div style="display: flex; flex-direction: column; gap: 6px"><p style="margin: 0; font-weight: 600">先止血：回滚 order-api 至 v2.30.2</p><p style="margin: 0; color: #A1A1AE; font-size: 13px; line-height: 20px">在 k8s-prod 执行 1 条命令，影响 6 个 Pod，预计 2 分钟。需要一人审批。</p><button type="button" style="align-self: flex-start; min-height: 44px; padding: 0 14px; border: 1px solid #A78BFA; border-radius: 6px; background: #121218; color: #C4B5FD; font: 600 13px/20px inherit; cursor: pointer">查看命令并发起审批</button></div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding-top: 10px; border-top: 1px solid #1C1C24"><p style="margin: 0; font-weight: 600">再根治：给 order_items 加 (created_at, sku_id) 索引</p><p style="margin: 0; color: #A1A1AE; font-size: 13px; line-height: 20px">表有 820 万行，建议在低峰期在线加索引。</p><a href="#" style="font-size: 13px; font-weight: 600">生成变更工单</a></div>
+</section>
+<section style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218">
+<h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">知识库里的相似情况</h2>
+<a href="#" style="font-weight: 600">订单库慢查询导致下单超时</a>
+<p style="margin: 0; color: #A1A1AE; font-size: 13px; line-height: 20px">8 月 17 日 · 当时的处置：回滚后补索引，恢复用时 14 分钟。</p>
+<a href="#" style="font-weight: 600">Runbook：MySQL 连接数打满</a>
+<p style="margin: 0; color: #A1A1AE; font-size: 13px; line-height: 20px">数据库组维护 · 上次复核 10 月 20 日。</p>
+</section>
+</aside>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>总览</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 900px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="overview" hint-size="232px,900px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 20px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px">
+<h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">总览</h1>
+<span style="color: #A1A1AE; font-size: 13px">11 月 12 日 02:41 · 最近 1 小时</span>
+<label style="margin-left: auto; flex: 0 1 460px; display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 0 12px; border: 1px solid #34343F; border-radius: 6px; background: #121218">
+<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18l-1.8-5.4-5.7-1.8L10.2 9 12 3.5Z"></path></svg>
+<span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">问 RootOps</span>
+<input type="text" placeholder="问 RootOps：订单服务为什么变慢了？" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; color: #ECECF1">
+<span style="padding: 0 6px; border: 1px solid #26262F; border-radius: 4px; color: #8B8B99; font: 500 11px/18px 'JetBrains Mono',monospace">Ctrl K</span>
+</label>
+</header>
+
+<section aria-label="需要你处理" style="display: flex; flex-direction: column; gap: 10px">
+<h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">需要你处理</h2>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px">
+<a href="Incident.dc.html" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #7F1D1D; border-radius: 8px; background: #121218; color: #ECECF1; text-decoration: none">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px"><span style="padding: 0 6px; border-radius: 4px; background: #DC2626; color: #FFFFFF; font-weight: 600">P1</span><span style="color: #F87171; font-weight: 600">根因待确认</span><span style="margin-left: auto; color: #A1A1AE">持续 27 分钟</span></span>
+<span style="font-size: 16px; line-height: 24px; font-weight: 600">订单服务 5xx 错误率升高</span>
+<span style="color: #A1A1AE; font-size: 13px; line-height: 20px">AI 判断：mysql-order-01 磁盘 I/O 饱和，慢查询拖垮 order-api 连接池。影响 3 个服务。</span>
+<span style="color: #A78BFA; font-size: 13px; font-weight: 600">查看调查并确认根因</span>
+</a>
+<a href="Incident.dc.html" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218; color: #ECECF1; text-decoration: none">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px"><span style="padding: 0 6px; border-radius: 4px; background: #2A1F0A; color: #FBBF24; font-weight: 600">P3</span><span style="color: #60A5FA; font-weight: 600">AI 调查中</span><span style="margin-left: auto; color: #A1A1AE">持续 6 分钟</span></span>
+<span style="font-size: 16px; line-height: 24px; font-weight: 600">sw-access-11 上联口丢包</span>
+<span style="color: #A1A1AE; font-size: 13px; line-height: 20px">已核对两端接口计数，正在比对光功率。下挂 8 台主机，暂无业务告警。</span>
+<span style="color: #A78BFA; font-size: 13px; font-weight: 600">查看进展</span>
+</a>
+<a href="#" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218; color: #ECECF1; text-decoration: none">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px"><span style="padding: 0 6px; border-radius: 4px; background: #1E1936; color: #C4B5FD; font-weight: 600">审批</span><span style="color: #A1A1AE">王磊 申请 · 4 分钟前</span></span>
+<span style="font-size: 16px; line-height: 24px; font-weight: 600">回滚 order-api 至 v2.30.2</span>
+<span style="color: #A1A1AE; font-size: 13px; line-height: 20px">在 k8s-prod 集群执行 1 条命令，影响 6 个 Pod。来自「订单服务 5xx」事件的建议。</span>
+<span style="color: #A78BFA; font-size: 13px; font-weight: 600">查看命令并审批</span>
+</a>
+</div>
+</section>
+
+<div style="display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 20px">
+<section aria-label="资产健康" style="display: flex; flex-direction: column; gap: 10px; min-width: 0">
+<div style="display: flex; align-items: baseline; gap: 12px"><h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">资产健康</h2><a href="Resources.dc.html" style="margin-left: auto; font-size: 13px">全部资源</a></div>
+<div style="border: 1px solid #26262F; border-radius: 8px; background: #121218; overflow-x: auto">
+<table style="width: 100%; min-width: 520px; border-collapse: collapse; font-size: 13px; line-height: 20px">
+<thead><tr style="color: #A1A1AE; text-align: left; font-size: 12px"><th style="padding: 10px 16px; font-weight: 500">类型</th><th style="padding: 10px 8px; font-weight: 500; text-align: right">总数</th><th style="padding: 10px 16px; font-weight: 500; width: 46%">状态分布</th><th style="padding: 10px 16px; font-weight: 500">异常</th></tr></thead>
+<tbody>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">主机</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">42</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 93%; background: #22C55E"></span><span style="width: 5%; background: #F59E0B"></span><span style="width: 2%; background: #DC2626"></span></span></td><td style="padding: 10px 16px"><a href="Resources.dc.html">db-host-07</a> 磁盘 I/O 高，另 2 台警告</td></tr>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">容器</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">318</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 98%; background: #22C55E"></span><span style="width: 2%; background: #DC2626"></span></span></td><td style="padding: 10px 16px">order-api 6 个 Pod 反复重启</td></tr>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">Kubernetes 集群</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">2</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 100%; background: #22C55E"></span></span></td><td style="padding: 10px 16px; color: #A1A1AE">无</td></tr>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">网络设备</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">16</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 94%; background: #22C55E"></span><span style="width: 6%; background: #F59E0B"></span></span></td><td style="padding: 10px 16px">sw-access-11 上联口丢包 0.8%</td></tr>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">数据库与中间件</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">9</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 89%; background: #22C55E"></span><span style="width: 11%; background: #DC2626"></span></span></td><td style="padding: 10px 16px"><a href="Topology.dc.html">mysql-order-01</a> 连接数 498 / 500</td></tr>
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px; font-weight: 500">服务</td><td style="padding: 10px 8px; text-align: right; font-variant-numeric: tabular-nums">27</td><td style="padding: 10px 16px"><span style="display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #1C1C24"><span style="width: 89%; background: #22C55E"></span><span style="width: 7%; background: #F59E0B"></span><span style="width: 4%; background: #DC2626"></span></span></td><td style="padding: 10px 16px">order-api 故障，checkout-web、report-job 受影响</td></tr>
+</tbody>
+</table>
+</div>
+<p style="margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; color: #A1A1AE; font-size: 12px; line-height: 18px"><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 2px; background: #22C55E"></span>正常</span><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 2px; background: #F59E0B"></span>警告</span><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 8px; height: 8px; border-radius: 2px; background: #DC2626"></span>故障</span><span>1 台主机的 Edge 离线 12 分钟：build-runner-02</span></p>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 20px; min-width: 0">
+<section aria-label="值班摘要" style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #3B2F73; border-radius: 8px; background: #171327">
+<div style="display: flex; align-items: center; gap: 8px"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18l-1.8-5.4-5.7-1.8L10.2 9 12 3.5Z"></path></svg><h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #C4B5FD">AI 值班摘要 · 过去 12 小时</h2></div>
+<p style="margin: 0; font-size: 14px; line-height: 22px">夜间共 14 条告警，归并为 3 个事件，其中 1 个已自动关闭（证书续期后恢复）。目前最要紧的是订单服务：02:05 的发布引入了一条未走索引的查询，订单库磁盘被打满。建议先回滚，再补索引。</p>
+<a href="Incident.dc.html" style="font-size: 13px; font-weight: 600">看这次调查的依据</a>
+</section>
+<section aria-label="最近变更" style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: baseline"><h2 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">最近变更</h2><a href="#" style="margin-left: auto; font-size: 13px">全部变更</a></div>
+<ul style="margin: 0; padding: 0; list-style: none; border: 1px solid #26262F; border-radius: 8px; background: #121218; font-size: 13px; line-height: 20px">
+<li style="display: flex; gap: 12px; padding: 10px 16px"><span style="flex: 0 0 44px; color: #A1A1AE; font-variant-numeric: tabular-nums">02:05</span><span style="flex: 1; min-width: 0"><span style="font-weight: 500">order-api 发布 v2.31.0</span><span style="display: block; color: #A1A1AE">k8s-prod · 张敏 · <span style="color: #F87171; font-weight: 500">9 分钟后出现告警</span></span></span></li>
+<li style="display: flex; gap: 12px; padding: 10px 16px; border-top: 1px solid #1C1C24"><span style="flex: 0 0 44px; color: #A1A1AE; font-variant-numeric: tabular-nums">00:30</span><span style="flex: 1; min-width: 0"><span style="font-weight: 500">gateway 证书自动续期</span><span style="display: block; color: #A1A1AE">nginx-ingress · 定时任务</span></span></li>
+<li style="display: flex; gap: 12px; padding: 10px 16px; border-top: 1px solid #1C1C24"><span style="flex: 0 0 44px; color: #A1A1AE; font-variant-numeric: tabular-nums">昨天</span><span style="flex: 1; min-width: 0"><span style="font-weight: 500">sw-core-02 配置变更</span><span style="display: block; color: #A1A1AE">新增 VLAN 214 · 李强</span></span></li>
+</ul>
+</section>
+</div>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

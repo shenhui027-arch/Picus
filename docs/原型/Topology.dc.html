@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>拓扑与影响面</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 900px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="topology" hint-size="232px,900px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px">
+<h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">拓扑</h1>
+<div role="group" aria-label="视图" style="display: flex; border: 1px solid #34343F; border-radius: 6px; background: #121218; overflow: hidden; font-size: 13px">
+<button type="button" aria-pressed="true" style="min-height: 44px; padding: 0 14px; border: 0; background: #6D4AFF; color: #FFFFFF; font: 600 13px/20px inherit; cursor: pointer">服务依赖</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 14px; border: 0; border-left: 1px solid #34343F; background: #121218; color: #ECECF1; font: 500 13px/20px inherit; cursor: pointer">基础设施</button>
+<button type="button" aria-pressed="false" style="min-height: 44px; padding: 0 14px; border: 0; border-left: 1px solid #34343F; background: #121218; color: #ECECF1; font: 500 13px/20px inherit; cursor: pointer">网络</button>
+</div>
+<label style="display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px"><input type="checkbox" checked style="width: 16px; height: 16px; accent-color: #6D4AFF">只看与当前事件有关的</label>
+<span style="margin-left: auto; color: #A1A1AE; font-size: 13px">自动识别，2 分钟前更新 · 显示 11 个节点，共 412 个</span>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; gap: 16px">
+<section aria-label="拓扑图" style="flex: 999 1 560px; min-width: 0; border: 1px solid #26262F; border-radius: 8px; background: #121218; overflow: auto">
+<div style="position: relative; width: 888px; height: 600px">
+<span style="position: absolute; left: 24px; top: 20px; width: 150px; color: #A1A1AE; font-size: 12px; font-weight: 600">入口</span>
+<span style="position: absolute; left: 254px; top: 20px; width: 150px; color: #A1A1AE; font-size: 12px; font-weight: 600">服务</span>
+<span style="position: absolute; left: 484px; top: 20px; width: 150px; color: #A1A1AE; font-size: 12px; font-weight: 600">数据与中间件</span>
+<span style="position: absolute; left: 714px; top: 20px; width: 150px; color: #A1A1AE; font-size: 12px; font-weight: 600">主机</span>
+
+<svg aria-hidden="true" style="position: absolute; left: 174px; top: 156px; width: 80px; height: 164px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,162 C40,162 40,2 80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 174px; top: 316px; width: 80px; height: 4px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 L80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 174px; top: 316px; width: 80px; height: 164px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 C40,2 40,162 80,162"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 126px; width: 80px; height: 34px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,32 C40,32 40,2 80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 156px; width: 80px; height: 104px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 C40,2 40,102 80,102"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 256px; width: 80px; height: 64px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,62 C40,62 40,2 80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 316px; width: 80px; height: 74px; overflow: visible" fill="none" stroke="#F87171" stroke-width="2.5"><path d="M0,2 C40,2 40,72 80,72"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 316px; width: 80px; height: 204px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 C40,2 40,202 80,202"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 386px; width: 80px; height: 94px; overflow: visible" fill="none" stroke="#F59E0B" stroke-width="2"><path d="M0,92 C40,92 40,2 80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 404px; top: 476px; width: 80px; height: 44px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 C40,2 40,42 80,42"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 634px; top: 186px; width: 80px; height: 74px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,72 C40,72 40,2 80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 634px; top: 386px; width: 80px; height: 4px; overflow: visible" fill="none" stroke="#F87171" stroke-width="2.5"><path d="M0,2 L80,2"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 634px; top: 516px; width: 80px; height: 34px; overflow: visible" fill="none" stroke="#3F3F4D" stroke-width="1.5"><path d="M0,2 C40,2 40,32 80,32"></path></svg>
+<svg aria-hidden="true" style="position: absolute; left: 327px; top: 186px; width: 4px; height: 104px; overflow: visible" fill="none" stroke="#F59E0B" stroke-width="2"><path d="M2,0 L2,104"></path></svg>
+
+<button type="button" style="position: absolute; left: 24px; top: 290px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">入口网关</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">nginx-ingress</span></button>
+
+<button type="button" style="position: absolute; left: 254px; top: 130px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid #F59E0B; border-radius: 6px; background: #2A1F0A; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #FBBF24; font-size: 11px; line-height: 16px; font-weight: 600">受影响 · 下单超时</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">checkout-web</span></button>
+<button type="button" style="position: absolute; left: 254px; top: 290px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid #F87171; border-radius: 6px; background: #2A1215; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #FCA5A5; font-size: 11px; line-height: 16px; font-weight: 600">故障 · 5xx 12.4%</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">order-api</span></button>
+<button type="button" style="position: absolute; left: 254px; top: 450px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid #F59E0B; border-radius: 6px; background: #2A1F0A; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #FBBF24; font-size: 11px; line-height: 16px; font-weight: 600">受影响 · 任务积压</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">report-job</span></button>
+
+<button type="button" style="position: absolute; left: 484px; top: 100px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px dashed #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">外部依赖</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">payment-gw</span></button>
+<button type="button" style="position: absolute; left: 484px; top: 230px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">Redis</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">redis-cart</span></button>
+<button type="button" aria-pressed="true" style="position: absolute; left: 484px; top: 360px; width: 150px; height: 56px; box-sizing: border-box; padding: 5px 9px; border: 2px solid #F87171; border-radius: 6px; background: #DC2626; color: #FFFFFF; text-align: left; font: inherit; cursor: pointer; box-shadow: 0 0 0 4px #7F1D1D"><span style="display: block; font-size: 11px; line-height: 16px; font-weight: 600">根因候选 · MySQL</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">mysql-order-01</span></button>
+<button type="button" style="position: absolute; left: 484px; top: 490px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">Kafka</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">kafka-orders</span></button>
+
+<button type="button" style="position: absolute; left: 714px; top: 160px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">K8s 节点</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">k8s-node-03</span></button>
+<button type="button" style="position: absolute; left: 714px; top: 360px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1.5px solid #F87171; border-radius: 6px; background: #2A1215; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #FCA5A5; font-size: 11px; line-height: 16px; font-weight: 600">故障 · 磁盘等待 380ms</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">db-host-07</span></button>
+<button type="button" style="position: absolute; left: 714px; top: 520px; width: 150px; height: 56px; box-sizing: border-box; padding: 6px 10px; border: 1px solid #34343F; border-radius: 6px; background: #121218; color: #ECECF1; text-align: left; font: inherit; cursor: pointer"><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px">K8s 节点</span><span style="display: block; font: 500 13px/20px 'JetBrains Mono',monospace">k8s-node-05</span></button>
+</div>
+</section>
+
+<aside aria-label="所选节点" style="flex: 1 1 280px; max-width: 100%; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 16px; border: 1px solid #26262F; border-radius: 8px; background: #121218">
+<div style="display: flex; flex-direction: column; gap: 4px">
+<span style="color: #FCA5A5; font-size: 12px; font-weight: 600; line-height: 18px">根因候选 · MySQL 8.4 · 主库</span>
+<h2 style="margin: 0; font: 600 16px/24px 'JetBrains Mono',monospace">mysql-order-01</h2>
+<span style="color: #A1A1AE; font-size: 13px; line-height: 20px">运行在 db-host-07 · 10.20.4.17:3306</span>
+</div>
+<dl style="margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+<div style="padding: 8px 10px; border-radius: 6px; background: #2A1215"><dt style="color: #FCA5A5; font-size: 11px; line-height: 16px">连接数</dt><dd style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums">498<span style="font-size: 12px; font-weight: 400; color: #A1A1AE"> / 500</span></dd></div>
+<div style="padding: 8px 10px; border-radius: 6px; background: #2A1215"><dt style="color: #FCA5A5; font-size: 11px; line-height: 16px">慢查询</dt><dd style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums">257<span style="font-size: 12px; font-weight: 400; color: #A1A1AE"> / 分</span></dd></div>
+<div style="padding: 8px 10px; border-radius: 6px; background: #0B0B0F"><dt style="color: #A1A1AE; font-size: 11px; line-height: 16px">QPS</dt><dd style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums">1,930</dd></div>
+</dl>
+<div style="display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid #1C1C24">
+<h3 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">如果它不可用，会影响</h3>
+<p style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">3 个服务、1 个入口</p>
+<ul style="margin: 0; padding: 0; list-style: none; font-size: 13px; line-height: 20px">
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0"><span><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">order-api</span> · 直接依赖</span><span style="color: #F87171; font-weight: 500">已故障</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0"><span><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">report-job</span> · 直接依赖</span><span style="color: #FBBF24; font-weight: 500">已受影响</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0"><span><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">checkout-web</span> · 经 order-api</span><span style="color: #FBBF24; font-weight: 500">已受影响</span></li>
+<li style="display: flex; justify-content: space-between; gap: 8px; padding: 5px 0"><span><span style="font-family: 'JetBrains Mono',monospace; font-size: 12px">nginx-ingress</span> · 2 跳</span><span style="color: #A1A1AE">暂未受影响</span></li>
+</ul>
+</div>
+<div style="display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 1px solid #1C1C24">
+<h3 style="margin: 0; font-size: 13px; line-height: 20px; font-weight: 600; color: #A1A1AE">这些关系是怎么发现的</h3>
+<p style="margin: 0; color: #A1A1AE; font-size: 13px; line-height: 20px">调用关系来自调用链；运行位置来自 db-host-07 上的 Edge，2 分钟前上报。</p>
+</div>
+<div style="margin-top: auto; display: flex; flex-wrap: wrap; gap: 8px">
+<a href="Incident.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 6px; background: #6D4AFF; color: #FFFFFF; font-size: 13px; font-weight: 600; text-decoration: none">查看相关事件</a>
+<a href="Resources.dc.html" style="display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid #34343F; border-radius: 6px; color: #ECECF1; font-size: 13px; font-weight: 500; text-decoration: none">资源详情</a>
+</div>
+</aside>
+</div>
+
+<p style="margin: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; color: #A1A1AE; font-size: 12px; line-height: 18px"><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 18px; height: 3px; background: #DC2626"></span>故障传播路径</span><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 18px; height: 2px; background: #F59E0B"></span>受影响的依赖</span><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 18px; height: 2px; background: #3F3F4D"></span>正常</span><span style="display: inline-flex; align-items: center; gap: 6px"><span aria-hidden="true" style="width: 14px; height: 10px; border: 1px dashed #6B6B7A; border-radius: 2px"></span>外部依赖，不在管理范围内</span></p>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
