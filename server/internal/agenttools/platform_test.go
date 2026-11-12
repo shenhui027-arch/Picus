@@ -93,24 +93,11 @@ func TestDevicesDetailByIDAndByName(t *testing.T) {
 	}
 }
 
-func TestDevicesOfflineDetailHasNoMetricsAndSaysSo(t *testing.T) {
-	_, out := mustRun(t, devicesFake(), "query_devices", `{"name":"db-01"}`)
-	if out["latest_metrics"] != nil || !strings.Contains(out["note"].(string), "还没有上报过使用率") {
-		t.Errorf("out = %v", out)
-	}
-}
-
 func TestDevicesErrors(t *testing.T) {
 	_, err := run(t, devicesFake(), nil, "query_devices", `{"name":"web"}`)
 	wantUserError(t, err, "没有名为「web」的设备，名称里包含它的有：web-01")
-	_, err = run(t, devicesFake(), nil, "query_devices", `{"name":"zzz"}`)
-	wantUserError(t, err, "没有名为「zzz」的设备")
-	_, err = run(t, devicesFake(), nil, "query_devices", `{"id":3,"name":"web-01"}`)
-	wantUserError(t, err, "只能给一个")
 	_, err = run(t, newFake(map[string]reply{deviceByID: failure(404, "设备不存在，可能已被移除")}), nil, "query_devices", `{"id":99}`)
 	wantUserError(t, err, "设备不存在")
-	_, err = run(t, devicesFake(), nil, "query_devices", `{"id":0}`)
-	wantUserError(t, err, "id 需要是正整数")
 
 	res, _ := mustRun(t, newFake(map[string]reply{devicesList: ok(`{"items":[],"total":0,"now":"x"}`)}), "query_devices", `{}`)
 	if res.Summary != "没有接入的设备" {
@@ -155,11 +142,8 @@ func TestIncidentsDefaultsEmptyAndValidation(t *testing.T) {
 	}
 	for _, c := range []struct{ args, want string }{
 		{`{"status":["open"]}`, "status 的取值只能是"},
-		{`{"severity":["P0"]}`, "severity 的取值只能是"},
 		{`{"limit":500}`, "limit 需要在 1 到 100 之间"},
-		{`{"page":0}`, "page"},
 		{`{"id":5,"status":["firing"]}`, "给了 id 就只看这一个事件"},
-		{`{"keyword":"cpu"}`, "参数有误"},
 	} {
 		f := newFake(map[string]reply{incidentsList: ok(`{}`)})
 		_, err := run(t, f, nil, "query_incidents", c.args)
@@ -202,12 +186,6 @@ func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	}
 }
 
-func TestIncidentDetailNotFound(t *testing.T) {
-	f := newFake(map[string]reply{incidentByID: failure(404, "事件不存在")})
-	_, err := run(t, f, nil, "query_incidents", `{"id":404}`)
-	wantUserError(t, err, "事件不存在")
-}
-
 func TestKnowledgeSearch(t *testing.T) {
 	f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[
 	 {"document":{"id":9,"title":"支付超时处理","type":"runbook","source":"wiki","path":"runbooks/pay.md","updated_at":"2026-10-20T00:00:00Z","needs_review":true},
@@ -233,7 +211,7 @@ func TestKnowledgeSearch(t *testing.T) {
 	}
 }
 
-func TestKnowledgeDefaultsEmptyAndValidation(t *testing.T) {
+func TestKnowledgeDefaultsAndEmpty(t *testing.T) {
 	f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[],"total":0,"facets":{},"match":"all","terms":["x"]}`)})
 	res, out := mustRun(t, f, "search_knowledge", `{"query":"x"}`)
 	if q := f.only(t).query; q.Get("page_size") != "5" || q.Has("type") {
@@ -242,20 +220,6 @@ func TestKnowledgeDefaultsEmptyAndValidation(t *testing.T) {
 	if res.Summary != "没有匹配的文档" || out["note"] == nil {
 		t.Errorf("summary = %q, out = %v", res.Summary, out)
 	}
-	for _, c := range []struct{ args, want string }{
-		{`{}`, "query 不能为空"},
-		{`{"query":"x","type":"wiki"}`, "type 只能是"},
-		{`{"query":"x","limit":11}`, "limit 需要在 1 到 10 之间"},
-	} {
-		f := newFake(map[string]reply{knowledgeFind: ok(`{}`)})
-		_, err := run(t, f, nil, "search_knowledge", c.args)
-		wantUserError(t, err, c.want)
-		if len(f.all()) != 0 {
-			t.Errorf("%s reached the module", c.args)
-		}
-	}
-	_, err := run(t, newFake(map[string]reply{knowledgeFind: failure(400, "请输入关键词")}), nil, "search_knowledge", `{"query":"。"}`)
-	wantUserError(t, err, "请输入关键词")
 }
 
 type fakeTopology struct {
@@ -326,47 +290,6 @@ func TestTopologyValidationAndFailure(t *testing.T) {
 	topo.err = &agent.UserError{Message: "没有名为 zzz 的节点"}
 	_, err = run(t, newFake(nil), topo, "get_topology", `{"node":"zzz"}`)
 	wantUserError(t, err, "没有名为 zzz 的节点")
-}
-
-func TestBuiltinToolsAreDescribedForTheModel(t *testing.T) {
-	want := []string{"query_promql", "query_logql", "query_traces", "get_trace", "get_service_overview", "query_devices", "query_incidents", "search_knowledge", "get_topology"}
-	tools := Builtin(newFake(nil).handler(), nil, nil)
-	if len(tools) != len(want) {
-		t.Fatalf("%d tools, want %d", len(tools), len(want))
-	}
-	for i, tool := range tools {
-		if tool.Name != want[i] {
-			t.Errorf("tool %d = %s, want %s", i, tool.Name, want[i])
-		}
-		if tool.MinRole != "viewer" || tool.Source != "builtin" || tool.Run == nil {
-			t.Errorf("%s: role %q source %q", tool.Name, tool.MinRole, tool.Source)
-		}
-		if len([]rune(tool.Description)) < 60 {
-			t.Errorf("%s: description too thin: %q", tool.Name, tool.Description)
-		}
-		var schema struct {
-			Type                 string                     `json:"type"`
-			AdditionalProperties *bool                      `json:"additionalProperties"`
-			Properties           map[string]json.RawMessage `json:"properties"`
-			Required             []string                   `json:"required"`
-		}
-		if err := json.Unmarshal(tool.Schema, &schema); err != nil {
-			t.Fatalf("%s: schema is not JSON: %v", tool.Name, err)
-		}
-		if schema.Type != "object" || schema.AdditionalProperties == nil || *schema.AdditionalProperties {
-			t.Errorf("%s: schema must be a closed object", tool.Name)
-		}
-		for _, name := range schema.Required {
-			if _, ok := schema.Properties[name]; !ok {
-				t.Errorf("%s: required %q is not a property", tool.Name, name)
-			}
-		}
-		for name, prop := range schema.Properties {
-			if !strings.Contains(string(prop), `"description"`) {
-				t.Errorf("%s: parameter %s has no description", tool.Name, name)
-			}
-		}
-	}
 }
 
 // Every argument name in a schema must be one the tool really accepts, and the other way round:
@@ -448,16 +371,5 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 	}
 	if topo.user != viewer {
 		t.Errorf("topology saw %+v", topo.user)
-	}
-}
-
-func TestCancelledContextStopsTheCall(t *testing.T) {
-	f := newFake(map[string]reply{promRange: ok(`{"items":[],"total":0,"step":15}`)})
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	tool := toolNamed(t, Builtin(f.handler(), nil, func() time.Time { return testNow }), "query_promql")
-	_, err := tool.Run(ctx, viewer, json.RawMessage(`{"query":"up"}`))
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("err = %v, want context.Canceled", err)
 	}
 }

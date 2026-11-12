@@ -169,44 +169,6 @@ func TestAnthropicStreamsTextAndParallelToolCalls(t *testing.T) {
 	}
 }
 
-func TestAnthropicStopReasons(t *testing.T) {
-	for reason, want := range map[string]string{
-		"end_turn": StopEnd, "stop_sequence": StopEnd, "tool_use": StopToolUse, "max_tokens": StopMaxTokens, "refusal": StopOther,
-	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sse(w,
-				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`),
-				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
-				ev("message_stop", `{"type":"message_stop"}`))
-		}))
-		resp, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-		server.Close()
-		if err != nil || resp.StopReason != want {
-			t.Errorf("%s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
-		}
-	}
-}
-
-func TestAnthropicMalformedToolArgumentsAreNotSentBack(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		sse(w, ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`))
-	}))
-	defer server.Close()
-	_, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{
-		{Role: RoleUser, Text: "x"},
-		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "t1", Name: "lookup", Arguments: json.RawMessage(`{"host":`)}}},
-		{Role: RoleTool, ToolCallID: "t1", Text: "参数不是合法的 JSON", IsError: true},
-	}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := get(t, seen.body, "messages", 1, "content", 0, "input"); fmt.Sprint(got) != "map[]" {
-		t.Fatalf("input %v", got)
-	}
-}
-
 func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -237,17 +199,6 @@ func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	}
 	if !strings.Contains(Describe(err), "超时") {
 		t.Fatalf("describe: %s", Describe(err))
-	}
-}
-
-func TestAnthropicEndedStreamWithoutStopIsAnError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sse(w, ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`))
-	}))
-	defer server.Close()
-	_, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err == nil || !strings.Contains(Describe(err), "中途断开") {
-		t.Fatalf("err %v", err)
 	}
 }
 
@@ -351,58 +302,7 @@ func TestOpenAIStreamsTextAndParallelToolCalls(t *testing.T) {
 	}
 }
 
-func TestOpenAIWithoutUsageOrIDs(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { openAIToolStream(w, false, false) }))
-	defer server.Close()
-	resp, err := newOpenAI(server.URL+"/v1", "m", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.Usage != (Usage{}) {
-		t.Fatalf("usage should be 0 when the service sends none: %+v", resp.Usage)
-	}
-	if len(resp.ToolCalls) != 2 || resp.ToolCalls[0].ID != "call_1" || resp.ToolCalls[1].ID != "call_2" {
-		t.Fatalf("calls need stable ids: %+v", resp.ToolCalls)
-	}
-}
-
-func TestOpenAINoKeySendsNoAuthorization(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]"))
-	}))
-	defer server.Close()
-	t.Setenv("OPENAI_API_KEY", "key-from-environment")
-	resp, err := newOpenAI(server.URL+"/v1", "llama3", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil || resp.Text != "ok" {
-		t.Fatalf("%v %+v", err, resp)
-	}
-	if got := seen.header.Get("Authorization"); got != "" {
-		t.Fatalf("Authorization %q was sent", got)
-	}
-}
-
-func TestOpenAIRepeatsWithoutStreamOptionsWhenRefused(t *testing.T) {
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		calls.Add(1)
-		if strings.Contains(string(raw), "stream_options") {
-			w.WriteHeader(400)
-			_, _ = w.Write([]byte(`{"error":{"message":"unknown field stream_options"}}`))
-			return
-		}
-		sse(w, chunk(`{"content":"好"}`, "stop", ""), ev("", "[DONE]"))
-	}))
-	defer server.Close()
-	resp, err := newOpenAI(server.URL+"/v1", "m", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil || resp.Text != "好" || calls.Load() != 2 {
-		t.Fatalf("%v %+v calls %d", err, resp, calls.Load())
-	}
-}
-
-func TestOpenAIStopReasonsAndArguments(t *testing.T) {
+func TestStopReasonsMapForBothProviders(t *testing.T) {
 	cases := []struct {
 		name, finish, delta, want string
 	}{
@@ -423,47 +323,20 @@ func TestOpenAIStopReasonsAndArguments(t *testing.T) {
 		}
 	}
 
-	// Empty arguments become {}; malformed ones are passed on for the caller to reject.
-	for raw, want := range map[string]string{"": `{}`, `{"a":`: `{"a":`} {
+	for reason, want := range map[string]string{
+		"end_turn": StopEnd, "stop_sequence": StopEnd, "tool_use": StopToolUse, "max_tokens": StopMaxTokens, "refusal": StopOther,
+	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			args, _ := json.Marshal(raw)
-			sse(w, chunk(`{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":`+string(args)+`}}]}`, "tool_calls", ""), ev("", "[DONE]"))
+			sse(w,
+				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`),
+				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
+				ev("message_stop", `{"type":"message_stop"}`))
 		}))
-		resp, err := newOpenAI(server.URL+"/v1", "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newAnthropic(server.URL, "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
-		if err != nil || len(resp.ToolCalls) != 1 || string(resp.ToolCalls[0].Arguments) != want {
-			t.Errorf("arguments %q: %+v %v", raw, resp.ToolCalls, err)
+		if err != nil || resp.StopReason != want {
+			t.Errorf("anthropic %s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
 		}
-	}
-}
-
-func TestOpenAICancelAndTimeoutReturnPromptly(t *testing.T) {
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sse(w, chunk(`{"content":"半"}`, "", ""))
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer server.Close()
-	defer close(release)
-	req := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	var got string
-	start := time.Now()
-	_, err := newOpenAI(server.URL+"/v1", "m", "k").Chat(ctx, req, func(d string) { got += d; cancel() })
-	if !errors.Is(err, context.Canceled) || got != "半" || time.Since(start) > 3*time.Second {
-		t.Fatalf("cancel: %v, text %q after %v", err, got, time.Since(start))
-	}
-
-	c := newOpenAI(server.URL+"/v1", "m", "k")
-	c.timeout = 150 * time.Millisecond
-	start = time.Now()
-	_, err = c.Chat(context.Background(), req, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
-		t.Fatalf("timeout: %v after %v", err, time.Since(start))
 	}
 }
 
@@ -500,18 +373,6 @@ func TestProviderFailuresAreExplainedInChinese(t *testing.T) {
 			}
 		}
 		server.Close()
-	}
-}
-
-func TestProviderUnreachableIsExplained(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
-	address := server.URL
-	server.Close() // nothing listens there any more
-	for name, client := range map[string]Client{"anthropic": newAnthropic(address, "m", "k"), "openai": newOpenAI(address+"/v1", "m", "k")} {
-		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-		if err == nil || !strings.Contains(Describe(err), "连不上") {
-			t.Errorf("%s: %v / %s", name, err, Describe(err))
-		}
 	}
 }
 

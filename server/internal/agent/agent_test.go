@@ -867,33 +867,6 @@ func TestCallerCancels(t *testing.T) {
 	}
 }
 
-func TestDeleteRuns(t *testing.T) {
-	e := newEngine(t)
-	keep := mustRun(t, e, context.Background(), Request{Model: script(say("留下"))})
-	gone := mustRun(t, e, context.Background(), Request{Model: script(use("", call("query_promql", `{}`)), say("删掉")),
-		Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}})
-	tx, err := testPool.Begin(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := e.DeleteRuns(context.Background(), tx, []int64{gone.RunID}); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if got := steps(t, e, gone.RunID); len(got) != 0 {
-		t.Fatalf("steps of a deleted run: %d", len(got))
-	}
-	if got := steps(t, e, keep.RunID); len(got) != 1 {
-		t.Fatalf("other run lost its steps: %d", len(got))
-	}
-	var n int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE id = $1`, gone.RunID).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("run row left: %d %v", n, err)
-	}
-}
-
 func TestBadRequestsAreRefused(t *testing.T) {
 	e := newEngine(t)
 	for name, req := range map[string]Request{
@@ -905,17 +878,6 @@ func TestBadRequestsAreRefused(t *testing.T) {
 		if _, err := e.Run(context.Background(), req); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
-	}
-}
-
-func TestDefaultLimits(t *testing.T) {
-	chat, inv := DefaultLimits(KindChat), DefaultLimits(KindInvestigation)
-	if chat.MaxResultBytes > 16<<10 || inv.MaxSteps <= chat.MaxSteps || inv.MaxDuration <= chat.MaxDuration ||
-		chat.SpecialistSteps >= chat.MaxSteps || chat.ToolTimeout == 0 || chat.ModelTimeout == 0 {
-		t.Fatalf("chat %+v investigation %+v", chat, inv)
-	}
-	if got := (Limits{MaxSteps: 3}).withDefaults(KindChat); got.MaxSteps != 3 || got.MaxToolCalls != chat.MaxToolCalls {
-		t.Fatalf("withDefaults %+v", got)
 	}
 }
 

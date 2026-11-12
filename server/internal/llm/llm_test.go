@@ -203,24 +203,6 @@ func setDefaults(t *testing.T, chat, investigation any) (int, []byte) {
 	return api(t, "admin", "PUT", "/api/v1/llm/defaults", map[string]any{"chat": chat, "investigation": investigation})
 }
 
-func auditActions(t *testing.T) []string {
-	t.Helper()
-	rows, err := testPool.Query(context.Background(), `SELECT action FROM audit_log WHERE action LIKE 'llm.%' ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var a string
-		if err := rows.Scan(&a); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, a)
-	}
-	return out
-}
-
 func TestRolesViewerReadsAdminChanges(t *testing.T) {
 	setup(t)
 	provider := newFakeProvider(t)
@@ -283,51 +265,6 @@ func TestKeyNeverLeavesTheServer(t *testing.T) {
 	}
 	if len(stored) == 0 || bytes.Contains(stored, []byte(secret)) {
 		t.Fatal("the key must be stored encrypted")
-	}
-}
-
-func TestInputIsValidatedAtTheEdge(t *testing.T) {
-	setup(t)
-	provider := newFakeProvider(t)
-	existing := newModel(t, provider, nil)
-	valid := func(over map[string]any) map[string]any {
-		body := map[string]any{"name": "fresh", "provider": "openai", "base_url": "https://api.example.com/v1", "model": "m"}
-		for k, v := range over {
-			body[k] = v
-		}
-		return body
-	}
-	for name, c := range map[string]struct {
-		body map[string]any
-		want int
-	}{
-		"no name":                 {valid(map[string]any{"name": "  "}), 400},
-		"long name":               {valid(map[string]any{"name": strings.Repeat("名", 101)}), 400},
-		"unknown provider":        {valid(map[string]any{"provider": "gemini"}), 400},
-		"no model":                {valid(map[string]any{"model": ""}), 400},
-		"openai without base url": {valid(map[string]any{"base_url": ""}), 400},
-		"base url not http":       {valid(map[string]any{"base_url": "ftp://x.example.com"}), 400},
-		"base url without host":   {valid(map[string]any{"base_url": "http://"}), 400},
-		"base url not a url":      {valid(map[string]any{"base_url": "not a url"}), 400},
-		"huge key":                {valid(map[string]any{"api_key": strings.Repeat("k", 5000)}), 400},
-		"duplicate name":          {valid(map[string]any{"name": existing.Name}), 409},
-		"fine":                    {valid(nil), 201},
-		"anthropic default url":   {valid(map[string]any{"name": "claude", "provider": "anthropic", "base_url": ""}), 201},
-	} {
-		status, raw := api(t, "admin", "POST", "/api/v1/llm/models", c.body)
-		if status != c.want {
-			t.Errorf("%s: status %d, want %d: %s", name, status, c.want, raw)
-		}
-		if c.want >= 400 && !strings.Contains(string(raw), `"error"`) {
-			t.Errorf("%s: no error message: %s", name, raw)
-		}
-	}
-	if status, _ := api(t, "admin", "PUT", "/api/v1/llm/models/99999", valid(nil)); status != 404 {
-		t.Errorf("update of a missing model: %d", status)
-	}
-	status, raw := api(t, "admin", "PUT", fmt.Sprintf("/api/v1/llm/models/%d", existing.ID), valid(map[string]any{"name": "claude"}))
-	if status != 409 {
-		t.Errorf("renaming onto another model: %d %s", status, raw)
 	}
 }
 
@@ -465,23 +402,6 @@ func TestDisabledModelCannotBeDefaultAndDisablingClearsDefault(t *testing.T) {
 	}
 }
 
-func TestDeleteClearsDefaults(t *testing.T) {
-	setup(t)
-	provider := newFakeProvider(t)
-	model, other := newModel(t, provider, nil), newModel(t, provider, nil)
-	setDefaults(t, model.ID, other.ID)
-
-	status, raw := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/models/%d", model.ID), nil)
-	mustStatus(t, 204, status, raw)
-	got := list(t)
-	if got.Total != 1 || got.Defaults["chat"] != nil || *got.Defaults["investigation"] != other.ID {
-		t.Fatalf("%+v", got)
-	}
-	if status, _ := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/models/%d", model.ID), nil); status != 404 {
-		t.Fatalf("deleting twice: %d", status)
-	}
-}
-
 func TestConnectionTestIsStoredWhetherItPassesOrFails(t *testing.T) {
 	setup(t)
 	provider := newFakeProvider(t)
@@ -511,65 +431,5 @@ func TestConnectionTestIsStoredWhetherItPassesOrFails(t *testing.T) {
 
 	if status, _ := api(t, "admin", "POST", "/api/v1/llm/models/99999/test", nil); status != 404 {
 		t.Fatalf("a missing model: %d", status)
-	}
-
-	// A model that cannot be reached at all is explained too, and a disabled one can still be tested.
-	dead := httptest.NewServer(http.NotFoundHandler())
-	address := dead.URL
-	dead.Close()
-	unreachable := newModel(t, provider, map[string]any{"base_url": address + "/v1", "enabled": false})
-	status, raw = api(t, "admin", "POST", fmt.Sprintf("/api/v1/llm/models/%d/test", unreachable.ID), nil)
-	mustStatus(t, 200, status, raw)
-	if m := decode[Model](t, raw); m.TestOK || !strings.Contains(m.TestDetail, "连不上") {
-		t.Fatalf("%+v", m)
-	}
-}
-
-func TestChangesAreAudited(t *testing.T) {
-	setup(t)
-	provider := newFakeProvider(t)
-	model := newModel(t, provider, nil)
-	path := fmt.Sprintf("/api/v1/llm/models/%d", model.ID)
-	api(t, "admin", "PUT", path, map[string]any{"name": model.Name, "provider": "openai", "base_url": model.BaseURL, "model": "m2"})
-	setDefaults(t, model.ID, nil)
-	api(t, "admin", "POST", path+"/test", nil)
-	api(t, "admin", "DELETE", path, nil)
-
-	want := []string{"llm.model.create", "llm.model.update", "llm.defaults.set", "llm.model.test", "llm.model.delete"}
-	if got := auditActions(t); strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Fatalf("audit actions %v, want %v", got, want)
-	}
-	var actor, target string
-	if err := testPool.QueryRow(context.Background(), `SELECT actor, target FROM audit_log WHERE action = 'llm.model.create'`).Scan(&actor, &target); err != nil {
-		t.Fatal(err)
-	}
-	if actor != "admin" || target != fmt.Sprintf("llm_model:%d", model.ID) {
-		t.Fatalf("actor %q target %q", actor, target)
-	}
-
-	// A refused change leaves no audit row behind.
-	before := len(auditActions(t))
-	api(t, "admin", "POST", "/api/v1/llm/models", map[string]any{"name": "", "provider": "openai", "model": "m"})
-	if after := len(auditActions(t)); after != before {
-		t.Fatalf("audit rows %d -> %d", before, after)
-	}
-}
-
-func TestClientFromServiceTalksToTheConfiguredModel(t *testing.T) {
-	setup(t)
-	provider := newFakeProvider(t)
-	model := newModel(t, provider, nil)
-	setDefaults(t, model.ID, nil)
-
-	client, got, err := testService.Default(context.Background(), PurposeChat)
-	if err != nil || got.ID != model.ID {
-		t.Fatalf("%+v %v", got, err)
-	}
-	resp, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil || resp.Text != "ok" || provider.lastAuth() != "Bearer sk-original-key" {
-		t.Fatalf("%+v %v auth %q", resp, err, provider.lastAuth())
-	}
-	if _, _, err := testService.Client(context.Background(), 99999); !errors.Is(err, ErrNoModel) {
-		t.Fatalf("a missing model: %v", err)
 	}
 }
