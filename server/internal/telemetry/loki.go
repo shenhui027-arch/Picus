@@ -248,9 +248,11 @@ func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	step := max(1, (tr.seconds()+volumeBuckets-1)/volumeBuckets)
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
+	// A point at t counts (t-step, t], so the first evaluation is one step in: starting at the range
+	// start would add a bucket of logs from before the range.
 	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
 		"query": {fmt.Sprintf("sum by (detected_level) (count_over_time((%s)[%ds]))", query, step)},
-		"start": {nanos(tr.start)},
+		"start": {nanos(tr.start.Add(time.Duration(step) * time.Second))},
 		"end":   {nanos(tr.end)},
 		"step":  {strconv.Itoa(step)},
 	})
