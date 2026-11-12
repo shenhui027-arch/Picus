@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The pre-merge gate: secret scan, server vet and tests (against a real PostgreSQL), console type check
-# and build, compose config, alert rule tests.
+# and build, dependency licenses, compose config, alert rule tests.
 # Go runs in a container, so the host only needs Docker, Node and pnpm.
 # Usage: tools/gate.sh
 set -u
@@ -45,6 +45,28 @@ step server/vet go_in_docker 'go vet ./...'
 step server/test go_in_docker 'go test -p 1 ./...'
 step web/install bash -c 'cd web && pnpm install --frozen-lockfile --reporter=silent'
 step web/build bash -c 'cd web && pnpm build'
+
+# What we ship must be releasable under MIT or Apache-2.0 (docs/开发约定.md §1): every third-party
+# module compiled into the two binaries needs a license file that names none of the copyleft or
+# source-available licenses, and every package in the console must be under an allowed one.
+check_licenses() {
+  go_in_docker 'go list -deps -f "{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}" ./cmd/picus ./cmd/picus-edge | sort -u | {
+    bad=0
+    while read -r mod dir; do
+      files=$(find "$dir" -maxdepth 1 -type f \( -iname "licen[cs]e*" -o -iname "copying*" \))
+      if [ -z "$files" ]; then echo "$mod: no license file"; bad=1
+      elif grep -qiE "Mozilla|GNU|Affero|Eclipse|Server Side|Business Source" $files; then echo "$mod: license not allowed"; bad=1; fi
+    done
+    exit $bad
+  }' || return 1
+  (cd web && pnpm licenses list --prod --json | node -e '
+    const allowed = new Set(["MIT", "ISC", "BSD-2-Clause", "BSD-3-Clause", "Apache-2.0", "0BSD"]);
+    const bad = Object.entries(JSON.parse(require("fs").readFileSync(0, "utf8")))
+      .filter(([license]) => !allowed.has(license))
+      .flatMap(([license, packages]) => packages.map(p => `${p.name}: ${license}`));
+    if (bad.length) { console.log(bad.join("\n")); process.exit(1); }')
+}
+step deps/licenses check_licenses
 # The two required passwords get placeholders here; this only checks that the file is well formed.
 step deploy/config env PICUS_DB_PASSWORD=placeholder GRAFANA_ADMIN_PASSWORD=placeholder docker compose -f deploy/compose.yaml config -q
 
