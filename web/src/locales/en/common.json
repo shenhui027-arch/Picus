@@ -1,0 +1,100 @@
+{
+  "loading": "Loading",
+  "logout": "Sign out",
+  "roles": {
+    "admin": "Admin",
+    "operator": "Operator",
+    "viewer": "Viewer"
+  },
+  "nav": {
+    "label": "Main navigation",
+    "groups": {
+      "observability": "Observability",
+      "resources": "Resources",
+      "agents": "Agents",
+      "knowledge": "Knowledge",
+      "daily": "Operations"
+    },
+    "items": {
+      "home": {
+        "label": "Home"
+      },
+      "services": {
+        "label": "Services",
+        "summary": "Request rate, error rate and latency for every service, and whether its dependencies are healthy."
+      },
+      "metrics": {
+        "label": "Metrics",
+        "summary": "CPU, memory, disk and network metrics across all devices."
+      },
+      "logs": {
+        "label": "Logs",
+        "summary": "Search logs by service, host and keyword."
+      },
+      "traces": {
+        "label": "Traces",
+        "summary": "Which services a request passed through, and where the time went."
+      },
+      "incidents": {
+        "label": "Alerts & incidents",
+        "summary": "Alerts are grouped into incidents; AI investigates and proposes root-cause candidates."
+      },
+      "devices": {
+        "label": "Devices"
+      },
+      "topology": {
+        "label": "Topology",
+        "summary": "How applications, services, middleware, devices and networks relate, with network links discovered automatically."
+      },
+      "assistant": {
+        "label": "Assistant",
+        "summary": "Investigate problems in a conversation."
+      },
+      "workflows": {
+        "label": "Workflows",
+        "summary": "Chain triggers, investigations, approvals and notifications into a fixed flow."
+      },
+      "skills": {
+        "label": "Skills",
+        "summary": "Package the troubleshooting steps for a class of problems; agents load them on demand."
+      },
+      "mcp": {
+        "label": "MCP",
+        "summary": "Connect tools from external systems over the Model Context Protocol."
+      },
+      "knowledge": {
+        "label": "Knowledge base",
+        "summary": "Runbooks, SOPs, past cases and code repositories."
+      },
+      "docs": {
+        "label": "Doc search",
+        "summary": "Documents imported ahead of time, searchable by keyword even without internet access."
+      },
+      "tasks": {
+        "label": "Inspections",
+        "summary": "Have AI look over everything that matters on a schedule and write a report."
+      },
+      "approvals": {
+        "label": "Approvals",
+        "summary": "Any action that changes production runs only after a person approves it."
+      },
+      "settings": {
+        "label": "Settings",
+        "summary": "Models, data sources, Edge agents, notification channels, users and permissions."
+      }
+    }
+  },
+  "coming": {
+    "title": "This page isn't built yet",
+    "body": "It is scheduled for milestone {{milestone}}. See the matching screen in docs/原型 for what it will look like."
+  },
+  "userMenu": {
+    "label": "User menu",
+    "account": "Account settings",
+    "language": "Language"
+  },
+  "initialPasswordBanner": {
+    "text": "This account still uses its initial password",
+    "action": "Change password"
+  }
+}

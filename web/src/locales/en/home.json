@@ -1,0 +1,40 @@
+{
+  "title": "Home",
+  "subtitle": "{{site}} · times shown in {{timezone}}",
+  "infoFailed": "Couldn't load system information",
+  "infoLoading": "Loading system information",
+  "overview": {
+    "title": "Asset health and active incidents overview isn't built yet",
+    "body": "Device onboarding works, but the asset health and active incident summary on this page is not implemented yet. For now, go straight to:"
+  },
+  "components": {
+    "title": "Platform components",
+    "checking": "Checking components",
+    "loadFailed": "Couldn't load component status: {{message}}",
+    "status": {
+      "ok": "Healthy",
+      "down": "Down",
+      "not_configured": "Not configured"
+    },
+    "role": {
+      "PostgreSQL": "Application data",
+      "Prometheus": "Metrics",
+      "Loki": "Logs",
+      "Tempo": "Traces",
+      "Alertmanager": "Alerting",
+      "Grafana": "Dashboards"
+    },
+    "detail": {
+      "connected": "Connected",
+      "unreachable": "Can't connect to the database",
+      "not_configured": "No address configured",
+      "bad_url": "Invalid address",
+      "no_response": "No response",
+      "bad_status": "Returned {{value}}; it may still be starting",
+      "ready": "Responded in {{value}} ms"
+    }
+  },
+  "pending": {
+    "title": "Pages not built yet"
+  }
+}

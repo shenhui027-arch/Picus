@@ -1,0 +1,30 @@
+{
+  "auth": {
+    "required": "Sign in to continue",
+    "session_expired": "Your session has expired. Sign in again.",
+    "forbidden": "You don't have permission to do this",
+    "missing_credentials": "Enter your username and password",
+    "invalid_credentials": "Incorrect username or password",
+    "too_many_attempts": "Too many attempts. Try again in a few minutes.",
+    "wrong_current_password": "The current password is incorrect. Try again.",
+    "password_too_short": "The new password is too short. Use at least 6 characters.",
+    "password_too_long": "The new password is too long. Use at most 72 bytes (a CJK character takes 3 bytes).",
+    "password_is_initial": "The new password can't be the initial password. Choose a different one.",
+    "password_unchanged": "The new password is the same as the current one. Choose a different one."
+  },
+  "request": {
+    "unsupported_media_type": "The request body must be JSON",
+    "invalid_json": "The request body is not valid JSON",
+    "method_not_allowed": "This request method isn't supported",
+    "failed": "Request failed ({{status}})"
+  },
+  "api": {
+    "not_found": "API endpoint not found"
+  },
+  "server": {
+    "internal": "Internal server error. Try again, or check the server logs if it keeps happening."
+  },
+  "network": {
+    "unreachable": "Can't reach the server. Check your network connection and try again."
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "title": "Settings",
+  "categories": "Settings categories",
+  "sections": {
+    "account": "Account",
+    "about": "About"
+  },
+  "about": {
+    "title": "About this platform",
+    "loading": "Loading system information",
+    "failed": "Couldn't load system information",
+    "product": "Product",
+    "version": "Version",
+    "site": "Site",
+    "timezone": "Display time zone",
+    "siteTime": "Current site time"
+  }
+}

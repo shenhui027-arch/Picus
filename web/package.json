@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "node scripts/i18n-zh-tw.mjs --check && tsc --noEmit && vite build",
+    "i18n:tw": "node scripts/i18n-zh-tw.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

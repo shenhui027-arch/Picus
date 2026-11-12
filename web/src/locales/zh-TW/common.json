@@ -1,0 +1,100 @@
+{
+  "loading": "正在載入",
+  "logout": "登出",
+  "roles": {
+    "admin": "管理員",
+    "operator": "維運",
+    "viewer": "唯讀"
+  },
+  "nav": {
+    "label": "主導航",
+    "groups": {
+      "observability": "可觀測",
+      "resources": "資源",
+      "agents": "智慧體",
+      "knowledge": "知識",
+      "daily": "日常"
+    },
+    "items": {
+      "home": {
+        "label": "首頁"
+      },
+      "services": {
+        "label": "服務監控",
+        "summary": "每個服務的請求量、錯誤率、延遲，以及它依賴的東西是否正常。"
+      },
+      "metrics": {
+        "label": "指標",
+        "summary": "全部裝置的 CPU、記憶體、磁碟和網路指標。"
+      },
+      "logs": {
+        "label": "日誌",
+        "summary": "按服務、主機和關鍵詞查日誌。"
+      },
+      "traces": {
+        "label": "呼叫鏈",
+        "summary": "一次請求經過了哪些服務，時間花在哪一段。"
+      },
+      "incidents": {
+        "label": "告警與事件",
+        "summary": "告警歸併成事件，AI 自動調查並給出根因候選。"
+      },
+      "devices": {
+        "label": "全部裝置"
+      },
+      "topology": {
+        "label": "拓撲",
+        "summary": "應用、服務、中介軟體、裝置和網路之間的關係，網路連線自動識別。"
+      },
+      "assistant": {
+        "label": "AI 助手",
+        "summary": "用對話的方式調查問題。"
+      },
+      "workflows": {
+        "label": "工作流",
+        "summary": "把觸發、調查、審批和通知編排成固定流程。"
+      },
+      "skills": {
+        "label": "技能",
+        "summary": "把一類問題的排查方法打包，智慧體按需載入。"
+      },
+      "mcp": {
+        "label": "MCP",
+        "summary": "用 MCP 協議接入外部系統的工具。"
+      },
+      "knowledge": {
+        "label": "知識庫",
+        "summary": "Runbook、SOP、歷史案例和程式碼倉庫。"
+      },
+      "docs": {
+        "label": "文件檢索",
+        "summary": "提前匯入的文件，沒有外網也能按關鍵詞查到。"
+      },
+      "tasks": {
+        "label": "巡檢任務",
+        "summary": "定時讓 AI 把該看的都看一遍，生成報告。"
+      },
+      "approvals": {
+        "label": "審批",
+        "summary": "任何會改動生產環境的操作，都要由人批准後才執行。"
+      },
+      "settings": {
+        "label": "設定",
+        "summary": "模型、資料來源、Edge 代理、通知管道、使用者與權限。"
+      }
+    }
+  },
+  "coming": {
+    "title": "這個頁面還沒有實現",
+    "body": "它排在里程碑 {{milestone}}。介面長什麼樣，見 docs/原型 裡對應的那一屏。"
+  },
+  "userMenu": {
+    "label": "使用者選單",
+    "account": "帳號設定",
+    "language": "語言"
+  },
+  "initialPasswordBanner": {
+    "text": "這個帳號還在使用初始密碼",
+    "action": "修改密碼"
+  }
+}

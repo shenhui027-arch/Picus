@@ -1,0 +1,40 @@
+{
+  "title": "首页",
+  "subtitle": "{{site}} · 时间按 {{timezone}} 显示",
+  "infoFailed": "系统信息读取失败",
+  "infoLoading": "正在读取系统信息",
+  "overview": {
+    "title": "资产健康与进行中的事件概览还没有实现",
+    "body": "设备接入已经可用，但首页上的资产健康和进行中事件汇总尚未实现。现在可以直接去看："
+  },
+  "components": {
+    "title": "平台组件",
+    "checking": "正在检查各组件",
+    "loadFailed": "组件状态读取失败：{{message}}",
+    "status": {
+      "ok": "正常",
+      "down": "不可用",
+      "not_configured": "未配置"
+    },
+    "role": {
+      "PostgreSQL": "业务数据",
+      "Prometheus": "指标",
+      "Loki": "日志",
+      "Tempo": "调用链",
+      "Alertmanager": "告警",
+      "Grafana": "仪表盘"
+    },
+    "detail": {
+      "connected": "连接正常",
+      "unreachable": "连不上数据库",
+      "not_configured": "没有配置地址",
+      "bad_url": "地址不合法",
+      "no_response": "没有响应",
+      "bad_status": "返回 {{value}}，可能还在启动",
+      "ready": "响应 {{value}} 毫秒"
+    }
+  },
+  "pending": {
+    "title": "还没有实现的页面"
+  }
+}

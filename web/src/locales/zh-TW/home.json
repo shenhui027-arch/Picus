@@ -1,0 +1,40 @@
+{
+  "title": "首頁",
+  "subtitle": "{{site}} · 時間按 {{timezone}} 顯示",
+  "infoFailed": "系統資訊讀取失敗",
+  "infoLoading": "正在讀取系統資訊",
+  "overview": {
+    "title": "資產健康與進行中的事件概覽還沒有實現",
+    "body": "裝置接入已經可用，但首頁上的資產健康和進行中事件彙總尚未實現。現在可以直接去看："
+  },
+  "components": {
+    "title": "平台元件",
+    "checking": "正在檢查各元件",
+    "loadFailed": "元件狀態讀取失敗：{{message}}",
+    "status": {
+      "ok": "正常",
+      "down": "不可用",
+      "not_configured": "未設定"
+    },
+    "role": {
+      "PostgreSQL": "業務資料",
+      "Prometheus": "指標",
+      "Loki": "日誌",
+      "Tempo": "呼叫鏈",
+      "Alertmanager": "告警",
+      "Grafana": "儀表板"
+    },
+    "detail": {
+      "connected": "連線正常",
+      "unreachable": "連不上資料庫",
+      "not_configured": "沒有設定位址",
+      "bad_url": "地址不合法",
+      "no_response": "沒有回應",
+      "bad_status": "回傳 {{value}}，可能還在啟動",
+      "ready": "回應 {{value}} 毫秒"
+    }
+  },
+  "pending": {
+    "title": "還沒有實現的頁面"
+  }
+}

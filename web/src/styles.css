@@ -30,6 +30,9 @@
   --color-ok-line: #14532d;
   /* Background of a warning notice and of the warn status pill. */
   --color-warn-soft: #2a1f0a;
+  /* Text and background of the info status pill. */
+  --color-info: #60a5fa;
+  --color-info-soft: #0f1f33;
   /* Background of the selected table row. */
   --color-selected: #171327;
   /* Background and text of command / code blocks. */
@@ -72,3 +75,39 @@ body {
   outline: 2px solid var(--color-accent-fg);
   outline-offset: 2px;
 }
+
+/* Shared components (web/src/ui) */
+
+/* Floating layers fade in with a slight shift; the state attributes come from Radix, which keeps the
+   element mounted until the exit animation ends. */
+@keyframes ui-fade-in { from { opacity: 0; } }
+@keyframes ui-fade-out { to { opacity: 0; } }
+@keyframes ui-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ui-pop-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
+@keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
+
+.ui-overlay[data-state='open'] { animation: ui-fade-in 140ms ease-out; }
+.ui-overlay[data-state='closed'] { animation: ui-fade-out 120ms ease-in; }
+.ui-pop[data-state='open'],
+.ui-pop[data-state='delayed-open'],
+.ui-pop[data-state='instant-open'] { animation: ui-pop-in 140ms ease-out; }
+.ui-pop[data-side='top'][data-state='open'],
+.ui-pop[data-side='top'][data-state='delayed-open'],
+.ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
+.ui-pop[data-state='closed'] { animation: ui-pop-out 120ms ease-in; }
+
+.ui-toast[data-state='open'] { animation: ui-toast-in 160ms ease-out; }
+.ui-toast[data-state='closed'] { animation: ui-fade-out 120ms ease-in; }
+.ui-toast[data-swipe='move'] { transform: translateX(var(--radix-toast-swipe-move-x)); }
+.ui-toast[data-swipe='cancel'] { transform: translateX(0); transition: transform 120ms ease-out; }
+.ui-toast[data-swipe='end'] { transform: translateX(var(--radix-toast-swipe-end-x)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-overlay,
+  .ui-pop,
+  .ui-toast { animation: none !important; transition: none !important; }
+}
+
+/* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
+.ui-item:focus-visible { outline: none; }

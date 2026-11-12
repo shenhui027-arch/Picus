@@ -1,0 +1,36 @@
+{
+  "common": {
+    "logout": "登出",
+    "roles.operator": "維運",
+    "roles.viewer": "唯讀",
+    "nav.items.settings.summary": "模型、資料來源、Edge 代理、通知管道、使用者與權限。",
+    "userMenu.account": "帳號設定",
+    "initialPasswordBanner.text": "這個帳號還在使用初始密碼"
+  },
+  "errors": {
+    "auth.forbidden": "沒有權限執行這個操作",
+    "auth.wrong_current_password": "目前密碼不正確，請重新輸入",
+    "auth.password_unchanged": "新密碼與目前密碼相同，請換一個"
+  },
+  "home": {
+    "components.title": "平台元件",
+    "components.role.Grafana": "儀表板",
+    "components.detail.no_response": "沒有回應",
+    "components.detail.bad_status": "回傳 {{value}}，可能還在啟動",
+    "components.detail.ready": "回應 {{value}} 毫秒",
+    "components.status.not_configured": "未設定",
+    "components.detail.not_configured": "沒有設定位址"
+  },
+  "settings": {
+    "about.title": "關於這套平台",
+    "about.siteTime": "站點目前時間",
+    "sections.account": "帳號"
+  },
+  "auth": {
+    "password.current": "目前密碼",
+    "prompt.body": "這個帳號還在使用初始密碼，任何知道它的人都能登入。建議現在就改掉。",
+    "account.info.title": "帳號資訊",
+    "account.password.description": "修改後，這個帳號在其他瀏覽器和裝置上的登入會失效。",
+    "account.password.initialWarning": "這個帳號還在使用初始密碼"
+  }
+}
