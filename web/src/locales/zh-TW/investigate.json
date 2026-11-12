@@ -1,0 +1,127 @@
+{
+  "title": "根因報告",
+  "noAutoTitle": "沒有自動調查",
+  "status": {
+    "queued": "排隊中",
+    "investigating": "調查中",
+    "pending": "待人確認",
+    "confirmed": "已確認",
+    "rejected": "已否定",
+    "inconclusive": "未能得出結論",
+    "failed": "失敗",
+    "skipped": "沒有發起"
+  },
+  "evidenceGapCount": "依據 {{evidence}} 項 · 缺口 {{gaps}} 項",
+  "runSummary_other": "用時 {{span}} · {{count}} 次工具呼叫 · {{ago}}",
+  "waited": "已等待 {{span}}",
+  "investigated": "已調查 {{span}}",
+  "modelName": "模型 {{name}}",
+  "trigger": {
+    "auto": "自動",
+    "manual": "手動"
+  },
+  "latestMark": "（最新）",
+  "historyCount": "歷史報告 {{count}} 份",
+  "loading": "正在載入根因報告",
+  "loadingOlder": "正在載入這份歷史報告",
+  "loadFailed": "根因報告讀取失敗",
+  "retry": "重試",
+  "neverInvestigated": "這個事件還沒有調查過。",
+  "skippedFallback": "這個事件沒有發起自動調查。",
+  "noModel": "還沒有配置事件調查用的預設模型",
+  "modelsLink": "去設定",
+  "start": "發起調查",
+  "rerun": "重新分析",
+  "queuedNote": "已排隊，前面的調查結束後開始。",
+  "investigatingNote": "正在取證…",
+  "rootCause": "根因",
+  "rejectedRootCause": "被否定的根因候選",
+  "window": "時間窗",
+  "object": "物件",
+  "evidence": "依據",
+  "evidenceCollected": "已取到的依據",
+  "noEvidence": "沒有取到任何可用的依據。",
+  "gapsLead": "還缺 {{count}} 項：",
+  "actions": {
+    "title": "建議操作",
+    "notice": "僅為建議，平臺不會自動執行。",
+    "kind": {
+      "readonly": "只讀 · 低風險",
+      "approval": "寫操作 · 需審批",
+      "ticket": "變更 · 走工單"
+    }
+  },
+  "candidateNotice": "由模型生成，結論需人確認。",
+  "viewProcess": "檢視調查過程",
+  "review": {
+    "confirmButton": "確認根因",
+    "rejectButton": "不是這個原因",
+    "confirmPrompt": "確認後記為人工確認的結論，並寫入審計。",
+    "rejectPrompt": "標記後記為「不是這個原因」，並寫入審計。",
+    "confirmSubmit": "確認",
+    "rejectSubmit": "確認否定",
+    "cancel": "取消",
+    "note": "備註（可選）",
+    "someone": "有人",
+    "noteSuffix": "：{{note}}",
+    "confirmedBy": "<name>{{name}}</name> 於 {{when}} 確認",
+    "rejectedBy": "<name>{{name}}</name> 於 {{when}} 認為不是這個原因"
+  },
+  "stepMissing": "找不到這條依據對應的呼叫記錄",
+  "stepsLoading": "正在讀取呼叫記錄…",
+  "stepsFailed": "呼叫記錄讀取失敗：{{message}}",
+  "processLoading": "正在讀取調查過程…",
+  "processFailed": "調查過程讀取失敗：{{message}}",
+  "processEmptyRunning": "還沒有記錄到步驟。",
+  "processEmpty": "這次調查沒有留下步驟記錄。",
+  "arguments": "引數",
+  "result": "結果（模型看到的內容）",
+  "noResult": "沒有返回內容。",
+  "truncated": "結果已截斷",
+  "step": {
+    "running": "進行中",
+    "ok": "成功",
+    "error": "失敗",
+    "denied": "被拒絕"
+  },
+  "reason": {
+    "skipped": {
+      "disabled": "自動調查已整體關閉，所以沒有自動調查。需要時可以點「發起調查」",
+      "no_model": "還沒有配置事件調查用的預設模型，所以沒有自動調查。配置後可以點「發起調查」"
+    },
+    "failed": {
+      "no_model": "還沒有配置事件調查用的預設模型（或它已停用）。配置後可以重新分析",
+      "incident_unreadable": "讀不到事件詳情，沒有調查。可以稍後重新分析",
+      "internal": "伺服器內部錯誤",
+      "cancelled": "服務停止，調查中斷，可以重新分析"
+    },
+    "inconclusive": {
+      "no_final_answer": "模型沒有按要求提交結構化結論，所以沒有給出根因。下面是調查中取得的依據，可以重新分析。",
+      "max_steps": "達到模型輪數上限，模型沒有提交結論。下面是調查中取得的依據，可以重新分析。",
+      "max_tool_calls": "達到工具呼叫次數上限，模型沒有提交結論。下面是調查中取得的依據，可以重新分析。",
+      "max_duration": "達到調查的總時長上限，模型沒有提交結論。下面是調查中取得的依據，可以重新分析。",
+      "max_tokens": "模型的回答被截斷，沒有提交結論。下面是調查中取得的依據，可以重新分析。",
+      "model_inconclusive": "模型判斷證據不足以確定根因"
+    }
+  },
+  "auto": {
+    "title": "自動調查",
+    "adminOnly": "只有管理員可以修改自動調查設定。",
+    "enabled": "啟用自動調查",
+    "enabledHint": "關閉後新事件不會自動調查，仍可在事件頁手動發起。",
+    "severities": "按級別開啟",
+    "severitiesHint": "預設只對 P1、P2 開啟。",
+    "concurrent": "同時進行的調查數上限",
+    "concurrentHint": "1 到 8。超出的調查排隊等待。",
+    "save": "儲存",
+    "saved": "已儲存",
+    "loading": "正在載入設定",
+    "loadFailed": "自動調查設定讀取失敗",
+    "retry": "重試",
+    "modelOk": "事件調查的預設模型：{{name}}",
+    "modelMissing": "沒有配置事件調查的預設模型",
+    "modelMissingHint": "未配置時不會發起自動調查。",
+    "modelGo": "去配置模型",
+    "modelUnknown": "暫時讀不到模型配置。"
+  }
+}

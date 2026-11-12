@@ -15,6 +15,20 @@ export function Input({ className, size = 'md', ...props }: Omit<ComponentProps<
   );
 }
 
+/** The multi-line text field, styled like `Input`. `editor` is the roomy variant for code and long text. */
+export function Textarea({ className, editor, ...props }: ComponentProps<'textarea'> & { editor?: boolean }) {
+  return (
+    <textarea
+      {...props}
+      className={cx(
+        'w-full rounded-lg border border-line-strong bg-bg text-[13px] text-fg motion-fast transition-colors placeholder:text-dim hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad',
+        editor ? 'resize-none px-4 py-3 font-mono leading-6' : 'px-2.5 py-1.5 leading-5',
+        className,
+      )}
+    />
+  );
+}
+
 type Control = { id: string; 'aria-describedby'?: string; 'aria-invalid'?: true };
 
 /** A label, a control and a hint or an error. The control is rendered by the caller and gets the wiring spread on: `{control => <Input {...control} />}`. */

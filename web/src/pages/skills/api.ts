@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
-import { strings as s } from './strings';
+import { api, ApiError, failure, unreachable } from '../../lib/api';
 
 export interface Skill {
   id: number;
@@ -95,11 +94,11 @@ export async function downloadExport(ids: number[]): Promise<void> {
   try {
     response = await fetch(`/api/v1/skills/export${ids.length ? `?ids=${ids.join(',')}` : ''}`, { credentials: 'same-origin' });
   } catch {
-    throw new Error(s.networkError);
+    throw unreachable();
   }
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw new Error(payload && typeof payload === 'object' && 'error' in payload ? String(payload.error) : s.exportFailed(response.status));
+    throw failure(response.status, payload);
   }
   const blob = await response.blob();
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('Content-Disposition') ?? '');

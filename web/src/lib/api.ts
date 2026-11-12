@@ -25,7 +25,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
-    throw new ApiError(0, i18n.t('network.unreachable', { ns: 'errors' }), 'network.unreachable');
+    throw unreachable();
   }
   if (response.status === 204) return undefined as T;
   const payload: unknown = await response.json().catch(() => null);
@@ -33,8 +33,13 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
   return payload as T;
 }
 
+/** The error for a request that never got an answer. */
+export function unreachable(): ApiError {
+  return new ApiError(0, i18n.t('network.unreachable', { ns: 'errors' }), 'network.unreachable');
+}
+
 /** Prefers the translation of the server's error code; falls back to its own text, which has no code in older modules. */
-function failure(status: number, payload: unknown): ApiError {
+export function failure(status: number, payload: unknown): ApiError {
   const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
   const code = typeof body.code === 'string' ? body.code : undefined;
   if (code && i18n.exists(code, { ns: 'errors' })) return new ApiError(status, i18n.t(code, { ...body, status, ns: 'errors' }), code);

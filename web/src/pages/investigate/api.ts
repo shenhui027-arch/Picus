@@ -1,7 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
+import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
-import { strings } from './strings';
 
 export type ReportStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
@@ -74,41 +73,6 @@ export interface InvestigationSettings {
   max_concurrent: number;
 }
 
-/** A failed call that keeps the server's stable `code` (the shared `ApiError` drops it). */
-export class CodedError extends ApiError {
-  constructor(
-    status: number,
-    message: string,
-    readonly code: string,
-  ) {
-    super(status, message);
-  }
-}
-
-async function send<T>(path: string, method: string, body: unknown): Promise<T> {
-  let response: Response;
-  try {
-    response = await fetch(`/api/v1${path}`, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  } catch {
-    throw new ApiError(0, strings.offline);
-  }
-  const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
-    throw new CodedError(response.status, typeof record.error === 'string' ? record.error : strings.requestFailed(response.status), typeof record.code === 'string' ? record.code : '');
-  }
-  return payload as T;
-}
-
-/** What to tell the person when starting an investigation or reviewing a report fails. */
-export function actionErrorMessage(error: Error): string {
-  if (error instanceof CodedError) {
-    if (error.code === 'no_model') return strings.noModel;
-    if (error.code === 'busy') return strings.busy;
-  }
-  return error.message;
-}
-
 export const isActive = (status: ReportStatus | undefined) => status === 'queued' || status === 'investigating';
 
 const poll = (status: ReportStatus | undefined) => (isActive(status) ? 3000 : false);
@@ -159,11 +123,11 @@ function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknow
 
 /** Starts an investigation, or a new analysis of an incident that already has one. */
 export function useRunInvestigation(incidentId: string | number) {
-  return useInvestigateMutation(() => send<Report>(`/investigations/incident/${incidentId}/run`, 'POST', {}));
+  return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: {} }));
 }
 
 export function useReview(reportId: number, decision: 'confirm' | 'reject') {
-  return useInvestigateMutation((note: string) => send<Report>(`/investigations/${reportId}/${decision}`, 'POST', { note }));
+  return useInvestigateMutation((note: string) => api<Report>(`/investigations/${reportId}/${decision}`, { method: 'POST', body: { note } }));
 }
 
 export function useInvestigationSettings() {
@@ -171,5 +135,5 @@ export function useInvestigationSettings() {
 }
 
 export function useSaveInvestigationSettings() {
-  return useInvestigateMutation((input: InvestigationSettings) => send<InvestigationSettings>('/investigations/settings', 'PUT', input));
+  return useInvestigateMutation((input: InvestigationSettings) => api<InvestigationSettings>('/investigations/settings', { method: 'PUT', body: input }));
 }

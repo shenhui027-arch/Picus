@@ -1,15 +1,12 @@
 import type { Tone } from '../../ui';
 import type { McpServer } from './api';
-import { s } from './strings';
 
-export const transportLabel = { http: s.transportHttp, stdio: s.transportStdio } as const;
-
-/** The status never claims more than was observed: a service that was never connected is "未连接", not connected. */
-export function statusOf(server: McpServer): { label: string; tone: Tone } {
-  if (!server.enabled) return { label: s.statusDisabled, tone: 'neutral' };
-  if (server.status === 'connected') return { label: s.statusConnected, tone: 'ok' };
-  if (server.status === 'failed') return { label: s.statusFailed, tone: 'bad' };
-  return { label: s.statusUnknown, tone: 'warn' };
+/** The status never claims more than was observed: a service that was never connected is "not connected", not connected. `key` is under `status.` in the mcp translations. */
+export function statusOf(server: McpServer): { key: 'disabled' | 'connected' | 'failed' | 'unknown'; tone: Tone } {
+  if (!server.enabled) return { key: 'disabled', tone: 'neutral' };
+  if (server.status === 'connected') return { key: 'connected', tone: 'ok' };
+  if (server.status === 'failed') return { key: 'failed', tone: 'bad' };
+  return { key: 'unknown', tone: 'warn' };
 }
 
 /** The URL of an HTTP service, or the command line of a local process. */

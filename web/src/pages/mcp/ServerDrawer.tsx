@@ -1,15 +1,14 @@
-import { ChevronRight, Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { ChevronRight, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { formatAgo, formatTime, useTimezone } from '../incidents/time';
-import { Button, EmptyState, StatusPill } from '../../ui';
+import { useTranslation } from 'react-i18next';
+import { formatAgo, formatRecent } from '../../lib/format';
+import { Badge, Button, EmptyState, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
 import { Drawer } from '../../ui/Drawer';
-import { useServerTools, useUpdateTool, type KindSource, type McpServer, type McpTool, type ToolKind } from './api';
-import { addressOf, statusOf, transportLabel, type ServerActions } from './server';
-import { Confirm, CopyButton, Expand, IconButton, SkeletonRows, Switch, Tag, ease, easeBase } from './parts';
-import { s } from './strings';
+import { useTimezone } from '../incidents/time';
+import { useServerTools, useUpdateTool, type McpServer, type McpTool, type ToolKind } from './api';
+import { Confirm, CopyButton, Expand, IconButton, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
+import { addressOf, type ServerActions } from './server';
 import { labelOf, paramsOf, sentencesOf, summaryOf } from './text';
-
-const sourceLabel: Record<KindSource, string> = { annotation: s.sourceAnnotation, manual: s.sourceManual, default: s.sourceDefault };
 
 /**
  * The description after its first sentence (the row already shows that one), as short paragraphs, one per
@@ -33,53 +32,49 @@ function Description({ text }: { text: string }) {
 }
 
 function Params({ schema }: { schema: unknown }) {
+  const { t } = useTranslation('mcp', { keyPrefix: 'tool.params' });
   const params = paramsOf(schema);
   if (params.length === 0) return null;
-  const th = 'px-3 py-1.5 text-left font-medium';
   return (
     <section className="flex flex-col gap-2">
-      <h4 className="text-xs font-medium text-dim">{s.params}</h4>
+      <h4 className="text-xs font-medium text-dim">{t('title')}</h4>
       <div className="overflow-x-auto rounded-lg border border-line">
-        <table className="w-full border-collapse text-xs leading-5">
-          <thead className="bg-panel-2/50 text-dim">
-            <tr><th className={th}>{s.paramName}</th><th className={th}>{s.paramType}</th><th className={th}><span className="sr-only">{s.paramRequired}</span></th><th className={th}>{s.paramDescription}</th></tr>
-          </thead>
-          <tbody>
+        <Table className="text-xs">
+          <THead className="bg-panel-2/50 text-dim">
+            <Tr><Th>{t('name')}</Th><Th>{t('type')}</Th><Th><span className="sr-only">{t('required')}</span></Th><Th>{t('description')}</Th></Tr>
+          </THead>
+          <TBody>
             {params.map(param => (
-              <tr key={param.name} className="border-t border-line align-top">
-                <td className="whitespace-nowrap px-3 py-2 font-mono text-fg">{param.name}</td>
-                <td className="px-3 py-2 font-mono text-dim">{param.type}</td>
-                <td className="whitespace-nowrap px-3 py-2">{param.required ? <span className="text-accent-text">{s.required}</span> : <span className="text-dim">{s.optional}</span>}</td>
-                <td className="min-w-[200px] px-3 py-2 text-muted">{param.description}</td>
-              </tr>
+              <Tr key={param.name} className="align-top">
+                <Td className="whitespace-nowrap font-mono text-fg">{param.name}</Td>
+                <Td className="font-mono text-dim">{param.type}</Td>
+                <Td className="whitespace-nowrap">{param.required ? <span className="text-accent-text">{t('required')}</span> : <span className="text-dim">{t('optional')}</span>}</Td>
+                <Td className="min-w-[200px] text-muted">{param.description}</Td>
+              </Tr>
             ))}
-          </tbody>
-        </table>
+          </TBody>
+        </Table>
       </div>
     </section>
   );
 }
 
-/** Two buttons that read as one control: the tool's read / write marking. */
+/** The tool's read / write marking as two tabs. */
 function KindPicker({ value, disabled, onPick }: { value: ToolKind; disabled: boolean; onPick: (kind: ToolKind) => void }) {
-  const option = (kind: ToolKind, label: string) => (
-    <button
-      type="button" aria-pressed={value === kind} disabled={disabled} onClick={() => { if (value !== kind) onPick(kind); }}
-      className={`h-6 rounded-[5px] px-2.5 text-xs font-medium transition-[background-color,color] ${ease} disabled:cursor-not-allowed
-        ${value === kind ? (kind === 'write' ? 'bg-warn-soft text-warn' : 'bg-ok-soft text-ok') : 'text-muted hover:text-fg'}`}
-    >
-      {label}
-    </button>
-  );
+  const { t } = useTranslation('mcp', { keyPrefix: 'tool' });
   return (
-    <span role="group" aria-label={s.marking} className="inline-flex rounded-md border border-line-strong bg-bg p-0.5">
-      {option('read', s.kindRead)}
-      {option('write', s.kindWrite)}
-    </span>
+    <Tabs value={value} onValueChange={kind => onPick(kind as ToolKind)}>
+      <TabsList aria-label={t('marking')}>
+        <TabsTrigger value="read" disabled={disabled}>{t('kind.read')}</TabsTrigger>
+        <TabsTrigger value="write" disabled={disabled}>{t('kind.write')}</TabsTrigger>
+      </TabsList>
+    </Tabs>
   );
 }
 
 function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: number; tool: McpTool; admin: boolean; expanded: boolean; onToggle: () => void }) {
+  const { t } = useTranslation('mcp', { keyPrefix: 'tool' });
+  const { t: tc } = useTranslation('mcp');
   const timezone = useTimezone();
   const update = useUpdateTool(serverID, tool.id);
   const [confirming, setConfirming] = useState(false);
@@ -110,40 +105,48 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
     else update.mutate({ enabled: tool.enabled, kind });
   }
 
+  const enable = (
+    <Switch
+      checked={shown.enabled && !write} aria-label={t('enable', { name: tool.name })} disabled={!admin || write}
+      onCheckedChange={enabled => { if (!update.isPending) update.mutate({ enabled, kind: tool.kind }); }}
+    />
+  );
+
   return (
-    <li ref={row} className={`border-t border-panel-2 transition-colors ${easeBase} ${expanded ? 'bg-bg/40' : ''}`}>
-      <div className={`flex items-center gap-3 pr-5 transition-colors ${ease} ${expanded ? '' : 'hover:bg-panel-2/40'}`}>
+    <li ref={row} className={`motion-base border-t border-panel-2 transition-colors ${expanded ? 'bg-bg/40' : ''}`}>
+      <div className={`motion-fast flex items-center gap-3 pr-5 transition-colors ${expanded ? '' : 'hover:bg-panel-2/40'}`}>
         <button
           type="button" aria-expanded={expanded} aria-controls={panelID} onClick={onToggle}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md py-2.5 pl-4 text-left focus-visible:-outline-offset-2"
         >
-          <ChevronRight size={15} aria-hidden className={`shrink-0 text-dim transition-transform ${easeBase} ${expanded ? 'rotate-90' : ''}`} />
+          <ChevronRight size={15} aria-hidden className={`motion-base shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
           <span className="flex min-w-0 flex-1 flex-col">
             <span className={`truncate font-mono text-[13px] font-medium leading-5 ${write ? 'text-muted' : 'text-fg'}`}>{tool.name}</span>
-            <span className={`text-xs leading-[18px] transition-colors ${easeBase} ${expanded ? 'text-[13px] leading-5 text-fg' : 'truncate text-dim'}`}>{summaryOf(tool.description) || s.noDescription}</span>
+            <span className={`motion-base text-xs leading-[18px] transition-colors ${expanded ? 'text-[13px] leading-5 text-fg' : 'truncate text-dim'}`}>{summaryOf(tool.description) || t('noDescription')}</span>
           </span>
         </button>
-        <Tag tone={write ? 'warn' : 'quiet'}>{write ? s.kindWrite : s.kindRead}</Tag>
-        <Switch
-          checked={shown.enabled && !write} label={s.enableTool(tool.name)} blocked={!admin || write || update.isPending}
-          hint={write ? s.writeBlocked : undefined} onChange={enabled => update.mutate({ enabled, kind: tool.kind })}
-        />
+        <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>
+        {write ? <Tooltip content={t('writeBlocked')}><span className="inline-flex [&>button]:pointer-events-none">{enable}</span></Tooltip> : enable}
       </div>
       <Expand open={expanded} id={panelID}>
-        <div role="region" aria-label={s.toolDetails(tool.name)} className="flex flex-col gap-4 pb-5 pl-[42px] pr-5 pt-1">
+        <div role="region" aria-label={t('details', { name: tool.name })} className="flex flex-col gap-4 pb-5 pl-[42px] pr-5 pt-1">
           <Description text={tool.description} />
           <Params schema={tool.schema} />
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-panel-2 pt-3 text-xs text-dim">
-            <span className="font-medium">{s.marking}</span>
-            {admin ? <KindPicker value={shown.kind} disabled={update.isPending} onPick={pick} /> : <Tag tone={write ? 'warn' : 'neutral'}>{write ? s.kindWrite : s.kindRead}</Tag>}
-            <span>{s.sourceOf(sourceLabel[tool.kind_source])}</span>
-            {tool.last_called_at && <span className="ml-auto" title={formatTime(tool.last_called_at, timezone)}>{s.lastToolCall(formatAgo(tool.last_called_at))}</span>}
+            <span className="font-medium">{t('marking')}</span>
+            {admin ? <KindPicker value={shown.kind} disabled={update.isPending} onPick={pick} /> : <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>}
+            <span>{t('sourceOf', { source: t(`source.${tool.kind_source}`) })}</span>
+            {tool.last_called_at && (
+              <Tooltip content={formatRecent(tool.last_called_at, timezone)}>
+                <span className="ml-auto">{t('lastCall', { time: formatAgo(tool.last_called_at) })}</span>
+              </Tooltip>
+            )}
           </div>
-          {update.isError && <p role="alert" className="text-xs text-bad">{update.error.message}</p>}
+          {update.isError && <p role="alert" className="ui-reveal text-xs text-bad">{update.error.message}</p>}
         </div>
       </Expand>
       <Confirm
-        open={confirming} title={s.confirmReadTitle(tool.name)} text={s.confirmReadText} confirmLabel={s.confirmRead} pending={update.isPending}
+        open={confirming} title={t('confirmRead.title', { name: tool.name })} text={t('confirmRead.text')} confirmLabel={t('confirmRead.action')} cancelLabel={tc('cancel')} pending={update.isPending}
         onClose={() => setConfirming(false)}
         onConfirm={() => update.mutate({ enabled: tool.enabled, kind: 'read' }, { onSuccess: () => setConfirming(false) })}
       />
@@ -152,6 +155,8 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
 }
 
 function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
+  const { t } = useTranslation('mcp', { keyPrefix: 'tools' });
+  const { t: tc } = useTranslation('mcp');
   const tools = useServerTools(server.id);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [query, setQuery] = useState('');
@@ -163,35 +168,28 @@ function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
   const filterable = items.length > 6;
 
   return (
-    <section aria-label={s.toolsHeading} className="flex flex-col">
+    <section aria-label={t('title')} className="flex flex-col">
       <div className="flex flex-wrap items-center gap-2 px-5 pb-2.5 pt-4">
-        <h3 className="text-[13px] font-semibold">{s.toolsHeading}</h3>
+        <h3 className="text-[13px] font-semibold">{t('title')}</h3>
         <span className="text-xs tabular-nums text-dim">{tools.data ? tools.data.total : server.tool_count}</span>
-        {writeCount > 0 && <Tag tone="warn" title={s.writeCountLabel(writeCount)}>{s.writeCount(writeCount)}</Tag>}
+        {writeCount > 0 && <WriteCount count={writeCount} />}
         {filterable && (
           <div className="ml-auto flex items-center gap-2">
-            <label className={`flex h-7 w-[180px] items-center gap-1.5 rounded-md border border-line-strong bg-bg px-2 transition-[border-color] ${ease} focus-within:border-accent-fg/60`}>
-              <Search size={13} aria-hidden className="shrink-0 text-dim" />
-              <span className="sr-only">{s.toolSearchLabel}</span>
-              <input
-                type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={s.toolSearchPlaceholder}
-                className="min-w-0 flex-1 border-0 bg-transparent text-xs text-fg outline-none placeholder:text-dim"
-              />
-            </label>
+            <SearchBox value={query} onChange={setQuery} label={t('searchLabel')} placeholder={t('searchPlaceholder')} className="w-[180px]" />
             <button
               type="button" aria-pressed={onlyWrite} onClick={() => setOnlyWrite(!onlyWrite)}
-              className={`h-7 rounded-md border px-2.5 text-xs font-medium transition-[background-color,border-color,color] ${ease}
+              className={`motion-fast h-8 rounded-lg border px-2.5 text-xs font-medium transition-[background-color,border-color,color]
                 ${onlyWrite ? 'border-warn/40 bg-warn-soft text-warn' : 'border-line-strong text-muted hover:text-fg'}`}
             >
-              {s.onlyWrite}
+              {t('onlyWrite')}
             </button>
           </div>
         )}
       </div>
       {tools.isPending && <SkeletonRows rows={4} className="border-t border-panel-2" />}
-      {tools.isError && <EmptyState tone="bad" title={s.toolsFailed} action={<Button size="sm" onClick={() => void tools.refetch()}>{s.retry}</Button>}>{tools.error.message}</EmptyState>}
-      {tools.data && items.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{admin ? s.noToolsAdmin : s.noToolsViewer}</p>}
-      {items.length > 0 && shown.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{s.noToolMatch}</p>}
+      {tools.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tools.refetch()}>{tc('retry')}</Button>}>{tools.error.message}</EmptyState>}
+      {tools.data && items.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{admin ? t('emptyAdmin') : t('emptyViewer')}</p>}
+      {items.length > 0 && shown.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{t('noMatch')}</p>}
       {shown.length > 0 && (
         <ul className="m-0 list-none border-b border-panel-2 p-0">
           {shown.map(tool => (
@@ -219,50 +217,50 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
 export function ServerDrawer({ open, server, admin, actions, testError, onClose }: {
   open: boolean; server: McpServer | null; admin: boolean; actions: ServerActions; testError: string; onClose: () => void;
 }) {
+  const { t } = useTranslation('mcp');
   const timezone = useTimezone();
-  const status = server ? statusOf(server) : null;
   const busy = server ? actions.testing(server) : false;
   return (
     <Drawer
-      open={open} onClose={onClose} closeLabel={s.close} width="w-[min(680px,100vw)]"
+      open={open} onClose={onClose} width="w-[min(680px,100vw)]"
       title={server?.name}
-      meta={server && status && (
+      meta={server && (
         <span className="flex items-center gap-2">
-          <Tag>{transportLabel[server.transport]}</Tag>
-          <StatusPill tone={status.tone}>{status.label}</StatusPill>
+          <Badge>{t(`transport.${server.transport}`)}</Badge>
+          <ServerStatus server={server} />
         </span>
       )}
       actions={server && admin && (
         <>
-          <Button size="sm" disabled={busy} onClick={() => actions.test(server)} className={`transition-[background-color,scale] ${ease} active:scale-[0.97]`}>
-            <RefreshCw size={14} aria-hidden className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
-            {busy ? s.testing : s.test}
+          <Button size="sm" disabled={busy} onClick={() => actions.test(server)}>
+            <RefreshCw size={14} aria-hidden className={busy ? 'animate-spin' : ''} />
+            {busy ? t('actions.testing') : t('actions.test')}
           </Button>
-          <IconButton label={s.editLabel(server.name)} onClick={() => actions.edit(server)}><Pencil size={15} aria-hidden /></IconButton>
-          <IconButton label={s.removeLabel(server.name)} onClick={() => actions.remove(server)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>
+          <IconButton label={t('actions.editNamed', { name: server.name })} onClick={() => actions.edit(server)}><Pencil size={15} aria-hidden /></IconButton>
+          <IconButton label={t('actions.removeNamed', { name: server.name })} onClick={() => actions.remove(server)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>
         </>
       )}
     >
       {server && (
         <>
-          <dl className="m-0 grid grid-cols-[72px_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 px-5 py-4 text-[13px] leading-5">
-            <Fact label={server.transport === 'http' ? s.address : s.command}>
+          <dl className="m-0 grid grid-cols-[minmax(72px,max-content)_minmax(0,1fr)] items-baseline gap-x-4 gap-y-2.5 px-5 py-4 text-[13px] leading-5">
+            <Fact label={server.transport === 'http' ? t('drawer.address') : t('drawer.command')}>
               <span className="flex items-center gap-1">
-                <code className="min-w-0 break-all font-mono text-xs text-code-fg">{addressOf(server) || s.dash}</code>
-                {addressOf(server) && <CopyButton text={addressOf(server)} label={s.copyAddress} showText={false} />}
+                <code className="min-w-0 break-all font-mono text-xs text-code-fg">{addressOf(server) || '—'}</code>
+                {addressOf(server) && <CopyButton text={addressOf(server)} label={t('copy.address')} showText={false} />}
               </span>
             </Fact>
-            <Fact label={s.credentials}>{server.has_credentials ? s.credentialsSaved : <span className="text-muted">{s.credentialsNone}</span>}</Fact>
-            <Fact label={s.lastChecked}>
-              <span className="tabular-nums">{server.last_checked_at ? formatTime(server.last_checked_at, timezone) : <span className="text-muted">{s.neverConnected}</span>}</span>
+            <Fact label={t('drawer.credentials')}>{server.has_credentials ? t('drawer.credentialsSaved') : <span className="text-muted">{t('drawer.credentialsNone')}</span>}</Fact>
+            <Fact label={t('drawer.lastChecked')}>
+              <span className="tabular-nums">{server.last_checked_at ? formatRecent(server.last_checked_at, timezone) : <span className="text-muted">{t('drawer.neverConnected')}</span>}</span>
             </Fact>
-            <Fact label={s.lastCalled}>
-              <span className="tabular-nums">{server.last_called_at ? formatTime(server.last_called_at, timezone) : <span className="text-muted">{s.never}</span>}</span>
+            <Fact label={t('drawer.lastCalled')}>
+              <span className="tabular-nums">{server.last_called_at ? formatRecent(server.last_called_at, timezone) : <span className="text-muted">{t('drawer.never')}</span>}</span>
             </Fact>
           </dl>
           {((server.status === 'failed' && server.last_error) || testError) && (
-            <p role="alert" className="mx-5 mb-4 break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-xs leading-5 text-bad-text">
-              {testError ? s.testFailed(testError) : server.last_error}
+            <p role="alert" className="ui-reveal mx-5 mb-4 break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-xs leading-5 text-bad-text">
+              {testError ? t('actions.testFailed', { message: testError }) : server.last_error}
             </p>
           )}
           <div className="border-t border-line">

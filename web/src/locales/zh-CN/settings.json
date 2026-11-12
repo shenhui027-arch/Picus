@@ -3,6 +3,7 @@
   "categories": "设置分类",
   "sections": {
     "account": "账号",
+    "investigation": "自动调查",
     "about": "关于"
   },
   "about": {

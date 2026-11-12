@@ -12,7 +12,7 @@ export { Button } from './Button';
 export { Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
 export { InfoTip } from './InfoTip';
-export { Field, Input } from './Input';
+export { Field, Input, Textarea } from './Input';
 export { Pagination } from './Pagination';
 export { Popover, PopoverContent, PopoverTrigger } from './Popover';
 export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './Select';

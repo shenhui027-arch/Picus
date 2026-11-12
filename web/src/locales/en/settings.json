@@ -3,6 +3,7 @@
   "categories": "Settings categories",
   "sections": {
     "account": "Account",
+    "investigation": "Auto investigation",
     "about": "About"
   },
   "about": {

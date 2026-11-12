@@ -25,5 +25,16 @@
   },
   "network": {
     "unreachable": "连不上服务器，请检查网络后重试"
-  }
+  },
+  "no_model": "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定",
+  "busy": "这个事件已有一次调查在排队或进行中",
+  "stdio_disabled": "本机进程方式默认关闭：它会在平台服务器上启动你填写的命令。确实需要时在部署配置里设置 PICUS_MCP_ALLOW_STDIO=true 后重启",
+  "name_taken": "这个名称已被使用，请换一个",
+  "invalid_name": "名称不能为空，且不超过 60 个字",
+  "invalid_url": "地址必须是 http 或 https 的完整地址，且不带用户名和密码（令牌请填在请求头里）",
+  "invalid_command": "请填写要启动的命令",
+  "invalid_args": "命令参数最多 32 个",
+  "invalid_credentials": "请求头或环境变量不合规：最多 20 个，名称和值都不能为空，值不超过 4096 字节、不含换行",
+  "credentials_lost": "保存的凭据用当前主密钥解不开，请重新填写",
+  "disabled": "服务已停用，请先启用再连接"
 }

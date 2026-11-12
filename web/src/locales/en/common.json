@@ -81,6 +81,8 @@
   },
   "duration": {
     "underMinute": "Under a minute",
+    "seconds": "{{seconds}} s",
+    "minutesSeconds": "{{minutes}} min {{seconds}} s",
     "minutes": "{{minutes}} min",
     "hours": "{{hours}} h",
     "hoursMinutes": "{{hours}} h {{minutes}} min",

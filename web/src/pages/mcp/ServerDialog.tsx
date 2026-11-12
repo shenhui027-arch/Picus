@@ -1,10 +1,10 @@
 import { Minus, Plus } from 'lucide-react';
 import { useId, useRef, useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Button, StatusPill } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Switch, Tabs, TabsList, TabsTrigger, Textarea } from '../../ui';
 import { useConnectServer, useCreateServer, useUpdateServer, type McpServer, type Transport } from './api';
-import { Dialog, Field, IconButton, InfoTip, Switch, ease, inputClass } from './parts';
-import { s } from './strings';
+import { IconButton } from './parts';
 
 interface Pair {
   id: number;
@@ -16,29 +16,30 @@ interface Pair {
 function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, onChange, disabled }: {
   label: string; keyLabel: string; keyPlaceholder?: string; valueLabel: string; pairs: Pair[]; onChange: (pairs: Pair[]) => void; disabled: boolean;
 }) {
+  const { t } = useTranslation('mcp', { keyPrefix: 'dialog' });
   const nextID = useRef(1);
   const set = (id: number, patch: Partial<Pair>) => onChange(pairs.map(pair => (pair.id === id ? { ...pair, ...patch } : pair)));
   return (
     <fieldset className="flex flex-col gap-1.5 disabled:opacity-60" disabled={disabled}>
-      <legend className="mb-1.5 text-[13px] font-medium text-muted">{label}</legend>
+      <legend className="mb-1.5 text-[13px] font-medium">{label}</legend>
       {pairs.map(pair => (
         <div key={pair.id} className="flex items-center gap-2">
-          <input
+          <Input
             aria-label={keyLabel} autoComplete="off" value={pair.key} onChange={event => set(pair.id, { key: event.target.value })}
-            placeholder={keyPlaceholder ?? keyLabel} className={`${inputClass} flex-[2_1_0] font-mono text-xs`}
+            placeholder={keyPlaceholder ?? keyLabel} className="flex-[2_1_0] font-mono"
           />
-          <input
+          <Input
             aria-label={valueLabel} type="password" autoComplete="off" value={pair.value} onChange={event => set(pair.id, { value: event.target.value })}
-            placeholder={valueLabel} className={`${inputClass} flex-[3_1_0]`}
+            placeholder={valueLabel} className="flex-[3_1_0]"
           />
-          <IconButton label={s.removeRow} onClick={() => onChange(pairs.length === 1 ? [{ ...pair, key: '', value: '' }] : pairs.filter(item => item.id !== pair.id))}>
+          <IconButton label={t('removeRow')} onClick={() => onChange(pairs.length === 1 ? [{ ...pair, key: '', value: '' }] : pairs.filter(item => item.id !== pair.id))}>
             <Minus size={15} aria-hidden />
           </IconButton>
         </div>
       ))}
       <div>
-        <Button size="sm" variant="ghost" aria-label={s.addRowLabel(label)} onClick={() => onChange([...pairs, { id: nextID.current++, key: '', value: '' }])} className="-ml-2">
-          <Plus size={14} aria-hidden />{s.addRow}
+        <Button size="sm" variant="ghost" aria-label={t('addRowNamed', { name: label })} onClick={() => onChange([...pairs, { id: nextID.current++, key: '', value: '' }])} className="-ml-2">
+          <Plus size={14} aria-hidden />{t('addRow')}
         </Button>
       </div>
     </fieldset>
@@ -47,32 +48,28 @@ function PairList({ label, keyLabel, keyPlaceholder, valueLabel, pairs, onChange
 
 const toRecord = (pairs: Pair[]) => Object.fromEntries(pairs.filter(pair => pair.key.trim() !== '').map(pair => [pair.key.trim(), pair.value]));
 
-/** HTTP or a local process, as one segmented control. */
+/** HTTP or a local process. */
 function TransportPicker({ value, stdioAllowed, onChange }: { value: Transport; stdioAllowed: boolean; onChange: (transport: Transport) => void }) {
-  const option = (transport: Transport, label: string, disabled: boolean) => (
-    <label className={`relative flex h-7 flex-1 cursor-pointer items-center justify-center rounded-md px-3 text-[13px] font-medium transition-[background-color,color] ${ease}
-      has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent-fg ${value === transport ? 'bg-panel-2 text-fg shadow-sm' : 'text-muted hover:text-fg'} ${disabled ? 'cursor-not-allowed opacity-50' : ''}`}
-    >
-      <input type="radio" name="transport" className="sr-only" checked={value === transport} disabled={disabled} onChange={() => onChange(transport)} />
-      {label}
-    </label>
-  );
+  const { t } = useTranslation('mcp');
   return (
-    <fieldset className="flex flex-col gap-1.5">
-      <legend className="mb-1.5 text-[13px] font-medium text-muted">{s.transport}</legend>
+    <div className="flex flex-col gap-1">
+      <span className="text-[13px] font-medium">{t('dialog.transport')}</span>
       <div className="flex items-center gap-1.5">
-        <div className="flex w-[260px] rounded-lg border border-line-strong bg-bg p-0.5">
-          {option('http', s.transportHttp, false)}
-          {option('stdio', s.transportStdio, !stdioAllowed && value !== 'stdio')}
-        </div>
-        {!stdioAllowed && <InfoTip label={s.stdioOffLabel}>{s.stdioOff(s.stdioEnv)}</InfoTip>}
+        <Tabs value={value} onValueChange={transport => onChange(transport as Transport)}>
+          <TabsList aria-label={t('dialog.transport')}>
+            <TabsTrigger value="http">{t('transport.http')}</TabsTrigger>
+            <TabsTrigger value="stdio" disabled={!stdioAllowed && value !== 'stdio'}>{t('transport.stdio')}</TabsTrigger>
+          </TabsList>
+        </Tabs>
+        {!stdioAllowed && <InfoTip>{t('dialog.stdioOff', { env: 'PICUS_MCP_ALLOW_STDIO=true' })}</InfoTip>}
       </div>
-    </fieldset>
+    </div>
   );
 }
 
 /** Adds an MCP service, or edits one; after saving it connects once and shows how that went. */
 export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boolean; server?: McpServer; stdioAllowed: boolean; onDone: () => void }) {
+  const { t } = useTranslation('mcp');
   const create = useCreateServer();
   const update = useUpdateServer(server?.id ?? 0);
   const connect = useConnectServer();
@@ -90,6 +87,7 @@ export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boo
   const [saved, setSaved] = useState<McpServer | null>(null);
   const [connectError, setConnectError] = useState('');
   const keeps = !!server?.has_credentials;
+  const enabledID = useId();
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -113,7 +111,7 @@ export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boo
         // A failed connection is not a failed save: the service is stored, and the result is shown below.
         connect.mutate(result.id, {
           onSuccess: connected => setSaved(connected),
-          onError: error => setConnectError(error instanceof ApiError ? error.message : s.connectNotDone),
+          onError: error => setConnectError(error instanceof ApiError ? error.message : t('dialog.connectNotDone')),
         });
       },
     });
@@ -123,82 +121,79 @@ export function ServerDialog({ open, server, stdioAllowed, onDone }: { open: boo
     const finished = !connect.isPending;
     const ok = saved.status === 'connected' && !connectError;
     return (
-      <Dialog
-        open={open} title={server ? s.savedEdit(saved.name) : s.savedAdd(saved.name)} onClose={onDone} width="w-[480px]"
-        footer={<Button variant="primary" className="ml-auto" onClick={onDone} disabled={!finished}>{s.finish}</Button>}
-      >
-        <div className="flex flex-col gap-2 px-5 py-4" role="status">
-          {!finished && <p className="text-[13px] text-muted">{s.connecting}</p>}
-          {finished && ok && (
-            <p className="flex items-center gap-2 text-[13px]"><StatusPill tone="ok">{s.statusConnected}</StatusPill><span className="text-muted">{s.connectedTools(saved.tool_count)}</span></p>
-          )}
-          {finished && !ok && (
-            <>
-              <p className="flex items-center gap-2 text-[13px]"><StatusPill tone="bad">{s.statusFailed}</StatusPill><span className="text-muted">{s.connectFailedNote}</span></p>
-              <p className="break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-xs leading-5 text-bad-text">{connectError || saved.last_error || s.connectNoReason}</p>
-            </>
-          )}
-        </div>
+      <Dialog open={open} onOpenChange={next => { if (!next) onDone(); }}>
+        <DialogContent size="md" title={server ? t('dialog.savedEdit', { name: saved.name }) : t('dialog.savedAdd', { name: saved.name })}>
+          <div className="flex flex-col gap-2" role="status">
+            {!finished && <p className="text-[13px] text-muted">{t('dialog.connecting')}</p>}
+            {finished && ok && (
+              <p className="ui-reveal flex items-center gap-2 text-[13px]"><Badge tone="ok">{t('status.connected')}</Badge><span className="text-muted">{t('dialog.connectedTools', { count: saved.tool_count })}</span></p>
+            )}
+            {finished && !ok && (
+              <div className="ui-reveal flex flex-col gap-2">
+                <p className="flex items-center gap-2 text-[13px]"><Badge tone="bad">{t('status.failed')}</Badge><span className="text-muted">{t('dialog.connectFailedNote')}</span></p>
+                <p className="break-words rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-xs leading-5 text-bad-text">{connectError || saved.last_error || t('dialog.connectNoReason')}</p>
+              </div>
+            )}
+          </div>
+          <DialogFooter><Button variant="primary" onClick={onDone} disabled={!finished}>{t('dialog.finish')}</Button></DialogFooter>
+        </DialogContent>
       </Dialog>
     );
   }
 
   return (
-    <Dialog
-      open={open} title={server ? s.dialogEdit(server.name) : s.dialogAdd} onClose={onDone} width="w-[600px]"
-      footer={(
-        <>
-          <label className="flex items-center gap-2 text-[13px]">
-            <Switch checked={enabled} onChange={setEnabled} label={s.enabledSwitch} />
-            {s.enabledSwitch}
-          </label>
-          <div className="ml-auto flex gap-2">
-            <Button onClick={onDone}>{s.cancel}</Button>
-            <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending} className="active:scale-[0.97]">{mutation.isPending ? s.saving : s.save}</Button>
+    <Dialog open={open} onOpenChange={next => { if (!next) onDone(); }}>
+      <DialogContent
+        size="lg" title={server ? t('dialog.edit', { name: server.name }) : t('addServer')}
+        onOpenAutoFocus={event => {
+          const field = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-autofocus]');
+          if (!field) return;
+          event.preventDefault();
+          field.focus();
+        }}
+      >
+        <form id={formID} onSubmit={submit} className="flex flex-col gap-4 pt-1">
+          <Field label={t('dialog.name')}>
+            {control => <Input {...control} required data-autofocus value={name} onChange={event => setName(event.target.value)} />}
+          </Field>
+          <TransportPicker value={transport} stdioAllowed={stdioAllowed} onChange={setTransport} />
+          {transport === 'http' ? (
+            <>
+              <Field label={t('dialog.address')} hint={t('dialog.trustNote')}>
+                {control => <Input {...control} type="text" required autoComplete="off" value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…/mcp" className="font-mono" />}
+              </Field>
+              <PairList label={t('dialog.headers')} keyLabel={t('dialog.headerName')} keyPlaceholder="Authorization" valueLabel={t('dialog.headerValue')} pairs={headers} onChange={setHeaders} disabled={clear} />
+            </>
+          ) : (
+            <>
+              <Field label={t('dialog.command')}>
+                {control => <Input {...control} required autoComplete="off" value={command} onChange={event => setCommand(event.target.value)} className="font-mono" />}
+              </Field>
+              <Field label={t('dialog.args')}>
+                {control => <Textarea {...control} rows={3} placeholder={t('dialog.argsPlaceholder')} value={args} onChange={event => setArgs(event.target.value)} className="font-mono" />}
+              </Field>
+              <PairList label={t('dialog.env')} keyLabel={t('dialog.envName')} valueLabel={t('dialog.envValue')} pairs={env} onChange={setEnv} disabled={clear} />
+            </>
+          )}
+          {keeps && (
+            <div className="-mt-2 flex flex-col gap-1.5">
+              <p className="text-xs text-dim">{t('dialog.credentialsKeep')}</p>
+              <label className="inline-flex items-center gap-2 text-[13px]">
+                <input type="checkbox" checked={clear} onChange={event => setClear(event.target.checked)} className="accent-accent" />{t('dialog.clearCredentials')}
+              </label>
+            </div>
+          )}
+          {mutation.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{mutation.error.message}</p>}
+        </form>
+        <DialogFooter>
+          <div className="mr-auto flex items-center gap-2 text-[13px]">
+            <Switch id={enabledID} checked={enabled} onCheckedChange={setEnabled} />
+            <label htmlFor={enabledID}>{t('dialog.enabled')}</label>
           </div>
-        </>
-      )}
-    >
-      <form id={formID} onSubmit={submit} className="flex flex-col gap-4 px-5 py-4">
-        <Field label={s.name}>
-          {props => <input {...props} required data-autofocus value={name} onChange={event => setName(event.target.value)} className={inputClass} />}
-        </Field>
-        <TransportPicker value={transport} stdioAllowed={stdioAllowed} onChange={setTransport} />
-        {transport === 'http' ? (
-          <>
-            <Field label={s.address}>
-              {props => (
-                <>
-                  <input {...props} type="text" required autoComplete="off" value={url} onChange={event => setUrl(event.target.value)} placeholder={s.urlPlaceholder} className={`${inputClass} font-mono text-xs`} />
-                  <p className="text-xs leading-5 text-dim">{s.trustNote}</p>
-                </>
-              )}
-            </Field>
-            <PairList label={s.headers} keyLabel={s.headerName} keyPlaceholder={s.headerPlaceholder} valueLabel={s.headerValue} pairs={headers} onChange={setHeaders} disabled={clear} />
-          </>
-        ) : (
-          <>
-            <Field label={s.commandLabel}>
-              {props => <input {...props} required autoComplete="off" value={command} onChange={event => setCommand(event.target.value)} className={`${inputClass} font-mono text-xs`} />}
-            </Field>
-            <Field label={s.args}>
-              {props => (
-                <textarea {...props} rows={3} placeholder={s.argsPlaceholder} value={args} onChange={event => setArgs(event.target.value)} className={`${inputClass} h-auto py-1.5 font-mono text-xs leading-5`} />
-              )}
-            </Field>
-            <PairList label={s.env} keyLabel={s.envName} valueLabel={s.envValue} pairs={env} onChange={setEnv} disabled={clear} />
-          </>
-        )}
-        {keeps && (
-          <div className="-mt-2 flex flex-col gap-1.5">
-            <p className="text-xs text-dim">{s.credentialsKeep}</p>
-            <label className="inline-flex items-center gap-2 text-[13px]">
-              <input type="checkbox" checked={clear} onChange={event => setClear(event.target.checked)} className="accent-accent" />{s.clearCredentials}
-            </label>
-          </div>
-        )}
-        {mutation.isError && <p role="alert" className="text-[13px] text-bad">{mutation.error.message}</p>}
-      </form>
+          <Button onClick={onDone}>{t('cancel')}</Button>
+          <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending}>{mutation.isPending ? t('dialog.saving') : t('dialog.save')}</Button>
+        </DialogFooter>
+      </DialogContent>
     </Dialog>
   );
 }
