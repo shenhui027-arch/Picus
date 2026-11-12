@@ -20,6 +20,7 @@ import (
 	"picus/internal/notify"
 	"picus/internal/secrets"
 	"picus/internal/store"
+	"picus/internal/telemetry"
 	"picus/internal/web"
 )
 
@@ -77,6 +78,7 @@ func run(log *slog.Logger) error {
 
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
+		telemetry.New(cfg, log),
 		devices.New(pool, authService, cfg.EdgeDir, log),
 		incidentService,
 		notifyService,

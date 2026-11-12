@@ -22,6 +22,7 @@ services:
       PICUS_TEMPO_URL: http://tempo:3200
       PICUS_ALERTMANAGER_URL: http://alertmanager:9093
       PICUS_GRAFANA_URL: http://grafana:3000
+      PICUS_GRAFANA_PUBLIC_URL: ${PICUS_GRAFANA_PUBLIC_URL:-}
       PICUS_EDGE_DIR: ${PICUS_EDGE_DIR:-/usr/local/share/picus/edge}
     ports:
       - "${PICUS_PORT:-5280}:8080"
@@ -130,6 +131,17 @@ services:
       - ./config/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/picus.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
+
+  # Demo load for the monitoring pages: simulated services sending traces and logs. Start with --profile demo.
+  picus-demo:
+    build:
+      context: ..
+      dockerfile: deploy/demo.Dockerfile
+    profiles: [demo]
+    restart: unless-stopped
+    environment:
+      PICUS_DEMO_OTLP_ENDPOINT: otel-collector:4317
+    depends_on: [otel-collector]
 
   # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and
   # generate a one-time token, then start it once with:
