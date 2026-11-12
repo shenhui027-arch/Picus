@@ -36,12 +36,19 @@ type fakeModels struct {
 	mu      sync.Mutex
 	client  llm.Client
 	noModel bool
+	window  int
 }
 
 func (f *fakeModels) set(client llm.Client) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.client, f.noModel = client, false
+	f.client, f.noModel, f.window = client, false, 0
+}
+
+func (f *fakeModels) setWindow(window int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.window = window
 }
 
 func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) {
@@ -50,7 +57,7 @@ func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) 
 	if f.noModel || f.client == nil || id == 99 {
 		return nil, llm.Model{}, llm.ErrNoModel
 	}
-	return f.client, llm.Model{ID: id, Name: name}, nil
+	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window}, nil
 }
 
 func (f *fakeModels) Client(_ context.Context, id int64) (llm.Client, llm.Model, error) {
@@ -483,7 +490,7 @@ func TestLaterMessagesCarryTheConversation(t *testing.T) {
 	}
 }
 
-func TestHistoryIsBoundedAndSkipsFailedReplies(t *testing.T) {
+func TestHistorySkipsFailedReplies(t *testing.T) {
 	setup(t)
 	model := llmtest.NewScripted(llmtest.Fail(errors.New("boom")), llmtest.Text("ok"))
 	testModels.set(model)
@@ -495,18 +502,37 @@ func TestHistoryIsBoundedAndSkipsFailedReplies(t *testing.T) {
 	if len(messages) != 1 || messages[0].Role != llm.RoleUser || !strings.Contains(messages[0].Text, "first") || !strings.Contains(messages[0].Text, "second") {
 		t.Fatalf("history = %+v", messages)
 	}
+}
 
-	m := &Module{}
-	var prior []Message
-	for i := 0; i < 30; i++ {
-		prior = append(prior, Message{Role: "user", Content: fmt.Sprintf("q%d", i), Status: statusComplete}, Message{Role: "assistant", Content: fmt.Sprintf("a%d", i), Status: statusComplete})
+// A history past half the context window keeps only the latest turns, and the usage says so.
+func TestLongHistoryIsTruncated(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Text("ok"))
+	testModels.set(model)
+	testModels.setWindow(300) // half of it is about 450 bytes of history
+	conv := newConversation(t, "alice")
+	for i := 0; i < 10; i++ {
+		for _, role := range []string{"user", "assistant"} {
+			if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, $2, $3)`,
+				conv.ID, role, fmt.Sprintf("%s %02d %s", role, i, strings.Repeat("-", 50))); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
-	got, err := m.history(context.Background(), prior, "now")
-	if err != nil {
-		t.Fatal(err)
+	done := chat(t, "alice", conv.ID, "now", nil)
+	sent := model.Requests()[0].Messages
+	if len(sent) >= 21 || sent[0].Role != llm.RoleUser || !strings.Contains(sent[len(sent)-2].Text, "assistant 09") || sent[len(sent)-1].Text != "now" {
+		t.Fatalf("history sent: %d messages, first %q", len(sent), sent[0].Text)
 	}
-	if len(got) != maxHistoryMessages+1 || got[0].Text != "q20" || got[len(got)-1].Text != "now" {
-		t.Fatalf("bounded history has %d messages, first %q", len(got), got[0].Text)
+	streamed := decode[struct {
+		Usage usage `json:"usage"`
+	}](t, done[len(done)-1].Data).Usage
+	_, raw := api(t, "alice", "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil)
+	stored := decode[struct {
+		Usage usage `json:"usage"`
+	}](t, raw).Usage
+	if !streamed.TruncatedHistory || !stored.TruncatedHistory || stored.ContextWindow != 300 {
+		t.Fatalf("usage streamed %+v stored %+v", streamed, stored)
 	}
 }
 
@@ -822,5 +848,158 @@ func TestDetailPagesAndStepResultsOnDemand(t *testing.T) {
 	}
 	if status, _ := api(t, "bob", "GET", path, nil); status != http.StatusNotFound {
 		t.Fatalf("bob reads alice's step: %d", status)
+	}
+}
+
+// streamPost posts to an SSE endpoint of a conversation and reads the whole stream.
+func streamPost(t *testing.T, who string, conv int64, action string, body map[string]any) []event {
+	t.Helper()
+	response, err := http.DefaultClient.Do(newRequest(context.Background(), who, "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/%s", conv, action), body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(response.Body)
+		t.Fatalf("%s: %d %s", action, response.StatusCode, raw)
+	}
+	return (&eventReader{scanner: bufio.NewScanner(response.Body)}).all()
+}
+
+func streamedUsage(t *testing.T, events []event) usage {
+	t.Helper()
+	return decode[struct {
+		Usage usage `json:"usage"`
+	}](t, events[len(events)-1].Data).Usage
+}
+
+func storedUsage(t *testing.T, who string, conv int64) usage {
+	t.Helper()
+	status, raw := api(t, who, "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv), nil)
+	if status != http.StatusOK {
+		t.Fatalf("detail: %d %s", status, raw)
+	}
+	return decode[struct {
+		Usage usage `json:"usage"`
+	}](t, raw).Usage
+}
+
+func withUsage(step llmtest.Step, in, out int) llmtest.Step {
+	step.Response.Usage = llm.Usage{InputTokens: in, OutputTokens: out}
+	return step
+}
+
+func TestContextIsRecordedInTheUsage(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(
+		withUsage(llmtest.Tools(llmtest.Call("c1", "query_devices", nil)), 1000, 20),
+		withUsage(llmtest.Text("三台"), 1500, 30),
+	))
+	testModels.setWindow(128000)
+	conv := newConversation(t, "alice")
+	streamed := streamedUsage(t, chat(t, "alice", conv.ID, "有多少主机？", nil))
+	stored := storedUsage(t, "alice", conv.ID)
+	for _, u := range []usage{streamed, stored} {
+		if u.InputTokens != 2500 || u.OutputTokens != 50 || u.ContextTokens != 1500 || u.ContextWindow != 128000 || u.Parts == nil {
+			t.Fatalf("usage %+v", u)
+		}
+		p := *u.Parts
+		if sum := p.System + p.Tools + p.History + p.ToolResults; p.System == 0 || p.Tools == 0 || p.History == 0 || p.ToolResults == 0 || sum > 1500 || sum < 1496 {
+			t.Fatalf("parts %+v", p)
+		}
+	}
+}
+
+func TestUsageWithoutProviderCountsHasNoParts(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Text("ok")))
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "hi", nil)
+	_, raw := api(t, "alice", "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil)
+	if !strings.Contains(string(raw), `"parts":null`) || !strings.Contains(string(raw), `"context_tokens":0`) {
+		t.Fatalf("detail %s", raw)
+	}
+}
+
+func TestStopEndsTheReplyOfItsOwner(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(func() llmtest.Step {
+		step := llmtest.Hang()
+		step.Chunks = []string{"写到一半"}
+		return step
+	}()))
+	conv := newConversation(t, "alice")
+	defer waitIdle(t)
+	response, reader := open(context.Background(), t, "alice", conv.ID, map[string]any{"content": "hi"})
+	defer response.Body.Close()
+	for e, ok := reader.next(); e.Name != "text"; e, ok = reader.next() {
+		if !ok {
+			t.Fatal("stream ended before any text")
+		}
+	}
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d/stop", conv.ID)
+	if status, _ := api(t, "bob", "POST", path, nil); status != http.StatusNotFound {
+		t.Fatalf("bob stops alice's reply: %d", status)
+	}
+	if status, raw := api(t, "alice", "POST", path, nil); status != http.StatusNoContent {
+		t.Fatalf("stop: %d %s", status, raw)
+	}
+	reply := donePayload(t, reader.all())
+	if reply.Status != statusStopped || reply.Content != "写到一半" {
+		t.Fatalf("stopped reply %+v", reply)
+	}
+	// Nothing going on: still fine.
+	if status, _ := api(t, "alice", "POST", path, nil); status != http.StatusNoContent {
+		t.Fatalf("stop with nothing going on: %d", status)
+	}
+}
+
+func TestRetryReplacesAFailedReply(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Fail(errors.New("upstream down")), llmtest.Text("第二次成功"))
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	failed := donePayload(t, chat(t, "alice", conv.ID, "hi", nil))
+	if failed.Status != statusFailed || failed.RunID == nil {
+		t.Fatalf("first reply %+v", failed)
+	}
+
+	reply := donePayload(t, streamPost(t, "alice", conv.ID, "retry", map[string]any{}))
+	if reply.Status != statusComplete || reply.Content != "第二次成功" || reply.ID == failed.ID {
+		t.Fatalf("retried reply %+v", reply)
+	}
+	if sent := model.Requests()[1].Messages; len(sent) != 1 || sent[0].Text != "hi" {
+		t.Fatalf("retry sent %+v", sent)
+	}
+	_, stored := detail(t, "alice", conv.ID)
+	if len(stored) != 2 || stored[0].Content != "hi" || stored[1].ID != reply.ID {
+		t.Fatalf("stored %+v", stored)
+	}
+	var runs int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE id = $1`, *failed.RunID).Scan(&runs); err != nil || runs != 0 {
+		t.Fatalf("old run left: %d %v", runs, err)
+	}
+	// A reply that completed is not retried.
+	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/retry", conv.ID), map[string]any{})
+	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "not_retryable" {
+		t.Fatalf("retry of a complete reply: %d %s", status, raw)
+	}
+}
+
+func TestReasoningAndLanguageReachTheModel(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Text("ok"))
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	path := fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID)
+	for _, bad := range []map[string]any{{"content": "hi", "reasoning": "max"}, {"content": "hi", "language": "fr"}} {
+		if status, raw := api(t, "alice", "POST", path, bad); status != http.StatusBadRequest {
+			t.Fatalf("%v: %d %s", bad, status, raw)
+		}
+	}
+	chat(t, "alice", conv.ID, "hi", map[string]any{"reasoning": "high", "language": "en"})
+	req := model.Requests()[0]
+	if req.Reasoning != llm.ReasoningHigh || !strings.Contains(req.System, "reply in English") {
+		t.Fatalf("reasoning %q, system:\n%s", req.Reasoning, req.System)
 	}
 }

@@ -979,3 +979,48 @@ func TestBudgetNoteNearTheLimit(t *testing.T) {
 		t.Fatalf("no note after three quarters were used:\n%s", system)
 	}
 }
+
+// Near the context window the oldest tool results are swapped for their summaries in what the
+// model is sent; the latest ones stay whole, and the record keeps everything.
+func TestOldToolResultsAreCompressedNearTheWindow(t *testing.T) {
+	e := newEngine(t)
+	big := strings.Repeat("x", 4000)
+	// No usage is reported, so the size is estimated from the bytes alone.
+	ask := func(llm.Request) (llm.Response, error) {
+		return llm.Response{ToolCalls: []llm.ToolCall{call("query_logql", `{}`)}, StopReason: llm.StopToolUse}, nil
+	}
+	model := script(ask, ask, ask, ask, ask, ask, say("日志正常 [E6]。"))
+	var notices []string
+	res := mustRun(t, e, context.Background(), Request{
+		Model: model, Tools: []Tool{tool("query_logql", "viewer", nil, big)}, ContextWindow: 10000,
+		OnEvent: func(ev Event) {
+			if ev.Type == EventNotice {
+				notices = append(notices, ev.Message)
+			}
+		},
+	})
+	if res.Status != StatusCompleted {
+		t.Fatalf("result %+v", res)
+	}
+	results := toolMessages(model.request(t, 6))
+	if len(results) != 6 {
+		t.Fatalf("%d tool results sent", len(results))
+	}
+	for i, m := range results {
+		compressed := strings.Contains(m.Text, "已省略以节省上下文")
+		switch {
+		case i < 2 && (!compressed || !strings.Contains(m.Text, fmt.Sprintf("[E%d]", i+1)) || !strings.Contains(m.Text, "摘要：query_logql ok")):
+			t.Fatalf("result %d not compressed: %.80q", i+1, m.Text)
+		case i >= 2 && (compressed || !strings.Contains(m.Text, big)):
+			t.Fatalf("recent result %d compressed: %.80q", i+1, m.Text)
+		}
+	}
+	for _, s := range steps(t, e, res.RunID) {
+		if s.Kind == StepTool && !strings.Contains(s.Result, big) {
+			t.Fatalf("stored step %s lost its result", s.Ref)
+		}
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "压缩") {
+		t.Fatalf("notices %v", notices)
+	}
+}

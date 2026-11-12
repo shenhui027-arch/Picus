@@ -16,14 +16,15 @@ import (
 // openAIClient speaks chat completions, the one API every OpenAI-compatible service (DeepSeek,
 // Zhipu, Kimi, Ollama, vLLM, ...) implements. The Responses API is not used on purpose.
 type openAIClient struct {
-	client  openai.Client
-	model   string
-	timeout time.Duration
+	client    openai.Client
+	model     string
+	reasoning bool // the model takes a thinking effort
+	timeout   time.Duration
 }
 
 // newOpenAI talks to baseURL, which must include the version path when the service has one
 // (for example https://api.deepseek.com/v1 or http://localhost:11434/v1). The key may be empty (a local Ollama).
-func newOpenAI(baseURL, model, key string) *openAIClient {
+func newOpenAI(baseURL, model, key string, reasoning bool) *openAIClient {
 	opts := []option.RequestOption{
 		option.WithHTTPClient(newHTTPClient()),
 		option.WithMaxRetries(providerRetries),
@@ -36,7 +37,7 @@ func newOpenAI(baseURL, model, key string) *openAIClient {
 	if key == "" {
 		opts = append(opts, option.WithHeaderDel("Authorization"))
 	}
-	return &openAIClient{client: openai.NewClient(opts...), model: model, timeout: callTimeout}
+	return &openAIClient{client: openai.NewClient(opts...), model: model, reasoning: reasoning, timeout: callTimeout}
 }
 
 func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
@@ -65,6 +66,9 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		} else {
 			params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
 		}
+	}
+	if c.reasoning && req.Reasoning != "" {
+		params.ReasoningEffort = shared.ReasoningEffort(req.Reasoning)
 	}
 	// Usage is asked for, but a service that does not know the option may refuse the request over it;
 	// the call is then repeated without it and the usage stays 0.

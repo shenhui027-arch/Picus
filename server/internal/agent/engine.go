@@ -121,6 +121,9 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		Duration:   ended.Sub(started),
 		Usage:      r.usage,
 	}
+	if r.contextTokens > 0 {
+		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
+	}
 	if err := e.finishRun(ctx, res, ended); err != nil {
 		e.log.Error("agent run not finished in the database", "run", id, "err", err)
 	}
@@ -145,6 +148,9 @@ type run struct {
 	toolCalls int
 	usage     llm.Usage
 	notified  map[string]bool
+
+	contextTokens int // of the last turn of the coordinator
+	contextParts  ContextParts
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -157,6 +163,10 @@ type loop struct {
 	specialists []specialist // on offer through delegate_task; coordinator only
 	final       *FinalTool   // coordinator only
 	maxTurns    int
+
+	results   []result // successful tool results in messages, oldest first
+	lastInput int      // input tokens the provider counted for the last turn; 0 when not reported
+	lastBytes int      // size of the request of that turn
 }
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
@@ -221,7 +231,8 @@ func (r *run) loop(l *loop) outcome {
 			system = joinPrompt(system, budgetNote(r.toolCalls, r.limits.MaxToolCalls, r.turns, r.limits.MaxSteps, l.final))
 		}
 
-		resp, out, ok := r.modelTurn(l, system, specs, toolChoice)
+		parts := r.fit(l, system, specs)
+		resp, out, ok := r.modelTurn(l, system, specs, toolChoice, parts)
 		turns++
 		if !ok {
 			if out.text == "" {
@@ -277,12 +288,14 @@ func (r *run) loop(l *loop) outcome {
 			var reply llm.Message
 			var final json.RawMessage
 			var stop *outcome
+			runTool := false
 			switch {
 			case l.final != nil && call.Name == l.final.Name:
 				reply, final = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
 			default:
+				runTool = true
 				reply, stop = r.callTool(l, call)
 			}
 			if final != nil {
@@ -295,6 +308,11 @@ func (r *run) loop(l *loop) outcome {
 				return *stop
 			}
 			l.messages = append(l.messages, reply)
+			// A run tool that answered is the last step recorded; its result may be compressed later.
+			if runTool && !reply.IsError {
+				last := r.steps[len(r.steps)-1]
+				l.results = append(l.results, result{message: len(l.messages) - 1, ref: last.Ref, summary: last.Summary})
+			}
 		}
 	}
 }
@@ -325,7 +343,7 @@ func (r *run) interrupted(l *loop) (outcome, bool) {
 
 // modelTurn asks the model once. ok is false when the run has to end; out then says how.
 // toolChoice leaves the choice to the model, forbids calls, or requires a named tool.
-func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice string) (llm.Response, outcome, bool) {
+func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice string, parts ContextParts) (llm.Response, outcome, bool) {
 	idx, err := r.begin(Step{Kind: StepModel, Name: l.label, ParentStepID: l.parent}, false)
 	if err != nil {
 		return llm.Response{}, r.storeFailed(err), false
@@ -334,7 +352,7 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 	started := time.Now()
 	mctx, cancel := context.WithTimeout(r.ctx, r.limits.ModelTimeout)
 	var partial strings.Builder
-	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice},
+	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice, Reasoning: r.req.Reasoning},
 		func(delta string) {
 			partial.WriteString(delta)
 			r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
@@ -368,6 +386,10 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 		}
 		r.end(idx, false)
 		return resp, out, false
+	}
+	l.lastInput, l.lastBytes = resp.Usage.InputTokens, parts.total()
+	if l.parent == nil {
+		r.contextTokens, r.contextParts = resp.Usage.InputTokens, parts
 	}
 	step.Text = resp.Text
 	if step.Text == "" {

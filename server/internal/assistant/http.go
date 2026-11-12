@@ -14,6 +14,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/llm"
 )
 
 const maxTitleLength = 100
@@ -146,7 +147,31 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if err := m.attachSteps(ctx, items); m.failed(w, r, err) {
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore})
+	use, err := m.conversationUsage(ctx, c)
+	if m.failed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore, "usage": use})
+}
+
+// conversationUsage is the usage of a conversation against the window of the model it uses now
+// (its own, or the default for chat), with whether its latest reply had to leave turns out.
+func (m *Module) conversationUsage(ctx context.Context, c Conversation) (usage, error) {
+	window := 0
+	_, model, err := m.pickModel(ctx, c.ModelID)
+	switch {
+	case err == nil:
+		window = model.ContextWindow
+	case !errors.Is(err, llm.ErrNoModel):
+		return usage{}, err
+	}
+	var truncated bool
+	err = m.pool.QueryRow(ctx, `SELECT COALESCE((SELECT truncated_history FROM assistant_messages
+		WHERE conversation_id = $1 AND role = 'assistant' ORDER BY id DESC LIMIT 1), false)`, c.ID).Scan(&truncated)
+	if err != nil {
+		return usage{}, err
+	}
+	return m.usage(ctx, c.ID, window, truncated)
 }
 
 // attachSteps gives every assistant message the steps of its run, without their result text (an
@@ -278,25 +303,12 @@ func (m *Module) deleteIn(ctx context.Context, tx pgx.Tx, user auth.User, id int
 	if err := lockOwned(ctx, tx, user.ID, id); err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT run_id FROM assistant_messages WHERE conversation_id = $1 AND run_id IS NOT NULL`, id)
+	ids, err := runIDs(ctx, tx, id)
 	if err != nil {
 		return err
 	}
-	var runIDs []int64
-	for rows.Next() {
-		var runID int64
-		if err := rows.Scan(&runID); err != nil {
-			rows.Close()
-			return err
-		}
-		runIDs = append(runIDs, runID)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	if len(runIDs) > 0 {
-		if err := m.runner.DeleteRuns(ctx, tx, runIDs); err != nil {
+	if len(ids) > 0 {
+		if err := m.runner.DeleteRuns(ctx, tx, ids); err != nil {
 			return fmt.Errorf("delete runs: %w", err)
 		}
 	}

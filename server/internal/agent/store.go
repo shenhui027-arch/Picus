@@ -58,12 +58,16 @@ func (e *Engine) insertRun(ctx context.Context, req Request, started time.Time) 
 func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) error {
 	ctx, cancel := detached(ctx)
 	defer cancel()
-	_, err := e.pool.Exec(ctx,
+	parts, err := json.Marshal(res.ContextParts)
+	if err != nil {
+		return fmt.Errorf("finish agent run: %w", err)
+	}
+	_, err = e.pool.Exec(ctx,
 		`UPDATE agent_runs SET status = $2, stop_reason = $3, error = $4, steps = $5, tool_calls = $6,
-		        input_tokens = $7, output_tokens = $8, ended_at = $9
+		        input_tokens = $7, output_tokens = $8, ended_at = $9, context_tokens = $10, context_parts = $11
 		  WHERE id = $1`,
 		res.RunID, res.Status, res.StopReason, clean(res.Error), res.Steps, res.ToolCalls,
-		res.Usage.InputTokens, res.Usage.OutputTokens, ended)
+		res.Usage.InputTokens, res.Usage.OutputTokens, ended, res.ContextTokens, string(parts))
 	if err != nil {
 		return fmt.Errorf("finish agent run: %w", err)
 	}
@@ -182,6 +186,25 @@ func scanStep(row pgx.Row) (Step, error) {
 		s.Arguments = json.RawMessage(*args)
 	}
 	return s, err
+}
+
+// Usage adds up the tokens of the given runs, and gives the context of the latest of them that
+// has finished (a run still going has not recorded its context yet).
+func (e *Engine) Usage(ctx context.Context, runIDs []int64) (Usage, error) {
+	var u Usage
+	var parts []byte
+	err := e.pool.QueryRow(ctx,
+		`SELECT COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0),
+		        COALESCE((array_agg(context_tokens ORDER BY id DESC) FILTER (WHERE status <> 'running'))[1], 0),
+		        COALESCE((array_agg(context_parts ORDER BY id DESC) FILTER (WHERE status <> 'running'))[1], '{}')
+		   FROM agent_runs WHERE id = ANY($1)`, runIDs).Scan(&u.InputTokens, &u.OutputTokens, &u.ContextTokens, &parts)
+	if err != nil {
+		return u, fmt.Errorf("sum agent run usage: %w", err)
+	}
+	if err := json.Unmarshal(parts, &u.ContextParts); err != nil {
+		return u, fmt.Errorf("read agent context parts: %w", err)
+	}
+	return u, nil
 }
 
 // DeleteRuns removes runs and their steps through db, which may be the transaction deleting the

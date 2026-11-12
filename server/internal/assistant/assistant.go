@@ -26,6 +26,7 @@ type Runner interface {
 	Summaries(ctx context.Context, runIDs []int64) ([]agent.Step, error)
 	Step(ctx context.Context, id int64) (agent.Step, error)
 	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
+	Usage(ctx context.Context, runIDs []int64) (agent.Usage, error)
 }
 
 // Module serves /api/v1/assistant.
@@ -35,7 +36,7 @@ type Module struct {
 	runner  Runner
 	toolbox agent.Toolbox
 	log     *slog.Logger
-	replies replies // replies being generated, for the concurrency limits
+	replies replies // replies being generated, for the concurrency limits and to stop them
 
 	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
 	pingEvery time.Duration
@@ -55,6 +56,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("PATCH /api/v1/assistant/conversations/{id}", "viewer", m.rename)
 	r.Handle("DELETE /api/v1/assistant/conversations/{id}", "viewer", m.remove)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/messages", "viewer", m.send)
+	r.Handle("POST /api/v1/assistant/conversations/{id}/retry", "viewer", m.retry)
+	r.Handle("POST /api/v1/assistant/conversations/{id}/stop", "viewer", m.stop)
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
 }

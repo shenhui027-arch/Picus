@@ -19,22 +19,66 @@ const (
 	maxURLLength   = 2048
 	maxModelLength = 200
 	maxKeyLength   = 4096
+	maxContext     = 100_000_000 // tokens; far past any real window, only a guard against typos
+	maxBatch       = 200
 )
 
-// Register adds the model routes: everybody can read, only admins change.
+// Register adds the routes: everybody can read what choosing a model needs, only admins change.
 func (s *Service) Register(r *httpapi.Router) {
-	r.Handle("GET /api/v1/llm/models", "viewer", s.listModels)
-	r.Handle("POST /api/v1/llm/models", "admin", s.createModelHandler)
+	r.Handle("GET /api/v1/llm/presets", "viewer", s.listPresets)
+	r.Handle("GET /api/v1/llm/models", "viewer", s.listChoices)
+	r.Handle("GET /api/v1/llm/providers", "admin", s.listProviders)
+	r.Handle("POST /api/v1/llm/providers", "admin", s.createProviderHandler)
+	r.Handle("PUT /api/v1/llm/providers/{id}", "admin", s.updateProviderHandler)
+	r.Handle("DELETE /api/v1/llm/providers/{id}", "admin", s.deleteProviderHandler)
+	r.Handle("POST /api/v1/llm/providers/{id}/test", "admin", s.testProvider)
+	r.Handle("POST /api/v1/llm/providers/{id}/discover", "admin", s.discover)
+	r.Handle("POST /api/v1/llm/providers/{id}/models", "admin", s.createModelsHandler)
 	r.Handle("PUT /api/v1/llm/models/{id}", "admin", s.updateModelHandler)
 	r.Handle("DELETE /api/v1/llm/models/{id}", "admin", s.deleteModelHandler)
-	r.Handle("POST /api/v1/llm/models/{id}/test", "admin", s.testModel)
 	r.Handle("PUT /api/v1/llm/defaults", "admin", s.setDefaultsHandler)
 }
 
-// listModels gives admins the whole configuration and everyone else only what choosing a model
-// needs: id, name and whether it is enabled.
-func (s *Service) listModels(w http.ResponseWriter, r *http.Request, user auth.User) {
-	items, err := s.Models(r.Context())
+func (s *Service) listPresets(w http.ResponseWriter, r *http.Request, user auth.User) {
+	httpapi.WriteJSON(w, http.StatusOK, Presets)
+}
+
+// listChoices is what the chat box needs to offer a model: the usable ones, no address, no key.
+func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.User) {
+	models, err := s.Models(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	enabled, err := s.enabledProviders(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	type choice struct {
+		ID            int64  `json:"id"`
+		Name          string `json:"name"`
+		Enabled       bool   `json:"enabled"`
+		ContextWindow int    `json:"context_window"`
+		Reasoning     bool   `json:"reasoning"`
+		Provider      string `json:"provider"`
+	}
+	items := []choice{}
+	for _, m := range models {
+		if m.Enabled && enabled[m.ProviderID] {
+			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider})
+		}
+	}
+	defaults, err := s.defaults(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": defaults})
+}
+
+func (s *Service) listProviders(w http.ResponseWriter, r *http.Request, user auth.User) {
+	items, err := s.providers(r.Context(), 0)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -44,52 +88,35 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request, user auth.U
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	out := map[string]any{"items": items, "total": len(items), "defaults": defaults}
-	if !user.Can("admin") {
-		brief := make([]struct {
-			ID      int64  `json:"id"`
-			Name    string `json:"name"`
-			Enabled bool   `json:"enabled"`
-		}, len(items))
-		for i, item := range items {
-			brief[i].ID = item.ID
-			brief[i].Name = item.Name
-			brief[i].Enabled = item.Enabled
-		}
-		out["items"] = brief
-	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": defaults})
 }
 
-type modelRequest struct {
+type providerRequest struct {
+	Kind     string `json:"kind"`
 	Name     string `json:"name"`
-	Provider string `json:"provider"`
 	BaseURL  string `json:"base_url"`
-	Model    string `json:"model"`
 	APIKey   string `json:"api_key"`
 	ClearKey bool   `json:"clear_key"`
 	Enabled  *bool  `json:"enabled"`
 }
 
 // input checks a request once, here; everything behind it trusts the result.
-func (b modelRequest) input(w http.ResponseWriter) (modelInput, bool) {
-	in := modelInput{
-		Name: strings.TrimSpace(b.Name), Provider: b.Provider, BaseURL: strings.TrimSpace(b.BaseURL),
-		ModelID: strings.TrimSpace(b.Model), APIKey: strings.TrimSpace(b.APIKey), ClearKey: b.ClearKey, Enabled: b.Enabled,
+func (b providerRequest) input(w http.ResponseWriter) (providerInput, bool) {
+	in := providerInput{
+		Kind: b.Kind, Name: strings.TrimSpace(b.Name), BaseURL: strings.TrimSpace(b.BaseURL),
+		APIKey: strings.TrimSpace(b.APIKey), ClearKey: b.ClearKey, Enabled: b.Enabled,
 	}
-	bad := func(message string) (modelInput, bool) {
+	bad := func(message string) (providerInput, bool) {
 		httpapi.WriteError(w, http.StatusBadRequest, message)
 		return in, false
 	}
 	switch {
 	case in.Name == "" || utf8.RuneCountInString(in.Name) > maxNameLength:
 		return bad(fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNameLength))
-	case in.Provider != ProviderAnthropic && in.Provider != ProviderOpenAI:
-		return bad("提供方必须是 anthropic 或 openai（OpenAI 兼容）")
-	case in.ModelID == "" || utf8.RuneCountInString(in.ModelID) > maxModelLength:
-		return bad(fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
-	case in.Provider == ProviderOpenAI && in.BaseURL == "":
-		return bad("OpenAI 兼容的模型必须填写接口地址，例如 https://api.deepseek.com/v1")
+	case in.Kind != KindAnthropic && in.Kind != KindOpenAI:
+		return bad("类型必须是 anthropic 或 openai（OpenAI 兼容）")
+	case in.Kind == KindOpenAI && in.BaseURL == "":
+		return bad("OpenAI 兼容的服务必须填写接口地址，例如 https://api.deepseek.com/v1")
 	case len(in.APIKey) > maxKeyLength:
 		return bad("API 密钥过长")
 	}
@@ -105,8 +132,8 @@ func (b modelRequest) input(w http.ResponseWriter) (modelInput, bool) {
 	return in, true
 }
 
-func (s *Service) createModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
-	var body modelRequest
+func (s *Service) createProviderHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body providerRequest
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
@@ -114,19 +141,19 @@ func (s *Service) createModelHandler(w http.ResponseWriter, r *http.Request, use
 	if !ok {
 		return
 	}
-	id, err := s.createModel(r.Context(), user.Username, in)
+	id, err := s.createProvider(r.Context(), user.Username, in)
 	if s.failed(w, r, err) {
 		return
 	}
-	s.writeModel(w, r, http.StatusCreated, id)
+	s.writeProvider(w, r, http.StatusCreated, id)
 }
 
-func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+func (s *Service) updateProviderHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	var body modelRequest
+	var body providerRequest
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
@@ -134,49 +161,50 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 	if !ok {
 		return
 	}
-	if s.failed(w, r, s.updateModel(r.Context(), user.Username, id, in)) {
+	if s.failed(w, r, s.updateProvider(r.Context(), user.Username, id, in)) {
 		return
 	}
-	s.writeModel(w, r, http.StatusOK, id)
+	s.writeProvider(w, r, http.StatusOK, id)
 }
 
-func (s *Service) deleteModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+func (s *Service) deleteProviderHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	if s.failed(w, r, s.deleteModel(r.Context(), user.Username, id)) {
+	if s.failed(w, r, s.deleteProvider(r.Context(), user.Username, id)) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// testModel sends one tiny request and stores what came of it. A failed connection is a normal
-// answer (200 with test_ok false); only a missing model or an internal error is not.
-func (s *Service) testModel(w http.ResponseWriter, r *http.Request, user auth.User) {
+// testProvider checks that the provider can be reached with its key and stores what came of it. It
+// calls the first enabled model with a tiny request; a provider without one is checked by fetching
+// its model list. A failed connection is a normal answer (200 with test_ok false); only a missing
+// provider or an internal error is not.
+func (s *Service) testProvider(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
 	}
-	client, _, err := s.load(r.Context(), id, true)
+	conn, err := s.connect(r.Context(), id)
 	var passed bool
 	var detail string
 	switch {
-	case errors.Is(err, ErrNoModel):
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
-		return
 	case errors.Is(err, errKeyLost):
 		detail = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥"
 	case err != nil:
-		httpapi.Fail(s.log, w, r, err)
+		s.failed(w, r, err)
 		return
+	case conn.model != "":
+		passed, detail = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false))
 	default:
-		passed, detail = s.probe(r.Context(), client)
+		passed, detail = s.probeList(r.Context(), conn)
 	}
 	if s.failed(w, r, s.recordTest(r.Context(), user.Username, id, passed, detail)) {
 		return
 	}
-	s.writeModel(w, r, http.StatusOK, id)
+	s.writeProvider(w, r, http.StatusOK, id)
 }
 
 // probe asks the model for a one-word answer and says in Chinese how it went.
@@ -197,6 +225,201 @@ func (s *Service) probe(ctx context.Context, client Client) (bool, string) {
 	return true, "连接正常"
 }
 
+func (s *Service) probeList(ctx context.Context, conn connection) (bool, string) {
+	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	defer cancel()
+	if _, err := listModels(ctx, conn.kind, conn.baseURL, conn.key); err != nil {
+		s.log.Info("model list test failed", "error", err)
+		return false, Describe(err)
+	}
+	return true, "连接正常"
+}
+
+// discover asks the provider which models it serves and marks the ones already added. Nothing is saved.
+func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	conn, err := s.connect(r.Context(), id)
+	switch {
+	case errors.Is(err, errKeyLost):
+		httpapi.WriteError(w, http.StatusBadGateway, "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥")
+		return
+	case err != nil:
+		s.failed(w, r, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	defer cancel()
+	found, err := listModels(ctx, conn.kind, conn.baseURL, conn.key)
+	if err != nil {
+		s.log.Info("model list failed", "error", err)
+		httpapi.WriteError(w, http.StatusBadGateway, "拉取模型列表失败："+Describe(err))
+		return
+	}
+	type item struct {
+		Model         string `json:"model"`
+		Known         bool   `json:"known"` // already added
+		ContextWindow int    `json:"context_window"`
+		Reasoning     bool   `json:"reasoning"`
+	}
+	items := make([]item, len(found))
+	for i, m := range found {
+		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// modelBody is a model to add. A context window or reasoning left out is filled from the table of
+// known models; the name defaults to the model name.
+type modelBody struct {
+	Model         string `json:"model"`
+	Name          string `json:"name"`
+	Enabled       *bool  `json:"enabled"`
+	ContextWindow *int   `json:"context_window"`
+	Reasoning     *bool  `json:"reasoning"`
+}
+
+func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
+	in := modelInput{Model: strings.TrimSpace(b.Model), Name: strings.TrimSpace(b.Name), Enabled: b.Enabled == nil || *b.Enabled}
+	bad := func(message string) (modelInput, bool) {
+		httpapi.WriteError(w, http.StatusBadRequest, message)
+		return in, false
+	}
+	if in.Model == "" || utf8.RuneCountInString(in.Model) > maxModelLength {
+		return bad(fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
+	}
+	if in.Name == "" {
+		in.Name = in.Model
+	}
+	if utf8.RuneCountInString(in.Name) > maxNameLength {
+		return bad(fmt.Sprintf("显示名不超过 %d 个字", maxNameLength))
+	}
+	k := known(in.Model)
+	in.ContextWindow, in.Reasoning = k.contextWindow, k.reasoning
+	if b.ContextWindow != nil {
+		if !validContext(*b.ContextWindow) {
+			return bad(errContext)
+		}
+		in.ContextWindow = *b.ContextWindow
+	}
+	if b.Reasoning != nil {
+		in.Reasoning = *b.Reasoning
+	}
+	return in, true
+}
+
+const errContext = "上下文窗口必须是 0（未知）到一亿之间的 token 数"
+
+func validContext(n int) bool { return n >= 0 && n <= maxContext }
+
+// createModelsHandler adds one model ({model, ...}) or several ({"models": [...]}), all or none.
+// It answers with the added models.
+func (s *Service) createModelsHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	providerID, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		modelBody
+		Models []modelBody `json:"models"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	bodies := body.Models
+	if len(bodies) == 0 {
+		bodies = []modelBody{body.modelBody}
+	}
+	if len(bodies) > maxBatch {
+		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("一次最多添加 %d 个模型", maxBatch))
+		return
+	}
+	inputs := make([]modelInput, len(bodies))
+	for i, b := range bodies {
+		if inputs[i], ok = b.input(w); !ok {
+			return
+		}
+	}
+	ids, err := s.createModels(r.Context(), user.Username, providerID, inputs)
+	if s.failed(w, r, err) {
+		return
+	}
+	models, err := s.Models(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	added := map[int64]bool{}
+	for _, id := range ids {
+		added[id] = true
+	}
+	items := []Model{}
+	for _, m := range models {
+		if added[m.ID] {
+			items = append(items, m)
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"items": items})
+}
+
+// updateModelHandler changes the fields that are sent and leaves the rest.
+func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Name          *string `json:"name"`
+		Enabled       *bool   `json:"enabled"`
+		ContextWindow *int    `json:"context_window"`
+		Reasoning     *bool   `json:"reasoning"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning}
+	if body.Name != nil {
+		name := strings.TrimSpace(*body.Name)
+		if name == "" || utf8.RuneCountInString(name) > maxNameLength {
+			httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("显示名不能为空，且不超过 %d 个字", maxNameLength))
+			return
+		}
+		patch.Name = &name
+	}
+	if body.ContextWindow != nil && !validContext(*body.ContextWindow) {
+		httpapi.WriteError(w, http.StatusBadRequest, errContext)
+		return
+	}
+	if s.failed(w, r, s.updateModel(r.Context(), user.Username, id, patch)) {
+		return
+	}
+	models, err := s.Models(r.Context())
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
+	for _, m := range models {
+		if m.ID == id {
+			httpapi.WriteJSON(w, http.StatusOK, m)
+			return
+		}
+	}
+	httpapi.Fail(s.log, w, r, fmt.Errorf("reload model %d", id))
+}
+
+func (s *Service) deleteModelHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if s.failed(w, r, s.deleteModel(r.Context(), user.Username, id)) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 type defaultsRequest map[string]*int64
 
 func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -213,7 +436,7 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	err := s.setDefaults(r.Context(), user.Username, body)
 	switch {
 	case errors.Is(err, errDisabled):
-		httpapi.WriteError(w, http.StatusBadRequest, "这个模型已停用，请先启用它再设为默认")
+		httpapi.WriteError(w, http.StatusBadRequest, "这个模型或它的提供方已停用，请先启用再设为默认")
 		return
 	case errors.Is(err, errNotFound):
 		httpapi.WriteError(w, http.StatusBadRequest, "所选模型不存在")
@@ -236,19 +459,21 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 	case err == nil:
 		return false
 	case errors.Is(err, errNameTaken):
-		httpapi.WriteError(w, http.StatusConflict, "已有同名的模型，请换一个名称")
+		httpapi.WriteError(w, http.StatusConflict, "已有同名的提供方，请换一个名称")
+	case errors.Is(err, errModelExists):
+		httpapi.WriteError(w, http.StatusConflict, "这个提供方下已添加过这个模型")
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
+		httpapi.WriteError(w, http.StatusNotFound, "提供方或模型不存在")
 	default:
 		httpapi.Fail(s.log, w, r, err)
 	}
 	return true
 }
 
-func (s *Service) writeModel(w http.ResponseWriter, r *http.Request, status int, id int64) {
-	items, err := s.models(r.Context(), s.pool, id)
+func (s *Service) writeProvider(w http.ResponseWriter, r *http.Request, status int, id int64) {
+	items, err := s.providers(r.Context(), id)
 	if err != nil || len(items) == 0 {
-		httpapi.Fail(s.log, w, r, fmt.Errorf("reload model %d: %v", id, err))
+		httpapi.Fail(s.log, w, r, fmt.Errorf("reload provider %d: %v", id, err))
 		return
 	}
 	httpapi.WriteJSON(w, status, items[0])
@@ -257,7 +482,7 @@ func (s *Service) writeModel(w http.ResponseWriter, r *http.Request, status int,
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
+		httpapi.WriteError(w, http.StatusNotFound, "提供方或模型不存在")
 		return 0, false
 	}
 	return id, true

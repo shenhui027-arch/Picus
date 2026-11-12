@@ -90,6 +90,11 @@ type Request struct {
 	Tools   []Tool
 	Final   *FinalTool
 	Limits  Limits
+	// Reasoning is the thinking effort asked of the model on every turn (llm.Request.Reasoning).
+	Reasoning string
+	// ContextWindow is the context size of the model in tokens; 0 when not known. Older tool results
+	// are compressed as a request comes close to it.
+	ContextWindow int
 	// OnEvent, when not nil, receives progress as it happens. It is called from the goroutine
 	// running the loop and must not block for long.
 	OnEvent func(Event)
@@ -130,6 +135,29 @@ type Result struct {
 	ToolCalls  int             // tool calls, refused ones included
 	Duration   time.Duration
 	Usage      llm.Usage
+	// ContextTokens is the input of the last model turn of the coordinator: the current size of the
+	// context. ContextParts is what that request was made of. Both are zero when the provider does
+	// not report usage.
+	ContextTokens int
+	ContextParts  ContextParts
+}
+
+// ContextParts is the size in bytes of each part of a model request.
+type ContextParts struct {
+	System      int `json:"system"` // the system prompt, the list of skills included
+	Tools       int `json:"tools"`  // the tool definitions
+	History     int `json:"history"`
+	ToolResults int `json:"tool_results"`
+}
+
+func (p ContextParts) total() int { return p.System + p.Tools + p.History + p.ToolResults }
+
+// Usage is the token use of a set of runs: the totals, and the context of the latest finished one.
+type Usage struct {
+	InputTokens   int
+	OutputTokens  int
+	ContextTokens int
+	ContextParts  ContextParts
 }
 
 // Step kinds.
@@ -175,7 +203,7 @@ const (
 	EventText      = "text"       // Delta holds a piece of the text of the model
 	EventStepStart = "step_start" // Step holds a tool or delegate step that began
 	EventStepEnd   = "step_end"   // Step holds the same step, finished
-	EventNotice    = "notice"     // Message says a limit was hit
+	EventNotice    = "notice"     // Message says a limit was hit, or that older results were compressed
 )
 
 // Event is progress reported while a run is going.

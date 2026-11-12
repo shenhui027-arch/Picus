@@ -84,6 +84,8 @@ func Describe(err error) string {
 		return describeStatus(apiErr)
 	case errors.Is(err, errTruncated):
 		return "模型的响应中途断开，请重试"
+	case errors.Is(err, errNotModelList):
+		return "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
 	case errors.Is(err, errTooLarge):
 		return "模型的回答超过了大小上限，已中止"
 	case errors.As(err, &netErr) && netErr.Timeout():
