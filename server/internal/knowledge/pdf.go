@@ -22,21 +22,28 @@ func pdfPages(data []byte) (pages []string, err error) {
 	// The parser panics on malformed input in places; turn that into an error.
 	defer func() {
 		if r := recover(); r != nil {
-			pages, err = nil, userErrorf(errPDFBroken)
+			msg := errPDFBroken
+			if le, ok := r.(*pdfLimitError); ok {
+				msg = le.message
+			}
+			pages, err = nil, userErrorf("%s", msg)
 		}
 	}()
 
-	if len(data) == 0 {
+	if len(data) == 0 || !checkPDFColumns(data) {
 		return nil, userErrorf(errPDFBroken)
 	}
 	reader, err := pdf.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		return nil, classifyPDFError(err)
 	}
-	total := reader.NumPage()
-	pages = make([]string, 0, total)
-	for i := 1; i <= total; i++ {
-		pages = append(pages, cleanPDFText(pdfPageText(reader.Page(i))))
+	// The page tree is walked here, with cycle and size limits, instead of through the
+	// library's NumPage / Page, which trust /Count and loop forever on a cyclic /Kids.
+	list := pdfPageList(reader)
+	budget := &pdfBudget{}
+	pages = make([]string, 0, len(list))
+	for _, page := range list {
+		pages = append(pages, cleanPDFText(pdfPageText(page, budget)))
 	}
 	if pdfTextGarbled(strings.Join(pages, "\n")) {
 		return nil, userErrorf(errPDFGarbled)
@@ -69,31 +76,24 @@ func cleanPDFText(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// pdfPageText extracts one page. The content stream order (GetPlainText) is always faithful but
-// producers like Word emit one text object per run, which fragments visual lines. When the
-// row-based reconstruction (GetTextByRow: group by Y, order by X) yields exactly the same
-// characters as the stream, in the same order, it is used because it gives one line per visual
-// line. Otherwise (Chromium PDFs report bogus coordinates and come out reversed; large rows can
-// be reordered by the library's unstable sort) the page falls back to the stream text.
-func pdfPageText(page pdf.Page) (text string) {
+// pdfPageText extracts one page. The content stream order is always faithful but producers
+// like Word emit one text object per run, which fragments visual lines. When the row-based
+// reconstruction (group by Y, order by X) yields exactly the same characters as the stream, in
+// the same order, it is used because it gives one line per visual line. Otherwise (Chromium
+// PDFs report bogus coordinates and come out reversed) the page falls back to the stream text.
+//
+// A page the parser chokes on becomes an empty page; exceeded limits fail the whole file.
+func pdfPageText(page pdf.Page, budget *pdfBudget) (text string) {
 	defer func() {
 		if r := recover(); r != nil {
+			if _, ok := r.(*pdfLimitError); ok {
+				panic(r)
+			}
 			text = ""
 		}
 	}()
-	var plain string
-	var rows pdf.Rows
-	if decoders, own := pageFontDecoders(page); own {
-		plain, rows = ownPageText(page, decoders)
-	} else {
-		var err error
-		if plain, err = page.GetPlainText(nil); err != nil {
-			plain = ""
-		}
-		if rows, err = page.GetTextByRow(); err != nil {
-			rows = nil
-		}
-	}
+	prescanContent(page.V.Key("Contents"), budget)
+	plain, rows := ownPageText(page, pageFontDecoders(page, budget), budget)
 	if len(rows) == 0 {
 		return plain
 	}

@@ -89,12 +89,25 @@ func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user au
 		defaults.docType = docType
 	}
 
+	// Wait for a slot as long as the client does: an import is a deliberate, rare action, and a
+	// request refused for being third in line would only be sent again.
+	ctx := r.Context()
+	select {
+	case m.importSlots <- struct{}{}:
+		defer func() { <-m.importSlots }()
+	case <-ctx.Done():
+		return
+	}
+
 	response := struct {
 		Items    []importResult `json:"items"`
 		Imported int            `json:"imported"`
 		Failed   int            `json:"failed"`
 	}{Items: []importResult{}}
 	for i, header := range files {
+		if ctx.Err() != nil { // the client is gone: leave the remaining files
+			return
+		}
 		name := header.Filename
 		if len(paths) > 0 && strings.TrimSpace(paths[i]) != "" {
 			name = paths[i]
@@ -108,8 +121,8 @@ func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user au
 		} else if data, err := readUpload(header); err != nil {
 			m.log.Error("read upload", "path", filePath, "error", err)
 			result = importResult{File: filePath, Error: "读取上传的文件失败，请重试"}
-		} else {
-			result = m.importFile(r.Context(), user, filePath, data, defaults)
+		} else if result, err = m.importFile(ctx, user, filePath, data, defaults); err != nil {
+			return
 		}
 		if result.OK {
 			response.Imported++

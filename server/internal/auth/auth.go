@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -43,7 +44,10 @@ type Service struct {
 	pool *pgxpool.Pool
 }
 
-func NewService(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func NewService(pool *pgxpool.Pool) *Service {
+	dummyHash() // computed now, so the first login for an unknown user takes no longer than the rest
+	return &Service{pool: pool}
+}
 
 // Bootstrap creates the first administrator when the user table is empty. Without a configured
 // password it generates one and writes it to <dataDir>/admin_password, readable by the owner only.
@@ -90,7 +94,7 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &hash, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so response time does not reveal whether the user exists.
-		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash), []byte(password))
+		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash()), []byte(password))
 		return "", User{}, ErrInvalidCredentials
 	}
 	if err != nil {
@@ -157,10 +161,12 @@ func hashToken(token string) []byte {
 }
 
 // A bcrypt hash of a random value nobody knows, compared against when the username does not exist.
-var dummyHash = func() string {
+// It is computed on first use rather than when the package loads: a bcrypt hash takes tens of
+// milliseconds, and the same binary also runs as short-lived workers that never log anyone in.
+var dummyHash = sync.OnceValue(func() string {
 	hash, err := bcrypt.GenerateFromPassword([]byte("picus-dummy-password"), bcrypt.DefaultCost)
 	if err != nil {
 		panic(err)
 	}
 	return string(hash)
-}()
+})

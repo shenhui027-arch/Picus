@@ -24,12 +24,8 @@ const (
 	phraseAfterCJKRun = " <2> "
 )
 
-// foldRune maps a rune to its search form: full-width forms become half-width and letters
-// become lower case. It is rune for rune, so offsets in folded text are offsets in the original.
-func foldRune(r rune) rune {
-	return unicode.ToLower(narrowRune(r))
-}
-
+// narrowRune maps a full-width form to its half-width one. Search compares text after this and
+// unicode.ToLower, both rune for rune, so offsets in folded text are offsets in the original.
 func narrowRune(r rune) rune {
 	if r < utf8.RuneSelf {
 		return r
@@ -43,14 +39,6 @@ func narrowRune(r rune) rune {
 	return r
 }
 
-func foldRunes(s string) []rune {
-	rs := []rune(s)
-	for i, r := range rs {
-		rs[i] = foldRune(r)
-	}
-	return rs
-}
-
 func isCJK(r rune) bool {
 	return unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) || unicode.Is(unicode.Hangul, r)
 }
@@ -61,10 +49,11 @@ func isWordRune(r rune) bool {
 
 // unit is one searchable run of text: a Latin word or identifier, or a run of CJK characters.
 type unit struct {
-	cjk   bool
-	text  string   // folded text of the whole unit
-	runes []rune   // folded runes, for CJK runs
-	parts []string // Latin only: the sub-words when the unit has _ . - or camel case
+	cjk     bool
+	text    string   // folded text of the whole unit
+	runes   []rune   // folded runes, for CJK runs
+	parts   []string // Latin only: the sub-words when the unit has _ . - or camel case
+	offsets []int    // offset in the text of each CJK rune, or of the Latin unit's start
 }
 
 // splitUnits cuts text into units. Everything that is neither a word rune nor CJK separates units.
@@ -81,10 +70,12 @@ func splitUnits(s string) []unit {
 			// A single line break between two CJK characters is a wrapped line (PDF text, hard-wrapped
 			// files), not a word boundary, so the run goes on across it. A blank line still ends it.
 			var folded []rune
+			var offsets []int
 			j := i
 			for j < len(rs) {
 				if isCJK(rs[j]) {
 					folded = append(folded, unicode.ToLower(rs[j]))
+					offsets = append(offsets, j)
 					j++
 				} else if rs[j] == '\n' && j+1 < len(rs) && isCJK(rs[j+1]) {
 					j++
@@ -92,7 +83,7 @@ func splitUnits(s string) []unit {
 					break
 				}
 			}
-			out = append(out, unit{cjk: true, runes: folded, text: string(folded)})
+			out = append(out, unit{cjk: true, runes: folded, text: string(folded), offsets: offsets})
 			i = j
 		case isWordRune(r):
 			j := i + 1
@@ -105,7 +96,9 @@ func splitUnits(s string) []unit {
 					break
 				}
 			}
-			out = append(out, latinUnit(rs[i:j]))
+			u := latinUnit(rs[i:j])
+			u.offsets = []int{i}
+			out = append(out, u)
 			i = j
 		default:
 			i++
@@ -178,12 +171,20 @@ func (v tsvector) put(lexeme string, pos int, weight byte) {
 	v[lexeme] = append(entries, tsPosition{pos: pos, weight: weight})
 }
 
-// add indexes text from position start and returns the last position used (start-1 when none).
+// add indexes text from position start with one weight and returns the last position used
+// (start-1 when none).
 func (v tsvector) add(text string, start int, weight byte) int {
+	return v.addWeighted(text, start, func(int) byte { return weight })
+}
+
+// addWeighted is add with the weight chosen by each lexeme's rune offset in the text; a pair of
+// CJK characters takes the weight of its first.
+func (v tsvector) addWeighted(text string, start int, weightAt func(offset int) byte) int {
 	pos := start
 	for _, u := range splitUnits(text) {
 		if u.cjk {
 			for i := range u.runes {
+				weight := weightAt(u.offsets[i])
 				v.put(string(u.runes[i]), pos+i, weight)
 				if i+1 < len(u.runes) {
 					v.put(string(u.runes[i:i+2]), pos+i, weight)
@@ -192,6 +193,7 @@ func (v tsvector) add(text string, start int, weight byte) int {
 			pos += len(u.runes)
 			continue
 		}
+		weight := weightAt(u.offsets[0])
 		v.put(u.text, pos, weight)
 		for _, part := range u.parts {
 			v.put(part, pos, weight)
@@ -229,11 +231,21 @@ func (v tsvector) String() string {
 
 // chunkVector builds the tsvector literal of one chunk: the document title (weight A), the
 // section heading (weight B) and the body (weight D), with gaps so a phrase cannot span two parts.
-func chunkVector(title, heading, content string) string {
+// next is the start of the following chunk when the text runs on into it (see continuation). It is
+// indexed right after the body, so a word or phrase cut by the chunk boundary still matches, with
+// weight C, which the choice of a document's best chunk and its count of other hits leave out:
+// the words there are the next chunk's hits. A word across the cut counts here, by its start.
+func chunkVector(title, heading, content, next string) string {
 	v := tsvector{}
 	last := v.add(title, 1, 'A')
 	last = v.add(heading, last+segmentGap, 'B')
-	v.add(content, last+segmentGap, 0)
+	bodyRunes := utf8.RuneCountInString(content)
+	v.addWeighted(content+next, last+segmentGap, func(offset int) byte {
+		if offset >= bodyRunes {
+			return 'C'
+		}
+		return 0
+	})
 	return v.String()
 }
 
@@ -248,6 +260,7 @@ type searchQuery struct {
 	any     string   // any keyword may match
 	phrases []string // one tsquery phrase per keyword that produced at least one unit
 	terms   []string // folded highlight terms
+	ignored int      // keywords past the first maxKeywords, left out of the search
 }
 
 // parseQuery splits the input on white space into keywords and turns each keyword into a phrase.
@@ -258,6 +271,11 @@ func parseQuery(input string) (searchQuery, bool) {
 	seen := map[string]bool{}
 	fields := strings.Fields(input)
 	if len(fields) > maxKeywords {
+		for _, field := range fields[maxKeywords:] {
+			if len(splitUnits(field)) > 0 {
+				q.ignored++
+			}
+		}
 		fields = fields[:maxKeywords]
 	}
 	for _, field := range fields {

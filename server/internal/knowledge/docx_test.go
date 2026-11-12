@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 const extWNS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"`
@@ -287,4 +288,160 @@ func TestDocxBombIsRejected(t *testing.T) {
 	}
 	_, err := docxToMarkdown(data)
 	extUserError(t, err, "太大")
+}
+
+// extWithin runs f and fails the test if it has not returned after d. A test that times out
+// leaves f running in its goroutine; that is accepted, the test binary exits anyway.
+func extWithin(t *testing.T, d time.Duration, f func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		f()
+	}()
+	select {
+	case <-done:
+	case <-time.After(d):
+		t.Fatalf("still running after %v", d)
+	}
+}
+
+func extDocxResult(t *testing.T, d time.Duration, data []byte) (md string, err error) {
+	t.Helper()
+	extWithin(t, d, func() { md, err = docxToMarkdown(data) })
+	return md, err
+}
+
+const extDeepMessage = "文档结构过于复杂（嵌套超过 100 层），无法导入"
+
+// TestDocxDeepNestingRejected: three million nested content controls (about 65 KB zipped,
+// 45 MB of XML) used to overflow the goroutine stack, a fatal error recover cannot catch.
+func TestDocxDeepNestingRejected(t *testing.T) {
+	const n = 3_000_000
+	body := strings.Repeat("<w:sdt>", n) + strings.Repeat("</w:sdt>", n)
+	data := extBuildDocx(t, map[string]string{"word/document.xml": extDocBody(body)})
+	if len(data) > 200<<10 {
+		t.Fatalf("test input unexpectedly large: %d bytes", len(data))
+	}
+	_, err := extDocxResult(t, 5*time.Second, data)
+	extUserError(t, err, extDeepMessage)
+}
+
+// TestDocxNestingPaths covers every recursive entry of the parser, and elements nested
+// deeply inside a part that is skipped rather than parsed.
+func TestDocxNestingPaths(t *testing.T) {
+	deep := func(open, close, inner string, n int) string {
+		return strings.Repeat(open, n) + inner + strings.Repeat(close, n)
+	}
+	run := `<w:r><w:t>x</w:t></w:r>`
+	cases := map[string]string{
+		"sdtContent":   deep("<w:sdtContent>", "</w:sdtContent>", "", 150),
+		"customXml":    deep("<w:customXml>", "</w:customXml>", "", 150),
+		"ins":          deep("<w:ins>", "</w:ins>", "", 150),
+		"moveTo":       deep("<w:moveTo>", "</w:moveTo>", "", 150),
+		"hyperlink":    "<w:p>" + deep("<w:hyperlink>", "</w:hyperlink>", run, 150) + "</w:p>",
+		"smartTag":     "<w:p>" + deep("<w:smartTag>", "</w:smartTag>", run, 150) + "</w:p>",
+		"fldSimple":    "<w:p>" + deep("<w:fldSimple>", "</w:fldSimple>", run, 150) + "</w:p>",
+		"inline sdt":   "<w:p>" + deep("<w:sdt>", "</w:sdt>", run, 150) + "</w:p>",
+		"nested table": deep("<w:tbl><w:tr><w:tc>", "</w:tc></w:tr></w:tbl>", "<w:p>"+run+"</w:p>", 150),
+		"skipped part": deep("<w:x>", "</w:x>", "", 2_000_000),
+		"inside text":  "<w:p><w:r><w:t>" + deep("<w:x>", "</w:x>", "", 2_000_000) + "</w:t></w:r></w:p>",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			data := extBuildDocx(t, map[string]string{"word/document.xml": extDocBody(body)})
+			_, err := extDocxResult(t, 5*time.Second, data)
+			extUserError(t, err, extDeepMessage)
+		})
+	}
+	// Nesting within the limit still converts.
+	md, err := extDocxResult(t, 5*time.Second, extBuildDocx(t, map[string]string{
+		"word/document.xml": extDocBody(deep("<w:sdt><w:sdtContent>", "</w:sdtContent></w:sdt>", extPara("", "嵌套内容"), 40)),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	extContains(t, md, "嵌套内容")
+}
+
+// TestDocxDeepStylesAndNumbering: deep nesting in the auxiliary parts only costs the style
+// information.
+func TestDocxDeepStylesAndNumbering(t *testing.T) {
+	deep := strings.Repeat("<w:x>", 2_000_000) + strings.Repeat("</w:x>", 2_000_000)
+	md, err := extDocxResult(t, 5*time.Second, extBuildDocx(t, map[string]string{
+		"word/document.xml":  extDocBody(extPara("", "正文")),
+		"word/styles.xml":    `<w:styles ` + extWNS + `>` + deep + `</w:styles>`,
+		"word/numbering.xml": `<w:numbering ` + extWNS + `>` + deep + `</w:numbering>`,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	extContains(t, md, "正文")
+}
+
+// TestDocxTableSizeLimits: gridSpan and row padding could turn a small file into billions of
+// table cells.
+func TestDocxTableSizeLimits(t *testing.T) {
+	span := `<w:tc><w:tcPr><w:gridSpan w:val="999"/></w:tcPr><w:p/></w:tc>`
+	cell := `<w:tc><w:p/></w:tc>`
+	cases := map[string]string{
+		"many spans": "<w:tbl>" + strings.Repeat("<w:tr>"+span+"</w:tr>", 100_000) + "</w:tbl>",
+		"wide row":   "<w:tbl><w:tr>" + span + span + "</w:tr></w:tbl>",
+		"padding": "<w:tbl><w:tr>" + strings.Repeat(cell, 1000) + "</w:tr>" +
+			strings.Repeat("<w:tr>"+cell+"</w:tr>", 3000) + "</w:tbl>",
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			data := extBuildDocx(t, map[string]string{"word/document.xml": extDocBody(body)})
+			_, err := extDocxResult(t, 10*time.Second, data)
+			extUserError(t, err, "内容太大")
+		})
+	}
+}
+
+// TestDocxLinearRendering covers inputs that used to take quadratic time: a paragraph of many
+// runs (merged by repeated string appends), text full of '&' (an entity regexp matched against
+// the whole remaining text at every '&'), a code block of many paragraphs and one with a long
+// backtick run (the fence grew one backtick per search).
+func TestDocxLinearRendering(t *testing.T) {
+	mono := `<w:rPr><w:rFonts w:ascii="Consolas"/></w:rPr>`
+	cases := map[string]struct {
+		body string
+		want string
+	}{
+		"many runs":  {"<w:p>" + strings.Repeat(`<w:r><w:t>a</w:t></w:r>`, 300_000) + "</w:p>", strings.Repeat("a", 1000)},
+		"ampersands": {extPara("", strings.Repeat("&", 300_000)), "&&&&"},
+		"code paragraphs": {strings.Repeat(`<w:p><w:r>`+mono+`<w:t>ls -l</w:t></w:r></w:p>`, 100_000),
+			"ls -l\nls -l"},
+		"backticks": {`<w:p><w:r>` + mono + `<w:t>` + strings.Repeat("`", 1_000_000) + `</w:t></w:r></w:p>`,
+			strings.Repeat("`", 1_000_001) + "\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			data := extBuildDocx(t, map[string]string{"word/document.xml": extDocBody(c.body)})
+			md, err := extDocxResult(t, 10*time.Second, data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(md, c.want) {
+				t.Errorf("output (%d bytes) does not contain %.40q…", len(md), c.want)
+			}
+		})
+	}
+}
+
+// TestDocxStyleCycle: styles based on each other in a loop.
+func TestDocxStyleCycle(t *testing.T) {
+	styles := `<w:styles ` + extWNS + `>` +
+		`<w:style w:styleId="A"><w:name w:val="A"/><w:basedOn w:val="B"/></w:style>` +
+		`<w:style w:styleId="B"><w:name w:val="B"/><w:basedOn w:val="A"/></w:style>` +
+		`<w:style w:styleId="C"><w:name w:val="C"/><w:basedOn w:val="C"/></w:style></w:styles>`
+	md, err := extDocxResult(t, 5*time.Second, extBuildDocx(t, map[string]string{
+		"word/document.xml": extDocBody(extPara("A", "环一") + extPara("C", "环二")),
+		"word/styles.xml":   styles,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	extContains(t, md, "环一", "环二")
 }

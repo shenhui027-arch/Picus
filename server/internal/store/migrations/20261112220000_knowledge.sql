@@ -1,7 +1,4 @@
 -- +goose Up
--- vector is reserved for semantic search; no column uses a dimension or an index yet.
-CREATE EXTENSION IF NOT EXISTS vector;
-
 CREATE TABLE knowledge_documents (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title       TEXT NOT NULL,
@@ -22,15 +19,13 @@ CREATE TABLE knowledge_documents (
 -- tsv holds lexemes cut by the application (whole Latin words plus their parts, CJK single
 -- characters plus pairs), not by PostgreSQL's parser.
 CREATE TABLE knowledge_chunks (
-    id              BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    document_id     BIGINT NOT NULL REFERENCES knowledge_documents (id) ON DELETE CASCADE,
-    ordinal         INTEGER NOT NULL,            -- order inside the document, from 0
-    heading         TEXT NOT NULL DEFAULT '',    -- section heading; empty for text, "第 N 页" for pdf
-    section         INTEGER NOT NULL DEFAULT -1, -- index of the heading among all headings of the Markdown, -1 when none
-    content         TEXT NOT NULL,               -- plain text with the Markdown syntax removed
-    tsv             tsvector NOT NULL,
-    embedding       vector,                      -- semantic search; NULL until a model is configured
-    embedding_model TEXT,
+    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    document_id BIGINT NOT NULL REFERENCES knowledge_documents (id) ON DELETE CASCADE,
+    ordinal     INTEGER NOT NULL,            -- order inside the document, from 0
+    heading     TEXT NOT NULL DEFAULT '',    -- section heading; empty for text, "第 N 页" for pdf
+    section     INTEGER NOT NULL DEFAULT -1, -- index of the heading among all headings of the Markdown, -1 when none
+    content     TEXT NOT NULL,               -- plain text with the Markdown syntax removed
+    tsv         tsvector NOT NULL,
     UNIQUE (document_id, ordinal)
 );
 CREATE INDEX knowledge_chunks_tsv ON knowledge_chunks USING gin (tsv);

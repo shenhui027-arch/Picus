@@ -91,3 +91,25 @@ func TestSnippetJoinsOnlyWrappedCJKLines(t *testing.T) {
 		t.Fatalf("highlights %v", got)
 	}
 }
+
+func TestLatinHighlightsStartWhereTheIndexCuts(t *testing.T) {
+	cases := []struct {
+		text, term string
+		want       []string
+	}{
+		{"max_connections", "on", []string{}},
+		{"max_connections", "connections", []string{"connections"}},
+		{"NotReady", "ready", []string{"Ready"}},
+		{"HTTPServer", "server", []string{"Server"}},
+		{"ＭＡＸ_ＣＯＮＮ", "conn", []string{"ＣＯＮＮ"}},
+		{"重启nginx后", "nginx", []string{"nginx"}},
+		{"cert-manager 和 manager", "manager", []string{"manager", "manager"}},
+		{"10.0.0.1", "0.1", []string{"0.1"}},
+		{"数据库重启", "库重", []string{"库重"}}, // CJK matches anywhere
+	}
+	for _, c := range cases {
+		if got := cut(c.text, highlight(c.text, []string{c.term})); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q in %q: %v, want %v", c.term, c.text, got, c.want)
+		}
+	}
+}

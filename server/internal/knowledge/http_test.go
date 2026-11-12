@@ -75,6 +75,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	cfg := config.Config{SiteName: "测试站点", SiteTimezone: "Asia/Shanghai"}
 	env := &testEnv{t: t, pool: pool, sessions: map[string]*http.Cookie{}}
 	env.module = New(pool, authService, cfg, log)
+	env.module.parser = testParser(t, "parse", log)
 	env.handler = httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, pool.Ping, env.module)
 	for _, user := range []string{"admin", "operator", "viewer"} {
 		body, _ := json.Marshal(map[string]string{"username": user, "password": password})

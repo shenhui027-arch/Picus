@@ -7,36 +7,90 @@ import (
 	"github.com/ledongthuc/pdf"
 )
 
-// The PDF library decodes a font through its ToUnicode CMap only when the font has no
-// /Encoding or uses Identity-H. Any other /Encoding wins over ToUnicode, which is the wrong
+// Text is decoded here rather than by the library's GetPlainText / GetTextByRow, for two
+// reasons.
+//
+// Correctness: the library decodes a font through its ToUnicode CMap only when the font has
+// no /Encoding or uses Identity-H. Any other /Encoding wins over ToUnicode, which is the wrong
 // way round (ISO 32000-1, 9.10.2: ToUnicode comes first). Chromium prints many fonts as Type3
 // fonts whose /Encoding is a /Differences dictionary of glyph names like /g3BF9, with the real
 // text only in ToUnicode; the library then emits the raw glyph codes ("Rebalance" comes out
-// as "6(SFCBMBODF"). For such fonts the page is decoded here instead.
+// as "6(SFCBMBODF").
+//
+// Bounded work: the library's CMap decoder scans every bfchar and bfrange entry for every
+// character code, and its /Differences decoder the whole array for every byte, so a large
+// CMap or array makes decoding quadratic. Here CMaps are looked up by map and binary search,
+// and single-byte library decoders are called once per byte value.
 
-// pageFontDecoders returns a decoder for every font of the page and whether any of them
-// replaces the library's own decoding.
-func pageFontDecoders(page pdf.Page) (decoders map[string]pdf.TextEncoding, own bool) {
-	decoders = map[string]pdf.TextEncoding{}
-	for _, name := range page.Fonts() {
+// maxPDFShows caps the text pieces collected for the row reconstruction of one page; past it
+// the page keeps its stream-order text only.
+const maxPDFShows = 200_000
+
+// pageFontDecoders returns a decoder for every font of the page.
+func pageFontDecoders(page pdf.Page, budget *pdfBudget) map[string]pdf.TextEncoding {
+	decoders := map[string]pdf.TextEncoding{}
+	names := page.Fonts()
+	if len(names) > maxPDFFontsPerPage {
+		pdfLimit(errPDFTooComplex)
+	}
+	for _, name := range names {
 		if _, ok := decoders[name]; ok {
 			continue
 		}
-		font := page.Font(name)
-		lib := &font
-		decoders[name] = lib.Encoder()
-		if !libraryIgnoresToUnicode(font.V) {
-			continue
-		}
-		if cm := parseToUnicode(font.V.Key("ToUnicode")); cm != nil {
-			decoders[name] = &cmapDecoder{cmap: cm, composite: font.V.Key("Subtype").Name() == "Type0", fallback: decoders[name]}
-			own = true
-		}
+		decoders[name] = fontDecoder(page.Font(name), budget)
 	}
-	return decoders, own
+	return decoders
 }
 
-// libraryIgnoresToUnicode reports whether the font has a ToUnicode stream the library skips.
+func fontDecoder(font pdf.Font, budget *pdfBudget) pdf.TextEncoding {
+	v := font.V
+	composite := v.Key("Subtype").Name() == "Type0"
+	enc := v.Key("Encoding")
+	if enc.Kind() == pdf.Dict && enc.Key("Differences").Len() > maxPDFDifferences {
+		pdfLimit(errPDFTooComplex)
+	}
+	if tu := v.Key("ToUnicode"); tu.Kind() == pdf.Stream {
+		checkStreamParams(tu)
+		cm := parseToUnicode(tu, budget)
+		if cm == nil {
+			cm = &toUnicodeCMap{chars: map[string]string{}}
+		}
+		d := &cmapDecoder{cmap: cm, composite: composite}
+		// Codes missing from the CMap fall back to the /Encoding, unless the library would
+		// itself decode through the CMap (and so never be called here).
+		if !composite && libraryIgnoresToUnicode(v) {
+			d.fallback = &byteCachedDecoder{enc: font.Encoder()}
+		}
+		return d
+	}
+	lib := font.Encoder() // no ToUnicode: byte tables, /Differences, UCS-2 or raw bytes
+	if composite && enc.Kind() == pdf.Name && enc.Name() == "UniGB-UCS2-H" {
+		return lib // two bytes per code, linear
+	}
+	return &byteCachedDecoder{enc: lib}
+}
+
+// byteCachedDecoder calls a single-byte decoder once per byte value.
+type byteCachedDecoder struct {
+	enc   pdf.TextEncoding
+	table [256]string
+	done  [256]bool
+}
+
+func (d *byteCachedDecoder) Decode(raw string) string {
+	var b strings.Builder
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if !d.done[c] {
+			d.table[c], d.done[c] = d.enc.Decode(string([]byte{c})), true
+		}
+		b.WriteString(d.table[c])
+	}
+	return b.String()
+}
+
+// libraryIgnoresToUnicode reports whether the library would decode the font by its /Encoding
+// even though it has a ToUnicode stream.
 func libraryIgnoresToUnicode(font pdf.Value) bool {
 	if font.Key("ToUnicode").Kind() != pdf.Stream {
 		return false
@@ -53,7 +107,8 @@ func libraryIgnoresToUnicode(font pdf.Value) bool {
 
 // ownPageText walks the content stream like the library's GetPlainText and GetTextByRow do
 // (same operators, same row grouping by the Tm position), decoding with the given decoders.
-func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding) (plain string, rows pdf.Rows) {
+// The content must have passed prescanContent (its size, not its operands, is checked).
+func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding, budget *pdfBudget) (plain string, rows pdf.Rows) {
 	if page.V.IsNull() || page.V.Key("Contents").Kind() == pdf.Null {
 		return "", nil
 	}
@@ -61,6 +116,7 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding) (plain str
 	var enc pdf.TextEncoding
 	var x, y float64
 	byY := map[int64]*pdf.Row{}
+	shows := 0
 	show := func(raw string) {
 		var s string
 		if enc != nil {
@@ -68,7 +124,20 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding) (plain str
 		} else {
 			s = raw
 		}
+		if s == "" {
+			return
+		}
+		if sb.Len()+len(s) > maxPDFPageText {
+			pdfLimit(errPDFTooComplex)
+		}
+		budget.spendText(len(s))
 		sb.WriteString(s)
+		if shows++; shows > maxPDFShows {
+			byY, rows = nil, nil
+		}
+		if byY == nil {
+			return
+		}
 		row := byY[int64(y)]
 		if row == nil {
 			row = &pdf.Row{Position: int64(y)}
@@ -84,6 +153,9 @@ func ownPageText(page pdf.Page, decoders map[string]pdf.TextEncoding) (plain str
 		}
 		switch op {
 		case "BT", "T*":
+			if sb.Len() >= maxPDFPageText {
+				pdfLimit(errPDFTooComplex)
+			}
 			sb.WriteString("\n")
 		case "Tf":
 			enc = nil

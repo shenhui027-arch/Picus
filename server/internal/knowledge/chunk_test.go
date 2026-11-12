@@ -107,3 +107,29 @@ func TestTextAndPageChunks(t *testing.T) {
 		t.Fatalf("%+v", pages)
 	}
 }
+
+func TestDeepMarkdownNestingIsRefused(t *testing.T) {
+	ok := []string{
+		strings.Repeat(">", 100) + " 引用",
+		strings.Repeat("- ", 50) + strings.Repeat("> ", 50) + "x",
+		"1. 第一\n   2) 第二\n      - 第三",
+		"```\n" + strings.Repeat(" ", 150) + "代码\n```",
+	}
+	for _, body := range ok {
+		if err := checkNesting(body); err != nil {
+			t.Errorf("%.40q: %v", body, err)
+		}
+	}
+	bad := []string{
+		strings.Repeat(">", 101) + " 引用",
+		strings.Repeat("- ", 101) + "x",
+		strings.Repeat("1. ", 101) + "x",
+		strings.Repeat(" ", 202) + "- 缩进形成的深层列表",
+		"正常的第一行\n" + strings.Repeat("> ", 160_000) + "x",
+	}
+	for _, body := range bad {
+		if msg := userMessage(t, checkNesting(body)); !strings.Contains(msg, "嵌套超过 100 层") {
+			t.Errorf("%.40q: %q", body, msg)
+		}
+	}
+}

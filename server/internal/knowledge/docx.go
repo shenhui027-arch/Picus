@@ -22,7 +22,68 @@ const (
 	maxDocxPartBytes = 64 << 20
 	// maxDocxAuxBytes caps styles.xml and numbering.xml; larger ones are ignored.
 	maxDocxAuxBytes = 16 << 20
+
+	errDocxDeep = "文档结构过于复杂（嵌套超过 100 层），无法导入"
+	// maxDocxNesting bounds the nesting of the structures parsed recursively (content
+	// controls, tracked changes, hyperlinks, fields, nested tables …). Deeper input would
+	// otherwise overflow the goroutine stack, which is a fatal error recover cannot catch.
+	maxDocxNesting = 100
+	// maxDocxXMLDepth bounds raw element depth for every XML part, including subtrees that
+	// are skipped; the XML decoder keeps a record per open element.
+	maxDocxXMLDepth = 1000
+	// maxDocxColumns and maxDocxCells bound table sizes: a cell can claim a gridSpan, and
+	// rows are padded to the widest one, so a small file could ask for billions of cells.
+	// Word itself allows 63 columns.
+	maxDocxColumns = 1000
+	maxDocxCells   = 2 << 20
 )
+
+var (
+	errDocxNesting      = errors.New("docx: nesting too deep")
+	errDocxTooManyCells = errors.New("docx: table too large")
+)
+
+// docxDepthLimiter feeds an xml.Decoder raw tokens and fails once elements nest deeper
+// than its limit.
+type docxDepthLimiter struct {
+	d     *xml.Decoder
+	depth int
+}
+
+func (l *docxDepthLimiter) Token() (xml.Token, error) {
+	tok, err := l.d.RawToken()
+	switch tok.(type) {
+	case xml.StartElement:
+		if l.depth++; l.depth > maxDocxXMLDepth {
+			return nil, errDocxNesting
+		}
+	case xml.EndElement:
+		l.depth--
+	}
+	return tok, err
+}
+
+// newDocxDecoder returns a namespace-aware decoder over r whose element depth is limited.
+func newDocxDecoder(r io.Reader) *xml.Decoder {
+	return xml.NewTokenDecoder(&docxDepthLimiter{d: xml.NewDecoder(r)})
+}
+
+// enter counts one more level of recursive parsing; the returned function undoes it.
+func (p *docxParser) enter() (func(), error) {
+	if p.depth++; p.depth > maxDocxNesting {
+		p.depth--
+		return nil, errDocxNesting
+	}
+	return func() { p.depth-- }, nil
+}
+
+// addCells counts table cells against maxDocxCells.
+func (p *docxParser) addCells(n int) error {
+	if p.cells += n; p.cells > maxDocxCells {
+		return errDocxTooManyCells
+	}
+	return nil
+}
 
 // docxToMarkdown converts a Word document into Markdown: headings, paragraphs, lists and tables.
 func docxToMarkdown(data []byte) (md string, err error) {
@@ -68,7 +129,13 @@ func docxToMarkdown(data []byte) (md string, err error) {
 	}
 	defer rc.Close()
 	lr := &io.LimitedReader{R: rc, N: maxDocxPartBytes + 1}
-	if err := p.parseDocument(xml.NewDecoder(lr)); err != nil {
+	if err := p.parseDocument(newDocxDecoder(lr)); err != nil {
+		switch {
+		case errors.Is(err, errDocxNesting):
+			return "", userErrorf(errDocxDeep)
+		case errors.Is(err, errDocxTooManyCells):
+			return "", userErrorf(errDocxHuge)
+		}
 		if lr.N <= 0 {
 			return "", userErrorf(errDocxHuge)
 		}
@@ -87,7 +154,7 @@ func mainPartFromRels(files map[string]*zip.File) string {
 	if err != nil || b == nil {
 		return ""
 	}
-	d := xml.NewDecoder(bytes.NewReader(b))
+	d := newDocxDecoder(bytes.NewReader(b))
 	for {
 		tok, err := d.Token()
 		if err != nil {
@@ -146,7 +213,7 @@ func docxAttr(se xml.StartElement, local string) string {
 
 func parseDocxStyles(b []byte) map[string]*docxStyle {
 	styles := map[string]*docxStyle{}
-	d := xml.NewDecoder(bytes.NewReader(b))
+	d := newDocxDecoder(bytes.NewReader(b))
 	var stack []string
 	var cur *docxStyle
 	for {
@@ -207,7 +274,7 @@ func parseDocxStyles(b []byte) map[string]*docxStyle {
 func parseDocxNumbering(b []byte) docxNumbering {
 	abstract := map[string]map[int]bool{}
 	nums := map[string]string{}
-	d := xml.NewDecoder(bytes.NewReader(b))
+	d := newDocxDecoder(bytes.NewReader(b))
 	var stack []string
 	var absID, numID string
 	lvl := -1
@@ -385,6 +452,7 @@ type docxBlock struct {
 	rows    [][]string // tables
 	indent  int        // list items: columns before the marker
 	marker  string
+	lines   []string // code blocks: one entry per paragraph
 }
 
 type docxParser struct {
@@ -393,6 +461,8 @@ type docxParser struct {
 	counters  map[string][]int // numId -> counter per level
 	widths    map[int]int      // marker width of the latest list item per level
 	blocks    []docxBlock
+	depth     int // current recursion depth, see enter
+	cells     int // table cells so far, see addCells
 }
 
 // docx_each calls fn for every child element of the element whose start tag was just read, up to its
@@ -438,6 +508,11 @@ func (p *docxParser) parseDocument(d *xml.Decoder) error {
 
 // parseBlocks reads block-level content (body, content controls, tracked insertions).
 func (p *docxParser) parseBlocks(d *xml.Decoder) error {
+	leave, err := p.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	return docxEach(d, func(c xml.StartElement) error {
 		switch c.Name.Local {
 		case "p":
@@ -472,6 +547,11 @@ func (p *docxParser) parseParagraph(d *xml.Decoder) (*docxPara, error) {
 
 // parseInline reads the children of a paragraph or of an inline wrapper such as a hyperlink.
 func (p *docxParser) parseInline(d *xml.Decoder, para *docxPara) error {
+	leave, err := p.enter()
+	if err != nil {
+		return err
+	}
+	defer leave()
 	return docxEach(d, func(c xml.StartElement) error {
 		switch c.Name.Local {
 		case "pPr":
@@ -572,8 +652,13 @@ func (p *docxParser) parseRun(d *xml.Decoder, para *docxPara) error {
 
 // parseTable returns the table as rows of single-line cell text; merged cells become empty cells.
 func (p *docxParser) parseTable(d *xml.Decoder) ([][]string, error) {
+	leave, err := p.enter()
+	if err != nil {
+		return nil, err
+	}
+	defer leave()
 	var rows [][]string
-	err := docxEach(d, func(c xml.StartElement) error {
+	err = docxEach(d, func(c xml.StartElement) error {
 		if c.Name.Local != "tr" {
 			return d.Skip()
 		}
@@ -587,6 +672,12 @@ func (p *docxParser) parseTable(d *xml.Decoder) ([][]string, error) {
 				}
 				if cont {
 					text = ""
+				}
+				if len(row)+span > maxDocxColumns {
+					return errDocxTooManyCells
+				}
+				if err := p.addCells(span); err != nil {
+					return err
 				}
 				row = append(row, text)
 				for i := 1; i < span; i++ {
@@ -608,9 +699,13 @@ func (p *docxParser) parseTable(d *xml.Decoder) ([][]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	width := 0
+	width, have := 0, 0
 	for _, r := range rows {
 		width = max(width, len(r))
+		have += len(r)
+	}
+	if err := p.addCells(len(rows)*width - have); err != nil { // the padding below
+		return nil, err
 	}
 	for i, r := range rows {
 		for len(r) < width {
@@ -701,9 +796,9 @@ func (p *docxParser) addParagraph(para *docxPara) {
 			return
 		}
 		if n := len(p.blocks); n > 0 && p.blocks[n-1].kind == blockCode {
-			p.blocks[n-1].text += "\n" + raw
+			p.blocks[n-1].lines = append(p.blocks[n-1].lines, raw) // joined when rendering
 		} else {
-			p.blocks = append(p.blocks, docxBlock{kind: blockCode, text: raw})
+			p.blocks = append(p.blocks, docxBlock{kind: blockCode, lines: []string{raw}})
 		}
 		return
 	}
@@ -799,8 +894,10 @@ const (
 
 // renderInline turns runs into Markdown inline text.
 func renderInline(pieces []docxPiece, mode docxInlineMode) string {
-	// Merge neighbours with the same formatting.
+	// Merge neighbours with the same formatting (collected first, then joined once: appending
+	// to a string run by run is quadratic in a paragraph of many runs).
 	var segs []docxPiece
+	var texts [][]string
 	for _, pc := range pieces {
 		pc.text = strings.ReplaceAll(pc.text, " ", " ")
 		if mode != inlineBody {
@@ -810,10 +907,14 @@ func renderInline(pieces []docxPiece, mode docxInlineMode) string {
 			pc.bold = false
 		}
 		if n := len(segs); n > 0 && segs[n-1].bold == pc.bold && segs[n-1].code == pc.code {
-			segs[n-1].text += pc.text
+			texts[n-1] = append(texts[n-1], pc.text)
 		} else {
 			segs = append(segs, pc)
+			texts = append(texts, []string{pc.text})
 		}
+	}
+	for i := range segs {
+		segs[i].text = strings.Join(texts[i], "")
 	}
 
 	var out strings.Builder
@@ -963,7 +1064,9 @@ func docxEscapeMarkdown(s string, prev, next rune, lineStart bool) string {
 				}
 			}
 		case '&':
-			if docxEntityRE.MatchString(string(rs[i:])) {
+			// An entity is at most 34 characters; matching the whole rest of the text at every
+			// '&' would be quadratic.
+			if docxEntityRE.MatchString(string(rs[i:min(i+40, len(rs))])) {
 				b.WriteByte('\\')
 			}
 		}
@@ -994,11 +1097,20 @@ func renderDocx(blocks []docxBlock) string {
 			cont := pad + strings.Repeat(" ", len(blk.marker))
 			out.WriteString(pad + blk.marker + strings.ReplaceAll(blk.text, "\n", "\n"+cont))
 		case blockCode:
-			fence := "```"
-			for strings.Contains(blk.text, fence) {
-				fence += "`"
+			text := strings.Join(blk.lines, "\n")
+			// A fence longer than any backtick run in the text (computed in one pass; growing
+			// the fence until it no longer occurs is quadratic for a long run).
+			longest, run := 0, 0
+			for i := 0; i < len(text); i++ {
+				if text[i] == '`' {
+					run++
+					longest = max(longest, run)
+				} else {
+					run = 0
+				}
 			}
-			out.WriteString(fence + "\n" + blk.text + "\n" + fence)
+			fence := strings.Repeat("`", max(3, longest+1))
+			out.WriteString(fence + "\n" + text + "\n" + fence)
 		case blockQuote:
 			out.WriteString("> " + strings.ReplaceAll(blk.text, "\n", "\n> "))
 		case blockTable:

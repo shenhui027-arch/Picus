@@ -59,7 +59,7 @@ func TestLongLexemesAreDropped(t *testing.T) {
 }
 
 func TestChunkVectorLiteral(t *testing.T) {
-	got := chunkVector("磁盘", "清理", "df -h")
+	got := chunkVector("磁盘", "清理", "df -h", "")
 	// Title from 1 (A), heading 50 after the title's last position (B), body 50 after that (D).
 	want := "'df':103 'h':104 '清':52B '清理':52B '理':53B '盘':2A '磁':1A '磁盘':1A"
 	if got != want {
@@ -76,7 +76,7 @@ func TestQuoteLexemeEscapes(t *testing.T) {
 	if !ok || q.all != `('o':* <-> 'brien':*) & 'drop':*` {
 		t.Fatalf("got %+v", q)
 	}
-	if v := chunkVector(`a'b\c`, "", ""); v != `'a':1A 'b':2A 'c':3A` {
+	if v := chunkVector(`a'b\c`, "", "", ""); v != `'a':1A 'b':2A 'c':3A` {
 		t.Fatalf("vector %s", v)
 	}
 }

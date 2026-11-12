@@ -31,14 +31,20 @@ type Embedder interface {
 	Embed(ctx context.Context, texts []string) ([][]float32, error)
 }
 
+// maxConcurrentImports is how many import requests parse files at once across the server; each
+// runs one worker at a time, so this also bounds the workers' memory and CPU.
+const maxConcurrentImports = 2
+
 // Module serves the knowledge base API.
 type Module struct {
-	store    *store
-	auth     *auth.Service
-	loc      *time.Location
-	log      *slog.Logger
-	embedder Embedder
-	now      func() time.Time
+	store       *store
+	auth        *auth.Service
+	parser      *parser
+	importSlots chan struct{}
+	loc         *time.Location
+	log         *slog.Logger
+	embedder    Embedder
+	now         func() time.Time
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -49,7 +55,10 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 		log.Error("load site time zone, using UTC", "zone", cfg.SiteTimezone, "error", err)
 		loc = time.UTC
 	}
-	return &Module{store: &store{pool: pool}, auth: authService, loc: loc, log: log, now: time.Now}
+	return &Module{
+		store: &store{pool: pool}, auth: authService, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
+		loc: loc, log: log, now: time.Now,
+	}
 }
 
 // importDefaults are the upload form's values, used when a file does not set its own.
@@ -57,8 +66,10 @@ type importDefaults struct {
 	docType, owner, source string
 }
 
-// prepare turns an uploaded file into a document: decoding, front matter, metadata and chunks.
-func (m *Module) prepare(filePath string, data []byte, defaults importDefaults, importedBy string) (newDocument, error) {
+// prepare turns an uploaded file into a document. The content is parsed by a worker process;
+// what is left here is metadata that needs no parsing: the format from the name, front matter
+// values checked against the site's settings, and the fallbacks for what the file does not set.
+func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defaults importDefaults, importedBy string) (newDocument, error) {
 	if len(data) == 0 {
 		return newDocument{}, userErrorf("文件是空的")
 	}
@@ -66,59 +77,20 @@ func (m *Module) prepare(filePath string, data []byte, defaults importDefaults, 
 	if err != nil {
 		return newDocument{}, err
 	}
+	file, err := m.parser.parse(ctx, filePath, format, data)
+	if err != nil {
+		return newDocument{}, err
+	}
 	sum := sha256.Sum256(data)
 	doc := newDocument{
-		format: format, path: filePath, original: data, sha256: hex.EncodeToString(sum[:]),
-		source: defaults.source, owner: defaults.owner, importedBy: importedBy, updatedAt: m.now(),
+		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
+		format: format, path: filePath, body: file.Body, original: data, sha256: hex.EncodeToString(sum[:]),
+		source: firstNonEmpty(defaults.source, defaultFrom), owner: firstNonEmpty(file.Owner, defaults.owner),
+		importedBy: importedBy, updatedAt: m.now(),
 	}
-	if doc.source == "" {
-		doc.source = defaultFrom
-	}
-	var meta frontMatter
-	var firstH1 string
-	switch format {
-	case "markdown", "text":
-		text, err := decodeText(data)
-		if err != nil {
-			return newDocument{}, err
-		}
-		if format == "markdown" {
-			meta, doc.body = splitFrontMatter(text)
-			doc.chunks, firstH1 = markdownChunks(doc.body)
-		} else {
-			doc.body = text
-			doc.chunks = textChunks(text)
-		}
-	case "docx":
-		if doc.body, err = docxToMarkdown(data); err != nil {
-			return newDocument{}, err
-		}
-		doc.chunks, firstH1 = markdownChunks(doc.body)
-	case "pdf":
-		pages, err := pdfPages(data)
-		if err != nil {
-			return newDocument{}, err
-		}
-		trimmed := make([]string, 0, len(pages))
-		for _, page := range pages {
-			if page = strings.TrimSpace(page); page != "" {
-				trimmed = append(trimmed, page)
-			}
-		}
-		doc.body = strings.Join(trimmed, "\n\n")
-		doc.chunks = pageChunks(pages)
-	}
-	if !searchable(doc.chunks) {
-		if format == "pdf" {
-			return newDocument{}, userErrorf("这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF")
-		}
-		return newDocument{}, userErrorf("文件里没有可检索的文字")
-	}
-
-	doc.title = firstNonEmpty(meta.title, firstH1, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath)))
 	switch {
-	case meta.docType != "":
-		if doc.docType, err = parseDocType(meta.docType); err != nil {
+	case file.Type != "":
+		if doc.docType, err = parseDocType(file.Type); err != nil {
 			return newDocument{}, err
 		}
 	case defaults.docType != "":
@@ -126,22 +98,16 @@ func (m *Module) prepare(filePath string, data []byte, defaults importDefaults, 
 	default:
 		doc.docType = guessDocType(filePath)
 	}
-	doc.owner = firstNonEmpty(meta.owner, doc.owner)
-	if meta.updated != "" {
-		if doc.updatedAt, err = parseUpdated(meta.updated, m.loc); err != nil {
+	if file.Updated != "" {
+		if doc.updatedAt, err = parseUpdated(file.Updated, m.loc); err != nil {
 			return newDocument{}, err
 		}
 	}
-	return doc, nil
-}
-
-func searchable(chunks []chunk) bool {
-	for _, c := range chunks {
-		if len(splitUnits(c.heading)) > 0 || len(splitUnits(c.content)) > 0 {
-			return true
-		}
+	doc.chunks = make([]chunk, len(file.Chunks))
+	for i, c := range file.Chunks {
+		doc.chunks[i] = chunk{heading: c.Heading, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
 	}
-	return false
+	return doc, nil
 }
 
 func firstNonEmpty(values ...string) string {
@@ -162,11 +128,14 @@ type importResult struct {
 	Error    string    `json:"error,omitempty"`
 }
 
-// importFile parses and stores one upload. Failures are reported in the result, never returned,
-// so one bad file does not stop the others.
-func (m *Module) importFile(ctx context.Context, user auth.User, filePath string, data []byte, defaults importDefaults) importResult {
+// importFile parses and stores one upload. Failures are reported in the result, so one bad file
+// does not stop the others; the error is ctx's when the request ended meanwhile.
+func (m *Module) importFile(ctx context.Context, user auth.User, filePath string, data []byte, defaults importDefaults) (importResult, error) {
 	result := importResult{File: filePath}
-	doc, err := m.prepare(filePath, data, defaults, user.Username)
+	doc, err := m.prepare(ctx, filePath, data, defaults, user.Username)
+	if ctx.Err() != nil {
+		return result, ctx.Err()
+	}
 	if err != nil {
 		var ue *userError
 		if errors.As(err, &ue) {
@@ -175,20 +144,24 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 			m.log.Warn("parse knowledge file", "path", filePath, "error", err)
 			result.Error = "文件解析失败，请确认文件没有损坏"
 		}
-		return result
+		return result, nil
 	}
 	stored, replaced, err := m.store.save(ctx, doc)
 	if err != nil {
 		m.log.Error("save knowledge document", "path", filePath, "error", err)
 		result.Error = "保存失败，服务器内部错误，请稍后重试"
-		return result
+		return result, nil
 	}
-	if err := m.auth.Audit(ctx, user.Username, "knowledge.document.import", filePath); err != nil {
-		m.log.Error("write audit log", "action", "knowledge.document.import", "error", err)
+	action := "knowledge.document.import"
+	if replaced {
+		action = "knowledge.document.replace"
+	}
+	if err := m.auth.Audit(ctx, user.Username, action, filePath+" sha256="+doc.sha256); err != nil {
+		m.log.Error("write audit log", "action", action, "error", err)
 	}
 	stored = m.present(stored)
 	result.OK, result.Replaced, result.Document = true, &replaced, &stored
-	return result
+	return result, nil
 }
 
 // present puts times in the site zone and works out whether the document needs review.
@@ -224,6 +197,8 @@ type SearchResult struct {
 	Facets map[string]int `json:"facets"`
 	Match  string         `json:"match"`
 	Terms  []string       `json:"terms"`
+	// IgnoredKeywords counts the keywords past the first eight, which the search left out.
+	IgnoredKeywords int `json:"ignored_keywords"`
 }
 
 // search finds the documents holding every keyword somewhere, in any of their chunks, or the
@@ -231,7 +206,7 @@ type SearchResult struct {
 // first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
 func (m *Module) search(ctx context.Context, q searchQuery, docType string, limit, offset int) (SearchResult, error) {
-	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms}
+	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
 	var hits []docHit
 	var err error
 	if len(q.phrases) == 1 {

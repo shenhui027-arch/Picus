@@ -29,6 +29,10 @@ import (
 var version = "dev"
 
 func main() {
+	// The knowledge module parses uploads in a child process running this binary.
+	if len(os.Args) > 1 && os.Args[1] == knowledge.ParseWorkerCommand {
+		os.Exit(knowledge.RunParseWorker(os.Stdin, os.Stdout))
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("picus stopped", "error", err)

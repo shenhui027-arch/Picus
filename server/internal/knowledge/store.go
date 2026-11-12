@@ -86,7 +86,7 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	for i, c := range doc.chunks {
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		headings[i], contents[i] = c.heading, c.content
-		vectors[i] = chunkVector(doc.title, c.heading, c.content)
+		vectors[i] = chunkVector(doc.title, c.heading, c.content, continuation(doc.chunks, i))
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv)
@@ -210,9 +210,10 @@ type docHit struct {
 // matchDocuments is the first phase of a one-keyword search: every document with a chunk
 // matching the tsquery, scored by its best chunk's rank. It reads each matching chunk's tsvector
 // for one ts_rank only, since a wide query matches thousands of chunks and only a page is shown.
+// The weights rank the look-ahead into the next chunk (C, see chunkVector) below the body.
 func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank(c.tsv, $1::tsquery, 1)), 1
+		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, $1::tsquery, 1)), 1
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
 		 WHERE c.tsv @@ $1::tsquery
@@ -230,7 +231,7 @@ func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, e
 // One pass over the chunks matching any keyword marks which keywords each holds, as bits.
 func (s *store) matchKeywords(ctx context.Context, phrases []string, anyQuery string) ([]docHit, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank(c.tsv, q.any_q, 1)),
+		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)),
 		       bit_or((SELECT sum(1 << (p.n - 1)::int)::int
 		                 FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))
 		  FROM knowledge_chunks c

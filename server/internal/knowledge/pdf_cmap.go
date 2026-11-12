@@ -28,23 +28,35 @@ type cmapRange struct {
 	array  []string // the array form: one text per code, in order
 }
 
-// maxCMapBytes bounds how much of a ToUnicode stream is read; real ones are well under 1 MiB.
-const maxCMapBytes = 8 << 20
+const (
+	// maxCMapBytes bounds how much of a ToUnicode stream is read; real ones are well under
+	// 1 MiB. A longer stream is cut there and keeps the mappings read so far.
+	maxCMapBytes = 8 << 20
+	// maxCMapSpaces bounds the codespace ranges, which are scanned for every code; real CMaps
+	// have one to four.
+	maxCMapSpaces = 64
+	// maxCMapStack bounds the operands kept between two operators.
+	maxCMapStack = 1 << 20
+)
 
 // parseToUnicode reads a ToUnicode stream. It returns nil when the stream holds no mapping.
-func parseToUnicode(strm pdf.Value) (m *toUnicodeCMap) {
+// The bytes read are charged to budget.
+func parseToUnicode(strm pdf.Value, budget *pdfBudget) *toUnicodeCMap {
+	data := readToUnicode(strm)
+	budget.spendDecoded(int64(len(data)))
+	return parseCMapBytes(data)
+}
+
+func readToUnicode(strm pdf.Value) (data string) {
 	defer func() {
 		if recover() != nil {
-			m = nil
+			data = ""
 		}
 	}()
 	rc := strm.Reader()
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, maxCMapBytes))
-	if err != nil && len(data) == 0 {
-		return nil
-	}
-	return parseCMapBytes(string(data))
+	b, _ := io.ReadAll(io.LimitReader(rc, maxCMapBytes))
+	return string(b)
 }
 
 // cmapOperand is a string or an array of strings; other operands are kept as kind 0.
@@ -64,6 +76,9 @@ func parseCMapBytes(data string) *toUnicodeCMap {
 		tok, kind, ok := lx.next()
 		if !ok {
 			break
+		}
+		if len(stack) >= maxCMapStack || len(array) >= maxCMapStack {
+			stack, array = stack[:0], nil
 		}
 		switch {
 		case kind == 's':
@@ -86,7 +101,7 @@ func parseCMapBytes(data string) *toUnicodeCMap {
 			case "endcodespacerange":
 				for i := 0; i+1 < len(stack); i += 2 {
 					lo, hi := stack[i].s, stack[i+1].s
-					if lo != "" && len(lo) == len(hi) && len(lo) <= 4 {
+					if lo != "" && len(lo) == len(hi) && len(lo) <= 4 && len(m.spaces) < maxCMapSpaces {
 						m.spaces = append(m.spaces, codespaceRange{lo, hi})
 					}
 				}
@@ -137,7 +152,16 @@ func parseCMapBytes(data string) *toUnicodeCMap {
 		return nil
 	}
 	sort.SliceStable(m.spaces, func(i, j int) bool { return len(m.spaces[i].lo) < len(m.spaces[j].lo) })
+	// Ranges are looked up by binary search: by code length, then by first code.
+	sort.SliceStable(m.ranges, func(i, j int) bool { return cmapRangeLess(m.ranges[i].lo, m.ranges[j].lo) })
 	return m
+}
+
+func cmapRangeLess(a, b string) bool {
+	if len(a) != len(b) {
+		return len(a) < len(b)
+	}
+	return a < b
 }
 
 // cmapLexer splits PostScript CMap source into tokens.
@@ -327,7 +351,11 @@ func (m *toUnicodeCMap) lookup(code string) (string, bool) {
 	if s, ok := m.chars[code]; ok {
 		return s, true
 	}
-	for _, r := range m.ranges {
+	// The range starting at or just below code; overlapping ranges are rare, so only a few
+	// earlier ones are also tried.
+	i := sort.Search(len(m.ranges), func(i int) bool { return cmapRangeLess(code, m.ranges[i].lo) })
+	for k := i - 1; k >= 0 && k >= i-8; k-- {
+		r := m.ranges[k]
 		if len(code) != len(r.lo) || code < r.lo || code > r.hi {
 			continue
 		}
