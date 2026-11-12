@@ -1,50 +1,32 @@
 import { ArrowUp, Square } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
 import { useAssistantTools, type ModelList } from './api';
 
-const pill = 'inline-flex min-h-7 items-center rounded-full border border-line bg-transparent px-2.5 text-[13px] font-medium text-muted hover:bg-panel-2 hover:text-fg';
+const pill = 'motion-fast inline-flex min-h-7 items-center rounded-full border border-line bg-transparent px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-panel-2 hover:text-fg';
 
 /** The tools the agent may call this period: all of them read-only. */
 function ToolsPopover() {
+  const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const tools = useAssistantTools(open);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', escape);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [open]);
   return (
-    <div ref={box} className="relative">
-      <button type="button" aria-expanded={open} aria-label="查看助手可用的工具" onClick={() => setOpen(value => !value)} className={pill}>
-        工具：全部只读
-      </button>
-      {open && (
-        <div role="dialog" aria-label="助手可用的工具" className="absolute bottom-full left-0 z-10 mb-2 flex max-h-80 w-[380px] max-w-[80vw] flex-col gap-2 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-3 shadow-lg">
-          <p className="m-0 text-[13px] leading-5 text-muted">这一期助手只能调用只读工具：查数据、查资料，不会改动任何被管环境。</p>
-          {tools.isPending && <p className="m-0 text-[13px] text-dim">正在读取工具清单…</p>}
-          {tools.isError && <p role="alert" className="m-0 text-[13px] text-bad">读不到工具清单：{tools.error.message}</p>}
-          {tools.data && tools.data.items.length === 0 && <p className="m-0 text-[13px] text-dim">当前没有可用的工具。</p>}
-          {tools.data?.items.map(tool => (
-            <div key={tool.name} className="flex flex-col">
-              <span className="font-mono text-[13px] font-medium">{tool.name}</span>
-              <span className="text-xs leading-[18px] text-muted">{tool.description}</span>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t('composer.toolsLabel')} className={pill}>
+          {t('composer.tools')}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent side="top" aria-label={t('composer.toolsPanel')} className="flex max-h-80 w-auto min-w-[200px] flex-col gap-1 overflow-y-auto">
+        {tools.isPending && <p className="m-0 text-[13px] text-dim">{t('composer.toolsLoading')}</p>}
+        {tools.isError && <p role="alert" className="m-0 text-[13px] text-bad">{t('composer.toolsFailed', { reason: tools.error.message })}</p>}
+        {tools.data && tools.data.items.length === 0 && <p className="m-0 text-[13px] text-dim">{t('composer.toolsEmpty')}</p>}
+        {/* Names only: a tool's description is written for the model, and is long. */}
+        {tools.data?.items.map(tool => <span key={tool.name} className="font-mono text-[13px] leading-5">{tool.name}</span>)}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -81,6 +63,7 @@ export function Composer({
   onSend: (input: SendInput) => void;
   onStop: () => void;
 }) {
+  const { t } = useTranslation('assistant');
   const [picked, setPicked] = useState<number | null>(null);
   const [useKnowledge, setUseKnowledge] = useState(true);
   const enabled = (models?.items ?? []).filter(model => model.enabled);
@@ -105,25 +88,19 @@ export function Composer({
       <div className="flex w-full max-w-[920px] flex-col gap-2.5 rounded-[14px] border border-line-strong bg-panel px-3.5 py-3">
         {missing && (
           <p role="status" className="m-0 text-[13px] leading-5 text-warn">
-            还没有配置模型。{' '}
-            {isAdmin ? (
-              <>
-                请先到 <Link to="/settings/models" className="text-accent-fg hover:underline">设置 → 模型</Link> 添加并设为默认。
-              </>
-            ) : (
-              '请联系管理员配置。'
-            )}
+            {t('composer.noModel')}{' '}
+            {isAdmin ? <Link to="/settings/models" className="motion-fast text-accent-fg transition-colors hover:underline">{t('composer.setUpModel')}</Link> : t('composer.askAdmin')}
           </p>
         )}
-        {modelsError && !missing && <p role="alert" className="m-0 text-[13px] leading-5 text-bad">读不到模型列表：{modelsError}。刷新页面重试。</p>}
+        {modelsError && !missing && <p role="alert" className="m-0 text-[13px] leading-5 text-bad">{t('composer.modelsFailed', { reason: modelsError })}</p>}
         <label>
-          <span className="sr-only">给助手的消息</span>
+          <span className="sr-only">{t('composer.inputLabel')}</span>
           <textarea
             ref={inputRef}
             rows={1}
             value={draft}
             disabled={missing}
-            placeholder={missing ? '配置模型后才能提问' : '问点什么，Enter 发送，Shift+Enter 换行'}
+            placeholder={t('composer.placeholder')}
             onChange={event => onDraft(event.target.value)}
             onKeyDown={event => {
               // Enter that confirms an input-method candidate must not send.
@@ -136,41 +113,41 @@ export function Composer({
           />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center">
-            <span className="sr-only">模型</span>
-            <select
-              value={modelId ?? ''}
-              disabled={enabled.length === 0}
-              onChange={event => setPicked(Number(event.target.value))}
-              className={`${pill} max-w-[220px] appearance-none truncate pr-3 disabled:opacity-60`}
-            >
-              {modelsLoading && <option value="">读取模型…</option>}
-              {!modelsLoading && enabled.length === 0 && <option value="">无可用模型</option>}
+          <Select value={modelId === null ? '' : String(modelId)} disabled={enabled.length === 0} onValueChange={value => setPicked(Number(value))}>
+            <SelectTrigger aria-label={t('composer.model')} className="h-7! w-auto! max-w-[220px] rounded-full! border-line! bg-transparent! font-medium text-muted">
+              <SelectValue placeholder={modelsLoading ? t('composer.modelLoading') : t('composer.modelNone')} />
+            </SelectTrigger>
+            <SelectContent side="top" align="start">
               {enabled.map(model => (
-                <option key={model.id} value={model.id}>
+                <SelectItem key={model.id} value={String(model.id)}>
                   {model.name}
-                  {model.id === defaultId ? '（默认）' : ''}
-                </option>
+                  {model.id === defaultId ? t('composer.defaultMark') : ''}
+                </SelectItem>
               ))}
-            </select>
-          </label>
+            </SelectContent>
+          </Select>
           <ToolsPopover />
+          <InfoTip side="top">{t('composer.safetyTip')}</InfoTip>
           <button
             type="button"
             aria-pressed={useKnowledge}
             onClick={() => setUseKnowledge(value => !value)}
             className={`${pill} ${useKnowledge ? 'border-accent-fg/60 bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text' : ''}`}
           >
-            引用知识库
+            {t('composer.knowledge')}
           </button>
           {busy ? (
-            <button type="button" aria-label="停止生成" title="停止生成" onClick={onStop} className="ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white hover:brightness-110">
-              <Square size={14} fill="currentColor" aria-hidden />
-            </button>
+            <Tooltip content={t('composer.stopButton')}>
+              <button type="button" aria-label={t('composer.stopButton')} onClick={onStop} className="motion-fast ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white transition-[filter] hover:brightness-110">
+                <Square size={14} fill="currentColor" aria-hidden />
+              </button>
+            </Tooltip>
           ) : (
-            <button type="button" aria-label="发送" title="发送" disabled={!canSend} onClick={submit} className="ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
-              <ArrowUp size={16} aria-hidden />
-            </button>
+            <Tooltip content={t('composer.sendButton')}>
+              <button type="button" aria-label={t('composer.sendButton')} disabled={!canSend} onClick={submit} className="motion-fast ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
+                <ArrowUp size={16} aria-hidden />
+              </button>
+            </Tooltip>
           )}
         </div>
       </div>

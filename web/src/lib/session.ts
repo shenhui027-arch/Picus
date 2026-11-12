@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSyncExternalStore } from 'react';
 import { api, ApiError } from './api';
 
 export interface User {
@@ -24,37 +23,18 @@ export interface SystemInfo {
 
 const meKey = ['me'];
 
-const skipKey = 'picus.skipPasswordPrompt';
-const skipListeners = new Set<() => void>();
+const skipKey = ['password-prompt-skipped'];
+const skipStorage = 'picus.skipPasswordPrompt';
 
-function readSkipped() {
-  try {
-    return sessionStorage.getItem(skipKey) === '1';
-  } catch {
-    return false;
-  }
-}
-
-function writeSkipped(skipped: boolean) {
-  try {
-    if (skipped) sessionStorage.setItem(skipKey, '1');
-    else sessionStorage.removeItem(skipKey);
-  } catch {
-    // Storage blocked: the prompt then simply comes back on the next page load.
-  }
-  skipListeners.forEach(listener => listener());
-}
-
-/** Whether the user dismissed the change-password prompt in this browser tab; the choice ends with the tab or a sign-out. */
+/** Whether the user dismissed the change-password prompt. Kept for the browser tab, so a reload does not ask again; sign-out forgets it. */
 export function usePasswordPromptSkipped() {
-  const skipped = useSyncExternalStore(
-    listener => {
-      skipListeners.add(listener);
-      return () => { skipListeners.delete(listener); };
-    },
-    readSkipped,
-  );
-  return [skipped, () => writeSkipped(true)] as const;
+  const client = useQueryClient();
+  const { data: skipped = false } = useQuery({ queryKey: skipKey, queryFn: () => sessionStorage.getItem(skipStorage) === '1', staleTime: Infinity });
+  const skip = () => {
+    sessionStorage.setItem(skipStorage, '1');
+    client.setQueryData(skipKey, true);
+  };
+  return [skipped, skip] as const;
 }
 
 /** The signed-in user, or null when there is no session. */
@@ -89,8 +69,8 @@ export function useLogout() {
     // Everything cached belongs to the session that just ended. The "me" query stays, set to
     // signed-out, because the app is watching it to decide between the console and the login page.
     onSuccess: () => {
-      writeSkipped(false);
       client.setQueryData(meKey, null);
+      sessionStorage.removeItem(skipStorage);
       client.removeQueries({ predicate: query => query.queryKey[0] !== meKey[0] });
     },
   });

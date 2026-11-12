@@ -495,7 +495,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		lokiErr = data.demoErr
 	}
 	if lokiErr != nil {
-		_, message := m.classify(lokiSource, lokiErr)
+		_, _, message := m.classify(lokiSource, lokiErr)
 		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
 		warnings = append(warnings, "Loki 查询失败，只有日志的服务没有列出："+message)
 	} else {

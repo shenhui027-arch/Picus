@@ -1,0 +1,105 @@
+{
+  "newConversation": "New conversation",
+  "conversations": "Conversations",
+  "welcome": {
+    "title": "What do you want to look into?",
+    "examples": {
+      "errorRate": "Which service had the highest error rate in the past hour?",
+      "incidents": "What incidents are active right now?",
+      "offline": "Which devices are offline?",
+      "runbook": "Is there a runbook for handling disk alerts?"
+    }
+  },
+  "titleBar": {
+    "titleLabel": "Conversation title",
+    "save": "Save title",
+    "cancelRename": "Cancel rename",
+    "rename": "Rename conversation",
+    "delete": "Delete conversation",
+    "renameFailed": "Couldn't rename: {{reason}}"
+  },
+  "deleteDialog": {
+    "title": "Delete this conversation?",
+    "body": "The conversation and all its messages will be deleted. This can't be undone.",
+    "confirm": "Delete",
+    "cancel": "Cancel",
+    "failed": "Couldn't delete: {{reason}}"
+  },
+  "conversation": {
+    "notFound": "Conversation not found. It may have been deleted or belong to another user.",
+    "loadFailed": "Couldn't load the conversation: {{reason}}",
+    "retry": "Retry"
+  },
+  "earlier": {
+    "load": "Load earlier messages",
+    "loading": "Loading…",
+    "failed": "Couldn't load: {{reason}}",
+    "tryAgain": "Try again"
+  },
+  "send": {
+    "interrupted": "The connection was interrupted. What's shown below is what the server saved.",
+    "failed": "Couldn't send. Try again."
+  },
+  "composer": {
+    "inputLabel": "Message to the assistant",
+    "placeholder": "Ask anything. Enter to send, Shift+Enter for a new line",
+    "noModel": "No model configured.",
+    "setUpModel": "Add one in Settings → Models",
+    "askAdmin": "Ask an admin to add one.",
+    "modelsFailed": "Couldn't load models: {{reason}}",
+    "model": "Model",
+    "modelLoading": "Loading models…",
+    "modelNone": "No models available",
+    "defaultMark": " (default)",
+    "tools": "Tools: read-only",
+    "toolsLabel": "View the tools the assistant can use",
+    "toolsPanel": "Tools the assistant can use",
+    "toolsLoading": "Loading tools…",
+    "toolsFailed": "Couldn't load tools: {{reason}}",
+    "toolsEmpty": "No tools available.",
+    "safetyTip": "The assistant only uses read-only tools and never changes your environment. Its conclusions are candidates for you to confirm.",
+    "knowledge": "Use knowledge base",
+    "sendButton": "Send",
+    "stopButton": "Stop generating"
+  },
+  "message": {
+    "thinking": "Thinking…",
+    "failed": "This answer didn't finish: {{reason}}",
+    "noReason": "the server gave no reason",
+    "limitFallback": "A usage limit was reached, so the answer may be incomplete.",
+    "stopped": "Stopped",
+    "interrupted": "This reply didn't finish and may have been interrupted."
+  },
+  "notices": {
+    "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply"
+  },
+  "step": {
+    "status": {
+      "running": "Running",
+      "ok": "Done",
+      "error": "Failed",
+      "denied": "Denied"
+    },
+    "truncated": "Result truncated",
+    "arguments": "Arguments",
+    "result": "Result (what the model saw)",
+    "specialistResult": "Result returned by the specialist",
+    "noResult": "No content returned.",
+    "waiting": "Waiting for the result…",
+    "specialistWorking": "The specialist is working…",
+    "loadingResult": "Loading the result…",
+    "loadFailed": "Couldn't load the result: {{reason}}",
+    "retry": "Retry"
+  },
+  "errors": {
+    "not_found": "Conversation not found",
+    "step_not_found": "Step not found",
+    "limit_invalid": "limit must be between 1 and 100",
+    "before_invalid": "before must be a message ID",
+    "title_invalid": "The title can't be empty or too long",
+    "content_invalid": "The message can't be empty or too long",
+    "no_model": "No usable model is configured. Add one in Settings → Models and set it as the default for chat.",
+    "too_many": "Too many replies are in progress. Wait for one to finish.",
+    "busy": "The previous reply is still being generated"
+  }
+}

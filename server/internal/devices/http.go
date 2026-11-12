@@ -84,7 +84,7 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	row, err := m.store.get(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "设备不存在，可能已被移除")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在，可能已被移除")
 		return
 	}
 	if err != nil {
@@ -101,7 +101,7 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 	}
 	err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, ErrNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "设备不存在，可能已被移除")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在，可能已被移除")
 		return
 	}
 	if err != nil {
@@ -128,14 +128,14 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 	}
 	body.Facts.Hostname = cleanHostname(body.Facts.Hostname)
 	if body.Token == "" || body.Facts.Hostname == "" {
-		httpapi.WriteError(w, http.StatusBadRequest, "缺少接入令牌或主机名")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.enrollment_incomplete", "缺少接入令牌或主机名")
 		return
 	}
 	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts, remoteHost(r))
 	if errors.Is(err, ErrTokenInvalid) {
 		// Nobody has proved anything yet, so nothing the client sent goes into the audit log.
 		m.audit(r, "edge", "device.enroll.failed", remoteHost(r))
-		httpapi.WriteError(w, http.StatusUnauthorized, "接入令牌无效、已使用或已过期，请在控制台重新生成")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.token_invalid", "接入令牌无效、已使用或已过期，请在控制台重新生成")
 		return
 	}
 	if err != nil {
@@ -148,14 +148,14 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 	credential, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !found || credential == "" {
-		httpapi.WriteError(w, http.StatusUnauthorized, "缺少 Edge 凭据")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_missing", "缺少 Edge 凭据")
 		return
 	}
 	deviceID, name, err := m.store.deviceByCredential(r.Context(), credential)
 	if errors.Is(err, ErrUnknownCredential) {
 		// Only this 401 tells the Edge to give up and enroll again; any other failure is retried.
 		w.Header().Set(edgeproto.RevokedHeader, "1")
-		httpapi.WriteError(w, http.StatusUnauthorized, "Edge 凭据无效，设备可能已被移除，请重新接入")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "devices.credential_invalid", "Edge 凭据无效，设备可能已被移除，请重新接入")
 		return
 	}
 	if err != nil {
@@ -183,12 +183,12 @@ func (m *Module) installScript(w http.ResponseWriter, _ *http.Request) {
 func (m *Module) download(w http.ResponseWriter, r *http.Request) {
 	arch := r.PathValue("arch")
 	if arch != "amd64" && arch != "arm64" {
-		httpapi.WriteError(w, http.StatusNotFound, "只提供 amd64 和 arm64 两种 Linux 架构的 Edge")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.arch_unsupported", "只提供 amd64 和 arm64 两种 Linux 架构的 Edge")
 		return
 	}
 	path := filepath.Join(m.edgeDir, "picus-edge-linux-"+arch)
 	if _, err := os.Stat(path); err != nil {
-		httpapi.WriteError(w, http.StatusNotFound, "这个安装包没有附带 "+arch+" 架构的 Edge")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.edge_binary_missing", "这个安装包没有附带 "+arch+" 架构的 Edge")
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -201,11 +201,11 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request) {
 func readEnrollRequest(w http.ResponseWriter, r *http.Request, into *edgeproto.EnrollRequest) bool {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
-		httpapi.WriteError(w, http.StatusUnsupportedMediaType, "请求体必须是 JSON")
+		httpapi.WriteErrorCode(w, http.StatusUnsupportedMediaType, "devices.body_not_json", "请求体必须是 JSON")
 		return false
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(into); err != nil {
-		httpapi.WriteError(w, http.StatusBadRequest, "请求体不是合法的 JSON")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.body_invalid", "请求体不是合法的 JSON")
 		return false
 	}
 	return true
@@ -220,7 +220,7 @@ func (m *Module) audit(r *http.Request, actor, action, target string) {
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "设备不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.not_found", "设备不存在")
 		return 0, false
 	}
 	return id, true

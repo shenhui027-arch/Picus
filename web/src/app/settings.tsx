@@ -14,9 +14,9 @@ export interface SettingsSection {
  */
 export const settingsSections: SettingsSection[] = [
   { path: 'account', label: 'settings:sections.account', component: lazy(() => import('../pages/account/AccountSection').then(module => ({ default: module.AccountSection }))) },
-  { path: 'models', label: '模型', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
-  { path: 'edge', label: 'Edge 代理', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
-  { path: 'discovery', label: 'topology:settings.title', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
+  { path: 'models', label: 'settings:sections.models', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
+  { path: 'edge', label: 'settings:sections.edge', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
+  { path: 'discovery', label: 'settings:sections.discovery', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
   { path: 'about', label: 'settings:sections.about', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
-  { path: 'channels', label: '通知渠道', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
+  { path: 'channels', label: 'settings:sections.channels', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
 ];

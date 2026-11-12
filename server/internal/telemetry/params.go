@@ -35,10 +35,10 @@ func (m *Module) parseRange(r *http.Request) (timeRange, error) {
 		start = end.Add(-time.Hour)
 	}
 	if !start.Before(end) {
-		return timeRange{}, badRequest("开始时间必须早于结束时间")
+		return timeRange{}, badRequest("telemetry.invalid_time_range", "开始时间必须早于结束时间")
 	}
 	if end.Sub(start) > maxRangeSpan {
-		return timeRange{}, badRequest("时间范围不能超过 31 天")
+		return timeRange{}, badRequest("telemetry.range_too_wide", "时间范围不能超过 31 天")
 	}
 	return timeRange{start, end}, nil
 }
@@ -50,7 +50,7 @@ func parseUnix(value, name string) (time.Time, error) {
 	}
 	seconds, err := strconv.ParseFloat(value, 64)
 	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
-		return time.Time{}, badRequest(name + " 的格式不对，需要 Unix 秒")
+		return time.Time{}, badRequest("telemetry.invalid_"+name, name+" 的格式不对，需要 Unix 秒")
 	}
 	return time.UnixMicro(int64(seconds * 1e6)), nil
 }
@@ -67,12 +67,12 @@ func parseStep(r *http.Request, tr timeRange) (int, error) {
 	if value != "" {
 		seconds, err := strconv.ParseFloat(value, 64)
 		if err != nil || math.IsNaN(seconds) || seconds <= 0 || seconds > 86400*365 {
-			return 0, badRequest("step 需要是正数（秒）")
+			return 0, badRequest("telemetry.invalid_step", "step 需要是正数（秒）")
 		}
 		step = int(math.Ceil(seconds))
 	}
 	if tr.seconds()/step > maxPoints {
-		return 0, badRequest("step 太小：这段时间会产生超过 11000 个点，请增大 step 或缩短时间范围")
+		return 0, badRequest("telemetry.step_too_small", "step 太小：这段时间会产生超过 11000 个点，请增大 step 或缩短时间范围")
 	}
 	return step, nil
 }
@@ -89,7 +89,7 @@ func expandIntervals(query string, step int) string {
 func requireQuery(r *http.Request) (string, error) {
 	query := strings.TrimSpace(r.URL.Query().Get("query"))
 	if query == "" {
-		return "", badRequest("请输入查询语句")
+		return "", badRequest("telemetry.query_required", "请输入查询语句")
 	}
 	return query, nil
 }
@@ -101,7 +101,7 @@ func parseLimit(r *http.Request, def, maximum int) (int, error) {
 	}
 	n, err := strconv.Atoi(value)
 	if err != nil || n <= 0 {
-		return 0, badRequest("limit 需要是正整数")
+		return 0, badRequest("telemetry.invalid_limit", "limit 需要是正整数")
 	}
 	return min(n, maximum), nil
 }

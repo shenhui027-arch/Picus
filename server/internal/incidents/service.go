@@ -27,10 +27,11 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 // OnChange registers a hook. Call it at startup, before the server takes requests.
 func (s *Service) OnChange(hook Hook) { s.hooks = append(s.hooks, hook) }
 
-// conflictError is an action the incident's state does not allow; its text is shown to the user.
-type conflictError string
+// conflictError is an action the incident's state does not allow; its text is shown to the user
+// and its code lets the console translate it.
+type conflictError struct{ code, text string }
 
-func (e conflictError) Error() string { return string(e) }
+func (e conflictError) Error() string { return e.text }
 
 // ingest applies one Alertmanager notification. Each group key commits on its own, so a failure
 // leaves earlier groups applied; Alertmanager retries the whole body and the repeats are no-ops.
@@ -189,7 +190,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		switch action {
 		case "acknowledge":
 			if inc.Status == StatusClosed {
-				return conflictError("事件已关闭，不能认领")
+				return conflictError{"closed_cannot_acknowledge", "事件已关闭，不能认领"}
 			}
 			text = "认领了事件"
 			switch inc.Assignee {
@@ -198,13 +199,13 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 				// A reopened incident keeps its assignee and fires again; acknowledging it is
 				// the only re-acknowledge that changes anything.
 				if inc.Status != StatusFiring {
-					return conflictError("你已经是这个事件的负责人")
+					return conflictError{"already_assignee", "你已经是这个事件的负责人"}
 				}
 			default:
 				// Explicit, so two people acknowledging at once cannot silently take it from each other.
 				previous := firstNonEmpty(inc.AssigneeName, inc.Assignee)
 				if !takeover {
-					return conflictError("事件已由 " + previous + " 认领，要接手请确认")
+					return conflictError{"assigned_to_other", "事件已由 " + previous + " 认领，要接手请确认"}
 				}
 				text = "从 " + previous + " 接手了事件"
 				audit = "incident.takeover"
@@ -219,9 +220,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		case "resolve":
 			switch inc.Status {
 			case StatusResolved:
-				return conflictError("事件已经是已恢复状态")
+				return conflictError{"already_resolved", "事件已经是已恢复状态"}
 			case StatusClosed:
-				return conflictError("事件已关闭，不能标记为已恢复")
+				return conflictError{"closed_cannot_resolve", "事件已关闭，不能标记为已恢复"}
 			}
 			if err := setStatus(ctx, tx, id, StatusResolved); err != nil {
 				return err
@@ -229,7 +230,7 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			text = "标记为已恢复"
 		case "close":
 			if inc.Status == StatusClosed {
-				return conflictError("事件已经关闭")
+				return conflictError{"already_closed", "事件已经关闭"}
 			}
 			if err := setStatus(ctx, tx, id, StatusClosed); err != nil {
 				return err

@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { EmptyState, Panel, StatusPill } from '../../ui';
-import { formatDuration, GrafanaLink, type TimeRange } from './common';
+import { EmptyState, Panel, StatusPill, Tooltip } from '../../ui';
+import { formatDuration, GrafanaLink, Skeleton, type TimeRange } from './common';
 import { fetchTrace, type Span, type TraceDetail } from './tracesApi';
 
 // Literal class names so Tailwind can see them; services cycle through the six series colors.
@@ -58,13 +59,14 @@ function durationLabelPosition(left: number, width: number): { className: string
 }
 
 export function TraceDetailPanel({ traceId, range }: { traceId: string; range: TimeRange }) {
+  const { t } = useTranslation('telemetry');
   const trace = useQuery({ queryKey: ['telemetry', 'trace', traceId], queryFn: () => fetchTrace(traceId), enabled: traceId !== '', staleTime: 30_000, retry: false });
 
   if (!traceId) {
     return (
       <Panel>
-        <section aria-label="调用链详情">
-          <EmptyState title="从上面的列表里选一条调用链" />
+        <section aria-label={t('traces.detail.label')}>
+          <EmptyState title={t('traces.detail.pick')} />
         </section>
       </Panel>
     );
@@ -72,8 +74,8 @@ export function TraceDetailPanel({ traceId, range }: { traceId: string; range: T
   if (trace.isPending) {
     return (
       <Panel>
-        <section aria-label="调用链详情">
-          <EmptyState title="正在读取调用链…" />
+        <section aria-label={t('traces.detail.label')}>
+          <div className="p-4"><Skeleton height={160} /></div>
         </section>
       </Panel>
     );
@@ -82,8 +84,8 @@ export function TraceDetailPanel({ traceId, range }: { traceId: string; range: T
     const notFound = trace.error instanceof ApiError && trace.error.status === 404;
     return (
       <Panel>
-        <section aria-label="调用链详情">
-          <EmptyState tone="bad" title={notFound ? '找不到这条调用链' : '调用链读取失败'}>{trace.error.message}</EmptyState>
+        <section aria-label={t('traces.detail.label')}>
+          <EmptyState tone="bad" title={notFound ? t('traces.detail.notFound') : trace.error.message} />
         </section>
       </Panel>
     );
@@ -92,6 +94,7 @@ export function TraceDetailPanel({ traceId, range }: { traceId: string; range: T
 }
 
 function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
+  const { t } = useTranslation('telemetry');
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const rows = useMemo(() => waterfallRows(trace.spans), [trace.spans]);
   const failures = useMemo(() => deepestErrors(trace.spans), [trace.spans]);
@@ -126,28 +129,34 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
 
   return (
     <Panel>
-      <section aria-label="调用链详情">
+      <section aria-label={t('traces.detail.label')}>
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-panel-2 px-4 py-3">
           <h2 className="font-mono text-sm font-semibold leading-[22px]">{root?.name ?? trace.trace_id}</h2>
-          <StatusPill tone={failed ? 'bad' : 'ok'}>{failed ? '出错' : '正常'}</StatusPill>
-          {trace.environment === 'demo' && <StatusPill tone="info">演示</StatusPill>}
-          <span className="text-[13px] text-muted">总耗时 {formatDuration(trace.duration_ms)} · {trace.span_count} 个跨度 · {trace.service_count} 个服务</span>
+          <StatusPill tone={failed ? 'bad' : 'ok'}>{failed ? t('traces.filters.error') : t('traces.filters.ok')}</StatusPill>
+          {trace.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
+          <span className="text-[13px] text-muted">
+            {t('traces.detail.summary', {
+              duration: formatDuration(trace.duration_ms),
+              spans: t('traces.detail.spans', { count: trace.span_count }),
+              services: t('traces.detail.services', { count: trace.service_count }),
+            })}
+          </span>
           <span className="ml-auto flex items-center gap-2">
-            <Link to={`/logs?${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium hover:bg-panel-2">
-              看这段时间的日志
+            <Link to={`/logs?${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium motion-fast transition-colors hover:bg-panel-2">
+              {t('traces.detail.viewLogs')}
             </Link>
             <GrafanaLink source="tempo" query={trace.trace_id} range={range} size="sm" />
           </span>
         </div>
-        {trace.partial && <p className="px-4 pt-2 text-xs text-warn">调用链不完整：Tempo 只返回了一部分跨度</p>}
+        {trace.partial && <p className="px-4 pt-2 text-xs text-warn">{t('traces.detail.partial')}</p>}
 
         <div className="overflow-x-auto px-4 pb-3.5 pt-2.5">
           {rows.length > maxRows && (
-            <p className="pb-2 text-xs text-warn">这条调用链有 {rows.length} 个跨度，只显示前 {maxRows} 个；完整内容可以在 Grafana 里看</p>
+            <p className="pb-2 text-xs text-warn">{t('traces.detail.truncated', { total: rows.length, shown: maxRows })}</p>
           )}
           <div className="min-w-[640px]">
             <div className="grid grid-cols-[260px_minmax(0,1fr)] gap-x-3 text-[11px] tabular-nums text-dim" aria-hidden="true">
-              <span>服务与操作</span>
+              <span>{t('traces.detail.operation')}</span>
               <span className="flex justify-between">
                 {[0, 0.25, 0.5, 0.75, 1].map(fraction => (
                   <span key={fraction}>{fraction === 0 ? '0' : formatDuration(trace.duration_ms * fraction)}</span>
@@ -167,12 +176,14 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
                     type="button"
                     aria-expanded={isOpen}
                     onClick={() => toggle(span.span_id)}
-                    className="grid min-h-[30px] w-full grid-cols-[260px_minmax(0,1fr)] items-center gap-x-3 text-left hover:bg-panel-2"
+                    className="grid min-h-[30px] w-full grid-cols-[260px_minmax(0,1fr)] items-center gap-x-3 text-left motion-fast transition-colors hover:bg-panel-2"
                   >
-                    <span className={`flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs leading-5 ${isError ? 'text-bad' : 'text-fg'}`} style={{ paddingLeft: depth * 14 }} title={`${span.service} · ${span.name}`}>
-                      <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-sm ${serviceColors.get(span.service)}`} />
-                      <span className="overflow-hidden text-ellipsis">{span.service} · {span.name}</span>
-                    </span>
+                    <Tooltip content={`${span.service} · ${span.name}`}>
+                      <span className={`flex items-center gap-1.5 overflow-hidden text-ellipsis whitespace-nowrap font-mono text-xs leading-5 ${isError ? 'text-bad' : 'text-fg'}`} style={{ paddingLeft: depth * 14 }}>
+                        <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-sm ${serviceColors.get(span.service)}`} />
+                        <span className="overflow-hidden text-ellipsis">{span.service} · {span.name}</span>
+                      </span>
+                    </Tooltip>
                     <span className="relative h-4">
                       <span className={`absolute top-[3px] h-2.5 rounded-[3px] ${isError ? 'bg-bad' : serviceColors.get(span.service)}`} style={{ left: `${left}%`, width: `${width}%` }} />
                       <span className={`absolute top-0 whitespace-nowrap text-[11px] leading-4 ${label.className}`} style={label.style}>{formatDuration(span.duration_ms)}</span>
@@ -183,7 +194,7 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
                       <dt className="text-dim">kind</dt>
                       <dd>{span.kind}</dd>
                       <dt className="text-dim">status</dt>
-                      <dd className={isError ? 'text-bad' : ''}>{span.status}{span.status_message ? `：${span.status_message}` : ''}</dd>
+                      <dd className={isError ? 'text-bad' : ''}>{span.status}{span.status_message ? `: ${span.status_message}` : ''}</dd>
                       {entries.map(([key, value]) => (
                         <div key={key} className="contents">
                           <dt className="text-dim">{key}</dt>
@@ -200,7 +211,7 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
             <div className="mt-2.5 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-[13px] leading-5 text-bad-text" role="note">
               {failures.map(span => (
                 <p key={span.span_id}>
-                  {span.service} · {span.name}：{span.status_message || '返回错误'}，耗时 {formatDuration(span.duration_ms)}
+                  {t('traces.detail.failure', { service: span.service, name: span.name, message: span.status_message || t('traces.detail.defaultFailure'), duration: formatDuration(span.duration_ms) })}
                 </p>
               ))}
             </div>

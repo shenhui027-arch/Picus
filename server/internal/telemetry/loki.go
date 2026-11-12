@@ -156,7 +156,7 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	if resultType != "streams" {
-		m.fail(w, r, lokiSource, badRequest("这里只支持日志查询；统计类语句请到指标页或 Grafana"))
+		m.fail(w, r, lokiSource, badRequest("telemetry.logs_only_query", "这里只支持日志查询；统计类语句请到指标页或 Grafana"))
 		return
 	}
 	var streams []struct {

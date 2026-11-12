@@ -1,0 +1,103 @@
+{
+  "title": "告警与事件",
+  "status": {
+    "active": "处理中",
+    "firing": "进行中",
+    "acknowledged": "已认领",
+    "resolved": "已恢复",
+    "closed": "已关闭",
+    "all": "全部"
+  },
+  "filters": {
+    "status": "状态",
+    "severity": "级别",
+    "all": "全部"
+  },
+  "unassigned": "未认领",
+  "ingest": {
+    "title": "告警接入尚未配置",
+    "body": "平台没有设置 <code>PICUS_ALERT_WEBHOOK_TOKEN</code>，Alertmanager 的告警会全部被拒收。在 <code>deploy/.env</code> 里设置它（一串随机字符），再执行 docker compose up -d。"
+  },
+  "list": {
+    "loading": "正在载入事件",
+    "failed": "事件读取失败",
+    "retry": "重试",
+    "emptyFiltered": "这个筛选下没有事件",
+    "showAll": "查看全部事件",
+    "empty": "还没有任何事件",
+    "columns": {
+      "severity": "级别",
+      "incident": "事件",
+      "status": "状态",
+      "duration": "持续",
+      "assignee": "负责人"
+    },
+    "alerts_one": "告警 {{count}} 条",
+    "alerts_other": "告警 {{count}} 条"
+  },
+  "detail": {
+    "back": "返回事件列表",
+    "loading": "正在载入事件",
+    "notFound": "事件不存在",
+    "failed": "事件读取失败",
+    "retry": "重试",
+    "service": "服务",
+    "started": "开始",
+    "lastSeen": "最近一次",
+    "alerts": "告警 {{total}} 条（当前触发 {{firing}} 条）",
+    "assignee": "负责人",
+    "rootCause": {
+      "title": "根因报告",
+      "pending": "AI 调查尚未实现"
+    },
+    "timeline": {
+      "title": "时间线",
+      "count_one": "{{count}} 条",
+      "count_other": "{{count}} 条"
+    },
+    "labels": {
+      "title": "标签",
+      "groupKey": "归并键"
+    },
+    "kind": {
+      "alert": "告警",
+      "human": "人工",
+      "system": "系统",
+      "ai": "AI"
+    }
+  },
+  "actions": {
+    "acknowledge": "认领",
+    "takeover": "接手",
+    "resolve": "标记已恢复",
+    "close": "关闭",
+    "cancel": "取消",
+    "confirmTakeover": "确认接手",
+    "confirmClose": "确认关闭",
+    "takeoverPrompt": "当前负责人是 {{name}}，确认接手？",
+    "closePrompt": "关闭后不能再改动，确认？",
+    "reason": {
+      "closed": "事件已关闭",
+      "alreadyMine": "你已经是这个事件的负责人",
+      "alreadyResolved": "事件已经是已恢复状态",
+      "forbidden": "只有运维及以上角色可以操作事件"
+    }
+  },
+  "errors": {
+    "not_found": "事件不存在",
+    "ingest_not_configured": "告警接入没有配置密钥",
+    "ingest_token_invalid": "告警接入密钥不正确",
+    "payload_invalid": "请求体不是合法的 Alertmanager 通知",
+    "alert_invalid": "告警缺少 fingerprint 或状态不正确",
+    "status_invalid": "status 取值不正确",
+    "severity_invalid": "severity 取值不正确",
+    "page_invalid": "page 必须是正整数",
+    "page_size_invalid": "page_size 必须是正整数",
+    "note_too_long": "备注最多 500 字",
+    "closed_cannot_acknowledge": "事件已关闭，不能认领",
+    "already_assignee": "你已经是这个事件的负责人",
+    "already_resolved": "事件已经是已恢复状态",
+    "closed_cannot_resolve": "事件已关闭，不能标记为已恢复",
+    "already_closed": "事件已经关闭"
+  }
+}

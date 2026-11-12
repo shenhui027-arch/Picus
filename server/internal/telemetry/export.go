@@ -68,7 +68,7 @@ func (e *upstreamError) Error() string { return e.message }
 func (e *upstreamError) Unwrap() error { return e.err }
 
 func (m *Module) upstream(s source, err error) error {
-	_, message := m.classify(s, err)
+	_, _, message := m.classify(s, err)
 	return &upstreamError{message: message, err: err}
 }
 

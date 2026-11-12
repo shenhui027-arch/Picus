@@ -1,21 +1,19 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ApiError } from '../../lib/api';
-import { Button, EmptyState, FilterBox, PageHeader } from '../../ui';
-import { GrafanaLink, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { useTranslation } from 'react-i18next';
+import { Button, EmptyState, InfoTip, PageHeader } from '../../ui';
+import { errorMessage, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
 const refreshOptions = [
-  { seconds: 0, label: '关闭' },
-  { seconds: 30, label: '每 30 秒' },
-  { seconds: 60, label: '每 1 分钟' },
-  { seconds: 300, label: '每 5 分钟' },
+  { seconds: 0, key: 'off' },
+  { seconds: 30, key: 's30' },
+  { seconds: 60, key: 'm1' },
+  { seconds: 300, key: 'm5' },
 ];
 
 const chartHeight = 150;
-
-const errorMessage = (error: unknown) => (error instanceof ApiError ? error.message : '请求失败，请稍后重试');
 
 /**
  * The panel query with `$host` filled in. The result lands inside a PromQL double-quoted string, so
@@ -35,6 +33,9 @@ function seriesName(legend: string, labels: Record<string, string>): string {
 }
 
 function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: string; range: TimeRange }) {
+  const { t } = useTranslation('telemetry');
+  // Panels are identified by id; the server's title is the fallback for a panel this build has no name for.
+  const title = t(`metrics.panels.${panel.id}`, { defaultValue: panel.title });
   const query = useMemo(() => withHost(panel.query, host), [panel.query, host]);
   const result = useQuery({
     queryKey: ['telemetry', 'metrics', 'range', query, range.start, range.end],
@@ -52,25 +53,23 @@ function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: str
 
   let body;
   if (result.isError) {
-    body = <EmptyState tone="bad" title="查询失败">{errorMessage(result.error)}</EmptyState>;
+    body = <EmptyState tone="bad" title={result.error.message} />;
   } else if (!result.data) {
-    body = <p role="status" className="flex items-center px-4 text-[13px] text-dim" style={{ height: chartHeight + 52 }}>正在加载</p>;
+    body = <div className="px-4 pb-4 pt-3"><Skeleton height={chartHeight} /></div>;
   } else if (!hasPoints) {
-    body = (
-      <EmptyState title="这段时间没有数据">主机指标采集默认关闭：用 deploy/compose.hostmetrics.yaml 启用后这里会有数据；被管主机的指标将由 Edge 上报。</EmptyState>
-    );
+    body = <EmptyState title={t('metrics.noData')} />;
   } else {
-    body = <TimeSeriesChart title={panel.title} series={series} unit={panel.unit} range={range} height={chartHeight} />;
+    body = <TimeSeriesChart title={title} series={series} unit={panel.unit} range={range} height={chartHeight} />;
   }
 
   return (
     <section className="min-w-0 rounded-[10px] border border-line bg-panel">
       <div className="flex items-start gap-2 border-b border-panel-2 pb-1.5 pl-3.5 pr-2 pt-2.5">
         <div className="min-w-0 flex-1">
-          <h2 className="text-sm font-semibold leading-5">{panel.title}</h2>
-          <p className="truncate font-mono text-[11px] leading-4 text-dim" title={query}>{query}</p>
+          <h2 className="text-sm font-semibold leading-5">{title}</h2>
+          <p className="truncate font-mono text-[11px] leading-4 text-dim">{query}</p>
         </div>
-        <GrafanaLink compact source="prometheus" query={query} range={range} label="在 Grafana 打开这个面板" />
+        <GrafanaLink compact source="prometheus" query={query} range={range} label={t('common.grafana.openPanel')} />
       </div>
       {body}
     </section>
@@ -78,6 +77,7 @@ function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: str
 }
 
 export function MetricsPage() {
+  const { t } = useTranslation('telemetry');
   const { range, seconds, setSeconds, refresh } = useTimeRange();
   const [refreshSeconds, setRefreshSeconds] = useState(60);
   const [host, setHost] = useState('');
@@ -93,50 +93,40 @@ export function MetricsPage() {
     placeholderData: keepPreviousData,
   });
   const hostNames = hosts.data?.items ?? [];
+  // A selected host that dropped out of the latest list stays selectable instead of silently switching.
+  const hostOptions = [
+    { value: '', label: t('metrics.allDevices') },
+    ...(host && !hostNames.includes(host) ? [{ value: host, label: host }] : []),
+    ...hostNames.map(name => ({ value: name, label: name })),
+  ];
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <div className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
-        <PageHeader
-          title="指标"
-          description="全部设备的 CPU、内存、磁盘和网络。要更深入的分析或自定义面板，可以到 Grafana。"
-          actions={<Button onClick={refresh}>刷新</Button>}
-        />
-        <div className="flex flex-wrap gap-2">
+        <PageHeader title={t('metrics.title')} actions={<Button onClick={refresh}>{t('common.refresh')}</Button>} />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <TimeRangePicker seconds={seconds} onChange={setSeconds} />
-          <FilterBox label="刷新">
-            <select aria-label="自动刷新" value={refreshSeconds} onChange={event => setRefreshSeconds(Number(event.target.value))} className="cursor-pointer bg-transparent text-fg outline-none">
-              {refreshOptions.map(option => (
-                <option key={option.seconds} value={option.seconds} className="bg-panel">{option.label}</option>
-              ))}
-            </select>
-          </FilterBox>
-          <FilterBox label="设备">
-            <select aria-label="设备" value={host} onChange={event => setHost(event.target.value)} className="cursor-pointer bg-transparent text-fg outline-none">
-              <option value="" className="bg-panel">全部设备</option>
-              {/* A selected host that dropped out of the latest list stays selectable instead of silently switching. */}
-              {host && !hostNames.includes(host) && <option value={host} className="bg-panel">{host}</option>}
-              {hostNames.map(name => (
-                <option key={name} value={name} className="bg-panel">{name}</option>
-              ))}
-            </select>
-          </FilterBox>
+          <FilterSelect
+            label={t('common.refresh')}
+            value={String(refreshSeconds)}
+            onChange={value => setRefreshSeconds(Number(value))}
+            options={refreshOptions.map(option => ({ value: String(option.seconds), label: t(`metrics.refreshOptions.${option.key}`) }))}
+          />
+          <FilterSelect label={t('metrics.device')} value={host} onChange={setHost} options={hostOptions} />
+          <InfoTip>{t('metrics.hostmetricsHint')}</InfoTip>
         </div>
       </div>
 
       <div className="px-7 pb-7 pt-5">
         {panels.isError ? (
-          <EmptyState
-            tone="bad"
-            title="指标面板加载失败"
-            action={<Button onClick={() => void panels.refetch()}>重试</Button>}
-          >
-            {errorMessage(panels.error)}
-          </EmptyState>
+          <EmptyState tone="bad" title={errorMessage(panels.error)} action={<Button onClick={() => void panels.refetch()}>{t('common.retry')}</Button>} />
         ) : panels.isPending ? (
-          <p role="status" className="text-[13px] text-dim">正在加载面板</p>
+          <div className="grid grid-cols-1 gap-3.5 min-[900px]:grid-cols-2">
+            <Skeleton height={220} />
+            <Skeleton height={220} />
+          </div>
         ) : panels.data.items.length === 0 ? (
-          <EmptyState title="还没有指标面板">服务端没有给出面板定义。</EmptyState>
+          <EmptyState title={t('metrics.noPanels')} action={<Button onClick={() => void panels.refetch()}>{t('common.refresh')}</Button>} />
         ) : (
           <div className="grid grid-cols-1 content-start gap-3.5 min-[900px]:grid-cols-2">
             {panels.data.items.map(panel => (

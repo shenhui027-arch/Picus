@@ -1,4 +1,10 @@
 {
+  "$replace": {
+    "渠道": "管道",
+    "賬號": "帳號",
+    "臺": "台",
+    "型別": "類型"
+  },
   "common": {
     "logout": "登出",
     "roles.operator": "維運",
@@ -25,7 +31,8 @@
   "settings": {
     "about.title": "關於這套平台",
     "about.siteTime": "站點目前時間",
-    "sections.account": "帳號"
+    "sections.account": "帳號",
+    "sections.channels": "通知管道"
   },
   "auth": {
     "password.current": "目前密碼",

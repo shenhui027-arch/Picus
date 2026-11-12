@@ -1,14 +1,16 @@
 import { Ban, ChevronRight, CircleCheck, CircleX, Loader } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 import { MarkdownView } from '../knowledge/MarkdownView';
+import { Button } from '../../ui';
 import type { Step } from './types';
 
-const statusIcon: Record<string, { label: string; icon: ReactNode }> = {
-  running: { label: '进行中', icon: <Loader size={16} className="animate-spin text-accent-fg" aria-hidden /> },
-  ok: { label: '成功', icon: <CircleCheck size={16} className="text-ok" aria-hidden /> },
-  error: { label: '失败', icon: <CircleX size={16} className="text-bad" aria-hidden /> },
-  denied: { label: '被拒绝', icon: <Ban size={16} className="text-dim" aria-hidden /> },
+const statusIcon: Record<string, { key: string; icon: ReactNode }> = {
+  running: { key: 'running', icon: <Loader size={16} className="animate-spin text-accent-fg" aria-hidden /> },
+  ok: { key: 'ok', icon: <CircleCheck size={16} className="text-ok" aria-hidden /> },
+  error: { key: 'error', icon: <CircleX size={16} className="text-bad" aria-hidden /> },
+  denied: { key: 'denied', icon: <Ban size={16} className="text-dim" aria-hidden /> },
 };
 
 function Block({ title, children }: { title: string; children: string }) {
@@ -34,14 +36,15 @@ export type LoadStep = (id: number) => Promise<Step>;
 
 /** The result of a finished step: the step's own, or the one `loadStep` fetches (once; the cache keeps it). */
 function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: LoadStep | undefined; title: string; empty?: string }) {
+  const { t } = useTranslation('assistant');
   const needsLoad = step.result === '' && loadStep !== undefined;
   const loaded = useQuery({ queryKey: ['assistant', 'step', step.id], queryFn: () => loadStep!(step.id), enabled: needsLoad, staleTime: Infinity, retry: false });
-  if (needsLoad && loaded.isPending) return <p role="status" className="m-0 text-[13px] text-dim">正在读取结果…</p>;
+  if (needsLoad && loaded.isPending) return <p role="status" className="m-0 text-[13px] text-dim">{t('step.loadingResult')}</p>;
   if (needsLoad && loaded.isError) {
     return (
       <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-bad">
-        读取结果失败：{loaded.error.message}
-        <button type="button" onClick={() => void loaded.refetch()} className="rounded border border-line-strong px-2 text-xs text-fg hover:bg-panel-2">重试</button>
+        {t('step.loadFailed', { reason: loaded.error.message })}
+        <Button size="sm" onClick={() => void loaded.refetch()}>{t('step.retry')}</Button>
       </p>
     );
   }
@@ -52,6 +55,7 @@ function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: Lo
 
 /** One tool call or delegation: a status icon, the name, a one-line summary; click to see what was sent and returned. */
 function ToolRow({ step, steps, loadStep }: { step: Step; steps: Step[]; loadStep: LoadStep | undefined }) {
+  const { t } = useTranslation('assistant');
   const delegate = step.kind === 'delegate';
   // A specialist's work is the interesting part while it runs, so its row starts open.
   const [open, setOpen] = useState(delegate && step.status === 'running');
@@ -65,26 +69,26 @@ function ToolRow({ step, steps, loadStep }: { step: Step; steps: Step[]; loadSte
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(value => !value)}
-        className="flex min-h-10 w-full items-center gap-2.5 rounded-lg border border-line bg-panel px-3 text-left hover:bg-panel-2"
+        className="motion-fast flex min-h-10 w-full items-center gap-2.5 rounded-lg border border-line bg-panel px-3 text-left transition-colors hover:bg-panel-2"
       >
-        <span role="img" aria-label={status.label} className="grid shrink-0 place-items-center">{status.icon}</span>
+        <span role="img" aria-label={t(`step.status.${status.key}`)} className="grid shrink-0 place-items-center">{status.icon}</span>
         <span className={`shrink-0 text-[13px] font-medium leading-5 ${delegate ? '' : 'font-mono'}`}>{step.name}</span>
         <span className={`min-w-0 flex-1 truncate text-[13px] ${step.status === 'error' ? 'text-bad-text' : 'text-muted'}`}>{line}</span>
-        {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">结果已截断</span>}
-        <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
+        {step.truncated && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs leading-5 text-warn">{t('step.truncated')}</span>}
+        <ChevronRight size={14} aria-hidden className={`motion-fast shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
       </button>
       {open && (
-        <div className="ml-4 flex flex-col gap-2 border-l border-line pl-3">
+        <div className="ui-reveal ml-4 flex flex-col gap-2 border-l border-line pl-3">
           {delegate ? (
             <>
               <Steps steps={steps} parent={step.id} loadStep={loadStep} />
-              {step.status === 'running' && !steps.some(child => child.parent_step_id === step.id) && <p className="m-0 text-[13px] text-dim">专家正在工作…</p>}
-              {step.status !== 'running' && <StepResult step={step} loadStep={loadStep} title="专家交回的结果" />}
+              {step.status === 'running' && !steps.some(child => child.parent_step_id === step.id) && <p className="m-0 text-[13px] text-dim">{t('step.specialistWorking')}</p>}
+              {step.status !== 'running' && <StepResult step={step} loadStep={loadStep} title={t('step.specialistResult')} />}
             </>
           ) : (
             <>
-              {args && <Block title="参数">{args}</Block>}
-              {step.status === 'running' ? <p className="m-0 text-[13px] text-dim">等待结果…</p> : <StepResult step={step} loadStep={loadStep} title="结果（模型看到的内容）" empty="没有返回内容。" />}
+              {args && <Block title={t('step.arguments')}>{args}</Block>}
+              {step.status === 'running' ? <p className="m-0 text-[13px] text-dim">{t('step.waiting')}</p> : <StepResult step={step} loadStep={loadStep} title={t('step.result')} empty={t('step.noResult')} />}
             </>
           )}
         </div>
