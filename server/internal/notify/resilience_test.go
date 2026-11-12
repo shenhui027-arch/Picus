@@ -14,9 +14,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/rivertype"
-
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -136,7 +133,7 @@ func insertDelivery(t *testing.T, channelID int64, status string, age time.Durat
 
 func workOnce(t *testing.T, deliveryID int64) error {
 	t.Helper()
-	job := &river.Job[sendArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 6}, Args: sendArgs{DeliveryID: deliveryID}}
+	job := &jobs.Job[sendArgs]{Attempt: 1, MaxAttempts: 6, Args: sendArgs{DeliveryID: deliveryID}}
 	return (&sendWorker{service: testService}).Work(context.Background(), job)
 }
 
@@ -162,7 +159,7 @@ func TestReconcileFailsDeliveriesWhoseJobIsGone(t *testing.T) {
 	setup(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM river_job WHERE kind = 'notify_send' AND state = 'scheduled'`)
+		_, _ = testPool.Exec(ctx, `DELETE FROM jobs WHERE kind = 'notify_send'`)
 	})
 	receiver := newReceiver(t, always(200, okDingTalk))
 	channel := newChannel(t, "dingtalk", receiver.URL+"/robot/send?access_token=tok", "")
@@ -172,7 +169,7 @@ func TestReconcileFailsDeliveriesWhoseJobIsGone(t *testing.T) {
 	fresh := insertDelivery(t, channel.ID, "pending", 30*time.Second)
 	sent := insertDelivery(t, channel.ID, "sent", 3*time.Minute)
 	// The job is parked in the future so it stays unfinished without running.
-	if err := testService.queue.Insert(ctx, sendArgs{DeliveryID: queued}, &river.InsertOpts{MaxAttempts: maxAttempts, ScheduledAt: time.Now().Add(time.Hour)}); err != nil {
+	if err := testService.queue.Insert(ctx, sendArgs{DeliveryID: queued}, &jobs.InsertOpts{MaxAttempts: maxAttempts, ScheduledAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -250,7 +247,7 @@ func TestReconcileWaitsForRetryAndKeepsItsSendJob(t *testing.T) {
 	if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending' WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if err := testService.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+	if err := testService.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(ctx); err != nil {
