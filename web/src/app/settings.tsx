@@ -1,0 +1,16 @@
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
+
+export interface SettingsSection {
+  /** Path segment under /settings, e.g. "edge" for /settings/edge. */
+  path: string;
+  label: string;
+  component: LazyExoticComponent<ComponentType>;
+}
+
+/**
+ * The sections of the settings page, in display order. A module adds one line here for its
+ * own section (data sources, models, Edge enrollment, notification channels, users, ...).
+ */
+export const settingsSections: SettingsSection[] = [
+  { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
+];
