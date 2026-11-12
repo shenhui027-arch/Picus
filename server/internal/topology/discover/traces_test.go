@@ -122,3 +122,22 @@ func TestFromServiceGraphSameNameServices(t *testing.T) {
 		}
 	})
 }
+
+// Names come from telemetry and may contain the separator: two services whose parts differ only
+// in where a slash falls must stay two nodes.
+func TestServiceKeysDoNotCollide(t *testing.T) {
+	g := ServiceGraph{Services: []Service{
+		{Name: "api", Namespace: "team/a", Environment: "prod"},
+		{Name: "api", Namespace: "team", Environment: "a/prod"},
+	}}
+	o := derive(t, func() Observation { return FromServiceGraph(g) })
+	keys := map[string]bool{}
+	for _, n := range o.Nodes {
+		keys[string(n.Kind)+" "+n.Key] = true
+	}
+	for _, want := range []string{"service team%2Fa/prod/api", "service team/a%2Fprod/api", "application prod/team%2Fa", "application a%2Fprod/team"} {
+		if !keys[want] {
+			t.Fatalf("missing %q in %v", want, keys)
+		}
+	}
+}
