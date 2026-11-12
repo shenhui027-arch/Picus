@@ -33,7 +33,7 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env exec picus cat /dat
 pnpm install && pnpm dev
 pnpm build        # 类型检查 + 构建
 
-# 合并前跑一次：密钥扫描、Go 格式 / vet / 测试、控制台构建、compose 配置
+# 合并前跑一次：密钥扫描、Go 格式 / vet / 测试、控制台构建、依赖许可证、compose 配置
 tools/gate.sh
 ```
 
