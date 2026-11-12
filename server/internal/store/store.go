@@ -57,7 +57,9 @@ func migrate(ctx context.Context, databaseURL string) error {
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, files)
+	// Modules are developed in parallel and name their migrations by timestamp, so one with an
+	// older timestamp can be merged after a newer one has already been applied somewhere.
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, files, goose.WithAllowOutofOrder(true))
 	if err != nil {
 		return fmt.Errorf("load migrations: %w", err)
 	}
