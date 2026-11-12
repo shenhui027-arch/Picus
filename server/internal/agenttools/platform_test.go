@@ -1,0 +1,208 @@
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/agent"
+)
+
+const (
+	devicesList   = "GET /api/v1/devices"
+	deviceByID    = "GET /api/v1/devices/{id}"
+	incidentsList = "GET /api/v1/incidents"
+	incidentByID  = "GET /api/v1/incidents/{id}"
+	knowledgeFind = "GET /api/v1/knowledge/search"
+)
+
+const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_version":"1.2.0",
+ "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":"2026-11-13T01:59:50Z",
+ "facts":{"hostname":"web-01.lan","os":"linux","platform":"ubuntu","platform_version":"24.04","kernel_version":"6.8.0","arch":"x86_64","cpu_model":"Xeon","cpu_cores":8,"memory_bytes":17179869184,
+  "boot_time":"2026-11-01T00:00:00Z","disks":[{"mountpoint":"/","device":"/dev/sda1","fstype":"ext4","total_bytes":107374182400}],
+  "interfaces":[{"name":"eth0","mac":"aa:bb","addrs":["10.0.0.5/24"],"up":true}]},
+ "metrics":{"at":"2026-11-13T01:59:50Z","cpu_percent":12.5,"memory_percent":null,"disk_percent":93.2,"disk_mountpoint":"/"}}`
+
+const offlineDeviceJSON = `{"id":4,"name":"db-01","status":"offline","health":"offline","warnings":[],"primary_ip":"","edge_version":"1.2.0",
+ "enrolled_at":"2026-10-01T00:00:00Z","last_seen_at":null,"facts":{"hostname":"db-01","os":"linux","platform":"rocky","platform_version":"9","disks":[],"interfaces":[]},"metrics":null}`
+
+func devicesFake() *fakeModules {
+	return newFake(map[string]reply{
+		devicesList: ok(`{"items":[` + deviceJSON + `,` + offlineDeviceJSON + `],"total":2,"now":"2026-11-13T02:00:00Z"}`),
+		deviceByID:  ok(`{"device":` + deviceJSON + `,"now":"2026-11-13T02:00:00Z"}`),
+	})
+}
+
+func TestDevicesDetailByIDAndByName(t *testing.T) {
+	f := devicesFake()
+	res, out := mustRun(t, f, "query_devices", `{"id":3}`)
+	if f.only(t).path != "/api/v1/devices/3" {
+		t.Errorf("path = %s", f.only(t).path)
+	}
+	if out["hostname"] != "web-01.lan" || out["cpu_cores"] != float64(8) || out["memory_gb"] != float64(16) || out["kernel"] != "6.8.0" {
+		t.Errorf("detail = %v", out)
+	}
+	disk := asMap(t, asList(t, out["disks"])[0])
+	if disk["mountpoint"] != "/" || disk["total_gb"] != float64(100) {
+		t.Errorf("disk = %v", disk)
+	}
+	if m := asMap(t, out["latest_metrics"]); m["at"] != "2026-11-13T09:59:50+08:00" || m["memory_percent"] != nil || m["disk_percent"] != 93.2 {
+		t.Errorf("metrics = %v", out["latest_metrics"])
+	}
+	if res.Summary != "设备 web-01，在线，需要关注：磁盘" {
+		t.Errorf("summary = %q", res.Summary)
+	}
+
+	f = devicesFake()
+	_, byName := mustRun(t, f, "query_devices", `{"name":"WEB-01.LAN"}`)
+	if byName["id"] != float64(3) || byName["hostname"] != "web-01.lan" {
+		t.Errorf("by host name = %v", byName)
+	}
+	if f.only(t).path != "/api/v1/devices" {
+		t.Error("a lookup by name reads the list once")
+	}
+}
+
+func TestDevicesErrors(t *testing.T) {
+	_, err := run(t, devicesFake(), nil, "query_devices", `{"name":"web"}`)
+	wantUserError(t, err, "没有名为「web」的设备，名称里包含它的有：web-01")
+	_, err = run(t, newFake(map[string]reply{deviceByID: failure(404, "设备不存在，可能已被移除")}), nil, "query_devices", `{"id":99}`)
+	wantUserError(t, err, "设备不存在")
+
+	res, _ := mustRun(t, newFake(map[string]reply{devicesList: ok(`{"items":[],"total":0,"now":"x"}`)}), "query_devices", `{}`)
+	if res.Summary != "没有接入的设备" {
+		t.Errorf("summary = %q", res.Summary)
+	}
+}
+
+const incidentJSON = `{"id":12,"group_key":"HighErrorRate|checkout","title":"checkout 错误率过高","description":"5xx 比例超过 5%","severity":"P2","status":"firing",
+ "service":"checkout","assignee":"","assignee_name":"","labels":{"service":"checkout","alertname":"HighErrorRate"},"alert_count":4,"firing_count":1,
+ "started_at":"2026-11-13T01:30:00Z","last_seen_at":"2026-11-13T01:58:00Z","resolved_at":null,"closed_at":null}`
+
+func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
+	var entries []string
+	for i := 0; i < 55; i++ {
+		entries = append(entries, fmt.Sprintf(`{"id":%d,"at":"2026-11-13T01:%02d:00Z","kind":"alert","actor":"","text":"entry %d"}`, i, i, i))
+	}
+	entries[54] = `{"id":54,"at":"2026-11-13T01:59:00Z","kind":"human","actor":"小王","text":"` + strings.Repeat("长", 400) + `"}`
+	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[` + strings.Join(entries, ",") + `]}`)})
+
+	res, out := mustRun(t, f, "query_incidents", `{"id":12}`)
+
+	if f.only(t).path != "/api/v1/incidents/12" {
+		t.Errorf("path = %s", f.only(t).path)
+	}
+	if out["title"] != "checkout 错误率过高" || out["description"] != "5xx 比例超过 5%" || asMap(t, out["labels"])["alertname"] != "HighErrorRate" {
+		t.Errorf("out = %v", out)
+	}
+	timeline := asList(t, out["timeline"])
+	if len(timeline) != 40 || out["timeline_total"] != float64(55) || out["timeline_omitted_earliest"] != float64(15) {
+		t.Fatalf("timeline %d, total %v, omitted %v", len(timeline), out["timeline_total"], out["timeline_omitted_earliest"])
+	}
+	if asMap(t, timeline[0])["text"] != "entry 15" {
+		t.Errorf("first kept = %v", timeline[0])
+	}
+	last := asMap(t, timeline[39])
+	if last["actor"] != "小王" || !strings.Contains(last["text"].(string), "已截断") {
+		t.Errorf("last = %v", last)
+	}
+	if !strings.Contains(res.Summary, "#12") || !strings.Contains(res.Summary, "时间线 55 条") {
+		t.Errorf("summary = %q", res.Summary)
+	}
+}
+
+func TestTopologyNotAvailableSaysSoInsteadOfAnEmptyGraph(t *testing.T) {
+	for _, args := range []string{`{}`, `{"node":"checkout"}`, `{"node":"checkout","impact":true}`} {
+		_, err := run(t, newFake(nil), nil, "get_topology", args)
+		var user *agent.UserError
+		if !errors.As(err, &user) || user.Message != "拓扑尚未可用：拓扑模块还没有接入，暂时无法查询依赖关系与影响面" {
+			t.Errorf("%s: err = %v", args, err)
+		}
+	}
+}
+
+// Every argument name in a schema must be one the tool really accepts, and the other way round:
+// a schema that advertises a parameter the decoder rejects would make the model fail at random.
+func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
+	// Each tool gets enough samples to use every parameter in its schema at least once.
+	samples := map[string][]string{
+		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
+		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
+		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
+		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`},
+		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
+	}
+	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
+		var schema struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		}
+		_ = json.Unmarshal(tool.Schema, &schema)
+		used := map[string]bool{}
+		for _, sample := range samples[tool.Name] {
+			var args map[string]json.RawMessage
+			_ = json.Unmarshal([]byte(sample), &args)
+			for name := range args {
+				used[name] = true
+				if _, ok := schema.Properties[name]; !ok {
+					t.Errorf("%s: %s is accepted but not in the schema", tool.Name, name)
+				}
+			}
+			// Whatever the module says, the arguments themselves must never be rejected as malformed.
+			_, err := tool.Run(context.Background(), viewer, json.RawMessage(sample))
+			var user *agent.UserError
+			if errors.As(err, &user) && strings.HasPrefix(user.Message, "参数有误") {
+				t.Errorf("%s rejected its own sample %s: %v", tool.Name, sample, err)
+			}
+		}
+		for name := range schema.Properties {
+			if !used[name] {
+				t.Errorf("%s: %s is in the schema but no sample uses it", tool.Name, name)
+			}
+		}
+	}
+}
+
+func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
+	all := map[string]reply{
+		promRange: ok(`{"items":[],"total":0,"step":15}`), promInstant: ok(`{"items":[]}`), lokiQuery: ok(`{"items":[]}`),
+		traceSearch: ok(`{"items":[]}`), traceByID: ok(traceBody(nil)), servicesAPI: ok(`{"items":[],"window_seconds":300}`),
+		devicesList: ok(`{"items":[]}`), deviceByID: ok(`{"device":` + deviceJSON + `}`), incidentsList: ok(`{"items":[],"total":0}`),
+		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
+	}
+	f := newFake(all)
+	tools := Builtin(f.handler(), nil, func() time.Time { return testNow })
+	calls := map[string]string{
+		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
+		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
+		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
+	}
+	for _, tool := range tools {
+		if tool.Name == "get_topology" { // not backed by a module until the topology is merged
+			continue
+		}
+		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {
+			t.Fatalf("%s: %v", tool.Name, err)
+		}
+	}
+	seen := f.all()
+	if len(seen) != 8 {
+		t.Fatalf("%d calls reached the modules, want 8", len(seen))
+	}
+	for _, c := range seen {
+		if c.method != http.MethodGet {
+			t.Errorf("%s %s is not a GET", c.method, c.path)
+		}
+		if c.user != viewer {
+			t.Errorf("%s was made as %+v, want the caller", c.path, c.user)
+		}
+	}
+}

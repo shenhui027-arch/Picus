@@ -1,0 +1,835 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Tool names of the Picus platform.
+const (
+	toolOverview  = "get_service_overview"
+	toolPromQL    = "query_promql"
+	toolLogQL     = "query_logql"
+	toolIncidents = "query_incidents"
+	toolDevices   = "query_devices"
+	toolKnowledge = "search_knowledge"
+	toolTopology  = "get_topology"
+	toolDelegate  = "delegate_task"
+	toolSubmit    = "submit_report"
+)
+
+// knownServices are the services of the picus-demo workload.
+var knownServices = []string{"order-api", "cart-api", "checkout-web", "inventory-api", "payment-api"}
+
+const spanKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"`
+
+// errorRateQuery mirrors the span-metric selectors the service monitoring page uses.
+func errorRateQuery(svc string) string {
+	if svc == "" {
+		return `topk(5, sum by (service) (rate(traces_spanmetrics_calls_total{` + spanKinds + `,status_code="STATUS_CODE_ERROR"}[5m])))`
+	}
+	sel := `service="` + svc + `",` + spanKinds
+	return `sum(rate(traces_spanmetrics_calls_total{` + sel + `,status_code="STATUS_CODE_ERROR"}[5m])) / ` +
+		`sum(rate(traces_spanmetrics_calls_total{` + sel + `}[5m]))`
+}
+
+// errorLogQuery selects error-level logs by the labels Loki derives from OTLP resource attributes.
+func errorLogQuery(svc string) string {
+	if svc == "" {
+		return `{deployment_environment="demo"} | detected_level="error"`
+	}
+	return `{service_name="` + svc + `"} | detected_level="error"`
+}
+
+var (
+	refRe     = regexp.MustCompile(`\bE\d+\b`)
+	svcLineRe = regexp.MustCompile(`服务[：:]\s*([A-Za-z0-9._-]+)`)
+	digitsRe  = regexp.MustCompile(`[0-9][0-9.:]*`)
+	poolRe    = regexp.MustCompile(`(?i)连接池|connection|pool|连接`)
+	genericRe = regexp.MustCompile(`[a-z]+-(?:api|web)`)
+)
+
+// result is one tool message of the current turn.
+type result struct {
+	Name    string
+	Content string
+	Ref     string // first \bE\d+\b in the content: every call that ran has one, failed ones too
+}
+
+// ok reports whether the call succeeded: a failed one says 调用失败 in its result.
+func (r result) ok() bool { return r.Ref != "" && !strings.Contains(r.Content, "调用失败") }
+
+// turn is the view of a request the rules work on: everything after the last user message.
+type turn struct {
+	req      *chatRequest
+	tools    map[string]bool
+	system   string
+	user     string // last user message
+	all      string // system + all user messages, for service-name lookup
+	rounds   int    // assistant messages with tool calls so far this turn
+	results  []result
+	lastName string // tool name of the most recent result
+	planLen  int    // rounds of the plan last passed to next, after dropping absent tools
+	anyTool  bool   // any tool message anywhere in the conversation, even before the last user message
+}
+
+func buildTurn(req *chatRequest) *turn {
+	t := &turn{req: req, tools: map[string]bool{}}
+	for _, tl := range req.Tools {
+		t.tools[tl.Function.Name] = true
+	}
+	names := map[string]string{}
+	last := -1
+	var all []string
+	for i, m := range req.Messages {
+		switch m.Role {
+		case "system", "developer":
+			t.system += m.text() + "\n"
+			all = append(all, m.text())
+		case "user":
+			last = i
+			all = append(all, m.text())
+		case "assistant":
+			for _, c := range m.ToolCalls {
+				names[c.ID] = c.Function.Name
+			}
+		}
+	}
+	for _, m := range req.Messages {
+		if m.Role == "tool" {
+			t.anyTool = true
+		}
+	}
+	t.all = strings.Join(all, "\n")
+	if last >= 0 {
+		t.user = req.Messages[last].text()
+	}
+	for _, m := range req.Messages[last+1:] {
+		switch m.Role {
+		case "assistant":
+			if len(m.ToolCalls) > 0 {
+				t.rounds++
+			}
+		case "tool":
+			body := m.text()
+			r := result{Name: names[m.ToolCallID], Content: body}
+			if r.Name != toolDelegate && r.Name != toolSubmit {
+				r.Ref = refRe.FindString(body)
+			}
+			t.results = append(t.results, r)
+			t.lastName = r.Name
+		}
+	}
+	return t
+}
+
+func (t *turn) has(name string) bool { return t.tools[name] }
+
+// round is one assistant turn: optional lead-in text plus tool calls.
+type round struct {
+	Text  string
+	Calls []call
+}
+
+// next returns the reply for the current round of a plan, skipping calls to tools the request does not offer.
+// ok is false when the plan is exhausted.
+func (t *turn) next(plan []round) (reply, bool) {
+	var live []round
+	for _, r := range plan {
+		var calls []call
+		for _, c := range r.Calls {
+			if t.has(c.Name) {
+				calls = append(calls, c)
+			}
+		}
+		if len(calls) > 0 {
+			live = append(live, round{r.Text, calls})
+		}
+	}
+	t.planLen = len(live)
+	if t.rounds < len(live) {
+		return reply{Text: live[t.rounds].Text, Calls: live[t.rounds].Calls}, true
+	}
+	return reply{}, false
+}
+
+func decide(req *chatRequest) reply {
+	// tool_choice "none" describes the tools but allows no call: answer as on a turn without tools.
+	// A named function leaves only that tool.
+	var forced struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	switch {
+	case string(req.ToolChoice) == `"none"`:
+		req.Tools = nil
+	case json.Unmarshal(req.ToolChoice, &forced) == nil && forced.Function.Name != "":
+		kept := req.Tools[:0]
+		for _, tl := range req.Tools {
+			if tl.Function.Name == forced.Function.Name {
+				kept = append(kept, tl)
+			}
+		}
+		req.Tools = kept
+	}
+	t := buildTurn(req)
+	if req.Model == modelLoop && t.has(toolPromQL) {
+		return reply{Text: "继续查询。", Calls: []call{{toolPromQL, map[string]any{"query": "up", "lookback_minutes": 15}}}}
+	}
+	switch {
+	case t.has(toolSubmit):
+		return decideInvestigate(t)
+	case isExpert(t.system) && !t.has(toolDelegate):
+		return decideExpert(t)
+	default:
+		return decideChat(t)
+	}
+}
+
+// ---- investigation mode ----
+
+// expertRole matches the line that gives a specialist its role ("你的角色：SRE 专家。…").
+var expertRole = regexp.MustCompile(`你的角色：[^\n。]*专家`)
+
+// isExpert tells a specialist's system prompt from the coordinator's, which also talks about
+// specialists (whom it may delegate to) and keeps doing so on its tool-less wrap-up turn.
+func isExpert(system string) bool {
+	return expertRole.MatchString(system) || (strings.Contains(system, "专家") && !strings.Contains(system, "协调者"))
+}
+
+func decideInvestigate(t *turn) reply {
+	svc := "order-api"
+	if m := svcLineRe.FindStringSubmatch(t.all); m != nil {
+		svc = m[1]
+	}
+	plan := []round{
+		{"先看服务整体状态和相关事件。", []call{{toolOverview, map[string]any{"service": svc, "lookback_minutes": 30}}}},
+		{"再查错误率指标和报错日志。", []call{
+			{toolPromQL, map[string]any{"query": errorRateQuery(svc), "lookback_minutes": 30}},
+			{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}},
+		}},
+	}
+	if t.req.Model == modelNoReport && t.anyTool && t.rounds == 0 {
+		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
+	}
+	if r, ok := t.next(plan); ok {
+		return r
+	}
+	if t.req.Model == modelNoReport {
+		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
+	}
+	// The platform answers a rejected report with another tool message, so a round beyond the third is a retry.
+	if t.rounds >= t.planLen+2 {
+		return reply{Text: "报告仍未通过校验，我不再重试。"}
+	}
+	return reply{Calls: []call{{toolSubmit, buildReport(t, svc)}}}
+}
+
+func buildReport(t *turn, svc string) map[string]any {
+	evidence := []map[string]any{}
+	gaps := []string{}
+	var logLines []string
+	logOK := false
+	var winStart, winEnd string
+	for _, r := range t.results {
+		if r.Name == toolSubmit {
+			continue
+		}
+		if !r.ok() {
+			gaps = append(gaps, fmt.Sprintf("%s 没有取到：%s", r.Name, truncate(squeeze(r.Content), 200)))
+			continue
+		}
+		evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": finding(r, svc)})
+		if v, ok := parseJSON(r.Content); ok {
+			s, e := window(v)
+			if winStart == "" {
+				winStart = s
+			}
+			if winEnd == "" {
+				winEnd = e
+			}
+		}
+		if r.Name == toolLogQL {
+			logOK = true
+			logLines = extractLogLines(r.Content)
+		}
+	}
+	if t.req.Model == modelBadRef {
+		evidence = append(evidence, map[string]any{"ref": "E99", "finding": "（验收用：这条引用并不存在）"})
+	}
+
+	conclusion, root, object := "inconclusive", "", svc
+	top, _ := topLine(logLines)
+	switch {
+	case len(evidence) == 0:
+		gaps = append(gaps, "没有任何一次工具调用成功，无法给出依据。")
+	case !logOK:
+		gaps = append(gaps, "没有取到日志，缺少报错依据。")
+	case top == "":
+		root = "错误率升高，但日志里没有找到明确的报错"
+	case poolRe.MatchString(top):
+		conclusion = "root_cause"
+		root = "数据库连接耗尽：" + svc + " 的报错日志集中在连接池/连接相关错误（候选，待人工确认）"
+		object = svc + " → mysql-orders"
+	default:
+		conclusion = "root_cause"
+		root = "日志中出现最多的报错：" + truncate(top, 120) + "（候选，待人工确认）"
+	}
+
+	actions := []map[string]any{
+		{"kind": "readonly", "title": "查看 " + svc + " 的报错日志与相关调用链", "command": errorLogQuery(svc)},
+	}
+	if conclusion == "root_cause" && poolRe.MatchString(top) {
+		actions = append(actions,
+			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更，释放被占满的连接"},
+			map[string]any{"kind": "ticket", "title": "提交工单：核对连接池上限、慢查询与连接泄漏，做根治"})
+	} else {
+		actions = append(actions,
+			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更"},
+			map[string]any{"kind": "ticket", "title": "提交工单：补齐日志与指标后继续排查"})
+	}
+	return map[string]any{
+		"conclusion": conclusion, "root_cause": root, "object": object,
+		"window_start": winStart, "window_end": winEnd,
+		"evidence": evidence, "gaps": gaps, "actions": actions,
+	}
+}
+
+// ---- expert mode ----
+
+func decideExpert(t *turn) reply {
+	svc := serviceIn(t.user + "\n" + t.all)
+	var plan []round
+	switch {
+	case t.has(toolPromQL):
+		plan = []round{{"我先查一下相关指标。", []call{{toolPromQL, map[string]any{"query": errorRateQuery(svc), "lookback_minutes": 30}}}}}
+	case t.has(toolLogQL):
+		plan = []round{{"我先查一下相关日志。", []call{{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}}}}}
+	case t.has(toolDevices):
+		plan = []round{{"我先看一下设备。", []call{{toolDevices, map[string]any{}}}}}
+	case t.has(toolTopology):
+		plan = []round{{"我先看一下拓扑。", []call{{toolTopology, map[string]any{}}}}}
+	}
+	if r, ok := t.next(plan); ok {
+		return r
+	}
+	return reply{Text: summarize(t, "专家结论（按规则生成）：", svc)}
+}
+
+// ---- conversation mode ----
+
+func decideChat(t *turn) reply {
+	u := t.user
+	svc := serviceIn(u)
+	switch {
+	case containsAny(u, "专家", "委派"):
+		plan := []round{{"这个问题交给 SRE 专家处理。", []call{{toolDelegate, map[string]any{"specialist": "sre", "task": u}}}}}
+		if r, ok := t.next(plan); ok {
+			return r
+		}
+		return reply{Text: delegateAnswer(t)}
+	case containsAny(u, "错误率", "指标", "延迟", "日志", "报错", "服务"):
+		plan := []round{
+			{"先看服务整体状态。", []call{{toolOverview, overviewArgs(svc)}}},
+			{"再查错误率和报错日志。", []call{
+				{toolPromQL, map[string]any{"query": errorRateQuery(svc), "lookback_minutes": 30}},
+				{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}},
+			}},
+		}
+		if r, ok := t.next(plan); ok {
+			return r
+		}
+		return reply{Text: serviceAnswer(t, svc)}
+	case containsAny(u, "事件", "告警"):
+		return oneShot(t, round{"我来查一下事件。", []call{{toolIncidents, map[string]any{}}}}, "事件", svc)
+	case containsAny(u, "设备", "主机"):
+		return oneShot(t, round{"我来查一下设备。", []call{{toolDevices, map[string]any{}}}}, "设备", svc)
+	case containsAny(u, "知识", "手册", "SOP", "怎么处理"):
+		if !t.has(toolKnowledge) {
+			return reply{Text: "这次对话没有开启「引用知识库」，所以我没有检索知识库。需要的话请打开该开关后再问一次。"}
+		}
+		return oneShot(t, round{"我来检索知识库。", []call{{toolKnowledge, map[string]any{"query": truncate(squeeze(u), 60), "limit": 5}}}}, "知识库", svc)
+	case containsAny(u, "拓扑", "依赖"):
+		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
+	}
+	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+func oneShot(t *turn, r round, label, svc string) reply {
+	if rep, ok := t.next([]round{r}); ok {
+		return rep
+	}
+	if len(t.results) == 0 {
+		return reply{Text: "当前没有可用的" + label + "查询工具，所以这一项没有查询。"}
+	}
+	return reply{Text: summarize(t, "按规则整理的"+label+"查询结果：", svc)}
+}
+
+func overviewArgs(svc string) map[string]any {
+	a := map[string]any{"lookback_minutes": 30}
+	if svc != "" {
+		a["service"] = svc
+	}
+	return a
+}
+
+func delegateAnswer(t *turn) string {
+	for _, r := range t.results {
+		if r.Name == toolDelegate {
+			body := strings.TrimSpace(r.Content)
+			if body == "" {
+				return "这一项没取到：专家没有返回任何内容。"
+			}
+			return "专家的回复如下：\n\n" + quote(truncate(body, 800)) + "\n\n以上是专家的原话；这段转述是按规则生成的，不是模型推理。"
+		}
+	}
+	return "没有收到专家的回复。"
+}
+
+var toolLabels = map[string]string{
+	toolOverview: "服务概览", toolPromQL: "错误率指标", toolLogQL: "报错日志",
+	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑",
+	"query_traces": "调用链", "get_trace": "调用链详情",
+}
+
+func label(name string) string {
+	if l, ok := toolLabels[name]; ok {
+		return l
+	}
+	return name
+}
+
+// serviceAnswer is the Markdown answer of the service-health flow; every number and log line comes from tool results.
+func serviceAnswer(t *turn, svc string) string {
+	var b strings.Builder
+	title := "服务状态与报错"
+	if svc != "" {
+		title = svc + " 的状态与报错"
+	}
+	b.WriteString("## " + title + "\n\n")
+	var rows, failed []string
+	var logs []string
+	var logRef string
+	for _, r := range t.results {
+		if !r.ok() {
+			failed = append(failed, fmt.Sprintf("这一项没取到：%s，原因：%s", label(r.Name), truncate(squeeze(r.Content), 160)))
+			continue
+		}
+		rows = append(rows, fmt.Sprintf("| %s | %s | %s |", label(r.Name), cell(finding(r, svc)), r.Ref))
+		if r.Name == toolLogQL {
+			logRef = r.Ref
+			logs = extractLogLines(r.Content)
+		}
+	}
+	if len(rows) > 0 {
+		b.WriteString("| 项目 | 取到的内容 | 引用 |\n|---|---|---|\n" + strings.Join(rows, "\n") + "\n\n")
+	}
+	if len(logs) > 0 {
+		b.WriteString("报错日志摘录：\n\n")
+		seen := map[string]bool{}
+		n := 0
+		for _, l := range logs {
+			k := normalize(l)
+			if seen[k] || n >= 3 {
+				continue
+			}
+			seen[k] = true
+			n++
+			b.WriteString(fmt.Sprintf("- %s（%s）\n", truncate(squeeze(l), 140), logRef))
+		}
+		b.WriteString("\n")
+	}
+	for _, f := range failed {
+		b.WriteString("- " + f + "\n")
+	}
+	if len(t.results) == 0 {
+		b.WriteString("当前没有可用的查询工具，所以没有取到任何数据。\n")
+	}
+	b.WriteString("\n这是按规则生成的回答，不是模型推理，数字和日志都来自上面的工具结果。")
+	return b.String()
+}
+
+// summarize lists each tool result with its reference, or the failure reason.
+func summarize(t *turn, intro, svc string) string {
+	var b strings.Builder
+	b.WriteString(intro + "\n\n")
+	if len(t.results) == 0 {
+		b.WriteString("没有取到任何工具结果。\n")
+	}
+	for _, r := range t.results {
+		if !r.ok() {
+			b.WriteString(fmt.Sprintf("- 这一项没取到：%s，原因：%s\n", label(r.Name), truncate(squeeze(r.Content), 200)))
+			continue
+		}
+		b.WriteString(fmt.Sprintf("- %s：%s（%s）\n", label(r.Name), finding(r, svc), r.Ref))
+	}
+	b.WriteString("\n这是按规则生成的回答，不是模型推理。")
+	return b.String()
+}
+
+// ---- extracting real content from tool results ----
+
+// finding describes what one successful tool result actually contained; it never invents numbers.
+func finding(r result, svc string) string {
+	fallback := fmt.Sprintf("返回了 %d 字节的结果，未能从中提取具体数值", len(r.Content))
+	switch r.Name {
+	case toolOverview:
+		if s := overviewFinding(r.Content, svc); s != "" {
+			return s
+		}
+		return fallback
+	case toolPromQL:
+		if s := seriesFinding(r.Content); s != "" {
+			return s
+		}
+		nums := extractNumbers(r.Content)
+		if len(nums) == 0 {
+			return fallback
+		}
+		mx := nums[0]
+		for _, n := range nums {
+			mx = max(mx, n)
+		}
+		return fmt.Sprintf("最新值 %s，最大值 %s（共 %d 个点）", fmtNum(nums[len(nums)-1]), fmtNum(mx), len(nums))
+	case toolLogQL:
+		lines := extractLogLines(r.Content)
+		if len(lines) == 0 {
+			return fmt.Sprintf("没有返回日志行（返回 %d 字节）", len(r.Content))
+		}
+		top, n := topLine(lines)
+		return fmt.Sprintf("共 %d 行日志，出现最多的一类（%d 次）：%s", len(lines), n, truncate(squeeze(top), 140))
+	}
+	body := strings.TrimSpace(refRe.ReplaceAllString(r.Content, ""))
+	if body == "" {
+		return fallback
+	}
+	return "内容摘录：" + truncate(squeeze(body), 160)
+}
+
+// seriesFinding reads the per-series statistics the platform's query_promql returns
+// ({"series":[{"last":…,"max":…,"points":…}]}); it reports the first series and how many there are.
+func seriesFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	series, _ := root["series"].([]any)
+	if total, ok := root["series_total"].(float64); ok && total == 0 {
+		return "这段时间内没有返回序列"
+	}
+	if len(series) == 0 {
+		return ""
+	}
+	first, _ := series[0].(map[string]any)
+	last, okLast := first["last"].(float64)
+	if !okLast {
+		last, okLast = first["value"].(float64)
+	}
+	if !okLast {
+		return ""
+	}
+	text := "最新值 " + fmtNum(last)
+	if mx, ok := first["max"].(float64); ok {
+		text += "，最大值 " + fmtNum(mx)
+	}
+	if mn, ok := first["min"].(float64); ok {
+		text += "，最小值 " + fmtNum(mn)
+	}
+	if n, ok := first["points"].(float64); ok {
+		text += fmt.Sprintf("（%d 个点）", int(n))
+	}
+	if total, ok := root["series_total"].(float64); ok && total > 1 {
+		text = fmt.Sprintf("共 %d 条序列，第一条：%s", int(total), text)
+	}
+	return text
+}
+
+func overviewFinding(content, svc string) string {
+	if v, ok := parseJSON(content); ok {
+		var found map[string]any
+		walkMaps(v, func(m map[string]any) bool {
+			for _, k := range []string{"service", "name", "id", "service_name"} {
+				if s, ok := m[k].(string); ok && svc != "" && s == svc {
+					found = m
+					return true
+				}
+			}
+			return false
+		})
+		if found != nil {
+			return svc + "：" + renderScalars(found)
+		}
+	}
+	if svc != "" {
+		if i := strings.Index(content, svc); i >= 0 {
+			return "概览中提到：" + truncate(squeeze(content[max(0, i-10):min(len(content), i+200)]), 160)
+		}
+	}
+	return ""
+}
+
+var overviewKeys = []string{"status", "reason", "health", "error_rate", "errors", "error_rps", "rps", "p99_seconds", "p99", "p99_ms", "latency_p99", "instances"}
+
+func renderScalars(m map[string]any) string {
+	var parts []string
+	add := func(k string) {
+		switch v := m[k].(type) {
+		case string:
+			parts = append(parts, k+"="+v)
+		case float64:
+			parts = append(parts, k+"="+fmtNum(v))
+		case bool:
+			parts = append(parts, k+"="+strconv.FormatBool(v))
+		}
+	}
+	for _, k := range overviewKeys {
+		if _, ok := m[k]; ok {
+			add(k)
+		}
+	}
+	if len(parts) == 0 {
+		keys := make([]string, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			add(k)
+		}
+	}
+	if len(parts) > 6 {
+		parts = parts[:6]
+	}
+	if len(parts) == 0 {
+		return "（没有可读的标量字段）"
+	}
+	return strings.Join(parts, "，")
+}
+
+// parseJSON finds the first decodable JSON object or array in s; tool results may carry a reference header before it.
+func parseJSON(s string) (any, bool) {
+	tries := 0
+	for i, c := range s {
+		if c != '{' && c != '[' {
+			continue
+		}
+		if tries++; tries > 50 {
+			return nil, false
+		}
+		var v any
+		if json.NewDecoder(strings.NewReader(s[i:])).Decode(&v) == nil {
+			return v, true
+		}
+	}
+	return nil, false
+}
+
+func walk(v any, fn func(key string, val any)) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, val := range x {
+			fn(k, val)
+			walk(val, fn)
+		}
+	case []any:
+		for _, val := range x {
+			walk(val, fn)
+		}
+	}
+}
+
+func walkMaps(v any, fn func(m map[string]any) bool) bool {
+	switch x := v.(type) {
+	case map[string]any:
+		if fn(x) {
+			return true
+		}
+		for _, val := range x {
+			if walkMaps(val, fn) {
+				return true
+			}
+		}
+	case []any:
+		for _, val := range x {
+			if walkMaps(val, fn) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// extractNumbers collects sample values from Prometheus-style results ([ts,"v"] pairs) and plain value fields.
+func extractNumbers(content string) []float64 {
+	v, ok := parseJSON(content)
+	if !ok {
+		return nil
+	}
+	var out []float64
+	pair := func(a any) {
+		p, ok := a.([]any)
+		if !ok || len(p) != 2 {
+			return
+		}
+		if s, ok := p[1].(string); ok {
+			if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsNaN(f) {
+				out = append(out, f)
+			}
+		}
+	}
+	walk(v, func(key string, val any) {
+		switch key {
+		case "value":
+			switch x := val.(type) {
+			case []any:
+				pair(x)
+			case float64:
+				out = append(out, x)
+			}
+		case "values":
+			if arr, ok := val.([]any); ok {
+				for _, p := range arr {
+					pair(p)
+				}
+			}
+		case "v":
+			if f, ok := val.(float64); ok {
+				out = append(out, f)
+			}
+		}
+	})
+	return out
+}
+
+// extractLogLines collects log lines from {"line":...} items or Loki-style values pairs; plain text falls back to its lines.
+func extractLogLines(content string) []string {
+	v, ok := parseJSON(content)
+	if !ok {
+		var out []string
+		for _, l := range strings.Split(content, "\n") {
+			l = strings.TrimSpace(refRe.ReplaceAllString(l, ""))
+			if l != "" {
+				out = append(out, l)
+			}
+		}
+		return out
+	}
+	var out []string
+	walk(v, func(key string, val any) {
+		switch key {
+		case "line", "message", "body":
+			if s, ok := val.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		case "values":
+			if arr, ok := val.([]any); ok {
+				for _, p := range arr {
+					if pair, ok := p.([]any); ok && len(pair) >= 2 {
+						if s, ok := pair[1].(string); ok && s != "" {
+							out = append(out, s)
+						}
+					}
+				}
+			}
+		}
+	})
+	return out
+}
+
+func normalize(line string) string { return digitsRe.ReplaceAllString(line, "#") }
+
+// topLine returns a sample of the most frequent line shape (digits ignored) and how often it occurred.
+func topLine(lines []string) (string, int) {
+	counts := map[string]int{}
+	sample := map[string]string{}
+	var order []string
+	for _, l := range lines {
+		k := normalize(l)
+		if counts[k] == 0 {
+			order = append(order, k)
+			sample[k] = l
+		}
+		counts[k]++
+	}
+	best, n := "", 0
+	for _, k := range order {
+		if counts[k] > n {
+			best, n = k, counts[k]
+		}
+	}
+	if n == 0 {
+		return "", 0
+	}
+	return sample[best], n
+}
+
+// window echoes the time window of a result when it states one as RFC3339 strings.
+func window(v any) (start, end string) {
+	isTime := func(s string) bool { return regexp.MustCompile(`^\d{4}-\d\d-\d\dT`).MatchString(s) }
+	walk(v, func(key string, val any) {
+		s, ok := val.(string)
+		if !ok || !isTime(s) {
+			return
+		}
+		switch key {
+		case "window_start", "start", "from":
+			if start == "" {
+				start = s
+			}
+		case "window_end", "end", "to":
+			if end == "" {
+				end = s
+			}
+		}
+	})
+	return
+}
+
+// ---- small helpers ----
+
+func containsAny(s string, words ...string) bool {
+	for _, w := range words {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func serviceIn(s string) string {
+	for _, n := range knownServices {
+		if strings.Contains(s, n) {
+			return n
+		}
+	}
+	return genericRe.FindString(s)
+}
+
+func squeeze(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func truncate(s string, n int) string {
+	rs := []rune(s)
+	if len(rs) <= n {
+		return s
+	}
+	return string(rs[:n]) + "…"
+}
+
+func cell(s string) string { return strings.ReplaceAll(squeeze(s), "|", "/") }
+
+func quote(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, l := range lines {
+		lines[i] = "> " + l
+	}
+	return strings.Join(lines, "\n")
+}
+
+func fmtNum(f float64) string { return strconv.FormatFloat(f, 'g', 4, 64) }

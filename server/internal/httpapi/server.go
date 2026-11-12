@@ -47,7 +47,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
 	for _, module := range modules {
-		module.Register(&Router{server: s, mux: mux})
+		module.Register(&Router{mux: mux, authenticate: s.requireUser, public: true})
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")

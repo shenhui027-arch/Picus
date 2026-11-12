@@ -2,6 +2,7 @@ import { ChevronsUpDown, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
+import { RecentConversations } from '../pages/assistant/RecentConversations';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui';
 import { navGroups, settingsItem, type NavItem } from './nav';
@@ -69,6 +70,7 @@ export function AppShell({ user }: { user: User }) {
             </div>
           ))}
         </div>
+        <RecentConversations />
         <div className="mt-auto border-t border-panel-2 pt-2">
           <NavEntry item={settingsItem} />
         </div>
