@@ -1,0 +1,81 @@
+package httpapi
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+)
+
+// ComponentStatus is the live state of one part of the platform, as shown on the home page.
+type ComponentStatus struct {
+	Name   string `json:"name"`
+	Role   string `json:"role"`
+	Status string `json:"status"` // "ok", "down" or "not_configured"
+	Detail string `json:"detail"`
+}
+
+const componentTimeout = 2 * time.Second
+
+// componentStatuses probes the database and every configured component at the same time.
+// A component that does not answer within the timeout is reported as down, never as healthy.
+func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
+	statuses := make([]ComponentStatus, len(s.cfg.Components)+1)
+	var wait sync.WaitGroup
+	wait.Add(len(statuses))
+
+	go func() {
+		defer wait.Done()
+		status := ComponentStatus{Name: "PostgreSQL", Role: "业务数据", Status: "ok", Detail: "连接正常"}
+		pingCtx, cancel := context.WithTimeout(ctx, componentTimeout)
+		defer cancel()
+		if err := s.pingDatabase(pingCtx); err != nil {
+			status.Status, status.Detail = "down", "连不上数据库"
+		}
+		statuses[0] = status
+	}()
+	for i, component := range s.cfg.Components {
+		go func(i int, component config.Component) {
+			defer wait.Done()
+			statuses[i+1] = probe(ctx, s.probeClient, component)
+		}(i, component)
+	}
+	wait.Wait()
+	return statuses
+}
+
+func probe(ctx context.Context, client *http.Client, component config.Component) ComponentStatus {
+	status := ComponentStatus{Name: component.Name, Role: component.Role}
+	if component.URL == "" {
+		status.Status, status.Detail = "not_configured", "没有配置地址"
+		return status
+	}
+	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, component.URL+component.ReadyPath, nil)
+	if err != nil {
+		status.Status, status.Detail = "down", "地址不合法"
+		return status
+	}
+	started := time.Now()
+	response, err := client.Do(request)
+	if err != nil {
+		status.Status, status.Detail = "down", "没有响应"
+		return status
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		status.Status, status.Detail = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode)
+		return status
+	}
+	status.Status, status.Detail = "ok", fmt.Sprintf("响应 %d 毫秒", time.Since(started).Milliseconds())
+	return status
+}
+
+func (s *Server) components(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	WriteJSON(w, http.StatusOK, s.componentStatuses(r.Context()))
+}

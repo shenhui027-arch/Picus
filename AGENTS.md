@@ -1,10 +1,43 @@
-# RootOps
+# 啄木鸟（Picus）
 
 基于运维的智能管理平台，从零开始、自行开发的新产品。产品是什么、技术怎么选、分几步做，见 [docs/蓝图.md](docs/蓝图.md)。
 
 ## 第一准则
 
 **尽快把产品做完、做好用。** 其余规则都为它服务；一条规则挡了路又说不出它防的是什么，就改掉它。
+
+## 仓库地图
+
+| 路径 | 内容 |
+|---|---|
+| `server/cmd/picus` | 服务端入口：读配置、连数据库、起 HTTP 服务 |
+| `server/internal/<包>` | 一个能力一个包：`config`、`store`（连接池与迁移）、`auth`、`httpapi`、`web`（内嵌控制台） |
+| `server/internal/store/migrations` | 数据库迁移，goose 格式，全库一条链 |
+| `web/src/app` | 控制台的框架：侧栏、导航表 |
+| `web/src/pages` | 页面；`web/src/lib` 是接口客户端与会话 |
+| `web/src/styles.css` | 设计 token，全站唯一一份，取值来自原型 |
+| `deploy/` | 一键栈：`compose.yaml`、`Dockerfile` 和各组件配置 |
+| `docs/蓝图.md`、`docs/原型/` | 产品蓝图与界面原型 |
+| `tools/gate.sh` | 合并前门禁 |
+
+## 常用命令
+
+```bash
+# 整套环境（第一次先 cp deploy/.env.example deploy/.env 并填密码），控制台在 http://127.0.0.1:5280
+docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
+
+# 初始管理员密码（没有在 .env 里指定时）
+docker compose -f deploy/compose.yaml --env-file deploy/.env exec picus cat /data/admin_password
+
+# 控制台开发（在 web/），接口转发到本机 8080
+pnpm install && pnpm dev
+pnpm build        # 类型检查 + 构建
+
+# 合并前跑一次：密钥扫描、Go 格式 / vet / 测试、控制台构建、compose 配置
+tools/gate.sh
+```
+
+本机不需要装 Go：门禁和镜像构建都在容器里编译。
 
 ## 怎么做事
 
@@ -14,7 +47,7 @@
 4. **一个校验只做一次。** 输入在边界校验，里面的代码信任它。
 5. **测行为，不测文本。** 只跑与改动相关的测试，合并前全量跑一次。
 6. **真实环境看一眼。** 界面在整套环境里打开看，接口实际调一次。
-7. 参照的外部项目（Ongrid）只参考思路，不搬源码；自己的项目（如 OrbitPact）可以复用源码。提交信息用中文。
+7. **自研，但不重复造轮子。** 业务代码自己写；成熟的库作为依赖引入，外部项目（Ongrid 等）只借鉴经验、不搬源码，自己的项目（如 OrbitPact）可以复用源码。细则见 [docs/开发约定.md](docs/开发约定.md)。提交信息用中文。
 
 ## 不能破坏的五件事
 

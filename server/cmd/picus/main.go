@@ -1,0 +1,71 @@
+// Command picus is the control-plane server: the API, background work and the embedded console.
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/store"
+	"picus/internal/web"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	if err := run(log); err != nil {
+		log.Error("picus stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(log *slog.Logger) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	pool, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	authService := auth.NewService(pool)
+	if err := authService.Bootstrap(ctx, cfg.DataDir, cfg.AdminPassword); err != nil {
+		return err
+	}
+
+	server := &http.Server{
+		Addr:              cfg.Listen,
+		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping),
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServe() }()
+	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.SiteName)
+
+	select {
+	case err := <-failed:
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
+		return nil
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
+	}
+}

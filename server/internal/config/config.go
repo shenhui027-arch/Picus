@@ -1,0 +1,60 @@
+// Package config reads the server's settings from PICUS_* environment variables.
+package config
+
+import (
+	"fmt"
+	"os"
+	"time"
+)
+
+type Config struct {
+	Listen        string // address the HTTP server binds to
+	DatabaseURL   string // PostgreSQL connection string
+	DataDir       string // where the generated admin password is written
+	AdminPassword string // initial admin password; generated when empty
+	SiteName      string
+	SiteTimezone  string // IANA zone every timestamp in the console is shown in
+	CookieSecure  bool   // set when the console is served over HTTPS
+	Components    []Component
+}
+
+// Component is one part of the bundled observability stack and the path that reports its readiness.
+type Component struct {
+	Name      string
+	Role      string
+	URL       string // empty when not configured
+	ReadyPath string
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		Listen:        env("PICUS_LISTEN", ":8080"),
+		DatabaseURL:   os.Getenv("PICUS_DATABASE_URL"),
+		DataDir:       env("PICUS_DATA_DIR", "/data"),
+		AdminPassword: os.Getenv("PICUS_ADMIN_PASSWORD"),
+		SiteName:      env("PICUS_SITE_NAME", "默认站点"),
+		SiteTimezone:  env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
+		CookieSecure:  os.Getenv("PICUS_COOKIE_SECURE") == "true",
+		Components: []Component{
+			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
+			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},
+			{Name: "Tempo", Role: "调用链", URL: os.Getenv("PICUS_TEMPO_URL"), ReadyPath: "/ready"},
+			{Name: "Alertmanager", Role: "告警路由", URL: os.Getenv("PICUS_ALERTMANAGER_URL"), ReadyPath: "/-/ready"},
+			{Name: "Grafana", Role: "看板与深入分析", URL: os.Getenv("PICUS_GRAFANA_URL"), ReadyPath: "/api/health"},
+		},
+	}
+	if cfg.DatabaseURL == "" {
+		return cfg, fmt.Errorf("PICUS_DATABASE_URL is required")
+	}
+	if _, err := time.LoadLocation(cfg.SiteTimezone); err != nil {
+		return cfg, fmt.Errorf("PICUS_SITE_TIMEZONE %q is not a known time zone: %w", cfg.SiteTimezone, err)
+	}
+	return cfg, nil
+}
+
+func env(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
+		return value
+	}
+	return fallback
+}

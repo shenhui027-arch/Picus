@@ -1,0 +1,10 @@
+# Alerts are grouped here and, from milestone M5, forwarded to picus, which turns them into incidents.
+route:
+  receiver: none
+  group_by: [alertname, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+
+receivers:
+  - name: none

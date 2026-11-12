@@ -1,0 +1,71 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, ApiError } from './api';
+
+export interface User {
+  id: number;
+  username: string;
+  display_name: string;
+  role: 'admin' | 'operator' | 'viewer';
+}
+
+export interface SystemInfo {
+  name: string;
+  version: string;
+  site: { name: string; timezone: string };
+}
+
+const meKey = ['me'];
+
+/** The signed-in user, or null when there is no session. */
+export function useMe() {
+  return useQuery({
+    queryKey: meKey,
+    queryFn: async () => {
+      try {
+        return await api<User>('/auth/me');
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) return null;
+        throw error;
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useLogin() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (credentials: { username: string; password: string }) => api<User>('/auth/login', { method: 'POST', body: credentials }),
+    onSuccess: (user) => client.setQueryData(meKey, user),
+  });
+}
+
+export function useLogout() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<void>('/auth/logout', { method: 'POST', body: {} }),
+    // Everything cached belongs to the session that just ended. The "me" query stays, set to
+    // signed-out, because the app is watching it to decide between the console and the login page.
+    onSuccess: () => {
+      client.setQueryData(meKey, null);
+      client.removeQueries({ predicate: query => query.queryKey[0] !== meKey[0] });
+    },
+  });
+}
+
+export interface ComponentStatus {
+  name: string;
+  role: string;
+  status: 'ok' | 'down' | 'not_configured';
+  detail: string;
+}
+
+/** Live state of the database and the observability components, re-checked every 15 seconds. */
+export function useComponents() {
+  return useQuery({ queryKey: ['system-components'], queryFn: () => api<ComponentStatus[]>('/system/components'), refetchInterval: 15_000 });
+}
+
+export function useSystemInfo() {
+  return useQuery({ queryKey: ['system-info'], queryFn: () => api<SystemInfo>('/system/info'), staleTime: 5 * 60_000 });
+}

@@ -1,0 +1,47 @@
+@import 'tailwindcss';
+/* Fonts are bundled so the console looks the same on a network without internet access. */
+@import '@fontsource-variable/inter';
+@import '@fontsource/jetbrains-mono/400.css';
+@import '@fontsource/jetbrains-mono/500.css';
+
+/* The design tokens from the prototype (docs/原型). Pages use these names, never raw colors. */
+@theme {
+  --color-bg: #0b0b0f;
+  --color-sidebar: #0f0f14;
+  --color-panel: #121218;
+  --color-panel-2: #1c1c24;
+  --color-line: #26262f;
+  --color-line-strong: #34343f;
+  --color-fg: #ececf1;
+  --color-muted: #a1a1ae;
+  --color-dim: #7c7c8a;
+  --color-accent: #6d4aff;
+  --color-accent-fg: #a78bfa;
+  --color-accent-soft: #1e1936;
+  --color-ok: #4ade80;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+  --color-bad-soft: #2a1215;
+  --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 22px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent-fg);
+  outline-offset: 2px;
+}

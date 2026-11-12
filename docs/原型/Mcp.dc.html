@@ -67,7 +67,7 @@ const servers = [
 ['GitLab', 'https://gitlab.corp.example/mcp', 'HTTP', 'ok', 6, '2 分钟前 · 事件调查员'],
 ['Grafana', 'http://grafana:3000/mcp', 'HTTP', 'ok', 11, '25 分钟前 · AI 助手'],
 ['Jira 工单', 'https://jira.corp.example/mcp', 'HTTP', 'ok', 8, '昨天 · 工作流'],
-['内部 CMDB', 'cmdb-mcp --config /etc/rootops/cmdb.yaml', '本机进程', 'bad', 0, '3 天前'],
+['内部 CMDB', 'cmdb-mcp --config /etc/picus/cmdb.yaml', '本机进程', 'bad', 0, '3 天前'],
 ['联网搜索（SearXNG）', 'http://searxng:8080', 'HTTP', 'off', 2, '内网环境未启用'],
 ['Kubernetes', '内置', '内置', 'ok', 14, '刚刚 · 事件调查员'],
 ].map(([name, addr, transport, st, tools, last], i) => ({ name, addr, transport, tools, last, status: states[st][0], chip: states[st][1], row: 'border-top: 1px solid #1C1C24;' + (i === 0 ? ' background: #171327; box-shadow: inset 3px 0 0 #A78BFA;' : '') }));
