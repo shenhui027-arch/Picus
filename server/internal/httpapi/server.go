@@ -10,12 +10,15 @@ import (
 	"mime"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"picus/internal/auth"
 	"picus/internal/config"
 )
 
 const sessionCookie = "picus_session"
+
+const maxUsernameBytes = 64
 
 type Server struct {
 	auth    *auth.Service
@@ -81,6 +84,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Username == "" || body.Password == "" {
 		WriteError(w, http.StatusBadRequest, "请输入用户名和密码")
+		return
+	}
+	// The username of a failed attempt goes into the audit log, and anyone can send one.
+	if len(body.Username) > maxUsernameBytes || strings.ContainsFunc(body.Username, unicode.IsControl) {
+		WriteError(w, http.StatusUnauthorized, "用户名或密码不正确")
 		return
 	}
 	token, user, err := s.auth.Login(r.Context(), body.Username, body.Password)
