@@ -25,14 +25,14 @@ function AssistantMessage({ message, timezone, live, notices, loadStep }: { mess
       ))}
       {message.status === 'failed' && (
         <p role="alert" className="m-0 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">
-          这次回答没有完成：{message.error || '服务端没有给出原因'}。已产生的内容保留在上面，可以重新发送。
+          回答未完成：{message.error || '未知原因'}
         </p>
       )}
       {message.status === 'limit' && (
-        <p className="m-0 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{message.notice || '触到了调用上限，回答可能不完整。'}</p>
+        <p className="m-0 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2 text-[13px] leading-5 text-warn">{message.notice || '已达调用上限，回答可能不完整'}</p>
       )}
       {message.status === 'stopped' && <p className="m-0 text-xs text-dim">已停止</p>}
-      {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">这条回复没有结束，可能已被中断。</p>}
+      {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">回复已中断</p>}
       {message.status !== 'streaming' && (
         <span className="text-xs text-dim">
           {message.model_name && `${message.model_name} · `}
