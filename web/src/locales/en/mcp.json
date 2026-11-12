@@ -1,0 +1,190 @@
+{
+  "title": "MCP",
+  "about": "Once connected, the AI assistant and incident investigations can call the read-only tools of a server. This platform's own read-only tools are also exposed over MCP.",
+  "viewEndpoint": "This platform's MCP endpoint",
+  "addServer": "Add MCP server",
+  "retry": "Retry",
+  "cancel": "Cancel",
+  "writeCount": "{{count}} write",
+  "writeCountLabel_one": "{{count}} of them is a write tool",
+  "writeCountLabel_other": "{{count}} of them are write tools",
+  "search": {
+    "label": "Search by name or address",
+    "placeholder": "Search name or address",
+    "total_one": "{{count}} server",
+    "total_other": "{{count}} servers",
+    "clear": "Clear search"
+  },
+  "list": {
+    "label": "MCP servers",
+    "failed": "Couldn't load MCP servers",
+    "emptyTitle": "No MCP servers connected yet",
+    "noMatch": "No matching servers",
+    "columns": {
+      "service": "Server",
+      "status": "Status",
+      "tools": "Tools",
+      "address": "Address",
+      "lastCall": "Last call"
+    },
+    "open": "View {{name}}",
+    "neverCalled": "Never called",
+    "toolCount_one": "{{count}} tool",
+    "toolCount_other": "{{count}} tools"
+  },
+  "transport": {
+    "http": "HTTP",
+    "stdio": "Local process"
+  },
+  "status": {
+    "disabled": "Disabled",
+    "connected": "Connected",
+    "failed": "Failed",
+    "unknown": "Not connected"
+  },
+  "actions": {
+    "test": "Test connection",
+    "testing": "Connecting",
+    "testNamed": "Test connection to {{name}}",
+    "testFailed": "Connection didn't complete: {{message}}",
+    "editNamed": "Edit {{name}}",
+    "removeNamed": "Delete {{name}}",
+    "remove": "Delete"
+  },
+  "remove": {
+    "title": "Delete {{name}}?",
+    "text": "This can't be undone. The AI assistant and investigations will no longer be able to use its tools."
+  },
+  "copy": {
+    "action": "Copy",
+    "done": "Copied",
+    "failed": "Copy failed. Select it manually.",
+    "address": "Copy address"
+  },
+  "drawer": {
+    "address": "Address",
+    "command": "Command",
+    "credentials": "Credentials",
+    "credentialsSaved": "Saved, encrypted",
+    "credentialsNone": "None",
+    "lastChecked": "Last checked",
+    "neverConnected": "Never connected",
+    "lastCalled": "Last called",
+    "never": "Never"
+  },
+  "tools": {
+    "title": "Tools",
+    "failed": "Couldn't load the tool list",
+    "searchLabel": "Search tools",
+    "searchPlaceholder": "Search tools",
+    "onlyWrite": "Write tools only",
+    "emptyAdmin": "No tools found yet.",
+    "noMatch": "No matching tools"
+  },
+  "tool": {
+    "noDescription": "No description",
+    "kind": {
+      "read": "Read-only",
+      "write": "Write"
+    },
+    "source": {
+      "annotation": "Declared by server",
+      "manual": "Set manually",
+      "default": "Default"
+    },
+    "enable": "Enable tool {{name}}",
+    "writeBlocked": "Needs approval, not available yet. Once you're sure it changes nothing, mark it read-only in the expanded area, then enable it.",
+    "details": "Details of {{name}}",
+    "params": {
+      "title": "Parameters",
+      "name": "Name",
+      "type": "Type",
+      "required": "Required",
+      "optional": "Optional",
+      "description": "Description"
+    },
+    "marking": "Access type",
+    "sourceOf": "Source: {{source}}",
+    "lastCall": "Last called {{time}}",
+    "confirmRead": {
+      "title": "Mark {{name}} as read-only?",
+      "text": "Once marked read-only, the AI assistant can call it directly. Make sure it doesn't change anything.",
+      "action": "Mark read-only"
+    }
+  },
+  "dialog": {
+    "edit": "Edit {{name}}",
+    "savedEdit": "Saved {{name}}",
+    "savedAdd": "Added {{name}}",
+    "connecting": "Connecting and reading the tool list",
+    "connectedTools_one": "Found {{count}} tool",
+    "connectedTools_other": "Found {{count}} tools",
+    "connectFailedNote": "The server was saved but couldn't be reached.",
+    "connectNoReason": "No reason was returned. Check the address and credentials, then test the connection.",
+    "connectNotDone": "The connection didn't complete",
+    "finish": "Done",
+    "name": "Name",
+    "transport": "Connection",
+    "address": "Address",
+    "trustNote": "The platform server connects to this address itself (it can be an internal one). Only add servers you trust.",
+    "headers": "Headers",
+    "headerName": "Header name",
+    "headerValue": "Value",
+    "stdioOff": "A local process runs a command on the platform server, so it's off by default. To use it, set {{env}} in the deployment config and restart.",
+    "command": "Command",
+    "args": "Arguments",
+    "argsPlaceholder": "One argument per line",
+    "env": "Environment variables",
+    "envName": "Variable name",
+    "envValue": "Value",
+    "removeRow": "Remove this row",
+    "addRow": "Add row",
+    "addRowNamed": "Add a row to {{name}}",
+    "credentialsKeep": "Leave blank to keep the saved credentials. Fill in to replace them all.",
+    "clearCredentials": "Clear saved credentials",
+    "enabled": "Enabled",
+    "saving": "Saving",
+    "save": "Save"
+  },
+  "endpoint": {
+    "title": "This platform's MCP endpoint",
+    "failed": "Couldn't load",
+    "addressLabel": "MCP endpoint",
+    "copyAddress": "Copy MCP endpoint",
+    "tools": "Exposed tools",
+    "toolsCount": "{{count}}",
+    "clientConfig": "Client config",
+    "copyConfig": "Copy client config",
+    "tokenPlaceholder": "<access token>"
+  },
+  "tokens": {
+    "title": "Access tokens",
+    "once": "Shown only once",
+    "onceHint": "You can't view it again after closing. Copy and store it now.",
+    "copy": "Copy access token",
+    "saved": "I've saved it",
+    "nameLabel": "New token name",
+    "namePlaceholder": "New token name, e.g. Claude Code on my laptop",
+    "create": "Create token",
+    "creating": "Creating",
+    "failed": "Couldn't load access tokens",
+    "none": "No access tokens yet",
+    "meta": "{{creator}} · created {{created}}",
+    "used": "used {{time}}",
+    "neverUsed": "Never used",
+    "removeNamed": "Delete access token {{name}}",
+    "removeText": "Clients using it stop working immediately."
+  },
+  "adminOnly": "Only admins can view the MCP configuration",
+  "toolsEnabled": "{{enabled}} of {{count}} enabled",
+  "omitted_other": "{{count}} tools are not offered to the model because they exceed the tool-definition budget",
+  "omitted_one": "{{count}} tool is not offered to the model because it exceeds the tool-definition budget",
+  "errors": {
+    "not_found": "Not found",
+    "stdio_disabled": "Local processes are off by default: enabling them lets admins run any command in the platform container. If you need them, set PICUS_MCP_ALLOW_STDIO=true in the deployment config and restart.",
+    "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
+    "server_disabled": "This server is disabled. Enable it before connecting.",
+    "write_not_callable": "Tools marked as write can be enabled once approvals are available",
+    "unauthorized": "Missing or invalid access token"
+  }
+}

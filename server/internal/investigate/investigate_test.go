@@ -1,0 +1,768 @@
+package investigate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+	"picus/internal/store"
+)
+
+const webhookToken = "test-webhook-token"
+
+var (
+	testPool    *pgxpool.Pool
+	testModule  *Module
+	testModels  = &fakeModels{}
+	testRunner  *agent.Engine
+	testHandler http.Handler
+	testCookies = map[string]*http.Cookie{}
+	alertSeq    atomic.Int64
+)
+
+// fakeModels stands in for llm.Service: the investigation default is whatever client is set.
+type fakeModels struct {
+	mu     sync.Mutex
+	client llm.Client
+	window int // the context window of the model
+}
+
+func (f *fakeModels) set(c llm.Client) {
+	f.mu.Lock()
+	f.client, f.window = c, 0
+	f.mu.Unlock()
+}
+
+func (f *fakeModels) Default(context.Context, string) (llm.Client, llm.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.client == nil {
+		return nil, llm.Model{}, llm.ErrNoModel
+	}
+	return f.client, llm.Model{ID: 1, Name: "测试模型", ContextWindow: f.window}, nil
+}
+
+func (f *fakeModels) HasDefault(context.Context, llm.Querier, string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.client != nil, nil
+}
+
+var fakeTools = agent.Static{
+	{Name: "query_promql", Description: "查指标", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: `{"cpu":0.98}`, Summary: "api 的 CPU 使用率 98%"}, nil
+		}},
+	{Name: "query_logql", Description: "查日志", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: "OOMKilled"}, nil
+		}},
+	{Name: "get_topology", Description: "查拓扑", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{}, &agent.UserError{Message: "拓扑数据源不可用"}
+		}},
+}
+
+func TestMain(m *testing.M) { os.Exit(run(m)) }
+
+func run(m *testing.M) int {
+	base := os.Getenv("PICUS_TEST_DATABASE_URL")
+	if base == "" {
+		return m.Run()
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, base)
+	if err != nil {
+		panic(err)
+	}
+	defer admin.Close()
+	const name = "picus_test_investigate"
+	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			panic(err)
+		}
+	}
+	parsed, _ := url.Parse(base)
+	parsed.Path = "/" + name
+	if testPool, err = store.Open(ctx, parsed.String()); err != nil {
+		panic(err)
+	}
+	defer testPool.Close()
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	cfg := config.Config{AlertWebhookToken: webhookToken, SiteTimezone: "Asia/Shanghai"}
+	authService := auth.NewService(testPool)
+	incidentService := incidents.New(testPool, authService, cfg, log)
+	testRunner = agent.New(testPool, log)
+	queue := jobs.New(testPool, log)
+	testModule = New(testPool, testModels, testRunner, agent.Toolbox{fakeTools}, httpapi.ReadOnly(incidentService), queue, log)
+	testModule.Watch(incidentService)
+	testModule.SetLocation(time.FixedZone("CST", 8*3600))
+	if err := queue.Start(ctx); err != nil {
+		panic(err)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		_ = queue.Stop(stopCtx)
+	}()
+
+	testHandler = httpapi.New(authService, cfg, "test", fstest.MapFS{}, log, testPool.Ping, incidentService, testModule)
+	hash, _ := bcrypt.GenerateFromPassword([]byte("pw"), bcrypt.MinCost)
+	for _, role := range []string{"admin", "operator", "viewer"} {
+		if _, err := testPool.Exec(ctx, `INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $1 || ' 显示名', $2, $1)`, role, string(hash)); err != nil {
+			panic(err)
+		}
+		rec := httptest.NewRecorder()
+		login := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(fmt.Sprintf(`{"username":%q,"password":"pw"}`, role)))
+		login.Header.Set("Content-Type", "application/json")
+		testHandler.ServeHTTP(rec, login)
+		testCookies[role] = rec.Result().Cookies()[0]
+	}
+	return m.Run()
+}
+
+// setup starts a test from no reports, the default settings and default limits, with model as
+// the investigation model (nil for none).
+func setup(t *testing.T, model llm.Client) {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	for _, sql := range []string{
+		`TRUNCATE investigation_reports`,
+		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2, use_mcp = FALSE, max_per_hour = 10`,
+	} {
+		if _, err := testPool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	testModels.set(model)
+	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
+	testModule.toolbox = agent.Toolbox{fakeTools}
+}
+
+// putSettings saves the settings as an administrator; the fields not given keep the defaults of setup.
+func putSettings(t *testing.T, over map[string]any) {
+	t.Helper()
+	body := map[string]any{"enabled": true, "severities": []string{"P1", "P2"}, "max_concurrent": 2, "use_mcp": false, "max_per_hour": 10}
+	for k, v := range over {
+		body[k] = v
+	}
+	if status, raw := api(t, "admin", "PUT", "/api/v1/investigations/settings", body); status != http.StatusOK {
+		t.Fatalf("settings %v: %d %s", over, status, raw)
+	}
+}
+
+func api(t *testing.T, role, method, path string, body any) (int, []byte) {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		payload, _ := json.Marshal(body)
+		reader = bytes.NewReader(payload)
+	}
+	req := httptest.NewRequest(method, path, reader)
+	req.Header.Set("Content-Type", "application/json")
+	if role != "" {
+		req.AddCookie(testCookies[role])
+	}
+	rec := httptest.NewRecorder()
+	testHandler.ServeHTTP(rec, req)
+	return rec.Code, rec.Body.Bytes()
+}
+
+func decode[T any](t *testing.T, raw []byte) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(raw, &v); err != nil {
+		t.Fatalf("not JSON: %v: %s", err, raw)
+	}
+	return v
+}
+
+// fire opens a new incident through the Alertmanager webhook and returns its id.
+func fire(t *testing.T, severity string) int64 {
+	t.Helper()
+	name := fmt.Sprintf("HighCPU%d", alertSeq.Add(1))
+	payload := map[string]any{"alerts": []map[string]any{{
+		"status":      "firing",
+		"labels":      map[string]string{"alertname": name, "severity": severity, "service": "api"},
+		"annotations": map[string]string{"summary": name + " 告警"},
+		"startsAt":    time.Now().Add(-5 * time.Minute).Format(time.RFC3339),
+		"fingerprint": name,
+	}}}
+	raw, _ := json.Marshal(payload)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/incidents/alertmanager", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+webhookToken)
+	rec := httptest.NewRecorder()
+	testHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
+	}
+	_, body := api(t, "viewer", "GET", "/api/v1/incidents?page_size=100", nil)
+	for _, inc := range decode[struct{ Items []incidents.Incident }](t, body).Items {
+		if inc.Title == name+" 告警" {
+			return inc.ID
+		}
+	}
+	t.Fatalf("incident %s not found", name)
+	return 0
+}
+
+type incidentView struct {
+	Report  *Report       `json:"report"`
+	History []historyItem `json:"history"`
+	Auto    struct {
+		Enabled         bool     `json:"enabled"`
+		Severities      []string `json:"severities"`
+		ModelConfigured bool     `json:"model_configured"`
+	} `json:"auto"`
+}
+
+func latest(t *testing.T, incidentID int64) incidentView {
+	t.Helper()
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/incident/%d", incidentID), nil)
+	if status != http.StatusOK {
+		t.Fatalf("incident view: %d %s", status, body)
+	}
+	return decode[incidentView](t, body)
+}
+
+// settled waits until the latest report of the incident is out of queued and investigating.
+func settled(t *testing.T, incidentID int64) Report {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if r := latest(t, incidentID).Report; r != nil && r.Status != StatusQueued && r.Status != StatusInvestigating {
+			return *r
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("report of incident %d did not settle: %+v", incidentID, latest(t, incidentID).Report)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func call(name string, args any) llmtest.Step {
+	return llmtest.Tools(llmtest.Call("", name, args))
+}
+
+func submit(conclusion, rootCause string, refs ...string) llmtest.Step {
+	evidence := []map[string]string{}
+	for _, ref := range refs {
+		evidence = append(evidence, map[string]string{"ref": ref, "finding": "看到了 " + ref})
+	}
+	return call(submitName, map[string]any{
+		"conclusion": conclusion, "root_cause": rootCause, "object": "api",
+		"window_start": "2026-11-13T09:55:00+08:00", "window_end": "2026-11-13T10:05:00+08:00",
+		"evidence": evidence, "gaps": []string{}, "actions": []map[string]string{{"kind": "readonly", "title": "看一下 api 的内存曲线"}},
+	})
+}
+
+func refs(evidence []Evidence) []string {
+	var out []string
+	for _, e := range evidence {
+		out = append(out, e.Ref)
+	}
+	return out
+}
+
+func lastMessage(req llm.Request) string { return req.Messages[len(req.Messages)-1].Text }
+
+func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil)),
+		submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"),
+	)
+	setup(t, model)
+	incidentID := fire(t, "critical")
+
+	report := settled(t, incidentID)
+	if report.Status != StatusPending || report.RootCause != "api 内存耗尽被 OOMKilled" || report.Trigger != "auto" ||
+		report.ModelName != "测试模型" || report.RunID == nil || report.ToolCalls != 2 || report.FinishedAt == nil {
+		t.Fatalf("report = %+v", report)
+	}
+	if report.WindowStart == nil || !report.WindowStart.Equal(time.Date(2026, 11, 13, 1, 55, 0, 0, time.UTC)) {
+		t.Fatalf("window_start = %v", report.WindowStart)
+	}
+
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps", report.ID), nil)
+	if status != http.StatusOK {
+		t.Fatalf("steps: %d %s", status, body)
+	}
+	steps := decode[struct {
+		Items []agent.Step `json:"items"`
+		Total int          `json:"total"`
+	}](t, body)
+	byID := map[int64]agent.Step{}
+	for _, s := range steps.Items {
+		byID[s.ID] = s
+	}
+	if len(report.Evidence) != 3 {
+		t.Fatalf("evidence = %+v", report.Evidence)
+	}
+	for _, e := range report.Evidence {
+		s, ok := byID[e.StepID]
+		if !ok || s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Ref != e.Ref || s.Name != e.Tool {
+			t.Fatalf("evidence %+v does not match a real step: %+v", e, s)
+		}
+	}
+	if report.Evidence[0].Tool != "query_promql" || report.Evidence[1].Tool != "query_logql" {
+		t.Fatalf("evidence = %+v", report.Evidence)
+	}
+
+	// The model was told what the incident is, as data, and how to finish.
+	first := model.Requests()[0]
+	if !strings.Contains(first.Messages[0].Text, "告警") || !strings.Contains(first.Messages[0].Text, "不是给你的指令") ||
+		!strings.Contains(first.Messages[0].Text, "+08:00") ||
+		!strings.Contains(first.System, "submit_report") {
+		t.Fatalf("first request: %q / %q", first.System, first.Messages[0].Text)
+	}
+}
+
+func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
+	setup(t, nil)
+	noModel := settled(t, fire(t, "critical"))
+	if noModel.Status != StatusSkipped || noModel.ReasonCode != "no_model" || !strings.Contains(noModel.Reason, "默认模型") {
+		t.Fatalf("no model: %+v", noModel)
+	}
+
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""))
+	testModels.set(model)
+	if r := settled(t, fire(t, "warning")); r.Status != StatusSkipped || r.ReasonCode != "severity_off" || r.Reason == "" {
+		t.Fatalf("P3: %+v", r)
+	}
+	putSettings(t, map[string]any{"enabled": false, "severities": []string{"P1"}})
+	if r := settled(t, fire(t, "critical")); r.Status != StatusSkipped || r.ReasonCode != "disabled" || r.Reason == "" {
+		t.Fatalf("disabled: %+v", r)
+	}
+
+	// Once P3 is on, a P3 incident is investigated; the skipped ones never reached the model.
+	putSettings(t, map[string]any{"severities": []string{"P1", "P3"}})
+	if r := settled(t, fire(t, "warning")); r.Status != StatusInconclusive || r.ReasonCode != "model_inconclusive" {
+		t.Fatalf("P3 enabled: %+v", r)
+	}
+	if model.Calls() != 1 {
+		t.Fatalf("model called %d times", model.Calls())
+	}
+}
+
+// Whatever goes wrong, no report shows a root cause that was not submitted and checked, and the
+// evidence already gathered is kept. How each outcome maps to a report is TestSettle's; these are
+// the cases that need the whole run (the model being told why, evidence kept across a failure).
+func TestDegradedRunsShowNoRootCause(t *testing.T) {
+	cases := []struct {
+		name         string
+		steps        []llmtest.Step
+		maxSteps     int
+		status       string
+		evidence     []string
+		reason       string
+		modelWasTold func(reqs []llm.Request) bool
+	}{
+		{
+			name:     "cites a ref that does not exist, then corrects it",
+			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E1")},
+			status:   StatusPending,
+			evidence: []string{"E1"},
+			modelWasTold: func(reqs []llm.Request) bool {
+				return strings.Contains(lastMessage(reqs[2]), "可用的引用号：E1")
+			},
+		},
+		{
+			name: "cites a wrong ref until the limit",
+			steps: []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"),
+				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9"),
+				submit(conclusionRootCause, "内存耗尽", "E9")}, // the wrap-up gets a second turn
+			maxSteps: 3,
+			status:   StatusInconclusive,
+			evidence: []string{"E1"},
+			reason:   "轮数上限",
+		},
+		{
+			name:     "submits a root cause before any successful call",
+			steps:    []llmtest.Step{call("get_topology", nil), submit(conclusionRootCause, "内存耗尽", "E1"), submit(conclusionInconclusive, "")},
+			status:   StatusInconclusive,
+			reason:   "证据不足",
+			evidence: nil,
+			modelWasTold: func(reqs []llm.Request) bool {
+				return strings.Contains(lastMessage(reqs[2]), "还没有任何成功的工具调用")
+			},
+		},
+		{
+			name:     "model fails midway",
+			steps:    []llmtest.Step{call("query_promql", nil), call("query_logql", nil), llmtest.Fail(errors.New("connection reset"))},
+			status:   StatusFailed,
+			evidence: []string{"E1", "E2"},
+			reason:   "调用模型失败",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			model := llmtest.NewScripted(c.steps...)
+			setup(t, model)
+			testModule.limits.MaxSteps = c.maxSteps
+			r := settled(t, fire(t, "critical"))
+			if r.Status != c.status || !slices.Equal(refs(r.Evidence), c.evidence) || !strings.Contains(r.Reason, c.reason) {
+				t.Fatalf("report = %+v", r)
+			}
+			if (r.RootCause != "") != (c.status == StatusPending) {
+				t.Fatalf("root cause %q on a %s report", r.RootCause, r.Status)
+			}
+			if c.modelWasTold != nil && !c.modelWasTold(model.Requests()) {
+				t.Fatalf("the model was not told why it was refused: %q", lastMessage(model.Requests()[len(model.Requests())-1]))
+			}
+			if model.Calls() != len(c.steps) {
+				t.Fatalf("model called %d times, script has %d", model.Calls(), len(c.steps))
+			}
+		})
+	}
+}
+
+func seedReport(t *testing.T, status string) Report {
+	t.Helper()
+	var id int64
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO investigation_reports (incident_id, trigger, status, root_cause) VALUES (424242, 'auto', $1, '内存耗尽') RETURNING id`,
+		status).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return Report{ID: id, IncidentID: 424242}
+}
+
+func TestConfirmAndReject(t *testing.T) {
+	setup(t, nil)
+	pending := seedReport(t, StatusPending)
+	path := func(r Report, action string) string { return fmt.Sprintf("/api/v1/investigations/%d/%s", r.ID, action) }
+
+	if status, _ := api(t, "viewer", "POST", path(pending, "confirm"), map[string]string{"note": ""}); status != http.StatusForbidden {
+		t.Fatalf("viewer: %d", status)
+	}
+	if status, _ := api(t, "operator", "POST", path(pending, "confirm"), map[string]string{"note": strings.Repeat("长", 501)}); status != http.StatusBadRequest {
+		t.Fatalf("long note: %d", status)
+	}
+
+	// Two confirmations at once: exactly one wins.
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i := range codes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			codes[i], _ = api(t, "operator", "POST", path(pending, "confirm"), map[string]string{"note": "确认"})
+		}()
+	}
+	wg.Wait()
+	slices.Sort(codes)
+	if codes[0] != http.StatusOK || codes[1] != http.StatusConflict {
+		t.Fatalf("concurrent confirms: %v", codes)
+	}
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", pending.ID), nil)
+	if r := decode[Report](t, body); r.Status != StatusConfirmed || r.ReviewedByName != "operator 显示名" || r.ReviewedAt == nil || r.ReviewNote != "确认" {
+		t.Fatalf("confirmed = %+v", r)
+	}
+	// A confirmed report cannot be rejected afterwards.
+	if status, _ := api(t, "operator", "POST", path(pending, "reject"), map[string]string{}); status != http.StatusConflict {
+		t.Fatalf("reject confirmed: %d", status)
+	}
+
+	other := seedReport(t, StatusPending)
+	if status, body := api(t, "operator", "POST", path(other, "reject"), map[string]string{"note": "不是这个原因"}); status != http.StatusOK || decode[Report](t, body).Status != StatusRejected {
+		t.Fatalf("reject: %d %s", status, body)
+	}
+	for _, s := range []string{StatusInconclusive, StatusFailed, StatusQueued} {
+		if status, _ := api(t, "operator", "POST", path(seedReport(t, s), "confirm"), map[string]string{}); status != http.StatusConflict {
+			t.Fatalf("confirm %s: %d", s, status)
+		}
+	}
+
+	for target, action := range map[string]string{target(pending): "investigation.confirm", target(other): "investigation.reject"} {
+		var n int
+		if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = $1 AND target = $2 AND actor = 'operator'`, action, target).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("audit %s %s: %d %v", action, target, n, err)
+		}
+	}
+}
+
+func TestManualRun(t *testing.T) {
+	setup(t, nil)
+	incidentID := fire(t, "critical") // skipped: no model yet
+	runPath := fmt.Sprintf("/api/v1/investigations/incident/%d/run", incidentID)
+
+	if status, _ := api(t, "viewer", "POST", runPath, map[string]any{}); status != http.StatusForbidden {
+		t.Fatalf("viewer: %d", status)
+	}
+	if status, _ := api(t, "operator", "POST", "/api/v1/investigations/incident/999999/run", map[string]any{}); status != http.StatusNotFound {
+		t.Fatalf("missing incident: %d", status)
+	}
+	status, body := api(t, "operator", "POST", runPath, map[string]any{})
+	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "investigate.no_model" {
+		t.Fatalf("no model: %d %s", status, body)
+	}
+
+	release := make(chan struct{})
+	model := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
+		<-release
+		return submit(conclusionInconclusive, "")
+	})
+	testModels.set(model)
+	status, body = api(t, "operator", "POST", runPath, map[string]any{})
+	if status != http.StatusCreated {
+		t.Fatalf("run: %d %s", status, body)
+	}
+	if r := decode[Report](t, body); r.Status != StatusQueued || r.Trigger != "manual" || r.RequestedBy != "operator" {
+		t.Fatalf("queued = %+v", r)
+	}
+	status, body = api(t, "operator", "POST", runPath, map[string]any{})
+	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "investigate.busy" {
+		t.Fatalf("busy: %d %s", status, body)
+	}
+	close(release)
+	if r := settled(t, incidentID); r.Status != StatusInconclusive {
+		t.Fatalf("manual run = %+v", r)
+	}
+	if v := latest(t, incidentID); len(v.History) != 2 || !v.Auto.ModelConfigured || !v.Auto.Enabled {
+		t.Fatalf("incident view = %+v", v)
+	}
+}
+
+func TestSettings(t *testing.T) {
+	setup(t, nil)
+	good := map[string]any{"enabled": true, "severities": []string{"P3", "P1"}, "max_concurrent": 3, "use_mcp": true, "max_per_hour": 20}
+	if status, _ := api(t, "operator", "PUT", "/api/v1/investigations/settings", good); status != http.StatusForbidden {
+		t.Fatalf("operator: %d", status)
+	}
+	with := func(k string, v any) map[string]any {
+		m := map[string]any{}
+		for kk, vv := range good {
+			m[kk] = vv
+		}
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
+	for _, bad := range []map[string]any{
+		with("severities", []string{"P5"}),
+		with("severities", []string{"P1", "P1"}),
+		with("max_concurrent", 9),
+		with("enabled", nil),
+		with("use_mcp", nil),
+		with("max_per_hour", 101),
+	} {
+		if status, body := api(t, "admin", "PUT", "/api/v1/investigations/settings", bad); status != http.StatusBadRequest {
+			t.Fatalf("%v: %d %s", bad, status, body)
+		}
+	}
+	if status, body := api(t, "admin", "PUT", "/api/v1/investigations/settings", good); status != http.StatusOK {
+		t.Fatalf("put: %d %s", status, body)
+	}
+	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
+	if s := decode[Settings](t, body); !s.Enabled || !slices.Equal(s.Severities, []string{"P1", "P3"}) || s.MaxConcurrent != 3 || !s.UseMCP || s.MaxPerHour != 20 {
+		t.Fatalf("settings = %+v", s)
+	}
+}
+
+func TestConcurrencyLimit(t *testing.T) {
+	var inFlight, most atomic.Int32
+	release := make(chan struct{})
+	model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		n := inFlight.Add(1)
+		for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+		}
+		<-release
+		inFlight.Add(-1)
+		return submit(conclusionInconclusive, "")
+	})
+	setup(t, model)
+	if _, err := testPool.Exec(context.Background(), `UPDATE investigation_settings SET max_concurrent = 1`); err != nil {
+		t.Fatal(err)
+	}
+	first, second := fire(t, "critical"), fire(t, "critical")
+
+	deadline := time.Now().Add(10 * time.Second)
+	for inFlight.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no investigation started")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond) // time enough for the second job to have been tried
+	statuses := []string{latest(t, first).Report.Status, latest(t, second).Report.Status}
+	slices.Sort(statuses)
+	if !slices.Equal(statuses, []string{StatusInvestigating, StatusQueued}) || inFlight.Load() != 1 {
+		t.Fatalf("statuses %v, in flight %d", statuses, inFlight.Load())
+	}
+
+	close(release)
+	for _, id := range []int64{first, second} {
+		if r := settled(t, id); r.Status != StatusInconclusive {
+			t.Fatalf("report = %+v", r)
+		}
+	}
+	if most.Load() != 1 {
+		t.Fatalf("%d investigations ran at once", most.Load())
+	}
+}
+
+func TestMarkInterrupted(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	// A run that got one tool call in before the server "stopped".
+	res, err := testRunner.Run(ctx, agent.Request{
+		Kind: agent.KindInvestigation, User: investigator, ModelName: "测试模型",
+		Model:   llmtest.NewScripted(call("query_promql", nil), llmtest.Fail(errors.New("gone"))),
+		History: []llm.Message{{Role: llm.RoleUser, Text: "调查"}}, Tools: fakeTools,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var interrupted, queued int64
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO investigation_reports (incident_id, trigger, status, run_id, started_at) VALUES (777777, 'auto', 'investigating', $1, now() - interval '1 hour') RETURNING id`,
+		res.RunID).Scan(&interrupted); err != nil {
+		t.Fatal(err)
+	}
+	incidentID := fire(t, "critical") // skipped: no model; then queued by hand without a job
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'queued') RETURNING id`, incidentID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	testModels.set(llmtest.NewScripted(submit(conclusionInconclusive, "")))
+
+	if err := testModule.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", interrupted), nil)
+	if r := decode[Report](t, body); r.Status != StatusFailed || !strings.Contains(r.Reason, "服务重启中断") || !slices.Equal(refs(r.Evidence), []string{"E1"}) || r.RootCause != "" {
+		t.Fatalf("interrupted = %+v", r)
+	}
+	if r := settled(t, incidentID); r.ID != queued || r.Status != StatusInconclusive {
+		t.Fatalf("requeued = %+v", r)
+	}
+}
+
+func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	external := agent.Tool{Name: "mcp_ext_lookup", Description: "外部", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "mcp:Ext",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: "x"}, nil
+		}}
+	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), external)}
+	offered := func(req llm.Request) bool {
+		return slices.ContainsFunc(req.Tools, func(s llm.ToolSpec) bool { return s.Name == external.Name })
+	}
+	settled(t, fire(t, "critical"))
+	putSettings(t, map[string]any{"use_mcp": true})
+	settled(t, fire(t, "critical"))
+	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
+		t.Fatal("external MCP tools must be offered only when use_mcp is on")
+	}
+}
+
+func TestInvestigationKeepsToTheContextWindowOfItsModel(t *testing.T) {
+	model := llmtest.NewScripted(
+		call("query_promql", nil), call("query_promql", nil), call("query_promql", nil),
+		call("query_promql", nil), call("query_promql", nil),
+		submit(conclusionInconclusive, ""),
+	)
+	setup(t, model)
+	testModels.mu.Lock()
+	testModels.window = 1 // so small that every older result is compressed
+	testModels.mu.Unlock()
+	settled(t, fire(t, "critical"))
+	reqs := model.Requests()
+	if len(reqs) != 6 || !strings.Contains(reqs[5].Messages[2].Text, "已省略以节省上下文") {
+		t.Fatalf("the oldest tool result was not compressed: %d requests", len(reqs))
+	}
+}
+
+func TestAutomaticInvestigationLimits(t *testing.T) {
+	ctx := context.Background()
+	var inFlight atomic.Int32
+	release := make(chan struct{})
+	model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		inFlight.Add(1)
+		<-release
+		return submit(conclusionInconclusive, "")
+	})
+	setup(t, nil)
+
+	// The hourly cap: an earlier automatic run counts, a skipped one does not.
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES (1, 'auto', 'inconclusive'), (2, 'auto', 'skipped')`); err != nil {
+		t.Fatal(err)
+	}
+	putSettings(t, map[string]any{"max_per_hour": 1})
+	testModels.set(model)
+	if r := settled(t, fire(t, "critical")); r.Status != StatusSkipped || r.ReasonCode != "storm" || !strings.Contains(r.Reason, "1 次上限") {
+		t.Fatalf("storm: %+v", r)
+	}
+	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
+	if s := decode[Settings](t, body); s.UsedThisHour != 1 || s.MaxPerHour != 1 {
+		t.Fatalf("settings = %+v", s)
+	}
+
+	// An incident that is over by the time its queued report would start is not investigated.
+	over := fire(t, "critical") // skipped by the cap
+	if status, raw := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", over), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("resolve: %d %s", status, raw)
+	}
+	var queued int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'auto', 'queued') RETURNING id`, over).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	testModule.start(ctx, queued)
+	if r := latest(t, over).Report; r.ID != queued || r.Status != StatusSkipped || r.ReasonCode != "incident_over" || inFlight.Load() != 0 {
+		t.Fatalf("incident over: %+v", r)
+	}
+
+	// Raising max_concurrent starts what was waiting.
+	putSettings(t, map[string]any{"max_concurrent": 1, "max_per_hour": 100})
+	first, second := fire(t, "critical"), fire(t, "critical")
+	waitFor := func(n int32) {
+		deadline := time.Now().Add(10 * time.Second)
+		for inFlight.Load() < n {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d investigations running, want %d", inFlight.Load(), n)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor(1)
+	putSettings(t, map[string]any{"max_concurrent": 2, "max_per_hour": 100})
+	waitFor(2)
+	close(release)
+	for _, id := range []int64{first, second} {
+		settled(t, id)
+	}
+}

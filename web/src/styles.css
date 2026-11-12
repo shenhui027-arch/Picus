@@ -114,6 +114,8 @@ body {
 @keyframes ui-pop-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
+@keyframes ui-drawer-in { from { transform: translateX(100%); } }
+@keyframes ui-drawer-out { to { transform: translateX(100%); } }
 
 .ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
 .ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
@@ -125,6 +127,10 @@ body {
 .ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
 .ui-pop[data-state='closed'] { animation: ui-pop-out var(--motion-fast) ease-in; }
 
+/* The side drawer: slides in a little slower than it leaves. */
+.ui-drawer[data-state='open'] { animation: ui-drawer-in var(--motion-slow) var(--ease-smooth); }
+.ui-drawer[data-state='closed'] { animation: ui-drawer-out var(--motion-base) ease-in; }
+
 .ui-toast[data-state='open'] { animation: ui-toast-in var(--motion-base) var(--ease-smooth); }
 .ui-toast[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
 .ui-toast[data-swipe='move'] { transform: translateX(var(--radix-toast-swipe-move-x)); }
@@ -134,6 +140,7 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ui-overlay,
   .ui-pop,
+  .ui-drawer,
   .ui-toast { animation: none !important; transition: none !important; }
 }
 

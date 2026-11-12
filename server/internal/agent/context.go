@@ -53,7 +53,7 @@ func (l *loop) estimate(bytes int) int {
 	return bytes / BytesPerToken
 }
 
-// result is a successful tool result in the messages of a loop, which may be compressed later.
+// result is the reply to a tool call that was carried out, in the messages of a loop; it may be compressed later.
 type result struct {
 	message    int // index in loop.messages
 	ref        string
