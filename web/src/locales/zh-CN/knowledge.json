@@ -68,7 +68,8 @@
       "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入"
     },
     "delete": "删除",
-    "deleteNamed": "删除 {{title}}"
+    "deleteNamed": "删除 {{title}}",
+    "sourceImported": "导入"
   },
   "document": {
     "notFound": "文档不存在，可能已被删除",

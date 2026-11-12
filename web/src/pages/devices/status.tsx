@@ -6,8 +6,10 @@ import type { Device } from './api';
 export function DeviceStatus({ device }: { device: Device }) {
   const { t } = useTranslation('devices');
   if (device.health === 'ok') return <StatusPill tone="ok">{t('status.online')}</StatusPill>;
-  // The warnings are sentences from the server, shown as they come.
-  if (device.health === 'warn') return <StatusPill tone="warn">{device.warnings.length > 0 ? t('status.warningWith', { items: device.warnings.join(t('status.separator')) }) : t('status.warning')}</StatusPill>;
+  if (device.health === 'warn') {
+    const readings = device.warning_codes.map(code => t(`status.readings.${code}`, { defaultValue: code }));
+    return <StatusPill tone="warn">{readings.length > 0 ? t('status.warningWith', { items: readings.join(t('status.separator')) }) : t('status.warning')}</StatusPill>;
+  }
   return <StatusPill tone="neutral">{device.last_seen_at === null ? t('status.waiting') : t('status.offline')}</StatusPill>;
 }
 

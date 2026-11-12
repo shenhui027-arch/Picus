@@ -66,56 +66,72 @@ func providerMessage(raw string) string {
 	return msg
 }
 
+// Reason is a failure (or the outcome of a connection test) as a code with its values. The console
+// words it in the user's language; the Chinese sentence beside it is for everything else.
+type Reason struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
 // Describe explains a model failure to a person, in Chinese, with the likely cause. It is meant for
 // the screen; the full error stays in the logs.
 func Describe(err error) string {
+	_, text := explain(err)
+	return text
+}
+
+// explain decides what a model failure is: the code the console translates, and the Chinese sentence.
+func explain(err error) (Reason, string) {
 	var apiErr *Error
 	var netErr net.Error
 	switch {
 	case err == nil:
-		return ""
+		return Reason{}, ""
 	case errors.Is(err, ErrNoModel):
-		return "还没有可用的模型，请先在 设置 > 模型 里添加并设为默认"
+		return Reason{Code: "no_model"}, "还没有可用的模型，请先在 设置 > 模型 里添加并设为默认"
 	case errors.Is(err, context.DeadlineExceeded):
-		return "模型响应超时，请稍后重试，或换一个更快的模型"
+		return Reason{Code: "timeout"}, "模型响应超时，请稍后重试，或换一个更快的模型"
 	case errors.Is(err, context.Canceled):
-		return "已取消"
+		return Reason{Code: "canceled"}, "已取消"
 	case errors.As(err, &apiErr):
-		return describeStatus(apiErr)
+		return explainStatus(apiErr)
 	case errors.Is(err, errTruncated):
-		return "模型的响应中途断开，请重试"
+		return Reason{Code: "truncated"}, "模型的响应中途断开，请重试"
 	case errors.Is(err, errTooLarge):
-		return "模型的回答超过了大小上限，已中止"
+		return Reason{Code: "too_large"}, "模型的回答超过了大小上限，已中止"
 	case errors.As(err, &netErr) && netErr.Timeout():
-		return "连接模型服务超时，请检查地址和网络"
+		return Reason{Code: "connect_timeout"}, "连接模型服务超时，请检查地址和网络"
 	}
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
-		return "连不上模型服务，请检查地址、网络和代理设置"
+		return Reason{Code: "unreachable"}, "连不上模型服务，请检查地址、网络和代理设置"
 	}
-	return "调用模型失败，请稍后重试"
+	return Reason{Code: "failed"}, "调用模型失败，请稍后重试"
 }
 
-func describeStatus(e *Error) string {
-	var reason string
+func explainStatus(e *Error) (Reason, string) {
+	var code, text string
 	switch {
 	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
-		reason = fmt.Sprintf("密钥被拒绝（%d），请检查 API 密钥是否正确、是否有权限", e.Status)
+		code, text = "key_rejected", fmt.Sprintf("密钥被拒绝（%d），请检查 API 密钥是否正确、是否有权限", e.Status)
 	case e.Status == http.StatusNotFound:
-		reason = "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
+		code, text = "not_found", "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
 	case e.Status == http.StatusTooManyRequests:
-		reason = "对方限流或额度用尽（429），请稍后重试或检查账户额度"
+		code, text = "rate_limited", "对方限流或额度用尽（429），请稍后重试或检查账户额度"
 	case e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity:
-		reason = fmt.Sprintf("对方拒绝了请求（%d），请检查模型名与参数是否被这个服务支持", e.Status)
+		code, text = "request_rejected", fmt.Sprintf("对方拒绝了请求（%d），请检查模型名与参数是否被这个服务支持", e.Status)
 	case e.Status >= 500:
-		reason = fmt.Sprintf("模型服务出错（%d），请稍后重试", e.Status)
+		code, text = "server_error", fmt.Sprintf("模型服务出错（%d），请稍后重试", e.Status)
 	case e.Status >= 300 && e.Status < 400:
-		reason = fmt.Sprintf("接口地址发生了重定向（%d），出于安全不会跟随，请填写最终地址", e.Status)
+		code, text = "redirected", fmt.Sprintf("接口地址发生了重定向（%d），出于安全不会跟随，请填写最终地址", e.Status)
 	default:
-		reason = fmt.Sprintf("模型服务返回了 %d", e.Status)
+		code, text = "unexpected_status", fmt.Sprintf("模型服务返回了 %d", e.Status)
 	}
+	// The provider's own words follow the explanation in either language.
+	params := map[string]any{"status": e.Status}
 	if e.Detail != "" {
-		reason += "：" + e.Detail
+		text += "：" + e.Detail
+		params["detail"] = e.Detail
 	}
-	return reason
+	return Reason{code, params}, text
 }

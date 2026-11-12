@@ -161,26 +161,27 @@ func (s *Service) testModel(w http.ResponseWriter, r *http.Request, user auth.Us
 	client, _, err := s.load(r.Context(), id, true)
 	var passed bool
 	var detail string
+	var reason Reason
 	switch {
 	case errors.Is(err, ErrNoModel):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "模型不存在")
 		return
 	case errors.Is(err, errKeyLost):
-		detail = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥"
+		detail, reason = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥", Reason{Code: "key_lost"}
 	case err != nil:
 		httpapi.Fail(s.log, w, r, err)
 		return
 	default:
-		passed, detail = s.probe(r.Context(), client)
+		passed, detail, reason = s.probe(r.Context(), client)
 	}
-	if s.failed(w, r, s.recordTest(r.Context(), user.Username, id, passed, detail)) {
+	if s.failed(w, r, s.recordTest(r.Context(), user.Username, id, passed, detail, reason)) {
 		return
 	}
 	s.writeModel(w, r, http.StatusOK, id)
 }
 
 // probe asks the model for a one-word answer and says in Chinese how it went.
-func (s *Service) probe(ctx context.Context, client Client) (bool, string) {
+func (s *Service) probe(ctx context.Context, client Client) (bool, string, Reason) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	resp, err := client.Chat(ctx, Request{
@@ -189,12 +190,13 @@ func (s *Service) probe(ctx context.Context, client Client) (bool, string) {
 	}, nil)
 	if err != nil {
 		s.log.Info("model connection test failed", "error", err)
-		return false, Describe(err)
+		reason, text := explain(err)
+		return false, text, reason
 	}
 	if resp.Text == "" && len(resp.ToolCalls) == 0 {
-		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确"
+		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确", Reason{Code: "empty_reply"}
 	}
-	return true, "连接正常"
+	return true, "连接正常", Reason{Code: "ok"}
 }
 
 type defaultsRequest map[string]*int64

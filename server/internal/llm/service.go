@@ -49,8 +49,10 @@ type Model struct {
 	TestedAt   *time.Time `json:"tested_at"`
 	TestOK     bool       `json:"test_ok"`
 	TestDetail string     `json:"test_detail"`
-	CreatedAt  time.Time  `json:"created_at"`
-	UpdatedAt  time.Time  `json:"updated_at"`
+	// TestReason is TestDetail as a code; nil for a model never tested, or tested before codes existed.
+	TestReason *Reason   `json:"test_reason"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
 
 type Service struct {
@@ -104,9 +106,9 @@ func (s *Service) load(ctx context.Context, id int64, includeDisabled bool) (Cli
 	var m Model
 	var sealed []byte
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail, created_at, updated_at
+		`SELECT id, name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail, test_reason, created_at, updated_at
 		   FROM llm_models WHERE id = $1`, id).
-		Scan(&m.ID, &m.Name, &m.Provider, &m.BaseURL, &m.ModelID, &sealed, &m.Enabled, &m.TestedAt, &m.TestOK, &m.TestDetail, &m.CreatedAt, &m.UpdatedAt)
+		Scan(&m.ID, &m.Name, &m.Provider, &m.BaseURL, &m.ModelID, &sealed, &m.Enabled, &m.TestedAt, &m.TestOK, &m.TestDetail, &m.TestReason, &m.CreatedAt, &m.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Model{}, ErrNoModel
 	}

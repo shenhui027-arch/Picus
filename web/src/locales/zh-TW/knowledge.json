@@ -68,7 +68,8 @@
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入"
     },
     "delete": "刪除",
-    "deleteNamed": "刪除 {{title}}"
+    "deleteNamed": "刪除 {{title}}",
+    "sourceImported": "匯入"
   },
   "document": {
     "notFound": "文件不存在，可能已被刪除",

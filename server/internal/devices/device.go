@@ -15,16 +15,18 @@ const WarnPercent = 90
 
 // Device is a machine as the console shows it.
 type Device struct {
-	ID          int64               `json:"id"`
-	Name        string              `json:"name"`
-	Status      string              `json:"status"` // "online" or "offline"
-	Health      string              `json:"health"` // "ok", "warn" or "offline"
-	Warnings    []string            `json:"warnings"`
-	PrimaryIP   string              `json:"primary_ip"`
-	EdgeVersion string              `json:"edge_version"`
-	EnrolledAt  time.Time           `json:"enrolled_at"`
-	LastSeenAt  *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
-	Facts       edgeproto.HostFacts `json:"facts"`
+	ID       int64    `json:"id"`
+	Name     string   `json:"name"`
+	Status   string   `json:"status"` // "online" or "offline"
+	Health   string   `json:"health"` // "ok", "warn" or "offline"
+	Warnings []string `json:"warnings"`
+	// WarningCodes names the same readings as Warnings ("cpu", "memory", "disk"), for the console to word.
+	WarningCodes []string            `json:"warning_codes"`
+	PrimaryIP    string              `json:"primary_ip"`
+	EdgeVersion  string              `json:"edge_version"`
+	EnrolledAt   time.Time           `json:"enrolled_at"`
+	LastSeenAt   *time.Time          `json:"last_seen_at"` // nil until the first tunnel frame
+	Facts        edgeproto.HostFacts `json:"facts"`
 	// Metrics is the last snapshot; it is kept for an offline device, so check Status before trusting it as current.
 	Metrics *edgeproto.Metrics `json:"metrics"`
 }
@@ -33,19 +35,20 @@ type Device struct {
 func present(r row) Device {
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
-		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{},
+		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{}, WarningCodes: []string{},
 		Status: "offline", Health: "offline",
 	}
 	if r.Online {
 		d.Status, d.Health = "online", "ok"
 		if m := r.Metrics; m != nil {
 			for _, check := range []struct {
-				label string
-				value *float64
-			}{{"CPU", m.CPUPercent}, {"内存", m.MemoryPercent}, {"磁盘", m.DiskPercent}} {
+				label, code string
+				value       *float64
+			}{{"CPU", "cpu", m.CPUPercent}, {"内存", "memory", m.MemoryPercent}, {"磁盘", "disk", m.DiskPercent}} {
 				// A figure the Edge could not read is neither healthy nor unhealthy.
 				if check.value != nil && *check.value >= WarnPercent {
 					d.Warnings = append(d.Warnings, check.label)
+					d.WarningCodes = append(d.WarningCodes, check.code)
 				}
 			}
 		}

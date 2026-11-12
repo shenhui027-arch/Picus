@@ -77,6 +77,22 @@
         "unknown": "Unknown",
         "idle": "Idle"
       }
+    },
+    "reasons": {
+      "no_requests": "No requests in the last {{minutes}} min",
+      "error_rate": "Error rate {{percent}}%",
+      "slow_p99": "P99 latency {{seconds}} s",
+      "downstream_down": "Downstream {{names}} down",
+      "metrics_stale": "Trace metrics missing or no longer updating",
+      "liveness_down": "Liveness only: scrape failing",
+      "liveness_up": "Liveness only: up",
+      "logs_only": "Logs only, not traced"
+    },
+    "warnings": {
+      "no_trace_metrics": "No trace metrics yet: Tempo's metrics-generator isn't writing traces_spanmetrics_* series to Prometheus, or no service has sent traces.",
+      "trace_metrics_stale": "Trace metrics haven't updated for {{minutes}} min (Tempo's metrics-generator may have stopped, its remote write to Prometheus may be broken, or no service has sent traces for a while). Request rate, error rate and latency are unknown for now.",
+      "ambiguous_callers": "Some services share a name and the service-graph metrics carry no namespace or environment labels, so their callers can't be told apart and those calls are left out of the dependencies. Set dimensions and enable_client_server_prefix under service_graphs in Tempo.",
+      "loki_failed": "The Loki query failed, so log-only services aren't listed: {{error}}"
     }
   },
   "metrics": {
@@ -189,8 +205,8 @@
     "tempo_not_configured": "Tempo isn't configured (PICUS_TEMPO_URL)",
     "prometheus_url_invalid": "The Prometheus URL isn't valid (PICUS_PROMETHEUS_URL)",
     "response_too_large": "The result is too large. Narrow the time range or add filters.",
-    "query_timeout": "The data source didn't respond in time. Try a shorter time range.",
-    "source_unreachable": "Can't reach the data source. Check that it's running.",
+    "query_timeout": "{{source}} didn't answer in time. Try a shorter time range.",
+    "source_unreachable": "Can't reach {{source}}: $t(telemetry:errors.connection.{{reason}})",
     "invalid_time_range": "The start time must be before the end time",
     "range_too_wide": "The time range can't exceed 31 days",
     "invalid_start": "The start time isn't valid. Use Unix seconds.",
@@ -208,6 +224,18 @@
     "invalid_status": "status must be error or ok",
     "invalid_min_duration": "min_duration_ms must be a non-negative integer",
     "invalid_trace_id": "The trace ID isn't valid",
-    "trace_not_found": "Trace not found. It may be past its retention period."
+    "trace_not_found": "Trace not found. It may be past its retention period.",
+    "connection": {
+      "refused": "connection refused",
+      "dns": "DNS lookup failed",
+      "timeout": "connection timed out",
+      "reset": "connection reset",
+      "unreachable": "network unreachable",
+      "network": "network error"
+    },
+    "query_invalid": "Invalid query: {{detail}}",
+    "query_rejected": "{{source}} rejected the query: {{detail}}",
+    "upstream_error": "{{source}} returned {{upstream_status}}: {{detail}}",
+    "bad_response": "{{source}} returned something that couldn't be parsed: {{detail}}"
   }
 }
