@@ -17,6 +17,7 @@ import (
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
 	"picus/internal/jobs"
+	"picus/internal/knowledge"
 	"picus/internal/notify"
 	"picus/internal/secrets"
 	"picus/internal/store"
@@ -28,6 +29,10 @@ import (
 var version = "dev"
 
 func main() {
+	// The knowledge module parses uploads in a child process running this binary.
+	if len(os.Args) > 1 && os.Args[1] == knowledge.ParseWorkerCommand {
+		os.Exit(knowledge.RunParseWorker(os.Stdin, os.Stdout))
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("picus stopped", "error", err)
@@ -82,6 +87,7 @@ func run(log *slog.Logger) error {
 		devices.New(pool, authService, cfg.EdgeDir, log),
 		incidentService,
 		notifyService,
+		knowledge.New(pool, authService, cfg, log),
 	}
 	server := &http.Server{
 		Addr:              cfg.Listen,
