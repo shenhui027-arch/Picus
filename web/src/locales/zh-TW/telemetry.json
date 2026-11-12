@@ -77,6 +77,22 @@
         "unknown": "未知",
         "idle": "無流量"
       }
+    },
+    "reasons": {
+      "no_requests": "最近 {{minutes}} 分鐘沒有請求",
+      "error_rate": "錯誤率 {{percent}}%",
+      "slow_p99": "P99 延遲 {{seconds}} 秒",
+      "downstream_down": "下游 {{names}} 故障",
+      "metrics_stale": "呼叫鏈指標缺失或已停止更新",
+      "liveness_down": "只有存活檢查：抓取失敗",
+      "liveness_up": "只有存活檢查：存活",
+      "logs_only": "只有日誌，未接入呼叫鏈"
+    },
+    "warnings": {
+      "no_trace_metrics": "還沒有呼叫鏈指標：Tempo 的 metrics-generator 沒有向 Prometheus 寫入 traces_spanmetrics_* 序列，或還沒有服務上報呼叫鏈",
+      "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
+      "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
+      "loki_failed": "Loki 查詢失敗，只有日誌的服務沒有列出：{{error}}"
     }
   },
   "metrics": {
@@ -189,8 +205,8 @@
     "tempo_not_configured": "沒有配置 Tempo 的地址（PICUS_TEMPO_URL）",
     "prometheus_url_invalid": "Prometheus 的地址不合法（PICUS_PROMETHEUS_URL）",
     "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
-    "query_timeout": "資料來源沒有在限定時間內返回結果，可以縮短時間範圍後重試",
-    "source_unreachable": "連不上資料來源，請檢查它是否在執行",
+    "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
+    "source_unreachable": "連不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
     "invalid_time_range": "開始時間必須早於結束時間",
     "range_too_wide": "時間範圍不能超過 31 天",
     "invalid_start": "開始時間的格式不對，需要 Unix 秒",
@@ -208,6 +224,18 @@
     "invalid_status": "status 只能是 error 或 ok",
     "invalid_min_duration": "min_duration_ms 需要是非負整數",
     "invalid_trace_id": "Trace ID 格式不對",
-    "trace_not_found": "找不到這條呼叫鏈，可能已超過保留時間"
+    "trace_not_found": "找不到這條呼叫鏈，可能已超過保留時間",
+    "connection": {
+      "refused": "連線被拒絕",
+      "dns": "域名解析失敗",
+      "timeout": "連線超時",
+      "reset": "連線被重置",
+      "unreachable": "網路不可達",
+      "network": "網路錯誤"
+    },
+    "query_invalid": "查詢語句有誤：{{detail}}",
+    "query_rejected": "{{source}} 拒絕了這次查詢：{{detail}}",
+    "upstream_error": "{{source}} 返回 {{upstream_status}}：{{detail}}",
+    "bad_response": "{{source}} 返回了無法解析的內容：{{detail}}"
   }
 }

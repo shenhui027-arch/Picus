@@ -77,6 +77,22 @@
         "unknown": "未知",
         "idle": "无流量"
       }
+    },
+    "reasons": {
+      "no_requests": "最近 {{minutes}} 分钟没有请求",
+      "error_rate": "错误率 {{percent}}%",
+      "slow_p99": "P99 延迟 {{seconds}} 秒",
+      "downstream_down": "下游 {{names}} 故障",
+      "metrics_stale": "调用链指标缺失或已停止更新",
+      "liveness_down": "只有存活检查：抓取失败",
+      "liveness_up": "只有存活检查：存活",
+      "logs_only": "只有日志，未接入调用链"
+    },
+    "warnings": {
+      "no_trace_metrics": "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链",
+      "trace_metrics_stale": "调用链指标已经 {{minutes}} 分钟没有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知",
+      "ambiguous_callers": "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix",
+      "loki_failed": "Loki 查询失败，只有日志的服务没有列出：{{error}}"
     }
   },
   "metrics": {
@@ -189,8 +205,8 @@
     "tempo_not_configured": "没有配置 Tempo 的地址（PICUS_TEMPO_URL）",
     "prometheus_url_invalid": "Prometheus 的地址不合法（PICUS_PROMETHEUS_URL）",
     "response_too_large": "结果太大，请缩小时间范围或加筛选条件",
-    "query_timeout": "数据源没有在限定时间内返回结果，可以缩短时间范围后重试",
-    "source_unreachable": "连不上数据源，请检查它是否在运行",
+    "query_timeout": "{{source}} 没有在限定时间内返回结果，可以缩短时间范围后重试",
+    "source_unreachable": "连不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
     "invalid_time_range": "开始时间必须早于结束时间",
     "range_too_wide": "时间范围不能超过 31 天",
     "invalid_start": "开始时间的格式不对，需要 Unix 秒",
@@ -208,6 +224,18 @@
     "invalid_status": "status 只能是 error 或 ok",
     "invalid_min_duration": "min_duration_ms 需要是非负整数",
     "invalid_trace_id": "Trace ID 格式不对",
-    "trace_not_found": "找不到这条调用链，可能已超过保留时间"
+    "trace_not_found": "找不到这条调用链，可能已超过保留时间",
+    "connection": {
+      "refused": "连接被拒绝",
+      "dns": "域名解析失败",
+      "timeout": "连接超时",
+      "reset": "连接被重置",
+      "unreachable": "网络不可达",
+      "network": "网络错误"
+    },
+    "query_invalid": "查询语句有误：{{detail}}",
+    "query_rejected": "{{source}} 拒绝了这次查询：{{detail}}",
+    "upstream_error": "{{source}} 返回 {{upstream_status}}：{{detail}}",
+    "bad_response": "{{source}} 返回了无法解析的内容：{{detail}}"
   }
 }

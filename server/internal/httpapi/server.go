@@ -261,6 +261,12 @@ func WriteError(w http.ResponseWriter, status int, message string) {
 	WriteJSON(w, status, map[string]string{"error": message})
 }
 
+// WriteErrorParams is WriteErrorCode for a message built from values: params carries those values, so
+// the console can build the same sentence in the user's language.
+func WriteErrorParams(w http.ResponseWriter, status int, code, message string, params map[string]any) {
+	WriteJSON(w, status, map[string]any{"error": message, "code": code, "params": params})
+}
+
 // WriteErrorCode answers with {"error": message, "code": code}. The code is stable and the console
 // translates it; the message is the fallback shown as is.
 func WriteErrorCode(w http.ResponseWriter, status int, code, message string) {

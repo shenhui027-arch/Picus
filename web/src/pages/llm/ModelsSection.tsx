@@ -196,7 +196,7 @@ function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults:
       <span className="min-h-4 text-xs text-dim">{used.length > 0 && t('card.defaultFor', { purposes: used.map(purpose => t(`purpose.${purpose}`)).join(t('card.purposeJoin')) })}</span>
       {admin && model.tested_at && !model.test_ok && (
         <p className="break-words text-xs text-bad">
-          {model.test_detail || t('card.connectionFailed')}
+          {model.test_reason ? t(`testReasons.${model.test_reason.code}`, { ...model.test_reason.params, context: model.test_reason.params?.detail ? 'detail' : undefined, defaultValue: model.test_detail }) : (model.test_detail || t('card.connectionFailed'))}
           <span className="text-dim">{t('card.failedAt', { time: stamp(model.tested_at) })}</span>
         </p>
       )}

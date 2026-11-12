@@ -19,7 +19,10 @@ export interface Model {
   has_key?: boolean;
   tested_at?: string | null;
   test_ok?: boolean;
+  /** The server's own sentence about the last test; the fallback for `test_reason`. */
   test_detail?: string;
+  /** The outcome of the last test as a code with its values (the HTTP status, the provider's own words). */
+  test_reason?: { code: string; params?: Record<string, unknown> } | null;
   created_at?: string;
   updated_at?: string;
 }

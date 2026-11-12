@@ -68,7 +68,8 @@
       "noneNoAccess": "No documents yet. Ask an operator to import some."
     },
     "delete": "Delete",
-    "deleteNamed": "Delete {{title}}"
+    "deleteNamed": "Delete {{title}}",
+    "sourceImported": "Imported"
   },
   "document": {
     "notFound": "This document doesn't exist. It may have been deleted.",

@@ -40,7 +40,12 @@
     "warningWith": "警告 · {{items}}",
     "separator": "、",
     "waiting": "等待首次上報",
-    "offline": "Edge 離線"
+    "offline": "Edge 離線",
+    "readings": {
+      "cpu": "CPU",
+      "memory": "記憶體",
+      "disk": "磁碟"
+    }
   },
   "detail": {
     "label": "{{name}} 詳情",

@@ -87,5 +87,32 @@
     "model_disabled": "這個模型已停用，請先啟用它再設為預設",
     "default_model_not_found": "所選模型不存在",
     "name_taken": "已有同名的模型，請換一個名稱"
+  },
+  "testReasons": {
+    "ok": "連線正常",
+    "empty_reply": "連線成功，但模型沒有返回內容，請確認模型名是否正確",
+    "key_lost": "儲存的金鑰無法用當前主金鑰解開，請重新填寫 API 金鑰",
+    "no_model": "還沒有可用的模型",
+    "timeout": "模型響應超時，請稍後重試，或換一個更快的模型",
+    "canceled": "已取消",
+    "truncated": "模型的響應中途斷開，請重試",
+    "too_large": "模型的回答超過了大小上限，已中止",
+    "connect_timeout": "連線模型服務超時，請檢查地址和網路",
+    "unreachable": "連不上模型服務，請檢查地址、網路和代理設定",
+    "failed": "呼叫模型失敗，請稍後重試",
+    "key_rejected": "金鑰被拒絕（{{status}}），請檢查 API 金鑰是否正確、是否有許可權",
+    "key_rejected_detail": "金鑰被拒絕（{{status}}），請檢查 API 金鑰是否正確、是否有許可權：{{detail}}",
+    "not_found": "找不到模型或介面地址（404），請檢查模型名和介面地址（OpenAI 相容服務的地址通常要帶 /v1）",
+    "not_found_detail": "找不到模型或介面地址（404），請檢查模型名和介面地址（OpenAI 相容服務的地址通常要帶 /v1）：{{detail}}",
+    "rate_limited": "對方限流或額度用盡（429），請稍後重試或檢查賬戶額度",
+    "rate_limited_detail": "對方限流或額度用盡（429），請稍後重試或檢查賬戶額度：{{detail}}",
+    "request_rejected": "對方拒絕了請求（{{status}}），請檢查模型名與引數是否被這個服務支援",
+    "request_rejected_detail": "對方拒絕了請求（{{status}}），請檢查模型名與引數是否被這個服務支援：{{detail}}",
+    "server_error": "模型服務出錯（{{status}}），請稍後重試",
+    "server_error_detail": "模型服務出錯（{{status}}），請稍後重試：{{detail}}",
+    "redirected": "介面地址發生了重定向（{{status}}），出於安全不會跟隨，請填寫最終地址",
+    "redirected_detail": "介面地址發生了重定向（{{status}}），出於安全不會跟隨，請填寫最終地址：{{detail}}",
+    "unexpected_status": "模型服務返回了 {{status}}",
+    "unexpected_status_detail": "模型服務返回了 {{status}}：{{detail}}"
   }
 }

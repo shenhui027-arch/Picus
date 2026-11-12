@@ -2,6 +2,8 @@ import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
+import { errorText } from '../../lib/api';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
@@ -91,6 +93,18 @@ function Metric({ value, service, children }: { value: number | null; service: S
   // A traced service can still lack a value (e.g. no latency histogram); only non-traced rows are "not connected".
   if (value === null) return <Td className="text-right text-dim">{service.source === 'traces' ? '—' : t('services.notConnected')}</Td>;
   return <Td className={`text-right ${emphasis[service.status] ?? ''}`}>{children}</Td>;
+}
+
+/** The values of a status reason, ready for the sentence: a list of services becomes one phrase in the user's language. */
+function reasonValues(params: Record<string, unknown> | undefined) {
+  const names = Array.isArray(params?.names) ? new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(params.names.map(String)) : undefined;
+  return { ...params, names };
+}
+
+/** The values of a page warning; a data source's failure inside one is worded like any other error. */
+function warningValues(params: Record<string, unknown> | undefined) {
+  if (typeof params?.error_code !== 'string') return params;
+  return { ...params, error: errorText(params.error_code, params.error_params as Record<string, unknown> | null, String(params.error ?? '')) };
 }
 
 export function ServicesPage() {
@@ -192,8 +206,8 @@ export function ServicesPage() {
 
           {data.warnings.length > 0 && (
             <div role="status" className="rounded-lg border border-line px-3 py-2 text-xs leading-5 text-warn">
-              {data.warnings.map(warning => (
-                <p key={warning}>{warning}</p>
+              {data.warning_details.map((warning, i) => (
+                <p key={warning.code}>{t(`services.warnings.${warning.code}`, { ...warningValues(warning.params), defaultValue: data.warnings[i] })}</p>
               ))}
             </div>
           )}
@@ -240,8 +254,7 @@ export function ServicesPage() {
                     </Td>
                     <Td>
                       <StatusPill tone={statusTones[service.status]}>{t(`services.status.${service.status}`)}</StatusPill>
-                      {/* The reason is worded by the server, so it follows the server's language. */}
-                      {service.reason && <p className="mt-0.5 text-xs text-muted">{service.reason}</p>}
+                      {service.reason && <p className="mt-0.5 text-xs text-muted">{service.reason_code ? t(`services.reasons.${service.reason_code}`, { ...reasonValues(service.reason_params), defaultValue: service.reason }) : service.reason}</p>}
                     </Td>
                     <Metric value={service.rps} service={service}>{service.rps === null ? '' : rate(service.rps)}</Metric>
                     <Metric value={service.error_rate} service={service}>{service.error_rate === null ? '' : formatPercent(service.error_rate)}</Metric>

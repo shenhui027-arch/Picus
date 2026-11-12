@@ -21,7 +21,6 @@ import (
 
 const (
 	reviewAfter = 180 * 24 * time.Hour // a document not updated for this long needs review
-	defaultFrom = "导入"
 )
 
 // Embedder turns text into vectors for semantic search. No implementation ships yet:
@@ -84,7 +83,7 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	doc := newDocument{
 		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
 		format: format, path: filePath, body: file.Body, original: data, sha256: hex.EncodeToString(sum[:]),
-		source: firstNonEmpty(defaults.source, defaultFrom), owner: firstNonEmpty(file.Owner, defaults.owner),
+		source: defaults.source, owner: firstNonEmpty(file.Owner, defaults.owner),
 		importedBy: importedBy, updatedAt: m.now(),
 	}
 	switch {

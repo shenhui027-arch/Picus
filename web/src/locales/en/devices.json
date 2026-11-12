@@ -40,7 +40,12 @@
     "warningWith": "Warning · {{items}}",
     "separator": ", ",
     "waiting": "Waiting for first report",
-    "offline": "Edge offline"
+    "offline": "Edge offline",
+    "readings": {
+      "cpu": "CPU",
+      "memory": "Memory",
+      "disk": "Disk"
+    }
   },
   "detail": {
     "label": "{{name}} details",
