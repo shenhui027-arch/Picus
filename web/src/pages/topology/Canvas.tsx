@@ -57,6 +57,14 @@ function Handles() {
 const boxBase = 'topo-node relative box-border block h-full w-full cursor-pointer rounded-lg border px-2.5 py-[5px] text-left outline-2 outline-offset-2';
 const motionClass = (data: Motion) => (data.exit ? 'topo-node-exit pointer-events-none' : data.enter ? 'topo-node-enter' : '');
 
+/**
+ * An opaque card in the canvas color under each node. Faded, offline and expired nodes are
+ * translucent; without it, the edges that pass behind them would show through their text.
+ */
+function Underlay({ data, offset = false }: { data: Motion; offset?: boolean }) {
+  return <span aria-hidden className={`topo-underlay absolute inset-0 rounded-lg bg-bg ${offset ? 'translate-x-1 translate-y-1' : ''} ${motionClass(data)}`} />;
+}
+
 const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeProps<Node<TopoNodeData, 'topo'>>) {
   const { t } = useTranslation('topology');
   const { node } = data;
@@ -66,6 +74,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
   return (
     <>
       <Handles />
+      <Underlay data={data} />
       <button
         type="button"
         title={`${node.name}\n${subtitle}`}
@@ -90,6 +99,8 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
   return (
     <>
       <Handles />
+      <Underlay data={data} offset />
+      <Underlay data={data} />
       <span aria-hidden className={`topo-stack absolute inset-0 translate-x-1 translate-y-1 rounded-lg border ${layerColors[data.layer]} ${motionClass(data)}`} />
       <button
         type="button"
@@ -124,6 +135,9 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
 });
 
 const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel };
+
+/** Nodes stack above every edge, the highlighted ones included (those reach z-index 2 among the edges). */
+const nodeZ = 5;
 
 // The fitted graph keeps clear of what floats over the canvas: the search box and help on top, the
 // zoom buttons and legend at the bottom.
@@ -345,11 +359,11 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     }
     for (const group of groups.values()) {
       const position = layout.positions.get(groupKey(group.layer));
-      if (position) keep(`${group.count}|${group.abnormal}|${group.status}`, { id: groupKey(group.layer), type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H });
+      if (position) keep(`${group.count}|${group.abnormal}|${group.status}`, { id: groupKey(group.layer), type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
     }
     for (const node of nodes) {
       const position = layout.positions.get(String(node.id));
-      if (position) keep(nodeLook(node), { id: String(node.id), type: 'topo', position, data: { node }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H });
+      if (position) keep(nodeLook(node), { id: String(node.id), type: 'topo', position, data: { node }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H, zIndex: nodeZ });
     }
     nodeCache.current = next;
     return result;
@@ -567,7 +581,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
           onlyRenderVisibleElements
           defaultEdgeOptions={{ interactionWidth: 0, selectable: false }}
           onPaneClick={() => onSelect(null)}
-          attributionPosition="top-center"
+          proOptions={{ hideAttribution: true }}
           aria-label={t('canvas.label')}
         >
           <Background variant={BackgroundVariant.Dots} gap={20} size={1} />

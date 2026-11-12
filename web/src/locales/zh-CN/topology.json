@@ -13,8 +13,7 @@
     "unmanaged_other": "{{count}} 台未纳管设备",
     "rescan": "重新扫描",
     "scanning": "正在扫描",
-    "newNode": "新建节点",
-    "operatorOnly": "只有运维和管理员可以这样做"
+    "newNode": "新建节点"
   },
   "filter": {
     "application": "业务系统",
@@ -267,7 +266,7 @@
     "help": "滚轮缩放 · 拖动平移 · 按住 Shift 拖动框选 · 点层名折叠"
   },
   "help": {
-    "impact": "沿依赖、调用、部署关系向上找：它不可用时，谁会跟着出问题。网络设备只影响直连的主机，不在交换机之间传递，所以只有直连主机的交换机才有影响面。",
+    "impact": "沿依赖、调用、部署关系向上找：它不可用时，谁会跟着出问题。网络设备仅影响直连的主机，不在交换机之间传递，所以只有直连主机的交换机才有影响面。",
     "relations": "每条关系由谁发现、最后一次看到是什么时候。长时间没再看到的关系会标为已过期。",
     "unmanaged": "被别的设备看到（如 LLDP 邻居、ARP 表），但还没装 Edge、也没有 SNMP 轮询的机器。"
   },
@@ -307,7 +306,7 @@
   "runError": {
     "edge_outdated": "Edge 版本过旧，不支持拓扑采集",
     "edge_busy": "Edge 正忙或请求超时",
-    "device_offline": "设备不在线",
+    "device_offline": "设备离线",
     "device_missing": "执行的 Edge 已被移除",
     "upstream_unreachable": "数据源连不上",
     "no_responders": "没有任何设备应答 SNMP",
@@ -331,7 +330,7 @@
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",
-    "device_offline": "设备不在线"
+    "device_offline": "设备离线"
   },
   "aliasType": {
     "mac": "MAC",
@@ -369,7 +368,7 @@
     "statusFailed": "发现状态读取失败",
     "retry": "重试",
     "profiles": "SNMP 轮询",
-    "readOnly": "只有管理员可以修改",
+    "adminOnly": "只有管理员可以查看和修改 SNMP 配置",
     "loading": "正在读取 SNMP 配置",
     "failed": "SNMP 配置读取失败",
     "emptyTitle": "还没有 SNMP 配置",

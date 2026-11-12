@@ -172,7 +172,6 @@ export function TopologyPage() {
       )}
     </span>
   );
-  const operatorOnly = canOperate ? undefined : t('page.operatorOnly');
   const incidentUnmatched = incidentScope && data?.incident && (data.incident.matched ?? []).length === 0 ? data.incident : null;
   const warnings = data?.warnings ?? [];
 
@@ -184,8 +183,9 @@ export function TopologyPage() {
           actions={
             <>
               {discoveryLine}
-              <Button disabled={!canOperate || scanning} title={operatorOnly} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>
-              <Button variant="primary" disabled={!canOperate} title={operatorOnly} onClick={() => setCreating(true)}>{t('page.newNode')}</Button>
+              {/* Changing the topology is for operators and admins; a viewer gets no buttons that would only be refused. */}
+              {canOperate && <Button disabled={scanning} onClick={rescan}>{t(scanning ? 'page.scanning' : 'page.rescan')}</Button>}
+              {canOperate && <Button variant="primary" onClick={() => setCreating(true)}>{t('page.newNode')}</Button>}
             </>
           }
         />

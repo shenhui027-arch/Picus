@@ -222,7 +222,7 @@ export function DiscoverySection() {
   const me = useMe();
   const timezone = useTimezone();
   const discovery = useDiscovery();
-  const profiles = useSnmpProfiles();
+  const profiles = useSnmpProfiles(me.data?.role === 'admin');
   const [editing, setEditing] = useState<SnmpProfile | 'new' | null>(null);
   const isAdmin = me.data?.role === 'admin';
   const items = profiles.data?.items ?? [];
@@ -237,8 +237,9 @@ export function DiscoverySection() {
         {isAdmin && profiles.data && !editing && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
       </div>
 
-      <Panel title={t('settings.profiles')} actions={me.data && !isAdmin ? <span className="text-xs text-dim">{t('settings.readOnly')}</span> : undefined} className="overflow-x-auto">
-        {profiles.isPending && <EmptyState title={t('settings.loading')} />}
+      <Panel title={t('settings.profiles')} className="overflow-x-auto">
+        {me.data && !isAdmin && <EmptyState title={t('settings.adminOnly')} />}
+        {isAdmin && profiles.isPending && <EmptyState title={t('settings.loading')} />}
         {profiles.isError && (
           <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
         )}

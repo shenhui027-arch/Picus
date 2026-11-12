@@ -13,15 +13,14 @@
     "unmanaged_other": "{{count}} unmanaged devices",
     "rescan": "Rescan",
     "scanning": "Scanning",
-    "newNode": "New node",
-    "operatorOnly": "Only operators and admins can do this"
+    "newNode": "New node"
   },
   "filter": {
     "application": "Application",
     "all": "All",
     "onlyUnmanaged": "Unmanaged only",
     "clearUnmanaged": "Show managed devices too",
-    "counts": "{{nodes}} nodes · {{edges}} relations of {{total}}",
+    "counts": "{{nodes}} of {{total}} nodes · {{edges}} relations",
     "incidentOnly": "Only this incident",
     "incidentTitle": "Incident #{{id}}: {{title}}",
     "interfaces": "Interfaces"
@@ -369,7 +368,7 @@
     "statusFailed": "Couldn't load discovery status",
     "retry": "Retry",
     "profiles": "SNMP polling",
-    "readOnly": "Only admins can make changes",
+    "adminOnly": "Only admins can view and change SNMP profiles",
     "loading": "Loading SNMP profiles",
     "failed": "Couldn't load SNMP profiles",
     "emptyTitle": "No SNMP profiles yet",
