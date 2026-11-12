@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设置</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="settings" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<header style="padding: 16px 28px 12px; border-bottom: 1px solid #1C1C24"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">设置</h1></header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+<nav aria-label="设置分类" style="flex: 1 1 200px; max-width: 100%; box-sizing: border-box; padding: 14px 12px 14px 20px; border-right: 1px solid #1C1C24; display: flex; flex-direction: column; gap: 2px">
+<sc-for list="{{sections}}" as="sec" hint-placeholder-count="8"><a href="#" style="{{sec.style}}"><span style="flex: 1">{{sec.label}}</span><span style="color: #7C7C8A; font-size: 12px">{{sec.note}}</span></a></sc-for>
+</nav>
+
+<div style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 20px">
+<section aria-label="数据源" style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px"><div style="flex: 1 1 320px; min-width: 0"><h2 style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">数据源</h2><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px">平台自带一套可观测组件；已有的 Prometheus、Loki、Tempo、Grafana 也可以直接接进来。</p></div><button type="button" style="{{s.primary}}">添加数据源</button></div>
+<div style="border: 1px solid #26262F; border-radius: 10px; background: #121218; overflow-x: auto">
+<table style="width: 100%; min-width: 720px; border-collapse: collapse; font-size: 13px; line-height: 20px">
+<thead><tr style="color: #7C7C8A; text-align: left; font-size: 12px"><th style="padding: 10px 16px; font-weight: 500">名称</th><th style="padding: 10px 8px; font-weight: 500">用途</th><th style="padding: 10px 8px; font-weight: 500">地址</th><th style="padding: 10px 8px; font-weight: 500">状态</th><th style="padding: 10px 16px; font-weight: 500">数据保留</th></tr></thead>
+<tbody>
+<sc-for list="{{sources}}" as="d" hint-placeholder-count="7">
+<tr style="border-top: 1px solid #1C1C24"><td style="padding: 10px 16px"><span style="font-weight: 600">{{d.name}}</span><span style="{{d.tag}}">{{d.origin}}</span></td><td style="padding: 10px 8px; color: #A1A1AE">{{d.use}}</td><td style="padding: 10px 8px; color: #D4D4DC; font: 400 12px/20px 'JetBrains Mono',monospace">{{d.addr}}</td><td style="padding: 10px 8px"><span style="{{d.chip}}">{{d.status}}</span></td><td style="padding: 10px 16px; color: #A1A1AE">{{d.keep}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</section>
+
+<section aria-label="模型" style="display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px"><div style="flex: 1 1 320px; min-width: 0"><h2 style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">模型</h2><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px">可以同时配置多个，按用途指定默认模型。内网没有外网时，用本地部署的模型。</p></div><button type="button" style="{{s.btn}}">添加模型</button></div>
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px">
+<sc-for list="{{models}}" as="m" hint-placeholder-count="4">
+<article style="display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div style="display: flex; align-items: center; gap: 8px"><h3 style="flex: 1; margin: 0; font: 600 14px/22px 'JetBrains Mono',monospace">{{m.name}}</h3><span style="{{m.chip}}">{{m.status}}</span></div>
+<span style="color: #A1A1AE; font-size: 13px">{{m.provider}}</span>
+<span style="color: #7C7C8A; font-size: 12px">{{m.use}}</span>
+</article>
+</sc-for>
+</div>
+</section>
+
+<section aria-label="Edge 代理" style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div style="flex: 1 1 360px; min-width: 0"><h2 style="margin: 0; font-size: 14px; line-height: 22px; font-weight: 600">接入新机器</h2><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px">在目标机器上运行下面这条命令。Edge 只主动连到平台，不需要在机器上开任何入站端口。</p>
+<pre style="margin: 8px 0 0; padding: 10px 12px; border: 1px solid #26262F; border-radius: 8px; background: #08080B; color: #D4D4DC; font: 400 12px/20px 'JetBrains Mono',monospace; overflow-x: auto">curl -fsSL https://rootops.corp.example/install-edge.sh | sudo sh -s -- --token [一次性令牌]</pre></div>
+<button type="button" style="{{s.btn}}">生成一次性令牌</button>
+<button type="button" style="{{s.btn}}">Kubernetes 接入方式</button>
+</section>
+</div>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+};
+const sections = [['数据源', '7', true], ['模型', '4'], ['Edge 代理', '41 / 42'], ['通知渠道', '钉钉、飞书'], ['值班与升级', ''], ['告警规则', '38'], ['用户与权限', '12 人'], ['审计日志', '']].map(([label, note, on]) => ({ label, note, style: 'display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border-radius: 8px; text-decoration: none; font-size: 14px;' + (on ? ' background: #1F1F29; color: #FFFFFF; font-weight: 500;' : ' color: #A1A1AE;') }));
+const chip = (bg, fg) => 'padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; background: ' + bg + '; color: ' + fg + ';';
+const ok = chip('#0F2A1A', '#4ADE80'), warn = chip('#2A1F0A', '#FBBF24');
+const tag = (own) => 'margin-left: 8px; padding: 0 6px; border-radius: 4px; font-size: 11px; line-height: 18px; background: ' + (own ? '#1C1C24' : '#1E1936') + '; color: ' + (own ? '#A1A1AE' : '#C4B5FD') + ';';
+const sources = [
+['Prometheus', true, '指标、告警规则', 'http://prometheus:9090', '正常', ok, '30 天'],
+['Loki', true, '日志', 'http://loki:3100', '正常', ok, '14 天'],
+['Tempo', true, '调用链', 'http://tempo:3200', '正常', ok, '7 天'],
+['Alertmanager', true, '告警路由与去重', 'http://alertmanager:9093', '正常', ok, '不适用'],
+['Grafana', true, '看板与深入分析', 'http://grafana:3000', '正常', ok, '不适用'],
+['机房 Prometheus', false, '指标（动环、UPS）', 'http://10.20.1.15:9090', '正常', ok, '由对方决定'],
+['旧日志平台 Elasticsearch', false, '日志（2025 年以前）', 'https://es.corp.example:9200', '响应慢 · 4.1 秒', warn, '由对方决定'],
+].map(([name, own, use, addr, status, c, keep]) => ({ name, use, addr, status, keep, chip: c, origin: own ? '自带' : '外接', tag: tag(own) }));
+const models = [
+['deepseek-chat', 'DeepSeek · 云端', '默认：对话与事件调查', '可用', ok],
+['claude-sonnet-5-5', 'Anthropic · 云端', '复杂调查与报告', '可用', ok],
+['qwen3-32b', '本地 Ollama · gpu-host-01', '断网时的默认模型', '可用', ok],
+['bge-m3', '本地 · 向量模型', '知识库与文档的语义索引', '可用', ok],
+].map(([name, provider, use, status, c]) => ({ name, provider, use, status, chip: c }));
+return { s, sections, sources, models };
+}
+}
+</script>
+</body>
+</html>

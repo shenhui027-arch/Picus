@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>工作流</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="workflows" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 28px; border-bottom: 1px solid #1C1C24">
+<a href="#" aria-label="返回工作流列表" style="display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: #A1A1AE"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M11 6l-6 6 6 6"></path></svg></a>
+<h1 style="margin: 0; font-size: 16px; line-height: 24px; font-weight: 600">告警自动处置：先查后批</h1>
+<span style="padding: 0 6px; border-radius: 4px; background: #1C1C24; color: #A1A1AE; font-size: 12px; line-height: 20px">v3</span>
+<span style="padding: 0 8px; border-radius: 999px; background: #0F2A1A; color: #4ADE80; font-size: 12px; font-weight: 600; line-height: 20px">已启用</span>
+<span style="margin-left: auto; display: flex; gap: 8px"><button type="button" style="{{s.btn}}">运行记录</button><button type="button" style="{{s.btn}}">保存</button><button type="button" style="{{s.btn}}">输入参数</button><button type="button" style="{{s.primary}}">试运行</button></span>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap">
+<aside aria-label="节点库" style="flex: 1 1 220px; max-width: 100%; box-sizing: border-box; padding: 14px 12px 14px 20px; border-right: 1px solid #1C1C24; display: flex; flex-direction: column; gap: 4px; font-size: 13px">
+<h2 style="margin: 0 0 2px; padding: 0 8px; color: #7C7C8A; font-size: 12px; font-weight: 600">基础节点</h2>
+<sc-for list="{{core}}" as="c" hint-placeholder-count="9"><button type="button" style="{{s.item}}"><span aria-hidden="true" style="{{c.dot}}"></span>{{c.label}}</button></sc-for>
+<h2 style="margin: 12px 0 2px; padding: 0 8px; color: #7C7C8A; font-size: 12px; font-weight: 600">工具 · 30 个</h2>
+<label style="display: flex; margin: 0 0 4px"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索工具</span><input type="text" placeholder="搜索工具" style="width: 100%; min-height: 32px; box-sizing: border-box; padding: 0 10px; border: 1px solid #26262F; border-radius: 8px; background: #121218; color: #ECECF1; font: inherit; font-size: 13px"></label>
+<sc-for list="{{tools}}" as="t" hint-placeholder-count="12"><sc-if value="{{t.group}}" hint-placeholder-val="{{false}}"><span style="padding: 8px 8px 2px; color: #7C7C8A; font-size: 11px">{{t.label}}</span></sc-if><sc-if value="{{t.tool}}" hint-placeholder-val="{{true}}"><button type="button" style="{{s.tool}}"><span style="flex: 1; text-align: left">{{t.label}}</span><sc-if value="{{t.write}}" hint-placeholder-val="{{false}}"><span style="padding: 0 5px; border-radius: 4px; background: #2A1F0A; color: #FBBF24; font: 600 10px/16px 'Inter',sans-serif">写</span></sc-if></button></sc-if></sc-for>
+<p style="margin: auto 0 0; padding: 10px 8px 0; border-top: 1px solid #1C1C24; color: #7C7C8A; font-size: 12px; line-height: 18px">连线表示执行顺序。带「写」标记的工具运行时会先走审批。</p>
+</aside>
+
+<section aria-label="画布" style="flex: 999 1 560px; min-width: 0; overflow: auto; background-color: #0B0B0F; background-image: radial-gradient(#1C1C24 1px, transparent 1px); background-size: 20px 20px">
+<div style="position: relative; width: 960px; height: 620px">
+<sc-for list="{{edges}}" as="e" hint-placeholder-count="7"><svg aria-hidden="true" style="{{e.style}}" fill="none" stroke="{{e.color}}" stroke-width="1.5"><path d="{{e.d}}"></path></svg></sc-for>
+<sc-for list="{{labels}}" as="l" hint-placeholder-count="2"><span style="{{l.style}}">{{l.text}}</span></sc-for>
+<sc-for list="{{nodes}}" as="n" hint-placeholder-count="8"><button type="button" style="{{n.style}}"><span style="display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; white-space: nowrap"><span aria-hidden="true" style="{{n.dot}}"></span>{{n.title}}</span><span style="display: block; color: #A1A1AE; font-size: 11px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.sub}}</span></button></sc-for>
+</div>
+</section>
+
+<aside aria-label="节点设置" style="flex: 1 1 280px; max-width: 100%; box-sizing: border-box; padding: 16px 20px; border-left: 1px solid #1C1C24; background: #0F0F14; display: flex; flex-direction: column; gap: 12px; font-size: 13px">
+<div><span style="color: #FBBF24; font-size: 12px; font-weight: 600">条件</span><h2 style="margin: 2px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">风险判断</h2></div>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="color: #A1A1AE; font-size: 12px">判断依据</span><input type="text" value="建议操作里是否包含写操作" style="min-height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; font: inherit; font-size: 13px"></label>
+<label style="display: flex; flex-direction: column; gap: 4px"><span style="color: #A1A1AE; font-size: 12px">表达式</span><input type="text" value="nodes.rca.output.actions.any(a =&gt; a.write)" style="min-height: 34px; box-sizing: border-box; padding: 0 10px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; font: 400 12px/20px 'JetBrains Mono',monospace"></label>
+<dl style="margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px"><dt style="color: #A1A1AE">为真</dt><dd style="margin: 0">发起审批，等人批准</dd><dt style="color: #A1A1AE">为假</dt><dd style="margin: 0">直接通知负责人</dd></dl>
+<div style="padding-top: 12px; border-top: 1px solid #1C1C24"><h3 style="margin: 0 0 6px; font-size: 13px; font-weight: 600">最近 5 次运行</h3>
+<ul style="margin: 0; padding: 0; list-style: none; line-height: 20px"><li style="display: flex; justify-content: space-between; padding: 4px 0"><span>02:16 订单服务 5xx</span><span style="color: #FBBF24">走了审批</span></li><li style="display: flex; justify-content: space-between; padding: 4px 0"><span>昨天 21:40 证书将过期</span><span style="color: #A1A1AE">只通知</span></li><li style="display: flex; justify-content: space-between; padding: 4px 0"><span>昨天 14:02 磁盘使用率高</span><span style="color: #A1A1AE">只通知</span></li></ul></div>
+</aside>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+item: 'display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: #ECECF1; ' + font,
+tool: "display: flex; align-items: center; gap: 8px; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: #D4D4DC; cursor: pointer; font: 400 12px/18px 'JetBrains Mono',monospace;",
+};
+const dot = (color) => 'flex: 0 0 8px; width: 8px; height: 8px; border-radius: 50%; background: ' + color + ';';
+const core = [['告警触发', '#F87171'], ['定时触发', '#FBBF24'], ['手动触发', '#4ADE80'], ['智能体', '#A78BFA'], ['大模型', '#C4B5FD'], ['HTTP 请求', '#60A5FA'], ['通知', '#F87171'], ['条件', '#FBBF24'], ['审批', '#F97316']].map(([label, color]) => ({ label, dot: dot(color) }));
+const G = (label) => ({ group: true, tool: false, label, write: false });
+const T = (label, write) => ({ group: false, tool: true, label, write: Boolean(write) });
+const tools = [G('可观测 · 6'), T('query_promql'), T('query_logql'), T('query_traceql'), G('设备 · 4'), T('get_host_load'), T('get_host_processes'), T('host_restart_service', true), G('拓扑 · 7'), T('get_topology'), T('expand_topology'), G('事件与告警 · 5'), T('get_incident_detail'), T('correlate_incident')];
+const W = 168, H = 52;
+const defs = { trigger: [20, 250, '告警触发', 'P1、P2 级事件', '#F87171'], rca: [220, 250, '自动调查', '智能体 · 事件调查员', '#A78BFA'], kb: [420, 250, '检索知识库', '相似案例与 Runbook', '#60A5FA'], gate: [620, 250, '风险判断', '是否包含写操作', '#FBBF24'], approve: [780, 130, '发起审批', '值班负责人', '#F97316'], exec: [780, 20, '执行并验证', '审批通过后', '#4ADE80'], notify: [780, 370, '通知负责人', '钉钉群 · 值班', '#F87171'] };
+const nodes = Object.keys(defs).map((key) => {
+const [x, y, title, sub, color] = defs[key];
+return { title, sub, dot: dot(color), style: 'position: absolute; left: ' + x + 'px; top: ' + y + 'px; width: ' + W + 'px; height: ' + H + 'px; box-sizing: border-box; padding: 7px 12px; border: 1px solid ' + (key === 'gate' ? '#A78BFA' : '#34343F') + '; border-radius: 10px; background: #121218; color: #ECECF1; text-align: left; cursor: pointer;' + (key === 'gate' ? ' box-shadow: 0 0 0 3px rgba(109,74,255,0.3);' : '') };
+});
+const hEdge = (a, b, color) => { const [ax, ay] = defs[a], [bx, by] = defs[b]; const x1 = ax + W, y1 = ay + H / 2, x2 = bx, y2 = by + H / 2, top = Math.min(y1, y2) - 2, h = Math.abs(y2 - y1) + 4, w = x2 - x1, mid = Math.round(w / 2); const s1 = y1 - top, s2 = y2 - top; return { color, d: 'M0,' + s1 + ' H' + mid + ' V' + s2 + ' H' + w, style: 'position: absolute; left: ' + x1 + 'px; top: ' + top + 'px; width: ' + w + 'px; height: ' + h + 'px; overflow: visible;' }; };
+const vEdge = (a, b, color) => { const [ax, ay] = defs[a], [, by] = defs[b]; const x = ax + W / 2, top = by + H, h = ay - top; return { color, d: 'M2,' + h + ' V0', style: 'position: absolute; left: ' + (x - 2) + 'px; top: ' + top + 'px; width: 4px; height: ' + h + 'px; overflow: visible;' }; };
+const edges = [hEdge('trigger', 'rca', '#6D4AFF'), hEdge('rca', 'kb', '#6D4AFF'), hEdge('kb', 'gate', '#6D4AFF')];
+const gx = defs.gate[0] + W / 2, gy = defs.gate[1];
+edges.push({ color: '#4ADE80', d: 'M2,' + (gy - (defs.approve[1] + H / 2)) + ' V2 H' + (defs.approve[0] - gx + 2), style: 'position: absolute; left: ' + (gx - 2) + 'px; top: ' + (defs.approve[1] + H / 2 - 2) + 'px; width: ' + (defs.approve[0] - gx + 4) + 'px; height: ' + (gy - defs.approve[1] - H / 2 + 2) + 'px; overflow: visible;' });
+const ny = defs.notify[1] + H / 2, gb = gy + H;
+edges.push({ color: '#7C7C8A', d: 'M2,0 V' + (ny - gb) + ' H' + (defs.notify[0] - gx + 2), style: 'position: absolute; left: ' + (gx - 2) + 'px; top: ' + gb + 'px; width: ' + (defs.notify[0] - gx + 4) + 'px; height: ' + (ny - gb + 2) + 'px; overflow: visible;' });
+edges.push(vEdge('approve', 'exec', '#4ADE80'));
+const tag = (x, y, text, color) => ({ text, style: 'position: absolute; left: ' + x + 'px; top: ' + y + 'px; padding: 0 6px; border-radius: 4px; background: #121218; border: 1px solid #26262F; color: ' + color + '; font-size: 11px; line-height: 18px;' });
+const labels = [tag(gx + 10, 180, '包含写操作', '#4ADE80'), tag(gx + 10, 330, '只读', '#A1A1AE')];
+return { s, core, tools, nodes, edges, labels };
+}
+}
+</script>
+</body>
+</html>

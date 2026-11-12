@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>调用链</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="traces" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column">
+
+<header style="display: flex; flex-direction: column; gap: 10px; padding: 16px 28px 12px; border-bottom: 1px solid #1C1C24">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">调用链</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">一次请求经过了哪些服务，时间花在哪一段。</p></div>
+<button type="button" style="{{s.btn}}">在 Grafana 打开</button>
+<button type="button" style="{{s.primary}}">搜索</button>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<span style="{{s.box}}"><span style="color: #7C7C8A">服务</span>order-api</span>
+<span style="{{s.box}}"><span style="color: #7C7C8A">接口</span>全部</span>
+<span style="{{s.box}}"><span style="color: #7C7C8A">状态</span>出错</span>
+<span style="{{s.box}}"><span style="color: #7C7C8A">耗时大于</span>1 秒</span>
+<span style="{{s.box}}"><span style="color: #7C7C8A">时间</span>最近 1 小时</span>
+<span style="align-self: center; color: #7C7C8A; font-size: 12px">找到 2,316 条，显示最近 7 条</span>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-direction: column; gap: 16px; padding: 20px 28px 28px">
+<section aria-label="调用链列表" style="border: 1px solid #26262F; border-radius: 10px; background: #121218; overflow-x: auto">
+<table style="width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; line-height: 20px">
+<thead><tr style="color: #7C7C8A; text-align: left; font-size: 12px"><th style="padding: 8px 16px; font-weight: 500">开始时间</th><th style="padding: 8px; font-weight: 500">入口</th><th style="padding: 8px; font-weight: 500">状态</th><th style="padding: 8px; font-weight: 500; text-align: right">耗时</th><th style="padding: 8px; font-weight: 500; text-align: right">跨度数</th><th style="padding: 8px 16px; font-weight: 500">Trace ID</th></tr></thead>
+<tbody style="font-variant-numeric: tabular-nums">
+<sc-for list="{{traces}}" as="t" hint-placeholder-count="7">
+<tr style="{{t.row}}"><td style="padding: 8px 16px; color: #A1A1AE">{{t.time}}</td><td style="padding: 8px; font: 500 12px/20px 'JetBrains Mono',monospace">{{t.entry}}</td><td style="padding: 8px"><span style="{{t.chip}}">{{t.status}}</span></td><td style="padding: 8px; text-align: right">{{t.dur}}</td><td style="padding: 8px; text-align: right; color: #A1A1AE">{{t.spans}}</td><td style="padding: 8px 16px; color: #A1A1AE; font: 400 12px/20px 'JetBrains Mono',monospace">{{t.id}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</section>
+
+<section aria-label="调用链详情" style="border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 12px 16px; border-bottom: 1px solid #1C1C24">
+<h2 style="margin: 0; font: 600 14px/22px 'JetBrains Mono',monospace">POST /api/orders</h2>
+<span style="padding: 0 6px; border-radius: 4px; background: #2A1215; color: #FCA5A5; font-size: 12px; font-weight: 600; line-height: 20px">500</span>
+<span style="color: #A1A1AE; font-size: 13px">总耗时 5.02 秒 · 9 个跨度 · 4 个服务</span>
+<span style="margin-left: auto; display: flex; gap: 8px"><button type="button" style="{{s.btnSm}}">看这段时间的日志</button><button type="button" style="{{s.btnSm}}">让 AI 解释</button></span>
+</div>
+<div style="padding: 10px 16px 14px">
+<div style="display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 12px; color: #7C7C8A; font-size: 11px; font-variant-numeric: tabular-nums"><span>服务与操作</span><span style="display: flex; justify-content: space-between"><span>0</span><span>1.25 秒</span><span>2.5 秒</span><span>3.75 秒</span><span>5.02 秒</span></span></div>
+<sc-for list="{{spans}}" as="sp" hint-placeholder-count="9">
+<div style="display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0 12px; align-items: center; min-height: 30px; border-top: 1px solid #1C1C24">
+<span style="{{sp.name}}"><span aria-hidden="true" style="{{sp.dot}}"></span>{{sp.label}}</span>
+<span style="position: relative; height: 16px"><span style="{{sp.bar}}"></span><span style="{{sp.text}}">{{sp.dur}}</span></span>
+</div>
+</sc-for>
+<p style="margin: 10px 0 0; padding: 10px 12px; border: 1px solid #7F1D1D; border-radius: 8px; background: #2A1215; color: #FCA5A5; font-size: 13px; line-height: 20px">4.81 秒花在等数据库连接上：order-api 的连接池已满，等到超时后返回 500。真正执行的那条查询只用了 9 毫秒。</p>
+</div>
+</section>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+btnSm: 'min-height: 28px; padding: 0 10px; border: 1px solid #34343F; border-radius: 6px; background: transparent; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+box: 'display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; border: 1px solid #26262F; border-radius: 8px; background: #121218; font-size: 13px;',
+};
+const chip = (bg, fg) => 'padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 600; background: ' + bg + '; color: ' + fg + ';';
+const traces = [
+['02:40:52', 'POST /api/orders', '500', '5.02 秒', 9, '7f3a9c21e4b85d06'],
+['02:40:49', 'POST /api/orders', '500', '5.01 秒', 9, '2be610c7a93f4d18'],
+['02:40:47', 'GET /api/orders/{id}', '500', '5.00 秒', 5, 'c41d77a02e6b9f35'],
+['02:40:44', 'POST /api/orders', '超时', '10.0 秒', 7, '91a0e5f3c2d84b67'],
+['02:40:40', 'POST /api/orders/{id}/pay', '500', '5.03 秒', 11, 'e08b2c64f1a79d53'],
+['02:40:38', 'GET /api/orders', '500', '5.00 秒', 5, '5d92f8a1b0c36e74'],
+['02:40:35', 'POST /api/orders', '500', '5.02 秒', 9, 'a67c3e09d5f1b248'],
+].map(([time, entry, status, dur, spans, id], i) => ({ time, entry, status, dur, spans, id, chip: chip('#2A1215', '#FCA5A5'), row: 'border-top: 1px solid #1C1C24;' + (i === 0 ? ' background: #171327; box-shadow: inset 3px 0 0 #A78BFA;' : '') }));
+const colors = { 'checkout-web': '#60A5FA', 'order-api': '#A78BFA', 'redis-cart': '#4ADE80', 'mysql-order-01': '#F87171' };
+const total = 5020;
+const spans = [
+[0, 'checkout-web', 'POST /checkout', 0, 5020, false],
+[1, 'order-api', 'POST /api/orders', 12, 5004, true],
+[2, 'order-api', '校验购物车', 14, 38, false],
+[3, 'redis-cart', 'GET cart:81204', 16, 3, false],
+[2, 'order-api', '等待数据库连接', 55, 4810, true],
+[2, 'order-api', '创建订单', 4866, 148, true],
+[3, 'mysql-order-01', 'INSERT orders', 4868, 9, false],
+[3, 'mysql-order-01', 'INSERT order_items', 4879, 132, true],
+[2, 'order-api', '返回 500', 5015, 2, true],
+].map(([depth, svc, op, start, dur, bad]) => {
+const left = (start / total) * 100, width = Math.max(0.4, (dur / total) * 100);
+return {
+label: svc + ' · ' + op, dur: dur >= 1000 ? (dur / 1000).toFixed(2) + ' 秒' : dur + ' 毫秒',
+name: 'display: flex; align-items: center; gap: 6px; padding-left: ' + depth * 14 + 'px; font: 400 12px/20px "JetBrains Mono",monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: ' + (bad ? '#FCA5A5' : '#D4D4DC') + ';',
+dot: 'flex: 0 0 8px; width: 8px; height: 8px; border-radius: 2px; background: ' + colors[svc] + ';',
+bar: 'position: absolute; top: 3px; left: ' + left.toFixed(2) + '%; width: ' + width.toFixed(2) + '%; height: 10px; border-radius: 3px; background: ' + (bad ? '#F87171' : colors[svc]) + ';',
+text: 'position: absolute; top: 0; font-size: 11px; line-height: 16px; white-space: nowrap; ' + (width > 50 ? 'left: ' + (left + 1).toFixed(2) + '%; color: #0B0B0F; font-weight: 600;' : left + width > 80 ? 'right: ' + (100 - left + 0.6).toFixed(2) + '%; color: #A1A1AE;' : 'left: ' + (left + width + 0.6).toFixed(2) + '%; color: #A1A1AE;'),
+};
+});
+return { s, traces, spans };
+}
+}
+</script>
+</body>
+</html>

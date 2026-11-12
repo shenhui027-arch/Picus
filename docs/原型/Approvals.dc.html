@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>审批</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="approvals" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">审批</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">平台默认只读。任何会改动生产环境的操作，都要在这里由人批准后才执行，并全程留痕。</p></div>
+<button type="button" aria-pressed="true" style="{{s.chipOn}}">待我审批 1</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">我发起的</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">全部记录</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<section aria-label="审批列表" style="flex: 1 1 340px; max-width: 100%; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="5">
+<a href="#" style="{{it.row}}"><span style="display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 20px"><span style="{{it.chip}}">{{it.status}}</span><span style="color: #7C7C8A">{{it.when}}</span></span><span style="font-weight: 600">{{it.title}}</span><span style="color: #A1A1AE; font-size: 12px">{{it.meta}}</span></a>
+</sc-for>
+</section>
+
+<article aria-label="审批详情" style="flex: 999 1 520px; min-width: 0; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box; padding: 18px 20px; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px">
+<div style="flex: 1 1 320px; min-width: 0"><span style="display: flex; gap: 8px; font-size: 12px; line-height: 20px"><span style="padding: 0 6px; border-radius: 4px; background: #2A1F0A; color: #FBBF24; font-weight: 600">待审批</span><span style="padding: 0 6px; border-radius: 4px; background: #2A1215; color: #FCA5A5; font-weight: 600">中风险 · 写操作</span></span><h2 style="margin: 4px 0 0; font-size: 18px; line-height: 26px; font-weight: 600">回滚 order-api 至 v2.30.2</h2><span style="color: #A1A1AE; font-size: 13px">王磊 申请 · 4 分钟前 · 来自事件 <a href="Incident.dc.html">订单服务 5xx 错误率升高</a></span></div>
+<button type="button" style="{{s.btn}}">拒绝</button>
+<button type="button" style="{{s.primary}}">批准并执行</button>
+</div>
+
+<div><h3 style="margin: 0 0 6px; color: #A1A1AE; font-size: 12px; font-weight: 600">将要执行的命令</h3>
+<pre style="margin: 0; padding: 12px 14px; border: 1px solid #26262F; border-radius: 8px; background: #08080B; color: #D4D4DC; font: 400 12px/20px 'JetBrains Mono',monospace; overflow-x: auto">kubectl -n prod rollout undo deployment/order-api --to-revision=41
+kubectl -n prod rollout status deployment/order-api --timeout=180s</pre></div>
+
+<dl style="margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px">
+<div style="padding: 10px 12px; border: 1px solid #26262F; border-radius: 8px"><dt style="color: #A1A1AE; font-size: 12px">在哪里执行</dt><dd style="margin: 2px 0 0">k8s-prod 集群，经由 k8s-node-03 上的 Edge</dd></div>
+<div style="padding: 10px 12px; border: 1px solid #26262F; border-radius: 8px"><dt style="color: #A1A1AE; font-size: 12px">会影响什么</dt><dd style="margin: 2px 0 0">6 个 Pod 滚动重启，约 2 分钟，期间容量降到 5/6</dd></div>
+<div style="padding: 10px 12px; border: 1px solid #26262F; border-radius: 8px"><dt style="color: #A1A1AE; font-size: 12px">怎么撤销</dt><dd style="margin: 2px 0 0">再次回滚到修订 42（v2.31.0）</dd></div>
+<div style="padding: 10px 12px; border: 1px solid #26262F; border-radius: 8px"><dt style="color: #A1A1AE; font-size: 12px">执行后怎么验证</dt><dd style="margin: 2px 0 0">5 分钟内 order-api 的 5xx 比例回到 2% 以下</dd></div>
+</dl>
+
+<div style="padding: 12px 14px; border: 1px solid #3B2F73; border-radius: 8px; background: #171327"><h3 style="margin: 0 0 4px; font-size: 13px; font-weight: 600">AI 为什么建议这样做</h3><p style="margin: 0; color: #D4D4DC; font-size: 13px; line-height: 20px">02:05 发布的 v2.31.0 新增了一条未走索引的汇总查询，把订单库磁盘打满。回滚能立刻去掉这条查询；补索引是根治，但要在低峰期做。<a href="Incident.dc.html">查看 5 项依据</a></p></div>
+
+<div><h3 style="margin: 0 0 8px; color: #A1A1AE; font-size: 12px; font-weight: 600">进度</h3>
+<ol style="margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font-size: 13px">
+<sc-for list="{{steps}}" as="st" hint-placeholder-count="4"><li style="{{st.style}}"><span style="display: block; font-weight: 600">{{st.title}}</span><span style="display: block; color: #A1A1AE; font-size: 12px">{{st.note}}</span></li></sc-for>
+</ol></div>
+<p style="margin: 0; color: #7C7C8A; font-size: 12px; line-height: 18px">批准不等于已执行：只有「执行」一步显示完成并通过验证，才算做完。执行失败或中断会停在原处并通知申请人。</p>
+</article>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 14px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+chip: 'min-height: 30px; padding: 0 12px; border: 1px solid #34343F; border-radius: 999px; background: transparent; color: #A1A1AE; ' + font,
+chipOn: 'min-height: 30px; padding: 0 12px; border: 1px solid #6D4AFF; border-radius: 999px; background: #1E1936; color: #C4B5FD; ' + font,
+};
+const chip = (bg, fg) => 'padding: 0 6px; border-radius: 4px; font-weight: 600; background: ' + bg + '; color: ' + fg + ';';
+const st = { wait: ['待审批', chip('#2A1F0A', '#FBBF24')], done: ['已执行', chip('#0F2A1A', '#4ADE80')], no: ['已拒绝', chip('#1C1C24', '#A1A1AE')], fail: ['执行失败', chip('#2A1215', '#FCA5A5')] };
+const items = [
+['wait', '4 分钟前', '回滚 order-api 至 v2.30.2', '王磊 · k8s-prod · 2 条命令'],
+['done', '昨天 21:52', '续期 gateway 证书并重载 nginx', '工作流 · gw-host-01 · 李强 批准'],
+['done', '昨天 14:20', '清理 k8s-node-04 的镜像缓存', 'AI 助手 · 张敏 批准'],
+['no', '11 月 10 日', '重启 mysql-order-01', '王磊 · 李强 拒绝：先查慢查询'],
+['fail', '11 月 9 日', '扩容 report-job 至 4 副本', '工作流 · 配额不足，未改动'],
+].map(([k, when, title, meta], i) => ({ when, title, meta, status: st[k][0], chip: st[k][1], row: 'display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; color: #ECECF1; text-decoration: none; font-size: 13px; line-height: 20px;' + (i ? ' border-top: 1px solid #1C1C24;' : ' border-radius: 10px 10px 0 0; background: #171327; box-shadow: inset 3px 0 0 #A78BFA;') }));
+const step = (title, note, state) => ({ title, note, style: 'padding: 8px 10px; border-radius: 8px; border: 1px solid ' + (state === 'done' ? '#14532D' : state === 'now' ? '#6D4AFF' : '#26262F') + '; background: ' + (state === 'done' ? '#0D1512' : state === 'now' ? '#171327' : 'transparent') + ';' });
+const steps = [step('1 申请', '王磊 · 02:37', 'done'), step('2 审批', '等你处理', 'now'), step('3 执行', '批准后由 Edge 执行', ''), step('4 验证', '5xx 比例回落', '')];
+return { s, items, steps };
+}
+}
+</script>
+</body>
+</html>

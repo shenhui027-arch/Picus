@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>技能</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="skills" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">技能</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">把一类问题的排查方法打包成技能：说明、步骤和要用的工具。智能体遇到对应的问题时自动加载。</p></div>
+<button type="button" style="{{s.btn}}">导入技能包</button>
+<button type="button" style="{{s.primary}}">新建技能</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px">
+<label style="flex: 0 1 280px; display: flex; align-items: center; gap: 8px; min-height: 34px; box-sizing: border-box; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218"><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜索技能</span><input type="text" placeholder="搜索技能" style="flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: #ECECF1"></label>
+<button type="button" aria-pressed="true" style="{{s.chipOn}}">全部 24</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">内置 16</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">自建 8</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">数据库</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">网络</button>
+<button type="button" aria-pressed="false" style="{{s.chip}}">Kubernetes</button>
+<span style="margin-left: auto; color: #7C7C8A; font-size: 12px">按最近 30 天使用次数排序</span>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px">
+<sc-for list="{{skills}}" as="k" hint-placeholder-count="9">
+<article style="display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div style="display: flex; align-items: center; gap: 8px"><h2 style="flex: 1; min-width: 0; margin: 0; font-size: 15px; line-height: 22px; font-weight: 600">{{k.name}}</h2><span style="{{k.source}}">{{k.sourceText}}</span></div>
+<p style="margin: 0; min-height: 40px; color: #A1A1AE; font-size: 13px; line-height: 20px">{{k.desc}}</p>
+<p style="margin: 0; display: flex; flex-wrap: wrap; gap: 6px; font: 400 11px/20px 'JetBrains Mono',monospace"><sc-for list="{{k.tools}}" as="t" hint-placeholder-count="3"><span style="padding: 0 6px; border-radius: 4px; background: #1C1C24; color: #D4D4DC">{{t}}</span></sc-for></p>
+<div style="display: flex; align-items: center; gap: 12px; padding-top: 8px; border-top: 1px solid #1C1C24; color: #7C7C8A; font-size: 12px"><span>用过 {{k.uses}} 次</span><span>{{k.owner}}</span><span style="{{k.state}}">{{k.stateText}}</span></div>
+</article>
+</sc-for>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+chip: 'min-height: 30px; padding: 0 12px; border: 1px solid #34343F; border-radius: 999px; background: transparent; color: #A1A1AE; ' + font,
+chipOn: 'min-height: 30px; padding: 0 12px; border: 1px solid #6D4AFF; border-radius: 999px; background: #1E1936; color: #C4B5FD; ' + font,
+};
+const tag = (bg, fg) => 'padding: 0 6px; border-radius: 4px; font-size: 11px; font-weight: 600; line-height: 18px; background: ' + bg + '; color: ' + fg + ';';
+const data = [
+['MySQL 慢查询排查', '从连接数、慢日志和执行计划判断是哪条语句拖慢了数据库，并给出索引建议。', ['query_logql', 'analyze_database_status', 'explain_sql'], 41, '数据库组', true, true],
+['磁盘空间增长分析', '按挂载点统计一周增长速度，外推写满时间，并找出占用最大的目录。', ['query_promql', 'host_disk_usage'], 37, '内置', false, true],
+['Kubernetes Pod 反复重启', '查看事件、上次退出原因和资源限制，区分 OOM、探针失败和镜像问题。', ['k8s_describe', 'k8s_logs', 'query_promql'], 29, '内置', false, true],
+['网络丢包定位', '比对链路两端的接口计数、错包和光功率，沿网络拓扑逐跳缩小范围。', ['snmp_get_interface', 'get_topology', 'host_ping'], 22, '网络组', true, true],
+['证书到期检查', '扫描入口和内部服务的证书，列出 30 天内到期的并说明续期方式。', ['http_probe', 'query_devices'], 18, '内置', false, true],
+['发布后健康检查', '发布完成后对比发布前后的错误率、延迟和日志异常，决定是否建议回滚。', ['query_change_events', 'query_promql', 'query_logql'], 16, '内置', false, true],
+['Redis 内存与大 Key', '检查内存碎片、淘汰策略和大 Key，评估是否需要扩容或清理。', ['analyze_database_status', 'redis_scan'], 9, '数据库组', true, true],
+['JVM 内存泄漏初判', '结合 GC 日志和堆使用曲线判断是否泄漏，必要时建议抓取堆转储。', ['query_promql', 'host_bash'], 6, '内置', false, true],
+['交换机配置备份核对', '比对当前运行配置与最近一次备份，列出差异。', ['ssh_show_run', 'diff_config'], 2, '网络组', true, false],
+];
+const skills = data.map(([name, desc, tools, uses, owner, custom, on]) => ({
+name, desc, tools, uses, owner,
+sourceText: custom ? '自建' : '内置', source: custom ? tag('#1E1936', '#C4B5FD') : tag('#1C1C24', '#A1A1AE'),
+stateText: on ? '已启用' : '已停用', state: 'margin-left: auto; font-weight: 600; color: ' + (on ? '#4ADE80' : '#7C7C8A') + ';',
+}));
+return { s, skills };
+}
+}
+</script>
+</body>
+</html>

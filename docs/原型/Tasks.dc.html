@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>巡检任务</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:#A78BFA}a:hover{color:#C4B5FD}
+</style>
+</helmet>
+<div style="display: flex; flex-wrap: wrap; min-height: 1080px; background: #0B0B0F; color: #ECECF1; font-family: 'Inter','PingFang SC','Microsoft YaHei',sans-serif; font-size: 14px; line-height: 22px">
+<dc-import name="Nav" active="tasks" hint-size="232px,1080px"></dc-import>
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 20px 28px 28px; display: flex; flex-direction: column; gap: 16px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">巡检任务</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">定时让 AI 把该看的都看一遍，只读、不改任何东西，结果生成报告并推送到群里。</p></div>
+<button type="button" style="{{s.btn}}">查看全部报告</button>
+<button type="button" style="{{s.primary}}">新建巡检</button>
+</header>
+
+<div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
+<section aria-label="巡检任务列表" style="flex: 999 1 560px; min-width: 0; border: 1px solid #26262F; border-radius: 10px; background: #121218; overflow-x: auto">
+<table style="width: 100%; min-width: 700px; border-collapse: collapse; font-size: 13px; line-height: 20px">
+<thead><tr style="color: #7C7C8A; text-align: left; font-size: 12px"><th style="padding: 10px 16px; font-weight: 500">任务</th><th style="padding: 10px 8px; font-weight: 500">周期</th><th style="padding: 10px 8px; font-weight: 500">上次运行</th><th style="padding: 10px 8px; font-weight: 500">结果</th><th style="padding: 10px 8px; font-weight: 500">下次运行</th><th style="padding: 10px 16px; font-weight: 500">启用</th></tr></thead>
+<tbody>
+<sc-for list="{{tasks}}" as="t" hint-placeholder-count="7">
+<tr style="{{t.row}}"><td style="padding: 10px 16px"><span style="display: block; font-weight: 600">{{t.name}}</span><span style="color: #A1A1AE; font-size: 12px">{{t.scope}}</span></td><td style="padding: 10px 8px; color: #A1A1AE; white-space: nowrap">{{t.cron}}</td><td style="padding: 10px 8px; color: #A1A1AE; white-space: nowrap">{{t.last}}</td><td style="padding: 10px 8px"><span style="{{t.chip}}">{{t.result}}</span></td><td style="padding: 10px 8px; color: #A1A1AE; white-space: nowrap">{{t.next}}</td><td style="padding: 10px 16px"><label><span style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">启用</span><input type="checkbox" checked="{{t.on}}" style="width: 16px; height: 16px; accent-color: #6D4AFF"></label></td></tr>
+</sc-for>
+</tbody>
+</table>
+</section>
+
+<aside aria-label="最近一次报告" style="flex: 1 1 380px; max-width: 100%; box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid #26262F; border-radius: 10px; background: #121218">
+<div><span style="color: #7C7C8A; font-size: 12px">每日晨检 · 今天 08:00 · 用时 3 分 12 秒</span><h2 style="margin: 2px 0 0; font-size: 16px; line-height: 24px; font-weight: 600">2 项需要处理，11 项正常</h2></div>
+<ul style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; font-size: 13px; line-height: 20px">
+<sc-for list="{{findings}}" as="f" hint-placeholder-count="6">
+<li style="display: flex; gap: 10px; padding: 9px 0; border-top: 1px solid #1C1C24"><span aria-hidden="true" style="{{f.dot}}"></span><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 500">{{f.title}}</span><span style="display: block; color: #A1A1AE">{{f.detail}}</span></span></li>
+</sc-for>
+</ul>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid #1C1C24"><button type="button" style="{{s.btn}}">打开完整报告</button><button type="button" style="{{s.btn}}">立即再跑一次</button></div>
+<p style="margin: 0; color: #7C7C8A; font-size: 12px; line-height: 18px">报告已推送到钉钉群「运维值班」。巡检只调用只读工具，发现问题时生成建议，不会自己动手。</p>
+</aside>
+</div>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1080}}'>
+class Component extends DCLogic {
+renderVals() {
+const font = "font: 500 13px/20px 'Inter','PingFang SC','Microsoft YaHei',sans-serif; cursor: pointer;";
+const s = {
+btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
+primary: 'min-height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #6D4AFF; color: #FFFFFF; ' + font,
+};
+const chip = (bg, fg) => 'padding: 0 6px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; background: ' + bg + '; color: ' + fg + ';';
+const res = { warn: chip('#2A1F0A', '#FBBF24'), ok: chip('#0F2A1A', '#4ADE80'), bad: chip('#2A1215', '#FCA5A5'), none: chip('#1C1C24', '#A1A1AE') };
+const tasks = [
+['每日晨检', '全部设备与服务 · 13 项检查', '每天 08:00', '今天 08:00', 'warn', '2 项需处理', '明天 08:00', true],
+['磁盘增长周报', '全部主机 · 外推写满时间', '每周一 09:00', '11 月 9 日', 'warn', '1 台将写满', '11 月 16 日', true],
+['证书到期检查', '入口与内部服务证书', '每天 07:30', '今天 07:30', 'ok', '全部正常', '明天 07:30', true],
+['数据库健康检查', '9 个数据库与中间件实例', '每 6 小时', '今天 06:00', 'ok', '全部正常', '今天 12:00', true],
+['网络设备配置核对', '16 台交换机 · 与备份比对', '每天 03:00', '今天 03:00', 'bad', '1 台有未备份变更', '明天 03:00', true],
+['备份完成情况', '全部备份作业', '每天 06:30', '今天 06:30', 'ok', '全部完成', '明天 06:30', true],
+['月度容量报告', '全部资源 · 给管理层', '每月 1 日', '11 月 1 日', 'none', '已生成', '12 月 1 日', false],
+].map(([name, scope, cron, last, r, result, next, on], i) => ({ name, scope, cron, last, result, next, on, chip: res[r], row: 'border-top: 1px solid #1C1C24;' + (i === 0 ? ' background: #171327; box-shadow: inset 3px 0 0 #A78BFA;' : '') }));
+const dot = (c) => 'flex: 0 0 8px; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: ' + c + ';';
+const findings = [
+['#F87171', 'mysql-order-01 连接数接近上限', '498 / 500，已关联到进行中的事件「订单服务 5xx」'],
+['#FBBF24', 'log-store-02 磁盘使用率 92%', '按当前速度约 5 天写满，Loki 压缩器未启用'],
+['#4ADE80', '41 台主机 Edge 在线', 'build-runner-02 离线，已在昨天的报告里提过'],
+['#4ADE80', '夜间备份全部完成', '9 个作业，最长用时 41 分钟'],
+['#4ADE80', '证书均在有效期内', '最近到期：gateway，还有 89 天'],
+['#4ADE80', 'Kubernetes 两个集群节点全部 Ready', '无待调度 Pod'],
+].map(([c, title, detail]) => ({ title, detail, dot: dot(c) }));
+return { s, tasks, findings };
+}
+}
+</script>
+</body>
+</html>
