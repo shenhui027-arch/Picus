@@ -146,11 +146,12 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 	return err
 }
 
-// finishReply stores the outcome of a reply and bumps the conversation.
+// finishReply stores the outcome of a reply and bumps the conversation. The run_id is not written
+// here: OnStart links the run as soon as it exists.
 func finishReply(ctx context.Context, q db, conversationID int64, m Message) error {
 	if _, err := q.Exec(ctx, `UPDATE assistant_messages
-		SET content = $2, status = $3, error = $4, notice = $5, run_id = $6, model_name = $7 WHERE id = $1`,
-		m.ID, m.Content, m.Status, m.Error, m.Notice, m.RunID, m.ModelName); err != nil {
+		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6 WHERE id = $1`,
+		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)

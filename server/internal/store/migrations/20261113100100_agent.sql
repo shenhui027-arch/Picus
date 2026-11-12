@@ -40,6 +40,7 @@ CREATE TABLE agent_steps (
     duration_ms    BIGINT NOT NULL DEFAULT 0,
     UNIQUE (run_id, seq)
 );
+CREATE INDEX agent_steps_parent ON agent_steps (parent_step_id);
 
 -- +goose Down
 DROP TABLE agent_steps;

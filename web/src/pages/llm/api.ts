@@ -4,21 +4,24 @@ import { api } from '../../lib/api';
 export type Provider = 'anthropic' | 'openai';
 export type Purpose = 'chat' | 'investigation';
 
-/** A configured model as the server shows it; the API key is never part of it. */
+/**
+ * A configured model as the server shows it; the API key is never part of it. Non-admins only get
+ * `id`, `name` and `enabled`: the rest is absent for them.
+ */
 export interface Model {
   id: number;
   name: string;
-  provider: Provider;
-  base_url: string;
-  /** The model name sent to the provider. */
-  model: string;
-  has_key: boolean;
   enabled: boolean;
-  tested_at: string | null;
-  test_ok: boolean;
-  test_detail: string;
-  created_at: string;
-  updated_at: string;
+  provider?: Provider;
+  base_url?: string;
+  /** The model name sent to the provider. */
+  model?: string;
+  has_key?: boolean;
+  tested_at?: string | null;
+  test_ok?: boolean;
+  test_detail?: string;
+  created_at?: string;
+  updated_at?: string;
 }
 
 export type Defaults = Record<Purpose, number | null>;

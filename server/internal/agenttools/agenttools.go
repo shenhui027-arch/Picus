@@ -146,8 +146,6 @@ type timeArgs struct {
 	End             string `json:"end"`
 }
 
-const maxLookbackMinutes = 31 * 24 * 60
-
 // window is a resolved query window at whole-second precision, so what is echoed to the model is
 // exactly what the route was asked.
 type window struct{ start, end time.Time }
@@ -201,13 +199,7 @@ func (t *toolset) resolveWindow(a timeArgs, defaultLookback int) (window, error)
 		if a.LookbackMinutes != nil {
 			minutes = *a.LookbackMinutes
 		}
-		if minutes < 1 || minutes > maxLookbackMinutes {
-			return window{}, userError("lookback_minutes 需要在 1 到 %d（31 天）之间", maxLookbackMinutes)
-		}
 		start = end.Add(-time.Duration(minutes) * time.Minute)
-	}
-	if !start.Before(end) {
-		return window{}, userError("开始时间必须早于结束时间")
 	}
 	return window{start, end}, nil
 }

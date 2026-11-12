@@ -54,8 +54,6 @@ const (
 	// coordinator can do the work itself in fewer turns.
 	minSpecialistTools = 2
 	minToolsToDelegate = 4
-	// maxDelegations is how many sub-tasks one run may hand out.
-	maxDelegations = 6
 )
 
 // toolsFor lists the tools of the run (in run order) a specialist may use.

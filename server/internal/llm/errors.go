@@ -84,6 +84,8 @@ func Describe(err error) string {
 		return describeStatus(apiErr)
 	case errors.Is(err, errTruncated):
 		return "模型的响应中途断开，请重试"
+	case errors.Is(err, errTooLarge):
+		return "模型的回答超过了大小上限，已中止"
 	case errors.As(err, &netErr) && netErr.Timeout():
 		return "连接模型服务超时，请检查地址和网络"
 	}

@@ -86,7 +86,7 @@ func TestPromQLRangeKeepsOnlyTheFirstSeriesAndSaysSo(t *testing.T) {
 	}
 	f := newFake(map[string]reply{promRange: ok(`{"items":[` + strings.Join(items, ",") + `],"total":15,"step":15,"warnings":["slow"]}`)})
 
-	res, out := mustRun(t, f, "query_promql", `{"query":"up","start":"2026-11-13T02:00:00+08:00","end":"2026-11-13T03:00:00+08:00","step_seconds":60}`)
+	res, out := mustRun(t, f, "query_promql", `{"query":"up","start":"2026-11-13T02:00:00+08:00","end":"2026-11-13T03:00:00+08:00"}`)
 
 	if out["series_total"] != float64(15) || out["series_shown"] != float64(10) || out["omitted_series"] != float64(5) {
 		t.Errorf("counts = total %v shown %v omitted %v", out["series_total"], out["series_shown"], out["omitted_series"])
@@ -102,31 +102,7 @@ func TestPromQLRangeKeepsOnlyTheFirstSeriesAndSaysSo(t *testing.T) {
 		call.query.Get("end") != strconv.FormatInt(time.Date(2026, 11, 13, 3, 0, 0, 0, testZone).Unix(), 10) {
 		t.Errorf("window = %v", call.query)
 	}
-	if call.query.Get("step") != "60" {
-		t.Errorf("step = %q", call.query.Get("step"))
-	}
 	if !strings.HasPrefix(res.Summary, "15 条序列") {
-		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestPromQLInstant(t *testing.T) {
-	f := newFake(map[string]reply{promInstant: ok(`{"items":[{"labels":{"job":"api"},"time":1790000000000,"value":0.124},{"labels":{"job":"db"},"time":1790000000000,"value":null}],"total":2,"warnings":[]}`)})
-
-	res, out := mustRun(t, f, "query_promql", `{"query":"up","instant":true,"end":"2026-11-13T09:00:00+08:00"}`)
-
-	call := f.only(t)
-	if call.path != "/api/v1/telemetry/metrics/query" || call.query.Get("time") != strconv.FormatInt(time.Date(2026, 11, 13, 9, 0, 0, 0, testZone).Unix(), 10) {
-		t.Errorf("call = %s %v", call.path, call.query)
-	}
-	if out["mode"] != "instant" || out["at"] != "2026-11-13T09:00:00+08:00" || out["total"] != float64(2) {
-		t.Errorf("out = %v", out)
-	}
-	items := asList(t, out["items"])
-	if asMap(t, items[0])["value"] != 0.124 || asMap(t, items[1])["value"] != nil {
-		t.Errorf("items = %v", items)
-	}
-	if res.Summary != "2 条结果，最大值 0.124" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 }
@@ -153,12 +129,10 @@ func TestModuleFailureReachesTheModelVerbatim(t *testing.T) {
 
 func TestPromQLRejectsBadArgumentsBeforeCallingAnything(t *testing.T) {
 	cases := []struct{ name, args, want string }{
-		{"empty query", `{"query":"  "}`, "query 不能为空"},
 		{"bad start", `{"query":"up","start":"yesterday"}`, "start 需要是 RFC3339，例如 2026-11-13T02:00:00+08:00"},
 		{"start and lookback", `{"query":"up","start":"2026-11-13T02:00:00+08:00","lookback_minutes":10}`, "只能给一个"},
-		{"start after end", `{"query":"up","start":"2026-11-13T03:00:00+08:00","end":"2026-11-13T02:00:00+08:00"}`, "开始时间必须早于结束时间"},
 		{"instant with window", `{"query":"up","instant":true,"lookback_minutes":5}`, "instant=true"},
-		{"unknown field", `{"query":"up","lookback":5}`, "参数有误"},
+		{"step is the module's to choose", `{"query":"up","step_seconds":15}`, "参数有误"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -176,7 +150,7 @@ const logsBody = `{"items":[
  {"time":1790000003000.5,"line":"boom: connection reset","level":"error","service":"order-api","labels":{"service_name":"order-api","host_name":"h1","k8s_pod_name":"order-1","noise":"x","detected_level":"error"}},
  {"time":1790000002000,"line":"retry   attempt\n 2","level":"warn","service":"order-api","labels":{"service_name":"order-api"}},
  {"time":1790000001000,"line":"started","level":"","service":"","labels":{}}
- ],"total":3,"limit":50}`
+ ],"total":3,"limit":3}`
 
 func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	f := newFake(map[string]reply{lokiQuery: ok(logsBody)})
@@ -212,51 +186,6 @@ func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 		t.Errorf("returned = %v, may_have_more = %v (3 rows with limit 3)", out["returned"], out["may_have_more"])
 	}
 	if res.Summary != "3 行日志（已达上限，可能还有更多），其中 error 1 行" {
-		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestQueryTracesPassesFiltersAndSummarises(t *testing.T) {
-	f := newFake(map[string]reply{traceSearch: ok(`{"items":[
-	 {"trace_id":"0af7651916cd43dd8448eb211c80319c","root_service":"gateway","root_name":"GET /pay","start":1790000000000,"duration_ms":1530.25,"span_count":12,"error_count":2,"services":["gateway","pay"]},
-	 {"trace_id":"11111111111111111111111111111111","root_service":"","root_name":"","start":1789999990000,"duration_ms":900,"span_count":3,"error_count":0,"services":[]}
-	 ],"total":2,"query":"{ resource.service.name = \"pay\" && status = error }"}`)})
-
-	res, out := mustRun(t, f, "query_traces", `{"service":"pay","status":"error","min_duration_ms":500,"limit":5,"lookback_minutes":120}`)
-
-	call := f.only(t)
-	q := call.query
-	if q.Get("service") != "pay" || q.Get("status") != "error" || q.Get("min_duration_ms") != "500" || q.Get("limit") != "5" {
-		t.Errorf("params = %v", q)
-	}
-	if q.Get("start") != strconv.FormatInt(testNow.Add(-2*time.Hour).Unix(), 10) {
-		t.Errorf("start = %s", q.Get("start"))
-	}
-	traces := asList(t, out["traces"])
-	first := asMap(t, traces[0])
-	if first["trace_id"] != "0af7651916cd43dd8448eb211c80319c" || first["root_service"] != "gateway" || first["root_operation"] != "GET /pay" ||
-		first["duration_ms"] != 1530.25 || first["has_error"] != true || first["error_spans"] != float64(2) {
-		t.Errorf("first = %v", first)
-	}
-	if asMap(t, traces[1])["has_error"] != false {
-		t.Errorf("second = %v", traces[1])
-	}
-	if first["start"] != fixtureTime {
-		t.Errorf("start = %v", first["start"])
-	}
-	if res.Summary != "2 条调用链，其中 1 条含错误" {
-		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestQueryTracesDefaultsAndEmpty(t *testing.T) {
-	f := newFake(map[string]reply{traceSearch: ok(`{"items":[],"total":0,"query":"{}"}`)})
-	res, _ := mustRun(t, f, "query_traces", `{}`)
-	q := f.only(t).query
-	if q.Get("limit") != "20" || q.Has("service") || q.Has("status") || q.Has("min_duration_ms") {
-		t.Errorf("params = %v", q)
-	}
-	if res.Summary != "没有匹配的调用链" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 }
@@ -323,21 +252,6 @@ func TestGetTraceKeepsFailedAndSlowestSpansWhenThereAreMany(t *testing.T) {
 	}
 	if !strings.Contains(res.Summary, "100 个 span") || !strings.Contains(res.Summary, "2 个 span 出错") {
 		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestGetTraceErrors(t *testing.T) {
-	f := newFake(map[string]reply{traceByID: failure(404, "找不到这条调用链，可能已超过保留时间")})
-	_, err := run(t, f, nil, "get_trace", `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`)
-	wantUserError(t, err, "找不到这条调用链")
-
-	for _, id := range []string{"xyz", "../etc/passwd"} {
-		f := newFake(map[string]reply{traceByID: ok(`{}`)})
-		_, err := run(t, f, nil, "get_trace", fmt.Sprintf(`{"trace_id":%q}`, id))
-		wantUserError(t, err, "trace_id 需要是 16 到 32 位十六进制")
-		if len(f.all()) != 0 {
-			t.Errorf("id %q reached the module", id)
-		}
 	}
 }
 

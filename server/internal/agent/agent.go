@@ -5,9 +5,9 @@
 //
 // What the loop guarantees, whatever the model or the output of a tool says:
 //   - the tools of a run are fixed when it starts; nothing a tool returns adds a tool or a permission;
-//   - every call is checked against the role of the user again when it is made;
-//   - steps, tool calls, total time and the size of each tool result are capped, and a result cut
-//     short says so to the model.
+//   - the tools of a run are those the role of the user allows, filtered once when the run starts;
+//   - model turns (the specialists' included), tool calls (refused ones included), total time and
+//     the size of each tool result are capped, and a result cut short says so to the model.
 package agent
 
 import (
@@ -46,14 +46,14 @@ func (e *UserError) Error() string { return e.Message }
 
 // Limits bound one run, sub-tasks included. A zero field takes the default.
 type Limits struct {
-	MaxSteps       int           // model turns
+	MaxSteps       int           // model turns of the whole run, those of the specialists included
 	MaxToolCalls   int           // tool calls, those of the specialists included
 	MaxDuration    time.Duration // wall-clock time of the whole run
 	MaxResultBytes int           // size of one tool result as given to the model
 	ToolTimeout    time.Duration // one tool call
 	ModelTimeout   time.Duration // one model turn
-	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. The tool calls
-	// and the time of a sub-task come out of the budget of the run.
+	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. Its turns, tool
+	// calls and time also come out of the budget of the run.
 	SpecialistSteps int
 }
 
@@ -93,6 +93,9 @@ type Request struct {
 	// OnEvent, when not nil, receives progress as it happens. It is called from the goroutine
 	// running the loop and must not block for long.
 	OnEvent func(Event)
+	// OnStart, when not nil, is called once after the run record exists and before the model is
+	// first called, so the caller can link the run to what it belongs to while it is still going.
+	OnStart func(runID int64)
 }
 
 // How a run ended.
@@ -124,7 +127,7 @@ type Result struct {
 	Final      json.RawMessage // the arguments of the final tool, when it was called and passed Check
 	Error      string          // for people, when Status is failed
 	Steps      int             // model turns taken, those of the specialists included
-	ToolCalls  int
+	ToolCalls  int             // tool calls, refused ones included
 	Duration   time.Duration
 	Usage      llm.Usage
 }
@@ -141,7 +144,7 @@ const (
 	StepRunning = "running"
 	StepOK      = "ok"
 	StepError   = "error"  // the call failed; Error says why
-	StepDenied  = "denied" // the tool is not in the run, or the role of the user does not allow it
+	StepDenied  = "denied" // the tool is not in the run (which only holds what the role of the user allows)
 )
 
 // Step is one recorded step of a run, in the order they happened.

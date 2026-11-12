@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -127,19 +128,60 @@ func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 		return nil, fmt.Errorf("list agent steps: %w", err)
 	}
 	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Step, error) {
-		var s Step
-		var args *string
-		err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
-			&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS)
-		if args != nil {
-			s.Arguments = json.RawMessage(*args)
-		}
-		return s, err
+		return scanStep(row)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
 	}
 	return steps, nil
+}
+
+// ErrNoStep means the step asked for does not exist.
+var ErrNoStep = errors.New("no such step")
+
+// Summaries returns the steps of the given runs without their result text, ordered by run and seq.
+func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
+	rows, err := e.pool.Query(ctx,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated,
+		        status, error, ref, started_at, duration_ms
+		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list agent step summaries: %w", err)
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Step, error) {
+		return scanStep(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list agent step summaries: %w", err)
+	}
+	return steps, nil
+}
+
+// Step returns one step with its result. A missing step is ErrNoStep.
+func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
+	s, err := scanStep(e.pool.QueryRow(ctx,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
+		        status, error, ref, started_at, duration_ms
+		   FROM agent_steps WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Step{}, ErrNoStep
+	}
+	if err != nil {
+		return Step{}, fmt.Errorf("get agent step: %w", err)
+	}
+	return s, nil
+}
+
+// scanStep reads one row of the step columns, in the order Steps selects them.
+func scanStep(row pgx.Row) (Step, error) {
+	var s Step
+	var args *string
+	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
+		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS)
+	if args != nil {
+		s.Arguments = json.RawMessage(*args)
+	}
+	return s, err
 }
 
 // DeleteRuns removes runs and their steps through db, which may be the transaction deleting the

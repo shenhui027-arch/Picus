@@ -94,6 +94,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		choice := chunk.Choices[0]
 		if d := choice.Delta.Content; d != "" {
 			text.WriteString(d)
+			if text.Len() > maxAnswerBytes {
+				return Response{}, errTooLarge
+			}
 			if onText != nil {
 				onText(d)
 			}
@@ -117,6 +120,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 				p.name = tc.Function.Name
 			}
 			p.args.WriteString(tc.Function.Arguments)
+			if p.args.Len() > maxArgumentBytes {
+				return Response{}, errTooLarge
+			}
 		}
 		if choice.FinishReason != "" {
 			finish = choice.FinishReason

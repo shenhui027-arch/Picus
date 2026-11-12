@@ -23,7 +23,8 @@ type Models interface {
 // Runner is the part of agent.Engine this package uses.
 type Runner interface {
 	Run(ctx context.Context, req agent.Request) (agent.Result, error)
-	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
+	Summaries(ctx context.Context, runIDs []int64) ([]agent.Step, error)
+	Step(ctx context.Context, id int64) (agent.Step, error)
 	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
 }
 
@@ -34,6 +35,7 @@ type Module struct {
 	runner  Runner
 	toolbox agent.Toolbox
 	log     *slog.Logger
+	replies replies // replies being generated, for the concurrency limits
 
 	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
 	pingEvery time.Duration
@@ -54,4 +56,5 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/assistant/conversations/{id}", "viewer", m.remove)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/messages", "viewer", m.send)
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
+	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
 }

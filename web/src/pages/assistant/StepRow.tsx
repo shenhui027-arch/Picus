@@ -1,4 +1,5 @@
 import { Ban, ChevronRight, CircleCheck, CircleX, Loader } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import type { Step } from './types';
@@ -28,8 +29,29 @@ function prettyArguments(value: unknown): string {
   }
 }
 
+/** Fetches one step in full: only called for a step opened without its result. */
+export type LoadStep = (id: number) => Promise<Step>;
+
+/** The result of a finished step: the step's own, or the one `loadStep` fetches (once; the cache keeps it). */
+function StepResult({ step, loadStep, title, empty }: { step: Step; loadStep: LoadStep | undefined; title: string; empty?: string }) {
+  const needsLoad = step.result === '' && loadStep !== undefined;
+  const loaded = useQuery({ queryKey: ['assistant', 'step', step.id], queryFn: () => loadStep!(step.id), enabled: needsLoad, staleTime: Infinity, retry: false });
+  if (needsLoad && loaded.isPending) return <p role="status" className="m-0 text-[13px] text-dim">正在读取结果…</p>;
+  if (needsLoad && loaded.isError) {
+    return (
+      <p role="alert" className="m-0 flex flex-wrap items-center gap-2 text-[13px] text-bad">
+        读取结果失败：{loaded.error.message}
+        <button type="button" onClick={() => void loaded.refetch()} className="rounded border border-line-strong px-2 text-xs text-fg hover:bg-panel-2">重试</button>
+      </p>
+    );
+  }
+  const result = step.result || loaded.data?.result || '';
+  if (result) return <Block title={title}>{result}</Block>;
+  return empty ? <p className="m-0 text-[13px] text-dim">{empty}</p> : null;
+}
+
 /** One tool call or delegation: a status icon, the name, a one-line summary; click to see what was sent and returned. */
-function ToolRow({ step, steps }: { step: Step; steps: Step[] }) {
+function ToolRow({ step, steps, loadStep }: { step: Step; steps: Step[]; loadStep: LoadStep | undefined }) {
   const delegate = step.kind === 'delegate';
   // A specialist's work is the interesting part while it runs, so its row starts open.
   const [open, setOpen] = useState(delegate && step.status === 'running');
@@ -55,14 +77,14 @@ function ToolRow({ step, steps }: { step: Step; steps: Step[] }) {
         <div className="ml-4 flex flex-col gap-2 border-l border-line pl-3">
           {delegate ? (
             <>
-              <Steps steps={steps} parent={step.id} />
+              <Steps steps={steps} parent={step.id} loadStep={loadStep} />
               {step.status === 'running' && !steps.some(child => child.parent_step_id === step.id) && <p className="m-0 text-[13px] text-dim">专家正在工作…</p>}
-              {step.status !== 'running' && step.result && <Block title="专家交回的结果">{step.result}</Block>}
+              {step.status !== 'running' && <StepResult step={step} loadStep={loadStep} title="专家交回的结果" />}
             </>
           ) : (
             <>
               {args && <Block title="参数">{args}</Block>}
-              {step.status === 'running' ? <p className="m-0 text-[13px] text-dim">等待结果…</p> : step.result ? <Block title="结果（模型看到的内容）">{step.result}</Block> : <p className="m-0 text-[13px] text-dim">没有返回内容。</p>}
+              {step.status === 'running' ? <p className="m-0 text-[13px] text-dim">等待结果…</p> : <StepResult step={step} loadStep={loadStep} title="结果（模型看到的内容）" empty="没有返回内容。" />}
             </>
           )}
         </div>
@@ -71,8 +93,11 @@ function ToolRow({ step, steps }: { step: Step; steps: Step[] }) {
   );
 }
 
-/** The steps that ran directly under `parent` (null: the coordinator itself), in order; text as Markdown, calls as rows. */
-export function Steps({ steps, parent }: { steps: Step[]; parent: number | null }) {
+/**
+ * The steps that ran directly under `parent` (null: the coordinator itself), in order; text as Markdown, calls as rows.
+ * A step that carries its `result` shows it as it is; with `loadStep`, one without is fetched when its row is opened.
+ */
+export function Steps({ steps, parent, loadStep }: { steps: Step[]; parent: number | null; loadStep?: LoadStep }) {
   const level = steps.filter(step => (step.parent_step_id ?? null) === parent);
   return (
     <>
@@ -84,7 +109,7 @@ export function Steps({ steps, parent }: { steps: Step[]; parent: number | null 
             </div>
           )
         ) : (
-          <ToolRow key={step.id} step={step} steps={steps} />
+          <ToolRow key={step.id} step={step} steps={steps} loadStep={loadStep} />
         ),
       )}
     </>

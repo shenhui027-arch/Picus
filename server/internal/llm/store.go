@@ -11,7 +11,8 @@ import (
 	"picus/internal/auth"
 )
 
-// modelInput is a create or update request. On update an empty APIKey keeps the stored key.
+// modelInput is a create or update request. On update an empty APIKey keeps the stored key
+// unless the provider or base URL changes.
 type modelInput struct {
 	Name     string
 	Provider string
@@ -91,7 +92,8 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, in mo
 	}
 	defer tx.Rollback(ctx)
 	var sealed []byte
-	err = tx.QueryRow(ctx, `SELECT api_key FROM llm_models WHERE id = $1 FOR UPDATE`, id).Scan(&sealed)
+	var provider, baseURL string
+	err = tx.QueryRow(ctx, `SELECT api_key, provider, base_url FROM llm_models WHERE id = $1 FOR UPDATE`, id).Scan(&sealed, &provider, &baseURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
@@ -105,6 +107,8 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, in mo
 		if sealed, err = s.box.Seal(secretPurpose, []byte(in.APIKey)); err != nil {
 			return err
 		}
+	case provider != in.Provider || baseURL != in.BaseURL:
+		sealed = nil
 	}
 	// Changing where or how the model is reached invalidates the last test result.
 	_, err = tx.Exec(ctx,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -37,8 +36,6 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 // a clock in the time zone of the site. Call it before the first Run.
 func (e *Engine) SetClock(now func() time.Time) { e.now = now }
 
-var toolName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-
 // Text given to the model and to people when something did not work.
 const (
 	msgInternalToolError = "工具内部出错，没有取得数据（详细原因已记入服务器日志）。可以换个参数重试一次，或改用其他工具。"
@@ -59,20 +56,8 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	if len(req.History) == 0 {
 		return Result{}, errors.New("agent: empty history")
 	}
-	reserved := map[string]bool{delegateToolName: true}
-	if req.Final != nil {
-		if !toolName.MatchString(req.Final.Name) || req.Final.Name == delegateToolName {
-			return Result{}, fmt.Errorf("agent: bad final tool name %q", req.Final.Name)
-		}
-		reserved[req.Final.Name] = true
-	}
-	seen := map[string]bool{}
 	var tools []Tool
 	for _, tool := range req.Tools {
-		if !toolName.MatchString(tool.Name) || reserved[tool.Name] || seen[tool.Name] || tool.Run == nil {
-			return Result{}, fmt.Errorf("agent: bad or duplicate tool %q", tool.Name)
-		}
-		seen[tool.Name] = true
 		// The tools of the run are fixed here, against the role the run acts for.
 		if req.User.Can(tool.MinRole) {
 			tools = append(tools, tool)
@@ -83,6 +68,9 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	id, err := e.insertRun(ctx, req, started)
 	if err != nil {
 		return Result{}, err
+	}
+	if req.OnStart != nil {
+		req.OnStart(id)
 	}
 	limits := req.Limits.withDefaults(req.Kind)
 	runCtx, cancel := context.WithTimeout(ctx, limits.MaxDuration)
@@ -149,13 +137,12 @@ type run struct {
 	tools           map[string]Tool     // fixed at the start, already filtered by role
 	specialistTools map[string][]string // specialist key -> tool names
 
-	steps       []Step
-	refs        int
-	turns       int
-	toolCalls   int
-	delegations int
-	usage       llm.Usage
-	notified    map[string]bool
+	steps     []Step
+	refs      int
+	turns     int // model turns of the whole run, the specialists' included; bounded by limits.MaxSteps
+	toolCalls int
+	usage     llm.Usage
+	notified  map[string]bool
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -214,7 +201,7 @@ func (r *run) loop(l *loop) outcome {
 		// so the model can say what it found instead of being cut off mid-investigation.
 		wrapUp := ""
 		switch {
-		case turns >= l.maxTurns:
+		case turns >= l.maxTurns || r.turns >= r.limits.MaxSteps:
 			wrapUp = StopMaxSteps
 		case r.toolCalls >= r.limits.MaxToolCalls:
 			wrapUp = StopMaxToolCalls
@@ -417,19 +404,15 @@ func humanDuration(d time.Duration) string {
 func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	tool, inRun := r.tools[call.Name]
-	switch {
-	case !inRun || !l.allows(call.Name):
+	if !inRun || !l.allows(call.Name) {
+		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("没有名为 %s 的工具。只能使用本次提供的工具。", call.Name), true
 		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
-	case !r.req.User.Can(tool.MinRole):
-		// The run only holds tools the user may call; this guards against that ever changing.
-		reply.Text, reply.IsError = fmt.Sprintf("当前用户的角色不能使用 %s。", call.Name), true
-		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepDenied, Error: "当前用户的角色不能使用这个工具", Result: reply.Text})
 	}
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
+		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
 		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
@@ -559,6 +542,7 @@ func (r *run) callFinal(l *loop, call llm.ToolCall) (llm.Message, json.RawMessag
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
+		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象。请按参数说明重新提交。", call.Name), true
 		r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
@@ -591,6 +575,7 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	refuse := func(name, why, toModel string) (llm.Message, *outcome) {
+		r.toolCalls++
 		reply.Text, reply.IsError = toModel, true
 		return reply, r.record(l, Step{Kind: StepDelegate, Name: name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: why, Result: reply.Text})
@@ -623,12 +608,9 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	if r.toolCalls >= r.limits.MaxToolCalls {
 		return refuse(sp.Name, "工具调用次数已用完", "本次运行的工具调用次数已经用完，不能再委派。请基于已取得的信息作答。")
 	}
-	// A sub-task costs model turns that MaxSteps does not count, so their number is capped too:
-	// otherwise one turn asking for dozens of delegations would be bounded by the clock alone.
-	if r.delegations >= maxDelegations {
-		return refuse(sp.Name, "委派次数已用完", fmt.Sprintf("本次运行最多委派 %d 次，已经用完。请自己直接查，或基于已取得的信息作答。", maxDelegations))
+	if r.turns >= r.limits.MaxSteps {
+		return refuse(sp.Name, "模型轮数已用完", "本次运行的模型轮数已经用完，不能再委派。请基于已取得的信息作答。")
 	}
-	r.delegations++
 
 	idx, err := r.begin(Step{Kind: StepDelegate, Name: sp.Name, Arguments: args}, true)
 	if err != nil {
@@ -761,7 +743,11 @@ func (r *run) notice(l *loop, reason string) {
 	var message string
 	switch reason {
 	case StopMaxSteps:
-		message = fmt.Sprintf("已达到模型轮数上限（%d 轮），已请模型基于已取得的信息作答。", l.maxTurns)
+		maxTurns := l.maxTurns
+		if r.turns >= r.limits.MaxSteps {
+			maxTurns = r.limits.MaxSteps
+		}
+		message = fmt.Sprintf("已达到模型轮数上限（%d 轮），已请模型基于已取得的信息作答。", maxTurns)
 	case StopMaxToolCalls:
 		message = fmt.Sprintf("已达到工具调用次数上限（%d 次），已请模型基于已取得的信息作答。", r.limits.MaxToolCalls)
 	case StopMaxDuration:

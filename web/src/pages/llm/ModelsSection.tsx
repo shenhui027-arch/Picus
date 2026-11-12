@@ -79,6 +79,7 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
   const create = useCreateModel();
   const update = useUpdateModel(model?.id ?? 0);
   const mutation = model ? update : create;
+  // The dialog is only opened by admins, who get every field.
   const [provider, setProvider] = useState<Provider>(model?.provider ?? 'openai');
   const [name, setName] = useState(model?.name ?? '');
   const [baseURL, setBaseURL] = useState(model?.base_url ?? '');
@@ -87,6 +88,8 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
   const [enabled, setEnabled] = useState(model?.enabled ?? true);
   const preset = presets.find(item => item.url === baseURL)?.key ?? 'custom';
   const keepsKey = !!model?.has_key;
+  // The server clears the stored key when the provider or address changes without a new key.
+  const losesKey = keepsKey && apiKey === '' && (provider !== model?.provider || baseURL.trim() !== (model?.base_url ?? ''));
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -154,6 +157,7 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
               />
             )}
           </Field>
+          {losesKey && <p role="status" className="m-0 mt-1 text-xs text-warn">接口地址或提供方变了，已保存的密钥会被清除，请重新填写密钥（本地模型不需要密钥时可以留空）</p>}
         </div>
         <label className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
           <input type="checkbox" role="switch" checked={enabled} onChange={event => setEnabled(event.target.checked)} className="accent-accent" />启用
@@ -174,7 +178,7 @@ function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults:
   const remove = useDeleteModel(model.id);
   const setDefaults = useSetDefaults();
   const [confirming, setConfirming] = useState(false);
-  const status = statusOf(model);
+  const status = admin ? statusOf(model) : { label: model.enabled ? '已启用' : '已停用', tone: (model.enabled ? 'ok' : 'neutral') as Tone };
   const usage = usageOf(model, defaults);
   const isDefault = (purpose: Purpose) => defaults[purpose] === model.id;
 
@@ -188,20 +192,23 @@ function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults:
         <h3 className="min-w-0 flex-1 break-all font-mono text-sm font-semibold leading-[22px]">{model.name}</h3>
         <StatusPill tone={status.tone}>{status.label}</StatusPill>
       </div>
-      <span className="break-all text-[13px] text-muted">
-        {providerLabel[model.provider]}
-        <span className="text-dim"> · </span>
-        <span className="font-mono text-xs">{hostOf(model.base_url)}</span>
-      </span>
-      <span className="break-all text-xs text-dim">模型名 <span className="font-mono">{model.model}</span></span>
+      {admin && model.provider && (
+        <span className="break-all text-[13px] text-muted">
+          {providerLabel[model.provider]}
+          <span className="text-dim"> · </span>
+          <span className="font-mono text-xs">{hostOf(model.base_url ?? '')}</span>
+        </span>
+      )}
+      {admin && <span className="break-all text-xs text-dim">模型名 <span className="font-mono">{model.model}</span></span>}
       <span className="min-h-4 text-xs text-dim">{usage}</span>
-      {model.tested_at && !model.test_ok && (
+      {!admin && <p className="text-xs text-dim">模型的地址、连接状态等配置只有管理员可以查看。</p>}
+      {admin && model.tested_at && !model.test_ok && (
         <p className="break-words text-xs text-bad">
           {model.test_detail || '连接失败'}
           <span className="text-dim">（{formatTime(model.tested_at, timezone)} 测试）</span>
         </p>
       )}
-      {model.tested_at && model.test_ok && <p className="text-xs text-dim">{formatTime(model.tested_at, timezone)} 测试通过</p>}
+      {admin && model.tested_at && model.test_ok && <p className="text-xs text-dim">{formatTime(model.tested_at, timezone)} 测试通过</p>}
       <div role="status" className="text-xs text-muted">
         {test.isPending && '正在测试连接，最长需要 20 秒'}
         {test.isError && <span className="text-bad">测试没有完成：{test.error.message}</span>}

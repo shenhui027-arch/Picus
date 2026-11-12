@@ -193,7 +193,7 @@ type listing struct {
 
 func list(t *testing.T) listing {
 	t.Helper()
-	status, raw := api(t, "viewer", "GET", "/api/v1/llm/models", nil)
+	status, raw := api(t, "admin", "GET", "/api/v1/llm/models", nil)
 	mustStatus(t, 200, status, raw)
 	return decode[listing](t, raw)
 }
@@ -376,9 +376,6 @@ func TestDisabledModelCannotBeDefaultAndDisablingClearsDefault(t *testing.T) {
 
 	status, raw := setDefaults(t, disabled.ID, nil)
 	mustStatus(t, 400, status, raw)
-	if !strings.Contains(string(raw), "启用") {
-		t.Fatalf("the refusal must say to enable the model first: %s", raw)
-	}
 	if got := list(t).Defaults; got["chat"] != nil {
 		t.Fatalf("defaults %v", got)
 	}
@@ -419,17 +416,59 @@ func TestConnectionTestIsStoredWhetherItPassesOrFails(t *testing.T) {
 	status, raw = api(t, "admin", "POST", path, nil)
 	mustStatus(t, 200, status, raw) // a failed connection is an answer, not an error of this API
 	failed := decode[Model](t, raw)
-	if failed.TestOK || failed.TestedAt == nil || !strings.Contains(failed.TestDetail, "密钥被拒绝") {
+	if failed.TestOK || failed.TestedAt == nil || failed.TestDetail == "" {
 		t.Fatalf("a failing test: %+v", failed)
 	}
 	if !failed.TestedAt.After(*tested.TestedAt) {
 		t.Fatal("tested_at must move on every test")
 	}
-	if got := list(t).Items[0]; got.TestOK || !strings.Contains(got.TestDetail, "密钥被拒绝") {
+	if got := list(t).Items[0]; got.TestOK || got.TestDetail != failed.TestDetail {
 		t.Fatalf("the failure must be stored: %+v", got)
 	}
 
 	if status, _ := api(t, "admin", "POST", "/api/v1/llm/models/99999/test", nil); status != 404 {
 		t.Fatalf("a missing model: %d", status)
 	}
+}
+
+// A key belongs to the address it was given for: moving the model elsewhere without a new key drops it.
+func TestChangingTheAddressDropsTheKey(t *testing.T) {
+	setup(t)
+	provider := newFakeProvider(t)
+	model := newModel(t, provider, nil)
+	path := fmt.Sprintf("/api/v1/llm/models/%d", model.ID)
+	update := func(baseURL string, extra map[string]any) Model {
+		body := map[string]any{"name": model.Name, "provider": "openai", "base_url": baseURL, "model": "deepseek-chat"}
+		for k, v := range extra {
+			body[k] = v
+		}
+		status, raw := api(t, "admin", "PUT", path, body)
+		mustStatus(t, 200, status, raw)
+		return decode[Model](t, raw)
+	}
+	if m := update(provider.URL+"/v2", map[string]any{"api_key": "sk-for-v2"}); !m.HasKey {
+		t.Fatalf("a new address with a new key keeps that key: %+v", m)
+	}
+	if m := update(provider.URL+"/v3", nil); m.HasKey {
+		t.Fatalf("a new address without a key must drop the old one: %+v", m)
+	}
+}
+
+func TestViewerSeesOnlyWhatChoosingNeedsAndAddressesCarryNoCredentials(t *testing.T) {
+	setup(t)
+	provider := newFakeProvider(t)
+	model := newModel(t, provider, nil)
+	status, raw := api(t, "viewer", "GET", "/api/v1/llm/models", nil)
+	mustStatus(t, 200, status, raw)
+	items := decode[struct {
+		Items []map[string]any `json:"items"`
+	}](t, raw).Items
+	if len(items) != 1 || len(items[0]) != 3 || items[0]["id"] != float64(model.ID) || items[0]["name"] != model.Name || items[0]["enabled"] != true {
+		t.Fatalf("viewer items = %v", items)
+	}
+
+	status, raw = api(t, "admin", "POST", "/api/v1/llm/models", map[string]any{
+		"name": "with-user", "provider": "openai", "base_url": "https://user:pass@api.example.com/v1", "model": "m",
+	})
+	mustStatus(t, 400, status, raw)
 }

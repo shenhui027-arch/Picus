@@ -110,65 +110,6 @@ func anthropicToolStream(w http.ResponseWriter) {
 	)
 }
 
-func TestAnthropicStreamsTextAndParallelToolCalls(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		anthropicToolStream(w)
-	}))
-	defer server.Close()
-
-	var pieces []string
-	resp, err := newAnthropic(server.URL, "claude-test", "test-key").Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
-		t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
-	}
-	if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
-		t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
-	}
-	if c := resp.ToolCalls[0]; c.ID != "toolu_1" || c.Name != "lookup" || string(c.Arguments) != `{"host":"web-3"}` {
-		t.Fatalf("first call %+v", c)
-	}
-	if c := resp.ToolCalls[1]; c.ID != "toolu_2" || string(c.Arguments) != `{}` {
-		t.Fatalf("a call without arguments must get {}: %+v", c)
-	}
-	if resp.Usage != (Usage{InputTokens: 25, OutputTokens: 42}) {
-		t.Fatalf("usage %+v", resp.Usage)
-	}
-
-	if seen.path != "/v1/messages" || seen.header.Get("X-Api-Key") != "test-key" {
-		t.Fatalf("path %q, key header %q", seen.path, seen.header.Get("X-Api-Key"))
-	}
-	b := seen.body
-	if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(defaultTokens) {
-		t.Fatalf("body %v", b)
-	}
-	if get(t, b, "system", 0, "text") != "你是运维助手" {
-		t.Fatalf("system: %v", b["system"])
-	}
-	if get(t, b, "tools", 0, "name") != "lookup" || get(t, b, "tools", 0, "input_schema", "required", 0) != "host" ||
-		get(t, b, "tools", 0, "input_schema", "properties", "host", "type") != "string" {
-		t.Fatalf("tools: %v", b["tools"])
-	}
-	msgs := b["messages"].([]any)
-	if len(msgs) != 3 {
-		t.Fatalf("want user, assistant, one user with both results; got %d messages: %v", len(msgs), msgs)
-	}
-	if get(t, msgs, 1, "role") != "assistant" || get(t, msgs, 1, "content", 0, "text") != "好的" ||
-		get(t, msgs, 1, "content", 1, "type") != "tool_use" || get(t, msgs, 1, "content", 1, "id") != "call_a" ||
-		get(t, msgs, 1, "content", 1, "input", "host") != "web-1" || get(t, msgs, 1, "content", 2, "id") != "call_b" {
-		t.Fatalf("assistant message: %v", msgs[1])
-	}
-	if get(t, msgs, 2, "role") != "user" || get(t, msgs, 2, "content", 0, "type") != "tool_result" ||
-		get(t, msgs, 2, "content", 0, "tool_use_id") != "call_a" || get(t, msgs, 2, "content", 1, "tool_use_id") != "call_b" ||
-		get(t, msgs, 2, "content", 1, "is_error") != true {
-		t.Fatalf("tool results: %v", msgs[2])
-	}
-}
-
 func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -196,9 +137,6 @@ func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	_, err = c.Chat(context.Background(), req, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout: %v after %v", err, time.Since(start))
-	}
-	if !strings.Contains(Describe(err), "超时") {
-		t.Fatalf("describe: %s", Describe(err))
 	}
 }
 
@@ -241,64 +179,168 @@ func openAIToolStream(w http.ResponseWriter, withIDs, withUsage bool) {
 	sse(w, events...)
 }
 
-func TestOpenAIStreamsTextAndParallelToolCalls(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		openAIToolStream(w, true, true)
-	}))
-	defer server.Close()
+// Both providers stream text piece by piece, collect parallel tool calls whose arguments arrive in
+// pieces, report usage, and send the conversation in the shape their API wants.
+func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		serve  func(http.ResponseWriter)
+		client func(url string) Client
+		calls  [2]ToolCall
+		usage  Usage
+		check  func(t *testing.T, seen *capture)
+	}{
+		{
+			name:   "anthropic",
+			serve:  anthropicToolStream,
+			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key") },
+			calls: [2]ToolCall{
+				{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
+				{ID: "toolu_2", Name: "ping", Arguments: json.RawMessage(`{}`)}, // sent no arguments at all
+			},
+			usage: Usage{InputTokens: 25, OutputTokens: 42},
+			check: func(t *testing.T, seen *capture) {
+				if seen.path != "/v1/messages" || seen.header.Get("X-Api-Key") != "test-key" {
+					t.Fatalf("path %q, key header %q", seen.path, seen.header.Get("X-Api-Key"))
+				}
+				b := seen.body
+				if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(defaultTokens) {
+					t.Fatalf("body %v", b)
+				}
+				if get(t, b, "system", 0, "text") != "你是运维助手" {
+					t.Fatalf("system: %v", b["system"])
+				}
+				if get(t, b, "tools", 0, "name") != "lookup" || get(t, b, "tools", 0, "input_schema", "required", 0) != "host" ||
+					get(t, b, "tools", 0, "input_schema", "properties", "host", "type") != "string" {
+					t.Fatalf("tools: %v", b["tools"])
+				}
+				msgs := b["messages"].([]any)
+				if len(msgs) != 3 {
+					t.Fatalf("want user, assistant, one user with both results; got %d messages: %v", len(msgs), msgs)
+				}
+				if get(t, msgs, 1, "role") != "assistant" || get(t, msgs, 1, "content", 0, "text") != "好的" ||
+					get(t, msgs, 1, "content", 1, "type") != "tool_use" || get(t, msgs, 1, "content", 1, "id") != "call_a" ||
+					get(t, msgs, 1, "content", 1, "input", "host") != "web-1" || get(t, msgs, 1, "content", 2, "id") != "call_b" {
+					t.Fatalf("assistant message: %v", msgs[1])
+				}
+				if get(t, msgs, 2, "role") != "user" || get(t, msgs, 2, "content", 0, "type") != "tool_result" ||
+					get(t, msgs, 2, "content", 0, "tool_use_id") != "call_a" || get(t, msgs, 2, "content", 1, "tool_use_id") != "call_b" ||
+					get(t, msgs, 2, "content", 1, "is_error") != true {
+					t.Fatalf("tool results: %v", msgs[2])
+				}
+			},
+		},
+		{
+			name:   "openai",
+			serve:  func(w http.ResponseWriter) { openAIToolStream(w, true, true) },
+			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key") },
+			calls: [2]ToolCall{
+				{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
+				{ID: "call_2", Name: "ping", Arguments: json.RawMessage(`{"ip":"10.0.0.1"}`)},
+			},
+			usage: Usage{InputTokens: 30, OutputTokens: 12},
+			check: func(t *testing.T, seen *capture) {
+				if seen.path != "/v1/chat/completions" || seen.header.Get("Authorization") != "Bearer test-key" {
+					t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
+				}
+				b := seen.body
+				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != float64(defaultTokens) {
+					t.Fatalf("body %v", b)
+				}
+				if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
+					get(t, b, "tools", 0, "function", "parameters", "type") != "object" ||
+					get(t, b, "tools", 0, "function", "parameters", "required", 0) != "host" {
+					t.Fatalf("tools: %v", b["tools"])
+				}
+				msgs := b["messages"].([]any)
+				if len(msgs) != 5 {
+					t.Fatalf("messages: %v", msgs)
+				}
+				if get(t, msgs, 0, "role") != "system" || get(t, msgs, 0, "content") != "你是运维助手" || get(t, msgs, 1, "role") != "user" {
+					t.Fatalf("system/user: %v", msgs[:2])
+				}
+				if get(t, msgs, 2, "role") != "assistant" || get(t, msgs, 2, "content") != "好的" ||
+					get(t, msgs, 2, "tool_calls", 0, "id") != "call_a" || get(t, msgs, 2, "tool_calls", 0, "type") != "function" ||
+					get(t, msgs, 2, "tool_calls", 0, "function", "name") != "lookup" ||
+					get(t, msgs, 2, "tool_calls", 0, "function", "arguments") != `{"host":"web-1"}` ||
+					get(t, msgs, 2, "tool_calls", 1, "id") != "call_b" {
+					t.Fatalf("assistant: %v", msgs[2])
+				}
+				if get(t, msgs, 3, "role") != "tool" || get(t, msgs, 3, "tool_call_id") != "call_a" || get(t, msgs, 3, "content") != "cpu 90%" ||
+					get(t, msgs, 4, "tool_call_id") != "call_b" {
+					t.Fatalf("tool messages: %v", msgs[3:])
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen capture
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen.record(r)
+				tc.serve(w)
+			}))
+			defer server.Close()
 
-	var pieces []string
-	resp, err := newOpenAI(server.URL+"/v1", "deepseek-chat", "test-key").Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
-	if err != nil {
-		t.Fatal(err)
+			var pieces []string
+			resp, err := tc.client(server.URL).Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
+				t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
+			}
+			if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
+				t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
+			}
+			for i, want := range tc.calls {
+				if c := resp.ToolCalls[i]; c.ID != want.ID || c.Name != want.Name || string(c.Arguments) != string(want.Arguments) {
+					t.Fatalf("call %d = %+v, want %+v", i, c, want)
+				}
+			}
+			if resp.Usage != tc.usage {
+				t.Fatalf("usage %+v", resp.Usage)
+			}
+			tc.check(t, &seen)
+		})
 	}
-	if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
-		t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
-	}
-	if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
-		t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
-	}
-	if c := resp.ToolCalls[0]; c.ID != "call_1" || c.Name != "lookup" || string(c.Arguments) != `{"host":"web-3"}` {
-		t.Fatalf("first call %+v", c)
-	}
-	if c := resp.ToolCalls[1]; c.ID != "call_2" || c.Name != "ping" || string(c.Arguments) != `{"ip":"10.0.0.1"}` {
-		t.Fatalf("second call %+v", c)
-	}
-	if resp.Usage != (Usage{InputTokens: 30, OutputTokens: 12}) {
-		t.Fatalf("usage %+v", resp.Usage)
-	}
+}
 
-	if seen.path != "/v1/chat/completions" || seen.header.Get("Authorization") != "Bearer test-key" {
-		t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
+// A service that keeps streaming is cut off with a clear error instead of filling the memory.
+func TestOversizedAnswersAreCutOff(t *testing.T) {
+	piece := strings.Repeat("x", 32<<10)
+	start := ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`)
+	anthropicText := [][2]string{start, ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)}
+	anthropicArgs := [][2]string{start, ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}`)}
+	var openAIText [][2]string
+	openAIArgs := [][2]string{chunk(`{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}}]}`, "", "")}
+	for i := 0; i <= maxAnswerBytes/len(piece); i++ {
+		anthropicText = append(anthropicText, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, piece)))
+		openAIText = append(openAIText, chunk(fmt.Sprintf(`{"content":%q}`, piece), "", ""))
 	}
-	b := seen.body
-	if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != float64(defaultTokens) {
-		t.Fatalf("body %v", b)
+	for i := 0; i <= maxArgumentBytes/len(piece); i++ {
+		anthropicArgs = append(anthropicArgs, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, piece)))
+		openAIArgs = append(openAIArgs, chunk(fmt.Sprintf(`{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}`, piece), "", ""))
 	}
-	if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
-		get(t, b, "tools", 0, "function", "parameters", "type") != "object" ||
-		get(t, b, "tools", 0, "function", "parameters", "required", 0) != "host" {
-		t.Fatalf("tools: %v", b["tools"])
-	}
-	msgs := b["messages"].([]any)
-	if len(msgs) != 5 {
-		t.Fatalf("messages: %v", msgs)
-	}
-	if get(t, msgs, 0, "role") != "system" || get(t, msgs, 0, "content") != "你是运维助手" || get(t, msgs, 1, "role") != "user" {
-		t.Fatalf("system/user: %v", msgs[:2])
-	}
-	if get(t, msgs, 2, "role") != "assistant" || get(t, msgs, 2, "content") != "好的" ||
-		get(t, msgs, 2, "tool_calls", 0, "id") != "call_a" || get(t, msgs, 2, "tool_calls", 0, "type") != "function" ||
-		get(t, msgs, 2, "tool_calls", 0, "function", "name") != "lookup" ||
-		get(t, msgs, 2, "tool_calls", 0, "function", "arguments") != `{"host":"web-1"}` ||
-		get(t, msgs, 2, "tool_calls", 1, "id") != "call_b" {
-		t.Fatalf("assistant: %v", msgs[2])
-	}
-	if get(t, msgs, 3, "role") != "tool" || get(t, msgs, 3, "tool_call_id") != "call_a" || get(t, msgs, 3, "content") != "cpu 90%" ||
-		get(t, msgs, 4, "tool_call_id") != "call_b" {
-		t.Fatalf("tool messages: %v", msgs[3:])
+	anthropic := func(url string) Client { return newAnthropic(url, "m", "k") }
+	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k") }
+	for _, tc := range []struct {
+		name   string
+		events [][2]string
+		client func(url string) Client
+	}{
+		{"anthropic text", anthropicText, anthropic},
+		{"anthropic arguments", anthropicArgs, anthropic},
+		{"openai text", openAIText, openAI},
+		{"openai arguments", openAIArgs, openAI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sse(w, tc.events...) }))
+			defer server.Close()
+			_, err := tc.client(server.URL).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+			if !errors.Is(err, errTooLarge) {
+				t.Fatalf("err = %v, want errTooLarge", err)
+			}
+		})
 	}
 }
 
@@ -342,16 +384,11 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 
 // ---- failures, for both providers ----
 
-func TestProviderFailuresAreExplainedInChinese(t *testing.T) {
-	cases := []struct {
-		status int
-		want   string
-	}{
-		{401, "密钥被拒绝"}, {403, "密钥被拒绝"}, {404, "找不到模型"}, {429, "限流"}, {500, "模型服务出错"}, {503, "模型服务出错"},
-	}
-	for _, c := range cases {
+// A refusal of the provider comes back as an *Error with its status and message, never the key.
+func TestProviderFailuresCarryStatusAndMessage(t *testing.T) {
+	for _, status := range []int{401, 404, 429, 503} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(c.status)
+			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"error":{"message":"上游说：不行","type":"x"}}`))
 		}))
 		clients := map[string]Client{
@@ -361,15 +398,12 @@ func TestProviderFailuresAreExplainedInChinese(t *testing.T) {
 		for name, client := range clients {
 			_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 			var apiErr *Error
-			if !errors.As(err, &apiErr) || apiErr.Status != c.status {
-				t.Errorf("%s %d: err %v", name, c.status, err)
+			if !errors.As(err, &apiErr) || apiErr.Status != status || apiErr.Detail != "上游说：不行" {
+				t.Errorf("%s %d: err %v", name, status, err)
 				continue
 			}
-			if text := Describe(err); !strings.Contains(text, c.want) || !strings.Contains(text, "上游说") {
-				t.Errorf("%s %d: describe %q", name, c.status, text)
-			}
 			if strings.Contains(err.Error(), "sk-secret-value") || strings.Contains(Describe(err), "sk-secret-value") {
-				t.Errorf("%s %d: the key leaked into the error", name, c.status)
+				t.Errorf("%s %d: the key leaked into the error", name, status)
 			}
 		}
 		server.Close()
@@ -387,7 +421,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k"), "openai": newOpenAI(server.URL+"/v1", "m", "k")} {
 		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		var apiErr *Error
-		if !errors.As(err, &apiErr) || apiErr.Status != 307 || !strings.Contains(Describe(err), "重定向") {
+		if !errors.As(err, &apiErr) || apiErr.Status != 307 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

@@ -1,6 +1,7 @@
 import { formatTime, useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
-import { Steps } from './StepRow';
+import { Button } from '../../ui';
+import { Steps, type LoadStep } from './StepRow';
 import type { Message } from './types';
 
 function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
@@ -12,12 +13,12 @@ function UserMessage({ message, timezone }: { message: Message; timezone: string
   );
 }
 
-function AssistantMessage({ message, timezone, live, notices }: { message: Message; timezone: string | undefined; live: boolean; notices: string[] }) {
+function AssistantMessage({ message, timezone, live, notices, loadStep }: { message: Message; timezone: string | undefined; live: boolean; notices: string[]; loadStep: LoadStep }) {
   const steps = message.steps ?? [];
   const hasText = steps.some(step => step.kind === 'model' && step.text.trim() !== '');
   return (
     <div className="flex flex-col gap-3">
-      {steps.length > 0 ? <Steps steps={steps} parent={null} /> : message.content !== '' && message.status !== 'streaming' && <MarkdownView body={message.content} />}
+      {steps.length > 0 ? <Steps steps={steps} parent={null} loadStep={loadStep} /> : message.content !== '' && message.status !== 'streaming' && <MarkdownView body={message.content} />}
       {live && message.status === 'streaming' && !hasText && steps.length === 0 && <p role="status" className="m-0 text-[13px] text-dim">正在思考…</p>}
       {notices.map((notice, index) => (
         <p key={index} className="m-0 text-xs text-dim">{notice}</p>
@@ -43,15 +44,34 @@ function AssistantMessage({ message, timezone, live, notices }: { message: Messa
 }
 
 /** The conversation, oldest first. `liveId` is the assistant message still being streamed, if any. */
-export function MessageList({ messages, liveId, notices }: { messages: Message[]; liveId: number | null; notices: string[] }) {
+export function MessageList({
+  messages,
+  liveId,
+  notices,
+  loadStep,
+  earlier,
+}: {
+  messages: Message[];
+  liveId: number | null;
+  notices: string[];
+  loadStep: LoadStep;
+  /** Given when older messages exist: shows the button at the top. */
+  earlier?: { loading: boolean; error: string | null; onLoad: () => void };
+}) {
   const timezone = useTimezone();
   return (
     <div className="flex flex-col gap-4">
+      {earlier && (
+        <div className="flex flex-col items-center gap-1">
+          <Button size="sm" disabled={earlier.loading} onClick={earlier.onLoad}>{earlier.loading ? '正在加载…' : '加载更早的消息'}</Button>
+          {earlier.error && <p role="alert" className="m-0 text-xs text-bad">加载失败：{earlier.error}</p>}
+        </div>
+      )}
       {messages.map(message =>
         message.role === 'user' ? (
           <UserMessage key={message.id} message={message} timezone={timezone} />
         ) : (
-          <AssistantMessage key={message.id} message={message} timezone={timezone} live={message.id === liveId} notices={message.id === liveId ? notices : []} />
+          <AssistantMessage key={message.id} message={message} timezone={timezone} live={message.id === liveId} notices={message.id === liveId ? notices : []} loadStep={loadStep} />
         ),
       )}
     </div>

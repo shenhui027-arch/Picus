@@ -11,7 +11,7 @@ export interface Step {
   /** Model steps: the text of that turn. */
   text: string;
   summary: string;
-  /** What the model was given (already cut to the limit). */
+  /** What the model was given (already cut to the limit). Empty in lists and streams: fetch the step for it. */
   result: string;
   truncated: boolean;
   status: 'running' | 'ok' | 'error' | 'denied' | string;

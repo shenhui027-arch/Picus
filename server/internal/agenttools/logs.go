@@ -15,7 +15,6 @@ import (
 
 const (
 	defaultLogLimit = 50
-	maxLogLimit     = 200
 	maxLogLineRunes = 500
 )
 
@@ -59,15 +58,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		return agent.ToolResult{}, err
 	}
 	query := strings.TrimSpace(a.Query)
-	if query == "" {
-		return agent.ToolResult{}, userError("query 不能为空")
-	}
 	limit := defaultLogLimit
 	if a.Limit != nil {
 		limit = *a.Limit
-	}
-	if limit < 1 || limit > maxLogLimit {
-		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxLogLimit)
 	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
@@ -83,6 +76,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			Service string            `json:"service"`
 			Labels  map[string]string `json:"labels"`
 		} `json:"items"`
+		Limit int `json:"limit"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/logs/query", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -105,12 +99,12 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		Lines        []line         `json:"lines"`
 		Note         string         `json:"note,omitempty"`
 		LinesClipped int            `json:"lines_clipped,omitempty"`
-	}{Query: query, Window: win.out(), Limit: limit, Returned: len(resp.Items), Lines: []line{}}
+	}{Query: query, Window: win.out(), Limit: resp.Limit, Returned: len(resp.Items), Lines: []line{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
 		return result(out, "没有匹配的日志")
 	}
-	out.MayHaveMore = len(resp.Items) >= limit
+	out.MayHaveMore = len(resp.Items) >= resp.Limit
 	out.LevelCounts = map[string]int{}
 	for _, item := range resp.Items {
 		level := item.Level

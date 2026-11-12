@@ -376,7 +376,7 @@ func TestStreamedReplyIsStoredAndReplayed(t *testing.T) {
 		t.Fatalf("replayed message = %+v", got)
 	}
 	step := findTool(*got.Steps)
-	if step == nil || step.Summary != "3 台主机" || !strings.Contains(string(step.Arguments), `"q"`) || !strings.Contains(step.Result, "hosts") {
+	if step == nil || step.Summary != "3 台主机" || !strings.Contains(string(step.Arguments), `"q"`) || step.Result != "" {
 		t.Fatalf("replayed tool step = %+v", step)
 	}
 }
@@ -686,5 +686,141 @@ func TestMarkInterruptedFreesTheConversationAtOnce(t *testing.T) {
 	}
 	if reply := donePayload(t, chat(t, "alice", conv.ID, "again", nil)); reply.Status != statusComplete {
 		t.Fatalf("reply after restart = %+v", reply)
+	}
+}
+
+// waitIdle waits until no reply is being generated, so a test does not leave a handler running.
+func waitIdle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		testModule.replies.mu.Lock()
+		total := testModule.replies.total
+		testModule.replies.mu.Unlock()
+		if total == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("replies are still being generated")
+}
+
+func TestRunIsLinkedWhileStreamingAndGoesWithTheConversation(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Hang()))
+	conv := newConversation(t, "alice")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer waitIdle(t)
+	defer cancel()
+	response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "hi"})
+	defer response.Body.Close()
+	e, ok := reader.next()
+	if !ok || e.Name != "start" {
+		t.Fatalf("first event = %+v", e)
+	}
+	reply := decode[struct {
+		AssistantMessage Message `json:"assistant_message"`
+	}](t, e.Data).AssistantMessage
+
+	// The run is linked to the reply while the model is still answering.
+	var runID *int64
+	for deadline := time.Now().Add(5 * time.Second); runID == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the streaming reply has no run_id")
+		}
+		if err := testPool.QueryRow(context.Background(), `SELECT run_id FROM assistant_messages WHERE id = $1`, reply.ID).Scan(&runID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, raw := api(t, "alice", "DELETE", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil); status != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", status, raw)
+	}
+	var runs int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE id = $1`, *runID).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 {
+		t.Fatal("deleting the conversation mid-stream left its run behind")
+	}
+}
+
+func TestTooManyRepliesAtOnce(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return llmtest.Hang() }))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer waitIdle(t)
+	defer cancel()
+	for i := 0; i < maxRepliesPerUser; i++ {
+		conv := newConversation(t, "alice")
+		response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "q"})
+		defer response.Body.Close()
+		if e, ok := reader.next(); !ok || e.Name != "start" {
+			t.Fatalf("reply %d: first event = %+v", i, e)
+		}
+	}
+	conv := newConversation(t, "alice")
+	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "third"})
+	if status != http.StatusTooManyRequests || decode[map[string]string](t, raw)["code"] != "too_many" {
+		t.Fatalf("third reply: %d %s", status, raw)
+	}
+	if _, messages := detail(t, "alice", conv.ID); len(messages) != 0 {
+		t.Fatalf("a refused send stored messages: %+v", messages)
+	}
+}
+
+func TestDetailPagesAndStepResultsOnDemand(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Tools(llmtest.Call("c1", "query_devices", nil)), llmtest.Text("三台")))
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "第一问", nil)
+	for i := 0; i < 3; i++ {
+		if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, 'user', $2)`,
+			conv.ID, fmt.Sprintf("追问 %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type page struct {
+		Messages []Message `json:"messages"`
+		HasMore  bool      `json:"has_more"`
+	}
+	get := func(query string) page {
+		t.Helper()
+		status, raw := api(t, "alice", "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d%s", conv.ID, query), nil)
+		if status != http.StatusOK {
+			t.Fatalf("detail%s: %d %s", query, status, raw)
+		}
+		return decode[page](t, raw)
+	}
+	newest := get("?limit=2")
+	if len(newest.Messages) != 2 || !newest.HasMore || newest.Messages[0].Content != "追问 1" || newest.Messages[1].Content != "追问 2" {
+		t.Fatalf("newest page = %+v", newest)
+	}
+	older := get(fmt.Sprintf("?limit=2&before=%d", newest.Messages[0].ID))
+	if len(older.Messages) != 2 || !older.HasMore || older.Messages[0].Role != "assistant" || older.Messages[1].Content != "追问 0" {
+		t.Fatalf("older page = %+v", older)
+	}
+	if oldest := get(fmt.Sprintf("?limit=2&before=%d", older.Messages[0].ID)); len(oldest.Messages) != 1 || oldest.HasMore || oldest.Messages[0].Content != "第一问" {
+		t.Fatalf("oldest page = %+v", oldest)
+	}
+
+	var stepID int64
+	for _, s := range *older.Messages[0].Steps {
+		if s.Result != "" {
+			t.Fatalf("a listed step carries its result: %+v", s)
+		}
+		if s.Kind == agent.StepTool {
+			stepID = s.ID
+		}
+	}
+	path := fmt.Sprintf("/api/v1/assistant/steps/%d", stepID)
+	status, raw := api(t, "alice", "GET", path, nil)
+	full := decode[struct {
+		Step agent.Step `json:"step"`
+	}](t, raw).Step
+	if status != http.StatusOK || full.ID != stepID || !strings.Contains(full.Result, "hosts") {
+		t.Fatalf("step: %d %s", status, raw)
+	}
+	if status, _ := api(t, "bob", "GET", path, nil); status != http.StatusNotFound {
+		t.Fatalf("bob reads alice's step: %d", status)
 	}
 }

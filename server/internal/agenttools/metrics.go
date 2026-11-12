@@ -29,8 +29,7 @@ const promqlSchema = `{
     "instant": {"type": "boolean", "description": "true 表示只取某一时刻的值（默认取现在，可用 end 指定时刻）；省略或 false 表示取一段时间内的变化。"},
     "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "范围查询：往前看多少分钟，默认 60。与 start 二选一。"},
     "start": {"type": "string", "description": "范围查询的开始时间，RFC3339，例如 2026-11-13T02:00:00+08:00。"},
-    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在；即时查询时是取值的时刻。"},
-    "step_seconds": {"type": "integer", "minimum": 1, "description": "范围查询的采样间隔（秒），默认按时间跨度自动选择，通常不用填。"}
+    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在；即时查询时是取值的时刻。"}
   },
   "required": ["query"]
 }`
@@ -47,9 +46,8 @@ func (t *toolset) queryPromQL() agent.Tool {
 
 type promqlArgs struct {
 	timeArgs
-	Query       string `json:"query"`
-	Instant     bool   `json:"instant"`
-	StepSeconds *int   `json:"step_seconds"`
+	Query   string `json:"query"`
+	Instant bool   `json:"instant"`
 }
 
 func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -58,14 +56,8 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 		return agent.ToolResult{}, err
 	}
 	query := strings.TrimSpace(a.Query)
-	if query == "" {
-		return agent.ToolResult{}, userError("query 不能为空")
-	}
 	if a.Instant {
 		return t.promInstant(ctx, user, query, a)
-	}
-	if a.StepSeconds != nil && *a.StepSeconds < 1 {
-		return agent.ToolResult{}, userError("step_seconds 需要是正整数")
 	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
@@ -73,9 +65,6 @@ func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMes
 	}
 	q := url.Values{"query": {query}}
 	win.values(q)
-	if a.StepSeconds != nil {
-		q.Set("step", strconv.Itoa(*a.StepSeconds))
-	}
 	var resp struct {
 		Items []struct {
 			Labels map[string]string `json:"labels"`
@@ -182,8 +171,8 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64)
 }
 
 func (t *toolset) promInstant(ctx context.Context, user auth.User, query string, a promqlArgs) (agent.ToolResult, error) {
-	if a.LookbackMinutes != nil || a.Start != "" || a.StepSeconds != nil {
-		return agent.ToolResult{}, userError("instant=true 只在一个时刻取值，不需要 lookback_minutes、start、step_seconds；要看一段时间的变化请去掉 instant")
+	if a.LookbackMinutes != nil || a.Start != "" {
+		return agent.ToolResult{}, userError("instant=true 只在一个时刻取值，不需要 lookback_minutes、start；要看一段时间的变化请去掉 instant")
 	}
 	at := t.now()
 	if a.End != "" {

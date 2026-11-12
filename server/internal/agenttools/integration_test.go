@@ -115,8 +115,8 @@ func TestTelemetryModuleIsReachableInProcess(t *testing.T) {
 		_, err := toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"broken("}`))
 		wantUserError(t, err, "查询语句有误：parse error")
 
-		_, err = toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"up","lookback_minutes":44640,"step_seconds":1}`))
-		wantUserError(t, err, "step 太小")
+		_, err = toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"up","lookback_minutes":50000}`))
+		wantUserError(t, err, "时间范围不能超过 31 天")
 
 		_, err = toolNamed(t, tools, "query_traces").Run(ctx, viewer, json.RawMessage(`{}`))
 		wantUserError(t, err, "没有配置 Tempo 的地址")

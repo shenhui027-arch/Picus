@@ -81,10 +81,38 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 	httpapi.WriteJSON(w, http.StatusCreated, c)
 }
 
+// Paging of the messages of a conversation.
+const (
+	defaultMessagePage = 30
+	maxMessagePage     = 100
+)
+
+// detail answers one page of messages, the newest first by default and older ones with before
+// (a message id); the page itself is in time order, and has_more says whether older ones remain.
+// The steps of the messages come without their result text: GET /steps/{id} gives one in full.
 func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
 	if !ok {
 		return
+	}
+	query := r.URL.Query()
+	var before int64
+	if query.Has("before") {
+		value, err := strconv.ParseInt(query.Get("before"), 10, 64)
+		if err != nil || value <= 0 {
+			httpapi.WriteError(w, http.StatusBadRequest, "before 必须是消息 id")
+			return
+		}
+		before = value
+	}
+	limit := defaultMessagePage
+	if query.Has("limit") {
+		value, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || value < 1 || value > maxMessagePage {
+			httpapi.WriteError(w, http.StatusBadRequest, "limit 必须在 1 到 100 之间")
+			return
+		}
+		limit = value
 	}
 	ctx := r.Context()
 	c, err := conversation(ctx, m.pool, user.ID, id)
@@ -94,38 +122,95 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if err := expireStale(ctx, m.pool, id); m.failed(w, r, err) {
 		return
 	}
-	items, err := messages(ctx, m.pool, id)
+	rows, err := m.pool.Query(ctx, `SELECT `+messageColumns+` FROM assistant_messages
+		WHERE conversation_id = $1 AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`, id, before, limit+1)
 	if m.failed(w, r, err) {
 		return
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		return scanMessage(row)
+	})
+	if m.failed(w, r, err) {
+		return
+	}
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
 	}
 	if items == nil {
 		items = []Message{}
 	}
-	for i := range items {
-		if err := m.attachSteps(ctx, &items[i]); m.failed(w, r, err) {
-			return
-		}
+	if err := m.attachSteps(ctx, items); m.failed(w, r, err) {
+		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore})
 }
 
-// attachSteps gives an assistant message the steps of its run (an empty list when it has none).
-func (m *Module) attachSteps(ctx context.Context, msg *Message) error {
-	if msg.Role != "assistant" {
-		return nil
+// attachSteps gives every assistant message the steps of its run, without their result text (an
+// empty list when it has none). The steps of all the messages are read in one query.
+func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
+	var runIDs []int64
+	for _, msg := range msgs {
+		if msg.Role == "assistant" && msg.RunID != nil {
+			runIDs = append(runIDs, *msg.RunID)
+		}
 	}
-	steps := []agent.Step{}
-	if msg.RunID != nil {
-		found, err := m.runner.Steps(ctx, *msg.RunID)
+	byRun := map[int64][]agent.Step{}
+	if len(runIDs) > 0 {
+		found, err := m.runner.Summaries(ctx, runIDs)
 		if err != nil {
-			return fmt.Errorf("load steps of run %d: %w", *msg.RunID, err)
+			return fmt.Errorf("load steps of replies: %w", err)
 		}
-		if found != nil {
-			steps = found
+		for _, step := range found {
+			byRun[step.RunID] = append(byRun[step.RunID], step)
 		}
 	}
-	msg.Steps = &steps
+	for i := range msgs {
+		if msgs[i].Role != "assistant" {
+			continue
+		}
+		steps := []agent.Step{}
+		if msgs[i].RunID != nil {
+			steps = append(steps, byRun[*msgs[i].RunID]...)
+		}
+		msgs[i].Steps = &steps
+	}
 	return nil
+}
+
+// step answers one step with its result, when it belongs to a conversation of this user.
+func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	ctx := r.Context()
+	step, err := m.runner.Step(ctx, id)
+	if errors.Is(err, agent.ErrNoStep) {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	var owned bool
+	err = m.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM assistant_messages m JOIN assistant_conversations c ON c.id = m.conversation_id
+		WHERE m.run_id = $1 AND c.user_id = $2)`, step.RunID, user.ID).Scan(&owned)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if !owned {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": step})
 }
 
 func (m *Module) rename(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -190,11 +275,7 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 
 func (m *Module) deleteIn(ctx context.Context, tx pgx.Tx, user auth.User, id int64) error {
 	// The row lock keeps a concurrent send from adding messages while the runs are collected.
-	var owned int64
-	if err := tx.QueryRow(ctx, `SELECT id FROM assistant_conversations WHERE id = $1 AND user_id = $2 FOR UPDATE`, id, user.ID).Scan(&owned); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errNotFound
-		}
+	if err := lockOwned(ctx, tx, user.ID, id); err != nil {
 		return err
 	}
 	rows, err := tx.Query(ctx, `SELECT run_id FROM assistant_messages WHERE conversation_id = $1 AND run_id IS NOT NULL`, id)
