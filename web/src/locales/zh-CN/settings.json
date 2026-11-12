@@ -4,6 +4,7 @@
   "sections": {
     "account": "账号",
     "about": "关于",
+    "investigation": "自动调查",
     "models": "模型",
     "edge": "Edge 代理",
     "channels": "通知渠道"

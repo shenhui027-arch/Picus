@@ -1,0 +1,351 @@
+package investigate
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"picus/internal/agent"
+)
+
+// Report statuses.
+const (
+	StatusQueued        = "queued"
+	StatusInvestigating = "investigating"
+	StatusPending       = "pending"
+	StatusConfirmed     = "confirmed"
+	StatusRejected      = "rejected"
+	StatusInconclusive  = "inconclusive"
+	StatusFailed        = "failed"
+	StatusSkipped       = "skipped"
+)
+
+// Report is one investigation of an incident, as the API returns it.
+type Report struct {
+	ID             int64      `json:"id"`
+	IncidentID     int64      `json:"incident_id"`
+	Trigger        string     `json:"trigger"`
+	RequestedBy    string     `json:"requested_by"`
+	Status         string     `json:"status"`
+	ReasonCode     string     `json:"reason_code"`
+	Reason         string     `json:"reason"`
+	ModelName      string     `json:"model_name"`
+	RunID          *int64     `json:"run_id"`
+	RootCause      string     `json:"root_cause"`
+	Object         string     `json:"object"`
+	WindowStart    *time.Time `json:"window_start"`
+	WindowEnd      *time.Time `json:"window_end"`
+	Evidence       []Evidence `json:"evidence"`
+	Gaps           []string   `json:"gaps"`
+	Actions        []Action   `json:"actions"`
+	ToolCalls      int        `json:"tool_calls"`
+	DurationMS     int64      `json:"duration_ms"`
+	CreatedAt      time.Time  `json:"created_at"`
+	StartedAt      *time.Time `json:"started_at"`
+	FinishedAt     *time.Time `json:"finished_at"`
+	ReviewedByName string     `json:"reviewed_by_name"`
+	ReviewedAt     *time.Time `json:"reviewed_at"`
+	ReviewNote     string     `json:"review_note"`
+}
+
+// Evidence is one fact backed by one successful tool call of the run.
+type Evidence struct {
+	Ref     string `json:"ref"`
+	StepID  int64  `json:"step_id"`
+	Tool    string `json:"tool"`
+	Finding string `json:"finding"`
+}
+
+// Action is a suggested next step. Nothing is ever carried out by the investigation itself.
+type Action struct {
+	Kind    string `json:"kind"` // readonly | approval | ticket
+	Title   string `json:"title"`
+	Command string `json:"command"`
+}
+
+const (
+	conclusionRootCause    = "root_cause"
+	conclusionInconclusive = "inconclusive"
+
+	maxEvidence = 20
+	maxGaps     = 10
+	maxActions  = 8
+
+	maxRootCause = 300
+	maxObject    = 200
+	maxFinding   = 500
+	maxGap       = 300
+	maxTitle     = 200
+	maxCommand   = 1000
+)
+
+// submission is the arguments of submit_report.
+type submission struct {
+	Conclusion  string `json:"conclusion"`
+	RootCause   string `json:"root_cause"`
+	Object      string `json:"object"`
+	WindowStart string `json:"window_start"`
+	WindowEnd   string `json:"window_end"`
+	Evidence    []struct {
+		Ref     string `json:"ref"`
+		Finding string `json:"finding"`
+	} `json:"evidence"`
+	Gaps    []string `json:"gaps"`
+	Actions []Action `json:"actions"`
+}
+
+const submitName = "submit_report"
+
+const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
+- conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）。
+- root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。
+- object：涉及的对象（服务、主机、设备、数据库等）。
+- window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
+- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。
+- gaps：没查到、工具失败或没能确认的部分。
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
+
+var submitSchema = json.RawMessage(`{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["conclusion", "evidence", "gaps", "actions"],
+  "properties": {
+    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"]},
+    "root_cause": {"type": "string"},
+    "object": {"type": "string"},
+    "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
+    "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
+    "evidence": {"type": "array", "maxItems": 20, "items": {
+      "type": "object", "additionalProperties": false, "required": ["ref", "finding"],
+      "properties": {"ref": {"type": "string"}, "finding": {"type": "string"}}}},
+    "gaps": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
+    "actions": {"type": "array", "maxItems": 8, "items": {
+      "type": "object", "additionalProperties": false, "required": ["kind", "title"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"]},
+        "title": {"type": "string"},
+        "command": {"type": "string"}}}}
+  }
+}`)
+
+func submitTool() *agent.FinalTool {
+	return &agent.FinalTool{Name: submitName, Description: submitDescription, Schema: submitSchema, Check: check}
+}
+
+// citable maps the ref of every successful tool call of the run to its step.
+func citable(steps []agent.Step) (map[string]agent.Step, []string) {
+	byRef := map[string]agent.Step{}
+	var refs []string
+	for _, s := range steps {
+		if s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" {
+			byRef[s.Ref] = s
+			refs = append(refs, s.Ref)
+		}
+	}
+	return byRef, refs
+}
+
+// check is the Check of submit_report. Every problem found is listed, so the model can fix them
+// in one go; nothing is cut short silently, because a shortened finding could change its meaning.
+func check(args json.RawMessage, steps []agent.Step) error {
+	var in submission
+	dec := json.NewDecoder(bytes.NewReader(args))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&in); err != nil {
+		return fmt.Errorf("参数不符合要求（%s）", err.Error())
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errors.New("参数后面还有多余的内容")
+	}
+
+	var problems []string
+	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
+	tooLong := func(what, s string, limit int) {
+		if utf8.RuneCountInString(s) > limit {
+			bad("%s超过 %d 字，请精简", what, limit)
+		}
+	}
+
+	switch in.Conclusion {
+	case conclusionRootCause:
+		if strings.TrimSpace(in.RootCause) == "" {
+			bad("conclusion 为 root_cause 时 root_cause 不能为空")
+		}
+		if len(in.Evidence) == 0 {
+			bad("conclusion 为 root_cause 时至少要有一条依据")
+		}
+	case conclusionInconclusive:
+	default:
+		bad("conclusion 只能是 root_cause 或 inconclusive")
+	}
+	tooLong("root_cause ", in.RootCause, maxRootCause)
+	tooLong("object ", in.Object, maxObject)
+
+	start, okStart := parseWindow(in.WindowStart)
+	end, okEnd := parseWindow(in.WindowEnd)
+	if !okStart {
+		bad("window_start 不是 RFC3339 时间（应带时区，如 2026-11-13T10:05:00+08:00），不确定就留空串")
+	}
+	if !okEnd {
+		bad("window_end 不是 RFC3339 时间（应带时区，如 2026-11-13T10:05:00+08:00），不确定就留空串")
+	}
+	if start != nil && end != nil && start.After(*end) {
+		bad("window_start 晚于 window_end")
+	}
+
+	if len(in.Evidence) > maxEvidence {
+		bad("依据最多 %d 条", maxEvidence)
+	}
+	byRef, refs := citable(steps)
+	var unknown []string
+	for i, e := range in.Evidence {
+		if strings.TrimSpace(e.Finding) == "" {
+			bad("第 %d 条依据的 finding 为空", i+1)
+		}
+		tooLong(fmt.Sprintf("第 %d 条依据的 finding ", i+1), e.Finding, maxFinding)
+		if _, ok := byRef[e.Ref]; !ok {
+			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
+		}
+	}
+	if len(unknown) > 0 {
+		if len(refs) == 0 {
+			bad("还没有任何成功的工具调用，不能提交根因，请先取证或把 conclusion 设为 inconclusive")
+		} else {
+			bad("依据引用的 %s 不是本次运行里成功工具调用的引用号，可用的引用号：%s", strings.Join(unknown, "、"), strings.Join(refs, "、"))
+		}
+	}
+
+	if len(in.Gaps) > maxGaps {
+		bad("gaps 最多 %d 条", maxGaps)
+	}
+	for i, g := range in.Gaps {
+		tooLong(fmt.Sprintf("第 %d 条 gap ", i+1), g, maxGap)
+	}
+
+	if len(in.Actions) > maxActions {
+		bad("建议操作最多 %d 条", maxActions)
+	}
+	for i, a := range in.Actions {
+		if a.Kind != "readonly" && a.Kind != "approval" && a.Kind != "ticket" {
+			bad("第 %d 条建议操作的 kind 只能是 readonly、approval 或 ticket", i+1)
+		}
+		if strings.TrimSpace(a.Title) == "" {
+			bad("第 %d 条建议操作的 title 为空", i+1)
+		}
+		tooLong(fmt.Sprintf("第 %d 条建议操作的 title ", i+1), a.Title, maxTitle)
+		tooLong(fmt.Sprintf("第 %d 条建议操作的 command ", i+1), a.Command, maxCommand)
+	}
+
+	if len(problems) > 0 {
+		return errors.New(strings.Join(problems, "；"))
+	}
+	return nil
+}
+
+// parseWindow reads one end of the time window: an empty string is "not known".
+func parseWindow(s string) (*time.Time, bool) {
+	if strings.TrimSpace(s) == "" {
+		return nil, true
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil, false
+	}
+	return &t, true
+}
+
+// outcome is what a finished run makes of a report.
+type outcome struct {
+	status      string
+	reasonCode  string
+	reason      string
+	rootCause   string
+	object      string
+	windowStart *time.Time
+	windowEnd   *time.Time
+	evidence    []Evidence
+	gaps        []string
+	actions     []Action
+}
+
+const (
+	gapAfterLimit   = "调查在达到上限后提交，可能不完整"
+	gapToolsMissing = "有一组工具当时不可用"
+	noSummary       = "（这次调用没有摘要，展开看结果）"
+)
+
+// settle turns the result of a run into a report. Only a submission that passed check and says
+// root_cause becomes a candidate root cause; in every other case the report shows no root cause,
+// and its evidence is what the system itself saw succeed in the run, never text of the model.
+func settle(res agent.Result, steps []agent.Step) outcome {
+	switch {
+	case res.Status == agent.StatusFailed:
+		reason := res.Error
+		if reason == "" {
+			reason = "调查没有完成"
+		}
+		return outcome{status: StatusFailed, reasonCode: "run_failed", reason: reason, evidence: collected(steps)}
+	case res.Status == agent.StatusCancelled:
+		return outcome{status: StatusFailed, reasonCode: "cancelled", reason: "服务停止，调查中断，可以重新分析", evidence: collected(steps)}
+	case res.Final != nil:
+		return submitted(res, steps)
+	}
+	reasons := map[string]string{
+		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，所以没有给出根因",
+		agent.StopMaxSteps:      "达到模型轮数上限，模型没有提交结论",
+		agent.StopMaxToolCalls:  "达到工具调用次数上限，模型没有提交结论",
+		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交结论",
+		agent.StopMaxTokens:     "模型的回答被截断，没有提交结论",
+	}
+	reason, ok := reasons[res.StopReason]
+	if !ok {
+		reason = "模型没有提交结构化结论"
+	}
+	code := res.StopReason
+	if code == "" {
+		code = agent.StopNoFinalAnswer
+	}
+	return outcome{status: StatusInconclusive, reasonCode: code, reason: reason + "。下面是调查中取得的依据，可以重新分析。", evidence: collected(steps)}
+}
+
+func submitted(res agent.Result, steps []agent.Step) outcome {
+	var in submission
+	_ = json.Unmarshal(res.Final, &in) // it passed check
+	byRef, _ := citable(steps)
+	out := outcome{object: in.Object, gaps: append([]string{}, in.Gaps...), actions: append([]Action{}, in.Actions...)}
+	out.windowStart, _ = parseWindow(in.WindowStart)
+	out.windowEnd, _ = parseWindow(in.WindowEnd)
+	for _, e := range in.Evidence {
+		step := byRef[e.Ref]
+		out.evidence = append(out.evidence, Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding})
+	}
+	if res.Status == agent.StatusLimit {
+		out.gaps = append(out.gaps, gapAfterLimit)
+	}
+	if in.Conclusion == conclusionRootCause {
+		out.status, out.rootCause = StatusPending, in.RootCause
+	} else {
+		out.status, out.reasonCode, out.reason = StatusInconclusive, "model_inconclusive", "模型判断证据不足以确定根因"
+	}
+	return out
+}
+
+// collected is every successful tool call of the run, as evidence the system recorded itself.
+func collected(steps []agent.Step) []Evidence {
+	evidence := []Evidence{}
+	for _, s := range steps {
+		if s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" {
+			finding := s.Summary
+			if strings.TrimSpace(finding) == "" {
+				finding = noSummary
+			}
+			evidence = append(evidence, Evidence{Ref: s.Ref, StepID: s.ID, Tool: s.Name, Finding: finding})
+		}
+	}
+	return evidence
+}

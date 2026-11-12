@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/api';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
+import { ReportPanel } from '../investigate/ReportPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { assigneeName, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
@@ -145,9 +146,7 @@ export function IncidentDetailPage() {
       </header>
 
       <div className="flex flex-col gap-4 px-7 pb-7 pt-5">
-        <Panel title={t('detail.rootCause.title')}>
-          <p className="px-4 py-3.5 text-[13px] leading-5 text-muted">{t('detail.rootCause.pending')}</p>
-        </Panel>
+        <ReportPanel incidentId={incident.id} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
             <ul className="text-[13px] leading-5">

@@ -4,6 +4,7 @@
   "sections": {
     "account": "Account",
     "about": "About",
+    "investigation": "Auto investigation",
     "models": "Models",
     "edge": "Edge agents",
     "channels": "Notification channels"
