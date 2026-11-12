@@ -62,16 +62,21 @@ services:
   alertmanager:
     image: prom/alertmanager:v0.28.0
     restart: unless-stopped
+    # Alertmanager reads the token it sends to picus from a file, not from its environment, so the
+    # file is written first. It stays out of alertmanager.yml, and changing the token recreates the container.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - umask 077 && printf '%s' "$$PICUS_ALERT_WEBHOOK_TOKEN" > /tmp/picus_webhook_token && exec /bin/alertmanager "$$@"
+      - alertmanager
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+    environment:
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
     volumes:
       - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
-    configs:
-      - source: picus_webhook_token
-        target: /etc/alertmanager/picus_webhook_token
-        mode: 0444
 
   loki:
     image: grafana/loki:3.4.2
@@ -124,11 +129,6 @@ services:
       - ./config/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/picus.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
-
-# The shared secret Alertmanager sends to picus, rendered into a file so it never sits in alertmanager.yml.
-configs:
-  picus_webhook_token:
-    content: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
 
 volumes:
   picus-data:

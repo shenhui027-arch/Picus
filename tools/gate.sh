@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The pre-merge gate: secret scan, server vet and tests (against a real PostgreSQL), console type check
-# and build, compose config.
+# and build, compose config, alert rule tests.
 # Go runs in a container, so the host only needs Docker, Node and pnpm.
 # Usage: tools/gate.sh
 set -u
@@ -47,6 +47,8 @@ step web/install bash -c 'cd web && pnpm install --frozen-lockfile --reporter=si
 step web/build bash -c 'cd web && pnpm build'
 # The two required passwords get placeholders here; this only checks that the file is well formed.
 step deploy/config env PICUS_DB_PASSWORD=placeholder GRAFANA_ADMIN_PASSWORD=placeholder docker compose -f deploy/compose.yaml config -q
+
+step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml
 
 echo "gate: $FAILS failing step(s)"
 exit $(( FAILS > 0 ))
