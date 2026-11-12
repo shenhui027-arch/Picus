@@ -20,7 +20,7 @@ function Welcome({ onPick }: { onPick: (question: string) => void }) {
       <div>
         <h2 className="m-0 text-lg font-semibold leading-[26px]">有什么想查的？</h2>
         <p className="m-0 mt-1 max-w-[640px] text-[13px] leading-5 text-muted">
-          我可以查指标、日志、调用链、设备、事件和知识库，帮你把线索串起来。这一期我只读不写：不会改动任何被管环境，我的结论只是候选，请你确认。
+          只读查询，结论请你确认。
         </p>
       </div>
       <div className="flex flex-wrap gap-2">
@@ -242,7 +242,7 @@ function Chat() {
           return next ? { convId: target, live: next } : null;
         });
       });
-      if (!finished) setSendError('连接中断了，下面显示的是服务器上已保存的内容。');
+      if (!finished) setSendError('连接中断，显示的是已保存的内容');
     } catch (error) {
       if (!controller.signal.aborted) {
         if (error instanceof SendError && error.code === 'no_model') setNoModel(true);
@@ -274,15 +274,11 @@ function Chat() {
     if (detail.isPending) body = <p role="status" className="m-0 pt-10 text-[13px] text-dim">正在加载会话…</p>;
     else if (notFound)
       body = (
-        <EmptyState title="找不到这个会话" action={<Button onClick={() => navigate('/assistant')}>新会话</Button>}>
-          它可能已被删除，或属于其他用户。
-        </EmptyState>
+        <EmptyState title="找不到这个会话，可能已被删除" action={<Button onClick={() => navigate('/assistant')}>新会话</Button>} />
       );
     else if (detail.isError)
       body = (
-        <EmptyState tone="bad" title="会话加载失败" action={<Button onClick={() => void detail.refetch()}>重试</Button>}>
-          {detail.error.message}。检查网络后重试。
-        </EmptyState>
+        <EmptyState tone="bad" title={`会话加载失败：${detail.error.message}`} action={<Button onClick={() => void detail.refetch()}>重试</Button>} />
       );
     else body = busy ? null : <Welcome onPick={pick} />;
   } else if (id === undefined && !busy) {

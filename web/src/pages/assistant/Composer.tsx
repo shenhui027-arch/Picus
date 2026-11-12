@@ -32,7 +32,7 @@ function ToolsPopover() {
       </button>
       {open && (
         <div role="dialog" aria-label="助手可用的工具" className="absolute bottom-full left-0 z-10 mb-2 flex max-h-80 w-[380px] max-w-[80vw] flex-col gap-2 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-3 shadow-lg">
-          <p className="m-0 text-[13px] leading-5 text-muted">这一期助手只能调用只读工具：查数据、查资料，不会改动任何被管环境。</p>
+          <p className="m-0 text-[13px] leading-5 text-muted">助手只调用只读工具，不会改动被管环境。</p>
           {tools.isPending && <p className="m-0 text-[13px] text-dim">正在读取工具清单…</p>}
           {tools.isError && <p role="alert" className="m-0 text-[13px] text-bad">读不到工具清单：{tools.error.message}</p>}
           {tools.data && tools.data.items.length === 0 && <p className="m-0 text-[13px] text-dim">当前没有可用的工具。</p>}
@@ -105,17 +105,10 @@ export function Composer({
       <div className="flex w-full max-w-[920px] flex-col gap-2.5 rounded-[14px] border border-line-strong bg-panel px-3.5 py-3">
         {missing && (
           <p role="status" className="m-0 text-[13px] leading-5 text-warn">
-            还没有配置模型。{' '}
-            {isAdmin ? (
-              <>
-                请先到 <Link to="/settings/models" className="text-accent-fg hover:underline">设置 → 模型</Link> 添加并设为默认。
-              </>
-            ) : (
-              '请联系管理员配置。'
-            )}
+            还没有配置模型，{isAdmin ? <Link to="/settings/models" className="text-accent-fg hover:underline">去设置</Link> : '请联系管理员配置'}。
           </p>
         )}
-        {modelsError && !missing && <p role="alert" className="m-0 text-[13px] leading-5 text-bad">读不到模型列表：{modelsError}。刷新页面重试。</p>}
+        {modelsError && !missing && <p role="alert" className="m-0 text-[13px] leading-5 text-bad">读不到模型列表：{modelsError}</p>}
         <label>
           <span className="sr-only">给助手的消息</span>
           <textarea
@@ -123,7 +116,7 @@ export function Composer({
             rows={1}
             value={draft}
             disabled={missing}
-            placeholder={missing ? '配置模型后才能提问' : '问点什么，Enter 发送，Shift+Enter 换行'}
+            placeholder={missing ? '配置模型后才能提问' : '输入问题，Enter 发送'}
             onChange={event => onDraft(event.target.value)}
             onKeyDown={event => {
               // Enter that confirms an input-method candidate must not send.
