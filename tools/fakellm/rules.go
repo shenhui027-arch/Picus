@@ -41,9 +41,9 @@ func errorRateQuery(svc string) string {
 // errorLogQuery selects error-level logs by the labels Loki derives from OTLP resource attributes.
 func errorLogQuery(svc string) string {
 	if svc == "" {
-		return `{deployment_environment="demo", detected_level="error"}`
+		return `{deployment_environment="demo"} | detected_level="error"`
 	}
-	return `{service_name="` + svc + `", detected_level="error"}`
+	return `{service_name="` + svc + `"} | detected_level="error"`
 }
 
 var (
@@ -165,7 +165,7 @@ func decide(req *chatRequest) reply {
 	switch {
 	case t.has(toolSubmit):
 		return decideInvestigate(t)
-	case strings.Contains(t.system, "专家") && !t.has(toolDelegate):
+	case isExpert(t.system) && !t.has(toolDelegate):
 		return decideExpert(t)
 	default:
 		return decideChat(t)
@@ -173,6 +173,15 @@ func decide(req *chatRequest) reply {
 }
 
 // ---- investigation mode ----
+
+// expertRole matches the line that gives a specialist its role ("你的角色：SRE 专家。…").
+var expertRole = regexp.MustCompile(`你的角色：[^\n。]*专家`)
+
+// isExpert tells a specialist's system prompt from the coordinator's, which also talks about
+// specialists (whom it may delegate to) and keeps doing so on its tool-less wrap-up turn.
+func isExpert(system string) bool {
+	return expertRole.MatchString(system) || (strings.Contains(system, "专家") && !strings.Contains(system, "协调者"))
+}
 
 func decideInvestigate(t *turn) reply {
 	svc := "order-api"
@@ -456,6 +465,9 @@ func finding(r result, svc string) string {
 		}
 		return fallback
 	case toolPromQL:
+		if s := seriesFinding(r.Content); s != "" {
+			return s
+		}
 		nums := extractNumbers(r.Content)
 		if len(nums) == 0 {
 			return fallback
@@ -478,6 +490,45 @@ func finding(r result, svc string) string {
 		return fallback
 	}
 	return "内容摘录：" + truncate(squeeze(body), 160)
+}
+
+// seriesFinding reads the per-series statistics the platform's query_promql returns
+// ({"series":[{"last":…,"max":…,"points":…}]}); it reports the first series and how many there are.
+func seriesFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	series, _ := root["series"].([]any)
+	if total, ok := root["series_total"].(float64); ok && total == 0 {
+		return "这段时间内没有返回序列"
+	}
+	if len(series) == 0 {
+		return ""
+	}
+	first, _ := series[0].(map[string]any)
+	last, okLast := first["last"].(float64)
+	if !okLast {
+		last, okLast = first["value"].(float64)
+	}
+	if !okLast {
+		return ""
+	}
+	text := "最新值 " + fmtNum(last)
+	if mx, ok := first["max"].(float64); ok {
+		text += "，最大值 " + fmtNum(mx)
+	}
+	if mn, ok := first["min"].(float64); ok {
+		text += "，最小值 " + fmtNum(mn)
+	}
+	if n, ok := first["points"].(float64); ok {
+		text += fmt.Sprintf("（%d 个点）", int(n))
+	}
+	if total, ok := root["series_total"].(float64); ok && total > 1 {
+		text = fmt.Sprintf("共 %d 条序列，第一条：%s", int(total), text)
+	}
+	return text
 }
 
 func overviewFinding(content, svc string) string {
@@ -504,7 +555,7 @@ func overviewFinding(content, svc string) string {
 	return ""
 }
 
-var overviewKeys = []string{"status", "health", "error_rate", "errors", "error_rps", "rps", "p99", "p99_ms", "latency_p99", "instances"}
+var overviewKeys = []string{"status", "reason", "health", "error_rate", "errors", "error_rps", "rps", "p99_seconds", "p99", "p99_ms", "latency_p99", "instances"}
 
 func renderScalars(m map[string]any) string {
 	var parts []string

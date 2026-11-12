@@ -31,6 +31,9 @@ export function useConversation(id: string | undefined) {
     queryFn: () => api<ConversationDetail>(`/assistant/conversations/${id}`),
     select: orderSteps,
     enabled: id !== undefined,
+    // A reply the server is still writing (one stopped a moment ago and not yet closed, or one
+    // running in another tab) is checked again until it has an end state.
+    refetchInterval: query => (query.state.data?.messages.some(message => message.status === 'streaming') ? 1500 : false),
     // A missing conversation stays missing; do not hammer the server for it.
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 2,
   });

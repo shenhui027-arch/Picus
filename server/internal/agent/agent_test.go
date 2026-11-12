@@ -918,3 +918,141 @@ func TestDefaultLimits(t *testing.T) {
 		t.Fatalf("withDefaults %+v", got)
 	}
 }
+
+func TestDelegationsAreCappedPerRun(t *testing.T) {
+	e := newEngine(t)
+	counters := map[string]*counter{}
+	const total = maxDelegations + 2
+	var calls []llm.ToolCall
+	for i := 0; i < total; i++ {
+		calls = append(calls, call(delegateToolName, fmt.Sprintf(`{"specialist":"sre","task":"子任务 %d"}`, i)))
+	}
+	turns := []turn{use("", calls...)}
+	for i := 0; i < maxDelegations; i++ {
+		turns = append(turns, say(fmt.Sprintf("专家结论 %d", i)))
+	}
+	turns = append(turns, say("汇总完成。"))
+	model := script(turns...)
+
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: fourTools(counters)})
+	if res.Status != StatusCompleted || res.Text != "汇总完成。" {
+		t.Fatalf("a refused delegation must not stop the run: %+v", res)
+	}
+	// Refused delegations cost no model turn: coordinator twice, one turn per accepted sub-task.
+	if got := model.calls(); got != maxDelegations+2 {
+		t.Fatalf("model got %d requests, want %d", got, maxDelegations+2)
+	}
+
+	replies := toolMessages(model.request(t, model.calls()-1))
+	if len(replies) != total {
+		t.Fatalf("coordinator got %d tool replies, want %d", len(replies), total)
+	}
+	for i, m := range replies {
+		if i < maxDelegations {
+			if m.IsError || !strings.Contains(m.Text, fmt.Sprintf("专家结论 %d", i)) {
+				t.Fatalf("delegation %d should have succeeded: %+v", i, m)
+			}
+			continue
+		}
+		if !m.IsError || !strings.Contains(m.Text, "委派") {
+			t.Fatalf("delegation %d should have been refused with a reason: %+v", i, m)
+		}
+	}
+
+	var ok, refused, specialistModelSteps int
+	for _, s := range steps(t, e, res.RunID) {
+		switch {
+		case s.Kind == StepDelegate && s.Status == StepOK:
+			ok++
+		case s.Kind == StepDelegate && s.Status == StepError:
+			refused++
+			if !strings.Contains(s.Error, "委派") || s.ParentStepID != nil {
+				t.Fatalf("refused delegate step %+v", s)
+			}
+		case s.Kind == StepModel && s.ParentStepID != nil:
+			specialistModelSteps++
+		}
+	}
+	if ok != maxDelegations || refused != 2 || specialistModelSteps != maxDelegations {
+		t.Fatalf("delegate steps ok %d refused %d, specialist turns %d", ok, refused, specialistModelSteps)
+	}
+}
+
+func TestMarkInterruptedClosesOnlyRunningRuns(t *testing.T) {
+	e := newEngine(t)
+	ctx := context.Background()
+	started := time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+	insertRun := func(status string) int64 {
+		var id int64
+		if err := testPool.QueryRow(ctx,
+			`INSERT INTO agent_runs (kind, status, started_at) VALUES ('chat', $1, $2) RETURNING id`, status, started).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	insertStep := func(runID int64, status string) int64 {
+		var id int64
+		if err := testPool.QueryRow(ctx,
+			`INSERT INTO agent_steps (run_id, seq, kind, name, status, started_at) VALUES ($1, 1, 'tool', 'query_promql', $2, $3) RETURNING id`,
+			runID, status, started).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	live, liveStep := insertRun("running"), int64(0)
+	liveStep = insertStep(live, "running")
+	done := insertRun("completed")
+	doneStep := insertStep(done, "ok")
+
+	if err := e.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	var status, stop, errText string
+	var ended *time.Time
+	row := func(id int64) {
+		t.Helper()
+		if err := testPool.QueryRow(ctx, `SELECT status, stop_reason, error, ended_at FROM agent_runs WHERE id = $1`, id).Scan(&status, &stop, &errText, &ended); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stepRow := func(id int64) (string, string) {
+		t.Helper()
+		var st, er string
+		if err := testPool.QueryRow(ctx, `SELECT status, error FROM agent_steps WHERE id = $1`, id).Scan(&st, &er); err != nil {
+			t.Fatal(err)
+		}
+		return st, er
+	}
+
+	row(live)
+	if status != StatusFailed || stop != StopInterrupted || errText == "" || ended == nil {
+		t.Fatalf("interrupted run: %s/%s error %q ended %v", status, stop, errText, ended)
+	}
+	if st, er := stepRow(liveStep); st != StepError || er == "" {
+		t.Fatalf("interrupted step: %s %q", st, er)
+	}
+	row(done)
+	if status != StatusCompleted || stop != "" || errText != "" || ended != nil {
+		t.Fatalf("finished run was touched: %s/%s error %q ended %v", status, stop, errText, ended)
+	}
+	if st, er := stepRow(doneStep); st != StepOK || er != "" {
+		t.Fatalf("finished step was touched: %s %q", st, er)
+	}
+}
+
+func TestSetClockShapesSystemPrompt(t *testing.T) {
+	e := newEngine(t)
+	zone, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		zone = time.FixedZone("CST", 8*3600)
+	}
+	fixed := time.Date(2027, 3, 4, 5, 6, 7, 0, zone)
+	e.SetClock(func() time.Time { return fixed })
+	model := script(say("好的。"))
+	mustRun(t, e, context.Background(), Request{Model: model})
+	want := fixed.Format("2006-01-02 15:04:05 -07:00")
+	if want != "2027-03-04 05:06:07 +08:00" || !strings.Contains(model.request(t, 0).System, want) {
+		t.Fatalf("system prompt lacks %q", want)
+	}
+}

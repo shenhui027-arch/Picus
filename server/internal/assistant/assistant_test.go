@@ -875,3 +875,36 @@ func TestIdleStreamGetsPings(t *testing.T) {
 	}
 	waitSettled(t, conv.ID)
 }
+
+func TestMarkInterruptedFreesTheConversationAtOnce(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Text("fine")))
+	conv := newConversation(t, "alice")
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, 'user', 'q')`, conv.ID); err != nil {
+		t.Fatal(err)
+	}
+	// Created just now, so it is not stale: only a restart can tell that nothing produces it.
+	var replyID int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO assistant_messages (conversation_id, role, content, status)
+		VALUES ($1, 'assistant', 'half', 'streaming') RETURNING id`, conv.ID).Scan(&replyID); err != nil {
+		t.Fatal(err)
+	}
+	if status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "now"}); status != http.StatusConflict {
+		t.Fatalf("fresh streaming reply should block: %d %s", status, raw)
+	}
+
+	if err := testModule.MarkInterrupted(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var status, notice, content string
+	if err := testPool.QueryRow(ctx, `SELECT status, notice, content FROM assistant_messages WHERE id = $1`, replyID).Scan(&status, &notice, &content); err != nil {
+		t.Fatal(err)
+	}
+	if status != statusStopped || notice == "" || content != "half" {
+		t.Fatalf("interrupted reply: %q notice %q content %q", status, notice, content)
+	}
+	if reply := donePayload(t, chat(t, "alice", conv.ID, "again", nil)); reply.Status != statusComplete {
+		t.Fatalf("reply after restart = %+v", reply)
+	}
+}

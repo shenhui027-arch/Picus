@@ -418,7 +418,7 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 	if got := names(rs[1]); len(got) != 2 || got[0] != toolPromQL || got[1] != toolLogQL {
 		t.Fatalf("round 2 %v", got)
 	}
-	if !strings.Contains(rs[1].Calls[1].Args, `{service_name=\"order-api\", detected_level=\"error\"}`) {
+	if !strings.Contains(rs[1].Calls[1].Args, `{service_name=\"order-api\"} | detected_level=\"error\"`) {
 		t.Fatalf("logql args %s", rs[1].Calls[1].Args)
 	}
 	rep := submitted(t, rs[2])
