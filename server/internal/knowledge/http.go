@@ -45,17 +45,17 @@ func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user au
 	// SameSite=Lax already; on top of that, refuse what the browser marks as cross-site. Origin
 	// against Host is not compared because reverse proxies commonly rewrite Host.
 	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-		httpapi.WriteError(w, http.StatusForbidden, "请求来源与站点地址不一致，已拒绝；请在控制台页面里上传")
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "knowledge.cross_site_refused", "请求来源与站点地址不一致，已拒绝；请在控制台页面里上传")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "一次上传的内容超过 200 MiB，请分批导入")
+			httpapi.WriteErrorCode(w, http.StatusRequestEntityTooLarge, "knowledge.upload_too_large", "一次上传的内容超过 200 MiB，请分批导入")
 			return
 		}
-		httpapi.WriteError(w, http.StatusBadRequest, "请用 multipart/form-data 上传文件")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.not_multipart", "请用 multipart/form-data 上传文件")
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
@@ -64,26 +64,31 @@ func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user au
 	paths := r.MultipartForm.Value["paths"]
 	switch {
 	case len(files) == 0:
-		httpapi.WriteError(w, http.StatusBadRequest, "请选择要导入的文件")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.no_files", "请选择要导入的文件")
 		return
 	case len(files) > maxFiles:
-		httpapi.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("一次最多导入 %d 个文件，请分批导入", maxFiles))
+		httpapi.WriteErrorCode(w, http.StatusRequestEntityTooLarge, "knowledge.too_many_files", fmt.Sprintf("一次最多导入 %d 个文件，请分批导入", maxFiles))
 		return
 	case len(paths) > 0 && len(paths) != len(files):
-		httpapi.WriteError(w, http.StatusBadRequest, "paths 的个数要与 files 一致，或者不传 paths")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.paths_mismatch", "paths 的个数要与 files 一致，或者不传 paths")
 		return
 	}
 	owner, okOwner := formText(r.FormValue("owner"))
 	source, okSource := formText(r.FormValue("source"))
 	if !okOwner || !okSource {
-		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("维护人和来源必须是不含控制字符的 UTF-8 文本，且各不超过 %d 个字", maxFieldRunes))
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_text", fmt.Sprintf("维护人和来源必须是不含控制字符的 UTF-8 文本，且各不超过 %d 个字", maxFieldRunes))
 		return
 	}
 	defaults := importDefaults{owner: owner, source: source}
 	if value := r.FormValue("type"); strings.TrimSpace(value) != "" {
 		docType, err := parseDocType(value)
 		if err != nil {
-			httpapi.WriteError(w, http.StatusBadRequest, err.Error())
+			code := "knowledge.invalid_type"
+			var ue *userError
+			if errors.As(err, &ue) && ue.code != "" {
+				code = ue.code
+			}
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, code, err.Error())
 			return
 		}
 		defaults.docType = docType
@@ -112,15 +117,15 @@ func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user au
 		if len(paths) > 0 && strings.TrimSpace(paths[i]) != "" {
 			name = paths[i]
 		}
-		filePath, problem := documentPath(name)
+		filePath, problem, problemCode := documentPath(name)
 		var result importResult
 		if problem != "" {
-			result = importResult{File: strings.ToValidUTF8(name, "�"), Error: problem}
+			result = importResult{File: strings.ToValidUTF8(name, "�"), Error: problem, Code: problemCode}
 		} else if header.Size > maxFileBytes {
-			result = importResult{File: filePath, Error: "文件超过 20 MiB，请拆分后再导入"}
+			result = importResult{File: filePath, Error: "文件超过 20 MiB，请拆分后再导入", Code: "knowledge.file_too_large"}
 		} else if data, err := readUpload(header); err != nil {
 			m.log.Error("read upload", "path", filePath, "error", err)
-			result = importResult{File: filePath, Error: "读取上传的文件失败，请重试"}
+			result = importResult{File: filePath, Error: "读取上传的文件失败，请重试", Code: "knowledge.read_failed"}
 		} else if result, err = m.importFile(ctx, user, filePath, data, defaults); err != nil {
 			return
 		}
@@ -156,22 +161,22 @@ func hasControl(s string) bool {
 // documentPath turns a client-given file name or relative path into the document key. Clients on
 // Chinese Windows send names in GB18030 rather than UTF-8, so a name that is not UTF-8 is read
 // as GB18030 once, the same way file contents are.
-func documentPath(name string) (p string, problem string) {
+func documentPath(name string) (p, problem, code string) {
 	name, ok := toUTF8(name)
 	if !ok {
-		return "", "文件名的编码无法识别，请改用 UTF-8 或只含英文、数字的文件名后再导入"
+		return "", "文件名的编码无法识别，请改用 UTF-8 或只含英文、数字的文件名后再导入", "knowledge.name_encoding"
 	}
 	if hasControl(name) {
-		return "", "文件名里有控制字符，请重命名后再导入"
+		return "", "文件名里有控制字符，请重命名后再导入", "knowledge.name_control_chars"
 	}
 	p = strings.TrimLeft(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")), "/")
 	if p == "" {
-		return "", "文件名是空的，请给文件起个名字后再导入"
+		return "", "文件名是空的，请给文件起个名字后再导入", "knowledge.name_empty"
 	}
 	if n := utf8.RuneCountInString(p); n > maxPathRunes {
-		return "", fmt.Sprintf("文件路径有 %d 个字，超过 %d 个字的上限，请缩短后再导入", n, maxPathRunes)
+		return "", fmt.Sprintf("文件路径有 %d 个字，超过 %d 个字的上限，请缩短后再导入", n, maxPathRunes), "knowledge.path_too_long"
 	}
-	return p, ""
+	return p, "", ""
 }
 
 func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -202,7 +207,7 @@ func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	doc, body, sections, err := m.store.document(r.Context(), id)
 	if errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
 		return
 	}
 	if err != nil {
@@ -230,7 +235,7 @@ func (m *Module) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	data, filePath, format, err := m.store.original(r.Context(), id)
 	if errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
 		return
 	}
 	if err != nil {
@@ -264,7 +269,7 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 	}
 	err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
 		return
 	}
 	if err != nil {
@@ -279,7 +284,7 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	query := r.URL.Query()
 	q, ok := parseQuery(query.Get("q"))
 	if !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "请输入关键词")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.query_required", "请输入关键词")
 		return
 	}
 	docType, ok := typeFilter(w, query.Get("type"))
@@ -335,7 +340,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 func documentID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
 		return 0, false
 	}
 	return id, true
@@ -345,7 +350,7 @@ func typeFilter(w http.ResponseWriter, value string) (string, bool) {
 	if value == "" || isDocType(value) {
 		return value, true
 	}
-	httpapi.WriteError(w, http.StatusBadRequest, "类型筛选只能是 sop、runbook、case、manual 之一")
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type_filter", "类型筛选只能是 sop、runbook、case、manual 之一")
 	return "", false
 }
 
@@ -355,13 +360,13 @@ func paging(w http.ResponseWriter, query url.Values, defaultSize, limit int) (pa
 	var err error
 	if v := query.Get("page"); v != "" {
 		if page, err = strconv.Atoi(v); err != nil || page < 1 || page > maxPage {
-			httpapi.WriteError(w, http.StatusBadRequest, "page 必须是从 1 开始的整数")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_page", "page 必须是从 1 开始的整数")
 			return 0, 0, false
 		}
 	}
 	if v := query.Get("page_size"); v != "" {
 		if size, err = strconv.Atoi(v); err != nil || size < 1 {
-			httpapi.WriteError(w, http.StatusBadRequest, "page_size 必须是正整数")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_page_size", "page_size 必须是正整数")
 			return 0, 0, false
 		}
 	}

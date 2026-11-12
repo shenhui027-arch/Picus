@@ -1,0 +1,209 @@
+{
+  "common": {
+    "time": "Time",
+    "ranges": {
+      "m15": "Last 15 minutes",
+      "h1": "Last hour",
+      "h6": "Last 6 hours",
+      "h24": "Last 24 hours"
+    },
+    "refresh": "Refresh",
+    "retry": "Retry",
+    "all": "All",
+    "demo": "Demo",
+    "requestFailed": "Request failed. Try again later.",
+    "grafana": {
+      "open": "Open in Grafana",
+      "openPanel": "Open this panel in Grafana",
+      "notConfigured": "Grafana's public URL isn't set (PICUS_GRAFANA_PUBLIC_URL)"
+    }
+  },
+  "services": {
+    "title": "Services",
+    "empty": "No services found yet",
+    "hint": "Sorted by severity. Requests, errors and latency come from traces over the last {{minutes}} minutes; services without tracing show only scrape or log status.",
+    "status": {
+      "ok": "Healthy",
+      "degraded": "Degraded",
+      "down": "Down",
+      "idle": "Idle",
+      "unknown": "No data",
+      "untraced": "Not traced"
+    },
+    "stats": {
+      "services": "Services",
+      "including": "including {{notes}}",
+      "separator": ", ",
+      "untraced": "{{count}} not traced",
+      "unknown": "{{count}} with no data"
+    },
+    "search": {
+      "label": "Search services",
+      "placeholder": "Search services or systems"
+    },
+    "table": {
+      "label": "Services",
+      "service": "Service",
+      "status": "Status",
+      "requests": "Requests",
+      "errorRate": "Error rate",
+      "p99": "P99 latency",
+      "trend": "Error trend",
+      "instances": "Instances",
+      "dependencies": "Dependencies"
+    },
+    "noMatch": "No matching services",
+    "rate": "{{value}} req/s",
+    "notConnected": "Not connected",
+    "scrape": "Scraped by Prometheus",
+    "logsOnly": "Logs only",
+    "scrapeOk": "Scrape healthy",
+    "scrapeFailed": "Scrape failing",
+    "instancesHint": "Instance count comes from the service.instance.id reported with traces",
+    "sparkline": {
+      "empty": "No trend data",
+      "label": "{{name}} error rate trend"
+    },
+    "dependencies": {
+      "unknown": "Unknown",
+      "none": "No downstream",
+      "allOk_one": "All healthy ({{count}})",
+      "allOk_other": "All healthy ({{count}})",
+      "more_one": "and {{count}} more",
+      "more_other": "and {{count}} more",
+      "status": {
+        "down": "Down",
+        "degraded": "Degraded",
+        "unknown": "Unknown",
+        "idle": "Idle"
+      }
+    }
+  },
+  "metrics": {
+    "title": "Metrics",
+    "refreshOptions": {
+      "off": "Off",
+      "s30": "Every 30 seconds",
+      "m1": "Every minute",
+      "m5": "Every 5 minutes"
+    },
+    "device": "Device",
+    "allDevices": "All devices",
+    "hostmetricsHint": "Host metrics collection is off by default. Enable it with deploy/compose.hostmetrics.yaml and data will appear here; metrics from managed hosts will come through the Edge agent.",
+    "noPanels": "No metric panels yet",
+    "noData": "No data in this period",
+    "chartLabel_one": "{{title}}, {{count}} series",
+    "chartLabel_other": "{{title}}, {{count}} series",
+    "panels": {
+      "cpu": "CPU usage",
+      "memory": "Memory usage",
+      "load": "System load (1 min)",
+      "disk_usage": "Disk usage",
+      "disk_io": "Disk I/O",
+      "network": "Network throughput"
+    }
+  },
+  "logs": {
+    "title": "Logs",
+    "query": "Query",
+    "run": "Run query",
+    "volume": {
+      "label": "Log volume",
+      "chart": "Log volume chart",
+      "failed": "Couldn't load log volume",
+      "count_one": "{{count, number}} line",
+      "count_other": "{{count, number}} lines",
+      "bucket": "Errors {{error}} · Warnings {{warn}} · Other {{other}}"
+    },
+    "facets": {
+      "label": "Fields",
+      "failed": "Couldn't load field stats",
+      "empty": "No fields to summarize in this period",
+      "pick": "Show only logs where {{field}} is {{value}}"
+    },
+    "table": {
+      "label": "Log lines",
+      "time": "Time",
+      "level": "Level",
+      "service": "Service",
+      "message": "Message",
+      "viewTrace": "View trace",
+      "empty": "No matching logs in this period",
+      "resetQuery": "Reset query",
+      "shown_one": "Showing the latest {{count, number}} line",
+      "shown_other": "Showing the latest {{count, number}} lines",
+      "limited_one": "Showing only the latest {{count, number}} line",
+      "limited_other": "Showing only the latest {{count, number}} lines",
+      "limitedHint": "Narrow the time range or add filters to see earlier lines"
+    }
+  },
+  "traces": {
+    "title": "Traces",
+    "search": "Search",
+    "limitHint": "Shows the latest {{count}} traces",
+    "filters": {
+      "service": "Service",
+      "status": "Status",
+      "minDuration": "Duration over",
+      "error": "Error",
+      "ok": "OK"
+    },
+    "list": {
+      "label": "Trace list",
+      "table": "Traces",
+      "startTime": "Start time",
+      "entry": "Entry point",
+      "status": "Status",
+      "duration": "Duration",
+      "spans": "Spans",
+      "traceId": "Trace ID",
+      "rootPending": "Root span not reported yet",
+      "noServices": "No services have reported traces yet",
+      "noServicesHint": "Point your app's OTLP exporter at the platform's OTel Collector and traces will appear here.",
+      "noMatch": "No traces match these filters in this period"
+    },
+    "detail": {
+      "label": "Trace details",
+      "pick": "Select a trace from the list above",
+      "notFound": "Trace not found",
+      "summary": "Total {{duration}} · {{spans}} · {{services}}",
+      "spans_one": "{{count}} span",
+      "spans_other": "{{count}} spans",
+      "services_one": "{{count}} service",
+      "services_other": "{{count}} services",
+      "viewLogs": "View logs for this period",
+      "partial": "Incomplete trace: Tempo returned only some of the spans",
+      "truncated": "This trace has {{total}} spans; showing the first {{shown}}. See the full trace in Grafana",
+      "operation": "Service and operation",
+      "failure": "{{service}} · {{name}}: {{message}}, took {{duration}}",
+      "defaultFailure": "Returned an error"
+    }
+  },
+  "errors": {
+    "prometheus_not_configured": "Prometheus isn't configured (PICUS_PROMETHEUS_URL)",
+    "loki_not_configured": "Loki isn't configured (PICUS_LOKI_URL)",
+    "tempo_not_configured": "Tempo isn't configured (PICUS_TEMPO_URL)",
+    "prometheus_url_invalid": "The Prometheus URL isn't valid (PICUS_PROMETHEUS_URL)",
+    "response_too_large": "The result is too large. Narrow the time range or add filters.",
+    "query_timeout": "The data source didn't respond in time. Try a shorter time range.",
+    "source_unreachable": "Can't reach the data source. Check that it's running.",
+    "invalid_time_range": "The start time must be before the end time",
+    "range_too_wide": "The time range can't exceed 31 days",
+    "invalid_start": "The start time isn't valid. Use Unix seconds.",
+    "invalid_end": "The end time isn't valid. Use Unix seconds.",
+    "invalid_step": "step must be a positive number of seconds",
+    "step_too_small": "step is too small: this range would return more than 11,000 points. Increase step or shorten the time range.",
+    "query_required": "Enter a query",
+    "invalid_limit": "limit must be a positive integer",
+    "logs_only_query": "Only log queries are supported here. For aggregations, use Metrics or Grafana.",
+    "too_many_series": "The result has too many series. Add filters or aggregate.",
+    "instant_query_shape": "Only queries that return a single value or an instant vector are supported. Wrap range vectors in rate() or an aggregation.",
+    "range_query_shape": "A range query needs an expression that returns an instant vector",
+    "label_required": "Specify a label",
+    "invalid_label": "label isn't a valid label name",
+    "invalid_status": "status must be error or ok",
+    "invalid_min_duration": "min_duration_ms must be a non-negative integer",
+    "invalid_trace_id": "The trace ID isn't valid",
+    "trace_not_found": "Trace not found. It may be past its retention period."
+  }
+}

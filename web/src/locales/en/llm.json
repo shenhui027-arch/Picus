@@ -1,0 +1,91 @@
+{
+  "title": "Models",
+  "adminOnlyTip": "Only admins can view and change model addresses, connection status and other settings.",
+  "addModel": "Add model",
+  "loadFailed": "Couldn't load model settings: {{reason}}",
+  "retry": "Retry",
+  "empty": "No models configured yet",
+  "emptyViewer": "No models configured yet. Ask an admin to add one.",
+  "provider": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI-compatible"
+  },
+  "purpose": {
+    "chat": "Chat",
+    "investigation": "Incident investigation"
+  },
+  "presets": {
+    "deepseek": "DeepSeek",
+    "zhipu": "Zhipu AI",
+    "kimi": "Kimi",
+    "ollama": "Ollama (local)",
+    "custom": "Custom"
+  },
+  "status": {
+    "disabled": "Disabled",
+    "enabled": "Enabled",
+    "untested": "Not tested",
+    "ok": "Available",
+    "failed": "Connection failed"
+  },
+  "card": {
+    "officialAddress": "Official endpoint",
+    "modelId": "Model ID",
+    "defaultFor": "Default for {{purposes}}",
+    "purposeJoin": " and ",
+    "connectionFailed": "Connection failed",
+    "failedAt": " (tested {{time}})",
+    "passedAt": "Test passed {{time}}",
+    "testing": "Testing the connection (up to 20 seconds)",
+    "testFailed": "The test didn't finish: {{reason}}",
+    "test": "Test connection",
+    "testingShort": "Testing",
+    "edit": "Edit",
+    "delete": "Delete",
+    "setDefault": "Set as default for {{purpose}}",
+    "clearDefault": "Remove default for {{purpose}}",
+    "disabledNoDefault": "A disabled model can't be a default"
+  },
+  "deleteDialog": {
+    "title": "Delete model “{{name}}”?",
+    "body": "This can't be undone. If it's a default model, the default setting is cleared too.",
+    "confirm": "Delete model",
+    "cancel": "Cancel"
+  },
+  "dialog": {
+    "add": "Add model",
+    "edit": "Edit model: {{name}}",
+    "provider": "Provider",
+    "preset": "Preset",
+    "baseUrl": "Base URL",
+    "baseUrlOptional": "Base URL (optional)",
+    "baseUrlTip": "The Picus server must be able to reach this address; on a network without internet access, use a locally hosted model. OpenAI-compatible endpoints usually end in /v1.",
+    "baseUrlPlaceholderAnthropic": "Leave empty to use Anthropic's official endpoint",
+    "displayName": "Display name",
+    "modelId": "Model ID",
+    "modelIdPlaceholder": "e.g. deepseek-chat",
+    "apiKey": "API key",
+    "apiKeyTip": "Stored encrypted and never shown again. Locally hosted models usually don't need a key.",
+    "apiKeyKept": "Saved. Leave empty to keep it.",
+    "losesKey": "The base URL or provider changed, so the saved key will be cleared. Enter the key again.",
+    "enabled": "Enabled",
+    "save": "Save",
+    "saving": "Saving",
+    "cancel": "Cancel",
+    "saved": "Model saved"
+  },
+  "errors": {
+    "not_found": "Model not found",
+    "name_invalid": "The name can't be empty or too long",
+    "provider_invalid": "Provider must be anthropic or openai (OpenAI-compatible)",
+    "model_invalid": "Enter a model ID that isn't too long",
+    "base_url_required": "OpenAI-compatible models need a base URL, for example https://api.deepseek.com/v1",
+    "key_too_long": "The API key is too long",
+    "base_url_invalid": "The base URL must be a full http or https address",
+    "base_url_credentials": "The base URL can't contain a username or password. Use the API key instead.",
+    "defaults_incomplete": "Provide both chat and investigation; use null for none",
+    "model_disabled": "This model is disabled. Enable it before making it a default.",
+    "default_model_not_found": "The selected model doesn't exist",
+    "name_taken": "A model with this name already exists. Choose another name."
+  }
+}

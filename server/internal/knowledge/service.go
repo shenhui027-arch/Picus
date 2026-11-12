@@ -70,7 +70,7 @@ type importDefaults struct {
 // values checked against the site's settings, and the fallbacks for what the file does not set.
 func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defaults importDefaults, importedBy string) (newDocument, error) {
 	if len(data) == 0 {
-		return newDocument{}, userErrorf("文件是空的")
+		return newDocument{}, userErrorCode("knowledge.file_empty", "文件是空的")
 	}
 	format, err := formatOf(filePath)
 	if err != nil {
@@ -125,6 +125,8 @@ type importResult struct {
 	Replaced *bool     `json:"replaced,omitempty"`
 	Document *Document `json:"document,omitempty"`
 	Error    string    `json:"error,omitempty"`
+	// Code is the stable reason code behind Error, when there is one.
+	Code string `json:"code,omitempty"`
 }
 
 // importFile parses and stores one upload. Failures are reported in the result, so one bad file
@@ -138,17 +140,17 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 	if err != nil {
 		var ue *userError
 		if errors.As(err, &ue) {
-			result.Error = ue.message
+			result.Error, result.Code = ue.message, ue.code
 		} else {
 			m.log.Warn("parse knowledge file", "path", filePath, "error", err)
-			result.Error = "文件解析失败，请确认文件没有损坏"
+			result.Error, result.Code = "文件解析失败，请确认文件没有损坏", "knowledge.parse_failed"
 		}
 		return result, nil
 	}
 	stored, replaced, err := m.store.save(ctx, doc)
 	if err != nil {
 		m.log.Error("save knowledge document", "path", filePath, "error", err)
-		result.Error = "保存失败，服务器内部错误，请稍后重试"
+		result.Error, result.Code = "保存失败，服务器内部错误，请稍后重试", "knowledge.save_failed"
 		return result, nil
 	}
 	stored = m.present(stored)

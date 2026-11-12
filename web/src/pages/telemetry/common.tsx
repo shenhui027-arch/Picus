@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
-import { api } from '../../lib/api';
+import { useTranslation } from 'react-i18next';
+import i18n from '../../i18n';
+import { api, ApiError } from '../../lib/api';
+import { formatDateTime, formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { FilterBox } from '../../ui';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
 
 /** What the four monitoring pages share: the time range, time and number formatting, and Grafana links. */
 
@@ -13,12 +16,46 @@ export interface TimeRange {
   end: number;
 }
 
+/** `key` names the label in the telemetry namespace (common.ranges.<key>). */
 export const rangePresets = [
-  { seconds: 15 * 60, label: '最近 15 分钟' },
-  { seconds: 60 * 60, label: '最近 1 小时' },
-  { seconds: 6 * 60 * 60, label: '最近 6 小时' },
-  { seconds: 24 * 60 * 60, label: '最近 24 小时' },
+  { seconds: 15 * 60, key: 'm15' },
+  { seconds: 60 * 60, key: 'h1' },
+  { seconds: 6 * 60 * 60, key: 'h6' },
+  { seconds: 24 * 60 * 60, key: 'h24' },
 ];
+
+/** The text to show for a failed request: the API's own message (already translated), or a generic one for anything else. */
+export function errorMessage(error: unknown): string {
+  return error instanceof ApiError ? error.message : i18n.t('common.requestFailed', { ns: 'telemetry' });
+}
+
+/** A grey block standing in for content on first load; the status role gives screen readers the same cue. */
+export function Skeleton({ height }: { height: number }) {
+  const { t } = useTranslation();
+  return <div role="status" aria-label={t('loading')} className="ui-skeleton rounded-lg" style={{ height }} />;
+}
+
+/** Radix items cannot have an empty value, so "no filter" travels as this marker. */
+const noFilter = '__all__';
+
+/** A labelled drop-down for the filter bars. An option with value '' means "no filter". */
+export function FilterSelect({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[] }) {
+  return (
+    <div className="inline-flex items-center gap-2">
+      <span className="text-[13px] text-dim">{label}</span>
+      <div className="min-w-[150px]">
+        <Select value={value === '' ? noFilter : value} onValueChange={next => onChange(next === noFilter ? '' : next)}>
+          <SelectTrigger aria-label={label}><SelectValue /></SelectTrigger>
+          <SelectContent>
+            {options.map(option => (
+              <SelectItem key={option.value || noFilter} value={option.value === '' ? noFilter : option.value}>{option.label}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+    </div>
+  );
+}
 
 /**
  * The page's time range: a preset length ending at the moment of the last refresh. The end only
@@ -84,29 +121,23 @@ export function queryString(range: TimeRange | null, extra: Record<string, strin
   return params.toString();
 }
 
-/** The 时间 box of a filter bar. */
+/** The time box of a filter bar. */
 export function TimeRangePicker({ seconds, onChange, fixed }: { seconds: number; onChange: (seconds: number) => void; fixed?: TimeRange }) {
+  const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
+  const options = [
+    ...(fixed ? [{ value: 'fixed', label: `${formatTime(fixed.start * 1000, timeZone, 'date')} – ${formatTime(fixed.end * 1000, timeZone, 'date')}` }] : []),
+    ...rangePresets.map(preset => ({ value: String(preset.seconds), label: t(`common.ranges.${preset.key}`) })),
+  ];
   return (
-    <FilterBox label="时间">
-      <select
-        aria-label="时间范围"
-        value={fixed ? 'fixed' : seconds}
-        onChange={event => {
-          if (event.target.value !== 'fixed') onChange(Number(event.target.value));
-        }}
-        className="cursor-pointer bg-transparent text-fg outline-none"
-      >
-        {fixed && (
-          <option value="fixed" className="bg-panel">
-            {formatTime(fixed.start * 1000, timeZone, 'date')} – {formatTime(fixed.end * 1000, timeZone, 'date')}
-          </option>
-        )}
-        {rangePresets.map(preset => (
-          <option key={preset.seconds} value={preset.seconds} className="bg-panel">{preset.label}</option>
-        ))}
-      </select>
-    </FilterBox>
+    <FilterSelect
+      label={t('common.time')}
+      value={fixed ? 'fixed' : String(seconds)}
+      onChange={value => {
+        if (value !== 'fixed') onChange(Number(value));
+      }}
+      options={options}
+    />
   );
 }
 
@@ -115,39 +146,36 @@ export function useSiteTimezone(): string | undefined {
   return useSystemInfo().data?.site.timezone;
 }
 
-/** Formats Unix milliseconds in the site's time zone: `time` 02:40:58, `millis` 02:40:58.214, `minute` 02:40, `date` 11-12 02:40:58. */
+/** Formats Unix milliseconds in the site's time zone: `time` 02:40:58, `millis` 02:40:58.214, `minute` 02:40, `date` month and day plus 02:40:58 (ordered by language). */
 export function formatTime(ms: number, timeZone: string | undefined, style: 'time' | 'millis' | 'minute' | 'date' = 'time'): string {
-  const options: Intl.DateTimeFormatOptions = { timeZone, hour12: false, hour: '2-digit', minute: '2-digit' };
+  // A 24-hour clock in every language; hourCycle avoids the "24:00" that hour12: false can produce.
+  const options: Intl.DateTimeFormatOptions = { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' };
   if (style !== 'minute') options.second = '2-digit';
   if (style === 'millis') options.fractionalSecondDigits = 3;
   if (style === 'date') Object.assign(options, { month: '2-digit', day: '2-digit' });
-  return new Intl.DateTimeFormat('zh-CN', options).format(new Date(ms)).replace(/\//g, '-');
+  return formatDateTime(ms, timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone, options);
 }
 
-/** 38 毫秒 / 4.20 秒 / 2.5 分钟. */
+/** A length with its unit in the current language: 38 ms / 4.20 s / 2.5 min in English, the Chinese unit names in Chinese. */
 export function formatDuration(ms: number): string {
-  if (ms < 1) return `${ms.toFixed(2)} 毫秒`;
-  if (ms < 1000) return `${Math.round(ms)} 毫秒`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(2)} 秒`;
-  return `${(ms / 60_000).toFixed(1)} 分钟`;
-}
-
-/** 1,284 with the site's grouping; at most `digits` decimals. */
-export function formatNumber(value: number, digits = 0): string {
-  return value.toLocaleString('zh-CN', { maximumFractionDigits: digits });
+  const unit = (value: number, name: 'millisecond' | 'second' | 'minute', digits: number) =>
+    formatNumber(value, { style: 'unit', unit: name, unitDisplay: 'short', minimumFractionDigits: digits, maximumFractionDigits: digits });
+  if (ms < 1) return unit(ms, 'millisecond', 2);
+  if (ms < 1000) return unit(Math.round(ms), 'millisecond', 0);
+  if (ms < 60_000) return unit(ms / 1000, 'second', 2);
+  return unit(ms / 60_000, 'minute', 1);
 }
 
 /** A ratio between 0 and 1 as a percentage: 0.124 → 12.4%, 0.0002 → 0.02%. */
 export function formatPercent(ratio: number): string {
-  const percent = ratio * 100;
-  return `${percent.toFixed(percent >= 10 ? 1 : 2).replace(/\.?0+$/, '') || '0'}%`;
+  return formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio >= 0.1 ? 1 : 2 });
 }
 
 /** Values in a metric panel's unit, short enough for an axis tick. */
 export function formatUnit(value: number, unit: string): string {
   switch (unit) {
     case 'percent':
-      return `${formatNumber(value, 1)}%`;
+      return formatNumber(value / 100, { style: 'percent', maximumFractionDigits: 1 });
     case 'seconds':
       return formatDuration(value * 1000);
     case 'bytes':
@@ -159,10 +187,10 @@ export function formatUnit(value: number, unit: string): string {
         scaled /= 1024;
         step += 1;
       }
-      return `${value < 0 ? '-' : ''}${formatNumber(scaled, scaled >= 100 ? 0 : 1)} ${steps[step]}${unit === 'bytes_per_second' ? '/s' : ''}`;
+      return `${value < 0 ? '-' : ''}${formatNumber(scaled, { maximumFractionDigits: scaled >= 100 ? 0 : 1 })} ${steps[step]}${unit === 'bytes_per_second' ? '/s' : ''}`;
     }
     default:
-      return formatNumber(value, 2);
+      return formatNumber(value, { maximumFractionDigits: 2 });
   }
 }
 
@@ -189,26 +217,31 @@ export function grafanaExploreUrl(grafanaUrl: string, source: GrafanaSource, que
 }
 
 /**
- * 「在 Grafana 打开」: a link to Explore in a new tab. Without a configured Grafana address it is
- * shown disabled and says why. `compact` renders the icon alone, for a panel's corner; `size="sm"`
- * matches the small buttons inside a panel header.
+ * "Open in Grafana": a link to Explore in a new tab. Without a configured Grafana address it is
+ * shown disabled and a tooltip says why. `compact` renders the icon alone, for a panel's corner;
+ * `size="sm"` matches the small buttons inside a panel header.
  */
-export function GrafanaLink({ source, query, range, compact = false, size = 'md', label = '在 Grafana 打开' }: { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string }) {
+export function GrafanaLink({ source, query, range, compact = false, size = 'md', label }: { source: GrafanaSource; query: string; range: TimeRange; compact?: boolean; size?: 'sm' | 'md'; label?: string }) {
+  const { t } = useTranslation('telemetry');
   const grafanaUrl = useTelemetryConfig().data?.grafana_url ?? '';
+  const text = label ?? t('common.grafana.open');
   const shape = compact
-    ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim'
-    : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg ${size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3'}`;
-  const content = compact ? <ExternalLink size={14} aria-hidden /> : label;
+    ? 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-dim motion-fast transition-colors'
+    : `inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-panel text-[13px] font-medium text-fg motion-fast transition-colors ${size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3'}`;
+  const content = compact ? <ExternalLink size={14} aria-hidden /> : text;
   if (!grafanaUrl) {
     return (
-      <span aria-disabled="true" aria-label={compact ? label : undefined} title="没有配置 Grafana 的对外地址（PICUS_GRAFANA_PUBLIC_URL）" className={`${shape} cursor-not-allowed opacity-60`}>
-        {content}
-      </span>
+      <Tooltip content={t('common.grafana.notConfigured')}>
+        <span role="link" tabIndex={0} aria-disabled="true" aria-label={compact ? text : undefined} className={`${shape} cursor-not-allowed opacity-60`}>
+          {content}
+        </span>
+      </Tooltip>
     );
   }
-  return (
-    <a href={grafanaExploreUrl(grafanaUrl, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? label : undefined} title={compact ? label : undefined} className={`${shape} ${compact ? 'hover:text-fg' : 'hover:bg-panel-2'}`}>
+  const link = (
+    <a href={grafanaExploreUrl(grafanaUrl, source, query, range)} target="_blank" rel="noreferrer" aria-label={compact ? text : undefined} className={`${shape} ${compact ? 'hover:text-fg' : 'hover:bg-panel-2'}`}>
       {content}
     </a>
   );
+  return compact ? <Tooltip content={text}>{link}</Tooltip> : link;
 }

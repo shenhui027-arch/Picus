@@ -1,0 +1,123 @@
+{
+  "title": "全部设备",
+  "enroll": "接入新机器",
+  "tabs": {
+    "label": "设备类型",
+    "hosts": "主机"
+  },
+  "filters": {
+    "searchLabel": "搜索主机",
+    "searchPlaceholder": "搜索名称、IP、操作系统",
+    "onlyAbnormal": "只看异常 · {{count}}",
+    "shown": "显示 {{shown}} 台，共 {{total}} 台",
+    "clear": "清除筛选"
+  },
+  "list": {
+    "loadFailed": "设备列表读取失败：{{reason}}",
+    "retry": "重试",
+    "empty": "还没有接入任何机器",
+    "emptyViewer": "还没有接入任何机器，请联系管理员",
+    "noMatch": "没有符合条件的机器",
+    "regionLabel": "主机列表",
+    "tableLabel": "主机"
+  },
+  "columns": {
+    "name": "名称",
+    "status": "状态",
+    "cpu": "CPU",
+    "memory": "内存",
+    "disk": "磁盘",
+    "lastSeen": "最后上报"
+  },
+  "values": {
+    "noData": "无数据",
+    "never": "从未上报",
+    "missing": "未上报"
+  },
+  "status": {
+    "online": "在线",
+    "warning": "警告",
+    "warningWith": "警告 · {{items}}",
+    "separator": "、",
+    "waiting": "等待首次上报",
+    "offline": "Edge 离线"
+  },
+  "detail": {
+    "label": "{{name}} 详情",
+    "usage": "资源使用",
+    "collected": "采集于 {{ago}}",
+    "offlineLast": "Edge 离线，没有当前数据。最后一次采集在 {{time}}。",
+    "offlineNever": "Edge 离线，没有当前数据。还没有采集过数据。",
+    "host": "主机信息",
+    "interfaces": "网卡与 IP",
+    "disks": "磁盘",
+    "usageLabel": "{{label}} {{percent}}%",
+    "diskAt": "磁盘 {{mountpoint}}",
+    "up": "up",
+    "down": "down"
+  },
+  "summary": {
+    "cores_one": "{{count}} 核",
+    "cores_other": "{{count}} 核",
+    "memory": "{{size}} 内存",
+    "disks_one": "{{count}} 块磁盘",
+    "disks_other": "{{count}} 块磁盘",
+    "edge": "Edge {{version}}"
+  },
+  "info": {
+    "os": "操作系统",
+    "kernel": "内核",
+    "arch": "架构",
+    "cpuModel": "CPU 型号",
+    "memory": "内存",
+    "bootTime": "启动时间",
+    "enrolledAt": "接入时间",
+    "lastSeen": "最后上报"
+  },
+  "diskColumns": {
+    "mountpoint": "挂载点",
+    "device": "设备",
+    "fstype": "文件系统",
+    "total": "容量"
+  },
+  "remove": {
+    "action": "移除设备",
+    "title": "移除 {{name}}？",
+    "consequence": "移除后这台机器的 Edge 凭据立即作废，要重新接入才会再出现。",
+    "confirm": "确认移除",
+    "pending": "正在移除",
+    "cancel": "取消",
+    "done": "已移除 {{name}}"
+  },
+  "edge": {
+    "enrollTitle": "接入新机器",
+    "requirement": "安装脚本支持使用 systemd 的 Linux（x86_64、aarch64）",
+    "tokenPlaceholder": "[一次性令牌]",
+    "commandLabel": "安装命令",
+    "insecureTitle": "这个平台现在通过 HTTP 提供",
+    "insecureBody": "Edge 的凭据和上报的数据会明文传输，同一网络里的人可以冒充这台机器。只应在可信内网里使用，正式使用请先配置 HTTPS。",
+    "tokenNote": "令牌仅可使用一次，{{time}} 前有效，离开页面后不再显示。",
+    "copyFailed": "浏览器不允许自动复制，请手动选中上面的命令复制。",
+    "adminOnly": "只有管理员可以接入新机器",
+    "generate": "生成一次性令牌",
+    "regenerate": "重新生成令牌",
+    "generating": "正在生成",
+    "copy": "复制命令",
+    "copied": "命令已复制",
+    "enrolledTitle": "已接入的机器",
+    "viewAll": "查看全部设备",
+    "summary_one": "共 {{count}} 台，在线 {{online}} 台",
+    "summary_other": "共 {{count}} 台，在线 {{online}} 台"
+  },
+  "errors": {
+    "not_found": "设备不存在，可能已被移除",
+    "enrollment_incomplete": "缺少接入令牌或主机名",
+    "token_invalid": "接入令牌无效、已使用或已过期，请在控制台重新生成",
+    "credential_missing": "缺少 Edge 凭据",
+    "credential_invalid": "Edge 凭据无效，设备可能已被移除，请重新接入",
+    "arch_unsupported": "只提供 amd64 和 arm64 两种 Linux 架构的 Edge",
+    "edge_binary_missing": "这个安装包没有附带该架构的 Edge",
+    "body_not_json": "请求体必须是 JSON",
+    "body_invalid": "请求体不是合法的 JSON"
+  }
+}

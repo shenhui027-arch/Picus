@@ -1,0 +1,104 @@
+{
+  "title": "Notification channels",
+  "kind": {
+    "dingtalk": "DingTalk",
+    "feishu": "Feishu",
+    "wecom": "WeCom",
+    "webhook": "Generic webhook"
+  },
+  "event": {
+    "created": "Created",
+    "reopened": "Reopened",
+    "resolved": "Resolved",
+    "test": "Test"
+  },
+  "status": {
+    "pending": "Pending",
+    "retrying": "Retrying",
+    "sent": "Sent",
+    "failed": "Failed"
+  },
+  "channels": {
+    "add": "Add channel",
+    "loading": "Loading notification channels",
+    "forbidden": "Only admins can manage notification channels",
+    "failed": "Couldn't load notification channels",
+    "retry": "Retry",
+    "empty": "No notification channels yet",
+    "brokenBanner_one": "{{count}} channel's credentials can't be decrypted with the current PICUS_SECRET_KEY, so it can't send notifications.",
+    "brokenBanner_other": "{{count}} channels' credentials can't be decrypted with the current PICUS_SECRET_KEY, so they can't send notifications.",
+    "columns": {
+      "name": "Name",
+      "kind": "Type",
+      "target": "URL",
+      "status": "Status",
+      "lastDelivery": "Last delivery",
+      "actions": "Actions"
+    },
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "undecryptable": "Can't decrypt credentials",
+    "undecryptableHint": "The secret key used when this channel was saved differs from the current one. Click Edit and enter the URL and secret again to recover it; delivery history is kept.",
+    "lastOk": "Succeeded",
+    "never": "Never sent",
+    "testing": "Sending test message",
+    "testSent": "Test message sent",
+    "testFailed": "Test failed: {{reason}}",
+    "sendTest": "Send test",
+    "sendTestBlocked": "Credentials can't be decrypted. Edit the channel and enter the URL again first",
+    "edit": "Edit",
+    "delete": "Delete",
+    "deletePrompt": "This can't be undone. Delete it?",
+    "confirmDelete": "Delete channel",
+    "cancel": "Cancel"
+  },
+  "form": {
+    "addTitle": "Add channel",
+    "editTitle": "Edit channel: {{name}}",
+    "name": "Name",
+    "kind": "Type",
+    "url": "Webhook URL",
+    "urlHint": "The URL contains the bot's token. It's stored encrypted and never shown again. Picus sends requests to it from the server, so internal addresses are reachable; only enter receivers you trust.",
+    "urlKeep": "Leave empty to keep (current: {{target}})",
+    "secret": {
+      "dingtalk": "Signing secret (optional)",
+      "feishu": "Signature secret (optional)",
+      "webhook": "Bearer token (optional)"
+    },
+    "secretKeep": "Already set. Leave empty to keep",
+    "clearSecret": "Clear the saved secret",
+    "enabled": "Enabled",
+    "save": "Save",
+    "saving": "Saving",
+    "cancel": "Cancel"
+  },
+  "deliveries": {
+    "title": "Recent deliveries",
+    "loading": "Loading deliveries",
+    "failed": "Couldn't load deliveries",
+    "retry": "Retry",
+    "empty": "No deliveries yet",
+    "resend": "Resend",
+    "columns": {
+      "time": "Time",
+      "channel": "Channel",
+      "event": "Event",
+      "incident": "Incident",
+      "status": "Status",
+      "attempts": "Attempts",
+      "error": "Error",
+      "actions": "Actions"
+    }
+  },
+  "errors": {
+    "not_found": "Record not found",
+    "kind_invalid": "Channel type must be dingtalk, feishu, wecom or webhook",
+    "url_required": "Enter a webhook URL",
+    "url_invalid": "The webhook URL must be a complete http or https address",
+    "name_invalid": "Channel name is required and can't be too long",
+    "name_taken": "A notification channel with this name already exists",
+    "credentials_lost": "This channel's credentials can't be decrypted with the current secret key. Enter the URL again",
+    "not_failed": "Only failed deliveries can be resent",
+    "page_invalid": "Invalid pagination parameters"
+  }
+}

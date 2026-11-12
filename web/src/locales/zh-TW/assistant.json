@@ -1,0 +1,105 @@
+{
+  "newConversation": "新會話",
+  "conversations": "會話",
+  "welcome": {
+    "title": "有什麼想查的？",
+    "examples": {
+      "errorRate": "過去一小時哪個服務的錯誤率最高？",
+      "incidents": "最近有哪些進行中的事件？",
+      "offline": "哪些裝置現在離線？",
+      "runbook": "知識庫裡有沒有處理磁碟告警的 runbook？"
+    }
+  },
+  "titleBar": {
+    "titleLabel": "會話標題",
+    "save": "儲存標題",
+    "cancelRename": "取消改名",
+    "rename": "重新命名會話",
+    "delete": "刪除會話",
+    "renameFailed": "改名失敗：{{reason}}"
+  },
+  "deleteDialog": {
+    "title": "刪除這個會話？",
+    "body": "會話和它的全部訊息都會刪除，無法恢復。",
+    "confirm": "刪除",
+    "cancel": "取消",
+    "failed": "刪除失敗：{{reason}}"
+  },
+  "conversation": {
+    "notFound": "找不到這個會話，它可能已被刪除或屬於其他使用者",
+    "loadFailed": "會話載入失敗：{{reason}}",
+    "retry": "重試"
+  },
+  "earlier": {
+    "load": "載入更早的訊息",
+    "loading": "正在載入…",
+    "failed": "載入失敗：{{reason}}",
+    "tryAgain": "請重試"
+  },
+  "send": {
+    "interrupted": "連線中斷了，下面顯示的是伺服器上已儲存的內容。",
+    "failed": "傳送失敗，請重試"
+  },
+  "composer": {
+    "inputLabel": "給助手的訊息",
+    "placeholder": "問點什麼，Enter 傳送，Shift+Enter 換行",
+    "noModel": "還沒有配置模型。",
+    "setUpModel": "去「設定 → 模型」新增",
+    "askAdmin": "請聯絡管理員新增。",
+    "modelsFailed": "讀不到模型列表：{{reason}}",
+    "model": "模型",
+    "modelLoading": "讀取模型…",
+    "modelNone": "無可用模型",
+    "defaultMark": "（預設）",
+    "tools": "工具：全部只讀",
+    "toolsLabel": "檢視助手可用的工具",
+    "toolsPanel": "助手可用的工具",
+    "toolsLoading": "正在讀取工具清單…",
+    "toolsFailed": "讀不到工具清單：{{reason}}",
+    "toolsEmpty": "當前沒有可用的工具。",
+    "safetyTip": "助手只調用只讀工具，不會改動任何被管環境；它的結論只是候選，請你確認。",
+    "knowledge": "引用知識庫",
+    "sendButton": "傳送",
+    "stopButton": "停止生成"
+  },
+  "message": {
+    "thinking": "正在思考…",
+    "failed": "這次回答沒有完成：{{reason}}",
+    "noReason": "服務端沒有給出原因",
+    "limitFallback": "觸到了呼叫上限，回答可能不完整。",
+    "stopped": "已停止",
+    "interrupted": "這條回覆沒有結束，可能已被中斷。"
+  },
+  "notices": {
+    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們"
+  },
+  "step": {
+    "status": {
+      "running": "進行中",
+      "ok": "完成",
+      "error": "失敗",
+      "denied": "被拒絕"
+    },
+    "truncated": "結果已截斷",
+    "arguments": "引數",
+    "result": "結果（模型看到的內容）",
+    "specialistResult": "專家交回的結果",
+    "noResult": "沒有返回內容。",
+    "waiting": "等待結果…",
+    "specialistWorking": "專家正在工作…",
+    "loadingResult": "正在讀取結果…",
+    "loadFailed": "讀取結果失敗：{{reason}}",
+    "retry": "重試"
+  },
+  "errors": {
+    "not_found": "找不到這個會話",
+    "step_not_found": "找不到這個步驟",
+    "limit_invalid": "limit 必須在 1 到 100 之間",
+    "before_invalid": "before 必須是訊息 id",
+    "title_invalid": "標題不能為空，且不能太長",
+    "content_invalid": "訊息不能為空，且不能太長",
+    "no_model": "還沒有配置可用的模型，請先在「設定 → 模型」裡新增並指定對話的預設模型",
+    "too_many": "同時進行的回覆太多，請等其中一個結束",
+    "busy": "上一條回覆還在生成中"
+  }
+}

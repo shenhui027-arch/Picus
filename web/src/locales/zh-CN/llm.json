@@ -1,0 +1,91 @@
+{
+  "title": "模型",
+  "adminOnlyTip": "模型的地址、连接状态等配置只有管理员可以查看和修改。",
+  "addModel": "添加模型",
+  "loadFailed": "模型配置读取失败：{{reason}}",
+  "retry": "重试",
+  "empty": "还没有配置模型",
+  "emptyViewer": "还没有配置模型，请联系管理员添加",
+  "provider": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI 兼容"
+  },
+  "purpose": {
+    "chat": "对话",
+    "investigation": "事件调查"
+  },
+  "presets": {
+    "deepseek": "DeepSeek",
+    "zhipu": "智谱",
+    "kimi": "Kimi",
+    "ollama": "本地 Ollama",
+    "custom": "自定义"
+  },
+  "status": {
+    "disabled": "已停用",
+    "enabled": "已启用",
+    "untested": "未测试",
+    "ok": "可用",
+    "failed": "连接失败"
+  },
+  "card": {
+    "officialAddress": "官方地址",
+    "modelId": "模型名",
+    "defaultFor": "默认：{{purposes}}",
+    "purposeJoin": "与",
+    "connectionFailed": "连接失败",
+    "failedAt": "（{{time}} 测试）",
+    "passedAt": "{{time}} 测试通过",
+    "testing": "正在测试连接，最长需要 20 秒",
+    "testFailed": "测试没有完成：{{reason}}",
+    "test": "测试连接",
+    "testingShort": "正在测试",
+    "edit": "编辑",
+    "delete": "删除",
+    "setDefault": "设为默认：{{purpose}}",
+    "clearDefault": "取消默认：{{purpose}}",
+    "disabledNoDefault": "已停用的模型不能设为默认"
+  },
+  "deleteDialog": {
+    "title": "删除模型“{{name}}”？",
+    "body": "删除后不能恢复；如果它是默认模型，默认设置也会一并清除。",
+    "confirm": "确认删除",
+    "cancel": "取消"
+  },
+  "dialog": {
+    "add": "添加模型",
+    "edit": "编辑模型：{{name}}",
+    "provider": "提供方",
+    "preset": "常用预设",
+    "baseUrl": "接口地址",
+    "baseUrlOptional": "接口地址（可选）",
+    "baseUrlTip": "平台服务器要能访问到这个地址，内网没有外网时请用本地部署的模型。OpenAI 兼容服务的地址通常要带 /v1。",
+    "baseUrlPlaceholderAnthropic": "留空使用 Anthropic 官方地址",
+    "displayName": "显示名",
+    "modelId": "模型名",
+    "modelIdPlaceholder": "例如 deepseek-chat",
+    "apiKey": "API 密钥",
+    "apiKeyTip": "加密保存，保存后不再显示。本地部署的模型通常不需要密钥。",
+    "apiKeyKept": "已保存，留空表示不改",
+    "losesKey": "接口地址或提供方变了，已保存的密钥会被清除，请重新填写密钥",
+    "enabled": "启用",
+    "save": "保存",
+    "saving": "正在保存",
+    "cancel": "取消",
+    "saved": "模型已保存"
+  },
+  "errors": {
+    "not_found": "模型不存在",
+    "name_invalid": "名称不能为空，且不能太长",
+    "provider_invalid": "提供方必须是 anthropic 或 openai（OpenAI 兼容）",
+    "model_invalid": "请填写模型名，且不能太长",
+    "base_url_required": "OpenAI 兼容的模型必须填写接口地址，例如 https://api.deepseek.com/v1",
+    "key_too_long": "API 密钥过长",
+    "base_url_invalid": "接口地址必须是 http 或 https 的完整地址",
+    "base_url_credentials": "接口地址里不能带用户名或密码，请用 API 密钥",
+    "defaults_incomplete": "请同时给出 chat 和 investigation 两个用途，不指定的用 null",
+    "model_disabled": "这个模型已停用，请先启用它再设为默认",
+    "default_model_not_found": "所选模型不存在",
+    "name_taken": "已有同名的模型，请换一个名称"
+  }
+}
