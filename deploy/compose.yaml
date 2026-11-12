@@ -22,6 +22,7 @@ services:
       PICUS_TEMPO_URL: http://tempo:3200
       PICUS_ALERTMANAGER_URL: http://alertmanager:9093
       PICUS_GRAFANA_URL: http://grafana:3000
+      PICUS_EDGE_DIR: ${PICUS_EDGE_DIR:-/usr/local/share/picus/edge}
     ports:
       - "${PICUS_PORT:-5280}:8080"
     volumes:
@@ -130,6 +131,28 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
 
+  # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and
+  # generate a one-time token, then start it once with:
+  #   PICUS_EDGE_DEMO_TOKEN=<token> docker compose -f deploy/compose.yaml --env-file deploy/.env --profile demo up -d edge-demo
+  # The credential is kept in the edge-demo-state volume, so later restarts no longer need the token.
+  edge-demo:
+    profiles: [demo]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: edge
+    hostname: edge-demo-01
+    restart: unless-stopped
+    # The demo reaches the platform over the compose network in plain http, so it must say --insecure.
+    # A real machine connects over https instead.
+    command: ["run", "--insecure"]
+    environment:
+      PICUS_EDGE_SERVER: http://picus:8080
+      PICUS_EDGE_TOKEN: ${PICUS_EDGE_DEMO_TOKEN:-}
+    volumes:
+      - edge-demo-state:/var/lib/picus-edge
+    depends_on: [picus]
+
 volumes:
   picus-data:
   postgres-data:
@@ -138,3 +161,4 @@ volumes:
   loki-data:
   tempo-data:
   grafana-data:
+  edge-demo-state:

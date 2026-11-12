@@ -97,7 +97,7 @@ export function FilterBox({ label, children }: { label: string; children: ReactN
 /** A prominent warning above the content it affects; for a state the user must fix, not a passing error. */
 export function WarningBanner({ title, children }: { title: string; children?: ReactNode }) {
   return (
-    <div role="alert" className="flex flex-col gap-0.5 rounded-[10px] border border-warn/40 bg-warn/10 px-4 py-3">
+    <div role="alert" className="flex flex-col gap-0.5 rounded-[10px] border border-warn/40 bg-warn-soft px-4 py-3">
       <p className="text-sm font-semibold text-warn">{title}</p>
       {children && <p className="text-[13px] leading-5 text-fg">{children}</p>}
     </div>

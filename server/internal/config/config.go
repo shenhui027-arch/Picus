@@ -13,6 +13,7 @@ type Config struct {
 	DatabaseURL   string // PostgreSQL connection string
 	DataDir       string // where the generated admin password is written
 	AdminPassword string // initial admin password; generated when empty
+	EdgeDir       string // directory holding the picus-edge-linux-<arch> binaries served to new hosts
 	SiteName      string
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in
 	CookieSecure  bool   // set when the console is served over HTTPS
@@ -37,6 +38,7 @@ func Load() (Config, error) {
 		DatabaseURL:   os.Getenv("PICUS_DATABASE_URL"),
 		DataDir:       env("PICUS_DATA_DIR", "/data"),
 		AdminPassword: os.Getenv("PICUS_ADMIN_PASSWORD"),
+		EdgeDir:       env("PICUS_EDGE_DIR", "/usr/local/share/picus/edge"),
 		SiteName:      env("PICUS_SITE_NAME", "默认站点"),
 		SiteTimezone:  env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
 		CookieSecure:  os.Getenv("PICUS_COOKIE_SECURE") == "true",
