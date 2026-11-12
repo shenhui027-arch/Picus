@@ -14,6 +14,9 @@ services:
       PICUS_SITE_NAME: ${PICUS_SITE_NAME:-默认站点}
       PICUS_SITE_TIMEZONE: ${PICUS_SITE_TIMEZONE:-Asia/Shanghai}
       PICUS_ADMIN_PASSWORD: ${PICUS_ADMIN_PASSWORD:-}
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
+      PICUS_SECRET_KEY: ${PICUS_SECRET_KEY:-}
+      PICUS_PUBLIC_URL: ${PICUS_PUBLIC_URL:-}
       PICUS_PROMETHEUS_URL: http://prometheus:9090
       PICUS_LOKI_URL: http://loki:3100
       PICUS_TEMPO_URL: http://tempo:3200
@@ -54,14 +57,24 @@ services:
       - --web.enable-remote-write-receiver
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
 
   alertmanager:
     image: prom/alertmanager:v0.28.0
     restart: unless-stopped
+    # Alertmanager reads the token it sends to picus from a file, not from its environment, so the
+    # file is written first. It stays out of alertmanager.yml, and changing the token recreates the container.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - umask 077 && printf '%s' "$$PICUS_ALERT_WEBHOOK_TOKEN" > /tmp/picus_webhook_token && exec /bin/alertmanager "$$@"
+      - alertmanager
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+    environment:
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
     volumes:
       - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager

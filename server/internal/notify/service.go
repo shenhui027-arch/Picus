@@ -1,0 +1,325 @@
+// Package notify sends incident notifications to DingTalk, Feishu, WeCom and generic webhooks.
+// A notification is queued in the same transaction as the incident change that caused it and sent
+// by a background job, so it is neither lost nor sent for a change that rolled back.
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/secrets"
+)
+
+const (
+	secretPurpose = "notify.channel"
+	maxAttempts   = 6
+
+	reconcileInterval = 5 * time.Minute
+	// reconcileGrace keeps reconcile away from deliveries whose job may not be visible yet.
+	reconcileGrace = 2 * time.Minute
+	recordTimeout  = 5 * time.Second
+)
+
+var (
+	errNotFound  = errors.New("not found")
+	errNameTaken = errors.New("channel name taken")
+	errNotFailed = errors.New("delivery is not failed")
+
+	// errCredentialsLost means the stored credentials cannot be opened with the current master key.
+	errCredentialsLost = errors.New("stored credentials cannot be opened")
+)
+
+type Service struct {
+	pool   *pgxpool.Pool
+	auth   *auth.Service
+	box    *secrets.Box
+	queue  *jobs.Queue
+	cfg    config.Config
+	log    *slog.Logger
+	loc    *time.Location
+	client *http.Client
+
+	// retryAt overrides River's default backoff; tests use it to avoid waiting.
+	retryAt func(attempt int) time.Time
+}
+
+// New registers the send job, so it must run before the queue starts.
+func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue *jobs.Queue, cfg config.Config, log *slog.Logger) *Service {
+	loc, err := time.LoadLocation(cfg.SiteTimezone)
+	if err != nil {
+		loc = time.UTC
+	}
+	s := &Service{pool: pool, auth: authService, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: &http.Client{CheckRedirect: noRedirect}}
+	jobs.AddWorker(queue, river.Worker[sendArgs](&sendWorker{service: s}))
+	jobs.AddWorker(queue, river.Worker[reconcileArgs](&reconcileWorker{service: s}))
+	queue.AddPeriodic(reconcileInterval, reconcileArgs{})
+	return s
+}
+
+// Watch notifies every enabled channel when an incident opens, reopens or resolves.
+func (s *Service) Watch(incidentService *incidents.Service) {
+	incidentService.OnChange(s.onChange)
+}
+
+// onChange runs inside the incident's transaction: it only writes rows and queues jobs.
+func (s *Service) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
+	id := change.Incident.ID
+	return s.enqueue(ctx, tx, &id, buildMessage(change, s.loc, s.cfg.PublicURL))
+}
+
+// enqueue records msg for every enabled channel and queues one send job each, in tx.
+func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg Message) error {
+	snapshot, err := json.Marshal(msg)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx,
+		`INSERT INTO notify_deliveries (channel_id, event, incident_id, title, message)
+		 SELECT id, $1, $2, $3, $4 FROM notify_channels WHERE enabled ORDER BY id
+		 RETURNING id`, msg.Event, incidentID, msg.Title, snapshot)
+	if err != nil {
+		return fmt.Errorf("record deliveries: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("record deliveries: %w", err)
+	}
+	for _, id := range ids {
+		if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+			return fmt.Errorf("queue delivery %d: %w", id, err)
+		}
+	}
+	return nil
+}
+
+type sendArgs struct {
+	DeliveryID int64 `json:"delivery_id"`
+}
+
+func (sendArgs) Kind() string { return "notify_send" }
+
+type sendWorker struct {
+	river.WorkerDefaults[sendArgs]
+	service *Service
+}
+
+func (w *sendWorker) NextRetry(job *river.Job[sendArgs]) time.Time {
+	if w.service.retryAt == nil {
+		return time.Time{} // River's default backoff
+	}
+	return w.service.retryAt(job.Attempt)
+}
+
+// Work sends one delivery. A failure is recorded and returned so River retries it, until the last
+// attempt marks the delivery failed. The attempt budget comes from River, not from the delivery's
+// own counter, because a manual retry starts a fresh job on a delivery that already has attempts.
+func (w *sendWorker) Work(ctx context.Context, job *river.Job[sendArgs]) error {
+	s := w.service
+	var kind, status string
+	var sealed, message []byte
+	err := s.pool.QueryRow(ctx,
+		`SELECT c.kind, c.credentials, d.message, d.status
+		   FROM notify_deliveries d JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = $1`, job.Args.DeliveryID,
+	).Scan(&kind, &sealed, &message, &status)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // the channel was deleted, and its deliveries with it
+	}
+	if err != nil {
+		return fmt.Errorf("load delivery: %w", err)
+	}
+	if status != "pending" && status != "retrying" {
+		return nil // already sent or failed: a duplicate or stale job must not send again
+	}
+	sendErr := s.dispatch(ctx, kind, sealed, message)
+	// The outcome is recorded even when the job is being cancelled, or a message that went out would be sent again.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := s.record(recordCtx, job.Args.DeliveryID, sendErr, job.Attempt >= job.MaxAttempts); err != nil {
+		return err
+	}
+	return sendErr
+}
+
+// dispatch opens the stored credentials and sends the stored message.
+func (s *Service) dispatch(ctx context.Context, kind string, sealed, message []byte) error {
+	c, err := s.openCredentials(sealed)
+	if err != nil {
+		return errors.New("渠道凭据无法解密，请重新填写地址")
+	}
+	var msg Message
+	if err := json.Unmarshal(message, &msg); err != nil {
+		return errors.New("消息内容已损坏")
+	}
+	return send(ctx, s.client, kind, c, msg)
+}
+
+// record stores the outcome of one attempt.
+func (s *Service) record(ctx context.Context, deliveryID int64, sendErr error, last bool) error {
+	status, reason := "sent", ""
+	switch {
+	case sendErr != nil && last:
+		status, reason = "failed", sendErr.Error()
+	case sendErr != nil:
+		status, reason = "retrying", sendErr.Error()
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE notify_deliveries
+		    SET attempts = attempts + 1, status = $2::text, error = $3,
+		        sent_at = CASE WHEN $2::text = 'sent' THEN now() ELSE sent_at END
+		  WHERE id = $1`, deliveryID, status, reason)
+	if err != nil {
+		return fmt.Errorf("record delivery outcome: %w", err)
+	}
+	return nil
+}
+
+// sendTest sends a test message to one channel right away and returns the delivery that records it.
+func (s *Service) sendTest(ctx context.Context, channelID int64) (int64, error) {
+	msg := testMessage()
+	snapshot, err := json.Marshal(msg)
+	if err != nil {
+		return 0, err
+	}
+	var kind string
+	var sealed []byte
+	var deliveryID int64
+	err = s.pool.QueryRow(ctx,
+		`WITH created AS (
+		     INSERT INTO notify_deliveries (channel_id, event, title, message)
+		     SELECT id, 'test', $2, $3 FROM notify_channels WHERE id = $1
+		     RETURNING id)
+		 SELECT c.kind, c.credentials, created.id FROM created, notify_channels c WHERE c.id = $1`,
+		channelID, msg.Title, snapshot).Scan(&kind, &sealed, &deliveryID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, errNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("record test delivery: %w", err)
+	}
+	return deliveryID, s.record(ctx, deliveryID, s.dispatch(ctx, kind, sealed, snapshot), true)
+}
+
+// retry puts a failed delivery back in the queue.
+func (s *Service) retry(ctx context.Context, deliveryID int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending' WHERE id = $1 AND status = 'failed'`, deliveryID)
+	if err != nil {
+		return fmt.Errorf("reset delivery: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM notify_deliveries WHERE id = $1)`, deliveryID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			return errNotFound
+		}
+		return errNotFailed
+	}
+	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+		return fmt.Errorf("queue delivery %d: %w", deliveryID, err)
+	}
+	return tx.Commit(ctx)
+}
+
+// CheckCredentials logs once, loudly, when channels exist whose credentials the current master key
+// cannot open. It never stops the server: the rest of the system works, and the channels can be repaired in the console.
+func (s *Service) CheckCredentials(ctx context.Context) {
+	rows, err := s.pool.Query(ctx, `SELECT credentials FROM notify_channels`)
+	if err != nil {
+		s.log.Error("check notify channel credentials", "error", err)
+		return
+	}
+	sealed, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		s.log.Error("check notify channel credentials", "error", err)
+		return
+	}
+	broken := 0
+	for _, blob := range sealed {
+		if _, err := s.openCredentials(blob); err != nil {
+			broken++
+		}
+	}
+	if broken > 0 {
+		s.log.Error("通知渠道的凭据无法解密，这些渠道现在发不出通知",
+			"channels", broken,
+			"reason", "PICUS_SECRET_KEY 与保存凭据时使用的不一致（或密钥文件丢失）",
+			"action", "恢复原来的 PICUS_SECRET_KEY，或在 设置 > 通知渠道 里重新填写这些渠道的地址")
+	}
+}
+
+type reconcileArgs struct{}
+
+func (reconcileArgs) Kind() string { return "notify_reconcile" }
+
+type reconcileWorker struct {
+	river.WorkerDefaults[reconcileArgs]
+	service *Service
+}
+
+func (w *reconcileWorker) Work(ctx context.Context, _ *river.Job[reconcileArgs]) error {
+	n, err := w.service.reconcile(ctx)
+	if n > 0 {
+		w.service.log.Warn("marked deliveries whose send job was lost as failed", "count", n)
+	}
+	return err
+}
+
+// reconcile fails deliveries that wait for a send job that no longer exists. River discards a job
+// that was on its last attempt when the process stopped, without calling Work, which would leave
+// the delivery "retrying" forever. It returns how many deliveries it marked.
+func (s *Service) reconcile(ctx context.Context) (int64, error) {
+	// Candidates first, then the job list: a job that appears in between belongs to a delivery that was
+	// not a candidate, and the final UPDATE re-checks the status for one that finished in between.
+	rows, err := s.pool.Query(ctx,
+		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1`, time.Now().Add(-reconcileGrace))
+	if err != nil {
+		return 0, fmt.Errorf("list waiting deliveries: %w", err)
+	}
+	waiting, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil || len(waiting) == 0 {
+		return 0, err
+	}
+	unfinished, err := s.queue.UnfinishedArgs(ctx, sendArgs{}.Kind())
+	if err != nil {
+		return 0, err
+	}
+	queued := map[int64]bool{}
+	for _, raw := range unfinished {
+		var args sendArgs
+		if err := json.Unmarshal(raw, &args); err == nil {
+			queued[args.DeliveryID] = true
+		}
+	}
+	var lost []int64
+	for _, id := range waiting {
+		if !queued[id] {
+			lost = append(lost, id)
+		}
+	}
+	tag, err := s.pool.Exec(ctx,
+		`UPDATE notify_deliveries SET status = 'failed', error = '发送任务已丢失，可以手动重发'
+		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost)
+	if err != nil {
+		return 0, fmt.Errorf("fail lost deliveries: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
