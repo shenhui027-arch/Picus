@@ -29,6 +29,8 @@
   /* Background and text of command / code blocks. */
   --color-code-bg: #08080b;
   --color-code-fg: #d4d4dc;
+  /* Background of a search hit highlighted in a title, snippet or document body. */
+  --color-mark: #3b2f73;
   --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
