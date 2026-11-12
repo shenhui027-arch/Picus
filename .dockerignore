@@ -1,0 +1,13 @@
+# Keeps the image build context small and free of local state. Without this the host's
+# node_modules would overwrite the ones installed inside the image, and deploy/.env would
+# be sent to the builder.
+.git
+**/node_modules
+web/dist
+server/internal/web/dist/*
+!server/internal/web/dist/.gitkeep
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+docs
+**/*.log
