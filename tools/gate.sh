@@ -50,5 +50,8 @@ step deploy/config env PICUS_DB_PASSWORD=placeholder GRAFANA_ADMIN_PASSWORD=plac
 
 step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config/rules:/rules:ro" -w /rules/tests --entrypoint promtool prom/prometheus:v3.5.0 test rules platform_test.yml
 
+# The image is what actually ships: build it, so a break that only shows inside the container is caught here.
+step deploy/image docker build -q -f deploy/Dockerfile -t picus-gate:latest .
+
 echo "gate: $FAILS failing step(s)"
 exit $(( FAILS > 0 ))
