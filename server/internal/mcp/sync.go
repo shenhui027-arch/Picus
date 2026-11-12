@@ -27,23 +27,16 @@ type remoteTool struct {
 	Schema                              json.RawMessage
 }
 
-// classify decides read or write from a tool's annotations. Only an explicit statement counts as
-// write: a tool with no annotations is taken as read-only, which is why an administrator can
-// override either way and why Run checks the stored kind again.
+// classify treats a tool as read-only only when its annotations declare ReadOnlyHint.
+// Missing annotations default to write; an administrator may override the stored kind.
 func classify(a *sdk.ToolAnnotations) (kind, source string) {
 	switch {
-	case a == nil:
-		return "read", "default"
-	case a.DestructiveHint != nil && *a.DestructiveHint:
-		return "write", "annotation"
-	case a.ReadOnlyHint:
+	case a != nil && a.ReadOnlyHint:
 		return "read", "annotation"
-	case a.DestructiveHint != nil || a.IdempotentHint || a.OpenWorldHint != nil:
-		// readOnlyHint is false (it cannot be told apart from absent) yet other hints were given:
-		// the server is describing a tool that is not read-only.
-		return "write", "annotation"
+	case a == nil:
+		return "write", "default"
 	}
-	return "read", "default"
+	return "write", "annotation"
 }
 
 func validToolName(name string) bool {
@@ -142,15 +135,17 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 			return err
 		}
 	}
-	tag, txErr := tx.Exec(ctx,
-		`UPDATE mcp_servers SET status = $2, last_error = $3, last_checked_at = now() WHERE id = $1`, id, status, lastErr)
+	var transport, command string
+	txErr = tx.QueryRow(ctx,
+		`UPDATE mcp_servers SET status = $2, last_error = $3, last_checked_at = now() WHERE id = $1 RETURNING transport, command`,
+		id, status, redactURLs(lastErr)).Scan(&transport, &command)
+	if errors.Is(txErr, pgx.ErrNoRows) {
+		return errServerGone
+	}
 	if txErr != nil {
 		return txErr
 	}
-	if tag.RowsAffected() == 0 {
-		return errServerGone
-	}
-	if txErr := auth.AuditIn(ctx, tx, actor, "mcp.server.connect", fmt.Sprintf("mcp_server:%d status:%s", id, status)); txErr != nil {
+	if txErr := auth.AuditIn(ctx, tx, actor, "mcp.server.connect", fmt.Sprintf("mcp_server:%d status:%s transport:%s command:%q", id, status, transport, command)); txErr != nil {
 		return txErr
 	}
 	return tx.Commit(ctx)
@@ -204,7 +199,7 @@ func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteToo
 					s.id, t.Description, t.Schema, t.Kind, t.KindSource)
 			}
 		} else {
-			_, err = tx.Exec(ctx, `INSERT INTO mcp_tools (server_id, name, description, input_schema, kind, kind_source) VALUES ($1, $2, $3, $4, $5, $6)`,
+			_, err = tx.Exec(ctx, `INSERT INTO mcp_tools (server_id, name, description, input_schema, kind, kind_source, enabled) VALUES ($1, $2, $3, $4, $5, $6, FALSE)`,
 				serverID, t.Name, t.Description, t.Schema, t.Kind, t.KindSource)
 		}
 		if err != nil {

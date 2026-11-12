@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/openai/openai-go/v3"
@@ -19,6 +20,8 @@ type openAIClient struct {
 	client  openai.Client
 	model   string
 	timeout time.Duration
+	// noToolChoice is set once the service refused tool_choice; later requests of this client leave it out.
+	noToolChoice atomic.Bool
 }
 
 // newOpenAI talks to baseURL, which must include the version path when the service has one
@@ -59,7 +62,7 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(def))
 	}
 
-	if len(req.Tools) > 0 && req.ToolChoice != "" {
+	if len(req.Tools) > 0 && req.ToolChoice != "" && !c.noToolChoice.Load() {
 		if req.ToolChoice == ToolChoiceNone {
 			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: param.NewOpt(string(openai.ChatCompletionToolChoiceOptionAutoNone))}
 		} else {
@@ -67,7 +70,8 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		}
 	}
 	// Some services do not recognize stream_options; others (such as DeepSeek's thinking mode)
-	// do not support tool_choice. Retry without each rejected option at most once.
+	// do not support tool_choice. Retry without each rejected option at most once, and remember a
+	// tool_choice rejection so later requests of this client leave it out.
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}
 	for {
 		resp, err := c.stream(ctx, params, onText)
@@ -80,6 +84,7 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		case !param.IsOmitted(params.StreamOptions) && strings.Contains(detail, "stream_options"):
 			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
 		case !param.IsOmitted(params.ToolChoice) && strings.Contains(detail, "tool_choice"):
+			c.noToolChoice.Store(true)
 			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{}
 		default:
 			return resp, err

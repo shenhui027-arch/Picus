@@ -8,11 +8,15 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -213,21 +217,56 @@ func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		req.Header.Set(k, v)
 	}
 	resp, err := t.base.RoundTrip(req)
-	if err == nil && resp.StatusCode >= 300 {
-		t.status.Store(int32(resp.StatusCode))
+	if err == nil {
+		resp.Body = http.MaxBytesReader(nil, resp.Body, maxResponseBytes)
+		if resp.StatusCode >= 300 {
+			t.status.Store(int32(resp.StatusCode))
+		}
 	}
 	return resp, err
+}
+
+// maxResponseBytes caps the body of one HTTP response from an external server.
+const maxResponseBytes = 8 << 20
+
+// checkDialAddr is the Control of the dialer of external servers: it sees the IP actually dialed
+// (after resolution) and refuses link-local addresses (169.254.0.0/16, fe80::/10, which hold the
+// cloud metadata services) and the other common metadata addresses (100.100.100.200, fd00:ec2::254).
+func checkDialAddr(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+	if ip := ap.Addr().Unmap(); ip.IsLinkLocalUnicast() || metadataAddrs[ip] {
+		return fmt.Errorf("地址 %s 是链路本地或云元数据地址，平台不连接", ip)
+	}
+	return nil
+}
+
+var (
+	metadataAddrs = map[netip.Addr]bool{netip.MustParseAddr("100.100.100.200"): true, netip.MustParseAddr("fd00:ec2::254"): true}
+	urlPattern    = regexp.MustCompile(`https?://[^\s<>"']+`)
+)
+
+// redactURLs replaces every http(s) URL in text with its scheme://host, dropping path, query and fragment.
+func redactURLs(text string) string {
+	return urlPattern.ReplaceAllStringFunc(text, func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return raw
+		}
+		return u.Scheme + "://" + u.Host
+	})
 }
 
 // newHTTPClient never follows redirects: one would carry the headers (the credentials) to another host.
 func newHTTPClient(headers map[string]string) (*http.Client, *headerTransport) {
 	ht := &headerTransport{headers: headers, base: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext,
-		TLSHandshakeTimeout:   connectTimeout,
-		ResponseHeaderTimeout: callTimeout + 15*time.Second,
-		MaxIdleConns:          4,
-		IdleConnTimeout:       90 * time.Second,
+		Proxy:               http.ProxyFromEnvironment,
+		DialContext:         (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second, Control: checkDialAddr}).DialContext,
+		TLSHandshakeTimeout: connectTimeout,
+		MaxIdleConns:        4,
+		IdleConnTimeout:     90 * time.Second,
 	}}
 	return &http.Client{
 		Transport:     ht,

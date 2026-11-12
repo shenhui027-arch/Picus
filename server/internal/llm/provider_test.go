@@ -478,7 +478,8 @@ func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
 
 	req := toolRequest()
 	req.ToolChoice = "lookup"
-	resp, err := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k").Chat(context.Background(), req, nil)
+	client := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k")
+	resp, err := client.Chat(context.Background(), req, nil)
 	if err != nil || len(resp.ToolCalls) != 2 {
 		t.Fatalf("resp %+v, err %v", resp, err)
 	}
@@ -487,5 +488,9 @@ func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
 	}
 	if _, kept := bodies[1]["tool_choice"]; kept || bodies[1]["tools"] == nil {
 		t.Fatalf("retry body %v", bodies[1])
+	}
+	// The client remembers: the next request leaves tool_choice out at once.
+	if _, err := client.Chat(context.Background(), req, nil); err != nil || len(bodies) != 3 {
+		t.Fatalf("second chat: %d requests, err %v", len(bodies), err)
 	}
 }

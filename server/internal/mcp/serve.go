@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,7 +27,6 @@ const (
 	tokenLength    = len(tokenPrefix) + 40
 	maxResultBytes = 256 * 1024
 	serveCallLimit = 2 * time.Minute
-	touchInterval  = time.Minute
 )
 
 type tokenKey struct{}
@@ -61,7 +59,7 @@ func (m *Module) registerEndpoint(r *httpapi.Router) {
 func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (name string, ok bool) {
 	deny := func() (string, bool) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		httpapi.WriteError(w, http.StatusUnauthorized, "缺少或不正确的访问令牌")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "mcp.unauthorized", "缺少或不正确的访问令牌")
 		return "", false
 	}
 	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
@@ -71,9 +69,8 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (name stri
 	}
 	hash := sha256.Sum256([]byte(token))
 	var id int64
-	var stored []byte
-	err := m.pool.QueryRow(r.Context(), `SELECT id, name, token_hash FROM mcp_tokens WHERE token_hash = $1`, hash[:]).Scan(&id, &name, &stored)
-	if errors.Is(err, pgx.ErrNoRows) || err == nil && subtle.ConstantTimeCompare(stored, hash[:]) != 1 {
+	err := m.pool.QueryRow(r.Context(), `SELECT id, name FROM mcp_tokens WHERE token_hash = $1`, hash[:]).Scan(&id, &name)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return deny()
 	}
 	if err != nil {
@@ -84,18 +81,10 @@ func (m *Module) authenticate(w http.ResponseWriter, r *http.Request) (name stri
 	return name, true
 }
 
-// touch records the use of a token at most once a minute.
+// touch records every authenticated use of a token.
 func (m *Module) touch(ctx context.Context, id int64) {
-	m.touchMu.Lock()
-	due := time.Since(m.touched[id]) >= touchInterval
-	if due {
-		m.touched[id] = time.Now()
-	}
-	m.touchMu.Unlock()
-	if due {
-		if _, err := m.pool.Exec(ctx, `UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1`, id); err != nil {
-			m.log.Warn("record mcp token use", "error", err)
-		}
+	if _, err := m.pool.Exec(ctx, `UPDATE mcp_tokens SET last_used_at = now() WHERE id = $1`, id); err != nil {
+		m.log.Warn("record mcp token use", "error", err)
 	}
 }
 
@@ -211,7 +200,7 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	name := strings.TrimSpace(b.Name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameRunes {
-		fail(w, http.StatusBadRequest, "invalid_name", "名称不能为空，且不超过 60 个字")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "名称不能为空，且不超过 60 个字")
 		return
 	}
 	random := make([]byte, 20)
@@ -237,7 +226,7 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 		`INSERT INTO mcp_tokens (name, token_hash, created_by) VALUES ($1, $2, $3) RETURNING id, created_at`,
 		name, hash[:], creator).Scan(&id, &createdAt)
 	if err = nameTaken(err); errors.Is(err, errNameTaken) {
-		fail(w, http.StatusConflict, "name_taken", "已有同名的访问令牌")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.name_taken", "已有同名的访问令牌")
 		return
 	}
 	if err == nil {
@@ -266,7 +255,7 @@ func (m *Module) deleteToken(w http.ResponseWriter, r *http.Request, user auth.U
 	defer tx.Rollback(r.Context())
 	tag, err := tx.Exec(r.Context(), `DELETE FROM mcp_tokens WHERE id = $1`, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	}
 	if err == nil {

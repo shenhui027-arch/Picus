@@ -302,6 +302,15 @@ func toolsOf(t *testing.T, e env, serverID int64) map[string]toolJSON {
 	return out
 }
 
+// allow marks the named tools read and enables them, as an administrator would.
+func allow(t *testing.T, e env, serverID int64, names ...string) {
+	t.Helper()
+	listed := toolsOf(t, e, serverID)
+	for _, n := range names {
+		e.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", serverID, listed[n].ID), map[string]any{"kind": "read", "enabled": true})
+	}
+}
+
 func agentTools(t *testing.T, e env) map[string]agent.Tool {
 	t.Helper()
 	tools, note, err := e.mod.Tools(context.Background())
@@ -331,29 +340,31 @@ func TestConnectSyncsToolsAndKinds(t *testing.T) {
 	if s.Status != "connected" || s.ToolCount != 4 {
 		t.Fatalf("after connect: %+v", s)
 	}
+	// Only an explicit readOnlyHint makes a tool read; no annotations means write. Nothing synced in
+	// is enabled until an administrator says so.
 	got := toolsOf(t, off, s.ID)
 	for name, want := range map[string][2]string{
-		"read_thing": {"read", "annotation"}, "plain": {"read", "default"}, "danger": {"write", "annotation"}, "fail": {"read", "default"},
+		"read_thing": {"read", "annotation"}, "plain": {"write", "default"}, "danger": {"write", "annotation"}, "fail": {"write", "default"},
 	} {
-		if got[name].Kind != want[0] || got[name].KindSource != want[1] {
-			t.Errorf("%s: kind %s/%s, want %s/%s", name, got[name].Kind, got[name].KindSource, want[0], want[1])
+		if got[name].Kind != want[0] || got[name].KindSource != want[1] || got[name].Enabled {
+			t.Errorf("%s: kind %s/%s enabled %v, want %s/%s disabled", name, got[name].Kind, got[name].KindSource, got[name].Enabled, want[0], want[1])
 		}
 	}
 
 	// An administrator's choice survives a refresh; a tool the server dropped goes away.
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, got["plain"].ID), map[string]any{"kind": "write"})
+	allow(t, off, s.ID, "plain")
 	f.restart("read_thing", "plain", "danger")
 	off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)
 	got = toolsOf(t, off, s.ID)
-	if got["plain"].Kind != "write" || got["plain"].KindSource != "manual" {
-		t.Errorf("manual kind lost: %+v", got["plain"])
+	if got["plain"].Kind != "read" || got["plain"].KindSource != "manual" || !got["plain"].Enabled {
+		t.Errorf("administrator's choice lost: %+v", got["plain"])
 	}
 	if _, ok := got["fail"]; ok || len(got) != 3 {
 		t.Errorf("tool removed by the server is still listed: %v", got)
 	}
 	var audits int
 	_ = testPool.QueryRow(context.Background(),
-		`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool.update' AND target LIKE '%kind:read->write'`).Scan(&audits)
+		`SELECT count(*) FROM audit_log WHERE action = 'mcp.tool.update' AND target LIKE '%kind:write->read'`).Scan(&audits)
 	if audits != 1 {
 		t.Errorf("kind change audit rows: %d", audits)
 	}
@@ -363,6 +374,17 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 	setup(t)
 	f := newFake(t, "", "read_thing", "plain", "danger")
 	s := addHTTP(t, f, "")
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("tools offered before an administrator enabled any: %v", tools)
+	}
+	// A write tool cannot be enabled; a read one can.
+	listed := toolsOf(t, off, s.ID)
+	code, raw := off.api(t, "admin", "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["danger"].ID), map[string]any{"enabled": true})
+	if code != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "mcp.write_not_callable" || toolsOf(t, off, s.ID)["danger"].Enabled {
+		t.Fatalf("enabling a write tool: %d %s", code, raw)
+	}
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID), map[string]any{"enabled": true})
+	allow(t, off, s.ID, "plain")
 	tools := agentTools(t, off)
 	name := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
 	if len(tools) != 2 || tools["mcp_fake_server_read_thing"].Name == "" || tools["mcp_fake_server_plain"].Name == "" {
@@ -380,7 +402,6 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 
 	// The tool value kept from before is refused once the state changes, not only hidden.
 	held := tools["mcp_fake_server_read_thing"]
-	listed := toolsOf(t, off, s.ID)
 	toolPath := fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID)
 	off.expect(t, http.StatusOK, "PUT", toolPath, map[string]any{"kind": "write"})
 	if _, err := call(held, `{}`); !isUserError(err) {
@@ -407,7 +428,7 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 func TestCallOutcomes(t *testing.T) {
 	setup(t)
 	f := newFake(t, "", "plain", "fail")
-	addHTTP(t, f, "")
+	allow(t, off, addHTTP(t, f, "").ID, "plain", "fail")
 	tools := agentTools(t, off)
 	if _, err := call(tools["mcp_fake_server_fail"], `{}`); !isUserError(err) || !strings.Contains(err.Error(), "no such record") {
 		t.Errorf("isError result must become a UserError carrying the text, got %v", err)
@@ -483,6 +504,44 @@ func TestRedirectIsNotFollowed(t *testing.T) {
 	}
 }
 
+func TestLastErrorKeepsOnlySchemeAndHost(t *testing.T) {
+	setup(t)
+	gone := httptest.NewServer(http.NotFoundHandler())
+	gone.Close() // nothing listens there any more: the error names the address
+	s := addHTTP(t, &fakeMCP{srv: &httptest.Server{URL: gone.URL + "/private/mcp?key=s3cr3t"}}, "")
+	if s.Status != "failed" || !strings.Contains(s.LastError, gone.URL) ||
+		strings.Contains(s.LastError, "/private") || strings.Contains(s.LastError, "s3cr3t") {
+		t.Fatalf("last_error = %q", s.LastError)
+	}
+}
+
+func TestToolDefinitionsHaveABudget(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO mcp_servers (name, transport, url) VALUES ('Big', 'http', 'https://big.example.com') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	// Three tools of about 15 KB each: the first two fit in 32 KB, the third does not.
+	schema := fmt.Sprintf(`{"type":"object","description":%q}`, strings.Repeat("x", 15<<10))
+	for _, name := range []string{"a", "b", "c"} {
+		if _, err := testPool.Exec(ctx, `INSERT INTO mcp_tools (server_id, name, input_schema, kind, enabled) VALUES ($1, $2, $3, 'read', TRUE)`, id, name, schema); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tools := agentTools(t, off); len(tools) != 2 || tools["mcp_big_c"].Name != "" {
+		t.Errorf("offered: %v", tools)
+	}
+	listed := decode[struct {
+		Items []struct {
+			OmittedTools int `json:"omitted_tools"`
+		}
+	}](t, off.expect(t, http.StatusOK, "GET", "/api/v1/mcp/servers", nil))
+	if listed.Items[0].OmittedTools != 1 {
+		t.Errorf("omitted_tools = %d", listed.Items[0].OmittedTools)
+	}
+}
+
 func TestStdioNeedsTheSwitch(t *testing.T) {
 	setup(t)
 	body := map[string]any{"name": "Local", "transport": "stdio", "command": os.Args[0]}
@@ -514,6 +573,7 @@ func TestStdioServerRunsWithMinimalEnvironment(t *testing.T) {
 	if c := decode[serverJSON](t, on.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)); c.Status != "connected" {
 		t.Fatalf("stdio connect: %+v", c)
 	}
+	allow(t, on, s.ID, "show_env", "pid")
 	tools := agentTools(t, on)
 	envText, err := call(tools["mcp_local_show_env"], `{}`)
 	if err != nil {
@@ -656,8 +716,10 @@ func TestRolesAndValidation(t *testing.T) {
 		want               int
 	}{
 		{"", "GET", "/api/v1/mcp/servers", 401},
-		{"viewer", "GET", "/api/v1/mcp/servers", 200},
-		{"viewer", "GET", "/api/v1/mcp/endpoint", 200},
+		{"viewer", "GET", "/api/v1/mcp/servers", 403},
+		{"operator", "GET", "/api/v1/mcp/servers", 403},
+		{"viewer", "GET", "/api/v1/mcp/servers/1/tools", 403},
+		{"viewer", "GET", "/api/v1/mcp/endpoint", 403},
 		{"viewer", "POST", "/api/v1/mcp/servers", 403},
 		{"operator", "POST", "/api/v1/mcp/servers", 403},
 		{"viewer", "GET", "/api/v1/mcp/tokens", 403},

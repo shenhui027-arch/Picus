@@ -18,14 +18,14 @@ const (
 func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/skills", "viewer", m.list)
 	r.Handle("GET /api/v1/skills/export", "viewer", m.export)
-	r.Handle("POST /api/v1/skills/import", "operator", m.importHandler)
+	r.Handle("POST /api/v1/skills/import", "admin", m.importHandler)
 	r.Handle("GET /api/v1/skills/{id}", "viewer", m.getHandler)
-	r.Handle("POST /api/v1/skills", "operator", m.createHandler)
-	r.Handle("PUT /api/v1/skills/{id}", "operator", m.updateHandler)
-	r.Handle("DELETE /api/v1/skills/{id}", "operator", m.deleteHandler)
-	r.Handle("POST /api/v1/skills/{id}/enable", "operator", m.enableHandler(true))
-	r.Handle("POST /api/v1/skills/{id}/disable", "operator", m.enableHandler(false))
-	r.Handle("POST /api/v1/skills/{id}/copy", "operator", m.copyHandler)
+	r.Handle("POST /api/v1/skills", "admin", m.createHandler)
+	r.Handle("PUT /api/v1/skills/{id}", "admin", m.updateHandler)
+	r.Handle("DELETE /api/v1/skills/{id}", "admin", m.deleteHandler)
+	r.Handle("POST /api/v1/skills/{id}/enable", "admin", m.enableHandler(true))
+	r.Handle("POST /api/v1/skills/{id}/disable", "admin", m.enableHandler(false))
+	r.Handle("POST /api/v1/skills/{id}/copy", "admin", m.copyHandler)
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -53,7 +53,7 @@ func readInput(w http.ResponseWriter, r *http.Request) (Input, bool) {
 	}
 	in = in.normalized()
 	if err := in.validate(); err != nil {
-		httpapi.WriteError(w, http.StatusBadRequest, err.Error())
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", err.Error())
 		return in, false
 	}
 	return in, true
@@ -136,7 +136,7 @@ func (m *Module) export(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		for _, part := range strings.Split(raw, ",") {
 			id, parseErr := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
 			if parseErr != nil || id <= 0 {
-				httpapi.WriteError(w, http.StatusBadRequest, "ids 必须是逗号分隔的技能编号")
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "ids 必须是逗号分隔的技能编号")
 				return
 			}
 			ids = append(ids, id)
@@ -166,10 +166,10 @@ func (m *Module) importHandler(w http.ResponseWriter, r *http.Request, user auth
 	}
 	switch {
 	case file.Version != exportVersion:
-		httpapi.WriteError(w, http.StatusBadRequest, "不认识这个文件的版本，请使用 Picus 导出的技能文件")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "不认识这个文件的版本，请使用 Picus 导出的技能文件")
 		return
 	case len(file.Skills) == 0:
-		httpapi.WriteError(w, http.StatusBadRequest, "文件里没有技能")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "skills.invalid", "文件里没有技能")
 		return
 	}
 	results, err := m.importSkills(r.Context(), user, file.Skills)
@@ -186,13 +186,13 @@ func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool 
 	case err == nil:
 		return false
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "技能不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "skills.not_found", "技能不存在")
 	case errors.Is(err, errNameTaken):
-		httpapi.WriteError(w, http.StatusConflict, "已有同名的技能，请换一个名称")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "skills.name_taken", "已有同名的技能，请换一个名称")
 	case errors.Is(err, errBuiltinEdit):
-		httpapi.WriteError(w, http.StatusConflict, "内置技能不能直接编辑，请复制为自建后再改")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "skills.builtin_edit", "内置技能不能直接编辑，请复制为自建后再改")
 	case errors.Is(err, errBuiltinDelete):
-		httpapi.WriteError(w, http.StatusConflict, "内置技能不能删除，可以停用它")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "skills.builtin_delete", "内置技能不能删除，可以停用它")
 	default:
 		httpapi.Fail(m.log, w, r, err)
 	}
@@ -210,7 +210,7 @@ func (m *Module) write(w http.ResponseWriter, r *http.Request, status int, id in
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "技能不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "skills.not_found", "技能不存在")
 		return 0, false
 	}
 	return id, true

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -18,6 +19,10 @@ import (
 )
 
 const maxAgentToolName = 64
+
+// maxToolDefinitionBytes is how much of the model's context the external tools' definitions
+// (name + description + schema, together) may take; the tools past it are not offered.
+const maxToolDefinitionBytes = 32 << 10
 
 // slugOf makes the part of a tool name that stands for the server.
 func slugOf(name string, id int64) string {
@@ -48,7 +53,8 @@ func shortHash(s string) string {
 }
 
 // agentToolName builds mcp_<slug>_<tool> from [a-zA-Z0-9_-] only and at most 64 characters. A name
-// that had to be cut, or that is already taken, gets a short hash so names stay unique.
+// that is too long or already taken gets a short hash of the original names and an increasing
+// counter, trying candidates until a free name is found.
 func agentToolName(slug, tool string, taken map[string]bool) string {
 	var b strings.Builder
 	for _, r := range tool {
@@ -59,19 +65,21 @@ func agentToolName(slug, tool string, taken map[string]bool) string {
 		}
 	}
 	full := "mcp_" + slug + "_" + b.String()
-	name := full
-	if len(name) > maxAgentToolName {
-		name = full[:maxAgentToolName-9] + "_" + shortHash(slug+"/"+tool)
+	if len(full) <= maxAgentToolName && !taken[full] {
+		taken[full] = true
+		return full
 	}
-	for taken[name] {
-		name = full
-		if len(name) > maxAgentToolName-9 {
-			name = name[:maxAgentToolName-9]
+	prefix := full
+	if len(prefix) > maxAgentToolName-9 {
+		prefix = prefix[:maxAgentToolName-9]
+	}
+	for n := 0; ; n++ {
+		name := prefix + "_" + shortHash(slug+"/"+tool+"/"+strconv.Itoa(n))
+		if !taken[name] {
+			taken[name] = true
+			return name
 		}
-		name += "_" + shortHash(name+"/"+slug+"/"+tool+fmt.Sprint(len(taken)))
 	}
-	taken[name] = true
-	return name
 }
 
 // objectSchema keeps a schema that describes an object and replaces anything else with an empty one.
@@ -89,26 +97,37 @@ func objectSchema(raw json.RawMessage) json.RawMessage {
 // Tools offers the enabled read-only tools of enabled servers. It reads the database only: a slow
 // or dead MCP server must not delay the start of a conversation.
 func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
+	tools, _, err := m.external(ctx)
+	return tools, "", err
+}
+
+// external builds the agent tools Tools offers (same conditions: server enabled, tool enabled,
+// kind read, stdio only when allowed), ordered by server id then tool name, adding up
+// len(Name)+len(Description)+len(Schema) of each built agent.Tool; once a tool would take the total
+// past maxToolDefinitionBytes it and every later one are left out. omitted counts the tools left
+// out per server id (GET /servers shows it as omitted_tools).
+func (m *Module) external(ctx context.Context) (tools []agent.Tool, omitted map[int64]int, err error) {
+	omitted = map[int64]int{}
 	rows, err := m.pool.Query(ctx,
 		`SELECT s.id, s.name, t.id, t.name, t.description, t.input_schema
 		   FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id
 		  WHERE s.enabled AND t.enabled AND t.kind = 'read' AND (s.transport = 'http' OR $1)
-		  ORDER BY s.id, t.id`, m.opts.AllowStdio)
+		  ORDER BY s.id, t.name`, m.opts.AllowStdio)
 	if err != nil {
-		return nil, "", fmt.Errorf("list mcp tools: %w", err)
+		return nil, omitted, fmt.Errorf("list mcp tools: %w", err)
 	}
 	defer rows.Close()
-	var tools []agent.Tool
 	taken := map[string]bool{}
+	definitionBytes := 0
 	for rows.Next() {
 		var serverID, toolID int64
 		var server, name, description string
 		var schema json.RawMessage
 		if err := rows.Scan(&serverID, &server, &toolID, &name, &description, &schema); err != nil {
-			return nil, "", err
+			return nil, omitted, err
 		}
 		id := toolID
-		tools = append(tools, agent.Tool{
+		t := agent.Tool{
 			Name:        agentToolName(slugOf(server, serverID), name, taken),
 			Description: fmt.Sprintf("来自外部 MCP 服务「%s」。%s", server, description),
 			Schema:      objectSchema(schema),
@@ -117,9 +136,15 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 			Run: func(ctx context.Context, _ auth.User, args json.RawMessage) (agent.ToolResult, error) {
 				return m.run(ctx, id, args)
 			},
-		})
+		}
+		definitionBytes += len(t.Name) + len(t.Description) + len(t.Schema)
+		if definitionBytes > maxToolDefinitionBytes {
+			omitted[serverID]++
+			continue
+		}
+		tools = append(tools, t)
 	}
-	return tools, "", rows.Err()
+	return tools, omitted, rows.Err()
 }
 
 // run makes one call. The state is read again here, so a tool that was disabled or marked write
@@ -147,9 +172,7 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 			return agent.ToolResult{}, &agent.UserError{Message: "工具参数必须是 JSON 对象"}
 		}
 	}
-	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	res, err := m.callTool(callCtx, serverID, &sdk.CallToolParams{Name: tool, Arguments: arguments})
+	res, err := m.callTool(ctx, serverID, &sdk.CallToolParams{Name: tool, Arguments: arguments})
 	if err != nil {
 		if ctx.Err() != nil {
 			return agent.ToolResult{}, ctx.Err()
@@ -158,8 +181,6 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 		switch rpc := serverAnswer(err); {
 		case errors.As(err, &ce):
 			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」连不上：%s", server, ce.msg)}
-		case errors.Is(err, context.DeadlineExceeded):
-			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」超过 %d 秒没有返回", server, int(callTimeout.Seconds()))}
 		case rpc != nil:
 			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」拒绝了这次调用：%s", server, scrub(rpc.Message, m.secretsOf(serverID)))}
 		}

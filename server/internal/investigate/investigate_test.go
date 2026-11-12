@@ -157,7 +157,7 @@ func setup(t *testing.T, model llm.Client) {
 	ctx := context.Background()
 	for _, sql := range []string{
 		`TRUNCATE investigation_reports`,
-		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2`,
+		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2, use_mcp = FALSE, max_per_hour = 10`,
 	} {
 		if _, err := testPool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -165,6 +165,19 @@ func setup(t *testing.T, model llm.Client) {
 	}
 	testModels.set(model)
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
+	testModule.toolbox = agent.Toolbox{fakeTools}
+}
+
+// putSettings saves the settings as an administrator; the fields not given keep the defaults of setup.
+func putSettings(t *testing.T, over map[string]any) {
+	t.Helper()
+	body := map[string]any{"enabled": true, "severities": []string{"P1", "P2"}, "max_concurrent": 2, "use_mcp": false, "max_per_hour": 10}
+	for k, v := range over {
+		body[k] = v
+	}
+	if status, raw := api(t, "admin", "PUT", "/api/v1/investigations/settings", body); status != http.StatusOK {
+		t.Fatalf("settings %v: %d %s", over, status, raw)
+	}
 }
 
 func api(t *testing.T, role, method, path string, body any) (int, []byte) {
@@ -345,16 +358,13 @@ func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
 	if r := settled(t, fire(t, "warning")); r.Status != StatusSkipped || r.ReasonCode != "severity_off" || r.Reason == "" {
 		t.Fatalf("P3: %+v", r)
 	}
-	status, body := api(t, "admin", "PUT", "/api/v1/investigations/settings", map[string]any{"enabled": false, "severities": []string{"P1"}, "max_concurrent": 2})
-	if status != http.StatusOK {
-		t.Fatalf("settings: %d %s", status, body)
-	}
+	putSettings(t, map[string]any{"enabled": false, "severities": []string{"P1"}})
 	if r := settled(t, fire(t, "critical")); r.Status != StatusSkipped || r.ReasonCode != "disabled" || r.Reason == "" {
 		t.Fatalf("disabled: %+v", r)
 	}
 
 	// Once P3 is on, a P3 incident is investigated; the skipped ones never reached the model.
-	api(t, "admin", "PUT", "/api/v1/investigations/settings", map[string]any{"enabled": true, "severities": []string{"P1", "P3"}, "max_concurrent": 2})
+	putSettings(t, map[string]any{"severities": []string{"P1", "P3"}})
 	if r := settled(t, fire(t, "warning")); r.Status != StatusInconclusive || r.ReasonCode != "model_inconclusive" {
 		t.Fatalf("P3 enabled: %+v", r)
 	}
@@ -364,7 +374,8 @@ func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
 }
 
 // Whatever goes wrong, no report shows a root cause that was not submitted and checked, and the
-// evidence already gathered is kept.
+// evidence already gathered is kept. How each outcome maps to a report is TestSettle's; these are
+// the cases that need the whole run (the model being told why, evidence kept across a failure).
 func TestDegradedRunsShowNoRootCause(t *testing.T) {
 	cases := []struct {
 		name         string
@@ -373,16 +384,8 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 		status       string
 		evidence     []string
 		reason       string
-		gap          string
 		modelWasTold func(reqs []llm.Request) bool
 	}{
-		{
-			name:     "never submits",
-			steps:    []llmtest.Step{call("query_promql", nil), llmtest.Text("我认为是内存问题。"), llmtest.Text("就是内存问题。")},
-			status:   StatusInconclusive,
-			evidence: []string{"E1"},
-			reason:   "没有按要求提交结构化结论",
-		},
 		{
 			name:     "cites a ref that does not exist, then corrects it",
 			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E1")},
@@ -413,26 +416,11 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			},
 		},
 		{
-			name:     "says inconclusive but fills in a root cause",
-			steps:    []llmtest.Step{call("query_promql", nil), submit(conclusionInconclusive, "大概是内存", "E1")},
-			status:   StatusInconclusive,
-			evidence: []string{"E1"},
-			reason:   "证据不足",
-		},
-		{
 			name:     "model fails midway",
 			steps:    []llmtest.Step{call("query_promql", nil), call("query_logql", nil), llmtest.Fail(errors.New("connection reset"))},
 			status:   StatusFailed,
 			evidence: []string{"E1", "E2"},
 			reason:   "调用模型失败",
-		},
-		{
-			name:     "submits in the wrap-up turn after the limit",
-			steps:    []llmtest.Step{call("query_promql", nil), call("query_logql", nil), submit(conclusionRootCause, "内存耗尽", "E1")},
-			maxSteps: 2,
-			status:   StatusPending,
-			evidence: []string{"E1"},
-			gap:      gapAfterLimit,
 		},
 	}
 	for _, c := range cases {
@@ -446,9 +434,6 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			}
 			if (r.RootCause != "") != (c.status == StatusPending) {
 				t.Fatalf("root cause %q on a %s report", r.RootCause, r.Status)
-			}
-			if c.gap != "" && !slices.Contains(r.Gaps, c.gap) {
-				t.Fatalf("gaps = %v", r.Gaps)
 			}
 			if c.modelWasTold != nil && !c.modelWasTold(model.Requests()) {
 				t.Fatalf("the model was not told why it was refused: %q", lastMessage(model.Requests()[len(model.Requests())-1]))
@@ -537,7 +522,7 @@ func TestManualRun(t *testing.T) {
 		t.Fatalf("missing incident: %d", status)
 	}
 	status, body := api(t, "operator", "POST", runPath, map[string]any{})
-	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "no_model" {
+	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "investigate.no_model" {
 		t.Fatalf("no model: %d %s", status, body)
 	}
 
@@ -555,7 +540,7 @@ func TestManualRun(t *testing.T) {
 		t.Fatalf("queued = %+v", r)
 	}
 	status, body = api(t, "operator", "POST", runPath, map[string]any{})
-	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "busy" {
+	if status != http.StatusConflict || decode[map[string]string](t, body)["code"] != "investigate.busy" {
 		t.Fatalf("busy: %d %s", status, body)
 	}
 	close(release)
@@ -569,15 +554,29 @@ func TestManualRun(t *testing.T) {
 
 func TestSettings(t *testing.T) {
 	setup(t, nil)
-	good := map[string]any{"enabled": true, "severities": []string{"P3", "P1"}, "max_concurrent": 3}
+	good := map[string]any{"enabled": true, "severities": []string{"P3", "P1"}, "max_concurrent": 3, "use_mcp": true, "max_per_hour": 20}
 	if status, _ := api(t, "operator", "PUT", "/api/v1/investigations/settings", good); status != http.StatusForbidden {
 		t.Fatalf("operator: %d", status)
 	}
+	with := func(k string, v any) map[string]any {
+		m := map[string]any{}
+		for kk, vv := range good {
+			m[kk] = vv
+		}
+		if v == nil {
+			delete(m, k)
+		} else {
+			m[k] = v
+		}
+		return m
+	}
 	for _, bad := range []map[string]any{
-		{"enabled": true, "severities": []string{"P5"}, "max_concurrent": 2},
-		{"enabled": true, "severities": []string{"P1", "P1"}, "max_concurrent": 2},
-		{"enabled": true, "severities": []string{"P1"}, "max_concurrent": 9},
-		{"severities": []string{"P1"}, "max_concurrent": 2},
+		with("severities", []string{"P5"}),
+		with("severities", []string{"P1", "P1"}),
+		with("max_concurrent", 9),
+		with("enabled", nil),
+		with("use_mcp", nil),
+		with("max_per_hour", 101),
 	} {
 		if status, body := api(t, "admin", "PUT", "/api/v1/investigations/settings", bad); status != http.StatusBadRequest {
 			t.Fatalf("%v: %d %s", bad, status, body)
@@ -587,7 +586,7 @@ func TestSettings(t *testing.T) {
 		t.Fatalf("put: %d %s", status, body)
 	}
 	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
-	if s := decode[Settings](t, body); !s.Enabled || !slices.Equal(s.Severities, []string{"P1", "P3"}) || s.MaxConcurrent != 3 {
+	if s := decode[Settings](t, body); !s.Enabled || !slices.Equal(s.Severities, []string{"P1", "P3"}) || s.MaxConcurrent != 3 || !s.UseMCP || s.MaxPerHour != 20 {
 		t.Fatalf("settings = %+v", s)
 	}
 }
@@ -668,5 +667,84 @@ func TestMarkInterrupted(t *testing.T) {
 	}
 	if r := settled(t, incidentID); r.ID != queued || r.Status != StatusInconclusive {
 		t.Fatalf("requeued = %+v", r)
+	}
+}
+
+func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	external := agent.Tool{Name: "mcp_ext_lookup", Description: "外部", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "mcp:Ext",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{Content: "x"}, nil
+		}}
+	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), external)}
+	offered := func(req llm.Request) bool {
+		return slices.ContainsFunc(req.Tools, func(s llm.ToolSpec) bool { return s.Name == external.Name })
+	}
+	settled(t, fire(t, "critical"))
+	putSettings(t, map[string]any{"use_mcp": true})
+	settled(t, fire(t, "critical"))
+	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
+		t.Fatal("external MCP tools must be offered only when use_mcp is on")
+	}
+}
+
+func TestAutomaticInvestigationLimits(t *testing.T) {
+	ctx := context.Background()
+	var inFlight atomic.Int32
+	release := make(chan struct{})
+	model := llmtest.NewFunc(func(int, llm.Request) llmtest.Step {
+		inFlight.Add(1)
+		<-release
+		return submit(conclusionInconclusive, "")
+	})
+	setup(t, nil)
+
+	// The hourly cap: an earlier automatic run counts, a skipped one does not.
+	if _, err := testPool.Exec(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES (1, 'auto', 'inconclusive'), (2, 'auto', 'skipped')`); err != nil {
+		t.Fatal(err)
+	}
+	putSettings(t, map[string]any{"max_per_hour": 1})
+	testModels.set(model)
+	if r := settled(t, fire(t, "critical")); r.Status != StatusSkipped || r.ReasonCode != "storm" || !strings.Contains(r.Reason, "1 次上限") {
+		t.Fatalf("storm: %+v", r)
+	}
+	_, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil)
+	if s := decode[Settings](t, body); s.UsedThisHour != 1 || s.MaxPerHour != 1 {
+		t.Fatalf("settings = %+v", s)
+	}
+
+	// An incident that is over by the time its queued report would start is not investigated.
+	over := fire(t, "critical") // skipped by the cap
+	if status, raw := api(t, "operator", "POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", over), map[string]string{}); status != http.StatusOK {
+		t.Fatalf("resolve: %d %s", status, raw)
+	}
+	var queued int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'auto', 'queued') RETURNING id`, over).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	testModule.start(ctx, queued)
+	if r := latest(t, over).Report; r.ID != queued || r.Status != StatusSkipped || r.ReasonCode != "incident_over" || inFlight.Load() != 0 {
+		t.Fatalf("incident over: %+v", r)
+	}
+
+	// Raising max_concurrent starts what was waiting.
+	putSettings(t, map[string]any{"max_concurrent": 1, "max_per_hour": 100})
+	first, second := fire(t, "critical"), fire(t, "critical")
+	waitFor := func(n int32) {
+		deadline := time.Now().Add(10 * time.Second)
+		for inFlight.Load() < n {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d investigations running, want %d", inFlight.Load(), n)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor(1)
+	putSettings(t, map[string]any{"max_concurrent": 2, "max_per_hour": 100})
+	waitFor(2)
+	close(release)
+	for _, id := range []int64{first, second} {
+		settled(t, id)
 	}
 }

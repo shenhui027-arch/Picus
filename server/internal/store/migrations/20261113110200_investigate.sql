@@ -5,6 +5,8 @@ CREATE TABLE investigation_settings (
     enabled        BOOLEAN NOT NULL DEFAULT TRUE,
     severities     TEXT[] NOT NULL DEFAULT '{P1,P2}',
     max_concurrent INT NOT NULL DEFAULT 2 CHECK (max_concurrent BETWEEN 1 AND 8),
+    use_mcp        BOOLEAN NOT NULL DEFAULT FALSE,
+    max_per_hour   INT NOT NULL DEFAULT 10 CHECK (max_per_hour BETWEEN 1 AND 100),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 INSERT INTO investigation_settings (id) VALUES (1);

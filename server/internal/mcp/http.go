@@ -34,9 +34,12 @@ type Server struct {
 	LastError      string     `json:"last_error"`
 	LastCheckedAt  *time.Time `json:"last_checked_at"`
 	ToolCount      int        `json:"tool_count"`
-	LastCalledAt   *time.Time `json:"last_called_at"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// OmittedTools is how many offered tools of this server were left out by the definition budget
+	// (maxToolDefinitionBytes).
+	OmittedTools int        `json:"omitted_tools"`
+	LastCalledAt *time.Time `json:"last_called_at"`
+	CreatedAt    time.Time  `json:"created_at"`
+	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
 // Tool is a tool of an external server as the API shows it.
@@ -71,28 +74,24 @@ var (
 
 // Register adds the admin routes and the public MCP endpoint.
 func (m *Module) Register(r *httpapi.Router) {
-	r.Handle("GET /api/v1/mcp/servers", "viewer", m.listServers)
+	r.Handle("GET /api/v1/mcp/servers", "admin", m.listServers)
 	r.Handle("POST /api/v1/mcp/servers", "admin", m.createServer)
 	r.Handle("PUT /api/v1/mcp/servers/{id}", "admin", m.updateServer)
 	r.Handle("DELETE /api/v1/mcp/servers/{id}", "admin", m.deleteServer)
 	r.Handle("POST /api/v1/mcp/servers/{id}/connect", "admin", m.connectServer)
-	r.Handle("GET /api/v1/mcp/servers/{id}/tools", "viewer", m.listTools)
+	r.Handle("GET /api/v1/mcp/servers/{id}/tools", "admin", m.listTools)
 	r.Handle("PUT /api/v1/mcp/servers/{id}/tools/{toolID}", "admin", m.updateTool)
-	r.Handle("GET /api/v1/mcp/endpoint", "viewer", m.endpoint)
+	r.Handle("GET /api/v1/mcp/endpoint", "admin", m.endpoint)
 	r.Handle("GET /api/v1/mcp/tokens", "admin", m.listTokens)
 	r.Handle("POST /api/v1/mcp/tokens", "admin", m.createToken)
 	r.Handle("DELETE /api/v1/mcp/tokens/{id}", "admin", m.deleteToken)
 	m.registerEndpoint(r)
 }
 
-func fail(w http.ResponseWriter, status int, code, message string) {
-	httpapi.WriteJSON(w, status, map[string]string{"error": message, "code": code})
-}
-
 func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return 0, false
 	}
 	return id, true
@@ -135,7 +134,13 @@ func (m *Module) listServers(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	_, omitted, err := m.external(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	for i := range items {
+		items[i].OmittedTools = omitted[items[i].ID]
 		m.stateOf(&items[i])
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "stdio_allowed": m.opts.AllowStdio})
@@ -157,37 +162,37 @@ type serverRequest struct {
 func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
 	b.Name = strings.TrimSpace(b.Name)
 	if n := utf8.RuneCountInString(b.Name); n < 1 || n > maxNameRunes {
-		fail(w, http.StatusBadRequest, "invalid_name", "名称不能为空，且不超过 60 个字")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "名称不能为空，且不超过 60 个字")
 		return false
 	}
 	switch b.Transport {
 	case "http":
 		u, err := url.Parse(b.URL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(b.URL) > 2048 {
-			fail(w, http.StatusBadRequest, "invalid_url", "地址必须是 http 或 https 的完整地址")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "地址必须是 http 或 https 的完整地址")
 			return false
 		}
 		if u.User != nil {
-			fail(w, http.StatusBadRequest, "invalid_url", "地址里不要带用户名和密码，请把令牌填在请求头里")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "地址里不要带用户名和密码，请把令牌填在请求头里")
 			return false
 		}
 		b.Command, b.Args = "", nil
 	case "stdio":
 		if !m.opts.AllowStdio {
-			fail(w, http.StatusConflict, "stdio_disabled", stdioOffMessage)
+			httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.stdio_disabled", stdioOffMessage)
 			return false
 		}
 		if strings.TrimSpace(b.Command) == "" || len(b.Command) > 1024 {
-			fail(w, http.StatusBadRequest, "invalid_command", "请填写要启动的命令")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "请填写要启动的命令")
 			return false
 		}
 		if len(b.Args) > maxArgs {
-			fail(w, http.StatusBadRequest, "invalid_args", "命令参数最多 32 个")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "命令参数最多 32 个")
 			return false
 		}
 		b.URL = ""
 	default:
-		fail(w, http.StatusBadRequest, "invalid_transport", "接入方式必须是 http 或 stdio")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "接入方式必须是 http 或 stdio")
 		return false
 	}
 	if b.Args == nil {
@@ -202,7 +207,7 @@ func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
 			continue
 		}
 		if len(*group.values) > maxEntries {
-			fail(w, http.StatusBadRequest, "invalid_credentials", group.label+"最多 20 个")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", group.label+"最多 20 个")
 			return false
 		}
 		for k, v := range *group.values {
@@ -211,7 +216,7 @@ func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
 				valid = false
 			}
 			if !valid {
-				fail(w, http.StatusBadRequest, "invalid_credentials", fmt.Sprintf("%s的名称或值不合规：%q（值不能为空、不超过 4096 字节、不含换行）", group.label, k))
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", fmt.Sprintf("%s的名称或值不合规：%q（值不能为空、不超过 4096 字节、不含换行）", group.label, k))
 				return false
 			}
 		}
@@ -249,7 +254,7 @@ func (m *Module) createServer(w http.ResponseWriter, r *http.Request, user auth.
 		b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled).Scan(&id)
 	err = nameTaken(err)
 	if err == nil {
-		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.create", fmt.Sprintf("mcp_server:%d", id))
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.create", fmt.Sprintf("mcp_server:%d transport:%s command:%q", id, b.Transport, b.Command))
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -275,7 +280,7 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 	var sealed []byte
 	err = tx.QueryRow(r.Context(), `SELECT credentials FROM mcp_servers WHERE id = $1 FOR UPDATE`, id).Scan(&sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	}
 	if err != nil {
@@ -289,7 +294,7 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 			openErr = json.Unmarshal(plain, &creds)
 		}
 		if openErr != nil && (b.Headers == nil && b.Env == nil) {
-			fail(w, http.StatusBadRequest, "credentials_lost", "保存的凭据用当前主密钥解不开，请重新填写")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.credentials_lost", "保存的凭据用当前主密钥解不开，请重新填写")
 			return
 		}
 	}
@@ -314,7 +319,7 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 		err = nameTaken(err)
 	}
 	if err == nil {
-		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.update", fmt.Sprintf("mcp_server:%d", id))
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.update", fmt.Sprintf("mcp_server:%d transport:%s command:%q", id, b.Transport, b.Command))
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -338,7 +343,7 @@ func (m *Module) deleteServer(w http.ResponseWriter, r *http.Request, user auth.
 	defer tx.Rollback(r.Context())
 	tag, err := tx.Exec(r.Context(), `DELETE FROM mcp_servers WHERE id = $1`, id)
 	if err == nil && tag.RowsAffected() == 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	}
 	if err == nil {
@@ -363,16 +368,16 @@ func (m *Module) connectServer(w http.ResponseWriter, r *http.Request, user auth
 	s, err := m.server(r.Context(), id)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
 		return
 	case s.Transport == "stdio" && !m.opts.AllowStdio:
-		fail(w, http.StatusConflict, "stdio_disabled", stdioOffMessage)
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.stdio_disabled", stdioOffMessage)
 		return
 	case !s.Enabled:
-		fail(w, http.StatusConflict, "disabled", "服务已停用，请先启用再连接")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.server_disabled", "服务已停用，请先启用再连接")
 		return
 	}
 	m.write(w, r, http.StatusOK, id, m.connect(r.Context(), user.Username, id))
@@ -382,10 +387,10 @@ func (m *Module) connectServer(w http.ResponseWriter, r *http.Request, user auth
 func (m *Module) write(w http.ResponseWriter, r *http.Request, status int, id int64, err error) {
 	switch {
 	case errors.Is(err, errNameTaken):
-		fail(w, http.StatusConflict, "name_taken", "已有同名的 MCP 服务")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.name_taken", "已有同名的 MCP 服务")
 		return
 	case errors.Is(err, errServerGone):
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
@@ -456,7 +461,7 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	if b.Kind != "" && b.Kind != "read" && b.Kind != "write" {
-		fail(w, http.StatusBadRequest, "invalid_kind", "kind 必须是 read 或 write")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.invalid", "kind 必须是 read 或 write")
 		return
 	}
 	tx, err := m.pool.Begin(r.Context())
@@ -468,7 +473,7 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 	var oldKind string
 	err = tx.QueryRow(r.Context(), `SELECT kind FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	}
 	newKind := oldKind
@@ -476,6 +481,10 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		newKind = b.Kind
 	}
 	if err == nil {
+		if b.Enabled != nil && *b.Enabled && newKind == "write" {
+			httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.write_not_callable", "标为写的工具要等审批功能上线后才能启用")
+			return
+		}
 		// A changed kind is the administrator's decision and survives every refresh.
 		_, err = tx.Exec(r.Context(),
 			`UPDATE mcp_tools SET enabled = COALESCE($2::boolean, enabled), kind = $3,

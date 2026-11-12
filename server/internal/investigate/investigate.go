@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -119,6 +120,8 @@ func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chang
 		n.reasonCode, n.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
 	case !slices.Contains(settings.Severities, inc.Severity):
 		n.reasonCode, n.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", inc.Severity)
+	case settings.UsedThisHour >= settings.MaxPerHour:
+		n.reasonCode, n.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {
@@ -197,6 +200,26 @@ func (m *Module) start(ctx context.Context, reportID int64) {
 	if !m.acquire(ctx) {
 		return
 	}
+	report, err := getReport(ctx, m.pool, reportID)
+	if err != nil {
+		m.log.Error("read investigation report", "report", reportID, "error", err)
+		m.release()
+		return
+	}
+	if report.Trigger == "auto" {
+		detail, status, _ := m.readIncident(ctx, investigator, report.IncidentID)
+		if status == http.StatusOK && (detail.Incident.Status == incidents.StatusResolved || detail.Incident.Status == incidents.StatusClosed) {
+			if _, err := m.pool.Exec(ctx,
+				`UPDATE investigation_reports SET status = 'skipped', reason_code = 'incident_over',
+				 reason = '事件已恢复或已关闭，没有调查。需要时可以点「重新分析」', finished_at = now()
+				 WHERE id = $1 AND status = 'queued'`, reportID); err != nil {
+				m.log.Error("skip investigation of ended incident", "report", reportID, "error", err)
+			}
+			m.release()
+			m.queueNext(ctx)
+			return
+		}
+	}
 	incidentID, ok, err := claim(ctx, m.pool, reportID)
 	if err != nil || !ok {
 		if err != nil {
@@ -205,6 +228,7 @@ func (m *Module) start(ctx context.Context, reportID int64) {
 		m.release()
 		return
 	}
+	m.queueNext(ctx)
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -297,6 +321,17 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	f.modelName = model.Name
 
 	tools, notes, problems := m.toolbox.Collect(ctx)
+	settings, err := loadSettings(ctx, m.pool)
+	if err != nil {
+		m.log.Error("read investigation settings", "report", reportID, "error", err)
+		fail("internal", "服务器内部错误")
+		return
+	}
+	if !settings.UseMCP {
+		tools = slices.DeleteFunc(tools, func(tool agent.Tool) bool {
+			return strings.HasPrefix(tool.Source, "mcp:")
+		})
+	}
 	for _, p := range problems {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}

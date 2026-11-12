@@ -29,7 +29,7 @@ CREATE TABLE mcp_tools (
     input_schema   JSONB NOT NULL DEFAULT '{"type":"object"}',
     kind           TEXT NOT NULL DEFAULT 'read' CHECK (kind IN ('read', 'write')),
     kind_source    TEXT NOT NULL DEFAULT 'default' CHECK (kind_source IN ('default', 'annotation', 'manual')),
-    enabled        BOOLEAN NOT NULL DEFAULT TRUE,
+    enabled        BOOLEAN NOT NULL DEFAULT FALSE,
     last_called_at TIMESTAMPTZ,
     UNIQUE (server_id, name)
 );

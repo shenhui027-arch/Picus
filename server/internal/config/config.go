@@ -26,8 +26,8 @@ type Config struct {
 	SecretKey         string // master key that encrypts stored credentials; generated into DataDir when empty
 	PublicURL         string // address users open the console at, used for links in notifications; optional
 
-	// MCPAllowStdio lets administrators add MCP servers that run as a process on this machine. It is
-	// off unless set: such a server is a command the platform executes.
+	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
+	// it on is the same as letting administrators run any command in the platform's container.
 	MCPAllowStdio bool
 }
 
