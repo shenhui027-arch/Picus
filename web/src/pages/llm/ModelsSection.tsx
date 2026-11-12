@@ -1,10 +1,11 @@
+import { Ellipsis } from 'lucide-react';
 import { useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
 import {
-  Button, Dialog, DialogClose, DialogContent, DialogFooter, EmptyState, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-  StatusPill, Switch, toast, Tooltip, type Tone,
+  Button, Dialog, DialogClose, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+  StatusPill, Switch, toast, type Tone,
 } from '../../ui';
 import {
   useCreateModel, useDeleteModel, useModels, useSetDefaults, useTestModel, useUpdateModel,
@@ -208,17 +209,21 @@ function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults:
         <div className="mt-1 flex flex-wrap gap-1.5">
           <Button size="sm" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? t('card.testingShort') : t('card.test')}</Button>
           <Button size="sm" onClick={onEdit}>{t('card.edit')}</Button>
-          {purposes.map(purpose => {
-            const blocked = !model.enabled && !isDefault(purpose);
-            const button = (
-              <Button size="sm" variant="ghost" disabled={setDefaults.isPending || blocked} onClick={() => toggleDefault(purpose)}>
-                {t(isDefault(purpose) ? 'card.clearDefault' : 'card.setDefault', { purpose: t(`purpose.${purpose}`) })}
-              </Button>
-            );
-            // A disabled button gets no pointer events, so the tooltip hangs on a wrapper.
-            return blocked ? <Tooltip key={purpose} content={t('card.disabledNoDefault')}><span>{button}</span></Tooltip> : <span key={purpose}>{button}</span>;
-          })}
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>{t('card.delete')}</Button>
+          {/* The occasional actions sit in a menu, so the card keeps one row of buttons in every language. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" aria-label={t('card.more')} className="ml-auto px-1.5"><Ellipsis size={15} aria-hidden /></Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              {purposes.map(purpose => (
+                <DropdownMenuItem key={purpose} disabled={setDefaults.isPending || (!model.enabled && !isDefault(purpose))} onSelect={() => toggleDefault(purpose)}>
+                  {t(isDefault(purpose) ? 'card.clearDefault' : 'card.setDefault', { purpose: t(`purpose.${purpose}`) })}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem tone="danger" onSelect={() => setConfirming(true)}>{t('card.delete')}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       )}
       {setDefaults.isError && <p role="alert" className="text-xs text-bad">{setDefaults.error.message}</p>}

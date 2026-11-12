@@ -44,7 +44,7 @@
     "delete": "Delete",
     "setDefault": "Set as default for {{purpose}}",
     "clearDefault": "Remove default for {{purpose}}",
-    "disabledNoDefault": "A disabled model can't be a default"
+    "more": "More actions"
   },
   "deleteDialog": {
     "title": "Delete model “{{name}}”?",

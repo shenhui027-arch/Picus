@@ -44,7 +44,7 @@
     "delete": "刪除",
     "setDefault": "設為預設：{{purpose}}",
     "clearDefault": "取消預設：{{purpose}}",
-    "disabledNoDefault": "已停用的模型不能設為預設"
+    "more": "更多操作"
   },
   "deleteDialog": {
     "title": "刪除模型“{{name}}”？",
