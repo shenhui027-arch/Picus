@@ -141,11 +141,15 @@ kubectl -n prod logs deploy/order-sync --tail=50 | grep -iE 'assigned|rebalance'
 在极端情况下（毒丸消息反复失败、积压已无业务价值）可能需要重置位移。
 
 ```bash
-# 先停止消费组的所有消费者，再演练
+# 第一步：先停止消费组的所有消费者，再演练（--dry-run 只打印将要重置到的位移，不做任何修改）
 kafka-consumer-groups.sh --bootstrap-server 10.40.1.11:9092 --group order-sync \
-  --topic order-events --reset-offsets --to-latest --dry-run
+  --topic order-events --reset-offsets --to-datetime 2026-05-27T10:00:00.000 --dry-run
+```
 
-# 按时间回拨 / 前进
+演练输出中每个分区的新位移都必须逐一核对，确认无误并得到负责人同意后，才执行下面的第二个代码块。
+
+```bash
+# 第二步：确认演练结果并取得负责人同意后，才执行（会真正重置位移）
 kafka-consumer-groups.sh --bootstrap-server 10.40.1.11:9092 --group order-sync \
   --topic order-events --reset-offsets --to-datetime 2026-05-27T10:00:00.000 --execute
 ```

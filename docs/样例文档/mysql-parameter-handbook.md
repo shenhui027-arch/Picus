@@ -116,8 +116,11 @@ SET GLOBAL max_connections = 1500;
 -- 立即生效，且重启后保留
 SET PERSIST max_connections = 1500;
 
--- 只写入文件，下次重启才生效（用于只读参数）
-SET PERSIST_ONLY innodb_log_files_in_group = 4;
+-- 在线调整 redo log 容量为 8 GiB，且重启后保留（8 GiB = 8 × 1024³ = 8589934592 字节，单位是字节）
+SET PERSIST innodb_redo_log_capacity = 8589934592;
+
+-- 只写入文件，下次重启才生效（用于只读参数，如缓冲池实例数）
+SET PERSIST_ONLY innodb_buffer_pool_instances = 8;
 
 -- 查看已持久化的参数
 SELECT * FROM performance_schema.persisted_variables;
