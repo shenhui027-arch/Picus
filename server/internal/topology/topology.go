@@ -4,8 +4,8 @@
 // Four sources feed it on a schedule (sources.go): the Tempo service graph, the device list, what
 // each Edge sees of its own network, and SNMP walks done through an Edge. Package discover turns
 // each report into an Observation; apply.go stores it, merging what several sources saw of the
-// same machine into one node. Nothing is deleted when a source stops seeing it: every row keeps
-// the last time it was seen and goes stale with time (graph.go). The console reads the graph,
+// same machine into one node. Rows keep their last sighting and go stale with time (graph.go);
+// old discovered machines and automatic edges are pruned. The console reads the graph,
 // a node's neighbourhood and its blast radius through http.go.
 package topology
 
@@ -68,8 +68,11 @@ type Module struct {
 	probeTimeout   time.Duration
 	walkTimeout    time.Duration
 
+	edgeSlots sync.Map // device id -> chan struct{}
+
 	mu      sync.Mutex
 	running bool // a discovery round is in progress
+	stopped bool
 
 	ctx    context.Context // cancelled by Stop; every round runs under it
 	cancel context.CancelFunc
@@ -112,6 +115,9 @@ func (m *Module) Register(r *httpapi.Router) {
 
 // Stop cancels the discovery in progress and waits for it to end, at most until ctx expires.
 func (m *Module) Stop(ctx context.Context) {
+	m.mu.Lock()
+	m.stopped = true
+	m.mu.Unlock()
 	m.cancel()
 	done := make(chan struct{})
 	go func() {

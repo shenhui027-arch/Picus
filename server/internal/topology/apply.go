@@ -25,11 +25,12 @@ type applied struct {
 	nodes int
 	edges int
 	ids   map[string]int64 // node Ref -> stored id, after merges
+	notes []discover.Note
 }
 
 // apply stores one observation: it resolves each node to a stored one (merging machines the
-// observation proves to be the same), refreshes when the source saw it, and upserts the edges and
-// addresses. All or nothing.
+// observation proves to be the same), refreshes when the source saw it, and upserts the edges.
+// All or nothing.
 func (s *store) apply(ctx context.Context, obs discover.Observation) (applied, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -46,7 +47,7 @@ func (s *store) apply(ctx context.Context, obs discover.Observation) (applied, e
 	if err := tx.Commit(ctx); err != nil {
 		return applied{}, fmt.Errorf("commit observation: %w", err)
 	}
-	result := applied{edges: a.edges, ids: map[string]int64{}}
+	result := applied{edges: a.edges, ids: map[string]int64{}, notes: a.notes}
 	seen := map[int64]bool{}
 	for ref, id := range a.refs {
 		id = a.resolve(id)
@@ -63,6 +64,7 @@ type applier struct {
 	refs   map[string]int64 // Ref -> id as resolved; may since have been merged away, see resolve
 	merged map[int64]int64  // id of a node merged away -> the node it was merged into
 	edges  int
+	notes  []discover.Note
 }
 
 // resolve follows merges to the node that holds id now.
@@ -110,20 +112,6 @@ func (a *applier) run(ctx context.Context) error {
 			return fmt.Errorf("upsert edge %d -> %d: %w", fromID, toID, err)
 		}
 		a.edges++
-	}
-	if len(a.obs.Addresses) > 0 {
-		ips := make([]string, 0, len(a.obs.Addresses))
-		macs := make([]string, 0, len(a.obs.Addresses))
-		for _, addr := range a.obs.Addresses {
-			if addr.IP != "" && addr.MAC != "" {
-				ips, macs = append(ips, addr.IP), append(macs, addr.MAC)
-			}
-		}
-		if _, err := a.tx.Exec(ctx,
-			`INSERT INTO topology_addresses (ip, mac) SELECT DISTINCT * FROM unnest($1::text[], $2::text[])
-			 ON CONFLICT (ip, mac) DO UPDATE SET last_seen_at = now()`, ips, macs); err != nil {
-			return fmt.Errorf("upsert addresses: %w", err)
-		}
 	}
 	return nil
 }
@@ -216,9 +204,23 @@ type machine struct {
 	id         int64
 	kind       string
 	key        string
+	name       string
+	address    string
 	discovered bool
 	snmp       bool // walked over SNMP itself, not only heard of
 	hasMAC     bool
+}
+
+func compatible(group []machine, m machine) bool {
+	for _, other := range group {
+		if strings.HasPrefix(other.key, devicePrefix) && strings.HasPrefix(m.key, devicePrefix) && other.key != m.key {
+			return false
+		}
+		if other.snmp && m.snmp && other.address != m.address {
+			return false
+		}
+	}
+	return true
 }
 
 // rank orders who survives a merge: a machine running an Edge, then one SNMP walks directly,
@@ -247,7 +249,7 @@ func survivorOf(group []machine) machine {
 
 func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]machine, error) {
 	rows, err := a.tx.Query(ctx,
-		`SELECT n.id, n.kind, n.key, COALESCE(n.attrs->'discovered' = 'true'::jsonb, false),
+		`SELECT n.id, n.kind, n.key, n.name, COALESCE(n.attrs->>'address', ''), COALESCE(n.attrs->'discovered' = 'true'::jsonb, false),
 		        EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'snmp' AND NOT s.weak),
 		        EXISTS (SELECT 1 FROM topology_aliases a WHERE a.node_id = n.id AND a.type = 'mac')
 		   FROM topology_nodes n WHERE n.id = ANY($1)`, ids)
@@ -257,7 +259,7 @@ func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]mach
 	out := map[int64]machine{}
 	for rows.Next() {
 		var m machine
-		if err := rows.Scan(&m.id, &m.kind, &m.key, &m.discovered, &m.snmp, &m.hasMAC); err != nil {
+		if err := rows.Scan(&m.id, &m.kind, &m.key, &m.name, &m.address, &m.discovered, &m.snmp, &m.hasMAC); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -289,20 +291,21 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 		obsHasMAC = obsHasMAC || alias.Type == discover.AliasMAC
 	}
 	type hit struct {
-		typ string
-		id  int64
+		typ   string
+		value string
+		id    int64
 	}
 	var hits []hit
 	if len(types) > 0 {
 		rows, err := a.tx.Query(ctx,
-			`SELECT a.type, a.node_id FROM topology_aliases a JOIN unnest($1::text[], $2::text[]) AS w(type, value)
+			`SELECT a.type, a.value, a.node_id FROM topology_aliases a JOIN unnest($1::text[], $2::text[]) AS w(type, value)
 			   ON a.type = w.type AND a.value = w.value`, types, values)
 		if err != nil {
 			return 0, err
 		}
 		for rows.Next() {
 			var h hit
-			if err := rows.Scan(&h.typ, &h.id); err != nil {
+			if err := rows.Scan(&h.typ, &h.value, &h.id); err != nil {
 				rows.Close()
 				return 0, err
 			}
@@ -334,6 +337,11 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 
 	var group []machine
 	inGroup := map[int64]bool{}
+	blocked := map[discover.Alias]bool{}
+	// The observation itself, for the same checks: a new Edge machine or a newly walked device must
+	// not swallow another one it shares a MAC with.
+	address, _ := n.Attrs[discover.AttrAddress].(string)
+	observed := machine{key: n.Key, snmp: a.obs.Source == discover.SourceSNMP && !n.Weak, address: address}
 	groupHasMAC := obsHasMAC
 	join := func(m machine) {
 		group = append(group, m)
@@ -346,6 +354,23 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 	for _, h := range hits {
 		m, ok := known[h.id]
 		if !ok || inGroup[m.id] {
+			continue
+		}
+		alias := discover.Alias{Type: discover.AliasType(h.typ), Value: h.value}
+		if n.Weak && len(group) > 0 {
+			blocked[alias] = true
+			continue
+		}
+		if !compatible(group, m) || !compatible([]machine{observed}, m) {
+			// A shared MAC between two machines that must stay apart is worth telling a person,
+			// and stays where it was. A shared name or address is ordinary (DHCP, twins named
+			// alike): it simply moves to whoever reported it last.
+			if h.typ == string(discover.AliasMAC) {
+				blocked[alias] = true
+				a.notes = append(a.notes, discover.Note{Code: "identity_conflict", Params: map[string]any{
+					"alias_type": h.typ, "alias_value": h.value, "node": n.Name, "kept": m.name,
+				}})
+			}
 			continue
 		}
 		switch {
@@ -378,9 +403,15 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 			return 0, err
 		}
 	}
+	types, values = types[:0], values[:0]
+	for _, alias := range n.Aliases {
+		if !blocked[alias] {
+			types, values = append(types, string(alias.Type)), append(values, alias.Value)
+		}
+	}
 	if len(types) > 0 {
-		// Every alias now belongs to the survivor: merged ones moved with their node, and an IP or
-		// name that did not justify a merge moves to the node that reported it last.
+		// Rejected identities must stay with their original node, even when this observation
+		// creates a new node or other aliases supplied enough evidence for a merge.
 		if _, err := a.tx.Exec(ctx,
 			`INSERT INTO topology_aliases (type, value, node_id) SELECT DISTINCT w.type, w.value, $3::bigint FROM unnest($1::text[], $2::text[]) AS w(type, value)
 			 ON CONFLICT (type, value) DO UPDATE SET node_id = EXCLUDED.node_id, last_seen_at = now()`,
@@ -495,7 +526,13 @@ func (a *applier) merge(ctx context.Context, survivor, loser int64) error {
 
 	if _, err := a.tx.Exec(ctx,
 		// The survivor ranks at least as high, so it is "discovered" only when both were.
-		`UPDATE topology_nodes s SET attrs = (l.attrs - 'discovered') || s.attrs, updated_at = now() FROM topology_nodes l WHERE s.id = $1 AND l.id = $2`,
+		`UPDATE topology_nodes s
+		 SET attrs = (l.attrs - 'discovered') || s.attrs ||
+		     CASE WHEN l.attrs ? 'snmp' OR s.attrs ? 'snmp' THEN jsonb_build_object('snmp',
+		         COALESCE(l.attrs->'snmp', '{}'::jsonb) || COALESCE(s.attrs->'snmp', '{}'::jsonb))
+		     ELSE '{}'::jsonb END,
+		     updated_at = now()
+		 FROM topology_nodes l WHERE s.id = $1 AND l.id = $2`,
 		survivor, loser); err != nil {
 		return fmt.Errorf("merge attributes: %w", err)
 	}

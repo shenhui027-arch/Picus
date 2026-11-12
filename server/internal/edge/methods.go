@@ -12,10 +12,10 @@ import (
 )
 
 // Upper bounds for one request, so a dead device or a huge block cannot hold a slot forever. The
-// server has its own, shorter deadline; these only protect the Edge.
+// Edge deadlines expire before the server's, so a timed-out call releases its Edge slot first.
 const (
-	probeDeadline = 2 * time.Minute
-	walkDeadline  = 3 * time.Minute
+	probeDeadline = 50 * time.Second
+	walkDeadline  = 80 * time.Second
 )
 
 // DefaultMethods is the table of requests an Edge answers. Every method is read-only, and none

@@ -206,6 +206,33 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	})
 }
 
+func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM topology_edges WHERE source <> 'manual'
+			 AND last_seen_at < now() - $1::double precision * interval '1 second'`, olderThan.Seconds())
+		if err != nil {
+			return err
+		}
+		edges = tag.RowsAffected()
+		tag, err = tx.Exec(ctx,
+			`DELETE FROM topology_nodes n
+			 WHERE NOT n.manual AND n.attrs->'discovered' = 'true'::jsonb
+			   AND n.key LIKE 'auto:%' AND n.owner_id IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
+			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
+		if err != nil {
+			return err
+		}
+		nodes = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return nodes, edges, nil
+}
+
 // run is the last run of one source in one scope.
 type run struct {
 	Source     string          `json:"-"`
@@ -274,15 +301,16 @@ func (s *store) markSNMP(ctx context.Context, ids []int64, profileID int64, reas
 		return nil
 	}
 	_, err := s.pool.Exec(ctx,
-		`UPDATE topology_nodes SET attrs = attrs || jsonb_build_object('snmp_ok', $2::text = '', 'snmp_error', $2::text, 'snmp_profile_id', $3::bigint)
-		  WHERE id = ANY($1)`, ids, reason, profileID)
+		`UPDATE topology_nodes SET attrs = jsonb_set(attrs, '{snmp}',
+		 COALESCE(attrs->'snmp', '{}'::jsonb) || jsonb_build_object($3::text, jsonb_build_object('ok', $2::text = '', 'error', $2::text)))
+		 WHERE id = ANY($1)`, ids, reason, strconv.FormatInt(profileID, 10))
 	return err
 }
 
 // snmpNodes maps the management address ("ip:port") of every node a profile walked before to its id.
 func (s *store) snmpNodes(ctx context.Context, profileID int64) (map[string]int64, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT attrs->>'address', id FROM topology_nodes WHERE attrs->>'snmp_profile_id' = $1 AND attrs ? 'address'`,
+		`SELECT attrs->>'address', id FROM topology_nodes WHERE attrs->'snmp' ? $1 AND attrs ? 'address'`,
 		strconv.FormatInt(profileID, 10))
 	if err != nil {
 		return nil, err

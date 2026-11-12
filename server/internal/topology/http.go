@@ -692,18 +692,27 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 
 // runHandler starts a round of every source, SNMP included, unless one is already running.
 func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
-	if !m.begin() {
+	m.mu.Lock()
+	if m.stopped {
+		m.mu.Unlock()
+		httpapi.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "stopped"})
+		return
+	}
+	if m.running {
+		m.mu.Unlock()
 		httpapi.WriteError(w, http.StatusConflict, "正在扫描，请稍候")
 		return
 	}
+	m.running = true
+	m.wg.Add(1)
+	m.mu.Unlock()
 	if err := m.auth.Audit(r.Context(), user.Username, "topology.discovery.run", "topology"); err != nil {
 		m.log.Error("write audit log", "action", "topology.discovery.run", "error", err)
 	}
-	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
 		defer m.end()
-		m.round(m.ctx, true, true)
+		m.round(m.ctx, true, true, true)
 	}()
 	httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{"started": true})
 }

@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -28,11 +29,7 @@ const (
 	maxCredentialSize = 256
 )
 
-var (
-	authProtocols = map[string]bool{"": true, "MD5": true, "SHA": true, "SHA224": true, "SHA256": true, "SHA384": true, "SHA512": true}
-	privProtocols = map[string]bool{"": true, "DES": true, "AES": true, "AES192": true, "AES256": true}
-	hostnameRE    = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
-)
+var hostnameRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
 
 // profile is an SNMP profile as stored, without its opened secret.
 type profile struct {
@@ -40,6 +37,9 @@ type profile struct {
 	Name         string
 	EdgeDeviceID int64
 	Targets      []string
+	Responders   []string
+	ProbedAt     *time.Time
+	ProbeDue     bool
 	Version      string
 	Username     string
 	AuthProtocol string
@@ -63,17 +63,24 @@ func (s profileSecret) any() bool {
 // profiles lists every profile, or only the one with the given id when it is not zero.
 func (s *store) profiles(ctx context.Context, id int64) ([]profile, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, name, edge_device_id, targets, version, username, auth_protocol, priv_protocol, has_secret, enabled, secret
-		   FROM topology_snmp_profiles WHERE $1 = 0 OR id = $1 ORDER BY name, id`, id)
+		`SELECT id, name, edge_device_id, targets, version, username, auth_protocol, priv_protocol, has_secret, enabled, secret,
+		        responders, probed_at, probed_at IS NULL OR probed_at < now() - $2::double precision * interval '1 second'
+		   FROM topology_snmp_profiles WHERE $1 = 0 OR id = $1 ORDER BY name, id`, id, probeEvery.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("list snmp profiles: %w", err)
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (profile, error) {
 		var p profile
 		err := row.Scan(&p.ID, &p.Name, &p.EdgeDeviceID, &p.Targets, &p.Version, &p.Username, &p.AuthProtocol, &p.PrivProtocol,
-			&p.HasSecret, &p.Enabled, &p.secret)
+			&p.HasSecret, &p.Enabled, &p.secret, &p.Responders, &p.ProbedAt, &p.ProbeDue)
 		return p, err
 	})
+}
+
+func (s *store) saveResponders(ctx context.Context, profileID int64, responders []string) error {
+	_, err := s.pool.Exec(ctx,
+		`UPDATE topology_snmp_profiles SET responders = $2, probed_at = now() WHERE id = $1`, profileID, responders)
+	return err
 }
 
 func (s *store) saveProfile(ctx context.Context, actor string, p profile) (int64, error) {
@@ -83,8 +90,8 @@ func (s *store) saveProfile(ctx context.Context, actor string, p profile) (int64
 		if id == 0 {
 			action = "topology.snmp_profile.create"
 			if err := tx.QueryRow(ctx,
-				`INSERT INTO topology_snmp_profiles (name, edge_device_id, targets, version, username, auth_protocol, priv_protocol, has_secret, secret, enabled)
-				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+				`INSERT INTO topology_snmp_profiles (name, edge_device_id, targets, version, username, auth_protocol, priv_protocol, has_secret, secret, enabled, probed_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL) RETURNING id`,
 				p.Name, p.EdgeDeviceID, p.Targets, p.Version, p.Username, p.AuthProtocol, p.PrivProtocol, p.HasSecret, p.secret, p.Enabled,
 			).Scan(&id); err != nil {
 				return err
@@ -93,7 +100,7 @@ func (s *store) saveProfile(ctx context.Context, actor string, p profile) (int64
 			tag, err := tx.Exec(ctx,
 				`UPDATE topology_snmp_profiles
 				    SET name = $2, edge_device_id = $3, targets = $4, version = $5, username = $6, auth_protocol = $7, priv_protocol = $8,
-				        has_secret = $9, secret = $10, enabled = $11, updated_at = now()
+				        has_secret = $9, secret = $10, enabled = $11, probed_at = NULL, updated_at = now()
 				  WHERE id = $1`,
 				id, p.Name, p.EdgeDeviceID, p.Targets, p.Version, p.Username, p.AuthProtocol, p.PrivProtocol, p.HasSecret, p.secret, p.Enabled)
 			if err != nil {
@@ -122,6 +129,11 @@ func (s *store) deleteProfile(ctx context.Context, actor string, id int64) error
 			return err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM topology_runs WHERE source = 'snmp' AND scope = $1`, strconv.FormatInt(id, 10)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx,
+			`UPDATE topology_nodes SET attrs = jsonb_set(attrs, '{snmp}', (attrs->'snmp') - $1::text)
+			 WHERE attrs->'snmp' ? $1`, strconv.FormatInt(id, 10)); err != nil {
 			return err
 		}
 		return auth.AuditIn(ctx, tx, actor, "topology.snmp_profile.delete", fmt.Sprintf("topology_snmp_profile/%d %s", id, name))
@@ -379,16 +391,6 @@ func validateProfile(p profile, sec profileSecret, body profileRequest) string {
 		return "SNMP v2c 需要填写 community"
 	case p.Version == "3" && p.Username == "":
 		return "SNMP v3 需要填写用户名"
-	case p.Version == "3" && !authProtocols[p.AuthProtocol]:
-		return "认证协议只能是 MD5、SHA、SHA224、SHA256、SHA384 或 SHA512"
-	case p.Version == "3" && !privProtocols[p.PrivProtocol]:
-		return "加密协议只能是 DES、AES、AES192 或 AES256"
-	case p.Version == "3" && p.AuthProtocol != "" && sec.AuthPassword == "":
-		return "选择了认证协议，需要填写认证密码"
-	case p.Version == "3" && p.PrivProtocol != "" && p.AuthProtocol == "":
-		return "使用加密时必须同时启用认证"
-	case p.Version == "3" && p.PrivProtocol != "" && sec.PrivPassword == "":
-		return "选择了加密协议，需要填写加密密码"
 	}
 	return ""
 }
@@ -424,15 +426,24 @@ func checkTarget(t string) string {
 		if prefix.Addr().BitLen()-prefix.Bits() > maxCIDRHostBits {
 			return "网段太大：" + t + "（IPv4 最大 /22）"
 		}
+		if !prefix.Masked().Addr().Unmap().IsPrivate() {
+			return "扫描目标只允许私网地址：" + t
+		}
 		return ""
 	}
-	if _, err := netip.ParseAddr(t); err == nil {
+	if ip, err := netip.ParseAddr(t); err == nil {
+		if !ip.Unmap().IsPrivate() {
+			return "扫描目标只允许私网地址：" + t
+		}
 		return ""
 	}
 	host := t
 	if ap, err := netip.ParseAddrPort(t); err == nil {
 		if ap.Port() == 0 {
 			return "端口不正确：" + t
+		}
+		if !ap.Addr().Unmap().IsPrivate() {
+			return "扫描目标只允许私网地址：" + t
 		}
 		return ""
 	}

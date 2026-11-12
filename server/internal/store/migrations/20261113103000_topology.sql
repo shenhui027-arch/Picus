@@ -1,7 +1,7 @@
 -- +goose Up
 -- The topology graph: what the discovery sources saw, merged into one node per real thing.
--- Nothing is deleted when a source stops seeing it: rows keep the last time they were seen and
--- go stale with time; a person deletes what should go.
+-- Rows go stale when sources stop seeing them; old discovered machines and automatic edges
+-- are eventually pruned, while managed and manual nodes remain.
 CREATE TABLE topology_nodes (
     id         BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     kind       TEXT NOT NULL CHECK (kind IN ('application', 'service', 'middleware', 'external', 'host', 'container', 'network_device', 'interface')),
@@ -53,14 +53,6 @@ CREATE TABLE topology_edges (
 );
 CREATE INDEX topology_edges_to ON topology_edges (to_id);
 
--- IP-to-MAC pairings from ARP tables.
-CREATE TABLE topology_addresses (
-    ip           TEXT NOT NULL,
-    mac          TEXT NOT NULL,
-    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-    PRIMARY KEY (ip, mac)
-);
-
 -- The last run of each source; scope is "" for a source with one vantage point, the device id for
 -- an Edge, the profile id for an SNMP profile.
 CREATE TABLE topology_runs (
@@ -87,6 +79,8 @@ CREATE TABLE topology_snmp_profiles (
     name           TEXT NOT NULL UNIQUE,
     edge_device_id BIGINT NOT NULL,
     targets        TEXT[] NOT NULL,
+    responders     TEXT[] NOT NULL DEFAULT '{}',
+    probed_at      TIMESTAMPTZ,
     version        TEXT NOT NULL CHECK (version IN ('2c', '3')),
     username       TEXT NOT NULL DEFAULT '',
     auth_protocol  TEXT NOT NULL DEFAULT '',
@@ -101,7 +95,6 @@ CREATE TABLE topology_snmp_profiles (
 -- +goose Down
 DROP TABLE topology_snmp_profiles;
 DROP TABLE topology_runs;
-DROP TABLE topology_addresses;
 DROP TABLE topology_edges;
 DROP TABLE topology_aliases;
 DROP TABLE topology_node_sources;

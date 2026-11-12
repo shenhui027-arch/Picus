@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"picus/internal/devices"
@@ -163,10 +164,12 @@ func TestSNMPProfileKeepsCredentialsSecret(t *testing.T) {
 	if cred, err := e.mod.credential(profiles[0]); err != nil || cred.Community != community {
 		t.Fatalf("stored credential: %v %q", err, cred.Community)
 	}
-	if status := e.do("POST", "/api/v1/topology/snmp-profiles", "admin", map[string]any{
-		"name": "大网段", "edge_device_id": 7, "targets": []string{"10.0.0.0/16"}, "version": "2c", "community": "x",
-	}, nil); status != http.StatusBadRequest {
-		t.Fatalf("a /16 target: %d", status)
+	for _, target := range []string{"10.0.0.0/16", "127.0.0.1", "169.254.169.254", "8.8.8.8"} {
+		if status := e.do("POST", "/api/v1/topology/snmp-profiles", "admin", map[string]any{
+			"name": "拒绝", "edge_device_id": 7, "targets": []string{target}, "version": "2c", "community": "x",
+		}, nil); status != http.StatusBadRequest {
+			t.Fatalf("target %s: %d, want it refused", target, status)
+		}
 	}
 	if status := e.do("DELETE", path, "admin", nil, nil); status != http.StatusNoContent {
 		t.Fatalf("delete: %d", status)
@@ -242,7 +245,8 @@ func TestDiscoveryRound(t *testing.T) {
 	}
 }
 
-// TestSNMPRun walks one device through a fake Edge and marks a device that no longer answers.
+// TestSNMPRun walks devices through a fake Edge: probing is not repeated every round, a device
+// that stops answering the probe is marked, and an Edge that is merely busy is not a device failure.
 func TestSNMPRun(t *testing.T) {
 	e := setup(t)
 	e.devices.list = []devices.Device{{ID: 7, Name: "edge-7", Status: "online"}}
@@ -251,9 +255,12 @@ func TestSNMPRun(t *testing.T) {
 	}, nil)
 	services := 6
 	answering := []string{"10.0.0.1:161", "10.0.0.2:161"}
+	var probes, walks atomic.Int32
+	busy := ""
 	e.devices.call = func(_ context.Context, _ int64, method string, params any) (json.RawMessage, error) {
 		switch method {
 		case edgeproto.MethodSNMPProbe:
+			probes.Add(1)
 			var result edgeproto.SNMPProbeResult
 			for _, a := range answering {
 				result.Responders = append(result.Responders, edgeproto.SNMPResponder{Address: a})
@@ -261,21 +268,35 @@ func TestSNMPRun(t *testing.T) {
 			result.Probed = 4
 			return json.Marshal(result)
 		case edgeproto.MethodSNMPWalk:
+			walks.Add(1)
 			address := params.(edgeproto.SNMPWalkParams).Address
+			if address == busy {
+				return nil, errors.New("busy")
+			}
 			name := "sw-" + address[7:8]
 			return json.Marshal(edgeproto.SNMPDevice{Address: address, SysName: name, SysDescr: "Cisco IOS Software", SysServices: &services,
 				Interfaces: []edgeproto.SNMPInterface{{Index: 1, Name: "Gi0/1", MAC: "00:11:22:33:44:0" + address[7:8]}}})
 		}
 		return nil, errors.New("unexpected " + method)
 	}
-	e.mod.round(context.Background(), false, true)
-	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE attrs->'snmp_ok' = 'true'::jsonb`); got != 2 {
-		t.Fatalf("polled ok: %d, want 2", got)
+	polled := func(ok string) int {
+		return e.count(`SELECT count(*) FROM topology_nodes n, jsonb_each(n.attrs->'snmp') p WHERE p.value->>'ok' = $1`, ok)
 	}
+	ctx := context.Background()
+
+	e.mod.round(ctx, false, true, false)
+	if polled("true") != 2 || probes.Load() != 1 {
+		t.Fatalf("first round: %d polled ok, %d probes", polled("true"), probes.Load())
+	}
+	e.mod.round(ctx, false, true, false)
+	if probes.Load() != 1 || walks.Load() != 4 {
+		t.Fatalf("second round: %d probes, %d walks; want the known responders walked without probing", probes.Load(), walks.Load())
+	}
+
 	answering = answering[:1]
-	e.mod.round(context.Background(), false, true)
-	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE attrs->'snmp_ok' = 'false'::jsonb`); got != 1 {
-		t.Fatalf("polled failing: %d, want 1", got)
+	e.mod.round(ctx, false, true, true)
+	if probes.Load() != 2 || polled("false") != 1 {
+		t.Fatalf("forced round: %d probes, %d polled failing", probes.Load(), polled("false"))
 	}
 	var body graphBody
 	e.do("GET", "/api/v1/topology/graph?kinds=network_device", "viewer", nil, &body)
@@ -285,5 +306,11 @@ func TestSNMPRun(t *testing.T) {
 	}
 	if statuses["sw-1"] != "ok" || statuses["sw-2"] != "offline" {
 		t.Fatalf("statuses %v", statuses)
+	}
+
+	busy = "10.0.0.1:161"
+	e.mod.round(ctx, false, true, false)
+	if polled("false") != 1 || e.count(`SELECT count(*) FROM topology_runs WHERE notes::text LIKE '%walk_skipped%'`) != 1 {
+		t.Fatalf("a busy Edge: %d polled failing, want sw-1 untouched and one walk_skipped note", polled("false"))
 	}
 }

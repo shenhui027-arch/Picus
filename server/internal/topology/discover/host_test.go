@@ -164,11 +164,7 @@ func TestFromHost(t *testing.T) {
 		t.Errorf("to_port should fall back to the port description: %v", e.Detail)
 	}
 
-	// ARP: pairings of the network, not of the container bridge, nothing invalid.
-	want := []Address{{IP: "10.0.0.1", MAC: "00:00:0c:00:00:01"}, {IP: "10.0.0.9", MAC: "52:54:00:aa:00:09"}}
-	if !reflect.DeepEqual(o.Addresses, want) {
-		t.Errorf("addresses = %v, want %v", o.Addresses, want)
-	}
+	// ARP entries only find a peer's MAC; they make no nodes of their own.
 	if n := nodesWhere(o, func(n Node) bool { return hasAlias(n, AliasIP, "10.0.0.1") }); len(n) != 0 {
 		t.Error("ARP entries make no nodes")
 	}

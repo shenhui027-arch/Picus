@@ -30,11 +30,18 @@ const (
 
 // Caps on what one answer carries.
 const (
-	MaxListeners      = 1000
-	MaxConnections    = 2000
-	MaxARPEntries     = 4000
-	MaxProbeAddresses = 1024 // addresses one snmp.probe call expands to (a /22)
-	MaxFDBEntries     = 4096
+	MaxListeners         = 1000
+	MaxConnections       = 2000
+	MaxARPEntries        = 4000
+	MaxProbeAddresses    = 1024 // addresses one snmp.probe call expands to (a /22)
+	MaxSNMPInterfaces    = 1024
+	MaxSNMPAddresses     = 1024
+	MaxSNMPNeighbors     = 512 // each of LLDP and CDP
+	MaxSNMPBridgePorts   = 1024
+	MaxFDBEntries        = 2048
+	MaxSNMPARPEntries    = 2048
+	MaxSNMPStringBytes   = 255
+	MaxSNMPResponseBytes = 768 << 10
 )
 
 // HostObservation is what one machine sees of its own network at one moment.
@@ -140,6 +147,8 @@ type SNMPWalkParams struct {
 // SNMPDevice is the raw tables of one device, already decoded but not interpreted: turning them
 // into nodes and links is the server's job. A table the device does not implement is an empty
 // list; a table that failed (timeout, error) is nil and named in Missing.
+// Every table has a row cap, device strings are limited to MaxSNMPStringBytes without splitting
+// UTF-8, and the encoded answer fits within MaxSNMPResponseBytes.
 type SNMPDevice struct {
 	Address     string `json:"address"`
 	SysName     string `json:"sys_name"`
@@ -157,13 +166,14 @@ type SNMPDevice struct {
 	LLDPNeighbors []SNMPLLDPNeighbor `json:"lldp_neighbors"` // lldpRemTable + lldpRemManAddrTable
 	CDPNeighbors  []SNMPCDPNeighbor  `json:"cdp_neighbors"`  // cdpCacheTable
 
-	BridgePorts  []SNMPBridgePort `json:"bridge_ports"` // dot1dBasePortIfIndex
-	FDB          []SNMPFDBEntry   `json:"fdb"`          // dot1qTpFdbTable, else dot1dTpFdbTable
-	FDBTruncated bool             `json:"fdb_truncated"`
-	ARP          []SNMPARPEntry   `json:"arp"` // ipNetToMediaTable
+	BridgePorts []SNMPBridgePort `json:"bridge_ports"` // dot1dBasePortIfIndex
+	FDB         []SNMPFDBEntry   `json:"fdb"`          // dot1qTpFdbTable, else dot1dTpFdbTable
+	ARP         []SNMPARPEntry   `json:"arp"`          // ipNetToMediaTable
 
 	// Missing maps a table ("interfaces", "addresses", "lldp", "cdp", "bridge", "fdb", "arp") to why it failed.
 	Missing map[string]string `json:"missing,omitempty"`
+	// Truncated lists capped tables in sorted order, using the same names as Missing.
+	Truncated []string `json:"truncated,omitempty"`
 }
 
 type SNMPInterface struct {

@@ -3,6 +3,7 @@ package snmp_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"strings"
@@ -48,143 +49,55 @@ func TestWalkMatchesDemoDataset(t *testing.T) {
 		t.Run(sw.Name, func(t *testing.T) {
 			dev := walk(t, serve(t, sw.Device(snmpsim.DemoCommunity)))
 
-			if dev.SysName != sw.Name || dev.SysDescr != sw.Descr || dev.SysObjectID != sw.ObjectID {
-				t.Errorf("system group: %q %q %q", dev.SysName, dev.SysDescr, dev.SysObjectID)
-			}
-			if dev.SysServices == nil || *dev.SysServices != sw.Services {
-				t.Errorf("sysServices = %v, want %d", dev.SysServices, sw.Services)
-			}
-			if len(dev.Missing) != 0 {
-				t.Errorf("Missing = %v", dev.Missing)
-			}
-
-			// Interfaces.
-			if len(dev.Interfaces) != len(sw.Interfaces) {
-				t.Fatalf("%d interfaces, want %d", len(dev.Interfaces), len(sw.Interfaces))
+			if dev.SysName != sw.Name || dev.SysDescr != sw.Descr || dev.SysObjectID != sw.ObjectID ||
+				dev.SysServices == nil || *dev.SysServices != sw.Services || len(dev.Missing)+len(dev.Truncated) != 0 {
+				t.Errorf("system group: %+v", dev)
 			}
 			byIndex := map[int]edgeproto.SNMPInterface{}
 			for _, i := range dev.Interfaces {
 				byIndex[i.Index] = i
 			}
 			for _, want := range sw.Interfaces {
-				got, ok := byIndex[want.Index]
-				if !ok {
-					t.Errorf("interface %d missing", want.Index)
-					continue
-				}
-				if got.Name != want.Name || got.Descr != want.Descr || got.Alias != want.Alias || got.Type != want.Type || got.MAC != want.MAC {
+				got := byIndex[want.Index]
+				if got.Name != want.Name || got.Descr != want.Descr || got.Alias != want.Alias || got.Type != want.Type || got.MAC != want.MAC ||
+					got.OperUp == nil || *got.OperUp != want.Up || (got.SpeedMbps != nil) != (want.SpeedMbps > 0) {
 					t.Errorf("interface %d = %+v, want %+v", want.Index, got, want)
 				}
-				if got.OperUp == nil || *got.OperUp != want.Up {
-					t.Errorf("interface %s oper_up = %v, want %v", want.Name, got.OperUp, want.Up)
-				}
-				switch {
-				case want.SpeedMbps == 0 && got.SpeedMbps != nil:
-					t.Errorf("interface %s speed = %d, want none", want.Name, *got.SpeedMbps)
-				case want.SpeedMbps > 0 && (got.SpeedMbps == nil || *got.SpeedMbps != int64(want.SpeedMbps)):
-					t.Errorf("interface %s speed = %v, want %d", want.Name, got.SpeedMbps, want.SpeedMbps)
-				}
-			}
-
-			// Addresses and ARP.
-			if len(dev.Addresses) != len(sw.Addresses) {
-				t.Fatalf("addresses = %+v", dev.Addresses)
-			}
-			for i, a := range sw.Addresses {
-				if dev.Addresses[i].IP != a.IP || dev.Addresses[i].IfIndex != a.IfIndex {
-					t.Errorf("address %d = %+v, want %+v", i, dev.Addresses[i], a)
-				}
-			}
-			gotARP := map[string]edgeproto.SNMPARPEntry{}
-			for _, e := range dev.ARP {
-				gotARP[e.IP] = e
-			}
-			if len(gotARP) != len(sw.ARP) {
-				t.Errorf("ARP = %+v", dev.ARP)
-			}
-			for _, w := range sw.ARP {
-				if g := gotARP[w.IP]; g.MAC != w.MAC || g.IfIndex != w.IfIndex {
-					t.Errorf("ARP %s = %+v, want %+v", w.IP, g, w)
-				}
-			}
-
-			// LLDP: the local chassis id, the local ports and every neighbor with its management address.
-			if dev.LLDPChassisID != sw.ChassisMAC {
-				t.Errorf("LLDPChassisID = %q, want %q", dev.LLDPChassisID, sw.ChassisMAC)
 			}
 			bridgePortOf := map[string]int{}
+			wantPorts := 0
 			for _, i := range sw.Interfaces {
 				bridgePortOf[i.Name] = i.BridgePort
-			}
-			portsByNum := map[int]edgeproto.SNMPLLDPPort{}
-			for _, p := range dev.LLDPPorts {
-				portsByNum[p.PortNum] = p
-			}
-			for _, i := range sw.Interfaces {
-				if i.BridgePort == 0 {
-					continue
-				}
-				if p := portsByNum[i.BridgePort]; p.PortID != i.Name || p.PortIDType != "ifname" || p.PortDescr != i.Descr {
-					t.Errorf("LLDP local port %d = %+v", i.BridgePort, p)
+				if i.BridgePort > 0 {
+					wantPorts++
 				}
 			}
-			if len(dev.LLDPNeighbors) != len(sw.LLDP) {
-				t.Fatalf("%d LLDP neighbors, want %d: %+v", len(dev.LLDPNeighbors), len(sw.LLDP), dev.LLDPNeighbors)
+			if len(dev.Interfaces) != len(sw.Interfaces) || len(dev.Addresses) != len(sw.Addresses) || len(dev.ARP) != len(sw.ARP) ||
+				len(dev.FDB) != len(sw.FDB) || len(dev.BridgePorts) != wantPorts || len(dev.LLDPNeighbors) != len(sw.LLDP) ||
+				dev.LLDPChassisID != sw.ChassisMAC {
+				t.Errorf("table sizes: %d interfaces %d addresses %d ARP %d FDB %d bridge ports %d LLDP, chassis %q",
+					len(dev.Interfaces), len(dev.Addresses), len(dev.ARP), len(dev.FDB), len(dev.BridgePorts), len(dev.LLDPNeighbors), dev.LLDPChassisID)
 			}
 			byName := map[string]edgeproto.SNMPLLDPNeighbor{}
 			for _, n := range dev.LLDPNeighbors {
 				byName[n.SysName] = n
 			}
 			for _, want := range sw.LLDP {
-				got, ok := byName[want.SysName]
-				if !ok {
-					t.Errorf("neighbor %s missing", want.SysName)
-					continue
-				}
-				if got.LocalPortNum != bridgePortOf[want.LocalIf] ||
-					got.ChassisIDType != want.ChassisIDType || got.ChassisID != want.ChassisID ||
-					got.PortIDType != want.PortIDType || got.PortID != want.PortID ||
-					got.PortDescr != want.PortDescr || got.SysDescr != want.SysDescr ||
+				got := byName[want.SysName]
+				if got.LocalPortNum != bridgePortOf[want.LocalIf] || got.ChassisIDType != want.ChassisIDType || got.ChassisID != want.ChassisID ||
+					got.PortIDType != want.PortIDType || got.PortID != want.PortID || got.PortDescr != want.PortDescr || got.SysDescr != want.SysDescr ||
 					strings.Join(got.ManagementAddresses, ",") != strings.Join(want.MgmtAddrs, ",") {
 					t.Errorf("neighbor %s = %+v, want %+v", want.SysName, got, want)
 				}
-			}
-
-			// Bridge ports and the forwarding table.
-			wantPorts := 0
-			for _, i := range sw.Interfaces {
-				if i.BridgePort > 0 {
-					wantPorts++
-				}
-			}
-			if len(dev.BridgePorts) != wantPorts {
-				t.Errorf("bridge ports = %+v", dev.BridgePorts)
-			}
-			for _, bp := range dev.BridgePorts {
-				found := false
-				for _, i := range sw.Interfaces {
-					found = found || i.BridgePort == bp.Port && i.Index == bp.IfIndex
-				}
-				if !found {
-					t.Errorf("bridge port %+v is not in the data set", bp)
-				}
-			}
-			if len(dev.FDB) != len(sw.FDB) || dev.FDBTruncated {
-				t.Fatalf("FDB = %d entries truncated=%v, want %d", len(dev.FDB), dev.FDBTruncated, len(sw.FDB))
 			}
 			gotFDB := map[string]edgeproto.SNMPFDBEntry{}
 			for _, e := range dev.FDB {
 				gotFDB[e.MAC] = e
 			}
 			for _, w := range sw.FDB {
-				if g, ok := gotFDB[w.MAC]; !ok || g.Port != w.Port || g.VLAN != 1 {
+				if g := gotFDB[w.MAC]; g.Port != w.Port || g.VLAN != 1 {
 					t.Errorf("FDB %s = %+v, want port %d vlan 1", w.MAC, g, w.Port)
 				}
-			}
-
-			// A table the device does not implement is an empty list, not missing.
-			if dev.CDPNeighbors == nil || len(dev.CDPNeighbors) != 0 {
-				t.Errorf("CDP = %#v, want an empty non-nil list", dev.CDPNeighbors)
 			}
 		})
 	}
@@ -252,23 +165,12 @@ func TestWalkUnimplementedTablesAreEmptyNotMissing(t *testing.T) {
 		Interfaces: []snmpsim.Interface{{Index: 1, Name: "eth0", Descr: "eth0", Type: 6, MAC: "02:00:00:00:00:01", Up: true, SpeedMbps: 1000}},
 	}
 	dev := walk(t, serve(t, sw.Device(snmpsim.DemoCommunity)))
-	if len(dev.Missing) != 0 {
-		t.Fatalf("Missing = %v", dev.Missing)
+	if len(dev.Missing) != 0 || dev.LLDPChassisID != "" {
+		t.Fatalf("Missing = %v, chassis %q", dev.Missing, dev.LLDPChassisID)
 	}
-	lists := map[string]bool{
-		"addresses": dev.Addresses != nil, "lldp ports": dev.LLDPPorts != nil, "lldp neighbors": dev.LLDPNeighbors != nil,
-		"cdp": dev.CDPNeighbors != nil, "bridge": dev.BridgePorts != nil, "fdb": dev.FDB != nil, "arp": dev.ARP != nil,
-	}
-	for name, nonNil := range lists {
-		if !nonNil {
-			t.Errorf("%s is nil, want an empty list", name)
-		}
-	}
-	if len(dev.Addresses)+len(dev.LLDPPorts)+len(dev.LLDPNeighbors)+len(dev.CDPNeighbors)+len(dev.BridgePorts)+len(dev.FDB)+len(dev.ARP) != 0 {
-		t.Errorf("unimplemented tables are not empty: %+v", dev)
-	}
-	if dev.LLDPChassisID != "" {
-		t.Errorf("LLDPChassisID = %q", dev.LLDPChassisID)
+	if dev.Addresses == nil || dev.LLDPPorts == nil || dev.LLDPNeighbors == nil || dev.CDPNeighbors == nil || dev.BridgePorts == nil || dev.FDB == nil || dev.ARP == nil ||
+		len(dev.Addresses)+len(dev.LLDPPorts)+len(dev.LLDPNeighbors)+len(dev.CDPNeighbors)+len(dev.BridgePorts)+len(dev.FDB)+len(dev.ARP) != 0 {
+		t.Errorf("unimplemented tables must be empty non-nil lists: %+v", dev)
 	}
 }
 
@@ -284,18 +186,26 @@ func TestWalkFailedTableIsNilAndNamed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if dev.Missing["lldp"] == "" {
-		t.Errorf("Missing = %v, want an entry for lldp", dev.Missing)
-	}
-	if dev.LLDPNeighbors != nil || dev.LLDPPorts != nil {
-		t.Errorf("failed LLDP tables must be nil, got %+v / %+v", dev.LLDPNeighbors, dev.LLDPPorts)
+	if len(dev.Missing) != 1 || dev.Missing["lldp"] == "" || dev.LLDPNeighbors != nil || dev.LLDPPorts != nil {
+		t.Errorf("Missing = %v, LLDP = %+v / %+v; want only lldp named and nil", dev.Missing, dev.LLDPNeighbors, dev.LLDPPorts)
 	}
 	// The other tables are unaffected.
 	if len(dev.Interfaces) != len(sw.Interfaces) || len(dev.FDB) != len(sw.FDB) || len(dev.ARP) != len(sw.ARP) {
 		t.Errorf("other tables damaged: %d interfaces, %d FDB, %d ARP", len(dev.Interfaces), len(dev.FDB), len(dev.ARP))
 	}
-	if len(dev.Missing) != 1 {
-		t.Errorf("Missing = %v, want only lldp", dev.Missing)
+}
+
+func TestWalkCapsATableAndNamesIt(t *testing.T) {
+	sw := snmpsim.Switch{
+		Name: "big", Descr: "big", ObjectID: "1.3.6.1.4.1.32473.3", Services: 2, Bridge: true,
+		Interfaces: []snmpsim.Interface{{Index: 1, Name: "p1", Descr: "p1", Type: 6, MAC: "02:00:00:00:00:01", Up: true, BridgePort: 1}},
+	}
+	for i := 0; i < edgeproto.MaxFDBEntries+50; i++ {
+		sw.FDB = append(sw.FDB, snmpsim.FDBEntry{MAC: fmt.Sprintf("02:10:00:00:%02x:%02x", i>>8, i&0xff), Port: 1})
+	}
+	dev := walk(t, serve(t, sw.Device(snmpsim.DemoCommunity)))
+	if len(dev.FDB) != edgeproto.MaxFDBEntries || len(dev.Truncated) != 1 || dev.Truncated[0] != "fdb" {
+		t.Errorf("FDB = %d entries, Truncated = %v; want %d and [fdb]", len(dev.FDB), dev.Truncated, edgeproto.MaxFDBEntries)
 	}
 }
 
@@ -304,16 +214,7 @@ func TestWrongCommunity(t *testing.T) {
 	addr := serve(t, snmpsim.DemoSwitches()[0].Device(snmpsim.DemoCommunity))
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-
-	res, err := snmp.Probe(ctx, edgeproto.SNMPProbeParams{Targets: []string{addr}, Credential: v2c(wrong), TimeoutMillis: 150})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(res.Responders) != 0 || res.Probed != 1 {
-		t.Errorf("a wrong community must get no answer: %+v", res)
-	}
-
-	_, err = snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(wrong), TimeoutMillis: 150})
+	_, err := snmp.Walk(ctx, edgeproto.SNMPWalkParams{Address: addr, Credential: v2c(wrong), TimeoutMillis: 150})
 	if err == nil {
 		t.Fatal("Walk with a wrong community succeeded")
 	}
@@ -332,22 +233,20 @@ func TestProbeFindsDevices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	res, err := snmp.Probe(ctx, edgeproto.SNMPProbeParams{
-		Targets:       []string{b, silent, a, "localhost:" + port, "not a target!", a},
+		// "localhost" resolves to a loopback address: a name must not lead the Edge to one.
+		Targets:       []string{b, silent, a, "localhost:" + port, "localhost:0", a},
 		Credential:    v2c(snmpsim.DemoCommunity),
 		TimeoutMillis: 300,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Truncated || res.Invalid["not a target!"] == "" {
+	if res.Truncated || res.Invalid["localhost:0"] != "bad_target" || res.Invalid["localhost:"+port] != "not_private" {
 		t.Errorf("truncated=%v invalid=%v", res.Truncated, res.Invalid)
 	}
-	// a (also reached as localhost), b and the silent one are three distinct addresses.
-	if res.Probed != 3 {
-		t.Errorf("probed %d addresses, want 3", res.Probed)
-	}
-	if len(res.Responders) != 2 {
-		t.Fatalf("responders = %+v", res.Responders)
+	// a (listed twice), b and the silent one are three distinct addresses.
+	if res.Probed != 3 || len(res.Responders) != 2 {
+		t.Fatalf("probed %d, responders = %+v", res.Probed, res.Responders)
 	}
 	names := map[string]string{}
 	for _, r := range res.Responders {

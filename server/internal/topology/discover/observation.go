@@ -101,22 +101,14 @@ type Edge struct {
 	Detail map[string]any
 }
 
-// Address is one IP-to-MAC pairing somebody resolved (an ARP entry). The store keeps them so a
-// MAC seen on a switch port can be tied to an IP, and through that to a known machine.
-type Address struct {
-	IP  string
-	MAC string
-}
-
-// Observation is everything one source saw in one run. An edge or node that is absent is not
-// deleted by the store: it simply is not seen again, and goes stale with time.
+// Observation is everything one source saw in one run. Missing nodes and edges keep their last
+// sighting during apply, so they go stale before retention can prune them.
 type Observation struct {
 	Source Source
 	// Reporter is who looked: an Edge's device name, an SNMP profile's name; "" for a source with one vantage point.
-	Reporter  string
-	Nodes     []Node
-	Edges     []Edge
-	Addresses []Address
+	Reporter string
+	Nodes    []Node
+	Edges    []Edge
 	// Notes are things the source wants a person to know (a truncated table, an unreadable section).
 	Notes []Note
 }
@@ -128,7 +120,8 @@ type Observation struct {
 //	public_peers_skipped  count
 //	neighbor_unidentified protocol (lldp, cdp), count, device (SNMP only: the device's name)
 //	table_missing         device, table (interfaces, addresses, lldp, cdp, bridge, fdb, arp), detail
-//	fdb_truncated         device, limit
+//	table_truncated       device, table
+//	identity_conflict     alias_type, alias_value, node, kept
 type Note struct {
 	Code   string         `json:"code"`
 	Params map[string]any `json:"params,omitempty"`

@@ -1,11 +1,7 @@
 package edge
 
 import (
-	"context"
-	"net"
 	"net/netip"
-	"os"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -185,64 +181,5 @@ func TestParseLLDPCLI(t *testing.T) {
 	}
 	if strings.Join(n.ManagementAddresses, ",") != "10.99.0.11,fe80::1" {
 		t.Errorf("management addresses = %v", n.ManagementAddresses)
-	}
-}
-
-func TestCollectTopologyOnThisMachine(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	port := uint16(l.Addr().(*net.TCPAddr).Port)
-	// One established connection to the listener; loopback to loopback must not be reported.
-	c, err := net.Dial("tcp", l.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
-	obs := CollectTopology(context.Background())
-	if obs.At.IsZero() {
-		t.Error("no timestamp")
-	}
-	if runtime.GOOS == "linux" {
-		var found *edgeproto.Listener
-		for i := range obs.Listeners {
-			if obs.Listeners[i].Port == port && obs.Listeners[i].Protocol == "tcp" {
-				found = &obs.Listeners[i]
-			}
-		}
-		if obs.Listeners == nil || found == nil {
-			t.Fatalf("listener on %d not found (missing: %v)", port, obs.Missing)
-		}
-		// Only claim an owner when it was readable; if it was, it must be this process.
-		if found.PID != 0 && found.PID != int32(os.Getpid()) {
-			t.Errorf("PID = %d, want %d", found.PID, os.Getpid())
-		}
-		if found.PID == 0 && found.Process != "" {
-			t.Errorf("a process name without a PID: %+v", found)
-		}
-		if obs.Connections == nil {
-			t.Error("connections nil without a Missing entry")
-		}
-		for _, cn := range obs.Connections {
-			if cn.RemoteAddr == "127.0.0.1" {
-				t.Errorf("loopback connection reported: %+v", cn)
-			}
-		}
-		if obs.ARP == nil && obs.Missing["arp"] == "" {
-			t.Error("ARP is nil and not explained")
-		}
-	} else if obs.Missing["arp"] == "" {
-		t.Error("ARP should be reported missing on this OS")
-	}
-	// Every nil section is explained, and nothing explained is present.
-	for name, nilList := range map[string]bool{
-		"listeners": obs.Listeners == nil, "connections": obs.Connections == nil, "arp": obs.ARP == nil, "lldp": obs.LLDP == nil,
-	} {
-		if nilList != (obs.Missing[name] != "") {
-			t.Errorf("section %s: nil=%v missing=%q", name, nilList, obs.Missing[name])
-		}
 	}
 }

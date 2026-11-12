@@ -126,6 +126,18 @@ func TestImpact(t *testing.T) {
 	if g := collect(6); !reflect.DeepEqual(g, want) {
 		t.Fatalf("sw1: %+v", g)
 	}
+
+	// A second instance that has not been seen for a while is no safety net.
+	f = newFixture()
+	f.node(1, "host", "h1", 0)
+	f.node(2, "host", "h2", 0)
+	f.node(3, "service", "s", 0)
+	f.edge(10, 3, 1, "runs_on", nil, 0)
+	f.edge(11, 3, 2, "runs_on", nil, time.Hour)
+	g = build(f.snap, staleAfter, true)
+	if got := collect(1); got["s"].redundant {
+		t.Fatalf("a stale second runs_on made s redundant: %+v", got)
+	}
 }
 
 func TestViews(t *testing.T) {

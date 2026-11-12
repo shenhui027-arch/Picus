@@ -23,7 +23,7 @@ func FromSNMP(reporter string, devices []edgeproto.SNMPDevice) Observation {
 	s.neighbors()
 	s.emitLinks()
 	s.bridging()
-	s.arpAndNotes()
+	s.tableNotes()
 	return s.b.finish()
 }
 
@@ -362,16 +362,23 @@ func (s *snmpScan) scanned(macs, hosts, ips []string) int {
 	return -1
 }
 
-// extRef gives a neighbor outside the scan one Ref however many reports name it: a report that
-// shares an alias with an earlier one reuses its Ref.
+// extRef prefers MAC identities; shared default names or addresses must not collapse devices
+// with different MACs, or attach a MAC-less report to an identified device.
 func (s *snmpScan) extRef(n *Node) {
+	hasMAC := slices.ContainsFunc(n.Aliases, func(a Alias) bool { return a.Type == AliasMAC })
 	for _, a := range n.Aliases {
+		if (a.Type == AliasMAC) != hasMAC {
+			continue
+		}
 		if ref, ok := s.extRefs[a]; ok {
 			n.Ref = ref
 			break
 		}
 	}
 	for _, a := range n.Aliases {
+		if (a.Type == AliasMAC) != hasMAC {
+			continue
+		}
 		if _, ok := s.extRefs[a]; !ok {
 			s.extRefs[a] = n.Ref
 		}
@@ -686,19 +693,13 @@ func (s *snmpScan) endHost(mac string) string {
 	return s.b.node(n).Ref
 }
 
-func (s *snmpScan) arpAndNotes() {
+func (s *snmpScan) tableNotes() {
 	for _, v := range s.devs {
-		for _, e := range v.d.ARP {
-			if it := v.ifs[e.IfIndex]; it != nil && virtualIface(ifLabel(it)) {
-				continue
-			}
-			s.b.address(e.IP, e.MAC)
-		}
 		for _, k := range sortedKeys(v.d.Missing) {
 			s.b.note("table_missing", map[string]any{"device": v.name, "table": k, "detail": v.d.Missing[k]})
 		}
-		if v.d.FDBTruncated {
-			s.b.note("fdb_truncated", map[string]any{"device": v.name, "limit": edgeproto.MaxFDBEntries})
+		for _, table := range v.d.Truncated {
+			s.b.note("table_truncated", map[string]any{"device": v.name, "table": table})
 		}
 	}
 }

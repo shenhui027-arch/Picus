@@ -20,7 +20,6 @@ const (
 	defaultProbeWait = 1500 * time.Millisecond
 	resolveTimeout   = 3 * time.Second
 	maxRepetitions   = 20
-	maxHostNameLen   = 253
 )
 
 // Probe asks every address the targets expand to for sysName and reports which ones answer. It
@@ -90,7 +89,7 @@ func probeOne(ctx context.Context, ap netip.AddrPort, cred edgeproto.SNMPCredent
 	}
 	name := ""
 	if len(pkt.Variables) > 0 {
-		name = text(pkt.Variables[0])
+		name = limitString(text(pkt.Variables[0]))
 	}
 	return name, true
 }
@@ -102,9 +101,6 @@ func probeOne(ctx context.Context, ap netip.AddrPort, cred edgeproto.SNMPCredent
 func expandTargets(ctx context.Context, targets []string) (addrs []netip.AddrPort, truncated bool, invalid map[string]string) {
 	invalid = map[string]string{}
 	seen := map[netip.AddrPort]bool{}
-	reject := func(target string, err error) {
-		invalid[target] = err.Error()
-	}
 	// add reports false once the cap is hit, which stops all expansion.
 	add := func(ap netip.AddrPort) bool {
 		if seen[ap] {
@@ -127,7 +123,7 @@ func expandTargets(ctx context.Context, targets []string) (addrs []netip.AddrPor
 		if strings.Contains(target, "/") {
 			prefix, err := netip.ParsePrefix(target)
 			if err != nil {
-				reject(raw, fmt.Errorf("不是有效的 CIDR 网段"))
+				invalid[raw] = "bad_cidr"
 				continue
 			}
 			if !addPrefix(prefix, add) {
@@ -136,9 +132,7 @@ func expandTargets(ctx context.Context, targets []string) (addrs []netip.AddrPor
 			continue
 		}
 		if ap, err := netip.ParseAddrPort(target); err == nil {
-			if ap.Port() == 0 {
-				reject(raw, fmt.Errorf("端口不能是 0"))
-			} else if !add(netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())) {
+			if !add(netip.AddrPortFrom(ap.Addr().Unmap(), ap.Port())) {
 				return addrs, truncated, invalid
 			}
 			continue
@@ -151,16 +145,16 @@ func expandTargets(ctx context.Context, targets []string) (addrs []netip.AddrPor
 		}
 		host, port, err := splitHostPort(target)
 		if err != nil {
-			reject(raw, err)
-			continue
-		}
-		if !validHostName(host) {
-			reject(raw, fmt.Errorf("不是有效的 IP、主机名或网段"))
+			invalid[raw] = "bad_target"
 			continue
 		}
 		ip, err := resolve(ctx, host)
 		if err != nil {
-			reject(raw, fmt.Errorf("解析主机名失败"))
+			invalid[raw] = "resolve_failed"
+			continue
+		}
+		if !ip.IsPrivate() {
+			invalid[raw] = "not_private"
 			continue
 		}
 		if !add(netip.AddrPortFrom(ip, port)) {
@@ -194,20 +188,6 @@ func lastAddr(p netip.Prefix) netip.Addr {
 	}
 	a, _ := netip.AddrFromSlice(b)
 	return a
-}
-
-func validHostName(h string) bool {
-	if h == "" || len(h) > maxHostNameLen {
-		return false
-	}
-	for _, r := range h {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '.', r == '_':
-		default:
-			return false
-		}
-	}
-	return true
 }
 
 // resolve returns the host's address, IPv4 first (that is what SNMP gear listens on).

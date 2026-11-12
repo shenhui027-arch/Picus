@@ -18,8 +18,8 @@ func splitReason(s string) (code, detail string) {
 }
 
 // FromHost derives what one Edge saw of its own network: middleware it recognizes among the
-// listening processes, the machines it holds connections with, its LLDP neighbors, and the
-// IP-to-MAC pairings of its ARP table.
+// listening processes, the machines it holds connections with, and its LLDP neighbors.
+// Its ARP table supplies MAC identities for connection peers.
 //
 // Peers that are this machine itself, or that sit behind one of its container or VM bridges
 // (172.17.0.0/16 behind docker0 is the same on every Docker host), are left out: they are not
@@ -52,8 +52,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 		return false
 	}
 
-	// ARP: every usable pairing is recorded; those learned on a bridge are containers or VMs of
-	// this host, not machines of the network.
+	// Pairings learned on a bridge identify this host's containers or VMs, not network machines.
 	macOf := map[netip.Addr]string{}
 	bridgedIP := map[netip.Addr]bool{}
 	for _, e := range seen.ARP {
@@ -66,7 +65,6 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 			bridgedIP[a] = true
 			continue
 		}
-		b.address(a.String(), mac)
 		if _, dup := macOf[a]; !dup {
 			macOf[a] = mac
 		}

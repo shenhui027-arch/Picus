@@ -46,8 +46,8 @@ func tunnelScript(t *testing.T, methods map[string]Method, maxInFlight int, scri
 	defer srv.Close()
 
 	a := testAgent(srv.URL)
-	a.Methods = methods
-	a.MaxInFlight = maxInFlight
+	a.methods = methods
+	a.maxInFlight = maxInFlight
 	runCtx, stop := context.WithCancel(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- a.Run(runCtx) }()

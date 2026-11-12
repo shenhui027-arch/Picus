@@ -11,7 +11,7 @@ import (
 // normMAC returns a MAC address in the canonical form (lower case, colon separated), accepting
 // "aa:bb:cc:dd:ee:ff", "AA-BB-CC-DD-EE-FF", "aabb.ccdd.eeff", "aabbccddeeff" and single-digit
 // groups ("0:1b:..."). It reports false for anything that is not a MAC, and for MACs no machine
-// can be identified by: all zeros, broadcast, multicast (which includes broadcast).
+// can be identified by: all zeros, broadcast, multicast and shared VRRP / HSRP identities.
 func normMAC(s string) (string, bool) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	if s == "" {
@@ -70,6 +70,12 @@ func normMAC(s string) (string, bool) {
 	}
 	if zero {
 		return "", false
+	}
+	// Redundancy protocols share these identities across different physical devices.
+	for _, prefix := range []string{"00005e0001", "00005e0002", "00000c07ac", "00000c9ff"} {
+		if strings.HasPrefix(digits, prefix) {
+			return "", false
+		}
 	}
 	return net.HardwareAddr(raw).String(), true
 }
@@ -167,10 +173,10 @@ func hostOf(addr string) string {
 // host 172.17.0.1 on docker0, so such an address would merge unrelated machines.
 func virtualIface(name string) bool {
 	n := strings.ToLower(strings.TrimSpace(name))
-	if n == "lo" || n == "docker0" || strings.HasPrefix(n, "lo:") {
+	if n == "lo" || n == "docker0" || n == "kube-ipvs0" || n == "docker_gwbridge" || strings.HasPrefix(n, "lo:") {
 		return true
 	}
-	for _, p := range []string{"br-", "veth", "virbr", "cni", "flannel", "cali"} {
+	for _, p := range []string{"br-", "veth", "virbr", "cni", "flannel", "cali", "lxcbr", "lxdbr", "podman", "vxlan", "tun", "tap"} {
 		if strings.HasPrefix(n, p) {
 			return true
 		}

@@ -127,7 +127,7 @@ func setup(t *testing.T) *env {
 	t.Cleanup(pool.Close)
 	reset := func() {
 		for _, sql := range []string{
-			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`, `DELETE FROM topology_addresses`,
+			`DELETE FROM topology_nodes`, `DELETE FROM topology_runs`,
 			`DELETE FROM topology_snmp_profiles`, `DELETE FROM audit_log WHERE action LIKE 'topology.%'`,
 			`DELETE FROM users WHERE username LIKE 'topotest-%'`,
 		} {

@@ -426,14 +426,20 @@ func highUsage(d devices.Device) []map[string]any {
 }
 
 func snmpStatus(attrs map[string]any) (string, *reason) {
-	ok, polled := attrs["snmp_ok"].(bool)
-	switch {
-	case !polled:
+	polls, _ := attrs["snmp"].(map[string]any)
+	if len(polls) == 0 {
 		return statusUnknown, nil
-	case ok:
-		return statusOK, nil
 	}
-	detail, _ := attrs["snmp_error"].(string)
+	var detail string
+	for _, raw := range polls {
+		poll, _ := raw.(map[string]any)
+		if ok, _ := poll["ok"].(bool); ok {
+			return statusOK, nil
+		}
+		if detail == "" {
+			detail, _ = poll["error"].(string)
+		}
+	}
 	return statusOffline, because("snmp_failed", map[string]any{"detail": detail})
 }
 
@@ -655,7 +661,7 @@ func (g *graph) affected(x int64, e *gedge) (int64, bool, bool) {
 		}
 		// Something that also runs elsewhere loses instances, not all of itself.
 		for _, other := range g.adj[e.From] {
-			if other.Relation == relationRunsOn && other.From == e.From && other.To != x {
+			if !other.Stale && other.Relation == relationRunsOn && other.From == e.From && other.To != x {
 				return e.From, true, true
 			}
 		}
@@ -677,7 +683,7 @@ func (g *graph) affected(x int64, e *gedge) (int64, bool, bool) {
 			return 0, false, false
 		}
 		for _, other := range g.adj[y] {
-			if z := other.other(y); other.Relation == relationConnects && z != x && g.nodes[z] != nil &&
+			if z := other.other(y); !other.Stale && other.Relation == relationConnects && z != x && g.nodes[z] != nil &&
 				g.nodes[z].kind() == string(discover.KindNetworkDevice) {
 				return y, true, true
 			}

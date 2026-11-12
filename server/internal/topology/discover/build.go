@@ -9,14 +9,13 @@ import (
 // first few say what the connection is.
 const maxPorts = 20
 
-// builder collects one Observation: nodes by Ref, edges by (From, To, Relation), addresses as a
-// set. It keeps the invariants the store relies on: a Ref names one node, no self-loops, one edge
+// builder collects one Observation: nodes by Ref and edges by (From, To, Relation).
+// It keeps the invariants the store relies on: a Ref names one node, no self-loops, one edge
 // per (From, To, Relation), and a sorted, therefore repeatable, result.
 type builder struct {
 	obs   Observation
 	nodes map[string]*Node
 	edges map[edgeID]*Edge
-	addrs map[Address]bool
 }
 
 type edgeID struct {
@@ -29,7 +28,6 @@ func newBuilder(src Source, reporter string) *builder {
 		obs:   Observation{Source: src, Reporter: reporter},
 		nodes: map[string]*Node{},
 		edges: map[edgeID]*Edge{},
-		addrs: map[Address]bool{},
 	}
 }
 
@@ -106,20 +104,11 @@ func unionPorts(a, b []int) []int {
 	return out
 }
 
-func (b *builder) address(ip, mac string) {
-	ip, okIP := normIP(ip)
-	mac, okMAC := normMAC(mac)
-	if okIP && okMAC {
-		b.addrs[Address{IP: ip, MAC: mac}] = true
-	}
-}
-
 func (b *builder) note(code string, params map[string]any) {
 	b.obs.Notes = append(b.obs.Notes, Note{Code: code, Params: params})
 }
 
-// finish returns the observation with nodes ordered by Ref, edges by (From, To, Relation) and
-// addresses by (IP, MAC).
+// finish returns the observation with nodes ordered by Ref and edges by (From, To, Relation).
 func (b *builder) finish() Observation {
 	o := b.obs
 	o.Nodes = make([]Node, 0, len(b.nodes))
@@ -140,16 +129,6 @@ func (b *builder) finish() Observation {
 			return c
 		}
 		return strings.Compare(string(a.Relation), string(b.Relation))
-	})
-	o.Addresses = make([]Address, 0, len(b.addrs))
-	for a := range b.addrs {
-		o.Addresses = append(o.Addresses, a)
-	}
-	slices.SortFunc(o.Addresses, func(a, b Address) int {
-		if c := strings.Compare(a.IP, b.IP); c != 0 {
-			return c
-		}
-		return strings.Compare(a.MAC, b.MAC)
 	})
 	return o
 }

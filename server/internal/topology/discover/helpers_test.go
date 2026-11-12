@@ -99,12 +99,6 @@ func checkInvariants(t *testing.T, o Observation) {
 			t.Errorf("edge %v carries %d ports", k, len(ports))
 		}
 	}
-	for i := 1; i < len(o.Addresses); i++ {
-		p, a := o.Addresses[i-1], o.Addresses[i]
-		if p.IP > a.IP || (p.IP == a.IP && p.MAC >= a.MAC) {
-			t.Errorf("addresses not sorted and unique: %v before %v", p, a)
-		}
-	}
 }
 
 func nodeWhere(t *testing.T, o Observation, what string, ok func(Node) bool) Node {

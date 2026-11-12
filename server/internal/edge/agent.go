@@ -63,11 +63,11 @@ type Agent struct {
 	Version    string
 	Log        *slog.Logger
 
-	// Methods answers the server's requests by method name. Nil means DefaultMethods(); a method
+	// methods answers the server's requests by method name. Nil means DefaultMethods(); a method
 	// that is not in the table is answered with "unsupported method: <name>".
-	Methods map[string]Method
-	// MaxInFlight caps the requests handled at once; default 8.
-	MaxInFlight int
+	methods map[string]Method
+	// maxInFlight caps the requests handled at once; default 8.
+	maxInFlight int
 
 	HeartbeatInterval time.Duration // default edgeproto.HeartbeatInterval
 	FactsInterval     time.Duration // default edgeproto.FactsInterval
@@ -95,11 +95,11 @@ func (a *Agent) defaults() {
 	if a.StableAfter <= 0 {
 		a.StableAfter = time.Minute
 	}
-	if a.Methods == nil {
-		a.Methods = DefaultMethods()
+	if a.methods == nil {
+		a.methods = DefaultMethods()
 	}
-	if a.MaxInFlight <= 0 {
-		a.MaxInFlight = defaultMaxInFlight
+	if a.maxInFlight <= 0 {
+		a.maxInFlight = defaultMaxInFlight
 	}
 }
 
@@ -188,7 +188,7 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	// notice (it may be stuck in a ping for a while), and when the session ends.
 	reqCtx, stopReq := context.WithCancel(ctx)
 	defer stopReq()
-	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.MaxInFlight)}
+	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
 	go func() {
 		err := a.readLoop(readCtx, t, rq)
 		stopReq()
@@ -315,7 +315,7 @@ func (r *requests) dispatch(readCtx context.Context, env edgeproto.Envelope) err
 		return refuse("malformed request")
 	}
 	// The server tells an old Edge from a failed call by this prefix.
-	fn, ok := r.agent.Methods[req.Method]
+	fn, ok := r.agent.methods[req.Method]
 	if !ok {
 		return refuse("unsupported method: " + req.Method)
 	}

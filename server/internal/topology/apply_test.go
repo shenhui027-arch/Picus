@@ -17,6 +17,12 @@ func TestIdentityMerge(t *testing.T) {
 	snmpDevice := func(ref, name string, aliases ...discover.Alias) discover.Node {
 		return discover.Node{Ref: ref, Kind: discover.KindNetworkDevice, Name: name, Aliases: aliases}
 	}
+	walked := func(ref, name, address string, aliases ...discover.Alias) discover.Node {
+		n := snmpDevice(ref, name, aliases...)
+		n.Attrs = map[string]any{discover.AttrAddress: address}
+		return n
+	}
+	var notes []discover.Note
 	cases := []struct {
 		name  string
 		obs   []discover.Observation
@@ -55,23 +61,23 @@ func TestIdentityMerge(t *testing.T) {
 		{
 			name: "two machines with MACs and the same host name stay apart; the name moves to the latest",
 			obs: []discover.Observation{
-				obs(discover.SourceDevices, []discover.Node{managed("a", 3, "ubuntu", host("ubuntu"), mac("cc:00:00:00:00:01"))}),
-				obs(discover.SourceDevices, []discover.Node{managed("b", 4, "ubuntu", host("ubuntu"), mac("cc:00:00:00:00:02"))}),
+				obs(discover.SourceSNMP, []discover.Node{snmpDevice("a", "ubuntu", host("ubuntu"), mac("cc:00:00:00:00:01"))}),
+				obs(discover.SourceSNMP, []discover.Node{snmpDevice("b", "ubuntu", host("ubuntu"), mac("cc:00:00:00:00:02"))}),
 			},
 			check: func(t *testing.T) {
 				if got := e.count(machines); got != 2 {
 					t.Fatalf("machines %d, want 2", got)
 				}
-				if n := e.node(e.aliasNode("hostname", "ubuntu")); n.Key != "device:4" {
-					t.Fatalf("host name on %s, want device:4", n.Key)
+				if e.aliasNode("hostname", "ubuntu") != e.aliasNode("mac", "cc:00:00:00:00:02") {
+					t.Fatal("the host name did not move to the latest machine")
 				}
 			},
 		},
 		{
 			name: "a shared IP between machines with MACs moves; an IP-only placeholder joins",
 			obs: []discover.Observation{
-				obs(discover.SourceDevices, []discover.Node{managed("a", 5, "a", ip("10.0.0.9"), mac("dd:00:00:00:00:01"))}),
-				obs(discover.SourceDevices, []discover.Node{managed("b", 6, "b", ip("10.0.0.9"), mac("dd:00:00:00:00:02"))}),
+				obs(discover.SourceSNMP, []discover.Node{snmpDevice("a", "a", ip("10.0.0.9"), mac("dd:00:00:00:00:01"))}),
+				obs(discover.SourceSNMP, []discover.Node{snmpDevice("b", "b", ip("10.0.0.9"), mac("dd:00:00:00:00:02"))}),
 				obs(discover.SourceEdge, []discover.Node{weakHost("p", ip("10.0.0.20"))}),
 				obs(discover.SourceDevices, []discover.Node{managed("c", 7, "c", ip("10.0.0.20"), mac("dd:00:00:00:00:03"))}),
 			},
@@ -79,8 +85,8 @@ func TestIdentityMerge(t *testing.T) {
 				if got := e.count(machines); got != 3 {
 					t.Fatalf("machines %d, want 3", got)
 				}
-				if n := e.node(e.aliasNode("ip", "10.0.0.9")); n.Key != "device:6" {
-					t.Fatalf("10.0.0.9 on %s, want device:6", n.Key)
+				if e.aliasNode("ip", "10.0.0.9") != e.aliasNode("mac", "dd:00:00:00:00:02") {
+					t.Fatal("10.0.0.9 did not move to the latest machine")
 				}
 				if n := e.node(e.aliasNode("ip", "10.0.0.20")); n.Key != "device:7" {
 					t.Fatalf("10.0.0.20 on %s, want device:7", n.Key)
@@ -117,7 +123,7 @@ func TestIdentityMerge(t *testing.T) {
 			obs: []discover.Observation{
 				obs(discover.SourceSNMP, []discover.Node{snmpDevice("s", "linux-box", mac("55:00:00:00:00:01"))}),
 				obs(discover.SourceDevices, []discover.Node{managed("h", 14, "edge-box", mac("44:00:00:00:00:01"))}),
-				obs(discover.SourceEdge, []discover.Node{weakHost("w", mac("44:00:00:00:00:01"), mac("55:00:00:00:00:01"))}),
+				obs(discover.SourceDevices, []discover.Node{managed("h", 14, "edge-box", mac("44:00:00:00:00:01"), mac("55:00:00:00:00:01"))}),
 			},
 			check: func(t *testing.T) {
 				n := e.node(e.aliasNode("mac", "55:00:00:00:00:01"))
@@ -126,12 +132,53 @@ func TestIdentityMerge(t *testing.T) {
 				}
 			},
 		},
+		{
+			name: "a weak sighting never merges two stored machines",
+			obs: []discover.Observation{
+				obs(discover.SourceDevices, []discover.Node{managed("a", 15, "a", mac("66:00:00:00:00:01"))}),
+				obs(discover.SourceSNMP, []discover.Node{snmpDevice("s", "sw", mac("66:00:00:00:00:02"))}),
+				obs(discover.SourceEdge, []discover.Node{weakHost("w", mac("66:00:00:00:00:01"), mac("66:00:00:00:00:02"))}),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 2 {
+					t.Fatalf("machines %d, want 2", got)
+				}
+			},
+		},
+		{
+			name: "two managed machines reporting one MAC stay apart and the MAC stays with the first",
+			obs: []discover.Observation{
+				obs(discover.SourceDevices, []discover.Node{managed("a", 20, "a", mac("77:00:00:00:00:01"))}),
+				obs(discover.SourceDevices, []discover.Node{managed("b", 21, "b", mac("77:00:00:00:00:01"))}),
+			},
+			check: func(t *testing.T) {
+				if got, n := e.count(machines), e.node(e.aliasNode("mac", "77:00:00:00:00:01")); got != 2 || n.Key != "device:20" {
+					t.Fatalf("machines %d, MAC on %s, want 2 and device:20", got, n.Key)
+				}
+				if len(notes) != 1 || notes[0].Code != "identity_conflict" || notes[0].Params["node"] != "b" || notes[0].Params["kept"] != "a" {
+					t.Fatalf("notes %+v", notes)
+				}
+			},
+		},
+		{
+			name: "two directly walked devices at different addresses sharing a MAC are not merged",
+			obs: []discover.Observation{
+				obs(discover.SourceSNMP, []discover.Node{walked("s", "sw1", "10.5.0.1:161", mac("88:00:00:00:00:01"))}),
+				obs(discover.SourceSNMP, []discover.Node{walked("s", "sw2", "10.5.0.2:161", mac("88:00:00:00:00:01"))}),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 2 || len(notes) != 1 {
+					t.Fatalf("machines %d, notes %+v, want 2 and one note", got, notes)
+				}
+			},
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			e.exec(`DELETE FROM topology_nodes`)
+			notes = nil
 			for _, o := range c.obs {
-				e.apply(o)
+				notes = append(notes, e.apply(o).notes...)
 			}
 			c.check(t)
 		})
@@ -198,5 +245,36 @@ func TestConcurrentApplies(t *testing.T) {
 	}
 	if got := e.count(machines); got != 1 {
 		t.Fatalf("machines %d, want 1", got)
+	}
+}
+
+// TestPruneForgetsOnlyOldAutomaticData: discovered machines nobody has seen for a week and
+// automatic edges that old go; managed and manual ones, and anything recent, stay.
+func TestPruneForgetsOnlyOldAutomaticData(t *testing.T) {
+	e := setup(t)
+	e.apply(obs(discover.SourceEdge, []discover.Node{managed("r", 30, "reporter", mac("99:00:00:00:00:01")),
+		weakHost("a", ip("10.8.0.1")), weakHost("b", ip("10.8.0.2")), weakHost("c", ip("10.8.0.3"))},
+		edge("r", "a", discover.Connects), edge("r", "b", discover.Connects), edge("r", "c", discover.Connects)))
+	e.exec(`INSERT INTO topology_nodes (kind, key, name, manual) VALUES ('host', 'manual:1', 'manual', true)`)
+	e.exec(`INSERT INTO topology_edges (from_id, to_id, relation, source) SELECT m.id, r.id, 'depends_on', 'manual'
+	        FROM topology_nodes m, topology_nodes r WHERE m.key = 'manual:1' AND r.key = 'device:30'`)
+
+	a, b := e.aliasNode("ip", "10.8.0.1"), e.aliasNode("ip", "10.8.0.2")
+	old := `now() - interval '8 days'`
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = `+old+` WHERE node_id IN (SELECT id FROM topology_nodes WHERE key = 'device:30') OR node_id = $1`, a)
+	e.exec(`UPDATE topology_edges SET last_seen_at = `+old+` WHERE to_id IN ($1, $2) OR source = 'manual'`, a, b)
+
+	nodes, edges, err := e.mod.store.prune(context.Background(), pruneAfter)
+	if err != nil || nodes != 1 || edges != 2 {
+		t.Fatalf("pruned %d nodes, %d edges, %v; want 1 and 2", nodes, edges, err)
+	}
+	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'host' AND id = $1`, a); got != 0 {
+		t.Error("an unmanaged machine unseen for 8 days is still stored")
+	}
+	if got := e.count(`SELECT count(*) FROM topology_nodes`); got != 4 {
+		t.Errorf("%d nodes left, want the managed, manual and two recent ones", got)
+	}
+	if got := e.count(`SELECT count(*) FROM topology_edges`); got != 2 {
+		t.Errorf("%d edges left, want the recent one and the manual one", got)
 	}
 }

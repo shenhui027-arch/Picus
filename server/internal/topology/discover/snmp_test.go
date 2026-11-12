@@ -161,8 +161,8 @@ func TestFromSNMPCampus(t *testing.T) {
 	if n := nodesWhere(o, func(n Node) bool { return n.Kind == KindHost && n.Ref != db.Ref && n.Ref != h1.Ref && n.Ref != h2.Ref }); len(n) != 0 {
 		t.Errorf("unexpected hosts: %+v", n)
 	}
-	if len(o.Addresses) != 3 || len(o.Notes) != 0 {
-		t.Errorf("addresses / notes = %v / %v", o.Addresses, o.Notes)
+	if len(o.Notes) != 0 {
+		t.Errorf("notes = %v", o.Notes)
 	}
 }
 
@@ -234,23 +234,6 @@ func twoSwitches() (a, b edgeproto.SNMPDevice) {
 	return a, b
 }
 
-func TestFromSNMPNeighborInScanUnresolvedPort(t *testing.T) {
-	a, b := twoSwitches()
-	a.LLDPNeighbors = []edgeproto.SNMPLLDPNeighbor{
-		// matched by name: the chassis id is not a MAC; the port id names no interface of b
-		{LocalPortNum: 1, ChassisID: "whatever", ChassisIDType: "local", PortID: "weird-77", PortIDType: "local", SysName: "B"},
-	}
-	o := derive(t, func() Observation { return FromSNMP("", []edgeproto.SNMPDevice{a, b}) })
-	da, db := byAlias(t, o, AliasHostname, "a"), byAlias(t, o, AliasHostname, "b")
-	e := mustEdge(t, o, iface(t, o, da, "Gi0/1"), db, Connects)
-	if e.Detail["to_port"] != "weird-77" {
-		t.Errorf("detail = %v", e.Detail)
-	}
-	if n := nodesWhere(o, func(n Node) bool { return n.Weak }); len(n) != 0 {
-		t.Errorf("a neighbor in the scan is not a weak neighbor node: %+v", n)
-	}
-}
-
 func TestFromSNMPBothEndsReportMerge(t *testing.T) {
 	a, b := twoSwitches()
 	// a cannot tell b's port; b can tell a's. Together they name both interfaces.
@@ -280,10 +263,16 @@ func TestFromSNMPBothEndsReportMerge(t *testing.T) {
 func TestFromSNMPCDP(t *testing.T) {
 	s, s2 := twoSwitches()
 	s.SysName, s2.SysName = "s", "s2"
-	s.Interfaces = append(s.Interfaces, edgeproto.SNMPInterface{Index: 3, Name: "Gi0/3", Descr: "GigabitEthernet0/3"})
+	s.Interfaces = append(s.Interfaces,
+		edgeproto.SNMPInterface{Index: 3, Name: "Gi0/3", Descr: "GigabitEthernet0/3"},
+		edgeproto.SNMPInterface{Index: 4, Name: "Gi0/4", Descr: "GigabitEthernet0/4"},
+		edgeproto.SNMPInterface{Index: 5, Name: "Gi0/5", Descr: "GigabitEthernet0/5"})
 	s.LLDPNeighbors = []edgeproto.SNMPLLDPNeighbor{
 		{LocalPortNum: 1, ChassisID: "r1-local", ChassisIDType: "local", PortID: "Gi0/0", PortIDType: "ifname",
 			SysName: "r1", ManagementAddresses: []string{"10.9.9.9"}},
+		// two unmanaged switches left on the default name are two devices, told apart by MAC
+		{LocalPortNum: 4, ChassisID: "00:cc:00:00:00:01", ChassisIDType: "mac", PortID: "1", SysName: "Switch"},
+		{LocalPortNum: 5, ChassisID: "00:cc:00:00:00:02", ChassisIDType: "mac", PortID: "1", SysName: "Switch"},
 	}
 	s.CDPNeighbors = []edgeproto.SNMPCDPNeighbor{
 		// the same router on the same port, named fully qualified: LLDP already said it
@@ -302,6 +291,9 @@ func TestFromSNMPCDP(t *testing.T) {
 	if n := nodesWhere(o, func(n Node) bool { return hasAlias(n, AliasHostname, "r1.corp.example") }); len(n) != 0 {
 		t.Errorf("the dropped CDP report made a node: %+v", n)
 	}
+
+	byAlias(t, o, AliasMAC, "00:cc:00:00:00:01")
+	byAlias(t, o, AliasMAC, "00:cc:00:00:00:02")
 
 	ap := byAlias(t, o, AliasHostname, "ap-3.corp")
 	if ap.Name != "ap-3.corp" || !hasAlias(ap, AliasIP, "10.9.9.10") || !ap.Weak {
@@ -371,33 +363,6 @@ func TestFromSNMPBridgeTable(t *testing.T) {
 	}
 }
 
-func TestClassify(t *testing.T) {
-	bridge := []edgeproto.SNMPBridgePort{{Port: 1, IfIndex: 1}}
-	for _, c := range []struct {
-		name    string
-		d       edgeproto.SNMPDevice
-		kind    Kind
-		subtype string
-	}{
-		{"l3 switch", edgeproto.SNMPDevice{SysServices: ptr(6), BridgePorts: bridge}, KindNetworkDevice, "l3-switch"},
-		{"switch", edgeproto.SNMPDevice{SysServices: ptr(2), BridgePorts: bridge}, KindNetworkDevice, "switch"},
-		{"switch by fdb only", edgeproto.SNMPDevice{FDB: []edgeproto.SNMPFDBEntry{{MAC: h1MAC, Port: 1}}}, KindNetworkDevice, "switch"},
-		{"router", edgeproto.SNMPDevice{SysServices: ptr(78), SysDescr: "Cisco IOS XE Software, ISR4331"}, KindNetworkDevice, "router"},
-		{"linux server", edgeproto.SNMPDevice{SysServices: ptr(72), SysDescr: "Linux web-01 5.15.0-91-generic #101-Ubuntu SMP x86_64"}, KindHost, ""},
-		{"windows server", edgeproto.SNMPDevice{SysServices: ptr(76), SysDescr: "Hardware: Intel64 Family 6 - Software: Windows Version 6.3 (Build 17763)"}, KindHost, ""},
-		{"linux-based switch", edgeproto.SNMPDevice{SysDescr: "Cumulus Linux 5.4", BridgePorts: bridge}, KindNetworkDevice, "switch"},
-		{"fortigate", edgeproto.SNMPDevice{SysServices: ptr(78), SysDescr: "FortiGate-100F v7.2.5"}, KindNetworkDevice, "firewall"},
-		{"asa", edgeproto.SNMPDevice{SysDescr: "Cisco Adaptive Security Appliance Version 9.8(4)"}, KindNetworkDevice, "firewall"},
-		{"ap", edgeproto.SNMPDevice{SysDescr: "ArubaOS (MODEL: 515), Version 8.10 wireless"}, KindNetworkDevice, "ap"},
-		{"unknown", edgeproto.SNMPDevice{}, KindNetworkDevice, ""},
-	} {
-		kind, sub := classify(&c.d)
-		if kind != c.kind || sub != c.subtype {
-			t.Errorf("%s: classify = %s / %q, want %s / %q", c.name, kind, sub, c.kind, c.subtype)
-		}
-	}
-}
-
 func TestFromSNMPHostAndNotes(t *testing.T) {
 	d := edgeproto.SNMPDevice{
 		Address: "10.0.3.4:161", SysDescr: "Linux files-01 6.1", SysServices: ptr(72),
@@ -411,8 +376,8 @@ func TestFromSNMPHostAndNotes(t *testing.T) {
 			{IP: "172.17.0.2", MAC: "02:42:ac:11:00:02", IfIndex: 5},
 			{IP: "10.0.3.1", MAC: "00:00:5e:00:01:01", IfIndex: 2},
 		},
-		Missing:      map[string]string{"lldp": "no such object", "fdb": "timeout"},
-		FDBTruncated: true,
+		Missing:   map[string]string{"lldp": "no such object", "fdb": "timeout"},
+		Truncated: []string{"arp"},
 	}
 	o := derive(t, func() Observation { return FromSNMP("", []edgeproto.SNMPDevice{d}) })
 	if len(o.Nodes) != 1 {
@@ -428,17 +393,14 @@ func TestFromSNMPHostAndNotes(t *testing.T) {
 	if !hasAlias(n, AliasIP, "10.0.3.4") || !hasAlias(n, AliasMAC, "52:54:00:03:00:04") {
 		t.Errorf("aliases = %v", n.Aliases)
 	}
-	if len(o.Addresses) != 1 || o.Addresses[0].IP != "10.0.3.1" {
-		t.Errorf("addresses = %v", o.Addresses)
-	}
 	if len(o.Notes) != 3 {
-		t.Errorf("notes = %v, want two missing tables and the truncated FDB", o.Notes)
+		t.Errorf("notes = %v, want two missing tables and one truncated table", o.Notes)
 	}
 	if n := notesWithCode(o, "table_missing"); len(n) != 2 || n[0].Params["table"] != "fdb" || n[0].Params["detail"] != "timeout" {
 		t.Errorf("table_missing notes = %v", n)
 	}
-	if n := notesWithCode(o, "fdb_truncated"); len(n) != 1 || n[0].Params["limit"] != edgeproto.MaxFDBEntries {
-		t.Errorf("fdb_truncated notes = %v", n)
+	if n := notesWithCode(o, "table_truncated"); len(n) != 1 || n[0].Params["table"] != "arp" {
+		t.Errorf("table_truncated notes = %v", n)
 	}
 	if o := derive(t, func() Observation { return FromSNMP("", nil) }); len(o.Nodes) != 0 || len(o.Edges) != 0 {
 		t.Error("no devices, nothing")

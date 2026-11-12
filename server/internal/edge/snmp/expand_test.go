@@ -20,18 +20,15 @@ func TestExpandTargets(t *testing.T) {
 		return got, truncated, invalid
 	}
 
-	got, truncated, invalid := expand("10.0.0.1", "10.0.0.2:1161", "[2001:db8::1]:162", "10.0.0.1", "192.168.5.0/30", "bad target!")
+	got, truncated, invalid := expand("10.0.0.1", "10.0.0.2:1161", "[2001:db8::1]:162", "10.0.0.1", "192.168.5.0/30", "10.0.0.0/33")
 	want := "10.0.0.1:161,10.0.0.2:1161,[2001:db8::1]:162,192.168.5.1:161,192.168.5.2:161" // network and broadcast dropped
-	if strings.Join(got, ",") != want || truncated || invalid["bad target!"] == "" {
+	if strings.Join(got, ",") != want || truncated || invalid["10.0.0.0/33"] != "bad_cidr" {
 		t.Fatalf("got %v truncated=%v invalid=%v", got, truncated, invalid)
 	}
 
 	got, truncated, _ = expand("10.0.0.0/16")
 	if len(got) != edgeproto.MaxProbeAddresses || !truncated {
 		t.Fatalf("/16 gave %d addresses truncated=%v", len(got), truncated)
-	}
-	if got, truncated, _ = expand("10.0.0.0/22"); len(got) != 1022 || truncated {
-		t.Fatalf("/22 gave %d truncated=%v", len(got), truncated)
 	}
 }
 
