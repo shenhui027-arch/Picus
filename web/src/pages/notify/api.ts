@@ -13,6 +13,8 @@ export interface Channel {
   /** The address with its token masked; the real one is never sent back. */
   target: string;
   has_secret: boolean;
+  /** False when the stored credentials cannot be decrypted with the current PICUS_SECRET_KEY. */
+  credentials_ok: boolean;
   created_at: string;
   updated_at: string;
   last_delivery: { status: DeliveryStatus; event: DeliveryEvent; at: string; error: string } | null;

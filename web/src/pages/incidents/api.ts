@@ -38,6 +38,12 @@ export interface IncidentDetail {
 
 export type IncidentAction = 'acknowledge' | 'resolve' | 'close';
 
+export interface IncidentActionInput {
+  action: IncidentAction;
+  /** Only for acknowledge: take the incident over from another assignee. */
+  takeover?: boolean;
+}
+
 export const pageSize = 20;
 const refreshMs = 15_000;
 
@@ -62,6 +68,16 @@ export function useIncidents(filter: IncidentFilter) {
   });
 }
 
+/** Whether the platform has an alert webhook token; without it every alert from Alertmanager is rejected. */
+export function useIngestStatus() {
+  return useQuery({
+    queryKey: ['incidents', 'ingest'],
+    queryFn: () => api<{ configured: boolean }>('/incidents/ingest'),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
 export function useIncident(id: string) {
   return useQuery({
     queryKey: ['incidents', 'detail', id],
@@ -74,7 +90,8 @@ export function useIncident(id: string) {
 export function useIncidentAction(id: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (action: IncidentAction) => api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: {} }),
+    mutationFn: ({ action, takeover }: IncidentActionInput) =>
+      api<IncidentDetail>(`/incidents/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: takeover ? { takeover: true } : {} }),
     onSuccess: detail => {
       client.setQueryData(['incidents', 'detail', id], detail);
       void client.invalidateQueries({ queryKey: ['incidents', 'list'] });

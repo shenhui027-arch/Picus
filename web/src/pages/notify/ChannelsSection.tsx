@@ -1,8 +1,8 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatTime, useTimezone } from '../incidents/time';
-import { Button, EmptyState, Pagination, Panel, StatusPill, type Tone } from '../../ui';
+import { Button, EmptyState, Pagination, Panel, StatusPill, WarningBanner, type Tone } from '../../ui';
 import {
   deliveriesPageSize, useChannels, useCreateChannel, useDeleteChannel, useDeliveries, useRetryDelivery, useTestChannel, useUpdateChannel,
   type Channel, type ChannelKind, type DeliveryEvent, type DeliveryStatus,
@@ -36,7 +36,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-/** Adds a channel, or edits one: the stored address and secret are never shown, so empty means "keep". */
+/** Adds a channel, or edits one: the stored address and secret are never shown, so empty means "keep" unless they cannot be decrypted. */
 function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => void }) {
   const create = useCreateChannel();
   const update = useUpdateChannel(channel?.id ?? 0);
@@ -48,6 +48,9 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const [clearSecret, setClearSecret] = useState(false);
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
   const secretMeta = secretField[kind];
+  // Undecryptable credentials cannot be kept, so the address (and secret) must be entered again.
+  const broken = channel?.credentials_ok === false;
+  const keepsSecret = !!channel?.has_secret && !broken;
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -68,11 +71,11 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
           )}
         </Field>
         <div className="sm:col-span-2">
-          <Field label="Webhook 地址" hint="地址里含机器人的令牌，加密保存，保存后不再显示。">
+          <Field label="Webhook 地址" hint="地址里含机器人的令牌，加密保存，保存后不再显示。平台会从服务器向这个地址发请求，内网地址也能访问到，只填你信任的接收端。">
             {props => (
               <input
-                {...props} type="text" required={!channel} autoComplete="off" value={url} onChange={event => setUrl(event.target.value)}
-                placeholder={channel ? `留空表示不改（当前：${channel.target}）` : 'https://'} className={`${inputClass} font-mono text-xs`}
+                {...props} type="text" required={!channel || broken} autoComplete="off" value={url} onChange={event => setUrl(event.target.value)}
+                placeholder={channel && !broken ? `留空表示不改（当前：${channel.target}）` : 'https://'} className={`${inputClass} font-mono text-xs`}
               />
             )}
           </Field>
@@ -83,11 +86,11 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
               {props => (
                 <input
                   {...props} type="password" autoComplete="off" value={secret} disabled={clearSecret} onChange={event => setSecret(event.target.value)}
-                  placeholder={channel?.has_secret ? '已设置，留空表示不改' : ''} className={inputClass}
+                  placeholder={keepsSecret ? '已设置，留空表示不改' : ''} className={inputClass}
                 />
               )}
             </Field>
-            {channel?.has_secret && (
+            {keepsSecret && (
               <label className="mt-2 inline-flex items-center gap-2 text-[13px]">
                 <input type="checkbox" checked={clearSecret} onChange={event => setClearSecret(event.target.checked)} className="accent-accent" />清除已保存的密钥
               </label>
@@ -116,10 +119,19 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
 
   return (
     <tr className="border-t border-panel-2">
-      <td className={`${td} font-semibold`}>{channel.name}</td>
-      <td className={td}>{kindLabel[channel.kind]}</td>
+      <td className={`${td} whitespace-nowrap font-semibold`}>{channel.name}</td>
+      <td className={`${td} whitespace-nowrap`}>{kindLabel[channel.kind]}</td>
       <td className={`${td} break-all font-mono text-xs leading-5 text-fg`}>{channel.target}</td>
-      <td className={td}><StatusPill tone={channel.enabled ? 'ok' : 'neutral'}>{channel.enabled ? '启用' : '停用'}</StatusPill></td>
+      <td className={td}>
+        {channel.credentials_ok ? (
+          <StatusPill tone={channel.enabled ? 'ok' : 'neutral'}>{channel.enabled ? '启用' : '停用'}</StatusPill>
+        ) : (
+          <>
+            <StatusPill tone="bad">凭据无法解密</StatusPill>
+            <span className="mt-1 block max-w-[220px] text-xs text-bad">保存这个渠道时用的主密钥与现在的不一致。点「编辑」重新填写地址（和密钥）即可恢复，发送记录会保留。</span>
+          </>
+        )}
+      </td>
       <td className={td}>
         {last ? (
           <>
@@ -151,7 +163,7 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
           </span>
         ) : (
           <span className="flex flex-wrap gap-1.5">
-            <Button size="sm" disabled={test.isPending} onClick={() => test.mutate()}>发送测试</Button>
+            <Button size="sm" disabled={test.isPending || !channel.credentials_ok} title={channel.credentials_ok ? undefined : '凭据无法解密，请先编辑并重新填写地址'} onClick={() => test.mutate()}>发送测试</Button>
             <Button size="sm" onClick={onEdit}>编辑</Button>
             <Button size="sm" variant="ghost" onClick={() => setConfirming(true)}>删除</Button>
           </span>
@@ -176,6 +188,14 @@ function DeliveriesPanel() {
   const timezone = useTimezone();
   const [page, setPage] = useState(1);
   const deliveries = useDeliveries(page);
+
+  // A page past the end (rows were cleaned up) has nothing to show: move to the last page.
+  const total = deliveries.data?.total ?? 0;
+  const stale = deliveries.isPlaceholderData;
+  useEffect(() => {
+    const last = Math.max(1, Math.ceil(total / deliveriesPageSize));
+    if (!stale && total > 0 && page > last) setPage(last);
+  }, [stale, total, page]);
   return (
     <Panel title="最近发送" className="overflow-x-auto">
       {deliveries.isPending && <EmptyState title="正在载入发送记录" />}
@@ -216,6 +236,7 @@ export function ChannelsSection() {
   const channels = useChannels();
   const [editing, setEditing] = useState<Channel | 'new' | null>(null);
   const forbidden = channels.error instanceof ApiError && channels.error.status === 403;
+  const broken = channels.data?.items.filter(channel => !channel.credentials_ok).length ?? 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -233,6 +254,9 @@ export function ChannelsSection() {
       )}
       {channels.data && (
         <>
+          {broken > 0 && (
+            <WarningBanner title={`有 ${broken} 个渠道的凭据用当前的 PICUS_SECRET_KEY 解不开，它们发不出通知。`} />
+          )}
           {editing && <ChannelForm key={editing === 'new' ? 'new' : editing.id} channel={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
           <Panel className="overflow-x-auto">
             {channels.data.total === 0 ? (

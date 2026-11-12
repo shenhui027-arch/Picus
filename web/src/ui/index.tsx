@@ -94,13 +94,27 @@ export function FilterBox({ label, children }: { label: string; children: ReactN
   );
 }
 
+/** A prominent warning above the content it affects; for a state the user must fix, not a passing error. */
+export function WarningBanner({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <div role="alert" className="flex flex-col gap-0.5 rounded-[10px] border border-warn/40 bg-warn/10 px-4 py-3">
+      <p className="text-sm font-semibold text-warn">{title}</p>
+      {children && <p className="text-[13px] leading-5 text-fg">{children}</p>}
+    </div>
+  );
+}
+
 /** The footer of a paged table: which rows are showing, and the way to the other pages. */
 export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  // A page past the end (a stale link) is shown as the last page, so the range never runs backwards.
+  const current = Math.min(Math.max(1, page), pages);
+  const from = total === 0 ? 0 : (current - 1) * pageSize + 1;
   return (
     <nav aria-label="分页" className="flex items-center gap-2 border-t border-panel-2 px-4 py-2.5 text-[13px] text-muted">
-      <span className="flex-1">第 {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} 条，共 {total} 条</span>
-      <Button size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>上一页</Button>
-      <Button size="sm" disabled={page * pageSize >= total} onClick={() => onPage(page + 1)}>下一页</Button>
+      <span className="flex-1">{total === 0 ? '共 0 条' : `第 ${from}–${Math.min(current * pageSize, total)} 条，共 ${total} 条`}</span>
+      <Button size="sm" disabled={current <= 1} onClick={() => onPage(current - 1)}>上一页</Button>
+      <Button size="sm" disabled={current >= pages} onClick={() => onPage(current + 1)}>下一页</Button>
     </nav>
   );
 }

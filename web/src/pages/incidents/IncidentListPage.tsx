@@ -1,6 +1,7 @@
+import { useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel } from '../../ui';
-import { pageSize, useIncidents } from './api';
+import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, WarningBanner } from '../../ui';
+import { pageSize, useIncidents, useIngestStatus } from './api';
 import { assigneeName, IncidentStatusPill, incidentDuration, SeverityBadge } from './parts';
 import { formatDuration } from './time';
 
@@ -27,6 +28,22 @@ export function IncidentListPage() {
   const page = Math.max(1, Number(params.get('page')) || 1);
   const incidents = useIncidents({ status: apiStatus[status] ?? status, severity, page });
 
+  const ingest = useIngestStatus();
+  const notConfigured = ingest.data?.configured === false;
+
+  // A page past the end (stale link, or rows were cleaned up) has nothing to show: move to the last page.
+  const total = incidents.data?.total ?? 0;
+  const stale = incidents.isPlaceholderData;
+  useEffect(() => {
+    const last = Math.max(1, Math.ceil(total / pageSize));
+    if (!stale && total > 0 && page > last) {
+      const next = new URLSearchParams(params);
+      if (last === 1) next.delete('page');
+      else next.set('page', String(last));
+      setParams(next, { replace: true });
+    }
+  }, [stale, total, page, params, setParams]);
+
   function update(changes: Record<string, string>) {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(changes)) {
@@ -40,6 +57,11 @@ export function IncidentListPage() {
   return (
     <Page>
       <PageHeader title="告警与事件" description="告警按归并键合并成事件：同一个问题反复触发只算一个事件，人在事件上认领、标记恢复和关闭。" />
+      {notConfigured && (
+        <WarningBanner title="告警接入尚未配置">
+          平台没有设置 <code className="font-mono text-xs">PICUS_ALERT_WEBHOOK_TOKEN</code>，Alertmanager 发来的告警会全部被拒收。在 <code className="font-mono text-xs">deploy/.env</code> 里设置这个变量（一串随机字符），然后重新执行 docker compose up -d，让 picus 和 Alertmanager 用上它。
+        </WarningBanner>
+      )}
       <div className="flex flex-wrap gap-2">
         <FilterBox label="状态">
           <select aria-label="状态" value={status} onChange={event => update({ status: event.target.value, page: '' })} className="bg-transparent outline-none">
@@ -63,6 +85,8 @@ export function IncidentListPage() {
             <EmptyState title="这个筛选下没有事件" action={<Button onClick={() => update({ status: 'all', severity: '', page: '' })}>查看全部事件</Button>}>
               换一个状态或级别试试，或者查看全部事件。
             </EmptyState>
+          ) : notConfigured ? (
+            <EmptyState title="还没有任何事件">告警接入尚未配置，Alertmanager 的告警进不来；按上方提示配置后，事件才会出现在这里。</EmptyState>
           ) : (
             <EmptyState title="还没有任何事件">Alertmanager 把告警发到平台后，归并成的事件会出现在这里。</EmptyState>
           )

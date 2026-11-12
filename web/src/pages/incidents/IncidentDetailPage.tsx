@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, StatusPill, type Tone } from '../../ui';
-import { useIncident, useIncidentAction, type Incident, type IncidentAction, type TimelineEntry } from './api';
+import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { assigneeName, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatAgo, formatTime, useTimezone } from './time';
 
@@ -27,8 +27,14 @@ function Actions({ incident }: { incident: Incident }) {
   const me = useMe();
   const action = useIncidentAction(String(incident.id));
   const [confirmingClose, setConfirmingClose] = useState(false);
+  const [confirmingTakeover, setConfirmingTakeover] = useState(false);
   const canOperate = me.data?.role === 'admin' || me.data?.role === 'operator';
-  const run = (name: IncidentAction) => action.mutate(name, { onSuccess: () => setConfirmingClose(false) });
+  const run = (input: IncidentActionInput) => action.mutate(input, { onSuccess: () => { setConfirmingClose(false); setConfirmingTakeover(false); } });
+
+  // Taking an incident from someone else needs a confirmation; the server refuses it otherwise.
+  const mine = !!incident.assignee && me.data?.username === incident.assignee;
+  const takeover = !!incident.assignee && !mine;
+  const ackReason = incident.status === 'closed' ? '事件已关闭' : mine && incident.status !== 'firing' ? '你已经是这个事件的负责人' : null;
 
   const closedReason = incident.status === 'closed' ? '事件已关闭' : null;
   const resolvedReason = closedReason ?? (incident.status === 'resolved' ? '事件已经是已恢复状态' : null);
@@ -39,12 +45,20 @@ function Actions({ incident }: { incident: Incident }) {
 
   return (
     <div className="flex flex-wrap items-start gap-2">
-      <Button {...gate(closedReason)} onClick={() => run('acknowledge')}>认领</Button>
-      <Button variant="success" {...gate(resolvedReason)} onClick={() => run('resolve')}>标记已恢复</Button>
+      {confirmingTakeover ? (
+        <span className="inline-flex items-center gap-2 text-[13px]">
+          <span className="text-muted">当前负责人是 {assigneeName(incident)}，确认接手？</span>
+          <Button disabled={action.isPending} onClick={() => run({ action: 'acknowledge', takeover: true })}>确认接手</Button>
+          <Button variant="ghost" onClick={() => setConfirmingTakeover(false)}>取消</Button>
+        </span>
+      ) : (
+        <Button {...gate(ackReason)} onClick={() => (takeover ? setConfirmingTakeover(true) : run({ action: 'acknowledge' }))}>{takeover ? '接手' : '认领'}</Button>
+      )}
+      <Button variant="success" {...gate(resolvedReason)} onClick={() => run({ action: 'resolve' })}>标记已恢复</Button>
       {confirmingClose ? (
         <span className="inline-flex items-center gap-2 text-[13px]">
           <span className="text-muted">关闭后不能再改动，确认？</span>
-          <Button variant="danger" disabled={action.isPending} onClick={() => run('close')}>确认关闭</Button>
+          <Button variant="danger" disabled={action.isPending} onClick={() => run({ action: 'close' })}>确认关闭</Button>
           <Button variant="ghost" onClick={() => setConfirmingClose(false)}>取消</Button>
         </span>
       ) : (
