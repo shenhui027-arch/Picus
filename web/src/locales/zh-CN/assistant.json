@@ -43,7 +43,15 @@
     "no_model": "还没有可用的模型",
     "too_many": "同时进行的回复太多，请等其中一个结束",
     "busy": "上一条回复还在生成中",
-    "not_retryable": "只有失败、已停止或撞上限的最后一条回复可以重试"
+    "not_retryable": "只有失败、已停止或撞上限的最后一条回复可以重试",
+    "not_found": "找不到这个会话",
+    "step_not_found": "找不到这个步骤",
+    "limit_invalid": "limit 必须在 1 到 100 之间",
+    "before_invalid": "before 必须是消息 id",
+    "title_invalid": "标题不能为空，且不能太长",
+    "content_invalid": "消息不能为空，且不能太长",
+    "reasoning_invalid": "思考等级只能是低、中或高",
+    "language_invalid": "回答语言只能是简体中文、繁體中文或 English"
   },
   "composer": {
     "label": "给助手的消息",
@@ -131,5 +139,8 @@
     "resultFailed": "读取结果失败：{{error}}",
     "empty": "没有返回内容",
     "retry": "重试"
+  },
+  "notices": {
+    "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们"
   }
 }

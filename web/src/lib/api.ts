@@ -1,17 +1,44 @@
 import i18n from '../i18n';
 
 /**
- * A failed API call: the HTTP status and a message ready to show to the user.
- * `code` is the server's stable error code, when it sent one.
+ * A failed API call. `message` is ready to show to the user and is read fresh each time, so an
+ * error already on screen follows a change of language. `code` is the server's stable error code,
+ * when it sent one; the text the server sent is the fallback for a code nobody has translated.
  */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
-    message: string,
+    private readonly fallback: string,
     readonly code?: string,
+    /** The values the server's sentence was built from (its `params`). */
+    readonly details?: Record<string, unknown>,
   ) {
-    super(message);
+    super(fallback);
+    // Error puts `message` on the instance; it has to go for the getter below to be seen.
+    delete (this as { message?: string }).message;
   }
+
+  override get message(): string {
+    return errorText(this.code, { ...this.details, status: this.status }, this.fallback);
+  }
+}
+
+/** An error in the user's language, from its code and values; `fallback` (the server's own sentence) when the code has no translation. For errors that arrive inside a response rather than as one. */
+export function errorText(code: string | undefined, details: Record<string, unknown> | null | undefined, fallback: string): string {
+  return translate(code, details ?? {}) ?? fallback;
+}
+
+/**
+ * The translation of an error code, if there is one. Codes the shell itself raises live in the
+ * `errors` namespace; a module's code "devices.not_found" is "errors.not_found" in that module's
+ * own namespace, which is loaded whenever one of its pages is on screen.
+ */
+function translate(code: string | undefined, details: Record<string, unknown>): string | undefined {
+  if (!code) return undefined;
+  if (i18n.exists(code, { ns: 'errors' })) return i18n.t(code, { ...details, ns: 'errors' });
+  const dot = code.indexOf('.');
+  const [ns, key] = [code.slice(0, dot), `errors.${code.slice(dot + 1)}`];
+  return dot > 0 && i18n.exists(key, { ns }) ? i18n.t(key, { ...details, ns }) : undefined;
 }
 
 /** Calls the JSON API under /api/v1 with the session cookie and returns the decoded body. */
@@ -25,19 +52,19 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
-    throw new ApiError(0, i18n.t('network.unreachable', { ns: 'errors' }), 'network.unreachable');
+    throw new ApiError(0, '', 'network.unreachable');
   }
   if (response.status === 204) return undefined as T;
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) throw failure(response.status, payload);
+  if (!response.ok) throw apiError(response.status, payload);
   return payload as T;
 }
 
-/** Prefers the translation of the server's error code; falls back to its own text, which has no code in older modules. */
-function failure(status: number, payload: unknown): ApiError {
+/** The error for a failed response body; for callers that make their own request (uploads, streams). */
+export function apiError(status: number, payload: unknown): ApiError {
   const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
-  const code = typeof body.code === 'string' ? body.code : undefined;
-  if (code && i18n.exists(code, { ns: 'errors' })) return new ApiError(status, i18n.t(code, { ...body, status, ns: 'errors' }), code);
-  if ('error' in body) return new ApiError(status, String(body.error), code);
-  return new ApiError(status, i18n.t('request.failed', { status, ns: 'errors' }), 'request.failed');
+  if (typeof body.error !== 'string') return new ApiError(status, '', 'request.failed');
+  // `params` holds the values the server's sentence was built from (a store's name, its own wording, a number).
+  const params = body.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : undefined;
+  return new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
 }

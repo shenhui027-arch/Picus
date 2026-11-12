@@ -3,8 +3,10 @@
   "categories": "Settings categories",
   "sections": {
     "account": "Account",
+    "about": "About",
     "models": "Models",
-    "about": "About"
+    "edge": "Edge agents",
+    "channels": "Notification channels"
   },
   "about": {
     "title": "About this platform",

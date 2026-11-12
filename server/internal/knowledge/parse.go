@@ -29,7 +29,7 @@ func parseDocType(value string) (string, error) {
 			return t.code, nil
 		}
 	}
-	return "", userErrorf("文档类型「%s」无法识别，可选：%s", value, docTypeChoices)
+	return "", userErrorCode("knowledge.invalid_type", "文档类型「%s」无法识别，可选：%s", value, docTypeChoices)
 }
 
 func isDocType(code string) bool {
@@ -76,14 +76,14 @@ func formatOf(name string) (string, error) {
 	case ".pdf":
 		return "pdf", nil
 	case ".doc":
-		return "", userErrorf("不支持旧版 Word 格式 .doc，请在 Word 里另存为 .docx 后再导入")
+		return "", userErrorCode("knowledge.legacy_doc", "不支持旧版 Word 格式 .doc，请在 Word 里另存为 .docx 后再导入")
 	case "":
-		return "", userErrorf("文件没有扩展名，无法判断类型；目前支持 Markdown、纯文本、Word（.docx）和 PDF")
+		return "", userErrorCode("knowledge.no_extension", "文件没有扩展名，无法判断类型；目前支持 Markdown、纯文本、Word（.docx）和 PDF")
 	}
-	return "", userErrorf("不支持的文件类型 %s，目前支持 Markdown、纯文本、Word（.docx）和 PDF", ext)
+	return "", userErrorCode("knowledge.unsupported_type", "不支持的文件类型 %s，目前支持 Markdown、纯文本、Word（.docx）和 PDF", ext)
 }
 
-var errUnknownEncoding = userErrorf("文件编码无法识别，请转成 UTF-8 后再导入")
+var errUnknownEncoding = userErrorCode("knowledge.unknown_encoding", "文件编码无法识别，请转成 UTF-8 后再导入")
 
 // toUTF8 returns s as is when it is UTF-8 and reads it as GB18030 otherwise; ok is false when
 // it is neither.
@@ -154,7 +154,7 @@ func parseUpdated(value string, loc *time.Location) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, value); err == nil {
 		return t, nil
 	}
-	return time.Time{}, userErrorf("front matter 里的 updated「%s」不是有效日期，请写成 YYYY-MM-DD", value)
+	return time.Time{}, userErrorCode("knowledge.invalid_updated", "front matter 里的 updated「%s」不是有效日期，请写成 YYYY-MM-DD", value)
 }
 
 // maxTitleRunes caps titles and headings: the title goes into the index of every chunk, and an

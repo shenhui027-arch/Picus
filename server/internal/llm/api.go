@@ -106,27 +106,27 @@ func (b providerRequest) input(w http.ResponseWriter) (providerInput, bool) {
 		Kind: b.Kind, Name: strings.TrimSpace(b.Name), BaseURL: strings.TrimSpace(b.BaseURL),
 		APIKey: strings.TrimSpace(b.APIKey), ClearKey: b.ClearKey, Enabled: b.Enabled,
 	}
-	bad := func(message string) (providerInput, bool) {
-		httpapi.WriteError(w, http.StatusBadRequest, message)
+	bad := func(code, message string) (providerInput, bool) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm."+code, message)
 		return in, false
 	}
 	switch {
 	case in.Name == "" || utf8.RuneCountInString(in.Name) > maxNameLength:
-		return bad(fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNameLength))
+		return bad("name_invalid", fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNameLength))
 	case in.Kind != KindAnthropic && in.Kind != KindOpenAI:
-		return bad("类型必须是 anthropic 或 openai（OpenAI 兼容）")
+		return bad("kind_invalid", "类型必须是 anthropic 或 openai（OpenAI 兼容）")
 	case in.Kind == KindOpenAI && in.BaseURL == "":
-		return bad("OpenAI 兼容的服务必须填写接口地址，例如 https://api.deepseek.com/v1")
+		return bad("base_url_required", "OpenAI 兼容的服务必须填写接口地址，例如 https://api.deepseek.com/v1")
 	case len(in.APIKey) > maxKeyLength:
-		return bad("API 密钥过长")
+		return bad("key_too_long", "API 密钥过长")
 	}
 	if in.BaseURL != "" {
 		u, err := url.Parse(in.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(in.BaseURL) > maxURLLength {
-			return bad("接口地址必须是 http 或 https 的完整地址")
+			return bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
 		}
 		if u.User != nil {
-			return bad("接口地址里不能带用户名或密码，请用 API 密钥")
+			return bad("base_url_credentials", "接口地址里不能带用户名或密码，请用 API 密钥")
 		}
 	}
 	return in, true
@@ -190,25 +190,26 @@ func (s *Service) testProvider(w http.ResponseWriter, r *http.Request, user auth
 	conn, err := s.connect(r.Context(), id)
 	var passed bool
 	var detail string
+	var reason Reason
 	switch {
 	case errors.Is(err, errKeyLost):
-		detail = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥"
+		detail, reason = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥", Reason{Code: "key_lost"}
 	case err != nil:
 		s.failed(w, r, err)
 		return
 	case conn.model != "":
-		passed, detail = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false))
+		passed, detail, reason = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false))
 	default:
-		passed, detail = s.probeList(r.Context(), conn)
+		passed, detail, reason = s.probeList(r.Context(), conn)
 	}
-	if s.failed(w, r, s.recordTest(r.Context(), user.Username, id, passed, detail)) {
+	if s.failed(w, r, s.recordTest(r.Context(), user.Username, id, passed, detail, reason)) {
 		return
 	}
 	s.writeProvider(w, r, http.StatusOK, id)
 }
 
 // probe asks the model for a one-word answer and says in Chinese how it went.
-func (s *Service) probe(ctx context.Context, client Client) (bool, string) {
+func (s *Service) probe(ctx context.Context, client Client) (bool, string, Reason) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	resp, err := client.Chat(ctx, Request{
@@ -217,22 +218,24 @@ func (s *Service) probe(ctx context.Context, client Client) (bool, string) {
 	}, nil)
 	if err != nil {
 		s.log.Info("model connection test failed", "error", err)
-		return false, Describe(err)
+		reason, text := explain(err)
+		return false, text, reason
 	}
 	if resp.Text == "" && len(resp.ToolCalls) == 0 {
-		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确"
+		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确", Reason{Code: "empty_reply"}
 	}
-	return true, "连接正常"
+	return true, "连接正常", Reason{Code: "ok"}
 }
 
-func (s *Service) probeList(ctx context.Context, conn connection) (bool, string) {
+func (s *Service) probeList(ctx context.Context, conn connection) (bool, string, Reason) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	if _, err := listModels(ctx, conn.kind, conn.baseURL, conn.key); err != nil {
 		s.log.Info("model list test failed", "error", err)
-		return false, Describe(err)
+		reason, text := explain(err)
+		return false, text, reason
 	}
-	return true, "连接正常"
+	return true, "连接正常", Reason{Code: "ok"}
 }
 
 // discover asks the provider which models it serves and marks the ones already added. Nothing is saved.
@@ -244,7 +247,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 	conn, err := s.connect(r.Context(), id)
 	switch {
 	case errors.Is(err, errKeyLost):
-		httpapi.WriteError(w, http.StatusBadGateway, "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥")
+		discoverFailed(w, Reason{Code: "key_lost"}, "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥")
 		return
 	case err != nil:
 		s.failed(w, r, err)
@@ -255,7 +258,8 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 	found, err := listModels(ctx, conn.kind, conn.baseURL, conn.key)
 	if err != nil {
 		s.log.Info("model list failed", "error", err)
-		httpapi.WriteError(w, http.StatusBadGateway, "拉取模型列表失败："+Describe(err))
+		reason, text := explain(err)
+		discoverFailed(w, reason, text)
 		return
 	}
 	type item struct {
@@ -271,6 +275,16 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
+// discoverFailed answers that the model list could not be fetched; params carry the reason's code
+// (as "reason") and its values, so the console words it like a connection test.
+func discoverFailed(w http.ResponseWriter, reason Reason, text string) {
+	params := map[string]any{"reason": reason.Code}
+	for k, v := range reason.Params {
+		params[k] = v
+	}
+	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.discover_failed", "拉取模型列表失败："+text, params)
+}
+
 // modelBody is a model to add. A context window or reasoning left out is filled from the table of
 // known models; the name defaults to the model name.
 type modelBody struct {
@@ -283,24 +297,24 @@ type modelBody struct {
 
 func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 	in := modelInput{Model: strings.TrimSpace(b.Model), Name: strings.TrimSpace(b.Name), Enabled: b.Enabled == nil || *b.Enabled}
-	bad := func(message string) (modelInput, bool) {
-		httpapi.WriteError(w, http.StatusBadRequest, message)
+	bad := func(code, message string) (modelInput, bool) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm."+code, message)
 		return in, false
 	}
 	if in.Model == "" || utf8.RuneCountInString(in.Model) > maxModelLength {
-		return bad(fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
+		return bad("model_invalid", fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
 	}
 	if in.Name == "" {
 		in.Name = in.Model
 	}
 	if utf8.RuneCountInString(in.Name) > maxNameLength {
-		return bad(fmt.Sprintf("显示名不超过 %d 个字", maxNameLength))
+		return bad("display_name_invalid", fmt.Sprintf("显示名不超过 %d 个字", maxNameLength))
 	}
 	k := known(in.Model)
 	in.ContextWindow, in.Reasoning = k.contextWindow, k.reasoning
 	if b.ContextWindow != nil {
 		if !validContext(*b.ContextWindow) {
-			return bad(errContext)
+			return bad("context_invalid", errContext)
 		}
 		in.ContextWindow = *b.ContextWindow
 	}
@@ -333,7 +347,7 @@ func (s *Service) createModelsHandler(w http.ResponseWriter, r *http.Request, us
 		bodies = []modelBody{body.modelBody}
 	}
 	if len(bodies) > maxBatch {
-		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("一次最多添加 %d 个模型", maxBatch))
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.too_many_models", fmt.Sprintf("一次最多添加 %d 个模型", maxBatch), map[string]any{"max": maxBatch})
 		return
 	}
 	inputs := make([]modelInput, len(bodies))
@@ -383,13 +397,13 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 	if body.Name != nil {
 		name := strings.TrimSpace(*body.Name)
 		if name == "" || utf8.RuneCountInString(name) > maxNameLength {
-			httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("显示名不能为空，且不超过 %d 个字", maxNameLength))
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.display_name_invalid", fmt.Sprintf("显示名不能为空，且不超过 %d 个字", maxNameLength))
 			return
 		}
 		patch.Name = &name
 	}
 	if body.ContextWindow != nil && !validContext(*body.ContextWindow) {
-		httpapi.WriteError(w, http.StatusBadRequest, errContext)
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.context_invalid", errContext)
 		return
 	}
 	if s.failed(w, r, s.updateModel(r.Context(), user.Username, id, patch)) {
@@ -430,16 +444,16 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	_, chatPresent := body[PurposeChat]
 	_, investigationPresent := body[PurposeInvestigation]
 	if len(body) != 2 || !chatPresent || !investigationPresent {
-		httpapi.WriteError(w, http.StatusBadRequest, "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.defaults_incomplete", "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
 		return
 	}
 	err := s.setDefaults(r.Context(), user.Username, body)
 	switch {
 	case errors.Is(err, errDisabled):
-		httpapi.WriteError(w, http.StatusBadRequest, "这个模型或它的提供方已停用，请先启用再设为默认")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.model_disabled", "这个模型或它的提供方已停用，请先启用再设为默认")
 		return
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusBadRequest, "所选模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.default_model_not_found", "所选模型不存在")
 		return
 	case err != nil:
 		httpapi.Fail(s.log, w, r, err)
@@ -459,11 +473,11 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 	case err == nil:
 		return false
 	case errors.Is(err, errNameTaken):
-		httpapi.WriteError(w, http.StatusConflict, "已有同名的提供方，请换一个名称")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "llm.name_taken", "已有同名的提供方，请换一个名称")
 	case errors.Is(err, errModelExists):
-		httpapi.WriteError(w, http.StatusConflict, "这个提供方下已添加过这个模型")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "llm.model_exists", "这个提供方下已添加过这个模型")
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "提供方或模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "提供方或模型不存在")
 	default:
 		httpapi.Fail(s.log, w, r, err)
 	}
@@ -482,7 +496,7 @@ func (s *Service) writeProvider(w http.ResponseWriter, r *http.Request, status i
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "提供方或模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "提供方或模型不存在")
 		return 0, false
 	}
 	return id, true

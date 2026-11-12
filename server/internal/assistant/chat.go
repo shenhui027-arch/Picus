@@ -55,14 +55,14 @@ func (o *replyOptions) check(w http.ResponseWriter) bool {
 	switch o.Reasoning {
 	case "", llm.ReasoningLow, llm.ReasoningMedium, llm.ReasoningHigh:
 	default:
-		httpapi.WriteError(w, http.StatusBadRequest, "reasoning 只能是空、low、medium 或 high")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.reasoning_invalid", "reasoning 只能是空、low、medium 或 high")
 		return false
 	}
 	if o.Language == "" {
 		o.Language = "zh-CN"
 	}
 	if _, ok := languages[o.Language]; !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "language 只能是 zh-CN、zh-TW 或 en")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.language_invalid", "language 只能是 zh-CN、zh-TW 或 en")
 		return false
 	}
 	return true
@@ -71,11 +71,6 @@ func (o *replyOptions) check(w http.ResponseWriter) bool {
 type sendRequest struct {
 	Content string `json:"content"`
 	replyOptions
-}
-
-// writeCoded answers with {"error", "code"} so the console can tell cases apart without parsing text.
-func writeCoded(w http.ResponseWriter, status int, message, code string) {
-	httpapi.WriteJSON(w, status, map[string]string{"error": message, "code": code})
 }
 
 func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -89,7 +84,7 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	content := strings.TrimSpace(body.Content)
 	if content == "" || utf8.RuneCountInString(content) > maxContentLength {
-		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("消息不能为空，且不超过 %d 个字", maxContentLength))
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.content_invalid", fmt.Sprintf("消息不能为空，且不超过 %d 个字", maxContentLength))
 		return
 	}
 	m.respond(w, r, user, id, body.replyOptions, func(ctx context.Context, modelName string) (turn, error) {
@@ -133,7 +128,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	ctx := r.Context()
 	client, model, err := m.pickModel(ctx, opts.ModelID)
 	if errors.Is(err, llm.ErrNoModel) {
-		writeCoded(w, http.StatusConflict, "还没有配置可用的模型，请先在「设置 → 模型」里添加并指定对话的默认模型", "no_model")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.no_model", "还没有配置可用的模型，请先在「设置 → 模型」里添加并指定对话的默认模型")
 		return
 	}
 	if m.failed(w, r, err) {
@@ -158,7 +153,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 			msg = "同时进行的回复太多：每人最多 2 个，请等其中一个结束"
 		}
 		m.replies.mu.Unlock()
-		writeCoded(w, http.StatusTooManyRequests, msg, "too_many")
+		httpapi.WriteErrorCode(w, http.StatusTooManyRequests, "assistant.too_many", msg)
 		return
 	}
 	defer m.replies.release(user.ID)
@@ -168,11 +163,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	turn, err := begin(ctx, model.Name)
 	if errors.Is(err, errBusy) {
-		writeCoded(w, http.StatusConflict, "上一条回复还在生成中", "busy")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.busy", "上一条回复还在生成中")
 		return
 	}
 	if errors.Is(err, errNotRetryable) {
-		writeCoded(w, http.StatusConflict, "只有失败、已停止或触到上限的最后一条回复可以重试", "not_retryable")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.not_retryable", "只有失败、已停止或触到上限的最后一条回复可以重试")
 		return
 	}
 	if m.failed(w, r, err) {
@@ -197,7 +192,8 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	stopPing := stream.keepAlive(m.pingEvery)
 	for _, problem := range problems {
 		m.log.Warn("tool source unavailable", "error", problem)
-		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们"})
+		// The code lets the console show it in the reader's language; the text stays as the fallback.
+		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
 	result, runErr := m.runner.Run(ctx, agent.Request{

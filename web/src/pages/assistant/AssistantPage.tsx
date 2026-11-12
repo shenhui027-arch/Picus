@@ -11,7 +11,7 @@ import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
-import { replyCode, replyCodes, retryReply, SendError, sendMessage, type ReplyOptions } from './stream';
+import { replyCodes, retryReply, SendError, sendMessage, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 
 const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
@@ -333,7 +333,7 @@ function Chat() {
     } catch (error) {
       pacer.reset();
       if (!controller.signal.aborted) {
-        if (error instanceof SendError && replyCode(error.code ?? '') === replyCodes.noModel) setNoModel(true);
+        if (error instanceof SendError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
         if (!started && text !== null) setDraft(current => (current === '' ? text : current));

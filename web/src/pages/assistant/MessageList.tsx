@@ -5,7 +5,7 @@ import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { Button } from '../../ui';
 import { Steps, type LoadStep } from './StepRow';
-import type { Message } from './types';
+import type { Message, Notice } from './types';
 
 /** A message as the list shows it: `key` keeps one element from the moment it is sent until the server's copy replaces it. */
 export type ShownMessage = Message & { key?: string };
@@ -87,7 +87,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
   );
 }
 
-function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: string[]; loadStep: LoadStep; onRetry?: () => void }) {
+function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void }) {
   const { t } = useTranslation('assistant');
   const steps = message.steps ?? [];
   const top = steps.filter(step => (step.parent_step_id ?? null) === null && !(step.kind === 'model' && step.text.trim() === ''));
@@ -106,7 +106,7 @@ function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry 
       {waiting && <Thinking />}
       {notices.map((notice, index) => (
         <p key={index} className="ui-reveal m-0 text-xs text-dim">
-          {notice}
+          {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { defaultValue: notice.message }) : notice.message}
         </p>
       ))}
       {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
@@ -137,7 +137,7 @@ export function MessageList({
 }: {
   messages: ShownMessage[];
   liveId: number | null;
-  notices: string[];
+  notices: Notice[];
   loadStep: LoadStep;
   /** Given when older messages exist: shows the button at the top. */
   earlier?: { loading: boolean; error: string | null; onLoad: () => void };

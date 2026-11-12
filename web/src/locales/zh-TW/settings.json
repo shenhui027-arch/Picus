@@ -3,8 +3,10 @@
   "categories": "設定分類",
   "sections": {
     "account": "帳號",
+    "about": "關於",
     "models": "模型",
-    "about": "關於"
+    "edge": "Edge 代理",
+    "channels": "通知管道"
   },
   "about": {
     "title": "關於這套平台",

@@ -1,0 +1,128 @@
+{
+  "title": "Devices",
+  "enroll": "Add a machine",
+  "tabs": {
+    "label": "Device types",
+    "hosts": "Hosts"
+  },
+  "filters": {
+    "searchLabel": "Search hosts",
+    "searchPlaceholder": "Search name, IP, OS",
+    "onlyAbnormal": "Abnormal only · {{count}}",
+    "shown": "Showing {{shown}} of {{total}}",
+    "clear": "Clear filters"
+  },
+  "list": {
+    "loadFailed": "Couldn't load devices: {{reason}}",
+    "retry": "Retry",
+    "empty": "No machines enrolled yet",
+    "emptyViewer": "No machines enrolled yet. Ask an admin to add one",
+    "noMatch": "No machines match your filters",
+    "regionLabel": "Host list",
+    "tableLabel": "Hosts"
+  },
+  "columns": {
+    "name": "Name",
+    "status": "Status",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "disk": "Disk",
+    "lastSeen": "Last seen"
+  },
+  "values": {
+    "noData": "No data",
+    "never": "Never reported",
+    "missing": "Not reported"
+  },
+  "status": {
+    "online": "Online",
+    "warning": "Warning",
+    "warningWith": "Warning · {{items}}",
+    "separator": ", ",
+    "waiting": "Waiting for first report",
+    "offline": "Edge offline",
+    "readings": {
+      "cpu": "CPU",
+      "memory": "Memory",
+      "disk": "Disk"
+    }
+  },
+  "detail": {
+    "label": "{{name}} details",
+    "usage": "Resource usage",
+    "collected": "Collected {{ago}}",
+    "offlineLast": "Edge is offline, so there is no current data. Last collected {{time}}.",
+    "offlineNever": "Edge is offline, so there is no current data. Nothing has been collected yet.",
+    "host": "Host",
+    "interfaces": "Network interfaces",
+    "disks": "Disks",
+    "usageLabel": "{{label}} {{percent}}%",
+    "diskAt": "Disk {{mountpoint}}",
+    "up": "up",
+    "down": "down"
+  },
+  "summary": {
+    "cores_one": "{{count}} core",
+    "cores_other": "{{count}} cores",
+    "memory": "{{size}} memory",
+    "disks_one": "{{count}} disk",
+    "disks_other": "{{count}} disks",
+    "edge": "Edge {{version}}"
+  },
+  "info": {
+    "os": "Operating system",
+    "kernel": "Kernel",
+    "arch": "Architecture",
+    "cpuModel": "CPU model",
+    "memory": "Memory",
+    "bootTime": "Boot time",
+    "enrolledAt": "Enrolled",
+    "lastSeen": "Last seen"
+  },
+  "diskColumns": {
+    "mountpoint": "Mount point",
+    "device": "Device",
+    "fstype": "File system",
+    "total": "Size"
+  },
+  "remove": {
+    "action": "Remove device",
+    "title": "Remove {{name}}?",
+    "consequence": "Its Edge credential stops working immediately. The machine only appears again after you enroll it again.",
+    "confirm": "Remove",
+    "pending": "Removing",
+    "cancel": "Cancel",
+    "done": "{{name}} removed"
+  },
+  "edge": {
+    "enrollTitle": "Add a machine",
+    "requirement": "The install script supports Linux with systemd (x86_64, aarch64)",
+    "tokenPlaceholder": "[one-time token]",
+    "commandLabel": "Install command",
+    "insecureTitle": "This platform is being served over HTTP",
+    "insecureBody": "The Edge credential and reported data travel in clear text, so anyone on the same network can impersonate this machine. Use this only on a trusted network, and set up HTTPS before real use.",
+    "tokenNote": "The token works once and is valid until {{time}}. It won't be shown again after you leave this page.",
+    "copyFailed": "Your browser blocked copying. Select the command above and copy it manually.",
+    "adminOnly": "Only admins can add machines",
+    "generate": "Generate one-time token",
+    "regenerate": "Regenerate token",
+    "generating": "Generating",
+    "copy": "Copy command",
+    "copied": "Command copied",
+    "enrolledTitle": "Enrolled machines",
+    "viewAll": "View all devices",
+    "summary_one": "{{count}} device, {{online}} online",
+    "summary_other": "{{count}} devices, {{online}} online"
+  },
+  "errors": {
+    "not_found": "Device not found. It may have been removed",
+    "enrollment_incomplete": "The enrollment token or hostname is missing",
+    "token_invalid": "The enrollment token is invalid, already used or expired. Generate a new one in the console",
+    "credential_missing": "The Edge credential is missing",
+    "credential_invalid": "The Edge credential is invalid. The device may have been removed, so enroll it again",
+    "arch_unsupported": "Edge is only available for Linux amd64 and arm64",
+    "edge_binary_missing": "This package doesn't include Edge for that architecture",
+    "body_not_json": "The request body must be JSON",
+    "body_invalid": "The request body isn't valid JSON"
+  }
+}

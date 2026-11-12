@@ -42,14 +42,14 @@ type modelPatch struct {
 // providers lists the providers (one when id is not 0) with their models.
 func (s *Service) providers(ctx context.Context, id int64) ([]Provider, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT id, kind, name, base_url, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail
+		`SELECT id, kind, name, base_url, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail, test_reason
 		   FROM llm_providers WHERE $1 = 0 OR id = $1 ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list providers: %w", err)
 	}
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Provider, error) {
 		var p Provider
-		err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.BaseURL, &p.HasKey, &p.Enabled, &p.TestedAt, &p.TestOK, &p.TestDetail)
+		err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.BaseURL, &p.HasKey, &p.Enabled, &p.TestedAt, &p.TestOK, &p.TestDetail, &p.TestReason)
 		p.Models = []Model{}
 		return p, err
 	})
@@ -168,7 +168,8 @@ func (s *Service) updateProvider(ctx context.Context, actor string, id int64, in
 		    SET kind = $2, name = $3, base_url = $4, api_key = $5, enabled = COALESCE($6::boolean, enabled), updated_at = now(),
 		        tested_at = CASE WHEN $7 THEN NULL ELSE tested_at END,
 		        test_ok = CASE WHEN $7 THEN FALSE ELSE test_ok END,
-		        test_detail = CASE WHEN $7 THEN '' ELSE test_detail END
+		        test_detail = CASE WHEN $7 THEN '' ELSE test_detail END,
+		        test_reason = CASE WHEN $7 THEN NULL ELSE test_reason END
 		  WHERE id = $1`,
 		id, in.Kind, in.Name, in.BaseURL, sealed, in.Enabled, reset)
 	if err != nil {
@@ -323,13 +324,13 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 }
 
 // recordTest stores the outcome of a connection test on the provider.
-func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok bool, detail string) error {
+func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok bool, detail string, reason Reason) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE llm_providers SET tested_at = now(), test_ok = $2, test_detail = $3 WHERE id = $1`, id, ok, detail)
+	tag, err := tx.Exec(ctx, `UPDATE llm_providers SET tested_at = now(), test_ok = $2, test_detail = $3, test_reason = $4 WHERE id = $1`, id, ok, detail, reason)
 	if err != nil {
 		return err
 	}

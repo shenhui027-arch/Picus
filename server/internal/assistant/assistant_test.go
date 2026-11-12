@@ -397,7 +397,7 @@ func TestNoModelLeavesNothingBehind(t *testing.T) {
 		t.Fatalf("status = %d %s", status, raw)
 	}
 	body := decode[map[string]string](t, raw)
-	if body["code"] != "no_model" || !strings.Contains(body["error"], "还没有配置可用的模型") {
+	if body["code"] != "assistant.no_model" || !strings.Contains(body["error"], "还没有配置可用的模型") {
 		t.Fatalf("body = %v", body)
 	}
 	if _, messages := detail(t, "alice", conv.ID); len(messages) != 0 {
@@ -406,7 +406,7 @@ func TestNoModelLeavesNothingBehind(t *testing.T) {
 	// An explicit model that does not exist is the same answer.
 	testModels.set(llmtest.NewScripted())
 	status, raw = api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "hi", "model_id": 99})
-	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "no_model" {
+	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.no_model" {
 		t.Fatalf("unknown model: %d %s", status, raw)
 	}
 }
@@ -624,7 +624,7 @@ func TestOneReplyAtATime(t *testing.T) {
 		t.Fatalf("first event = %+v", e)
 	}
 	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "second"})
-	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "busy" {
+	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.busy" {
 		t.Fatalf("second send: %d %s", status, raw)
 	}
 	cancel()
@@ -786,7 +786,7 @@ func TestTooManyRepliesAtOnce(t *testing.T) {
 	}
 	conv := newConversation(t, "alice")
 	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "third"})
-	if status != http.StatusTooManyRequests || decode[map[string]string](t, raw)["code"] != "too_many" {
+	if status != http.StatusTooManyRequests || decode[map[string]string](t, raw)["code"] != "assistant.too_many" {
 		t.Fatalf("third reply: %d %s", status, raw)
 	}
 	if _, messages := detail(t, "alice", conv.ID); len(messages) != 0 {
@@ -981,7 +981,7 @@ func TestRetryReplacesAFailedReply(t *testing.T) {
 	}
 	// A reply that completed is not retried.
 	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/retry", conv.ID), map[string]any{})
-	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "not_retryable" {
+	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.not_retryable" {
 		t.Fatalf("retry of a complete reply: %d %s", status, raw)
 	}
 }

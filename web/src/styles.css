@@ -163,8 +163,10 @@ body {
   .ui-swap { animation: ui-swap var(--motion-base) var(--ease-smooth) both; }
 }
 
-/* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
-.ui-item:focus-visible { outline: none; }
+/* Menu and listbox rows show focus by their highlighted background, and a field inside a framed
+   box by the frame; the global ring would double it. */
+.ui-item:focus-visible,
+[data-quiet-focus]:focus-visible { outline: none; }
 
 /* Sign-in pages (web/src/pages/login): a card floating over a quiet backdrop. */
 

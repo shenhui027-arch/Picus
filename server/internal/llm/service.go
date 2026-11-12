@@ -63,7 +63,9 @@ type Provider struct {
 	TestedAt   *time.Time `json:"tested_at"`
 	TestOK     bool       `json:"test_ok"`
 	TestDetail string     `json:"test_detail"`
-	Models     []Model    `json:"models"`
+	// TestReason is TestDetail as a code; nil for a provider never tested, or tested before codes existed.
+	TestReason *Reason `json:"test_reason"`
+	Models     []Model `json:"models"`
 }
 
 type Service struct {

@@ -1,11 +1,11 @@
-import type { Message, Step, StreamEvent } from './types';
+import type { Message, Notice, Step, StreamEvent } from './types';
 
 /** The exchange being streamed right now, built up from events until the server's own copy arrives. */
 export interface Live {
   user: Message;
   assistant: Message;
   /** Passing remarks from the server (a limit being close, say), shown quietly. */
-  notices: string[];
+  notices: Notice[];
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {
@@ -45,7 +45,7 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
     case 'step_end':
       return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'notice':
-      return { ...live, notices: [...live.notices, event.message] };
+      return { ...live, notices: [...live.notices, { message: event.message, code: event.code }] };
     case 'done':
       return { ...live, assistant: { ...event.message, steps: event.message.steps ?? [] } };
   }

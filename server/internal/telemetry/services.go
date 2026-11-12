@@ -30,9 +30,9 @@ const (
 	// means it stopped writing rather than lagging behind.
 	traceStaleAfter = 120 * time.Second
 
-	noTraceMetricsWarning = "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
-	staleReason           = "调用链指标缺失或已停止更新"
-	staleCause            = "（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
+	noTraceMetricsText = "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
+	staleReason        = "调用链指标缺失或已停止更新"
+	staleCause         = "（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
 
 	demoEnvironment = "demo"
 	demoSelector    = `{deployment_environment="demo"}`
@@ -78,24 +78,41 @@ func serviceMetrics(rps, errors float64, p99 *float64) (rpsOut, errorRate, p99Ou
 	return &rps, &ratio, p99
 }
 
+// cause is why a service has its status, or why the page carries a warning: the Chinese sentence
+// (which the agent's tools read), and the same thing as a code with its values, which the console
+// words in the user's language.
+type cause struct {
+	text   string
+	code   string
+	params map[string]any
+}
+
+var stale = cause{text: staleReason, code: "metrics_stale"}
+
+func errorRateCause(ratio float64) cause {
+	text := fmt.Sprintf("%.1f", ratio*100)
+	return cause{"错误率 " + text + "%", "error_rate", map[string]any{"percent": text}}
+}
+
 // ownStatus is the verdict from a service's own metrics alone. errorRate and p99 are nil when undefined.
-func ownStatus(rps float64, errorRate, p99 *float64) (status, reason string) {
+func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason cause) {
 	switch {
 	case rps <= 0:
-		return statusIdle, "最近 5 分钟没有请求"
+		return statusIdle, cause{"最近 5 分钟没有请求", "no_requests", map[string]any{"minutes": int(rateWindow.Minutes())}}
 	case errorRate != nil && *errorRate >= errorRateDown:
-		return statusDown, fmt.Sprintf("错误率 %.1f%%", *errorRate*100)
+		return statusDown, errorRateCause(*errorRate)
 	case errorRate != nil && *errorRate >= errorRateDegraded:
-		return statusDegraded, fmt.Sprintf("错误率 %.1f%%", *errorRate*100)
+		return statusDegraded, errorRateCause(*errorRate)
 	case p99 != nil && *p99 >= p99DegradedSecs:
-		return statusDegraded, fmt.Sprintf("P99 延迟 %.1f 秒", *p99)
+		text := fmt.Sprintf("%.1f", *p99)
+		return statusDegraded, cause{"P99 延迟 " + text + " 秒", "slow_p99", map[string]any{"seconds": text}}
 	}
-	return statusOK, ""
+	return statusOK, cause{}
 }
 
 // withDownstream degrades an otherwise healthy service whose callees are down. It only looks at
 // the callees' own verdicts, so one failure is not passed on hop after hop.
-func withDownstream(status, reason string, deps []dependency) (string, string) {
+func withDownstream(status string, reason cause, deps []dependency) (string, cause) {
 	if status != statusOK {
 		return status, reason
 	}
@@ -108,7 +125,7 @@ func withDownstream(status, reason string, deps []dependency) (string, string) {
 	if len(down) == 0 {
 		return status, reason
 	}
-	return statusDegraded, "下游 " + strings.Join(down, "、") + " 故障"
+	return statusDegraded, cause{"下游 " + strings.Join(down, "、") + " 故障", "downstream_down", map[string]any{"names": down}}
 }
 
 // edgeStatus judges a call edge to a callee that is not a service of its own (a database, say) by
@@ -134,24 +151,33 @@ type dependency struct {
 }
 
 type serviceItem struct {
-	Name         string       `json:"name"`
-	Namespace    string       `json:"namespace"`
-	Environment  string       `json:"environment"`
-	Source       string       `json:"source"`
-	Status       string       `json:"status"`
-	Reason       string       `json:"reason"`
-	RPS          *float64     `json:"rps"`
-	ErrorRate    *float64     `json:"error_rate"`
-	P99Seconds   *float64     `json:"p99_seconds"`
-	Instances    *int         `json:"instances"`
-	Trend        []point      `json:"trend"`
-	Dependencies []dependency `json:"dependencies"`
-	Liveness     string       `json:"liveness"`
+	Name        string `json:"name"`
+	Namespace   string `json:"namespace"`
+	Environment string `json:"environment"`
+	Source      string `json:"source"`
+	Status      string `json:"status"`
+	Reason      string `json:"reason"`
+	// ReasonCode and ReasonParams say the same as Reason, for the console to word.
+	ReasonCode   string         `json:"reason_code,omitempty"`
+	ReasonParams map[string]any `json:"reason_params,omitempty"`
+	RPS          *float64       `json:"rps"`
+	ErrorRate    *float64       `json:"error_rate"`
+	P99Seconds   *float64       `json:"p99_seconds"`
+	Instances    *int           `json:"instances"`
+	Trend        []point        `json:"trend"`
+	Dependencies []dependency   `json:"dependencies"`
+	Liveness     string         `json:"liveness"`
+}
+
+// because records why the item has its status.
+func (item *serviceItem) because(reason cause) {
+	item.Reason, item.ReasonCode, item.ReasonParams = reason.text, reason.code, reason.params
 }
 
 // markUnknown replaces a traced service's verdict and numbers when its metrics stopped updating.
 func markUnknown(item *serviceItem) {
-	item.Status, item.Reason = statusUnknown, staleReason
+	item.Status = statusUnknown
+	item.because(stale)
 	item.RPS, item.ErrorRate, item.P99Seconds, item.Instances = nil, nil, nil, nil
 	for i := range item.Dependencies {
 		item.Dependencies[i].Status = statusUnknown
@@ -206,7 +232,14 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	items, warnings := m.assembleServices(data)
 	body := list(items)
 	body["window_seconds"] = int(rateWindow.Seconds())
-	body["warnings"] = warnings
+	// The sentences stay for callers that read them (the agent's tools); the details are the same
+	// warnings as codes with their values.
+	texts := make([]string, len(warnings))
+	for i, warning := range warnings {
+		texts[i] = warning.text
+	}
+	body["warnings"] = texts
+	body["warning_details"] = warningDetails(warnings)
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
@@ -355,8 +388,22 @@ func trendPoints(errors, total model.Matrix) map[serviceIdentity][]point {
 	return out
 }
 
-func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
-	warnings := []string{}
+// warningDetail is one page warning as the console reads it.
+type warningDetail struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params,omitempty"`
+}
+
+func warningDetails(warnings []cause) []warningDetail {
+	details := make([]warningDetail, len(warnings))
+	for i, warning := range warnings {
+		details[i] = warningDetail{warning.code, warning.params}
+	}
+	return details
+}
+
+func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
+	warnings := []cause{}
 	traced := map[serviceIdentity]bool{}
 	for _, s := range data.all {
 		if id := identity(s.Metric); id.name != "" {
@@ -370,7 +417,8 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 
 	type verdict struct {
 		rps, errorRate, p99 *float64
-		status, reason      string
+		status              string
+		reason              cause
 	}
 	own := make(map[serviceIdentity]verdict, len(traced))
 	var newest *time.Time
@@ -386,7 +434,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		}
 		rate, hasRate := data.rps[id]
 		if traceStaleness(last, data.end) != "" || !hasRate {
-			own[id] = verdict{status: statusUnknown, reason: staleReason}
+			own[id] = verdict{status: statusUnknown, reason: stale}
 			continue
 		}
 		rps, errorRate, p99 := serviceMetrics(rate, data.errors[id], optional(data.p99, id))
@@ -394,9 +442,13 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		own[id] = verdict{rps, errorRate, p99, status, reason}
 	}
 	if len(traced) == 0 {
-		warnings = append(warnings, noTraceMetricsWarning)
-	} else if warning := traceStaleness(newest, data.end); warning != "" {
-		warnings = append(warnings, warning)
+		warnings = append(warnings, cause{text: noTraceMetricsText, code: "no_trace_metrics"})
+	} else if text := traceStaleness(newest, data.end); text != "" {
+		minutes := int(rateWindow.Minutes())
+		if newest != nil {
+			minutes = int(data.end.Sub(*newest) / time.Minute)
+		}
+		warnings = append(warnings, cause{text, "trace_metrics_stale", map[string]any{"minutes": minutes}})
 	}
 
 	// Labeled ends require an exact match; old generators can use names only when unique.
@@ -431,7 +483,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		dependencies[client] = append(dependencies[client], dep)
 	}
 	if ambiguousCaller {
-		warnings = append(warnings, "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix")
+		warnings = append(warnings, cause{text: "存在同名服务，而调用关系指标缺少命名空间 / 环境标签，无法区分调用方，这些调用没有列入依赖；请在 Tempo 的 service_graphs 里配置 dimensions 并开启 enable_client_server_prefix", code: "ambiguous_callers"})
 	}
 
 	trends := trendPoints(data.trendErr, data.trendTotal)
@@ -454,9 +506,10 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		}
 		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
-			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status, Reason: reason,
+			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
 			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
 		}
+		item.because(reason)
 		if n, ok := data.instances[id]; ok {
 			count := int(n)
 			item.Instances = &count
@@ -481,9 +534,9 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 			continue
 		}
 		scraped[job] = true
-		liveness, reason := "down", "只有存活检查：抓取失败"
+		liveness, reason := "down", cause{text: "只有存活检查：抓取失败", code: "liveness_down"}
 		if data.up[job] >= 1 {
-			liveness, reason = "up", "只有存活检查：存活"
+			liveness, reason = "up", cause{text: "只有存活检查：存活", code: "liveness_up"}
 		}
 		items = append(items, untraced(job, "scrape", reason, liveness, ""))
 	}
@@ -495,9 +548,9 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		lokiErr = data.demoErr
 	}
 	if lokiErr != nil {
-		_, message := m.classify(lokiSource, lokiErr)
+		_, code, message, params := m.classify(lokiSource, lokiErr)
 		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
-		warnings = append(warnings, "Loki 查询失败，只有日志的服务没有列出："+message)
+		warnings = append(warnings, cause{"Loki 查询失败，只有日志的服务没有列出：" + message, "loki_failed", map[string]any{"error_code": code, "error_params": params, "error": message}})
 	} else {
 		for _, name := range data.logNames {
 			if name == "unknown_service" || len(byName[name]) > 0 || scraped[name] {
@@ -507,7 +560,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 			if data.demoNames[name] {
 				environment = demoEnvironment
 			}
-			items = append(items, untraced(name, "logs", "只有日志，未接入调用链", "", environment))
+			items = append(items, untraced(name, "logs", cause{text: "只有日志，未接入调用链", code: "logs_only"}, "", environment))
 		}
 	}
 
@@ -535,11 +588,13 @@ func sortServices(items []serviceItem) {
 	})
 }
 
-func untraced(name, source, reason, liveness, environment string) serviceItem {
-	return serviceItem{
-		Name: name, Environment: environment, Source: source, Status: statusUntraced, Reason: reason, Liveness: liveness,
+func untraced(name, source string, reason cause, liveness, environment string) serviceItem {
+	item := serviceItem{
+		Name: name, Environment: environment, Source: source, Status: statusUntraced, Liveness: liveness,
 		Trend: []point{}, Dependencies: []dependency{},
 	}
+	item.because(reason)
+	return item
 }
 
 func optional(values map[serviceIdentity]float64, key serviceIdentity) *float64 {

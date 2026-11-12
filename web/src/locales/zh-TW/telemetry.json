@@ -1,0 +1,241 @@
+{
+  "common": {
+    "time": "時間",
+    "ranges": {
+      "m15": "最近 15 分鐘",
+      "h1": "最近 1 小時",
+      "h6": "最近 6 小時",
+      "h24": "最近 24 小時"
+    },
+    "refresh": "重新整理",
+    "retry": "重試",
+    "all": "全部",
+    "demo": "演示",
+    "requestFailed": "請求失敗，請稍後重試",
+    "grafana": {
+      "open": "在 Grafana 開啟",
+      "openPanel": "在 Grafana 開啟這個面板",
+      "notConfigured": "沒有配置 Grafana 的對外地址（PICUS_GRAFANA_PUBLIC_URL）"
+    }
+  },
+  "services": {
+    "title": "服務監控",
+    "empty": "還沒有發現任何服務",
+    "hint": "按異常程度排序。請求量、錯誤率和延遲來自呼叫鏈，按最近 {{minutes}} 分鐘計算；沒有接入呼叫鏈的服務只顯示抓取存活或日誌來源。",
+    "status": {
+      "ok": "正常",
+      "degraded": "受影響",
+      "down": "故障",
+      "idle": "無流量",
+      "unknown": "資料缺失",
+      "untraced": "未接入呼叫鏈"
+    },
+    "stats": {
+      "services": "服務",
+      "including": "其中 {{notes}}",
+      "separator": "，",
+      "untraced": "{{count}} 個未接入呼叫鏈",
+      "unknown": "{{count}} 個數據缺失"
+    },
+    "search": {
+      "label": "搜尋服務",
+      "placeholder": "搜尋服務、業務系統"
+    },
+    "table": {
+      "label": "服務列表",
+      "service": "服務",
+      "status": "狀態",
+      "requests": "請求量",
+      "errorRate": "錯誤率",
+      "p99": "P99 延遲",
+      "trend": "錯誤率趨勢",
+      "instances": "例項",
+      "dependencies": "依賴"
+    },
+    "noMatch": "沒有符合條件的服務",
+    "rate": "{{value}} 次/秒",
+    "notConnected": "未接入",
+    "scrape": "Prometheus 抓取",
+    "logsOnly": "只有日誌",
+    "scrapeOk": "抓取正常",
+    "scrapeFailed": "抓取失敗",
+    "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
+    "sparkline": {
+      "empty": "沒有趨勢資料",
+      "label": "{{name}} 錯誤率趨勢"
+    },
+    "dependencies": {
+      "unknown": "未知",
+      "none": "無下游",
+      "allOk_one": "全部正常（{{count}} 個）",
+      "allOk_other": "全部正常（{{count}} 個）",
+      "more_one": "等 {{count}} 個",
+      "more_other": "等 {{count}} 個",
+      "status": {
+        "down": "故障",
+        "degraded": "受影響",
+        "unknown": "未知",
+        "idle": "無流量"
+      }
+    },
+    "reasons": {
+      "no_requests": "最近 {{minutes}} 分鐘沒有請求",
+      "error_rate": "錯誤率 {{percent}}%",
+      "slow_p99": "P99 延遲 {{seconds}} 秒",
+      "downstream_down": "下游 {{names}} 故障",
+      "metrics_stale": "呼叫鏈指標缺失或已停止更新",
+      "liveness_down": "只有存活檢查：抓取失敗",
+      "liveness_up": "只有存活檢查：存活",
+      "logs_only": "只有日誌，未接入呼叫鏈"
+    },
+    "warnings": {
+      "no_trace_metrics": "還沒有呼叫鏈指標：Tempo 的 metrics-generator 沒有向 Prometheus 寫入 traces_spanmetrics_* 序列，或還沒有服務上報呼叫鏈",
+      "trace_metrics_stale": "呼叫鏈指標已經 {{minutes}} 分鐘沒有更新（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的寫入中斷，或所有服務都已長時間沒有上報呼叫鏈）；請求量、錯誤率和延遲暫時未知",
+      "ambiguous_callers": "存在同名服務，而呼叫關係指標缺少名稱空間 / 環境標籤，無法區分呼叫方，這些呼叫沒有列入依賴；請在 Tempo 的 service_graphs 裡配置 dimensions 並開啟 enable_client_server_prefix",
+      "loki_failed": "Loki 查詢失敗，只有日誌的服務沒有列出：{{error}}"
+    }
+  },
+  "metrics": {
+    "title": "指標",
+    "refreshOptions": {
+      "off": "關閉",
+      "s30": "每 30 秒",
+      "m1": "每 1 分鐘",
+      "m5": "每 5 分鐘"
+    },
+    "device": "裝置",
+    "allDevices": "全部裝置",
+    "hostmetricsHint": "主機指標採集預設關閉：用 deploy/compose.hostmetrics.yaml 啟用後這裡會有資料；被管主機的指標將由 Edge 上報。",
+    "noPanels": "還沒有指標面板",
+    "noData": "這段時間沒有資料",
+    "chartLabel_one": "{{title}}，{{count}} 條曲線",
+    "chartLabel_other": "{{title}}，{{count}} 條曲線",
+    "panels": {
+      "cpu": "CPU 使用率",
+      "memory": "記憶體使用率",
+      "load": "系統負載（1 分鐘）",
+      "disk_usage": "磁碟使用率",
+      "disk_io": "磁碟讀寫",
+      "network": "網路吞吐"
+    }
+  },
+  "logs": {
+    "title": "日誌",
+    "query": "查詢語句",
+    "run": "執行查詢",
+    "volume": {
+      "label": "日誌量",
+      "chart": "日誌量柱狀圖",
+      "failed": "日誌量載入失敗",
+      "count_one": "{{count, number}} 條",
+      "count_other": "{{count, number}} 條",
+      "bucket": "錯誤 {{error}} · 警告 {{warn}} · 其它 {{other}}"
+    },
+    "facets": {
+      "label": "欄位",
+      "failed": "欄位統計載入失敗",
+      "empty": "這段時間沒有可統計的欄位",
+      "pick": "只看 {{field}} 為 {{value}} 的日誌",
+      "fields": {
+        "service_name": "服務",
+        "detected_level": "級別"
+      }
+    },
+    "table": {
+      "label": "日誌行",
+      "time": "時間",
+      "level": "級別",
+      "service": "服務",
+      "message": "內容",
+      "viewTrace": "檢視呼叫鏈",
+      "empty": "這段時間沒有匹配的日誌",
+      "resetQuery": "恢復預設查詢",
+      "shown_one": "顯示最近 {{count, number}} 條",
+      "shown_other": "顯示最近 {{count, number}} 條",
+      "limited_one": "只顯示最近 {{count, number}} 條",
+      "limited_other": "只顯示最近 {{count, number}} 條",
+      "limitedHint": "縮小時間範圍或加過濾條件可以看到更早的"
+    }
+  },
+  "traces": {
+    "title": "呼叫鏈",
+    "search": "搜尋",
+    "limitHint": "顯示最近 {{count}} 條",
+    "filters": {
+      "service": "服務",
+      "status": "狀態",
+      "minDuration": "耗時大於",
+      "error": "出錯",
+      "ok": "正常"
+    },
+    "list": {
+      "label": "呼叫鏈列表",
+      "table": "呼叫鏈",
+      "startTime": "開始時間",
+      "entry": "入口",
+      "status": "狀態",
+      "duration": "耗時",
+      "spans": "跨度數",
+      "traceId": "Trace ID",
+      "rootPending": "根跨度尚未上報",
+      "noServices": "還沒有服務上報呼叫鏈",
+      "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
+      "noMatch": "這段時間沒有符合條件的呼叫鏈"
+    },
+    "detail": {
+      "label": "呼叫鏈詳情",
+      "pick": "從上面的列表裡選一條呼叫鏈",
+      "notFound": "找不到這條呼叫鏈",
+      "summary": "總耗時 {{duration}} · {{spans}} · {{services}}",
+      "spans_one": "{{count}} 個跨度",
+      "spans_other": "{{count}} 個跨度",
+      "services_one": "{{count}} 個服務",
+      "services_other": "{{count}} 個服務",
+      "viewLogs": "看這段時間的日誌",
+      "partial": "呼叫鏈不完整：Tempo 只返回了一部分跨度",
+      "truncated": "這條呼叫鏈有 {{total}} 個跨度，只顯示前 {{shown}} 個；完整內容可以在 Grafana 裡看",
+      "operation": "服務與操作",
+      "failure": "{{service}} · {{name}}：{{message}}，耗時 {{duration}}",
+      "defaultFailure": "返回錯誤"
+    }
+  },
+  "errors": {
+    "prometheus_not_configured": "沒有配置 Prometheus 的地址（PICUS_PROMETHEUS_URL）",
+    "loki_not_configured": "沒有配置 Loki 的地址（PICUS_LOKI_URL）",
+    "tempo_not_configured": "沒有配置 Tempo 的地址（PICUS_TEMPO_URL）",
+    "prometheus_url_invalid": "Prometheus 的地址不合法（PICUS_PROMETHEUS_URL）",
+    "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
+    "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
+    "source_unreachable": "連不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",
+    "invalid_time_range": "開始時間必須早於結束時間",
+    "range_too_wide": "時間範圍不能超過 31 天",
+    "invalid_start": "開始時間的格式不對，需要 Unix 秒",
+    "invalid_end": "結束時間的格式不對，需要 Unix 秒",
+    "invalid_step": "step 需要是正數（秒）",
+    "step_too_small": "step 太小：這段時間會產生超過 11000 個點，請增大 step 或縮短時間範圍",
+    "query_required": "請輸入查詢語句",
+    "invalid_limit": "limit 需要是正整數",
+    "logs_only_query": "這裡只支援日誌查詢；統計類語句請到指標頁或 Grafana",
+    "too_many_series": "結果的序列太多，請加篩選條件或聚合",
+    "instant_query_shape": "這裡只支援返回單個數值或一組瞬時值的查詢；區間向量請包一層 rate() 或聚合函式",
+    "range_query_shape": "範圍查詢需要返回瞬時向量的表示式",
+    "label_required": "請指定 label",
+    "invalid_label": "label 不是合法的標籤名",
+    "invalid_status": "status 只能是 error 或 ok",
+    "invalid_min_duration": "min_duration_ms 需要是非負整數",
+    "invalid_trace_id": "Trace ID 格式不對",
+    "trace_not_found": "找不到這條呼叫鏈，可能已超過保留時間",
+    "connection": {
+      "refused": "連線被拒絕",
+      "dns": "域名解析失敗",
+      "timeout": "連線超時",
+      "reset": "連線被重置",
+      "unreachable": "網路不可達",
+      "network": "網路錯誤"
+    },
+    "query_invalid": "查詢語句有誤：{{detail}}",
+    "query_rejected": "{{source}} 拒絕了這次查詢：{{detail}}",
+    "upstream_error": "{{source}} 返回 {{upstream_status}}：{{detail}}",
+    "bad_response": "{{source}} 返回了無法解析的內容：{{detail}}"
+  }
+}

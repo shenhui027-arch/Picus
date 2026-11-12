@@ -3,14 +3,17 @@ import { ApiError } from '../../lib/api';
 import { createSseParser } from './sse';
 import type { Reasoning, StreamEvent } from './types';
 
-/** A send the server refused before the stream began; `code` is the server's machine-readable reason, if any. */
+/**
+ * A send the server refused before the stream began; `code` is the server's machine-readable reason,
+ * if any. Like any ApiError its message is the code's translation, the server's text otherwise.
+ */
 export class SendError extends ApiError {
   constructor(
     status: number,
-    message: string,
+    fallback: string,
     readonly code: string,
   ) {
-    super(status, message, code);
+    super(status, fallback, code);
   }
 }
 
@@ -25,16 +28,12 @@ export interface ReplyOptions {
 const eventTypes = new Set(['start', 'text', 'step_start', 'step_end', 'notice', 'done']);
 
 /**
- * The server's reasons for refusing a reply that the page tells apart; worded under `errors.<code>`
- * in assistant.json, other refusals keep the server's text. The server sends them bare
- * (`no_model`) or with the module prefix (`assistant.no_model`); `replyCode` folds both.
+ * The server's reasons for refusing a reply that the page tells apart. "assistant.no_model" is worded
+ * under `errors.no_model` in assistant.json; refusals without a translation keep the server's text.
  */
-export const replyCodes = { noModel: 'no_model', tooMany: 'too_many', busy: 'busy', notRetryable: 'not_retryable' } as const;
-const knownCodes = new Set<string>(Object.values(replyCodes));
-
-export function replyCode(code: string): string {
-  return code.startsWith('assistant.') ? code.slice('assistant.'.length) : code;
-}
+export const replyCodes = {
+  noModel: 'assistant.no_model', tooMany: 'assistant.too_many', busy: 'assistant.busy', notRetryable: 'assistant.not_retryable',
+} as const;
 
 /**
  * Posts to a reply endpoint and feeds the answering stream to `onEvent`. Resolves with whether the
@@ -59,9 +58,9 @@ async function streamReply(path: string, body: object, signal: AbortSignal, onEv
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
     const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
-    const code = typeof record.code === 'string' ? replyCode(record.code) : '';
-    const message = knownCodes.has(code) ? t(`errors.${code}`) : typeof record.error === 'string' ? record.error : t('errors.failed', { status: response.status });
-    throw new SendError(response.status, message, code);
+    const code = typeof record.code === 'string' ? record.code : '';
+    const fallback = typeof record.error === 'string' ? record.error : t('errors.failed', { status: response.status });
+    throw new SendError(response.status, fallback, code);
   }
   if (!response.body) throw new SendError(0, t('errors.noStream'), '');
 

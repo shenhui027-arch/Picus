@@ -11,6 +11,7 @@ CREATE TABLE llm_providers (
     tested_at   TIMESTAMPTZ,
     test_ok     BOOLEAN NOT NULL DEFAULT FALSE,
     test_detail TEXT NOT NULL DEFAULT '',
+    test_reason JSONB, -- test_detail as a code with its values (see 20261113140000_reason_codes)
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     from_model  BIGINT -- only while migrating: the model this provider was made from
@@ -19,8 +20,8 @@ CREATE TABLE llm_providers (
 -- Every existing model becomes a provider of its own with that one model. The model keeps its id,
 -- so llm_defaults and the conversations that name it stay valid. Model names were unique, so the
 -- provider names are too.
-INSERT INTO llm_providers (kind, name, base_url, api_key, enabled, tested_at, test_ok, test_detail, from_model)
-SELECT provider, name, base_url, api_key, enabled, tested_at, test_ok, test_detail, id FROM llm_models ORDER BY id;
+INSERT INTO llm_providers (kind, name, base_url, api_key, enabled, tested_at, test_ok, test_detail, test_reason, from_model)
+SELECT provider, name, base_url, api_key, enabled, tested_at, test_ok, test_detail, test_reason, id FROM llm_models ORDER BY id;
 
 ALTER TABLE llm_models
     ADD COLUMN provider_id    BIGINT REFERENCES llm_providers (id) ON DELETE CASCADE,
@@ -40,6 +41,7 @@ ALTER TABLE llm_models
     DROP COLUMN tested_at,
     DROP COLUMN test_ok,
     DROP COLUMN test_detail,
+    DROP COLUMN test_reason,
     ADD CONSTRAINT llm_models_provider_model_key UNIQUE (provider_id, model);
 
 ALTER TABLE llm_providers DROP COLUMN from_model;

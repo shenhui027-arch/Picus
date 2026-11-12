@@ -1,6 +1,8 @@
 import { useMemo, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatDateTime } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { docTypeLabel, type DocType, type Highlights } from './api';
+import type { DocType, Highlights } from './api';
 import { splitByTerms } from './termRanges';
 
 const markClass = 'rounded-[3px] bg-mark px-0.5 text-white';
@@ -35,47 +37,21 @@ export function TermHighlighted({ text, terms }: { text: string; terms: string[]
   return <>{splitByTerms(text, terms).map((piece, index) => (piece.hit ? <Mark key={index}>{piece.text}</Mark> : piece.text))}</>;
 }
 
-const formatters = new Map<string, Intl.DateTimeFormat>();
-
-function formatterFor(timeZone: string | undefined): Intl.DateTimeFormat {
-  const key = timeZone ?? '';
-  let formatter = formatters.get(key);
-  if (!formatter) {
-    const options: Intl.DateTimeFormatOptions = { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
-    try {
-      formatter = new Intl.DateTimeFormat('en-GB', { ...options, timeZone });
-    } catch {
-      formatter = new Intl.DateTimeFormat('en-GB', options);
-    }
-    formatters.set(key, formatter);
-  }
-  return formatter;
-}
-
-function zonedParts(date: Date, timeZone: string | undefined): Record<string, string> {
-  return Object.fromEntries(formatterFor(timeZone).formatToParts(date).map(part => [part.type, part.value]));
-}
-
-/** "10 月 20 日", with the year ("2025 年 3 月 18 日") when it is not this year, in the site's time zone. */
-function formatDay(iso: string, timeZone: string | undefined, withTime: boolean): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '—';
-  const parts = zonedParts(date, timeZone);
-  const year = parts.year === zonedParts(new Date(), timeZone).year ? '' : `${parts.year} 年 `;
-  const day = `${year}${Number(parts.month)} 月 ${Number(parts.day)} 日`;
-  return withTime ? `${day} ${parts.hour}:${parts.minute}` : day;
-}
-
-/** Date formatters bound to the site's time zone. */
+/** Date formatters bound to the site's time zone and the chosen language. */
 export function useDateFormat() {
-  const timeZone = useSystemInfo().data?.site.timezone;
-  return useMemo(
-    () => ({
-      day: (iso: string) => formatDay(iso, timeZone, false),
-      dateTime: (iso: string) => formatDay(iso, timeZone, true),
-    }),
-    [timeZone],
-  );
+  const siteZone = useSystemInfo().data?.site.timezone;
+  return useMemo(() => {
+    const timeZone = siteZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+    return {
+      // The year is left out for dates in the current year, to keep list rows short.
+      day: (iso: string) => {
+        const thisYear = formatDateTime(Date.now(), timeZone, { year: 'numeric' });
+        const sameYear = formatDateTime(iso, timeZone, { year: 'numeric' }) === thisYear;
+        return formatDateTime(iso, timeZone, { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
+      },
+      dateTime: (iso: string) => formatDateTime(iso, timeZone, { dateStyle: 'medium', timeStyle: 'short' }),
+    };
+  }, [siteZone]);
 }
 
 /** What the signed-in user may do with documents. */
@@ -86,8 +62,19 @@ export function useKnowledgeAccess() {
 
 /** The small label for a document type. `strong` is for the selected row of a result list. */
 export function TypeBadge({ type, strong = false }: { type: DocType; strong?: boolean }) {
-  return <span className={`shrink-0 rounded px-1.5 text-xs font-semibold ${strong ? 'bg-accent-soft text-accent-fg' : 'bg-panel-2 text-muted'}`}>{docTypeLabel[type]}</span>;
+  const { t } = useTranslation('knowledge');
+  return <span className={`shrink-0 rounded px-1.5 text-xs font-semibold ${strong ? 'bg-accent-soft text-accent-fg' : 'bg-panel-2 text-muted'}`}>{t(`type.${type}`)}</span>;
 }
 
 /** Class names for a link that looks like a secondary button (`<Link>` or `<a>`). */
-export const actionLink = 'inline-flex h-8 shrink-0 items-center rounded-lg border border-line-strong px-3 text-[13px] font-medium text-fg hover:bg-panel-2';
+export const actionLink = 'motion-fast inline-flex h-8 shrink-0 items-center rounded-lg border border-line-strong px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
+
+/** A stand-in for rows that are still loading; the first load of a list or panel only. */
+export function RowsSkeleton({ rows = 4 }: { rows?: number }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <div role="status" aria-label={t('common:loading')} className="flex flex-col gap-3 px-4 py-4">
+      {Array.from({ length: rows }, (_, index) => <span key={index} aria-hidden className="ui-skeleton h-5 w-full rounded-md" />)}
+    </div>
+  );
+}

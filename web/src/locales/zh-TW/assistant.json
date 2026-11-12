@@ -43,7 +43,15 @@
     "no_model": "還沒有可用的模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
     "busy": "上一條回覆還在生成中",
-    "not_retryable": "只有失敗、已停止或撞上限的最後一條回覆可以重試"
+    "not_retryable": "只有失敗、已停止或撞上限的最後一條回覆可以重試",
+    "not_found": "找不到這個會話",
+    "step_not_found": "找不到這個步驟",
+    "limit_invalid": "limit 必須在 1 到 100 之間",
+    "before_invalid": "before 必須是訊息 id",
+    "title_invalid": "標題不能為空，且不能太長",
+    "content_invalid": "訊息不能為空，且不能太長",
+    "reasoning_invalid": "思考等級只能是低、中或高",
+    "language_invalid": "回答語言只能是簡體中文、繁體中文或 English"
   },
   "composer": {
     "label": "給助手的訊息",
@@ -131,5 +139,8 @@
     "resultFailed": "讀取結果失敗：{{error}}",
     "empty": "沒有返回內容",
     "retry": "重試"
+  },
+  "notices": {
+    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們"
   }
 }

@@ -50,8 +50,14 @@ export type StreamEvent =
   | { type: 'text'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
-  | { type: 'notice'; message: string }
+  | ({ type: 'notice' } & Notice)
   | { type: 'done'; message: Message; usage?: Usage };
+
+/** A passing remark from the server; `code` (such as "assistant.tools_unavailable") is worded under `notices`, `message` is the fallback. */
+export interface Notice {
+  message: string;
+  code?: string;
+}
 
 /** Token use of a conversation; mirrors `assistant.usage` on the server. */
 export interface Usage {

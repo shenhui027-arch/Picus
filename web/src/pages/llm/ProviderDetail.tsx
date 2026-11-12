@@ -8,7 +8,7 @@ import {
   Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Switch, toast, Tooltip,
 } from '../../ui';
 import {
-  formatTokens, providerInput, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
+  formatTokens, providerInput, reasonText, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
   type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
@@ -261,7 +261,7 @@ function TestButton({ provider, disabled }: { provider: Provider; disabled: bool
               className="flex w-full min-w-0 items-start gap-1.5 text-left text-[13px] leading-5 text-bad-text"
             >
               <XCircle size={15} aria-hidden className="mt-[3px] shrink-0 text-bad" />
-              <span className={expanded ? 'break-words' : 'truncate'}>{provider.test_detail}</span>
+              <span className={expanded ? 'break-words' : 'truncate'}>{reasonText(t, provider.test_reason, provider.test_detail)}</span>
             </button>
           )}
         </span>

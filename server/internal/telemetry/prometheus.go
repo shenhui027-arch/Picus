@@ -76,7 +76,7 @@ func (m *Module) promAPI() (v1.API, error) {
 	}
 	client, err := api.NewClient(api.Config{Address: base, RoundTripper: &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody}})
 	if err != nil {
-		return nil, &userError{http.StatusServiceUnavailable, "Prometheus 的地址不合法（" + prometheusSource.env + "）"}
+		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法（" + prometheusSource.env + "）"}
 	}
 	return v1.NewAPI(client), nil
 }
@@ -120,7 +120,7 @@ func (b *limitedBody) Read(p []byte) (int, error) {
 // instantVector/rangeMatrix because the service overview reuses them with its own bounded queries.
 func tooManySeries(n int) error {
 	if n > maxSeries {
-		return badRequest(fmt.Sprintf("结果有 %d 条序列，超过上限 %d，请加筛选条件或聚合", n, maxSeries))
+		return badRequest("telemetry.too_many_series", fmt.Sprintf("结果有 %d 条序列，超过上限 %d，请加筛选条件或聚合", n, maxSeries))
 	}
 	return nil
 }
@@ -194,7 +194,7 @@ func (m *Module) instantVector(ctx context.Context, prom v1.API, query string, a
 	case *model.Scalar:
 		return model.Vector{{Metric: model.Metric{}, Value: result.Value, Timestamp: result.Timestamp}}, warnings, nil
 	}
-	return nil, warnings, badRequest("这里只支持返回单个数值或一组瞬时值的查询；区间向量请包一层 rate() 或聚合函数")
+	return nil, warnings, badRequest("telemetry.instant_query_shape", "这里只支持返回单个数值或一组瞬时值的查询；区间向量请包一层 rate() 或聚合函数")
 }
 
 func (m *Module) rangeMatrix(ctx context.Context, prom v1.API, query string, tr timeRange, step int) (model.Matrix, v1.Warnings, error) {
@@ -204,7 +204,7 @@ func (m *Module) rangeMatrix(ctx context.Context, prom v1.API, query string, tr 
 	}
 	matrix, ok := value.(model.Matrix)
 	if !ok {
-		return nil, warnings, badRequest("范围查询需要返回瞬时向量的表达式")
+		return nil, warnings, badRequest("telemetry.range_query_shape", "范围查询需要返回瞬时向量的表达式")
 	}
 	return matrix, warnings, nil
 }
@@ -259,9 +259,9 @@ func (m *Module) metricLabelValues(w http.ResponseWriter, r *http.Request, _ aut
 	var err error
 	switch {
 	case label == "":
-		err = badRequest("请指定 label")
+		err = badRequest("telemetry.label_required", "请指定 label")
 	case !model.LabelName(label).IsValid():
-		err = badRequest("label 不是合法的标签名")
+		err = badRequest("telemetry.invalid_label", "label 不是合法的标签名")
 	default:
 		tr, err = m.parseRange(r)
 	}

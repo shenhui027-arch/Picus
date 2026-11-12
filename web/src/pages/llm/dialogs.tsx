@@ -2,7 +2,7 @@ import { AlertCircle, Brain, Check, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Switch, toast } from '../../ui';
-import { formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Model, type Preset } from './api';
+import { discoverError, formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Model, type Preset } from './api';
 import { ProviderMark, Spinner } from './parts';
 
 /**
@@ -187,7 +187,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
           <div role="alert" className="ui-reveal flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
             <p className="flex items-start gap-2 text-[13px] leading-5 text-bad-text">
               <AlertCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />
-              <span className="break-words">{discover.error.message}</span>
+              <span className="break-words">{discoverError(t, discover.error)}</span>
             </p>
             <Button size="sm" onClick={() => void discover.refetch()} disabled={discover.isFetching}>
               {discover.isFetching && <Spinner />}

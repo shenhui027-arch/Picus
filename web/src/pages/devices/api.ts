@@ -45,7 +45,8 @@ export interface Device {
   name: string;
   status: 'online' | 'offline';
   health: 'ok' | 'warn' | 'offline';
-  warnings: string[];
+  /** The readings over the warning line: "cpu", "memory", "disk". */
+  warning_codes: string[];
   primary_ip: string;
   edge_version: string;
   enrolled_at: string;

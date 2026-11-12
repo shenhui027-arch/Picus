@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import type { TFunction } from 'i18next';
+import { api, ApiError } from '../../lib/api';
 
 export type Kind = 'anthropic' | 'openai';
 export type Purpose = 'chat' | 'investigation';
@@ -41,8 +42,31 @@ export interface Provider {
   enabled: boolean;
   tested_at: string | null;
   test_ok: boolean;
+  /** The server's own sentence about the last test; the fallback for `test_reason`. */
   test_detail: string;
+  /** The outcome of the last test as a code with its values (the HTTP status, the provider's own words). */
+  test_reason: Reason | null;
   models: Model[];
+}
+
+/** Why a connection test or a model list came out as it did, as a code with its values. */
+export interface Reason {
+  code: string;
+  params?: Record<string, unknown>;
+}
+
+/** A reason in the user's language (`testReasons` in llm.json), or `fallback` when it has no translation. */
+export function reasonText(t: TFunction<'llm'>, reason: Reason | null | undefined, fallback: string): string {
+  if (!reason?.code) return fallback;
+  const params = reason.params ?? {};
+  return t(`testReasons.${reason.code}`, { ...params, context: params.detail ? 'detail' : undefined, defaultValue: fallback });
+}
+
+/** Why the model list could not be fetched: the reason worded like a connection test, else the error itself. */
+export function discoverError(t: TFunction<'llm'>, error: Error): string {
+  if (!(error instanceof ApiError) || error.code !== 'llm.discover_failed' || typeof error.details?.reason !== 'string') return error.message;
+  const reason = reasonText(t, { code: error.details.reason, params: error.details }, '');
+  return reason ? t('discover.failed', { reason }) : error.message;
 }
 
 export interface ProviderInput {

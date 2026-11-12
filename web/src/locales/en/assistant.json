@@ -43,7 +43,15 @@
     "no_model": "No model is available yet",
     "too_many": "Too many replies in progress; wait for one to finish",
     "busy": "The previous reply is still being written",
-    "not_retryable": "Only a last reply that failed, was stopped or hit a limit can be retried"
+    "not_retryable": "Only a last reply that failed, was stopped or hit a limit can be retried",
+    "not_found": "Conversation not found",
+    "step_not_found": "Step not found",
+    "limit_invalid": "limit must be between 1 and 100",
+    "before_invalid": "before must be a message ID",
+    "title_invalid": "The title can't be empty or too long",
+    "content_invalid": "The message can't be empty or too long",
+    "reasoning_invalid": "The thinking effort can only be low, medium or high",
+    "language_invalid": "The reply language can only be 简体中文, 繁體中文 or English"
   },
   "composer": {
     "label": "Message to the assistant",
@@ -131,5 +139,8 @@
     "resultFailed": "Could not load the result: {{error}}",
     "empty": "Nothing was returned",
     "retry": "Retry"
+  },
+  "notices": {
+    "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply"
   }
 }

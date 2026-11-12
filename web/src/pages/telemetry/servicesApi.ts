@@ -20,8 +20,10 @@ export interface ServiceSummary {
   environment: string;
   source: 'traces' | 'scrape' | 'logs';
   status: ServiceStatus;
-  /** One sentence on why the status is what it is; empty when ok. */
+  /** Why the status is what it is, as a code with its values; absent when ok. `reason` is the server's own sentence, the fallback. */
   reason: string;
+  reason_code?: string;
+  reason_params?: Record<string, unknown>;
   /** Null without trace metrics or when data is missing; a fresh idle service has rps = 0. */
   rps: number | null;
   /** Null when data is missing or there are no requests. */
@@ -40,7 +42,9 @@ export interface ServicesResult {
   total: number;
   /** Length of the window rps, error rate and p99 are computed over. */
   window_seconds: number;
+  /** What the page should warn about, as codes with their values; `warnings` holds the server's own sentences, in the same order. */
   warnings: string[];
+  warning_details: { code: string; params?: Record<string, unknown> }[];
 }
 
 export function fetchServices(range: TimeRange) {

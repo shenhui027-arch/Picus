@@ -639,7 +639,8 @@ func TestConnectionTestIsStoredWhetherItPassesOrFails(t *testing.T) {
 	status, raw = api(t, "admin", "POST", path, nil)
 	mustStatus(t, 200, status, raw) // a failed connection is an answer, not an error of this API
 	failed := decode[Provider](t, raw)
-	if failed.TestOK || failed.TestedAt == nil || !strings.Contains(failed.TestDetail, "密钥被拒绝") {
+	if failed.TestOK || failed.TestedAt == nil || !strings.Contains(failed.TestDetail, "密钥被拒绝") ||
+		failed.TestReason == nil || failed.TestReason.Code != "key_rejected" || failed.TestReason.Params["status"] != float64(401) {
 		t.Fatalf("a failing test: %+v", failed)
 	}
 	if !failed.TestedAt.After(*tested.TestedAt) {
@@ -703,7 +704,8 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 	// Failures are explained to the person, with the likely cause.
 	provider.failWith(401)
 	status, raw = discover(p)
-	if status != 502 || !strings.Contains(string(raw), "密钥被拒绝") {
+	if status != 502 || !strings.Contains(string(raw), "密钥被拒绝") || !strings.Contains(string(raw), `"code":"llm.discover_failed"`) ||
+		!strings.Contains(string(raw), `"reason":"key_rejected"`) {
 		t.Fatalf("a refused key: %d %s", status, raw)
 	}
 	provider.failWith(0)
@@ -735,12 +737,12 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrations.UpTo(ctx, 20261113119999); err != nil { // everything before the migration under test
+	if _, err := migrations.UpTo(ctx, 20261113149999); err != nil { // everything before the migration under test
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO llm_models (name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail)
-		 VALUES ('DeepSeek 生产', 'openai', 'https://api.deepseek.com/v1', 'deepseek-chat', '\x0102', TRUE, now(), TRUE, '连接正常')`,
+		`INSERT INTO llm_models (name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail, test_reason)
+		 VALUES ('DeepSeek 生产', 'openai', 'https://api.deepseek.com/v1', 'deepseek-chat', '\x0102', TRUE, now(), TRUE, '连接正常', '{"code": "ok"}')`,
 		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('Claude', 'anthropic', '', 'claude-x', FALSE)`,
 		`INSERT INTO llm_defaults (purpose, model_id) SELECT 'chat', id FROM llm_models WHERE name = 'DeepSeek 生产'`,
 	} {
@@ -756,13 +758,13 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 		provider, kind, baseURL, model, name string
 		key                                  []byte
 		providerOn, modelOn, testOK          bool
-		detail                               string
+		detail, reason                       string
 		window                               int
 		reasoning                            bool
 		defaultOf                            sql.NullString
 	}
 	rows, err := db.QueryContext(ctx,
-		`SELECT p.name, p.kind, p.base_url, m.model, m.name, p.api_key, p.enabled, m.enabled, p.test_ok, p.test_detail,
+		`SELECT p.name, p.kind, p.base_url, m.model, m.name, p.api_key, p.enabled, m.enabled, p.test_ok, p.test_detail, COALESCE(p.test_reason->>'code', ''),
 		        m.context_window, m.reasoning, (SELECT purpose FROM llm_defaults d WHERE d.model_id = m.id)
 		   FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id ORDER BY m.id`)
 	if err != nil {
@@ -772,7 +774,7 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	var got []row
 	for rows.Next() {
 		var r row
-		if err := rows.Scan(&r.provider, &r.kind, &r.baseURL, &r.model, &r.name, &r.key, &r.providerOn, &r.modelOn, &r.testOK, &r.detail, &r.window, &r.reasoning, &r.defaultOf); err != nil {
+		if err := rows.Scan(&r.provider, &r.kind, &r.baseURL, &r.model, &r.name, &r.key, &r.providerOn, &r.modelOn, &r.testOK, &r.detail, &r.reason, &r.window, &r.reasoning, &r.defaultOf); err != nil {
 			t.Fatal(err)
 		}
 		got = append(got, r)
@@ -782,7 +784,7 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	}
 	a, b := got[0], got[1]
 	if a.provider != "DeepSeek 生产" || a.kind != "openai" || a.baseURL != "https://api.deepseek.com/v1" || a.model != "deepseek-chat" ||
-		a.name != "deepseek-chat" || !bytes.Equal(a.key, []byte{1, 2}) || !a.providerOn || !a.modelOn || !a.testOK || a.detail != "连接正常" ||
+		a.name != "deepseek-chat" || !bytes.Equal(a.key, []byte{1, 2}) || !a.providerOn || !a.modelOn || !a.testOK || a.detail != "连接正常" || a.reason != "ok" ||
 		a.window != 0 || a.reasoning || a.defaultOf.String != "chat" {
 		t.Fatalf("first model: %+v", a)
 	}

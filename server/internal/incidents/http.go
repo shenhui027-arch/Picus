@@ -30,27 +30,27 @@ func (s *Service) Register(r *httpapi.Router) {
 
 func (s *Service) alertmanager(w http.ResponseWriter, r *http.Request) {
 	if s.cfg.AlertWebhookToken == "" {
-		httpapi.WriteError(w, http.StatusServiceUnavailable, "告警接入没有配置密钥")
+		httpapi.WriteErrorCode(w, http.StatusServiceUnavailable, "incidents.ingest_not_configured", "告警接入没有配置密钥")
 		return
 	}
 	// Hashing first makes the comparison constant-time in the token's length too.
 	got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
 	want := sha256.Sum256([]byte("Bearer " + s.cfg.AlertWebhookToken))
 	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-		httpapi.WriteError(w, http.StatusUnauthorized, "告警接入密钥不正确")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "incidents.ingest_token_invalid", "告警接入密钥不正确")
 		return
 	}
 
 	// Not httpapi.ReadJSON: Alertmanager bodies can exceed 1 MiB and carry fields we do not read.
 	var payload webhookPayload
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<20)).Decode(&payload); err != nil {
-		httpapi.WriteError(w, http.StatusBadRequest, "请求体不是合法的 Alertmanager 通知")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.payload_invalid", "请求体不是合法的 Alertmanager 通知")
 		return
 	}
 	for i := range payload.Alerts {
 		alert := &payload.Alerts[i]
 		if alert.Fingerprint == "" || (alert.Status != "firing" && alert.Status != "resolved") {
-			httpapi.WriteError(w, http.StatusBadRequest, "告警缺少 fingerprint 或状态不正确")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.alert_invalid", "告警缺少 fingerprint 或状态不正确")
 			return
 		}
 		alert.Labels = orEmpty(alert.Labels)
@@ -81,22 +81,22 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	query := r.URL.Query()
 	statuses, ok := splitAllowed(query.Get("status"), StatusFiring, StatusAcknowledged, StatusResolved, StatusClosed)
 	if !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "status 取值不正确")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.status_invalid", "status 取值不正确")
 		return
 	}
 	severities, ok := splitAllowed(query.Get("severity"), "P1", "P2", "P3", "P4")
 	if !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "severity 取值不正确")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.severity_invalid", "severity 取值不正确")
 		return
 	}
 	page, ok := positiveInt(query.Get("page"), 1)
 	if !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "page 必须是正整数")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_invalid", "page 必须是正整数")
 		return
 	}
 	pageSize, ok := positiveInt(query.Get("page_size"), 20)
 	if !ok {
-		httpapi.WriteError(w, http.StatusBadRequest, "page_size 必须是正整数")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.page_size_invalid", "page_size 必须是正整数")
 		return
 	}
 	pageSize = min(pageSize, 100)
@@ -136,7 +136,7 @@ func positiveInt(raw string, fallback int) (int, bool) {
 func (s *Service) detail(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		httpapi.WriteError(w, http.StatusNotFound, "事件不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 		return
 	}
 	s.writeDetail(w, r, id)
@@ -145,7 +145,7 @@ func (s *Service) detail(w http.ResponseWriter, r *http.Request, _ auth.User) {
 func (s *Service) writeDetail(w http.ResponseWriter, r *http.Request, id int64) {
 	inc, err := getIncident(r.Context(), s.pool, id)
 	if errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "事件不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 		return
 	}
 	if err != nil {
@@ -163,7 +163,7 @@ func (s *Service) writeDetail(w http.ResponseWriter, r *http.Request, id int64) 
 func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User, action string) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
-		httpapi.WriteError(w, http.StatusNotFound, "事件不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 		return
 	}
 	var body struct {
@@ -175,15 +175,15 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 	note := strings.TrimSpace(body.Note)
 	if utf8.RuneCountInString(note) > 500 {
-		httpapi.WriteError(w, http.StatusBadRequest, "备注最多 500 字")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "incidents.note_too_long", "备注最多 500 字")
 		return
 	}
 	var conflict conflictError
 	switch err := s.act(r.Context(), id, action, user, note, body.Takeover); {
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "事件不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "incidents.not_found", "事件不存在")
 	case errors.As(err, &conflict):
-		httpapi.WriteError(w, http.StatusConflict, conflict.Error())
+		httpapi.WriteErrorCode(w, http.StatusConflict, "incidents."+conflict.code, conflict.text)
 	case err != nil:
 		httpapi.Fail(s.log, w, r, err)
 	default:

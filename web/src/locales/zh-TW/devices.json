@@ -1,0 +1,128 @@
+{
+  "title": "全部裝置",
+  "enroll": "接入新機器",
+  "tabs": {
+    "label": "裝置類型",
+    "hosts": "主機"
+  },
+  "filters": {
+    "searchLabel": "搜尋主機",
+    "searchPlaceholder": "搜尋名稱、IP、作業系統",
+    "onlyAbnormal": "只看異常 · {{count}}",
+    "shown": "顯示 {{shown}} 台，共 {{total}} 台",
+    "clear": "清除篩選"
+  },
+  "list": {
+    "loadFailed": "裝置列表讀取失敗：{{reason}}",
+    "retry": "重試",
+    "empty": "還沒有接入任何機器",
+    "emptyViewer": "還沒有接入任何機器，請聯絡管理員",
+    "noMatch": "沒有符合條件的機器",
+    "regionLabel": "主機列表",
+    "tableLabel": "主機"
+  },
+  "columns": {
+    "name": "名稱",
+    "status": "狀態",
+    "cpu": "CPU",
+    "memory": "記憶體",
+    "disk": "磁碟",
+    "lastSeen": "最後上報"
+  },
+  "values": {
+    "noData": "無資料",
+    "never": "從未上報",
+    "missing": "未上報"
+  },
+  "status": {
+    "online": "線上",
+    "warning": "警告",
+    "warningWith": "警告 · {{items}}",
+    "separator": "、",
+    "waiting": "等待首次上報",
+    "offline": "Edge 離線",
+    "readings": {
+      "cpu": "CPU",
+      "memory": "記憶體",
+      "disk": "磁碟"
+    }
+  },
+  "detail": {
+    "label": "{{name}} 詳情",
+    "usage": "資源使用",
+    "collected": "採集於 {{ago}}",
+    "offlineLast": "Edge 離線，沒有當前資料。最後一次採集在 {{time}}。",
+    "offlineNever": "Edge 離線，沒有當前資料。還沒有采集過資料。",
+    "host": "主機資訊",
+    "interfaces": "網絡卡與 IP",
+    "disks": "磁碟",
+    "usageLabel": "{{label}} {{percent}}%",
+    "diskAt": "磁碟 {{mountpoint}}",
+    "up": "up",
+    "down": "down"
+  },
+  "summary": {
+    "cores_one": "{{count}} 核",
+    "cores_other": "{{count}} 核",
+    "memory": "{{size}} 記憶體",
+    "disks_one": "{{count}} 塊磁碟",
+    "disks_other": "{{count}} 塊磁碟",
+    "edge": "Edge {{version}}"
+  },
+  "info": {
+    "os": "作業系統",
+    "kernel": "核心",
+    "arch": "架構",
+    "cpuModel": "CPU 型號",
+    "memory": "記憶體",
+    "bootTime": "啟動時間",
+    "enrolledAt": "接入時間",
+    "lastSeen": "最後上報"
+  },
+  "diskColumns": {
+    "mountpoint": "掛載點",
+    "device": "裝置",
+    "fstype": "檔案系統",
+    "total": "容量"
+  },
+  "remove": {
+    "action": "移除裝置",
+    "title": "移除 {{name}}？",
+    "consequence": "移除後這台機器的 Edge 憑據立即作廢，要重新接入才會再出現。",
+    "confirm": "確認移除",
+    "pending": "正在移除",
+    "cancel": "取消",
+    "done": "已移除 {{name}}"
+  },
+  "edge": {
+    "enrollTitle": "接入新機器",
+    "requirement": "安裝指令碼支援使用 systemd 的 Linux（x86_64、aarch64）",
+    "tokenPlaceholder": "[一次性令牌]",
+    "commandLabel": "安裝命令",
+    "insecureTitle": "這個平台現在通過 HTTP 提供",
+    "insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先配置 HTTPS。",
+    "tokenNote": "令牌僅可使用一次，{{time}} 前有效，離開頁面後不再顯示。",
+    "copyFailed": "瀏覽器不允許自動複製，請手動選中上面的命令複製。",
+    "adminOnly": "只有管理員可以接入新機器",
+    "generate": "生成一次性令牌",
+    "regenerate": "重新生成令牌",
+    "generating": "正在生成",
+    "copy": "複製命令",
+    "copied": "命令已複製",
+    "enrolledTitle": "已接入的機器",
+    "viewAll": "檢視全部裝置",
+    "summary_one": "共 {{count}} 台，線上 {{online}} 台",
+    "summary_other": "共 {{count}} 台，線上 {{online}} 台"
+  },
+  "errors": {
+    "not_found": "裝置不存在，可能已被移除",
+    "enrollment_incomplete": "缺少接入令牌或主機名",
+    "token_invalid": "接入令牌無效、已使用或已過期，請在控制台重新生成",
+    "credential_missing": "缺少 Edge 憑據",
+    "credential_invalid": "Edge 憑據無效，裝置可能已被移除，請重新接入",
+    "arch_unsupported": "只提供 amd64 和 arm64 兩種 Linux 架構的 Edge",
+    "edge_binary_missing": "這個安裝包沒有附帶該架構的 Edge",
+    "body_not_json": "請求體必須是 JSON",
+    "body_invalid": "請求體不是合法的 JSON"
+  }
+}

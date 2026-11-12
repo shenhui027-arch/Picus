@@ -1,0 +1,158 @@
+{
+  "docs": {
+    "title": "文档检索",
+    "import": "导入文档",
+    "search": {
+      "label": "关键词",
+      "placeholder": "输入关键词",
+      "tip": "多个词用空格隔开，表示同时包含；可以搜中文词，也可以搜英文标识符，例如 max_connections。"
+    },
+    "resultCount_one": "{{count, number}} 条结果 · 用时 {{ms, number}} 毫秒",
+    "resultCount_other": "{{count, number}} 条结果 · 用时 {{ms, number}} 毫秒",
+    "all": "全部",
+    "semantic": {
+      "label": "同时按语义找相近内容",
+      "unavailable": "未配置向量模型，只做关键词检索"
+    },
+    "matchAny": "没有同时包含全部关键词的文档，下面是包含其中一部分关键词的结果。",
+    "ignoredKeywords": "关键词太多，只用了前 {{limit}} 个，后面的 {{ignored}} 个没有参与检索。",
+    "empty": {
+      "none": "还没有导入文档",
+      "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入",
+      "start": "输入关键词开始查找",
+      "noResults": "没有找到包含「{{q}}」的文档",
+      "clearType": "去掉类型筛选",
+      "pickOne": "点选一条结果，在这里预览"
+    },
+    "results": "检索结果",
+    "loadMore": "查看其余 {{count, number}} 条",
+    "preview": "文档预览",
+    "moreHits_one": "本篇另有 {{count}} 处命中",
+    "moreHits_other": "本篇另有 {{count}} 处命中"
+  },
+  "list": {
+    "title": "知识库",
+    "toSearch": "去文档检索",
+    "stats": {
+      "documents": "文档",
+      "addedThisWeek": "本周新增 {{count, number}}",
+      "chunks": "章节片段",
+      "needsReview": "待复核",
+      "needsReviewTip": "超过 180 天没有更新的文档会标为待复核。",
+      "lastImported": "最近导入"
+    },
+    "tabsLabel": "知识类型",
+    "filter": {
+      "type": "类型",
+      "all": "全部",
+      "text": "按标题、路径或维护人筛选",
+      "textPlaceholder": "标题、路径或维护人"
+    },
+    "listLabel": "文档列表",
+    "columns": {
+      "title": "标题",
+      "type": "类型",
+      "source": "来源",
+      "owner": "维护人",
+      "updated": "更新",
+      "status": "状态",
+      "actions": "操作"
+    },
+    "status": {
+      "needsReview": "待复核",
+      "indexed": "已索引"
+    },
+    "empty": {
+      "filtered": "没有符合条件的文档，换个关键词或类型试试",
+      "none": "还没有导入文档",
+      "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入"
+    },
+    "delete": "删除",
+    "deleteNamed": "删除 {{title}}",
+    "sourceImported": "导入"
+  },
+  "document": {
+    "notFound": "文档不存在，可能已被删除",
+    "backToList": "返回知识库",
+    "downloadOriginal": "下载原文件",
+    "openFull": "打开全文",
+    "delete": "删除",
+    "owner": "维护人 {{owner}}",
+    "importedBy": "由 {{user}} 于 {{time}} 导入"
+  },
+  "updatedOn": "{{date}}更新",
+  "retry": "重试",
+  "type": {
+    "sop": "SOP",
+    "runbook": "Runbook",
+    "case": "历史案例",
+    "manual": "产品手册"
+  },
+  "image": "图片：{{name}}",
+  "import": {
+    "title": "导入文档",
+    "dropHint": "把文件拖到这里，或者",
+    "choose": "选择文件",
+    "chooseLabel": "选择要导入的文件",
+    "formats": "支持 Markdown、纯文本、Word（.docx）和 PDF",
+    "selectedFiles": "已选文件",
+    "removeFile": "移除 {{name}}",
+    "type": "类型",
+    "typeAuto": "按文件自动判断",
+    "typeTip": "文件自己在开头写了 type 的以文件为准",
+    "owner": "维护人（可不填）",
+    "overwrite": "路径相同的文档会被这次导入替换，包括别人导入的。",
+    "summary": "成功 {{imported}} 个，失败 {{failed}} 个",
+    "updated": "已更新",
+    "imported": "新导入",
+    "chunks_one": "{{count}} 个分块",
+    "chunks_other": "{{count}} 个分块",
+    "failed": "导入失败",
+    "importing_one": "正在导入 {{count}} 个文件",
+    "importing_other": "正在导入 {{count}} 个文件",
+    "cancel": "取消",
+    "done": "完成",
+    "retry": "重试",
+    "submit": "导入",
+    "submitCount_one": "导入 {{count}} 个文件",
+    "submitCount_other": "导入 {{count}} 个文件"
+  },
+  "delete": {
+    "title": "删除「{{title}}」？",
+    "consequence": "删除后检索不到这篇文档，原文件也一并删除，不能恢复。",
+    "cancel": "取消",
+    "confirm": "确认删除",
+    "deleting": "正在删除"
+  },
+  "errors": {
+    "cross_site_refused": "请求来源与站点地址不一致，已拒绝；请在控制台页面里上传",
+    "upload_too_large": "一次上传的内容超过 200 MiB，请分批导入",
+    "not_multipart": "请用 multipart/form-data 上传文件",
+    "no_files": "请选择要导入的文件",
+    "too_many_files": "一次导入的文件太多，请分批导入",
+    "paths_mismatch": "paths 的个数要与 files 一致，或者不传 paths",
+    "invalid_text": "维护人和来源必须是不含控制字符的 UTF-8 文本，且长度不能超过上限",
+    "invalid_type": "文档类型无法识别，可选：sop、runbook、case、manual",
+    "invalid_type_filter": "类型筛选只能是 sop、runbook、case、manual 之一",
+    "document_not_found": "文档不存在",
+    "query_required": "请输入关键词",
+    "invalid_page": "page 必须是从 1 开始的整数",
+    "invalid_page_size": "page_size 必须是正整数",
+    "file_too_large": "文件超过 20 MiB，请拆分后再导入",
+    "read_failed": "读取上传的文件失败，请重试",
+    "name_encoding": "文件名的编码无法识别，请改用 UTF-8 或只含英文、数字的文件名后再导入",
+    "name_control_chars": "文件名里有控制字符，请重命名后再导入",
+    "name_empty": "文件名是空的，请给文件起个名字后再导入",
+    "path_too_long": "文件路径太长，请缩短后再导入",
+    "file_empty": "文件是空的",
+    "legacy_doc": "不支持旧版 Word 格式 .doc，请在 Word 里另存为 .docx 后再导入",
+    "no_extension": "文件没有扩展名，无法判断类型；目前支持 Markdown、纯文本、Word（.docx）和 PDF",
+    "unsupported_type": "不支持的文件类型，目前支持 Markdown、纯文本、Word（.docx）和 PDF",
+    "unknown_encoding": "文件编码无法识别，请转成 UTF-8 后再导入",
+    "invalid_updated": "front matter 里的 updated 不是有效日期，请写成 YYYY-MM-DD",
+    "no_text_pdf": "这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF",
+    "no_text": "文件里没有可检索的文字",
+    "parse_failed": "文件解析失败，请确认文件没有损坏",
+    "save_failed": "保存失败，服务器内部错误，请稍后重试"
+  }
+}
