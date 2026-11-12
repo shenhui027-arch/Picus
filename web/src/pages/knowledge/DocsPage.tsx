@@ -116,6 +116,9 @@ export function DocsPage() {
       {first?.match === 'any' && hasQuery && (
         <p role="status" className="text-[13px] text-warn">没有同时包含全部关键词的文档，下面是包含其中一部分关键词的结果。</p>
       )}
+      {first && first.ignored_keywords > 0 && hasQuery && (
+        <p role="status" className="text-[13px] text-warn">关键词太多，只用了前 8 个，后面的 {first.ignored_keywords} 个没有参与检索。</p>
+      )}
 
       {!hasQuery ? (
         <div className="rounded-[10px] border border-line bg-panel">

@@ -124,6 +124,8 @@ export function ImportDialog({ onClose }: { onClose: () => void }) {
                 </label>
               </div>
 
+              <p className="text-xs text-dim">路径相同的文档会被这次导入替换，包括别人导入的。</p>
+
               {importing.isError && (
                 <p role="alert" className="text-[13px] leading-5 text-bad">{importing.error.message}</p>
               )}

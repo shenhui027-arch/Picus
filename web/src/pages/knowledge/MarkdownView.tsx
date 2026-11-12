@@ -1,8 +1,9 @@
 import { useMemo } from 'react';
-import ReactMarkdown, { type Components, type Options } from 'react-markdown';
+import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SKIP, visit } from 'unist-util-visit';
-import { Mark, splitByPattern, termPattern } from './common';
+import { Mark } from './common';
+import { splitByTerms } from './termRanges';
 
 /** The few fields of a hast node the plugins below read and write. */
 interface HastNode {
@@ -30,12 +31,10 @@ function rehypeSectionIds() {
 
 /** Wraps every match of the search terms in the text, code blocks included, in a `<mark>`. */
 function rehypeMarkTerms(options: { terms: string[] }) {
-  const pattern = termPattern(options.terms);
   return (tree: HastNode) => {
-    if (!pattern) return;
     visit(tree, (node: HastNode, index: number | undefined, parent: HastNode | undefined) => {
       if (node.type !== 'text' || !parent || index === undefined) return;
-      const pieces = splitByPattern(node.value ?? '', pattern);
+      const pieces = splitByTerms(node.value ?? '', options.terms);
       if (!pieces.some(piece => piece.hit)) return;
       const replacement: HastNode[] = pieces.map(piece =>
         piece.hit ? { type: 'element', tagName: 'mark', properties: {}, children: [{ type: 'text', value: piece.text }] } : { type: 'text', value: piece.text },
@@ -70,10 +69,18 @@ const components: Components = {
   td: ({ node, ...props }) => <td {...props} className="border border-line px-2.5 py-1.5 align-top" />,
   blockquote: ({ node, ...props }) => <blockquote {...props} className="m-0 flex flex-col gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn" />,
   a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener" className="text-accent-fg hover:underline" />,
-  img: ({ node, ...props }) => <img {...props} className="max-w-full" />,
+  img: ({ src, alt }) =>
+    typeof src === 'string' && src.toLowerCase().startsWith('data:image/') ? (
+      <img src={src} alt={alt} className="max-w-full" />
+    ) : (
+      <span className="break-all text-muted">图片：{alt ? `${alt}（${String(src ?? '')}）` : String(src ?? '')}</span>
+    ),
   hr: ({ node, ...props }) => <hr {...props} className="m-0 border-line" />,
   mark: ({ node, ...props }) => <Mark {...props} />,
 };
+
+/** The default URL filter, except that embedded images (data:image/) pass; the `img` component refuses every other address. */
+const urlTransform: Options['urlTransform'] = (url, key, node) => (key === 'src' && node.tagName === 'img' && url.toLowerCase().startsWith('data:image/') ? url : defaultUrlTransform(url));
 
 const remarkPlugins: Options['remarkPlugins'] = [remarkGfm];
 
@@ -86,7 +93,7 @@ export function MarkdownView({ body, terms = [] }: { body: string; terms?: strin
   const rehypePlugins = useMemo<Options['rehypePlugins']>(() => [rehypeSectionIds, [rehypeMarkTerms, { terms: termsKey === '' ? [] : termsKey.split('\n') }]], [termsKey]);
   return (
     <div className="flex min-w-0 flex-col gap-3 break-words text-sm leading-[22px]">
-      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+      <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components} urlTransform={urlTransform}>
         {body}
       </ReactMarkdown>
     </div>
