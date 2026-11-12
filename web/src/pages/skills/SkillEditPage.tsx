@@ -7,17 +7,16 @@ import { lengthOf, limits, useSaveSkill, useSkill, useSkills, type Skill, type S
 import { inputClass, useCanOperate } from './parts';
 import { strings as s } from './strings';
 
-function Field({ label, count, max, hint, children }: { label: string; count?: number; max?: number; hint?: string; children: (props: { id: string; 'aria-describedby'?: string }) => ReactNode }) {
+function Field({ label, count, max, children }: { label: string; count?: number; max?: number; children: (props: { id: string }) => ReactNode }) {
   const id = useId();
   const over = count !== undefined && max !== undefined && count > max;
   return (
     <div className="flex flex-col gap-1">
       <div className="flex items-baseline gap-2">
         <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
-        {count !== undefined && max !== undefined && <span className={`ml-auto text-xs ${over ? 'text-bad' : 'text-dim'}`}>{s.counter(count, max, over)}</span>}
+        {over && <span role="alert" className="ml-auto text-xs text-bad">{s.counter(count, max)}</span>}
       </div>
-      {children({ id, 'aria-describedby': hint ? `${id}-hint` : undefined })}
-      {hint && <p id={`${id}-hint`} className="text-xs text-dim">{hint}</p>}
+      {children({ id })}
     </div>
   );
 }
@@ -41,7 +40,6 @@ function ToolPicker({ value, onChange }: { value: string[]; onChange: (tools: st
   return (
     <fieldset className="flex flex-col gap-2">
       <legend className="mb-1 text-[13px] font-medium">{s.tools}</legend>
-      <p className="text-xs text-dim">{s.toolsHint}</p>
       {tools.isPending && <p role="status" className="text-xs text-muted">{s.toolsLoading}</p>}
       {tools.isError && <p className="text-xs text-muted">{s.toolsFailed(tools.error.message)}</p>}
       {tools.data && (
@@ -98,10 +96,10 @@ function SkillForm({ skill, categories }: { skill?: Skill; categories: string[] 
     <form onSubmit={submit} className="flex flex-col gap-4">
       <Panel>
         <div className="grid gap-x-4 gap-y-3 px-4 py-3.5 sm:grid-cols-2">
-          <Field label={s.name} count={lengthOf(name)} max={limits.name} hint={s.nameHint}>
+          <Field label={s.name} count={lengthOf(name)} max={limits.name}>
             {props => <input {...props} required value={name} onChange={event => setName(event.target.value)} className={inputClass} />}
           </Field>
-          <Field label={s.categoryOptional} count={lengthOf(category)} max={limits.category} hint={s.categoryHint}>
+          <Field label={s.categoryOptional} count={lengthOf(category)} max={limits.category}>
             {props => (
               <>
                 <input {...props} list={categoryList} value={category} onChange={event => setCategory(event.target.value)} className={inputClass} />
@@ -110,7 +108,7 @@ function SkillForm({ skill, categories }: { skill?: Skill; categories: string[] 
             )}
           </Field>
           <div className="sm:col-span-2">
-            <Field label={s.description} count={lengthOf(description)} max={limits.description} hint={s.descriptionHint}>
+            <Field label={s.description} count={lengthOf(description)} max={limits.description}>
               {props => <input {...props} required value={description} onChange={event => setDescription(event.target.value)} className={inputClass} />}
             </Field>
           </div>
@@ -164,7 +162,7 @@ export function SkillEditPage() {
   return (
     <Page>
       {back}
-      <PageHeader title={existing.data ? s.editTitle(existing.data.name) : s.newTitle} description={s.howItWorks} />
+      <PageHeader title={existing.data ? s.editTitle(existing.data.name) : s.newTitle} />
       <SkillForm key={existing.data?.id ?? 'new'} skill={existing.data} categories={categories} />
     </Page>
   );

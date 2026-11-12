@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../lib/session';
@@ -7,6 +8,10 @@ import { useInvestigationSettings, useSaveInvestigationSettings, actionErrorMess
 import { strings } from './strings';
 
 const levels = ['P1', 'P2', 'P3', 'P4'];
+
+function InfoTip({ text }: { text: string }) {
+  return <span title={text} role="img" aria-label={text} className="inline-flex text-dim"><Info size={14} aria-hidden /></span>;
+}
 
 /** Whether an investigation model is set: without one, automatic investigations are skipped and say so on the incident. */
 function ModelStatus() {
@@ -55,13 +60,12 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
       <label className="flex items-start gap-2.5 text-[13px]">
         <input type="checkbox" checked={enabled} disabled={!admin} onChange={event => { setDone(false); setEnabled(event.target.checked); }} className="mt-1" />
         <span>
-          <span className="font-medium">{strings.autoEnabled}</span>
-          <span className="block text-xs text-dim">{strings.autoEnabledHint}</span>
+          <span className="inline-flex items-center gap-1.5 font-medium">{strings.autoEnabled}<InfoTip text={strings.autoEnabledHint} /></span>
         </span>
       </label>
 
       <fieldset className="m-0 flex flex-col gap-1.5 border-0 p-0" disabled={!admin}>
-        <legend className="mb-1 p-0 text-[13px] font-medium">{strings.autoSeverities}</legend>
+        <legend className="mb-1 p-0 text-[13px] font-medium"><span className="inline-flex items-center gap-1.5">{strings.autoSeverities}<InfoTip text={strings.autoSeveritiesHint} /></span></legend>
         <div className="flex flex-wrap gap-4">
           {levels.map(level => (
             <label key={level} className="inline-flex items-center gap-1.5 text-[13px]">
@@ -70,11 +74,10 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
             </label>
           ))}
         </div>
-        <p className="m-0 text-xs text-dim">{strings.autoSeveritiesHint}</p>
       </fieldset>
 
       <div className="flex flex-col gap-1">
-        <label htmlFor="investigate-concurrent" className="text-[13px] font-medium">{strings.autoConcurrent}</label>
+        <label htmlFor="investigate-concurrent" className="inline-flex items-center gap-1.5 text-[13px] font-medium">{strings.autoConcurrent}<InfoTip text={strings.autoConcurrentHint} /></label>
         <input
           id="investigate-concurrent"
           type="number"
@@ -87,7 +90,6 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
           aria-invalid={!validLimit}
           className="h-8 w-24 rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg disabled:opacity-60"
         />
-        <p className="m-0 text-xs text-dim">{strings.autoConcurrentHint}</p>
       </div>
 
       {admin && (
@@ -111,7 +113,6 @@ export function AutoSection() {
     <div className="flex flex-col gap-4">
       <div>
         <h2 className="text-base font-semibold leading-6">{strings.autoTitle}</h2>
-        <p className="mt-0.5 text-[13px] text-muted">{strings.autoIntro}</p>
       </div>
       {me.data && !admin && <p className="m-0 text-[13px] text-muted">{strings.autoAdminOnly}</p>}
       <ModelStatus />

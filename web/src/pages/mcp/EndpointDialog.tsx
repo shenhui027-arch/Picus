@@ -97,7 +97,6 @@ export function EndpointDialog({ admin, onDone }: { admin: boolean; onDone: () =
         {endpoint.isError && <EmptyState tone="bad" title={s.loadFailed} action={<Button onClick={() => void endpoint.refetch()}>{s.retry}</Button>}>{endpoint.error.message}</EmptyState>}
         {endpoint.data && (
           <>
-            <p className="text-[13px] text-muted">{s.endpointIntro}</p>
             <div className="flex items-center gap-2">
               <code aria-label={s.endpointLabel} className="min-w-0 flex-1 break-all rounded-lg border border-line bg-code-bg px-2.5 py-1.5 font-mono text-xs text-code-fg">{endpoint.data.url}</code>
               <CopyButton text={endpoint.data.url} label={s.copyEndpoint} />
@@ -105,7 +104,6 @@ export function EndpointDialog({ admin, onDone }: { admin: boolean; onDone: () =
             <section aria-label={s.auth} className="flex flex-col gap-1">
               <h3 className="text-[13px] font-semibold">{s.auth}</h3>
               <p className="text-[13px] text-muted">{s.authText1}<code className="font-mono text-xs text-fg">{s.authHeader}</code>{s.authText2}</p>
-              {!admin && <p className="text-xs text-dim">{s.tokensByAdmin}</p>}
             </section>
             <section aria-label={s.clientExample} className="flex flex-col gap-1">
               <div className="flex items-center gap-2">

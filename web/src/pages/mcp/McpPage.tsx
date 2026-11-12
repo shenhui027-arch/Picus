@@ -52,7 +52,6 @@ function ToolRow({ serverID, tool, admin }: { serverID: number; tool: McpTool; a
       </div>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
         <span>{s.kindSource(sourceLabel[tool.kind_source])}</span>
-        {write && <span>{s.writeBlocked}</span>}
         {admin && (
           <select
             aria-label={s.kindSelectLabel(tool.name)} value={tool.kind} disabled={update.isPending}
@@ -154,7 +153,6 @@ export function McpPage() {
     <Page>
       <PageHeader
         title={s.title}
-        description={s.description}
         actions={(
           <>
             <Button aria-label={s.viewEndpoint} onClick={() => setShowEndpoint(true)}>{s.viewEndpoint}</Button>
@@ -174,7 +172,7 @@ export function McpPage() {
             title={s.emptyTitle}
             action={admin ? <Button variant="primary" onClick={() => setEditing('new')}>{s.addServer}</Button> : undefined}
           >
-            {s.emptyBody}{admin ? s.emptyAdmin : s.emptyViewer}
+            {admin ? null : s.emptyViewer}
           </EmptyState>
         </div>
       )}

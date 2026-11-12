@@ -85,7 +85,6 @@ export function SkillListPage() {
     <Page>
       <PageHeader
         title={s.title}
-        description={`${s.intro}${s.howItWorks}`}
         actions={canOperate && (
           <>
             <Button aria-label={s.importButton} onClick={() => setImporting(true)}>{s.importButton}</Button>
@@ -133,7 +132,6 @@ export function SkillListPage() {
             </div>
           )}
           <div className="flex flex-wrap items-center gap-3 text-xs text-dim">
-            <span>{s.usesNote}</span>
             <button type="button" aria-label={s.exportCustomLabel} onClick={() => void exportCustom()} className="text-accent-fg hover:underline">{s.exportCustom}</button>
             {exportError && <span role="alert" className="text-bad">{exportError}</span>}
           </div>

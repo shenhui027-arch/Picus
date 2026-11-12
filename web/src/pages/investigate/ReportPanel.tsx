@@ -242,14 +242,10 @@ function NeutralBox({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-/** Says why there is nothing to start from, and where to fix it. */
+/** Where to fix a missing default model; the reason itself is already on screen. */
 function ModelHint({ admin }: { admin: boolean }) {
-  return (
-    <p className="m-0 text-[13px] leading-5 text-muted">
-      {strings.noModel}
-      {admin ? <>{strings.noModelHintAdminBefore}<Link to="/settings/models" className="font-semibold text-accent-fg hover:underline">{strings.modelsLinkLabel}</Link>{strings.noModelHintAdminAfter}</> : strings.noModelHintOther}
-    </p>
-  );
+  if (!admin) return null;
+  return <Link to="/settings/models" className="text-[13px] font-semibold text-accent-fg hover:underline">{strings.modelsLinkLabel}</Link>;
 }
 
 function RunButton({ report, auto, incidentId, canOperate, label, onStarted }: { report: Report | null; auto: AutoState; incidentId: string | number; canOperate: boolean; label: string; onStarted: () => void }) {
@@ -357,8 +353,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         {status === 'skipped' && (
           <>
             <p className="m-0 text-[13px] leading-5 text-muted">{report.reason || strings.skippedFallback}</p>
-            {!auto.model_configured && <ModelHint admin={admin} />}
-            {canOperate && <div className="flex flex-wrap items-center gap-2">{startRun}</div>}
+            {canOperate && <div className="flex flex-wrap items-center gap-3">{!auto.model_configured && <ModelHint admin={admin} />}{startRun}</div>}
           </>
         )}
 
@@ -442,10 +437,10 @@ export function ReportPanel({ incidentId }: { incidentId: string | number }) {
     return (
       <NeutralBox title={strings.reportTitle}>
         <div className="flex flex-col items-start gap-2.5 px-4 py-4">
-          <p className="m-0 text-[13px] leading-5 text-muted">{strings.neverInvestigated}</p>
-          {!auto.model_configured && <ModelHint admin={role === 'admin'} />}
+          <p className="m-0 text-[13px] leading-5 text-muted">{auto.model_configured ? strings.neverInvestigated : strings.noModel}</p>
           {canOperate && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              {!auto.model_configured && <ModelHint admin={role === 'admin'} />}
               <RunButton report={null} auto={auto} incidentId={incidentId} canOperate label={strings.startButton} onStarted={() => setViewId(null)} />
             </div>
           )}

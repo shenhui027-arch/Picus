@@ -114,7 +114,7 @@ export function ServerDialog({ server, stdioAllowed, onDone }: { server?: McpSer
   return (
     <Dialog title={server ? s.dialogEdit(server.name) : s.dialogAdd} onClose={onDone} wide>
       <form onSubmit={submit} className="flex max-h-[calc(100vh-120px)] flex-col gap-3 overflow-y-auto px-4 py-3.5">
-        <Field label={s.name} hint={s.nameHint}>
+        <Field label={s.name}>
           {props => <input {...props} required value={name} onChange={event => setName(event.target.value)} className={inputClass} />}
         </Field>
         <fieldset className="flex flex-col gap-1">
@@ -143,18 +143,18 @@ export function ServerDialog({ server, stdioAllowed, onDone }: { server?: McpSer
           </>
         ) : (
           <>
-            <Field label={s.commandLabel} hint={s.commandHint}>
+            <Field label={s.commandLabel}>
               {props => <input {...props} required autoComplete="off" value={command} onChange={event => setCommand(event.target.value)} className={`${inputClass} font-mono text-xs`} />}
             </Field>
-            <Field label={s.args} hint={s.argsHint}>
+            <Field label={s.args}>
               {props => (
-                <textarea {...props} rows={3} value={args} onChange={event => setArgs(event.target.value)} className="w-full rounded-lg border border-line-strong bg-bg px-2.5 py-1.5 font-mono text-xs text-fg" />
+                <textarea {...props} rows={3} placeholder={s.argsPlaceholder} value={args} onChange={event => setArgs(event.target.value)} className="w-full rounded-lg border border-line-strong bg-bg px-2.5 py-1.5 font-mono text-xs text-fg" />
               )}
             </Field>
             <PairList label={s.env} keyLabel={s.envName} valueLabel={s.envValue} pairs={env} onChange={setEnv} disabled={clear} />
           </>
         )}
-        <p className="text-xs text-dim">{keeps ? s.credentialsKeep : s.credentialsNew}</p>
+        {keeps && <p className="text-xs text-dim">{s.credentialsKeep}</p>}
         {keeps && (
           <label className="inline-flex items-center gap-2 text-[13px]">
             <input type="checkbox" checked={clear} onChange={event => setClear(event.target.checked)} className="accent-accent" />{s.clearCredentials}

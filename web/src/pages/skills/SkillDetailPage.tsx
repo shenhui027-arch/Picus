@@ -34,7 +34,6 @@ function Actions({ skill }: { skill: Skill }) {
 
   return (
     <div className="flex flex-col gap-2">
-      {skill.builtin && <p className="text-[13px] text-muted">{s.builtinNotice}</p>}
       {confirming ? (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13px] text-muted">{s.confirmRemove(skill.name)}</span>
@@ -45,7 +44,7 @@ function Actions({ skill }: { skill: Skill }) {
         <div className="flex flex-wrap gap-2">
           <Button aria-label={skill.enabled ? s.disableLabel : s.enableLabel} disabled={action.isPending} onClick={() => run(skill.enabled ? 'disable' : 'enable')}>{skill.enabled ? s.disable : s.enable}</Button>
           {!skill.builtin && <Button aria-label={s.editLabel} onClick={() => void navigate(`/skills/${skill.id}/edit`)}>{s.edit}</Button>}
-          <Button aria-label={s.copyLabel} disabled={action.isPending} onClick={() => run('copy')}>{s.copy}</Button>
+          <Button aria-label={s.copyLabel} title={skill.builtin ? s.builtinNotice : undefined} disabled={action.isPending} onClick={() => run('copy')}>{s.copy}</Button>
           <Button aria-label={s.exportOneLabel} onClick={() => void exportOne()}>{s.exportOne}</Button>
           {!skill.builtin && <Button aria-label={s.removeLabel} variant="ghost" onClick={() => setConfirming(true)}>{s.remove}</Button>}
         </div>

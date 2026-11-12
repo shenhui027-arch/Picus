@@ -34,18 +34,14 @@ export const strings = {
   neverInvestigated: '这个事件还没有调查过。',
   skippedFallback: '这个事件没有发起自动调查。',
   noModel: '还没有配置事件调查用的默认模型',
-  // The admin hint wraps a link: before + link text + after.
-  noModelHintAdminBefore: '。请先到 ',
-  noModelHintAdminAfter: ' 指定。',
-  noModelHintOther: '。请联系管理员配置。',
-  modelsLinkLabel: '设置 → 模型',
+  modelsLinkLabel: '去设置',
   startButton: '发起调查',
   rerunButton: '重新分析',
   busy: '这个事件已经有一份调查在进行',
 
   // Running
-  queuedNote: '已加入队列，前面的调查结束后会开始。',
-  investigatingNote: '正在取证…调查只读取数据，结束后会给出带依据的结论，或如实说明没查清。',
+  queuedNote: '已排队，前面的调查结束后开始。',
+  investigatingNote: '正在取证…',
 
   // Report body
   rootCause: '根因',
@@ -57,18 +53,18 @@ export const strings = {
   noEvidence: '没有取到任何可用的依据。',
   gapsLead: (n: number) => `还缺 ${n} 项：`,
   suggestedActions: '建议操作',
-  actionsNotice: '这些只是建议，平台不会自动执行；审批与执行功能在后续版本提供。',
+  actionsNotice: '仅为建议，平台不会自动执行。',
   actionReadonly: '只读 · 低风险',
   actionApproval: '写操作 · 需审批',
   actionTicket: '变更 · 走工单',
-  candidateNotice: '由模型生成。它是候选结论，做关键决定前请核对依据。',
+  candidateNotice: '由模型生成，结论需人确认。',
   viewProcess: '查看调查过程',
 
   // Review
   confirmButton: '确认根因',
   rejectButton: '不是这个原因',
-  confirmPrompt: '确认后这份报告会记为人工确认的结论，并写入审计。',
-  rejectPrompt: '标记后这份报告会记为「不是这个原因」，并写入审计。',
+  confirmPrompt: '确认后记为人工确认的结论，并写入审计。',
+  rejectPrompt: '标记后记为「不是这个原因」，并写入审计。',
   confirmSubmit: '确认',
   rejectSubmit: '确认否定',
   cancel: '取消',
@@ -105,10 +101,9 @@ export const strings = {
 
   // Settings section
   autoTitle: '自动调查',
-  autoIntro: '新事件创建时自动发起一次调查。调查只读取数据，产出的是候选结论，需要人确认。',
   autoAdminOnly: '只有管理员可以修改自动调查设置。',
   autoEnabled: '启用自动调查',
-  autoEnabledHint: '关闭后，新事件不会自动调查；仍可在事件页手动发起。',
+  autoEnabledHint: '关闭后新事件不会自动调查，仍可在事件页手动发起。',
   autoSeverities: '按级别开启',
   autoSeveritiesHint: '默认只对 P1、P2 开启。',
   autoConcurrent: '同时进行的调查数上限',
@@ -119,7 +114,7 @@ export const strings = {
   autoLoadFailed: '自动调查设置读取失败',
   autoModelOk: (name: string) => `事件调查的默认模型：${name}`,
   autoModelMissing: '没有配置事件调查的默认模型',
-  autoModelMissingHint: '没有配置时不会发起自动调查，事件页会如实显示原因。',
+  autoModelMissingHint: '未配置时不会发起自动调查。',
   autoModelGo: '去配置模型',
-  autoModelUnknown: '暂时读不到模型配置，无法确认是否已指定默认模型。',
+  autoModelUnknown: '暂时读不到模型配置。',
 };

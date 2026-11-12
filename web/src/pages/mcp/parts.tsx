@@ -4,13 +4,12 @@ import { s } from './strings';
 
 export const inputClass = 'h-8 w-full rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg placeholder:text-dim disabled:opacity-60';
 
-export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: (props: { id: string; 'aria-describedby'?: string }) => ReactNode }) {
+export function Field({ label, children }: { label: string; children: (props: { id: string }) => ReactNode }) {
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
-      {children({ id, 'aria-describedby': hint ? `${id}-hint` : undefined })}
-      {hint && <p id={`${id}-hint`} className="text-xs text-dim">{hint}</p>}
+      {children({ id })}
     </div>
   );
 }
