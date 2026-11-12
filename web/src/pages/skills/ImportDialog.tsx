@@ -5,7 +5,7 @@ import { Dialog } from './parts';
 import { strings as s } from './strings';
 
 /** Reads a skill bundle file, sends it, and lists what happened to each skill. */
-export function ImportDialog({ onDone }: { onDone: () => void }) {
+export function ImportDialog({ open, onDone }: { open: boolean; onDone: () => void }) {
   const importSkills = useImportSkills();
   const [problem, setProblem] = useState('');
   const [results, setResults] = useState<ImportResult[] | null>(null);
@@ -32,8 +32,11 @@ export function ImportDialog({ onDone }: { onDone: () => void }) {
 
   const created = results?.filter(item => item.status === 'created').length ?? 0;
   return (
-    <Dialog title={s.importTitle} onClose={onDone}>
-      <div className="flex flex-col gap-3 px-4 py-3.5">
+    <Dialog
+      open={open} title={s.importTitle} onClose={onDone}
+      footer={<Button className="ml-auto" variant={results ? 'primary' : 'secondary'} onClick={onDone}>{results ? s.done : s.cancel}</Button>}
+    >
+      <div className="flex flex-col gap-3 px-5 py-4">
         <p className="text-[13px] leading-5 text-muted">{s.importHelp}</p>
         <input
           type="file" accept="application/json,.json" aria-label={s.importFileLabel} onChange={event => void choose(event)} disabled={importSkills.isPending}
@@ -56,9 +59,6 @@ export function ImportDialog({ onDone }: { onDone: () => void }) {
             </ul>
           </div>
         )}
-        <div className="flex gap-2">
-          <Button variant={results ? 'primary' : 'secondary'} onClick={onDone}>{results ? s.done : s.cancel}</Button>
-        </div>
       </div>
     </Dialog>
   );

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
 export type Transport = 'http' | 'stdio';
@@ -40,6 +40,8 @@ export interface McpTool {
   kind_source: KindSource;
   enabled: boolean;
   last_called_at: string | null;
+  /** The JSON Schema of the arguments; servers built before it was returned leave it out. */
+  schema?: unknown;
 }
 
 export interface ServerInput {
@@ -84,6 +86,20 @@ export function useServerTools(serverID: number | null) {
     queryFn: () => api<{ items: McpTool[]; total: number }>(`/mcp/servers/${serverID}/tools`),
     enabled: serverID !== null,
     retry: false,
+  });
+}
+
+const toolsQuery = (serverID: number) => ({
+  queryKey: ['mcp', 'tools', serverID],
+  queryFn: () => api<{ items: McpTool[]; total: number }>(`/mcp/servers/${serverID}/tools`),
+  retry: false,
+});
+
+/** How many write tools each listed server has (the list itself only carries the total); shares the drawer's cache. */
+export function useWriteCounts(serverIDs: number[]): Map<number, number> {
+  return useQueries({
+    queries: serverIDs.map(toolsQuery),
+    combine: results => new Map(results.flatMap((result, index) => (result.data ? [[serverIDs[index], result.data.items.filter(tool => tool.kind === 'write').length] as const] : []))),
   });
 }
 

@@ -1,225 +1,183 @@
-import { useState } from 'react';
+import { Pencil, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { useMe } from '../../lib/session';
-import { formatTime, useTimezone } from '../incidents/time';
-import { Button, EmptyState, Page, PageHeader, StatusPill, type Tone } from '../../ui';
-import {
-  useConnectServer, useDeleteServer, useServers, useServerTools, useUpdateTool,
-  type KindSource, type McpServer, type McpTool, type ToolKind,
-} from './api';
+import { formatAgo, formatTime, useTimezone } from '../incidents/time';
+import { Button, EmptyState, StatusPill } from '../../ui';
+import { useKept } from '../../ui/Drawer';
+import { useConnectServer, useDeleteServer, useServers, useWriteCounts, type McpServer } from './api';
 import { EndpointDialog } from './EndpointDialog';
+import { Confirm, IconButton, InfoTip, SkeletonRows, Tag, ease } from './parts';
 import { ServerDialog } from './ServerDialog';
+import { ServerDrawer } from './ServerDrawer';
+import { addressOf, statusOf, transportLabel, type ServerActions } from './server';
 import { s } from './strings';
 
-const transportLabel = { http: s.transportHttp, stdio: s.transportStdio } as const;
-const sourceLabel: Record<KindSource, string> = { annotation: s.sourceAnnotation, manual: s.sourceManual, default: s.sourceDefault };
+/** Columns shared by the header and every row, so they line up. */
+const columns = (admin: boolean) =>
+  `grid items-center gap-x-4 px-4 ${admin
+    ? 'grid-cols-[minmax(180px,1.25fr)_88px_minmax(104px,auto)_minmax(140px,2fr)_92px_104px]'
+    : 'grid-cols-[minmax(180px,1.25fr)_88px_minmax(104px,auto)_minmax(140px,2fr)_92px]'}`;
 
-/** The status never claims more than was observed: a service that was never connected is "未连接", not connected. */
-function statusOf(server: McpServer): { label: string; tone: Tone } {
-  if (!server.enabled) return { label: s.statusDisabled, tone: 'neutral' };
-  if (server.status === 'connected') return { label: s.statusConnected, tone: 'ok' };
-  if (server.status === 'failed') return { label: s.statusFailed, tone: 'bad' };
-  return { label: s.statusUnknown, tone: 'warn' };
-}
-
-const addressOf = (server: McpServer) => (server.transport === 'http' ? server.url : [server.command, ...server.args].join(' '));
-
-function ToolRow({ serverID, tool, admin }: { serverID: number; tool: McpTool; admin: boolean }) {
-  const update = useUpdateTool(serverID, tool.id);
-  const [confirming, setConfirming] = useState(false);
-  const write = tool.kind === 'write';
-
-  function setKind(kind: ToolKind) {
-    // Marking a write tool read-only lets the agent call it directly, so it needs a deliberate second step.
-    if (write && kind === 'read') setConfirming(true);
-    else update.mutate({ enabled: tool.enabled, kind });
-  }
-
+function ServerRow({ server, admin, writes, selected, actions, onOpen }: {
+  server: McpServer; admin: boolean; writes: number | undefined; selected: boolean; actions: ServerActions; onOpen: () => void;
+}) {
+  const timezone = useTimezone();
+  const status = statusOf(server);
+  const busy = actions.testing(server);
   return (
-    <li className={`flex flex-col gap-1 border-t border-panel-2 py-2 ${write ? 'opacity-70' : ''}`}>
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1">
-          <span className="block break-all font-mono text-xs font-medium leading-[18px]">{tool.name}</span>
-          <span title={tool.description} className="line-clamp-2 text-xs leading-[18px] text-muted">{tool.description || s.noDescription}</span>
+    <li
+      className={`group relative ${columns(admin)} h-[52px] border-t border-panel-2 text-[13px] transition-colors ${ease} first:border-t-0
+        ${selected ? 'bg-selected' : 'hover:bg-panel-2/50'}`}
+    >
+      <span aria-hidden className={`absolute inset-y-0 left-0 w-[3px] bg-accent-fg transition-opacity ${ease} ${selected ? 'opacity-100' : 'opacity-0'}`} />
+      <span className="flex min-w-0 items-center gap-2">
+        {/* The name is the row's click target, stretched over the whole row; the action buttons sit above it. */}
+        <button
+          type="button" onClick={onOpen} aria-label={s.openServer(server.name)}
+          className="min-w-0 truncate text-left font-medium after:absolute after:inset-0 after:content-[''] focus-visible:outline-none focus-visible:after:rounded-[9px] focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-accent-fg"
+        >
+          {server.name}
+        </button>
+        <Tag>{transportLabel[server.transport]}</Tag>
+      </span>
+      <span title={server.status === 'failed' ? server.last_error : undefined}><StatusPill tone={status.tone}>{status.label}</StatusPill></span>
+      <span className="flex items-center gap-1.5 whitespace-nowrap tabular-nums text-muted">
+        {s.toolCount(server.tool_count)}
+        {!!writes && <Tag tone="warn" title={s.writeCountLabel(writes)}>{s.writeCount(writes)}</Tag>}
+      </span>
+      <span className="truncate font-mono text-xs text-dim" title={addressOf(server)}>{addressOf(server) || s.dash}</span>
+      <span className="whitespace-nowrap tabular-nums text-muted" title={server.last_called_at ? formatTime(server.last_called_at, timezone) : undefined}>
+        {server.last_called_at ? formatAgo(server.last_called_at) : <span className="text-dim">{s.neverCalled}</span>}
+      </span>
+      {admin && (
+        <span className="relative z-10 flex items-center justify-end gap-0.5">
+          <IconButton label={s.testLabel(server.name)} disabled={busy} onClick={() => actions.test(server)}>
+            <RefreshCw size={15} aria-hidden className={busy ? 'animate-spin motion-reduce:animate-none' : ''} />
+          </IconButton>
+          <IconButton label={s.editLabel(server.name)} onClick={() => actions.edit(server)}><Pencil size={15} aria-hidden /></IconButton>
+          <IconButton label={s.removeLabel(server.name)} onClick={() => actions.remove(server)} className="hover:text-bad"><Trash2 size={15} aria-hidden /></IconButton>
         </span>
-        <StatusPill tone={write ? 'warn' : 'ok'}>{write ? s.kindWrite : s.kindRead}</StatusPill>
-        <label className="flex items-center gap-1.5 text-xs text-muted" title={write ? s.writeBlocked : undefined}>
-          <input
-            type="checkbox" checked={tool.enabled} disabled={!admin || write || update.isPending} aria-label={s.enableTool(tool.name)}
-            onChange={event => update.mutate({ enabled: event.target.checked, kind: tool.kind })} className="size-4 accent-accent"
-          />
-          {s.enable}
-        </label>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-dim">
-        <span>{s.kindSource(sourceLabel[tool.kind_source])}</span>
-        {admin && (
-          <select
-            aria-label={s.kindSelectLabel(tool.name)} value={tool.kind} disabled={update.isPending}
-            onChange={event => setKind(event.target.value as ToolKind)}
-            className="h-6 rounded border border-line-strong bg-bg px-1 text-xs text-fg"
-          >
-            <option value="read">{s.markRead}</option>
-            <option value="write">{s.markWrite}</option>
-          </select>
-        )}
-      </div>
-      {confirming && (
-        <div role="alertdialog" aria-label={s.confirmReadLabel(tool.name)} className="flex flex-wrap items-center gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2">
-          <span className="min-w-0 flex-1 text-xs leading-5">{s.confirmReadText}</span>
-          <Button size="sm" disabled={update.isPending} onClick={() => update.mutate({ enabled: tool.enabled, kind: 'read' }, { onSuccess: () => setConfirming(false) })}>{s.confirmRead}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>{s.cancel}</Button>
-        </div>
       )}
-      {update.isError && <p role="alert" className="text-xs text-bad">{update.error.message}</p>}
     </li>
   );
 }
-
-function DetailPanel({ server, admin, onEdit }: { server: McpServer; admin: boolean; onEdit: (server: McpServer) => void }) {
-  const timezone = useTimezone();
-  const tools = useServerTools(server.id);
-  const connect = useConnectServer();
-  const remove = useDeleteServer(server.id);
-  const [confirming, setConfirming] = useState(false);
-  const status = statusOf(server);
-
-  return (
-    <aside aria-label={s.detailLabel(server.name)} className="flex min-w-0 flex-col gap-3 rounded-[10px] border border-line bg-panel p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="min-w-0 flex-1 break-all text-base font-semibold leading-6">{server.name}</h2>
-        {admin && !confirming && (
-          <>
-            <Button size="sm" aria-label={s.reconnectLabel(server.name)} disabled={connect.isPending} onClick={() => connect.mutate(server.id)}>{connect.isPending ? s.reconnecting : s.reconnect}</Button>
-            <Button size="sm" aria-label={s.editLabel(server.name)} onClick={() => onEdit(server)}>{s.edit}</Button>
-            <Button size="sm" variant="ghost" aria-label={s.removeLabel(server.name)} onClick={() => setConfirming(true)}>{s.remove}</Button>
-          </>
-        )}
-      </div>
-      {confirming && (
-        <div role="alertdialog" aria-label={s.confirmRemoveLabel(server.name)} className="flex flex-wrap items-center gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2">
-          <span className="min-w-0 flex-1 text-xs leading-5 text-bad-text">{s.confirmRemoveText}</span>
-          <Button size="sm" variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{s.confirmRemove}</Button>
-          <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>{s.cancel}</Button>
-        </div>
-      )}
-      {remove.isError && <p role="alert" className="text-xs text-bad">{remove.error.message}</p>}
-      <div role="status" className="text-xs">
-        {connect.isError && <p className="text-bad">{s.reconnectFailed(connect.error.message)}</p>}
-      </div>
-      <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
-        <dt className="text-muted">{server.transport === 'http' ? s.address : s.command}</dt>
-        <dd className="m-0 break-all font-mono text-xs leading-5">{addressOf(server) || s.noAddress}</dd>
-        <dt className="text-muted">{s.credentials}</dt>
-        <dd className="m-0">{server.has_credentials ? s.credentialsSaved : s.credentialsNone}</dd>
-        <dt className="text-muted">{s.status}</dt>
-        <dd className="m-0 flex flex-col gap-1">
-          <span><StatusPill tone={status.tone}>{status.label}</StatusPill></span>
-          {server.status === 'failed' && server.last_error && <span className="break-words text-xs text-bad-text">{s.failureReason(server.last_error)}</span>}
-          {server.status === 'unknown' && server.enabled && <span className="text-xs text-dim">{s.neverConnected}</span>}
-        </dd>
-        <dt className="text-muted">{s.lastChecked}</dt>
-        <dd className="m-0 tabular-nums">{server.last_checked_at ? formatTime(server.last_checked_at, timezone) : s.neverChecked}</dd>
-      </dl>
-      <h3 className="mt-1 border-t border-panel-2 pt-3 text-[13px] font-semibold">{s.toolsHeading(tools.data ? tools.data.total : server.tool_count)}</h3>
-      {tools.isPending && <EmptyState title={s.loadingTools} />}
-      {tools.isError && <EmptyState tone="bad" title={s.toolsFailed} action={<Button onClick={() => void tools.refetch()}>{s.retry}</Button>}>{tools.error.message}</EmptyState>}
-      {tools.data && tools.data.total === 0 && <p className="text-[13px] text-muted">{admin ? s.noToolsAdmin : s.noToolsViewer}</p>}
-      {tools.data && tools.data.total > 0 && (
-        <ul className="m-0 flex list-none flex-col p-0">
-          {tools.data.items.map(tool => <ToolRow key={tool.id} serverID={server.id} tool={tool} admin={admin} />)}
-        </ul>
-      )}
-      <p className="text-xs leading-[18px] text-dim">{s.toolsFooter}</p>
-    </aside>
-  );
-}
-
-const th = 'px-2 py-2.5 font-medium first:pl-4 last:pr-4';
-const td = 'px-2 py-2.5 first:pl-4 last:pr-4';
 
 /** MCP: external services whose read-only tools the assistant and investigations can call, and this platform's own MCP address. */
 export function McpPage() {
   const me = useMe();
   const servers = useServers();
-  const timezone = useTimezone();
   const admin = me.data?.role === 'admin';
-  const [selected, setSelected] = useState<number | null>(null);
-  const [editing, setEditing] = useState<McpServer | 'new' | null>(null);
-  const [showEndpoint, setShowEndpoint] = useState(false);
-  const items = servers.data?.items ?? [];
-  const current = items.find(server => server.id === selected) ?? items[0];
+  const connect = useConnectServer();
+  const [query, setQuery] = useState('');
+  const [openID, setOpenID] = useState<number | null>(null);
+  // Each open of a dialog is a fresh instance (a new key), so its form starts empty; closing keeps it until it has animated out.
+  const [editing, setEditing] = useState<{ server?: McpServer; key: number } | null>(null);
+  const [removing, setRemoving] = useState<McpServer | null>(null);
+  const [endpoint, setEndpoint] = useState<{ key: number; open: boolean } | null>(null);
+  const [testError, setTestError] = useState<{ id: number; message: string } | null>(null);
+
+  const items = useMemo(() => servers.data?.items ?? [], [servers.data]);
+  const writes = useWriteCounts(useMemo(() => items.map(server => server.id), [items]));
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? items.filter(server => [server.name, addressOf(server)].some(text => text.toLowerCase().includes(needle))) : items;
+  const open = items.find(server => server.id === openID);
+  const keptOpen = useKept(open);
+  const keptEditing = useKept(editing);
+  const keptRemoving = useKept(removing);
+
+  const actions: ServerActions = {
+    test: server => {
+      setTestError(null);
+      connect.mutate(server.id, { onError: error => setTestError({ id: server.id, message: error.message }) });
+    },
+    testing: server => connect.isPending && connect.variables === server.id,
+    edit: server => setEditing({ server, key: Date.now() }),
+    remove: server => setRemoving(server),
+  };
 
   return (
-    <Page>
-      <PageHeader
-        title={s.title}
-        actions={(
-          <>
-            <Button aria-label={s.viewEndpoint} onClick={() => setShowEndpoint(true)}>{s.viewEndpoint}</Button>
-            {admin && <Button variant="primary" aria-label={s.addServer} onClick={() => setEditing('new')}>{s.addServer}</Button>}
-          </>
-        )}
-      />
-      {servers.isPending && <div className="rounded-[10px] border border-line bg-panel"><EmptyState title={s.loadingServers} /></div>}
-      {servers.isError && (
-        <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState tone="bad" title={s.serversFailed} action={<Button onClick={() => void servers.refetch()}>{s.retry}</Button>}>{servers.error.message}</EmptyState>
+    <div className="flex flex-col gap-4 px-7 py-5">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <h1 className="text-xl font-semibold leading-7">{s.title}</h1>
+          <InfoTip label={s.aboutLabel}>{s.about}</InfoTip>
+        </div>
+        <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{s.viewEndpoint}</Button>
+        {admin && <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{s.addServer}</Button>}
+      </header>
+
+      {items.length > 0 && (
+        <div className="flex items-center gap-3">
+          <label className={`flex h-8 w-[280px] max-w-full items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5 transition-[border-color] ${ease} focus-within:border-accent-fg/60`}>
+            <Search size={14} aria-hidden className="shrink-0 text-dim" />
+            <span className="sr-only">{s.searchLabel}</span>
+            <input
+              type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={s.searchPlaceholder}
+              className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim"
+            />
+          </label>
+          <span className="text-xs tabular-nums text-dim">{s.total(needle ? shown.length : items.length)}</span>
         </div>
       )}
-      {servers.data && servers.data.total === 0 && (
-        <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState
-            title={s.emptyTitle}
-            action={admin ? <Button variant="primary" onClick={() => setEditing('new')}>{s.addServer}</Button> : undefined}
-          >
+
+      <section aria-label={s.serverList} className="overflow-hidden rounded-[10px] border border-line bg-panel">
+        {servers.isPending && <SkeletonRows rows={3} />}
+        {servers.isError && (
+          <EmptyState tone="bad" title={s.serversFailed} action={<Button size="sm" onClick={() => void servers.refetch()}>{s.retry}</Button>}>{servers.error.message}</EmptyState>
+        )}
+        {servers.data && items.length === 0 && (
+          <EmptyState title={s.emptyTitle} action={admin ? <Button size="sm" onClick={() => setEditing({ key: Date.now() })}>{s.addServer}</Button> : undefined}>
             {admin ? null : s.emptyViewer}
           </EmptyState>
-        </div>
-      )}
-      {servers.data && servers.data.total > 0 && current && (
-        <div className="flex flex-wrap items-start gap-4">
-          <section aria-label={s.serverList} className="min-w-0 flex-[999_1_560px] overflow-x-auto rounded-[10px] border border-line bg-panel">
-            <table className="w-full min-w-[680px] border-collapse text-left text-[13px] leading-5">
-              <thead className="text-xs text-dim">
-                <tr><th className={th}>{s.colService}</th><th className={th}>{s.colTransport}</th><th className={th}>{s.colStatus}</th><th className={`${th} text-right`}>{s.colTools}</th><th className={th}>{s.colLastCall}</th></tr>
-              </thead>
-              <tbody>
-                {items.map(server => {
-                  const status = statusOf(server);
-                  const active = server.id === current.id;
-                  return (
-                    <tr
-                      key={server.id} tabIndex={0} aria-selected={active} aria-label={s.selectServer(server.name)}
-                      onClick={() => setSelected(server.id)}
-                      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); setSelected(server.id); } }}
-                      className={`cursor-pointer border-t border-panel-2 ${active ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : 'hover:bg-panel-2'}`}
-                    >
-                      <td className={td}>
-                        <span className="block font-semibold">{server.name}</span>
-                        <span className="block break-all font-mono text-xs leading-[18px] text-muted">{addressOf(server)}</span>
-                      </td>
-                      <td className={`${td} text-muted`}>{transportLabel[server.transport]}</td>
-                      <td className={td}><StatusPill tone={status.tone}>{status.label}</StatusPill></td>
-                      <td className={`${td} text-right tabular-nums`}>{server.tool_count}</td>
-                      <td className={`${td} whitespace-nowrap text-muted`}>{server.last_called_at ? formatTime(server.last_called_at, timezone) : s.neverCalled}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </section>
-          <div className="min-w-0 flex-[1_1_360px]">
-            <DetailPanel key={current.id} server={current} admin={admin} onEdit={setEditing} />
+        )}
+        {items.length > 0 && (
+          <div className="overflow-x-auto">
+            <div className="min-w-[760px]">
+              <div aria-hidden className={`${columns(admin)} h-9 border-b border-panel-2 text-xs text-dim`}>
+                <span>{s.colService}</span><span>{s.colStatus}</span><span>{s.colTools}</span><span>{s.colAddress}</span><span>{s.colLastCall}</span>
+                {admin && <span />}
+              </div>
+              {shown.length === 0 ? (
+                <EmptyState title={s.noMatch} action={<Button size="sm" onClick={() => setQuery('')}>{s.clearSearch}</Button>} />
+              ) : (
+                <ul className="m-0 list-none p-0">
+                  {shown.map(server => (
+                    <ServerRow
+                      key={server.id} server={server} admin={admin} writes={writes.get(server.id)} selected={server.id === openID}
+                      actions={actions} onOpen={() => setOpenID(server.id)}
+                    />
+                  ))}
+                </ul>
+              )}
+            </div>
           </div>
-        </div>
-      )}
-      {editing && (
+        )}
+      </section>
+      {testError && !open && <p role="alert" className="text-[13px] text-bad">{s.testFailed(testError.message)}</p>}
+
+      <ServerDrawer
+        open={!!open} server={open ?? keptOpen} admin={admin} actions={actions} onClose={() => setOpenID(null)}
+        testError={testError && testError.id === (open ?? keptOpen)?.id ? testError.message : ''}
+      />
+      {keptEditing && (
         <ServerDialog
-          key={editing === 'new' ? 'new' : editing.id} server={editing === 'new' ? undefined : editing}
+          key={keptEditing.key} open={!!editing} server={keptEditing.server}
           stdioAllowed={servers.data?.stdio_allowed ?? false} onDone={() => setEditing(null)}
         />
       )}
-      {showEndpoint && <EndpointDialog admin={admin} onDone={() => setShowEndpoint(false)} />}
-    </Page>
+      {keptRemoving && <RemoveServer key={keptRemoving.id} server={keptRemoving} open={!!removing} onClose={() => setRemoving(null)} onRemoved={() => { if (openID === keptRemoving.id) setOpenID(null); }} />}
+      {endpoint && <EndpointDialog key={endpoint.key} open={endpoint.open} admin={admin} onDone={() => setEndpoint({ ...endpoint, open: false })} />}
+    </div>
+  );
+}
+
+function RemoveServer({ server, open, onClose, onRemoved }: { server: McpServer; open: boolean; onClose: () => void; onRemoved: () => void }) {
+  const remove = useDeleteServer(server.id);
+  return (
+    <Confirm
+      open={open} danger title={s.removeTitle(server.name)} text={s.removeText} confirmLabel={s.confirmRemove} pending={remove.isPending}
+      error={remove.isError ? remove.error.message : undefined} onClose={onClose}
+      onConfirm={() => remove.mutate(undefined, { onSuccess: () => { onRemoved(); onClose(); } })}
+    />
   );
 }

@@ -49,6 +49,8 @@ type Tool struct {
 	KindSource   string     `json:"kind_source"`
 	Enabled      bool       `json:"enabled"`
 	LastCalledAt *time.Time `json:"last_called_at"`
+	// Schema is the JSON Schema of the tool's arguments, as the server declared it.
+	Schema json.RawMessage `json:"schema"`
 }
 
 const (
@@ -423,7 +425,7 @@ func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	rows, err := m.pool.Query(r.Context(),
-		`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at
+		`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at, input_schema
 		   FROM mcp_tools WHERE server_id = $1 ORDER BY id`, id)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -489,7 +491,7 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 	if err == nil {
 		var rows pgx.Rows
 		if rows, err = m.pool.Query(r.Context(),
-			`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at FROM mcp_tools WHERE id = $1`, toolID); err == nil {
+			`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at, input_schema FROM mcp_tools WHERE id = $1`, toolID); err == nil {
 			t, err = pgx.CollectOneRow(rows, pgx.RowToStructByPos[Tool])
 		}
 	}

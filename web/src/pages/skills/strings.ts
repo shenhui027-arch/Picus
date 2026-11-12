@@ -22,6 +22,7 @@ export const strings = {
   chipCustom: (n: number) => `自建 ${n}`,
   sortByUses: '按使用次数排序',
   noMatchTitle: '没有符合条件的技能',
+  clearFilters: '清除筛选',
   noMatchBody: '换个关键词，或点「全部」清除筛选。',
   exportCustom: '导出全部自建',
   exportCustomLabel: '导出全部自建技能',
@@ -33,6 +34,13 @@ export const strings = {
   disabled: '已停用',
 
   // Detail
+  close: '关闭',
+  moreTools: (n: number) => `+${n}`,
+  moreToolsLabel: (names: string[]) => names.join('、'),
+  removeTitle: (name: string) => `删除「${name}」？`,
+  removeText: '删除后不能恢复。',
+  enabledLabel: (name: string) => `启用技能 ${name}`,
+  copied: (name: string) => `已复制为自建：${name}`,
   backToList: '← 返回技能列表',
   backToListLabel: '返回技能列表',
   loadingOne: '正在载入技能',
@@ -44,6 +52,7 @@ export const strings = {
   uses: '使用次数',
   lastUsed: '最近使用',
   neverUsed: '还没有被使用过',
+  neverUsedShort: '没有',
   suggestedTools: '建议工具',
   body: '正文',
   noBody: '这个技能没有正文。',
@@ -56,6 +65,7 @@ export const strings = {
   editLabel: '编辑技能',
   copy: '复制为自建',
   copyLabel: '复制为自建技能',
+  copyBuiltinLabel: '复制为自建技能（内置技能不能直接修改）',
   exportOne: '导出',
   exportOneLabel: '导出这个技能',
   remove: '删除',
@@ -86,7 +96,14 @@ export const strings = {
   typeToolPlaceholder: '手填工具名，例如 query_promql',
   addToolLabel: '添加工具名',
   addTool: '添加',
-  instructions: '正文（Markdown）',
+  instructions: '正文',
+  tabEdit: '编辑',
+  tabPreview: '预览',
+  markdownHint: 'Markdown',
+  discardTitle: '放弃未保存的修改？',
+  discardText: '关闭后这次的修改不会保存。',
+  discard: '放弃修改',
+  keepEditing: '继续编辑',
   instructionsPlaceholder: `## 适用场景
 什么现象、什么告警时用这个技能。
 
@@ -100,7 +117,7 @@ export const strings = {
 ## 需要人来做的后续
 智能体不会改动环境；需要人来执行的操作写在这里。`,
   preview: '预览',
-  previewEmpty: '左边写正文，这里实时预览。',
+  previewEmpty: '还没有正文。',
   tooLong: '有内容超出了字数限制，缩短后才能保存。',
   save: '保存',
   saveLabel: '保存技能',
