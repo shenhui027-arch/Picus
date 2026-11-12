@@ -19,11 +19,28 @@ COPY server/ ./
 COPY --from=web /src/web/dist ./internal/web/dist
 # timetzdata embeds the time zone database, so the runtime image needs no tzdata package.
 RUN CGO_ENABLED=0 go build -trimpath -tags timetzdata -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
+# The Edge agent for managed machines, served by the platform for download and packaged as the edge image below.
+RUN for arch in amd64 arm64; do \
+      CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/edge/picus-edge-linux-$arch ./cmd/picus-edge || exit 1; \
+    done
+
+# Edge agent image (compose profile "demo"): a stand-in managed machine.
+FROM alpine:3.21 AS edge
+ARG TARGETARCH
+COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=server /out/edge/picus-edge-linux-${TARGETARCH} /usr/local/bin/picus-edge
+RUN adduser -D -u 10002 picus-edge && mkdir -m 0700 /var/lib/picus-edge && chown picus-edge /var/lib/picus-edge
+USER picus-edge
+VOLUME /var/lib/picus-edge
+ENTRYPOINT ["picus-edge"]
+CMD ["run"]
 
 FROM alpine:3.21
 RUN adduser -D -u 10001 picus && mkdir /data && chown picus /data
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
+# The server hands these out as the install package for managed machines.
+COPY --from=server /out/edge/ /usr/local/share/picus/edge/
 USER picus
 VOLUME /data
 EXPOSE 8080
