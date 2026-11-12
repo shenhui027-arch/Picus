@@ -80,11 +80,11 @@ func TestTraceStaleness(t *testing.T) {
 }
 
 func TestWithDownstream(t *testing.T) {
-	down := []dependency{{"b-api", "down"}, {"a-api", "down"}, {"c", "degraded"}}
+	down := []dependency{{Name: "b-api", Status: "down"}, {Name: "a-api", Status: "down"}, {Name: "c", Status: "degraded"}}
 	if s, r := withDownstream("ok", "", down); s != "degraded" || r != "下游 b-api、a-api 故障" {
 		t.Errorf("ok with down callee: %s %q", s, r)
 	}
-	if s, r := withDownstream("ok", "", []dependency{{"x", "degraded"}, {"y", "ok"}, {"z", "unknown"}, {"w", "idle"}}); s != "ok" || r != "" {
+	if s, r := withDownstream("ok", "", []dependency{{Name: "x", Status: "degraded"}, {Name: "y", Status: "ok"}, {Name: "z", Status: "unknown"}, {Name: "w", Status: "idle"}}); s != "ok" || r != "" {
 		t.Errorf("callees that are not down must not degrade: %s %q", s, r)
 	}
 	for _, status := range []string{"idle", "down", "degraded", "unknown"} {
@@ -138,28 +138,44 @@ type promOptions struct {
 	traceMetrics bool
 	// lastSample is the value of the newest-sample timestamp query (Unix seconds); 0 means no result.
 	lastSample float64
+	// staleService, when set, is the one service whose newest sample is ten minutes old.
+	staleService string
 }
 
 // fresh is a newest sample 20 seconds before the requested end.
 var fresh = promOptions{traceMetrics: true, lastSample: 1790003580}
 
+func promVector(samples ...string) string {
+	return `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
+}
+
+func promSample(value float64, labels ...string) string {
+	var pairs []string
+	for i := 0; i < len(labels); i += 2 {
+		pairs = append(pairs, fmt.Sprintf("%q:%q", labels[i], labels[i+1]))
+	}
+	return fmt.Sprintf(`{"metric":{%s},"value":[1790003600,"%s"]}`, strings.Join(pairs, ","), fmt.Sprint(value))
+}
+
 // promFixture answers the queries of /services by their shape.
 func promFixture(opts promOptions) http.Handler {
-	vector := func(samples ...string) string {
-		return `{"status":"success","data":{"resultType":"vector","result":[` + strings.Join(samples, ",") + `]}}`
-	}
+	vector := promVector
 	sample := func(value float64, labels ...string) string {
-		var pairs []string
-		for i := 0; i < len(labels); i += 2 {
-			pairs = append(pairs, fmt.Sprintf("%q:%q", labels[i], labels[i+1]))
+		if len(labels) == 2 && labels[0] == "service" {
+			switch labels[1] {
+			case "shop-web", "order-api":
+				labels = append(labels, "service_namespace", "电商", "deployment_environment", "demo")
+			case "pay-api":
+				labels = append(labels, "service_namespace", "电商", "deployment_environment", "prod")
+			}
 		}
-		return fmt.Sprintf(`{"metric":{%s},"value":[1790003600,"%s"]}`, strings.Join(pairs, ","), fmt.Sprint(value))
+		return promSample(value, labels...)
 	}
 	matrix := func(service string, points ...string) string {
 		if service == "" {
 			return `{"status":"success","data":{"resultType":"matrix","result":[]}}`
 		}
-		return fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"service":%q},"values":[%s]}]}}`, service, strings.Join(points, ","))
+		return fmt.Sprintf(`{"status":"success","data":{"resultType":"matrix","result":[{"metric":{"service":%q,"service_namespace":"电商","deployment_environment":"demo"},"values":[%s]}]}}`, service, strings.Join(points, ","))
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = r.ParseForm()
@@ -180,24 +196,28 @@ func promFixture(opts promOptions) http.Handler {
 			body = vector(sample(1, "job", "node"), sample(0, "job", "legacy"), sample(1, "job", "shop-web"))
 		case !opts.traceMetrics:
 			body = vector()
-		case strings.HasPrefix(q, "max(timestamp(traces_spanmetrics_calls_total{"):
+		case strings.HasPrefix(q, "max by (service, service_namespace, deployment_environment) (timestamp("):
 			if opts.lastSample == 0 {
 				body = vector()
 			} else {
-				body = vector(sample(opts.lastSample))
+				var samples []string
+				for _, name := range []string{"shop-web", "order-api", "pay-api", "idle-svc"} {
+					at := opts.lastSample
+					if name == opts.staleService {
+						at = 1790003000
+					}
+					samples = append(samples, sample(at, "service", name))
+				}
+				body = vector(samples...)
 			}
 		case strings.HasPrefix(q, "group by (service, service_namespace, deployment_environment)"):
-			body = vector(sample(1, "service", "shop-web", "service_namespace", "电商", "deployment_environment", "demo"),
-				sample(1, "service", "order-api", "service_namespace", "电商"),
-				sample(1, "service", "order-api", "service_namespace", "电商", "deployment_environment", "staging"),
-				sample(1, "service", "order-api", "service_namespace", "电商", "deployment_environment", "demo"),
-				sample(1, "service", "pay-api", "service_namespace", "电商", "deployment_environment", "prod"),
-				sample(1, "service", "idle-svc", "service_namespace", ""))
+			body = vector(sample(1, "service", "shop-web"), sample(1, "service", "order-api"),
+				sample(1, "service", "pay-api"), sample(1, "service", "idle-svc"))
 		case strings.HasPrefix(q, "histogram_quantile"):
 			// idle-svc's buckets still carry an old value; with no requests it must not show.
 			body = vector(sample(0.5, "service", "shop-web"), sample(4.2, "service", "order-api"), sample(0.3, "service", "pay-api"),
 				sample(0.7, "service", "idle-svc"))
-		case strings.HasPrefix(q, "count by (service)"):
+		case strings.HasPrefix(q, "count by (service, service_namespace, deployment_environment)"):
 			body = vector(sample(2, "service", "order-api"))
 		case strings.Contains(q, "traces_service_graph_request_failed_total"):
 			body = vector(sample(5, "client", "shop-web", "server", "order-api"), sample(2, "client", "order-api", "server", "mysql-orders"))
@@ -208,7 +228,8 @@ func promFixture(opts promOptions) http.Handler {
 		case strings.Contains(q, "STATUS_CODE_ERROR"):
 			body = vector(sample(2.5, "service", "order-api"), sample(0.1, "service", "pay-api"))
 		default:
-			body = vector(sample(10, "service", "shop-web"), sample(20, "service", "order-api"), sample(5, "service", "pay-api"))
+			body = vector(sample(10, "service", "shop-web"), sample(20, "service", "order-api"), sample(5, "service", "pay-api"),
+				sample(0, "service", "idle-svc"))
 		}
 		_, _ = w.Write([]byte(body))
 	})
@@ -315,7 +336,7 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 		t.Errorf("order-api = %+v", order)
 	}
 	// The callee is not a listed service: 2 failed of 20 is a 10% failure ratio.
-	if fmt.Sprint(order.Dependencies) != fmt.Sprint([]dependency{{"mysql-orders", "down"}}) {
+	if fmt.Sprint(order.Dependencies) != fmt.Sprint([]dependency{{Name: "mysql-orders", Status: "down"}}) {
 		t.Errorf("order-api deps = %v", order.Dependencies)
 	}
 	pay := byName["pay-api"]
@@ -330,7 +351,8 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	if shop.Reason != "下游 order-api 故障" || *shop.ErrorRate != 0 {
 		t.Errorf("shop-web = %+v", shop)
 	}
-	wantDeps := []dependency{{"idle-svc", "idle"}, {"mysql-orders", "ok"}, {"order-api", "down"}, {"redis-cache", "unknown"}}
+	wantDeps := []dependency{{Name: "idle-svc", Status: "idle"}, {Name: "mysql-orders", Status: "ok"},
+		{Name: "order-api", Namespace: "电商", Environment: "demo", Status: "down"}, {Name: "redis-cache", Status: "unknown"}}
 	if fmt.Sprint(shop.Dependencies) != fmt.Sprint(wantDeps) {
 		t.Errorf("shop-web deps = %v", shop.Dependencies)
 	}
@@ -359,8 +381,8 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 		t.Error("unknown_service must not be listed")
 	}
 
-	// Traced services take it from the span metrics label (first non-empty value in lexical
-	// order); log-only ones from Loki's demo streams; scrape-only ones have none.
+	// Traced services retain their span metrics identity; log-only ones use Loki's demo
+	// streams, while scrape-only ones have no environment.
 	for name, want := range map[string]string{"shop-web": "demo", "order-api": "demo", "pay-api": "prod", "idle-svc": "",
 		"demo-worker": "demo", "cron-runner": "", "node": "", "legacy": ""} {
 		if got := env(byName[name]); got != want {
@@ -400,7 +422,7 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 				if item.Source != "traces" {
 					continue
 				}
-				if item.Reason != "调用链指标已停止更新" || item.RPS != nil || item.ErrorRate != nil || item.P99 != nil || item.Instances != nil {
+				if item.Reason != "调用链指标缺失或已停止更新" || item.RPS != nil || item.ErrorRate != nil || item.P99 != nil || item.Instances != nil {
 					t.Errorf("%s = %+v", item.Name, item)
 				}
 				for _, dep := range item.Dependencies {
@@ -422,6 +444,102 @@ func TestServicesWithStaleTraceMetricsAreUnknown(t *testing.T) {
 				t.Errorf("untraced services must not change: %+v %+v", legacy, cron)
 			}
 		})
+	}
+}
+
+// One service that stopped reporting is unknown, not idle with 0 requests, and the others keep
+// their numbers.
+func TestOneStaleServiceIsUnknown(t *testing.T) {
+	prom := httptest.NewServer(promFixture(promOptions{traceMetrics: true, lastSample: fresh.lastSample, staleService: "order-api"}))
+	defer prom.Close()
+	loki := lokiFixture(200, demoLabelValues)
+	defer loki.Close()
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	if len(out.Warnings) != 0 {
+		t.Errorf("one stale service is not an outage of all trace metrics: %v", out.Warnings)
+	}
+	byName := out.byName()
+	if stale := byName["order-api"]; stale.Status != "unknown" || stale.RPS != nil || stale.ErrorRate != nil || stale.P99 != nil || stale.Instances != nil {
+		t.Errorf("stale service = %+v", stale)
+	}
+	if pay := byName["pay-api"]; pay.Status != "degraded" || pay.RPS == nil || *pay.RPS != 5 {
+		t.Errorf("fresh service = %+v", pay)
+	}
+}
+
+// sameNameFixture is a fake Prometheus with a service "api" in two environments, both called by gateway.
+func sameNameFixture() http.Handler {
+	type id struct{ environment, name string }
+	prod, staging, gateway := id{"prod", "api"}, id{"staging", "api"}, id{"prod", "gateway"}
+	sample := func(value float64, s id) string {
+		return promSample(value, "service", s.name, "service_namespace", "shop", "deployment_environment", s.environment)
+	}
+	call := func(value float64, server id) string {
+		return promSample(value, "client", "gateway", "client_service_namespace", "shop", "client_deployment_environment", "prod",
+			"server", server.name, "server_service_namespace", "shop", "server_deployment_environment", server.environment)
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		q := r.Form.Get("query")
+		w.Header().Set("Content-Type", "application/json")
+		body := promVector() // no latency, no failed calls, no scrape targets
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/query_range"):
+			body = `{"status":"success","data":{"resultType":"matrix","result":[]}}`
+		case strings.HasPrefix(q, "group by"):
+			body = promVector(sample(1, prod), sample(1, staging), sample(1, gateway))
+		case strings.Contains(q, "timestamp("):
+			body = promVector(sample(fresh.lastSample, prod), sample(fresh.lastSample, staging), sample(fresh.lastSample, gateway))
+		case strings.HasPrefix(q, "count by"):
+			body = promVector(sample(2, prod), sample(7, staging))
+		case strings.Contains(q, "traces_service_graph_request_total"):
+			body = promVector(call(1, prod), call(999, staging))
+		case strings.Contains(q, "traces_service_graph_request_failed_total"), strings.HasPrefix(q, "histogram_quantile"), q == "max by (job) (up)":
+		case strings.Contains(q, "STATUS_CODE_ERROR"):
+			body = promVector(sample(1, prod))
+		default:
+			body = promVector(sample(1, prod), sample(999, staging), sample(1000, gateway))
+		}
+		_, _ = w.Write([]byte(body))
+	})
+}
+
+// Services that share a name are separate entries, each judged on its own numbers: a busy healthy
+// staging must not hide a production that fails every request.
+func TestSameNameServicesAreNotMerged(t *testing.T) {
+	prom := httptest.NewServer(sameNameFixture())
+	defer prom.Close()
+	loki := lokiFixture(200, demoLabelValues)
+	defer loki.Close()
+	out := getServices(t, newModule(prom.URL, loki.URL, ""))
+	apis := map[string]serviceResult{}
+	var gateway serviceResult
+	for _, item := range out.Items {
+		switch item.Name {
+		case "api":
+			apis[env(item)] = item
+		case "gateway":
+			gateway = item
+		}
+	}
+	if len(apis) != 2 {
+		t.Fatalf("want api once per environment, got %+v", apis)
+	}
+	for environment, want := range map[string]struct {
+		status         string
+		rps, errorRate float64
+		instances      int
+	}{"prod": {"down", 1, 1, 2}, "staging": {"ok", 999, 0, 7}} {
+		got := apis[environment]
+		if got.Status != want.status || got.RPS == nil || *got.RPS != want.rps || got.ErrorRate == nil || *got.ErrorRate != want.errorRate ||
+			got.Instances == nil || *got.Instances != want.instances {
+			t.Errorf("%s api = %+v", environment, got)
+		}
+	}
+	wantDeps := []dependency{{Name: "api", Namespace: "shop", Environment: "prod", Status: "down"},
+		{Name: "api", Namespace: "shop", Environment: "staging", Status: "ok"}}
+	if gateway.Status != "degraded" || fmt.Sprint(gateway.Dependencies) != fmt.Sprint(wantDeps) {
+		t.Errorf("gateway = %+v", gateway)
 	}
 }
 

@@ -1,8 +1,4 @@
 @import 'tailwindcss';
-/* Fonts are bundled so the console looks the same on a network without internet access. */
-@import '@fontsource-variable/inter';
-@import '@fontsource/jetbrains-mono/400.css';
-@import '@fontsource/jetbrains-mono/500.css';
 
 /* The design tokens from the prototype (docs/原型). Pages use these names, never raw colors. */
 @theme {
@@ -41,8 +37,8 @@
   --color-code-fg: #d4d4dc;
   /* Background of a search hit highlighted in a title, snippet or document body. */
   --color-mark: #3b2f73;
-  --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', 'Noto Sans CJK SC', sans-serif;
+  --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
 }
 
 /* Chart colors, read from canvas code (so emitted even when no class uses them): one per series in

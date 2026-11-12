@@ -19,6 +19,9 @@ import (
 // ErrNotConnected means the device has no open tunnel right now.
 var ErrNotConnected = errors.New("device is not connected")
 
+// tunnelDBTimeout bounds each database call made inside a tunnel.
+const tunnelDBTimeout = 10 * time.Second
+
 // hub holds the open tunnels, one per device.
 type hub struct {
 	store *store
@@ -27,6 +30,11 @@ type hub struct {
 	mu       sync.Mutex
 	sessions map[int64]*session
 	nextID   atomic.Uint64
+
+	ctx     context.Context // cancelled by stop; every tunnel's context ends with it
+	cancel  context.CancelFunc
+	stopped bool           // guarded by mu; no tunnel is registered once it is set
+	serving sync.WaitGroup // the serve calls still running
 }
 
 type session struct {
@@ -40,15 +48,39 @@ type session struct {
 }
 
 func newHub(s *store, log *slog.Logger) *hub {
-	return &hub{store: s, log: log, sessions: map[int64]*session{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &hub{store: s, log: log, sessions: map[int64]*session{}, ctx: ctx, cancel: cancel}
+}
+
+// stop ends every tunnel and waits for the serve calls to return, or for ctx to end.
+func (h *hub) stop(ctx context.Context) {
+	h.mu.Lock()
+	h.stopped = true
+	h.mu.Unlock()
+	h.cancel()
+	done := make(chan struct{})
+	go func() { h.serving.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // serve runs one tunnel until the Edge goes away or falls silent. A newer tunnel from the same
 // device replaces an older one.
 func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(h.ctx, cancel)() // the hub stopping ends this tunnel
 	conn.SetReadLimit(1 << 20)
 	sess := &session{deviceID: deviceID, conn: conn, pending: map[string]chan edgeproto.Response{}}
 	h.mu.Lock()
+	if h.stopped {
+		h.mu.Unlock()
+		conn.CloseNow()
+		return
+	}
+	h.serving.Add(1)
 	previous := h.sessions[deviceID]
 	h.sessions[deviceID] = sess
 	h.mu.Unlock()
@@ -64,11 +96,14 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		h.mu.Unlock()
 		sess.failPending()
 		conn.CloseNow()
+		h.serving.Done()
 	}()
 
 	// The device may have been removed between the credential check and the registration above;
 	// that removal could not close a session that was not registered yet. Look once more.
-	found, err := h.store.exists(ctx, deviceID)
+	dbCtx, cancelDB := context.WithTimeout(ctx, tunnelDBTimeout)
+	found, err := h.store.exists(dbCtx, deviceID)
+	cancelDB()
 	if err != nil {
 		h.log.Error("check device exists", "device", deviceID, "error", err)
 	} else if !found {
@@ -87,6 +122,9 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 			return
 		}
 		err = h.handle(ctx, sess, data)
+		if ctx.Err() != nil {
+			return // stopping: the failure is the cancellation, nothing to report
+		}
 		if err == nil {
 			continue
 		}
@@ -130,6 +168,8 @@ func outcomeOf(err error) outcome {
 }
 
 func (h *hub) handle(ctx context.Context, sess *session, data []byte) error {
+	ctx, cancel := context.WithTimeout(ctx, tunnelDBTimeout)
+	defer cancel()
 	var envelope edgeproto.Envelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
 		return fmt.Errorf("%w: decode envelope: %w", errBadFrame, err)

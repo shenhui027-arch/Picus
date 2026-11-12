@@ -45,10 +45,10 @@ metrics_generator:
         - deployment.environment
         - host.name
     service_graphs:
-      # Puts the database kind on the edge metrics (db_system label of traces_service_graph_request_total),
-      # so the topology page can name a middleware node "mysql" rather than just "database".
-      dimensions:
-        - db.system
+      # Carries the namespace and environment of both ends, so an edge names services unambiguously, and the
+      # database kind (client_db_system), so the topology page can call a middleware node "mysql" rather than
+      # just "database".
+      dimensions: [service.namespace, deployment.environment, db.system]
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
         - peer.service
@@ -61,3 +61,6 @@ overrides:
     metrics_generator:
       # Without this the generator is idle; overrides decide which processors run per tenant.
       processors: [service-graphs, span-metrics]
+      processor:
+        service_graphs:
+          enable_client_server_prefix: true
