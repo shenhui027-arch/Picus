@@ -66,3 +66,17 @@ func TestLoginRejectsNonJSONBodies(t *testing.T) {
 		t.Fatalf("status %d, want 415", recorder.Code)
 	}
 }
+
+func TestLoginRejectsOversizedUsernamesBeforeTheyReachTheAuditLog(t *testing.T) {
+	for _, username := range []string{strings.Repeat("a", 65), "admin\\nfake-entry"} {
+		recorder := httptest.NewRecorder()
+		body := strings.NewReader(`{"username":"` + username + `","password":"x"}`)
+		request := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", body)
+		request.Header.Set("Content-Type", "application/json")
+		// The auth service is nil here: reaching it (to check the password or write an audit row) would panic.
+		newTestServer(fstest.MapFS{}).ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("username of %d bytes: status %d, want 401", len(username), recorder.Code)
+		}
+	}
+}
