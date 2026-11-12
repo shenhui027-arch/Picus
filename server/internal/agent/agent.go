@@ -1,0 +1,186 @@
+// Package agent runs the tool-calling loop: it gives a model a fixed set of read-only tools,
+// carries out the calls it asks for, and records every step so a run can be replayed. A
+// coordinator may hand sub-tasks to specialists (SRE, network, database), which are the same loop
+// with their own instructions and a subset of the tools.
+//
+// What the loop guarantees, whatever the model or the output of a tool says:
+//   - the tools of a run are fixed when it starts; nothing a tool returns adds a tool or a permission;
+//   - every call is checked against the role of the user again when it is made;
+//   - steps, tool calls, total time and the size of each tool result are capped, and a result cut
+//     short says so to the model.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/llm"
+)
+
+// Tool is something the model may call. Every tool in this milestone only reads.
+type Tool struct {
+	Name        string          // [a-zA-Z0-9_-], at most 64 characters, unique within a run
+	Description string          // for the model: what it returns and when to use it
+	Schema      json.RawMessage // JSON Schema of the arguments (an object)
+	MinRole     string          // lowest role that may call it: "viewer", "operator" or "admin"
+	// Source says where the tool comes from, for display: "builtin", "skill", or "mcp:<server name>".
+	Source string
+	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
+	// call; return a *UserError for failures the model should read and react to (bad query, data
+	// source down, nothing found) and any other error for the unexpected.
+	Run func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error)
+}
+
+// ToolResult is what a call produced.
+type ToolResult struct {
+	Content string // what the model reads: text or JSON
+	Summary string // one short line for people, e.g. "42 台主机，41 台在线"
+}
+
+// UserError is a tool failure with a message fit to show to the model and to people.
+type UserError struct{ Message string }
+
+func (e *UserError) Error() string { return e.Message }
+
+// Limits bound one run, sub-tasks included. A zero field takes the default.
+type Limits struct {
+	MaxSteps       int           // model turns
+	MaxToolCalls   int           // tool calls, those of the specialists included
+	MaxDuration    time.Duration // wall-clock time of the whole run
+	MaxResultBytes int           // size of one tool result as given to the model
+	ToolTimeout    time.Duration // one tool call
+	ModelTimeout   time.Duration // one model turn
+	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. The tool calls
+	// and the time of a sub-task come out of the budget of the run.
+	SpecialistSteps int
+}
+
+// Run kinds.
+const (
+	KindChat          = "chat"
+	KindInvestigation = "investigation"
+)
+
+// FinalTool makes a run end with a structured answer instead of free text: the model is told to
+// finish by calling it, and the run ends when it does, with the arguments in Result.Final.
+type FinalTool struct {
+	Name        string
+	Description string
+	Schema      json.RawMessage
+	// Check validates the arguments against the steps of the run so far (so cited evidence can be
+	// matched to real calls). A non-nil error goes back to the model as a failed call, so it can
+	// correct itself; the run goes on.
+	Check func(args json.RawMessage, steps []Step) error
+}
+
+// Request is one run.
+type Request struct {
+	Kind      string
+	User      auth.User // who the run acts for; tools are filtered and checked against this role
+	Model     llm.Client
+	ModelName string
+	// Instructions is added to the system prompt of the coordinator: the task framing (an
+	// incident to investigate, the list of skills, ...). It comes from the server, never from
+	// tool output.
+	Instructions string
+	// History is the conversation so far, ending with the new user message.
+	History []llm.Message
+	Tools   []Tool
+	Final   *FinalTool
+	Limits  Limits
+	// OnEvent, when not nil, receives progress as it happens. It is called from the goroutine
+	// running the loop and must not block for long.
+	OnEvent func(Event)
+}
+
+// How a run ended.
+const (
+	StatusRunning   = "running"
+	StatusCompleted = "completed" // the model finished (or called the final tool)
+	StatusLimit     = "limit"     // a limit stopped it; StopReason says which
+	StatusFailed    = "failed"    // the model could not be reached or answered with an error
+	StatusCancelled = "cancelled" // the caller cancelled
+)
+
+// Why a run stopped short of a normal end.
+const (
+	StopMaxSteps      = "max_steps"
+	StopMaxToolCalls  = "max_tool_calls"
+	StopMaxDuration   = "max_duration"
+	StopMaxTokens     = "max_tokens"      // the answer of the model was cut off
+	StopModelError    = "model_error"     // the model call failed
+	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model never called it
+	StopInterrupted   = "interrupted"     // the server stopped while the run was going
+)
+
+// Result is the outcome of a run. Whatever the status, the steps taken so far are stored.
+type Result struct {
+	RunID      int64
+	Status     string
+	StopReason string          // one of the Stop… constants, or "" for a normal end
+	Text       string          // the last text of the model
+	Final      json.RawMessage // the arguments of the final tool, when it was called and passed Check
+	Error      string          // for people, when Status is failed
+	Steps      int             // model turns taken, those of the specialists included
+	ToolCalls  int
+	Duration   time.Duration
+	Usage      llm.Usage
+}
+
+// Step kinds.
+const (
+	StepModel    = "model"    // one model turn; Text is what it said
+	StepTool     = "tool"     // one tool call
+	StepDelegate = "delegate" // a sub-task handed to a specialist; its own steps have ParentStepID set
+)
+
+// Step statuses.
+const (
+	StepRunning = "running"
+	StepOK      = "ok"
+	StepError   = "error"  // the call failed; Error says why
+	StepDenied  = "denied" // the tool is not in the run, or the role of the user does not allow it
+)
+
+// Step is one recorded step of a run, in the order they happened.
+type Step struct {
+	ID           int64           `json:"id"`
+	RunID        int64           `json:"run_id"`
+	Seq          int             `json:"seq"`
+	ParentStepID *int64          `json:"parent_step_id"` // the delegate step this one ran under
+	Kind         string          `json:"kind"`
+	Name         string          `json:"name"`      // tool name, or the display name of the specialist
+	Arguments    json.RawMessage `json:"arguments"` // tool or delegate arguments; null for model steps
+	Text         string          `json:"text"`      // model steps: the text of that turn
+	Summary      string          `json:"summary"`   // one line for people
+	Result       string          `json:"result"`    // what the model was given (already cut to the limit)
+	Truncated    bool            `json:"truncated"`
+	Status       string          `json:"status"`
+	Error        string          `json:"error"`
+	// Ref is the handle ("E1", "E2", ...) of a successful tool call, unique within the run. The
+	// model cites evidence by it, so every cited fact maps back to a real call.
+	Ref        string    `json:"ref"`
+	StartedAt  time.Time `json:"started_at"`
+	DurationMS int64     `json:"duration_ms"`
+}
+
+// Event types.
+const (
+	EventText      = "text"       // Delta holds a piece of the text of the model
+	EventStepStart = "step_start" // Step holds a tool or delegate step that began
+	EventStepEnd   = "step_end"   // Step holds the same step, finished
+	EventNotice    = "notice"     // Message says a limit was hit
+)
+
+// Event is progress reported while a run is going.
+type Event struct {
+	Type    string `json:"type"`
+	Delta   string `json:"delta,omitempty"`
+	Step    *Step  `json:"step,omitempty"`
+	Message string `json:"message,omitempty"`
+	// ParentStepID is set on text produced by a specialist, so a viewer can keep it apart from
+	// the answer of the coordinator.
+	ParentStepID *int64 `json:"parent_step_id,omitempty"`
+}

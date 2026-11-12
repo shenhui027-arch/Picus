@@ -1,0 +1,89 @@
+// Package llm holds the configured language models and talks to them: Anthropic through its own
+// API, everything else (DeepSeek, Zhipu, Kimi, a local Ollama or vLLM, ...) through the
+// OpenAI-compatible chat completions API. Callers see one Client whatever the provider.
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+)
+
+// Message roles. The system prompt is not a message; it travels in Request.System.
+const (
+	RoleUser      = "user"
+	RoleAssistant = "assistant"
+	RoleTool      = "tool"
+)
+
+// Message is one turn of a conversation.
+type Message struct {
+	Role string
+	// Text is what the user or the model said; for RoleTool it is the output of the tool.
+	Text string
+	// ToolCalls are the calls the model asked for (RoleAssistant only).
+	ToolCalls []ToolCall
+	// ToolCallID says which call a RoleTool message answers; IsError marks a failed call.
+	ToolCallID string
+	IsError    bool
+}
+
+// ToolCall is the model asking for one tool to be run. Arguments is the JSON the model wrote; it
+// is passed on as received and may be malformed, so the caller validates it.
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments json.RawMessage
+}
+
+// ToolSpec describes a tool to the model. Schema is the JSON Schema of its arguments (an object).
+type ToolSpec struct {
+	Name        string
+	Description string
+	Schema      json.RawMessage
+}
+
+type Request struct {
+	System    string
+	Messages  []Message
+	Tools     []ToolSpec
+	MaxTokens int // upper bound on the answer; 0 means the default of the client
+}
+
+// Why the model stopped.
+const (
+	StopEnd       = "end"        // it finished its answer
+	StopToolUse   = "tool_use"   // it wants the tool calls in the response run
+	StopMaxTokens = "max_tokens" // the answer was cut off at the token limit
+	StopOther     = "other"
+)
+
+type Usage struct {
+	InputTokens  int
+	OutputTokens int
+}
+
+type Response struct {
+	Text       string
+	ToolCalls  []ToolCall
+	StopReason string
+	Usage      Usage
+}
+
+// Client is one configured model.
+type Client interface {
+	// Chat sends the conversation and returns the whole answer of the model. The answer is
+	// streamed: onText, when not nil, receives each piece of text as it arrives. The call ends
+	// early with the error of ctx when ctx is cancelled or its deadline passes.
+	Chat(ctx context.Context, req Request, onText func(delta string)) (Response, error)
+}
+
+// ErrNoModel means no usable model is configured for what was asked: none at all, none marked as
+// the default for that purpose, or the chosen one is disabled.
+var ErrNoModel = errors.New("no model configured")
+
+// What a default model is chosen for.
+const (
+	PurposeChat          = "chat"          // the assistant page
+	PurposeInvestigation = "investigation" // automatic incident investigation
+)

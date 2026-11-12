@@ -12,6 +12,9 @@ import (
 	"syscall"
 	"time"
 
+	"picus/internal/agent"
+	"picus/internal/agenttools"
+	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/devices"
@@ -19,6 +22,7 @@ import (
 	"picus/internal/incidents"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
+	"picus/internal/llm"
 	"picus/internal/notify"
 	"picus/internal/secrets"
 	"picus/internal/store"
@@ -83,12 +87,40 @@ func run(log *slog.Logger) error {
 	}()
 
 	// One module per line, so that modules added in parallel merge cleanly.
+	telemetryModule := telemetry.New(cfg, log)
+	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
+	knowledgeModule := knowledge.New(pool, authService, cfg, log)
+
+	// The agent reads through the modules' own GET routes, in process, so its tools share their
+	// validation, limits and error messages. The topology module is not merged yet: nil makes
+	// get_topology say so.
+	siteZone, err := time.LoadLocation(cfg.SiteTimezone)
+	if err != nil {
+		return err
+	}
+	siteNow := func() time.Time { return time.Now().In(siteZone) }
+	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule)
+	toolbox := agent.Toolbox{agent.Static(agenttools.Builtin(readAPI, nil, siteNow))}
+	llmService := llm.New(pool, authService, secretBox, log)
+	agentEngine := agent.New(pool, log)
+	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
+	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	// Whatever was running when the server last stopped is not running any more.
+	if err := agentEngine.MarkInterrupted(ctx); err != nil {
+		return err
+	}
+	if err := assistantModule.MarkInterrupted(ctx); err != nil {
+		return err
+	}
+
 	modules := []httpapi.Module{
-		telemetry.New(cfg, log),
-		devices.New(pool, authService, cfg.EdgeDir, log),
+		telemetryModule,
+		devicesModule,
 		incidentService,
 		notifyService,
-		knowledge.New(pool, authService, cfg, log),
+		knowledgeModule,
+		llmService,
+		assistantModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

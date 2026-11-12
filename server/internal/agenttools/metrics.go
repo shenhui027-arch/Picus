@@ -1,0 +1,249 @@
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+)
+
+const (
+	maxSeriesShown   = 10 // series described one by one; the rest are only counted
+	maxSamplesShown  = 30 // points listed per series
+	maxInstantShown  = 30 // items listed for an instant query
+	defaultLookbackM = 60
+)
+
+const promqlSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "query": {"type": "string", "description": "PromQL 表达式，例如 sum by (service) (rate(http_requests_total[5m]))。"},
+    "instant": {"type": "boolean", "description": "true 表示只取某一时刻的值（默认取现在，可用 end 指定时刻）；省略或 false 表示取一段时间内的变化。"},
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "范围查询：往前看多少分钟，默认 60。与 start 二选一。"},
+    "start": {"type": "string", "description": "范围查询的开始时间，RFC3339，例如 2026-11-13T02:00:00+08:00。"},
+    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在；即时查询时是取值的时刻。"},
+    "step_seconds": {"type": "integer", "minimum": 1, "description": "范围查询的采样间隔（秒），默认按时间跨度自动选择，通常不用填。"}
+  },
+  "required": ["query"]
+}`
+
+func (t *toolset) queryPromQL() agent.Tool {
+	return tool("query_promql",
+		"查询 Prometheus 指标。返回匹配的时间序列：范围查询时每条序列给出标签、点数、首值、末值、最小、最大、平均值和按时间均匀抽取的若干点（最多 30 个，带时间）；"+
+			"序列很多时只详细列出前 10 条并写明总数。结果会回显实际查询的时间窗口，写结论时请引用它。"+
+			"何时用：看某个服务或主机的 CPU、内存、请求量、错误率、延迟随时间怎么变，或确认某个时刻的当前值。"+
+			"参数：query 必填；默认查最近 60 分钟的范围（lookback_minutes 改长度，或用 start/end 指定 RFC3339 时间）；instant=true 只取一个时刻的值。"+
+			"没有数据不等于出错：可能是指标名或标签不对、这段时间没有采集到。查询语法错误或 Prometheus 连不上时会返回原因，请按原因调整。",
+		promqlSchema, t.runPromQL)
+}
+
+type promqlArgs struct {
+	timeArgs
+	Query       string `json:"query"`
+	Instant     bool   `json:"instant"`
+	StepSeconds *int   `json:"step_seconds"`
+}
+
+func (t *toolset) runPromQL(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	var a promqlArgs
+	if err := decodeArgs(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	query := strings.TrimSpace(a.Query)
+	if query == "" {
+		return agent.ToolResult{}, userError("query 不能为空")
+	}
+	if a.Instant {
+		return t.promInstant(ctx, user, query, a)
+	}
+	if a.StepSeconds != nil && *a.StepSeconds < 1 {
+		return agent.ToolResult{}, userError("step_seconds 需要是正整数")
+	}
+	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	q := url.Values{"query": {query}}
+	win.values(q)
+	if a.StepSeconds != nil {
+		q.Set("step", strconv.Itoa(*a.StepSeconds))
+	}
+	var resp struct {
+		Items []struct {
+			Labels map[string]string `json:"labels"`
+			Points [][2]*float64     `json:"points"`
+		} `json:"items"`
+		Step     int      `json:"step"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := t.get(ctx, user, "/api/v1/telemetry/metrics/query_range", q, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+
+	out := struct {
+		Mode          string       `json:"mode"`
+		Query         string       `json:"query"`
+		Window        windowOut    `json:"window"`
+		StepSeconds   int          `json:"step_seconds"`
+		SeriesTotal   int          `json:"series_total"`
+		SeriesShown   int          `json:"series_shown"`
+		OmittedSeries int          `json:"omitted_series,omitempty"`
+		Series        []seriesView `json:"series"`
+		Warnings      []string     `json:"warnings,omitempty"`
+		Note          string       `json:"note,omitempty"`
+	}{Mode: "range", Query: query, Window: win.out(), StepSeconds: resp.Step, SeriesTotal: len(resp.Items), Warnings: resp.Warnings, Series: []seriesView{}}
+	if len(resp.Items) == 0 {
+		out.Note = "这段时间内该查询没有返回序列。可能是指标名或标签不存在、这个时间段没有采集到数据，或标签过滤过严；这里无法区分，需要换条件再查。"
+		return result(out, "没有数据")
+	}
+	var latestMax *float64
+	for i, item := range resp.Items {
+		view := t.describeSeries(item.Labels, item.Points)
+		if view.lastValue != nil && (latestMax == nil || *view.lastValue > *latestMax) {
+			latestMax = view.lastValue
+		}
+		if i < maxSeriesShown {
+			out.Series = append(out.Series, view.seriesView)
+		}
+	}
+	out.SeriesShown = len(out.Series)
+	out.OmittedSeries = len(resp.Items) - out.SeriesShown
+	summary := fmt.Sprintf("%d 条序列", len(resp.Items))
+	switch {
+	case latestMax == nil:
+		summary += "，没有有效数值"
+	case len(resp.Items) == 1:
+		summary += "，最新值 " + fmt.Sprint(number(*latestMax))
+	default:
+		summary += "，最新值最大 " + fmt.Sprint(number(*latestMax))
+	}
+	return result(out, summary)
+}
+
+// seriesView is one series boiled down to what a model can reason about.
+type seriesView struct {
+	Labels     map[string]string `json:"labels"`
+	Points     int               `json:"points"`
+	NullPoints int               `json:"null_points,omitempty"`
+	First      any               `json:"first,omitempty"`
+	Last       any               `json:"last,omitempty"`
+	Min        any               `json:"min,omitempty"`
+	Max        any               `json:"max,omitempty"`
+	Avg        any               `json:"avg,omitempty"`
+	Samples    [][2]any          `json:"samples,omitempty"`
+}
+
+type describedSeries struct {
+	seriesView
+	lastValue *float64
+}
+
+func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64) describedSeries {
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	view := seriesView{Labels: labels, Points: len(points)}
+	type sample struct {
+		ms    float64
+		value float64
+	}
+	valid := make([]sample, 0, len(points))
+	for _, p := range points {
+		if p[0] == nil || p[1] == nil || math.IsNaN(*p[1]) || math.IsInf(*p[1], 0) {
+			view.NullPoints++
+			continue
+		}
+		valid = append(valid, sample{*p[0], *p[1]})
+	}
+	described := describedSeries{seriesView: view}
+	if len(valid) == 0 {
+		return described
+	}
+	lo, hi, sum := valid[0].value, valid[0].value, 0.0
+	for _, s := range valid {
+		lo, hi, sum = math.Min(lo, s.value), math.Max(hi, s.value), sum+s.value
+	}
+	first, last := valid[0].value, valid[len(valid)-1].value
+	described.First, described.Last = number(first), number(last)
+	described.Min, described.Max, described.Avg = number(lo), number(hi), number(sum/float64(len(valid)))
+	for _, i := range sampleIndexes(len(valid), maxSamplesShown) {
+		described.Samples = append(described.Samples, [2]any{t.formatMillis(valid[i].ms), number(valid[i].value)})
+	}
+	described.lastValue = &last
+	return described
+}
+
+func (t *toolset) promInstant(ctx context.Context, user auth.User, query string, a promqlArgs) (agent.ToolResult, error) {
+	if a.LookbackMinutes != nil || a.Start != "" || a.StepSeconds != nil {
+		return agent.ToolResult{}, userError("instant=true 只在一个时刻取值，不需要 lookback_minutes、start、step_seconds；要看一段时间的变化请去掉 instant")
+	}
+	at := t.now()
+	if a.End != "" {
+		parsed, err := parseTime("end", a.End)
+		if err != nil {
+			return agent.ToolResult{}, err
+		}
+		at = parsed
+	}
+	at = at.Truncate(time.Second)
+	var resp struct {
+		Items []struct {
+			Labels map[string]string `json:"labels"`
+			Time   int64             `json:"time"`
+			Value  *float64          `json:"value"`
+		} `json:"items"`
+		Warnings []string `json:"warnings"`
+	}
+	q := url.Values{"query": {query}, "time": {strconv.FormatInt(at.Unix(), 10)}}
+	if err := t.get(ctx, user, "/api/v1/telemetry/metrics/query", q, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+	type item struct {
+		Labels map[string]string `json:"labels"`
+		Time   string            `json:"time"`
+		Value  any               `json:"value"`
+	}
+	out := struct {
+		Mode     string   `json:"mode"`
+		Query    string   `json:"query"`
+		At       string   `json:"at"`
+		Total    int      `json:"total"`
+		Shown    int      `json:"shown"`
+		Omitted  int      `json:"omitted,omitempty"`
+		Items    []item   `json:"items"`
+		Warnings []string `json:"warnings,omitempty"`
+		Note     string   `json:"note,omitempty"`
+	}{Mode: "instant", Query: query, At: at.Format(time.RFC3339), Total: len(resp.Items), Warnings: resp.Warnings, Items: []item{}}
+	if len(resp.Items) == 0 {
+		out.Note = "这个时刻该查询没有返回数据。可能是指标名或标签不存在、该时刻附近没有采集到数据，或标签过滤过严；这里无法区分。"
+		return result(out, "没有数据")
+	}
+	var latestMax *float64
+	for i, it := range resp.Items {
+		if it.Value != nil && (latestMax == nil || *it.Value > *latestMax) {
+			latestMax = it.Value
+		}
+		if i < maxInstantShown {
+			labels := it.Labels
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			out.Items = append(out.Items, item{labels, t.formatMillis(float64(it.Time)), numberPtr(it.Value)})
+		}
+	}
+	out.Shown = len(out.Items)
+	out.Omitted = out.Total - out.Shown
+	summary := fmt.Sprintf("%d 条结果", out.Total)
+	if latestMax != nil {
+		summary += "，最大值 " + fmt.Sprint(number(*latestMax))
+	}
+	return result(out, summary)
+}

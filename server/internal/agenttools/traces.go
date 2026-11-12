@@ -1,0 +1,297 @@
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+)
+
+const (
+	defaultTraceLimit  = 20
+	maxTraceLimit      = 100
+	maxSpansShown      = 60 // spans listed for one trace
+	maxErrorAttributes = 12
+	maxAttributeRunes  = 200
+)
+
+var traceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16,32}$`)
+
+const tracesSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "service": {"type": "string", "description": "只看这个服务（resource.service.name）的调用链。"},
+    "status": {"type": "string", "enum": ["error", "ok"], "description": "error 只要含出错 span 的调用链；ok 只要没有出错的。不填则都要。"},
+    "min_duration_ms": {"type": "integer", "minimum": 0, "description": "只要耗时超过这个毫秒数的调用链，用来找慢请求。"},
+    "lookback_minutes": {"type": "integer", "minimum": 1, "maximum": 44640, "description": "往前看多少分钟，默认 60。与 start 二选一。"},
+    "start": {"type": "string", "description": "开始时间，RFC3339，例如 2026-11-13T02:00:00+08:00。"},
+    "end": {"type": "string", "description": "结束时间，RFC3339，默认现在。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "最多返回多少条，默认 20，上限 100。"}
+  }
+}`
+
+func (t *toolset) queryTraces() agent.Tool {
+	return tool("query_traces",
+		"在 Tempo 里按服务、状态、最小耗时搜索调用链，新的在前。每条给出 trace_id、根服务与操作、开始时间、耗时、span 数、出错 span 数和涉及的服务，并回显实际查询的时间窗口。"+
+			"何时用：找某个服务在故障窗口里的错误请求或慢请求，拿到 trace_id 后再用 get_trace 看每个 span。"+
+			"参数全部可选：service、status（error 或 ok）、min_duration_ms、时间范围（默认最近 60 分钟）、limit（默认 20，上限 100）。"+
+			"没有结果不等于出错：可能是这段时间没有符合条件的请求，也可能服务没有上报调用链。",
+		tracesSchema, t.runTraceSearch)
+}
+
+type traceSearchArgs struct {
+	timeArgs
+	Service       string `json:"service"`
+	Status        string `json:"status"`
+	MinDurationMS *int   `json:"min_duration_ms"`
+	Limit         *int   `json:"limit"`
+}
+
+func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	var a traceSearchArgs
+	if err := decodeArgs(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	if a.Status != "" && a.Status != "error" && a.Status != "ok" {
+		return agent.ToolResult{}, userError("status 只能是 error 或 ok")
+	}
+	if a.MinDurationMS != nil && *a.MinDurationMS < 0 {
+		return agent.ToolResult{}, userError("min_duration_ms 需要是非负整数")
+	}
+	limit := defaultTraceLimit
+	if a.Limit != nil {
+		limit = *a.Limit
+	}
+	if limit < 1 || limit > maxTraceLimit {
+		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxTraceLimit)
+	}
+	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	q := url.Values{"limit": {strconv.Itoa(limit)}}
+	win.values(q)
+	service := strings.TrimSpace(a.Service)
+	if service != "" {
+		q.Set("service", service)
+	}
+	if a.Status != "" {
+		q.Set("status", a.Status)
+	}
+	if a.MinDurationMS != nil && *a.MinDurationMS > 0 {
+		q.Set("min_duration_ms", strconv.Itoa(*a.MinDurationMS))
+	}
+	var resp struct {
+		Items []struct {
+			TraceID     string   `json:"trace_id"`
+			RootService string   `json:"root_service"`
+			RootName    string   `json:"root_name"`
+			Start       int64    `json:"start"`
+			DurationMs  float64  `json:"duration_ms"`
+			SpanCount   int      `json:"span_count"`
+			ErrorCount  int      `json:"error_count"`
+			Services    []string `json:"services"`
+		} `json:"items"`
+		Query string `json:"query"`
+	}
+	if err := t.get(ctx, user, "/api/v1/telemetry/traces/search", q, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+
+	type trace struct {
+		TraceID     string   `json:"trace_id"`
+		RootService string   `json:"root_service,omitempty"`
+		RootName    string   `json:"root_operation,omitempty"`
+		Start       string   `json:"start"`
+		DurationMs  any      `json:"duration_ms"`
+		SpanCount   int      `json:"span_count"`
+		ErrorSpans  int      `json:"error_spans"`
+		HasError    bool     `json:"has_error"`
+		Services    []string `json:"services,omitempty"`
+	}
+	out := struct {
+		Window    windowOut `json:"window"`
+		TraceQL   string    `json:"traceql,omitempty"`
+		Limit     int       `json:"limit"`
+		Returned  int       `json:"returned"`
+		Traces    []trace   `json:"traces"`
+		Note      string    `json:"note,omitempty"`
+		ErrorOnes int       `json:"traces_with_error"`
+	}{Window: win.out(), TraceQL: resp.Query, Limit: limit, Returned: len(resp.Items), Traces: []trace{}}
+	for _, item := range resp.Items {
+		if item.ErrorCount > 0 {
+			out.ErrorOnes++
+		}
+		out.Traces = append(out.Traces, trace{
+			TraceID: item.TraceID, RootService: item.RootService, RootName: item.RootName,
+			Start: t.formatMillis(float64(item.Start)), DurationMs: number(item.DurationMs),
+			SpanCount: item.SpanCount, ErrorSpans: item.ErrorCount, HasError: item.ErrorCount > 0, Services: item.Services,
+		})
+	}
+	if len(resp.Items) == 0 {
+		out.Note = "这段时间内没有符合条件的调用链。可能是这段时间没有这样的请求，或服务没有上报调用链；这里无法区分。"
+		return result(out, "没有匹配的调用链")
+	}
+	summary := fmt.Sprintf("%d 条调用链", len(resp.Items))
+	if out.ErrorOnes > 0 {
+		summary += fmt.Sprintf("，其中 %d 条含错误", out.ErrorOnes)
+	}
+	return result(out, summary)
+}
+
+const traceSchema = `{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "trace_id": {"type": "string", "description": "调用链 ID，16 到 32 位十六进制，来自 query_traces 或日志。"}
+  },
+  "required": ["trace_id"]
+}`
+
+func (t *toolset) getTrace() agent.Tool {
+	return tool("get_trace",
+		"取一条调用链的 span，按开始时间排序。每个 span 给出服务、操作、相对调用链开始的偏移、耗时、状态、span_id 与 parent_id（可还原父子关系）；出错的 span 另带状态信息和少量属性。"+
+			"span 超过 60 个时保留全部出错的和最慢的，并写明省略了多少个（父子链可能因此断开）。"+
+			"何时用：已经有 trace_id，想知道一次请求慢在哪个服务、错在哪一跳。参数：trace_id 必填。"+
+			"找不到时（超过保留时间或 ID 写错）会返回原因。",
+		traceSchema, t.runGetTrace)
+}
+
+func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	var a struct {
+		TraceID string `json:"trace_id"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	id := strings.TrimSpace(a.TraceID)
+	if !traceIDPattern.MatchString(id) {
+		return agent.ToolResult{}, userError("trace_id 需要是 16 到 32 位十六进制字符串")
+	}
+	var resp struct {
+		TraceID      string  `json:"trace_id"`
+		Start        float64 `json:"start"`
+		DurationMs   float64 `json:"duration_ms"`
+		SpanCount    int     `json:"span_count"`
+		ServiceCount int     `json:"service_count"`
+		ErrorCount   int     `json:"error_count"`
+		Partial      bool    `json:"partial"`
+		Environment  string  `json:"environment"`
+		Spans        []struct {
+			SpanID        string            `json:"span_id"`
+			ParentID      string            `json:"parent_id"`
+			Service       string            `json:"service"`
+			Name          string            `json:"name"`
+			Kind          string            `json:"kind"`
+			Start         float64           `json:"start"`
+			DurationMs    float64           `json:"duration_ms"`
+			Status        string            `json:"status"`
+			StatusMessage string            `json:"status_message"`
+			Attributes    map[string]string `json:"attributes"`
+		} `json:"spans"`
+	}
+	if err := t.get(ctx, user, "/api/v1/telemetry/traces/"+strings.ToLower(id), nil, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+
+	// Keep every failed span, then the slowest of the rest, up to the cap; list them in time order.
+	keep := make([]bool, len(resp.Spans))
+	kept := 0
+	for i, s := range resp.Spans {
+		if s.Status == "error" && kept < maxSpansShown {
+			keep[i] = true
+			kept++
+		}
+	}
+	if kept < maxSpansShown {
+		order := make([]int, 0, len(resp.Spans))
+		for i := range resp.Spans {
+			if !keep[i] {
+				order = append(order, i)
+			}
+		}
+		sort.SliceStable(order, func(x, y int) bool { return resp.Spans[order[x]].DurationMs > resp.Spans[order[y]].DurationMs })
+		for _, i := range order {
+			if kept >= maxSpansShown {
+				break
+			}
+			keep[i] = true
+			kept++
+		}
+	}
+
+	type span struct {
+		SpanID        string            `json:"span_id"`
+		ParentID      string            `json:"parent_id,omitempty"`
+		Service       string            `json:"service"`
+		Operation     string            `json:"operation"`
+		Kind          string            `json:"kind,omitempty"`
+		OffsetMs      any               `json:"offset_ms"`
+		DurationMs    any               `json:"duration_ms"`
+		Status        string            `json:"status"`
+		StatusMessage string            `json:"status_message,omitempty"`
+		Attributes    map[string]string `json:"attributes,omitempty"`
+	}
+	out := struct {
+		TraceID      string `json:"trace_id"`
+		Start        string `json:"start"`
+		DurationMs   any    `json:"duration_ms"`
+		Environment  string `json:"environment,omitempty"`
+		SpanCount    int    `json:"span_count"`
+		ServiceCount int    `json:"service_count"`
+		ErrorSpans   int    `json:"error_spans"`
+		Partial      bool   `json:"partial,omitempty"`
+		SpansShown   int    `json:"spans_shown"`
+		OmittedSpans int    `json:"omitted_spans,omitempty"`
+		Spans        []span `json:"spans"`
+		Note         string `json:"note,omitempty"`
+	}{
+		TraceID: resp.TraceID, Start: t.formatMillis(resp.Start), DurationMs: number(resp.DurationMs), Environment: resp.Environment,
+		SpanCount: resp.SpanCount, ServiceCount: resp.ServiceCount, ErrorSpans: resp.ErrorCount, Partial: resp.Partial, Spans: []span{},
+	}
+	for i, s := range resp.Spans {
+		if !keep[i] {
+			continue
+		}
+		view := span{
+			SpanID: s.SpanID, ParentID: s.ParentID, Service: s.Service, Operation: s.Name, Kind: s.Kind,
+			OffsetMs: number(s.Start - resp.Start), DurationMs: number(s.DurationMs), Status: s.Status,
+		}
+		if s.Status == "error" {
+			view.StatusMessage = clip(singleLine(s.StatusMessage), maxAttributeRunes)
+			view.Attributes = errorAttributes(s.Attributes)
+		}
+		out.Spans = append(out.Spans, view)
+	}
+	out.SpansShown = len(out.Spans)
+	out.OmittedSpans = len(resp.Spans) - out.SpansShown
+	if resp.Partial {
+		out.Note = "Tempo 只能拼出这条调用链的一部分，span 可能不全。"
+	}
+	summary := fmt.Sprintf("调用链共 %d 个 span、%d 个服务，耗时 %s ms，%d 个 span 出错", resp.SpanCount, resp.ServiceCount, number(resp.DurationMs), resp.ErrorCount)
+	return result(out, summary)
+}
+
+// errorAttributes keeps the first few attributes of a failed span, by name, so the output is stable.
+func errorAttributes(attrs map[string]string) map[string]string {
+	if len(attrs) == 0 {
+		return nil
+	}
+	keys := sortedKeys(attrs)
+	if len(keys) > maxErrorAttributes {
+		keys = keys[:maxErrorAttributes]
+	}
+	out := make(map[string]string, len(keys))
+	for _, k := range keys {
+		out[k] = clip(singleLine(attrs[k]), maxAttributeRunes)
+	}
+	return out
+}
