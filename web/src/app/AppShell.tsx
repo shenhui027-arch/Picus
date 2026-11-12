@@ -1,5 +1,6 @@
 import { LogOut } from 'lucide-react';
 import { NavLink, Outlet } from 'react-router';
+import { RecentConversations } from '../pages/assistant/RecentConversations';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { navGroups, settingsItem, type NavItem } from './nav';
 
@@ -55,6 +56,7 @@ export function AppShell({ user }: { user: User }) {
             </div>
           ))}
         </div>
+        <RecentConversations />
         <div className="mt-auto border-t border-panel-2 pt-2">
           <NavEntry item={settingsItem} />
         </div>

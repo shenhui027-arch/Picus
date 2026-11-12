@@ -1,0 +1,339 @@
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const maxTitleLength = 100
+
+func target(id int64) string { return "assistant_conversation:" + strconv.FormatInt(id, 10) }
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "会话不存在")
+		return 0, false
+	}
+	return id, true
+}
+
+// failed answers for err and reports whether there was one.
+func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, errNotFound):
+		httpapi.WriteError(w, http.StatusNotFound, "会话不存在")
+	default:
+		httpapi.Fail(m.log, w, r, err)
+	}
+	return true
+}
+
+func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
+	limit := 20
+	if value := r.URL.Query().Get("limit"); value != "" {
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > 100 {
+			httpapi.WriteError(w, http.StatusBadRequest, "limit 必须在 1 到 100 之间")
+			return
+		}
+		limit = n
+	}
+	items, total, err := conversations(r.Context(), m.pool, user.ID, limit)
+	if m.failed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+// create ignores the body: a new conversation has nothing to configure yet.
+func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) {
+	ctx := r.Context()
+	tx, err := m.pool.Begin(ctx)
+	if m.failed(w, r, err) {
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	c, err := scanConversation(tx.QueryRow(ctx,
+		`INSERT INTO assistant_conversations (user_id) VALUES ($1) RETURNING `+conversationColumns, user.ID))
+	if err == nil {
+		err = auth.AuditIn(ctx, tx, user.Username, "assistant.conversation.create", target(c.ID))
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if m.failed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, c)
+}
+
+// Paging of the messages of a conversation.
+const (
+	defaultMessagePage = 30
+	maxMessagePage     = 100
+)
+
+// detail answers one page of messages, the newest first by default and older ones with before
+// (a message id); the page itself is in time order, and has_more says whether older ones remain.
+// The steps of the messages come without their result text: GET /steps/{id} gives one in full.
+func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	var before int64
+	if query.Has("before") {
+		value, err := strconv.ParseInt(query.Get("before"), 10, 64)
+		if err != nil || value <= 0 {
+			httpapi.WriteError(w, http.StatusBadRequest, "before 必须是消息 id")
+			return
+		}
+		before = value
+	}
+	limit := defaultMessagePage
+	if query.Has("limit") {
+		value, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || value < 1 || value > maxMessagePage {
+			httpapi.WriteError(w, http.StatusBadRequest, "limit 必须在 1 到 100 之间")
+			return
+		}
+		limit = value
+	}
+	ctx := r.Context()
+	c, err := conversation(ctx, m.pool, user.ID, id)
+	if m.failed(w, r, err) {
+		return
+	}
+	if err := expireStale(ctx, m.pool, id); m.failed(w, r, err) {
+		return
+	}
+	rows, err := m.pool.Query(ctx, `SELECT `+messageColumns+` FROM assistant_messages
+		WHERE conversation_id = $1 AND ($2 = 0 OR id < $2) ORDER BY id DESC LIMIT $3`, id, before, limit+1)
+	if m.failed(w, r, err) {
+		return
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) {
+		return scanMessage(row)
+	})
+	if m.failed(w, r, err) {
+		return
+	}
+	hasMore := len(items) > limit
+	if hasMore {
+		items = items[:limit]
+	}
+	for i, j := 0, len(items)-1; i < j; i, j = i+1, j-1 {
+		items[i], items[j] = items[j], items[i]
+	}
+	if items == nil {
+		items = []Message{}
+	}
+	if err := m.attachSteps(ctx, items); m.failed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore})
+}
+
+// attachSteps gives every assistant message the steps of its run, without their result text (an
+// empty list when it has none). The steps of all the messages are read in one query.
+func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
+	var runIDs []int64
+	for _, msg := range msgs {
+		if msg.Role == "assistant" && msg.RunID != nil {
+			runIDs = append(runIDs, *msg.RunID)
+		}
+	}
+	byRun := map[int64][]agent.Step{}
+	if len(runIDs) > 0 {
+		found, err := m.runner.Summaries(ctx, runIDs)
+		if err != nil {
+			return fmt.Errorf("load steps of replies: %w", err)
+		}
+		for _, step := range found {
+			byRun[step.RunID] = append(byRun[step.RunID], step)
+		}
+	}
+	for i := range msgs {
+		if msgs[i].Role != "assistant" {
+			continue
+		}
+		steps := []agent.Step{}
+		if msgs[i].RunID != nil {
+			steps = append(steps, byRun[*msgs[i].RunID]...)
+		}
+		msgs[i].Steps = &steps
+	}
+	return nil
+}
+
+// step answers one step with its result, when it belongs to a conversation of this user.
+func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	ctx := r.Context()
+	step, err := m.runner.Step(ctx, id)
+	if errors.Is(err, agent.ErrNoStep) {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	var owned bool
+	err = m.pool.QueryRow(ctx, `SELECT EXISTS (
+		SELECT 1 FROM assistant_messages m JOIN assistant_conversations c ON c.id = m.conversation_id
+		WHERE m.run_id = $1 AND c.user_id = $2)`, step.RunID, user.ID).Scan(&owned)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if !owned {
+		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": step})
+}
+
+func (m *Module) rename(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Title string `json:"title"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	title := strings.TrimSpace(body.Title)
+	if title == "" || utf8.RuneCountInString(title) > maxTitleLength {
+		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("标题不能为空，且不超过 %d 个字", maxTitleLength))
+		return
+	}
+	ctx := r.Context()
+	tx, err := m.pool.Begin(ctx)
+	if m.failed(w, r, err) {
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	c, err := scanConversation(tx.QueryRow(ctx, `UPDATE assistant_conversations SET title = $3, updated_at = now()
+		WHERE id = $1 AND user_id = $2 RETURNING `+conversationColumns, id, user.ID, title))
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = errNotFound
+	}
+	if err == nil {
+		err = auth.AuditIn(ctx, tx, user.Username, "assistant.conversation.rename", target(id))
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if m.failed(w, r, err) {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, c)
+}
+
+func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, err := m.pool.Begin(ctx)
+	if m.failed(w, r, err) {
+		return
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
+	err = m.deleteIn(ctx, tx, user, id)
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if m.failed(w, r, err) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) deleteIn(ctx context.Context, tx pgx.Tx, user auth.User, id int64) error {
+	// The row lock keeps a concurrent send from adding messages while the runs are collected.
+	if err := lockOwned(ctx, tx, user.ID, id); err != nil {
+		return err
+	}
+	rows, err := tx.Query(ctx, `SELECT run_id FROM assistant_messages WHERE conversation_id = $1 AND run_id IS NOT NULL`, id)
+	if err != nil {
+		return err
+	}
+	var runIDs []int64
+	for rows.Next() {
+		var runID int64
+		if err := rows.Scan(&runID); err != nil {
+			rows.Close()
+			return err
+		}
+		runIDs = append(runIDs, runID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(runIDs) > 0 {
+		if err := m.runner.DeleteRuns(ctx, tx, runIDs); err != nil {
+			return fmt.Errorf("delete runs: %w", err)
+		}
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM assistant_messages WHERE conversation_id = $1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM assistant_conversations WHERE id = $1`, id); err != nil {
+		return err
+	}
+	return auth.AuditIn(ctx, tx, user.Username, "assistant.conversation.delete", target(id))
+}
+
+type toolInfo struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Source      string `json:"source"`
+	MinRole     string `json:"min_role"`
+}
+
+// minRole is the role a tool needs; a tool that names none is open to everyone.
+func minRole(t agent.Tool) string {
+	if t.MinRole == "" {
+		return "viewer"
+	}
+	return t.MinRole
+}
+
+func (m *Module) tools(w http.ResponseWriter, r *http.Request, user auth.User) {
+	tools, _, problems := m.toolbox.Collect(r.Context())
+	for _, problem := range problems {
+		m.log.Warn("tool source unavailable", "error", problem)
+	}
+	items := []toolInfo{}
+	for _, t := range tools {
+		if user.Can(minRole(t)) {
+			items = append(items, toolInfo{Name: t.Name, Description: t.Description, Source: t.Source, MinRole: minRole(t)})
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}

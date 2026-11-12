@@ -23,14 +23,17 @@ type Stopper interface {
 
 // Router is what a Module registers its routes on.
 type Router struct {
-	server *Server
-	mux    *http.ServeMux
+	mux *http.ServeMux
+	// authenticate finds out who is calling and passes that user on, or answers 401.
+	authenticate func(next func(http.ResponseWriter, *http.Request, auth.User)) http.Handler
+	// public says whether HandlePublic routes are served; the in-process read-only API leaves them out.
+	public bool
 }
 
 // Handle registers a route for signed-in users holding at least minRole ("viewer", "operator" or
 // "admin"). The pattern is a net/http pattern such as "GET /api/v1/devices/{id}".
 func (r *Router) Handle(pattern, minRole string, handler func(http.ResponseWriter, *http.Request, auth.User)) {
-	r.mux.Handle(pattern, r.server.requireUser(func(w http.ResponseWriter, req *http.Request, user auth.User) {
+	r.mux.Handle(pattern, r.authenticate(func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		if !user.Can(minRole) {
 			WriteError(w, http.StatusForbidden, "没有权限执行这个操作")
 			return
@@ -42,7 +45,9 @@ func (r *Router) Handle(pattern, minRole string, handler func(http.ResponseWrite
 // HandlePublic registers a route without a session check, for callers that are not browsers
 // (webhooks, Edge enrollment). The module must authenticate the caller itself.
 func (r *Router) HandlePublic(pattern string, handler http.HandlerFunc) {
-	r.mux.HandleFunc(pattern, handler)
+	if r.public {
+		r.mux.HandleFunc(pattern, handler)
+	}
 }
 
 // Fail logs an unexpected error and answers 500 without leaking its text to the client.
