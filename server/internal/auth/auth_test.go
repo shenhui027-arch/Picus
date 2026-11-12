@@ -5,8 +5,9 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -67,7 +68,7 @@ func TestBootstrapUsesDefaultOrConfiguredPassword(t *testing.T) {
 	if err := service.Bootstrap(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	_, user, err := service.Login(ctx, "admin", DefaultAdminPassword)
+	_, user, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1")
 	if err != nil || !user.InitialPassword || user.Role != "admin" || user.DisplayName != "" {
 		t.Fatalf("default login: user %+v, err %v", user, err)
 	}
@@ -76,10 +77,10 @@ func TestBootstrapUsesDefaultOrConfiguredPassword(t *testing.T) {
 	if err := service.Bootstrap(ctx, "chosen-by-operator"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := service.Login(ctx, "admin", DefaultAdminPassword); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("default password on a configured install: %v", err)
 	}
-	_, user, err = service.Login(ctx, "admin", "chosen-by-operator")
+	_, user, err = service.Login(ctx, "admin", "chosen-by-operator", "10.0.0.1")
 	if err != nil || user.InitialPassword {
 		t.Fatalf("configured login: user %+v, err %v", user, err)
 	}
@@ -91,22 +92,22 @@ func TestChangePasswordEndsOtherSessionsAndAudits(t *testing.T) {
 	if err := service.Bootstrap(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	current, user, err := service.Login(ctx, "admin", DefaultAdminPassword)
+	current, user, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, _, err := service.Login(ctx, "admin", DefaultAdminPassword)
+	other, _, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := service.ChangePassword(ctx, user, current, DefaultAdminPassword, "a-better-one"); err != nil {
+	if err := service.ChangePassword(ctx, user, current, defaultAdminPassword, "a-better-one"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := service.Login(ctx, "admin", DefaultAdminPassword); !errors.Is(err, ErrInvalidCredentials) {
+	if _, _, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1"); !errors.Is(err, ErrInvalidCredentials) {
 		t.Fatalf("old password still works: %v", err)
 	}
-	if _, got, err := service.Login(ctx, "admin", "a-better-one"); err != nil || got.InitialPassword {
+	if _, got, err := service.Login(ctx, "admin", "a-better-one", "10.0.0.1"); err != nil || got.InitialPassword {
 		t.Fatalf("new password: user %+v, err %v", got, err)
 	}
 	if _, err := service.UserByToken(ctx, current); err != nil {
@@ -127,14 +128,14 @@ func TestChangePasswordWithWrongCurrentChangesNothing(t *testing.T) {
 	if err := service.Bootstrap(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	token, user, err := service.Login(ctx, "admin", DefaultAdminPassword)
+	token, user, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := service.ChangePassword(ctx, user, token, "not-it", "a-better-one"); !errors.Is(err, ErrWrongPassword) {
 		t.Fatalf("err %v, want ErrWrongPassword", err)
 	}
-	if _, got, err := service.Login(ctx, "admin", DefaultAdminPassword); err != nil || !got.InitialPassword {
+	if _, got, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1"); err != nil || !got.InitialPassword {
 		t.Fatalf("password changed anyway: user %+v, err %v", got, err)
 	}
 	var audits int
@@ -143,30 +144,46 @@ func TestChangePasswordWithWrongCurrentChangesNothing(t *testing.T) {
 	}
 }
 
-func TestLoginIsRefusedAfterFiveFailuresUntilTheWindowEnds(t *testing.T) {
+func TestLoginAttemptsAreLimitedPerUsernameAndSource(t *testing.T) {
 	ctx := context.Background()
 	service := newService(t)
 	if err := service.Bootstrap(ctx, ""); err != nil {
 		t.Fatal(err)
 	}
-	clock := time.Now()
-	service.limiter.now = func() time.Time { return clock }
-
-	// A name that does not exist is counted the same way.
-	for _, name := range []string{"admin", "ghost"} {
-		for i := 0; i < loginMaxFailures; i++ {
-			if _, _, err := service.Login(ctx, name, "wrong"); !errors.Is(err, ErrInvalidCredentials) {
-				t.Fatalf("%s attempt %d: %v", name, i, err)
-			}
-		}
-		// Even the right password is refused inside the window.
-		if _, _, err := service.Login(ctx, name, DefaultAdminPassword); !errors.Is(err, ErrTooManyAttempts) {
-			t.Fatalf("%s: err %v, want ErrTooManyAttempts", name, err)
+	for i := 0; i < loginMaxAttempts; i++ {
+		if _, _, err := service.Login(ctx, "admin", "wrong", "10.0.0.9"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("attempt %d: %v", i, err)
 		}
 	}
+	// That source is now refused even with the right password...
+	if _, _, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.9"); !errors.Is(err, ErrTooManyAttempts) {
+		t.Fatalf("same source: err %v, want ErrTooManyAttempts", err)
+	}
+	// ...but it has not locked the administrator out from anywhere else.
+	if _, _, err := service.Login(ctx, "admin", defaultAdminPassword, "10.0.0.1"); err != nil {
+		t.Fatalf("another source: %v", err)
+	}
+}
 
-	clock = clock.Add(loginWindow)
-	if _, _, err := service.Login(ctx, "admin", DefaultAdminPassword); err != nil {
-		t.Fatalf("after the window: %v", err)
+func TestSimultaneousLoginAttemptsCannotExceedTheLimit(t *testing.T) {
+	ctx := context.Background()
+	service := newService(t)
+	if err := service.Bootstrap(ctx, ""); err != nil {
+		t.Fatal(err)
+	}
+	var checked atomic.Int32
+	var wait sync.WaitGroup
+	for i := 0; i < 4*loginMaxAttempts; i++ {
+		wait.Add(1)
+		go func() {
+			defer wait.Done()
+			if _, _, err := service.Login(ctx, "admin", "wrong", "10.0.0.9"); errors.Is(err, ErrInvalidCredentials) {
+				checked.Add(1)
+			}
+		}()
+	}
+	wait.Wait()
+	if got := checked.Load(); got != loginMaxAttempts {
+		t.Fatalf("%d passwords were checked, want %d", got, loginMaxAttempts)
 	}
 }

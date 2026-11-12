@@ -9,7 +9,6 @@
     "wrong_current_password": "The current password is incorrect. Try again.",
     "password_too_short": "The new password is too short. Use at least 6 characters.",
     "password_too_long": "The new password is too long. Use at most 72 bytes (a CJK character takes 3 bytes).",
-    "password_is_initial": "The new password can't be the initial password. Choose a different one.",
     "password_unchanged": "The new password is the same as the current one. Choose a different one."
   },
   "request": {

@@ -13,8 +13,6 @@ export interface User {
 
 /** What the login page may show before anyone has signed in. */
 export interface PublicInfo {
-  name: string;
-  version: string;
   site: { name: string };
 }
 

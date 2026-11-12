@@ -7,55 +7,50 @@ import (
 
 const (
 	loginWindow      = 5 * time.Minute
-	loginMaxFailures = 5
+	loginMaxAttempts = 5
 )
 
-// loginLimiter counts failed logins per username in memory. After loginMaxFailures failures it
-// refuses that username until loginWindow has passed since the first failure. Unknown usernames
-// are counted too, so a refusal does not reveal whether the account exists. Expired entries are
-// dropped lazily on each failure; usernames are length-limited before they get here, which
-// bounds the size of the entries.
+// loginLimiter bounds how fast one source can guess at one username: loginMaxAttempts tries per
+// loginWindow, counted in memory. The key is the username together with the caller's address, so
+// someone guessing from elsewhere cannot lock the real user out. An attempt is counted before the
+// password is checked, which is what makes the limit hold for requests sent at the same time.
+// Usernames are length-limited before they get here, and expired entries are dropped on every
+// attempt, which bounds the map.
 type loginLimiter struct {
 	mu      sync.Mutex
-	now     func() time.Time
 	entries map[string]limiterEntry
 }
 
 type limiterEntry struct {
-	failures int
-	since    time.Time // first failure of the current window
+	attempts int
+	since    time.Time // first attempt of the current window
 }
 
-func newLoginLimiter(now func() time.Time) *loginLimiter {
-	return &loginLimiter{now: now, entries: map[string]limiterEntry{}}
-}
-
-func (l *loginLimiter) blocked(username string) bool {
+// attempt counts one try for key and reports whether it may go ahead.
+func (l *loginLimiter) attempt(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	e, ok := l.entries[username]
-	return ok && e.failures >= loginMaxFailures && l.now().Sub(e.since) < loginWindow
-}
-
-func (l *loginLimiter) fail(username string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := l.now()
-	for name, e := range l.entries {
+	now := time.Now()
+	for other, e := range l.entries {
 		if now.Sub(e.since) >= loginWindow {
-			delete(l.entries, name)
+			delete(l.entries, other)
 		}
 	}
-	e := l.entries[username]
-	if e.failures == 0 {
+	e := l.entries[key]
+	if e.attempts >= loginMaxAttempts {
+		return false
+	}
+	if e.attempts == 0 {
 		e.since = now
 	}
-	e.failures++
-	l.entries[username] = e
+	e.attempts++
+	l.entries[key] = e
+	return true
 }
 
-func (l *loginLimiter) reset(username string) {
+// reset forgets key after a successful login.
+func (l *loginLimiter) reset(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	delete(l.entries, username)
+	delete(l.entries, key)
 }

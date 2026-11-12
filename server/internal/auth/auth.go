@@ -26,7 +26,7 @@ var ErrInvalidCredentials = errors.New("invalid username or password")
 // ErrWrongPassword means the current password given to ChangePassword does not match.
 var ErrWrongPassword = errors.New("current password is wrong")
 
-// ErrTooManyAttempts means the username has failed too many logins recently; no check is made
+// ErrTooManyAttempts means this source has tried this username too often; nothing is checked
 // until the window ends.
 var ErrTooManyAttempts = errors.New("too many failed logins")
 
@@ -55,15 +55,15 @@ type Service struct {
 
 func NewService(pool *pgxpool.Pool) *Service {
 	dummyHash() // computed now, so the first login for an unknown user takes no longer than the rest
-	return &Service{pool: pool, limiter: newLoginLimiter(time.Now)}
+	return &Service{pool: pool, limiter: &loginLimiter{entries: map[string]limiterEntry{}}}
 }
 
-// DefaultAdminPassword is the password of the first administrator when none is configured.
+// defaultAdminPassword is the password of the first administrator when none is configured.
 // The console asks for a change at first login (User.InitialPassword).
-const DefaultAdminPassword = "123456"
+const defaultAdminPassword = "123456"
 
 // Bootstrap creates the first administrator ("admin") when the user table is empty. It uses the
-// configured password, or DefaultAdminPassword when that is empty.
+// configured password, or defaultAdminPassword when that is empty.
 func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
@@ -74,7 +74,7 @@ func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	}
 	initial := password == ""
 	if initial {
-		password = DefaultAdminPassword
+		password = defaultAdminPassword
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
@@ -89,8 +89,10 @@ func (s *Service) Bootstrap(ctx context.Context, password string) error {
 }
 
 // Login checks the password and opens a session. The returned token goes into the browser cookie.
-func (s *Service) Login(ctx context.Context, username, password string) (string, User, error) {
-	if s.limiter.blocked(username) {
+// source is the caller's address; attempts are limited per username and source.
+func (s *Service) Login(ctx context.Context, username, password, source string) (string, User, error) {
+	attempts := username + "\x00" + source
+	if !s.limiter.attempt(attempts) {
 		return "", User{}, ErrTooManyAttempts
 	}
 	var user User
@@ -102,17 +104,15 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so response time does not reveal whether the user exists.
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash()), []byte(password))
-		s.limiter.fail(username)
 		return "", User{}, ErrInvalidCredentials
 	}
 	if err != nil {
 		return "", User{}, fmt.Errorf("load user: %w", err)
 	}
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || disabled {
-		s.limiter.fail(username)
 		return "", User{}, ErrInvalidCredentials
 	}
-	s.limiter.reset(username)
+	s.limiter.reset(attempts)
 	token, err := randomToken(32)
 	if err != nil {
 		return "", User{}, err
@@ -129,6 +129,13 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 		return "", User{}, fmt.Errorf("create session: %w", err)
 	}
 	return token, user, nil
+}
+
+// InitialPasswordInUse reports whether any account still has the factory password.
+func (s *Service) InitialPasswordInUse(ctx context.Context) (bool, error) {
+	var inUse bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE initial_password AND NOT disabled)`).Scan(&inUse)
+	return inUse, err
 }
 
 // ChangePassword sets a new password for user after checking the current one, and ends every

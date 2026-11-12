@@ -9,7 +9,6 @@
     "wrong_current_password": "目前密碼不正確，請重新輸入",
     "password_too_short": "新密碼太短，至少需要 6 個字元",
     "password_too_long": "新密碼太長，最多 72 個位元組（一個漢字佔 3 個位元組）",
-    "password_is_initial": "新密碼不能是初始密碼，請換一個",
     "password_unchanged": "新密碼與目前密碼相同，請換一個"
   },
   "request": {

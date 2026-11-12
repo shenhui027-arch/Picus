@@ -97,7 +97,7 @@ function Investigate() {
       <path className="sc-lead-bad sc-draw" pathLength={1} style={at(620)} d={`M270 ${layers[0]}H324`} />
 
       {trail.slice(0, -1).map((node, i) => (
-        <path key={node.name} className="sc-trail sc-draw" pathLength={1} style={at(start + 120 + i * hop, '.34s')} d={curve(node, trail[i + 1])} />
+        <path key={node.name} className="sc-trail sc-draw" pathLength={1} style={at(start + 120 + i * hop)} d={curve(node, trail[i + 1])} />
       ))}
       {trail.map((node, i) => {
         const when = start + (i === 0 ? 0 : i * hop + 20);
@@ -134,7 +134,7 @@ function Investigate() {
         const when = verdict + 260 + i * 170;
         return (
           <g key={length}>
-            <path className="sc-tick sc-draw" pathLength={1} style={at(when, '.22s')} d={`M${card.x + 17} ${y}l3.5 3.5 6-7`} />
+            <path className="sc-tick sc-draw" pathLength={1} style={at(when, 'var(--motion-base)')} d={`M${card.x + 17} ${y}l3.5 3.5 6-7`} />
             <rect className="sc-skeleton sc-grow" style={at(when + 40)} x={card.x + 36} y={y - 4} width={length} height={7} rx={3.5} />
           </g>
         );
@@ -176,10 +176,10 @@ function Discover() {
   return (
     <>
       <path className="sc-scan" style={at(200)} d="M20 70H700" />
-      <path className="sc-net sc-solid sc-draw" pathLength={1} style={at(1250, '.5s')} d={`M${switches[0].x + 24} 388H${switches[1].x - 24}`} />
+      <path className="sc-net sc-solid sc-draw" pathLength={1} style={at(1250)} d={`M${switches[0].x + 24} 388H${switches[1].x - 24}`} />
       {uplinks.map(([host, sw], i) => <path key={i} className="sc-net sc-in" style={at(1150 + i * 60)} d={curve({ x: hosts[host].x, y: 284 }, { x: switches[sw].x, y: 371 })} />)}
       {placements.map(([service, host], i) => <path key={i} className="sc-runs sc-in" style={at(1500 + i * 50)} d={curve({ x: services[service].x, y: services[service].y + 16 }, { x: hosts[host].x, y: 240 })} />)}
-      {calls.map(([from, to], i) => <path key={i} className="sc-call sc-draw" pathLength={1} style={at(1950 + i * 90, '.4s')} d={arc(services[from], services[to])} />)}
+      {calls.map(([from, to], i) => <path key={i} className="sc-call sc-draw" pathLength={1} style={at(1950 + i * 90)} d={arc(services[from], services[to])} />)}
 
       {switches.map((node, i) => (
         <g key={i} className="sc-pop" style={at(350 + i * 90)}>
@@ -200,8 +200,8 @@ function Discover() {
       {services.map((node, i) => <g key={i} className="sc-pop" style={at(1000 + i * 70)}><ServiceChip node={node} index={i} tone="ok" /></g>)}
 
       {[2, 3].map(service => <path key={service} className="sc-reach sc-in" style={at(2950)} d={curve({ x: services[service].x, y: services[service].y + 16 }, { x: hosts[faulty].x, y: 240 })} />)}
-      <path className="sc-reach sc-draw" pathLength={1} style={at(3170, '.3s')} d={arc(services[2], services[1])} />
-      <path className="sc-reach sc-draw" pathLength={1} style={at(3320, '.3s')} d={arc(services[1], services[0])} />
+      <path className="sc-reach sc-draw" pathLength={1} style={at(3170)} d={arc(services[2], services[1])} />
+      <path className="sc-reach sc-draw" pathLength={1} style={at(3320)} d={arc(services[1], services[0])} />
       {reached.map(({ service, when }) => <g key={service} className="sc-in" style={at(when)}><ServiceChip node={services[service]} index={service} tone="warn" /></g>)}
 
       <g className="sc-in" style={at(2300)}>
@@ -265,8 +265,8 @@ function Observe() {
       {[1, 2, 3].map(i => <path key={i} className="sc-rule" d={`M${panel.x} ${chart.top + (chart.height / 4) * i}H${panel.x + panel.width}`} />)}
       <path className="sc-axis" d={`M${panel.x} ${baseline}H${panel.x + panel.width}`} />
       <path className="sc-in" style={at(1500)} fill="url(#sc-wash)" d={`${errorLine}L${panel.x + panel.width} ${baseline}L${panel.x} ${baseline}Z`} />
-      <path className="sc-series-brand sc-draw" pathLength={1} style={at(520, '1.1s')} d={throughputLine} />
-      <path className="sc-series-info sc-draw" pathLength={1} style={at(420, '1.1s')} d={errorLine} />
+      <path className="sc-series-brand sc-draw" pathLength={1} style={at(520, 'calc(var(--motion-slow) * 3.5)')} d={throughputLine} />
+      <path className="sc-series-info sc-draw" pathLength={1} style={at(420, 'calc(var(--motion-slow) * 3.5)')} d={errorLine} />
 
       {logRows.map((length, i) => {
         const y = 236 + i * 21;

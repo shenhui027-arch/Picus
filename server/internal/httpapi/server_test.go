@@ -33,31 +33,9 @@ func post(t *testing.T, handler http.Handler, path, body string) *httptest.Respo
 	return recorder
 }
 
-func TestPasswordRulesAreCheckedBeforeTheSession(t *testing.T) {
-	cases := []struct{ body, code string }{
-		{`{"current_password":"old","new_password":"12345"}`, "auth.password_too_short"},
-		{`{"current_password":"old","new_password":"密码太短啦"}`, "auth.password_too_short"}, // 5 characters, 15 bytes
-		{`{"current_password":"old","new_password":"` + strings.Repeat("a", 73) + `"}`, "auth.password_too_long"},
-		{`{"current_password":"old","new_password":"123456"}`, "auth.password_is_initial"},
-		{`{"current_password":"same-one","new_password":"same-one"}`, "auth.password_unchanged"},
-	}
-	for _, tc := range cases {
-		// The auth service is nil: a request that got past these checks would panic.
-		got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", tc.body)
-		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), `"code":"`+tc.code+`"`) {
-			t.Errorf("%s: status %d body %s", tc.code, got.Code, got.Body.String())
-		}
-	}
-	// A valid new password without a session is a 401.
-	got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", `{"current_password":"old","new_password":"a-better-one"}`)
-	if got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), `"code":"auth.required"`) {
-		t.Errorf("no session: status %d body %s", got.Code, got.Body.String())
-	}
-}
-
 func TestSystemPublicNeedsNoSession(t *testing.T) {
 	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/system/public")
-	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"name":"Picus"`) || !strings.Contains(got.Body.String(), "测试站点") {
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "测试站点") || strings.Contains(got.Body.String(), "version") {
 		t.Fatalf("status %d body %s", got.Code, got.Body.String())
 	}
 }
@@ -99,6 +77,10 @@ func TestProtectedRoutesNeedASession(t *testing.T) {
 		if got := get(t, newTestServer(fstest.MapFS{}), path); got.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: status %d, want 401", path, got.Code)
 		}
+	}
+	// Changing a password is refused before the new password is even looked at.
+	if got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", `{"current_password":"old","new_password":"x"}`); got.Code != http.StatusUnauthorized {
+		t.Fatalf("password: status %d, want 401", got.Code)
 	}
 }
 

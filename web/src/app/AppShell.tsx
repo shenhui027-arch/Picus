@@ -77,7 +77,7 @@ export function AppShell({ user }: { user: User }) {
       </nav>
       <div className="flex min-w-0 flex-1 flex-col">
         {user.initial_password && (
-          <div role="alert" className="flex shrink-0 items-center gap-2 border-b border-warn/30 bg-warn-soft px-7 py-1.5 text-[13px]">
+          <div role="status" className="flex shrink-0 items-center gap-2 border-b border-warn/30 bg-warn-soft px-7 py-1.5 text-[13px]">
             <TriangleAlert size={14} aria-hidden className="shrink-0 text-warn" />
             <span className="text-warn">{t('initialPasswordBanner.text')}</span>
             <Link to="/settings/account" className="font-medium text-fg underline underline-offset-2 hover:text-warn">{t('initialPasswordBanner.action')}</Link>

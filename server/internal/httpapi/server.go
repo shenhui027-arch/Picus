@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
 	"strings"
 	"unicode"
@@ -42,7 +43,7 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.Handle("GET /api/v1/auth/me", s.requireUser(s.me))
-	mux.HandleFunc("POST /api/v1/auth/password", s.changePassword)
+	mux.Handle("POST /api/v1/auth/password", s.requireUser(s.changePassword))
 	mux.HandleFunc("GET /api/v1/system/public", s.systemPublic)
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
@@ -96,8 +97,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		WriteErrorCode(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码不正确")
 		return
 	}
-	token, user, err := s.auth.Login(r.Context(), body.Username, body.Password)
+	source, _, _ := net.SplitHostPort(r.RemoteAddr)
+	token, user, err := s.auth.Login(r.Context(), body.Username, body.Password, source)
 	if errors.Is(err, auth.ErrTooManyAttempts) {
+		s.audit(r, body.Username, "login.failed")
 		WriteErrorCode(w, http.StatusTooManyRequests, "auth.too_many_attempts", "尝试次数过多，请 5 分钟后再试")
 		return
 	}
@@ -141,9 +144,9 @@ const (
 	maxPasswordBytes = 72 // bcrypt ignores everything after this
 )
 
-// changePassword checks the shape of the request before the session, so a bad password is
-// refused without touching the database; ChangePassword verifies the current password itself.
-func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+// changePassword checks the rules for the new password here, once; ChangePassword verifies the
+// current password itself.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
@@ -157,8 +160,6 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		code, message = "auth.password_too_short", "新密码至少 6 个字符"
 	case len(body.NewPassword) > maxPasswordBytes:
 		code, message = "auth.password_too_long", "新密码不能超过 72 字节"
-	case body.NewPassword == auth.DefaultAdminPassword:
-		code, message = "auth.password_is_initial", "新密码不能是初始密码"
 	case body.NewPassword == body.CurrentPassword:
 		code, message = "auth.password_unchanged", "新密码不能与当前密码相同"
 	}
@@ -166,32 +167,24 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		WriteErrorCode(w, http.StatusBadRequest, code, message)
 		return
 	}
-	s.requireUser(func(w http.ResponseWriter, r *http.Request, user auth.User) {
-		cookie, err := r.Cookie(sessionCookie)
-		if err != nil { // requireUser found the cookie a moment ago
-			s.fail(w, r, err)
-			return
-		}
-		err = s.auth.ChangePassword(r.Context(), user, cookie.Value, body.CurrentPassword, body.NewPassword)
-		if errors.Is(err, auth.ErrWrongPassword) {
-			WriteErrorCode(w, http.StatusBadRequest, "auth.wrong_current_password", "当前密码不正确")
-			return
-		}
-		if err != nil {
-			s.fail(w, r, err)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}).ServeHTTP(w, r)
+	cookie, _ := r.Cookie(sessionCookie) // requireUser has just read it
+	err := s.auth.ChangePassword(r.Context(), user, cookie.Value, body.CurrentPassword, body.NewPassword)
+	if errors.Is(err, auth.ErrWrongPassword) {
+		s.audit(r, user.Username, "password.change.failed")
+		WriteErrorCode(w, http.StatusBadRequest, "auth.wrong_current_password", "当前密码不正确")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-// systemPublic is what the login page shows before anyone is signed in.
+// systemPublic is what the login page shows before anyone is signed in: which site this is, and
+// nothing that helps someone who has no account (the version stays behind the login).
 func (s *Server) systemPublic(w http.ResponseWriter, _ *http.Request) {
-	WriteJSON(w, http.StatusOK, map[string]any{
-		"name":    "Picus",
-		"version": s.version,
-		"site":    map[string]string{"name": s.cfg.SiteName},
-	})
+	WriteJSON(w, http.StatusOK, map[string]any{"site": map[string]string{"name": s.cfg.SiteName}})
 }
 
 func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User) {

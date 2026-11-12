@@ -25,7 +25,9 @@ export function toast({ title, description, tone = 'neutral' }: { title: string;
 // The item stays mounted for the exit animation, then is dropped.
 function dismiss(id: number) {
   publish(items.map(item => (item.id === id ? { ...item, open: false } : item)));
-  setTimeout(() => publish(items.filter(item => item.id !== id)), 250);
+  // Long enough for the exit animation, whose length is the motion token (zero when motion is reduced).
+  const exit = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0;
+  setTimeout(() => publish(items.filter(item => item.id !== id)), exit + 50);
 }
 
 const subscribe = (listener: () => void) => {

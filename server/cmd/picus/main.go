@@ -63,6 +63,11 @@ func run(log *slog.Logger) error {
 	if err := authService.Bootstrap(ctx, cfg.AdminPassword); err != nil {
 		return err
 	}
+	if inUse, err := authService.InitialPasswordInUse(ctx); err != nil {
+		return err
+	} else if inUse {
+		log.Warn("an account still uses the initial password; sign in and change it", "username", "admin")
+	}
 
 	secretBox, err := secrets.Load(cfg.SecretKey, cfg.DataDir)
 	if err != nil {

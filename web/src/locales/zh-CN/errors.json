@@ -9,7 +9,6 @@
     "wrong_current_password": "当前密码不正确，请重新输入",
     "password_too_short": "新密码太短，至少需要 6 个字符",
     "password_too_long": "新密码太长，最多 72 个字节（一个汉字占 3 个字节）",
-    "password_is_initial": "新密码不能是初始密码，请换一个",
     "password_unchanged": "新密码与当前密码相同，请换一个"
   },
   "request": {

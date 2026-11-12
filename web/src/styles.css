@@ -68,6 +68,13 @@
   --motion-slow: 320ms;
 }
 
+/* With "reduce motion" on, nothing travels or fades: every transition and animation lands at once. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+
 /* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
 @utility motion-fast { transition-duration: var(--motion-fast); transition-timing-function: var(--ease-smooth); }
 @utility motion-base { transition-duration: var(--motion-base); transition-timing-function: var(--ease-smooth); }
@@ -140,7 +147,7 @@ body {
   .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
   .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) both; }
   .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
-  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
+  .ui-skeleton { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
 }
 
 /* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
@@ -151,15 +158,15 @@ body {
 .auth-backdrop {
   /* A faint dot grid, so the card has something to float over. */
   background-color: var(--color-bg);
-  background-image: radial-gradient(circle at 1px 1px, #191921 1px, transparent 0);
+  background-image: radial-gradient(circle at 1px 1px, var(--color-panel-2) 1px, transparent 0);
   background-size: 28px 28px;
 }
 /* The card settles into place once, when the page opens. */
 @keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
 @media (prefers-reduced-motion: no-preference) {
-  .auth-card { animation: auth-rise 0.55s var(--ease-smooth) both; }
+  .auth-card { animation: auth-rise calc(var(--motion-slow) * 1.75) var(--ease-smooth) both; }
 }
-.auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px rgb(0 0 0 / 0.85), 0 0 160px -40px rgb(109 74 255 / 0.28); }
+.auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px color-mix(in srgb, var(--color-code-bg) 85%, transparent), 0 0 160px -40px color-mix(in srgb, var(--color-accent) 28%, transparent); }
 
 /* Sign-in showcase (web/src/pages/login/Showcase.tsx): what the product does, drawn. */
 
@@ -210,24 +217,26 @@ body {
   width: min(calc(100cqw - 116px), calc((100cqh - 31px) * 720 / 470));
   border-radius: 12px;
   background: var(--color-bg);
-  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.1), 0 30px 60px -16px rgb(13 6 48 / 0.7);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sc-paper) 10%, transparent), 0 30px 60px -16px color-mix(in srgb, var(--sc-deep) 70%, transparent);
 }
 .sc-chrome { display: flex; height: 30px; align-items: center; gap: 6px; border-bottom: 1px solid var(--color-panel-2); padding: 0 12px; }
 .sc-chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-line-strong); }
 .sc-screen { position: relative; overflow: hidden; border-radius: 0 0 12px 12px; aspect-ratio: 720 / 470; }
-.sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity 0.45s ease; }
+.sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--motion-slow) ease; }
 .sc-scene.sc-on { opacity: 1; }
 /* The woodpecker clings to the left edge of the window; the tip of its beak sits on the frame. */
 .sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
 .sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
 
-.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity 0.45s ease, transform 0.45s var(--ease-smooth); }
+.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity var(--motion-slow) ease, transform var(--motion-slow) var(--ease-smooth); }
 .sc-saying.sc-on { opacity: 1; transform: none; }
-.sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / 0.36); transition: width 0.3s ease; }
+/* The active turn is a longer pill whose fill grows over the time the scene stays (a transform, not a width). */
+.sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sc-paper) 36%, transparent); }
 .sc-turn::before { content: ""; position: absolute; inset: -8px -4px; }
 .sc-turn.sc-on { width: 30px; }
-.sc-turn.sc-on::after { content: ""; display: block; width: 100%; height: 100%; border-radius: 4px; background: #fff; }
-.sc-turn:focus-visible { outline-color: #fff; }
+.sc-turn.sc-on { overflow: hidden; }
+.sc-turn.sc-on::after { content: ""; display: block; width: 100%; height: 100%; background: var(--sc-paper); transform-origin: left; }
+.sc-turn:focus-visible { outline-color: var(--sc-paper); }
 
 /* The drawing vocabulary of the scenes. */
 .sc-card { fill: var(--color-panel); stroke: var(--color-line-strong); }
@@ -286,15 +295,15 @@ body {
 
 /* Motion: a scene plays its sequence once when it comes on, and the woodpecker pecks it in. Nothing loops. */
 @media (prefers-reduced-motion: no-preference) {
-  .sc-on .sc-in { animation: sc-in 0.36s ease-out both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop 0.3s var(--ease-spring) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-draw { stroke-dasharray: 1; animation: sc-draw var(--d, 0.4s) cubic-bezier(0.5, 0, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-grow { transform-box: fill-box; transform-origin: left center; animation: sc-grow 0.32s cubic-bezier(0.3, 0, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-lock { transform-box: fill-box; transform-origin: center; animation: sc-lock 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-in { animation: sc-in var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-draw { stroke-dasharray: 1; animation: sc-draw var(--d, var(--motion-slow)) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-grow { transform-box: fill-box; transform-origin: left center; animation: sc-grow var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-lock { transform-box: fill-box; transform-origin: center; animation: sc-lock var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-lock.sc-far { animation-name: sc-lock-far; }
-  .sc-on .sc-scan { animation: sc-scan 1.5s cubic-bezier(0.4, 0, 0.6, 1) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-slide { animation: sc-slide 0.9s cubic-bezier(0.3, 0, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-bird-head { animation: sc-peck 0.95s ease-in-out both; }
+  .sc-on .sc-scan { animation: sc-scan calc(var(--motion-slow) * 5) ease-in-out both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-slide { animation: sc-slide calc(var(--motion-slow) * 3) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-bird-head { animation: sc-peck calc(var(--motion-slow) * 3) ease-in-out both; }
   .sc-turn.sc-on::after { animation: sc-dwell var(--dwell) linear both; }
   .sc-turn.sc-held::after { animation: none; }
 }
@@ -307,4 +316,4 @@ body {
 @keyframes sc-scan { 0% { opacity: 0; transform: translateY(0); } 12% { opacity: 0.7; } 88% { opacity: 0.7; } 100% { opacity: 0; transform: translateY(330px); } }
 @keyframes sc-slide { from { opacity: 0; transform: translateX(-250px); } 30% { opacity: 1; } }
 @keyframes sc-peck { 0%, 30%, 60%, 100% { transform: rotate(0deg); } 16%, 46% { transform: rotate(-17deg); } }
-@keyframes sc-dwell { from { width: 0; } }
+@keyframes sc-dwell { from { transform: scaleX(0); } }
