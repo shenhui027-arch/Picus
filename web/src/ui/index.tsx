@@ -9,6 +9,7 @@ const buttonStyles = {
   primary: 'bg-accent font-semibold text-white hover:brightness-110',
   secondary: 'border border-line-strong bg-panel font-medium text-fg hover:bg-panel-2',
   ghost: 'font-medium text-accent-fg hover:bg-panel',
+  success: 'border border-ok-line bg-ok-soft font-medium text-ok hover:brightness-125',
   danger: 'border border-[#7f1d1d] bg-bad-soft font-medium text-[#fca5a5] hover:brightness-125',
 };
 
@@ -90,5 +91,16 @@ export function FilterBox({ label, children }: { label: string; children: ReactN
       <span className="text-dim">{label}</span>
       {children}
     </span>
+  );
+}
+
+/** The footer of a paged table: which rows are showing, and the way to the other pages. */
+export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
+  return (
+    <nav aria-label="分页" className="flex items-center gap-2 border-t border-panel-2 px-4 py-2.5 text-[13px] text-muted">
+      <span className="flex-1">第 {(page - 1) * pageSize + 1}–{Math.min(page * pageSize, total)} 条，共 {total} 条</span>
+      <Button size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>上一页</Button>
+      <Button size="sm" disabled={page * pageSize >= total} onClick={() => onPage(page + 1)}>下一页</Button>
+    </nav>
   );
 }

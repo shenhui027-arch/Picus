@@ -13,4 +13,5 @@ export interface SettingsSection {
  */
 export const settingsSections: SettingsSection[] = [
   { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
+  { path: 'channels', label: '通知渠道', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
 ];

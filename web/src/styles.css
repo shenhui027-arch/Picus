@@ -22,6 +22,10 @@
   --color-warn: #fbbf24;
   --color-bad: #f87171;
   --color-bad-soft: #2a1215;
+  /* P1 badge fill, and the green-outlined "success" button. */
+  --color-crit: #dc2626;
+  --color-ok-soft: #0f2a1a;
+  --color-ok-line: #14532d;
   --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
