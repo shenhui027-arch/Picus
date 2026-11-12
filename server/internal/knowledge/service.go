@@ -38,7 +38,6 @@ const maxConcurrentImports = 2
 // Module serves the knowledge base API.
 type Module struct {
 	store       *store
-	auth        *auth.Service
 	parser      *parser
 	importSlots chan struct{}
 	loc         *time.Location
@@ -48,7 +47,7 @@ type Module struct {
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
-func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logger) *Module {
 	// config.Load has already checked the zone.
 	loc, err := time.LoadLocation(cfg.SiteTimezone)
 	if err != nil {
@@ -56,7 +55,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *
 		loc = time.UTC
 	}
 	return &Module{
-		store: &store{pool: pool}, auth: authService, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
+		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
 		loc: loc, log: log, now: time.Now,
 	}
 }
@@ -151,13 +150,6 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 		m.log.Error("save knowledge document", "path", filePath, "error", err)
 		result.Error = "保存失败，服务器内部错误，请稍后重试"
 		return result, nil
-	}
-	action := "knowledge.document.import"
-	if replaced {
-		action = "knowledge.document.replace"
-	}
-	if err := m.auth.Audit(ctx, user.Username, action, filePath+" sha256="+doc.sha256); err != nil {
-		m.log.Error("write audit log", "action", action, "error", err)
 	}
 	stored = m.present(stored)
 	result.OK, result.Replaced, result.Document = true, &replaced, &stored
