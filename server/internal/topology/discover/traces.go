@@ -46,9 +46,22 @@ type ServiceGraph struct {
 	Hosts    []ServiceHost
 }
 
+func keySegment(s string) string {
+	// Escape percent first so literal escape sequences cannot collide with escaped slashes.
+	return strings.ReplaceAll(strings.ReplaceAll(s, "%", "%25"), "/", "%2F")
+}
+
+func joinKey(segments ...string) string {
+	parts := make([]string, len(segments))
+	for i, s := range segments {
+		parts[i] = keySegment(s)
+	}
+	return strings.Join(parts, "/")
+}
+
 // ServiceKey is the identity of a service node: namespace, environment and name.
 func ServiceKey(namespace, environment, name string) string {
-	return namespace + "/" + environment + "/" + name
+	return joinKey(namespace, environment, name)
 }
 
 // FromServiceGraph derives applications, services, middleware, external dependencies and the
@@ -95,7 +108,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		b.node(Node{Ref: ref, Kind: KindService, Key: key, Name: s.Name,
 			Attrs: map[string]any{AttrNamespace: s.Namespace, AttrEnvironment: s.Environment}})
 		if s.Namespace != "" {
-			appKey := s.Environment + "/" + s.Namespace
+			appKey := joinKey(s.Environment, s.Namespace)
 			appRef := "app:" + appKey
 			b.node(Node{Ref: appRef, Kind: KindApplication, Key: appKey, Name: s.Namespace,
 				Attrs: map[string]any{AttrNamespace: s.Namespace, AttrEnvironment: s.Environment}})
@@ -134,7 +147,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 					subtype = "messaging"
 				}
 			}
-			key := from.Environment + "/" + c.Server
+			key := joinKey(from.Environment, c.Server)
 			to := "mw:" + key
 			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server,
 				Attrs: map[string]any{AttrSubtype: subtype}})
@@ -150,7 +163,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			if !ok {
 				continue
 			}
-			key := from.Environment + "/" + c.Server
+			key := joinKey(from.Environment, c.Server)
 			to := "ext:" + key
 			b.node(Node{Ref: to, Kind: KindExternal, Key: key, Name: c.Server})
 			b.edge(service(from), to, DependsOn, detail())
