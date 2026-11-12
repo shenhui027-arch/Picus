@@ -20,9 +20,13 @@ const (
 	// and the arguments of any one tool call. A service that streams without end is cut off.
 	maxAnswerBytes   = 1 << 20
 	maxArgumentBytes = 64 << 10
+	// maxToolCallsPerResponse and maxResponseBytes bound one answer as a whole: the number of tool
+	// calls it asks for, and its text plus the names and arguments of all its calls.
+	maxToolCallsPerResponse = 64
+	maxResponseBytes        = 4 << 20
 )
 
-// errTooLarge means the answer of the model went past maxAnswerBytes or maxArgumentBytes.
+// errTooLarge means the answer exceeded the text, per-call argument, total byte or tool-call count limit.
 var errTooLarge = errors.New("model response too large")
 
 // newHTTPClient never follows redirects: a redirect would carry the API key to another host, so a

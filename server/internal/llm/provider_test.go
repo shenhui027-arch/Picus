@@ -126,12 +126,12 @@ func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := newAnthropic(server.URL, "m", "test-key").Chat(ctx, req, nil)
+	_, err := newAnthropic(server.URL, "m", "test-key", false).Chat(ctx, req, nil)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
 		t.Fatalf("cancel: %v after %v", err, time.Since(start))
 	}
 
-	c := newAnthropic(server.URL, "m", "test-key")
+	c := newAnthropic(server.URL, "m", "test-key", false)
 	c.timeout = 150 * time.Millisecond
 	start = time.Now()
 	_, err = c.Chat(context.Background(), req, nil)
@@ -196,7 +196,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 		{
 			name:   "anthropic",
 			serve:  anthropicToolStream,
-			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key") },
+			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key", false) },
 			calls: [2]ToolCall{
 				{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
 				{ID: "toolu_2", Name: "ping", Arguments: json.RawMessage(`{}`)}, // sent no arguments at all
@@ -240,7 +240,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 		{
 			name:   "openai",
 			serve:  func(w http.ResponseWriter) { openAIToolStream(w, true, true) },
-			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key") },
+			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key", false) },
 			calls: [2]ToolCall{
 				{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
 				{ID: "call_2", Name: "ping", Arguments: json.RawMessage(`{"ip":"10.0.0.1"}`)},
@@ -347,8 +347,16 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 		anthropicArgs = append(anthropicArgs, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, piece)))
 		openAIArgs = append(openAIArgs, chunk(fmt.Sprintf(`{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}`, piece), "", ""))
 	}
-	anthropic := func(url string) Client { return newAnthropic(url, "m", "k") }
-	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k") }
+	// One tool call after another, each a new call.
+	anthropicCalls := [][2]string{start}
+	var openAICalls [][2]string
+	for i := 0; i <= maxToolCallsPerResponse; i++ {
+		anthropicCalls = append(anthropicCalls, ev("content_block_start",
+			fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t%d","name":"f","input":{}}}`, i, i)))
+		openAICalls = append(openAICalls, chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":"c%d","type":"function","function":{"name":"f","arguments":"{}"}}]}`, i, i), "", ""))
+	}
+	anthropic := func(url string) Client { return newAnthropic(url, "m", "k", false) }
+	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k", false) }
 	for _, tc := range []struct {
 		name   string
 		events [][2]string
@@ -358,6 +366,8 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 		{"anthropic arguments", anthropicArgs, anthropic},
 		{"openai text", openAIText, openAI},
 		{"openai arguments", openAIArgs, openAI},
+		{"anthropic tool calls", anthropicCalls, anthropic},
+		{"openai tool calls", openAICalls, openAI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sse(w, tc.events...) }))
@@ -367,6 +377,21 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 				t.Fatalf("err = %v, want errTooLarge", err)
 			}
 		})
+	}
+}
+
+// An OpenAI stream that ends without saying why was cut off, even after some text; the text has
+// already gone out.
+func TestOpenAIStreamWithoutFinishIsTruncated(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w, chunk(`{"content":"一"}`, "", ""), chunk(`{"content":"二"}`, "", ""), ev("", "[DONE]"))
+	}))
+	defer server.Close()
+	var got []string
+	_, err := newOpenAI(server.URL+"/v1", "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
+		func(d string) { got = append(got, d) })
+	if !errors.Is(err, errTruncated) || strings.Join(got, "|") != "一|二" {
+		t.Fatalf("err %v, text %v", err, got)
 	}
 }
 
@@ -384,7 +409,7 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sse(w, chunk(c.delta, "", ""), chunk(`{}`, c.finish, ""), ev("", "[DONE]"))
 		}))
-		resp, err := newOpenAI(server.URL+"/v1", "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newOpenAI(server.URL+"/v1", "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		if err != nil || resp.StopReason != c.want {
 			t.Errorf("%s: stop %q (want %q), err %v", c.name, resp.StopReason, c.want, err)
@@ -400,7 +425,7 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
 				ev("message_stop", `{"type":"message_stop"}`))
 		}))
-		resp, err := newAnthropic(server.URL, "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newAnthropic(server.URL, "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		if err != nil || resp.StopReason != want {
 			t.Errorf("anthropic %s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
@@ -418,8 +443,8 @@ func TestProviderFailuresCarryStatusAndMessage(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"上游说：不行","type":"x"}}`))
 		}))
 		clients := map[string]Client{
-			"anthropic": newAnthropic(server.URL, "m", "sk-secret-value"),
-			"openai":    newOpenAI(server.URL+"/v1", "m", "sk-secret-value"),
+			"anthropic": newAnthropic(server.URL, "m", "sk-secret-value", false),
+			"openai":    newOpenAI(server.URL+"/v1", "m", "sk-secret-value", false),
 		}
 		for name, client := range clients {
 			_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
@@ -444,7 +469,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k"), "openai": newOpenAI(server.URL+"/v1", "m", "k")} {
+	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k", false), "openai": newOpenAI(server.URL+"/v1", "m", "k", false)} {
 		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		var apiErr *Error
 		if !errors.As(err, &apiErr) || apiErr.Status != 307 {
@@ -453,6 +478,85 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}
 	if elsewhere.Load() != 0 {
 		t.Fatal("a redirect was followed, which would carry the key to another host")
+	}
+}
+
+// ---- thinking effort ----
+
+func chatOnce(t *testing.T, serve func(http.ResponseWriter), client func(url string) Client, req Request) (map[string]any, Response) {
+	t.Helper()
+	var seen capture
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen.record(r)
+		serve(w)
+	}))
+	defer server.Close()
+	resp, err := client(server.URL).Chat(context.Background(), req, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return seen.body, resp
+}
+
+func anthropicTextStream(w http.ResponseWriter) {
+	sse(w,
+		ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":5,"output_tokens":1}}}`),
+		ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}`),
+		ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"让我想想"}}`),
+		ev("content_block_delta", `{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}`),
+		ev("content_block_stop", `{"type":"content_block_stop","index":0}`),
+		ev("content_block_start", `{"type":"content_block_start","index":1,"content_block":{"type":"text","text":""}}`),
+		ev("content_block_delta", `{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"答案"}}`),
+		ev("content_block_stop", `{"type":"content_block_stop","index":1}`),
+		ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9}}`),
+		ev("message_stop", `{"type":"message_stop"}`))
+}
+
+// A thinking effort reaches the provider only when the model is configured to take one; the
+// answer never contains the thinking.
+func TestThinkingEffortIsSentOnlyToModelsThatTakeIt(t *testing.T) {
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningHigh}
+	for _, supported := range []bool{true, false} {
+		body, resp := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", supported) }, ask)
+		thinking, sent := body["thinking"].(map[string]any)
+		if sent != supported {
+			t.Fatalf("anthropic, model takes effort %v: thinking = %v", supported, body["thinking"])
+		}
+		if supported && (thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(24000) || body["max_tokens"] != float64(defaultTokens+24000)) {
+			t.Fatalf("anthropic thinking %v, max_tokens %v: the budget must come on top of the answer's room", thinking, body["max_tokens"])
+		}
+		if resp.Text != "答案" {
+			t.Fatalf("thinking must stay out of the answer: %q", resp.Text)
+		}
+
+		body, _ = chatOnce(t, func(w http.ResponseWriter) { sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]")) },
+			func(url string) Client { return newOpenAI(url+"/v1", "m", "k", supported) }, ask)
+		if effort, sent := body["reasoning_effort"]; sent != supported || (supported && effort != "high") {
+			t.Fatalf("openai, model takes effort %v: reasoning_effort = %v", supported, effort)
+		}
+	}
+	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true) },
+		Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
+	if _, sent := body["thinking"]; sent {
+		t.Fatal("no effort asked for, no thinking")
+	}
+}
+
+// Anthropic wants the thinking blocks of a turn handed back while tools run, and refuses thinking
+// with a forced tool; a Message cannot carry the blocks, so those requests go without thinking.
+func TestAnthropicThinkingStaysOffWhereItCannotWork(t *testing.T) {
+	inLoop := toolRequest()
+	inLoop.Reasoning = ReasoningLow
+	forced := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}, Tools: toolRequest().Tools, ToolChoice: "lookup", Reasoning: ReasoningLow}
+	optional := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}, Tools: toolRequest().Tools, Reasoning: ReasoningLow}
+	for name, tc := range map[string]struct {
+		req  Request
+		want bool
+	}{"after tool results": {inLoop, false}, "forced tool": {forced, false}, "tools on offer": {optional, true}} {
+		body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true) }, tc.req)
+		if _, sent := body["thinking"]; sent != tc.want {
+			t.Errorf("%s: thinking sent = %v, want %v", name, sent, tc.want)
+		}
 	}
 }
 
@@ -478,7 +582,7 @@ func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
 
 	req := toolRequest()
 	req.ToolChoice = "lookup"
-	client := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k")
+	client := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k", false)
 	resp, err := client.Chat(context.Background(), req, nil)
 	if err != nil || len(resp.ToolCalls) != 2 {
 		t.Fatalf("resp %+v, err %v", resp, err)

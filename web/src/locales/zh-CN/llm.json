@@ -1,92 +1,154 @@
 {
-  "title": "模型",
-  "adminOnlyTip": "模型的地址、连接状态等配置只有管理员可以查看和修改。",
-  "addModel": "添加模型",
-  "loadFailed": "模型配置读取失败：{{reason}}",
-  "retry": "重试",
-  "empty": "还没有配置模型",
-  "emptyViewer": "还没有配置模型，请联系管理员添加",
-  "provider": {
+  "defaults": {
+    "label": "默认模型",
+    "tip": "对话框和事件调查没有指定模型时用它",
+    "chat": "对话",
+    "investigation": "事件调查",
+    "none": "不设置",
+    "noModels": "还没有可用的模型"
+  },
+  "providers": {
+    "label": "提供方",
+    "add": "添加提供方",
+    "empty": "还没有提供方"
+  },
+  "status": {
+    "untested": "未测试",
+    "ok": "可用",
+    "failed": "连接失败",
+    "disabled": "已停用"
+  },
+  "kind": {
     "anthropic": "Anthropic",
     "openai": "OpenAI 兼容"
   },
-  "purpose": {
-    "chat": "对话",
-    "investigation": "事件调查"
+  "provider": {
+    "name": "提供方名称",
+    "enabled": "启用",
+    "delete": "删除提供方"
+  },
+  "connection": {
+    "title": "连接",
+    "baseUrl": "接口地址",
+    "officialUrl": "官方地址",
+    "apiKey": "API 密钥",
+    "keySaved": "已保存",
+    "keyNone": "未设置",
+    "replace": "更换",
+    "set": "填写",
+    "keyPlaceholder": "粘贴新的 API 密钥",
+    "urlClearsKey": "地址改了而没填新密钥，保存后已存的密钥会被清除",
+    "cancel": "取消",
+    "save": "保存",
+    "saved": "已保存",
+    "test": "测试连接",
+    "testing": "正在测试",
+    "ok": "连接正常",
+    "okIn": "连接正常 · {{ms}} ms",
+    "testedAt": "测试于 {{time}}",
+    "saveFirst": "先保存改动再测试"
+  },
+  "models": {
+    "title": "模型",
+    "discover": "拉取模型列表",
+    "addManual": "手动添加模型",
+    "manualPlaceholder": "模型名，如 deepseek-chat",
+    "add": "添加",
+    "cancel": "取消",
+    "empty": "还没有模型",
+    "defaultChat": "对话默认",
+    "defaultInvestigation": "调查默认",
+    "reasoning": "支持思考等级",
+    "context": "上下文窗口 {{tokens}} token",
+    "toggle": "启用 {{name}}",
+    "more": "更多操作",
+    "setChat": "设为对话默认",
+    "unsetChat": "取消对话默认",
+    "setInvestigation": "设为调查默认",
+    "unsetInvestigation": "取消调查默认",
+    "edit": "编辑",
+    "delete": "删除",
+    "added": "已添加 {{count}} 个模型"
+  },
+  "discover": {
+    "title": "选择要添加的模型",
+    "search": "搜索模型",
+    "loading": "正在拉取模型列表",
+    "empty": "提供方没有返回模型",
+    "noMatch": "没有匹配的模型",
+    "added": "已添加",
+    "selectAll": "全选",
+    "clearAll": "全不选",
+    "selected": "已选 {{count}}",
+    "confirm": "添加 {{count}} 个",
+    "retry": "重试",
+    "cancel": "取消",
+    "later": "稍后再说",
+    "failed": "拉取模型列表失败：{{reason}}"
+  },
+  "edit": {
+    "title": "编辑模型",
+    "name": "显示名",
+    "context": "上下文窗口",
+    "contextPlaceholder": "未知",
+    "contextTip": "token 数，留空表示不知道",
+    "contextInvalid": "请填一个整数",
+    "reasoning": "支持思考等级",
+    "reasoningTip": "打开后，对话框里可以为这个模型选择思考等级",
+    "save": "保存",
+    "cancel": "取消"
+  },
+  "add": {
+    "title": "添加提供方",
+    "preset": "服务",
+    "name": "名称",
+    "baseUrl": "接口地址",
+    "apiKey": "API 密钥",
+    "addKey": "填写 API 密钥",
+    "submit": "添加",
+    "cancel": "取消"
+  },
+  "delete": {
+    "providerTitle": "删除「{{name}}」？",
+    "providerBody": "它名下的 {{count}} 个模型会一并删除，其中用作默认的会被清空。不能撤销。",
+    "modelTitle": "删除模型「{{name}}」？",
+    "modelBody": "它目前是默认模型，删除后对应的默认会被清空。",
+    "confirm": "删除",
+    "cancel": "取消",
+    "deleted": "已删除「{{name}}」"
+  },
+  "viewer": {
+    "title": "可用模型",
+    "adminOnly": "只有管理员可以修改",
+    "empty": "还没有可用的模型"
   },
   "presets": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
     "deepseek": "DeepSeek",
     "zhipu": "智谱",
     "kimi": "Kimi",
     "ollama": "本地 Ollama",
-    "custom": "自定义"
-  },
-  "status": {
-    "disabled": "已停用",
-    "enabled": "已启用",
-    "untested": "未测试",
-    "ok": "可用",
-    "failed": "连接失败"
-  },
-  "card": {
-    "officialAddress": "官方地址",
-    "modelId": "模型名",
-    "defaultFor": "默认：{{purposes}}",
-    "purposeJoin": "与",
-    "connectionFailed": "连接失败",
-    "failedAt": "（{{time}} 测试）",
-    "passedAt": "{{time}} 测试通过",
-    "testing": "正在测试连接，最长需要 20 秒",
-    "testFailed": "测试没有完成：{{reason}}",
-    "test": "测试连接",
-    "testingShort": "正在测试",
-    "edit": "编辑",
-    "delete": "删除",
-    "setDefault": "设为默认：{{purpose}}",
-    "clearDefault": "取消默认：{{purpose}}",
-    "more": "更多操作"
-  },
-  "deleteDialog": {
-    "title": "删除模型“{{name}}”？",
-    "body": "删除后不能恢复；如果它是默认模型，默认设置也会一并清除。",
-    "confirm": "确认删除",
-    "cancel": "取消"
-  },
-  "dialog": {
-    "add": "添加模型",
-    "edit": "编辑模型：{{name}}",
-    "provider": "提供方",
-    "preset": "常用预设",
-    "baseUrl": "接口地址",
-    "baseUrlOptional": "接口地址（可选）",
-    "baseUrlTip": "平台服务器要能访问到这个地址，内网没有外网时请用本地部署的模型。OpenAI 兼容服务的地址通常要带 /v1。",
-    "baseUrlPlaceholderAnthropic": "留空使用 Anthropic 官方地址",
-    "displayName": "显示名",
-    "modelId": "模型名",
-    "modelIdPlaceholder": "例如 deepseek-chat",
-    "apiKey": "API 密钥",
-    "apiKeyTip": "加密保存，保存后不再显示。本地部署的模型通常不需要密钥。",
-    "apiKeyKept": "已保存，留空表示不改",
-    "losesKey": "接口地址或提供方变了，已保存的密钥会被清除，请重新填写密钥",
-    "enabled": "启用",
-    "save": "保存",
-    "saving": "正在保存",
-    "cancel": "取消",
-    "saved": "模型已保存"
+    "custom": "其它 OpenAI 兼容"
   },
   "errors": {
-    "not_found": "模型不存在",
+    "not_found": "提供方或模型不存在",
     "name_invalid": "名称不能为空，且不能太长",
-    "provider_invalid": "提供方必须是 anthropic 或 openai（OpenAI 兼容）",
-    "model_invalid": "请填写模型名，且不能太长",
-    "base_url_required": "OpenAI 兼容的模型必须填写接口地址，例如 https://api.deepseek.com/v1",
+    "kind_invalid": "类型必须是 anthropic 或 openai（OpenAI 兼容）",
+    "base_url_required": "OpenAI 兼容的服务必须填写接口地址，例如 https://api.deepseek.com/v1",
     "key_too_long": "API 密钥过长",
     "base_url_invalid": "接口地址必须是 http 或 https 的完整地址",
     "base_url_credentials": "接口地址里不能带用户名或密码，请用 API 密钥",
+    "model_invalid": "请填写模型名，且不能太长",
+    "display_name_invalid": "显示名不能为空，且不能太长",
+    "context_invalid": "上下文窗口必须是 0（未知）到一亿之间的 token 数",
+    "too_many_models": "一次最多添加 {{max}} 个模型",
     "defaults_incomplete": "请同时给出 chat 和 investigation 两个用途，不指定的用 null",
-    "model_disabled": "这个模型已停用，请先启用它再设为默认",
+    "model_disabled": "这个模型或它的提供方已停用，请先启用再设为默认",
     "default_model_not_found": "所选模型不存在",
-    "name_taken": "已有同名的模型，请换一个名称"
+    "name_taken": "已有同名的提供方，请换一个名称",
+    "model_exists": "这个提供方下已添加过这个模型",
+    "discover_failed": "拉取模型列表失败"
   },
   "testReasons": {
     "ok": "连接正常",
@@ -113,6 +175,9 @@
     "redirected": "接口地址发生了重定向（{{status}}），出于安全不会跟随，请填写最终地址",
     "redirected_detail": "接口地址发生了重定向（{{status}}），出于安全不会跟随，请填写最终地址：{{detail}}",
     "unexpected_status": "模型服务返回了 {{status}}",
-    "unexpected_status_detail": "模型服务返回了 {{status}}：{{detail}}"
-  }
+    "unexpected_status_detail": "模型服务返回了 {{status}}：{{detail}}",
+    "not_model_list": "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
+  },
+  "failed": "模型配置读取失败",
+  "retry": "重试"
 }

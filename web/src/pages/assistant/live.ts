@@ -1,11 +1,11 @@
-import type { Message, Step, StreamEvent } from './types';
+import type { Message, Notice, Step, StreamEvent } from './types';
 
 /** The exchange being streamed right now, built up from events until the server's own copy arrives. */
 export interface Live {
   user: Message;
   assistant: Message;
   /** Passing remarks from the server (a limit being close, say), shown quietly. */
-  notices: Array<{ message: string; code?: string }>;
+  notices: Notice[];
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {

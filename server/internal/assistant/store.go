@@ -14,6 +14,8 @@ import (
 var (
 	errNotFound = errors.New("conversation not found")
 	errBusy     = errors.New("a reply is still being generated")
+	// errNotRetryable: the last message is not a reply that failed, was stopped or hit a limit.
+	errNotRetryable = errors.New("the last reply cannot be retried")
 )
 
 // staleAfter is how long a message may stay "streaming". A reply that is still that way after this
@@ -127,6 +129,15 @@ func message(ctx context.Context, q db, id int64) (Message, error) {
 	return scanMessage(q.QueryRow(ctx, `SELECT `+messageColumns+` FROM assistant_messages WHERE id = $1`, id))
 }
 
+// runIDs lists the runs behind the replies of a conversation.
+func runIDs(ctx context.Context, q db, conversationID int64) ([]int64, error) {
+	rows, err := q.Query(ctx, `SELECT run_id FROM assistant_messages WHERE conversation_id = $1 AND run_id IS NOT NULL`, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
 // expireStale marks replies that have been "streaming" for too long as stopped.
 func expireStale(ctx context.Context, q db, conversationID int64) error {
 	_, err := q.Exec(ctx, `UPDATE assistant_messages
@@ -148,10 +159,10 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 
 // finishReply stores the outcome of a reply and bumps the conversation. The run_id is not written
 // here: OnStart links the run as soon as it exists.
-func finishReply(ctx context.Context, q db, conversationID int64, m Message) error {
+func finishReply(ctx context.Context, q db, conversationID int64, m Message, truncated bool) error {
 	if _, err := q.Exec(ctx, `UPDATE assistant_messages
-		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6 WHERE id = $1`,
-		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName); err != nil {
+		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7 WHERE id = $1`,
+		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)

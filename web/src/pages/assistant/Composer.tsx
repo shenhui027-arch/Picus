@@ -1,155 +1,280 @@
-import { ArrowUp, Square } from 'lucide-react';
+import { ArrowUp, BookOpen, Brain, Square, Wrench } from 'lucide-react';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip } from '../../ui';
-import { useAssistantTools, type ModelList } from './api';
+import { Badge, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import { ContextRing } from './ContextRing';
+import { ModelPicker } from './ModelPicker';
+import { useAssistantTools, type ModelOption } from './api';
+import type { Reasoning, Usage } from './types';
 
-const pill = 'motion-fast inline-flex min-h-7 items-center rounded-full border border-line bg-transparent px-2.5 text-[13px] font-medium text-muted transition-colors hover:bg-panel-2 hover:text-fg';
+const chip = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium motion-fast transition-colors disabled:cursor-not-allowed disabled:opacity-50';
 
-/** The tools the agent may call this period: all of them read-only. */
-function ToolsPopover() {
+/** The first sentence of a tool's description: enough to know what it is for. */
+function firstSentence(text: string): string {
+  const match = /^.*?(?:[。！？]|[.!?](?=\s|$))/.exec(text);
+  return (match ? match[0] : text).trim();
+}
+
+/** The tools the agent may call: all of them read-only. */
+function ToolsButton() {
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
   const tools = useAssistantTools(open);
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button type="button" aria-label={t('composer.toolsLabel')} className={pill}>
-          {t('composer.tools')}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent side="top" aria-label={t('composer.toolsPanel')} className="flex max-h-80 w-auto min-w-[200px] flex-col gap-1 overflow-y-auto">
-        {tools.isPending && <p className="m-0 text-[13px] text-dim">{t('composer.toolsLoading')}</p>}
-        {tools.isError && <p role="alert" className="m-0 text-[13px] text-bad">{t('composer.toolsFailed', { reason: tools.error.message })}</p>}
-        {tools.data && tools.data.items.length === 0 && <p className="m-0 text-[13px] text-dim">{t('composer.toolsEmpty')}</p>}
-        {/* Names only: a tool's description is written for the model, and is long. */}
-        {tools.data?.items.map(tool => <span key={tool.name} className="font-mono text-[13px] leading-5">{tool.name}</span>)}
+      <Tooltip content={t('tools.open')}>
+        <PopoverTrigger asChild>
+          <button type="button" aria-label={t('tools.open')} className={`${chip} text-muted hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg`}>
+            <Wrench size={14} aria-hidden />
+            <span className="max-sm:hidden">{t('tools.label')}</span>
+          </button>
+        </PopoverTrigger>
+      </Tooltip>
+      <PopoverContent side="top" sideOffset={8} className="flex max-h-[min(420px,60vh)] w-[380px] flex-col p-0" onCloseAutoFocus={event => event.preventDefault()}>
+        <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
+          <span className="font-medium text-fg">{t('tools.title')}</span>
+          {tools.data && <span className="tabular-nums text-dim">{tools.data.items.length}</span>}
+          <span className="ml-auto">
+            <Badge tone="ok">{t('tools.readOnly')}</Badge>
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5 overflow-y-auto p-1.5">
+          {tools.isPending && <p className="m-0 px-2 py-2 text-dim">{t('tools.loading')}</p>}
+          {tools.isError && <p role="alert" className="m-0 px-2 py-2 text-bad">{t('tools.failed', { error: tools.error.message })}</p>}
+          {tools.data && tools.data.items.length === 0 && <p className="m-0 px-2 py-2 text-dim">{t('tools.empty')}</p>}
+          {tools.data?.items.map(tool => (
+            <div key={tool.name} className="flex flex-col gap-0.5 rounded-md px-2 py-1.5">
+              <span className="font-mono text-[12.5px] font-medium leading-[18px] text-fg">{tool.name}</span>
+              <span className="line-clamp-2 text-xs leading-[18px] text-muted" title={tool.description}>
+                {firstSentence(tool.description)}
+              </span>
+            </div>
+          ))}
+        </div>
       </PopoverContent>
     </Popover>
   );
 }
 
-export interface SendInput {
-  content: string;
+const levels = ['low', 'medium', 'high'] as const;
+
+/**
+ * Low / mid / high thinking as one segmented control; nothing picked leaves it to the model, and
+ * clicking the picked level again goes back to that. Off (with the reason on hover) when the model
+ * cannot take a level.
+ */
+function ReasoningControl({ value, supported, onChange }: { value: Reasoning; supported: boolean; onChange: (value: Reasoning) => void }) {
+  const { t } = useTranslation('assistant');
+  const index = levels.indexOf(value as (typeof levels)[number]);
+  const hint = !supported ? t('reasoning.unsupported') : value ? t('reasoning.picked', { level: t(`reasoning.${value}`) }) : t('reasoning.auto');
+  return (
+    <Tooltip content={hint}>
+      <div
+        role="radiogroup"
+        aria-label={t('reasoning.label')}
+        aria-disabled={!supported}
+        tabIndex={supported ? undefined : 0}
+        className={`relative inline-flex h-8 shrink-0 items-center gap-0.5 rounded-lg pl-2 pr-0.5 ${supported ? '' : 'cursor-not-allowed opacity-45'}`}
+      >
+        <Brain size={14} aria-hidden className={`mr-1 shrink-0 motion-fast transition-colors ${supported && value ? 'text-accent-fg' : 'text-dim'}`} />
+        <span className="relative grid grid-cols-3 rounded-md bg-panel-2/60 p-0.5">
+          {/* The picked level's backdrop slides between the segments. */}
+          <span
+            aria-hidden
+            className={`absolute inset-y-0.5 left-0.5 w-[calc((100%-4px)/3)] rounded-[5px] bg-line-strong motion-base transition-[transform,opacity] ${index >= 0 && supported ? 'opacity-100' : 'opacity-0'}`}
+            style={{ transform: `translateX(${Math.max(index, 0) * 100}%)` }}
+          />
+          {levels.map(level => (
+            <button
+              key={level}
+              type="button"
+              role="radio"
+              aria-checked={value === level}
+              disabled={!supported}
+              onClick={() => onChange(value === level ? '' : level)}
+              className={`relative z-10 h-6 min-w-7 rounded-[5px] px-1.5 text-xs font-medium motion-fast transition-colors disabled:cursor-not-allowed ${value === level && supported ? 'text-fg' : 'text-dim hover:text-muted'}`}
+            >
+              {t(`reasoning.${level}`)}
+            </button>
+          ))}
+        </span>
+      </div>
+    </Tooltip>
+  );
+}
+
+function KnowledgeToggle({ value, onChange }: { value: boolean; onChange: (value: boolean) => void }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <Tooltip content={value ? t('knowledge.on') : t('knowledge.off')}>
+      <button
+        type="button"
+        aria-pressed={value}
+        onClick={() => onChange(!value)}
+        className={`${chip} ${value ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
+      >
+        <BookOpen size={14} aria-hidden />
+        <span className="max-sm:hidden">{t('knowledge.label')}</span>
+      </button>
+    </Tooltip>
+  );
+}
+
+/** Send and stop share one place: the icon turns into the other, the fill follows. */
+function SendButton({ busy, canSend, onSend, onStop }: { busy: boolean; canSend: boolean; onSend: () => void; onStop: () => void }) {
+  const { t } = useTranslation('assistant');
+  const label = busy ? t('composer.stop') : t('composer.send');
+  const layer = 'col-start-1 row-start-1 motion-base transition-[opacity,transform]';
+  return (
+    <Tooltip content={busy ? label : t('composer.sendHint')}>
+      <button
+        type="button"
+        aria-label={label}
+        disabled={!busy && !canSend}
+        onClick={busy ? onStop : onSend}
+        className={`grid size-8 shrink-0 place-items-center rounded-full motion-base transition-[background-color,color,transform] active:scale-90 disabled:cursor-not-allowed disabled:active:scale-100 ${
+          busy ? 'bg-fg text-bg hover:bg-muted' : canSend ? 'bg-accent text-on-accent hover:brightness-110' : 'bg-panel-2 text-dim'
+        }`}
+      >
+        <ArrowUp size={16} strokeWidth={2.4} aria-hidden className={`${layer} ${busy ? 'translate-y-2 scale-50 opacity-0' : ''}`} />
+        <Square size={11} fill="currentColor" strokeWidth={0} aria-hidden className={`${layer} ${busy ? '' : 'rotate-45 scale-50 opacity-0'}`} />
+      </button>
+    </Tooltip>
+  );
+}
+
+export interface ComposerSettings {
   modelId: number | null;
+  reasoning: Reasoning;
   useKnowledge: boolean;
 }
 
-/** The input at the bottom of the page: text, model, tools, knowledge switch and the send / stop button. */
+/** The input at the bottom of the page: the text, then model, thinking, knowledge and tools, and on the right the context ring and send / stop. */
 export function Composer({
   models,
+  defaultId,
   modelsLoading,
   modelsError,
-  noModel,
+  missing,
   isAdmin,
   busy,
   draft,
   onDraft,
   inputRef,
+  settings,
+  onSettings,
+  usage,
+  replied,
   onSend,
   onStop,
 }: {
-  models: ModelList | undefined;
+  models: ModelOption[];
+  defaultId: number | null;
   modelsLoading: boolean;
   modelsError: string | undefined;
-  /** The server said there is no model, even though the list looked fine. */
-  noModel: boolean;
+  /** No model can answer: the input is off. */
+  missing: boolean;
   isAdmin: boolean;
   busy: boolean;
   draft: string;
   onDraft: (value: string) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
-  onSend: (input: SendInput) => void;
+  settings: ComposerSettings;
+  onSettings: (next: Partial<ComposerSettings>) => void;
+  usage: Usage | undefined;
+  replied: boolean;
+  onSend: () => void;
   onStop: () => void;
 }) {
   const { t } = useTranslation('assistant');
-  const [picked, setPicked] = useState<number | null>(null);
-  const [useKnowledge, setUseKnowledge] = useState(true);
-  const enabled = (models?.items ?? []).filter(model => model.enabled);
-  const defaultId = models?.defaults.chat ?? null;
-  const modelId = enabled.find(model => model.id === picked)?.id ?? enabled.find(model => model.id === defaultId)?.id ?? enabled[0]?.id ?? null;
-  const missing = noModel || (models !== undefined && enabled.length === 0);
-  const canSend = !missing && !busy && draft.trim() !== '' && modelId !== null;
+  const model = models.find(item => item.id === settings.modelId);
+  const canSend = !missing && !busy && draft.trim() !== '' && settings.modelId !== null;
 
+  // The box grows with the text up to a limit, then scrolls inside.
   useLayoutEffect(() => {
     const element = inputRef.current;
     if (!element) return;
     element.style.height = 'auto';
-    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+    element.style.height = `${Math.min(element.scrollHeight, 240)}px`;
   }, [draft, inputRef]);
 
-  function submit() {
-    if (canSend) onSend({ content: draft.trim(), modelId, useKnowledge });
-  }
-
   return (
-    <div className="flex shrink-0 justify-center bg-bg px-7 pb-5 pt-3">
-      <div className="flex w-full max-w-[920px] flex-col gap-2.5 rounded-[14px] border border-line-strong bg-panel px-3.5 py-3">
-        {missing && (
-          <p role="status" className="m-0 text-[13px] leading-5 text-warn">
-            {t('composer.noModel')}{' '}
-            {isAdmin ? <Link to="/settings/models" className="motion-fast text-accent-fg transition-colors hover:underline">{t('composer.setUpModel')}</Link> : t('composer.askAdmin')}
-          </p>
-        )}
-        {modelsError && !missing && <p role="alert" className="m-0 text-[13px] leading-5 text-bad">{t('composer.modelsFailed', { reason: modelsError })}</p>}
-        <label>
-          <span className="sr-only">{t('composer.inputLabel')}</span>
-          <textarea
-            ref={inputRef}
-            rows={1}
-            value={draft}
-            disabled={missing}
-            placeholder={t('composer.placeholder')}
-            onChange={event => onDraft(event.target.value)}
-            onKeyDown={event => {
-              // Enter that confirms an input-method candidate must not send.
-              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                event.preventDefault();
-                submit();
-              }
-            }}
-            className="block max-h-[200px] w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none placeholder:text-dim disabled:cursor-not-allowed"
-          />
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select value={modelId === null ? '' : String(modelId)} disabled={enabled.length === 0} onValueChange={value => setPicked(Number(value))}>
-            <SelectTrigger aria-label={t('composer.model')} className="h-7! w-auto! max-w-[220px] rounded-full! border-line! bg-transparent! font-medium text-muted">
-              <SelectValue placeholder={modelsLoading ? t('composer.modelLoading') : t('composer.modelNone')} />
-            </SelectTrigger>
-            <SelectContent side="top" align="start">
-              {enabled.map(model => (
-                <SelectItem key={model.id} value={String(model.id)}>
-                  {model.name}
-                  {model.id === defaultId ? t('composer.defaultMark') : ''}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <ToolsPopover />
-          <InfoTip side="top">{t('composer.safetyTip')}</InfoTip>
-          <button
-            type="button"
-            aria-pressed={useKnowledge}
-            onClick={() => setUseKnowledge(value => !value)}
-            className={`${pill} ${useKnowledge ? 'border-accent-fg/60 bg-accent-soft text-accent-text hover:bg-accent-soft hover:text-accent-text' : ''}`}
-          >
-            {t('composer.knowledge')}
-          </button>
-          {busy ? (
-            <Tooltip content={t('composer.stopButton')}>
-              <button type="button" aria-label={t('composer.stopButton')} onClick={onStop} className="motion-fast ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white transition-[filter] hover:brightness-110">
-                <Square size={14} fill="currentColor" aria-hidden />
-              </button>
-            </Tooltip>
-          ) : (
-            <Tooltip content={t('composer.sendButton')}>
-              <button type="button" aria-label={t('composer.sendButton')} disabled={!canSend} onClick={submit} className="motion-fast ml-auto grid size-9 place-items-center rounded-full border-0 bg-accent text-white transition-[filter] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40">
-                <ArrowUp size={16} aria-hidden />
-              </button>
-            </Tooltip>
+    <div className="relative shrink-0 px-6 pb-3 pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent">
+      <div className="mx-auto flex w-full max-w-[840px] flex-col">
+        <div
+          className={`flex flex-col rounded-2xl border bg-panel motion-base transition-[border-color,box-shadow] ${
+            missing ? 'border-line' : 'border-line-strong focus-within:border-accent-fg/45 focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--color-accent)_14%,transparent)]'
+          }`}
+          onClick={event => {
+            // A click on the card's padding is a click on the text.
+            if (event.target === event.currentTarget) inputRef.current?.focus();
+          }}
+        >
+          {missing && (
+            <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
+              {isAdmin ? (
+                <>
+                  {t('composer.noModel')} ·{' '}
+                  <Link to="/settings/models" className="font-medium text-accent-fg hover:underline">
+                    {t('composer.setup')}
+                  </Link>
+                </>
+              ) : (
+                t('composer.askAdmin')
+              )}
+            </p>
           )}
+          {modelsError && !missing && (
+            <p role="alert" className="m-0 px-4 pt-3 text-[13px] leading-5 text-bad">
+              {t('composer.modelsFailed', { error: modelsError })}
+            </p>
+          )}
+          <label className="block px-4 pb-1 pt-3">
+            <span className="sr-only">{t('composer.label')}</span>
+            <textarea
+              ref={inputRef}
+              rows={1}
+              value={draft}
+              disabled={missing}
+              placeholder={missing ? t('composer.placeholderOff') : t('composer.placeholder')}
+              style={{ outline: 'none' }}
+              onChange={event => onDraft(event.target.value)}
+              onKeyDown={event => {
+                // Enter that confirms an input-method candidate must not send.
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  event.preventDefault();
+                  if (canSend) onSend();
+                }
+              }}
+              className="block max-h-[240px] min-h-6 w-full resize-none border-0 bg-transparent text-[15px] leading-6 text-fg outline-none [scrollbar-width:thin] placeholder:text-dim disabled:cursor-not-allowed"
+            />
+          </label>
+          <div className="flex items-center gap-1 px-2 pb-2">
+            <ModelPicker
+              models={models}
+              value={settings.modelId}
+              defaultId={defaultId}
+              loading={modelsLoading}
+              disabled={missing || models.length === 0}
+              onChange={id => {
+                const next = models.find(item => item.id === id);
+                // A level the new model cannot take is not kept as if it applied.
+                onSettings(next && !next.reasoning ? { modelId: id, reasoning: '' } : { modelId: id });
+              }}
+              onClosed={() => inputRef.current?.focus()}
+            />
+            <ReasoningControl value={settings.reasoning} supported={!!model?.reasoning} onChange={reasoning => onSettings({ reasoning })} />
+            <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
+            <KnowledgeToggle value={settings.useKnowledge} onChange={useKnowledge => onSettings({ useKnowledge })} />
+            <ToolsButton />
+            <span className="ml-auto flex items-center gap-1.5">
+              <ContextRing usage={usage} capacity={model?.context_window || usage?.context_window || 0} replied={replied} />
+              <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
+            </span>
+          </div>
         </div>
+        <p className="m-0 pt-2 text-center text-[11px] leading-4 text-dim">{t('page.disclaimer')}</p>
       </div>
     </div>
   );

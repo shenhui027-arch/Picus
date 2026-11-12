@@ -1,285 +1,270 @@
-import { Ellipsis } from 'lucide-react';
-import { useId, useState, type FormEvent } from 'react';
+import { Lock, Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatDateTime } from '../../lib/format';
-import { useMe, useSystemInfo } from '../../lib/session';
+import { useSearchParams } from 'react-router';
+import { useMe } from '../../lib/session';
 import {
-  Button, Dialog, DialogClose, DialogContent, DialogFooter, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
-  StatusPill, Switch, toast, type Tone,
+  Badge, Button, EmptyState, InfoTip, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, toast, Tooltip,
 } from '../../ui';
-import {
-  useCreateModel, useDeleteModel, useModels, useSetDefaults, useTestModel, useUpdateModel,
-  type Defaults, type Model, type Provider, type Purpose,
-} from './api';
+import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
+import { AddProviderDialog } from './dialogs';
+import { ProviderDetail } from './ProviderDetail';
+import { ProviderMark, statusOf, StatusDot, useArrivals } from './parts';
 
-export { useModels, type Model } from './api';
-
-const providers: Provider[] = ['anthropic', 'openai'];
-const purposes: Purpose[] = ['chat', 'investigation'];
-
-/** Quick-fill addresses for OpenAI-compatible providers; the address stays editable afterwards. */
-const presets = [
-  { key: 'deepseek', url: 'https://api.deepseek.com/v1' },
-  { key: 'zhipu', url: 'https://open.bigmodel.cn/api/paas/v4' },
-  { key: 'kimi', url: 'https://api.moonshot.cn/v1' },
-  { key: 'ollama', url: 'http://127.0.0.1:11434/v1' },
-];
-
-/** A moment in the site's time zone (the browser's while that is still loading). */
-function useStamp(): (iso: string) => string {
-  const zone = useSystemInfo().data?.site.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return iso => formatDateTime(iso, zone, { dateStyle: 'medium', timeStyle: 'short' });
+/** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
+export function ModelsSection() {
+  const me = useMe();
+  if (!me.data) return null;
+  return me.data.role === 'admin' ? <ProvidersView /> : <ReadOnlyView />;
 }
 
-/** The host part of the address, shown as the server will reach it; local addresses are shown as they are. */
-function hostOf(baseURL: string): string | null {
-  if (!baseURL) return null;
-  try {
-    return new URL(baseURL).host || baseURL;
-  } catch {
-    return baseURL;
+function ProvidersView() {
+  const { t } = useTranslation('llm');
+  const providers = useProviders();
+  const [params, setParams] = useSearchParams();
+  const [adding, setAdding] = useState(false);
+
+  if (providers.isPending) return <Skeleton />;
+  if (providers.isError) {
+    return (
+      <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void providers.refetch()}>{t('retry')}</Button>}>
+        {providers.error.message}
+      </EmptyState>
+    );
   }
+
+  const { items, defaults } = providers.data;
+  const wanted = Number(params.get('provider'));
+  const selected = items.find(p => p.id === wanted) ?? items[0];
+  const select = (id: number | undefined) => setParams(id ? { provider: String(id) } : {}, { replace: true });
+  const afterDelete = () => {
+    const index = items.findIndex(p => p.id === selected.id);
+    select((items[index + 1] ?? items[index - 1])?.id);
+  };
+
+  return (
+    <div className="@container flex max-w-[1120px] flex-col gap-4">
+      <DefaultsBar items={items} defaults={defaults} onAdd={() => setAdding(true)} />
+      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+        <ProviderList items={items} selectedId={selected?.id} onSelect={select} onAdd={() => setAdding(true)} />
+        {selected ? (
+          <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={afterDelete} />
+        ) : (
+          <div className="grid place-items-center p-8">
+            <div className="flex flex-col items-center gap-3">
+              <p className="text-[13px] text-muted">{t('providers.empty')}</p>
+              <Button variant="primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden />{t('providers.add')}</Button>
+            </div>
+          </div>
+        )}
+      </div>
+      <AddProviderDialog open={adding} onOpenChange={setAdding} onCreated={select} />
+    </div>
+  );
 }
 
-/** A label with an info mark beside it, for the few facts that would make someone fill the field wrongly. */
-function LabelWithTip({ label, tip }: { label: string; tip: string }) {
+const ROW = 40;
+const GAP = 2;
+
+/**
+ * The providers, one row each. The selected row's background is one element that slides to the
+ * row (a transform), so moving the selection reads as one motion rather than two flashes.
+ */
+function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[]; selectedId?: number; onSelect: (id: number) => void; onAdd: () => void }) {
+  const { t } = useTranslation('llm');
+  const index = items.findIndex(p => p.id === selectedId);
+  const isNew = useArrivals(items.map(p => p.id));
+  const scroller = useRef<HTMLDivElement>(null);
+  // A selection made elsewhere (a new provider, a link) is brought into view when the list scrolls.
+  useEffect(() => {
+    scroller.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
   return (
-    <span className="inline-flex items-center gap-0.5">
-      {label}
-      <InfoTip>{tip}</InfoTip>
+    <nav aria-label={t('providers.label')} className="flex min-w-0 flex-col border-b border-line @2xl:border-b-0 @2xl:border-r">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto p-2 @max-2xl:max-h-[220px]">
+        <ul className="relative flex flex-col" style={{ gap: GAP }}>
+          {index >= 0 && (
+            <span
+              aria-hidden
+              className="motion-base pointer-events-none absolute inset-x-0 top-0 rounded-lg bg-selected shadow-[inset_0_0_0_1px_var(--color-line-strong)] transition-transform"
+              style={{ height: ROW, transform: `translateY(${index * (ROW + GAP)}px)` }}
+            />
+          )}
+          {items.map(provider => {
+            const status = statusOf(provider);
+            const active = provider.id === selectedId;
+            return (
+              <li key={provider.id} className={isNew(provider.id) ? 'ui-reveal' : ''}>
+                <button
+                  type="button"
+                  aria-current={active ? 'true' : undefined}
+                  onClick={() => onSelect(provider.id)}
+                  style={{ height: ROW }}
+                  className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
+                >
+                  <ProviderMark name={provider.name} muted={!provider.enabled} />
+                  <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
+                  <Tooltip content={t(`status.${status}`)} side="right">
+                    <span className="-m-1.5 grid size-5 place-items-center">
+                      <StatusDot status={status} />
+                    </span>
+                  </Tooltip>
+                  <span className="sr-only">{t(`status.${status}`)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+      <div className="border-t border-line p-2">
+        <button
+          type="button"
+          onClick={onAdd}
+          className="motion-fast flex h-9 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-panel-2/60 hover:text-fg"
+        >
+          <span className="grid size-6 place-items-center rounded-md border border-dashed border-line-strong"><Plus size={13} aria-hidden /></span>
+          {t('providers.add')}
+        </button>
+      </div>
+    </nav>
+  );
+}
+
+/** The two defaults on one line; with nothing usable yet, a sentence and the way to fix it. */
+function DefaultsBar({ items, defaults, onAdd }: { items: Provider[]; defaults: Defaults; onAdd: () => void }) {
+  const { t } = useTranslation('llm');
+  const groups = items
+    .filter(p => p.enabled)
+    .map(p => ({ provider: p, models: p.models.filter(m => m.enabled) }))
+    .filter(g => g.models.length > 0);
+  return (
+    <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">
+      <span className="flex items-center gap-0.5 text-[13px] font-semibold">
+        {t('defaults.label')}
+        <InfoTip>{t('defaults.tip')}</InfoTip>
+      </span>
+      {groups.length === 0 ? (
+        <span className="flex items-center gap-2 text-[13px] text-muted">
+          {t('defaults.noModels')}
+          <Button size="sm" variant="ghost" onClick={onAdd}><Plus size={14} aria-hidden />{t('providers.add')}</Button>
+        </span>
+      ) : (
+        <>
+          <DefaultPicker purpose="chat" groups={groups} defaults={defaults} />
+          <DefaultPicker purpose="investigation" groups={groups} defaults={defaults} />
+        </>
+      )}
+    </div>
+  );
+}
+
+const NONE = 'none';
+
+function DefaultPicker({ purpose, groups, defaults }: { purpose: Purpose; groups: { provider: Provider; models: Provider['models'] }[]; defaults: Defaults }) {
+  const { t } = useTranslation('llm');
+  const setDefaults = useSetDefaults();
+  const current = setDefaults.isPending ? setDefaults.variables[purpose] : defaults[purpose];
+  const id = `default-${purpose}`;
+  // The closed control names the provider too: two providers can serve models of the same name.
+  const chosen = groups.flatMap(g => g.models.map(m => ({ model: m, provider: g.provider }))).find(c => c.model.id === current);
+  return (
+    <span className="flex min-w-0 items-center gap-2.5">
+      <label htmlFor={id} className="shrink-0 text-[13px] text-muted">{t(`defaults.${purpose}`)}</label>
+      <Select
+        value={current === null ? NONE : String(current)}
+        onValueChange={value =>
+          setDefaults.mutate({ ...defaults, [purpose]: value === NONE ? null : Number(value) }, { onError: error => toast({ title: error.message, tone: 'bad' }) })
+        }
+      >
+        <SelectTrigger id={id} className="!w-[260px] [&>span]:min-w-0 [&>span]:truncate">
+          <SelectValue>
+            {chosen ? (
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="max-w-[65%] shrink-0 truncate font-mono">{chosen.model.name}</span>
+                <span className="min-w-0 truncate text-xs text-dim">{chosen.provider.name}</span>
+              </span>
+            ) : (
+              <span className="text-dim">{t('defaults.none')}</span>
+            )}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={NONE} className="text-muted">{t('defaults.none')}</SelectItem>
+          {groups.map(({ provider, models }) => (
+            <SelectGroup key={provider.id}>
+              <SelectSeparator />
+              <SelectLabel>{provider.name}</SelectLabel>
+              {models.map(m => <SelectItem key={m.id} value={String(m.id)} className="font-mono">{m.name}</SelectItem>)}
+            </SelectGroup>
+          ))}
+        </SelectContent>
+      </Select>
     </span>
   );
 }
 
-/** Adds a model, or edits one. The stored key is never shown: an empty key field means "keep it". */
-function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
-  const { t } = useTranslation('llm');
-  const create = useCreateModel();
-  const update = useUpdateModel(model?.id ?? 0);
-  const mutation = model ? update : create;
-  const enabledId = useId();
-  // The dialog is only opened by admins, who get every field.
-  const [provider, setProvider] = useState<Provider>(model?.provider ?? 'openai');
-  const [name, setName] = useState(model?.name ?? '');
-  const [baseURL, setBaseURL] = useState(model?.base_url ?? '');
-  const [modelID, setModelID] = useState(model?.model ?? '');
-  const [apiKey, setApiKey] = useState('');
-  const [enabled, setEnabled] = useState(model?.enabled ?? true);
-  const preset = presets.find(item => item.url === baseURL)?.key ?? 'custom';
-  const keepsKey = !!model?.has_key;
-  // The server clears the stored key when the provider or address changes without a new key.
-  const losesKey = keepsKey && apiKey === '' && (provider !== model?.provider || baseURL.trim() !== (model?.base_url ?? ''));
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    const body = { name: name.trim(), provider, base_url: baseURL.trim(), model: modelID.trim(), api_key: apiKey, enabled };
-    mutation.mutate(body, {
-      onSuccess: () => {
-        toast({ title: t('dialog.saved'), tone: 'ok' });
-        onDone();
-      },
-    });
-  }
-
+function Skeleton() {
   return (
-    <Dialog open onOpenChange={open => !open && onDone()}>
-      <DialogContent title={model ? t('dialog.edit', { name: model.name }) : t('dialog.add')} size="lg">
-        <form onSubmit={submit} className="grid gap-x-4 gap-y-3 sm:grid-cols-2">
-          <fieldset className="flex flex-col gap-1 sm:col-span-2">
-            <legend className="mb-1 text-[13px] font-medium">{t('dialog.provider')}</legend>
-            <div className="flex flex-wrap gap-x-5 gap-y-1">
-              {providers.map(value => (
-                <label key={value} className="inline-flex items-center gap-2 text-[13px]">
-                  <input type="radio" name="provider" value={value} checked={provider === value} onChange={() => setProvider(value)} className="accent-accent" />
-                  {t(`provider.${value}`)}
-                </label>
-              ))}
+    <div role="status" className="flex max-w-[1120px] flex-col gap-4">
+      <div className="flex h-[54px] items-center gap-6 rounded-[10px] border border-line bg-panel px-4">
+        <span className="ui-skeleton h-3.5 w-20 rounded" />
+        <span className="ui-skeleton h-8 w-[260px] rounded-lg" />
+        <span className="ui-skeleton h-8 w-[280px] rounded-lg" />
+      </div>
+      <div className="grid min-h-[480px] grid-cols-[232px_minmax(0,1fr)] overflow-hidden rounded-[10px] border border-line bg-panel">
+        <div className="flex flex-col gap-0.5 border-r border-line p-2">
+          {[70, 55, 80, 60, 45].map((w, i) => (
+            <div key={i} className="flex h-10 items-center gap-2.5 px-2.5">
+              <span className="ui-skeleton size-6 rounded-md" />
+              <span className="ui-skeleton h-3 rounded" style={{ width: `${w}%` }} />
             </div>
-          </fieldset>
-          {provider === 'openai' && (
-            <div className="sm:col-span-2">
-              <Field label={t('dialog.preset')}>
-                {control => (
-                  <Select value={preset} onValueChange={value => setBaseURL(presets.find(item => item.key === value)?.url ?? '')}>
-                    <SelectTrigger {...control}><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      {presets.map(item => <SelectItem key={item.key} value={item.key}>{t(`presets.${item.key}`)}</SelectItem>)}
-                      <SelectItem value="custom">{t('presets.custom')}</SelectItem>
-                    </SelectContent>
-                  </Select>
-                )}
-              </Field>
-            </div>
-          )}
-          <div className="sm:col-span-2">
-            <Field label={<LabelWithTip label={provider === 'openai' ? t('dialog.baseUrl') : t('dialog.baseUrlOptional')} tip={t('dialog.baseUrlTip')} />}>
-              {control => (
-                <Input
-                  {...control} type="text" required={provider === 'openai'} autoComplete="off" value={baseURL} onChange={event => setBaseURL(event.target.value)}
-                  placeholder={provider === 'openai' ? 'https://' : t('dialog.baseUrlPlaceholderAnthropic')} className="font-mono text-xs"
-                />
-              )}
-            </Field>
-          </div>
-          <Field label={t('dialog.displayName')}>
-            {control => <Input {...control} required value={name} onChange={event => setName(event.target.value)} />}
-          </Field>
-          <Field label={t('dialog.modelId')}>
-            {control => <Input {...control} required autoComplete="off" value={modelID} onChange={event => setModelID(event.target.value)} placeholder={t('dialog.modelIdPlaceholder')} className="font-mono text-xs" />}
-          </Field>
-          <div className="sm:col-span-2">
-            <Field label={<LabelWithTip label={t('dialog.apiKey')} tip={t('dialog.apiKeyTip')} />}>
-              {control => (
-                <Input
-                  {...control} type="password" autoComplete="off" value={apiKey} onChange={event => setApiKey(event.target.value)}
-                  placeholder={keepsKey ? t('dialog.apiKeyKept') : ''}
-                />
-              )}
-            </Field>
-            {losesKey && <p role="status" className="ui-reveal m-0 mt-1 text-xs text-warn">{t('dialog.losesKey')}</p>}
-          </div>
-          <div className="flex items-center gap-2 sm:col-span-2">
-            <Switch id={enabledId} checked={enabled} onCheckedChange={setEnabled} />
-            <label htmlFor={enabledId} className="text-[13px]">{t('dialog.enabled')}</label>
-          </div>
-          {mutation.isError && <p role="alert" className="text-[13px] text-bad sm:col-span-2">{mutation.error.message}</p>}
-          <div className="sm:col-span-2">
-            <DialogFooter>
-              <DialogClose asChild><Button>{t('dialog.cancel')}</Button></DialogClose>
-              <Button type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? t('dialog.saving') : t('dialog.save')}</Button>
-            </DialogFooter>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults: Defaults; admin: boolean; onEdit: () => void }) {
-  const { t } = useTranslation('llm');
-  const stamp = useStamp();
-  const test = useTestModel(model.id);
-  const remove = useDeleteModel(model.id);
-  const setDefaults = useSetDefaults();
-  const [confirming, setConfirming] = useState(false);
-  const isDefault = (purpose: Purpose) => defaults[purpose] === model.id;
-  const used = purposes.filter(isDefault);
-  // The status must never claim more than was tested: an untested model is "not tested", not usable.
-  const status: { label: string; tone: Tone } = !admin
-    ? { label: t(model.enabled ? 'status.enabled' : 'status.disabled'), tone: model.enabled ? 'ok' : 'neutral' }
-    : !model.enabled
-      ? { label: t('status.disabled'), tone: 'neutral' }
-      : !model.tested_at
-        ? { label: t('status.untested'), tone: 'warn' }
-        : model.test_ok
-          ? { label: t('status.ok'), tone: 'ok' }
-          : { label: t('status.failed'), tone: 'bad' };
-
-  function toggleDefault(purpose: Purpose) {
-    setDefaults.mutate({ ...defaults, [purpose]: isDefault(purpose) ? null : model.id });
-  }
-
-  return (
-    <article className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-panel px-3.5 py-3">
-      <div className="flex items-center gap-2">
-        <h3 className="min-w-0 flex-1 break-all font-mono text-sm font-semibold leading-[22px]">{model.name}</h3>
-        <StatusPill tone={status.tone}>{status.label}</StatusPill>
-      </div>
-      {admin && model.provider && (
-        <span className="break-all text-[13px] text-muted">
-          {t(`provider.${model.provider}`)}
-          <span className="text-dim"> · </span>
-          <span className="font-mono text-xs">{hostOf(model.base_url ?? '') ?? t('card.officialAddress')}</span>
-        </span>
-      )}
-      {admin && <span className="break-all text-xs text-dim">{t('card.modelId')} <span className="font-mono">{model.model}</span></span>}
-      <span className="min-h-4 text-xs text-dim">{used.length > 0 && t('card.defaultFor', { purposes: used.map(purpose => t(`purpose.${purpose}`)).join(t('card.purposeJoin')) })}</span>
-      {admin && model.tested_at && !model.test_ok && (
-        <p className="break-words text-xs text-bad">
-          {model.test_reason ? t(`testReasons.${model.test_reason.code}`, { ...model.test_reason.params, context: model.test_reason.params?.detail ? 'detail' : undefined, defaultValue: model.test_detail }) : (model.test_detail || t('card.connectionFailed'))}
-          <span className="text-dim">{t('card.failedAt', { time: stamp(model.tested_at) })}</span>
-        </p>
-      )}
-      {admin && model.tested_at && model.test_ok && <p className="text-xs text-dim">{t('card.passedAt', { time: stamp(model.tested_at) })}</p>}
-      <div role="status" className="text-xs text-muted">
-        {test.isPending && t('card.testing')}
-        {test.isError && <span className="text-bad">{t('card.testFailed', { reason: test.error.message })}</span>}
-      </div>
-      {admin && (
-        <div className="mt-1 flex flex-wrap gap-1.5">
-          <Button size="sm" disabled={test.isPending} onClick={() => test.mutate()}>{test.isPending ? t('card.testingShort') : t('card.test')}</Button>
-          <Button size="sm" onClick={onEdit}>{t('card.edit')}</Button>
-          {/* The occasional actions sit in a menu, so the card keeps one row of buttons in every language. */}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button size="sm" aria-label={t('card.more')} className="ml-auto px-1.5"><Ellipsis size={15} aria-hidden /></Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent>
-              {purposes.map(purpose => (
-                <DropdownMenuItem key={purpose} disabled={setDefaults.isPending || (!model.enabled && !isDefault(purpose))} onSelect={() => toggleDefault(purpose)}>
-                  {t(isDefault(purpose) ? 'card.clearDefault' : 'card.setDefault', { purpose: t(`purpose.${purpose}`) })}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              <DropdownMenuItem tone="danger" onSelect={() => setConfirming(true)}>{t('card.delete')}</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      )}
-      {setDefaults.isError && <p role="alert" className="text-xs text-bad">{setDefaults.error.message}</p>}
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent title={t('deleteDialog.title', { name: model.name })} description={t('deleteDialog.body')} size="sm">
-          {remove.isError && <p role="alert" className="m-0 text-xs text-bad">{remove.error.message}</p>}
-          <DialogFooter>
-            <DialogClose asChild><Button>{t('deleteDialog.cancel')}</Button></DialogClose>
-            <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>{t('deleteDialog.confirm')}</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </article>
-  );
-}
-
-/** Settings → models: the language models the assistant and automatic investigations use. */
-export function ModelsSection() {
-  const { t } = useTranslation('llm');
-  const me = useMe();
-  const models = useModels();
-  const [editing, setEditing] = useState<Model | 'new' | null>(null);
-  const admin = me.data?.role === 'admin';
-
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-[1_1_320px] items-center gap-0.5">
-          <h2 className="text-base font-semibold leading-6">{t('title')}</h2>
-          {me.data && !admin && <InfoTip>{t('adminOnlyTip')}</InfoTip>}
-        </div>
-        {admin && models.data && models.data.total > 0 && <Button variant="primary" onClick={() => setEditing('new')}>{t('addModel')}</Button>}
-      </div>
-      {models.isPending && (
-        <div role="status" aria-label={t('loading', { ns: 'common' })} className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
-          <div className="ui-skeleton h-28 rounded-[10px]" />
-          <div className="ui-skeleton h-28 rounded-[10px]" />
-        </div>
-      )}
-      {models.isError && <EmptyState tone="bad" title={t('loadFailed', { reason: models.error.message })} action={<Button onClick={() => void models.refetch()}>{t('retry')}</Button>} />}
-      {models.data && models.data.total === 0 && (
-        <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState
-            title={admin ? t('empty') : t('emptyViewer')}
-            action={admin ? <Button variant="primary" onClick={() => setEditing('new')}>{t('addModel')}</Button> : undefined}
-          />
-        </div>
-      )}
-      {models.data && models.data.total > 0 && (
-        <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))]">
-          {models.data.items.map(model => (
-            <ModelCard key={model.id} model={model} defaults={models.data.defaults} admin={admin} onEdit={() => setEditing(model)} />
           ))}
         </div>
-      )}
-      {editing && <ModelDialog key={editing === 'new' ? 'new' : editing.id} model={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
+        <div className="flex flex-col gap-5 p-5">
+          <div className="flex items-center gap-3"><span className="ui-skeleton size-9 rounded-lg" /><span className="ui-skeleton h-4 w-40 rounded" /></div>
+          <span className="ui-skeleton h-8 w-full rounded-lg" />
+          <span className="ui-skeleton h-8 w-2/3 rounded-lg" />
+          <span className="ui-skeleton mt-4 h-32 w-full rounded-lg" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** For everyone but admins: the models they can pick, and who can change them. */
+function ReadOnlyView() {
+  const { t } = useTranslation('llm');
+  const models = useChatModels();
+  const items = models.data?.items ?? [];
+  const defaults = models.data?.defaults;
+  return (
+    <div className="flex max-w-[720px] flex-col gap-4">
+      <Panel
+        title={t('viewer.title')}
+        actions={<span className="flex items-center gap-1.5 text-xs font-normal text-dim"><Lock size={13} aria-hidden />{t('viewer.adminOnly')}</span>}
+      >
+        {models.isPending ? (
+          <div role="status" className="flex flex-col gap-1 p-2">
+            {[50, 40, 60].map((w, i) => <span key={i} className="ui-skeleton m-1.5 h-4 rounded" style={{ width: `${w}%` }} />)}
+          </div>
+        ) : models.isError ? (
+          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void models.refetch()}>{t('retry')}</Button>}>{models.error.message}</EmptyState>
+        ) : items.length === 0 ? (
+          <p className="px-4 py-6 text-[13px] text-muted">{t('viewer.empty')}</p>
+        ) : (
+          <ul className="page-enter flex flex-col">
+            {items.map(model => (
+              <li key={model.id} className="flex h-11 items-center gap-3 border-b border-panel-2 px-4 last:border-b-0">
+                <ProviderMark name={model.provider} size="sm" />
+                <span className="min-w-0 truncate font-mono text-[13px]">{model.name}</span>
+                <span className="min-w-0 flex-1 truncate text-xs text-dim">{model.provider}</span>
+                {defaults?.chat === model.id && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
+                {defaults?.investigation === model.id && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
     </div>
   );
 }

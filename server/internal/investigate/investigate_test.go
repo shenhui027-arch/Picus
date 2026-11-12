@@ -50,11 +50,12 @@ var (
 type fakeModels struct {
 	mu     sync.Mutex
 	client llm.Client
+	window int // the context window of the model
 }
 
 func (f *fakeModels) set(c llm.Client) {
 	f.mu.Lock()
-	f.client = c
+	f.client, f.window = c, 0
 	f.mu.Unlock()
 }
 
@@ -64,7 +65,7 @@ func (f *fakeModels) Default(context.Context, string) (llm.Client, llm.Model, er
 	if f.client == nil {
 		return nil, llm.Model{}, llm.ErrNoModel
 	}
-	return f.client, llm.Model{ID: 1, Name: "测试模型"}, nil
+	return f.client, llm.Model{ID: 1, Name: "测试模型", ContextWindow: f.window}, nil
 }
 
 func (f *fakeModels) HasDefault(context.Context, llm.Querier, string) (bool, error) {
@@ -686,6 +687,23 @@ func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
 	settled(t, fire(t, "critical"))
 	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
 		t.Fatal("external MCP tools must be offered only when use_mcp is on")
+	}
+}
+
+func TestInvestigationKeepsToTheContextWindowOfItsModel(t *testing.T) {
+	model := llmtest.NewScripted(
+		call("query_promql", nil), call("query_promql", nil), call("query_promql", nil),
+		call("query_promql", nil), call("query_promql", nil),
+		submit(conclusionInconclusive, ""),
+	)
+	setup(t, model)
+	testModels.mu.Lock()
+	testModels.window = 1 // so small that every older result is compressed
+	testModels.mu.Unlock()
+	settled(t, fire(t, "critical"))
+	reqs := model.Requests()
+	if len(reqs) != 6 || !strings.Contains(reqs[5].Messages[2].Text, "已省略以节省上下文") {
+		t.Fatalf("the oldest tool result was not compressed: %d requests", len(reqs))
 	}
 }
 

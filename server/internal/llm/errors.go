@@ -32,15 +32,21 @@ var errTruncated = errors.New("model stream ended early")
 const maxDetail = 300
 
 // apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through.
-func apiError(status int, raw string, err error) error {
+// key is the key of the client that made the request (see providerMessage).
+func apiError(status int, raw, key string, err error) error {
 	if status == 0 {
 		return err
 	}
-	return &Error{Status: status, Detail: providerMessage(raw)}
+	return &Error{Status: status, Detail: providerMessage(raw, key)}
 }
 
-// providerMessage digs the human message out of the usual {"error":{"message":...}} bodies.
-func providerMessage(raw string) string {
+// providerMessage digs the human message out of the usual {"error":{"message":...}} bodies. Some
+// providers echo the key they were sent; it is replaced with *** so that it reaches neither the
+// screen nor the stored test result. This is the only place an *Error gets its Detail from a body.
+func providerMessage(raw, key string) string {
+	if key != "" {
+		raw = strings.ReplaceAll(raw, key, "***")
+	}
 	var body struct {
 		Error json.RawMessage `json:"error"`
 		Msg   string          `json:"message"`
@@ -97,6 +103,8 @@ func explain(err error) (Reason, string) {
 		return explainStatus(apiErr)
 	case errors.Is(err, errTruncated):
 		return Reason{Code: "truncated"}, "模型的响应中途断开，请重试"
+	case errors.Is(err, errNotModelList):
+		return Reason{Code: "not_model_list"}, "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
 	case errors.Is(err, errTooLarge):
 		return Reason{Code: "too_large"}, "模型的回答超过了大小上限，已中止"
 	case errors.As(err, &netErr) && netErr.Timeout():

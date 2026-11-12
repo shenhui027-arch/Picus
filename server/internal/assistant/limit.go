@@ -1,17 +1,46 @@
 package assistant
 
-import "sync"
+import (
+	"context"
+	"sync"
+)
 
 const (
 	maxRepliesPerUser = 2
 	maxRepliesTotal   = 8
 )
 
-// replies counts the replies being generated, per user and in total. It lives in memory: one process serves the console.
+// replies counts the replies being generated, per user and in total, and keeps a way to cancel
+// each by its conversation. It lives in memory: one process serves the console.
 type replies struct {
 	mu     sync.Mutex
 	byUser map[int64]int
 	total  int
+	active map[*activeReply]bool // the set of replies going on
+}
+
+// stopAll cancels every reply going on and waits until each has untracked, or until ctx is done.
+func (r *replies) stopAll(ctx context.Context) {
+	r.mu.Lock()
+	active := make([]*activeReply, 0, len(r.active))
+	for a := range r.active {
+		a.cancel()
+		active = append(active, a)
+	}
+	r.mu.Unlock()
+	for _, a := range active {
+		select {
+		case <-a.done:
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+type activeReply struct {
+	conversation int64
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 // acquire takes one slot for the user; false when the user or the server is at its limit.
@@ -37,5 +66,36 @@ func (r *replies) release(userID int64) {
 	r.total--
 	if r.byUser[userID] == 0 {
 		delete(r.byUser, userID)
+	}
+}
+
+// track records a reply before it starts, alongside any other reply of the same conversation.
+func (r *replies) track(conversationID int64, cancel context.CancelFunc) *activeReply {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.active == nil {
+		r.active = make(map[*activeReply]bool)
+	}
+	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{})}
+	r.active[a] = true
+	return a
+}
+
+// untrack removes this reply's own entry and signals that its outcome has been stored.
+func (r *replies) untrack(a *activeReply) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.active, a)
+	close(a.done)
+}
+
+// stop cancels every reply going on in a conversation.
+func (r *replies) stop(conversationID int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID {
+			a.cancel()
+		}
 	}
 }

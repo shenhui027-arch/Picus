@@ -123,6 +123,9 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		Duration:   ended.Sub(started),
 		Usage:      r.usage,
 	}
+	if r.contextTokens > 0 {
+		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
+	}
 	if err := e.finishRun(ctx, res, ended); err != nil {
 		e.log.Error("agent run not finished in the database", "run", id, "err", err)
 	}
@@ -147,6 +150,9 @@ type run struct {
 	toolCalls int
 	usage     llm.Usage
 	notified  map[string]bool
+
+	contextTokens int // of the last turn of the coordinator
+	contextParts  ContextParts
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -159,6 +165,10 @@ type loop struct {
 	specialists []specialist // on offer through delegate_task; coordinator only
 	final       *FinalTool   // coordinator only
 	maxTurns    int
+
+	results   []result // results of tool calls carried out, in messages, oldest first
+	lastInput int      // input tokens the provider counted for the last turn; 0 when not reported
+	lastBytes int      // size of the request of that turn
 }
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
@@ -224,7 +234,8 @@ func (r *run) loop(l *loop) outcome {
 			system = joinPrompt(system, budgetNote(r.toolCalls, r.limits.MaxToolCalls, r.turns, r.limits.MaxSteps, l.final))
 		}
 
-		resp, out, ok := r.modelTurn(l, system, specs, toolChoice)
+		parts := r.fit(l, system, specs)
+		resp, out, ok := r.modelTurn(l, system, specs, toolChoice, parts)
 		turns++
 		if !ok {
 			if out.text == "" {
@@ -274,7 +285,7 @@ func (r *run) loop(l *loop) outcome {
 			if !called {
 				l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
 			}
-			resp, retryOut, ok := r.modelTurn(l, system, specs, toolChoice)
+			resp, retryOut, ok := r.modelTurn(l, system, specs, toolChoice, r.fit(l, system, specs))
 			if !ok {
 				if retryOut.text == "" {
 					retryOut.text = lastText
@@ -318,6 +329,7 @@ func (r *run) loop(l *loop) outcome {
 			}
 			var reply llm.Message
 			var final json.RawMessage
+			var done *result
 			var stop *outcome
 			switch {
 			case l.final != nil && call.Name == l.final.Name:
@@ -325,7 +337,7 @@ func (r *run) loop(l *loop) outcome {
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
 			default:
-				reply, stop = r.callTool(l, call)
+				reply, done, stop = r.callTool(l, call)
 			}
 			if final != nil {
 				return outcome{status: StatusCompleted, text: lastText, final: final}
@@ -337,6 +349,11 @@ func (r *run) loop(l *loop) outcome {
 				return *stop
 			}
 			l.messages = append(l.messages, reply)
+			// Only an executed tool's result is registered for later compression, failed or not.
+			if done != nil {
+				done.message = len(l.messages) - 1
+				l.results = append(l.results, *done)
+			}
 		}
 	}
 }
@@ -367,7 +384,7 @@ func (r *run) interrupted(l *loop) (outcome, bool) {
 
 // modelTurn asks the model once. ok is false when the run has to end; out then says how.
 // toolChoice leaves the choice to the model, forbids calls, or requires a named tool.
-func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice string) (llm.Response, outcome, bool) {
+func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice string, parts ContextParts) (llm.Response, outcome, bool) {
 	idx, err := r.begin(Step{Kind: StepModel, Name: l.label, ParentStepID: l.parent}, false)
 	if err != nil {
 		return llm.Response{}, r.storeFailed(err), false
@@ -376,7 +393,7 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 	started := time.Now()
 	mctx, cancel := context.WithTimeout(r.ctx, r.limits.ModelTimeout)
 	var partial strings.Builder
-	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice},
+	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice, Reasoning: r.req.Reasoning},
 		func(delta string) {
 			partial.WriteString(delta)
 			r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})
@@ -410,6 +427,10 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 		}
 		r.end(idx, false)
 		return resp, out, false
+	}
+	l.lastInput, l.lastBytes = resp.Usage.InputTokens, parts.total()
+	if l.parent == nil {
+		r.contextTokens, r.contextParts = resp.Usage.InputTokens, parts
 	}
 	step.Text = resp.Text
 	if step.Text == "" {
@@ -448,26 +469,28 @@ func humanDuration(d time.Duration) string {
 	return fmt.Sprintf("%d 毫秒", d.Milliseconds())
 }
 
-// callTool carries out one call of a run tool. stop is set when the run has to end.
-func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
-	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+// callTool carries out one call of a run tool. done carries the executed step's ref and summary
+// for compression; refused calls and a failed begin leave it nil. The caller sets its message index.
+// stop is set when the run has to end.
+func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
+	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) {
 		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("没有名为 %s 的工具。只能使用本次提供的工具。", call.Name), true
-		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
 	}
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
 		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
-		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
 	}
 	if r.toolCalls >= r.limits.MaxToolCalls {
 		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
-		return reply, nil
+		return reply, nil, nil
 	}
 
 	r.refs++
@@ -475,14 +498,13 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	idx, err := r.begin(Step{Kind: StepTool, Name: call.Name, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
 	if err != nil {
 		out := r.storeFailed(err)
-		return reply, &out
+		return reply, nil, &out
 	}
 	started := time.Now()
 	res, runErr, timedOut := r.execute(tool, args)
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
 
-	var stop *outcome
 	var userErr *UserError
 	switch {
 	case r.callerCtx.Err() != nil:
@@ -514,11 +536,15 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		reply.Text = formatResult(msgToolResult, step.Ref, call.Name, content, cut, len(res.Content))
 	}
 	step.Result = reply.Text
+	done = &result{ref: step.Ref, summary: step.Summary}
+	if step.Status != StepOK {
+		done.summary = "调用失败：" + step.Error
+	}
 	if err := r.end(idx, true); err != nil && stop == nil {
 		out := r.storeFailed(err)
 		stop = &out
 	}
-	return reply, stop
+	return reply, done, stop
 }
 
 // formatResult is the tool result as the model reads it: the handle to cite, a reminder that it is

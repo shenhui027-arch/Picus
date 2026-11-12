@@ -11,38 +11,91 @@ import (
 	"picus/internal/auth"
 )
 
-// modelInput is a create or update request. On update an empty APIKey keeps the stored key
-// unless the provider or base URL changes.
-type modelInput struct {
+// providerInput is a create or update request. On update an empty APIKey keeps the stored key
+// unless the kind or base URL changes.
+type providerInput struct {
+	Kind     string
 	Name     string
-	Provider string
 	BaseURL  string
-	ModelID  string
 	APIKey   string
 	ClearKey bool
 	Enabled  *bool // nil: enabled on create, unchanged on update
 }
 
-func (s *Service) models(ctx context.Context, db Querier, id int64) ([]Model, error) {
-	rows, err := db.Query(ctx,
-		`SELECT id, name, provider, base_url, model, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail, test_reason, created_at, updated_at
-		   FROM llm_models WHERE $1 = 0 OR id = $1 ORDER BY id`, id)
+// modelInput is a model to add; the handler has filled in every default.
+type modelInput struct {
+	Model         string
+	Name          string
+	Enabled       bool
+	ContextWindow int
+	Reasoning     bool
+}
+
+// modelPatch changes what is set.
+type modelPatch struct {
+	Name          *string
+	Enabled       *bool
+	ContextWindow *int
+	Reasoning     *bool
+}
+
+// providers lists the providers (one when id is not 0) with their models.
+func (s *Service) providers(ctx context.Context, id int64) ([]Provider, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, kind, name, base_url, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail, test_reason
+		   FROM llm_providers WHERE $1 = 0 OR id = $1 ORDER BY id`, id)
 	if err != nil {
-		return nil, fmt.Errorf("list models: %w", err)
+		return nil, fmt.Errorf("list providers: %w", err)
 	}
-	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Model])
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Provider, error) {
+		var p Provider
+		err := row.Scan(&p.ID, &p.Kind, &p.Name, &p.BaseURL, &p.HasKey, &p.Enabled, &p.TestedAt, &p.TestOK, &p.TestDetail, &p.TestReason)
+		p.Models = []Model{}
+		return p, err
+	})
 	if err != nil {
-		return nil, fmt.Errorf("list models: %w", err)
+		return nil, fmt.Errorf("list providers: %w", err)
 	}
-	if items == nil {
-		items = []Model{}
+	models, err := s.Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	at := make(map[int64]int, len(items))
+	for i, p := range items {
+		at[p.ID] = i
+	}
+	for _, m := range models {
+		if i, ok := at[m.ProviderID]; ok {
+			items[i].Models = append(items[i].Models, m)
+		}
 	}
 	return items, nil
 }
 
-// defaults returns the default model id per purpose; a purpose without one maps to nil.
+// enabledProviders are the ids of the providers that are switched on.
+func (s *Service) enabledProviders(ctx context.Context) (map[int64]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id FROM llm_providers WHERE enabled`)
+	if err != nil {
+		return nil, fmt.Errorf("list enabled providers: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("list enabled providers: %w", err)
+	}
+	out := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, nil
+}
+
+// defaults returns the usable default model id per purpose; a purpose without one maps to nil.
+// Disabled models or providers keep their defaults in llm_defaults, but only count when both are enabled.
 func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT purpose, model_id FROM llm_defaults`)
+	rows, err := s.pool.Query(ctx,
+		`SELECT d.purpose, d.model_id FROM llm_defaults d
+		   JOIN llm_models m ON m.id = d.model_id JOIN llm_providers p ON p.id = m.provider_id
+		  WHERE m.enabled AND p.enabled`)
 	if err != nil {
 		return nil, fmt.Errorf("list defaults: %w", err)
 	}
@@ -59,7 +112,7 @@ func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
 	return out, rows.Err()
 }
 
-func (s *Service) createModel(ctx context.Context, actor string, in modelInput) (int64, error) {
+func (s *Service) createProvider(ctx context.Context, actor string, in providerInput) (int64, error) {
 	var sealed []byte
 	if in.APIKey != "" {
 		var err error
@@ -74,32 +127,33 @@ func (s *Service) createModel(ctx context.Context, actor string, in modelInput) 
 	defer tx.Rollback(ctx)
 	var id int64
 	err = tx.QueryRow(ctx,
-		`INSERT INTO llm_models (name, provider, base_url, model, api_key, enabled) VALUES ($1, $2, $3, $4, $5, COALESCE($6::boolean, TRUE)) RETURNING id`,
-		in.Name, in.Provider, in.BaseURL, in.ModelID, sealed, in.Enabled).Scan(&id)
+		`INSERT INTO llm_providers (kind, name, base_url, api_key, enabled) VALUES ($1, $2, $3, $4, COALESCE($5::boolean, TRUE)) RETURNING id`,
+		in.Kind, in.Name, in.BaseURL, sealed, in.Enabled).Scan(&id)
 	if err != nil {
 		return 0, nameTaken(err)
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "llm.model.create", target(id)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.create", providerTarget(id)); err != nil {
 		return 0, err
 	}
 	return id, tx.Commit(ctx)
 }
 
-func (s *Service) updateModel(ctx context.Context, actor string, id int64, in modelInput) error {
+func (s *Service) updateProvider(ctx context.Context, actor string, id int64, in providerInput) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	var sealed []byte
-	var provider, baseURL string
-	err = tx.QueryRow(ctx, `SELECT api_key, provider, base_url FROM llm_models WHERE id = $1 FOR UPDATE`, id).Scan(&sealed, &provider, &baseURL)
+	var kind, baseURL string
+	err = tx.QueryRow(ctx, `SELECT api_key, kind, base_url FROM llm_providers WHERE id = $1 FOR UPDATE`, id).Scan(&sealed, &kind, &baseURL)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
 	}
+	moved := kind != in.Kind || baseURL != in.BaseURL
 	switch {
 	case in.ClearKey:
 		sealed = nil
@@ -107,25 +161,98 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, in mo
 		if sealed, err = s.box.Seal(secretPurpose, []byte(in.APIKey)); err != nil {
 			return err
 		}
-	case provider != in.Provider || baseURL != in.BaseURL:
+	case moved:
+		// A key belongs to the address it was given for.
 		sealed = nil
 	}
-	// Changing where or how the model is reached invalidates the last test result.
+	// Changing where the provider is reached, or the key, invalidates the last test result.
+	reset := moved || in.ClearKey || in.APIKey != ""
 	_, err = tx.Exec(ctx,
-		`UPDATE llm_models
-		    SET name = $2, provider = $3, base_url = $4, model = $5, api_key = $6, enabled = COALESCE($7::boolean, enabled), updated_at = now(),
-		        tested_at = NULL, test_ok = FALSE, test_detail = '', test_reason = NULL
-		  WHERE id = $1`, id, in.Name, in.Provider, in.BaseURL, in.ModelID, sealed, in.Enabled)
+		`UPDATE llm_providers
+		    SET kind = $2, name = $3, base_url = $4, api_key = $5, enabled = COALESCE($6::boolean, enabled), updated_at = now(),
+		        tested_at = CASE WHEN $7 THEN NULL ELSE tested_at END,
+		        test_ok = CASE WHEN $7 THEN FALSE ELSE test_ok END,
+		        test_detail = CASE WHEN $7 THEN '' ELSE test_detail END,
+		        test_reason = CASE WHEN $7 THEN NULL ELSE test_reason END
+		  WHERE id = $1`,
+		id, in.Kind, in.Name, in.BaseURL, sealed, in.Enabled, reset)
 	if err != nil {
 		return nameTaken(err)
 	}
-	if in.Enabled != nil && !*in.Enabled {
-		// A disabled model cannot stay the default.
-		if _, err := tx.Exec(ctx, `DELETE FROM llm_defaults WHERE model_id = $1`, id); err != nil {
-			return err
+	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.update", providerTarget(id)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// deleteProvider removes the provider with its models; their defaults go with them (ON DELETE CASCADE).
+func (s *Service) deleteProvider(ctx context.Context, actor string, id int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM llm_providers WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete provider: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.delete", providerTarget(id)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// createModels adds models to a provider, all or none.
+func (s *Service) createModels(ctx context.Context, actor string, providerID int64, in []modelInput) ([]int64, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	ids := make([]int64, 0, len(in))
+	for _, m := range in {
+		var id int64
+		err := tx.QueryRow(ctx,
+			`INSERT INTO llm_models (provider_id, model, name, enabled, context_window, reasoning) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			providerID, m.Model, m.Name, m.Enabled, m.ContextWindow, m.Reasoning).Scan(&id)
+		var pgErr *pgconn.PgError
+		switch {
+		case errors.As(err, &pgErr) && pgErr.Code == "23505":
+			return nil, errModelExists
+		case errors.As(err, &pgErr) && pgErr.Code == "23503":
+			return nil, errNotFound
+		case err != nil:
+			return nil, err
+		}
+		ids = append(ids, id)
+		if err := auth.AuditIn(ctx, tx, actor, "llm.model.create", modelTarget(id)); err != nil {
+			return nil, err
 		}
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "llm.model.update", target(id)); err != nil {
+	return ids, tx.Commit(ctx)
+}
+
+func (s *Service) updateModel(ctx context.Context, actor string, id int64, p modelPatch) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx,
+		`UPDATE llm_models
+		    SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), context_window = COALESCE($4, context_window),
+		        reasoning = COALESCE($5, reasoning), updated_at = now()
+		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errNotFound
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "llm.model.update", modelTarget(id)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -144,7 +271,7 @@ func (s *Service) deleteModel(ctx context.Context, actor string, id int64) error
 	if tag.RowsAffected() == 0 {
 		return errNotFound
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "llm.model.delete", target(id)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "llm.model.delete", modelTarget(id)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -164,15 +291,16 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 			}
 			continue
 		}
-		var enabled bool
-		err := tx.QueryRow(ctx, `SELECT enabled FROM llm_models WHERE id = $1`, *id).Scan(&enabled)
+		var usable bool
+		err := tx.QueryRow(ctx,
+			`SELECT m.enabled AND p.enabled FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, *id).Scan(&usable)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
 		}
-		if !enabled {
+		if !usable {
 			return errDisabled
 		}
 		if _, err := tx.Exec(ctx,
@@ -187,27 +315,74 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 	return tx.Commit(ctx)
 }
 
-// recordTest stores the outcome of a connection test.
+// recordTest stores the outcome of a connection test on the provider.
 func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok bool, detail string, reason Reason) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE llm_models SET tested_at = now(), test_ok = $2, test_detail = $3, test_reason = $4 WHERE id = $1`, id, ok, detail, reason)
+	tag, err := tx.Exec(ctx, `UPDATE llm_providers SET tested_at = now(), test_ok = $2, test_detail = $3, test_reason = $4 WHERE id = $1`, id, ok, detail, reason)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return errNotFound
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "llm.model.test", target(id)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.test", providerTarget(id)); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
 }
 
-func target(id int64) string { return fmt.Sprintf("llm_model:%d", id) }
+// connection is what is needed to reach a provider.
+type connection struct {
+	kind, baseURL, key string
+	// model is the first enabled model of the provider, empty when there is none; the connection
+	// test calls it.
+	model string
+	// added are the names of all its models.
+	added map[string]bool
+}
+
+func (s *Service) connect(ctx context.Context, id int64) (connection, error) {
+	var c connection
+	var sealed []byte
+	err := s.pool.QueryRow(ctx, `SELECT kind, base_url, api_key FROM llm_providers WHERE id = $1`, id).Scan(&c.kind, &c.baseURL, &sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, errNotFound
+	}
+	if err != nil {
+		return c, fmt.Errorf("load provider: %w", err)
+	}
+	rows, err := s.pool.Query(ctx, `SELECT model, enabled FROM llm_models WHERE provider_id = $1 ORDER BY id`, id)
+	if err != nil {
+		return c, fmt.Errorf("load provider models: %w", err)
+	}
+	defer rows.Close()
+	c.added = map[string]bool{}
+	for rows.Next() {
+		var model string
+		var enabled bool
+		if err := rows.Scan(&model, &enabled); err != nil {
+			return c, err
+		}
+		c.added[model] = true
+		if enabled && c.model == "" {
+			c.model = model
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return c, err
+	}
+	if c.key, err = s.openKey(sealed); err != nil {
+		return c, err
+	}
+	return c, nil
+}
+
+func providerTarget(id int64) string { return fmt.Sprintf("llm_provider:%d", id) }
+func modelTarget(id int64) string    { return fmt.Sprintf("llm_model:%d", id) }
 
 func nameTaken(err error) error {
 	var pgErr *pgconn.PgError

@@ -17,16 +17,18 @@ import (
 // openAIClient speaks chat completions, the one API every OpenAI-compatible service (DeepSeek,
 // Zhipu, Kimi, Ollama, vLLM, ...) implements. The Responses API is not used on purpose.
 type openAIClient struct {
-	client  openai.Client
-	model   string
-	timeout time.Duration
+	client    openai.Client
+	model     string
+	key       string
+	reasoning bool // the model takes a thinking effort
+	timeout   time.Duration
 	// noToolChoice is set once the service refused tool_choice; later requests of this client leave it out.
 	noToolChoice atomic.Bool
 }
 
 // newOpenAI talks to baseURL, which must include the version path when the service has one
 // (for example https://api.deepseek.com/v1 or http://localhost:11434/v1). The key may be empty (a local Ollama).
-func newOpenAI(baseURL, model, key string) *openAIClient {
+func newOpenAI(baseURL, model, key string, reasoning bool) *openAIClient {
 	opts := []option.RequestOption{
 		option.WithHTTPClient(newHTTPClient()),
 		option.WithMaxRetries(providerRetries),
@@ -39,7 +41,7 @@ func newOpenAI(baseURL, model, key string) *openAIClient {
 	if key == "" {
 		opts = append(opts, option.WithHeaderDel("Authorization"))
 	}
-	return &openAIClient{client: openai.NewClient(opts...), model: model, timeout: callTimeout}
+	return &openAIClient{client: openai.NewClient(opts...), model: model, key: key, reasoning: reasoning, timeout: callTimeout}
 }
 
 func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
@@ -69,6 +71,9 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 			params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
 		}
 	}
+	if c.reasoning && req.Reasoning != "" {
+		params.ReasoningEffort = shared.ReasoningEffort(req.Reasoning)
+	}
 	// Some services do not recognize stream_options; others (such as DeepSeek's thinking mode)
 	// do not support tool_choice. Retry without each rejected option at most once, and remember a
 	// tool_choice rejection so later requests of this client leave it out.
@@ -97,11 +102,12 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	defer stream.Close()
 
 	var (
-		text     strings.Builder
-		calls    []*pendingCall
-		position = map[int64]int{} // the index the service gave a call -> its place in calls
-		finish   string
-		resp     Response
+		text          strings.Builder
+		calls         []*pendingCall
+		position      = map[int64]int{} // the index the service gave a call -> its place in calls
+		finish        string
+		resp          Response
+		responseBytes int
 	)
 	for stream.Next() {
 		chunk := stream.Current()
@@ -113,8 +119,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		}
 		choice := chunk.Choices[0]
 		if d := choice.Delta.Content; d != "" {
+			responseBytes += len(d)
 			text.WriteString(d)
-			if text.Len() > maxAnswerBytes {
+			if text.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
 				return Response{}, errTooLarge
 			}
 			if onText != nil {
@@ -128,6 +135,9 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 				known = false
 			}
 			if !known {
+				if len(calls) >= maxToolCallsPerResponse {
+					return Response{}, errTooLarge
+				}
 				calls = append(calls, &pendingCall{})
 				at = len(calls) - 1
 				position[tc.Index] = at
@@ -138,6 +148,11 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 			}
 			if p.name == "" {
 				p.name = tc.Function.Name
+				responseBytes += len(p.name)
+			}
+			responseBytes += len(tc.Function.Arguments)
+			if responseBytes > maxResponseBytes {
+				return Response{}, errTooLarge
 			}
 			p.args.WriteString(tc.Function.Arguments)
 			if p.args.Len() > maxArgumentBytes {
@@ -149,12 +164,12 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return Response{}, openAIFailure(ctx, err)
+		return Response{}, openAIFailure(ctx, err, c.key)
 	}
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
 	}
-	if finish == "" && text.Len() == 0 && len(calls) == 0 {
+	if finish == "" {
 		return Response{}, errTruncated
 	}
 	resp.Text = text.String()
@@ -171,13 +186,10 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 	if len(resp.ToolCalls) > 0 && resp.StopReason == StopEnd {
 		resp.StopReason = StopToolUse // some services say "stop" even when they ask for tools
 	}
-	if finish == "" {
-		resp.StopReason = StopOther
-	}
 	return resp, nil
 }
 
-func openAIFailure(ctx context.Context, err error) error {
+func openAIFailure(ctx context.Context, err error, key string) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -187,7 +199,7 @@ func openAIFailure(ctx context.Context, err error) error {
 	}
 	var apiErr *openai.Error
 	if errors.As(err, &apiErr) {
-		return apiError(apiErr.StatusCode, apiErr.RawJSON(), err)
+		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, err)
 	}
 	return err
 }

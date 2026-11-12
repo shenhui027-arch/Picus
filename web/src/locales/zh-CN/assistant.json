@@ -1,105 +1,145 @@
 {
   "newConversation": "新会话",
-  "conversations": "会话",
+  "sidebar": "会话",
+  "title": {
+    "field": "会话标题",
+    "save": "保存标题",
+    "cancel": "取消改名",
+    "rename": "重命名会话",
+    "delete": "删除会话",
+    "confirmLabel": "确认删除会话",
+    "confirm": "删除这个会话和它的全部消息？删除后无法恢复。",
+    "deleteAction": "删除",
+    "cancelAction": "取消",
+    "renameFailed": "改名失败：{{error}}",
+    "deleteFailed": "删除失败：{{error}}"
+  },
   "welcome": {
     "title": "有什么想查的？",
     "examples": {
-      "errorRate": "过去一小时哪个服务的错误率最高？",
+      "errors": "过去一小时哪个服务的错误率最高？",
       "incidents": "最近有哪些进行中的事件？",
       "offline": "哪些设备现在离线？",
       "runbook": "知识库里有没有处理磁盘告警的 runbook？"
     }
   },
-  "titleBar": {
-    "titleLabel": "会话标题",
-    "save": "保存标题",
-    "cancelRename": "取消改名",
-    "rename": "重命名会话",
-    "delete": "删除会话",
-    "renameFailed": "改名失败：{{reason}}"
-  },
-  "deleteDialog": {
-    "title": "删除这个会话？",
-    "body": "会话和它的全部消息都会删除，无法恢复。",
-    "confirm": "删除",
-    "cancel": "取消",
-    "failed": "删除失败：{{reason}}"
-  },
-  "conversation": {
-    "notFound": "找不到这个会话，它可能已被删除或属于其他用户",
-    "loadFailed": "会话加载失败：{{reason}}",
-    "retry": "重试"
-  },
-  "earlier": {
-    "load": "加载更早的消息",
-    "loading": "正在加载…",
-    "failed": "加载失败：{{reason}}",
-    "tryAgain": "请重试"
-  },
-  "send": {
-    "interrupted": "连接中断了，下面显示的是服务器上已保存的内容。",
-    "failed": "发送失败，请重试"
-  },
-  "composer": {
-    "inputLabel": "给助手的消息",
-    "placeholder": "问点什么，Enter 发送，Shift+Enter 换行",
-    "noModel": "还没有配置模型。",
-    "setUpModel": "去「设置 → 模型」添加",
-    "askAdmin": "请联系管理员添加。",
-    "modelsFailed": "读不到模型列表：{{reason}}",
-    "model": "模型",
-    "modelLoading": "读取模型…",
-    "modelNone": "无可用模型",
-    "defaultMark": "（默认）",
-    "tools": "工具：全部只读",
-    "toolsLabel": "查看助手可用的工具",
-    "toolsPanel": "助手可用的工具",
-    "toolsLoading": "正在读取工具清单…",
-    "toolsFailed": "读不到工具清单：{{reason}}",
-    "toolsEmpty": "当前没有可用的工具。",
-    "safetyTip": "助手只调用只读工具，不会改动任何被管环境；它的结论只是候选，请你确认。",
-    "knowledge": "引用知识库",
-    "sendButton": "发送",
-    "stopButton": "停止生成"
-  },
-  "message": {
-    "thinking": "正在思考…",
-    "failed": "这次回答没有完成：{{reason}}",
-    "noReason": "服务端没有给出原因",
-    "limitFallback": "触到了调用上限，回答可能不完整。",
-    "stopped": "已停止",
-    "interrupted": "这条回复没有结束，可能已被中断。"
-  },
-  "notices": {
-    "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们"
-  },
-  "step": {
-    "status": {
-      "running": "进行中",
-      "ok": "完成",
-      "error": "失败",
-      "denied": "被拒绝"
-    },
-    "truncated": "结果已截断",
-    "arguments": "参数",
-    "result": "结果（模型看到的内容）",
-    "specialistResult": "专家交回的结果",
-    "noResult": "没有返回内容。",
-    "waiting": "等待结果…",
-    "specialistWorking": "专家正在工作…",
-    "loadingResult": "正在读取结果…",
-    "loadFailed": "读取结果失败：{{reason}}",
-    "retry": "重试"
+  "page": {
+    "loading": "正在加载会话…",
+    "notFound": "找不到这个会话，可能已被删除",
+    "loadFailed": "会话加载失败：{{error}}",
+    "retry": "重试",
+    "earlier": "加载更早的消息",
+    "earlierLoading": "正在加载…",
+    "earlierFailed": "加载失败：{{error}}",
+    "interrupted": "连接中断，显示的是已保存的内容",
+    "sendFailed": "发送失败，请重试",
+    "toBottom": "回到底部",
+    "disclaimer": "由模型生成，结论需人确认"
   },
   "errors": {
+    "no_stream": "服务器没有返回数据流",
+    "no_model": "还没有可用的模型",
+    "too_many": "同时进行的回复太多，请等其中一个结束",
+    "busy": "上一条回复还在生成中",
+    "not_retryable": "只有失败、已停止或撞上限的最后一条回复可以重试",
     "not_found": "找不到这个会话",
     "step_not_found": "找不到这个步骤",
     "limit_invalid": "limit 必须在 1 到 100 之间",
     "before_invalid": "before 必须是消息 id",
     "title_invalid": "标题不能为空，且不能太长",
     "content_invalid": "消息不能为空，且不能太长",
-    "no_model": "还没有配置可用的模型，请先在「设置 → 模型」里添加并指定对话的默认模型",
-    "too_many": "同时进行的回复太多，请等其中一个结束",
-    "busy": "上一条回复还在生成中"
+    "reasoning_invalid": "思考等级只能是低、中或高",
+    "language_invalid": "回答语言只能是简体中文、繁體中文或 English"
+  },
+  "composer": {
+    "label": "给助手的消息",
+    "placeholder": "问点什么…",
+    "placeholderOff": "配置模型后才能提问",
+    "send": "发送",
+    "sendHint": "Enter 发送 · Shift+Enter 换行",
+    "stop": "停止生成",
+    "noModel": "还没有可用的模型",
+    "setup": "去设置",
+    "askAdmin": "还没有可用的模型，请联系管理员配置",
+    "modelsFailed": "读不到模型列表：{{error}}"
+  },
+  "model": {
+    "label": "选择模型",
+    "search": "搜索模型",
+    "noMatch": "没有匹配的模型",
+    "default": "默认",
+    "loading": "读取模型…",
+    "empty": "无可用模型",
+    "reasoning": "支持思考等级",
+    "window": "上下文 {{size}}"
+  },
+  "reasoning": {
+    "label": "思考强度",
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "auto": "思考强度：由模型决定",
+    "picked": "思考强度：{{level}} · 再点一次恢复默认",
+    "unsupported": "这个模型不支持思考等级"
+  },
+  "knowledge": {
+    "label": "知识库",
+    "on": "回答时引用知识库",
+    "off": "不引用知识库"
+  },
+  "tools": {
+    "label": "工具",
+    "open": "查看助手可用的工具",
+    "title": "可用工具",
+    "readOnly": "全部只读",
+    "loading": "正在读取…",
+    "failed": "读不到工具清单：{{error}}",
+    "empty": "当前没有可用的工具"
+  },
+  "usage": {
+    "label": "上下文用量",
+    "title": "上下文",
+    "unknownWindow": "这个模型没有填上下文窗口",
+    "noUsage": "该模型未提供用量",
+    "notYet": "发送后显示用量",
+    "approx": "约 {{value}}",
+    "truncated": "较早的对话没有带给模型，建议新开会话",
+    "total": "会话累计",
+    "input": "输入",
+    "output": "输出",
+    "parts": {
+      "system": "系统提示与技能",
+      "tools": "工具定义",
+      "history": "对话",
+      "tool_results": "工具结果"
+    }
+  },
+  "message": {
+    "thinking": "正在思考",
+    "failed": "回答未完成：{{error}}",
+    "unknown": "未知原因",
+    "limit": "已达调用上限，回答可能不完整",
+    "stopped": "已停止",
+    "interrupted": "回复已中断",
+    "retry": "重试"
+  },
+  "steps": {
+    "running": "进行中",
+    "ok": "成功",
+    "error": "失败",
+    "denied": "被拒绝",
+    "truncated": "结果已截断",
+    "arguments": "参数",
+    "result": "结果（模型看到的内容）",
+    "delegateResult": "专家交回的结果",
+    "waiting": "等待结果…",
+    "expertWorking": "专家正在工作…",
+    "loadingResult": "正在读取结果…",
+    "resultFailed": "读取结果失败：{{error}}",
+    "empty": "没有返回内容",
+    "retry": "重试"
+  },
+  "notices": {
+    "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们"
   }
 }

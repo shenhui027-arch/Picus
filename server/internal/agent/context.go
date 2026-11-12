@@ -1,0 +1,102 @@
+package agent
+
+import (
+	"fmt"
+	"strings"
+
+	"picus/internal/llm"
+)
+
+// Keeping a run inside the context window of its model. Every turn sends all earlier tool results
+// again, so a long run grows its input turn after turn (a dozen turns of a chat came to about
+// 100k input tokens). Before each turn the size of the request is estimated, and when it nears the
+// window the oldest tool results are swapped for their one-line summaries. Only what the model is
+// sent changes; the recorded steps keep the full results.
+const (
+	// DefaultContextWindow is assumed for a model whose window is not known.
+	DefaultContextWindow = 64000
+	// BytesPerToken turns bytes into an estimate of tokens. Chinese text runs about 3 bytes a token
+	// (one character, one token); English and JSON run nearer 4, so the estimate errs on the large side.
+	BytesPerToken = 3
+	// compressAbovePercent of the window starts compressing; it goes on until the estimate is below
+	// compressBelowPercent, or only the keepRecentResults latest results are left whole.
+	compressAbovePercent = 70
+	compressBelowPercent = 50
+	keepRecentResults    = 4
+)
+
+// measure is the size in bytes of each part of a request.
+func measure(system string, specs []llm.ToolSpec, messages []llm.Message) ContextParts {
+	p := ContextParts{System: len(system)}
+	for _, s := range specs {
+		p.Tools += len(s.Name) + len(s.Description) + len(s.Schema)
+	}
+	for _, m := range messages {
+		if m.Role == llm.RoleTool {
+			p.ToolResults += len(m.Text)
+			continue
+		}
+		p.History += len(m.Text)
+		for _, c := range m.ToolCalls {
+			p.History += len(c.Name) + len(c.Arguments)
+		}
+	}
+	return p
+}
+
+// estimate is the expected input tokens of a request of the given size: what the provider counted
+// for the last turn, plus what was added since, or the size alone before any count came back.
+func (l *loop) estimate(bytes int) int {
+	if l.lastInput > 0 {
+		return l.lastInput + (bytes-l.lastBytes)/BytesPerToken
+	}
+	return bytes / BytesPerToken
+}
+
+// result is the reply to a tool call that was carried out, in the messages of a loop; it may be compressed later.
+type result struct {
+	message    int // index in loop.messages
+	ref        string
+	summary    string
+	compressed bool
+}
+
+// fit compresses older tool results when the request would come close to the window, and returns
+// the size of the request as it will be sent.
+func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
+	window := r.req.ContextWindow
+	if window <= 0 {
+		window = DefaultContextWindow
+	}
+	parts := measure(system, specs, l.messages)
+	if l.estimate(parts.total()) <= window*compressAbovePercent/100 {
+		return parts
+	}
+	compressed := false
+	for i := 0; i < len(l.results)-keepRecentResults; i++ {
+		if l.estimate(parts.total()) < window*compressBelowPercent/100 {
+			break
+		}
+		res := &l.results[i]
+		if res.compressed {
+			continue
+		}
+		summary := strings.TrimSpace(res.summary)
+		if summary == "" {
+			summary = "无"
+		}
+		msg := &l.messages[res.message]
+		short := fmt.Sprintf("[%s] 的结果已省略以节省上下文，摘要：%s", res.ref, summary)
+		parts.ToolResults += len(short) - len(msg.Text)
+		msg.Text = short
+		res.compressed, compressed = true, true
+	}
+	if compressed && !r.notified[noticeCompressed] {
+		r.notified[noticeCompressed] = true
+		r.emit(Event{Type: EventNotice, Message: "较早的工具结果已压缩，以免超出模型的上下文窗口；完整结果仍可在步骤里查看。"})
+	}
+	return parts
+}
+
+// noticeCompressed keys the compression notice in run.notified: once per run, whichever agent compressed.
+const noticeCompressed = "compressed"

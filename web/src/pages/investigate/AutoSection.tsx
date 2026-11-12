@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, InfoTip, Input, Panel, Switch } from '../../ui';
-import { useModels } from '../llm/api';
+import { useChatModels } from '../llm/api';
 import { useInvestigationSettings, useSaveInvestigationSettings, type InvestigationSettings } from './api';
 
 const levels = ['P1', 'P2', 'P3', 'P4'];
@@ -11,7 +11,7 @@ const levels = ['P1', 'P2', 'P3', 'P4'];
 /** Whether an investigation model is set: without one, automatic investigations are skipped and say so on the incident. */
 function ModelStatus() {
   const { t } = useTranslation('investigate', { keyPrefix: 'auto' });
-  const models = useModels();
+  const models = useChatModels(); // only usable models: a default that is disabled is not found
   if (models.isPending) return null;
   if (models.isError) return <p className="m-0 text-[13px] text-muted">{t('modelUnknown')}</p>;
   const id = models.data.defaults.investigation;

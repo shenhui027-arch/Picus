@@ -50,6 +50,29 @@ export type StreamEvent =
   | { type: 'text'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
-  /** `code` is set when the server can say it in the reader's language; `message` is the fallback. */
-  | { type: 'notice'; message: string; code?: string }
-  | { type: 'done'; message: Message };
+  | ({ type: 'notice' } & Notice)
+  | { type: 'done'; message: Message; usage?: Usage };
+
+/** A passing remark from the server; `code` (such as "assistant.tools_unavailable") is worded under `notices`, `message` is the fallback. */
+export interface Notice {
+  message: string;
+  code?: string;
+}
+
+/** Token use of a conversation; mirrors `assistant.usage` on the server. */
+export interface Usage {
+  /** Summed over the whole conversation. */
+  input_tokens: number;
+  output_tokens: number;
+  /** The size of the context the latest reply ended with. */
+  context_tokens: number;
+  /** Of the model in use; 0 when not known. */
+  context_window: number;
+  /** The context split by part, in estimated tokens; null when the provider reported no usage. */
+  parts: { system: number; tools: number; history: number; tool_results: number } | null;
+  /** The latest reply had to leave older turns out. */
+  truncated_history: boolean;
+}
+
+/** '' leaves the thinking level to the model. */
+export type Reasoning = '' | 'low' | 'medium' | 'high';

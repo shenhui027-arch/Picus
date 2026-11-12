@@ -1,92 +1,154 @@
 {
-  "title": "Models",
-  "adminOnlyTip": "Only admins can view and change model addresses, connection status and other settings.",
-  "addModel": "Add model",
-  "loadFailed": "Couldn't load model settings: {{reason}}",
-  "retry": "Retry",
-  "empty": "No models configured yet",
-  "emptyViewer": "No models configured yet. Ask an admin to add one.",
-  "provider": {
+  "defaults": {
+    "label": "Default models",
+    "tip": "Used by chat and incident investigation when no model is chosen",
+    "chat": "Chat",
+    "investigation": "Investigation",
+    "none": "None",
+    "noModels": "No models available yet"
+  },
+  "providers": {
+    "label": "Providers",
+    "add": "Add provider",
+    "empty": "No providers yet"
+  },
+  "status": {
+    "untested": "Not tested",
+    "ok": "Available",
+    "failed": "Connection failed",
+    "disabled": "Disabled"
+  },
+  "kind": {
     "anthropic": "Anthropic",
     "openai": "OpenAI-compatible"
   },
-  "purpose": {
-    "chat": "Chat",
-    "investigation": "Incident investigation"
-  },
-  "presets": {
-    "deepseek": "DeepSeek",
-    "zhipu": "Zhipu AI",
-    "kimi": "Kimi",
-    "ollama": "Ollama (local)",
-    "custom": "Custom"
-  },
-  "status": {
-    "disabled": "Disabled",
+  "provider": {
+    "name": "Provider name",
     "enabled": "Enabled",
-    "untested": "Not tested",
-    "ok": "Available",
-    "failed": "Connection failed"
+    "delete": "Delete provider"
   },
-  "card": {
-    "officialAddress": "Official endpoint",
-    "modelId": "Model ID",
-    "defaultFor": "Default for {{purposes}}",
-    "purposeJoin": " and ",
-    "connectionFailed": "Connection failed",
-    "failedAt": " (tested {{time}})",
-    "passedAt": "Test passed {{time}}",
-    "testing": "Testing the connection (up to 20 seconds)",
-    "testFailed": "The test didn't finish: {{reason}}",
+  "connection": {
+    "title": "Connection",
+    "baseUrl": "Base URL",
+    "officialUrl": "Official endpoint",
+    "apiKey": "API key",
+    "keySaved": "Saved",
+    "keyNone": "Not set",
+    "replace": "Replace",
+    "set": "Set",
+    "keyPlaceholder": "Paste the new API key",
+    "urlClearsKey": "The URL changed without a new key: saving clears the stored key",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saved": "Saved",
     "test": "Test connection",
-    "testingShort": "Testing",
+    "testing": "Testing",
+    "ok": "Connected",
+    "okIn": "Connected · {{ms}} ms",
+    "testedAt": "Tested {{time}}",
+    "saveFirst": "Save your changes before testing"
+  },
+  "models": {
+    "title": "Models",
+    "discover": "Fetch models",
+    "addManual": "Add a model by name",
+    "manualPlaceholder": "Model name, e.g. deepseek-chat",
+    "add": "Add",
+    "cancel": "Cancel",
+    "empty": "No models yet",
+    "defaultChat": "Chat default",
+    "defaultInvestigation": "Investigation default",
+    "reasoning": "Supports reasoning effort",
+    "context": "Context window {{tokens}} tokens",
+    "toggle": "Enable {{name}}",
+    "more": "More actions",
+    "setChat": "Set as chat default",
+    "unsetChat": "Unset chat default",
+    "setInvestigation": "Set as investigation default",
+    "unsetInvestigation": "Unset investigation default",
     "edit": "Edit",
     "delete": "Delete",
-    "setDefault": "Set as default for {{purpose}}",
-    "clearDefault": "Remove default for {{purpose}}",
-    "more": "More actions"
+    "added": "Models added: {{count}}"
   },
-  "deleteDialog": {
-    "title": "Delete model “{{name}}”?",
-    "body": "This can't be undone. If it's a default model, the default setting is cleared too.",
-    "confirm": "Delete model",
+  "discover": {
+    "title": "Choose models to add",
+    "search": "Search models",
+    "loading": "Fetching the model list",
+    "empty": "The provider returned no models",
+    "noMatch": "No matching models",
+    "added": "Added",
+    "selectAll": "Select all",
+    "clearAll": "Select none",
+    "selected": "{{count}} selected",
+    "confirm": "Add {{count}}",
+    "retry": "Retry",
+    "cancel": "Cancel",
+    "later": "Later",
+    "failed": "Couldn't fetch the model list: {{reason}}"
+  },
+  "edit": {
+    "title": "Edit model",
+    "name": "Display name",
+    "context": "Context window",
+    "contextPlaceholder": "Unknown",
+    "contextTip": "In tokens; leave empty if unknown",
+    "contextInvalid": "Enter a whole number",
+    "reasoning": "Supports reasoning effort",
+    "reasoningTip": "When on, the chat box offers a reasoning effort for this model",
+    "save": "Save",
     "cancel": "Cancel"
   },
-  "dialog": {
-    "add": "Add model",
-    "edit": "Edit model: {{name}}",
-    "provider": "Provider",
-    "preset": "Preset",
+  "add": {
+    "title": "Add provider",
+    "preset": "Service",
+    "name": "Name",
     "baseUrl": "Base URL",
-    "baseUrlOptional": "Base URL (optional)",
-    "baseUrlTip": "The Picus server must be able to reach this address; on a network without internet access, use a locally hosted model. OpenAI-compatible endpoints usually end in /v1.",
-    "baseUrlPlaceholderAnthropic": "Leave empty to use Anthropic's official endpoint",
-    "displayName": "Display name",
-    "modelId": "Model ID",
-    "modelIdPlaceholder": "e.g. deepseek-chat",
     "apiKey": "API key",
-    "apiKeyTip": "Stored encrypted and never shown again. Locally hosted models usually don't need a key.",
-    "apiKeyKept": "Saved. Leave empty to keep it.",
-    "losesKey": "The base URL or provider changed, so the saved key will be cleared. Enter the key again.",
-    "enabled": "Enabled",
-    "save": "Save",
-    "saving": "Saving",
+    "addKey": "Add an API key",
+    "submit": "Add",
+    "cancel": "Cancel"
+  },
+  "delete": {
+    "providerTitle": "Delete “{{name}}”?",
+    "providerBody": "Its {{count}} model(s) are deleted with it, and any of them used as a default is unset. This can't be undone.",
+    "modelTitle": "Delete model “{{name}}”?",
+    "modelBody": "It is a default model now; that default will be unset.",
+    "confirm": "Delete",
     "cancel": "Cancel",
-    "saved": "Model saved"
+    "deleted": "Deleted “{{name}}”"
+  },
+  "viewer": {
+    "title": "Available models",
+    "adminOnly": "Only administrators can make changes",
+    "empty": "No models available yet"
+  },
+  "presets": {
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "deepseek": "DeepSeek",
+    "zhipu": "Zhipu",
+    "kimi": "Kimi",
+    "ollama": "Ollama (local)",
+    "custom": "Other OpenAI-compatible"
   },
   "errors": {
-    "not_found": "Model not found",
+    "not_found": "Provider or model not found",
     "name_invalid": "The name can't be empty or too long",
-    "provider_invalid": "Provider must be anthropic or openai (OpenAI-compatible)",
-    "model_invalid": "Enter a model ID that isn't too long",
-    "base_url_required": "OpenAI-compatible models need a base URL, for example https://api.deepseek.com/v1",
+    "kind_invalid": "The type must be anthropic or openai (OpenAI-compatible)",
+    "base_url_required": "OpenAI-compatible services need a base URL, for example https://api.deepseek.com/v1",
     "key_too_long": "The API key is too long",
     "base_url_invalid": "The base URL must be a full http or https address",
     "base_url_credentials": "The base URL can't contain a username or password. Use the API key instead.",
+    "model_invalid": "Enter a model ID that isn't too long",
+    "display_name_invalid": "The display name can't be empty or too long",
+    "context_invalid": "The context window must be a token count from 0 (unknown) to 100 million",
+    "too_many_models": "You can add at most {{max}} models at a time",
     "defaults_incomplete": "Provide both chat and investigation; use null for none",
-    "model_disabled": "This model is disabled. Enable it before making it a default.",
+    "model_disabled": "This model or its provider is disabled. Enable it before making it a default.",
     "default_model_not_found": "The selected model doesn't exist",
-    "name_taken": "A model with this name already exists. Choose another name."
+    "name_taken": "A provider with this name already exists. Choose another name.",
+    "model_exists": "This model has already been added to this provider",
+    "discover_failed": "Couldn't fetch the model list"
   },
   "testReasons": {
     "ok": "Connected",
@@ -113,6 +175,9 @@
     "redirected": "The base URL redirected ({{status}}). Redirects aren't followed for safety; enter the final URL.",
     "redirected_detail": "The base URL redirected ({{status}}). Redirects aren't followed for safety; enter the final URL: {{detail}}",
     "unexpected_status": "The model service returned {{status}}",
-    "unexpected_status_detail": "The model service returned {{status}}: {{detail}}"
-  }
+    "unexpected_status_detail": "The model service returned {{status}}: {{detail}}",
+    "not_model_list": "This URL didn't return a model list. Check the base URL (OpenAI-compatible services usually need /v1)."
+  },
+  "failed": "Couldn't load the model configuration",
+  "retry": "Retry"
 }

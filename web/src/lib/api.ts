@@ -10,7 +10,8 @@ export class ApiError extends Error {
     readonly status: number,
     private readonly fallback: string,
     readonly code?: string,
-    private readonly details?: Record<string, unknown>,
+    /** The values the server's sentence was built from (its `params`). */
+    readonly details?: Record<string, unknown>,
   ) {
     super(fallback);
     // Error puts `message` on the instance; it has to go for the getter below to be seen.

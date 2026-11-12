@@ -1,53 +1,54 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUpRight, Check, Pencil, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, Dialog, DialogClose, DialogContent, DialogFooter, EmptyState, Input, Tooltip } from '../../ui';
-import { Composer, type SendInput } from './Composer';
-import { MessageList } from './MessageList';
-import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
+import { Button, EmptyState, Tooltip } from '../../ui';
+import { Composer, type ComposerSettings } from './Composer';
+import { MessageList, type ShownMessage } from './MessageList';
+import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
+import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
-import type { Message } from './types';
-import { sendMessage } from './stream';
+import { replyCodes, retryReply, sendMessage, type ReplyOptions } from './stream';
+import type { Message, StreamEvent } from './types';
 
-const examples = ['errorRate', 'incidents', 'offline', 'runbook'] as const;
+const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
 
-function Welcome({ onPick }: { onPick: (question: string) => void }) {
+function Welcome({ onPick, idle }: { onPick: (question: string) => void; idle: boolean }) {
   const { t } = useTranslation('assistant');
   return (
-    <div className="flex flex-col gap-4 pt-10">
-      <h2 className="m-0 text-lg font-semibold leading-[26px]">{t('welcome.title')}</h2>
-      <div className="flex flex-wrap gap-2">
-        {examples.map(key => {
-          const question = t(`welcome.examples.${key}`);
-          return (
-            <button key={key} type="button" onClick={() => onPick(question)} className="motion-fast rounded-lg border border-line-strong bg-panel px-3 py-2 text-left text-[13px] leading-5 transition-colors hover:bg-panel-2">
-              {question}
-            </button>
-          );
-        })}
-      </div>
+    <div className="flex flex-1 flex-col justify-center gap-5 pb-10">
+      <h2 className="m-0 text-xl font-semibold leading-7">{t('welcome.title')}</h2>
+      {!idle && (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {exampleKeys.map(key => {
+            const question = t(`welcome.examples.${key}`);
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => onPick(question)}
+                className="group flex items-center gap-2 rounded-xl border border-line bg-panel px-3.5 py-2.5 text-left text-[13px] leading-5 text-muted motion-fast transition-colors hover:border-line-strong hover:bg-panel-2 hover:text-fg"
+              >
+                <span className="min-w-0 flex-1">{question}</span>
+                <ArrowUpRight size={14} aria-hidden className="shrink-0 text-dim opacity-0 motion-fast transition-[opacity,transform] group-hover:translate-x-0.5 group-hover:opacity-100" />
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
 
-/** An icon-only button: the label is both its accessible name and its tooltip. */
-function IconButton({ label, onClick, type = 'button', disabled, tone = 'hover:text-fg', children }: { label: string; onClick?: () => void; type?: 'button' | 'submit'; disabled?: boolean; tone?: string; children: ReactNode }) {
-  return (
-    <Tooltip content={label}>
-      <button type={type} aria-label={label} disabled={disabled} onClick={onClick} className={`motion-fast grid size-7 place-items-center rounded-md text-dim transition-colors hover:bg-panel ${tone}`}>
-        {children}
-      </button>
-    </Tooltip>
-  );
-}
+const iconButton = 'grid size-7 place-items-center rounded-md motion-fast transition-colors';
 
 /** Title, rename and delete of the open conversation. */
 function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undefined; title: string; onDeleted: () => void; onBeforeDelete: () => void }) {
   const { t } = useTranslation('assistant');
+  const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState('');
   const [confirming, setConfirming] = useState(false);
@@ -66,7 +67,7 @@ function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undef
   }
 
   return (
-    <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-panel-2 px-7 py-3.5">
+    <header className="flex min-h-[57px] flex-wrap items-center gap-x-3 gap-y-2 border-b border-panel-2 px-6 py-3">
       {editing ? (
         <form
           className="flex min-w-0 flex-1 items-center gap-1.5"
@@ -75,74 +76,78 @@ function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undef
             save();
           }}
         >
-          <Input
+          <input
             autoFocus
-            aria-label={t('titleBar.titleLabel')}
+            aria-label={t('title.field')}
             value={text}
             maxLength={100}
             onChange={event => setText(event.target.value)}
             onKeyDown={event => event.key === 'Escape' && setEditing(false)}
-            className="min-w-0 max-w-[420px] flex-1 text-base font-semibold"
+            className="h-8 min-w-0 max-w-[420px] flex-1 rounded-lg border border-line-strong bg-panel px-2.5 text-base font-semibold outline-none motion-fast transition-colors focus:border-accent-fg"
           />
-          <IconButton type="submit" label={t('titleBar.save')} disabled={rename.isPending} tone="text-ok">
-            <Check size={15} aria-hidden />
-          </IconButton>
-          <IconButton label={t('titleBar.cancelRename')} onClick={() => setEditing(false)}>
-            <X size={15} aria-hidden />
-          </IconButton>
-          {rename.isError && <span role="alert" className="text-xs text-bad">{t('titleBar.renameFailed', { reason: rename.error.message })}</span>}
+          <Tooltip content={t('title.save')}>
+            <button type="submit" aria-label={t('title.save')} disabled={rename.isPending} className={`${iconButton} text-ok hover:bg-panel`}>
+              <Check size={15} aria-hidden />
+            </button>
+          </Tooltip>
+          <Tooltip content={t('title.cancel')}>
+            <button type="button" aria-label={t('title.cancel')} onClick={() => setEditing(false)} className={`${iconButton} text-dim hover:bg-panel hover:text-fg`}>
+              <X size={15} aria-hidden />
+            </button>
+          </Tooltip>
+          {rename.isError && <span role="alert" className="ui-reveal text-xs text-bad">{t('title.renameFailed', { error: rename.error.message })}</span>}
         </form>
       ) : (
         <>
-          <h1 className="m-0 min-w-0 truncate text-base font-semibold leading-6">{title || t('newConversation')}</h1>
-          {id !== undefined && (
+          <h1 className="m-0 min-w-0 truncate text-base font-semibold leading-6">{title}</h1>
+          {id !== undefined && !confirming && (
             <span className="flex items-center gap-0.5">
-              <IconButton
-                label={t('titleBar.rename')}
+              <Tooltip content={t('title.rename')}>
+                <button
+                  type="button"
+                  aria-label={t('title.rename')}
+                  onClick={() => {
+                    setText(title === t('newConversation') ? '' : title);
+                    setEditing(true);
+                  }}
+                  className={`${iconButton} text-dim hover:bg-panel hover:text-fg`}
+                >
+                  <Pencil size={14} aria-hidden />
+                </button>
+              </Tooltip>
+              <Tooltip content={t('title.delete')}>
+                <button type="button" aria-label={t('title.delete')} onClick={() => setConfirming(true)} className={`${iconButton} text-dim hover:bg-panel hover:text-bad`}>
+                  <Trash2 size={14} aria-hidden />
+                </button>
+              </Tooltip>
+            </span>
+          )}
+          {confirming && (
+            <span role="alertdialog" aria-label={t('title.confirmLabel')} className="ui-reveal flex flex-wrap items-center gap-2 text-[13px] text-muted">
+              {t('title.confirm')}
+              <Button
+                size="sm"
+                variant="danger"
+                disabled={remove.isPending}
                 onClick={() => {
-                  setText(title);
-                  setEditing(true);
+                  onBeforeDelete();
+                  remove.mutate(undefined, { onSuccess: onDeleted });
                 }}
               >
-                <Pencil size={14} aria-hidden />
-              </IconButton>
-              <IconButton label={t('titleBar.delete')} onClick={() => setConfirming(true)} tone="hover:text-bad">
-                <Trash2 size={14} aria-hidden />
-              </IconButton>
+                {t('title.deleteAction')}
+              </Button>
+              <Button size="sm" onClick={() => setConfirming(false)}>
+                {t('title.cancelAction')}
+              </Button>
+              {remove.isError && <span role="alert" className="text-xs text-bad">{t('title.deleteFailed', { error: remove.error.message })}</span>}
             </span>
           )}
         </>
       )}
       <span className="ml-auto" />
-      <NewConversationButton />
-      <Dialog open={confirming} onOpenChange={setConfirming}>
-        <DialogContent title={t('deleteDialog.title')} description={t('deleteDialog.body')} size="sm">
-          {remove.isError && <p role="alert" className="m-0 text-xs text-bad">{t('deleteDialog.failed', { reason: remove.error.message })}</p>}
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button>{t('deleteDialog.cancel')}</Button>
-            </DialogClose>
-            <Button
-              variant="danger"
-              disabled={remove.isPending}
-              onClick={() => {
-                onBeforeDelete();
-                remove.mutate(undefined, { onSuccess: onDeleted });
-              }}
-            >
-              {t('deleteDialog.confirm')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <Button onClick={() => navigate('/assistant')}>{t('newConversation')}</Button>
     </header>
   );
-}
-
-function NewConversationButton() {
-  const { t } = useTranslation('assistant');
-  const navigate = useNavigate();
-  return <Button onClick={() => navigate('/assistant')}>{t('newConversation')}</Button>;
 }
 
 interface LiveState {
@@ -150,41 +155,87 @@ interface LiveState {
   live: Live;
 }
 
-/** What went wrong with the last send, kept as data so the text follows a change of language. */
-type SendProblem = { kind: 'interrupted' } | { kind: 'failed'; error: unknown };
+/** What was just sent, shown at once while the server sets the reply up. */
+interface Pending {
+  key: string;
+  text: string;
+}
+
+const retryable = new Set(['failed', 'stopped', 'limit']);
+
+function placeholder(id: number, role: 'user' | 'assistant', content: string): Message {
+  return { id, role, content, status: role === 'user' ? 'complete' : 'streaming', error: '', notice: '', model_name: '', run_id: null, created_at: new Date().toISOString(), steps: [] };
+}
 
 function Chat() {
-  const { t } = useTranslation('assistant');
   const { id } = useParams();
   const navigate = useNavigate();
   const client = useQueryClient();
+  const { t, i18n } = useTranslation('assistant');
   const me = useMe();
   const models = useChatModels();
   const detail = useConversation(id);
 
   const [draft, setDraft] = useState('');
   const [liveState, setLiveState] = useState<LiveState | null>(null);
+  const [pending, setPending] = useState<Pending | null>(null);
+  // The reply a retry replaces: hidden from the moment the retry starts.
+  const [replacing, setReplacing] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [sendProblem, setSendProblem] = useState<SendProblem | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
   const [noModel, setNoModel] = useState(false);
+  const [picked, setPicked] = useState<number | null>(null);
+  const [reasoningPick, setReasoningPick] = useState<ComposerSettings['reasoning']>('');
+  const [useKnowledge, setUseKnowledge] = useState(true);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const abortRef = useRef<AbortController | null>(null);
   // The conversation the running send belongs to ('pending' while it is still being created).
   const sendingRef = useRef<string | null>(null);
+  const targetRef = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
-  const stickRef = useRef(true);
+  const contentRef = useRef<HTMLDivElement>(null);
   const anchorRef = useRef<{ top: number; height: number } | null>(null);
+  // Keeps the element of a sent message the same from the moment it is sent to the server's copy.
+  const keysRef = useRef(new Map<number, string>());
+  const sentCount = useRef(0);
+  // Messages newer than this rise in; what a conversation opens with does not.
+  const enterRef = useRef<{ id: string | undefined; after: number } | null>(null);
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
   const [loadingEarlier, setLoadingEarlier] = useState(false);
-  const [earlierError, setEarlierError] = useState<{ error: unknown } | null>(null);
+  const [earlierError, setEarlierError] = useState<string | null>(null);
+  const follow = useFollow(scrollRef, contentRef, busy);
+  const pacer = useFramePacer((events: StreamEvent[]) =>
+    setLiveState(previous => {
+      const target = targetRef.current;
+      let live = previous && previous.convId === target ? previous.live : null;
+      for (const event of events) live = applyEvent(live, event);
+      return live ? { convId: target, live } : null;
+    }),
+  );
 
   // Leaving the conversation a stream belongs to cancels it; the server keeps what was produced.
   useEffect(() => {
-    if (sendingRef.current !== null && sendingRef.current !== 'pending' && sendingRef.current !== id) abortRef.current?.abort();
-    stickRef.current = true;
+    if (sendingRef.current !== null && sendingRef.current !== 'pending' && sendingRef.current !== id) {
+      abortRef.current?.abort();
+      pacer.reset();
+    }
+    follow.toBottom(false);
     setEarlierError(null);
   }, [id]);
   useEffect(() => () => abortRef.current?.abort(), []);
+  // The conversation's messages arriving, and the server's copy replacing the streamed reply, keep the end in view.
+  const loaded = detail.data !== undefined;
+  useEffect(() => {
+    if (loaded || !busy) follow.settle();
+  }, [loaded, busy, follow.settle]);
+
+  const enabled = (models.data?.items ?? []).filter(model => model.enabled);
+  const defaultId = models.data?.defaults.chat ?? null;
+  const conversationModel = detail.data?.conversation.model_id ?? null;
+  const model = enabled.find(item => item.id === picked) ?? enabled.find(item => item.id === conversationModel) ?? enabled.find(item => item.id === defaultId) ?? enabled[0];
+  // A level is only sent to a model that takes one.
+  const reasoning = model?.reasoning ? reasoningPick : '';
+  const missing = noModel || (models.data !== undefined && enabled.length === 0);
 
   const live = liveState && liveState.convId === id ? liveState.live : null;
   // Older pages the reader asked for sit before the newest page; a refetch of the newest page may overlap them.
@@ -192,79 +243,105 @@ function Chat() {
   const newest = detail.data?.messages ?? [];
   const newestIds = new Set(newest.map(message => message.id));
   const stored = [...(older?.messages.filter(message => !newestIds.has(message.id)) ?? []), ...newest].filter(
-    message => !live || (message.id !== live.user.id && message.id !== live.assistant.id),
+    message => message.id !== replacing && (!live || (message.id !== live.user.id && message.id !== live.assistant.id)),
   );
-  const messages = live ? [...stored, live.user, live.assistant] : stored;
+  const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
+  let tail: Message[] = [];
+  if (live) tail = [live.user, live.assistant];
+  else if (ours && pending) tail = pending.text ? [placeholder(-1, 'user', pending.text), placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
+  const messages: ShownMessage[] = [...stored, ...tail].map(message => ({
+    message,
+    key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
+  }));
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
+  const lastMessage = messages[messages.length - 1]?.message;
+  const retryId = !busy && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
 
-  // Follow the answer as it grows, unless the reader has scrolled up; after older messages
-  // were added on top, keep what the reader was looking at where it was.
+  if (enterRef.current?.id !== id) {
+    if (id === undefined || sendingRef.current === id) enterRef.current = { id, after: 0 };
+    else if (detail.data) enterRef.current = { id, after: Math.max(0, ...detail.data.messages.map(message => message.id)) };
+  }
+  const entering = enterRef.current;
+  const enterAfter = entering && entering.id === id ? entering.after : Number.MAX_SAFE_INTEGER;
+
+  // After older messages were added on top, keep what the reader was looking at where it was.
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (!element) return;
     const anchor = anchorRef.current;
-    if (anchor) {
-      element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
-      anchorRef.current = null;
-    } else if (stickRef.current) element.scrollTop = element.scrollHeight;
-  }, [messages.length, live?.assistant, id]);
+    if (!element || !anchor) return;
+    element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
+    anchorRef.current = null;
+  }, [messages.length]);
 
   async function loadEarlier() {
     const element = scrollRef.current;
-    const first = messages[0];
+    const first = messages[0]?.message;
     if (id === undefined || !element || !first || loadingEarlier) return;
     setLoadingEarlier(true);
     setEarlierError(null);
     try {
       const page = await fetchEarlier(id, first.id);
-      stickRef.current = false;
+      follow.release();
       anchorRef.current = { top: element.scrollTop, height: element.scrollHeight };
       setEarlier({ convId: id, messages: [...page.messages, ...(older?.messages ?? [])], hasMore: page.has_more });
     } catch (error) {
-      setEarlierError({ error });
+      setEarlierError(error instanceof ApiError ? error.message : t('page.retry'));
     } finally {
       setLoadingEarlier(false);
     }
   }
 
-  async function send(input: SendInput) {
-    setSendProblem(null);
+  // Always the latest `reply`, behind a function that never changes: the list's rows are memoized.
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
+  const retryLast = useCallback(() => void replyRef.current(null), []);
+
+  /** Sends `text`, or with null retries the last reply; both stream the same way. */
+  async function reply(text: string | null) {
+    setSendError(null);
     setNoModel(false);
     setBusy(true);
     const controller = new AbortController();
     abortRef.current = controller;
     sendingRef.current = id ?? 'pending';
-    const text = input.content;
-    setDraft('');
+    const key = `out-${++sentCount.current}`;
+    setPending({ key, text: text ?? '' });
+    if (text === null) setReplacing(retryId);
+    else setDraft('');
+    follow.toBottom();
     let convId = id;
     let started = false;
+    const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
     try {
       if (convId === undefined) {
         convId = String((await createConversation()).id);
         if (controller.signal.aborted) return;
         // Set before navigating so the id change is not mistaken for the reader leaving.
         sendingRef.current = convId;
+        enterRef.current = { id: convId, after: 0 };
         navigate(`/assistant/${convId}`);
       }
       const target = convId;
-      stickRef.current = true;
-      const finished = await sendMessage(target, { content: text, model_id: input.modelId, use_knowledge: input.useKnowledge }, controller.signal, event => {
+      targetRef.current = target;
+      const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           started = true;
+          if (text !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
+          keysRef.current.set(event.assistant_message.id, `${key}-a`);
           void client.invalidateQueries({ queryKey: conversationsKey });
         }
-        setLiveState(previous => {
-          const next = applyEvent(previous && previous.convId === target ? previous.live : null, event);
-          return next ? { convId: target, live: next } : null;
-        });
-      });
-      if (!finished) setSendProblem({ kind: 'interrupted' });
+        pacer.push(event);
+      };
+      const finished = text === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, text, options, controller.signal, onEvent);
+      await pacer.flush();
+      if (!finished) setSendError(t('page.interrupted'));
     } catch (error) {
+      pacer.reset();
       if (!controller.signal.aborted) {
-        if (error instanceof ApiError && error.code === 'assistant.no_model') setNoModel(true);
-        else setSendProblem({ kind: 'failed', error });
+        if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
+        else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
-        if (!started) setDraft(current => (current === '' ? text : current));
+        if (!started && text !== null) setDraft(current => (current === '' ? text : current));
       }
     } finally {
       if (convId !== undefined && started) {
@@ -272,10 +349,18 @@ function Chat() {
         await Promise.all([client.refetchQueries({ queryKey: conversationKey(convId) }), client.invalidateQueries({ queryKey: conversationsKey })]).catch(() => undefined);
       }
       setLiveState(null);
+      setPending(null);
+      setReplacing(null);
       setBusy(false);
       if (abortRef.current === controller) abortRef.current = null;
       sendingRef.current = null;
     }
+  }
+
+  function stop() {
+    const target = sendingRef.current;
+    if (target && target !== 'pending') void stopReply(target).catch(() => undefined);
+    abortRef.current?.abort();
   }
 
   function pick(question: string) {
@@ -284,69 +369,81 @@ function Chat() {
   }
 
   const notFound = detail.error instanceof ApiError && detail.error.status === 404;
-  const title = detail.data?.conversation.title ?? '';
+  const title = detail.data?.conversation.title || t('newConversation');
   let body;
-  if (id !== undefined && messages.length === 0 && !live) {
-    if (detail.isPending)
-      body = (
-        <div role="status" aria-label={t('loading', { ns: 'common' })} className="flex flex-col gap-3 pt-10">
-          <div className="ui-skeleton h-5 w-1/3 rounded-lg" />
-          <div className="ui-skeleton h-16 w-full rounded-lg" />
-        </div>
-      );
-    else if (notFound) body = <EmptyState title={t('conversation.notFound')} action={<Button onClick={() => navigate('/assistant')}>{t('newConversation')}</Button>} />;
-    else if (detail.isError) body = <EmptyState tone="bad" title={t('conversation.loadFailed', { reason: detail.error.message })} action={<Button onClick={() => void detail.refetch()}>{t('conversation.retry')}</Button>} />;
-    else body = busy ? null : <Welcome onPick={pick} />;
-  } else if (id === undefined && !busy) {
-    body = <Welcome onPick={pick} />;
+  if (id !== undefined && messages.length === 0) {
+    if (detail.isPending) body = <p role="status" className="m-0 pt-10 text-[13px] text-dim">{t('page.loading')}</p>;
+    else if (notFound) body = <EmptyState title={t('page.notFound')} action={<Button onClick={() => navigate('/assistant')}>{t('newConversation')}</Button>} />;
+    else if (detail.isError) body = <EmptyState tone="bad" title={t('page.loadFailed', { error: detail.error.message })} action={<Button onClick={() => void detail.refetch()}>{t('page.retry')}</Button>} />;
+    else body = <Welcome onPick={pick} idle={missing} />;
+  } else if (id === undefined && messages.length === 0) {
+    body = <Welcome onPick={pick} idle={missing} />;
   } else {
     body = (
       <MessageList
         messages={messages}
-        liveId={live?.assistant.id ?? null}
+        liveId={live?.assistant.id ?? (tail.length > 0 ? -2 : null)}
         notices={live?.notices ?? []}
         loadStep={fetchStep}
-        earlier={
-          hasMore
-            ? { loading: loadingEarlier, error: earlierError && (earlierError.error instanceof ApiError ? earlierError.error.message : t('earlier.tryAgain')), onLoad: () => void loadEarlier() }
-            : undefined
-        }
+        earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
+        enterAfter={enterAfter}
+        retryId={retryId}
+        onRetry={retryLast}
       />
     );
   }
 
-  const sendError = sendProblem && (sendProblem.kind === 'interrupted' ? t('send.interrupted') : sendProblem.error instanceof ApiError ? sendProblem.error.message : t('send.failed'));
-
   return (
     <div className="flex h-full flex-col">
       <TitleBar id={id} title={title} onBeforeDelete={() => abortRef.current?.abort()} onDeleted={() => navigate('/assistant')} />
-      <div
-        ref={scrollRef}
-        onScroll={event => {
-          const element = event.currentTarget;
-          stickRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 overflow-y-auto"
-      >
-        <div className="mx-auto w-full max-w-[880px] px-7 pb-4 pt-6">{body}</div>
+      <div className="relative min-h-0 flex-1">
+        <div ref={scrollRef} onScroll={follow.onScroll} className="h-full overflow-y-auto [scrollbar-gutter:stable_both-edges]">
+          <div ref={contentRef} className="mx-auto flex min-h-full w-full max-w-[840px] flex-col px-6 pb-8 pt-6">
+            {body}
+          </div>
+        </div>
+        <Tooltip content={t('page.toBottom')}>
+          <button
+            type="button"
+            aria-label={t('page.toBottom')}
+            tabIndex={follow.atBottom ? -1 : 0}
+            aria-hidden={follow.atBottom}
+            onClick={() => follow.toBottom()}
+            className={`absolute bottom-3 left-1/2 z-10 grid size-8 -translate-x-1/2 place-items-center rounded-full border border-line-strong bg-panel text-muted shadow-lg shadow-code-bg/60 motion-base transition-[opacity,transform,color] hover:text-fg ${
+              follow.atBottom ? 'pointer-events-none translate-y-2 opacity-0' : 'opacity-100'
+            }`}
+          >
+            <ArrowDown size={15} aria-hidden />
+            {follow.unread && <span className="chat-pop absolute -right-0.5 -top-0.5 size-2.5 rounded-full border-2 border-bg bg-accent-fg" />}
+          </button>
+        </Tooltip>
       </div>
       {sendError && (
-        <p role="alert" className="m-0 mx-auto w-full max-w-[920px] px-7 pb-1 text-[13px] text-bad">
+        <p role="alert" className="ui-reveal m-0 mx-auto w-full max-w-[840px] px-7 pb-1 text-[13px] text-bad">
           {sendError}
         </p>
       )}
       <Composer
-        models={models.data}
+        models={enabled}
+        defaultId={defaultId}
         modelsLoading={models.isPending}
         modelsError={models.error?.message}
-        noModel={noModel}
+        missing={missing}
         isAdmin={me.data?.role === 'admin'}
         busy={busy}
         draft={draft}
         onDraft={setDraft}
         inputRef={inputRef}
-        onSend={input => void send(input)}
-        onStop={() => abortRef.current?.abort()}
+        settings={{ modelId: model?.id ?? null, reasoning, useKnowledge }}
+        onSettings={next => {
+          if (next.modelId !== undefined) setPicked(next.modelId);
+          if (next.reasoning !== undefined) setReasoningPick(next.reasoning);
+          if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
+        }}
+        usage={detail.data?.usage}
+        replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
+        onSend={() => void reply(draft.trim())}
+        onStop={stop}
       />
     </div>
   );

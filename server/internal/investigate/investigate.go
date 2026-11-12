@@ -338,15 +338,16 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 
 	var recorded bool
 	res, err := m.runner.Run(ctx, agent.Request{
-		Kind:         agent.KindInvestigation,
-		User:         investigator,
-		Model:        client,
-		ModelName:    model.Name,
-		Instructions: joinNonEmpty(promptInvestigation, notes),
-		History:      []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
-		Tools:        tools,
-		Final:        submitTool(),
-		Limits:       m.limits,
+		Kind:          agent.KindInvestigation,
+		User:          investigator,
+		Model:         client,
+		ModelName:     model.Name,
+		ContextWindow: model.ContextWindow,
+		Instructions:  joinNonEmpty(promptInvestigation, notes),
+		History:       []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
+		Tools:         tools,
+		Final:         submitTool(),
+		Limits:        m.limits,
 		OnEvent: func(e agent.Event) {
 			// The run is linked to its report at its first tool call, so its steps can be followed
 			// while it goes and kept as evidence if the server stops mid-run.

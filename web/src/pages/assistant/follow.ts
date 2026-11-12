@@ -1,0 +1,164 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import type { StreamEvent } from './types';
+
+/** How close to the end still counts as "at the bottom", in pixels. */
+const nearBottom = 48;
+
+/**
+ * Keeps a scroll box pinned to its end while a reply is being written (`active`), until the reader
+ * scrolls up; scrolling back down (or `toBottom`) pins it again. Growth is watched with a
+ * ResizeObserver, so anything that changes the height mid-reply (a word, a tool row, a table) is
+ * followed the same way. Outside a reply the view stays put: opening a row grows the page downward
+ * instead of pushing the row out of sight. `unread` says the reply went on below while the reader was away.
+ */
+export function useFollow(scrollRef: RefObject<HTMLDivElement | null>, contentRef: RefObject<HTMLDivElement | null>, active: boolean) {
+  const stick = useRef(true);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  // For a moment after opening a conversation, late layout (fonts, tables) is followed too.
+  const pinnedUntil = useRef(0);
+  const lastTop = useRef(0);
+  const lastHeight = useRef(0);
+  const [atBottom, setAtBottom] = useState(true);
+  const [unread, setUnread] = useState(false);
+
+  useLayoutEffect(() => {
+    const box = scrollRef.current;
+    const content = contentRef.current;
+    if (!box || !content) return;
+    const observer = new ResizeObserver(() => {
+      const grew = box.scrollHeight > lastHeight.current;
+      lastHeight.current = box.scrollHeight;
+      const following = activeRef.current || performance.now() < pinnedUntil.current;
+      if (stick.current && following) {
+        box.scrollTop = box.scrollHeight;
+        lastTop.current = box.scrollTop;
+      } else if (grew && !stick.current && activeRef.current) setUnread(true);
+      setAtBottom(box.scrollHeight - box.scrollTop - box.clientHeight < nearBottom);
+    });
+    observer.observe(content);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [scrollRef, contentRef]);
+
+  const onScroll = useCallback(() => {
+    const box = scrollRef.current;
+    if (!box) return;
+    const bottom = box.scrollHeight - box.scrollTop - box.clientHeight < nearBottom;
+    // Only the reader moves the view up: following and the smooth return both move it down.
+    if (bottom) stick.current = true;
+    else if (box.scrollTop < lastTop.current - 2) stick.current = false;
+    lastTop.current = box.scrollTop;
+    setAtBottom(bottom);
+    if (bottom) setUnread(false);
+  }, [scrollRef]);
+
+  const toBottom = useCallback(
+    (smooth = true) => {
+      const box = scrollRef.current;
+      stick.current = true;
+      if (!box) return;
+      if (!smooth) pinnedUntil.current = performance.now() + 800;
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      box.scrollTo({ top: box.scrollHeight, behavior: smooth && !reduce ? 'smooth' : 'auto' });
+    },
+    [scrollRef],
+  );
+
+  /** Keeps following (if the reader is at the end) through the layout changes of the next moment: a page loading, the server's copy replacing the streamed one. */
+  const settle = useCallback(() => {
+    pinnedUntil.current = performance.now() + 800;
+    const box = scrollRef.current;
+    if (box && stick.current) box.scrollTop = box.scrollHeight;
+  }, [scrollRef]);
+
+  /** Stop following (older messages were put on top, keep the reader where they were). */
+  const release = useCallback(() => {
+    stick.current = false;
+  }, []);
+
+  return { atBottom, unread, onScroll, toBottom, settle, release };
+}
+
+/**
+ * Plays stream events into state once per animation frame instead of once per event, and lets the
+ * text out at an even pace: each frame releases a share of what is waiting (so a backlog drains
+ * within about ten frames and a burst from the model reads as a steady flow). Events that are not
+ * text wait until the text before them is out, so the order stays the one the server sent.
+ */
+export function useFramePacer(apply: (events: StreamEvent[]) => void) {
+  const queue = useRef<StreamEvent[]>([]);
+  const frame = useRef(0);
+  const applyRef = useRef(apply);
+  applyRef.current = apply;
+  const drained = useRef<(() => void) | null>(null);
+
+  const tick = useCallback(() => {
+    frame.current = 0;
+    const waiting = queue.current;
+    const backlog = waiting.reduce((sum, event) => sum + (event.type === 'text' ? event.delta.length : 0), 0);
+    let budget = Math.max(1, Math.ceil(backlog / 8));
+    const out: StreamEvent[] = [];
+    while (waiting.length > 0) {
+      const event = waiting[0];
+      if (event.type !== 'text') {
+        out.push(waiting.shift()!);
+        continue;
+      }
+      if (budget <= 0) break;
+      // Never split a surrogate pair.
+      let take = Math.min(budget, event.delta.length);
+      if (take < event.delta.length && /[\uD800-\uDBFF]/.test(event.delta[take - 1])) take += 1;
+      budget -= take;
+      if (take >= event.delta.length) out.push(waiting.shift()!);
+      else {
+        out.push({ ...event, delta: event.delta.slice(0, take) });
+        waiting[0] = { ...event, delta: event.delta.slice(take) };
+      }
+    }
+    if (out.length > 0) applyRef.current(out);
+    if (waiting.length > 0) frame.current = requestAnimationFrame(tick);
+    else if (drained.current) {
+      const done = drained.current;
+      drained.current = null;
+      done();
+    }
+  }, []);
+
+  const push = useCallback(
+    (event: StreamEvent) => {
+      queue.current.push(event);
+      if (frame.current === 0) frame.current = requestAnimationFrame(tick);
+    },
+    [tick],
+  );
+
+  /** Resolves once everything queued is on screen; at once when the page is hidden (no frames there). */
+  const flush = useCallback(
+    () =>
+      new Promise<void>(resolve => {
+        if (queue.current.length === 0 || document.hidden) {
+          cancelAnimationFrame(frame.current);
+          frame.current = 0;
+          const rest = queue.current.splice(0);
+          if (rest.length > 0) applyRef.current(rest);
+          resolve();
+          return;
+        }
+        drained.current = resolve;
+      }),
+    [],
+  );
+
+  /** Drops whatever is still queued (the stream belongs to a conversation the reader left). */
+  const reset = useCallback(() => {
+    cancelAnimationFrame(frame.current);
+    frame.current = 0;
+    queue.current = [];
+    drained.current?.();
+    drained.current = null;
+  }, []);
+
+  useEffect(() => reset, [reset]);
+  return { push, flush, reset };
+}
