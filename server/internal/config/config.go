@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,9 @@ type Config struct {
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in
 	CookieSecure  bool   // set when the console is served over HTTPS
 	Components    []Component
+	// GrafanaPublicURL is the Grafana address the browser can reach; it may differ from the
+	// in-network PICUS_GRAFANA_URL the server probes.
+	GrafanaPublicURL string
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -24,6 +28,17 @@ type Component struct {
 	Role      string
 	URL       string // empty when not configured
 	ReadyPath string
+}
+
+// ComponentURL returns the configured address of the named component without a trailing slash,
+// or "" when it is unknown or not configured.
+func (c Config) ComponentURL(name string) string {
+	for _, component := range c.Components {
+		if component.Name == name {
+			return strings.TrimRight(component.URL, "/")
+		}
+	}
+	return ""
 }
 
 func Load() (Config, error) {
@@ -43,6 +58,7 @@ func Load() (Config, error) {
 			{Name: "Grafana", Role: "看板与深入分析", URL: os.Getenv("PICUS_GRAFANA_URL"), ReadyPath: "/api/health"},
 		},
 	}
+	cfg.GrafanaPublicURL = strings.TrimRight(os.Getenv("PICUS_GRAFANA_PUBLIC_URL"), "/")
 	if cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("PICUS_DATABASE_URL is required")
 	}

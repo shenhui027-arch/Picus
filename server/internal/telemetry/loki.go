@@ -1,0 +1,412 @@
+package telemetry
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sync/errgroup"
+
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const (
+	defaultLogLimit  = 200
+	maxLogLimit      = 1000
+	volumeBuckets    = 60
+	maxFacetValues   = 20
+	maxErrorBodySize = 64 << 10
+)
+
+// getJSON sends a GET to a store's HTTP API and decodes the JSON answer into out. Loki and Tempo
+// answer errors with a plain-text body, which becomes the statusError text.
+func (m *Module) getJSON(ctx context.Context, base, path string, params url.Values, out any) error {
+	target := base + path
+	if len(params) > 0 {
+		target += "?" + params.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		return &statusError{resp.StatusCode, string(body)}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &badResponseError{err}
+	}
+	return nil
+}
+
+type lokiResponse struct {
+	Data struct {
+		ResultType string          `json:"resultType"`
+		Result     json.RawMessage `json:"result"`
+	} `json:"data"`
+}
+
+// lokiGet runs a query endpoint and returns the result type with the raw result.
+func (m *Module) lokiGet(ctx context.Context, path string, params url.Values) (string, json.RawMessage, error) {
+	base, err := m.baseURL(lokiSource)
+	if err != nil {
+		return "", nil, err
+	}
+	var resp lokiResponse
+	if err := m.getJSON(ctx, base, path, params, &resp); err != nil {
+		return "", nil, err
+	}
+	return resp.Data.ResultType, resp.Data.Result, nil
+}
+
+func nanos(t time.Time) string { return strconv.FormatInt(t.UnixNano(), 10) }
+
+// logEntry is one [nanoseconds, line, (structured metadata)] tuple; the metadata is already in the stream labels.
+type logEntry struct {
+	ns   int64
+	line string
+}
+
+func (e *logEntry) UnmarshalJSON(data []byte) error {
+	var parts []json.RawMessage
+	if err := json.Unmarshal(data, &parts); err != nil {
+		return err
+	}
+	if len(parts) < 2 {
+		return fmt.Errorf("log entry has %d elements", len(parts))
+	}
+	var ts string
+	if err := json.Unmarshal(parts[0], &ts); err != nil {
+		return err
+	}
+	ns, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil {
+		return err
+	}
+	e.ns = ns
+	return json.Unmarshal(parts[1], &e.line)
+}
+
+type logItem struct {
+	Time    float64           `json:"time"`
+	Line    string            `json:"line"`
+	Level   string            `json:"level"`
+	Service string            `json:"service"`
+	Labels  map[string]string `json:"labels"`
+}
+
+func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query, err := requireQuery(r)
+	var tr timeRange
+	var limit int
+	if err == nil {
+		tr, err = m.parseRange(r)
+	}
+	if err == nil {
+		limit, err = parseLimit(r, defaultLogLimit, maxLogLimit)
+	}
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+		"query":     {query},
+		"start":     {nanos(tr.start)},
+		"end":       {nanos(tr.end)},
+		"limit":     {strconv.Itoa(limit)},
+		"direction": {"backward"},
+	})
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	if resultType != "streams" {
+		m.fail(w, r, lokiSource, badRequest("这里只支持日志查询；统计类语句请到指标页或 Grafana"))
+		return
+	}
+	var streams []struct {
+		Stream map[string]string `json:"stream"`
+		Values []logEntry        `json:"values"`
+	}
+	if err := json.Unmarshal(raw, &streams); err != nil {
+		m.fail(w, r, lokiSource, &badResponseError{err})
+		return
+	}
+	var items []logItem
+	var order []int64 // nanosecond timestamps, parallel to items, for sorting
+	for _, stream := range streams {
+		for _, entry := range stream.Values {
+			items = append(items, logItem{
+				Time:    float64(entry.ns/1e6) + float64(entry.ns%1e6)/1e6,
+				Line:    entry.line,
+				Level:   logLevel(stream.Stream),
+				Service: stream.Stream["service_name"],
+				Labels:  stream.Stream,
+			})
+			order = append(order, entry.ns)
+		}
+	}
+	sort.Stable(&byTimeDesc{items, order})
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	body := list(items)
+	body["limit"] = limit
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+type byTimeDesc struct {
+	items []logItem
+	ns    []int64
+}
+
+func (s *byTimeDesc) Len() int           { return len(s.items) }
+func (s *byTimeDesc) Less(i, j int) bool { return s.ns[i] > s.ns[j] }
+func (s *byTimeDesc) Swap(i, j int) {
+	s.items[i], s.items[j] = s.items[j], s.items[i]
+	s.ns[i], s.ns[j] = s.ns[j], s.ns[i]
+}
+
+func logLevel(labels map[string]string) string {
+	for _, key := range []string{"detected_level", "level", "severity_text"} {
+		if value := labels[key]; value != "" {
+			return strings.ToLower(value)
+		}
+	}
+	return ""
+}
+
+// levelRank orders the volume series from most to least severe; unknown levels and "" go last.
+func levelRank(level string) int {
+	switch level {
+	case "fatal", "critical":
+		return 0
+	case "error":
+		return 1
+	case "warn", "warning":
+		return 2
+	case "info":
+		return 3
+	case "debug":
+		return 4
+	case "trace":
+		return 5
+	}
+	return 6
+}
+
+type volumeItem struct {
+	Level  string  `json:"level"`
+	Points []point `json:"points"`
+}
+
+func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query, err := requireQuery(r)
+	var tr timeRange
+	if err == nil {
+		tr, err = m.parseRange(r)
+	}
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	step := max(1, (tr.seconds()+volumeBuckets-1)/volumeBuckets)
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
+		"query": {fmt.Sprintf("sum by (detected_level) (count_over_time((%s)[%ds]))", query, step)},
+		"start": {nanos(tr.start)},
+		"end":   {nanos(tr.end)},
+		"step":  {strconv.Itoa(step)},
+	})
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	var series []struct {
+		Metric map[string]string `json:"metric"`
+		Values [][2]any          `json:"values"`
+	}
+	if resultType != "matrix" {
+		err = &badResponseError{fmt.Errorf("unexpected result type %q", resultType)}
+	} else {
+		err = json.Unmarshal(raw, &series)
+	}
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	items := make([]volumeItem, 0, len(series))
+	var count float64
+	for _, s := range series {
+		item := volumeItem{Level: strings.ToLower(s.Metric["detected_level"]), Points: make([]point, 0, len(s.Values))}
+		for _, v := range s.Values {
+			p, ok := samplePoint(v)
+			if !ok {
+				m.fail(w, r, lokiSource, &badResponseError{fmt.Errorf("unreadable sample %v", v)})
+				return
+			}
+			item.Points = append(item.Points, p)
+			if !math.IsNaN(p.value) {
+				count += p.value
+			}
+		}
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return levelRank(items[i].Level) < levelRank(items[j].Level) })
+	body := list(items)
+	body["step"] = step
+	body["count"] = count
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+// samplePoint reads Prometheus-style [seconds, "value"].
+func samplePoint(v [2]any) (point, bool) {
+	seconds, ok := v[0].(float64)
+	text, ok2 := v[1].(string)
+	if !ok || !ok2 {
+		return point{}, false
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return point{}, false
+	}
+	return point{int64(seconds*1000 + 0.5), value}, true
+}
+
+type facetValue struct {
+	Value string `json:"value"`
+	Count int64  `json:"count"`
+}
+
+type facet struct {
+	Label  string       `json:"label"`
+	Title  string       `json:"title"`
+	Values []facetValue `json:"values"`
+}
+
+var facetFields = []struct{ label, title string }{
+	{"service_name", "服务"},
+	{"detected_level", "级别"},
+}
+
+func (m *Module) logFacets(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query, err := requireQuery(r)
+	var tr timeRange
+	if err == nil {
+		tr, err = m.parseRange(r)
+	}
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	facets := make([]facet, len(facetFields))
+	group, groupCtx := errgroup.WithContext(ctx)
+	for i, field := range facetFields {
+		group.Go(func() error {
+			resultType, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
+				"query": {fmt.Sprintf("sum by (%s) (count_over_time((%s)[%ds]))", field.label, query, tr.seconds())},
+				"time":  {nanos(tr.end)},
+			})
+			if err != nil {
+				return err
+			}
+			if resultType != "vector" {
+				return &badResponseError{fmt.Errorf("unexpected result type %q", resultType)}
+			}
+			var vector []struct {
+				Metric map[string]string `json:"metric"`
+				Value  [2]any            `json:"value"`
+			}
+			if err := json.Unmarshal(raw, &vector); err != nil {
+				return &badResponseError{err}
+			}
+			values := make([]facetValue, 0, len(vector))
+			for _, entry := range vector {
+				name := entry.Metric[field.label]
+				p, ok := samplePoint(entry.Value)
+				if name == "" || !ok {
+					continue
+				}
+				values = append(values, facetValue{name, int64(p.value + 0.5)})
+			}
+			sort.Slice(values, func(a, b int) bool {
+				if values[a].Count != values[b].Count {
+					return values[a].Count > values[b].Count
+				}
+				return values[a].Value < values[b].Value
+			})
+			if len(values) > maxFacetValues {
+				values = values[:maxFacetValues]
+			}
+			facets[i] = facet{field.label, field.title, values}
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, list(facets))
+}
+
+// lokiLabelValues lists the values of one stream label in the range.
+func (m *Module) lokiLabelValues(ctx context.Context, label string, tr timeRange) ([]string, error) {
+	base, err := m.baseURL(lokiSource)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Data []string `json:"data"`
+	}
+	err = m.getJSON(ctx, base, "/loki/api/v1/label/"+url.PathEscape(label)+"/values", url.Values{
+		"start": {nanos(tr.start)},
+		"end":   {nanos(tr.end)},
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(resp.Data)
+	if resp.Data == nil {
+		resp.Data = []string{}
+	}
+	return resp.Data, nil
+}
+
+func (m *Module) logLabels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	tr, err := m.parseRange(r)
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	values, err := m.lokiLabelValues(ctx, "service_name", tr)
+	if err != nil {
+		m.fail(w, r, lokiSource, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, list([]map[string]any{{"name": "service_name", "values": values}}))
+}

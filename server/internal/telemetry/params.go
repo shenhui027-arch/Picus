@@ -1,0 +1,101 @@
+package telemetry
+
+import (
+	"math"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// maxPoints is Prometheus' own limit on points per series in a range query.
+const maxPoints = 11000
+
+type timeRange struct{ start, end time.Time }
+
+func (t timeRange) seconds() int { return int(math.Ceil(t.end.Sub(t.start).Seconds())) }
+
+// parseRange reads start/end (Unix seconds). Missing end means now, missing start one hour before end.
+func (m *Module) parseRange(r *http.Request) (timeRange, error) {
+	end, err := parseUnix(r.URL.Query().Get("end"), "end")
+	if err != nil {
+		return timeRange{}, err
+	}
+	if end.IsZero() {
+		end = m.now()
+	}
+	start, err := parseUnix(r.URL.Query().Get("start"), "start")
+	if err != nil {
+		return timeRange{}, err
+	}
+	if start.IsZero() {
+		start = end.Add(-time.Hour)
+	}
+	if !start.Before(end) {
+		return timeRange{}, badRequest("开始时间必须早于结束时间")
+	}
+	return timeRange{start, end}, nil
+}
+
+// parseUnix returns the zero time for an empty value.
+func parseUnix(value, name string) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	seconds, err := strconv.ParseFloat(value, 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return time.Time{}, badRequest(name + " 的格式不对，需要 Unix 秒")
+	}
+	return time.UnixMicro(int64(seconds * 1e6)), nil
+}
+
+// defaultStep is max(15, ceil(range/240)) seconds, about 240 points per series.
+func defaultStep(rangeSeconds int) int {
+	return max(15, (rangeSeconds+239)/240)
+}
+
+// parseStep reads step (seconds); an omitted step falls back to defaultStep.
+func parseStep(r *http.Request, tr timeRange) (int, error) {
+	value := r.URL.Query().Get("step")
+	step := defaultStep(tr.seconds())
+	if value != "" {
+		seconds, err := strconv.ParseFloat(value, 64)
+		if err != nil || math.IsNaN(seconds) || seconds <= 0 || seconds > 86400*365 {
+			return 0, badRequest("step 需要是正数（秒）")
+		}
+		step = int(math.Ceil(seconds))
+	}
+	if tr.seconds()/step > maxPoints {
+		return 0, badRequest("step 太小：这段时间会产生超过 11000 个点，请增大 step 或缩短时间范围")
+	}
+	return step, nil
+}
+
+// expandIntervals fills in Grafana's $__rate_interval and $__interval, which Prometheus does not know.
+func expandIntervals(query string, step int) string {
+	rate := max(step+15, 60)
+	return strings.NewReplacer(
+		"$__rate_interval", strconv.Itoa(rate)+"s",
+		"$__interval", strconv.Itoa(step)+"s",
+	).Replace(query)
+}
+
+func requireQuery(r *http.Request) (string, error) {
+	query := strings.TrimSpace(r.URL.Query().Get("query"))
+	if query == "" {
+		return "", badRequest("请输入查询语句")
+	}
+	return query, nil
+}
+
+func parseLimit(r *http.Request, def, maximum int) (int, error) {
+	value := r.URL.Query().Get("limit")
+	if value == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(value)
+	if err != nil || n <= 0 {
+		return 0, badRequest("limit 需要是正整数")
+	}
+	return min(n, maximum), nil
+}

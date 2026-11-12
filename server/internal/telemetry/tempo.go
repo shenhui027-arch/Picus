@@ -1,0 +1,507 @@
+package telemetry
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const (
+	defaultTraceLimit = 20
+	maxTraceLimit     = 100
+)
+
+var traceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16,32}$`)
+
+func unixSeconds(tr timeRange) (string, string) {
+	end := tr.end.Unix()
+	if tr.end.Nanosecond() > 0 {
+		end++
+	}
+	return strconv.FormatInt(tr.start.Unix(), 10), strconv.FormatInt(end, 10)
+}
+
+func (m *Module) traceServices(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	tr, err := m.parseRange(r)
+	var base string
+	if err == nil {
+		base, err = m.baseURL(tempoSource)
+	}
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	start, end := unixSeconds(tr)
+	var resp struct {
+		TagValues []struct {
+			Value string `json:"value"`
+		} `json:"tagValues"`
+	}
+	err = m.getJSON(ctx, base, "/api/v2/search/tag/resource.service.name/values", url.Values{"start": {start}, "end": {end}}, &resp)
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	names := make([]string, 0, len(resp.TagValues))
+	seen := map[string]bool{}
+	for _, tag := range resp.TagValues {
+		if tag.Value != "" && !seen[tag.Value] {
+			seen[tag.Value] = true
+			names = append(names, tag.Value)
+		}
+	}
+	sort.Strings(names)
+	httpapi.WriteJSON(w, http.StatusOK, list(names))
+}
+
+var traceQLEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`, "\t", `\t`)
+
+// buildTraceQL assembles the query from the search filters; "ok" is not a TraceQL condition
+// (see traceSearch) and adds nothing here.
+func buildTraceQL(service, status string, minDurationMs int) string {
+	var conditions []string
+	if service != "" {
+		conditions = append(conditions, `resource.service.name = "`+traceQLEscaper.Replace(service)+`"`)
+	}
+	if status == "error" {
+		conditions = append(conditions, "status = error")
+	}
+	if minDurationMs > 0 {
+		conditions = append(conditions, fmt.Sprintf("duration > %dms", minDurationMs))
+	}
+	if len(conditions) == 0 {
+		return "{}"
+	}
+	return "{ " + strings.Join(conditions, " && ") + " }"
+}
+
+type traceSummary struct {
+	TraceID     string   `json:"trace_id"`
+	RootService string   `json:"root_service"`
+	RootName    string   `json:"root_name"`
+	Start       int64    `json:"start"`
+	DurationMs  float64  `json:"duration_ms"`
+	SpanCount   int      `json:"span_count"`
+	ErrorCount  int      `json:"error_count"`
+	Services    []string `json:"services"`
+}
+
+func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	q := r.URL.Query()
+	tr, err := m.parseRange(r)
+	var limit, minDuration int
+	var base string
+	if err == nil {
+		limit, err = parseLimit(r, defaultTraceLimit, maxTraceLimit)
+	}
+	status := q.Get("status")
+	if err == nil && status != "" && status != "error" && status != "ok" {
+		err = badRequest("status 只能是 error 或 ok")
+	}
+	if err == nil && q.Get("min_duration_ms") != "" {
+		minDuration, err = strconv.Atoi(q.Get("min_duration_ms"))
+		if err != nil || minDuration < 0 {
+			err = badRequest("min_duration_ms 需要是非负整数")
+		}
+	}
+	if err == nil {
+		base, err = m.baseURL(tempoSource)
+	}
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	query := strings.TrimSpace(q.Get("q"))
+	if query == "" {
+		query = buildTraceQL(q.Get("service"), status, minDuration)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	// Tempo 2.7 returns the first matches it finds in a window, not the latest, so the range is
+	// walked backwards from the end in doubling slices; newer slices are exhausted before older
+	// ones are asked.
+	items := []traceSummary{}
+	seen := map[string]bool{}
+	for _, slice := range searchSlices(tr) {
+		found, err := m.searchTraces(ctx, base, query, status, slice, limit)
+		if err != nil {
+			m.fail(w, r, tempoSource, err)
+			return
+		}
+		for _, item := range found {
+			if !seen[item.TraceID] {
+				seen[item.TraceID] = true
+				items = append(items, item)
+			}
+		}
+		if len(items) >= limit {
+			break
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].Start > items[j].Start })
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	body := list(items)
+	body["query"] = query
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+const (
+	firstSearchSlice = 60 * time.Second
+	// Tempo reports this as rootServiceName until the root span has been received.
+	rootSpanPending = "<root span not yet received>"
+)
+
+// searchSlices cuts the range into consecutive, non-overlapping slices from newest to oldest:
+// 60s, 120s, 240s, ... The last slice is cut off at the range start.
+func searchSlices(tr timeRange) []timeRange {
+	var out []timeRange
+	hi := tr.end
+	for size := firstSearchSlice; ; size *= 2 {
+		lo := hi.Add(-size)
+		if !lo.After(tr.start) {
+			lo = tr.start
+		}
+		out = append(out, timeRange{start: lo, end: hi})
+		if lo.Equal(tr.start) {
+			return out
+		}
+		hi = lo
+	}
+}
+
+// searchTraces runs one Tempo search over tr and returns the summaries that pass the status filter.
+func (m *Module) searchTraces(ctx context.Context, base, query, status string, tr timeRange, limit int) ([]traceSummary, error) {
+	start, end := unixSeconds(tr)
+	var resp struct {
+		Traces []struct {
+			TraceID           string  `json:"traceID"`
+			RootServiceName   string  `json:"rootServiceName"`
+			RootTraceName     string  `json:"rootTraceName"`
+			StartTimeUnixNano flexStr `json:"startTimeUnixNano"`
+			DurationMs        float64 `json:"durationMs"`
+			ServiceStats      map[string]struct {
+				SpanCount  int `json:"spanCount"`
+				ErrorCount int `json:"errorCount"`
+			} `json:"serviceStats"`
+		} `json:"traces"`
+	}
+	err := m.getJSON(ctx, base, "/api/search", url.Values{
+		"q": {query}, "start": {start}, "end": {end}, "limit": {strconv.Itoa(limit)},
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	items := make([]traceSummary, 0, len(resp.Traces))
+	for _, t := range resp.Traces {
+		item := traceSummary{
+			// Tempo drops leading zeros from the trace ID.
+			TraceID:     strings.ToLower(strings.Repeat("0", max(0, 32-len(t.TraceID))) + t.TraceID),
+			RootService: t.RootServiceName, RootName: t.RootTraceName,
+			DurationMs: t.DurationMs, Services: []string{},
+		}
+		if item.RootService == rootSpanPending {
+			item.RootService, item.RootName = "", ""
+		}
+		if ns, err := strconv.ParseInt(string(t.StartTimeUnixNano), 10, 64); err == nil {
+			item.Start = ns / 1e6
+		}
+		for name, stats := range t.ServiceStats {
+			item.Services = append(item.Services, name)
+			item.SpanCount += stats.SpanCount
+			item.ErrorCount += stats.ErrorCount
+		}
+		sort.Strings(item.Services)
+		// TraceQL cannot say "no span failed", so the ok filter is applied here.
+		if status == "ok" && item.ErrorCount > 0 {
+			continue
+		}
+		items = append(items, item)
+	}
+	return items, nil
+}
+
+// flexStr reads a JSON string or number as its text; OTLP JSON uses both for 64-bit integers and enums.
+type flexStr string
+
+func (f *flexStr) UnmarshalJSON(data []byte) error {
+	var s string
+	if err := json.Unmarshal(data, &s); err == nil {
+		*f = flexStr(s)
+		return nil
+	}
+	var n json.Number
+	if err := json.Unmarshal(data, &n); err != nil {
+		return err
+	}
+	*f = flexStr(n.String())
+	return nil
+}
+
+type otlpValue struct {
+	StringValue *string  `json:"stringValue"`
+	IntValue    *flexStr `json:"intValue"`
+	DoubleValue *float64 `json:"doubleValue"`
+	BoolValue   *bool    `json:"boolValue"`
+	BytesValue  *string  `json:"bytesValue"`
+	ArrayValue  *struct {
+		Values []otlpValue `json:"values"`
+	} `json:"arrayValue"`
+	KvlistValue *struct {
+		Values []otlpAttr `json:"values"`
+	} `json:"kvlistValue"`
+}
+
+type otlpAttr struct {
+	Key   string    `json:"key"`
+	Value otlpValue `json:"value"`
+}
+
+func (v otlpValue) text() string {
+	switch {
+	case v.StringValue != nil:
+		return *v.StringValue
+	case v.IntValue != nil:
+		return string(*v.IntValue)
+	case v.DoubleValue != nil:
+		return strconv.FormatFloat(*v.DoubleValue, 'g', -1, 64)
+	case v.BoolValue != nil:
+		return strconv.FormatBool(*v.BoolValue)
+	case v.BytesValue != nil:
+		return *v.BytesValue
+	case v.ArrayValue != nil:
+		parts := make([]string, len(v.ArrayValue.Values))
+		for i, item := range v.ArrayValue.Values {
+			parts[i] = item.text()
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case v.KvlistValue != nil:
+		parts := make([]string, len(v.KvlistValue.Values))
+		for i, item := range v.KvlistValue.Values {
+			parts[i] = item.Key + "=" + item.Value.text()
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	}
+	return ""
+}
+
+type otlpSpan struct {
+	TraceID           string     `json:"traceId"`
+	SpanID            string     `json:"spanId"`
+	ParentSpanID      string     `json:"parentSpanId"`
+	Name              string     `json:"name"`
+	Kind              flexStr    `json:"kind"`
+	StartTimeUnixNano flexStr    `json:"startTimeUnixNano"`
+	EndTimeUnixNano   flexStr    `json:"endTimeUnixNano"`
+	Attributes        []otlpAttr `json:"attributes"`
+	Status            struct {
+		Code    flexStr `json:"code"`
+		Message string  `json:"message"`
+	} `json:"status"`
+}
+
+type otlpResourceSpans struct {
+	Resource struct {
+		Attributes []otlpAttr `json:"attributes"`
+	} `json:"resource"`
+	ScopeSpans []struct {
+		Spans []otlpSpan `json:"spans"`
+	} `json:"scopeSpans"`
+}
+
+// otlpTrace accepts both shapes Tempo has used: {"trace": {"resourceSpans"}} and {"batches"}.
+type otlpTrace struct {
+	Trace struct {
+		ResourceSpans []otlpResourceSpans `json:"resourceSpans"`
+	} `json:"trace"`
+	Batches []otlpResourceSpans `json:"batches"`
+}
+
+type spanView struct {
+	SpanID        string            `json:"span_id"`
+	ParentID      string            `json:"parent_id"`
+	Service       string            `json:"service"`
+	Name          string            `json:"name"`
+	Kind          string            `json:"kind"`
+	Start         float64           `json:"start"`
+	DurationMs    float64           `json:"duration_ms"`
+	Status        string            `json:"status"`
+	StatusMessage string            `json:"status_message"`
+	Attributes    map[string]string `json:"attributes"`
+}
+
+type traceView struct {
+	TraceID      string     `json:"trace_id"`
+	Start        float64    `json:"start"`
+	DurationMs   float64    `json:"duration_ms"`
+	SpanCount    int        `json:"span_count"`
+	ServiceCount int        `json:"service_count"`
+	ErrorCount   int        `json:"error_count"`
+	Spans        []spanView `json:"spans"`
+}
+
+var errTraceNotFound = errors.New("trace not found")
+
+func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id := r.PathValue("id")
+	var base string
+	var err error
+	if !traceIDPattern.MatchString(id) {
+		err = badRequest("Trace ID 格式不对")
+	} else {
+		base, err = m.baseURL(tempoSource)
+	}
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
+	defer cancel()
+	var raw otlpTrace
+	err = m.getJSON(ctx, base, "/api/v2/traces/"+strings.ToLower(id), nil, &raw)
+	var status *statusError
+	if errors.As(err, &status) && status.status == http.StatusNotFound {
+		err = errTraceNotFound
+	}
+	var view traceView
+	if err == nil {
+		view = buildTraceView(strings.ToLower(id), raw)
+		if view.SpanCount == 0 {
+			err = errTraceNotFound
+		}
+	}
+	if errors.Is(err, errTraceNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "找不到这条调用链，可能已超过保留时间")
+		return
+	}
+	if err != nil {
+		m.fail(w, r, tempoSource, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, view)
+}
+
+func buildTraceView(requestedID string, raw otlpTrace) traceView {
+	batches := raw.Trace.ResourceSpans
+	if len(batches) == 0 {
+		batches = raw.Batches
+	}
+	view := traceView{TraceID: requestedID, Spans: []spanView{}}
+	services := map[string]bool{}
+	var traceStart, traceEnd float64 // nanoseconds
+	for _, batch := range batches {
+		service := "unknown_service"
+		for _, attr := range batch.Resource.Attributes {
+			if attr.Key == "service.name" && attr.Value.text() != "" {
+				service = attr.Value.text()
+			}
+		}
+		for _, scope := range batch.ScopeSpans {
+			for _, span := range scope.Spans {
+				start, _ := strconv.ParseFloat(string(span.StartTimeUnixNano), 64)
+				end, _ := strconv.ParseFloat(string(span.EndTimeUnixNano), 64)
+				duration := math.Max(end-start, 0)
+				if len(view.Spans) == 0 || start < traceStart {
+					traceStart = start
+				}
+				traceEnd = math.Max(traceEnd, start+duration)
+				attrs := make(map[string]string, len(span.Attributes))
+				for _, attr := range span.Attributes {
+					attrs[attr.Key] = attr.Value.text()
+				}
+				item := spanView{
+					SpanID:        normalizeID(span.SpanID, 8),
+					ParentID:      normalizeID(span.ParentSpanID, 8),
+					Service:       service,
+					Name:          span.Name,
+					Kind:          spanKind(string(span.Kind)),
+					Start:         start / 1e6,
+					DurationMs:    duration / 1e6,
+					Status:        spanStatus(string(span.Status.Code)),
+					StatusMessage: span.Status.Message,
+					Attributes:    attrs,
+				}
+				if strings.Trim(item.ParentID, "0") == "" {
+					item.ParentID = ""
+				}
+				if id := normalizeID(span.TraceID, 16); id != "" && view.SpanCount == 0 {
+					view.TraceID = id
+				}
+				if item.Status == "error" {
+					view.ErrorCount++
+				}
+				services[service] = true
+				view.Spans = append(view.Spans, item)
+				view.SpanCount++
+			}
+		}
+	}
+	sort.SliceStable(view.Spans, func(i, j int) bool { return view.Spans[i].Start < view.Spans[j].Start })
+	view.ServiceCount = len(services)
+	view.Start = traceStart / 1e6
+	view.DurationMs = (traceEnd - traceStart) / 1e6
+	return view
+}
+
+// normalizeID returns lower-case hex for an ID of byteLen bytes given as hex or base64 (OTLP JSON
+// from protobuf-based encoders uses base64); anything else is passed through lower-cased.
+func normalizeID(id string, byteLen int) string {
+	if id == "" {
+		return ""
+	}
+	if len(id) == 2*byteLen {
+		return strings.ToLower(id)
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(id); err == nil && len(decoded) == byteLen {
+		return hex.EncodeToString(decoded)
+	}
+	if decoded, err := base64.RawStdEncoding.DecodeString(id); err == nil && len(decoded) == byteLen {
+		return hex.EncodeToString(decoded)
+	}
+	return strings.ToLower(id)
+}
+
+// spanKind accepts "SPAN_KIND_SERVER" or the enum number.
+func spanKind(raw string) string {
+	switch strings.ToLower(strings.TrimPrefix(raw, "SPAN_KIND_")) {
+	case "1", "internal":
+		return "internal"
+	case "2", "server":
+		return "server"
+	case "3", "client":
+		return "client"
+	case "4", "producer":
+		return "producer"
+	case "5", "consumer":
+		return "consumer"
+	}
+	return "unspecified"
+}
+
+// spanStatus accepts "STATUS_CODE_ERROR" or the enum number.
+func spanStatus(raw string) string {
+	switch strings.ToLower(strings.TrimPrefix(raw, "STATUS_CODE_")) {
+	case "1", "ok":
+		return "ok"
+	case "2", "error":
+		return "error"
+	}
+	return "unset"
+}

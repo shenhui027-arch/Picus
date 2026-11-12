@@ -15,6 +15,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/store"
+	"picus/internal/telemetry"
 	"picus/internal/web"
 )
 
@@ -48,9 +49,13 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	// One module per line, so that modules added in parallel merge cleanly.
+	modules := []httpapi.Module{
+		telemetry.New(cfg, log),
+	}
 	server := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping),
+		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping, modules...),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	failed := make(chan error, 1)
