@@ -1,0 +1,359 @@
+package knowledge
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const (
+	maxFileBytes    = 20 << 20
+	maxRequestBytes = 200 << 20
+	maxFiles        = 500
+	listPageMax     = 100
+	searchPageMax   = 50
+	maxFieldRunes   = 100
+	maxPathRunes    = 500
+	maxPage         = 100000 // keeps the offset far from overflowing
+	semanticNote    = "还没有配置向量模型，本次只做了关键词检索"
+)
+
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("POST /api/v1/knowledge/documents", "operator", m.importDocuments)
+	r.Handle("GET /api/v1/knowledge/documents", "viewer", m.listDocuments)
+	r.Handle("GET /api/v1/knowledge/documents/{id}", "viewer", m.getDocument)
+	r.Handle("GET /api/v1/knowledge/documents/{id}/file", "viewer", m.downloadFile)
+	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
+	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
+	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
+}
+
+func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user auth.User) {
+	// A multipart form is something any site can make a browser post. The session cookie is
+	// SameSite=Lax already; on top of that, refuse what the browser marks as cross-site. Origin
+	// against Host is not compared because reverse proxies commonly rewrite Host.
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		httpapi.WriteError(w, http.StatusForbidden, "请求来源与站点地址不一致，已拒绝；请在控制台页面里上传")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBytes)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			httpapi.WriteError(w, http.StatusRequestEntityTooLarge, "一次上传的内容超过 200 MiB，请分批导入")
+			return
+		}
+		httpapi.WriteError(w, http.StatusBadRequest, "请用 multipart/form-data 上传文件")
+		return
+	}
+	defer r.MultipartForm.RemoveAll()
+
+	files := r.MultipartForm.File["files"]
+	paths := r.MultipartForm.Value["paths"]
+	switch {
+	case len(files) == 0:
+		httpapi.WriteError(w, http.StatusBadRequest, "请选择要导入的文件")
+		return
+	case len(files) > maxFiles:
+		httpapi.WriteError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("一次最多导入 %d 个文件，请分批导入", maxFiles))
+		return
+	case len(paths) > 0 && len(paths) != len(files):
+		httpapi.WriteError(w, http.StatusBadRequest, "paths 的个数要与 files 一致，或者不传 paths")
+		return
+	}
+	owner, okOwner := formText(r.FormValue("owner"))
+	source, okSource := formText(r.FormValue("source"))
+	if !okOwner || !okSource {
+		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("维护人和来源必须是不含控制字符的 UTF-8 文本，且各不超过 %d 个字", maxFieldRunes))
+		return
+	}
+	defaults := importDefaults{owner: owner, source: source}
+	if value := r.FormValue("type"); strings.TrimSpace(value) != "" {
+		docType, err := parseDocType(value)
+		if err != nil {
+			httpapi.WriteError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		defaults.docType = docType
+	}
+
+	response := struct {
+		Items    []importResult `json:"items"`
+		Imported int            `json:"imported"`
+		Failed   int            `json:"failed"`
+	}{Items: []importResult{}}
+	for i, header := range files {
+		name := header.Filename
+		if len(paths) > 0 && strings.TrimSpace(paths[i]) != "" {
+			name = paths[i]
+		}
+		filePath, problem := documentPath(name)
+		var result importResult
+		if problem != "" {
+			result = importResult{File: strings.ToValidUTF8(name, "�"), Error: problem}
+		} else if header.Size > maxFileBytes {
+			result = importResult{File: filePath, Error: "文件超过 20 MiB，请拆分后再导入"}
+		} else if data, err := readUpload(header); err != nil {
+			m.log.Error("read upload", "path", filePath, "error", err)
+			result = importResult{File: filePath, Error: "读取上传的文件失败，请重试"}
+		} else {
+			result = m.importFile(r.Context(), user, filePath, data, defaults)
+		}
+		if result.OK {
+			response.Imported++
+		} else {
+			response.Failed++
+		}
+		response.Items = append(response.Items, result)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, response)
+}
+
+func readUpload(header *multipart.FileHeader) ([]byte, error) {
+	f, err := header.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+// formText checks a form value: UTF-8, no control characters, at most maxFieldRunes.
+func formText(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	return value, utf8.ValidString(value) && !hasControl(value) && utf8.RuneCountInString(value) <= maxFieldRunes
+}
+
+func hasControl(s string) bool {
+	return strings.IndexFunc(s, unicode.IsControl) >= 0
+}
+
+// documentPath turns a client-given file name or relative path into the document key. Clients on
+// Chinese Windows send names in GB18030 rather than UTF-8, so a name that is not UTF-8 is read
+// as GB18030 once, the same way file contents are.
+func documentPath(name string) (p string, problem string) {
+	name, ok := toUTF8(name)
+	if !ok {
+		return "", "文件名的编码无法识别，请改用 UTF-8 或只含英文、数字的文件名后再导入"
+	}
+	if hasControl(name) {
+		return "", "文件名里有控制字符，请重命名后再导入"
+	}
+	p = strings.TrimLeft(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")), "/")
+	if p == "" {
+		return "", "文件名是空的，请给文件起个名字后再导入"
+	}
+	if n := utf8.RuneCountInString(p); n > maxPathRunes {
+		return "", fmt.Sprintf("文件路径有 %d 个字，超过 %d 个字的上限，请缩短后再导入", n, maxPathRunes)
+	}
+	return p, ""
+}
+
+func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	query := r.URL.Query()
+	docType, ok := typeFilter(w, query.Get("type"))
+	if !ok {
+		return
+	}
+	page, pageSize, ok := paging(w, query, 20, listPageMax)
+	if !ok {
+		return
+	}
+	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), pageSize, (page-1)*pageSize)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	for i := range docs {
+		docs[i] = m.present(docs[i])
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": docs, "total": total})
+}
+
+func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	doc, body, sections, err := m.store.document(r.Context(), id)
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Document
+		Body     string    `json:"body"`
+		Sections []Section `json:"sections"`
+	}{m.present(doc), body, sections})
+}
+
+var contentTypes = map[string]string{
+	"markdown": "text/markdown; charset=utf-8",
+	"text":     "text/plain; charset=utf-8",
+	"docx":     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"pdf":      "application/pdf",
+}
+
+func (m *Module) downloadFile(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	data, filePath, format, err := m.store.original(r.Context(), id)
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentTypes[format])
+	w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+encodeRFC5987(path.Base(filePath)))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+}
+
+// encodeRFC5987 percent-encodes everything outside RFC 5987's attr-char set.
+func encodeRFC5987(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("!#$&+-.^_`|~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	filePath, err := m.store.remove(r.Context(), id)
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	if err := m.auth.Audit(r.Context(), user.Username, "knowledge.document.delete", filePath); err != nil {
+		m.log.Error("write audit log", "action", "knowledge.document.delete", "error", err)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	started := time.Now()
+	query := r.URL.Query()
+	q, ok := parseQuery(query.Get("q"))
+	if !ok {
+		httpapi.WriteError(w, http.StatusBadRequest, "请输入关键词")
+		return
+	}
+	docType, ok := typeFilter(w, query.Get("type"))
+	if !ok {
+		return
+	}
+	page, pageSize, ok := paging(w, query, 10, searchPageMax)
+	if !ok {
+		return
+	}
+	result, err := m.search(r.Context(), q, docType, pageSize, (page-1)*pageSize)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	semantic := map[string]any{"available": m.embedder != nil, "used": false, "note": ""}
+	if wanted, _ := strconv.ParseBool(query.Get("semantic")); wanted && m.embedder == nil {
+		semantic["note"] = semanticNote
+	}
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		SearchResult
+		TookMS   int64          `json:"took_ms"`
+		Semantic map[string]any `json:"semantic"`
+	}{result, time.Since(started).Milliseconds(), semantic})
+}
+
+func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	st, err := m.store.stats(r.Context(), m.weekStart(), m.now().Add(-reviewAfter))
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	byType := typeCounts()
+	for docType, n := range st.byType {
+		byType[docType] = n
+	}
+	var lastImported *time.Time
+	if st.lastImportedAt != nil {
+		t := st.lastImportedAt.In(m.loc).Truncate(time.Second)
+		lastImported = &t
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"documents":        st.documents,
+		"by_type":          byType,
+		"added_this_week":  st.addedSince,
+		"chunks":           st.chunks,
+		"needs_review":     st.needsReview,
+		"last_imported_at": lastImported,
+		"semantic":         map[string]any{"available": m.embedder != nil},
+	})
+}
+
+func documentID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "文档不存在")
+		return 0, false
+	}
+	return id, true
+}
+
+func typeFilter(w http.ResponseWriter, value string) (string, bool) {
+	if value == "" || isDocType(value) {
+		return value, true
+	}
+	httpapi.WriteError(w, http.StatusBadRequest, "类型筛选只能是 sop、runbook、case、manual 之一")
+	return "", false
+}
+
+// paging reads page (from 1) and page_size, capping the size at limit.
+func paging(w http.ResponseWriter, query url.Values, defaultSize, limit int) (page, size int, ok bool) {
+	page, size = 1, defaultSize
+	var err error
+	if v := query.Get("page"); v != "" {
+		if page, err = strconv.Atoi(v); err != nil || page < 1 || page > maxPage {
+			httpapi.WriteError(w, http.StatusBadRequest, "page 必须是从 1 开始的整数")
+			return 0, 0, false
+		}
+	}
+	if v := query.Get("page_size"); v != "" {
+		if size, err = strconv.Atoi(v); err != nil || size < 1 {
+			httpapi.WriteError(w, http.StatusBadRequest, "page_size 必须是正整数")
+			return 0, 0, false
+		}
+	}
+	return page, min(size, limit), true
+}

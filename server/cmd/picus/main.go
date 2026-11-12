@@ -15,6 +15,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
+	"picus/internal/knowledge"
 	"picus/internal/store"
 	"picus/internal/web"
 )
@@ -52,7 +53,9 @@ func run(log *slog.Logger) error {
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		devices.New(pool, authService, cfg.EdgeDir, log),
+		knowledge.New(pool, authService, cfg, log),
 	}
+
 	server := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping, modules...),
