@@ -52,3 +52,33 @@ export function DiscoveryStatus({ discovery, timezone }: { discovery: Discovery;
     </ul>
   );
 }
+
+/** The side panel's short version: one line per source, with the failures spelled out under it. */
+export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery; timezone: string | undefined }) {
+  return (
+    <ul className="flex flex-col gap-1.5 text-[13px] leading-5">
+      {(discovery.sources ?? []).map(source => {
+        const runs = source.runs ?? [];
+        const failed = runs.filter(run => run.error);
+        const latest = runs.reduce<string | null>((at, run) => (run.finished_at && (!at || run.finished_at > at) ? run.finished_at : at), null);
+        const dot = runs.length === 0 ? 'bg-dim' : failed.length > 0 ? 'bg-bad' : 'bg-ok';
+        return (
+          <li key={source.source}>
+            <span className="flex items-center gap-2">
+              <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+              <span className="min-w-0 flex-1 truncate">{sourceName(source.source)}</span>
+              <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? formatTime(latest, timezone) : undefined}>
+                {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : t('discovery.running')}
+              </span>
+            </span>
+            {failed.map(run => (
+              <span key={run.scope} className="block break-words pl-3.5 text-xs text-bad-text">
+                {run.label ? `${run.label}${t('list.colon')}` : ''}{run.error && runErrorText(run.error)}
+              </span>
+            ))}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}

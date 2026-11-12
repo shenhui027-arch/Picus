@@ -5,7 +5,10 @@ import { useDevices } from '../devices/api';
 import { useTimezone } from '../incidents/time';
 import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
 import { DiscoveryStatus, RunResult } from './DiscoveryStatus';
+import { InfoTip } from './InfoTip';
+import { reducedMotion } from './motion';
 import { t } from './text';
+import './topology.css';
 
 const authProtocols = ['MD5', 'SHA', 'SHA224', 'SHA256', 'SHA384', 'SHA512'];
 const privProtocols = ['DES', 'AES', 'AES192', 'AES256'];
@@ -15,11 +18,14 @@ const th = 'px-2 py-2 font-medium first:pl-4 last:pr-4';
 const td = 'px-2 py-2.5 align-top first:pl-4 last:pr-4';
 const inputClass = 'h-8 w-full rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg placeholder:text-dim disabled:opacity-60';
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: (props: { id: string; 'aria-describedby'?: string }) => ReactNode }) {
+function Field({ label, hint, help, children }: { label: string; hint?: string; help?: string; children: (props: { id: string; 'aria-describedby'?: string }) => ReactNode }) {
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
+      <span className="flex items-center gap-1">
+        <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
+        {help && <InfoTip label={label} text={help} />}
+      </span>
       {children({ id, 'aria-describedby': hint ? `${id}-hint` : undefined })}
       {hint && <p id={`${id}-hint`} className="text-xs text-dim">{hint}</p>}
     </div>
@@ -52,7 +58,9 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
   const deviceList = devices.data?.items ?? [];
   // Opened from a row far down the list: bring the form into view.
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), []);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' });
+  }, []);
   const edgeMissing = profile && !deviceList.some(device => device.id === profile.edge_device_id);
 
   function submit(event: FormEvent) {
@@ -77,17 +85,17 @@ function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () =>
   }
 
   const secret = (label: string, value: string, onChange: (value: string) => void) => (
-    <Field label={label} hint={keepHint}>
+    <Field label={label}>
       {props => <input {...props} type="password" autoComplete="new-password" required={!keeps} value={value} onChange={event => onChange(event.target.value)} placeholder={keepHint ?? ''} className={inputClass} />}
     </Field>
   );
 
   return (
-    <div ref={box}>
+    <div ref={box} className="topo-fade-in">
     <Panel title={profile ? t('settings.formEdit', { name: profile.name }) : t('settings.formNew')}>
       <form onSubmit={submit} autoComplete="off" className="grid gap-x-4 gap-y-3 px-4 py-3.5 sm:grid-cols-2">
         <Field label={t('settings.name')}>{props => <input {...props} required value={name} onChange={event => setName(event.target.value)} className={inputClass} />}</Field>
-        <Field label={t('settings.edge')} hint={t('settings.edgeHint')}>
+        <Field label={t('settings.edge')} help={t('settings.edgeHelp')}>
           {props => (
             <select {...props} required value={edge} onChange={event => setEdge(event.target.value)} className={inputClass}>
               <option value="" disabled>{t(devices.isPending ? 'settings.edgeLoading' : 'settings.edgePick')}</option>
@@ -208,20 +216,21 @@ export function DiscoverySection() {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <div className="min-w-0 flex-[1_1_320px]">
-          <h2 className="text-base font-semibold leading-6">{t('settings.title')}</h2>
-          <p className="mt-0.5 text-[13px] text-muted">{t('settings.description')}</p>
-        </div>
+        <h2 className="flex min-w-0 flex-[1_1_320px] items-center gap-1 text-base font-semibold leading-6">
+          {t('settings.title')}
+          <InfoTip label={t('settings.about')} text={t('settings.aboutText')} />
+        </h2>
         {isAdmin && profiles.data && !editing && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
       </div>
 
-      <Panel title={t('settings.profiles')} className="overflow-x-auto">
-        {me.data && !isAdmin && <p className="border-b border-panel-2 px-4 py-2.5 text-[13px] text-muted">{t('settings.readOnly')}</p>}
+      <Panel title={t('settings.profiles')} actions={me.data && !isAdmin ? <span className="text-xs text-dim">{t('settings.readOnly')}</span> : undefined} className="overflow-x-auto">
         {profiles.isPending && <EmptyState title={t('settings.loading')} />}
         {profiles.isError && (
           <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
         )}
-        {profiles.data && items.length === 0 && <EmptyState title={t('settings.emptyTitle')}>{t('settings.emptyBody')}</EmptyState>}
+        {profiles.data && items.length === 0 && (
+          <EmptyState title={t('settings.emptyTitle')} action={isAdmin && !editing ? <Button onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined} />
+        )}
         {items.length > 0 && (
           <table className="w-full min-w-[820px] border-collapse text-left text-[13px] leading-5">
             <thead className="text-xs text-dim">

@@ -5,8 +5,9 @@ import { ApiError } from '../../lib/api';
 import { Button, EmptyState, StatusPill } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
-import { DiscoveryStatus } from './DiscoveryStatus';
+import { DiscoverySummary } from './DiscoveryStatus';
 import { describeSource, impactSentence, relationLabel, subtitleOf, summaryLabel, summaryValue, typeName } from './format';
+import { InfoTip } from './InfoTip';
 import { impactStatusClass, layerOrder, statusTone } from './labels';
 import { t } from './text';
 
@@ -20,7 +21,7 @@ const layerChip: Record<Layer, string> = {
 
 const linkButton = 'inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
-const heading = 'text-[13px] font-semibold leading-5';
+const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
 const maxImpactItems = 50;
 
 function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; onSelect: (id: number) => void }) {
@@ -115,7 +116,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           <span className={`rounded px-1.5 font-semibold ${layerChip[node.layer]}`}>{typeName(node.kind, node.subtype)}</span>
           <StatusPill tone={statusTone[node.status]}>{t(`status.${node.status}`)}</StatusPill>
           {node.stale && <StatusPill tone="warn">{t('panel.stale')}</StatusPill>}
-          {node.discovered && <StatusPill tone="info">{t('node.unmanagedBadge')}</StatusPill>}
+          {node.discovered && <span className="inline-flex items-center"><StatusPill tone="info">{t('node.unmanagedBadge')}</StatusPill><InfoTip label={t('help.unmanaged')} text={t('help.unmanagedText')} /></span>}
           {node.manual && <StatusPill tone="neutral">{t('panel.manual')}</StatusPill>}
         </span>
         <h2 className="break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
@@ -139,12 +140,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
       )}
 
       <div className={section}>
-        <h3 className={heading}>{t('panel.impact')}</h3>
+        <h3 className={heading}>{t('panel.impact')}<InfoTip label={t('help.impact')} text={t('help.impactText')} /></h3>
         <ImpactSection impact={impact} onSelect={onSelect} />
       </div>
 
       <div className={section}>
-        <h3 className={heading}>{t('panel.relations')}</h3>
+        <h3 className={heading}>{t('panel.relations')}<InfoTip label={t('help.relations')} text={t('help.relationsText')} /></h3>
         <Relations detail={detail} onSelect={onSelect} />
       </div>
 
@@ -188,19 +189,20 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
   );
 }
 
-/** With nothing selected: how to use the canvas, and how discovery is doing. */
+/** With nothing selected: how discovery is doing. */
 function Overview() {
   const discovery = useDiscovery();
   const timezone = useTimezone();
   return (
     <>
-      <p className="text-[13px] leading-5 text-muted">{t('panel.hint')}</p>
-      <div className={section}>
-        <h3 className={heading}>{t('panel.discovery')}</h3>
+      <div className="flex flex-col gap-2">
+        <h3 className={heading}>
+          <span className="flex-1">{t('panel.discovery')}</span>
+          <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>
+        </h3>
         {discovery.isPending && <p className="text-[13px] text-muted">{t('panel.discoveryLoading')}</p>}
         {discovery.isError && <p role="alert" className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>}
-        {discovery.data && <DiscoveryStatus discovery={discovery.data} timezone={timezone} />}
-        <Link to="/settings/discovery" className="text-[13px] font-semibold text-accent-fg">{t('panel.configure')}</Link>
+        {discovery.data && <DiscoverySummary discovery={discovery.data} timezone={timezone} />}
       </div>
     </>
   );
@@ -219,8 +221,11 @@ interface PanelProps {
 /** The right-hand panel: the selected node, a box selection, or an overview. */
 export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, onSelect }: PanelProps) {
   const detail = useNodeDetail(selectedId);
+  // The content fades in whenever the panel switches between overview, a node and a box selection.
+  const mode = selectedId !== null ? `node-${selectedId}-${detail.data ? 'ready' : 'waiting'}` : boxSelected.length > 0 ? 'box' : 'overview';
   return (
-    <aside aria-label={t('panel.label')} className="flex w-full shrink-0 flex-col gap-3.5 overflow-y-auto border-t border-panel-2 bg-sidebar px-5 py-4 lg:w-[320px] lg:border-l lg:border-t-0">
+    <aside aria-label={t('panel.label')} className="w-full shrink-0 overflow-y-auto border-t border-panel-2 bg-sidebar lg:w-[320px] lg:border-l lg:border-t-0">
+      <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
       {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
       {selectedId === null && boxSelected.length === 0 && <Overview />}
       {selectedId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
@@ -234,6 +239,7 @@ export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOper
         </EmptyState>
       )}
       {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} />}
+      </div>
     </aside>
   );
 }

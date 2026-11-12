@@ -10,13 +10,14 @@ import { TopologyCanvas } from './Canvas';
 import { formatAge } from './format';
 import { layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
+import { usePresence } from './motion';
 import { NodePanel } from './NodePanel';
 import { codeText, t } from './text';
 
 const chipBase = 'min-h-[30px] rounded-full border px-3 text-[13px] font-medium';
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
-const inlineLink = 'text-accent-fg hover:underline';
+const linkButton = 'inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 
 function positiveInt(value: string | null): number | undefined {
   const number = Number(value);
@@ -148,6 +149,7 @@ export function TopologyPage() {
   };
 
   const [creating, setCreating] = useState(false);
+  const dialog = usePresence(creating);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); });
   const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
@@ -171,7 +173,6 @@ export function TopologyPage() {
       <header className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
         <PageHeader
           title={t('page.title')}
-          description={t('page.description')}
           actions={
             <>
               {discoveryLine}
@@ -232,19 +233,23 @@ export function TopologyPage() {
               <EmptyState tone="bad" title={t('state.failed')} action={<Button onClick={() => void graph.refetch()}>{t('state.retry')}</Button>}>{graph.error.message}</EmptyState>
             )}
             {data && data.total_nodes === 0 && (
-              <div role="status" className="flex flex-col items-start gap-2 px-7 py-6 text-[13px] leading-5 text-muted">
-                <p className="text-sm font-semibold text-fg">{t('state.emptyTitle')}</p>
-                <p>{t('state.emptyTraces')}</p>
-                <p>{t('state.emptyEdge')} <Link to="/settings/edge" className={inlineLink}>{t('state.emptyEdgeLink')}</Link></p>
-                <p>{t('state.emptySnmp')} <Link to="/settings/discovery" className={inlineLink}>{t('state.emptySnmpLink')}</Link></p>
-                <p>{t('state.emptyManual')}</p>
-              </div>
+              <EmptyState
+                title={t('state.emptyTitle')}
+                action={
+                  <span className="flex gap-2">
+                    <Link to="/settings/edge" className={linkButton}>{t('state.emptyEdgeLink')}</Link>
+                    <Link to="/settings/discovery" className={linkButton}>{t('state.emptySnmpLink')}</Link>
+                  </span>
+                }
+              >
+                {t('state.emptyHelp')}
+              </EmptyState>
             )}
             {data && data.total_nodes > 0 && visible.nodes.length === 0 && (
-              <EmptyState title={t('state.noMatchTitle')} action={<Button onClick={clearFilters}>{t('state.showAll')}</Button>}>{t('state.noMatchBody')}</EmptyState>
+              <EmptyState title={t('state.noMatchTitle')} action={<Button onClick={clearFilters}>{t('state.showAll')}</Button>} />
             )}
             {data && visible.nodes.length > 0 && (
-              <div className="absolute inset-0">
+              <div className="topo-fade-in absolute inset-0">
                 <TopologyCanvas
                   nodes={visible.nodes}
                   edges={visible.edges}
@@ -266,7 +271,7 @@ export function TopologyPage() {
         <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} onSelect={select} />
       </div>
 
-      {creating && <NewNodeDialog onClose={() => setCreating(false)} onCreated={node => select(node.id)} />}
+      {dialog.mounted && <NewNodeDialog shown={dialog.shown && creating} onClose={() => setCreating(false)} onCreated={node => select(node.id)} />}
     </div>
   );
 }

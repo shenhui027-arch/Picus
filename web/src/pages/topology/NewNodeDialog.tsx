@@ -7,7 +7,7 @@ import { t } from './text';
 const inputClass = 'h-8 w-full rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg placeholder:text-dim';
 
 /** Adds a node by hand: a system the automatic sources cannot see. Manual nodes never expire. */
-export function NewNodeDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (node: TopoNode) => void }) {
+export function NewNodeDialog({ shown, onClose, onCreated }: { shown: boolean; onClose: () => void; onCreated: (node: TopoNode) => void }) {
   const create = useCreateNode();
   const dialog = useRef<HTMLFormElement>(null);
   const titleId = useId();
@@ -30,10 +30,9 @@ export function NewNodeDialog({ onClose, onCreated }: { onClose: () => void; onC
   }
 
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onKeyDown={event => event.key === 'Escape' && !create.isPending && onClose()}>
-      <form ref={dialog} onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby={titleId} className="flex w-full max-w-[440px] flex-col gap-3 rounded-[10px] border border-line bg-panel p-4">
+    <div data-shown={shown} className="topo-scrim fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onKeyDown={event => event.key === 'Escape' && !create.isPending && onClose()}>
+      <form ref={dialog} onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby={titleId} data-shown={shown} className="topo-pop flex w-full max-w-[440px] flex-col gap-3 rounded-[10px] border border-line bg-panel p-4">
         <h2 id={titleId} className="text-sm font-semibold">{t('newNode.title')}</h2>
-        <p className="text-[13px] leading-5 text-muted">{t('newNode.intro')}</p>
         <div className="flex flex-col gap-1">
           <label htmlFor={`${fieldId}-kind`} className="text-[13px] font-medium">{t('newNode.kind')}</label>
           <select id={`${fieldId}-kind`} value={kind} onChange={event => setKind(event.target.value as NodeKind)} className={inputClass}>

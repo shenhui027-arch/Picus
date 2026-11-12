@@ -1,5 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { api, ApiError } from '../../lib/api';
 
 /** The eight node kinds the server knows. */
 export type NodeKind = 'application' | 'service' | 'middleware' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
@@ -202,6 +202,8 @@ export function useGraph(query: GraphQuery) {
   return useQuery({
     queryKey: [...graphKey, query],
     queryFn: () => api<Graph>(graphPath(query)),
+    // A filter naming something that no longer exists (a stale link) is answered at once; retrying it only delays the message.
+    retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2,
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });

@@ -1,8 +1,22 @@
 /*
  * React Flow ships a light stylesheet and draws edges, the minimap and the dot grid itself, outside
- * the reach of Tailwind classes. This file maps those parts onto the console's tokens, and holds the
- * edge line styles (dash patterns and highlight states), which are SVG strokes set by class name.
+ * the reach of Tailwind classes. This file maps those parts onto the console's tokens, holds the
+ * edge line styles (dash patterns and highlight states), which are SVG strokes set by class name,
+ * and the page's motion.
  */
+
+/*
+ * Motion timings for this page; motion.ts reads the same variables for React Flow's viewport
+ * transitions. Placeholders: once the site-wide motion tokens land in styles.css, these become them.
+ * Entering is a little slower than leaving.
+ */
+:root {
+  --topo-motion-fast: 150ms;
+  --topo-motion: 200ms;
+  --topo-motion-slow: 260ms;
+  --topo-ease: cubic-bezier(0.2, 0, 0, 1);
+  --topo-ease-exit: cubic-bezier(0.4, 0, 1, 1);
+}
 
 .picus-topo .react-flow {
   --xy-background-color: transparent;
@@ -21,7 +35,10 @@
   color: var(--color-dim);
 }
 
+/* Containment keeps the minimap's repaint (it changes on every pan step) from spreading to the
+   page: measured on a 400-node graph, panning went from ~14 ms to ~9.5 ms per frame. */
 .picus-topo .react-flow__minimap {
+  contain: layout paint;
   border: 1px solid var(--color-line-strong);
   border-radius: 8px;
   overflow: hidden;
@@ -29,6 +46,10 @@
 
 .picus-topo .react-flow__node {
   cursor: default;
+}
+
+.picus-topo .react-flow__selection {
+  animation: topo-fade-in var(--topo-motion-fast) var(--topo-ease);
 }
 
 /* React Flow frames a box selection in a rectangle meant for dragging the nodes together; selection
@@ -47,11 +68,56 @@
   pointer-events: none;
 }
 
+/* Nodes: fading for selection and status, a ring that changes color, an outline for the box selection. */
+.topo-node {
+  transition:
+    opacity var(--topo-motion) var(--topo-ease),
+    box-shadow var(--topo-motion) var(--topo-ease),
+    outline-color var(--topo-motion-fast) var(--topo-ease),
+    filter var(--topo-motion) var(--topo-ease);
+}
+
+/* A node that just appeared during a relayout (a collapsed layer's summary, a node a filter brought back). */
+.topo-node-enter {
+  animation: topo-pop-in var(--topo-motion) var(--topo-ease) both;
+}
+
+/* A node on its way out: it is kept for one transition while it fades (into its group, when collapsing). */
+.topo-node-exit {
+  opacity: 0;
+  transition-timing-function: var(--topo-ease-exit);
+}
+
+/*
+ * While the layout changes, nodes slide to their new places. Only the nodes' own transform moves;
+ * panning and zooming move the viewport, so they stay immediate. The edges are drawn for the new
+ * places at once, so they step out of sight for the slide and fade back in once the nodes arrive.
+ */
+.picus-topo.topo-moving .react-flow__node {
+  transition: transform var(--topo-motion-slow) var(--topo-ease);
+}
+
+.picus-topo .react-flow__edges {
+  transition: opacity var(--topo-motion) var(--topo-ease);
+}
+
+.picus-topo.topo-moving .react-flow__edges {
+  opacity: 0;
+  transition: none;
+}
+
 /* Edges. */
+.picus-topo .react-flow__edge {
+  transition: opacity var(--topo-motion) var(--topo-ease);
+}
+
 .picus-topo .react-flow__edge.topo-edge .react-flow__edge-path {
   stroke: var(--color-topo-edge);
   stroke-width: 1.5;
-  transition: opacity 0.15s, stroke 0.15s;
+  transition:
+    opacity var(--topo-motion) var(--topo-ease),
+    stroke var(--topo-motion) var(--topo-ease),
+    stroke-width var(--topo-motion) var(--topo-ease);
 }
 
 .picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
@@ -92,3 +158,83 @@
 .picus-topo .react-flow__minimap-node.topo-mm-device { fill: var(--color-topo-dev-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-topo-net-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-label { fill: transparent; }
+
+/* Content swapped in place (the side panel between overview, node and box selection). */
+.topo-fade-in {
+  animation: topo-fade-in var(--topo-motion) var(--topo-ease) both;
+}
+
+/* Popovers and dialogs: `data-shown` flips a frame after mounting, and back before unmounting. */
+.topo-pop {
+  opacity: 0;
+  transform: translateY(-4px) scale(0.98);
+  transition:
+    opacity var(--topo-motion-fast) var(--topo-ease-exit),
+    transform var(--topo-motion-fast) var(--topo-ease-exit);
+}
+
+.topo-pop[data-shown='true'] {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--topo-motion);
+  transition-timing-function: var(--topo-ease);
+}
+
+.topo-scrim {
+  opacity: 0;
+  transition: opacity var(--topo-motion-fast) var(--topo-ease-exit);
+}
+
+.topo-scrim[data-shown='true'] {
+  opacity: 1;
+  transition-duration: var(--topo-motion);
+  transition-timing-function: var(--topo-ease);
+}
+
+/* Hover and focus explanations (InfoTip). */
+.topo-tip {
+  opacity: 0;
+  transform: translateY(-2px);
+  transition:
+    opacity var(--topo-motion-fast) var(--topo-ease-exit),
+    transform var(--topo-motion-fast) var(--topo-ease-exit);
+}
+
+.group:hover > .topo-tip,
+.group:focus-within > .topo-tip {
+  opacity: 1;
+  transform: none;
+  transition-duration: var(--topo-motion);
+  transition-timing-function: var(--topo-ease);
+  transition-delay: 120ms;
+}
+
+@keyframes topo-fade-in {
+  from { opacity: 0; transform: translateY(3px); }
+}
+
+@keyframes topo-pop-in {
+  from { opacity: 0; transform: scale(0.94); }
+}
+
+/* Reduce motion: nothing moves or scales; state changes still show, without the travel. */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --topo-motion-slow: 0ms;
+  }
+
+  .picus-topo.topo-moving .react-flow__node {
+    transition: none;
+  }
+
+  .topo-fade-in,
+  .topo-node-enter,
+  .picus-topo .react-flow__selection {
+    animation: none;
+  }
+
+  .topo-pop,
+  .topo-tip {
+    transform: none;
+  }
+}

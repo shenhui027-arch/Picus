@@ -1,21 +1,23 @@
-import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow,
   type Edge, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { ChevronDown, ChevronRight, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, TopoEdge, TopoNode } from './api';
 import { subtitleOf, typeName } from './format';
+import { InfoTip } from './InfoTip';
 import { severity } from './labels';
-import { columnsFor, edgeFamily, edgeHandles, LABEL_X, layoutGraph, NODE_H, NODE_W, type LayoutItem } from './layout';
+import { columnsFor, edgeFamily, edgeHandles, LABEL_X, layoutGraph, NODE_H, NODE_W, type Layout, type LayoutItem, type Placed } from './layout';
+import { motionMs, usePresence, viewMotion } from './motion';
 import { t } from './text';
 
 /** Selection and highlight, passed by context so the node objects stay the same when they change. */
 interface CanvasState {
   selectedId: number | null;
-  /** Canvas keys (node ids, or a collapsed layer's group key) that stay lit; null when nothing is selected. */
+  /** Canvas keys (node ids, or a collapsed layer's group key) that stay lit; null when nothing is dimmed. */
   lit: Set<string> | null;
   onSelect: (id: number) => void;
   onToggleLayer: (layer: Layer) => void;
@@ -23,12 +25,18 @@ interface CanvasState {
 
 const CanvasContext = createContext<CanvasState>({ selectedId: null, lit: null, onSelect: () => undefined, onToggleLayer: () => undefined });
 
-type TopoNodeData = { node: TopoNode };
-type GroupData = { layer: Layer; count: number; abnormal: number; status: NodeStatus };
+/** `enter` and `exit` are set only while a relayout animates. */
+type Motion = {
+  enter?: boolean;
+  exit?: boolean;
+};
+type TopoNodeData = Motion & { node: TopoNode };
+type GroupData = Motion & { layer: Layer; count: number; abnormal: number; status: NodeStatus };
 type LabelData = { layer: Layer; collapsed: boolean };
 type FlowNode = Node<TopoNodeData, 'topo'> | Node<GroupData, 'group'> | Node<LabelData, 'layer'>;
 
 const groupKey = (layer: Layer) => `group-${layer}`;
+const layerOf = (node: FlowNode): Layer => (node.type === 'topo' ? node.data.node.layer : node.data.layer);
 
 // Literal class names so Tailwind can see them.
 const layerColors: Record<Layer, string> = {
@@ -38,14 +46,17 @@ const layerColors: Record<Layer, string> = {
   device: 'border-topo-dev-line bg-topo-dev-bg text-topo-dev-fg',
   network: 'border-topo-net-line bg-topo-net-bg text-topo-net-fg',
 };
-const rings: Partial<Record<NodeStatus, string>> = {
-  bad: 'shadow-[0_0_0_2px_var(--color-bad)]',
-  warn: 'shadow-[0_0_0_2px_var(--color-warn)]',
+// Every state carries a two-part shadow so that the ring changes color and width smoothly.
+const rings: Record<NodeStatus | 'none', string> = {
+  bad: 'shadow-[0_0_0_2px_var(--color-bad),0_0_0_2px_transparent]',
+  warn: 'shadow-[0_0_0_2px_var(--color-warn),0_0_0_2px_transparent]',
+  ok: '', offline: '', idle: '', unknown: '', none: 'shadow-[0_0_0_0_transparent,0_0_0_0_transparent]',
 };
 const selectedRings: Partial<Record<NodeStatus, string>> = {
   bad: 'shadow-[0_0_0_2px_var(--color-bad),0_0_0_5px_var(--color-accent)]',
   warn: 'shadow-[0_0_0_2px_var(--color-warn),0_0_0_5px_var(--color-accent)]',
 };
+const selectedRing = 'shadow-[0_0_0_3px_var(--color-accent),0_0_0_3px_transparent]';
 
 const sides = [Position.Top, Position.Bottom, Position.Left, Position.Right];
 
@@ -56,15 +67,16 @@ function Handles() {
   ]);
 }
 
-const boxBase = 'relative box-border block h-full w-full cursor-pointer rounded-lg border px-2.5 py-[5px] text-left transition-opacity';
+const boxBase = 'topo-node relative box-border block h-full w-full cursor-pointer rounded-lg border px-2.5 py-[5px] text-left outline-2 outline-offset-2';
+const motionClass = (data: Motion) => (data.exit ? 'topo-node-exit pointer-events-none' : data.enter ? 'topo-node-enter' : '');
 
 const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeProps<Node<TopoNodeData, 'topo'>>) {
   const { node } = data;
   const { selectedId, lit, onSelect } = useContext(CanvasContext);
   const selected = selectedId === node.id;
   const dim = lit !== null && !lit.has(String(node.id));
-  const ring = selected ? (selectedRings[node.status] ?? 'shadow-[0_0_0_3px_var(--color-accent)]') : (rings[node.status] ?? '');
-  const faded = node.status === 'offline' ? 'grayscale opacity-60' : node.stale ? 'opacity-55' : '';
+  const ring = selected ? (selectedRings[node.status] ?? selectedRing) : (rings[node.status] || rings.none);
+  const faded = node.status === 'offline' ? 'grayscale opacity-60' : node.stale ? 'opacity-55' : 'opacity-100';
   const subtitle = subtitleOf(node);
   return (
     <>
@@ -74,7 +86,7 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
         aria-pressed={selected}
         title={`${node.name}\n${subtitle}`}
         onClick={() => onSelect(node.id)}
-        className={`${boxBase} ${layerColors[node.layer]} ${node.stale ? 'border-dashed' : ''} ${ring} ${boxed ? 'outline-2 outline-offset-2 outline-accent-fg' : ''} ${dim ? 'opacity-20' : faded}`}
+        className={`${boxBase} ${layerColors[node.layer]} ${node.stale ? 'border-dashed' : ''} ${ring} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${dim ? 'opacity-20' : faded} ${motionClass(data)}`}
       >
         <span className="block truncate font-mono text-[13px] font-medium leading-[18px]">{node.name}</span>
         <span className="block truncate text-[11px] leading-4 opacity-85">{subtitle}</span>
@@ -94,11 +106,12 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
   return (
     <>
       <Handles />
+      <span aria-hidden className={`absolute inset-0 translate-x-1 translate-y-1 rounded-lg border ${layerColors[data.layer]} ${dim ? 'opacity-10' : 'opacity-60'} ${motionClass(data)} topo-node`} />
       <button
         type="button"
         title={t('group.expand', { layer })}
         onClick={() => onToggleLayer(data.layer)}
-        className={`pointer-events-auto ${boxBase} border-double border-[3px] ${layerColors[data.layer]} ${rings[data.status] ?? ''} ${dim ? 'opacity-20' : ''}`}
+        className={`pointer-events-auto ${boxBase} outline-transparent ${layerColors[data.layer]} ${rings[data.status] || rings.none} ${dim ? 'opacity-20' : 'opacity-100'} ${motionClass(data)}`}
       >
         <span className="block truncate text-[13px] font-semibold leading-[18px]">{t('group.summary', { layer, count: data.count })}</span>
         {data.abnormal > 0 && <span className="block truncate text-[11px] leading-4 opacity-85">{t('group.abnormal', { count: data.abnormal })}</span>}
@@ -118,7 +131,7 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
       aria-expanded={!data.collapsed}
       title={t(data.collapsed ? 'group.expand' : 'group.collapse', { layer })}
       onClick={() => onToggleLayer(data.layer)}
-      className="pointer-events-auto flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim hover:text-fg"
+      className="pointer-events-auto flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim transition-colors hover:text-fg"
     >
       <Icon size={12} aria-hidden className="shrink-0" />{layer}
     </button>
@@ -127,7 +140,7 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
 
 const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel };
 
-// The fitted graph keeps clear of what floats over the canvas: the search box and hint on top, the
+// The fitted graph keeps clear of what floats over the canvas: the search box and help on top, the
 // zoom buttons and legend at the bottom.
 const fitOptions = { padding: { top: '64px', bottom: '72px', left: '24px', right: '24px' }, maxZoom: 1 } as const;
 
@@ -182,6 +195,51 @@ function drawnEdges(edges: TopoEdge[], keyOf: (id: number) => string | undefined
   return [...merged.values()];
 }
 
+/**
+ * One relayout in flight. Phase 0 is painted first: nodes coming out of a group sit on the group,
+ * nodes going into one sit where they were. Phase 1, a frame later, sends both to where they end,
+ * and the CSS transform transition carries them there.
+ */
+interface Relayout {
+  phase: 0 | 1;
+  starts: Map<string, Placed>;
+  enter: Set<string>;
+  ghosts: { node: FlowNode; from: Placed; to: Placed }[];
+}
+
+/** Above this many appearing or vanishing nodes, they just appear and vanish: no per-node animation on a big graph. */
+const maxAnimatedNodes = 80;
+
+/** Whether two layouts put the same things in the same places (a refresh that only changed statuses). */
+function samePlaces(a: Layout, b: Layout): boolean {
+  if (a.positions.size !== b.positions.size) return false;
+  for (const [key, place] of a.positions) {
+    const other = b.positions.get(key);
+    if (!other || other.x !== place.x || other.y !== place.y) return false;
+  }
+  return true;
+}
+
+function planRelayout(previous: Layout, previousNodes: Map<string, FlowNode>, next: Layout, layerOfKey: Map<string, Layer>): Relayout {
+  const starts = new Map<string, Placed>();
+  const enter = new Set<string>();
+  for (const key of next.positions.keys()) {
+    if (previous.positions.has(key)) continue;
+    const layer = layerOfKey.get(key);
+    const group = layer && previous.positions.get(groupKey(layer));
+    if (group) starts.set(key, group);
+    else enter.add(key);
+  }
+  const ghosts: Relayout['ghosts'] = [];
+  for (const [key, from] of previous.positions) {
+    const node = previousNodes.get(key);
+    if (next.positions.has(key) || !node) continue;
+    ghosts.push({ node, from, to: next.positions.get(groupKey(layerOf(node))) ?? from });
+  }
+  if (starts.size + enter.size + ghosts.length > maxAnimatedNodes) return { phase: 0, starts: new Map(), enter: new Set(), ghosts: [] };
+  return { phase: 0, starts, enter, ghosts };
+}
+
 interface CanvasProps {
   nodes: TopoNode[];
   edges: TopoEdge[];
@@ -209,7 +267,7 @@ export function TopologyCanvas(props: CanvasProps) {
   );
 }
 
-function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey }: CanvasProps) {
+function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey }: CanvasProps) {
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(() => columnsFor(0));
@@ -224,6 +282,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
   // Collapsed layers become one group each; everything below works on canvas keys.
   const view = useMemo(() => {
     const keyById = new Map<number, string>();
+    const layerOfKey = new Map<string, Layer>();
     const groups = new Map<Layer, GroupData>();
     const items: LayoutItem[] = [];
     for (const node of nodes) {
@@ -236,19 +295,23 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
         groups.set(node.layer, group);
       } else {
         keyById.set(node.id, String(node.id));
+        layerOfKey.set(String(node.id), node.layer);
         items.push({ key: String(node.id), layer: node.layer, kind: node.kind, name: node.name });
       }
     }
-    for (const group of groups.values()) items.push({ key: groupKey(group.layer), layer: group.layer, kind: '', name: '' });
+    for (const group of groups.values()) {
+      layerOfKey.set(groupKey(group.layer), group.layer);
+      items.push({ key: groupKey(group.layer), layer: group.layer, kind: '', name: '' });
+    }
     const drawn = drawnEdges(edges, id => keyById.get(id));
     // Depends on the graph data, the collapsed layers and the row width (which changes in steps) only:
     // TanStack Query keeps the same arrays when a refresh brings the same graph, so nothing moves.
     const layout = layoutGraph(items, drawn.map(edge => [edge.source, edge.target]), cols);
-    return { keyById, groups, drawn, layout };
+    return { keyById, layerOfKey, groups, drawn, layout };
   }, [nodes, edges, collapsed, cols]);
-  const { keyById, groups, drawn, layout } = view;
+  const { keyById, layerOfKey, groups, drawn, layout } = view;
 
-  const flowNodes = useMemo<FlowNode[]>(() => {
+  const baseNodes = useMemo<FlowNode[]>(() => {
     const result: FlowNode[] = layout.layers.map(({ layer, y }) => ({
       id: `layer-${layer}`, type: 'layer', position: { x: LABEL_X, y: y + 14 }, data: { layer, collapsed: collapsed.has(layer) },
       selectable: false, focusable: false, width: 110, height: 18,
@@ -265,7 +328,59 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     return result;
   }, [layout, groups, nodes, collapsed, boxSelected]);
 
-  const highlight = useMemo(() => (selectedId !== null && impact?.node_id === selectedId ? highlightOf(impact, edges) : null), [selectedId, impact, edges]);
+  // Relayout animation. The plan is made before the browser paints the new layout, so the first
+  // frame already shows the starting places and the edges are already out of sight.
+  const fitted = useRef<string | null>(null);
+  const shown = useRef<{ layout: Layout; nodes: Map<string, FlowNode> } | null>(null);
+  const [relayout, setRelayout] = useState<Relayout | null>(null);
+  // Only a new layout starts an animation.
+  useLayoutEffect(() => {
+    const previous = shown.current;
+    shown.current = { layout, nodes: new Map(baseNodes.map(node => [node.id, node])) };
+    // No animation for the first layout, or before the first fit (the canvas is still finding its width).
+    if (!previous || samePlaces(previous.layout, layout) || fitted.current === null || motionMs('slow') === 0) return;
+    setRelayout(planRelayout(previous.layout, previous.nodes, layout, layerOfKey));
+  }, [layout]);
+  useEffect(() => {
+    if (shown.current) shown.current.nodes = new Map(baseNodes.map(node => [node.id, node]));
+  }, [baseNodes]);
+  useEffect(() => {
+    if (!relayout) return;
+    if (relayout.phase === 0) {
+      let inner = 0;
+      const outer = requestAnimationFrame(() => { inner = requestAnimationFrame(() => setRelayout({ ...relayout, phase: 1 })); });
+      return () => { cancelAnimationFrame(outer); cancelAnimationFrame(inner); };
+    }
+    const timer = window.setTimeout(() => setRelayout(null), motionMs('slow') + 40);
+    return () => window.clearTimeout(timer);
+  }, [relayout]);
+
+  const flowNodes = useMemo<FlowNode[]>(() => {
+    if (!relayout) return baseNodes;
+    const result = baseNodes.map(node => {
+      const start = relayout.phase === 0 ? relayout.starts.get(node.id) : undefined;
+      const enter = relayout.enter.has(node.id);
+      if (!start && !enter) return node;
+      return { ...node, position: start ?? node.position, data: enter ? { ...node.data, enter: true } : node.data } as FlowNode;
+    });
+    for (const ghost of relayout.ghosts) {
+      result.push({
+        ...ghost.node, id: `ghost-${ghost.node.id}`, selected: false, selectable: false,
+        position: relayout.phase === 0 ? ghost.from : ghost.to,
+        data: { ...ghost.node.data, exit: relayout.phase === 1 },
+      } as FlowNode);
+    }
+    return result;
+  }, [baseNodes, relayout]);
+
+  // While the impact of a newly selected node is loading, the previous highlight stays, so the
+  // canvas fades once from one highlight to the next instead of lighting up everything in between.
+  const lastHighlight = useRef<ReturnType<typeof highlightOf> | null>(null);
+  const highlight = useMemo(() => {
+    if (selectedId === null) return (lastHighlight.current = null);
+    if (impact?.node_id === selectedId) lastHighlight.current = highlightOf(impact, edges);
+    return lastHighlight.current;
+  }, [selectedId, impact, edges]);
 
   const flowEdges = useMemo<Edge[]>(() => drawn.flatMap(edge => {
     const from = layout.positions.get(edge.source);
@@ -281,9 +396,11 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
   }), [drawn, layout, highlight]);
 
   const lit = useMemo(() => {
-    if (selectedId === null) return null;
-    const ids = highlight?.lit ?? new Set([selectedId]);
-    return new Set([...ids].flatMap(id => { const key = keyById.get(id); return key ? [key] : []; }));
+    if (selectedId === null || !highlight) return null;
+    const keys = new Set([...highlight.lit].flatMap(id => { const key = keyById.get(id); return key ? [key] : []; }));
+    const selected = keyById.get(selectedId);
+    if (selected) keys.add(selected);
+    return keys;
   }, [selectedId, highlight, keyById]);
   const context = useMemo<CanvasState>(() => ({ selectedId, lit, onSelect, onToggleLayer }), [selectedId, lit, onSelect, onToggleLayer]);
 
@@ -303,8 +420,9 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     if (next) onBoxSelect([...next]);
   };
 
-  // Fit the view when the filters change (and on the first graph), never on a refresh.
-  const fitted = useRef<string | null>(null);
+  // Fit the view when the filters change, when the canvas width changes the row length (and on the
+  // first graph), never on a refresh.
+  const fitKey = `${filterKey}|${cols}`;
   const hasNodes = nodes.length > 0;
   useEffect(() => {
     if (!hasNodes || fitted.current === fitKey) return;
@@ -319,7 +437,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
         if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
       };
       if (flow.getNodes().length === 0) return retry();
-      void flow.fitView({ ...fitOptions, duration: first ? 0 : 300 }).then(ok => {
+      void flow.fitView({ ...fitOptions, ...(first ? { duration: 0 } : viewMotion('slow')) }).then(ok => {
         if (cancelled) return;
         if (ok) fitted.current = fitKey;
         else retry();
@@ -334,7 +452,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
 
   const centerOn = (key: string, zoom: number) => {
     const position = layout.positions.get(key);
-    if (position) void flow.setCenter(position.x + NODE_W / 2, position.y + NODE_H / 2, { zoom, duration: 300 });
+    if (position) void flow.setCenter(position.x + NODE_W / 2, position.y + NODE_H / 2, { zoom, ...viewMotion('slow') });
   };
 
   // A node picked in the search box goes to the middle of the view, close enough to read.
@@ -363,7 +481,7 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
 
   return (
     <CanvasContext.Provider value={context}>
-      <div ref={box} className="picus-topo relative h-full min-h-[420px] w-full">
+      <div ref={box} className={`picus-topo relative h-full min-h-[420px] w-full ${relayout ? 'topo-moving' : ''}`}>
         <ReactFlow<FlowNode, Edge>
           nodes={flowNodes}
           edges={flowEdges}
@@ -393,16 +511,14 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
               pannable
               zoomable
               ariaLabel={t('canvas.minimap')}
-              nodeClassName={node => {
-                const item = node as FlowNode;
-                if (item.type === 'layer') return 'topo-mm-label';
-                return `topo-mm-${item.type === 'topo' ? item.data.node.layer : item.data.layer}`;
-              }}
+              nodeClassName={node => (node.type === 'layer' ? 'topo-mm-label' : `topo-mm-${layerOf(node as FlowNode)}`)}
             />
           )}
         </ReactFlow>
         <SearchBox nodes={nodes} onPick={onLocate} />
-        <Hint />
+        <div className="absolute right-4 top-4 z-20">
+          <InfoTip icon="help" boxed align="end" label={t('canvas.help')} text={t('canvas.hint')} />
+        </div>
         <ZoomButtons />
         <Legend besideMinimap={nodes.length > 40} />
       </div>
@@ -427,6 +543,10 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
     }
     return found;
   }, [nodes, text]);
+  // The list keeps its last contents while it fades out after a pick.
+  const presence = usePresence(text !== '');
+  const shownList = useRef({ query, matches });
+  if (text) shownList.current = { query, matches };
   const pick = (node: TopoNode) => {
     onPick(node.id);
     setQuery('');
@@ -438,9 +558,10 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
     if (event.key === 'Enter' && matches[active]) pick(matches[active]);
     if (event.key === 'Escape') setQuery('');
   };
+  const list = shownList.current;
   return (
     <div className="absolute left-4 top-4 z-20 w-[260px]">
-      <label className="flex h-8 items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5">
+      <label className="flex h-8 items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
         <Search size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
         <span className="sr-only">{t('canvas.search')}</span>
         <input
@@ -453,16 +574,16 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
           onChange={event => { setQuery(event.target.value); setActive(0); }}
           onKeyDown={onKeyDown}
           placeholder={t('canvas.searchPlaceholder')}
-          className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim"
+          className="min-w-0 flex-1 border-0 bg-transparent text-[13px] text-fg outline-none placeholder:text-dim focus-visible:outline-none [&::-webkit-search-cancel-button]:hidden"
         />
       </label>
-      {text && (
-        <div className="mt-1 overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg">
-          {matches.length === 0 ? (
-            <p role="status" className="px-3 py-2 text-[13px] text-muted">{t('canvas.searchNone', { query: query.trim() })}</p>
+      {presence.mounted && (
+        <div data-shown={presence.shown && text !== ''} className="topo-pop mt-1 origin-top overflow-hidden rounded-lg border border-line-strong bg-panel shadow-lg">
+          {list.matches.length === 0 ? (
+            <p role="status" className="px-3 py-2 text-[13px] text-muted">{t('canvas.searchNone', { query: list.query.trim() })}</p>
           ) : (
             <ul id={listId} role="listbox" aria-label={t('canvas.search')}>
-              {matches.map((node, index) => (
+              {list.matches.map((node, index) => (
                 <li
                   key={node.id}
                   id={`${listId}-${node.id}`}
@@ -470,7 +591,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
                   aria-selected={index === active}
                   onMouseEnter={() => setActive(index)}
                   onMouseDown={event => { event.preventDefault(); pick(node); }}
-                  className={`flex cursor-pointer items-baseline justify-between gap-2 px-3 py-1.5 ${index === active ? 'bg-panel-2' : ''}`}
+                  className={`flex cursor-pointer items-baseline justify-between gap-2 px-3 py-1.5 transition-colors ${index === active ? 'bg-panel-2' : ''}`}
                 >
                   <span className="truncate font-mono text-xs text-fg">{node.name}</span>
                   <span className="shrink-0 text-xs text-dim">{typeName(node.kind, node.subtype)}</span>
@@ -484,29 +605,15 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
   );
 }
 
-/** One line on how to drive the canvas; it can be put away. */
-function Hint() {
-  const [open, setOpen] = useState(true);
-  if (!open) {
-    return <button type="button" onClick={() => setOpen(true)} className="absolute right-4 top-4 z-10 rounded-lg border border-line bg-panel px-2.5 py-1 text-xs text-muted hover:text-fg">{t('canvas.showHint')}</button>;
-  }
-  return (
-    <p className="absolute right-4 top-4 z-10 flex items-center gap-2 rounded-lg border border-line bg-panel py-1 pl-2.5 pr-1 text-xs text-muted">
-      {t('canvas.hint')}
-      <button type="button" aria-label={t('canvas.hideHint')} onClick={() => setOpen(false)} className="grid h-5 w-5 place-items-center rounded text-dim hover:bg-panel-2 hover:text-fg"><X size={12} aria-hidden /></button>
-    </p>
-  );
-}
-
-const zoomButton = 'grid h-8 w-8 place-items-center text-base text-fg hover:bg-panel-2';
+const zoomButton = 'grid h-8 w-8 place-items-center text-base text-fg transition-colors hover:bg-panel-2';
 
 function ZoomButtons() {
   const flow = useReactFlow();
   return (
     <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel">
-      <button type="button" aria-label={t('canvas.zoomIn')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomIn({ duration: 150 })}>+</button>
-      <button type="button" aria-label={t('canvas.zoomOut')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomOut({ duration: 150 })}>−</button>
-      <button type="button" aria-label={t('canvas.fit')} className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, duration: 300 })}>
+      <button type="button" aria-label={t('canvas.zoomIn')} title={t('canvas.zoomIn')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomIn(viewMotion())}>+</button>
+      <button type="button" aria-label={t('canvas.zoomOut')} title={t('canvas.zoomOut')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomOut(viewMotion())}>−</button>
+      <button type="button" aria-label={t('canvas.fit')} title={t('canvas.fit')} className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, ...viewMotion('slow') })}>
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
     </div>

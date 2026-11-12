@@ -20,7 +20,7 @@ a{color:#A78BFA}a:hover{color:#C4B5FD}
 
 <header style="display: flex; flex-direction: column; gap: 10px; padding: 16px 28px 12px; border-bottom: 1px solid #1C1C24">
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px">
-<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">拓扑</h1><p style="margin: 2px 0 0; color: #A1A1AE; font-size: 13px; line-height: 20px">应用、服务、中间件、设备和网络之间的关系。网络连接由 LLDP、SNMP 和 ARP 自动识别。</p></div>
+<div style="flex: 1 1 320px; min-width: 0"><h1 style="margin: 0; font-size: 20px; line-height: 28px; font-weight: 600">拓扑</h1></div>
 <span style="color: #A1A1AE; font-size: 13px">上次扫描 2 分钟前 · <a href="#">2 台新设备待确认</a></span>
 <button type="button" style="{{s.btn}}">重新扫描</button>
 <button type="button" style="{{s.primary}}">新建节点</button>
@@ -43,7 +43,7 @@ a{color:#A78BFA}a:hover{color:#C4B5FD}
 <section aria-label="拓扑图" style="flex: 999 1 560px; min-width: 0; overflow: auto; background-color: #0B0B0F; background-image: radial-gradient(#1C1C24 1px, transparent 1px); background-size: 20px 20px">
 <div style="position: relative; width: 900px; height: 700px">
 <label style="position: absolute; left: 80px; top: 4px; display: flex; align-items: center; gap: 8px; width: 240px; min-height: 30px; box-sizing: border-box; padding: 0 10px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #7C7C8A; font-size: 13px"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg>搜索节点，回车定位</label>
-<p style="position: absolute; right: 16px; top: 8px; margin: 0; color: #7C7C8A; font-size: 12px; line-height: 18px">滚轮缩放 · 拖动平移 · Shift 拖动框选 · 点层名折叠</p>
+<button type="button" aria-label="操作帮助" title="滚轮缩放 · 拖动平移 · 按住 Shift 拖动框选 · 点层名折叠" style="position: absolute; right: 16px; top: 4px; width: 32px; height: 32px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #A1A1AE; font-size: 14px; cursor: pointer">?</button>
 <sc-for list="{{layers}}" as="l" hint-placeholder-count="5"><span style="{{l.style}}">{{l.label}}</span></sc-for>
 <sc-for list="{{edges}}" as="e" hint-placeholder-count="21"><svg aria-hidden="true" style="{{e.style}}" fill="none" stroke="{{e.color}}" stroke-width="{{e.width}}" stroke-dasharray="{{e.dash}}"><path d="{{e.d}}"></path></svg></sc-for>
 <sc-for list="{{nodes}}" as="n" hint-placeholder-count="18"><button type="button" aria-pressed="{{n.pressed}}" style="{{n.style}}"><span style="display: flex; align-items: center; gap: 6px; font: 500 13px/18px 'JetBrains Mono',monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{n.name}}</span><span style="display: block; font-size: 11px; line-height: 16px; opacity: 0.85">{{n.sub}}</span></button></sc-for>
