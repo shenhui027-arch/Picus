@@ -137,7 +137,7 @@ export function KnowledgeListPage() {
                       <span className="block break-all font-mono text-xs leading-[18px] text-dim">{doc.path}</span>
                     </Td>
                     <Td className="py-2"><TypeBadge type={doc.type} /></Td>
-                    <Td className="py-2 text-muted">{doc.source}</Td>
+                    <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
                     <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
                     <Td className="whitespace-nowrap py-2 text-muted">{date.day(doc.updated_at)}</Td>
                     <Td className="py-2"><StatusPill tone={doc.needs_review ? 'warn' : 'ok'}>{doc.needs_review ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill></Td>

@@ -25,7 +25,7 @@ type modelInput struct {
 
 func (s *Service) models(ctx context.Context, db Querier, id int64) ([]Model, error) {
 	rows, err := db.Query(ctx,
-		`SELECT id, name, provider, base_url, model, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail, created_at, updated_at
+		`SELECT id, name, provider, base_url, model, api_key IS NOT NULL, enabled, tested_at, test_ok, test_detail, test_reason, created_at, updated_at
 		   FROM llm_models WHERE $1 = 0 OR id = $1 ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("list models: %w", err)
@@ -114,7 +114,7 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, in mo
 	_, err = tx.Exec(ctx,
 		`UPDATE llm_models
 		    SET name = $2, provider = $3, base_url = $4, model = $5, api_key = $6, enabled = COALESCE($7::boolean, enabled), updated_at = now(),
-		        tested_at = NULL, test_ok = FALSE, test_detail = ''
+		        tested_at = NULL, test_ok = FALSE, test_detail = '', test_reason = NULL
 		  WHERE id = $1`, id, in.Name, in.Provider, in.BaseURL, in.ModelID, sealed, in.Enabled)
 	if err != nil {
 		return nameTaken(err)
@@ -188,13 +188,13 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 }
 
 // recordTest stores the outcome of a connection test.
-func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok bool, detail string) error {
+func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok bool, detail string, reason Reason) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	tag, err := tx.Exec(ctx, `UPDATE llm_models SET tested_at = now(), test_ok = $2, test_detail = $3 WHERE id = $1`, id, ok, detail)
+	tag, err := tx.Exec(ctx, `UPDATE llm_models SET tested_at = now(), test_ok = $2, test_detail = $3, test_reason = $4 WHERE id = $1`, id, ok, detail, reason)
 	if err != nil {
 		return err
 	}

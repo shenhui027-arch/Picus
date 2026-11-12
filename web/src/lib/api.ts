@@ -18,8 +18,13 @@ export class ApiError extends Error {
   }
 
   override get message(): string {
-    return translate(this.code, { ...this.details, status: this.status }) ?? this.fallback;
+    return errorText(this.code, { ...this.details, status: this.status }, this.fallback);
   }
+}
+
+/** An error in the user's language, from its code and values; `fallback` (the server's own sentence) when the code has no translation. For errors that arrive inside a response rather than as one. */
+export function errorText(code: string | undefined, details: Record<string, unknown> | null | undefined, fallback: string): string {
+  return translate(code, details ?? {}) ?? fallback;
 }
 
 /**
@@ -58,5 +63,7 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
 export function apiError(status: number, payload: unknown): ApiError {
   const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
   if (typeof body.error !== 'string') return new ApiError(status, '', 'request.failed');
-  return new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, body);
+  // `params` holds the values the server's sentence was built from (a store's name, its own wording, a number).
+  const params = body.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : undefined;
+  return new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
 }

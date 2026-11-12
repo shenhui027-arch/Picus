@@ -87,5 +87,32 @@
     "model_disabled": "This model is disabled. Enable it before making it a default.",
     "default_model_not_found": "The selected model doesn't exist",
     "name_taken": "A model with this name already exists. Choose another name."
+  },
+  "testReasons": {
+    "ok": "Connected",
+    "empty_reply": "Connected, but the model returned nothing. Check the model ID.",
+    "key_lost": "The saved key can't be decrypted with the current master key. Enter the API key again.",
+    "no_model": "No model is available yet",
+    "timeout": "The model timed out. Try again, or use a faster model.",
+    "canceled": "Canceled",
+    "truncated": "The response was cut off. Try again.",
+    "too_large": "The reply exceeded the size limit and was stopped",
+    "connect_timeout": "Timed out connecting to the model service. Check the URL and the network.",
+    "unreachable": "Can't reach the model service. Check the URL, the network and proxy settings.",
+    "failed": "The model call failed. Try again later.",
+    "key_rejected": "The key was rejected ({{status}}). Check that the API key is correct and has access.",
+    "key_rejected_detail": "The key was rejected ({{status}}). Check that the API key is correct and has access: {{detail}}",
+    "not_found": "Model or endpoint not found (404). Check the model ID and the base URL (OpenAI-compatible services usually need /v1).",
+    "not_found_detail": "Model or endpoint not found (404). Check the model ID and the base URL (OpenAI-compatible services usually need /v1): {{detail}}",
+    "rate_limited": "Rate limited or out of quota (429). Try again later or check the account.",
+    "rate_limited_detail": "Rate limited or out of quota (429). Try again later or check the account: {{detail}}",
+    "request_rejected": "The service rejected the request ({{status}}). Check that it supports this model and these parameters.",
+    "request_rejected_detail": "The service rejected the request ({{status}}). Check that it supports this model and these parameters: {{detail}}",
+    "server_error": "The model service failed ({{status}}). Try again later.",
+    "server_error_detail": "The model service failed ({{status}}). Try again later: {{detail}}",
+    "redirected": "The base URL redirected ({{status}}). Redirects aren't followed for safety; enter the final URL.",
+    "redirected_detail": "The base URL redirected ({{status}}). Redirects aren't followed for safety; enter the final URL: {{detail}}",
+    "unexpected_status": "The model service returned {{status}}",
+    "unexpected_status_detail": "The model service returned {{status}}: {{detail}}"
   }
 }
