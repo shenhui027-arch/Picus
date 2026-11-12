@@ -14,6 +14,10 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/notify"
+	"picus/internal/secrets"
 	"picus/internal/store"
 	"picus/internal/web"
 )
@@ -48,9 +52,32 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	secretBox, err := secrets.Load(cfg.SecretKey, cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	// Modules add their background workers to the queue before it starts.
+	queue := jobs.New(pool, log)
+	incidentService := incidents.New(pool, authService, cfg, log)
+	notifyService := notify.New(pool, authService, secretBox, queue, cfg, log)
+	notifyService.Watch(incidentService)
+	if err := queue.Start(ctx); err != nil {
+		return err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := queue.Stop(stopCtx); err != nil {
+			log.Error("stop job queue", "error", err)
+		}
+	}()
+
 	server := &http.Server{
-		Addr:              cfg.Listen,
-		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping),
+		Addr: cfg.Listen,
+		Handler: httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping,
+			incidentService,
+			notifyService,
+		),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	failed := make(chan error, 1)
