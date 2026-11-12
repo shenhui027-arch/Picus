@@ -92,7 +92,7 @@ func listIncidents(ctx context.Context, q db, f listFilter) ([]Incident, int, er
 
 func listTimeline(ctx context.Context, q db, incidentID int64) ([]TimelineEntry, error) {
 	rows, err := q.Query(ctx,
-		`SELECT id, at, kind, actor, text FROM incident_timeline WHERE incident_id = $1 ORDER BY at DESC, id DESC`, incidentID)
+		`SELECT id, at, kind, actor, text FROM incident_timeline WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
 	if err != nil {
 		return nil, fmt.Errorf("list timeline: %w", err)
 	}
@@ -128,12 +128,13 @@ func createIncident(ctx context.Context, tx pgx.Tx, inc Incident) (int64, error)
 	return id, nil
 }
 
-// closedHasAlert reports whether this firing of an alert already belongs to a closed incident.
+// closedHasAlert reports whether a closed incident already holds this firing of the alert or a
+// later one, so the notification is a repeat or a late delivery rather than a new firing.
 func closedHasAlert(ctx context.Context, tx pgx.Tx, fingerprint string, startsAt time.Time) (bool, error) {
 	var exists bool
 	err := tx.QueryRow(ctx,
 		`SELECT EXISTS (SELECT 1 FROM incident_alerts a JOIN incidents i ON i.id = a.incident_id
-		                 WHERE a.fingerprint = $1 AND a.starts_at = $2 AND i.status = 'closed')`,
+		                 WHERE a.fingerprint = $1 AND a.starts_at >= $2 AND i.status = 'closed')`,
 		fingerprint, startsAt).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("look up closed alert: %w", err)
@@ -141,21 +142,32 @@ func closedHasAlert(ctx context.Context, tx pgx.Tx, fingerprint string, startsAt
 	return exists, nil
 }
 
-// isNewFiring reports whether a firing alert starts a new firing of the incident rather than
-// repeating one already recorded. startsAt is compared in SQL so both sides share the database's
-// microsecond precision.
-func isNewFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (bool, error) {
-	var repeat bool
+// firingKind is how a firing notification relates to the alert already in the incident.
+type firingKind int
+
+const (
+	firingNew    firingKind = iota // an unseen fingerprint, or a later startsAt: the alert fired again
+	firingRepeat                   // Alertmanager re-sending the firing we have
+	firingStale                    // an older firing delivered late
+)
+
+// classifyFiring treats only a later startsAt as a new firing. The same startsAt on an alert
+// already resolved, or an earlier one, is a late delivery (retries reorder them) and must change
+// nothing, or it would reopen a recovered incident. startsAt is compared in SQL so both sides
+// share the database's microsecond precision.
+func classifyFiring(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (firingKind, error) {
+	var kind firingKind
 	err := tx.QueryRow(ctx,
-		`SELECT status = 'firing' AND starts_at = $3 FROM incident_alerts WHERE incident_id = $1 AND fingerprint = $2`,
-		incidentID, alert.Fingerprint, alert.StartsAt).Scan(&repeat)
+		`SELECT CASE WHEN $3 > starts_at THEN $4::int WHEN $3 = starts_at AND status = 'firing' THEN $5::int ELSE $6::int END
+		   FROM incident_alerts WHERE incident_id = $1 AND fingerprint = $2`,
+		incidentID, alert.Fingerprint, alert.StartsAt, firingNew, firingRepeat, firingStale).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return true, nil
+		return firingNew, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("load alert: %w", err)
+		return 0, fmt.Errorf("load alert: %w", err)
 	}
-	return !repeat, nil
+	return kind, nil
 }
 
 func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) error {
@@ -172,7 +184,8 @@ func upsertFiringAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert w
 	return nil
 }
 
-// resolveAlert marks a firing alert resolved and reports whether it was firing.
+// resolveAlert marks a firing alert resolved and reports whether it was firing. A recovery of an
+// earlier firing, delivered after the alert fired again, says nothing about the newer firing and is ignored.
 func resolveAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhookAlert) (bool, error) {
 	var endsAt *time.Time
 	if !alert.EndsAt.IsZero() {
@@ -180,8 +193,8 @@ func resolveAlert(ctx context.Context, tx pgx.Tx, incidentID int64, alert webhoo
 	}
 	tag, err := tx.Exec(ctx,
 		`UPDATE incident_alerts SET status = 'resolved', ends_at = $3, last_received_at = now()
-		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing'`,
-		incidentID, alert.Fingerprint, endsAt)
+		  WHERE incident_id = $1 AND fingerprint = $2 AND status = 'firing' AND starts_at <= $4`,
+		incidentID, alert.Fingerprint, endsAt, alert.StartsAt)
 	if err != nil {
 		return false, fmt.Errorf("resolve alert: %w", err)
 	}

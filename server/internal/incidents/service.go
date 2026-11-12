@@ -77,7 +77,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 
 		if !found {
 			// Alertmanager keeps repeating an alert after people closed its incident; only a
-			// new firing (another startsAt) may open a new one.
+			// later startsAt may open a new one.
 			closed, err := closedHasAlert(ctx, tx, alert.Fingerprint, alert.StartsAt)
 			if err != nil {
 				return err
@@ -106,16 +106,19 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			continue
 		}
 
-		isNew, err := isNewFiring(ctx, tx, inc.ID, alert)
+		kind, err := classifyFiring(ctx, tx, inc.ID, alert)
 		if err != nil {
 			return err
+		}
+		if kind == firingStale {
+			continue
 		}
 		if err := upsertFiringAlert(ctx, tx, inc.ID, alert); err != nil {
 			return err
 		}
 		// A repeat never reopens: after someone marks the incident resolved, Alertmanager keeps
 		// sending the same still-firing alert, and that must not pull the incident back.
-		if !isNew {
+		if kind == firingRepeat {
 			if err := touchIncident(ctx, tx, inc.ID); err != nil {
 				return err
 			}
@@ -169,9 +172,11 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 	return nil
 }
 
-// act runs a person's action ("acknowledge", "resolve" or "close") on an incident.
-func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string) error {
+// act runs a person's action ("acknowledge", "resolve" or "close") on an incident. takeover
+// lets an acknowledge replace someone else as the assignee.
+func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover bool) error {
 	actor := firstNonEmpty(user.DisplayName, user.Username)
+	audit := "incident." + action
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		inc, err := lockIncident(ctx, tx, id)
 		if err != nil {
@@ -184,6 +189,24 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if inc.Status == StatusClosed {
 				return conflictError("事件已关闭，不能认领")
 			}
+			text = "认领了事件"
+			switch inc.Assignee {
+			case "":
+			case user.Username:
+				// A reopened incident keeps its assignee and fires again; acknowledging it is
+				// the only re-acknowledge that changes anything.
+				if inc.Status != StatusFiring {
+					return conflictError("你已经是这个事件的负责人")
+				}
+			default:
+				// Explicit, so two people acknowledging at once cannot silently take it from each other.
+				previous := firstNonEmpty(inc.AssigneeName, inc.Assignee)
+				if !takeover {
+					return conflictError("事件已由 " + previous + " 认领，要接手请确认")
+				}
+				text = "从 " + previous + " 接手了事件"
+				audit = "incident.takeover"
+			}
 			status := inc.Status
 			if status == StatusFiring {
 				status = StatusAcknowledged
@@ -191,7 +214,6 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 			if err := setAssignee(ctx, tx, id, status, user.Username, actor); err != nil {
 				return err
 			}
-			text = "认领了事件"
 		case "resolve":
 			switch inc.Status {
 			case StatusResolved:
@@ -232,8 +254,8 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		return err
 	}
 	// The action is committed by now; a lost audit row is logged rather than reported as a failed action.
-	if err := s.auth.Audit(ctx, user.Username, "incident."+action, fmt.Sprintf("incident:%d", id)); err != nil {
-		s.log.Error("write audit log", "action", "incident."+action, "incident", id, "error", err)
+	if err := s.auth.Audit(ctx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {
+		s.log.Error("write audit log", "action", audit, "incident", id, "error", err)
 	}
 	return nil
 }

@@ -471,10 +471,10 @@ func TestActions(t *testing.T) {
 		code   int
 		status string
 	}{
-		{"acknowledge", 200, StatusAcknowledged},
+		{"acknowledge", 409, StatusAcknowledged},
 		{"resolve", 200, StatusResolved},
 		{"resolve", 409, StatusResolved},
-		{"acknowledge", 200, StatusResolved},
+		{"acknowledge", 409, StatusResolved},
 		{"close", 200, StatusClosed},
 		{"close", 409, StatusClosed},
 		{"acknowledge", 409, StatusClosed},
@@ -506,8 +506,168 @@ func TestActions(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM incident_timeline WHERE kind = 'human'`).Scan(&humans); err != nil {
 		t.Fatal(err)
 	}
-	if audits != 5 || humans != 5 {
-		t.Fatalf("audit rows %d, human timeline rows %d, want 5 each", audits, humans)
+	if audits != 3 || humans != 3 {
+		t.Fatalf("audit rows %d, human timeline rows %d, want 3 each", audits, humans)
+	}
+}
+
+type detailBody struct {
+	Incident Incident        `json:"incident"`
+	Timeline []TimelineEntry `json:"timeline"`
+}
+
+func TestAcknowledgeTakeover(t *testing.T) {
+	e := newEnv(t, testToken)
+	alice, bob := e.login("alice", "operator"), e.login("bob", "operator")
+	a := firing("Svc", "fp1", t0)
+	e.mustSend(a)
+	id := e.only().ID
+	ack := func(body string, header map[string]string) (int, detailBody, string) {
+		rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/acknowledge", id), body, header)
+		var d detailBody
+		_ = json.Unmarshal(rec.Body.Bytes(), &d)
+		return rec.Code, d, rec.Body.String()
+	}
+
+	if code, d, body := ack(`{}`, alice); code != 200 || d.Incident.Status != StatusAcknowledged || d.Incident.Assignee != "alice" {
+		t.Fatalf("first acknowledge: %d %s", code, body)
+	}
+	if code, _, body := ack(`{}`, alice); code != http.StatusConflict || !strings.Contains(body, "你已经是这个事件的负责人") {
+		t.Fatalf("acknowledge own: %d %s", code, body)
+	}
+	if code, _, body := ack(`{"takeover":false}`, bob); code != http.StatusConflict || !strings.Contains(body, "事件已由 显示-alice 认领，要接手请确认") {
+		t.Fatalf("acknowledge someone else's: %d %s", code, body)
+	}
+	code, d, body := ack(`{"takeover":true,"note":"我来"}`, bob)
+	if code != 200 || d.Incident.Assignee != "bob" || d.Incident.AssigneeName != "显示-bob" || d.Incident.Status != StatusAcknowledged {
+		t.Fatalf("takeover: %d %s", code, body)
+	}
+	if tl := d.Timeline[0]; tl.Actor != "显示-bob" || tl.Text != "从 显示-alice 接手了事件：我来" {
+		t.Fatalf("takeover timeline: %+v", tl)
+	}
+	var takeovers int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT count(*) FROM audit_log WHERE actor = 'bob' AND action = 'incident.takeover' AND target = $1`,
+		fmt.Sprintf("incident:%d", id)).Scan(&takeovers); err != nil || takeovers != 1 {
+		t.Fatalf("takeover audit rows %d %v", takeovers, err)
+	}
+
+	// Reopened, the incident keeps bob as its assignee and fires again; bob acknowledges it anew.
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, bob); rec.Code != 200 {
+		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(firing("Svc", "fp1", t0.Add(time.Hour)))
+	if inc := e.only(); inc.Status != StatusFiring || inc.Assignee != "bob" {
+		t.Fatalf("reopened: %+v", inc)
+	}
+	if code, d, body := ack(`{}`, bob); code != 200 || d.Incident.Status != StatusAcknowledged || d.Timeline[0].Text != "认领了事件" {
+		t.Fatalf("acknowledge reopened: %d %s", code, body)
+	}
+}
+
+func TestLateFiringIsIgnored(t *testing.T) {
+	e := newEnv(t, testToken)
+	ctx := context.Background()
+	a := firing("Late", "fp1", t0)
+	e.mustSend(a)
+	e.mustSend(resolved(a))
+	before := e.only()
+	if before.Status != StatusResolved {
+		t.Fatalf("setup: %+v", before)
+	}
+	timeline := len(e.timeline(before.ID))
+	changes := len(e.changes.kinds())
+	alertRow := func() (status string, startsAt time.Time) {
+		t.Helper()
+		if err := e.pool.QueryRow(ctx, `SELECT status, starts_at FROM incident_alerts WHERE fingerprint = 'fp1'`).Scan(&status, &startsAt); err != nil {
+			t.Fatal(err)
+		}
+		return status, startsAt
+	}
+	unchanged := func(step string) {
+		t.Helper()
+		inc := e.only()
+		if inc.Status != before.Status || inc.AlertCount != before.AlertCount || !inc.LastSeenAt.Equal(before.LastSeenAt) {
+			t.Fatalf("%s changed the incident: %+v", step, inc)
+		}
+		if n := len(e.timeline(inc.ID)); n != timeline {
+			t.Fatalf("%s added timeline entries: %d", step, n)
+		}
+		if n := len(e.changes.kinds()); n != changes {
+			t.Fatalf("%s emitted changes: %v", step, e.changes.kinds())
+		}
+	}
+
+	// The firing that already recovered, delivered late (same startsAt).
+	e.mustSend(a)
+	unchanged("late firing")
+	if status, _ := alertRow(); status != "resolved" {
+		t.Fatalf("late firing revived the alert: %s", status)
+	}
+
+	// An earlier firing, while the incident is open (resolved) and while it is firing.
+	e.mustSend(firing("Late", "fp1", t0.Add(-time.Hour)))
+	unchanged("earlier firing")
+	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
+	before = e.only()
+	timeline, changes = len(e.timeline(before.ID)), len(e.changes.kinds())
+	if before.Status != StatusFiring {
+		t.Fatalf("later firing did not reopen: %+v", before)
+	}
+	e.mustSend(firing("Late", "fp1", t0))
+	unchanged("earlier firing while firing")
+	if status, startsAt := alertRow(); status != "firing" || !startsAt.Equal(t0.Add(time.Hour).Truncate(time.Microsecond)) {
+		t.Fatalf("earlier firing rewrote the alert: %s %v", status, startsAt)
+	}
+
+	// Closed: neither the same nor an earlier startsAt opens a new incident.
+	operator := e.login("ops", "operator")
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", before.ID), `{}`, operator); rec.Code != 200 {
+		t.Fatalf("close: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
+	e.mustSend(firing("Late", "fp1", t0))
+	if inc := e.only(); inc.Status != StatusClosed {
+		t.Fatalf("closed incident: %+v", inc)
+	}
+}
+
+func TestLateRecoveryDoesNotResolveANewerFiring(t *testing.T) {
+	e := newEnv(t, testToken)
+	first := firing("Late", "fp1", t0)
+	e.mustSend(first)
+	e.mustSend(firing("Late", "fp1", t0.Add(time.Hour)))
+	// The recovery of the first firing arrives after the alert fired again.
+	e.mustSend(resolved(first))
+	if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 1 {
+		t.Fatalf("late recovery resolved the newer firing: %+v", inc)
+	}
+}
+
+func TestTimelineIsInInsertionOrder(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("Order", "fp1", t0))
+	id := e.only().ID
+	// A later row with an earlier time: the order follows the row, not the clock.
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO incident_timeline (incident_id, at, kind, text) VALUES ($1, now() - interval '1 hour', 'system', 'second')`, id); err != nil {
+		t.Fatal(err)
+	}
+	if tl := e.timeline(id); len(tl) != 2 || tl[0].Text != "second" || tl[0].ID < tl[1].ID {
+		t.Fatalf("timeline: %+v", tl)
+	}
+}
+
+func TestIngestStatus(t *testing.T) {
+	for token, want := range map[string]string{testToken: `{"configured":true}`, "": `{"configured":false}`} {
+		e := newEnv(t, token)
+		viewer := e.login("view", "viewer")
+		if rec := e.do("GET", "/api/v1/incidents/ingest", "", viewer); rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("token %q: %d %s", token, rec.Code, rec.Body)
+		}
+		if rec := e.do("GET", "/api/v1/incidents/ingest", "", nil); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("anonymous: %d", rec.Code)
+		}
 	}
 }
 

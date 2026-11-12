@@ -18,6 +18,8 @@ import (
 func (s *Service) Register(r *httpapi.Router) {
 	r.HandlePublic("POST /api/v1/incidents/alertmanager", s.alertmanager)
 	r.Handle("GET /api/v1/incidents", "viewer", s.list)
+	// The literal path is more specific than {id}, so ServeMux routes it here and never to detail.
+	r.Handle("GET /api/v1/incidents/ingest", "viewer", s.ingestStatus)
 	r.Handle("GET /api/v1/incidents/{id}", "viewer", s.detail)
 	for _, action := range []string{"acknowledge", "resolve", "close"} {
 		r.Handle("POST /api/v1/incidents/{id}/"+action, "operator", func(w http.ResponseWriter, req *http.Request, user auth.User) {
@@ -61,6 +63,11 @@ func (s *Service) alertmanager(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// ingestStatus tells the console whether alerts can arrive at all, without revealing the token.
+func (s *Service) ingestStatus(w http.ResponseWriter, _ *http.Request, _ auth.User) {
+	httpapi.WriteJSON(w, http.StatusOK, map[string]bool{"configured": s.cfg.AlertWebhookToken != ""})
 }
 
 func orEmpty(m map[string]string) map[string]string {
@@ -160,7 +167,8 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 		return
 	}
 	var body struct {
-		Note string `json:"note"`
+		Note     string `json:"note"`
+		Takeover bool   `json:"takeover"` // acknowledge only
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
@@ -171,7 +179,7 @@ func (s *Service) action(w http.ResponseWriter, r *http.Request, user auth.User,
 		return
 	}
 	var conflict conflictError
-	switch err := s.act(r.Context(), id, action, user, note); {
+	switch err := s.act(r.Context(), id, action, user, note, body.Takeover); {
 	case errors.Is(err, errNotFound):
 		httpapi.WriteError(w, http.StatusNotFound, "事件不存在")
 	case errors.As(err, &conflict):

@@ -39,12 +39,15 @@ CREATE INDEX incident_alerts_fingerprint ON incident_alerts (fingerprint, starts
 CREATE TABLE incident_timeline (
     id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     incident_id BIGINT NOT NULL REFERENCES incidents (id) ON DELETE CASCADE,
-    at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Not now(): that is the transaction's start, and a transaction that waited for the
+    -- incident's lock would stamp its entries earlier than ones committed before it.
+    at          TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
     kind        TEXT NOT NULL CHECK (kind IN ('alert', 'human', 'system', 'ai')),
     actor       TEXT NOT NULL DEFAULT '',
     text        TEXT NOT NULL
 );
-CREATE INDEX incident_timeline_incident ON incident_timeline (incident_id, at DESC, id DESC);
+-- The timeline reads in id order: writers of one incident hold its lock, so ids follow commits.
+CREATE INDEX incident_timeline_incident ON incident_timeline (incident_id, id DESC);
 
 -- +goose Down
 DROP TABLE incident_timeline;
