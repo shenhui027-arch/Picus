@@ -26,6 +26,20 @@
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
 
+/* Chart colors, read from canvas code (so emitted even when no class uses them): one per series in
+   a time-series panel, in the prototype's order; `bar` is a neutral histogram bar; `selected` is
+   the background of the selected row in a list that opens a detail below it. */
+@theme static {
+  --color-series-1: #60a5fa;
+  --color-series-2: #4ade80;
+  --color-series-3: #fbbf24;
+  --color-series-4: #a78bfa;
+  --color-series-5: #f87171;
+  --color-series-6: #2dd4bf;
+  --color-bar: #3f3f4d;
+  --color-selected: #171327;
+}
+
 html,
 body,
 #root {
