@@ -1,0 +1,18 @@
+{
+  "title": "設定",
+  "categories": "設定分類",
+  "sections": {
+    "account": "帳號",
+    "about": "關於"
+  },
+  "about": {
+    "title": "關於這套平台",
+    "loading": "正在讀取系統資訊",
+    "failed": "系統資訊讀取失敗",
+    "product": "產品",
+    "version": "版本",
+    "site": "站點",
+    "timezone": "顯示時區",
+    "siteTime": "站點目前時間"
+  }
+}

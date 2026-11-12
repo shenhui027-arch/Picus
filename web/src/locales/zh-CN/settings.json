@@ -1,0 +1,18 @@
+{
+  "title": "设置",
+  "categories": "设置分类",
+  "sections": {
+    "account": "账号",
+    "about": "关于"
+  },
+  "about": {
+    "title": "关于这套平台",
+    "loading": "正在读取系统信息",
+    "failed": "系统信息读取失败",
+    "product": "产品",
+    "version": "版本",
+    "site": "站点",
+    "timezone": "显示时区",
+    "siteTime": "站点当前时间"
+  }
+}

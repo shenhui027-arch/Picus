@@ -1,30 +1,28 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import type { ReactNode } from 'react';
+import { Badge, type Tone } from './Badge';
 
 /**
  * The shared interface parts. Pages build from these so the console reads as one product;
  * add a part here the second time a page needs it, not the first.
+ * Parts that wrap a Radix primitive (behavior) live in their own files; styling is ours.
  */
 
-const buttonStyles = {
-  primary: 'bg-accent font-semibold text-white hover:brightness-110',
-  secondary: 'border border-line-strong bg-panel font-medium text-fg hover:bg-panel-2',
-  ghost: 'font-medium text-accent-fg hover:bg-panel',
-  success: 'border border-ok-line bg-ok-soft font-medium text-ok hover:brightness-125',
-  danger: 'border border-[#7f1d1d] bg-bad-soft font-medium text-[#fca5a5] hover:brightness-125',
-};
+export { Badge, type Tone } from './Badge';
+export { Button } from './Button';
+export { Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
+export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
+export { InfoTip } from './InfoTip';
+export { Field, Input } from './Input';
+export { Pagination } from './Pagination';
+export { Popover, PopoverContent, PopoverTrigger } from './Popover';
+export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from './Select';
+export { Switch } from './Switch';
+export { Table, TBody, Td, Th, THead, Tr } from './Table';
+export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
+export { toast, Toaster } from './Toast';
+export { Tooltip, TooltipProvider } from './Tooltip';
 
-/** One solid `primary` button per screen; everything else is `secondary` or `ghost`. */
-export function Button({ variant = 'secondary', size = 'md', className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof buttonStyles; size?: 'sm' | 'md' }) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={`inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg text-[13px] disabled:cursor-not-allowed disabled:opacity-60 ${size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3'} ${buttonStyles[variant]} ${className}`}
-    />
-  );
-}
-
-/** The top of a page: its name, one sentence on what it is for, and the page's actions on the right. */
+/** The top of a page: its name and the page's actions on the right. `description` is for the rare page whose name cannot say what it is; the default is none. */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
@@ -57,20 +55,9 @@ export function Panel({ title, actions, children, className = '' }: { title?: Re
   );
 }
 
-export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'accent' | 'neutral';
-
-const toneStyles: Record<Tone, string> = {
-  ok: 'bg-[#0f2a1a] text-ok',
-  warn: 'bg-[#2a1f0a] text-warn',
-  bad: 'bg-bad-soft text-[#fca5a5]',
-  info: 'bg-[#0f1f33] text-[#60a5fa]',
-  accent: 'bg-accent-soft text-[#c4b5fd]',
-  neutral: 'bg-panel-2 text-muted',
-};
-
-/** A status label. Pass the meaning (`tone`), never a color; the text carries the status itself. */
+/** A status label: a Badge under the name the pages already use. */
 export function StatusPill({ tone, children }: { tone: Tone; children: ReactNode }) {
-  return <span className={`inline-block shrink-0 whitespace-nowrap rounded px-1.5 text-xs font-semibold leading-5 ${toneStyles[tone]}`}>{children}</span>;
+  return <Badge tone={tone}>{children}</Badge>;
 }
 
 /** Shown in place of content that is empty, loading or failed: say why, and what to do next. */
@@ -101,20 +88,5 @@ export function WarningBanner({ title, children }: { title: string; children?: R
       <p className="text-sm font-semibold text-warn">{title}</p>
       {children && <p className="text-[13px] leading-5 text-fg">{children}</p>}
     </div>
-  );
-}
-
-/** The footer of a paged table: which rows are showing, and the way to the other pages. */
-export function Pagination({ page, pageSize, total, onPage }: { page: number; pageSize: number; total: number; onPage: (page: number) => void }) {
-  const pages = Math.max(1, Math.ceil(total / pageSize));
-  // A page past the end (a stale link) is shown as the last page, so the range never runs backwards.
-  const current = Math.min(Math.max(1, page), pages);
-  const from = total === 0 ? 0 : (current - 1) * pageSize + 1;
-  return (
-    <nav aria-label="分页" className="flex items-center gap-2 border-t border-panel-2 px-4 py-2.5 text-[13px] text-muted">
-      <span className="flex-1">{total === 0 ? '共 0 条' : `第 ${from}–${Math.min(current * pageSize, total)} 条，共 ${total} 条`}</span>
-      <Button size="sm" disabled={current <= 1} onClick={() => onPage(current - 1)}>上一页</Button>
-      <Button size="sm" disabled={current >= pages} onClick={() => onPage(current + 1)}>下一页</Button>
-    </nav>
   );
 }

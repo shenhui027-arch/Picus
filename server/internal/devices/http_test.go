@@ -88,7 +88,7 @@ func setup(t *testing.T, edgeDir string) *env {
 
 	e := &env{t: t, pool: pool, mod: mod, srv: srv}
 	for name, dst := range map[string]*string{adminName: &e.adminCookie, viewerName: &e.viewerCookie} {
-		token, _, err := authService.Login(ctx, name, password)
+		token, _, err := authService.Login(ctx, name, password, "test")
 		if err != nil {
 			t.Fatalf("login %s: %v", name, err)
 		}
