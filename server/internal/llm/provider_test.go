@@ -534,3 +534,37 @@ func TestAnthropicThinkingStaysOffWhereItCannotWork(t *testing.T) {
 		}
 	}
 }
+
+// A service that refuses tool_choice (DeepSeek in thinking mode) gets the request again without it.
+func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		if _, forced := body["tool_choice"]; forced {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Thinking mode does not support this tool_choice","type":"invalid_request_error"}}`))
+			return
+		}
+		openAIToolStream(w, true, true)
+	}))
+	defer server.Close()
+
+	req := toolRequest()
+	req.ToolChoice = "lookup"
+	resp, err := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k", false).Chat(context.Background(), req, nil)
+	if err != nil || len(resp.ToolCalls) != 2 {
+		t.Fatalf("resp %+v, err %v", resp, err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("%d requests, want 2", len(bodies))
+	}
+	if _, kept := bodies[1]["tool_choice"]; kept || bodies[1]["tools"] == nil {
+		t.Fatalf("retry body %v", bodies[1])
+	}
+}

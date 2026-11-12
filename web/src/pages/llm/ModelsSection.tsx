@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { formatTime, useTimezone } from '../incidents/time';
 import { useMe } from '../../lib/session';
@@ -44,13 +45,15 @@ function statusOf(model: Model): { label: string; tone: Tone } {
   return model.test_ok ? { label: '可用', tone: 'ok' } : { label: '连接失败', tone: 'bad' };
 }
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: (props: { id: string; 'aria-describedby'?: string }) => ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: string; children: (props: { id: string }) => ReactNode }) {
   const id = useId();
   return (
     <div className="flex flex-col gap-1">
-      <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
-      {children({ id, 'aria-describedby': hint ? `${id}-hint` : undefined })}
-      {hint && <p id={`${id}-hint`} className="text-xs text-dim">{hint}</p>}
+      <span className="flex items-center gap-1">
+        <label htmlFor={id} className="text-[13px] font-medium">{label}</label>
+        {hint && <span title={hint} role="img" aria-label={hint} className="inline-flex text-dim"><Info size={13} aria-hidden /></span>}
+      </span>
+      {children({ id })}
     </div>
   );
 }
@@ -113,7 +116,7 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
         </fieldset>
         {provider === 'openai' && (
           <div className="sm:col-span-2">
-            <Field label="常用预设" hint="选一个快速填好下面的地址，也可以自己改。">
+            <Field label="常用预设">
               {props => (
                 <select
                   {...props} value={preset} className={inputClass}
@@ -129,7 +132,7 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
         <div className="sm:col-span-2">
           <Field
             label={provider === 'openai' ? '接口地址' : '接口地址（可选）'}
-            hint="平台服务器要能访问到这个地址。内网没有外网时，请用本地部署的模型。"
+            hint="平台服务器要能访问到这个地址"
           >
             {props => (
               <input
@@ -139,16 +142,16 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
             )}
           </Field>
         </div>
-        <Field label="显示名" hint="在对话和设置里看到的名字，不能与其他模型重复。">
+        <Field label="显示名">
           {props => <input {...props} required value={name} onChange={event => setName(event.target.value)} className={inputClass} />}
         </Field>
-        <Field label="模型名" hint="发给提供方的模型名称，例如 deepseek-chat。">
-          {props => <input {...props} required autoComplete="off" value={modelID} onChange={event => setModelID(event.target.value)} className={`${inputClass} font-mono text-xs`} />}
+        <Field label="模型名">
+          {props => <input {...props} required autoComplete="off" value={modelID} onChange={event => setModelID(event.target.value)} placeholder="如 deepseek-chat" className={`${inputClass} font-mono text-xs`} />}
         </Field>
         <div className="sm:col-span-2">
           <Field
             label="API 密钥"
-            hint={keepsKey ? '已保存密钥，留空则不修改。密钥加密保存，保存后不再显示。' : '加密保存，保存后不再显示。本地部署的模型通常不需要密钥，可以留空。'}
+            hint={keepsKey ? '留空表示不修改' : '本地模型可以不填密钥'}
           >
             {props => (
               <input
@@ -157,7 +160,7 @@ function ModelDialog({ model, onDone }: { model?: Model; onDone: () => void }) {
               />
             )}
           </Field>
-          {losesKey && <p role="status" className="m-0 mt-1 text-xs text-warn">接口地址或提供方变了，已保存的密钥会被清除，请重新填写密钥（本地模型不需要密钥时可以留空）</p>}
+          {losesKey && <p role="status" className="m-0 mt-1 text-xs text-warn">地址或提供方变了，已保存的密钥会被清除，请重新填写</p>}
         </div>
         <label className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
           <input type="checkbox" role="switch" checked={enabled} onChange={event => setEnabled(event.target.checked)} className="accent-accent" />启用
@@ -201,7 +204,6 @@ function ModelCard({ model, defaults, admin, onEdit }: { model: Model; defaults:
       )}
       {admin && <span className="break-all text-xs text-dim">模型名 <span className="font-mono">{model.model}</span></span>}
       <span className="min-h-4 text-xs text-dim">{usage}</span>
-      {!admin && <p className="text-xs text-dim">模型的地址、连接状态等配置只有管理员可以查看。</p>}
       {admin && model.tested_at && !model.test_ok && (
         <p className="break-words text-xs text-bad">
           {model.test_detail || '连接失败'}
@@ -254,7 +256,6 @@ export function ModelsSection() {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="min-w-0 flex-[1_1_320px]">
           <h2 className="text-base font-semibold leading-6">模型</h2>
-          <p className="mt-0.5 text-[13px] text-muted">可以同时配置多个，按用途指定默认模型。平台服务器要能访问到模型的地址；内网没有外网时，用本地部署的模型。</p>
         </div>
         {admin && models.data && models.data.total > 0 && <Button variant="primary" onClick={() => setEditing('new')}>添加模型</Button>}
       </div>
@@ -268,11 +269,9 @@ export function ModelsSection() {
       {models.data && models.data.total === 0 && (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState
-            title="还没有配置模型"
+            title={admin ? '还没有配置模型' : '还没有配置模型，请联系管理员添加。'}
             action={admin ? <Button variant="primary" onClick={() => setEditing('new')}>添加模型</Button> : undefined}
-          >
-            配置模型后，AI 助手和事件的自动调查才可用。{admin ? '' : '请联系管理员添加。'}
-          </EmptyState>
+          />
         </div>
       )}
       {models.data && models.data.total > 0 && (
