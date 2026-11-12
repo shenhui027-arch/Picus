@@ -60,6 +60,9 @@ func newWorld(ctx context.Context, endpoint string) (*world, error) {
 			res := resource.NewWithAttributes("",
 				attribute.String("service.name", name),
 				attribute.String("service.namespace", ns),
+				// Marks everything this generator sends as demo data; Loki promotes deployment.environment to a stream label.
+				attribute.String("deployment.environment", "demo"),
+				attribute.String("deployment.environment.name", "demo"),
 				attribute.String("service.instance.id", fmt.Sprintf("%s-%s-%d", name, suffix, i)),
 			)
 			in := &inst{}

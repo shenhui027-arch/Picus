@@ -19,7 +19,7 @@ services:
       PICUS_TEMPO_URL: http://tempo:3200
       PICUS_ALERTMANAGER_URL: http://alertmanager:9093
       PICUS_GRAFANA_URL: http://grafana:3000
-      PICUS_GRAFANA_PUBLIC_URL: ${PICUS_GRAFANA_PUBLIC_URL:-http://127.0.0.1:5281}
+      PICUS_GRAFANA_PUBLIC_URL: ${PICUS_GRAFANA_PUBLIC_URL:-}
     ports:
       - "${PICUS_PORT:-5280}:8080"
     volumes:
@@ -97,12 +97,8 @@ services:
     image: otel/opentelemetry-collector-contrib:0.158.0
     restart: unless-stopped
     command: --config=/etc/otelcol/config.yaml
-    # The hostmetrics receiver reports host.name from this, not the container id.
-    hostname: ${PICUS_HOST_NAME:-picus-host}
     volumes:
       - ./config/otelcol.yaml:/etc/otelcol/config.yaml:ro
-      # Read-only view of the host root so hostmetrics sees the host's disks (root_path: /hostfs).
-      - /:/hostfs:ro
     ports:
       - "${OTLP_GRPC_PORT:-4317}:4317"
       - "${OTLP_HTTP_PORT:-4318}:4318"

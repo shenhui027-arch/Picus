@@ -41,6 +41,7 @@ metrics_generator:
       dimensions:
         - service.namespace
         - service.instance.id
+        - deployment.environment
     service_graphs:
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
