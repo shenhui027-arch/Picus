@@ -1,0 +1,186 @@
+package discover
+
+import (
+	"reflect"
+	"testing"
+
+	"picus/internal/edgeproto"
+)
+
+var dbHost = ManagedHost{
+	DeviceID: 7,
+	Name:     "DB-Host-07",
+	Platform: "ubuntu 24.04",
+	Interfaces: []edgeproto.Interface{
+		{Name: "lo", MAC: "", Addrs: []string{"127.0.0.1/8", "::1/128"}, Up: true},
+		{Name: "eth0", MAC: "52:54:00:AA:00:07", Addrs: []string{"10.0.0.7/24", "fe80::5054:ff:feaa:7/64", "2001:db8::7/64"}, Up: true},
+		{Name: "docker0", MAC: "02:42:9c:00:00:01", Addrs: []string{"172.17.0.1/16"}, Up: true},
+		{Name: "veth1a2b", MAC: "6a:00:00:00:00:01", Up: true},
+	},
+}
+
+func TestFromDevices(t *testing.T) {
+	other := ManagedHost{DeviceID: 3, Name: "web-01"}
+	o := derive(t, func() Observation { return FromDevices([]ManagedHost{dbHost, other}) })
+	if o.Source != SourceDevices || len(o.Nodes) != 2 || len(o.Edges) != 0 {
+		t.Fatalf("observation = %+v", o)
+	}
+	db := byKey(t, o, KindHost, DeviceKey(7))
+	wantAliases := []Alias{
+		{AliasHostname, "db-host-07"},
+		{AliasIP, "10.0.0.7"},
+		{AliasIP, "2001:db8::7"},
+		{AliasMAC, "52:54:00:aa:00:07"},
+	}
+	if db.Name != "DB-Host-07" || !reflect.DeepEqual(db.Aliases, wantAliases) {
+		t.Errorf("db host = %+v, want aliases %v (no loopback, link-local or container bridge addresses)", db, wantAliases)
+	}
+	web := byKey(t, o, KindHost, DeviceKey(3))
+	if !reflect.DeepEqual(web.Aliases, []Alias{{AliasHostname, "web-01"}}) || web.Attrs[AttrDescription] != nil {
+		t.Errorf("web-01 = %+v", web)
+	}
+	if o := derive(t, func() Observation { return FromDevices(nil) }); len(o.Nodes) != 0 {
+		t.Error("no devices, no nodes")
+	}
+}
+
+func hostObservation() edgeproto.HostObservation {
+	return edgeproto.HostObservation{
+		Listeners: []edgeproto.Listener{
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 3306, PID: 10, Process: "mysqld"},
+			{Protocol: "tcp", Address: "::", Port: 3306, PID: 10, Process: "mysqld"},
+			{Protocol: "tcp", Address: "127.0.0.1", Port: 6379, PID: 11, Process: "redis-server"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 9092, PID: 12, Process: "java"},
+			{Protocol: "tcp", Address: "0.0.0.0", Port: 22, PID: 0, Process: ""},
+		},
+		Connections: []edgeproto.Connection{
+			{RemoteAddr: "10.0.0.9", RemotePort: 5432, Process: "app", Count: 3},
+			{RemoteAddr: "10.0.0.9", RemotePort: 6379, Process: "app", Count: 1},
+			{RemoteAddr: "::ffff:10.0.0.9", RemotePort: 5432, Process: "other", Count: 1},
+			{Inbound: true, LocalPort: 3306, RemoteAddr: "10.0.0.20", Count: 8},
+			{Inbound: true, LocalPort: 3306, RemoteAddr: "10.0.0.9", Count: 1},
+			{RemoteAddr: "10.0.0.7", RemotePort: 80},     // itself
+			{RemoteAddr: "172.17.0.3", RemotePort: 8080}, // a container behind docker0
+			{RemoteAddr: "8.8.8.8", RemotePort: 53},
+			{RemoteAddr: "1.1.1.1", RemotePort: 443},
+			{RemoteAddr: "1.1.1.1", RemotePort: 80},
+			{RemoteAddr: "169.254.169.254", RemotePort: 80},
+			{RemoteAddr: "garbage", RemotePort: 80},
+		},
+		ARP: []edgeproto.ARPEntry{
+			{IP: "10.0.0.9", MAC: "52:54:00:AA:00:09", Interface: "eth0"},
+			{IP: "10.0.0.1", MAC: "00:00:0c:00:00:01", Interface: "eth0"},
+			{IP: "172.17.0.3", MAC: "02:42:ac:11:00:03", Interface: "docker0"},
+			{IP: "10.0.0.66", MAC: "00:00:00:00:00:00", Interface: "eth0"},
+		},
+		LLDP: []edgeproto.LLDPNeighbor{
+			{LocalInterface: "eth0", ChassisID: "00:00:0c:00:01:00", ChassisIDType: "mac",
+				PortID: "Gi0/3", PortIDType: "ifname", PortDescription: "GigabitEthernet0/3",
+				SystemName: "acc-sw.corp.example", ManagementAddresses: []string{"10.0.0.2"}},
+			{LocalInterface: "eth1", ChassisID: "local-77", ChassisIDType: "local",
+				PortID: "17", PortIDType: "local", PortDescription: "uplink to db",
+				SystemName: "edge-sw"},
+			{LocalInterface: "eth2", ChassisID: "x", ChassisIDType: "local"}, // identifies nothing
+		},
+		Missing:   map[string]string{"lldp": "command_failed: lldpcli exited 1"},
+		Truncated: map[string]int{"connections": 12},
+	}
+}
+
+func TestFromHost(t *testing.T) {
+	seen := hostObservation()
+	o := derive(t, func() Observation { return FromHost(dbHost, seen) })
+	if o.Source != SourceEdge || o.Reporter != dbHost.Name {
+		t.Errorf("source / reporter = %q / %q", o.Source, o.Reporter)
+	}
+	self := byKey(t, o, KindHost, DeviceKey(7))
+
+	// Middleware: one node per protocol / port, owned by the host; java and unknown processes are not guessed.
+	mysql := nodeWhere(t, o, "mysql", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "tcp/3306" })
+	if mysql.Owner != self.Ref || mysql.Attrs[AttrSubtype] != "mysql" || mysql.Name != "mysql@DB-Host-07:3306" ||
+		mysql.Attrs[AttrAddress] != "0.0.0.0:3306" {
+		t.Errorf("mysql = %+v", mysql)
+	}
+	if e := mustEdge(t, o, mysql, self, RunsOn); e.Detail["via"] != "listen" || e.Detail["port"] != 3306 || e.Detail["process"] != "mysqld" {
+		t.Errorf("runs_on detail = %v", e.Detail)
+	}
+	redis := nodeWhere(t, o, "redis", func(n Node) bool { return n.Kind == KindMiddleware && n.Key == "tcp/6379" })
+	if redis.Attrs[AttrSubtype] != "redis" {
+		t.Errorf("redis = %+v", redis)
+	}
+	if mw := nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware }); len(mw) != 2 {
+		t.Errorf("middleware nodes = %d, want 2 (java on 9092 is not guessed)", len(mw))
+	}
+	listeners, _ := self.Attrs["listeners"].([]map[string]any)
+	if len(listeners) != 5 {
+		t.Errorf("listeners attr has %d entries, want all 5: %v", len(listeners), listeners)
+	}
+	for _, l := range listeners {
+		if l["port"] == 22 && l["process"] != "" {
+			t.Errorf("unreadable process should be an empty string: %v", l)
+		}
+	}
+
+	// Connections.
+	peer := byAlias(t, o, AliasMAC, "52:54:00:aa:00:09")
+	if !peer.Weak || peer.Kind != KindHost || !hasAlias(peer, AliasIP, "10.0.0.9") || peer.Name != "10.0.0.9" {
+		t.Errorf("peer with ARP entry = %+v", peer)
+	}
+	out := mustEdge(t, o, self, peer, Connects)
+	if out.Detail["via"] != "tcp" || !reflect.DeepEqual(out.Detail["ports"], []int{5432, 6379}) {
+		t.Errorf("outbound detail = %v (ports of the side connected to, united)", out.Detail)
+	}
+	if in := mustEdge(t, o, peer, self, Connects); !reflect.DeepEqual(in.Detail["ports"], []int{3306}) {
+		t.Errorf("inbound detail = %v", in.Detail)
+	}
+	client := byAlias(t, o, AliasIP, "10.0.0.20")
+	if !client.Weak || len(client.Aliases) != 1 {
+		t.Errorf("private peer without MAC = %+v", client)
+	}
+	mustEdge(t, o, client, self, Connects)
+	for _, ip := range []string{"8.8.8.8", "1.1.1.1", "172.17.0.3", "10.0.0.7", "169.254.169.254"} {
+		if n := nodesWhere(o, func(n Node) bool { return hasAlias(n, AliasIP, ip) && n.Ref != self.Ref }); len(n) != 0 {
+			t.Errorf("%s should not be a peer: %+v", ip, n)
+		}
+	}
+	if n := notesWithCode(o, "public_peers_skipped"); len(n) != 1 || n[0].Params["count"] != 2 {
+		t.Errorf("notes = %v, want the count of public peers left out", o.Notes)
+	}
+
+	// LLDP.
+	sw := byAlias(t, o, AliasMAC, "00:00:0c:00:01:00")
+	if sw.Kind != KindNetworkDevice || !sw.Weak || sw.Name != "acc-sw.corp.example" ||
+		!hasAlias(sw, AliasHostname, "acc-sw.corp.example") || !hasAlias(sw, AliasIP, "10.0.0.2") {
+		t.Errorf("lldp neighbor = %+v", sw)
+	}
+	if e := mustEdge(t, o, self, sw, Connects); e.Detail["via"] != "lldp" || e.Detail["from_port"] != "eth0" || e.Detail["to_port"] != "Gi0/3" {
+		t.Errorf("lldp detail = %v", e.Detail)
+	}
+	edge := byAlias(t, o, AliasHostname, "edge-sw")
+	if edge.Name != "edge-sw" || len(edge.Aliases) != 1 {
+		t.Errorf("neighbor with a local chassis id = %+v", edge)
+	}
+	if e := mustEdge(t, o, self, edge, Connects); e.Detail["to_port"] != "uplink to db" {
+		t.Errorf("to_port should fall back to the port description: %v", e.Detail)
+	}
+
+	// ARP entries only find a peer's MAC; they make no nodes of their own.
+	if n := nodesWhere(o, func(n Node) bool { return hasAlias(n, AliasIP, "10.0.0.1") }); len(n) != 0 {
+		t.Error("ARP entries make no nodes")
+	}
+
+	// Notes: the public peers, the anonymous neighbor, the missing section, the truncated one.
+	if len(o.Notes) != 4 {
+		t.Errorf("notes = %v", o.Notes)
+	}
+	if n := notesWithCode(o, "neighbor_unidentified"); len(n) != 1 || n[0].Params["protocol"] != "lldp" || n[0].Params["count"] != 1 {
+		t.Errorf("anonymous neighbor note = %v", n)
+	}
+	if n := notesWithCode(o, "section_missing"); len(n) != 1 || n[0].Params["section"] != "lldp" ||
+		n[0].Params["reason"] != "command_failed" || n[0].Params["detail"] != "lldpcli exited 1" {
+		t.Errorf("missing section note = %v", n)
+	}
+	if n := notesWithCode(o, "section_truncated"); len(n) != 1 || n[0].Params["section"] != "connections" || n[0].Params["dropped"] != 12 {
+		t.Errorf("truncated section note = %v", n)
+	}
+}

@@ -1,10 +1,14 @@
 // Package edge is the picus-edge agent that runs on a managed machine.
 //
 // It enrolls once with a one-time token, then keeps a WebSocket tunnel open to the server: it
-// reports host facts and a heartbeat with basic usage figures, and answers requests the server
-// sends down the tunnel (today only "ping"). The wire format lives in package edgeproto.
+// reports host facts and a heartbeat with basic usage figures, and answers the requests the server
+// sends down the tunnel: "ping" and the read-only topology methods ("topology.observe",
+// "snmp.probe", "snmp.walk"). The wire format lives in package edgeproto.
 //
-// It never listens on a port, never runs commands and never writes outside its state directory.
+// It never listens on a port and never writes outside its state directory. It does not execute
+// commands the server sends: a request only selects one of the built-in read-only methods and
+// carries data, never a program or arguments. The one external program the Edge ever starts is
+// lldpcli (the lldpd client), with fixed arguments, to read what the LLDP daemon already knows.
 // Credentials and tokens are never logged.
 package edge
 
@@ -37,7 +41,19 @@ const (
 	writeTimeout = 10 * time.Second
 	dialTimeout  = 15 * time.Second
 	readLimit    = 1 << 20
+
+	// defaultMaxInFlight bounds the requests one tunnel works on at once; the next one is refused
+	// with errBusy rather than queued, so a slow SNMP walk cannot pile work up on a small machine.
+	defaultMaxInFlight = 8
 )
+
+// errBusy is what the server sees when the Edge is already working on its maximum of requests.
+const errBusy = "busy"
+
+// Method answers one request method. params is the request's raw params (may be empty). The result
+// is encoded to JSON as the response; an error becomes the response's error text, so it must not
+// contain credentials. ctx ends when the tunnel drops.
+type Method = func(ctx context.Context, params json.RawMessage) (any, error)
 
 // Agent keeps the tunnel to the server. Zero timing fields take their production defaults.
 type Agent struct {
@@ -46,6 +62,12 @@ type Agent struct {
 	Credential string
 	Version    string
 	Log        *slog.Logger
+
+	// methods answers the server's requests by method name. Nil means DefaultMethods(); a method
+	// that is not in the table is answered with "unsupported method: <name>".
+	methods map[string]Method
+	// maxInFlight caps the requests handled at once; default 8.
+	maxInFlight int
 
 	HeartbeatInterval time.Duration // default edgeproto.HeartbeatInterval
 	FactsInterval     time.Duration // default edgeproto.FactsInterval
@@ -72,6 +94,12 @@ func (a *Agent) defaults() {
 	}
 	if a.StableAfter <= 0 {
 		a.StableAfter = time.Minute
+	}
+	if a.methods == nil {
+		a.methods = DefaultMethods()
+	}
+	if a.maxInFlight <= 0 {
+		a.maxInFlight = defaultMaxInFlight
 	}
 }
 
@@ -156,7 +184,16 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	readCtx, stopRead := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopRead()
 	readErr := make(chan error, 1)
-	go func() { readErr <- a.readLoop(readCtx, t) }()
+	// Requests are cancelled the moment the read side dies, without waiting for the send loop to
+	// notice (it may be stuck in a ping for a while), and when the session ends.
+	reqCtx, stopReq := context.WithCancel(ctx)
+	defer stopReq()
+	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
+	go func() {
+		err := a.readLoop(readCtx, t, rq)
+		stopReq()
+		readErr <- err
+	}()
 
 	err = a.sendLoop(ctx, t, readErr)
 	if err == nil {
@@ -237,7 +274,7 @@ func ctxOr(ctx context.Context, err error) error {
 	return err
 }
 
-func (a *Agent) readLoop(ctx context.Context, t *tunnel) error {
+func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 	for {
 		_, data, err := t.conn.Read(ctx)
 		if err != nil {
@@ -251,20 +288,66 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel) error {
 		if env.Type != edgeproto.TypeRequest {
 			continue
 		}
-		var resp edgeproto.Response
-		var req edgeproto.Request
-		switch {
-		case json.Unmarshal(env.Payload, &req) != nil:
-			resp.Error = "malformed request"
-		case req.Method == edgeproto.MethodPing:
-			resp.Result = json.RawMessage(`{}`)
-		default:
-			resp.Error = "unsupported method: " + req.Method
-		}
-		if err := t.write(ctx, edgeproto.TypeResponse, env.ID, resp); err != nil {
+		// Never run a request here: this loop must keep reading so the heartbeat's ping gets its
+		// pong, or one slow request would get the tunnel torn down.
+		if err := rq.dispatch(ctx, env); err != nil {
 			return err
 		}
 	}
+}
+
+// requests runs the server's requests off the read loop, at most cap(slots) at a time.
+type requests struct {
+	agent *Agent
+	t     *tunnel
+	ctx   context.Context // the tunnel's: ends when the tunnel does
+	slots chan struct{}
+}
+
+// dispatch starts the handler for one request frame. It returns an error only when writing an
+// immediate refusal failed, which means the tunnel is gone.
+func (r *requests) dispatch(readCtx context.Context, env edgeproto.Envelope) error {
+	refuse := func(msg string) error {
+		return r.t.write(readCtx, edgeproto.TypeResponse, env.ID, edgeproto.Response{Error: msg})
+	}
+	var req edgeproto.Request
+	if json.Unmarshal(env.Payload, &req) != nil {
+		return refuse("malformed request")
+	}
+	// The server tells an old Edge from a failed call by this prefix.
+	fn, ok := r.agent.methods[req.Method]
+	if !ok {
+		return refuse("unsupported method: " + req.Method)
+	}
+	select {
+	case r.slots <- struct{}{}:
+	default:
+		return refuse(errBusy)
+	}
+	go func() {
+		defer func() { <-r.slots }()
+		resp := r.run(fn, req)
+		if err := r.t.write(r.ctx, edgeproto.TypeResponse, env.ID, resp); err != nil && r.ctx.Err() == nil {
+			// The tunnel is probably going down; the send loop notices on its own.
+			r.agent.Log.Warn("writing response failed", "method", req.Method, "error", err)
+		}
+	}()
+	return nil
+}
+
+func (r *requests) run(fn Method, req edgeproto.Request) edgeproto.Response {
+	result, err := fn(r.ctx, req.Params)
+	if err != nil {
+		if r.ctx.Err() != nil {
+			return edgeproto.Response{Error: "request cancelled"}
+		}
+		return edgeproto.Response{Error: err.Error()}
+	}
+	raw, err := json.Marshal(result)
+	if err != nil {
+		return edgeproto.Response{Error: "encoding the result failed"}
+	}
+	return edgeproto.Response{Result: raw}
 }
 
 // tunnel serializes writes: the heartbeat loop and the request handler share one connection.

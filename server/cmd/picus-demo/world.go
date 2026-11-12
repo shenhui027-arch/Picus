@@ -53,6 +53,7 @@ func newWorld(ctx context.Context, endpoint string) (*world, error) {
 	w := &world{}
 	mk := func(name, ns string, n int, traced bool) *service {
 		s := &service{name: name, namespace: ns}
+		order := len(w.all) // how many services were made before this one
 		h := fnv.New32a()
 		h.Write([]byte(name))
 		suffix := fmt.Sprintf("%04x", h.Sum32()&0xffff)
@@ -64,6 +65,8 @@ func newWorld(ctx context.Context, endpoint string) (*world, error) {
 				attribute.String("deployment.environment", "demo"),
 				attribute.String("deployment.environment.name", "demo"),
 				attribute.String("service.instance.id", fmt.Sprintf("%s-%s-%d", name, suffix, i)),
+				// The machine the instance runs on; the topology page draws service -> host from it.
+				attribute.String("host.name", demoHost(order, i)),
 			)
 			in := &inst{}
 			in.lp = sdklog.NewLoggerProvider(sdklog.WithResource(res), sdklog.WithProcessor(sdklog.NewBatchProcessor(lexp)))
@@ -85,6 +88,17 @@ func newWorld(ctx context.Context, endpoint string) (*world, error) {
 	w.report = mk("report-job", "数据报表", 1, true)
 	w.legacy = mk("legacy-erp-sync", "数据报表", 1, false)
 	return w, nil
+}
+
+// demoHosts are the machines the simulated instances are spread over. The first is the hostname of the
+// demo Edge (see edge-demo in deploy/compose.yaml), so the topology page can join those services to a
+// machine that has an Edge installed; the other two are machines without one.
+var demoHosts = []string{"edge-demo-01", "demo-node-02", "demo-node-03"}
+
+// demoHost spreads instances over demoHosts in turn, starting one host later for each service so the
+// services do not all begin on the same machine.
+func demoHost(serviceOrder, instance int) string {
+	return demoHosts[(serviceOrder+instance-1)%len(demoHosts)]
 }
 
 // shutdown flushes everything first and only then closes the providers, because they share two exporters.

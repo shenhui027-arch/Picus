@@ -35,7 +35,7 @@
 //
 // Request / response is how later milestones run read-only checks and approved commands on a host.
 // An Edge answers a method it does not know with an error response, so the server can tell an old
-// Edge from a failed call. The only method today is "ping".
+// Edge from a failed call. The methods are "ping" and the topology ones in topology.go.
 //
 // A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
 // a tunnel that has been silent that long.

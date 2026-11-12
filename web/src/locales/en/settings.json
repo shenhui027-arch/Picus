@@ -7,7 +7,8 @@
     "investigation": "Auto investigation",
     "models": "Models",
     "edge": "Edge agents",
-    "channels": "Notification channels"
+    "channels": "Notification channels",
+    "discovery": "Network discovery"
   },
   "about": {
     "title": "About this platform",

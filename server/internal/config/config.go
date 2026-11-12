@@ -26,6 +26,12 @@ type Config struct {
 	SecretKey         string // master key that encrypts stored credentials; generated into DataDir when empty
 	PublicURL         string // address users open the console at, used for links in notifications; optional
 
+	// Topology discovery. TopologyInterval paces the traces, devices and Edge sources; 0 turns
+	// background discovery off. A source's observations go stale after the larger of
+	// TopologyStaleAfter and three of its intervals.
+	TopologyInterval     time.Duration
+	TopologySNMPInterval time.Duration
+	TopologyStaleAfter   time.Duration
 	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
 	// it on is the same as letting administrators run any command in the platform's container.
 	MCPAllowStdio bool
@@ -79,6 +85,20 @@ func Load() (Config, error) {
 	}
 	if _, err := time.LoadLocation(cfg.SiteTimezone); err != nil {
 		return cfg, fmt.Errorf("PICUS_SITE_TIMEZONE %q is not a known time zone: %w", cfg.SiteTimezone, err)
+	}
+	for _, d := range []struct {
+		key, fallback string
+		into          *time.Duration
+	}{
+		{"PICUS_TOPOLOGY_INTERVAL", "1m", &cfg.TopologyInterval},
+		{"PICUS_TOPOLOGY_SNMP_INTERVAL", "5m", &cfg.TopologySNMPInterval},
+		{"PICUS_TOPOLOGY_STALE_AFTER", "10m", &cfg.TopologyStaleAfter},
+	} {
+		value, err := time.ParseDuration(env(d.key, d.fallback))
+		if err != nil || value < 0 {
+			return cfg, fmt.Errorf("%s must be a non-negative duration such as 1m: %q", d.key, os.Getenv(d.key))
+		}
+		*d.into = value
 	}
 	return cfg, nil
 }

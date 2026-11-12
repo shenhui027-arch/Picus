@@ -30,6 +30,7 @@ import (
 	"picus/internal/skills"
 	"picus/internal/store"
 	"picus/internal/telemetry"
+	"picus/internal/topology"
 	"picus/internal/web"
 )
 
@@ -86,17 +87,18 @@ func run(log *slog.Logger) error {
 	telemetryModule := telemetry.New(cfg, log)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
+	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
-	// validation, limits and error messages. The topology module is not merged yet: nil makes
-	// get_topology say so.
+	// validation, limits and error messages. get_topology calls the topology module
+	// directly, because it looks nodes up by name and shapes the graph for a model.
 	siteZone, err := time.LoadLocation(cfg.SiteTimezone)
 	if err != nil {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
 	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule)
-	builtinTools := agenttools.Builtin(readAPI, nil, siteNow)
+	builtinTools := agenttools.Builtin(readAPI, topologyModule, siteNow)
 	skillsModule := skills.New(pool, log)
 	if err := skillsModule.Seed(ctx); err != nil {
 		return err
@@ -147,6 +149,7 @@ func run(log *slog.Logger) error {
 		skillsModule,
 		mcpModule,
 		investigateModule,
+		topologyModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

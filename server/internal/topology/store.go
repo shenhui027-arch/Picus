@@ -1,0 +1,331 @@
+package topology
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/auth"
+	"picus/internal/topology/discover"
+)
+
+var (
+	errNotFound  = errors.New("not found")
+	errExists    = errors.New("already exists")
+	errNameTaken = errors.New("name taken")
+)
+
+type store struct {
+	pool *pgxpool.Pool
+}
+
+// nodeRow is a stored node with when each source last saw it.
+type nodeRow struct {
+	ID      int64
+	Kind    string
+	Key     string
+	OwnerID int64 // 0: none
+	Name    string
+	Attrs   map[string]any
+	Manual  bool
+	Sources []sourceSeen
+}
+
+type sourceSeen struct {
+	Source   string
+	Weak     bool
+	LastSeen time.Time
+}
+
+type edgeRow struct {
+	ID       int64
+	From     int64
+	To       int64
+	Relation string
+	Source   string
+	Detail   map[string]any
+	LastSeen time.Time
+}
+
+type aliasRow struct {
+	NodeID int64
+	Type   string `json:"type"`
+	Value  string `json:"value"`
+}
+
+// snapshot is the whole graph as stored at one moment, with the database time it was read at.
+type snapshot struct {
+	nodes []nodeRow
+	edges []edgeRow
+	now   time.Time
+}
+
+// load reads every node, source sighting and edge in one consistent snapshot. A few thousand
+// nodes fit in memory easily, and three queries beat one per node.
+func (s *store) load(ctx context.Context) (snapshot, error) {
+	var snap snapshot
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&snap.now); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual FROM topology_nodes ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		snap.nodes, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+			var n nodeRow
+			err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual)
+			return n, err
+		})
+		if err != nil {
+			return err
+		}
+		index := make(map[int64]int, len(snap.nodes))
+		for i, n := range snap.nodes {
+			index[n.ID] = i
+		}
+		rows, err = tx.Query(ctx, `SELECT node_id, source, weak, last_seen_at FROM topology_node_sources ORDER BY node_id, source`)
+		if err != nil {
+			return err
+		}
+		var nodeID int64
+		var seen sourceSeen
+		if _, err := pgx.ForEachRow(rows, []any{&nodeID, &seen.Source, &seen.Weak, &seen.LastSeen}, func() error {
+			if i, ok := index[nodeID]; ok {
+				snap.nodes[i].Sources = append(snap.nodes[i].Sources, seen)
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		rows, err = tx.Query(ctx, `SELECT id, from_id, to_id, relation, source, detail, last_seen_at FROM topology_edges ORDER BY id`)
+		if err != nil {
+			return err
+		}
+		snap.edges, err = pgx.CollectRows(rows, pgx.RowToStructByPos[edgeRow])
+		return err
+	})
+	if err != nil {
+		return snap, fmt.Errorf("load topology: %w", err)
+	}
+	return snap, nil
+}
+
+// aliases returns the aliases of the given nodes, or of every node when ids is nil.
+func (s *store) aliases(ctx context.Context, ids []int64) ([]aliasRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT node_id, type, value FROM topology_aliases WHERE $1::bigint[] IS NULL OR node_id = ANY($1) ORDER BY type, value`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list aliases: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow])
+}
+
+// createNode adds a node a person entered; it never goes stale.
+func (s *store) createNode(ctx context.Context, actor, kind, name string, attrs map[string]any) (int64, error) {
+	var id int64
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx,
+			`INSERT INTO topology_nodes (kind, key, name, attrs, manual) VALUES ($1, 'manual:' || gen_random_uuid(), $2, $3, true) RETURNING id`,
+			kind, name, attrs).Scan(&id); err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, actor, "topology.node.create", fmt.Sprintf("topology_node/%d %s %s", id, kind, name))
+	})
+	return id, err
+}
+
+func (s *store) deleteNode(ctx context.Context, actor string, id int64) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		var kind, name string
+		err := tx.QueryRow(ctx, `DELETE FROM topology_nodes WHERE id = $1 RETURNING kind, name`, id).Scan(&kind, &name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, actor, "topology.node.delete", fmt.Sprintf("topology_node/%d %s %s", id, kind, name))
+	})
+}
+
+func (s *store) createEdge(ctx context.Context, actor string, from, to int64, relation string) (edgeRow, error) {
+	e := edgeRow{From: from, To: to, Relation: relation, Source: string(discover.SourceManual), Detail: map[string]any{"via": "manual"}}
+	err := s.inTx(ctx, func(tx pgx.Tx) error {
+		var found int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM topology_nodes WHERE id = ANY($1)`, []int64{from, to}).Scan(&found); err != nil {
+			return err
+		}
+		if found != 2 {
+			return errNotFound
+		}
+		err := tx.QueryRow(ctx,
+			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail) VALUES ($1, $2, $3, $4, $5)
+			 ON CONFLICT (from_id, to_id, relation, source) DO NOTHING RETURNING id, last_seen_at`,
+			from, to, relation, e.Source, e.Detail).Scan(&e.ID, &e.LastSeen)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errExists
+		}
+		if err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, actor, "topology.edge.create", fmt.Sprintf("topology_edge/%d %d %s %d", e.ID, from, relation, to))
+	})
+	return e, err
+}
+
+func (s *store) deleteEdge(ctx context.Context, actor string, id int64) error {
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		var from, to int64
+		var relation string
+		err := tx.QueryRow(ctx, `DELETE FROM topology_edges WHERE id = $1 RETURNING from_id, to_id, relation`, id).Scan(&from, &to, &relation)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNotFound
+		}
+		if err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, actor, "topology.edge.delete", fmt.Sprintf("topology_edge/%d %d %s %d", id, from, relation, to))
+	})
+}
+
+// inTx runs fn in a transaction that also holds the apply lock, so a person's change never
+// interleaves with a source merging nodes.
+func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(applyLock)); err != nil {
+			return err
+		}
+		return fn(tx)
+	})
+}
+
+func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx,
+			`DELETE FROM topology_edges WHERE source <> 'manual'
+			 AND last_seen_at < now() - $1::double precision * interval '1 second'`, olderThan.Seconds())
+		if err != nil {
+			return err
+		}
+		edges = tag.RowsAffected()
+		tag, err = tx.Exec(ctx,
+			`DELETE FROM topology_nodes n
+			 WHERE NOT n.manual AND n.attrs->'discovered' = 'true'::jsonb
+			   AND n.key LIKE 'auto:%' AND n.owner_id IS NULL
+			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
+			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
+		if err != nil {
+			return err
+		}
+		nodes = tag.RowsAffected()
+		return nil
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return nodes, edges, nil
+}
+
+// run is the last run of one source in one scope.
+type run struct {
+	Source     string          `json:"-"`
+	Scope      string          `json:"scope"`
+	Label      string          `json:"label"` // a device or profile name: data, not interface text
+	StartedAt  time.Time       `json:"started_at"`
+	FinishedAt *time.Time      `json:"finished_at"`
+	OK         bool            `json:"ok"`
+	Error      *failure        `json:"error"`
+	Notes      []discover.Note `json:"notes"`
+	Nodes      int             `json:"nodes"`
+	Edges      int             `json:"edges"`
+}
+
+func (s *store) startRun(ctx context.Context, source, scope, label string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO topology_runs (source, scope, label) VALUES ($1, $2, $3)
+		 ON CONFLICT (source, scope) DO UPDATE SET label = EXCLUDED.label, started_at = now()`, source, scope, label)
+	return err
+}
+
+// finishRun stores a run's outcome; fail is nil for a run that succeeded.
+func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int) error {
+	var code, detail string
+	if fail != nil {
+		code, detail = fail.Code, fail.Detail
+	}
+	if notes == nil {
+		notes = []discover.Note{}
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE topology_runs SET finished_at = now(), ok = $3, error_code = $4, error_detail = $5, notes = $6, nodes = $7, edges = $8
+		  WHERE source = $1 AND scope = $2`,
+		source, scope, fail == nil, code, detail, notes, nodes, edges)
+	return err
+}
+
+func (s *store) runs(ctx context.Context) ([]run, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, notes, nodes, edges
+		   FROM topology_runs ORDER BY source, label, scope`)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (run, error) {
+		var r run
+		var code, detail string
+		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &r.Notes, &r.Nodes, &r.Edges)
+		if code != "" {
+			r.Error = &failure{Code: code, Detail: detail}
+		}
+		return r, err
+	})
+}
+
+// lastFinished is when any source last finished a run, nil before the first.
+func (s *store) lastFinished(ctx context.Context) (*time.Time, error) {
+	var at *time.Time
+	err := s.pool.QueryRow(ctx, `SELECT max(finished_at) FROM topology_runs`).Scan(&at)
+	return at, err
+}
+
+// markSNMP records the outcome of this round's poll of the network devices in ids.
+func (s *store) markSNMP(ctx context.Context, ids []int64, profileID int64, reason string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	_, err := s.pool.Exec(ctx,
+		`UPDATE topology_nodes SET attrs = jsonb_set(attrs, '{snmp}',
+		 COALESCE(attrs->'snmp', '{}'::jsonb) || jsonb_build_object($3::text, jsonb_build_object('ok', $2::text = '', 'error', $2::text)))
+		 WHERE id = ANY($1)`, ids, reason, strconv.FormatInt(profileID, 10))
+	return err
+}
+
+// snmpNodes maps the management address ("ip:port") of every node a profile walked before to its id.
+func (s *store) snmpNodes(ctx context.Context, profileID int64) (map[string]int64, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT attrs->>'address', id FROM topology_nodes WHERE attrs->'snmp' ? $1 AND attrs ? 'address'`,
+		strconv.FormatInt(profileID, 10))
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]int64{}
+	var address string
+	var id int64
+	_, err = pgx.ForEachRow(rows, []any{&address, &id}, func() error {
+		out[address] = id
+		return nil
+	})
+	return out, err
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
