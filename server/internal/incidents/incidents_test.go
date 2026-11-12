@@ -261,7 +261,7 @@ func TestWebhookMergesAlertsOfAGroup(t *testing.T) {
 	e.mustSend(first)
 	inc := e.only()
 	if inc.Status != StatusFiring || inc.AlertCount != 1 || inc.FiringCount != 1 || inc.Severity != "P3" ||
-		inc.Title != "TargetDown 摘要" || inc.Service != "node" || inc.GroupKey != "alertname=TargetDown" || !inc.StartedAt.Equal(t0.Truncate(time.Microsecond)) {
+		inc.Title != "TargetDown 摘要" || inc.Service != "node" || inc.GroupKey != `{"alertname":"TargetDown"}` || !inc.StartedAt.Equal(t0.Truncate(time.Microsecond)) {
 		t.Fatalf("created: %+v", inc)
 	}
 	if inc.Labels == nil {

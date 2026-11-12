@@ -14,9 +14,6 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/rivertype"
-
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
@@ -136,7 +133,7 @@ func insertDelivery(t *testing.T, channelID int64, status string, age time.Durat
 
 func workOnce(t *testing.T, deliveryID int64) error {
 	t.Helper()
-	job := &river.Job[sendArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 6}, Args: sendArgs{DeliveryID: deliveryID}}
+	job := &jobs.Job[sendArgs]{Attempt: 1, MaxAttempts: 6, Args: sendArgs{DeliveryID: deliveryID}}
 	return (&sendWorker{service: testService}).Work(context.Background(), job)
 }
 
@@ -162,7 +159,7 @@ func TestReconcileFailsDeliveriesWhoseJobIsGone(t *testing.T) {
 	setup(t)
 	ctx := context.Background()
 	t.Cleanup(func() {
-		_, _ = testPool.Exec(ctx, `DELETE FROM river_job WHERE kind = 'notify_send' AND state = 'scheduled'`)
+		_, _ = testPool.Exec(ctx, `DELETE FROM jobs WHERE kind = 'notify_send'`)
 	})
 	receiver := newReceiver(t, always(200, okDingTalk))
 	channel := newChannel(t, "dingtalk", receiver.URL+"/robot/send?access_token=tok", "")
@@ -172,7 +169,7 @@ func TestReconcileFailsDeliveriesWhoseJobIsGone(t *testing.T) {
 	fresh := insertDelivery(t, channel.ID, "pending", 30*time.Second)
 	sent := insertDelivery(t, channel.ID, "sent", 3*time.Minute)
 	// The job is parked in the future so it stays unfinished without running.
-	if err := testService.queue.Insert(ctx, sendArgs{DeliveryID: queued}, &river.InsertOpts{MaxAttempts: maxAttempts, ScheduledAt: time.Now().Add(time.Hour)}); err != nil {
+	if err := testService.queue.Insert(ctx, sendArgs{DeliveryID: queued}, &jobs.InsertOpts{MaxAttempts: maxAttempts, ScheduledAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -192,6 +189,81 @@ func TestReconcileFailsDeliveriesWhoseJobIsGone(t *testing.T) {
 	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/notify/deliveries/%d/retry", lost), nil)
 	mustStatus(t, 200, status, raw)
 	waitFor(t, 15*time.Second, "the reconciled delivery to be resent", func() bool { return deliveryByID(t, lost).Status == "sent" })
+}
+
+func TestReconcileWaitsForRetryAndKeepsItsSendJob(t *testing.T) {
+	setup(t)
+	receiver := newReceiver(t, always(200, okDingTalk))
+	channel := newChannel(t, "dingtalk", receiver.URL+"/robot/send?access_token=tok", "")
+	id := insertDelivery(t, channel.ID, "retrying", 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	tx, err := testPool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	var lockedID int64
+	if err := tx.QueryRow(ctx, `SELECT id FROM notify_deliveries WHERE id = $1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+		t.Fatal(err)
+	}
+	var blockerPID int32
+	if err := tx.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&blockerPID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int64
+		err error
+	}
+	results := make(chan result, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		n, err := testService.reconcile(ctx)
+		results <- result{n: n, err: err}
+	}()
+	t.Cleanup(func() {
+		_ = tx.Rollback(context.Background())
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Error("reconcile did not stop")
+		}
+	})
+	// Observe the database lock wait instead of assuming the goroutine has reached the query.
+	waitFor(t, 5*time.Second, "reconcile to wait for the delivery lock", func() bool {
+		var waiting bool
+		err := testPool.QueryRow(ctx,
+			`SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			                 WHERE datname = current_database() AND wait_event_type = 'Lock'
+			                   AND $1 = ANY(pg_blocking_pids(pid)) AND query LIKE '%notify_deliveries%')`, blockerPID).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return waiting
+	})
+	// Simulate the old attempt ending and a manual retry committing while reconcile is blocked.
+	if _, err := tx.Exec(ctx, `UPDATE notify_deliveries SET status = 'pending' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := testService.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got := <-results
+	if got.err != nil || got.n != 0 {
+		t.Fatalf("reconcile = %d, %v; want 0", got.n, got.err)
+	}
+	if delivery := deliveryByID(t, id); delivery.Status == "failed" {
+		t.Fatalf("retry was marked failed: %+v", delivery)
+	}
+	waitFor(t, 15*time.Second, "the retried delivery to be sent", func() bool { return deliveryByID(t, id).Status == "sent" })
+	if calls := receiver.received(); len(calls) != 1 {
+		t.Fatalf("receiver got %d requests, want 1", len(calls))
+	}
 }
 
 func TestNotificationsDoNotFollowRedirects(t *testing.T) {

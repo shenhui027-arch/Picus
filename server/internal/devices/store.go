@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/auth"
 	"picus/internal/edgeproto"
 )
 
@@ -70,19 +71,30 @@ func (s *store) createToken(ctx context.Context, createdBy string, ttl time.Dura
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", time.Time{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var expiresAt time.Time
-	err = s.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO edge_enrollment_tokens (token_hash, created_by, expires_at) VALUES ($1, $2, now() + $3::interval) RETURNING expires_at`,
 		hash(token), createdBy, fmt.Sprintf("%d seconds", int(ttl.Seconds())),
 	).Scan(&expiresAt)
 	if err != nil {
 		return "", time.Time{}, fmt.Errorf("create enrollment token: %w", err)
 	}
+	if err := auth.AuditIn(ctx, tx, createdBy, "device.enrollment_token.create", "expires "+expiresAt.UTC().Format(time.RFC3339)); err != nil {
+		return "", time.Time{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", time.Time{}, fmt.Errorf("commit enrollment token: %w", err)
+	}
 	return token, expiresAt, nil
 }
 
 // enroll spends the token and creates the device with its credential, all or nothing.
-func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFacts) (int64, string, error) {
+func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFacts, remote string) (int64, string, error) {
 	credential, err := randomSecret()
 	if err != nil {
 		return 0, "", err
@@ -117,6 +129,9 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 	}
 	if _, err := tx.Exec(ctx, `UPDATE edge_enrollment_tokens SET device_id = $1 WHERE id = $2`, deviceID, tokenID); err != nil {
 		return 0, "", fmt.Errorf("link enrollment token: %w", err)
+	}
+	if err := auth.AuditIn(ctx, tx, "edge:"+facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s", deviceID, facts.Hostname, remote)); err != nil {
+		return 0, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, "", fmt.Errorf("commit enrollment: %w", err)
@@ -172,14 +187,25 @@ func (s *store) get(ctx context.Context, id int64) (row, error) {
 	return r, err
 }
 
-// remove deletes the device; its credential goes with it. It returns the name for the audit log.
-func (s *store) remove(ctx context.Context, id int64) (string, error) {
-	var name string
-	err := s.pool.QueryRow(ctx, `DELETE FROM devices WHERE id = $1 RETURNING name`, id).Scan(&name)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", ErrNotFound
+// remove deletes the device and its credential together with the audit entry.
+func (s *store) remove(ctx context.Context, id int64, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
 	}
-	return name, err
+	defer func() { _ = tx.Rollback(ctx) }()
+	var name string
+	err = tx.QueryRow(ctx, `DELETE FROM devices WHERE id = $1 RETURNING name`, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "device.remove", fmt.Sprintf("device/%d %s", id, name)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // update runs an UPDATE of one device row. It returns ErrNotFound when no row matched: the device
