@@ -39,7 +39,7 @@ function ToolRow({ serverID, tool, admin }: { serverID: number; tool: McpTool; a
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1">
           <span className="block break-all font-mono text-xs font-medium leading-[18px]">{tool.name}</span>
-          <span className="block text-xs leading-[18px] text-muted">{tool.description || s.noDescription}</span>
+          <span title={tool.description} className="line-clamp-2 text-xs leading-[18px] text-muted">{tool.description || s.noDescription}</span>
         </span>
         <StatusPill tone={write ? 'warn' : 'ok'}>{write ? s.kindWrite : s.kindRead}</StatusPill>
         <label className="flex items-center gap-1.5 text-xs text-muted" title={write ? s.writeBlocked : undefined}>
