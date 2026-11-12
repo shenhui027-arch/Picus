@@ -123,7 +123,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
       </div>
 
       {summary.length > 0 && (
-        <dl className="grid grid-cols-3 gap-2">
+        <dl className="grid auto-cols-fr grid-flow-col gap-2">
           {summary.slice(0, 3).map(item => {
             const card = item.tone === 'bad' ? 'border-bad-line bg-bad-soft' : item.tone === 'warn' ? 'border-warn/40 bg-warn-soft' : 'border-line bg-panel';
             const labelColor = item.tone === 'bad' ? 'text-bad-text' : item.tone === 'warn' ? 'text-warn' : 'text-muted';
@@ -131,7 +131,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
             return (
               <div key={item.key} className={`min-w-0 rounded-lg border px-2.5 py-2 ${card}`}>
                 <dt className={`text-[11px] leading-4 ${labelColor}`}>{summaryLabel(item)}</dt>
-                <dd className={`truncate text-base font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`} title={item.value === null ? t('summary.missing') : value}>{value}</dd>
+                <dd className={`truncate text-sm font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`} title={item.value === null ? t('summary.missing') : value}>{value}</dd>
               </div>
             );
           })}

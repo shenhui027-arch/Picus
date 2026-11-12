@@ -260,12 +260,8 @@ type statusData struct {
 func (g *graph) judge(data statusData) {
 	type serviceKey struct{ name, namespace, environment string }
 	exact := map[serviceKey]telemetry.ServiceState{}
-	byName := map[string]telemetry.ServiceState{}
 	for _, s := range data.services {
 		exact[serviceKey{s.Name, s.Namespace, s.Environment}] = s
-		if _, ok := byName[s.Name]; !ok {
-			byName[s.Name] = s
-		}
 	}
 	for _, id := range g.order {
 		n := g.nodes[id]
@@ -282,9 +278,6 @@ func (g *graph) judge(data statusData) {
 			namespace, _ := attrs[discover.AttrNamespace].(string)
 			environment, _ := attrs[discover.AttrEnvironment].(string)
 			s, ok := exact[serviceKey{n.row.Name, namespace, environment}]
-			if !ok {
-				s, ok = byName[n.row.Name]
-			}
 			if !ok {
 				n.reason = because("not_traced", nil)
 				break

@@ -195,11 +195,12 @@ func (m *Module) runTraces(ctx context.Context) {
 			}
 		}
 		for _, c := range calls {
-			g.Calls = append(g.Calls, discover.Call{Client: c.Client, Server: c.Server, ConnectionType: c.ConnectionType,
-				VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
+			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
+				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
+				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
 		for _, h := range hosts {
-			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Host: h.Host})
+			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
 		return result, err

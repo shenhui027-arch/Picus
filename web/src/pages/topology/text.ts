@@ -131,7 +131,7 @@ const text = {
   },
   status: {
     ok: '正常',
-    warn: '警告',
+    warn: '受影响',
     bad: '故障',
     offline: '离线',
     idle: '无流量',
@@ -330,6 +330,7 @@ const text = {
     walk_failed: '{{address}} 读取失败',
     probe_truncated: '目标展开后超过 {{limit}} 个地址，只探测了前 {{limit}} 个',
     targets_invalid: '这些目标无法解析：{{targets}}',
+    ambiguous_service: '有 {{count}} 个同名服务 {{name}}，而调用关系指标缺少命名空间 / 环境标签，这些调用没有画出来',
   },
   section: {
     listeners: '监听端口',

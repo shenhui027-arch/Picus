@@ -101,7 +101,7 @@ export function TopologyPage() {
     const ids = new Set(nodes.map(node => node.id));
     return { nodes, edges: allEdges.filter(edge => ids.has(edge.from) && ids.has(edge.to)) };
   }, [data, onlyUnmanaged]);
-  const fitKey = JSON.stringify([query, onlyUnmanaged]);
+  const fitKey = JSON.stringify([query, onlyUnmanaged, collapsedParam]);
   const boxSet = useMemo(() => new Set(boxIds), [boxIds]);
   const boxNodes = useMemo(() => visible.nodes.filter(node => boxSet.has(node.id)), [visible.nodes, boxSet]);
 

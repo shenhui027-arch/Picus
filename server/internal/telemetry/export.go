@@ -37,19 +37,25 @@ type ServiceState struct {
 // GraphEdge is one edge of Tempo's service graph that carried calls within the last 5 minutes.
 // A label the series does not carry is "".
 type GraphEdge struct {
-	Client         string
-	Server         string
-	ConnectionType string
-	VirtualNode    string
-	DBSystem       string
-	Rate           float64 // calls per second
-	FailedRate     float64
+	Client            string
+	ClientNamespace   string
+	ClientEnvironment string
+	Server            string
+	ServerNamespace   string
+	ServerEnvironment string
+	ConnectionType    string
+	VirtualNode       string
+	DBSystem          string
+	Rate              float64 // calls per second
+	FailedRate        float64
 }
 
 // ServiceHost says a service had spans from the host with this host.name within the last 5 minutes.
 type ServiceHost struct {
-	Service string
-	Host    string
+	Service     string
+	Namespace   string
+	Environment string
+	Host        string
 }
 
 // upstreamError carries the console text of a failed store call; the cause stays reachable for logs.
@@ -104,12 +110,16 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	type key struct{ client, server, connectionType, virtualNode, dbSystem string }
-	keyOf := func(s *model.Sample) key {
-		return key{string(s.Metric["client"]), string(s.Metric["server"]), string(s.Metric["connection_type"]),
-			string(s.Metric["virtual_node"]), string(s.Metric["db_system"])}
+	type key struct {
+		client, clientNamespace, clientEnvironment, server, serverNamespace, serverEnvironment, connectionType, virtualNode, dbSystem string
 	}
-	const by = `sum by (client, server, connection_type, virtual_node, db_system) (rate(%s[5m]))`
+	keyOf := func(s *model.Sample) key {
+		l := func(name model.LabelName) string { return string(s.Metric[name]) }
+		return key{l("client"), l("client_service_namespace"), l("client_deployment_environment"),
+			l("server"), l("server_service_namespace"), l("server_deployment_environment"),
+			l("connection_type"), l("virtual_node"), l("client_db_system")}
+	}
+	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system) (rate(%s[5m]))`
 	at := m.now()
 	var total, failed model.Vector
 	group, gctx := errgroup.WithContext(ctx)
@@ -139,8 +149,9 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 			continue
 		}
 		k := keyOf(s)
-		out = append(out, GraphEdge{Client: k.client, Server: k.server, ConnectionType: k.connectionType, VirtualNode: k.virtualNode,
-			DBSystem: k.dbSystem, Rate: rate, FailedRate: failedRate[k]})
+		out = append(out, GraphEdge{Client: k.client, ClientNamespace: k.clientNamespace, ClientEnvironment: k.clientEnvironment,
+			Server: k.server, ServerNamespace: k.serverNamespace, ServerEnvironment: k.serverEnvironment,
+			ConnectionType: k.connectionType, VirtualNode: k.virtualNode, DBSystem: k.dbSystem, Rate: rate, FailedRate: failedRate[k]})
 	}
 	return out, nil
 }
@@ -153,15 +164,15 @@ func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
-	vector, _, err := m.instantVector(ctx, prom, `group by (service, host_name) (last_over_time(traces_spanmetrics_calls_total{host_name!=""}[5m]))`, m.now())
+	vector, _, err := m.instantVector(ctx, prom, `group by (service, service_namespace, deployment_environment, host_name) (last_over_time(traces_spanmetrics_calls_total{host_name!=""}[5m]))`, m.now())
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}
 	out := []ServiceHost{}
 	for _, s := range vector {
-		service, host := string(s.Metric["service"]), string(s.Metric["host_name"])
-		if service != "" && host != "" {
-			out = append(out, ServiceHost{Service: service, Host: host})
+		id, host := identity(s.Metric), string(s.Metric["host_name"])
+		if id.name != "" && host != "" {
+			out = append(out, ServiceHost{Service: id.name, Namespace: id.namespace, Environment: id.environment, Host: host})
 		}
 	}
 	return out, nil

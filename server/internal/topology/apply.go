@@ -348,7 +348,12 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 		if !ok || inGroup[m.id] {
 			continue
 		}
-		if h.typ == string(discover.AliasMAC) || !groupHasMAC || !m.hasMAC {
+		switch {
+		case h.typ == string(discover.AliasMAC), !groupHasMAC, !m.hasMAC:
+			join(m)
+		case h.typ == string(discover.AliasIP) && n.Weak && m.discovered:
+			// Two hearsay sightings at one address are one unmanaged machine whose network card
+			// changed (a container or VM that was recreated), not a second machine.
 			join(m)
 		}
 	}

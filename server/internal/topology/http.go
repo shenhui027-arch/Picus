@@ -388,8 +388,10 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 	switch n.kind() {
 	case string(discover.KindService):
 		var s telemetry.ServiceState
+		namespace, _ := n.row.Attrs[discover.AttrNamespace].(string)
+		environment, _ := n.row.Attrs[discover.AttrEnvironment].(string)
 		for _, candidate := range data.services {
-			if candidate.Name == n.row.Name {
+			if candidate.Name == n.row.Name && candidate.Namespace == namespace && candidate.Environment == environment {
 				s = candidate
 				break
 			}

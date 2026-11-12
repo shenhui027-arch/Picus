@@ -88,6 +88,18 @@ func TestIdentityMerge(t *testing.T) {
 			},
 		},
 		{
+			name: "an unmanaged machine seen again at its IP with another MAC is still one machine",
+			obs: []discover.Observation{
+				obs(discover.SourceEdge, []discover.Node{weakHost("p", ip("10.3.3.3"), mac("ee:00:00:00:00:01"))}),
+				obs(discover.SourceEdge, []discover.Node{weakHost("p", ip("10.3.3.3"), mac("ee:00:00:00:00:02"))}),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 1 {
+					t.Fatalf("machines %d, want 1", got)
+				}
+			},
+		},
+		{
 			name: "a non-weak observation takes over a discovered machine",
 			obs: []discover.Observation{
 				obs(discover.SourceEdge, []discover.Node{weakHost("p", ip("10.2.2.2"))}),

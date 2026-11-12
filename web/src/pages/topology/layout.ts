@@ -31,10 +31,14 @@ export interface Layout {
   layers: { layer: Layer; y: number }[];
 }
 
-/** How many nodes fit in one row of a layer at this canvas width: 8 to 12. */
+/**
+ * How many nodes go in one row of a layer at this canvas width: 4 to 12. Rows are allowed to be a
+ * little wider than the canvas, so that the fitted view lands near 85% zoom: text stays readable
+ * and a wide layer wraps instead of shrinking the whole graph.
+ */
 export function columnsFor(width: number): number {
   if (!width) return 10;
-  return Math.max(8, Math.min(12, Math.floor((width - 160) / COL_W)));
+  return Math.max(4, Math.min(12, Math.floor((width - 140) / (COL_W * 0.85))));
 }
 
 function layerIndex(node: LayoutItem): number {

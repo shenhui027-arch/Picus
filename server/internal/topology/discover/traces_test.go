@@ -10,7 +10,7 @@ func TestFromServiceGraph(t *testing.T) {
 			{Name: "search", Environment: "prod"},
 		},
 		Calls: []Call{
-			{Client: "order-api", Server: "pay-api", Rate: 2, FailedRate: 0.1},
+			{Client: "order-api", ClientNamespace: "shop", ClientEnvironment: "prod", Server: "pay-api", ServerNamespace: "shop", ServerEnvironment: "prod", Rate: 2, FailedRate: 0.1},
 			{Client: "order-api", Server: "pay-api", Rate: 1}, // a second series of the same pair
 			{Client: "order-api", Server: "mysql-orders", ConnectionType: "database", DBSystem: "mysql", Rate: 5},
 			{Client: "pay-api", Server: "orders-topic", ConnectionType: "messaging_system", Rate: 1},
@@ -22,7 +22,7 @@ func TestFromServiceGraph(t *testing.T) {
 			{Client: "search", Server: "x", ConnectionType: "something_new"},
 		},
 		Hosts: []ServiceHost{
-			{Service: "order-api", Host: "App-01.Example.com."},
+			{Service: "order-api", Namespace: "shop", Environment: "prod", Host: "App-01.Example.com."},
 			{Service: "pay-api", Host: "app-01.example.com"},
 			{Service: "pay-api", Host: "localhost"},
 		},
@@ -88,4 +88,37 @@ func TestFromServiceGraph(t *testing.T) {
 	if len(nodesWhere(o, func(n Node) bool { return n.Kind == KindHost })) != 1 {
 		t.Error("localhost is no host name")
 	}
+}
+
+func TestFromServiceGraphSameNameServices(t *testing.T) {
+	services := []Service{
+		{Name: "api", Namespace: "shop", Environment: "prod"},
+		{Name: "api", Namespace: "blog", Environment: "prod"},
+		{Name: "db-client", Namespace: "shop", Environment: "prod"},
+	}
+	t.Run("labeled calls connect their own services", func(t *testing.T) {
+		o := derive(t, func() Observation {
+			return FromServiceGraph(ServiceGraph{Services: services, Calls: []Call{
+				{Client: "api", ClientNamespace: "shop", ClientEnvironment: "prod", Server: "db-client", ServerNamespace: "shop", ServerEnvironment: "prod", Rate: 1},
+				{Client: "api", ClientNamespace: "blog", ClientEnvironment: "prod", Server: "db-client", ServerNamespace: "shop", ServerEnvironment: "prod", Rate: 2},
+			}})
+		})
+		client := byKey(t, o, KindService, ServiceKey("shop", "prod", "db-client"))
+		mustEdge(t, o, byKey(t, o, KindService, ServiceKey("shop", "prod", "api")), client, Calls)
+		mustEdge(t, o, byKey(t, o, KindService, ServiceKey("blog", "prod", "api")), client, Calls)
+	})
+	t.Run("unlabeled calls of an ambiguous name are skipped with a note", func(t *testing.T) {
+		o := derive(t, func() Observation {
+			return FromServiceGraph(ServiceGraph{Services: services, Calls: []Call{
+				{Client: "api", Server: "db-client", Rate: 1},
+				{Client: "api", Server: "redis", ConnectionType: "database", Rate: 1},
+			}})
+		})
+		if len(o.Notes) != 1 || o.Notes[0].Code != "ambiguous_service" || o.Notes[0].Params["name"] != "api" || o.Notes[0].Params["count"] != 2 {
+			t.Errorf("notes = %+v", o.Notes)
+		}
+		if len(nodesWhere(o, func(n Node) bool { return n.Kind == KindMiddleware })) != 0 {
+			t.Error("a skipped call made a node")
+		}
+	})
 }

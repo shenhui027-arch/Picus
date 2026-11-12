@@ -98,7 +98,7 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
         type="button"
         title={t('group.expand', { layer })}
         onClick={() => onToggleLayer(data.layer)}
-        className={`${boxBase} border-double border-[3px] ${layerColors[data.layer]} ${rings[data.status] ?? ''} ${dim ? 'opacity-20' : ''}`}
+        className={`pointer-events-auto ${boxBase} border-double border-[3px] ${layerColors[data.layer]} ${rings[data.status] ?? ''} ${dim ? 'opacity-20' : ''}`}
       >
         <span className="block truncate text-[13px] font-semibold leading-[18px]">{t('group.summary', { layer, count: data.count })}</span>
         {data.abnormal > 0 && <span className="block truncate text-[11px] leading-4 opacity-85">{t('group.abnormal', { count: data.abnormal })}</span>}
@@ -118,7 +118,7 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
       aria-expanded={!data.collapsed}
       title={t(data.collapsed ? 'group.expand' : 'group.collapse', { layer })}
       onClick={() => onToggleLayer(data.layer)}
-      className="flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim hover:text-fg"
+      className="pointer-events-auto flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim hover:text-fg"
     >
       <Icon size={12} aria-hidden className="shrink-0" />{layer}
     </button>
@@ -126,6 +126,10 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
 });
 
 const nodeTypes = { topo: TopoNodeView, group: GroupNodeView, layer: LayerLabel };
+
+// The fitted graph keeps clear of what floats over the canvas: the search box and hint on top, the
+// zoom buttons and legend at the bottom.
+const fitOptions = { padding: { top: '64px', bottom: '72px', left: '24px', right: '24px' }, maxZoom: 1 } as const;
 
 /** Splits the impact edges into the fault path (ends at a broken node) and the rest (affected). */
 function highlightOf(impact: Impact, edges: TopoEdge[]) {
@@ -305,15 +309,27 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
   useEffect(() => {
     if (!hasNodes || fitted.current === fitKey) return;
     const first = fitted.current === null;
-    fitted.current = fitKey;
     let timer: number | undefined;
+    let cancelled = false;
+    // React Flow takes the nodes into its own store a moment after this render; fitting before
+    // that fits nothing. The key is marked as fitted only once a fit really happened, so an effect
+    // that is cleaned up before its fit ran tries again.
     const attempt = (left: number) => {
-      void flow.fitView({ padding: 0.08, maxZoom: 1, duration: first ? 0 : 300 }).then(ok => {
-        if (!ok && left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
+      const retry = () => {
+        if (left > 0) timer = window.setTimeout(() => attempt(left - 1), 50);
+      };
+      if (flow.getNodes().length === 0) return retry();
+      void flow.fitView({ ...fitOptions, duration: first ? 0 : 300 }).then(ok => {
+        if (cancelled) return;
+        if (ok) fitted.current = fitKey;
+        else retry();
       });
     };
     timer = window.setTimeout(() => attempt(20), 0);
-    return () => window.clearTimeout(timer);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [fitKey, hasNodes, flow]);
 
   const centerOn = (key: string, zoom: number) => {
@@ -490,7 +506,7 @@ function ZoomButtons() {
     <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel">
       <button type="button" aria-label={t('canvas.zoomIn')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomIn({ duration: 150 })}>+</button>
       <button type="button" aria-label={t('canvas.zoomOut')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomOut({ duration: 150 })}>−</button>
-      <button type="button" aria-label={t('canvas.fit')} className={zoomButton} onClick={() => void flow.fitView({ padding: 0.08, maxZoom: 1, duration: 300 })}>
+      <button type="button" aria-label={t('canvas.fit')} className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, duration: 300 })}>
         <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
       </button>
     </div>
