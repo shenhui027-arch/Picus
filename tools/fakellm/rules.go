@@ -338,7 +338,7 @@ func decideChat(t *turn) reply {
 	case containsAny(u, "拓扑", "依赖"):
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
-	return reply{Text: "我是啄木鸟的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
 }
 
 func oneShot(t *turn, r round, label, svc string) reply {
