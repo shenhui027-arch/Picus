@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { i18n } from '../../i18n';
 import { api, ApiError } from '../../lib/api';
 
 /** The eight node kinds the server knows. */
@@ -182,6 +183,21 @@ export interface SnmpProfileInput {
   enabled: boolean;
 }
 
+/**
+ * Calls the API and words a topology error from this module's own namespace (`topology:errors.<name>`
+ * for the code `topology.<name>`); any other error keeps the shell's wording.
+ */
+async function call<T>(path: string, init?: Parameters<typeof api>[1]): Promise<T> {
+  try {
+    return await api<T>(path, init);
+  } catch (error) {
+    if (!(error instanceof ApiError) || !error.code?.startsWith('topology.')) throw error;
+    const key = `errors.${error.code.slice('topology.'.length)}`;
+    if (!i18n.exists(key, { ns: 'topology' })) throw error;
+    throw new ApiError(error.status, i18n.t(key, { ns: 'topology' }), error.code);
+  }
+}
+
 const topologyKey = ['topology'];
 const graphKey = [...topologyKey, 'graph'];
 const discoveryKey = [...topologyKey, 'discovery'];
@@ -197,13 +213,16 @@ function graphPath(query: GraphQuery): string {
   return `/topology/graph${text ? `?${text}` : ''}`;
 }
 
+/** A request the server refused (4xx, such as a node that no longer exists) is answered for good; retrying only delays the message. */
+const retryUnlessRefused = (count: number, error: Error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2;
+
 /** The graph, refreshed every 30 seconds; the previous graph stays on screen while the next one loads. */
 export function useGraph(query: GraphQuery) {
   return useQuery({
     queryKey: [...graphKey, query],
-    queryFn: () => api<Graph>(graphPath(query)),
+    queryFn: () => call<Graph>(graphPath(query)),
     // A filter naming something that no longer exists (a stale link) is answered at once; retrying it only delays the message.
-    retry: (count, error) => !(error instanceof ApiError && error.status >= 400 && error.status < 500) && count < 2,
+    retry: retryUnlessRefused,
     refetchInterval: 30_000,
     placeholderData: keepPreviousData,
   });
@@ -212,8 +231,9 @@ export function useGraph(query: GraphQuery) {
 export function useNodeDetail(id: number | null) {
   return useQuery({
     queryKey: [...topologyKey, 'node', id],
-    queryFn: () => api<NodeDetail>(`/topology/nodes/${id}`),
+    queryFn: () => call<NodeDetail>(`/topology/nodes/${id}`),
     enabled: id !== null,
+    retry: retryUnlessRefused,
     refetchInterval: 30_000,
   });
 }
@@ -221,8 +241,9 @@ export function useNodeDetail(id: number | null) {
 export function useImpact(id: number | null) {
   return useQuery({
     queryKey: [...topologyKey, 'impact', id],
-    queryFn: () => api<Impact>(`/topology/nodes/${id}/impact`),
+    queryFn: () => call<Impact>(`/topology/nodes/${id}/impact`),
     enabled: id !== null,
+    retry: retryUnlessRefused,
     refetchInterval: 30_000,
   });
 }
@@ -231,13 +252,13 @@ export function useImpact(id: number | null) {
 export function useDiscovery(watch = false) {
   return useQuery({
     queryKey: discoveryKey,
-    queryFn: () => api<Discovery>('/topology/discovery'),
+    queryFn: () => call<Discovery>('/topology/discovery'),
     refetchInterval: query => (watch || query.state.data?.running ? 2_000 : 30_000),
   });
 }
 
 export function useRunDiscovery() {
-  return useMutation({ mutationFn: () => api<{ started: boolean }>('/topology/discovery/run', { method: 'POST', body: {} }) });
+  return useMutation({ mutationFn: () => call<{ started: boolean }>('/topology/discovery/run', { method: 'POST', body: {} }) });
 }
 
 /** After a scan or a manual change, everything derived from the graph is out of date. */
@@ -249,7 +270,7 @@ export function useInvalidateTopology() {
 export function useCreateNode() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { kind: NodeKind; name: string; subtype?: string; description?: string }) => api<TopoNode>('/topology/nodes', { method: 'POST', body: input }),
+    mutationFn: (input: { kind: NodeKind; name: string; subtype?: string; description?: string }) => call<TopoNode>('/topology/nodes', { method: 'POST', body: input }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }
@@ -257,13 +278,13 @@ export function useCreateNode() {
 export function useDeleteNode() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => api<void>(`/topology/nodes/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: number) => call<void>(`/topology/nodes/${id}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }
 
 export function useSnmpProfiles() {
-  return useQuery({ queryKey: snmpKey, queryFn: () => api<{ items: SnmpProfile[] | null; total: number }>('/topology/snmp-profiles') });
+  return useQuery({ queryKey: snmpKey, queryFn: () => call<{ items: SnmpProfile[] | null; total: number }>('/topology/snmp-profiles') });
 }
 
 export function useSaveSnmpProfile(id: number | null) {
@@ -271,8 +292,8 @@ export function useSaveSnmpProfile(id: number | null) {
   return useMutation({
     mutationFn: (input: SnmpProfileInput) =>
       id === null
-        ? api<SnmpProfile>('/topology/snmp-profiles', { method: 'POST', body: input })
-        : api<SnmpProfile>(`/topology/snmp-profiles/${id}`, { method: 'PUT', body: input }),
+        ? call<SnmpProfile>('/topology/snmp-profiles', { method: 'POST', body: input })
+        : call<SnmpProfile>(`/topology/snmp-profiles/${id}`, { method: 'PUT', body: input }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }
@@ -280,7 +301,7 @@ export function useSaveSnmpProfile(id: number | null) {
 export function useDeleteSnmpProfile() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (id: number) => api<void>(`/topology/snmp-profiles/${id}`, { method: 'DELETE' }),
+    mutationFn: (id: number) => call<void>(`/topology/snmp-profiles/${id}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: topologyKey }),
   });
 }

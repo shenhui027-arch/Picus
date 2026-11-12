@@ -1,23 +1,22 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, PageHeader, WarningBanner } from '../../ui';
-import { formatTime } from '../devices/format';
+import { Button, EmptyState, PageHeader, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast, WarningBanner } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDiscovery, useGraph, useImpact, useInvalidateTopology, useRunDiscovery, type Coded, type GraphQuery, type Layer, type NodeKind } from './api';
 import { TopologyCanvas } from './Canvas';
-import { formatAge } from './format';
+import { codeText, formatAge, siteTime } from './format';
 import { layerOrder, typeChips, type TypeChip } from './labels';
 import { NewNodeDialog } from './NewNodeDialog';
-import { usePresence } from './motion';
 import { NodePanel } from './NodePanel';
-import { codeText, t } from './text';
 
-const chipBase = 'min-h-[30px] rounded-full border px-3 text-[13px] font-medium';
+const chipBase = 'motion-fast min-h-[30px] whitespace-nowrap rounded-full border px-3 text-[13px] font-medium transition-colors';
 const chipOn = `${chipBase} border-accent bg-accent-soft text-accent-text`;
 const chipOff = `${chipBase} border-line-strong text-muted hover:text-fg`;
-const linkButton = 'inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
+const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong bg-panel px-3 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
+const allApps = 'all';
 
 function positiveInt(value: string | null): number | undefined {
   const number = Number(value);
@@ -29,12 +28,24 @@ function warningTitle(warning: Coded): string {
   return codeText('warning', warning.code, { source: typeof source === 'string' ? codeText('statusSource', source) : '' });
 }
 
+/** A labelled on/off filter in the filter bar. */
+function FilterSwitch({ label, checked, onChange, title }: { label: string; checked: boolean; onChange: (checked: boolean) => void; title?: string }) {
+  const id = useId();
+  return (
+    <span className="inline-flex min-h-8 items-center gap-2 text-[13px]" title={title}>
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <label htmlFor={id} className="whitespace-nowrap">{label}</label>
+    </span>
+  );
+}
+
 /**
  * The topology page. Every filter lives in the URL so a reload or a shared link shows the same view:
  * ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?incident=<id> (with
  * ?scope=all to look past it), ?collapsed=<layer,layer> and ?node=<selected node id>.
  */
 export function TopologyPage() {
+  const { t } = useTranslation('topology');
   const [params, setParams] = useSearchParams();
   const me = useMe();
   const timezone = useTimezone();
@@ -121,7 +132,6 @@ export function TopologyPage() {
   const run = useRunDiscovery();
   const invalidate = useInvalidateTopology();
   const [watchSince, setWatchSince] = useState<number | null>(null);
-  const [runNote, setRunNote] = useState('');
   const discovery = useDiscovery(watchSince !== null);
   const wasRunning = useRef(false);
   useEffect(() => {
@@ -136,28 +146,26 @@ export function TopologyPage() {
   // The discovery state is polled more often than the graph, so it has the final word.
   const scanning = run.isPending || watchSince !== null || (discovery.data ? discovery.data.running : data?.discovery.running === true);
   const rescan = () => {
-    setRunNote('');
     run.mutate(undefined, {
       onSuccess: () => setWatchSince(Date.now()),
       onError: error => {
-        if (error instanceof ApiError && error.status === 409) {
-          setRunNote(t('page.scanBusy'));
-          setWatchSince(Date.now());
-        } else setRunNote(t('page.scanFailed', { message: error.message }));
+        // A scan already running (409) is not a failure: wait for that one instead.
+        const busy = error instanceof ApiError && error.status === 409;
+        if (busy) setWatchSince(Date.now());
+        toast({ title: error.message, tone: busy ? 'neutral' : 'bad' });
       },
     });
   };
 
   const [creating, setCreating] = useState(false);
-  const dialog = usePresence(creating);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); });
   const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
 
   const discoveryLine = data && (
-    <span className="text-[13px] text-muted">
+    <span className="whitespace-nowrap text-[13px] text-muted">
       {data.discovery.last_finished_at
-        ? <span title={formatTime(data.discovery.last_finished_at, timezone)}>{t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) })}</span>
+        ? <span title={siteTime(data.discovery.last_finished_at, timezone)}>{t('page.lastScan', { age: formatAge(data.discovery.last_finished_at, data.now) })}</span>
         : t('page.neverScanned')}
       {data.discovery.unmanaged > 0 && (
         <> · <button type="button" onClick={showUnmanaged} className="text-accent-fg hover:text-accent-text hover:underline">{t('page.unmanaged', { count: data.discovery.unmanaged })}</button></>
@@ -181,16 +189,20 @@ export function TopologyPage() {
             </>
           }
         />
-        {runNote && <p role="status" className="text-[13px] text-warn">{runNote}</p>}
 
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex min-h-8 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-[13px]">
-            <span className="text-dim">{t('filter.application')}</span>
-            <select value={app ?? ''} onChange={event => setParam('app', event.target.value || null)} className="max-w-[200px] border-0 bg-transparent text-fg outline-none">
-              <option value="">{t('filter.all')}</option>
-              {(data?.applications ?? []).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-            </select>
-          </label>
+          <Select value={app ? String(app) : allApps} onValueChange={value => setParam('app', value === allApps ? null : value)}>
+            <SelectTrigger aria-label={t('filter.application')} className="w-auto! max-w-[260px] border-line bg-panel">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-dim">{t('filter.application')}</span>
+                <span className="truncate"><SelectValue /></span>
+              </span>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={allApps}>{t('filter.all')}</SelectItem>
+              {(data?.applications ?? []).map(item => <SelectItem key={item.id} value={String(item.id)}>{item.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
           <button type="button" aria-pressed={type === null} onClick={() => setParam('type', null)} className={type === null ? chipOn : chipOff}>{t('filter.all')}</button>
           {typeChips.map(chip => (
             <button key={chip.key} type="button" aria-pressed={type === chip.key} onClick={() => setParam('type', chip.key)} className={type === chip.key ? chipOn : chipOff}>{t(`chip.${chip.key}`)}</button>
@@ -201,15 +213,14 @@ export function TopologyPage() {
           {data && <span className="text-xs text-dim">{t('filter.counts', { nodes: visible.nodes.length, edges: visible.edges.length, total: data.total_nodes })}</span>}
           <span className="ml-auto flex flex-wrap items-center gap-x-4">
             {incident !== undefined && (
-              <label className="flex min-h-8 items-center gap-2 text-[13px]" title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}>
-                <input type="checkbox" checked={incidentScope} onChange={event => setParam('scope', event.target.checked ? null : 'all')} className="h-4 w-4 accent-accent" />
-                {t('filter.incidentOnly')}
-              </label>
+              <FilterSwitch
+                label={t('filter.incidentOnly')}
+                checked={incidentScope}
+                onChange={checked => setParam('scope', checked ? null : 'all')}
+                title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
+              />
             )}
-            <label className="flex min-h-8 items-center gap-2 text-[13px]">
-              <input type="checkbox" checked={interfaces} onChange={event => setParam('interfaces', event.target.checked ? '1' : null)} className="h-4 w-4 accent-accent" />
-              {t('filter.interfaces')}
-            </label>
+            <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setParam('interfaces', checked ? '1' : null)} />
           </span>
         </div>
       </header>
@@ -223,7 +234,9 @@ export function TopologyPage() {
                 <WarningBanner key={index} title={warningTitle(warning)}>{typeof warning.params?.detail === 'string' ? warning.params.detail : undefined}</WarningBanner>
               ))}
               {incidentUnmatched && (
-                <WarningBanner title={t(incidentUnmatched.reason === 'not_found' ? 'warning.incidentNotFound' : 'warning.incidentNoMatch', { id: incidentUnmatched.id })}>{incidentUnmatched.reason ? codeText('incidentReason', incidentUnmatched.reason) : undefined}</WarningBanner>
+                <WarningBanner title={t(incidentUnmatched.reason === 'not_found' ? 'warning.incidentNotFound' : 'warning.incidentNoMatch', { id: incidentUnmatched.id })}>
+                  {incidentUnmatched.reason ? codeText('incidentReason', incidentUnmatched.reason) : undefined}
+                </WarningBanner>
               )}
             </div>
           )}
@@ -271,7 +284,7 @@ export function TopologyPage() {
         <NodePanel selectedId={selectedId} impact={impact} boxSelected={boxNodes} onClearBox={() => setBoxIds([])} canOperate={canOperate} onSelect={select} />
       </div>
 
-      {dialog.mounted && <NewNodeDialog shown={dialog.shown && creating} onClose={() => setCreating(false)} onCreated={node => select(node.id)} />}
+      <NewNodeDialog open={creating} onOpenChange={setCreating} onCreated={node => select(node.id)} />
     </div>
   );
 }

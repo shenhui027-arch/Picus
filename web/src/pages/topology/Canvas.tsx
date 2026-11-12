@@ -1,29 +1,26 @@
 import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
 import {
   Background, BackgroundVariant, Handle, MiniMap, Position, ReactFlow, ReactFlowProvider, SelectionMode, useReactFlow,
   type Edge, type Node, type NodeChange, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
-import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleHelp, Search } from 'lucide-react';
+import { Tooltip } from '../../ui';
 import './topology.css';
 import type { Impact, Layer, NodeStatus, TopoEdge, TopoNode } from './api';
 import { subtitleOf, typeName } from './format';
-import { InfoTip } from './InfoTip';
 import { severity } from './labels';
 import { columnsFor, edgeFamily, edgeHandles, LABEL_X, layoutGraph, NODE_H, NODE_W, type Layout, type LayoutItem, type Placed } from './layout';
 import { motionMs, usePresence, viewMotion } from './motion';
-import { t } from './text';
 
-/** Selection and highlight, passed by context so the node objects stay the same when they change. */
-interface CanvasState {
-  selectedId: number | null;
-  /** Canvas keys (node ids, or a collapsed layer's group key) that stay lit; null when nothing is dimmed. */
-  lit: Set<string> | null;
+/** Only stable callbacks travel by context; selection and highlight never do, so they re-render no node. */
+interface CanvasActions {
   onSelect: (id: number) => void;
   onToggleLayer: (layer: Layer) => void;
 }
 
-const CanvasContext = createContext<CanvasState>({ selectedId: null, lit: null, onSelect: () => undefined, onToggleLayer: () => undefined });
+const CanvasContext = createContext<CanvasActions>({ onSelect: () => undefined, onToggleLayer: () => undefined });
 
 /** `enter` and `exit` are set only while a relayout animates. */
 type Motion = {
@@ -46,17 +43,7 @@ const layerColors: Record<Layer, string> = {
   device: 'border-topo-dev-line bg-topo-dev-bg text-topo-dev-fg',
   network: 'border-topo-net-line bg-topo-net-bg text-topo-net-fg',
 };
-// Every state carries a two-part shadow so that the ring changes color and width smoothly.
-const rings: Record<NodeStatus | 'none', string> = {
-  bad: 'shadow-[0_0_0_2px_var(--color-bad),0_0_0_2px_transparent]',
-  warn: 'shadow-[0_0_0_2px_var(--color-warn),0_0_0_2px_transparent]',
-  ok: '', offline: '', idle: '', unknown: '', none: 'shadow-[0_0_0_0_transparent,0_0_0_0_transparent]',
-};
-const selectedRings: Partial<Record<NodeStatus, string>> = {
-  bad: 'shadow-[0_0_0_2px_var(--color-bad),0_0_0_5px_var(--color-accent)]',
-  warn: 'shadow-[0_0_0_2px_var(--color-warn),0_0_0_5px_var(--color-accent)]',
-};
-const selectedRing = 'shadow-[0_0_0_3px_var(--color-accent),0_0_0_3px_transparent]';
+const ringClass: Partial<Record<NodeStatus, string>> = { bad: 'topo-ring-bad', warn: 'topo-ring-warn' };
 
 const sides = [Position.Top, Position.Bottom, Position.Left, Position.Right];
 
@@ -71,22 +58,19 @@ const boxBase = 'topo-node relative box-border block h-full w-full cursor-pointe
 const motionClass = (data: Motion) => (data.exit ? 'topo-node-exit pointer-events-none' : data.enter ? 'topo-node-enter' : '');
 
 const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeProps<Node<TopoNodeData, 'topo'>>) {
+  const { t } = useTranslation('topology');
   const { node } = data;
-  const { selectedId, lit, onSelect } = useContext(CanvasContext);
-  const selected = selectedId === node.id;
-  const dim = lit !== null && !lit.has(String(node.id));
-  const ring = selected ? (selectedRings[node.status] ?? selectedRing) : (rings[node.status] || rings.none);
-  const faded = node.status === 'offline' ? 'grayscale opacity-60' : node.stale ? 'opacity-55' : 'opacity-100';
+  const { onSelect } = useContext(CanvasContext);
+  const rest = node.status === 'offline' ? 'topo-rest-offline' : node.stale ? 'topo-rest-stale' : '';
   const subtitle = subtitleOf(node);
   return (
     <>
       <Handles />
       <button
         type="button"
-        aria-pressed={selected}
         title={`${node.name}\n${subtitle}`}
         onClick={() => onSelect(node.id)}
-        className={`${boxBase} ${layerColors[node.layer]} ${node.stale ? 'border-dashed' : ''} ${ring} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${dim ? 'opacity-20' : faded} ${motionClass(data)}`}
+        className={`${boxBase} ${layerColors[node.layer]} ${node.stale ? 'border-dashed' : ''} ${ringClass[node.status] ?? ''} ${rest} ${boxed ? 'outline-accent-fg' : 'outline-transparent'} ${motionClass(data)}`}
       >
         <span className="block truncate font-mono text-[13px] font-medium leading-[18px]">{node.name}</span>
         <span className="block truncate text-[11px] leading-4 opacity-85">{subtitle}</span>
@@ -100,18 +84,18 @@ const TopoNodeView = memo(function TopoNodeView({ data, selected: boxed }: NodeP
 
 /** A collapsed layer: one box standing for all its nodes, ringed by the worst status among them. */
 const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<GroupData, 'group'>>) {
-  const { lit, onToggleLayer } = useContext(CanvasContext);
+  const { t } = useTranslation('topology');
+  const { onToggleLayer } = useContext(CanvasContext);
   const layer = t(`layer.${data.layer}`);
-  const dim = lit !== null && !lit.has(groupKey(data.layer));
   return (
     <>
       <Handles />
-      <span aria-hidden className={`absolute inset-0 translate-x-1 translate-y-1 rounded-lg border ${layerColors[data.layer]} ${dim ? 'opacity-10' : 'opacity-60'} ${motionClass(data)} topo-node`} />
+      <span aria-hidden className={`topo-stack absolute inset-0 translate-x-1 translate-y-1 rounded-lg border ${layerColors[data.layer]} ${motionClass(data)}`} />
       <button
         type="button"
         title={t('group.expand', { layer })}
         onClick={() => onToggleLayer(data.layer)}
-        className={`pointer-events-auto ${boxBase} outline-transparent ${layerColors[data.layer]} ${rings[data.status] || rings.none} ${dim ? 'opacity-20' : 'opacity-100'} ${motionClass(data)}`}
+        className={`pointer-events-auto ${boxBase} outline-transparent ${layerColors[data.layer]} ${ringClass[data.status] ?? ''} ${motionClass(data)}`}
       >
         <span className="block truncate text-[13px] font-semibold leading-[18px]">{t('group.summary', { layer, count: data.count })}</span>
         {data.abnormal > 0 && <span className="block truncate text-[11px] leading-4 opacity-85">{t('group.abnormal', { count: data.abnormal })}</span>}
@@ -122,6 +106,7 @@ const GroupNodeView = memo(function GroupNodeView({ data }: NodeProps<Node<Group
 
 /** A layer's name on the left; clicking it collapses or expands the layer. */
 const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 'layer'>>) {
+  const { t } = useTranslation('topology');
   const { onToggleLayer } = useContext(CanvasContext);
   const layer = t(`layer.${data.layer}`);
   const Icon = data.collapsed ? ChevronRight : ChevronDown;
@@ -131,7 +116,7 @@ const LayerLabel = memo(function LayerLabel({ data }: NodeProps<Node<LabelData, 
       aria-expanded={!data.collapsed}
       title={t(data.collapsed ? 'group.expand' : 'group.collapse', { layer })}
       onClick={() => onToggleLayer(data.layer)}
-      className="pointer-events-auto flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim transition-colors hover:text-fg"
+      className="motion-fast pointer-events-auto flex w-[110px] items-center gap-1 rounded text-left text-xs leading-[18px] text-dim transition-colors hover:text-fg"
     >
       <Icon size={12} aria-hidden className="shrink-0" />{layer}
     </button>
@@ -172,7 +157,6 @@ interface DrawnEdge {
   source: string;
   target: string;
   family: 'flow' | 'deploy' | 'link';
-  stale: boolean;
   ids: string[];
 }
 
@@ -187,12 +171,26 @@ function drawnEdges(edges: TopoEdge[], keyOf: (id: number) => string | undefined
     if (family === 'link' && source > target) [source, target] = [target, source];
     const key = `${source}|${target}|${family}`;
     const found = merged.get(key);
-    if (found) {
-      found.ids.push(edge.id);
-      found.stale &&= edge.stale;
-    } else merged.set(key, { id: key, source, target, family, stale: edge.stale, ids: [edge.id] });
+    if (found) found.ids.push(edge.id);
+    else merged.set(key, { id: key, source, target, family, ids: [edge.id] });
   }
   return [...merged.values()];
+}
+
+/**
+ * Keeps returning the first value seen for a key until the key changes. The graph is polled every
+ * 30 seconds and every poll brings new `last_seen_at` stamps, so the arrays are always new; the
+ * layout only cares about which nodes and edges exist, and this keeps it from being recomputed.
+ */
+function useStableBy<T>(value: T, key: string): T {
+  const kept = useRef({ key, value });
+  if (kept.current.key !== key) kept.current = { key, value };
+  return kept.current.value;
+}
+
+/** What the drawing of a node depends on; a refresh that changes none of it leaves the node object (and its view) alone. */
+function nodeLook(node: TopoNode): string {
+  return [node.name, node.kind, node.layer, node.subtype, node.status, node.stale, node.discovered, JSON.stringify(node.reason)].join('\u0001');
 }
 
 /**
@@ -210,7 +208,7 @@ interface Relayout {
 /** Above this many appearing or vanishing nodes, they just appear and vanish: no per-node animation on a big graph. */
 const maxAnimatedNodes = 80;
 
-/** Whether two layouts put the same things in the same places (a refresh that only changed statuses). */
+/** Whether two layouts put the same things in the same places. */
 function samePlaces(a: Layout, b: Layout): boolean {
   if (a.positions.size !== b.positions.size) return false;
   for (const [key, place] of a.positions) {
@@ -240,6 +238,9 @@ function planRelayout(previous: Layout, previousNodes: Map<string, FlowNode>, ne
   return { phase: 0, starts, enter, ghosts };
 }
 
+/** `[data-id="…"]` for a list of React Flow ids, ready to go inside `:is(...)`. */
+const byIds = (ids: Iterable<string>) => [...ids].map(id => `[data-id="${CSS.escape(id)}"]`).join(',');
+
 interface CanvasProps {
   nodes: TopoNode[];
   edges: TopoEdge[];
@@ -268,6 +269,7 @@ export function TopologyCanvas(props: CanvasProps) {
 }
 
 function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, onBoxSelect, collapsed, onToggleLayer, locate, onLocate, fitKey: filterKey }: CanvasProps) {
+  const { t } = useTranslation('topology');
   const flow = useReactFlow<FlowNode, Edge>();
   const box = useRef<HTMLDivElement>(null);
   const [cols, setCols] = useState(() => columnsFor(0));
@@ -279,52 +281,77 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     return () => observer.disconnect();
   }, []);
 
+  // The layout depends on which nodes and edges exist and where they belong, nothing else.
+  const shapeNodes = useStableBy(nodes, nodes.map(node => `${node.id}\u0001${node.layer}\u0001${node.kind}\u0001${node.name}`).join('\u0002'));
+  const shapeEdges = useStableBy(edges, edges.map(edge => `${edge.id}\u0001${edge.from}\u0001${edge.to}\u0001${edge.relation}`).join('\u0002'));
+
   // Collapsed layers become one group each; everything below works on canvas keys.
   const view = useMemo(() => {
     const keyById = new Map<number, string>();
     const layerOfKey = new Map<string, Layer>();
-    const groups = new Map<Layer, GroupData>();
     const items: LayoutItem[] = [];
-    for (const node of nodes) {
+    const groupLayers = new Set<Layer>();
+    for (const node of shapeNodes) {
       if (collapsed.has(node.layer)) {
         keyById.set(node.id, groupKey(node.layer));
-        const group = groups.get(node.layer) ?? { layer: node.layer, count: 0, abnormal: 0, status: 'ok' as NodeStatus };
-        group.count += 1;
-        if (node.status === 'bad' || node.status === 'warn') group.abnormal += 1;
-        if (severity[node.status] > severity[group.status]) group.status = node.status;
-        groups.set(node.layer, group);
+        groupLayers.add(node.layer);
       } else {
         keyById.set(node.id, String(node.id));
         layerOfKey.set(String(node.id), node.layer);
         items.push({ key: String(node.id), layer: node.layer, kind: node.kind, name: node.name });
       }
     }
-    for (const group of groups.values()) {
-      layerOfKey.set(groupKey(group.layer), group.layer);
-      items.push({ key: groupKey(group.layer), layer: group.layer, kind: '', name: '' });
+    for (const layer of groupLayers) {
+      layerOfKey.set(groupKey(layer), layer);
+      items.push({ key: groupKey(layer), layer, kind: '', name: '' });
     }
-    const drawn = drawnEdges(edges, id => keyById.get(id));
-    // Depends on the graph data, the collapsed layers and the row width (which changes in steps) only:
-    // TanStack Query keeps the same arrays when a refresh brings the same graph, so nothing moves.
+    const drawn = drawnEdges(shapeEdges, id => keyById.get(id));
     const layout = layoutGraph(items, drawn.map(edge => [edge.source, edge.target]), cols);
-    return { keyById, layerOfKey, groups, drawn, layout };
-  }, [nodes, edges, collapsed, cols]);
-  const { keyById, layerOfKey, groups, drawn, layout } = view;
+    return { keyById, layerOfKey, drawn, layout };
+  }, [shapeNodes, shapeEdges, collapsed, cols]);
+  const { keyById, layerOfKey, drawn, layout } = view;
 
+  // A collapsed layer's count and worst status follow every refresh.
+  const groups = useMemo(() => {
+    const result = new Map<Layer, GroupData>();
+    for (const node of nodes) {
+      if (!collapsed.has(node.layer)) continue;
+      const group = result.get(node.layer) ?? { layer: node.layer, count: 0, abnormal: 0, status: 'ok' as NodeStatus };
+      group.count += 1;
+      if (node.status === 'bad' || node.status === 'warn') group.abnormal += 1;
+      if (severity[node.status] > severity[group.status]) group.status = node.status;
+      result.set(node.layer, group);
+    }
+    return result;
+  }, [nodes, collapsed]);
+
+  // React Flow re-renders a node when its object changes, so an unchanged node keeps last time's object.
+  const nodeCache = useRef(new Map<string, { look: string; node: FlowNode }>());
   const baseNodes = useMemo<FlowNode[]>(() => {
-    const result: FlowNode[] = layout.layers.map(({ layer, y }) => ({
-      id: `layer-${layer}`, type: 'layer', position: { x: LABEL_X, y: y + 14 }, data: { layer, collapsed: collapsed.has(layer) },
-      selectable: false, focusable: false, width: 110, height: 18,
-    }));
+    const next = new Map<string, { look: string; node: FlowNode }>();
+    const result: FlowNode[] = [];
+    const keep = (look: string, node: FlowNode) => {
+      const old = nodeCache.current.get(node.id);
+      const same = old && old.look === look && old.node.position.x === node.position.x && old.node.position.y === node.position.y && old.node.selected === node.selected;
+      const chosen = same ? old.node : node;
+      next.set(node.id, { look, node: chosen });
+      result.push(chosen);
+    };
+    for (const { layer, y } of layout.layers) {
+      keep(String(collapsed.has(layer)), {
+        id: `layer-${layer}`, type: 'layer', position: { x: LABEL_X, y: y + 14 }, data: { layer, collapsed: collapsed.has(layer) },
+        selectable: false, focusable: false, width: 110, height: 18,
+      });
+    }
     for (const group of groups.values()) {
       const position = layout.positions.get(groupKey(group.layer));
-      if (position) result.push({ id: groupKey(group.layer), type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H });
+      if (position) keep(`${group.count}|${group.abnormal}|${group.status}`, { id: groupKey(group.layer), type: 'group', position, data: group, selectable: false, focusable: false, width: NODE_W, height: NODE_H });
     }
     for (const node of nodes) {
       const position = layout.positions.get(String(node.id));
-      if (!position) continue;
-      result.push({ id: String(node.id), type: 'topo', position, data: { node }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H });
+      if (position) keep(nodeLook(node), { id: String(node.id), type: 'topo', position, data: { node }, selected: boxSelected.has(node.id), focusable: false, width: NODE_W, height: NODE_H });
     }
+    nodeCache.current = next;
     return result;
   }, [layout, groups, nodes, collapsed, boxSelected]);
 
@@ -373,6 +400,29 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     return result;
   }, [baseNodes, relayout]);
 
+  // Edges keep their objects too unless their path or look changes.
+  const staleById = useMemo(() => new Map(edges.map(edge => [edge.id, edge.stale])), [edges]);
+  const edgeCache = useRef(new Map<string, Edge>());
+  const flowEdges = useMemo<Edge[]>(() => {
+    const next = new Map<string, Edge>();
+    const result = drawn.flatMap(edge => {
+      const from = layout.positions.get(edge.source);
+      const to = layout.positions.get(edge.target);
+      if (!from || !to) return [];
+      const stale = edge.ids.every(id => staleById.get(id));
+      const handles = edgeHandles(from, to);
+      const className = `topo-edge topo-${edge.family}${stale ? ' topo-stale' : ''}`;
+      const old = edgeCache.current.get(edge.id);
+      const flowEdge = old && old.className === className && old.sourceHandle === handles.sourceHandle && old.targetHandle === handles.targetHandle && old.source === edge.source && old.target === edge.target
+        ? old
+        : { id: edge.id, source: edge.source, target: edge.target, ...handles, type: 'smoothstep', className };
+      next.set(edge.id, flowEdge);
+      return [flowEdge];
+    });
+    edgeCache.current = next;
+    return result;
+  }, [drawn, layout, staleById]);
+
   // While the impact of a newly selected node is loading, the previous highlight stays, so the
   // canvas fades once from one highlight to the next instead of lighting up everything in between.
   const lastHighlight = useRef<ReturnType<typeof highlightOf> | null>(null);
@@ -382,27 +432,41 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
     return lastHighlight.current;
   }, [selectedId, impact, edges]);
 
-  const flowEdges = useMemo<Edge[]>(() => drawn.flatMap(edge => {
-    const from = layout.positions.get(edge.source);
-    const to = layout.positions.get(edge.target);
-    if (!from || !to) return [];
-    let state = '';
-    if (highlight) state = edge.ids.some(id => highlight.fault.has(id)) ? ' topo-fault' : edge.ids.some(id => highlight.onPath.has(id)) ? ' topo-impact' : ' topo-dim';
-    return [{
-      id: edge.id, source: edge.source, target: edge.target, ...edgeHandles(from, to), type: 'smoothstep',
-      className: `topo-edge topo-${edge.family}${edge.stale ? ' topo-stale' : ''}${state}`,
-      zIndex: state === ' topo-fault' ? 2 : state === ' topo-impact' ? 1 : 0,
-    }];
-  }), [drawn, layout, highlight]);
-
-  const lit = useMemo(() => {
-    if (selectedId === null || !highlight) return null;
-    const keys = new Set([...highlight.lit].flatMap(id => { const key = keyById.get(id); return key ? [key] : []; }));
+  /**
+   * Selection and impact as one small stylesheet: React Flow's node and edge wrappers carry
+   * `data-id`, so the selected ring, the lit set and the impact paths are CSS rules, the browser
+   * restyles the affected elements, and no node re-renders.
+   */
+  const highlightCss = useMemo(() => {
+    if (selectedId === null) return '';
+    const scope = '.picus-topo';
     const selected = keyById.get(selectedId);
-    if (selected) keys.add(selected);
-    return keys;
-  }, [selectedId, highlight, keyById]);
-  const context = useMemo<CanvasState>(() => ({ selectedId, lit, onSelect, onToggleLayer }), [selectedId, lit, onSelect, onToggleLayer]);
+    let css = selected
+      ? `${scope} .react-flow__node[data-id="${CSS.escape(selected)}"] .topo-node{box-shadow:0 0 0 2px var(--topo-ring,var(--color-accent)),0 0 0 4px var(--color-accent)}`
+      : '';
+    if (!highlight) return css;
+    const lit = new Set([...highlight.lit].flatMap(id => keyById.get(id) ?? []));
+    if (selected) lit.add(selected);
+    const fault = new Set<string>();
+    const affected = new Set<string>();
+    for (const edge of drawn) {
+      if (edge.ids.some(id => highlight.fault.has(id))) fault.add(edge.id);
+      else if (edge.ids.some(id => highlight.onPath.has(id))) affected.add(edge.id);
+    }
+    css += `${scope} .react-flow__node{--topo-dim:.2}${scope} .react-flow__edge{opacity:.12}`;
+    css += `${scope} .react-flow__node:is(${byIds(lit)}){--topo-dim:1}`;
+    const path = (ids: Set<string>, stroke: string, width: number, z: number) => (ids.size === 0 ? '' :
+      `${scope} .react-flow__edge.topo-edge:is(${byIds(ids)}){opacity:1}` +
+      `${scope} .react-flow__edge.topo-edge.topo-edge:is(${byIds(ids)}) .react-flow__edge-path{stroke:${stroke};stroke-width:${width};opacity:1}` +
+      `${scope} .react-flow__edges svg:has(> :is(${byIds(ids)})){z-index:${z}!important}`);
+    css += path(affected, 'var(--color-warn)', 2, 1) + path(fault, 'var(--color-bad)', 3, 2);
+    return css;
+  }, [selectedId, highlight, keyById, drawn]);
+
+  // The page's callbacks change identity with the URL; the nodes get fixed ones that forward to the latest.
+  const latest = useRef({ onSelect, onToggleLayer });
+  latest.current = { onSelect, onToggleLayer };
+  const actions = useMemo<CanvasActions>(() => ({ onSelect: id => latest.current.onSelect(id), onToggleLayer: layer => latest.current.onToggleLayer(layer) }), []);
 
   // Shift-drag box selection. Only a box adds to the selection: a plain click on a node opens its
   // detail instead, which the page treats as leaving the box selection.
@@ -480,8 +544,9 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
   }, [selectedId]);
 
   return (
-    <CanvasContext.Provider value={context}>
+    <CanvasContext.Provider value={actions}>
       <div ref={box} className={`picus-topo relative h-full min-h-[420px] w-full ${relayout ? 'topo-moving' : ''}`}>
+        <style>{highlightCss}</style>
         <ReactFlow<FlowNode, Edge>
           nodes={flowNodes}
           edges={flowEdges}
@@ -517,7 +582,11 @@ function CanvasInner({ nodes, edges, selectedId, impact, onSelect, boxSelected, 
         </ReactFlow>
         <SearchBox nodes={nodes} onPick={onLocate} />
         <div className="absolute right-4 top-4 z-20">
-          <InfoTip icon="help" boxed align="end" label={t('canvas.help')} text={t('canvas.hint')} />
+          <Tooltip content={t('canvas.help')} side="left">
+            <button type="button" aria-label={t('canvas.help')} className="motion-fast grid size-8 place-items-center rounded-lg border border-line-strong bg-panel text-dim transition-colors hover:text-fg">
+              <CircleHelp size={16} strokeWidth={1.8} aria-hidden />
+            </button>
+          </Tooltip>
         </div>
         <ZoomButtons />
         <Legend besideMinimap={nodes.length > 40} />
@@ -530,6 +599,7 @@ const maxMatches = 8;
 
 /** Find a node by name or type and jump to it, as in OrbitPact's topology canvas. */
 function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) => void }) {
+  const { t } = useTranslation('topology');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listId = useId();
@@ -561,12 +631,13 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
   const list = shownList.current;
   return (
     <div className="absolute left-4 top-4 z-20 w-[260px]">
-      <label className="flex h-8 items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
+      <label className="motion-fast flex h-8 items-center gap-2 rounded-lg border border-line-strong bg-panel px-2.5 transition-colors focus-within:border-accent-fg">
         <Search size={14} strokeWidth={1.8} aria-hidden className="shrink-0 text-muted" />
         <span className="sr-only">{t('canvas.search')}</span>
         <input
           type="search"
           role="combobox"
+          data-topo-search=""
           aria-expanded={matches.length > 0}
           aria-controls={listId}
           aria-activedescendant={matches[active] ? `${listId}-${matches[active].id}` : undefined}
@@ -591,7 +662,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
                   aria-selected={index === active}
                   onMouseEnter={() => setActive(index)}
                   onMouseDown={event => { event.preventDefault(); pick(node); }}
-                  className={`flex cursor-pointer items-baseline justify-between gap-2 px-3 py-1.5 transition-colors ${index === active ? 'bg-panel-2' : ''}`}
+                  className={`motion-fast flex cursor-pointer items-baseline justify-between gap-2 px-3 py-1.5 transition-colors ${index === active ? 'bg-panel-2' : ''}`}
                 >
                   <span className="truncate font-mono text-xs text-fg">{node.name}</span>
                   <span className="shrink-0 text-xs text-dim">{typeName(node.kind, node.subtype)}</span>
@@ -605,17 +676,24 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
   );
 }
 
-const zoomButton = 'grid h-8 w-8 place-items-center text-base text-fg transition-colors hover:bg-panel-2';
+const zoomButton = 'motion-fast grid h-8 w-8 place-items-center text-base text-fg transition-colors hover:bg-panel-2';
 
 function ZoomButtons() {
+  const { t } = useTranslation('topology');
   const flow = useReactFlow();
   return (
     <div className="absolute bottom-4 left-4 z-10 flex flex-col overflow-hidden rounded-lg border border-line-strong bg-panel">
-      <button type="button" aria-label={t('canvas.zoomIn')} title={t('canvas.zoomIn')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomIn(viewMotion())}>+</button>
-      <button type="button" aria-label={t('canvas.zoomOut')} title={t('canvas.zoomOut')} className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomOut(viewMotion())}>−</button>
-      <button type="button" aria-label={t('canvas.fit')} title={t('canvas.fit')} className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, ...viewMotion('slow') })}>
-        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
-      </button>
+      <Tooltip content={t('canvas.zoomIn')} side="right">
+        <button type="button" aria-label={t('canvas.zoomIn')} data-topo-zoom="in" className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomIn(viewMotion())}>+</button>
+      </Tooltip>
+      <Tooltip content={t('canvas.zoomOut')} side="right">
+        <button type="button" aria-label={t('canvas.zoomOut')} data-topo-zoom="out" className={`${zoomButton} border-b border-line`} onClick={() => void flow.zoomOut(viewMotion())}>−</button>
+      </Tooltip>
+      <Tooltip content={t('canvas.fit')} side="right">
+        <button type="button" aria-label={t('canvas.fit')} data-topo-zoom="fit" className={zoomButton} onClick={() => void flow.fitView({ ...fitOptions, ...viewMotion('slow') })}>
+          <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+        </button>
+      </Tooltip>
     </div>
   );
 }
@@ -630,6 +708,7 @@ const legend = [
 ];
 
 function Legend({ besideMinimap }: { besideMinimap: boolean }) {
+  const { t } = useTranslation('topology');
   // Leaves room for the minimap in the bottom-right corner when it is shown.
   return (
     <p className={`absolute bottom-4 left-16 z-10 flex flex-wrap gap-x-4 gap-y-1 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs leading-[18px] text-muted ${besideMinimap ? 'max-w-[calc(100%-19rem)]' : 'max-w-[calc(100%-5rem)]'}`}>

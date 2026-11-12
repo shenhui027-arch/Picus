@@ -165,7 +165,7 @@ func setup(t *testing.T) *env {
 		reset()
 	})
 	for role, name := range map[string]string{"admin": adminName, "operator": operatorName, "viewer": viewerName} {
-		token, _, err := authService.Login(ctx, name, password)
+		token, _, err := authService.Login(ctx, name, password, "test")
 		if err != nil {
 			t.Fatalf("login %s: %v", name, err)
 		}

@@ -1,15 +1,14 @@
 import type { UseQueryResult } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Button, EmptyState, StatusPill } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
-import { describeSource, impactSentence, relationLabel, subtitleOf, summaryLabel, summaryValue, typeName } from './format';
-import { InfoTip } from './InfoTip';
+import { codeText, describeSource, impactSentence, relationLabel, subtitleOf, summaryValue, typeName } from './format';
 import { impactStatusClass, layerOrder, statusTone } from './labels';
-import { t } from './text';
 
 const layerChip: Record<Layer, string> = {
   application: 'bg-topo-app-bg text-topo-app-fg',
@@ -19,12 +18,13 @@ const layerChip: Record<Layer, string> = {
   network: 'bg-topo-net-bg text-topo-net-fg',
 };
 
-const linkButton = 'inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg hover:bg-panel-2';
+const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
 const heading = 'flex items-center gap-1 text-[13px] font-semibold leading-5';
 const maxImpactItems = 50;
 
 function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; onSelect: (id: number) => void }) {
+  const { t } = useTranslation('topology');
   if (impact.isPending) return <p className="text-[13px] text-muted">{t('panel.impactLoading')}</p>;
   if (!impact.data) return <p role="alert" className="text-[13px] text-bad">{t('panel.impactFailed', { message: impact.error?.message ?? '' })}</p>;
   const items = impact.data.items ?? [];
@@ -55,6 +55,7 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
 }
 
 function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: number) => void }) {
+  const { t } = useTranslation('topology');
   const relations = detail.relations ?? [];
   if (relations.length === 0) return <p className="text-[13px] text-muted">{t('panel.noRelations')}</p>;
   const groups = new Map<string, typeof relations>();
@@ -87,23 +88,29 @@ function Relations({ detail, onSelect }: { detail: NodeDetail; onSelect: (id: nu
   );
 }
 
+/** Deleting asks first, in a dialog that says what goes with the node and what may come back. */
 function DeleteNode({ id, name, onDeleted }: { id: number; name: string; onDeleted: () => void }) {
+  const { t } = useTranslation('topology');
   const remove = useDeleteNode();
-  const [confirming, setConfirming] = useState(false);
-  if (!confirming) return <Button variant="ghost" onClick={() => setConfirming(true)}>{t('panel.delete')}</Button>;
+  const [open, setOpen] = useState(false);
   return (
-    <div className="flex w-full flex-col gap-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5">
-      <p className="text-[13px] leading-5">{t('panel.deleteConfirm', { name })}</p>
-      {remove.isError && <p role="alert" className="text-[13px] text-bad-text">{remove.error.message}</p>}
-      <div className="flex gap-2">
-        <Button variant="danger" size="sm" disabled={remove.isPending} onClick={() => remove.mutate(id, { onSuccess: onDeleted })}>{t(remove.isPending ? 'panel.deleting' : 'panel.confirmDelete')}</Button>
-        <Button size="sm" disabled={remove.isPending} onClick={() => setConfirming(false)}>{t('panel.cancel')}</Button>
-      </div>
-    </div>
+    <Dialog open={open} onOpenChange={next => { if (!remove.isPending) setOpen(next); }}>
+      <Button variant="ghost" onClick={() => setOpen(true)}>{t('panel.delete')}</Button>
+      <DialogContent size="sm" title={t('panel.deleteTitle', { name })} description={t('panel.deleteConfirm')}>
+        {remove.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad">{remove.error.message}</p>}
+        <DialogFooter>
+          <Button disabled={remove.isPending} onClick={() => setOpen(false)}>{t('panel.cancel')}</Button>
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(id, { onSuccess: () => { setOpen(false); onDeleted(); } })}>
+            {t(remove.isPending ? 'panel.deleting' : 'panel.confirmDelete')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
 function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
+  const { t } = useTranslation('topology');
   const { node } = detail;
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
@@ -112,12 +119,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   return (
     <>
       <div className="flex flex-col gap-1">
-        <span className="flex flex-wrap gap-1.5 text-xs leading-5">
+        <span className="flex flex-wrap items-center gap-1.5 text-xs leading-5">
           <span className={`rounded px-1.5 font-semibold ${layerChip[node.layer]}`}>{typeName(node.kind, node.subtype)}</span>
-          <StatusPill tone={statusTone[node.status]}>{t(`status.${node.status}`)}</StatusPill>
-          {node.stale && <StatusPill tone="warn">{t('panel.stale')}</StatusPill>}
-          {node.discovered && <span className="inline-flex items-center"><StatusPill tone="info">{t('node.unmanagedBadge')}</StatusPill><InfoTip label={t('help.unmanaged')} text={t('help.unmanagedText')} /></span>}
-          {node.manual && <StatusPill tone="neutral">{t('panel.manual')}</StatusPill>}
+          <Badge tone={statusTone[node.status]}>{t(`status.${node.status}`)}</Badge>
+          {node.stale && <Badge tone="warn">{t('panel.stale')}</Badge>}
+          {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
+          {node.manual && <Badge>{t('panel.manual')}</Badge>}
         </span>
         <h2 className="break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
@@ -131,7 +138,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
             const value = summaryValue(item);
             return (
               <div key={item.key} className={`min-w-0 rounded-lg border px-2.5 py-2 ${card}`}>
-                <dt className={`text-[11px] leading-4 ${labelColor}`}>{summaryLabel(item)}</dt>
+                <dt className={`truncate text-[11px] leading-4 ${labelColor}`}>{codeText('summary', item.key)}</dt>
                 <dd className={`truncate text-sm font-semibold leading-6 tabular-nums ${item.value === null ? 'text-dim' : ''}`} title={item.value === null ? t('summary.missing') : value}>{value}</dd>
               </div>
             );
@@ -140,12 +147,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
       )}
 
       <div className={section}>
-        <h3 className={heading}>{t('panel.impact')}<InfoTip label={t('help.impact')} text={t('help.impactText')} /></h3>
+        <h3 className={heading}>{t('panel.impact')}<InfoTip side="left">{t('help.impact')}</InfoTip></h3>
         <ImpactSection impact={impact} onSelect={onSelect} />
       </div>
 
       <div className={section}>
-        <h3 className={heading}>{t('panel.relations')}<InfoTip label={t('help.relations')} text={t('help.relationsText')} /></h3>
+        <h3 className={heading}>{t('panel.relations')}<InfoTip side="left">{t('help.relations')}</InfoTip></h3>
         <Relations detail={detail} onSelect={onSelect} />
       </div>
 
@@ -162,6 +169,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
 
 /** The nodes picked with a Shift-drag box, grouped by layer; picking one opens its detail. */
 function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: (id: number) => void; onClear: () => void }) {
+  const { t } = useTranslation('topology');
   return (
     <>
       <div className="flex items-center gap-2">
@@ -191,20 +199,19 @@ function Selection({ nodes, onSelect, onClear }: { nodes: TopoNode[]; onSelect: 
 
 /** With nothing selected: how discovery is doing. */
 function Overview() {
+  const { t } = useTranslation('topology');
   const discovery = useDiscovery();
   const timezone = useTimezone();
   return (
-    <>
-      <div className="flex flex-col gap-2">
-        <h3 className={heading}>
-          <span className="flex-1">{t('panel.discovery')}</span>
-          <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>
-        </h3>
-        {discovery.isPending && <p className="text-[13px] text-muted">{t('panel.discoveryLoading')}</p>}
-        {discovery.isError && <p role="alert" className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>}
-        {discovery.data && <DiscoverySummary discovery={discovery.data} timezone={timezone} />}
-      </div>
-    </>
+    <div className="flex flex-col gap-2">
+      <h3 className={heading}>
+        <span className="flex-1">{t('panel.discovery')}</span>
+        <Link to="/settings/discovery" className="text-xs font-normal text-accent-fg hover:underline">{t('panel.configure')}</Link>
+      </h3>
+      {discovery.isPending && <p className="text-[13px] text-muted">{t('panel.discoveryLoading')}</p>}
+      {discovery.isError && <p role="alert" className="text-[13px] text-bad">{t('panel.discoveryFailed', { message: discovery.error.message })}</p>}
+      {discovery.data && <DiscoverySummary discovery={discovery.data} timezone={timezone} />}
+    </div>
   );
 }
 
@@ -220,25 +227,28 @@ interface PanelProps {
 
 /** The right-hand panel: the selected node, a box selection, or an overview. */
 export function NodePanel({ selectedId, impact, boxSelected, onClearBox, canOperate, onSelect }: PanelProps) {
+  const { t } = useTranslation('topology');
   const detail = useNodeDetail(selectedId);
   // The content fades in whenever the panel switches between overview, a node and a box selection.
   const mode = selectedId !== null ? `node-${selectedId}-${detail.data ? 'ready' : 'waiting'}` : boxSelected.length > 0 ? 'box' : 'overview';
   return (
     <aside aria-label={t('panel.label')} className="w-full shrink-0 overflow-y-auto border-t border-panel-2 bg-sidebar lg:w-[320px] lg:border-l lg:border-t-0">
       <div key={mode} className="topo-fade-in flex min-h-full flex-col gap-3.5 px-5 py-4">
-      {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
-      {selectedId === null && boxSelected.length === 0 && <Overview />}
-      {selectedId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
-      {selectedId !== null && detail.isError && !detail.data && (
-        <EmptyState
-          tone="bad"
-          title={t(detail.error instanceof ApiError && detail.error.status === 404 ? 'panel.gone' : 'panel.failed')}
-          action={<span className="flex gap-2"><Button onClick={() => void detail.refetch()}>{t('state.retry')}</Button><Button variant="ghost" onClick={() => onSelect(null)}>{t('panel.deselect')}</Button></span>}
-        >
-          {detail.error.message}
-        </EmptyState>
-      )}
-      {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} />}
+        {selectedId === null && boxSelected.length > 0 && <Selection nodes={boxSelected} onSelect={onSelect} onClear={onClearBox} />}
+        {selectedId === null && boxSelected.length === 0 && <Overview />}
+        {selectedId !== null && detail.isPending && <EmptyState title={t('panel.loading')} />}
+        {selectedId !== null && detail.isError && !detail.data && (detail.error instanceof ApiError && detail.error.status === 404 ? (
+          <EmptyState title={t('panel.gone')} action={<Button onClick={() => onSelect(null)}>{t('panel.deselect')}</Button>} />
+        ) : (
+          <EmptyState
+            tone="bad"
+            title={t('panel.failed')}
+            action={<span className="flex gap-2"><Button onClick={() => void detail.refetch()}>{t('state.retry')}</Button><Button variant="ghost" onClick={() => onSelect(null)}>{t('panel.deselect')}</Button></span>}
+          >
+            {detail.error.message}
+          </EmptyState>
+        ))}
+        {selectedId !== null && detail.data && <Detail detail={detail.data} impact={impact} canOperate={canOperate} onSelect={onSelect} />}
       </div>
     </aside>
   );

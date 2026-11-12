@@ -271,7 +271,7 @@ func (m *Module) saveProfileHandler(w http.ResponseWriter, r *http.Request, user
 			return
 		}
 		if len(list) == 0 {
-			httpapi.WriteError(w, http.StatusNotFound, "SNMP 配置不存在")
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.snmp_profile_not_found", "SNMP 配置不存在")
 			return
 		}
 		p = list[0]
@@ -292,12 +292,12 @@ func (m *Module) saveProfileHandler(w http.ResponseWriter, r *http.Request, user
 			*field = value
 		}
 	}
-	targets, message := cleanTargets(body.Targets)
-	if message == "" {
-		message = validateProfile(p, sec, body)
+	targets, problem := cleanTargets(body.Targets)
+	if problem == nil {
+		problem = validateProfile(p, sec, body)
 	}
-	if message != "" {
-		httpapi.WriteError(w, http.StatusBadRequest, message)
+	if problem != nil {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, problem.code, problem.message)
 		return
 	}
 	p.Targets = targets
@@ -324,7 +324,7 @@ func (m *Module) saveProfileHandler(w http.ResponseWriter, r *http.Request, user
 		found = found || d.ID == p.EdgeDeviceID
 	}
 	if !found {
-		httpapi.WriteError(w, http.StatusBadRequest, "请选择一台已接入的 Edge 执行扫描")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.snmp_edge_unavailable", "请选择一台已接入的 Edge 执行扫描")
 		return
 	}
 	sealed, err := m.sealSecret(sec)
@@ -336,10 +336,10 @@ func (m *Module) saveProfileHandler(w http.ResponseWriter, r *http.Request, user
 	saved, err := m.store.saveProfile(r.Context(), user.Username, p)
 	switch {
 	case errors.Is(err, errNameTaken):
-		httpapi.WriteError(w, http.StatusConflict, "已有同名的 SNMP 配置")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "topology.snmp_name_taken", "已有同名的 SNMP 配置")
 		return
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "SNMP 配置不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.snmp_profile_not_found", "SNMP 配置不存在")
 		return
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
@@ -364,7 +364,7 @@ func (m *Module) deleteProfileHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	err := m.store.deleteProfile(r.Context(), user.Username, id)
 	if errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "SNMP 配置不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.snmp_profile_not_found", "SNMP 配置不存在")
 		return
 	}
 	if err != nil {
@@ -376,28 +376,28 @@ func (m *Module) deleteProfileHandler(w http.ResponseWriter, r *http.Request, us
 
 // validateProfile checks a profile after the request was laid over the stored one; sec holds the
 // credentials it will have.
-func validateProfile(p profile, sec profileSecret, body profileRequest) string {
+func validateProfile(p profile, sec profileSecret, body profileRequest) *apiProblem {
 	switch {
 	case p.Name == "" || utf8.RuneCountInString(p.Name) > maxProfileName:
-		return fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxProfileName)
+		return &apiProblem{"topology.invalid_name", fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxProfileName)}
 	case p.EdgeDeviceID <= 0:
-		return "请选择执行扫描的 Edge"
+		return &apiProblem{"topology.snmp_edge_unavailable", "请选择执行扫描的 Edge"}
 	case p.Version != "2c" && p.Version != "3":
-		return "SNMP 版本只能是 2c 或 3"
+		return &apiProblem{"topology.snmp_version_invalid", "SNMP 版本只能是 2c 或 3"}
 	case len(body.Community) > maxCredentialSize || len(body.AuthPassword) > maxCredentialSize || len(body.PrivPassword) > maxCredentialSize ||
 		len(p.Username) > maxCredentialSize:
-		return "凭据太长"
+		return &apiProblem{"topology.snmp_credential_too_long", "凭据太长"}
 	case p.Version == "2c" && sec.Community == "":
-		return "SNMP v2c 需要填写 community"
+		return &apiProblem{"topology.snmp_community_required", "SNMP v2c 需要填写 community"}
 	case p.Version == "3" && p.Username == "":
-		return "SNMP v3 需要填写用户名"
+		return &apiProblem{"topology.snmp_username_required", "SNMP v3 需要填写用户名"}
 	}
-	return ""
+	return nil
 }
 
 // cleanTargets trims and checks the targets: each an IP, "ip:port", a host name (optionally with a
 // port) or a CIDR block no larger than a /22.
-func cleanTargets(raw []string) ([]string, string) {
+func cleanTargets(raw []string) ([]string, *apiProblem) {
 	var out []string
 	seen := map[string]bool{}
 	for _, t := range raw {
@@ -405,57 +405,62 @@ func cleanTargets(raw []string) ([]string, string) {
 		if t == "" || seen[t] {
 			continue
 		}
-		if message := checkTarget(t); message != "" {
-			return nil, message
+		if problem := checkTarget(t); problem != nil {
+			return nil, problem
 		}
 		seen[t] = true
 		out = append(out, t)
 	}
 	if len(out) == 0 || len(out) > maxTargets {
-		return nil, fmt.Sprintf("扫描目标要有 1 到 %d 条", maxTargets)
+		return nil, &apiProblem{"topology.snmp_target_count", fmt.Sprintf("扫描目标要有 1 到 %d 条", maxTargets)}
 	}
-	return out, ""
+	return out, nil
 }
 
-func checkTarget(t string) string {
+func checkTarget(t string) *apiProblem {
 	if strings.Contains(t, "/") {
 		prefix, err := netip.ParsePrefix(t)
 		if err != nil {
-			return "无法识别的网段：" + t
+			return &apiProblem{"topology.snmp_target_invalid", "无法识别的网段：" + t}
 		}
 		if prefix.Addr().BitLen()-prefix.Bits() > maxCIDRHostBits {
-			return "网段太大：" + t + "（IPv4 最大 /22）"
+			return &apiProblem{"topology.snmp_target_too_large", "网段太大：" + t + "（IPv4 最大 /22）"}
 		}
 		if !prefix.Masked().Addr().Unmap().IsPrivate() {
-			return "扫描目标只允许私网地址：" + t
+			return &apiProblem{"topology.snmp_target_not_private", "扫描目标只允许私网地址：" + t}
 		}
-		return ""
+		return nil
 	}
 	if ip, err := netip.ParseAddr(t); err == nil {
 		if !ip.Unmap().IsPrivate() {
-			return "扫描目标只允许私网地址：" + t
+			return &apiProblem{"topology.snmp_target_not_private", "扫描目标只允许私网地址：" + t}
 		}
-		return ""
+		return nil
 	}
 	host := t
 	if ap, err := netip.ParseAddrPort(t); err == nil {
 		if ap.Port() == 0 {
-			return "端口不正确：" + t
+			return &apiProblem{"topology.snmp_target_invalid", "端口不正确：" + t}
 		}
 		if !ap.Addr().Unmap().IsPrivate() {
-			return "扫描目标只允许私网地址：" + t
+			return &apiProblem{"topology.snmp_target_not_private", "扫描目标只允许私网地址：" + t}
 		}
-		return ""
+		return nil
 	}
 	if i := strings.LastIndex(t, ":"); i > 0 && !strings.Contains(t[:i], ":") {
 		port, err := strconv.Atoi(t[i+1:])
 		if err != nil || port < 1 || port > 65535 {
-			return "端口不正确：" + t
+			return &apiProblem{"topology.snmp_target_invalid", "端口不正确：" + t}
 		}
 		host = t[:i]
 	}
 	if len(host) > 253 || !hostnameRE.MatchString(host) {
-		return "无法识别的扫描目标：" + t
+		return &apiProblem{"topology.snmp_target_invalid", "无法识别的扫描目标：" + t}
 	}
-	return ""
+	return nil
+}
+
+// apiProblem is a validation failure: the error code the UI translates and the Chinese fallback text.
+type apiProblem struct {
+	code, message string
 }

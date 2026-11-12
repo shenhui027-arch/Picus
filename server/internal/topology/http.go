@@ -129,7 +129,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		for _, k := range strings.Split(raw, ",") {
 			k = strings.TrimSpace(k)
 			if !kinds[k] {
-				httpapi.WriteError(w, http.StatusBadRequest, "未知的节点类型："+k)
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_kind", "未知的节点类型："+k)
 				return
 			}
 			only[k] = true
@@ -151,7 +151,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if raw := q.Get("depth"); raw != "" {
 		d, err := strconv.Atoi(raw)
 		if err != nil || d < 1 || d > 6 {
-			httpapi.WriteError(w, http.StatusBadRequest, "depth 必须是 1 到 6 的整数")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_depth", "depth 必须是 1 到 6 的整数")
 			return
 		}
 		depth = d
@@ -186,7 +186,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	if appID != 0 {
 		if n := g.nodes[appID]; n == nil || n.kind() != string(discover.KindApplication) {
-			httpapi.WriteError(w, http.StatusNotFound, "应用不存在")
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.app_not_found", "应用不存在")
 			return
 		}
 		keep = intersect(keep, g.application(appID))
@@ -194,7 +194,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 	if focusID != 0 {
 		focusID = g.visible(focusID)
 		if g.nodes[focusID] == nil {
-			httpapi.WriteError(w, http.StatusNotFound, "节点不存在")
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在")
 			return
 		}
 		keep = intersect(keep, g.around(focusID, depth))
@@ -370,7 +370,7 @@ func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*gr
 	}
 	if g.nodes[id] == nil {
 		if _, folded := g.folded[id]; !folded {
-			httpapi.WriteError(w, http.StatusNotFound, "节点不存在，可能已被删除")
+			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
 			return nil, data, false
 		}
 		g = build(snap, m.staleAfterFor, false)
@@ -532,15 +532,15 @@ func (m *Module) createNodeHandler(w http.ResponseWriter, r *http.Request, user 
 	}
 	name := strings.TrimSpace(body.Name)
 	if !kinds[body.Kind] {
-		httpapi.WriteError(w, http.StatusBadRequest, "节点类型不正确")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_kind", "节点类型不正确")
 		return
 	}
 	if name == "" || utf8.RuneCountInString(name) > maxNodeName {
-		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNodeName))
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_name", fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNodeName))
 		return
 	}
 	if utf8.RuneCountInString(body.Subtype) > maxNodeName || utf8.RuneCountInString(body.Description) > 1000 {
-		httpapi.WriteError(w, http.StatusBadRequest, "类型说明或描述太长")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.text_too_long", "类型说明或描述太长")
 		return
 	}
 	attrs := map[string]any{}
@@ -566,7 +566,7 @@ func (m *Module) deleteNodeHandler(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	if err := m.store.deleteNode(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "节点不存在，可能已被删除")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
 		return
 	} else if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -592,19 +592,19 @@ func (m *Module) createEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 	}
 	switch {
 	case !valid:
-		httpapi.WriteError(w, http.StatusBadRequest, "关系类型不正确")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_relation_kind", "关系类型不正确")
 		return
 	case body.From <= 0 || body.To <= 0 || body.From == body.To:
-		httpapi.WriteError(w, http.StatusBadRequest, "请选择两个不同的节点")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_relation_nodes", "请选择两个不同的节点")
 		return
 	}
 	e, err := m.store.createEdge(r.Context(), user.Username, body.From, body.To, body.Relation)
 	switch {
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusBadRequest, "节点不存在，可能已被删除")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.node_not_found", "节点不存在，可能已被删除")
 		return
 	case errors.Is(err, errExists):
-		httpapi.WriteError(w, http.StatusConflict, "这条关系已经存在")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "topology.relation_exists", "这条关系已经存在")
 		return
 	case err != nil:
 		httpapi.Fail(m.log, w, r, err)
@@ -622,7 +622,7 @@ func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	if err := m.store.deleteEdge(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "关系不存在，可能已被删除")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.relation_not_found", "关系不存在，可能已被删除")
 		return
 	} else if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -695,12 +695,12 @@ func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.Us
 	m.mu.Lock()
 	if m.stopped {
 		m.mu.Unlock()
-		httpapi.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"code": "stopped"})
+		httpapi.WriteErrorCode(w, http.StatusServiceUnavailable, "topology.stopping", "服务正在停止，稍后再试")
 		return
 	}
 	if m.running {
 		m.mu.Unlock()
-		httpapi.WriteError(w, http.StatusConflict, "正在扫描，请稍候")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "topology.scan_running", "正在扫描，请稍候")
 		return
 	}
 	m.running = true
@@ -720,7 +720,7 @@ func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.Us
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.not_found", "记录不存在")
 		return 0, false
 	}
 	return id, true
@@ -732,7 +732,7 @@ func optionalID(w http.ResponseWriter, raw, what string) (int64, bool) {
 	}
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusBadRequest, what+" id 不正确")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "topology.invalid_id", what+" id 不正确")
 		return 0, false
 	}
 	return id, true

@@ -1,21 +1,23 @@
-import { formatTime } from '../devices/format';
+import { useTranslation } from 'react-i18next';
 import type { Discovery, DiscoveryRun } from './api';
-import { formatAge, noteText, runErrorText, sourceName } from './format';
-import { t } from './text';
+import { formatAge, noteText, runErrorText, siteTime, sourceName } from './format';
+
+/** Notes that only report what happened; the rest point at something to fix. */
+const quietNotes = new Set(['probe_summary', 'walk_skipped']);
 
 /** One run's outcome: when it finished and what it found, or why it failed; plus what the source noted. */
 export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: string; timezone: string | undefined }) {
+  const { t } = useTranslation('topology');
   const at = run.finished_at ?? run.started_at;
   const age = at ? formatAge(at, now) : '';
-  const title = at ? formatTime(at, timezone) : undefined;
+  const title = at ? siteTime(at, timezone) : undefined;
   const notes = run.notes ?? [];
   let outcome;
   if (!run.finished_at) outcome = <span className="text-muted" title={title}>{age ? t('discovery.runningSince', { age }) : t('discovery.running')}</span>;
   else if (run.error) {
     outcome = (
       <span>
-        <span className="font-medium text-bad">{t('discovery.failed')}</span>
-        <span className="text-muted" title={title}>{t('discovery.failedAt', { age })}</span>
+        <span className="font-medium text-bad" title={title}>{t('discovery.failed', { age })}</span>
         <span className="block break-words text-xs text-bad">{runErrorText(run.error)}</span>
       </span>
     );
@@ -23,13 +25,14 @@ export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: stri
   return (
     <span>
       {outcome}
-      {notes.map((note, index) => <span key={index} className={`block break-words text-xs ${note.code === 'probe_summary' ? 'text-dim' : 'text-warn'}`}>{noteText(note)}</span>)}
+      {notes.map((note, index) => <span key={index} className={`block break-words text-xs ${quietNotes.has(note.code) ? 'text-dim' : 'text-warn'}`}>{noteText(note)}</span>)}
     </span>
   );
 }
 
 /** Each automatic source with the last result of every scope it runs in (one Edge, one SNMP profile, ...). */
 export function DiscoveryStatus({ discovery, timezone }: { discovery: Discovery; timezone: string | undefined }) {
+  const { t } = useTranslation('topology');
   const sources = discovery.sources ?? [];
   if (sources.length === 0) return <p className="text-[13px] text-muted">{t('discovery.none')}</p>;
   return (
@@ -55,6 +58,7 @@ export function DiscoveryStatus({ discovery, timezone }: { discovery: Discovery;
 
 /** The side panel's short version: one line per source, with the failures spelled out under it. */
 export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery; timezone: string | undefined }) {
+  const { t } = useTranslation('topology');
   return (
     <ul className="flex flex-col gap-1.5 text-[13px] leading-5">
       {(discovery.sources ?? []).map(source => {
@@ -67,7 +71,7 @@ export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery
             <span className="flex items-center gap-2">
               <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
               <span className="min-w-0 flex-1 truncate">{sourceName(source.source)}</span>
-              <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? formatTime(latest, timezone) : undefined}>
+              <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? siteTime(latest, timezone) : undefined}>
                 {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : t('discovery.running')}
               </span>
             </span>

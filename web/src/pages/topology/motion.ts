@@ -1,26 +1,22 @@
 import { useEffect, useState } from 'react';
 
 /**
- * The page's motion timings live in topology.css (`--topo-motion-*`); the canvas reads the same
- * numbers here for React Flow's viewport transitions, so CSS and JS never drift apart. With the
- * system's "reduce motion" setting on, every duration is 0.
+ * The site's motion tokens (`--motion-fast / base / slow` in styles.css), read for React Flow's
+ * viewport transitions so CSS and JS use the same timings. With the system's "reduce motion"
+ * setting on, every duration is 0 and the canvas skips its relayout animation.
  */
 export type MotionSpeed = 'fast' | 'base' | 'slow';
 
 const reduceQuery = typeof window === 'undefined' ? null : window.matchMedia('(prefers-reduced-motion: reduce)');
 
-export function reducedMotion(): boolean {
-  return reduceQuery?.matches ?? false;
-}
-
 export function motionMs(speed: MotionSpeed): number {
-  if (reducedMotion()) return 0;
-  const raw = getComputedStyle(document.documentElement).getPropertyValue(speed === 'base' ? '--topo-motion' : `--topo-motion-${speed}`).trim();
+  if (reduceQuery?.matches) return 0;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue(`--motion-${speed}`).trim();
   const value = parseFloat(raw);
   return Number.isFinite(value) ? (raw.endsWith('ms') ? value : value * 1000) : 0;
 }
 
-/** Decelerating curve matching `--topo-ease`, for React Flow's zoom and pan transitions. */
+/** Decelerating curve close to `--ease-smooth`, for React Flow's zoom and pan transitions. */
 export const ease = (t: number) => 1 - (1 - t) ** 3;
 
 /** Viewport transition options at a given speed. */
