@@ -9,6 +9,8 @@ import { fetchTrace, type Span, type TraceDetail } from './tracesApi';
 // Literal class names so Tailwind can see them; services cycle through the six series colors.
 const seriesBackgrounds = ['bg-series-1', 'bg-series-2', 'bg-series-3', 'bg-series-4', 'bg-series-5', 'bg-series-6'];
 
+const maxRows = 500;
+
 interface Row {
   span: Span;
   depth: number;
@@ -101,10 +103,18 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
     return colors;
   }, [rows]);
 
+  // A trace can have tens of thousands of spans; one button row per span would freeze the page.
+  const shownRows = useMemo(() => rows.slice(0, maxRows), [rows]);
+
   const root = rows[0]?.span;
   const total = Math.max(trace.duration_ms, 1);
   const failed = trace.error_count > 0;
-  const logsQuery = root ? encodeURIComponent(`{service_name="${root.service}"}`) : '';
+  // A minute of margin on each side catches log lines written just before the first and after the last span.
+  const logsParams = new URLSearchParams({
+    q: `{service_name=~".+"} | trace_id="${trace.trace_id}"`,
+    from: String(Math.floor(trace.start / 1000) - 60),
+    to: String(Math.ceil((trace.start + trace.duration_ms) / 1000) + 60),
+  });
 
   function toggle(spanId: string) {
     setExpanded(current => {
@@ -120,18 +130,21 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-b border-panel-2 px-4 py-3">
           <h2 className="font-mono text-sm font-semibold leading-[22px]">{root?.name ?? trace.trace_id}</h2>
           <StatusPill tone={failed ? 'bad' : 'ok'}>{failed ? '出错' : '正常'}</StatusPill>
+          {trace.environment === 'demo' && <StatusPill tone="info">演示</StatusPill>}
           <span className="text-[13px] text-muted">总耗时 {formatDuration(trace.duration_ms)} · {trace.span_count} 个跨度 · {trace.service_count} 个服务</span>
           <span className="ml-auto flex items-center gap-2">
-            {root && (
-              <Link to={`/logs?q=${logsQuery}&range=3600`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium hover:bg-panel-2">
-                看这段时间的日志
-              </Link>
-            )}
+            <Link to={`/logs?${logsParams.toString()}`} className="inline-flex h-7 items-center rounded-md border border-line-strong px-2.5 text-[13px] font-medium hover:bg-panel-2">
+              看这段时间的日志
+            </Link>
             <GrafanaLink source="tempo" query={trace.trace_id} range={range} size="sm" />
           </span>
         </div>
+        {trace.partial && <p className="px-4 pt-2 text-xs text-warn">调用链不完整：Tempo 只返回了一部分跨度</p>}
 
         <div className="overflow-x-auto px-4 pb-3.5 pt-2.5">
+          {rows.length > maxRows && (
+            <p className="pb-2 text-xs text-warn">这条调用链有 {rows.length} 个跨度，只显示前 {maxRows} 个；完整内容可以在 Grafana 里看</p>
+          )}
           <div className="min-w-[640px]">
             <div className="grid grid-cols-[260px_minmax(0,1fr)] gap-x-3 text-[11px] tabular-nums text-dim" aria-hidden="true">
               <span>服务与操作</span>
@@ -141,7 +154,7 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
                 ))}
               </span>
             </div>
-            {rows.map(({ span, depth }) => {
+            {shownRows.map(({ span, depth }) => {
               const left = Math.min(100, Math.max(0, ((span.start - trace.start) / total) * 100));
               const width = Math.min(100 - left, Math.max(0.4, (span.duration_ms / total) * 100));
               const isError = span.status === 'error';
@@ -184,7 +197,7 @@ function TraceBody({ trace, range }: { trace: TraceDetail; range: TimeRange }) {
             })}
           </div>
           {failures.length > 0 && (
-            <div className="mt-2.5 rounded-lg border border-[#7f1d1d] bg-bad-soft px-3 py-2.5 text-[13px] leading-5 text-[#fca5a5]" role="note">
+            <div className="mt-2.5 rounded-lg border border-bad-line bg-bad-soft px-3 py-2.5 text-[13px] leading-5 text-bad-text" role="note">
               {failures.map(span => (
                 <p key={span.span_id}>
                   {span.service} · {span.name}：{span.status_message || '返回错误'}，耗时 {formatDuration(span.duration_ms)}

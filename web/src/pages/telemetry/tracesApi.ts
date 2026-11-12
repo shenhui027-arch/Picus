@@ -46,6 +46,10 @@ export interface TraceDetail {
   span_count: number;
   service_count: number;
   error_count: number;
+  /** True when Tempo returned only some of the spans. */
+  partial: boolean;
+  /** `deployment.environment` of the root span; "demo" marks the bundled demo load. */
+  environment: string;
   spans: Span[];
 }
 

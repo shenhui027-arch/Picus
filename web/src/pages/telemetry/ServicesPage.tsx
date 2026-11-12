@@ -1,25 +1,26 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { RefreshCw, Search } from 'lucide-react';
 import { Link } from 'react-router';
 import { Button, EmptyState, Page, PageHeader, Panel, StatusPill, type Tone } from '../../ui';
-import { formatDuration, formatNumber, formatPercent, GrafanaLink, TimeRangePicker, useTimeRange } from './common';
+import { formatDuration, formatNumber, formatPercent, GrafanaLink, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 
 const grafanaQuery = 'sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
-const refreshIntervalMs = 30_000;
+const refreshIntervalSeconds = 30;
 
 const statusLabels: Record<ServiceStatus, { label: string; tone: Tone }> = {
   ok: { label: '正常', tone: 'ok' },
   degraded: { label: '受影响', tone: 'warn' },
   down: { label: '故障', tone: 'bad' },
   idle: { label: '无流量', tone: 'neutral' },
+  unknown: { label: '数据缺失', tone: 'warn' },
   untraced: { label: '未接入调用链', tone: 'neutral' },
 };
 
 // Literal class names so Tailwind can see them.
 const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad', degraded: 'font-semibold text-warn' };
-const trendColors: Partial<Record<ServiceStatus, string>> = { down: 'stroke-bad', degraded: 'stroke-warn' };
+const trendColors: Partial<Record<ServiceStatus, string>> = { down: 'stroke-bad', degraded: 'stroke-warn', unknown: 'stroke-line-strong' };
 
 function formatRate(rps: number): string {
   return `${rps < 0.1 ? rps.toFixed(2) : formatNumber(rps, 1)} 次/秒`;
@@ -46,20 +47,35 @@ function Sparkline({ service }: { service: ServiceSummary }) {
   );
 }
 
+// Only the non-ok dependency states are ever listed; literal class names so Tailwind can see them.
+const dependencyNotes: Partial<Record<ServiceDependency['status'], { label: string; className: string }>> = {
+  down: { label: '故障', className: 'text-bad' },
+  degraded: { label: '受影响', className: 'text-warn' },
+  unknown: { label: '未知', className: 'text-dim' },
+  idle: { label: '无流量', className: 'text-dim' },
+};
+const maxListedDependencies = 3;
+
 function Dependencies({ service }: { service: ServiceSummary }) {
   if (service.status === 'untraced') return <span className="text-dim">未知</span>;
   const all = service.dependencies;
   if (all.length === 0) return <span className="text-dim">无下游</span>;
-  const abnormal = all.filter((dependency: ServiceDependency) => dependency.status === 'down' || dependency.status === 'degraded');
   const title = all.map(dependency => dependency.name).join('、');
-  if (abnormal.length === 0) return <span className="text-muted" title={title}>全部正常（{all.length} 个）</span>;
+  // Problems first, then the ones we simply know nothing about.
+  const rank = (dependency: ServiceDependency) => (dependency.status === 'down' ? 0 : dependency.status === 'degraded' ? 1 : 2);
+  const listed = all.filter(dependency => dependency.status !== 'ok').sort((a, b) => rank(a) - rank(b));
+  if (listed.length === 0) return <span className="text-muted" title={title}>全部正常（{all.length} 个）</span>;
   return (
     <span className="flex flex-col" title={title}>
-      {abnormal.map(dependency => (
-        <span key={dependency.name} className={dependency.status === 'down' ? 'text-bad' : 'text-warn'}>
-          {dependency.name} {statusLabels[dependency.status].label}
-        </span>
-      ))}
+      {listed.slice(0, maxListedDependencies).map(dependency => {
+        const note = dependencyNotes[dependency.status];
+        return (
+          <span key={dependency.name} className={note?.className}>
+            {dependency.name} {note?.label}
+          </span>
+        );
+      })}
+      {listed.length > maxListedDependencies && <span className="text-dim">等 {listed.length - maxListedDependencies} 个</span>}
     </span>
   );
 }
@@ -75,10 +91,7 @@ export function ServicesPage() {
   const [search, setSearch] = useState('');
   const [namespace, setNamespace] = useState('');
 
-  useEffect(() => {
-    const timer = window.setInterval(refresh, refreshIntervalMs);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+  useAutoRefresh(refresh, refreshIntervalSeconds);
 
   // Keeping the previous rows while a refresh is in flight stops the table flashing every 30 seconds.
   const services = useQuery({ queryKey: ['telemetry', 'services', range.start, range.end], queryFn: () => fetchServices(range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
@@ -92,7 +105,9 @@ export function ServicesPage() {
 
   const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
   const untraced = count('untraced');
+  const unknown = count('unknown');
   const down = count('down');
+  const notes = [untraced > 0 && `${untraced} 个未接入调用链`, unknown > 0 && `${unknown} 个数据缺失`].filter(Boolean);
 
   return (
     <Page>
@@ -129,7 +144,7 @@ export function ServicesPage() {
             <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
               <span className="text-xs text-muted">服务</span>
               <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums">{data.total}</p>
-              {untraced > 0 && <p className="text-xs text-dim">其中 {untraced} 个未接入调用链</p>}
+              {notes.length > 0 && <p className="text-xs text-dim">其中 {notes.join('，')}</p>}
             </div>
             <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
               <span className="text-xs text-muted">正常</span>
@@ -139,8 +154,8 @@ export function ServicesPage() {
               <span className="text-xs text-muted">受影响</span>
               <p className="mt-0.5 text-xl font-semibold leading-7 tabular-nums text-warn">{count('degraded')}</p>
             </div>
-            <div className={down > 0 ? 'rounded-[10px] border border-[#7f1d1d] bg-bad-soft px-3.5 py-3' : 'rounded-[10px] border border-line bg-panel px-3.5 py-3'}>
-              <span className={`text-xs ${down > 0 ? 'text-[#fca5a5]' : 'text-muted'}`}>故障</span>
+            <div className={down > 0 ? 'rounded-[10px] border border-bad-line bg-bad-soft px-3.5 py-3' : 'rounded-[10px] border border-line bg-panel px-3.5 py-3'}>
+              <span className={`text-xs ${down > 0 ? 'text-bad-text' : 'text-muted'}`}>故障</span>
               <p className={`mt-0.5 text-xl font-semibold leading-7 tabular-nums ${down > 0 ? 'text-bad' : ''}`}>{down}</p>
             </div>
           </div>
@@ -158,7 +173,7 @@ export function ServicesPage() {
                   type="button"
                   aria-pressed={active}
                   onClick={() => setNamespace(name)}
-                  className={`h-8 rounded-full border px-3 text-[13px] font-medium ${active ? 'border-accent bg-accent-soft text-[#c4b5fd]' : 'border-line-strong text-muted hover:bg-panel'}`}
+                  className={`h-8 rounded-full border px-3 text-[13px] font-medium ${active ? 'border-accent bg-accent-soft text-accent-text' : 'border-line-strong text-muted hover:bg-panel'}`}
                 >
                   {name || '全部'}
                 </button>
@@ -200,15 +215,14 @@ export function ServicesPage() {
                   return (
                     <tr key={`${service.namespace}/${service.name}`} className="border-t border-panel-2 align-top">
                       <td className="px-4 py-2.5">
-                        {service.source === 'traces' || service.source === 'scrape' ? (
-                          service.status === 'untraced' ? (
-                            <span className="block font-mono text-[13px] font-medium">{service.name}</span>
+                        <div className="flex items-center gap-1.5">
+                          {(service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
+                            <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="font-mono text-[13px] font-medium text-fg hover:text-accent-fg">{service.name}</Link>
                           ) : (
-                            <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="block font-mono text-[13px] font-medium text-fg hover:text-accent-fg">{service.name}</Link>
-                          )
-                        ) : (
-                          <span className="block font-mono text-[13px] font-medium">{service.name}</span>
-                        )}
+                            <span className="font-mono text-[13px] font-medium">{service.name}</span>
+                          )}
+                          {service.environment === 'demo' && <StatusPill tone="info">演示</StatusPill>}
+                        </div>
                         <span className="text-xs text-muted">
                           {service.namespace}
                           {service.namespace && service.source !== 'traces' && ' · '}

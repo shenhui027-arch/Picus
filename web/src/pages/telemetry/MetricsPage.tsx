@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, FilterBox, PageHeader } from '../../ui';
-import { GrafanaLink, TimeRangePicker, useTimeRange, type TimeRange } from './common';
+import { GrafanaLink, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
@@ -57,7 +57,7 @@ function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: str
     body = <p role="status" className="flex items-center px-4 text-[13px] text-dim" style={{ height: chartHeight + 52 }}>正在加载</p>;
   } else if (!hasPoints) {
     body = (
-      <EmptyState title="这段时间没有数据">对应的采集可能还没有上报，请确认采集已经配置，或者放宽时间范围。</EmptyState>
+      <EmptyState title="这段时间没有数据">主机指标采集默认关闭：用 deploy/compose.hostmetrics.yaml 启用后这里会有数据；被管主机的指标将由 Edge 上报。</EmptyState>
     );
   } else {
     body = <TimeSeriesChart title={panel.title} series={series} unit={panel.unit} range={range} height={chartHeight} />;
@@ -82,11 +82,7 @@ export function MetricsPage() {
   const [refreshSeconds, setRefreshSeconds] = useState(60);
   const [host, setHost] = useState('');
 
-  useEffect(() => {
-    if (refreshSeconds === 0) return;
-    const timer = window.setInterval(refresh, refreshSeconds * 1000);
-    return () => window.clearInterval(timer);
-  }, [refreshSeconds, refresh]);
+  useAutoRefresh(refresh, refreshSeconds);
 
   const panels = useQuery({ queryKey: ['telemetry', 'metrics', 'panels'], queryFn: fetchPanels, staleTime: 30_000, retry: false });
   const hosts = useQuery({

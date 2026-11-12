@@ -1,21 +1,24 @@
 import { api } from '../../lib/api';
 import { queryString, type TimeRange } from './common';
 
-export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'untraced';
+/** `unknown` = the trace metrics stopped updating, so the numbers cannot be trusted. */
+export type ServiceStatus = 'ok' | 'degraded' | 'down' | 'idle' | 'unknown' | 'untraced';
 
 export interface ServiceDependency {
   name: string;
-  status: ServiceStatus;
+  status: 'ok' | 'degraded' | 'down' | 'idle' | 'unknown';
 }
 
 export interface ServiceSummary {
   name: string;
   namespace: string;
+  /** `deployment.environment`; "demo" marks data from the bundled demo load. */
+  environment: string;
   source: 'traces' | 'scrape' | 'logs';
   status: ServiceStatus;
   /** One sentence on why the status is what it is; empty when ok. */
   reason: string;
-  /** Null when the service sends no traces. */
+  /** Null when the service sends no traces, and also for a traced one whose data is missing or idle. */
   rps: number | null;
   error_rate: number | null;
   p99_seconds: number | null;

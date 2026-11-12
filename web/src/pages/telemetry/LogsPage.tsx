@@ -18,6 +18,14 @@ function initialSeconds(param: string | null): number {
   return rangePresets.some(preset => preset.seconds === seconds) ? seconds : 60 * 60;
 }
 
+/** An absolute window from `?from=&to=` (Unix seconds); anything but two integers with from < to is ignored. */
+function fixedRange(from: string | null, to: string | null): TimeRange | undefined {
+  if (!from || !to || !/^\d+$/.test(from) || !/^\d+$/.test(to)) return undefined;
+  const start = Number(from);
+  const end = Number(to);
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start < end ? { start, end } : undefined;
+}
+
 const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level === 'warn' || level === 'warning' ? 'warn' : 'neutral');
 
 interface Bucket {
@@ -151,7 +159,10 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
       >
         <td className="whitespace-nowrap py-1.5 pl-5 pr-2 text-muted" title={formatTime(line.time, timeZone, 'date')}>{formatTime(line.time, timeZone, 'millis')}</td>
         <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
-        <td className="whitespace-nowrap px-2 py-1.5 text-muted">{line.service || '—'}</td>
+        <td className="whitespace-nowrap px-2 py-1.5 text-muted">
+          {line.service || '—'}
+          {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">演示</StatusPill></span>}
+        </td>
         <td className="py-1.5 pl-2 pr-7 [overflow-wrap:anywhere]">{line.line}</td>
       </tr>
       {expanded && (
@@ -229,17 +240,22 @@ function LogTable({ query, range }: { query: string; range: TimeRange }) {
 export function LogsPage() {
   const [params, setParams] = useSearchParams();
   const applied = params.get('q') ?? defaultQuery;
-  const { range, seconds, setSeconds, refresh } = useTimeRange(initialSeconds(params.get('range')));
+  const fromParam = params.get('from');
+  const toParam = params.get('to');
+  const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
+  const { range, seconds, setSeconds, refresh } = useTimeRange(initialSeconds(params.get('range')), fixed);
   const [draft, setDraft] = useState(applied);
 
   // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);
 
+  // Running a query keeps an absolute window (that is what the user arrived with); otherwise it re-anchors the preset to now.
   const run = (query: string) => {
-    setParams({ q: query, range: String(seconds) });
+    setParams(fixed ? { q: query, from: String(fixed.start), to: String(fixed.end) } : { q: query, range: String(seconds) });
     refresh();
   };
 
+  // Picking any preset leaves the absolute window: drop from/to and remember the preset instead.
   const changeRange = (value: number) => {
     setSeconds(value);
     setParams({ q: applied, range: String(value) }, { replace: true });
@@ -256,7 +272,7 @@ export function LogsPage() {
             <h1 className="text-xl font-semibold leading-7">日志</h1>
             <p className="mt-0.5 text-[13px] leading-5 text-muted">按服务、主机和关键词查日志。</p>
           </div>
-          <TimeRangePicker seconds={seconds} onChange={changeRange} />
+          <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
           <GrafanaLink source="loki" query={applied} range={range} />
         </div>
         <form

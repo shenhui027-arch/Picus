@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -24,7 +24,7 @@ export const rangePresets = [
  * The page's time range: a preset length ending at the moment of the last refresh. The end only
  * moves on `refresh()`, so query keys built from `range` stay stable between refreshes.
  */
-export function useTimeRange(initialSeconds = 60 * 60) {
+export function useTimeRange(initialSeconds = 60 * 60, fixed?: TimeRange) {
   const [seconds, setSecondsState] = useState(initialSeconds);
   const [end, setEnd] = useState(() => Math.floor(Date.now() / 1000));
   const refresh = useCallback(() => setEnd(Math.floor(Date.now() / 1000)), []);
@@ -32,8 +32,43 @@ export function useTimeRange(initialSeconds = 60 * 60) {
     setSecondsState(value);
     setEnd(Math.floor(Date.now() / 1000));
   }, []);
-  const range = useMemo<TimeRange>(() => ({ start: end - seconds, end }), [seconds, end]);
+  // A fixed window (a link from a trace, say) wins over the preset until the caller drops it;
+  // depending on its numbers rather than the object keeps the range stable across renders.
+  const fixedStart = fixed?.start;
+  const fixedEnd = fixed?.end;
+  const range = useMemo<TimeRange>(
+    () => (fixedStart !== undefined && fixedEnd !== undefined ? { start: fixedStart, end: fixedEnd } : { start: end - seconds, end }),
+    [seconds, end, fixedStart, fixedEnd],
+  );
   return { range, seconds, setSeconds, refresh };
+}
+
+/**
+ * Calls `refresh` every `seconds` (0 = never). Ticks while the tab is hidden are skipped so a
+ * forgotten tab does not keep querying Prometheus, and coming back to a tab that missed a cycle
+ * refreshes at once instead of showing stale data until the next tick.
+ */
+export function useAutoRefresh(refresh: () => void, seconds: number) {
+  useEffect(() => {
+    if (seconds <= 0) return;
+    const period = seconds * 1000;
+    let last = Date.now();
+    const run = () => {
+      last = Date.now();
+      refresh();
+    };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') run();
+    }, period);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - last > period) run();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [refresh, seconds]);
 }
 
 /** `start=…&end=…` plus any other parameters, ready to append after `?`. Empty values are left out. */
@@ -50,10 +85,23 @@ export function queryString(range: TimeRange | null, extra: Record<string, strin
 }
 
 /** The 时间 box of a filter bar. */
-export function TimeRangePicker({ seconds, onChange }: { seconds: number; onChange: (seconds: number) => void }) {
+export function TimeRangePicker({ seconds, onChange, fixed }: { seconds: number; onChange: (seconds: number) => void; fixed?: TimeRange }) {
+  const timeZone = useSiteTimezone();
   return (
     <FilterBox label="时间">
-      <select aria-label="时间范围" value={seconds} onChange={event => onChange(Number(event.target.value))} className="cursor-pointer bg-transparent text-fg outline-none">
+      <select
+        aria-label="时间范围"
+        value={fixed ? 'fixed' : seconds}
+        onChange={event => {
+          if (event.target.value !== 'fixed') onChange(Number(event.target.value));
+        }}
+        className="cursor-pointer bg-transparent text-fg outline-none"
+      >
+        {fixed && (
+          <option value="fixed" className="bg-panel">
+            {formatTime(fixed.start * 1000, timeZone, 'date')} – {formatTime(fixed.end * 1000, timeZone, 'date')}
+          </option>
+        )}
         {rangePresets.map(preset => (
           <option key={preset.seconds} value={preset.seconds} className="bg-panel">{preset.label}</option>
         ))}

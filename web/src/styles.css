@@ -22,6 +22,12 @@
   --color-warn: #fbbf24;
   --color-bad: #f87171;
   --color-bad-soft: #2a1215;
+  /* Border on a `bad-soft` background (failure cards and notes). */
+  --color-bad-line: #7f1d1d;
+  /* Text on a `bad-soft` background; `bad` itself is too saturated for small text there. */
+  --color-bad-text: #fca5a5;
+  /* Text on an `accent-soft` background (the selected filter chip). */
+  --color-accent-text: #c4b5fd;
   --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
 }
