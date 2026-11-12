@@ -199,8 +199,8 @@ func (r *run) loop(l *loop) outcome {
 			out.text = lastText
 			return out
 		}
-		// A turn that asked for tools after a limit was reached gets one more turn to wrap up.
-		// All tools stay described; the model must call the final tool when present, or answer in text.
+		// After a limit is reached, wrap up with only the final tool when present, or answer in text.
+		// If no valid final is submitted, allow one more turn with the same constraints.
 		wrapUp := ""
 		switch {
 		case turns >= l.maxTurns || r.turns >= r.limits.MaxSteps:
@@ -215,6 +215,7 @@ func (r *run) loop(l *loop) outcome {
 			system = joinPrompt(system, wrapUpNote(wrapUp, l.final))
 			toolChoice = llm.ToolChoiceNone
 			if l.final != nil {
+				specs = []llm.ToolSpec{finalSpec(l.final)}
 				toolChoice = l.final.Name
 			}
 		} else if l.parent == nil && (r.toolCalls*4 >= r.limits.MaxToolCalls*3 || r.turns*4 >= r.limits.MaxSteps*3) {
@@ -236,14 +237,53 @@ func (r *run) loop(l *loop) outcome {
 
 		if wrapUp != "" {
 			out := outcome{status: StatusLimit, stop: wrapUp, text: lastText}
-			for _, call := range calls {
-				if l.final != nil && call.Name == l.final.Name {
-					if _, final := r.callFinal(l, call); final != nil {
-						out.final = final
-					}
-					break
-				}
+			if l.final == nil {
+				return out
 			}
+			checkFinal := func(calls []llm.ToolCall) ([]llm.Message, json.RawMessage, bool) {
+				var replies []llm.Message
+				called := false
+				for _, call := range calls {
+					if call.Name == l.final.Name {
+						called = true
+						reply, final := r.callFinal(l, call)
+						if final != nil {
+							return nil, final, true
+						}
+						replies = append(replies, reply)
+					} else {
+						replies = append(replies, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID,
+							Text: fmt.Sprintf("收尾阶段只能调用 %s 提交结论，这个调用没有执行。", l.final.Name), IsError: true})
+					}
+				}
+				return replies, nil, called
+			}
+			replies, final, called := checkFinal(calls)
+			if final != nil {
+				out.final = final
+				return out
+			}
+			if len(calls) > 0 {
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls})
+				l.messages = append(l.messages, replies...)
+			} else if strings.TrimSpace(resp.Text) != "" {
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text})
+			}
+			if !called {
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
+			}
+			resp, retryOut, ok := r.modelTurn(l, system, specs, toolChoice)
+			if !ok {
+				if retryOut.text == "" {
+					retryOut.text = lastText
+				}
+				return retryOut
+			}
+			if resp.Text != "" {
+				lastText = resp.Text
+			}
+			out.text = lastText
+			_, out.final, _ = checkFinal(withIDs(resp.ToolCalls, r.turns))
 			return out
 		}
 
