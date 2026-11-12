@@ -39,9 +39,9 @@ function ImpactSection({ impact, onSelect }: { impact: UseQueryResult<Impact>; o
               <li key={item.node.id} className="flex justify-between gap-2 py-[5px]">
                 <span className="min-w-0">
                   <button type="button" onClick={() => onSelect(item.node.id)} className="break-all text-left font-mono text-xs text-fg hover:underline">{item.node.name}</button>
-                  {' '}<span className="text-dim">{item.hops > 1 && previous ? t('panel.via', { name: previous }) : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct')}</span>
-                  {item.redundant && <span className="ml-1.5 text-xs text-muted">{t('panel.redundant')}</span>}
-                  {item.stale && <span className="ml-1.5 text-xs text-warn">{t('panel.viaStale')}</span>}
+                  {' '}<span className="whitespace-nowrap text-dim">{item.hops > 1 && previous ? t('panel.via', { name: previous }) : t(item.via === 'connects' ? 'panel.directLink' : item.via === 'runs_on' ? 'panel.directRunsOn' : 'panel.direct')}</span>
+                  {item.redundant && <span className="ml-1.5 whitespace-nowrap text-xs text-muted">{t('panel.redundant')}</span>}
+                  {item.stale && <span className="ml-1.5 whitespace-nowrap text-xs text-warn">{t('panel.viaStale')}</span>}
                 </span>
                 <span className={`shrink-0 ${impactStatusClass[item.node.status]}`}>{t(`impactStatus.${item.node.status}`)}</span>
               </li>

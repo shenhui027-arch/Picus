@@ -38,5 +38,26 @@
     "password.current": "目前密碼",
     "account.info.title": "帳號資訊",
     "account.password.effect": "修改後，這個帳號在其他瀏覽器和裝置上的登入會失效"
+  },
+  "topology": {
+    "settings.add": "新增 SNMP 設定",
+    "settings.adminOnly": "只有管理員可以檢視和修改 SNMP 設定",
+    "settings.loading": "正在讀取 SNMP 設定",
+    "settings.failed": "SNMP 設定讀取失敗",
+    "settings.emptyTitle": "還沒有 SNMP 設定",
+    "settings.formNew": "新增 SNMP 設定",
+    "settings.formEdit": "編輯 SNMP 設定：{{name}}",
+    "settings.about": "拓撲由呼叫鏈、Edge 和 SNMP 自動發現。交換機、路由器裝不了 Edge，在這裡設定 SNMP 後由指定的 Edge 去輪詢。",
+    "settings.deleteTitle": "刪除 SNMP 設定「{{name}}」？",
+    "state.emptySnmpLink": "設定 SNMP",
+    "state.emptyHelp": "服務接入呼叫鏈、主機裝上 Edge、交換機設定 SNMP 後，節點會自動出現。",
+    "page.newNode": "新增節點",
+    "newNode.title": "新增節點",
+    "source.manual": "手動新增",
+    "panel.manual": "手動新增",
+    "aliasType.hostname": "主機名稱",
+    "note.probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
+    "note.probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
+    "table.addresses": "位址表"
   }
 }

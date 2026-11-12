@@ -2,6 +2,7 @@ package topology
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -79,25 +80,88 @@ func (a *applier) resolve(id int64) int64 {
 }
 
 func (a *applier) run(ctx context.Context) error {
-	source := string(a.obs.Source)
-	for _, n := range ownersFirst(a.obs.Nodes) {
-		id, err := a.node(ctx, n)
+	var roots, owned []discover.Node
+	for _, n := range a.obs.Nodes {
+		switch {
+		case n.Owner != "":
+			owned = append(owned, n)
+		case !isMachine(n.Kind):
+			roots = append(roots, n)
+		}
+	}
+	if err := a.keyedBatch(ctx, roots); err != nil {
+		return err
+	}
+	for _, n := range a.obs.Nodes {
+		if n.Owner != "" || !isMachine(n.Kind) {
+			continue
+		}
+		id, err := a.machine(ctx, n)
 		if err != nil {
 			return fmt.Errorf("node %s %q: %w", n.Kind, n.Ref, err)
 		}
 		a.refs[n.Ref] = id
+	}
+	for len(owned) > 0 {
+		var layer, pending []discover.Node
+		for _, n := range owned {
+			if _, ok := a.refs[n.Owner]; ok {
+				layer = append(layer, n)
+			} else {
+				pending = append(pending, n)
+			}
+		}
+		if len(layer) == 0 {
+			break
+		}
+		if err := a.keyedBatch(ctx, layer); err != nil {
+			return err
+		}
+		owned = pending
+	}
+
+	source := string(a.obs.Source)
+	nodeIDs := make([]int64, 0, len(a.refs))
+	weak := make([]bool, 0, len(a.refs))
+	nodeIndex := map[int64]int{}
+	for _, n := range a.obs.Nodes {
+		id, ok := a.refs[n.Ref]
+		if !ok {
+			continue
+		}
+		id = a.resolve(id)
+		if i, ok := nodeIndex[id]; ok {
+			weak[i] = weak[i] && n.Weak
+			continue
+		}
+		nodeIndex[id] = len(nodeIDs)
+		nodeIDs = append(nodeIDs, id)
+		weak = append(weak, n.Weak)
+	}
+	if len(nodeIDs) > 0 {
 		if _, err := a.tx.Exec(ctx,
-			`INSERT INTO topology_node_sources (node_id, source, weak) VALUES ($1, $2, $3)
+			`INSERT INTO topology_node_sources (node_id, source, weak)
+			 SELECT t.node_id, $3, t.weak FROM unnest($1::bigint[], $2::bool[]) AS t(node_id, weak)
 			 ON CONFLICT (node_id, source) DO UPDATE SET last_seen_at = now(), weak = topology_node_sources.weak AND EXCLUDED.weak`,
-			id, source, n.Weak); err != nil {
-			return fmt.Errorf("record source of node %d: %w", id, err)
+			nodeIDs, weak, source); err != nil {
+			return fmt.Errorf("record node sources: %w", err)
 		}
 	}
+
+	type edgeKey struct {
+		from, to int64
+		relation discover.Relation
+	}
+	edgeIndex := map[edgeKey]int{}
+	var fromIDs, toIDs []int64
+	var relations, details []string
 	for _, e := range a.obs.Edges {
 		fromID, toID := a.resolve(a.refs[e.From]), a.resolve(a.refs[e.To])
 		if fromID == toID {
 			continue // two ends this observation proved to be one machine
 		}
+		// Several sightings may resolve to one edge, but each still counts in the result.
+		a.edges++
 		detail := make(map[string]any, len(e.Detail)+1)
 		for k, v := range e.Detail {
 			detail[k] = v
@@ -105,70 +169,135 @@ func (a *applier) run(ctx context.Context) error {
 		if _, ok := detail["reporter"]; !ok && a.obs.Reporter != "" {
 			detail["reporter"] = a.obs.Reporter
 		}
-		if _, err := a.tx.Exec(ctx,
-			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail) VALUES ($1, $2, $3, $4, $5)
-			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now()`,
-			fromID, toID, string(e.Relation), source, detail); err != nil {
+		encoded, err := json.Marshal(detail)
+		if err != nil {
 			return fmt.Errorf("upsert edge %d -> %d: %w", fromID, toID, err)
 		}
-		a.edges++
+		key := edgeKey{fromID, toID, e.Relation}
+		if i, ok := edgeIndex[key]; ok {
+			details[i] = string(encoded)
+			continue
+		}
+		edgeIndex[key] = len(fromIDs)
+		fromIDs = append(fromIDs, fromID)
+		toIDs = append(toIDs, toID)
+		relations = append(relations, string(e.Relation))
+		details = append(details, string(encoded))
 	}
-	return nil
-}
-
-// ownersFirst orders nodes so that every owner is resolved before the nodes it owns.
-func ownersFirst(nodes []discover.Node) []discover.Node {
-	done := map[string]bool{}
-	out := make([]discover.Node, 0, len(nodes))
-	for progress := true; progress; {
-		progress = false
-		for _, n := range nodes {
-			if done[n.Ref] || (n.Owner != "" && !done[n.Owner]) {
-				continue
-			}
-			done[n.Ref] = true
-			out = append(out, n)
-			progress = true
+	if len(fromIDs) > 0 {
+		if _, err := a.tx.Exec(ctx,
+			`INSERT INTO topology_edges (from_id, to_id, relation, source, detail)
+			 SELECT t.from_id, t.to_id, t.relation, $5, t.detail::jsonb
+			   FROM unnest($1::bigint[], $2::bigint[], $3::text[], $4::text[]) AS t(from_id, to_id, relation, detail)
+			 ON CONFLICT (from_id, to_id, relation, source) DO UPDATE SET detail = EXCLUDED.detail, last_seen_at = now()`,
+			fromIDs, toIDs, relations, details, source); err != nil {
+			return fmt.Errorf("upsert edges: %w", err)
 		}
 	}
-	return out
+	return nil
 }
 
 func isMachine(kind discover.Kind) bool {
 	return kind == discover.KindHost || kind == discover.KindNetworkDevice
 }
 
-func (a *applier) node(ctx context.Context, n discover.Node) (int64, error) {
-	switch {
-	case n.Owner != "":
-		owner := a.resolve(a.refs[n.Owner])
-		return a.keyed(ctx, n, &owner)
-	case isMachine(n.Kind):
-		return a.machine(ctx, n)
-	default:
-		return a.keyed(ctx, n, nil)
+func (a *applier) keyedBatch(ctx context.Context, nodes []discover.Node) error {
+	if len(nodes) == 0 {
+		return nil
 	}
-}
+	type nodeKey struct {
+		owner int64
+		kind  discover.Kind
+		key   string
+	}
+	index := map[nodeKey]int{}
+	var unique []discover.Node
+	// One statement cannot affect the same stored identity twice; firsthand evidence wins.
+	for _, n := range nodes {
+		key := nodeKey{a.resolve(a.refs[n.Owner]), n.Kind, n.Key}
+		if i, ok := index[key]; ok {
+			if unique[i].Weak && !n.Weak {
+				unique[i] = n
+			}
+			continue
+		}
+		index[key] = len(unique)
+		unique = append(unique, n)
+	}
 
-// keyed resolves a node identified by (owner, kind, key), creating it when it is new.
-func (a *applier) keyed(ctx context.Context, n discover.Node, owner *int64) (int64, error) {
-	var id int64
-	err := a.tx.QueryRow(ctx,
-		`SELECT id FROM topology_nodes WHERE kind = $1 AND key = $2 AND owner_id IS NOT DISTINCT FROM $3`,
-		string(n.Kind), n.Key, owner).Scan(&id)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return a.insert(ctx, n, n.Key, owner)
+	owners := make([]int64, 0, len(unique))
+	kinds := make([]string, 0, len(unique))
+	keys := make([]string, 0, len(unique))
+	names := make([]string, 0, len(unique))
+	attrs := make([]string, 0, len(unique))
+	weak := make([]bool, 0, len(unique))
+	insertNames := make([]string, 0, len(unique))
+	for _, n := range unique {
+		facts := attrsOf(n)
+		if n.Weak && isMachine(n.Kind) {
+			facts[discover.AttrDiscovered] = true
+		}
+		encoded, err := json.Marshal(facts)
+		if err != nil {
+			return fmt.Errorf("node %s %q: %w", n.Kind, n.Ref, err)
+		}
+		name := n.Name
+		if name == "" && len(n.Aliases) > 0 {
+			name = n.Aliases[0].Value
+		}
+		if name == "" {
+			name = n.Key
+		}
+		owners = append(owners, a.resolve(a.refs[n.Owner]))
+		kinds = append(kinds, string(n.Kind))
+		keys = append(keys, n.Key)
+		names = append(names, n.Name)
+		attrs = append(attrs, string(encoded))
+		weak = append(weak, n.Weak)
+		insertNames = append(insertNames, name)
 	}
+
+	conflict := `(kind, key) WHERE owner_id IS NULL`
+	ownerMatch := ""
+	if nodes[0].Owner != "" {
+		conflict = `(owner_id, kind, key) WHERE owner_id IS NOT NULL`
+		ownerMatch = ` AND i.owner_id = EXCLUDED.owner_id`
+	}
+	// Keep the observed name separate: insert fallbacks must not rename an existing node.
+	// The input also carries weak evidence, which EXCLUDED cannot hold without a table column.
+	query := `WITH input AS (
+		     SELECT * FROM unnest($1::bigint[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bool[], $7::text[])
+		       AS t(owner_id, kind, key, name, attrs, weak, insert_name)
+		 )
+		 INSERT INTO topology_nodes (kind, key, owner_id, name, attrs)
+		 SELECT kind, key, NULLIF(owner_id, 0), insert_name, attrs::jsonb FROM input WHERE true
+		 ON CONFLICT ` + conflict + ` DO UPDATE SET (name, attrs, updated_at) = (
+		     SELECT CASE WHEN i.weak THEN topology_nodes.name ELSE COALESCE(NULLIF(i.name, ''), topology_nodes.name) END,
+		            CASE WHEN i.weak THEN topology_nodes.attrs ELSE topology_nodes.attrs || EXCLUDED.attrs END,
+		            CASE WHEN i.weak THEN topology_nodes.updated_at ELSE now() END
+		       FROM input i WHERE i.kind = EXCLUDED.kind AND i.key = EXCLUDED.key` + ownerMatch + `
+		 ) RETURNING id, COALESCE(owner_id, 0), kind, key`
+	rows, err := a.tx.Query(ctx, query, owners, kinds, keys, names, attrs, weak, insertNames)
 	if err != nil {
-		return 0, err
+		return fmt.Errorf("upsert nodes: %w", err)
 	}
-	if n.Weak {
-		return id, nil
+	defer rows.Close()
+	ids := map[nodeKey]int64{}
+	for rows.Next() {
+		var id int64
+		var key nodeKey
+		if err := rows.Scan(&id, &key.owner, &key.kind, &key.key); err != nil {
+			return err
+		}
+		ids[key] = id
 	}
-	_, err = a.tx.Exec(ctx,
-		`UPDATE topology_nodes SET name = COALESCE(NULLIF($2, ''), name), attrs = attrs || $3, updated_at = now() WHERE id = $1`,
-		id, n.Name, attrsOf(n))
-	return id, err
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, n := range nodes {
+		a.refs[n.Ref] = ids[nodeKey{a.resolve(a.refs[n.Owner]), n.Kind, n.Key}]
+	}
+	return nil
 }
 
 func (a *applier) insert(ctx context.Context, n discover.Node, key string, owner *int64) (int64, error) {
@@ -256,6 +385,15 @@ func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]mach
 	if err != nil {
 		return nil, err
 	}
+	// Sources are written after all nodes, but later machines must see earlier SNMP evidence.
+	snmp := map[int64]bool{}
+	if a.obs.Source == discover.SourceSNMP {
+		for _, n := range a.obs.Nodes {
+			if id, ok := a.refs[n.Ref]; ok && !n.Weak {
+				snmp[a.resolve(id)] = true
+			}
+		}
+	}
 	out := map[int64]machine{}
 	for rows.Next() {
 		var m machine
@@ -263,6 +401,7 @@ func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]mach
 			rows.Close()
 			return nil, err
 		}
+		m.snmp = m.snmp || snmp[m.id]
 		out[m.id] = m
 	}
 	return out, rows.Err()
