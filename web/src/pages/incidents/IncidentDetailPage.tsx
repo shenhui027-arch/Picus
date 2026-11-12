@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, StatusPill, type Tone } from '../../ui';
+import { ReportPanel } from '../investigate/ReportPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { assigneeName, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatAgo, formatTime, useTimezone } from './time';
@@ -117,9 +118,7 @@ export function IncidentDetailPage() {
       </header>
 
       <div className="flex flex-col gap-4 px-7 pb-7 pt-5">
-        <Panel title="根因报告">
-          <p className="px-4 py-3.5 text-[13px] leading-5 text-muted">AI 调查尚未实现。以后这里会显示带依据的根因候选，由人确认后才算结论。</p>
-        </Panel>
+        <ReportPanel incidentId={incident.id} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>时间线 <span className="font-normal text-dim">· {timeline.length} 条</span></>} className="min-w-0 flex-[999_1_520px]">
             <ul className="text-[13px] leading-5">

@@ -1,0 +1,501 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+// Server is a server as the API shows it: credentials are reduced to a flag.
+type Server struct {
+	ID             int64      `json:"id"`
+	Name           string     `json:"name"`
+	Transport      string     `json:"transport"`
+	URL            string     `json:"url"`
+	Command        string     `json:"command"`
+	Args           []string   `json:"args"`
+	HasCredentials bool       `json:"has_credentials"`
+	Enabled        bool       `json:"enabled"`
+	Status         string     `json:"status"`
+	LastError      string     `json:"last_error"`
+	LastCheckedAt  *time.Time `json:"last_checked_at"`
+	ToolCount      int        `json:"tool_count"`
+	LastCalledAt   *time.Time `json:"last_called_at"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// Tool is a tool of an external server as the API shows it.
+type Tool struct {
+	ID           int64      `json:"id"`
+	ServerID     int64      `json:"server_id"`
+	Name         string     `json:"name"`
+	Description  string     `json:"description"`
+	Kind         string     `json:"kind"`
+	KindSource   string     `json:"kind_source"`
+	Enabled      bool       `json:"enabled"`
+	LastCalledAt *time.Time `json:"last_called_at"`
+}
+
+const (
+	maxNameRunes  = 60
+	maxEntries    = 20
+	maxValueBytes = 4096
+	maxArgs       = 32
+)
+
+var (
+	tokenChars = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+	envName    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	// Headers the transport sets itself; a saved value would break the protocol.
+	reservedHeaders = map[string]bool{"host": true, "content-length": true, "content-type": true, "accept": true,
+		"transfer-encoding": true, "connection": true, "mcp-session-id": true, "mcp-protocol-version": true}
+	errNameTaken = errors.New("name taken")
+)
+
+// Register adds the admin routes and the public MCP endpoint.
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/mcp/servers", "viewer", m.listServers)
+	r.Handle("POST /api/v1/mcp/servers", "admin", m.createServer)
+	r.Handle("PUT /api/v1/mcp/servers/{id}", "admin", m.updateServer)
+	r.Handle("DELETE /api/v1/mcp/servers/{id}", "admin", m.deleteServer)
+	r.Handle("POST /api/v1/mcp/servers/{id}/connect", "admin", m.connectServer)
+	r.Handle("GET /api/v1/mcp/servers/{id}/tools", "viewer", m.listTools)
+	r.Handle("PUT /api/v1/mcp/servers/{id}/tools/{toolID}", "admin", m.updateTool)
+	r.Handle("GET /api/v1/mcp/endpoint", "viewer", m.endpoint)
+	r.Handle("GET /api/v1/mcp/tokens", "admin", m.listTokens)
+	r.Handle("POST /api/v1/mcp/tokens", "admin", m.createToken)
+	r.Handle("DELETE /api/v1/mcp/tokens/{id}", "admin", m.deleteToken)
+	m.registerEndpoint(r)
+}
+
+func fail(w http.ResponseWriter, status int, code, message string) {
+	httpapi.WriteJSON(w, status, map[string]string{"error": message, "code": code})
+}
+
+func pathID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(name), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return 0, false
+	}
+	return id, true
+}
+
+// stateOf shows a stdio server as unusable while the deployment switch is off.
+func (m *Module) stateOf(s *Server) {
+	if s.Transport == "stdio" && !m.opts.AllowStdio {
+		s.Status, s.LastError = "failed", stdioOffMessage
+	}
+}
+
+const serverColumns = `s.id, s.name, s.transport, s.url, s.command, s.args, s.has_credentials, s.enabled, s.status, s.last_error,
+	s.last_checked_at, (SELECT count(*) FROM mcp_tools t WHERE t.server_id = s.id), s.last_called_at, s.created_at, s.updated_at`
+
+func scanServer(row pgx.Row) (Server, error) {
+	var s Server
+	err := row.Scan(&s.ID, &s.Name, &s.Transport, &s.URL, &s.Command, &s.Args, &s.HasCredentials, &s.Enabled, &s.Status,
+		&s.LastError, &s.LastCheckedAt, &s.ToolCount, &s.LastCalledAt, &s.CreatedAt, &s.UpdatedAt)
+	if s.Args == nil {
+		s.Args = []string{}
+	}
+	return s, err
+}
+
+func (m *Module) server(ctx context.Context, id int64) (Server, error) {
+	s, err := scanServer(m.pool.QueryRow(ctx, `SELECT `+serverColumns+` FROM mcp_servers s WHERE s.id = $1`, id))
+	m.stateOf(&s)
+	return s, err
+}
+
+func (m *Module) listServers(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	rows, err := m.pool.Query(r.Context(), `SELECT `+serverColumns+` FROM mcp_servers s ORDER BY s.id`)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Server, error) { return scanServer(row) })
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	for i := range items {
+		m.stateOf(&items[i])
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "stdio_allowed": m.opts.AllowStdio})
+}
+
+type serverRequest struct {
+	Name             string             `json:"name"`
+	Transport        string             `json:"transport"`
+	URL              string             `json:"url"`
+	Command          string             `json:"command"`
+	Args             []string           `json:"args"`
+	Headers          *map[string]string `json:"headers"`
+	Env              *map[string]string `json:"env"`
+	ClearCredentials bool               `json:"clear_credentials"`
+	Enabled          *bool              `json:"enabled"`
+}
+
+// check validates a request once, here; it reports the problem to the caller and says whether the request is fine.
+func (m *Module) check(w http.ResponseWriter, b *serverRequest) bool {
+	b.Name = strings.TrimSpace(b.Name)
+	if n := utf8.RuneCountInString(b.Name); n < 1 || n > maxNameRunes {
+		fail(w, http.StatusBadRequest, "invalid_name", "名称不能为空，且不超过 60 个字")
+		return false
+	}
+	switch b.Transport {
+	case "http":
+		u, err := url.Parse(b.URL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(b.URL) > 2048 {
+			fail(w, http.StatusBadRequest, "invalid_url", "地址必须是 http 或 https 的完整地址")
+			return false
+		}
+		if u.User != nil {
+			fail(w, http.StatusBadRequest, "invalid_url", "地址里不要带用户名和密码，请把令牌填在请求头里")
+			return false
+		}
+		b.Command, b.Args = "", nil
+	case "stdio":
+		if !m.opts.AllowStdio {
+			fail(w, http.StatusConflict, "stdio_disabled", stdioOffMessage)
+			return false
+		}
+		if strings.TrimSpace(b.Command) == "" || len(b.Command) > 1024 {
+			fail(w, http.StatusBadRequest, "invalid_command", "请填写要启动的命令")
+			return false
+		}
+		if len(b.Args) > maxArgs {
+			fail(w, http.StatusBadRequest, "invalid_args", "命令参数最多 32 个")
+			return false
+		}
+		b.URL = ""
+	default:
+		fail(w, http.StatusBadRequest, "invalid_transport", "接入方式必须是 http 或 stdio")
+		return false
+	}
+	if b.Args == nil {
+		b.Args = []string{}
+	}
+	for _, group := range []struct {
+		values *map[string]string
+		name   *regexp.Regexp
+		label  string
+	}{{b.Headers, tokenChars, "请求头"}, {b.Env, envName, "环境变量"}} {
+		if group.values == nil {
+			continue
+		}
+		if len(*group.values) > maxEntries {
+			fail(w, http.StatusBadRequest, "invalid_credentials", group.label+"最多 20 个")
+			return false
+		}
+		for k, v := range *group.values {
+			valid := group.name.MatchString(k) && v != "" && len(v) <= maxValueBytes && !strings.ContainsAny(v, "\x00\r\n")
+			if group.label == "请求头" && reservedHeaders[strings.ToLower(k)] {
+				valid = false
+			}
+			if !valid {
+				fail(w, http.StatusBadRequest, "invalid_credentials", fmt.Sprintf("%s的名称或值不合规：%q（值不能为空、不超过 4096 字节、不含换行）", group.label, k))
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (m *Module) createServer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var b serverRequest
+	if !httpapi.ReadJSON(w, r, &b) || !m.check(w, &b) {
+		return
+	}
+	var creds credentials
+	if b.Transport == "http" && b.Headers != nil {
+		creds.Headers = *b.Headers
+	}
+	if b.Transport == "stdio" && b.Env != nil {
+		creds.Env = *b.Env
+	}
+	sealed, has, err := m.seal(creds)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	tx, err := m.pool.Begin(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var id int64
+	err = tx.QueryRow(r.Context(),
+		`INSERT INTO mcp_servers (name, transport, url, command, args, credentials, has_credentials, enabled)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8::boolean, TRUE)) RETURNING id`,
+		b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled).Scan(&id)
+	err = nameTaken(err)
+	if err == nil {
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.create", fmt.Sprintf("mcp_server:%d", id))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	m.write(w, r, http.StatusCreated, id, err)
+}
+
+func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var b serverRequest
+	if !httpapi.ReadJSON(w, r, &b) || !m.check(w, &b) {
+		return
+	}
+	tx, err := m.pool.Begin(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var sealed []byte
+	err = tx.QueryRow(r.Context(), `SELECT credentials FROM mcp_servers WHERE id = $1 FOR UPDATE`, id).Scan(&sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	var creds credentials
+	if sealed != nil && !b.ClearCredentials {
+		plain, openErr := m.box.Open(secretPurpose, sealed)
+		if openErr == nil {
+			openErr = json.Unmarshal(plain, &creds)
+		}
+		if openErr != nil && (b.Headers == nil && b.Env == nil) {
+			fail(w, http.StatusBadRequest, "credentials_lost", "保存的凭据用当前主密钥解不开，请重新填写")
+			return
+		}
+	}
+	// Omitted means keep; the credentials of the other transport do not apply any more.
+	if b.Transport == "http" {
+		creds.Env = nil
+		if b.Headers != nil {
+			creds.Headers = *b.Headers
+		}
+	} else {
+		creds.Headers = nil
+		if b.Env != nil {
+			creds.Env = *b.Env
+		}
+	}
+	sealed, has, err := m.seal(creds)
+	if err == nil {
+		_, err = tx.Exec(r.Context(),
+			`UPDATE mcp_servers SET name = $2, transport = $3, url = $4, command = $5, args = $6, credentials = $7, has_credentials = $8,
+			        enabled = COALESCE($9::boolean, enabled), status = 'unknown', last_error = '', last_checked_at = NULL, updated_at = now()
+			  WHERE id = $1`, id, b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled)
+		err = nameTaken(err)
+	}
+	if err == nil {
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.update", fmt.Sprintf("mcp_server:%d", id))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err == nil {
+		m.closeServer(id) // the next call connects with the new settings
+	}
+	m.write(w, r, http.StatusOK, id, err)
+}
+
+func (m *Module) deleteServer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	tx, err := m.pool.Begin(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	tag, err := tx.Exec(r.Context(), `DELETE FROM mcp_servers WHERE id = $1`, id)
+	if err == nil && tag.RowsAffected() == 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return
+	}
+	if err == nil {
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.delete", fmt.Sprintf("mcp_server:%d", id))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	m.closeServer(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) connectServer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	s, err := m.server(r.Context(), id)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+		return
+	case s.Transport == "stdio" && !m.opts.AllowStdio:
+		fail(w, http.StatusConflict, "stdio_disabled", stdioOffMessage)
+		return
+	case !s.Enabled:
+		fail(w, http.StatusConflict, "disabled", "服务已停用，请先启用再连接")
+		return
+	}
+	m.write(w, r, http.StatusOK, id, m.connect(r.Context(), user.Username, id))
+}
+
+// write answers with the stored server, or for err.
+func (m *Module) write(w http.ResponseWriter, r *http.Request, status int, id int64, err error) {
+	switch {
+	case errors.Is(err, errNameTaken):
+		fail(w, http.StatusConflict, "name_taken", "已有同名的 MCP 服务")
+		return
+	case errors.Is(err, errServerGone):
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	s, err := m.server(r.Context(), id)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, status, s)
+}
+
+func (m *Module) seal(c credentials) (sealed []byte, has bool, err error) {
+	if len(c.Headers) == 0 && len(c.Env) == 0 {
+		return nil, false, nil
+	}
+	plain, err := json.Marshal(c)
+	if err != nil {
+		return nil, false, err
+	}
+	sealed, err = m.box.Seal(secretPurpose, plain)
+	return sealed, true, err
+}
+
+func nameTaken(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return errNameTaken
+	}
+	return err
+}
+
+func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	rows, err := m.pool.Query(r.Context(),
+		`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at
+		   FROM mcp_tools WHERE server_id = $1 ORDER BY id`, id)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Tool])
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.User) {
+	serverID, ok := pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	toolID, ok := pathID(w, r, "toolID")
+	if !ok {
+		return
+	}
+	var b struct {
+		Enabled *bool  `json:"enabled"`
+		Kind    string `json:"kind"`
+	}
+	if !httpapi.ReadJSON(w, r, &b) {
+		return
+	}
+	if b.Kind != "" && b.Kind != "read" && b.Kind != "write" {
+		fail(w, http.StatusBadRequest, "invalid_kind", "kind 必须是 read 或 write")
+		return
+	}
+	tx, err := m.pool.Begin(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	defer tx.Rollback(r.Context())
+	var oldKind string
+	err = tx.QueryRow(r.Context(), `SELECT kind FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind)
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return
+	}
+	newKind := oldKind
+	if b.Kind != "" {
+		newKind = b.Kind
+	}
+	if err == nil {
+		// A changed kind is the administrator's decision and survives every refresh.
+		_, err = tx.Exec(r.Context(),
+			`UPDATE mcp_tools SET enabled = COALESCE($2::boolean, enabled), kind = $3,
+			        kind_source = CASE WHEN $3 <> $4 THEN 'manual' ELSE kind_source END WHERE id = $1`, toolID, b.Enabled, newKind, oldKind)
+	}
+	if err == nil {
+		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.tool.update", fmt.Sprintf("mcp_tool:%d kind:%s->%s", toolID, oldKind, newKind))
+	}
+	if err == nil {
+		err = tx.Commit(r.Context())
+	}
+	var t Tool
+	if err == nil {
+		var rows pgx.Rows
+		if rows, err = m.pool.Query(r.Context(),
+			`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at FROM mcp_tools WHERE id = $1`, toolID); err == nil {
+			t, err = pgx.CollectOneRow(rows, pgx.RowToStructByPos[Tool])
+		}
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, t)
+}

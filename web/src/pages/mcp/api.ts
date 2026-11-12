@@ -1,0 +1,116 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+
+export type Transport = 'http' | 'stdio';
+export type ServerStatus = 'unknown' | 'connected' | 'failed';
+export type ToolKind = 'read' | 'write';
+export type KindSource = 'default' | 'annotation' | 'manual';
+
+/** An external MCP service as the server shows it; credentials are never part of it. */
+export interface McpServer {
+  id: number;
+  name: string;
+  transport: Transport;
+  url: string;
+  command: string;
+  args: string[];
+  has_credentials: boolean;
+  enabled: boolean;
+  status: ServerStatus;
+  last_error: string;
+  last_checked_at: string | null;
+  tool_count: number;
+  last_called_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface McpServerList {
+  items: McpServer[];
+  total: number;
+  stdio_allowed: boolean;
+}
+
+export interface McpTool {
+  id: number;
+  server_id: number;
+  name: string;
+  description: string;
+  kind: ToolKind;
+  kind_source: KindSource;
+  enabled: boolean;
+  last_called_at: string | null;
+}
+
+export interface ServerInput {
+  name: string;
+  transport: Transport;
+  url: string;
+  command: string;
+  args: string[];
+  /** Omitted on an edit keeps the stored credentials; a map replaces all of them. */
+  headers?: Record<string, string>;
+  env?: Record<string, string>;
+  clear_credentials?: boolean;
+  enabled: boolean;
+}
+
+export interface Endpoint {
+  url: string;
+  tools: { name: string; description: string }[];
+}
+
+export interface AccessToken {
+  id: number;
+  name: string;
+  created_by_name?: string;
+  created_by?: string;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export interface NewAccessToken extends AccessToken {
+  /** The plaintext, returned once at creation. */
+  token: string;
+}
+
+export function useServers() {
+  return useQuery({ queryKey: ['mcp', 'servers'], queryFn: () => api<McpServerList>('/mcp/servers'), retry: false });
+}
+
+export function useServerTools(serverID: number | null) {
+  return useQuery({
+    queryKey: ['mcp', 'tools', serverID],
+    queryFn: () => api<{ items: McpTool[]; total: number }>(`/mcp/servers/${serverID}/tools`),
+    enabled: serverID !== null,
+    retry: false,
+  });
+}
+
+export function useEndpoint() {
+  return useQuery({ queryKey: ['mcp', 'endpoint'], queryFn: () => api<Endpoint>('/mcp/endpoint'), retry: false });
+}
+
+export function useTokens(enabled: boolean) {
+  return useQuery({
+    queryKey: ['mcp', 'tokens'],
+    queryFn: () => api<{ items: AccessToken[]; total: number }>('/mcp/tokens'),
+    enabled,
+    retry: false,
+  });
+}
+
+/** A mutation on the mcp module; on success everything under it is refetched. */
+function useMcpMutation<Input, Output>(request: (input: Input) => Promise<Output>) {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: request, onSuccess: () => client.invalidateQueries({ queryKey: ['mcp'] }) });
+}
+
+export const useCreateServer = () => useMcpMutation((input: ServerInput) => api<McpServer>('/mcp/servers', { method: 'POST', body: input }));
+export const useUpdateServer = (id: number) => useMcpMutation((input: ServerInput) => api<McpServer>(`/mcp/servers/${id}`, { method: 'PUT', body: input }));
+export const useDeleteServer = (id: number) => useMcpMutation(() => api<void>(`/mcp/servers/${id}`, { method: 'DELETE' }));
+export const useConnectServer = () => useMcpMutation((id: number) => api<McpServer>(`/mcp/servers/${id}/connect`, { method: 'POST', body: {} }));
+export const useUpdateTool = (serverID: number, toolID: number) =>
+  useMcpMutation((input: { enabled: boolean; kind: ToolKind }) => api<McpTool>(`/mcp/servers/${serverID}/tools/${toolID}`, { method: 'PUT', body: input }));
+export const useCreateToken = () => useMcpMutation((name: string) => api<NewAccessToken>('/mcp/tokens', { method: 'POST', body: { name } }));
+export const useDeleteToken = (id: number) => useMcpMutation(() => api<void>(`/mcp/tokens/${id}`, { method: 'DELETE' }));

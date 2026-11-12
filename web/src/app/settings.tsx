@@ -13,6 +13,7 @@ export interface SettingsSection {
  */
 export const settingsSections: SettingsSection[] = [
   { path: 'models', label: '模型', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
+  { path: 'investigation', label: '自动调查', component: lazy(() => import('../pages/investigate/AutoSection').then(module => ({ default: module.AutoSection }))) },
   { path: 'edge', label: 'Edge 代理', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
   { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
   { path: 'channels', label: '通知渠道', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },

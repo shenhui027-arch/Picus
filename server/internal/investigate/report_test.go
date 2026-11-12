@@ -1,0 +1,145 @@
+package investigate
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/agent"
+)
+
+var runSteps = []agent.Step{
+	{ID: 10, Kind: agent.StepModel, Status: agent.StepOK},
+	{ID: 11, Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: "E1", Summary: "CPU 98%"},
+	{ID: 12, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepError},
+	{ID: 13, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E2"},
+}
+
+func args(over map[string]any) json.RawMessage {
+	base := map[string]any{
+		"conclusion": "root_cause", "root_cause": "内存耗尽", "object": "api",
+		"window_start": "2026-11-13T10:00:00+08:00", "window_end": "2026-11-13T10:30:00+08:00",
+		"evidence": []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E1", "finding": "持续 10 分钟"}},
+		"gaps":     []string{}, "actions": []map[string]string{{"kind": "approval", "title": "重启 api", "command": "kubectl rollout restart"}},
+	}
+	for k, v := range over {
+		if v == nil {
+			delete(base, k)
+		} else {
+			base[k] = v
+		}
+	}
+	raw, _ := json.Marshal(base)
+	return raw
+}
+
+func evidence(n int, ref, finding string) []map[string]string {
+	out := make([]map[string]string, n)
+	for i := range out {
+		out[i] = map[string]string{"ref": ref, "finding": finding}
+	}
+	return out
+}
+
+func TestCheck(t *testing.T) {
+	failed := []agent.Step{{ID: 1, Kind: agent.StepTool, Status: agent.StepError}}
+	cases := []struct {
+		name  string
+		args  json.RawMessage
+		steps []agent.Step
+		want  string // "" = passes
+	}{
+		{"valid root cause, one ref cited twice", args(nil), runSteps, ""},
+		{"inconclusive without evidence", args(map[string]any{"conclusion": "inconclusive", "root_cause": "", "evidence": []any{}}), nil, ""},
+		{"empty window", args(map[string]any{"window_start": "", "window_end": ""}), runSteps, ""},
+		{"unknown field", args(map[string]any{"confidence": 0.9}), runSteps, "参数不符合要求"},
+		{"not JSON object fields", json.RawMessage(`{"conclusion": 1}`), runSteps, "参数不符合要求"},
+		{"trailing content", json.RawMessage(string(args(nil)) + `{}`), runSteps, "多余的内容"},
+		{"bad conclusion", args(map[string]any{"conclusion": "maybe"}), runSteps, "conclusion 只能是"},
+		{"root cause empty", args(map[string]any{"root_cause": " "}), runSteps, "root_cause 不能为空"},
+		{"root cause without evidence", args(map[string]any{"evidence": []any{}}), runSteps, "至少要有一条依据"},
+		{"unknown ref lists the usable ones", args(map[string]any{"evidence": evidence(1, "E3", "x")}), runSteps, "可用的引用号：E1、E2"},
+		{"failed call is not citable", args(map[string]any{"evidence": evidence(1, "", "x")}), runSteps, "可用的引用号：E1、E2"},
+		{"no successful call yet", args(nil), failed, "还没有任何成功的工具调用"},
+		{"inconclusive evidence is checked too", args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E7", "x")}), runSteps, "可用的引用号"},
+		{"empty finding", args(map[string]any{"evidence": evidence(1, "E1", " ")}), runSteps, "finding 为空"},
+		{"window not RFC3339", args(map[string]any{"window_start": "2026-11-13 10:00"}), runSteps, "window_start 不是 RFC3339"},
+		{"window without zone", args(map[string]any{"window_end": "2026-11-13T10:00:00"}), runSteps, "window_end 不是 RFC3339"},
+		{"window reversed", args(map[string]any{"window_start": "2026-11-13T11:00:00+08:00"}), runSteps, "晚于"},
+		{"bad action kind", args(map[string]any{"actions": []map[string]string{{"kind": "execute", "title": "x"}}}), runSteps, "kind 只能是"},
+		{"empty action title", args(map[string]any{"actions": []map[string]string{{"kind": "ticket", "title": ""}}}), runSteps, "title 为空"},
+		{"too much evidence", args(map[string]any{"evidence": evidence(maxEvidence+1, "E1", "x")}), runSteps, "依据最多"},
+		{"too many gaps", args(map[string]any{"gaps": make([]string, maxGaps+1)}), runSteps, "gaps 最多"},
+		{"too many actions", args(map[string]any{"actions": func() []map[string]string {
+			a := make([]map[string]string, maxActions+1)
+			for i := range a {
+				a[i] = map[string]string{"kind": "readonly", "title": "x"}
+			}
+			return a
+		}()}), runSteps, "建议操作最多"},
+		{"finding too long", args(map[string]any{"evidence": evidence(1, "E1", strings.Repeat("长", maxFinding+1))}), runSteps, "请精简"},
+		{"root cause too long", args(map[string]any{"root_cause": strings.Repeat("长", maxRootCause+1)}), runSteps, "请精简"},
+	}
+	for _, c := range cases {
+		err := check(c.args, c.steps)
+		switch {
+		case c.want == "" && err != nil:
+			t.Errorf("%s: unexpected %v", c.name, err)
+		case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+			t.Errorf("%s: got %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+func TestSettle(t *testing.T) {
+	collectedRefs := []string{"E1", "E2"}
+	cases := []struct {
+		name      string
+		res       agent.Result
+		status    string
+		rootCause string
+		evidence  []string
+		reason    string
+		gap       string
+	}{
+		{"root cause", agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, StatusPending, "内存耗尽", []string{"E1", "E1"}, "", ""},
+		{"root cause in the wrap-up turn", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps, Final: args(nil)},
+			StatusPending, "内存耗尽", []string{"E1", "E1"}, "", gapAfterLimit},
+		{"inconclusive drops its root cause", agent.Result{Status: agent.StatusCompleted, Final: args(map[string]any{"conclusion": "inconclusive"})},
+			StatusInconclusive, "", []string{"E1", "E1"}, "证据不足", ""},
+		{"no submission", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer, Text: "根因是内存"},
+			StatusInconclusive, "", collectedRefs, "没有按要求提交", ""},
+		{"tool call limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxToolCalls}, StatusInconclusive, "", collectedRefs, "工具调用次数上限", ""},
+		{"time limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, StatusInconclusive, "", collectedRefs, "总时长上限", ""},
+		{"cut off", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, StatusInconclusive, "", collectedRefs, "截断", ""},
+		{"model failed", agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "连不上模型服务"}, StatusFailed, "", collectedRefs, "连不上模型服务", ""},
+		{"server stopped", agent.Result{Status: agent.StatusCancelled}, StatusFailed, "", collectedRefs, "服务停止", ""},
+	}
+	for _, c := range cases {
+		out := settle(c.res, runSteps)
+		var got []string
+		for _, e := range out.evidence {
+			got = append(got, e.Ref)
+		}
+		if out.status != c.status || out.rootCause != c.rootCause || strings.Join(got, ",") != strings.Join(c.evidence, ",") || !strings.Contains(out.reason, c.reason) {
+			t.Errorf("%s: %+v", c.name, out)
+		}
+		if c.gap != "" && (len(out.gaps) == 0 || out.gaps[len(out.gaps)-1] != c.gap) {
+			t.Errorf("%s: gaps %v", c.name, out.gaps)
+		}
+	}
+
+	// Evidence collected by the system points at the real steps and never leaves a finding empty.
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps}, runSteps)
+	if e := out.evidence; e[0] != (Evidence{Ref: "E1", StepID: 11, Tool: "query_promql", Finding: "CPU 98%"}) ||
+		e[1] != (Evidence{Ref: "E2", StepID: 13, Tool: "query_logql", Finding: noSummary}) {
+		t.Fatalf("collected = %+v", e)
+	}
+	// Submitted evidence gets the step and tool of the call it cites; the window is parsed.
+	out = settle(agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, runSteps)
+	if out.evidence[0].StepID != 11 || out.evidence[0].Tool != "query_promql" || out.windowStart == nil ||
+		!out.windowStart.Equal(time.Date(2026, 11, 13, 2, 0, 0, 0, time.UTC)) || len(out.actions) != 1 {
+		t.Fatalf("submitted = %+v", out)
+	}
+}

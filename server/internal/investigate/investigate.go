@@ -1,0 +1,345 @@
+// Package investigate investigates incidents with the agent and keeps the root cause reports.
+//
+// A report is only ever a candidate: the model has to submit its conclusion through submit_report,
+// every piece of evidence it cites must be a real successful tool call of the run, and a person
+// confirms or rejects it. A run that ends any other way (no submission, a limit, a failure) leaves
+// a report that shows no root cause, only the evidence the system itself saw.
+package investigate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/llm"
+)
+
+// Models is the part of llm.Service this package uses.
+type Models interface {
+	Default(ctx context.Context, purpose string) (llm.Client, llm.Model, error)
+	HasDefault(ctx context.Context, db llm.Querier, purpose string) (bool, error)
+}
+
+// Runner is the part of agent.Engine this package uses.
+type Runner interface {
+	Run(ctx context.Context, req agent.Request) (agent.Result, error)
+	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
+}
+
+// investigator is who an investigation acts for: a viewer, so its tools can only read.
+var investigator = auth.User{Username: "picus-investigator", DisplayName: "事件调查员", Role: "viewer"}
+
+const saveTimeout = 10 * time.Second
+
+// Module serves /api/v1/investigations and runs the investigations.
+type Module struct {
+	pool    *pgxpool.Pool
+	models  Models
+	runner  Runner
+	toolbox agent.Toolbox
+	api     http.Handler
+	queue   *jobs.Queue
+	log     *slog.Logger
+	limits  agent.Limits
+	loc     *time.Location
+	booted  time.Time
+
+	mu      sync.Mutex
+	running int // investigations running in this process; the deployment is a single process
+}
+
+// New registers the investigation job, so it must run before the queue starts. api is an
+// httpapi.ReadOnly handler that serves the incidents module.
+func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, api http.Handler, queue *jobs.Queue, log *slog.Logger) *Module {
+	m := &Module{
+		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
+		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(),
+	}
+	addWorker(queue, m)
+	return m
+}
+
+// SetLocation sets the time zone in which the incident's times are written for the model (the
+// site's time zone). Call it before the queue starts.
+func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// Watch starts an investigation, when the settings allow it, for every new incident. Call it
+// before the queue starts.
+func (m *Module) Watch(incidentService *incidents.Service) {
+	incidentService.OnChange(m.onChange)
+}
+
+// onChange runs inside the transaction that opened the incident: it only writes a row and queues a job.
+func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
+	if change.Kind != incidents.ChangeCreated {
+		return nil
+	}
+	inc := change.Incident
+	settings, err := loadSettings(ctx, tx)
+	if err != nil {
+		return err
+	}
+	n := newReport{incidentID: inc.ID, trigger: "auto", status: StatusSkipped}
+	switch {
+	case !settings.Enabled:
+		n.reasonCode, n.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
+	case !slices.Contains(settings.Severities, inc.Severity):
+		n.reasonCode, n.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", inc.Severity)
+	default:
+		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
+		if err != nil {
+			return err
+		}
+		if ok {
+			n.status = StatusQueued
+		} else {
+			n.reasonCode, n.reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
+		}
+	}
+	report, err := insertReport(ctx, tx, n)
+	if err != nil {
+		return err
+	}
+	if report.Status == StatusQueued {
+		return enqueueTx(ctx, m.queue, tx, report.ID)
+	}
+	return nil
+}
+
+// MarkInterrupted is called once at startup, after the queue started: reports that were being
+// investigated when the server last stopped are failed (nothing runs them any more), and every
+// report still queued is queued again, since its job may have been dropped while it waited for a
+// free slot. A duplicate job does nothing: only one job can claim a report.
+func (m *Module) MarkInterrupted(ctx context.Context) error {
+	rows, err := m.pool.Query(ctx,
+		`UPDATE investigation_reports
+		    SET status = 'failed', reason_code = 'interrupted', reason = '服务重启中断，可重新分析', finished_at = now()
+		  WHERE status = 'investigating' AND started_at < $1 RETURNING id, run_id`, m.booted)
+	if err != nil {
+		return fmt.Errorf("fail interrupted investigations: %w", err)
+	}
+	type interrupted struct {
+		ID    int64
+		RunID *int64
+	}
+	failed, err := pgx.CollectRows(rows, pgx.RowToStructByPos[interrupted])
+	if err != nil {
+		return fmt.Errorf("fail interrupted investigations: %w", err)
+	}
+	for _, r := range failed {
+		if r.RunID == nil {
+			continue
+		}
+		steps, err := m.runner.Steps(ctx, *r.RunID)
+		if err != nil {
+			return err
+		}
+		evidence, _ := json.Marshal(collected(steps))
+		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2 WHERE id = $1`, r.ID, string(evidence)); err != nil {
+			return fmt.Errorf("keep evidence of interrupted investigation %d: %w", r.ID, err)
+		}
+	}
+
+	rows, err = m.pool.Query(ctx, `SELECT id FROM investigation_reports WHERE status = 'queued' ORDER BY id`)
+	if err != nil {
+		return fmt.Errorf("list queued investigations: %w", err)
+	}
+	queued, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("list queued investigations: %w", err)
+	}
+	for _, id := range queued {
+		if err := enqueue(ctx, m.queue, id); err != nil {
+			return fmt.Errorf("queue investigation %d: %w", id, err)
+		}
+	}
+	return nil
+}
+
+// work carries out the job of one report. A job that finds every slot taken leaves its report
+// queued and ends: when a running investigation ends it queues the oldest waiting report again.
+func (m *Module) work(ctx context.Context, reportID int64) {
+	if !m.acquire(ctx) {
+		return
+	}
+	incidentID, ok, err := claim(ctx, m.pool, reportID)
+	if err != nil || !ok {
+		if err != nil {
+			m.log.Error("claim investigation", "report", reportID, "error", err)
+		}
+		m.release()
+		return
+	}
+	m.investigate(ctx, reportID, incidentID)
+	m.release()
+	m.queueNext(ctx)
+}
+
+func (m *Module) acquire(ctx context.Context) bool {
+	settings, err := loadSettings(ctx, m.pool)
+	if err != nil {
+		m.log.Error("read investigation settings", "error", err)
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.running >= settings.MaxConcurrent {
+		return false
+	}
+	m.running++
+	return true
+}
+
+func (m *Module) release() {
+	m.mu.Lock()
+	m.running--
+	m.mu.Unlock()
+}
+
+func (m *Module) queueNext(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	defer cancel()
+	var id int64
+	err := m.pool.QueryRow(ctx, `SELECT id FROM investigation_reports WHERE status = 'queued' ORDER BY id LIMIT 1`).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err == nil {
+		err = enqueue(ctx, m.queue, id)
+	}
+	if err != nil {
+		m.log.Error("queue next investigation", "error", err)
+	}
+}
+
+// investigate runs one claimed report to its end and records the outcome, whatever happens.
+func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
+	started := time.Now()
+	var f finished
+	defer func() {
+		if f.runID == nil {
+			f.durationMS = time.Since(started).Milliseconds()
+		}
+		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+		defer cancel()
+		if err := saveFinished(saveCtx, m.pool, reportID, f); err != nil {
+			m.log.Error("record investigation outcome", "report", reportID, "error", err)
+		}
+	}()
+	fail := func(code, reason string) {
+		f.outcome = outcome{status: StatusFailed, reasonCode: code, reason: reason}
+	}
+
+	detail, status, err := m.readIncident(ctx, investigator, incidentID)
+	if err != nil || status != http.StatusOK {
+		if err != nil {
+			m.log.Error("read incident for investigation", "incident", incidentID, "error", err)
+		}
+		if status == http.StatusNotFound {
+			fail("incident_unreadable", "事件已不存在，没有调查")
+		} else {
+			fail("incident_unreadable", "读不到事件详情，没有调查。可以稍后重新分析")
+		}
+		return
+	}
+
+	client, model, err := m.models.Default(ctx, llm.PurposeInvestigation)
+	if errors.Is(err, llm.ErrNoModel) {
+		fail("no_model", "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析")
+		return
+	}
+	if err != nil {
+		m.log.Error("load investigation model", "error", err)
+		fail("internal", "服务器内部错误")
+		return
+	}
+	f.modelName = model.Name
+
+	tools, notes, problems := m.toolbox.Collect(ctx)
+	for _, p := range problems {
+		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
+	}
+
+	var recorded bool
+	res, err := m.runner.Run(ctx, agent.Request{
+		Kind:         agent.KindInvestigation,
+		User:         investigator,
+		Model:        client,
+		ModelName:    model.Name,
+		Instructions: joinNonEmpty(promptInvestigation, notes),
+		History:      []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
+		Tools:        tools,
+		Final:        submitTool(),
+		Limits:       m.limits,
+		OnEvent: func(e agent.Event) {
+			// The run is linked to its report at its first tool call, so its steps can be followed
+			// while it goes and kept as evidence if the server stops mid-run.
+			if recorded || e.Step == nil {
+				return
+			}
+			recorded = true
+			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+			defer cancel()
+			if _, err := m.pool.Exec(linkCtx, `UPDATE investigation_reports SET run_id = $2 WHERE id = $1`, reportID, e.Step.RunID); err != nil {
+				m.log.Warn("link investigation run", "report", reportID, "error", err)
+			}
+		},
+	})
+	if err != nil {
+		m.log.Error("start investigation run", "report", reportID, "error", err)
+		fail("internal", "服务器内部错误")
+		return
+	}
+
+	stepsCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	steps, err := m.runner.Steps(stepsCtx, res.RunID)
+	cancel()
+	if err != nil {
+		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
+	}
+	f.outcome = settle(res, steps)
+	if len(problems) > 0 {
+		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
+	}
+	runID := res.RunID
+	f.runID, f.toolCalls, f.durationMS = &runID, res.ToolCalls, res.Duration.Milliseconds()
+}
+
+type incidentDetail struct {
+	Incident incidents.Incident        `json:"incident"`
+	Timeline []incidents.TimelineEntry `json:"timeline"`
+}
+
+// readIncident reads an incident through the in-process read-only API, as user.
+func (m *Module) readIncident(ctx context.Context, user auth.User, id int64) (incidentDetail, int, error) {
+	var detail incidentDetail
+	req, err := http.NewRequestWithContext(httpapi.WithUser(ctx, user), http.MethodGet, "/api/v1/incidents/"+strconv.FormatInt(id, 10), nil)
+	if err != nil {
+		return detail, 0, err
+	}
+	rec := httptest.NewRecorder()
+	m.api.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		return detail, rec.Code, nil
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		return detail, 0, fmt.Errorf("decode incident %d: %w", id, err)
+	}
+	return detail, http.StatusOK, nil
+}

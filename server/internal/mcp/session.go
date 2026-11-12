@@ -1,0 +1,330 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// credentials is what is sealed per server: request headers for http, environment for stdio.
+type credentials struct {
+	Headers map[string]string `json:"headers,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}
+
+// values lists every secret string, so error text can be scrubbed of them.
+func (c credentials) values() []string {
+	var out []string
+	for _, group := range []map[string]string{c.Headers, c.Env} {
+		for _, v := range group {
+			out = append(out, v)
+			// "Bearer abc" may be echoed back as just "abc".
+			if _, rest, ok := strings.Cut(v, " "); ok && rest != "" {
+				out = append(out, rest)
+			}
+		}
+	}
+	return out
+}
+
+func scrub(text string, secretValues []string) string {
+	for _, v := range secretValues {
+		if v != "" {
+			text = strings.ReplaceAll(text, v, "***")
+		}
+	}
+	return text
+}
+
+// serverConfig is a server row with its credentials opened.
+type serverConfig struct {
+	ID        int64
+	Name      string
+	Transport string
+	URL       string
+	Command   string
+	Args      []string
+	Enabled   bool
+	Creds     credentials
+}
+
+// connError is a failure to reach a server; the text is for people and holds no credential.
+type connError struct{ msg string }
+
+func (e *connError) Error() string { return e.msg }
+
+var errServerGone = errors.New("mcp server not found")
+
+// entry is the cached session of one server. Its lock also serializes connecting, so concurrent
+// callers share one handshake.
+type entry struct {
+	mu      sync.Mutex
+	cs      *sdk.ClientSession
+	secrets []string
+}
+
+func (m *Module) entryFor(id int64) (*entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.stopped {
+		return nil, &connError{"平台正在停止"}
+	}
+	e := m.sessions[id]
+	if e == nil {
+		e = &entry{}
+		m.sessions[id] = e
+	}
+	return e, nil
+}
+
+// session returns the cached session of a server, connecting when there is none.
+func (m *Module) session(ctx context.Context, id int64) (*sdk.ClientSession, error) {
+	e, err := m.entryFor(id)
+	if err != nil {
+		return nil, err
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cs != nil {
+		return e.cs, nil
+	}
+	cfg, err := m.loadConfig(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Transport == "stdio" && !m.opts.AllowStdio {
+		return nil, &connError{stdioOffMessage}
+	}
+	cs, err := m.dial(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	e.cs, e.secrets = cs, cfg.Creds.values()
+	return cs, nil
+}
+
+// drop forgets cs after it failed, unless a newer session already replaced it.
+func (m *Module) drop(id int64, cs *sdk.ClientSession) {
+	m.mu.Lock()
+	e := m.sessions[id]
+	m.mu.Unlock()
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	if e.cs == cs {
+		e.cs = nil
+	}
+	e.mu.Unlock()
+	_ = cs.Close()
+}
+
+// closeServer ends the session of a server (it was changed, disabled or deleted).
+func (m *Module) closeServer(id int64) {
+	m.mu.Lock()
+	e := m.sessions[id]
+	delete(m.sessions, id)
+	m.mu.Unlock()
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	cs := e.cs
+	e.cs = nil
+	e.mu.Unlock()
+	if cs != nil {
+		_ = cs.Close()
+	}
+}
+
+// Stop closes every session and child process.
+func (m *Module) Stop(ctx context.Context) {
+	m.mu.Lock()
+	m.stopped = true
+	ids := make([]int64, 0, len(m.sessions))
+	for id := range m.sessions {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.closeServer(id)
+		}()
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+func (m *Module) loadConfig(ctx context.Context, id int64) (serverConfig, error) {
+	var cfg serverConfig
+	var sealed []byte
+	err := m.pool.QueryRow(ctx,
+		`SELECT id, name, transport, url, command, args, enabled, credentials FROM mcp_servers WHERE id = $1`, id).
+		Scan(&cfg.ID, &cfg.Name, &cfg.Transport, &cfg.URL, &cfg.Command, &cfg.Args, &cfg.Enabled, &sealed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return cfg, errServerGone
+	}
+	if err != nil {
+		return cfg, err
+	}
+	if sealed != nil {
+		plain, err := m.box.Open(secretPurpose, sealed)
+		if err != nil {
+			return cfg, &connError{"保存的凭据用当前主密钥解不开，请重新填写"}
+		}
+		if err := json.Unmarshal(plain, &cfg.Creds); err != nil {
+			return cfg, err
+		}
+	}
+	return cfg, nil
+}
+
+// headerTransport adds the saved headers to every request and remembers the last error status, so
+// a refusal can be explained without parsing the SDK's error text.
+type headerTransport struct {
+	base    http.RoundTripper
+	headers map[string]string
+	status  atomic.Int32
+}
+
+func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	req = req.Clone(req.Context())
+	for k, v := range t.headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := t.base.RoundTrip(req)
+	if err == nil && resp.StatusCode >= 300 {
+		t.status.Store(int32(resp.StatusCode))
+	}
+	return resp, err
+}
+
+// newHTTPClient never follows redirects: one would carry the headers (the credentials) to another host.
+func newHTTPClient(headers map[string]string) (*http.Client, *headerTransport) {
+	ht := &headerTransport{headers: headers, base: &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: connectTimeout, KeepAlive: 30 * time.Second}).DialContext,
+		TLSHandshakeTimeout:   connectTimeout,
+		ResponseHeaderTimeout: callTimeout + 15*time.Second,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       90 * time.Second,
+	}}
+	return &http.Client{
+		Transport:     ht,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}, ht
+}
+
+// tail keeps the last bytes written to it: the start-up complaints of a child process.
+type tail struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (t *tail) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.buf.Len() < 4096 {
+		t.buf.Write(p)
+	}
+	return len(p), nil
+}
+
+func (t *tail) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.buf.String()
+}
+
+func (m *Module) dial(ctx context.Context, cfg serverConfig) (*sdk.ClientSession, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+	defer cancel()
+	var transport sdk.Transport
+	var ht *headerTransport
+	stderr := &tail{}
+	switch cfg.Transport {
+	case "http":
+		var client *http.Client
+		client, ht = newHTTPClient(cfg.Creds.Headers)
+		transport = &sdk.StreamableClientTransport{Endpoint: cfg.URL, HTTPClient: client, DisableStandaloneSSE: true, MaxRetries: 2}
+	default:
+		cmd := exec.Command(cfg.Command, cfg.Args...)
+		// The platform's own environment holds the database password and the master key, so the
+		// child gets only a minimal base plus what the administrator configured.
+		cmd.Env = []string{"PATH=" + envOr("PATH", "/usr/local/bin:/usr/bin:/bin"), "HOME=" + envOr("HOME", "/tmp")}
+		for k, v := range cfg.Creds.Env {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		cmd.Stderr = stderr
+		transport = &sdk.CommandTransport{Command: cmd, TerminateDuration: 3 * time.Second}
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "picus", Version: "1.0.0"}, nil)
+	cs, err := client.Connect(ctx, transport, nil)
+	if err != nil {
+		status := 0
+		if ht != nil {
+			status = int(ht.status.Load())
+		}
+		return nil, &connError{describe(err, status, stderr.String(), cfg.Creds.values())}
+	}
+	return cs, nil
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+// describe gives the reason in plain words followed by the shortened raw text, with secrets removed.
+func describe(err error, status int, stderr string, secretValues []string) string {
+	raw := err.Error()
+	if s := strings.TrimSpace(stderr); s != "" {
+		raw += "；进程输出：" + s
+	}
+	raw = scrub(raw, secretValues)
+	if r := []rune(raw); len(r) > 300 {
+		raw = string(r[:300]) + "…"
+	}
+	var reason string
+	switch {
+	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+		reason = fmt.Sprintf("服务拒绝了凭据（HTTP %d），请检查请求头里的令牌", status)
+	case status >= 300 && status < 400:
+		reason = fmt.Sprintf("服务返回了重定向（HTTP %d），平台不跟随重定向，请填写最终地址", status)
+	case status != 0:
+		reason = fmt.Sprintf("服务返回了 HTTP %d", status)
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = fmt.Sprintf("连接超时（%d 秒内没有完成握手）", int(connectTimeout.Seconds()))
+	case strings.Contains(raw, "connection refused"):
+		reason = "连接被拒绝，这个地址上没有服务在监听"
+	case strings.Contains(raw, "no such host"):
+		reason = "域名无法解析"
+	case strings.Contains(raw, "executable file not found") || strings.Contains(raw, "no such file"):
+		reason = "找不到要启动的命令"
+	default:
+		reason = "无法完成与服务的握手"
+	}
+	return reason + "（" + raw + "）"
+}
