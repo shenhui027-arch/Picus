@@ -58,18 +58,18 @@ type ServiceHost struct {
 	Host        string
 }
 
-// upstreamError carries the console text of a failed store call; the cause stays reachable for logs.
-type upstreamError struct {
+// storeError carries the console text of a failed store call; the cause stays reachable for logs.
+type storeError struct {
 	message string
 	err     error
 }
 
-func (e *upstreamError) Error() string { return e.message }
-func (e *upstreamError) Unwrap() error { return e.err }
+func (e *storeError) Error() string { return e.message }
+func (e *storeError) Unwrap() error { return e.err }
 
 func (m *Module) upstream(s source, err error) error {
-	_, _, message := m.classify(s, err)
-	return &upstreamError{message: message, err: err}
+	_, _, message, _ := m.classify(s, err)
+	return &storeError{message: message, err: err}
 }
 
 // Services judges every known service now, over the default one-hour range of the overview.
