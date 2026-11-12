@@ -49,8 +49,10 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
   for (const series of volume.items) {
     const key = series.level === 'error' ? 'error' : series.level === 'warn' || series.level === 'warning' ? 'warn' : 'other';
     for (const [time, n] of series.points) {
-      const index = Math.min(count - 1, Math.max(0, Math.floor((time / 1000 - step / 2 - range.start) / step)));
-      buckets[index][key] += n;
+      // Loki aligns evaluation times to multiples of step, so the first point can lie mostly before
+      // the range; it is dropped instead of being stacked onto the first bar.
+      const index = Math.floor((time / 1000 - step / 2 - range.start) / step);
+      if (index >= 0) buckets[Math.min(count - 1, index)][key] += n;
     }
   }
   return buckets;
