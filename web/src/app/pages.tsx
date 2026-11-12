@@ -7,6 +7,7 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
  */
 export const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   '/': lazy(() => import('../pages/HomePage').then(module => ({ default: module.HomePage }))),
+  '/devices': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
   '/settings/*': lazy(() => import('../pages/settings/SettingsPage').then(module => ({ default: module.SettingsPage }))),
 };
 

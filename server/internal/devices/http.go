@@ -1,0 +1,219 @@
+// Package devices is the machines running picus-edge: enrollment, the Edge tunnel, and the
+// device list the console shows. The wire protocol is documented in package edgeproto.
+package devices
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/auth"
+	"picus/internal/edgeproto"
+	"picus/internal/httpapi"
+)
+
+// TokenTTL is how long an enrollment token can be used.
+const TokenTTL = time.Hour
+
+// Module serves /api/v1/devices.
+type Module struct {
+	store   *store
+	hub     *hub
+	auth    *auth.Service
+	log     *slog.Logger
+	edgeDir string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
+}
+
+func New(pool *pgxpool.Pool, authService *auth.Service, edgeDir string, log *slog.Logger) *Module {
+	s := &store{pool: pool}
+	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir}
+}
+
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/devices", "viewer", m.list)
+	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)
+	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
+	r.Handle("POST /api/v1/devices/enrollment-tokens", "admin", m.createToken)
+	// The Edge has no session: these check the enrollment token or the Edge credential themselves.
+	r.HandlePublic("POST /api/v1/devices/enroll", m.enroll)
+	r.HandlePublic("GET /api/v1/devices/tunnel", m.tunnel)
+	r.HandlePublic("GET /api/v1/devices/edge/install.sh", m.installScript)
+	r.HandlePublic("GET /api/v1/devices/edge/download/{arch}", m.download)
+}
+
+// Call sends a request to a device's Edge over its tunnel and returns the result. It is the path
+// later milestones use for read-only checks and approved commands.
+func (m *Module) Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error) {
+	return m.hub.call(ctx, deviceID, method, params)
+}
+
+func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	rows, err := m.store.list(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	now := time.Now()
+	items := make([]Device, 0, len(rows))
+	for _, row := range rows {
+		items = append(items, present(row, now))
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now})
+}
+
+func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	row, err := m.store.get(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "设备不存在，可能已被移除")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	now := time.Now()
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": present(row, now), "now": now})
+}
+
+func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	name, err := m.store.remove(r.Context(), id)
+	if errors.Is(err, ErrNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "设备不存在，可能已被移除")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	m.hub.disconnect(id)
+	m.audit(r, user.Username, "device.remove", fmt.Sprintf("device/%d %s", id, name))
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.User) {
+	token, expiresAt, err := m.store.createToken(r.Context(), user.Username, TokenTTL)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	m.audit(r, user.Username, "device.enrollment_token.create", "expires "+expiresAt.UTC().Format(time.RFC3339))
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt})
+}
+
+func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
+	var body edgeproto.EnrollRequest
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	if body.Token == "" || body.Facts.Hostname == "" {
+		httpapi.WriteError(w, http.StatusBadRequest, "缺少接入令牌或主机名")
+		return
+	}
+	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts)
+	if errors.Is(err, ErrTokenInvalid) {
+		m.audit(r, "edge:"+body.Facts.Hostname, "device.enroll.failed", remoteHost(r))
+		httpapi.WriteError(w, http.StatusUnauthorized, "接入令牌无效、已使用或已过期，请在控制台重新生成")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	m.audit(r, "edge:"+body.Facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s", deviceID, body.Facts.Hostname, remoteHost(r)))
+	httpapi.WriteJSON(w, http.StatusCreated, edgeproto.EnrollResponse{DeviceID: deviceID, Credential: credential})
+}
+
+func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
+	credential, found := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !found || credential == "" {
+		httpapi.WriteError(w, http.StatusUnauthorized, "缺少 Edge 凭据")
+		return
+	}
+	deviceID, name, err := m.store.deviceByCredential(r.Context(), credential)
+	if errors.Is(err, ErrUnknownCredential) {
+		httpapi.WriteError(w, http.StatusUnauthorized, "Edge 凭据无效，设备可能已被移除，请重新接入")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	// The Edge is not a browser and sends no Origin, so the library's same-origin check passes it;
+	// a browser page on another site that tried to open this socket would be refused.
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		m.log.Warn("edge tunnel upgrade failed", "device", deviceID, "error", err)
+		return
+	}
+	m.log.Info("edge connected", "device", deviceID, "name", name, "from", remoteHost(r))
+	m.hub.serve(r.Context(), deviceID, conn)
+	m.log.Info("edge disconnected", "device", deviceID, "name", name)
+}
+
+func (m *Module) installScript(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	_, _ = w.Write(installScript)
+}
+
+func (m *Module) download(w http.ResponseWriter, r *http.Request) {
+	arch := r.PathValue("arch")
+	if arch != "amd64" && arch != "arm64" {
+		httpapi.WriteError(w, http.StatusNotFound, "只提供 amd64 和 arm64 两种 Linux 架构的 Edge")
+		return
+	}
+	path := filepath.Join(m.edgeDir, "picus-edge-linux-"+arch)
+	if _, err := os.Stat(path); err != nil {
+		httpapi.WriteError(w, http.StatusNotFound, "这个安装包没有附带 "+arch+" 架构的 Edge")
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", `attachment; filename="picus-edge"`)
+	http.ServeFile(w, r, path)
+}
+
+func (m *Module) audit(r *http.Request, actor, action, target string) {
+	if err := m.auth.Audit(r.Context(), actor, action, target); err != nil {
+		m.log.Error("write audit log", "action", action, "error", err)
+	}
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "设备不存在")
+		return 0, false
+	}
+	return id, true
+}
+
+func remoteHost(r *http.Request) string {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+//go:embed install.sh
+var installScript []byte

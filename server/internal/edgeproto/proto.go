@@ -1,0 +1,149 @@
+// Package edgeproto is the wire protocol between the server and picus-edge. Both ends import it,
+// so the message types cannot drift apart.
+//
+// # Enrollment
+//
+// An administrator creates a one-time enrollment token in the console. The Edge posts it once:
+//
+//	POST /api/v1/devices/enroll   {"token": "...", "facts": {...}}   ->   {"device_id": 7, "credential": "..."}
+//
+// The token is single use and expires; the server keeps only its SHA-256. The credential is the
+// Edge's long-lived secret: it is returned in this one response and the server keeps only its hash.
+// The Edge stores it in its state directory (mode 0600) and never enrolls again.
+//
+// # Tunnel
+//
+// The Edge dials out to the server; the managed machine opens no inbound port:
+//
+//	GET /api/v1/devices/tunnel    Authorization: Bearer <credential>    (WebSocket upgrade)
+//
+// The server checks the credential on every connection and answers 401 when it is unknown, which
+// happens once the device has been removed: the Edge then stops and asks to be enrolled again.
+// Any other failure is retried with exponential backoff, capped at MaxBackoff.
+//
+// Every frame is one JSON text message, an Envelope. The Edge speaks first:
+//
+//	Edge -> server   hello       Hello            first frame of every connection
+//	Edge -> server   facts       HostFacts        after hello, then every FactsInterval
+//	Edge -> server   heartbeat   Heartbeat        after hello, then every HeartbeatInterval
+//	server -> Edge   request     Request          the server asks the Edge to do something; ID is set
+//	Edge -> server   response    Response         the answer to the request with the same ID
+//
+// Request / response is how later milestones run read-only checks and approved commands on a host.
+// An Edge answers a method it does not know with an error response, so the server can tell an old
+// Edge from a failed call. The only method today is "ping".
+//
+// A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
+// a tunnel that has been silent that long.
+package edgeproto
+
+import (
+	"encoding/json"
+	"time"
+)
+
+const (
+	HeartbeatInterval = 15 * time.Second
+	FactsInterval     = 10 * time.Minute
+	// OfflineAfter is three missed heartbeats.
+	OfflineAfter = 3 * HeartbeatInterval
+	MaxBackoff   = 30 * time.Second
+)
+
+// Message types carried in Envelope.Type.
+const (
+	TypeHello     = "hello"
+	TypeFacts     = "facts"
+	TypeHeartbeat = "heartbeat"
+	TypeRequest   = "request"
+	TypeResponse  = "response"
+)
+
+// MethodPing answers with an empty result; it proves the request path end to end.
+const MethodPing = "ping"
+
+// Envelope is one frame on the tunnel. Payload holds the type's own struct.
+type Envelope struct {
+	Type    string          `json:"type"`
+	ID      string          `json:"id,omitempty"` // set on request and response
+	Payload json.RawMessage `json:"payload,omitempty"`
+}
+
+type EnrollRequest struct {
+	Token string    `json:"token"`
+	Facts HostFacts `json:"facts"`
+}
+
+type EnrollResponse struct {
+	DeviceID   int64  `json:"device_id"`
+	Credential string `json:"credential"`
+}
+
+type Hello struct {
+	EdgeVersion string `json:"edge_version"`
+}
+
+// HostFacts are what the machine is. They change rarely, so they are sent on connect and every FactsInterval.
+type HostFacts struct {
+	Hostname        string      `json:"hostname"`
+	OS              string      `json:"os"`               // "linux", "windows", ...
+	Platform        string      `json:"platform"`         // "ubuntu", "rocky", "alpine", ...
+	PlatformVersion string      `json:"platform_version"` // "24.04"
+	KernelVersion   string      `json:"kernel_version"`
+	Arch            string      `json:"arch"` // "x86_64", "aarch64"
+	CPUModel        string      `json:"cpu_model"`
+	CPUCores        int         `json:"cpu_cores"` // logical cores
+	MemoryBytes     uint64      `json:"memory_bytes"`
+	BootTime        time.Time   `json:"boot_time"`
+	Disks           []Disk      `json:"disks"`
+	Interfaces      []Interface `json:"interfaces"`
+}
+
+type Disk struct {
+	Mountpoint string `json:"mountpoint"`
+	Device     string `json:"device"`
+	FSType     string `json:"fstype"`
+	TotalBytes uint64 `json:"total_bytes"`
+}
+
+type Interface struct {
+	Name  string   `json:"name"`
+	MAC   string   `json:"mac"`
+	Addrs []string `json:"addrs"` // CIDR notation, IPv4 and IPv6
+	Up    bool     `json:"up"`
+}
+
+// Heartbeat says the Edge is alive and carries a snapshot of the basic usage figures.
+type Heartbeat struct {
+	Metrics Metrics `json:"metrics"`
+}
+
+// Metrics are percentages from 0 to 100, sampled when the heartbeat is sent.
+type Metrics struct {
+	At            time.Time `json:"at"`
+	CPUPercent    float64   `json:"cpu_percent"`
+	MemoryPercent float64   `json:"memory_percent"`
+	// DiskPercent is the fullest of the reported filesystems, the one that runs out first.
+	// DiskMountpoint names it; when it is empty no filesystem could be read and DiskPercent means nothing.
+	DiskPercent    float64 `json:"disk_percent"`
+	DiskMountpoint string  `json:"disk_mountpoint"`
+}
+
+type Request struct {
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type Response struct {
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  string          `json:"error,omitempty"`
+}
+
+// Encode builds an envelope around a payload.
+func Encode(messageType, id string, payload any) ([]byte, error) {
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(Envelope{Type: messageType, ID: id, Payload: raw})
+}

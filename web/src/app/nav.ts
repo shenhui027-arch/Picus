@@ -34,7 +34,7 @@ export const navGroups: NavGroup[] = [
   {
     label: '资源',
     items: [
-      { path: '/devices', label: '全部设备', icon: Boxes, milestone: 'M2', summary: '装了 Edge 的机器和它发现的一切。' },
+      { path: '/devices', label: '全部设备', icon: Boxes },
       { path: '/topology', label: '拓扑', icon: Network, milestone: 'M4', summary: '应用、服务、中间件、设备和网络之间的关系，网络连接自动识别。' },
     ],
   },

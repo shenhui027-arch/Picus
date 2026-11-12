@@ -117,6 +117,25 @@ services:
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
 
+  # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and
+  # generate a one-time token, then start it once with:
+  #   PICUS_EDGE_DEMO_TOKEN=<token> docker compose -f deploy/compose.yaml --env-file deploy/.env --profile demo up -d edge-demo
+  # The credential is kept in the edge-demo-state volume, so later restarts no longer need the token.
+  edge-demo:
+    profiles: [demo]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      target: edge
+    hostname: edge-demo-01
+    restart: unless-stopped
+    environment:
+      PICUS_EDGE_SERVER: http://picus:8080
+      PICUS_EDGE_TOKEN: ${PICUS_EDGE_DEMO_TOKEN:-}
+    volumes:
+      - edge-demo-state:/var/lib/picus-edge
+    depends_on: [picus]
+
 volumes:
   picus-data:
   postgres-data:
@@ -125,3 +144,4 @@ volumes:
   loki-data:
   tempo-data:
   grafana-data:
+  edge-demo-state:
