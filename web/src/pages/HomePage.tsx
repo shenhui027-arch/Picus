@@ -18,14 +18,11 @@ export function HomePage() {
     <div className="flex flex-col gap-4 px-7 py-5">
       <header>
         <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
-        <p className="mt-0.5 text-[13px] text-muted">
-          {info.data ? t('subtitle', { site: info.data.site.name, timezone: info.data.site.timezone }) : info.isError ? t('infoFailed') : t('infoLoading')}
-        </p>
+        {info.data && <p className="mt-0.5 text-[13px] text-muted">{info.data.site.name}</p>}
       </header>
-      <section className="rounded-[10px] border border-line bg-panel px-4 py-3.5">
-        <h2 className="text-sm font-semibold">{t('overview.title')}</h2>
-        <p className="mt-1 text-[13px] text-muted">{t('overview.body')}</p>
-        <p className="mt-2 flex gap-4 text-[13px]">
+      <section className="flex flex-wrap items-center gap-x-6 gap-y-1 rounded-[10px] border border-line bg-panel px-4 py-3.5">
+        <h2 className="min-w-0 flex-1 text-sm font-semibold">{t('overview')}</h2>
+        <p className="flex gap-4 text-[13px]">
           <Link to="/devices" className="text-accent-fg hover:underline">{tc('nav.items.devices.label')}</Link>
           <Link to="/incidents" className="text-accent-fg hover:underline">{tc('nav.items.incidents.label')}</Link>
         </p>

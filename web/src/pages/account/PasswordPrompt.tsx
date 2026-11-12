@@ -9,12 +9,12 @@ export function PasswordPrompt({ onSkip }: { onSkip: () => void }) {
   const { t: tp } = useTranslation('auth', { keyPrefix: 'password' });
   return (
     <AuthLayout>
-      <h1 className="text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t('title')}</h1>
-      <p className="mb-6 mt-1.5 text-[13px] leading-5 text-muted">{t('body')}</p>
+      <h1 className="mb-7 text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t('title')}</h1>
       {/* A successful change turns `initial_password` off in the cached user, which is what leaves this page. */}
       <PasswordForm
+        size="lg"
         onDone={() => toast({ title: tp('updated'), tone: 'ok' })}
-        secondaryAction={<Button variant="ghost" onClick={onSkip}>{t('skip')}</Button>}
+        secondaryAction={<Button variant="ghost" size="lg" onClick={onSkip}>{t('skip')}</Button>}
       />
     </AuthLayout>
   );

@@ -372,20 +372,19 @@ export function Showcase() {
           <Woodpecker key={active} />
         </div>
       </div>
-      <div className="relative mt-7 min-h-[84px]">
+      <div className="relative mt-7 h-9">
         {scenes.map(({ key }, i) => (
           <div key={key} aria-hidden={i !== active} className={`sc-saying ${i === active ? 'sc-on' : ''}`}>
-            <p className="text-2xl font-semibold leading-8 tracking-[-0.012em] text-white">{t(`scenes.${key}.title`)}</p>
-            <p className="mt-1.5 text-sm leading-[22px] text-white/85">{t(`scenes.${key}.body`)}</p>
+            <p className="text-[26px] font-semibold leading-9 tracking-[-0.014em] text-white">{t(`scenes.${key}`)}</p>
           </div>
         ))}
       </div>
-      <div className="relative mt-5 flex h-2 items-center gap-2">
+      <div className="relative mt-6 flex h-2 items-center gap-2">
         {scenes.map(({ key, dwell }, i) => (
           <button
             key={key}
             type="button"
-            aria-label={t(`scenes.${key}.title`)}
+            aria-label={t(`scenes.${key}`)}
             aria-current={i === active}
             onClick={() => setActive(i)}
             className={`sc-turn ${i === active ? 'sc-on' : ''} ${held ? 'sc-held' : ''}`}

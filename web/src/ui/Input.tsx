@@ -7,7 +7,7 @@ export function Input({ className, size = 'md', ...props }: Omit<ComponentProps<
     <input
       {...props}
       className={cx(
-        'w-full rounded-lg border border-line-strong bg-bg text-fg placeholder:text-dim hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad',
+        'w-full rounded-lg border border-line-strong bg-bg text-fg transition-colors duration-150 placeholder:text-dim hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad',
         size === 'lg' ? 'h-10 px-3 text-sm' : 'h-8 px-2.5 text-[13px]',
         className,
       )}

@@ -122,6 +122,14 @@ body {
   background-image: radial-gradient(circle at 1px 1px, #191921 1px, transparent 0);
   background-size: 28px 28px;
 }
+/* The card settles into place once, when the page opens. */
+@keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
+/* A message that appears in a form (a failed sign-in) eases in instead of jumping. */
+@keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .auth-card { animation: auth-rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .ui-reveal { animation: ui-reveal 0.18s ease-out both; }
+}
 .auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px rgb(0 0 0 / 0.85), 0 0 160px -40px rgb(109 74 255 / 0.28); }
 
 /* Sign-in showcase (web/src/pages/login/Showcase.tsx): what the product does, drawn. */
@@ -184,8 +192,8 @@ body {
 .sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
 .sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
 
-.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transition: opacity 0.45s ease; }
-.sc-saying.sc-on { opacity: 1; }
+.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sc-saying.sc-on { opacity: 1; transform: none; }
 .sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / 0.36); transition: width 0.3s ease; }
 .sc-turn::before { content: ""; position: absolute; inset: -8px -4px; }
 .sc-turn.sc-on { width: 30px; }

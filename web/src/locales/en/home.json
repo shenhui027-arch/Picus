@@ -1,12 +1,6 @@
 {
   "title": "Home",
-  "subtitle": "{{site}} · times shown in {{timezone}}",
-  "infoFailed": "Couldn't load system information",
-  "infoLoading": "Loading system information",
-  "overview": {
-    "title": "Asset health and active incidents overview isn't built yet",
-    "body": "Device onboarding works, but the asset health and active incident summary on this page is not implemented yet. For now, go straight to:"
-  },
+  "overview": "The asset health and active incidents overview isn't built yet",
   "components": {
     "title": "Platform components",
     "checking": "Checking components",

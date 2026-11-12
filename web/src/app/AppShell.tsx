@@ -14,7 +14,7 @@ function NavEntry({ item }: { item: NavItem }) {
       to={item.path}
       end={item.path === '/'}
       className={({ isActive }) =>
-        `flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-sm ${isActive ? 'bg-[#1f1f29] font-medium text-white' : 'text-muted hover:bg-panel hover:text-fg'}`
+        `flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ${isActive ? 'bg-[#1f1f29] font-medium text-white' : 'text-muted hover:bg-panel hover:text-fg'}`
       }
     >
       <item.icon size={16} strokeWidth={1.8} aria-hidden />

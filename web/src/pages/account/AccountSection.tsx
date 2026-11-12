@@ -1,7 +1,8 @@
+import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { languages, type Language } from '../../i18n';
 import { useMe } from '../../lib/session';
-import { Field, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast, WarningBanner } from '../../ui';
+import { Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast, Tooltip } from '../../ui';
 import { PasswordForm } from './PasswordForm';
 
 /** The signed-in user's own settings: who they are, the interface language, and the password. */
@@ -17,29 +18,30 @@ export function AccountSection() {
       <Panel title={t('info.title')}>
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
           <dt className="text-muted">{t('info.username')}</dt><dd className="break-all">{user.username}</dd>
-          <dt className="text-muted">{t('info.displayName')}</dt>
-          <dd className={user.display_name ? 'break-all' : 'text-dim'}>{user.display_name || t('info.notSet')}</dd>
+          {user.display_name && <><dt className="text-muted">{t('info.displayName')}</dt><dd className="break-all">{user.display_name}</dd></>}
           <dt className="text-muted">{t('info.role')}</dt><dd>{tc(`roles.${user.role}`)}</dd>
         </dl>
       </Panel>
-      <Panel title={t('language.title')}>
+      <Panel title={t('language')}>
         <div className="px-4 py-3.5">
-          <Field label={t('language.label')} hint={t('language.hint')}>
-            {({ id, ...aria }) => (
-              <Select value={i18n.resolvedLanguage} onValueChange={code => void i18n.changeLanguage(code as Language)}>
-                <SelectTrigger id={id} {...aria}><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {languages.map(language => <SelectItem key={language.code} value={language.code}>{language.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-            )}
-          </Field>
+          <Select value={i18n.resolvedLanguage} onValueChange={code => void i18n.changeLanguage(code as Language)}>
+            <SelectTrigger aria-label={t('language')}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {languages.map(language => <SelectItem key={language.code} value={language.code}>{language.name}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </div>
       </Panel>
-      <Panel title={t('password.title')}>
-        <div className="flex flex-col gap-3.5 px-4 py-3.5">
-          {user.initial_password && <WarningBanner title={t('password.initialWarning')}>{t('password.initialWarningBody')}</WarningBanner>}
-          <p className="text-[13px] leading-5 text-muted">{t('password.description')}</p>
+      <Panel
+        title={t('password.title')}
+        actions={(
+          // What else the change does; said once, on demand, rather than as a standing paragraph.
+          <Tooltip content={t('password.effect')} side="left">
+            <button type="button" aria-label={t('password.effect')} className="grid size-6 place-items-center rounded-md text-dim transition-colors hover:text-fg"><Info size={15} aria-hidden /></button>
+          </Tooltip>
+        )}
+      >
+        <div className="px-4 py-3.5">
           <PasswordForm onDone={() => toast({ title: tp('updated'), tone: 'ok' })} />
         </div>
       </Panel>

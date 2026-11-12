@@ -28,7 +28,7 @@ export function LoginPage() {
         <Field label={t('password')}>
           {control => <Input {...control} size="lg" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} />}
         </Field>
-        {login.error && <p role="alert" className="rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">{login.error.message}</p>}
+        {login.error && <p role="alert" className="ui-reveal rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">{login.error.message}</p>}
         <Button type="submit" variant="primary" size="lg" disabled={login.isPending} className="mt-1 w-full">
           {login.isPending ? t('submitting') : t('submit')}
         </Button>
