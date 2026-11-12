@@ -15,6 +15,15 @@ export function formatDuration(ms: number): string {
   return i18n.t(hours % 24 ? 'duration.daysHours' : 'duration.days', { days: Math.floor(hours / 24), hours: hours % 24 });
 }
 
+const agoUnits: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86_400], ['hour', 3600], ['minute', 60], ['second', 1]];
+
+/** "3 分钟前", "2 小时前": how long ago something happened. Pass the server's clock as `now` when the page has it. */
+export function formatAgo(value: string | number | Date, now: string | number | Date = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((new Date(now).getTime() - new Date(value).getTime()) / 1000));
+  const [unit, size] = agoUnits.find(([, size]) => seconds >= size) ?? agoUnits[3];
+  return new Intl.RelativeTimeFormat(i18n.language, { numeric: 'always', style: 'short' }).format(-Math.floor(seconds / size), unit);
+}
+
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   return new Intl.NumberFormat(i18n.language, options).format(value);
 }

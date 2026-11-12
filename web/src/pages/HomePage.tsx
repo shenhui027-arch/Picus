@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { formatDuration } from '../lib/format';
+import { formatDuration, formatNumber } from '../lib/format';
 import { useComponents, type ComponentStatus } from '../lib/session';
 import { Panel, StatusPill, type Tone } from '../ui';
 import { useDevices } from './devices/api';
@@ -21,8 +21,8 @@ function Tile({ to, label, value, total, note, tone = 'quiet' }: { to: string; l
         <span aria-hidden className="ui-skeleton my-1 h-7 w-16 rounded-md" />
       ) : (
         <span className="text-[28px] font-semibold leading-9 tabular-nums text-white">
-          {value ?? '—'}
-          {total !== undefined && value !== null && <span className="text-base font-normal text-dim"> / {total}</span>}
+          {value === null ? '—' : formatNumber(value)}
+          {total !== undefined && value !== null && <span className="text-base font-normal text-dim"> / {formatNumber(total)}</span>}
         </span>
       )}
       <span className={`min-h-[18px] text-xs leading-[18px] ${noteColor[tone]}`}>{note}</span>
