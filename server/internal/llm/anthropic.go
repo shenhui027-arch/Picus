@@ -61,6 +61,13 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &tool})
 	}
 
+	if len(req.Tools) > 0 && req.ToolChoice != "" {
+		if req.ToolChoice == ToolChoiceNone {
+			params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
+		} else {
+			params.ToolChoice = anthropic.ToolChoiceParamOfTool(req.ToolChoice)
+		}
+	}
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
 
@@ -88,6 +95,9 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			case "text_delta":
 				if event.Delta.Text != "" {
 					text.WriteString(event.Delta.Text)
+					if text.Len() > maxAnswerBytes {
+						return Response{}, errTooLarge
+					}
 					if onText != nil {
 						onText(event.Delta.Text)
 					}
@@ -95,6 +105,9 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			case "input_json_delta":
 				if b := blocks[event.Index]; b != nil {
 					b.args.WriteString(event.Delta.PartialJSON)
+					if b.args.Len() > maxArgumentBytes {
+						return Response{}, errTooLarge
+					}
 				}
 			}
 		case "message_delta":

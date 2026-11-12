@@ -15,7 +15,6 @@ import (
 
 const (
 	defaultLogLimit = 50
-	maxLogLimit     = 200
 	maxLogLineRunes = 500
 )
 
@@ -38,6 +37,7 @@ func (t *toolset) queryLogQL() agent.Tool {
 			"另给出返回行的级别分布，并回显实际查询的时间窗口。"+
 			"何时用：核对某个服务在故障时间窗里有没有报错、报了什么；按关键字找某条日志。"+
 			"参数：query 必填（LogQL，选择器如 {service_name=\"checkout\"}，可加 |= \"关键字\" 过滤）；默认查最近 60 分钟；limit 默认 50，上限 200。"+
+			"按级别过滤用管道 | detected_level=\"error\"（级别是结构化元数据，不是流标签；|= \"error\" 只匹配日志正文）。"+
 			"注意：结果最多 limit 行，返回行数等于 limit 时说明可能还有更多，应缩小时间窗或加过滤条件；总行数无法得知。"+
 			"没有匹配不等于出错：可能是选择器的标签不对、关键字不对或这段时间确实没有日志。",
 		logqlSchema, t.runLogQL)
@@ -59,15 +59,9 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		return agent.ToolResult{}, err
 	}
 	query := strings.TrimSpace(a.Query)
-	if query == "" {
-		return agent.ToolResult{}, userError("query 不能为空")
-	}
 	limit := defaultLogLimit
 	if a.Limit != nil {
 		limit = *a.Limit
-	}
-	if limit < 1 || limit > maxLogLimit {
-		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxLogLimit)
 	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
@@ -83,6 +77,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			Service string            `json:"service"`
 			Labels  map[string]string `json:"labels"`
 		} `json:"items"`
+		Limit int `json:"limit"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/logs/query", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -105,12 +100,12 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		Lines        []line         `json:"lines"`
 		Note         string         `json:"note,omitempty"`
 		LinesClipped int            `json:"lines_clipped,omitempty"`
-	}{Query: query, Window: win.out(), Limit: limit, Returned: len(resp.Items), Lines: []line{}}
+	}{Query: query, Window: win.out(), Limit: resp.Limit, Returned: len(resp.Items), Lines: []line{}}
 	if len(resp.Items) == 0 {
 		out.Note = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
 		return result(out, "没有匹配的日志")
 	}
-	out.MayHaveMore = len(resp.Items) >= limit
+	out.MayHaveMore = len(resp.Items) >= resp.Limit
 	out.LevelCounts = map[string]int{}
 	for _, item := range resp.Items {
 		level := item.Level

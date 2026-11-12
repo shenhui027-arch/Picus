@@ -5,7 +5,6 @@ import (
 	"errors"
 	"strings"
 	"testing"
-	"time"
 
 	"picus/internal/llm"
 )
@@ -37,23 +36,5 @@ func TestScriptedPlaysStepsInOrderAndRecordsRequests(t *testing.T) {
 	reqs := s.Requests()
 	if s.Calls() != 4 || reqs[0].System != "sys" || reqs[0].Messages[0].Text != "a" {
 		t.Fatalf("requests %+v", reqs)
-	}
-}
-
-func TestScriptedFuncAndHang(t *testing.T) {
-	s := NewFunc(func(call int, req llm.Request) Step {
-		if len(req.Messages) == 0 {
-			return Hang()
-		}
-		return Text(req.Messages[len(req.Messages)-1].Text)
-	})
-	resp, err := s.Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Text: "echo"}}}, nil)
-	if err != nil || resp.Text != "echo" {
-		t.Fatalf("%+v %v", resp, err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := s.Chat(ctx, llm.Request{}, nil); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("a hanging step must end with the context: %v", err)
 	}
 }

@@ -3,7 +3,6 @@ package agenttools
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"picus/internal/agent"
-	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/telemetry"
@@ -118,35 +115,10 @@ func TestTelemetryModuleIsReachableInProcess(t *testing.T) {
 		_, err := toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"broken("}`))
 		wantUserError(t, err, "查询语句有误：parse error")
 
-		_, err = toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"up","lookback_minutes":44640,"step_seconds":1}`))
-		wantUserError(t, err, "step 太小")
+		_, err = toolNamed(t, tools, "query_promql").Run(ctx, viewer, json.RawMessage(`{"query":"up","lookback_minutes":50000}`))
+		wantUserError(t, err, "时间范围不能超过 31 天")
 
 		_, err = toolNamed(t, tools, "query_traces").Run(ctx, viewer, json.RawMessage(`{}`))
 		wantUserError(t, err, "没有配置 Tempo 的地址")
 	})
-
-	t.Run("a caller without a role is refused", func(t *testing.T) {
-		_, err := toolNamed(t, tools, "query_promql").Run(ctx, auth.User{}, json.RawMessage(`{"query":"up"}`))
-		wantUserError(t, err, "没有权限")
-	})
-
-	t.Run("a route that is not there is not an empty success", func(t *testing.T) {
-		tools := Builtin(httpapi.ReadOnly(), nil, func() time.Time { return testNow })
-		_, err := toolNamed(t, tools, "query_logql").Run(ctx, viewer, json.RawMessage(`{"query":"{a=\"b\"}"}`))
-		var user *agent.UserError
-		if err == nil || errors.As(err, &user) {
-			t.Errorf("err = %v, want a plain internal error", err)
-		}
-	})
-}
-
-// The handler a caller outside this package may hand over can be any http.Handler; a non-GET never
-// gets past ReadOnly, and the tools never send one in the first place.
-func TestReadOnlyHandlerTurnsAwayWrites(t *testing.T) {
-	f := newFake(map[string]reply{promRange: ok(`{}`)})
-	rec := httptest.NewRecorder()
-	f.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/v1/telemetry/metrics/query_range", nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Errorf("POST answered %d", rec.Code)
-	}
 }

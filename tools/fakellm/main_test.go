@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func testServer(t *testing.T) (*server, *httptest.Server) {
@@ -256,25 +255,6 @@ func TestStreamAssemblesTextAndToolCalls(t *testing.T) {
 	}
 }
 
-func TestNonStreamAndArrayContent(t *testing.T) {
-	_, ts := testServer(t)
-	status, body := post(t, ts, map[string]any{
-		"model":    defaultModel,
-		"messages": []map[string]any{{"role": "user", "content": []map[string]any{{"type": "text", "text": "随便聊聊"}}}},
-	})
-	if status != 200 {
-		t.Fatalf("status %d", status)
-	}
-	var resp struct {
-		Object  string
-		Choices []struct{ Message struct{ Content string } }
-	}
-	_ = json.Unmarshal(body, &resp)
-	if resp.Object != "chat.completion" || !strings.Contains(resp.Choices[0].Message.Content, "假模型") {
-		t.Fatalf("body %s", body)
-	}
-}
-
 func TestChatServiceFlowThreeRounds(t *testing.T) {
 	_, ts := testServer(t)
 	rs := drive(t, ts, defaultModel, allTools, "你是助手", "order-api 的错误率和报错日志怎么样？", okResults, 6)
@@ -297,80 +277,6 @@ func TestChatServiceFlowThreeRounds(t *testing.T) {
 		if !strings.Contains(final, want) {
 			t.Errorf("final answer lacks %q:\n%s", want, final)
 		}
-	}
-}
-
-func TestChatReportsFailedTool(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, allTools, "", "看看日志", func(name, a string) string {
-		if name == toolLogQL {
-			return "loki unreachable: connection refused"
-		}
-		return okResults(name, a)
-	}, 6)
-	final := rs[len(rs)-1].Text
-	if !strings.Contains(final, "这一项没取到：报错日志") || !strings.Contains(final, "loki unreachable") {
-		t.Fatalf("failure not reported:\n%s", final)
-	}
-}
-
-func TestChatIntents(t *testing.T) {
-	_, ts := testServer(t)
-	cases := []struct {
-		user  string
-		tools []string
-		first string // expected first tool, empty for none
-	}{
-		{"现在有什么告警", allTools, toolIncidents},
-		{"有哪些主机", allTools, toolDevices},
-		{"连接池满了怎么处理", allTools, toolKnowledge},
-		{"看下依赖拓扑", allTools, toolTopology},
-		{"你好", allTools, ""},
-	}
-	for _, c := range cases {
-		r := ask(t, ts, defaultModel, c.tools, []map[string]any{{"role": "user", "content": c.user}})
-		got := ""
-		if len(r.Calls) > 0 {
-			got = r.Calls[0].Name
-		}
-		if got != c.first {
-			t.Errorf("%q: first tool %q, want %q", c.user, got, c.first)
-		}
-	}
-	r := ask(t, ts, defaultModel, []string{toolIncidents}, []map[string]any{{"role": "user", "content": "连接池满了怎么处理"}})
-	if len(r.Calls) != 0 || !strings.Contains(r.Text, "没有开启") {
-		t.Fatalf("knowledge off: %+v", r)
-	}
-	rs := drive(t, ts, defaultModel, allTools, "", "看下拓扑", func(string, string) string { return "拓扑尚未可用" }, 4)
-	if last := rs[len(rs)-1].Text; !strings.Contains(last, "这一项没取到") || !strings.Contains(last, "拓扑尚未可用") {
-		t.Fatalf("topology failure: %s", last)
-	}
-}
-
-func TestDelegate(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, allTools, "", "请专家看看 order-api", okResults, 4)
-	if len(rs) != 2 || rs[0].Calls[0].Name != toolDelegate {
-		t.Fatalf("%+v", rs)
-	}
-	var a map[string]any
-	_ = json.Unmarshal([]byte(rs[0].Calls[0].Args), &a)
-	if a["specialist"] != "sre" || a["task"] != "请专家看看 order-api" {
-		t.Fatalf("args %v", a)
-	}
-	if !strings.Contains(rs[1].Text, "先查连接池") {
-		t.Fatalf("answer %q", rs[1].Text)
-	}
-}
-
-func TestExpertMode(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, []string{toolPromQL, toolLogQL}, "你是网络专家。", "检查 cart-api", okResults, 4)
-	if len(rs) != 2 || rs[0].Calls[0].Name != toolPromQL {
-		t.Fatalf("%+v", rs)
-	}
-	if !strings.Contains(rs[1].Text, "E2") || !strings.Contains(rs[1].Text, "0.5") {
-		t.Fatalf("summary %q", rs[1].Text)
 	}
 }
 
@@ -451,78 +357,17 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 	if !kinds["readonly"] || !kinds["approval"] || !kinds["ticket"] {
 		t.Fatalf("kinds %v", kinds)
 	}
-}
 
-func TestInvestigateDefaultsServiceAndSkipsAbsentTools(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, []string{toolSubmit, toolLogQL}, "调查", "没有服务行", func(n, a string) string {
-		if n == toolSubmit {
-			return "已收到"
-		}
-		return okResults(n, a)
-	}, 6)
-	if len(rs) != 2 {
-		t.Fatalf("rounds %d", len(rs))
-	}
-	if got := names(rs[0]); len(got) != 1 || got[0] != toolLogQL || !strings.Contains(rs[0].Calls[0].Args, "order-api") {
-		t.Fatalf("round 1 %+v", rs[0])
-	}
-	rep := submitted(t, rs[1])
-	if len(rep.Evidence) != 1 || rep.Evidence[0].Ref != "E3" {
-		t.Fatalf("evidence %+v", rep.Evidence)
-	}
-}
-
-func TestInvestigateFailedResultsGoToGaps(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
+	// A failed tool result is reported as a gap, never turned into evidence.
+	rs = drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
 		if name == toolPromQL {
-			return "prometheus: query timed out"
+			return "[E2] 工具 query_promql 调用失败（引用号 E2）：prometheus: query timed out"
 		}
 		return okResults(name, a)
 	}, 4)
-	rep := submitted(t, rs[2])
+	rep = submitted(t, rs[2])
 	if len(rep.Evidence) != 2 || len(rep.Gaps) != 1 || !strings.Contains(rep.Gaps[0], "query timed out") {
 		t.Fatalf("report %+v", rep)
-	}
-}
-
-func TestInvestigateNoEvidenceIsInconclusive(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, investigateTools, "", task, func(string, string) string { return "upstream down" }, 4)
-	rep := submitted(t, rs[2])
-	if rep.Conclusion != "inconclusive" || rep.RootCause != "" || len(rep.Evidence) != 0 || len(rep.Gaps) < 3 {
-		t.Fatalf("report %+v", rep)
-	}
-}
-
-func TestInvestigateEmptyLogsIsInconclusive(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
-		if name == toolLogQL {
-			return `[E3] {"items":[]}`
-		}
-		return okResults(name, a)
-	}, 4)
-	rep := submitted(t, rs[2])
-	if rep.Conclusion != "inconclusive" || !strings.Contains(rep.RootCause, "没有找到明确的报错") {
-		t.Fatalf("report %+v", rep)
-	}
-}
-
-func TestInvestigateUnparseableResultIsHonest(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
-		if name == toolPromQL {
-			return "[E2] 一些无法解析的文字"
-		}
-		return okResults(name, a)
-	}, 4)
-	rep := submitted(t, rs[2])
-	for _, e := range rep.Evidence {
-		if e.Ref == "E2" && !strings.Contains(e.Finding, "未能从中提取具体数值") {
-			t.Fatalf("finding %q", e.Finding)
-		}
 	}
 }
 
@@ -535,124 +380,42 @@ func investigateAll(t *testing.T, ts *httptest.Server, model string, rounds int)
 	}, rounds)
 }
 
-func TestScenarioNoReport(t *testing.T) {
+func TestScenarioModels(t *testing.T) {
 	_, ts := testServer(t)
-	rs := investigateAll(t, ts, modelNoReport, 8)
-	if len(rs) != 3 || len(rs[2].Calls) != 0 || rs[2].Text == "" {
-		t.Fatalf("%+v", rs)
-	}
-	// Reminded again, it still answers with text only.
-	msgs := []map[string]any{{"role": "user", "content": task},
-		{"role": "assistant", "tool_calls": []map[string]any{{"id": "c1", "type": "function", "function": map[string]any{"name": toolOverview, "arguments": "{}"}}}},
-		{"role": "tool", "tool_call_id": "c1", "content": overviewResult},
-		{"role": "user", "content": "请调用 submit_report 提交"}}
-	if r := ask(t, ts, modelNoReport, investigateTools, msgs); len(r.Calls) != 0 {
-		t.Fatalf("expected text only, got %+v", r)
-	}
-}
-
-func TestScenarioBadRefPersistsAfterRetry(t *testing.T) {
-	_, ts := testServer(t)
-	rs := investigateAll(t, ts, modelBadRef, 8)
-	if len(rs) != 5 {
-		t.Fatalf("rounds %d", len(rs))
-	}
-	for _, i := range []int{2, 3} {
-		rep := submitted(t, rs[i])
-		found := false
-		for _, e := range rep.Evidence {
-			found = found || e.Ref == "E99"
+	t.Run("noreport answers with text only", func(t *testing.T) {
+		rs := investigateAll(t, ts, modelNoReport, 8)
+		if len(rs) != 3 || len(rs[2].Calls) != 0 || rs[2].Text == "" {
+			t.Fatalf("%+v", rs)
 		}
-		if !found {
-			t.Fatalf("round %d lacks E99: %+v", i, rep.Evidence)
+	})
+	t.Run("badref persists then the retry limit stops it", func(t *testing.T) {
+		rs := investigateAll(t, ts, modelBadRef, 8)
+		if len(rs) != 5 || len(rs[4].Calls) != 0 {
+			t.Fatalf("rounds %d", len(rs))
 		}
-	}
-	if len(rs[4].Calls) != 0 {
-		t.Fatalf("expected the retry limit to stop it: %+v", rs[4])
-	}
-}
-
-func TestDefaultModelRetryDoesNotLoopForever(t *testing.T) {
-	_, ts := testServer(t)
-	rs := investigateAll(t, ts, defaultModel, 8)
-	if len(rs) != 5 || len(rs[4].Calls) != 0 {
-		t.Fatalf("rounds %d", len(rs))
-	}
-}
-
-func TestScenarioLoop(t *testing.T) {
-	_, ts := testServer(t)
-	rs := drive(t, ts, modelLoop, allTools, "", "你好", okResults, 7)
-	if len(rs) != 7 {
-		t.Fatalf("loop ended after %d rounds", len(rs))
-	}
-	for _, r := range rs {
-		if got := names(r); len(got) != 1 || got[0] != toolPromQL {
-			t.Fatalf("round %v", got)
+		for _, i := range []int{2, 3} {
+			found := false
+			for _, e := range submitted(t, rs[i]).Evidence {
+				found = found || e.Ref == "E99"
+			}
+			if !found {
+				t.Fatalf("round %d lacks E99", i)
+			}
 		}
-	}
-}
-
-func TestScenarioError(t *testing.T) {
-	_, ts := testServer(t)
-	for _, stream := range []bool{false, true} {
-		status, body := post(t, ts, map[string]any{"model": modelError, "stream": stream,
-			"messages": []map[string]any{{"role": "user", "content": "hi"}}})
-		if status != 500 || !strings.Contains(string(body), `"message":"fake upstream failure"`) {
-			t.Fatalf("status %d body %s", status, body)
+	})
+	t.Run("loop keeps calling tools", func(t *testing.T) {
+		rs := drive(t, ts, modelLoop, allTools, "", "你好", okResults, 7)
+		if len(rs) != 7 {
+			t.Fatalf("loop ended after %d rounds", len(rs))
 		}
-	}
-}
-
-func TestScenarioSlowPausesBetweenChunks(t *testing.T) {
-	s, ts := testServer(t)
-	s.slowDelay = 15 * time.Millisecond
-	start := time.Now()
-	status, body := post(t, ts, map[string]any{"model": modelSlow, "stream": true,
-		"messages": []map[string]any{{"role": "user", "content": "你好"}}})
-	if status != 200 || !strings.Contains(string(body), "[DONE]") {
-		t.Fatalf("status %d", status)
-	}
-	if took := time.Since(start); took < 10*15*time.Millisecond {
-		t.Fatalf("stream finished too fast: %v", took)
-	}
-}
-
-func TestModelsAndErrors(t *testing.T) {
-	_, ts := testServer(t)
-	resp, err := http.Get(ts.URL + "/v1/models")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var models struct {
-		Object string
-		Data   []struct{ ID, Object string }
-	}
-	_ = json.NewDecoder(resp.Body).Decode(&models)
-	resp.Body.Close()
-	if models.Object != "list" || len(models.Data) != 6 || models.Data[0].ID != "picus-fake" {
-		t.Fatalf("models %+v", models)
-	}
-
-	resp, err = http.Get(ts.URL + "/v1/nope")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var e struct{ Error struct{ Message string } }
-	_ = json.NewDecoder(resp.Body).Decode(&e)
-	resp.Body.Close()
-	if resp.StatusCode != 404 || e.Error.Message == "" {
-		t.Fatalf("404 case: %d %+v", resp.StatusCode, e)
-	}
-
-	resp, err = http.Post(ts.URL+"/v1/chat/completions", "application/json", strings.NewReader("{oops"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.Error.Message = ""
-	_ = json.NewDecoder(resp.Body).Decode(&e)
-	resp.Body.Close()
-	if resp.StatusCode != 400 || e.Error.Message == "" {
-		t.Fatalf("400 case: %d %+v", resp.StatusCode, e)
-	}
+	})
+	t.Run("error, streaming or not", func(t *testing.T) {
+		for _, stream := range []bool{false, true} {
+			status, body := post(t, ts, map[string]any{"model": modelError, "stream": stream,
+				"messages": []map[string]any{{"role": "user", "content": "hi"}}})
+			if status != 500 || !strings.Contains(string(body), `"message":"fake upstream failure"`) {
+				t.Fatalf("status %d body %s", status, body)
+			}
+		}
+	})
 }

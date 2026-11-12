@@ -91,9 +91,6 @@ func (t *toolset) runDevices(ctx context.Context, user auth.User, raw json.RawMe
 		return agent.ToolResult{}, userError("id 和 name 只能给一个")
 	}
 	if a.ID != nil {
-		if *a.ID < 1 {
-			return agent.ToolResult{}, userError("id 需要是正整数")
-		}
 		var resp struct {
 			Device deviceView `json:"device"`
 		}

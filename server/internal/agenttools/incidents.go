@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,15 +15,9 @@ import (
 
 const (
 	defaultIncidentLimit = 20
-	maxIncidentLimit     = 100
 	maxTimelineShown     = 40
 	maxTimelineRunes     = 300
 	maxDescriptionRunes  = 1000
-)
-
-var (
-	incidentStatuses   = []string{"firing", "acknowledged", "resolved", "closed"}
-	incidentSeverities = []string{"P1", "P2", "P3", "P4"}
 )
 
 const incidentsSchema = `{
@@ -63,34 +56,15 @@ func (t *toolset) runIncidents(ctx context.Context, user auth.User, raw json.Raw
 		if len(a.Status) > 0 || len(a.Severity) > 0 || a.Limit != nil || a.Page != nil {
 			return agent.ToolResult{}, userError("给了 id 就只看这一个事件，不要同时给 status、severity、limit、page")
 		}
-		if *a.ID < 1 {
-			return agent.ToolResult{}, userError("id 需要是正整数")
-		}
 		return t.incidentDetail(ctx, user, *a.ID)
-	}
-	for _, s := range a.Status {
-		if !slices.Contains(incidentStatuses, s) {
-			return agent.ToolResult{}, userError("status 的取值只能是 firing、acknowledged、resolved、closed，收到「%s」", s)
-		}
-	}
-	for _, s := range a.Severity {
-		if !slices.Contains(incidentSeverities, s) {
-			return agent.ToolResult{}, userError("severity 的取值只能是 P1、P2、P3、P4，收到「%s」", s)
-		}
 	}
 	limit := defaultIncidentLimit
 	if a.Limit != nil {
 		limit = *a.Limit
 	}
-	if limit < 1 || limit > maxIncidentLimit {
-		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxIncidentLimit)
-	}
 	page := 1
 	if a.Page != nil {
 		page = *a.Page
-	}
-	if page < 1 {
-		return agent.ToolResult{}, userError("page 需要是从 1 开始的整数")
 	}
 	q := url.Values{"page_size": {strconv.Itoa(limit)}, "page": {strconv.Itoa(page)}}
 	if len(a.Status) > 0 {

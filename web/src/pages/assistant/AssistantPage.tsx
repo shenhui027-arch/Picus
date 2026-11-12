@@ -7,8 +7,9 @@ import { useMe } from '../../lib/session';
 import { Button, EmptyState } from '../../ui';
 import { Composer, type SendInput } from './Composer';
 import { MessageList } from './MessageList';
-import { conversationKey, conversationsKey, createConversation, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
+import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
 import { applyEvent, type Live } from './live';
+import type { Message } from './types';
 import { SendError, sendMessage } from './stream';
 
 const examples = ['过去一小时哪个服务的错误率最高？', '最近有哪些进行中的事件？', '哪些设备现在离线？', '知识库里有没有处理磁盘告警的 runbook？'];
@@ -156,23 +157,59 @@ function Chat() {
   const sendingRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stickRef = useRef(true);
+  const anchorRef = useRef<{ top: number; height: number } | null>(null);
+  const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  const [earlierError, setEarlierError] = useState<string | null>(null);
 
   // Leaving the conversation a stream belongs to cancels it; the server keeps what was produced.
   useEffect(() => {
     if (sendingRef.current !== null && sendingRef.current !== 'pending' && sendingRef.current !== id) abortRef.current?.abort();
     stickRef.current = true;
+    setEarlierError(null);
   }, [id]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
   const live = liveState && liveState.convId === id ? liveState.live : null;
-  const stored = (detail.data?.messages ?? []).filter(message => !live || (message.id !== live.user.id && message.id !== live.assistant.id));
+  // Older pages the reader asked for sit before the newest page; a refetch of the newest page may overlap them.
+  const older = earlier && earlier.convId === id ? earlier : null;
+  const newest = detail.data?.messages ?? [];
+  const newestIds = new Set(newest.map(message => message.id));
+  const stored = [...(older?.messages.filter(message => !newestIds.has(message.id)) ?? []), ...newest].filter(
+    message => !live || (message.id !== live.user.id && message.id !== live.assistant.id),
+  );
   const messages = live ? [...stored, live.user, live.assistant] : stored;
+  const hasMore = older ? older.hasMore : !!detail.data?.has_more;
 
-  // Follow the answer as it grows, unless the reader has scrolled up.
+  // Follow the answer as it grows, unless the reader has scrolled up; after older messages
+  // were added on top, keep what the reader was looking at where it was.
   useLayoutEffect(() => {
     const element = scrollRef.current;
-    if (element && stickRef.current) element.scrollTop = element.scrollHeight;
+    if (!element) return;
+    const anchor = anchorRef.current;
+    if (anchor) {
+      element.scrollTop = anchor.top + element.scrollHeight - anchor.height;
+      anchorRef.current = null;
+    } else if (stickRef.current) element.scrollTop = element.scrollHeight;
   }, [messages.length, live?.assistant, id]);
+
+  async function loadEarlier() {
+    const element = scrollRef.current;
+    const first = messages[0];
+    if (id === undefined || !element || !first || loadingEarlier) return;
+    setLoadingEarlier(true);
+    setEarlierError(null);
+    try {
+      const page = await fetchEarlier(id, first.id);
+      stickRef.current = false;
+      anchorRef.current = { top: element.scrollTop, height: element.scrollHeight };
+      setEarlier({ convId: id, messages: [...page.messages, ...(older?.messages ?? [])], hasMore: page.has_more });
+    } catch (error) {
+      setEarlierError(error instanceof ApiError ? error.message : '请重试');
+    } finally {
+      setLoadingEarlier(false);
+    }
+  }
 
   async function send(input: SendInput) {
     setSendError(null);
@@ -251,7 +288,13 @@ function Chat() {
   } else if (id === undefined && !busy) {
     body = <Welcome onPick={pick} />;
   } else {
-    body = <MessageList messages={messages} liveId={live?.assistant.id ?? null} notices={live?.notices ?? []} />;
+    body = <MessageList
+        messages={messages}
+        liveId={live?.assistant.id ?? null}
+        notices={live?.notices ?? []}
+        loadStep={fetchStep}
+        earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
+      />;
   }
 
   return (

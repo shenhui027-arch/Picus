@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,13 +15,10 @@ import (
 
 const (
 	defaultTraceLimit  = 20
-	maxTraceLimit      = 100
 	maxSpansShown      = 60 // spans listed for one trace
 	maxErrorAttributes = 12
 	maxAttributeRunes  = 200
 )
-
-var traceIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{16,32}$`)
 
 const tracesSchema = `{
   "type": "object",
@@ -60,18 +56,9 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
 	}
-	if a.Status != "" && a.Status != "error" && a.Status != "ok" {
-		return agent.ToolResult{}, userError("status 只能是 error 或 ok")
-	}
-	if a.MinDurationMS != nil && *a.MinDurationMS < 0 {
-		return agent.ToolResult{}, userError("min_duration_ms 需要是非负整数")
-	}
 	limit := defaultTraceLimit
 	if a.Limit != nil {
 		limit = *a.Limit
-	}
-	if limit < 1 || limit > maxTraceLimit {
-		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxTraceLimit)
 	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
@@ -86,7 +73,7 @@ func (t *toolset) runTraceSearch(ctx context.Context, user auth.User, raw json.R
 	if a.Status != "" {
 		q.Set("status", a.Status)
 	}
-	if a.MinDurationMS != nil && *a.MinDurationMS > 0 {
+	if a.MinDurationMS != nil {
 		q.Set("min_duration_ms", strconv.Itoa(*a.MinDurationMS))
 	}
 	var resp struct {
@@ -173,9 +160,6 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 		return agent.ToolResult{}, err
 	}
 	id := strings.TrimSpace(a.TraceID)
-	if !traceIDPattern.MatchString(id) {
-		return agent.ToolResult{}, userError("trace_id 需要是 16 到 32 位十六进制字符串")
-	}
 	var resp struct {
 		TraceID      string  `json:"trace_id"`
 		Start        float64 `json:"start"`
@@ -198,7 +182,7 @@ func (t *toolset) runGetTrace(ctx context.Context, user auth.User, raw json.RawM
 			Attributes    map[string]string `json:"attributes"`
 		} `json:"spans"`
 	}
-	if err := t.get(ctx, user, "/api/v1/telemetry/traces/"+strings.ToLower(id), nil, &resp); err != nil {
+	if err := t.get(ctx, user, "/api/v1/telemetry/traces/"+url.PathEscape(strings.ToLower(id)), nil, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
 

@@ -9,12 +9,13 @@ import (
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
 // so it is held shorter; an investigation runs in the background and may dig further. Tool results
 // are kept to a dozen KB or so because local models often have small context windows and a single
-// oversized log query would otherwise crowd out everything else.
+// oversized log query would otherwise crowd out everything else. MaxSteps counts the turns of the
+// specialists too.
 func DefaultLimits(kind string) Limits {
 	if kind == KindInvestigation {
 		return Limits{
-			MaxSteps:        16,
-			MaxToolCalls:    40,
+			MaxSteps:        20,
+			MaxToolCalls:    24,
 			MaxDuration:     15 * time.Minute,
 			MaxResultBytes:  16 << 10,
 			ToolTimeout:     45 * time.Second,
@@ -23,7 +24,7 @@ func DefaultLimits(kind string) Limits {
 		}
 	}
 	return Limits{
-		MaxSteps:        10,
+		MaxSteps:        16,
 		MaxToolCalls:    20,
 		MaxDuration:     5 * time.Minute,
 		MaxResultBytes:  12 << 10,

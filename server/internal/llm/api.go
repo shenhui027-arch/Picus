@@ -31,7 +31,9 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/llm/defaults", "admin", s.setDefaultsHandler)
 }
 
-func (s *Service) listModels(w http.ResponseWriter, r *http.Request, _ auth.User) {
+// listModels gives admins the whole configuration and everyone else only what choosing a model
+// needs: id, name and whether it is enabled.
+func (s *Service) listModels(w http.ResponseWriter, r *http.Request, user auth.User) {
 	items, err := s.Models(r.Context())
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
@@ -42,7 +44,21 @@ func (s *Service) listModels(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "defaults": defaults})
+	out := map[string]any{"items": items, "total": len(items), "defaults": defaults}
+	if !user.Can("admin") {
+		brief := make([]struct {
+			ID      int64  `json:"id"`
+			Name    string `json:"name"`
+			Enabled bool   `json:"enabled"`
+		}, len(items))
+		for i, item := range items {
+			brief[i].ID = item.ID
+			brief[i].Name = item.Name
+			brief[i].Enabled = item.Enabled
+		}
+		out["items"] = brief
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
 }
 
 type modelRequest struct {
@@ -81,6 +97,9 @@ func (b modelRequest) input(w http.ResponseWriter) (modelInput, bool) {
 		u, err := url.Parse(in.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(in.BaseURL) > maxURLLength {
 			return bad("接口地址必须是 http 或 https 的完整地址")
+		}
+		if u.User != nil {
+			return bad("接口地址里不能带用户名或密码，请用 API 密钥")
 		}
 	}
 	return in, true
@@ -185,15 +204,11 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	if len(body) != 2 {
+	_, chatPresent := body[PurposeChat]
+	_, investigationPresent := body[PurposeInvestigation]
+	if len(body) != 2 || !chatPresent || !investigationPresent {
 		httpapi.WriteError(w, http.StatusBadRequest, "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
 		return
-	}
-	for _, purpose := range []string{PurposeChat, PurposeInvestigation} {
-		if _, present := body[purpose]; !present {
-			httpapi.WriteError(w, http.StatusBadRequest, "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
-			return
-		}
 	}
 	err := s.setDefaults(r.Context(), user.Username, body)
 	switch {

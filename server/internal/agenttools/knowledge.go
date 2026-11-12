@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -16,11 +15,8 @@ import (
 
 const (
 	defaultKnowledgeLimit = 5
-	maxKnowledgeLimit     = 10
 	maxSnippetRunes       = 400
 )
-
-var knowledgeTypes = []string{"sop", "runbook", "case", "manual"}
 
 const knowledgeSchema = `{
   "type": "object",
@@ -52,18 +48,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		return agent.ToolResult{}, err
 	}
 	query := strings.TrimSpace(a.Query)
-	if query == "" {
-		return agent.ToolResult{}, userError("query 不能为空，请给出关键词")
-	}
-	if a.Type != "" && !slices.Contains(knowledgeTypes, a.Type) {
-		return agent.ToolResult{}, userError("type 只能是 sop、runbook、case、manual 之一")
-	}
 	limit := defaultKnowledgeLimit
 	if a.Limit != nil {
 		limit = *a.Limit
-	}
-	if limit < 1 || limit > maxKnowledgeLimit {
-		return agent.ToolResult{}, userError("limit 需要在 1 到 %d 之间", maxKnowledgeLimit)
 	}
 	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}}
 	if a.Type != "" {

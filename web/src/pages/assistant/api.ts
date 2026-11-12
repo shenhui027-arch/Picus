@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { sortSteps } from './live';
-import type { Conversation, Message } from './types';
+import type { Conversation, Message, Step } from './types';
 
 export const conversationsKey = ['assistant', 'conversations'] as const;
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
@@ -16,13 +16,25 @@ export function useConversations(limit: number) {
   return useQuery({ queryKey: [...conversationsKey, limit], queryFn: () => api<ConversationList>(`/assistant/conversations?limit=${limit}`), retry: 1 });
 }
 
+/** One page of a conversation: the newest messages, oldest first; `has_more` says there are older ones. */
 export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
+  has_more: boolean;
 }
 
 function orderSteps(detail: ConversationDetail): ConversationDetail {
   return { ...detail, messages: detail.messages.map(message => (message.steps ? { ...message, steps: sortSteps(message.steps) } : message)) };
+}
+
+/** The page of messages older than the message `before`. */
+export function fetchEarlier(id: string, before: number): Promise<ConversationDetail> {
+  return api<ConversationDetail>(`/assistant/conversations/${id}?before=${before}`).then(orderSteps);
+}
+
+/** One step with its result, which lists and streams leave out. */
+export function fetchStep(id: number): Promise<Step> {
+  return api<{ step: Step }>(`/assistant/steps/${id}`).then(response => response.step);
 }
 
 export function useConversation(id: string | undefined) {
@@ -62,11 +74,10 @@ export function useDeleteConversation(id: string) {
   });
 }
 
-/** The few fields of a configured model the model picker needs. */
+/** The fields of a configured model every user sees; all the model picker needs. */
 export interface ModelOption {
   id: number;
   name: string;
-  model: string;
   enabled: boolean;
 }
 

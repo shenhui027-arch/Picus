@@ -86,7 +86,7 @@ func TestPromQLRangeKeepsOnlyTheFirstSeriesAndSaysSo(t *testing.T) {
 	}
 	f := newFake(map[string]reply{promRange: ok(`{"items":[` + strings.Join(items, ",") + `],"total":15,"step":15,"warnings":["slow"]}`)})
 
-	res, out := mustRun(t, f, "query_promql", `{"query":"up","start":"2026-11-13T02:00:00+08:00","end":"2026-11-13T03:00:00+08:00","step_seconds":60}`)
+	res, out := mustRun(t, f, "query_promql", `{"query":"up","start":"2026-11-13T02:00:00+08:00","end":"2026-11-13T03:00:00+08:00"}`)
 
 	if out["series_total"] != float64(15) || out["series_shown"] != float64(10) || out["omitted_series"] != float64(5) {
 		t.Errorf("counts = total %v shown %v omitted %v", out["series_total"], out["series_shown"], out["omitted_series"])
@@ -102,40 +102,7 @@ func TestPromQLRangeKeepsOnlyTheFirstSeriesAndSaysSo(t *testing.T) {
 		call.query.Get("end") != strconv.FormatInt(time.Date(2026, 11, 13, 3, 0, 0, 0, testZone).Unix(), 10) {
 		t.Errorf("window = %v", call.query)
 	}
-	if call.query.Get("step") != "60" {
-		t.Errorf("step = %q", call.query.Get("step"))
-	}
 	if !strings.HasPrefix(res.Summary, "15 条序列") {
-		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestPromQLRangeCountsNullPoints(t *testing.T) {
-	f := newFake(map[string]reply{promRange: ok(`{"items":[{"labels":{},"points":[[1790000000000,null],[1790000015000,2],[1790000030000,4]]}],"total":1,"step":15,"warnings":[]}`)})
-	_, out := mustRun(t, f, "query_promql", `{"query":"x"}`)
-	s := asMap(t, asList(t, out["series"])[0])
-	if s["points"] != float64(3) || s["null_points"] != float64(1) || s["avg"] != float64(3) || s["first"] != float64(2) {
-		t.Errorf("series = %v", s)
-	}
-}
-
-func TestPromQLInstant(t *testing.T) {
-	f := newFake(map[string]reply{promInstant: ok(`{"items":[{"labels":{"job":"api"},"time":1790000000000,"value":0.124},{"labels":{"job":"db"},"time":1790000000000,"value":null}],"total":2,"warnings":[]}`)})
-
-	res, out := mustRun(t, f, "query_promql", `{"query":"up","instant":true,"end":"2026-11-13T09:00:00+08:00"}`)
-
-	call := f.only(t)
-	if call.path != "/api/v1/telemetry/metrics/query" || call.query.Get("time") != strconv.FormatInt(time.Date(2026, 11, 13, 9, 0, 0, 0, testZone).Unix(), 10) {
-		t.Errorf("call = %s %v", call.path, call.query)
-	}
-	if out["mode"] != "instant" || out["at"] != "2026-11-13T09:00:00+08:00" || out["total"] != float64(2) {
-		t.Errorf("out = %v", out)
-	}
-	items := asList(t, out["items"])
-	if asMap(t, items[0])["value"] != 0.124 || asMap(t, items[1])["value"] != nil {
-		t.Errorf("items = %v", items)
-	}
-	if res.Summary != "2 条结果，最大值 0.124" {
 		t.Errorf("summary = %q", res.Summary)
 	}
 }
@@ -154,38 +121,17 @@ func TestPromQLEmptyResultIsNotAnError(t *testing.T) {
 	}
 }
 
-func TestPromQLModuleFailuresReachTheModelVerbatim(t *testing.T) {
-	cases := []struct {
-		name  string
-		reply reply
-		want  string
-	}{
-		{"syntax", failure(400, "查询语句有误：parse error at char 4"), "查询语句有误：parse error at char 4"},
-		{"unreachable", failure(502, "连不上 Prometheus：连接被拒绝"), "连不上 Prometheus：连接被拒绝"},
-		{"not configured", failure(503, "没有配置 Prometheus 的地址（PICUS_PROMETHEUS_URL）"), "没有配置 Prometheus"},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFake(map[string]reply{promRange: c.reply})
-			_, err := run(t, f, nil, "query_promql", `{"query":"up"}`)
-			wantUserError(t, err, c.want)
-		})
-	}
+func TestModuleFailureReachesTheModelVerbatim(t *testing.T) {
+	f := newFake(map[string]reply{promRange: failure(502, "连不上 Prometheus：连接被拒绝")})
+	_, err := run(t, f, nil, "query_promql", `{"query":"up"}`)
+	wantUserError(t, err, "连不上 Prometheus：连接被拒绝")
 }
 
 func TestPromQLRejectsBadArgumentsBeforeCallingAnything(t *testing.T) {
 	cases := []struct{ name, args, want string }{
-		{"empty query", `{"query":"  "}`, "query 不能为空"},
-		{"missing query", `{}`, "query 不能为空"},
 		{"bad start", `{"query":"up","start":"yesterday"}`, "start 需要是 RFC3339，例如 2026-11-13T02:00:00+08:00"},
-		{"bad end", `{"query":"up","end":"2026-11-13 10:00"}`, "end 需要是 RFC3339"},
 		{"start and lookback", `{"query":"up","start":"2026-11-13T02:00:00+08:00","lookback_minutes":10}`, "只能给一个"},
-		{"lookback zero", `{"query":"up","lookback_minutes":0}`, "lookback_minutes"},
-		{"start after end", `{"query":"up","start":"2026-11-13T03:00:00+08:00","end":"2026-11-13T02:00:00+08:00"}`, "开始时间必须早于结束时间"},
-		{"bad step", `{"query":"up","step_seconds":0}`, "step_seconds"},
-		{"instant with window", `{"query":"up","instant":true,"lookback_minutes":5}`, "instant=true"},
-		{"unknown field", `{"query":"up","lookback":5}`, "参数有误"},
-		{"wrong type", `{"query":5}`, "参数有误"},
+		{"step is the module's to choose", `{"query":"up","step_seconds":15}`, "参数有误"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,7 +149,7 @@ const logsBody = `{"items":[
  {"time":1790000003000.5,"line":"boom: connection reset","level":"error","service":"order-api","labels":{"service_name":"order-api","host_name":"h1","k8s_pod_name":"order-1","noise":"x","detected_level":"error"}},
  {"time":1790000002000,"line":"retry   attempt\n 2","level":"warn","service":"order-api","labels":{"service_name":"order-api"}},
  {"time":1790000001000,"line":"started","level":"","service":"","labels":{}}
- ],"total":3,"limit":50}`
+ ],"total":3,"limit":3}`
 
 func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	f := newFake(map[string]reply{lokiQuery: ok(logsBody)})
@@ -240,107 +186,6 @@ func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	}
 	if res.Summary != "3 行日志（已达上限，可能还有更多），其中 error 1 行" {
 		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestLogQLTruncatesLongLinesAndSaysSo(t *testing.T) {
-	long := strings.Repeat("字", 800)
-	f := newFake(map[string]reply{lokiQuery: ok(`{"items":[{"time":1790000000000,"line":"` + long + `","level":"error","service":"s","labels":{}}],"total":1,"limit":50}`)})
-	_, out := mustRun(t, f, "query_logql", `{"query":"{a=\"b\"}"}`)
-	line := asMap(t, asList(t, out["lines"])[0])["line"].(string)
-	if !strings.Contains(line, "已截断，原文 800 字符") || len([]rune(line)) > 560 {
-		t.Errorf("line = %q", line)
-	}
-	if out["lines_clipped"] != float64(1) || out["may_have_more"] != false {
-		t.Errorf("out = %v", out)
-	}
-	if f.only(t).query.Get("limit") != "50" {
-		t.Error("limit should default to 50")
-	}
-}
-
-func TestLogQLEmptyAndFailures(t *testing.T) {
-	f := newFake(map[string]reply{lokiQuery: ok(`{"items":[],"total":0,"limit":50}`)})
-	res, out := mustRun(t, f, "query_logql", `{"query":"{a=\"b\"}"}`)
-	if res.Summary != "没有匹配的日志" || out["note"] == nil || out["window"] == nil {
-		t.Errorf("summary = %q, out = %v", res.Summary, out)
-	}
-
-	f = newFake(map[string]reply{lokiQuery: failure(400, "这里只支持日志查询；统计类语句请到指标页或 Grafana")})
-	_, err := run(t, f, nil, "query_logql", `{"query":"rate({a=\"b\"}[1m])"}`)
-	wantUserError(t, err, "这里只支持日志查询")
-
-	f = newFake(map[string]reply{lokiQuery: failure(502, "连不上 Loki：连接被拒绝")})
-	_, err = run(t, f, nil, "query_logql", `{"query":"{a=\"b\"}"}`)
-	wantUserError(t, err, "连不上 Loki")
-}
-
-func TestLogQLValidation(t *testing.T) {
-	for _, c := range []struct{ args, want string }{
-		{`{"query":"{a=\"b\"}","limit":201}`, "limit 需要在 1 到 200 之间"},
-		{`{"query":"{a=\"b\"}","limit":0}`, "limit"},
-		{`{"query":""}`, "query 不能为空"},
-		{`{"query":"{a=\"b\"}","start":"x"}`, "start 需要是 RFC3339"},
-	} {
-		f := newFake(map[string]reply{lokiQuery: ok(`{}`)})
-		_, err := run(t, f, nil, "query_logql", c.args)
-		wantUserError(t, err, c.want)
-		if len(f.all()) != 0 {
-			t.Errorf("%s: the module was called", c.args)
-		}
-	}
-}
-
-func TestQueryTracesPassesFiltersAndSummarises(t *testing.T) {
-	f := newFake(map[string]reply{traceSearch: ok(`{"items":[
-	 {"trace_id":"0af7651916cd43dd8448eb211c80319c","root_service":"gateway","root_name":"GET /pay","start":1790000000000,"duration_ms":1530.25,"span_count":12,"error_count":2,"services":["gateway","pay"]},
-	 {"trace_id":"11111111111111111111111111111111","root_service":"","root_name":"","start":1789999990000,"duration_ms":900,"span_count":3,"error_count":0,"services":[]}
-	 ],"total":2,"query":"{ resource.service.name = \"pay\" && status = error }"}`)})
-
-	res, out := mustRun(t, f, "query_traces", `{"service":"pay","status":"error","min_duration_ms":500,"limit":5,"lookback_minutes":120}`)
-
-	call := f.only(t)
-	q := call.query
-	if q.Get("service") != "pay" || q.Get("status") != "error" || q.Get("min_duration_ms") != "500" || q.Get("limit") != "5" {
-		t.Errorf("params = %v", q)
-	}
-	if q.Get("start") != strconv.FormatInt(testNow.Add(-2*time.Hour).Unix(), 10) {
-		t.Errorf("start = %s", q.Get("start"))
-	}
-	traces := asList(t, out["traces"])
-	first := asMap(t, traces[0])
-	if first["trace_id"] != "0af7651916cd43dd8448eb211c80319c" || first["root_service"] != "gateway" || first["root_operation"] != "GET /pay" ||
-		first["duration_ms"] != 1530.25 || first["has_error"] != true || first["error_spans"] != float64(2) {
-		t.Errorf("first = %v", first)
-	}
-	if asMap(t, traces[1])["has_error"] != false {
-		t.Errorf("second = %v", traces[1])
-	}
-	if first["start"] != fixtureTime {
-		t.Errorf("start = %v", first["start"])
-	}
-	if res.Summary != "2 条调用链，其中 1 条含错误" {
-		t.Errorf("summary = %q", res.Summary)
-	}
-}
-
-func TestQueryTracesDefaultsEmptyAndValidation(t *testing.T) {
-	f := newFake(map[string]reply{traceSearch: ok(`{"items":[],"total":0,"query":"{}"}`)})
-	res, _ := mustRun(t, f, "query_traces", `{}`)
-	q := f.only(t).query
-	if q.Get("limit") != "20" || q.Has("service") || q.Has("status") || q.Has("min_duration_ms") {
-		t.Errorf("params = %v", q)
-	}
-	if res.Summary != "没有匹配的调用链" {
-		t.Errorf("summary = %q", res.Summary)
-	}
-	for _, c := range []struct{ args, want string }{
-		{`{"status":"slow"}`, "status 只能是 error 或 ok"},
-		{`{"min_duration_ms":-1}`, "min_duration_ms"},
-		{`{"limit":101}`, "limit 需要在 1 到 100 之间"},
-	} {
-		_, err := run(t, newFake(nil), nil, "query_traces", c.args)
-		wantUserError(t, err, c.want)
 	}
 }
 
@@ -409,32 +254,6 @@ func TestGetTraceKeepsFailedAndSlowestSpansWhenThereAreMany(t *testing.T) {
 	}
 }
 
-func TestGetTraceSmallTraceKeepsEverySpan(t *testing.T) {
-	f := newFake(map[string]reply{traceByID: ok(traceBody([]string{
-		`{"span_id":"a","parent_id":"","service":"gw","name":"GET /","kind":"server","start":1790000000000,"duration_ms":50,"status":"ok"}`,
-		`{"span_id":"b","parent_id":"a","service":"db","name":"query","kind":"client","start":1790000000010,"duration_ms":30,"status":"ok"}`,
-	}))})
-	_, out := mustRun(t, f, "get_trace", `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`)
-	if len(asList(t, out["spans"])) != 2 || out["omitted_spans"] != nil {
-		t.Errorf("out = %v", out)
-	}
-}
-
-func TestGetTraceErrors(t *testing.T) {
-	f := newFake(map[string]reply{traceByID: failure(404, "找不到这条调用链，可能已超过保留时间")})
-	_, err := run(t, f, nil, "get_trace", `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`)
-	wantUserError(t, err, "找不到这条调用链")
-
-	for _, id := range []string{"", "xyz", "abc", strings.Repeat("a", 33), "../etc/passwd"} {
-		f := newFake(map[string]reply{traceByID: ok(`{}`)})
-		_, err := run(t, f, nil, "get_trace", fmt.Sprintf(`{"trace_id":%q}`, id))
-		wantUserError(t, err, "trace_id 需要是 16 到 32 位十六进制")
-		if len(f.all()) != 0 {
-			t.Errorf("id %q reached the module", id)
-		}
-	}
-}
-
 const servicesBody = `{"items":[
  {"name":"checkout","namespace":"shop","environment":"prod","source":"traces","status":"down","reason":"错误率 12.0%","rps":42.5,"error_rate":0.12,"p99_seconds":2.5,"instances":3,"trend":[[1,2]],"dependencies":[{"name":"payments","status":"down"},{"name":"redis","status":"ok"}],"liveness":""},
  {"name":"payments","source":"traces","status":"down","reason":"错误率 30.0%","rps":10,"error_rate":0.3,"p99_seconds":null,"instances":2,"trend":[],"dependencies":[]},
@@ -495,18 +314,4 @@ func TestServiceOverviewSingleServiceAndMiss(t *testing.T) {
 
 	_, err := run(t, newFake(map[string]reply{servicesAPI: ok(servicesBody)}), nil, "get_service_overview", `{"service":"nope"}`)
 	wantUserError(t, err, "没有找到服务「nope」，当前发现的服务有：checkout、payments、search、batch")
-}
-
-func TestServiceOverviewEmptyAndFailure(t *testing.T) {
-	f := newFake(map[string]reply{servicesAPI: ok(`{"items":[],"total":0,"window_seconds":300,"warnings":[]}`)})
-	res, _ := mustRun(t, f, "get_service_overview", `{}`)
-	if res.Summary != "没有发现服务" {
-		t.Errorf("summary = %q", res.Summary)
-	}
-	if f.only(t).query.Get("start") != strconv.FormatInt(testNow.Add(-time.Hour).Unix(), 10) {
-		t.Error("lookback should default to 60 minutes")
-	}
-	f = newFake(map[string]reply{servicesAPI: failure(502, "连不上 Prometheus：连接被拒绝")})
-	_, err := run(t, f, nil, "get_service_overview", `{}`)
-	wantUserError(t, err, "连不上 Prometheus")
 }

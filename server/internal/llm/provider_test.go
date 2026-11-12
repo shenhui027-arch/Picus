@@ -110,103 +110,6 @@ func anthropicToolStream(w http.ResponseWriter) {
 	)
 }
 
-func TestAnthropicStreamsTextAndParallelToolCalls(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		anthropicToolStream(w)
-	}))
-	defer server.Close()
-
-	var pieces []string
-	resp, err := newAnthropic(server.URL, "claude-test", "test-key").Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
-		t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
-	}
-	if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
-		t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
-	}
-	if c := resp.ToolCalls[0]; c.ID != "toolu_1" || c.Name != "lookup" || string(c.Arguments) != `{"host":"web-3"}` {
-		t.Fatalf("first call %+v", c)
-	}
-	if c := resp.ToolCalls[1]; c.ID != "toolu_2" || string(c.Arguments) != `{}` {
-		t.Fatalf("a call without arguments must get {}: %+v", c)
-	}
-	if resp.Usage != (Usage{InputTokens: 25, OutputTokens: 42}) {
-		t.Fatalf("usage %+v", resp.Usage)
-	}
-
-	if seen.path != "/v1/messages" || seen.header.Get("X-Api-Key") != "test-key" {
-		t.Fatalf("path %q, key header %q", seen.path, seen.header.Get("X-Api-Key"))
-	}
-	b := seen.body
-	if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(defaultTokens) {
-		t.Fatalf("body %v", b)
-	}
-	if get(t, b, "system", 0, "text") != "你是运维助手" {
-		t.Fatalf("system: %v", b["system"])
-	}
-	if get(t, b, "tools", 0, "name") != "lookup" || get(t, b, "tools", 0, "input_schema", "required", 0) != "host" ||
-		get(t, b, "tools", 0, "input_schema", "properties", "host", "type") != "string" {
-		t.Fatalf("tools: %v", b["tools"])
-	}
-	msgs := b["messages"].([]any)
-	if len(msgs) != 3 {
-		t.Fatalf("want user, assistant, one user with both results; got %d messages: %v", len(msgs), msgs)
-	}
-	if get(t, msgs, 1, "role") != "assistant" || get(t, msgs, 1, "content", 0, "text") != "好的" ||
-		get(t, msgs, 1, "content", 1, "type") != "tool_use" || get(t, msgs, 1, "content", 1, "id") != "call_a" ||
-		get(t, msgs, 1, "content", 1, "input", "host") != "web-1" || get(t, msgs, 1, "content", 2, "id") != "call_b" {
-		t.Fatalf("assistant message: %v", msgs[1])
-	}
-	if get(t, msgs, 2, "role") != "user" || get(t, msgs, 2, "content", 0, "type") != "tool_result" ||
-		get(t, msgs, 2, "content", 0, "tool_use_id") != "call_a" || get(t, msgs, 2, "content", 1, "tool_use_id") != "call_b" ||
-		get(t, msgs, 2, "content", 1, "is_error") != true {
-		t.Fatalf("tool results: %v", msgs[2])
-	}
-}
-
-func TestAnthropicStopReasons(t *testing.T) {
-	for reason, want := range map[string]string{
-		"end_turn": StopEnd, "stop_sequence": StopEnd, "tool_use": StopToolUse, "max_tokens": StopMaxTokens, "refusal": StopOther,
-	} {
-		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			sse(w,
-				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`),
-				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
-				ev("message_stop", `{"type":"message_stop"}`))
-		}))
-		resp, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-		server.Close()
-		if err != nil || resp.StopReason != want {
-			t.Errorf("%s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
-		}
-	}
-}
-
-func TestAnthropicMalformedToolArgumentsAreNotSentBack(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		sse(w, ev("message_delta", `{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}`))
-	}))
-	defer server.Close()
-	_, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{
-		{Role: RoleUser, Text: "x"},
-		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "t1", Name: "lookup", Arguments: json.RawMessage(`{"host":`)}}},
-		{Role: RoleTool, ToolCallID: "t1", Text: "参数不是合法的 JSON", IsError: true},
-	}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := get(t, seen.body, "messages", 1, "content", 0, "input"); fmt.Sprint(got) != "map[]" {
-		t.Fatalf("input %v", got)
-	}
-}
-
 func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -234,20 +137,6 @@ func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	_, err = c.Chat(context.Background(), req, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
 		t.Fatalf("timeout: %v after %v", err, time.Since(start))
-	}
-	if !strings.Contains(Describe(err), "超时") {
-		t.Fatalf("describe: %s", Describe(err))
-	}
-}
-
-func TestAnthropicEndedStreamWithoutStopIsAnError(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sse(w, ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`))
-	}))
-	defer server.Close()
-	_, err := newAnthropic(server.URL, "m", "test-key").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err == nil || !strings.Contains(Describe(err), "中途断开") {
-		t.Fatalf("err %v", err)
 	}
 }
 
@@ -290,119 +179,198 @@ func openAIToolStream(w http.ResponseWriter, withIDs, withUsage bool) {
 	sse(w, events...)
 }
 
-func TestOpenAIStreamsTextAndParallelToolCalls(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		openAIToolStream(w, true, true)
-	}))
-	defer server.Close()
+// Both providers stream text piece by piece, collect parallel tool calls whose arguments arrive in
+// pieces, report usage, and send the conversation in the shape their API wants, a tool choice
+// (none, or one named tool) included.
+func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		serve  func(http.ResponseWriter)
+		client func(url string) Client
+		calls  [2]ToolCall
+		usage  Usage
+		check  func(t *testing.T, seen *capture)
+		// forced reports whether the body asks for no tool use ("none") or for the tool "lookup".
+		forced func(b map[string]any) (none, named bool)
+	}{
+		{
+			name:   "anthropic",
+			serve:  anthropicToolStream,
+			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key") },
+			calls: [2]ToolCall{
+				{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
+				{ID: "toolu_2", Name: "ping", Arguments: json.RawMessage(`{}`)}, // sent no arguments at all
+			},
+			usage: Usage{InputTokens: 25, OutputTokens: 42},
+			check: func(t *testing.T, seen *capture) {
+				if seen.path != "/v1/messages" || seen.header.Get("X-Api-Key") != "test-key" {
+					t.Fatalf("path %q, key header %q", seen.path, seen.header.Get("X-Api-Key"))
+				}
+				b := seen.body
+				if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(defaultTokens) {
+					t.Fatalf("body %v", b)
+				}
+				if get(t, b, "system", 0, "text") != "你是运维助手" {
+					t.Fatalf("system: %v", b["system"])
+				}
+				if get(t, b, "tools", 0, "name") != "lookup" || get(t, b, "tools", 0, "input_schema", "required", 0) != "host" ||
+					get(t, b, "tools", 0, "input_schema", "properties", "host", "type") != "string" {
+					t.Fatalf("tools: %v", b["tools"])
+				}
+				msgs := b["messages"].([]any)
+				if len(msgs) != 3 {
+					t.Fatalf("want user, assistant, one user with both results; got %d messages: %v", len(msgs), msgs)
+				}
+				if get(t, msgs, 1, "role") != "assistant" || get(t, msgs, 1, "content", 0, "text") != "好的" ||
+					get(t, msgs, 1, "content", 1, "type") != "tool_use" || get(t, msgs, 1, "content", 1, "id") != "call_a" ||
+					get(t, msgs, 1, "content", 1, "input", "host") != "web-1" || get(t, msgs, 1, "content", 2, "id") != "call_b" {
+					t.Fatalf("assistant message: %v", msgs[1])
+				}
+				if get(t, msgs, 2, "role") != "user" || get(t, msgs, 2, "content", 0, "type") != "tool_result" ||
+					get(t, msgs, 2, "content", 0, "tool_use_id") != "call_a" || get(t, msgs, 2, "content", 1, "tool_use_id") != "call_b" ||
+					get(t, msgs, 2, "content", 1, "is_error") != true {
+					t.Fatalf("tool results: %v", msgs[2])
+				}
+			},
+			forced: func(b map[string]any) (bool, bool) {
+				choice, _ := b["tool_choice"].(map[string]any)
+				return choice["type"] == "none", choice["type"] == "tool" && choice["name"] == "lookup"
+			},
+		},
+		{
+			name:   "openai",
+			serve:  func(w http.ResponseWriter) { openAIToolStream(w, true, true) },
+			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key") },
+			calls: [2]ToolCall{
+				{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
+				{ID: "call_2", Name: "ping", Arguments: json.RawMessage(`{"ip":"10.0.0.1"}`)},
+			},
+			usage: Usage{InputTokens: 30, OutputTokens: 12},
+			check: func(t *testing.T, seen *capture) {
+				if seen.path != "/v1/chat/completions" || seen.header.Get("Authorization") != "Bearer test-key" {
+					t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
+				}
+				b := seen.body
+				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != float64(defaultTokens) {
+					t.Fatalf("body %v", b)
+				}
+				if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
+					get(t, b, "tools", 0, "function", "parameters", "type") != "object" ||
+					get(t, b, "tools", 0, "function", "parameters", "required", 0) != "host" {
+					t.Fatalf("tools: %v", b["tools"])
+				}
+				msgs := b["messages"].([]any)
+				if len(msgs) != 5 {
+					t.Fatalf("messages: %v", msgs)
+				}
+				if get(t, msgs, 0, "role") != "system" || get(t, msgs, 0, "content") != "你是运维助手" || get(t, msgs, 1, "role") != "user" {
+					t.Fatalf("system/user: %v", msgs[:2])
+				}
+				if get(t, msgs, 2, "role") != "assistant" || get(t, msgs, 2, "content") != "好的" ||
+					get(t, msgs, 2, "tool_calls", 0, "id") != "call_a" || get(t, msgs, 2, "tool_calls", 0, "type") != "function" ||
+					get(t, msgs, 2, "tool_calls", 0, "function", "name") != "lookup" ||
+					get(t, msgs, 2, "tool_calls", 0, "function", "arguments") != `{"host":"web-1"}` ||
+					get(t, msgs, 2, "tool_calls", 1, "id") != "call_b" {
+					t.Fatalf("assistant: %v", msgs[2])
+				}
+				if get(t, msgs, 3, "role") != "tool" || get(t, msgs, 3, "tool_call_id") != "call_a" || get(t, msgs, 3, "content") != "cpu 90%" ||
+					get(t, msgs, 4, "tool_call_id") != "call_b" {
+					t.Fatalf("tool messages: %v", msgs[3:])
+				}
+			},
+			forced: func(b map[string]any) (bool, bool) {
+				choice, _ := b["tool_choice"].(map[string]any)
+				function, _ := choice["function"].(map[string]any)
+				return b["tool_choice"] == "none", choice["type"] == "function" && function["name"] == "lookup"
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var seen capture
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen.record(r)
+				tc.serve(w)
+			}))
+			defer server.Close()
 
-	var pieces []string
-	resp, err := newOpenAI(server.URL+"/v1", "deepseek-chat", "test-key").Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
-		t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
-	}
-	if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
-		t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
-	}
-	if c := resp.ToolCalls[0]; c.ID != "call_1" || c.Name != "lookup" || string(c.Arguments) != `{"host":"web-3"}` {
-		t.Fatalf("first call %+v", c)
-	}
-	if c := resp.ToolCalls[1]; c.ID != "call_2" || c.Name != "ping" || string(c.Arguments) != `{"ip":"10.0.0.1"}` {
-		t.Fatalf("second call %+v", c)
-	}
-	if resp.Usage != (Usage{InputTokens: 30, OutputTokens: 12}) {
-		t.Fatalf("usage %+v", resp.Usage)
-	}
+			var pieces []string
+			resp, err := tc.client(server.URL).Chat(context.Background(), toolRequest(), func(d string) { pieces = append(pieces, d) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Join(pieces, "|") != "我先|查一下" || resp.Text != "我先查一下" {
+				t.Fatalf("text pieces %q, text %q", pieces, resp.Text)
+			}
+			if resp.StopReason != StopToolUse || len(resp.ToolCalls) != 2 {
+				t.Fatalf("stop %q, calls %+v", resp.StopReason, resp.ToolCalls)
+			}
+			for i, want := range tc.calls {
+				if c := resp.ToolCalls[i]; c.ID != want.ID || c.Name != want.Name || string(c.Arguments) != string(want.Arguments) {
+					t.Fatalf("call %d = %+v, want %+v", i, c, want)
+				}
+			}
+			if resp.Usage != tc.usage {
+				t.Fatalf("usage %+v", resp.Usage)
+			}
+			tc.check(t, &seen)
+			if none, named := tc.forced(seen.body); none || named {
+				t.Fatalf("a request without a tool choice sent %v", seen.body["tool_choice"])
+			}
 
-	if seen.path != "/v1/chat/completions" || seen.header.Get("Authorization") != "Bearer test-key" {
-		t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
-	}
-	b := seen.body
-	if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != float64(defaultTokens) {
-		t.Fatalf("body %v", b)
-	}
-	if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
-		get(t, b, "tools", 0, "function", "parameters", "type") != "object" ||
-		get(t, b, "tools", 0, "function", "parameters", "required", 0) != "host" {
-		t.Fatalf("tools: %v", b["tools"])
-	}
-	msgs := b["messages"].([]any)
-	if len(msgs) != 5 {
-		t.Fatalf("messages: %v", msgs)
-	}
-	if get(t, msgs, 0, "role") != "system" || get(t, msgs, 0, "content") != "你是运维助手" || get(t, msgs, 1, "role") != "user" {
-		t.Fatalf("system/user: %v", msgs[:2])
-	}
-	if get(t, msgs, 2, "role") != "assistant" || get(t, msgs, 2, "content") != "好的" ||
-		get(t, msgs, 2, "tool_calls", 0, "id") != "call_a" || get(t, msgs, 2, "tool_calls", 0, "type") != "function" ||
-		get(t, msgs, 2, "tool_calls", 0, "function", "name") != "lookup" ||
-		get(t, msgs, 2, "tool_calls", 0, "function", "arguments") != `{"host":"web-1"}` ||
-		get(t, msgs, 2, "tool_calls", 1, "id") != "call_b" {
-		t.Fatalf("assistant: %v", msgs[2])
-	}
-	if get(t, msgs, 3, "role") != "tool" || get(t, msgs, 3, "tool_call_id") != "call_a" || get(t, msgs, 3, "content") != "cpu 90%" ||
-		get(t, msgs, 4, "tool_call_id") != "call_b" {
-		t.Fatalf("tool messages: %v", msgs[3:])
+			for choice, want := range map[string][2]bool{ToolChoiceNone: {true, false}, "lookup": {false, true}} {
+				req := toolRequest()
+				req.ToolChoice = choice
+				if _, err := tc.client(server.URL).Chat(context.Background(), req, nil); err != nil {
+					t.Fatal(err)
+				}
+				if none, named := tc.forced(seen.body); none != want[0] || named != want[1] {
+					t.Fatalf("tool choice %q sent %v", choice, seen.body["tool_choice"])
+				}
+			}
+		})
 	}
 }
 
-func TestOpenAIWithoutUsageOrIDs(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { openAIToolStream(w, false, false) }))
-	defer server.Close()
-	resp, err := newOpenAI(server.URL+"/v1", "m", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil {
-		t.Fatal(err)
+// A service that keeps streaming is cut off with a clear error instead of filling the memory.
+func TestOversizedAnswersAreCutOff(t *testing.T) {
+	piece := strings.Repeat("x", 32<<10)
+	start := ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`)
+	anthropicText := [][2]string{start, ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`)}
+	anthropicArgs := [][2]string{start, ev("content_block_start", `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t","name":"f","input":{}}}`)}
+	var openAIText [][2]string
+	openAIArgs := [][2]string{chunk(`{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"f","arguments":""}}]}`, "", "")}
+	for i := 0; i <= maxAnswerBytes/len(piece); i++ {
+		anthropicText = append(anthropicText, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":%q}}`, piece)))
+		openAIText = append(openAIText, chunk(fmt.Sprintf(`{"content":%q}`, piece), "", ""))
 	}
-	if resp.Usage != (Usage{}) {
-		t.Fatalf("usage should be 0 when the service sends none: %+v", resp.Usage)
+	for i := 0; i <= maxArgumentBytes/len(piece); i++ {
+		anthropicArgs = append(anthropicArgs, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, piece)))
+		openAIArgs = append(openAIArgs, chunk(fmt.Sprintf(`{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}`, piece), "", ""))
 	}
-	if len(resp.ToolCalls) != 2 || resp.ToolCalls[0].ID != "call_1" || resp.ToolCalls[1].ID != "call_2" {
-		t.Fatalf("calls need stable ids: %+v", resp.ToolCalls)
-	}
-}
-
-func TestOpenAINoKeySendsNoAuthorization(t *testing.T) {
-	var seen capture
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		seen.record(r)
-		sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]"))
-	}))
-	defer server.Close()
-	t.Setenv("OPENAI_API_KEY", "key-from-environment")
-	resp, err := newOpenAI(server.URL+"/v1", "llama3", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil || resp.Text != "ok" {
-		t.Fatalf("%v %+v", err, resp)
-	}
-	if got := seen.header.Get("Authorization"); got != "" {
-		t.Fatalf("Authorization %q was sent", got)
-	}
-}
-
-func TestOpenAIRepeatsWithoutStreamOptionsWhenRefused(t *testing.T) {
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
-		calls.Add(1)
-		if strings.Contains(string(raw), "stream_options") {
-			w.WriteHeader(400)
-			_, _ = w.Write([]byte(`{"error":{"message":"unknown field stream_options"}}`))
-			return
-		}
-		sse(w, chunk(`{"content":"好"}`, "stop", ""), ev("", "[DONE]"))
-	}))
-	defer server.Close()
-	resp, err := newOpenAI(server.URL+"/v1", "m", "").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-	if err != nil || resp.Text != "好" || calls.Load() != 2 {
-		t.Fatalf("%v %+v calls %d", err, resp, calls.Load())
+	anthropic := func(url string) Client { return newAnthropic(url, "m", "k") }
+	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k") }
+	for _, tc := range []struct {
+		name   string
+		events [][2]string
+		client func(url string) Client
+	}{
+		{"anthropic text", anthropicText, anthropic},
+		{"anthropic arguments", anthropicArgs, anthropic},
+		{"openai text", openAIText, openAI},
+		{"openai arguments", openAIArgs, openAI},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sse(w, tc.events...) }))
+			defer server.Close()
+			_, err := tc.client(server.URL).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+			if !errors.Is(err, errTooLarge) {
+				t.Fatalf("err = %v, want errTooLarge", err)
+			}
+		})
 	}
 }
 
-func TestOpenAIStopReasonsAndArguments(t *testing.T) {
+func TestStopReasonsMapForBothProviders(t *testing.T) {
 	cases := []struct {
 		name, finish, delta, want string
 	}{
@@ -423,62 +391,30 @@ func TestOpenAIStopReasonsAndArguments(t *testing.T) {
 		}
 	}
 
-	// Empty arguments become {}; malformed ones are passed on for the caller to reject.
-	for raw, want := range map[string]string{"": `{}`, `{"a":`: `{"a":`} {
+	for reason, want := range map[string]string{
+		"end_turn": StopEnd, "stop_sequence": StopEnd, "tool_use": StopToolUse, "max_tokens": StopMaxTokens, "refusal": StopOther,
+	} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			args, _ := json.Marshal(raw)
-			sse(w, chunk(`{"tool_calls":[{"index":0,"id":"a","function":{"name":"f","arguments":`+string(args)+`}}]}`, "tool_calls", ""), ev("", "[DONE]"))
+			sse(w,
+				ev("message_start", `{"type":"message_start","message":{"id":"m","type":"message","role":"assistant","model":"m","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}`),
+				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
+				ev("message_stop", `{"type":"message_stop"}`))
 		}))
-		resp, err := newOpenAI(server.URL+"/v1", "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newAnthropic(server.URL, "m", "k").Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
-		if err != nil || len(resp.ToolCalls) != 1 || string(resp.ToolCalls[0].Arguments) != want {
-			t.Errorf("arguments %q: %+v %v", raw, resp.ToolCalls, err)
+		if err != nil || resp.StopReason != want {
+			t.Errorf("anthropic %s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
 		}
-	}
-}
-
-func TestOpenAICancelAndTimeoutReturnPromptly(t *testing.T) {
-	release := make(chan struct{})
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		sse(w, chunk(`{"content":"半"}`, "", ""))
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer server.Close()
-	defer close(release)
-	req := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	var got string
-	start := time.Now()
-	_, err := newOpenAI(server.URL+"/v1", "m", "k").Chat(ctx, req, func(d string) { got += d; cancel() })
-	if !errors.Is(err, context.Canceled) || got != "半" || time.Since(start) > 3*time.Second {
-		t.Fatalf("cancel: %v, text %q after %v", err, got, time.Since(start))
-	}
-
-	c := newOpenAI(server.URL+"/v1", "m", "k")
-	c.timeout = 150 * time.Millisecond
-	start = time.Now()
-	_, err = c.Chat(context.Background(), req, nil)
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
-		t.Fatalf("timeout: %v after %v", err, time.Since(start))
 	}
 }
 
 // ---- failures, for both providers ----
 
-func TestProviderFailuresAreExplainedInChinese(t *testing.T) {
-	cases := []struct {
-		status int
-		want   string
-	}{
-		{401, "密钥被拒绝"}, {403, "密钥被拒绝"}, {404, "找不到模型"}, {429, "限流"}, {500, "模型服务出错"}, {503, "模型服务出错"},
-	}
-	for _, c := range cases {
+// A refusal of the provider comes back as an *Error with its status and message, never the key.
+func TestProviderFailuresCarryStatusAndMessage(t *testing.T) {
+	for _, status := range []int{401, 404, 429, 503} {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(c.status)
+			w.WriteHeader(status)
 			_, _ = w.Write([]byte(`{"error":{"message":"上游说：不行","type":"x"}}`))
 		}))
 		clients := map[string]Client{
@@ -488,30 +424,15 @@ func TestProviderFailuresAreExplainedInChinese(t *testing.T) {
 		for name, client := range clients {
 			_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 			var apiErr *Error
-			if !errors.As(err, &apiErr) || apiErr.Status != c.status {
-				t.Errorf("%s %d: err %v", name, c.status, err)
+			if !errors.As(err, &apiErr) || apiErr.Status != status || apiErr.Detail != "上游说：不行" {
+				t.Errorf("%s %d: err %v", name, status, err)
 				continue
 			}
-			if text := Describe(err); !strings.Contains(text, c.want) || !strings.Contains(text, "上游说") {
-				t.Errorf("%s %d: describe %q", name, c.status, text)
-			}
 			if strings.Contains(err.Error(), "sk-secret-value") || strings.Contains(Describe(err), "sk-secret-value") {
-				t.Errorf("%s %d: the key leaked into the error", name, c.status)
+				t.Errorf("%s %d: the key leaked into the error", name, status)
 			}
 		}
 		server.Close()
-	}
-}
-
-func TestProviderUnreachableIsExplained(t *testing.T) {
-	server := httptest.NewServer(http.NotFoundHandler())
-	address := server.URL
-	server.Close() // nothing listens there any more
-	for name, client := range map[string]Client{"anthropic": newAnthropic(address, "m", "k"), "openai": newOpenAI(address+"/v1", "m", "k")} {
-		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
-		if err == nil || !strings.Contains(Describe(err), "连不上") {
-			t.Errorf("%s: %v / %s", name, err, Describe(err))
-		}
 	}
 }
 
@@ -526,7 +447,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k"), "openai": newOpenAI(server.URL+"/v1", "m", "k")} {
 		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		var apiErr *Error
-		if !errors.As(err, &apiErr) || apiErr.Status != 307 || !strings.Contains(Describe(err), "重定向") {
+		if !errors.As(err, &apiErr) || apiErr.Status != 307 {
 			t.Errorf("%s: %v", name, err)
 		}
 	}

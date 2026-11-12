@@ -59,10 +59,11 @@ var (
 type result struct {
 	Name    string
 	Content string
-	Ref     string // first \bE\d+\b in the content; empty means the call failed
+	Ref     string // first \bE\d+\b in the content: every call that ran has one, failed ones too
 }
 
-func (r result) ok() bool { return r.Ref != "" }
+// ok reports whether the call succeeded: a failed one says 调用失败 in its result.
+func (r result) ok() bool { return r.Ref != "" && !strings.Contains(r.Content, "调用失败") }
 
 // turn is the view of a request the rules work on: everything after the last user message.
 type turn struct {
@@ -159,6 +160,25 @@ func (t *turn) next(plan []round) (reply, bool) {
 }
 
 func decide(req *chatRequest) reply {
+	// tool_choice "none" describes the tools but allows no call: answer as on a turn without tools.
+	// A named function leaves only that tool.
+	var forced struct {
+		Function struct {
+			Name string `json:"name"`
+		} `json:"function"`
+	}
+	switch {
+	case string(req.ToolChoice) == `"none"`:
+		req.Tools = nil
+	case json.Unmarshal(req.ToolChoice, &forced) == nil && forced.Function.Name != "":
+		kept := req.Tools[:0]
+		for _, tl := range req.Tools {
+			if tl.Function.Name == forced.Function.Name {
+				kept = append(kept, tl)
+			}
+		}
+		req.Tools = kept
+	}
 	t := buildTurn(req)
 	if req.Model == modelLoop && t.has(toolPromQL) {
 		return reply{Text: "继续查询。", Calls: []call{{toolPromQL, map[string]any{"query": "up", "lookback_minutes": 15}}}}

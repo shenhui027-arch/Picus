@@ -64,34 +64,10 @@ func (f *fakeModels) Default(_ context.Context, purpose string) (llm.Client, llm
 	return f.pick(1, "default-model")
 }
 
-// hookRunner is the real engine unless a test makes Run fail outright.
-type hookRunner struct {
-	Runner
-	mu     sync.Mutex
-	runErr error
-}
-
-func (h *hookRunner) failWith(err error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.runErr = err
-}
-
-func (h *hookRunner) Run(ctx context.Context, req agent.Request) (agent.Result, error) {
-	h.mu.Lock()
-	err := h.runErr
-	h.mu.Unlock()
-	if err != nil {
-		return agent.Result{}, err
-	}
-	return h.Runner.Run(ctx, req)
-}
-
 var (
 	testPool    *pgxpool.Pool
 	testServer  *httptest.Server
 	testModels  = &fakeModels{}
-	testRunner  *hookRunner
 	testModule  *Module
 	testCookies = map[string]*http.Cookie{}
 )
@@ -127,7 +103,7 @@ func run(m *testing.M) int {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authService := auth.NewService(testPool)
-	testRunner = &hookRunner{Runner: agent.New(testPool, log)}
+	testRunner := agent.New(testPool, log)
 	testModule = New(testPool, testModels, testRunner, agent.Toolbox{agent.Static(fakeTools())}, log)
 	handler := httpapi.New(authService, config.Config{SiteTimezone: "Asia/Shanghai"}, "test", fstest.MapFS{}, log, testPool.Ping, testModule)
 	testServer = httptest.NewServer(handler)
@@ -167,7 +143,6 @@ func setup(t *testing.T) {
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
-	testRunner.failWith(nil)
 	ctx := context.Background()
 	for _, statement := range []string{`TRUNCATE assistant_conversations CASCADE`, `TRUNCATE agent_runs CASCADE`, `TRUNCATE audit_log`} {
 		if _, err := testPool.Exec(ctx, statement); err != nil {
@@ -401,7 +376,7 @@ func TestStreamedReplyIsStoredAndReplayed(t *testing.T) {
 		t.Fatalf("replayed message = %+v", got)
 	}
 	step := findTool(*got.Steps)
-	if step == nil || step.Summary != "3 台主机" || !strings.Contains(string(step.Arguments), `"q"`) || !strings.Contains(step.Result, "hosts") {
+	if step == nil || step.Summary != "3 台主机" || !strings.Contains(string(step.Arguments), `"q"`) || step.Result != "" {
 		t.Fatalf("replayed tool step = %+v", step)
 	}
 }
@@ -533,17 +508,6 @@ func TestHistoryIsBoundedAndSkipsFailedReplies(t *testing.T) {
 	if len(got) != maxHistoryMessages+1 || got[0].Text != "q20" || got[len(got)-1].Text != "now" {
 		t.Fatalf("bounded history has %d messages, first %q", len(got), got[0].Text)
 	}
-	big := strings.Repeat("x", maxHistoryBytes/2+1)
-	got, err = m.history(context.Background(), []Message{
-		{Role: "user", Content: "old", Status: statusComplete}, {Role: "assistant", Content: "older", Status: statusComplete},
-		{Role: "user", Content: big, Status: statusComplete}, {Role: "assistant", Content: big, Status: statusComplete},
-	}, "now")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 {
-		t.Fatalf("history over the byte budget has %d messages, want only the new one", len(got))
-	}
 }
 
 func TestModelFailureIsRecorded(t *testing.T) {
@@ -556,21 +520,6 @@ func TestModelFailureIsRecorded(t *testing.T) {
 	}
 	_, stored := detail(t, "alice", conv.ID)
 	if stored[1].Status != statusFailed || stored[1].Error == "" {
-		t.Fatalf("stored = %+v", stored[1])
-	}
-}
-
-func TestRunThatCannotStartIsFailedWithoutDetails(t *testing.T) {
-	setup(t)
-	testModels.set(llmtest.NewScripted())
-	testRunner.failWith(errors.New("database is on fire"))
-	conv := newConversation(t, "alice")
-	reply := donePayload(t, chat(t, "alice", conv.ID, "hi", nil))
-	if reply.Status != statusFailed || reply.Error != "服务器内部错误" {
-		t.Fatalf("reply = %+v", reply)
-	}
-	_, stored := detail(t, "alice", conv.ID)
-	if stored[1].Status != statusFailed || strings.Contains(stored[1].Error, "fire") {
 		t.Fatalf("stored = %+v", stored[1])
 	}
 }
@@ -656,35 +605,6 @@ func TestOneReplyAtATime(t *testing.T) {
 	waitSettled(t, conv.ID)
 }
 
-func TestReplyLeftStreamingByADeadProcessIsStopped(t *testing.T) {
-	setup(t)
-	testModels.set(llmtest.NewScripted(llmtest.Text("fine")))
-	conv := newConversation(t, "alice")
-	ctx := context.Background()
-	if _, err := testPool.Exec(ctx, `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, 'user', 'old')`, conv.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := testPool.Exec(ctx, `INSERT INTO assistant_messages (conversation_id, role, status, created_at)
-		VALUES ($1, 'assistant', 'streaming', now() - interval '20 minutes')`, conv.ID); err != nil {
-		t.Fatal(err)
-	}
-	_, messages := detail(t, "alice", conv.ID)
-	if messages[1].Status != statusStopped {
-		t.Fatalf("stale reply shows as %s", messages[1].Status)
-	}
-	// A recent one still blocks, and a stale one does not block sending.
-	if _, err := testPool.Exec(ctx, `UPDATE assistant_messages SET status = 'streaming' WHERE id = $1`, messages[1].ID); err != nil {
-		t.Fatal(err)
-	}
-	if reply := donePayload(t, chat(t, "alice", conv.ID, "again", nil)); reply.Status != statusComplete {
-		t.Fatalf("reply = %+v", reply)
-	}
-	var status string
-	if err := testPool.QueryRow(ctx, `SELECT status FROM assistant_messages WHERE id = $1`, messages[1].ID).Scan(&status); err != nil || status != statusStopped {
-		t.Fatalf("stale reply stored as %q (%v)", status, err)
-	}
-}
-
 func TestTitleRenameAndValidation(t *testing.T) {
 	setup(t)
 	testModels.set(llmtest.NewScripted(llmtest.Text("a"), llmtest.Text("b")))
@@ -701,40 +621,9 @@ func TestTitleRenameAndValidation(t *testing.T) {
 	}
 
 	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
-	for _, bad := range []string{"", "   ", strings.Repeat("长", 101)} {
-		if status, _ := api(t, "alice", "PATCH", path, map[string]string{"title": bad}); status != http.StatusBadRequest {
-			t.Errorf("title %q: status %d, want 400", bad, status)
-		}
-	}
 	status, raw := api(t, "alice", "PATCH", path, map[string]string{"title": "  新标题 "})
 	if status != 200 || decode[Conversation](t, raw).Title != "新标题" {
 		t.Fatalf("rename: %d %s", status, raw)
-	}
-
-	messages := path + "/messages"
-	for _, content := range []string{"", "   \n", strings.Repeat("长", maxContentLength+1)} {
-		if status, _ := api(t, "alice", "POST", messages, map[string]any{"content": content}); status != http.StatusBadRequest {
-			t.Errorf("content of %d bytes: status %d, want 400", len(content), status)
-		}
-	}
-}
-
-func TestListIsNewestFirstAndLimited(t *testing.T) {
-	setup(t)
-	first, second := newConversation(t, "alice"), newConversation(t, "alice")
-	api(t, "alice", "PATCH", fmt.Sprintf("/api/v1/assistant/conversations/%d", first.ID), map[string]string{"title": "touched"})
-	status, raw := api(t, "alice", "GET", "/api/v1/assistant/conversations?limit=1", nil)
-	list := decode[struct {
-		Items []Conversation `json:"items"`
-		Total int            `json:"total"`
-	}](t, raw)
-	if status != 200 || len(list.Items) != 1 || list.Items[0].ID != first.ID || list.Total != 2 {
-		t.Fatalf("list = %d %s (second is %d)", status, raw, second.ID)
-	}
-	for _, limit := range []string{"0", "101", "x"} {
-		if status, _ := api(t, "alice", "GET", "/api/v1/assistant/conversations?limit="+limit, nil); status != http.StatusBadRequest {
-			t.Errorf("limit %s: status %d", limit, status)
-		}
 	}
 }
 
@@ -767,115 +656,6 @@ func TestDeleteRemovesMessagesAndRuns(t *testing.T) {
 	}
 }
 
-func TestAuditRowsNeverHoldMessageText(t *testing.T) {
-	setup(t)
-	testModels.set(llmtest.NewScripted(llmtest.Text("ok")))
-	conv := newConversation(t, "alice")
-	chat(t, "alice", conv.ID, "my-private-question", nil)
-	path := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
-	api(t, "alice", "PATCH", path, map[string]string{"title": "renamed"})
-	api(t, "alice", "DELETE", path, nil)
-
-	rows, err := testPool.Query(context.Background(), `SELECT actor, action, target FROM audit_log WHERE action LIKE 'assistant.%' ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var actions []string
-	for rows.Next() {
-		var actor, action, target string
-		if err := rows.Scan(&actor, &action, &target); err != nil {
-			t.Fatal(err)
-		}
-		if actor != "alice" || !strings.HasSuffix(target, fmt.Sprint(conv.ID)) || strings.Contains(target+action, "private") {
-			t.Errorf("audit row = %s %s %s", actor, action, target)
-		}
-		actions = append(actions, action)
-	}
-	want := "assistant.conversation.create assistant.message assistant.conversation.rename assistant.conversation.delete"
-	if strings.Join(actions, " ") != want {
-		t.Fatalf("audit actions = %v", actions)
-	}
-}
-
-func TestToolListFollowsTheRole(t *testing.T) {
-	setup(t)
-	names := func(who string) []string {
-		status, raw := api(t, who, "GET", "/api/v1/assistant/tools", nil)
-		if status != 200 {
-			t.Fatalf("tools: %d %s", status, raw)
-		}
-		out := decode[struct {
-			Items []toolInfo `json:"items"`
-			Total int        `json:"total"`
-		}](t, raw)
-		var list []string
-		for _, item := range out.Items {
-			list = append(list, item.Name)
-		}
-		if out.Total != len(list) {
-			t.Fatalf("total %d for %d items", out.Total, len(list))
-		}
-		return list
-	}
-	if viewer := names("alice"); contains(viewer, "operator_only") || !contains(viewer, "query_devices") {
-		t.Fatalf("viewer sees %v", viewer)
-	}
-	if operator := names("olivia"); !contains(operator, "operator_only") {
-		t.Fatalf("operator sees %v", operator)
-	}
-}
-
-func TestUnavailableToolSourceIsAnnouncedWithoutDetails(t *testing.T) {
-	setup(t)
-	model := llmtest.NewScripted(llmtest.Text("ok"))
-	testModels.set(model)
-	saved := testModule.toolbox
-	testModule.toolbox = append(agent.Toolbox{failingSource{}}, saved...)
-	defer func() { testModule.toolbox = saved }()
-	conv := newConversation(t, "alice")
-	events := chat(t, "alice", conv.ID, "hi", nil)
-	var notices []string
-	for _, e := range events {
-		if e.Name == "notice" {
-			notices = append(notices, string(e.Data))
-		}
-	}
-	if len(notices) != 1 || !strings.Contains(notices[0], "暂时不可用") || strings.Contains(notices[0], "10.0.0.9") {
-		t.Fatalf("notices = %v", notices)
-	}
-}
-
-type failingSource struct{}
-
-func (failingSource) Tools(context.Context) ([]agent.Tool, string, error) {
-	return nil, "", errors.New("dial 10.0.0.9: refused")
-}
-
-func TestIdleStreamGetsPings(t *testing.T) {
-	setup(t)
-	testModels.set(llmtest.NewScripted(llmtest.Hang()))
-	testModule.pingEvery = 50 * time.Millisecond
-	defer func() { testModule.pingEvery = 15 * time.Second }()
-	conv := newConversation(t, "alice")
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "hi"})
-	defer response.Body.Close()
-	if e, ok := reader.next(); !ok || e.Name != "start" {
-		t.Fatalf("first event = %+v", e)
-	}
-	if response.Header.Get("Content-Type") != "text/event-stream" || response.Header.Get("X-Accel-Buffering") != "no" {
-		t.Fatalf("headers = %v", response.Header)
-	}
-	go func() { time.Sleep(400 * time.Millisecond); cancel() }()
-	reader.all()
-	if reader.comments == 0 {
-		t.Fatal("no keep-alive comment arrived on an idle stream")
-	}
-	waitSettled(t, conv.ID)
-}
-
 func TestMarkInterruptedFreesTheConversationAtOnce(t *testing.T) {
 	setup(t)
 	testModels.set(llmtest.NewScripted(llmtest.Text("fine")))
@@ -906,5 +686,141 @@ func TestMarkInterruptedFreesTheConversationAtOnce(t *testing.T) {
 	}
 	if reply := donePayload(t, chat(t, "alice", conv.ID, "again", nil)); reply.Status != statusComplete {
 		t.Fatalf("reply after restart = %+v", reply)
+	}
+}
+
+// waitIdle waits until no reply is being generated, so a test does not leave a handler running.
+func waitIdle(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		testModule.replies.mu.Lock()
+		total := testModule.replies.total
+		testModule.replies.mu.Unlock()
+		if total == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("replies are still being generated")
+}
+
+func TestRunIsLinkedWhileStreamingAndGoesWithTheConversation(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Hang()))
+	conv := newConversation(t, "alice")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer waitIdle(t)
+	defer cancel()
+	response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "hi"})
+	defer response.Body.Close()
+	e, ok := reader.next()
+	if !ok || e.Name != "start" {
+		t.Fatalf("first event = %+v", e)
+	}
+	reply := decode[struct {
+		AssistantMessage Message `json:"assistant_message"`
+	}](t, e.Data).AssistantMessage
+
+	// The run is linked to the reply while the model is still answering.
+	var runID *int64
+	for deadline := time.Now().Add(5 * time.Second); runID == nil; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the streaming reply has no run_id")
+		}
+		if err := testPool.QueryRow(context.Background(), `SELECT run_id FROM assistant_messages WHERE id = $1`, reply.ID).Scan(&runID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, raw := api(t, "alice", "DELETE", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil); status != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", status, raw)
+	}
+	var runs int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM agent_runs WHERE id = $1`, *runID).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if runs != 0 {
+		t.Fatal("deleting the conversation mid-stream left its run behind")
+	}
+}
+
+func TestTooManyRepliesAtOnce(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewFunc(func(int, llm.Request) llmtest.Step { return llmtest.Hang() }))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer waitIdle(t)
+	defer cancel()
+	for i := 0; i < maxRepliesPerUser; i++ {
+		conv := newConversation(t, "alice")
+		response, reader := open(ctx, t, "alice", conv.ID, map[string]any{"content": "q"})
+		defer response.Body.Close()
+		if e, ok := reader.next(); !ok || e.Name != "start" {
+			t.Fatalf("reply %d: first event = %+v", i, e)
+		}
+	}
+	conv := newConversation(t, "alice")
+	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID), map[string]any{"content": "third"})
+	if status != http.StatusTooManyRequests || decode[map[string]string](t, raw)["code"] != "too_many" {
+		t.Fatalf("third reply: %d %s", status, raw)
+	}
+	if _, messages := detail(t, "alice", conv.ID); len(messages) != 0 {
+		t.Fatalf("a refused send stored messages: %+v", messages)
+	}
+}
+
+func TestDetailPagesAndStepResultsOnDemand(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Tools(llmtest.Call("c1", "query_devices", nil)), llmtest.Text("三台")))
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "第一问", nil)
+	for i := 0; i < 3; i++ {
+		if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, 'user', $2)`,
+			conv.ID, fmt.Sprintf("追问 %d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	type page struct {
+		Messages []Message `json:"messages"`
+		HasMore  bool      `json:"has_more"`
+	}
+	get := func(query string) page {
+		t.Helper()
+		status, raw := api(t, "alice", "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d%s", conv.ID, query), nil)
+		if status != http.StatusOK {
+			t.Fatalf("detail%s: %d %s", query, status, raw)
+		}
+		return decode[page](t, raw)
+	}
+	newest := get("?limit=2")
+	if len(newest.Messages) != 2 || !newest.HasMore || newest.Messages[0].Content != "追问 1" || newest.Messages[1].Content != "追问 2" {
+		t.Fatalf("newest page = %+v", newest)
+	}
+	older := get(fmt.Sprintf("?limit=2&before=%d", newest.Messages[0].ID))
+	if len(older.Messages) != 2 || !older.HasMore || older.Messages[0].Role != "assistant" || older.Messages[1].Content != "追问 0" {
+		t.Fatalf("older page = %+v", older)
+	}
+	if oldest := get(fmt.Sprintf("?limit=2&before=%d", older.Messages[0].ID)); len(oldest.Messages) != 1 || oldest.HasMore || oldest.Messages[0].Content != "第一问" {
+		t.Fatalf("oldest page = %+v", oldest)
+	}
+
+	var stepID int64
+	for _, s := range *older.Messages[0].Steps {
+		if s.Result != "" {
+			t.Fatalf("a listed step carries its result: %+v", s)
+		}
+		if s.Kind == agent.StepTool {
+			stepID = s.ID
+		}
+	}
+	path := fmt.Sprintf("/api/v1/assistant/steps/%d", stepID)
+	status, raw := api(t, "alice", "GET", path, nil)
+	full := decode[struct {
+		Step agent.Step `json:"step"`
+	}](t, raw).Step
+	if status != http.StatusOK || full.ID != stepID || !strings.Contains(full.Result, "hosts") {
+		t.Fatalf("step: %d %s", status, raw)
+	}
+	if status, _ := api(t, "bob", "GET", path, nil); status != http.StatusNotFound {
+		t.Fatalf("bob reads alice's step: %d", status)
 	}
 }

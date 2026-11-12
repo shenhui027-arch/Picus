@@ -2,6 +2,7 @@ package llm
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"strings"
@@ -15,7 +16,14 @@ const (
 	// headerTimeout bounds the wait for the first byte of the response.
 	headerTimeout = 2 * time.Minute
 	defaultTokens = 4096
+	// maxAnswerBytes and maxArgumentBytes bound what one answer may stream: the text of the model,
+	// and the arguments of any one tool call. A service that streams without end is cut off.
+	maxAnswerBytes   = 1 << 20
+	maxArgumentBytes = 64 << 10
 )
+
+// errTooLarge means the answer of the model went past maxAnswerBytes or maxArgumentBytes.
+var errTooLarge = errors.New("model response too large")
 
 // newHTTPClient never follows redirects: a redirect would carry the API key to another host, so a
 // moved endpoint is reported instead of followed.

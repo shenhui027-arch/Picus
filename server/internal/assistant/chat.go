@@ -60,10 +60,6 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	ctx := r.Context()
-	// Ownership comes first so that someone else's conversation is a 404 whatever else is wrong.
-	if _, err := conversation(ctx, m.pool, user.ID, id); m.failed(w, r, err) {
-		return
-	}
 
 	client, model, err := m.pickModel(ctx, body.ModelID)
 	if errors.Is(err, llm.ErrNoModel) {
@@ -85,6 +81,21 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		tools = kept
 	}
 
+	if !m.replies.acquire(user.ID) {
+		msg := "服务器正忙，同时进行的回复已达上限，请稍后再试"
+		m.replies.mu.Lock()
+		if m.replies.byUser[user.ID] >= maxRepliesPerUser {
+			msg = "同时进行的回复太多：每人最多 2 个，请等其中一个结束"
+		}
+		m.replies.mu.Unlock()
+		writeCoded(w, http.StatusTooManyRequests, msg, "too_many")
+		return
+	}
+	defer m.replies.release(user.ID)
+
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
 	turn, err := m.begin(ctx, user, id, content, body.ModelID, model.Name)
 	if errors.Is(err, errBusy) {
 		writeCoded(w, http.StatusConflict, "上一条回复还在生成中", "busy")
@@ -101,7 +112,7 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 
-	stream, err := newStream(w)
+	stream, err := newStream(w, cancel)
 	if err != nil {
 		m.abandon(turn, "服务器内部错误")
 		httpapi.Fail(m.log, w, r, err)
@@ -123,6 +134,13 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		History:      history,
 		Tools:        tools,
 		OnEvent:      func(e agent.Event) { forward(stream, e) },
+		OnStart: func(runID int64) {
+			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+			defer cancel()
+			if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, turn.assistant.ID, runID); err != nil {
+				m.log.Error("link run to reply", "message", turn.assistant.ID, "run", runID, "error", err)
+			}
+		},
 	})
 
 	reply := m.settle(turn.assistant, result, runErr, ctx.Err() != nil)
@@ -133,13 +151,13 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
 	}
-	if err := m.attachSteps(saveCtx, &reply); err != nil {
+	// On failure the reply keeps the empty step list it was started with.
+	finished := []Message{reply}
+	if err := m.attachSteps(saveCtx, finished); err != nil {
 		m.log.Error("load steps for reply", "message", reply.ID, "error", err)
-		empty := []agent.Step{}
-		reply.Steps = &empty
 	}
 	stopPing()
-	stream.send("done", map[string]any{"message": reply})
+	stream.send("done", map[string]any{"message": finished[0]})
 }
 
 func (m *Module) pickModel(ctx context.Context, id *int64) (llm.Client, llm.Model, error) {
@@ -303,9 +321,9 @@ func forward(s *stream, e agent.Event) {
 	case agent.EventText:
 		s.send("text", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
-		if e.Step != nil {
-			s.send(e.Type, map[string]any{"step": e.Step})
-		}
+		step := *e.Step
+		step.Result = ""
+		s.send(e.Type, map[string]any{"step": step})
 	case agent.EventNotice:
 		s.send("notice", map[string]string{"message": e.Message})
 	}
@@ -365,7 +383,7 @@ func (m *Module) toolNote(ctx context.Context, msg Message) (string, error) {
 	if msg.RunID == nil {
 		return "", nil
 	}
-	steps, err := m.runner.Steps(ctx, *msg.RunID)
+	steps, err := m.runner.Summaries(ctx, []int64{*msg.RunID})
 	if err != nil {
 		return "", fmt.Errorf("load steps of run %d: %w", *msg.RunID, err)
 	}
@@ -389,27 +407,32 @@ func (m *Module) toolNote(ctx context.Context, msg Message) (string, error) {
 	return "\n\n（这一轮调用过的工具：" + strings.Join(notes, "；") + "）", nil
 }
 
+// writeTimeout bounds one write to the stream: a browser that stops reading must not hold the run.
+const writeTimeout = 10 * time.Second
+
 // stream writes server-sent events. Events come from the goroutine running the agent loop and
-// pings from another, so writes are serialised. Once a write fails the browser is gone and the
-// rest is dropped quietly: the run stops by itself when the request context ends.
+// pings from another, so writes are serialised. Once a write fails or times out the browser is
+// gone: the rest is dropped and the run is cancelled, as when the browser disconnects.
 type stream struct {
 	mu     sync.Mutex
 	w      http.ResponseWriter
 	rc     *http.ResponseController
 	broken bool
+	cancel context.CancelFunc
 }
 
-func newStream(w http.ResponseWriter) (*stream, error) {
+func newStream(w http.ResponseWriter, cancel context.CancelFunc) (*stream, error) {
 	rc := http.NewResponseController(w)
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream")
 	h.Set("Cache-Control", "no-cache")
 	h.Set("X-Accel-Buffering", "no")
+	_ = rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	w.WriteHeader(http.StatusOK)
 	if err := rc.Flush(); err != nil {
 		return nil, fmt.Errorf("response does not support streaming: %w", err)
 	}
-	return &stream{w: w, rc: rc}, nil
+	return &stream{w: w, rc: rc, cancel: cancel}, nil
 }
 
 func (s *stream) write(text string) {
@@ -418,12 +441,15 @@ func (s *stream) write(text string) {
 	if s.broken {
 		return
 	}
+	_ = s.rc.SetWriteDeadline(time.Now().Add(writeTimeout))
 	if _, err := s.w.Write([]byte(text)); err != nil {
 		s.broken = true
+		s.cancel()
 		return
 	}
 	if err := s.rc.Flush(); err != nil {
 		s.broken = true
+		s.cancel()
 	}
 }
 
