@@ -1,0 +1,141 @@
+{
+  "title": "根因报告",
+  "noAutoTitle": "没有自动调查",
+  "status": {
+    "queued": "排队中",
+    "investigating": "调查中",
+    "pending": "待人确认",
+    "confirmed": "已确认",
+    "rejected": "已否定",
+    "inconclusive": "未能得出结论",
+    "failed": "失败",
+    "skipped": "没有发起"
+  },
+  "evidenceGapCount": "依据 {{evidence}} 项 · 缺口 {{gaps}} 项",
+  "runSummary_other": "用时 {{span}} · {{count}} 次工具调用 · {{ago}}",
+  "waited": "已等待 {{span}}",
+  "investigated": "已调查 {{span}}",
+  "modelName": "模型 {{name}}",
+  "trigger": {
+    "auto": "自动",
+    "manual": "手动"
+  },
+  "latestMark": "（最新）",
+  "historyCount": "历史报告 {{count}} 份",
+  "loading": "正在载入根因报告",
+  "loadingOlder": "正在载入这份历史报告",
+  "loadFailed": "根因报告读取失败",
+  "retry": "重试",
+  "neverInvestigated": "这个事件还没有调查过。",
+  "skippedFallback": "这个事件没有发起自动调查。",
+  "noModel": "还没有配置事件调查用的默认模型",
+  "modelsLink": "去设置",
+  "start": "发起调查",
+  "rerun": "重新分析",
+  "queuedNote": "已排队，前面的调查结束后开始。",
+  "investigatingNote": "正在取证…",
+  "rootCause": "根因",
+  "rejectedRootCause": "被否定的根因候选",
+  "window": "时间窗",
+  "object": "对象",
+  "evidence": "依据",
+  "evidenceCollected": "已取到的依据",
+  "noEvidence": "没有取到任何可用的依据。",
+  "gapsLead": "还缺 {{count}} 项：",
+  "actions": {
+    "title": "建议操作",
+    "notice": "仅为建议，平台不会自动执行。",
+    "kind": {
+      "readonly": "只读 · 低风险",
+      "approval": "写操作 · 需审批",
+      "ticket": "变更 · 走工单"
+    }
+  },
+  "candidateNotice": "由模型生成，结论需人确认。",
+  "viewProcess": "查看调查过程",
+  "review": {
+    "confirmButton": "确认根因",
+    "rejectButton": "不是这个原因",
+    "confirmPrompt": "确认后记为人工确认的结论，并写入审计。",
+    "rejectPrompt": "标记后记为「不是这个原因」，并写入审计。",
+    "confirmSubmit": "确认",
+    "rejectSubmit": "确认否定",
+    "cancel": "取消",
+    "note": "备注（可选）",
+    "someone": "有人",
+    "noteSuffix": "：{{note}}",
+    "confirmedBy": "<name>{{name}}</name> 于 {{when}} 确认",
+    "rejectedBy": "<name>{{name}}</name> 于 {{when}} 认为不是这个原因"
+  },
+  "stepMissing": "找不到这条依据对应的调用记录",
+  "stepsLoading": "正在读取调用记录…",
+  "stepsFailed": "调用记录读取失败：{{message}}",
+  "processLoading": "正在读取调查过程…",
+  "processFailed": "调查过程读取失败：{{message}}",
+  "processEmptyRunning": "还没有记录到步骤。",
+  "processEmpty": "这次调查没有留下步骤记录。",
+  "arguments": "参数",
+  "result": "结果（模型看到的内容）",
+  "noResult": "没有返回内容。",
+  "truncated": "结果已截断",
+  "step": {
+    "running": "进行中",
+    "ok": "成功",
+    "error": "失败",
+    "denied": "被拒绝"
+  },
+  "reason": {
+    "skipped": {
+      "disabled": "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」",
+      "no_model": "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」",
+      "storm": "最近一小时自动调查已达上限，所以没有自动调查。需要时可以点「发起调查」",
+      "incident_over": "事件已恢复或已关闭，没有调查。需要时可以点「重新分析」"
+    },
+    "failed": {
+      "no_model": "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析",
+      "incident_unreadable": "读不到事件详情，没有调查。可以稍后重新分析",
+      "internal": "服务器内部错误",
+      "cancelled": "服务停止，调查中断，可以重新分析"
+    },
+    "inconclusive": {
+      "no_final_answer": "模型没有按要求提交结构化结论，所以没有给出根因。下面是调查中取得的依据，可以重新分析。",
+      "max_steps": "达到模型轮数上限，模型没有提交结论。下面是调查中取得的依据，可以重新分析。",
+      "max_tool_calls": "达到工具调用次数上限，模型没有提交结论。下面是调查中取得的依据，可以重新分析。",
+      "max_duration": "达到调查的总时长上限，模型没有提交结论。下面是调查中取得的依据，可以重新分析。",
+      "max_tokens": "模型的回答被截断，没有提交结论。下面是调查中取得的依据，可以重新分析。",
+      "model_inconclusive": "模型判断证据不足以确定根因"
+    }
+  },
+  "auto": {
+    "title": "自动调查",
+    "adminOnly": "只有管理员可以修改自动调查设置。",
+    "enabled": "启用自动调查",
+    "enabledHint": "关闭后新事件不会自动调查，仍可在事件页手动发起。",
+    "severities": "按级别开启",
+    "severitiesHint": "默认只对 P1、P2 开启。",
+    "concurrent": "同时进行的调查数上限",
+    "concurrentHint": "1 到 8。超出的调查排队等待。",
+    "save": "保存",
+    "saved": "已保存",
+    "loading": "正在载入设置",
+    "loadFailed": "自动调查设置读取失败",
+    "retry": "重试",
+    "modelOk": "事件调查的默认模型：{{name}}",
+    "modelMissing": "没有配置事件调查的默认模型",
+    "modelMissingHint": "未配置时不会发起自动调查。",
+    "modelGo": "去配置模型",
+    "modelUnknown": "暂时读不到模型配置。",
+    "useMcp": "调查时使用外部 MCP 工具",
+    "useMcpHint": "外部工具由管理员接入，调查无人值守。",
+    "perHour": "每小时最多自动调查",
+    "perHourHint": "1 到 100。本小时的次数用完后，新事件不再自动调查。",
+    "usedThisHour": "本小时已用 {{used}} / {{max}}"
+  },
+  "errors": {
+    "report_not_found": "报告不存在",
+    "incident_not_found": "事件不存在",
+    "no_model": "还没有配置事件调查用的默认模型，请先在「设置 → 模型」里指定",
+    "busy": "这个事件已有一次调查在排队或进行中",
+    "not_pending": "只有「待人确认」的报告可以确认或否定，这份报告的状态已经变了，请刷新"
+  }
+}

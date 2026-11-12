@@ -20,11 +20,14 @@ import (
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/investigate"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
 	"picus/internal/llm"
+	"picus/internal/mcp"
 	"picus/internal/notify"
 	"picus/internal/secrets"
+	"picus/internal/skills"
 	"picus/internal/store"
 	"picus/internal/telemetry"
 	"picus/internal/topology"
@@ -74,25 +77,13 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	// Modules add their background workers to the queue before it starts.
+	// Modules add their background workers to the queue before it starts, so everything that
+	// queues work is built first.
 	queue := jobs.New(pool, log)
 	incidentService := incidents.New(pool, authService, cfg, log)
 	notifyService := notify.New(pool, authService, secretBox, queue, cfg, log)
 	notifyService.Watch(incidentService)
 	notifyService.CheckCredentials(ctx)
-	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
-	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
-		return err
-	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		if err := queue.Stop(stopCtx); err != nil {
-			log.Error("stop job queue", "error", err)
-		}
-	}()
-
-	// One module per line, so that modules added in parallel merge cleanly.
 	telemetryModule := telemetry.New(cfg, log)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
@@ -107,11 +98,21 @@ func run(log *slog.Logger) error {
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
 	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule)
-	toolbox := agent.Toolbox{agent.Static(agenttools.Builtin(readAPI, topologyModule, siteNow))}
+	builtinTools := agenttools.Builtin(readAPI, topologyModule, siteNow)
+	skillsModule := skills.New(pool, log)
+	if err := skillsModule.Seed(ctx); err != nil {
+		return err
+	}
+	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
+	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
+	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
+	investigateModule.Watch(incidentService)
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -120,6 +121,23 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
+	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := queue.Stop(stopCtx); err != nil {
+			log.Error("stop job queue", "error", err)
+		}
+	}()
+	// After the queue has started: investigations still waiting are queued again.
+	if err := investigateModule.MarkInterrupted(ctx); err != nil {
+		return err
+	}
+
+	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		telemetryModule,
 		devicesModule,
@@ -128,6 +146,9 @@ func run(log *slog.Logger) error {
 		knowledgeModule,
 		llmService,
 		assistantModule,
+		skillsModule,
+		mcpModule,
+		investigateModule,
 		topologyModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in

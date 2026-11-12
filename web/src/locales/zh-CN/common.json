@@ -81,6 +81,8 @@
   },
   "duration": {
     "underMinute": "不到 1 分钟",
+    "seconds": "{{seconds}} 秒",
+    "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒",
     "minutes": "{{minutes}} 分钟",
     "hours": "{{hours}} 小时",
     "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",

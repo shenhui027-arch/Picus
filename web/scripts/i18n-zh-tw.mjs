@@ -90,10 +90,12 @@ if (!check) {
   for (const file of sources) if (!enFiles.includes(file)) problems.push(`en/${file} is missing`);
   for (const file of enFiles) if (!sources.includes(file)) problems.push(`en/${file} has no zh-CN counterpart`);
   for (const file of sources.filter(name => enFiles.includes(name))) {
-    const zh = flatten(read(join(locales, 'zh-CN', file)));
-    const en = flatten(read(join(locales, 'en', file)));
-    for (const key of Object.keys(zh)) if (!(key in en)) problems.push(`en/${file}: missing key ${key}`);
-    for (const key of Object.keys(en)) if (!(key in zh)) problems.push(`en/${file}: extra key ${key}`);
+    // English has "_one" and "_other" where Chinese has only "_other" (i18next plural forms), so compare the base keys.
+    const base = key => key.replace(/_(zero|one|two|few|many|other)$/, '');
+    const zh = new Set(Object.keys(flatten(read(join(locales, 'zh-CN', file)))).map(base));
+    const en = new Set(Object.keys(flatten(read(join(locales, 'en', file)))).map(base));
+    for (const key of zh) if (!en.has(key)) problems.push(`en/${file}: missing key ${key}`);
+    for (const key of en) if (!zh.has(key)) problems.push(`en/${file}: extra key ${key}`);
   }
   if (problems.length) {
     console.error(problems.join('\n'));

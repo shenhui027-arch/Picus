@@ -1,0 +1,46 @@
+# Service-level alerts, based on call-trace metrics: Tempo's metrics-generator writes
+# traces_spanmetrics_* into Prometheus. Services that do not send traces have no such series and
+# therefore get none of these alerts. Only entry spans (server / consumer) are counted, so a call
+# is attributed to the service that received it rather than to every caller. Each rule carries a
+# `service` label, which picus shows on the incident; Alertmanager groups by [alertname, service, instance].
+groups:
+  - name: picus-service
+    rules:
+      # Window 2m / for 1m: the demo fault lasts 3 minutes and must be caught inside it, yet the
+      # rate() window plus `for` still need about 3 scrape cycles of sustained errors, so one noisy
+      # scrape does not fire. Threshold 5% equals the "down" verdict of the service monitor
+      # (errorRateDown in server/internal/telemetry/services.go). Requests must exceed 0.1/s
+      # (about 6 per minute), otherwise one or two failed requests would read as 100%.
+      - alert: ServiceHighErrorRate
+        expr: |
+          (
+              sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER", status_code="STATUS_CODE_ERROR"}[2m]))
+            /
+              sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m]))
+          ) * 100 > 5
+          and
+          sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[2m])) > 0.1
+        for: 1m
+        labels:
+          severity: critical
+          service: '{{ $labels.service }}'
+        annotations:
+          summary: '服务 {{ $labels.service }} 错误率升高'
+          description: '服务 {{ $labels.service }} 最近 2 分钟的入口请求错误率为 {{ $value | printf "%.1f" }}%，已持续 1 分钟超过 5%。'
+
+      # Window 5m / for 5m: a P99 over a short window is noisy at low volume, so use the same 5m
+      # window as the service monitor and require the slowness to last. Threshold 2s equals the
+      # "degraded" verdict of the monitor (p99DegradedSecs in server/internal/telemetry/services.go).
+      # Requests must exceed 0.1/s so a handful of slow calls does not decide the quantile.
+      - alert: ServiceHighLatency
+        expr: |
+          histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))) > 2
+          and
+          sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          service: '{{ $labels.service }}'
+        annotations:
+          summary: '服务 {{ $labels.service }} 延迟升高'
+          description: '服务 {{ $labels.service }} 的 P99 延迟为 {{ $value | printf "%.1f" }} 秒，已持续 5 分钟超过 2 秒。'

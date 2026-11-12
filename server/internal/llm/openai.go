@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/openai/openai-go/v3"
@@ -19,6 +20,8 @@ type openAIClient struct {
 	client  openai.Client
 	model   string
 	timeout time.Duration
+	// noToolChoice is set once the service refused tool_choice; later requests of this client leave it out.
+	noToolChoice atomic.Bool
 }
 
 // newOpenAI talks to baseURL, which must include the version path when the service has one
@@ -59,24 +62,34 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(def))
 	}
 
-	if len(req.Tools) > 0 && req.ToolChoice != "" {
+	if len(req.Tools) > 0 && req.ToolChoice != "" && !c.noToolChoice.Load() {
 		if req.ToolChoice == ToolChoiceNone {
 			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: param.NewOpt(string(openai.ChatCompletionToolChoiceOptionAutoNone))}
 		} else {
 			params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
 		}
 	}
-	// Usage is asked for, but a service that does not know the option may refuse the request over it;
-	// the call is then repeated without it and the usage stays 0.
+	// Some services do not recognize stream_options; others (such as DeepSeek's thinking mode)
+	// do not support tool_choice. Retry without each rejected option at most once, and remember a
+	// tool_choice rejection so later requests of this client leave it out.
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}
-	resp, err := c.stream(ctx, params, onText)
-	var apiErr *Error
-	if errors.As(err, &apiErr) && (apiErr.Status == 400 || apiErr.Status == 422) &&
-		strings.Contains(strings.ToLower(apiErr.Detail), "stream_options") {
-		params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
-		resp, err = c.stream(ctx, params, onText)
+	for {
+		resp, err := c.stream(ctx, params, onText)
+		var apiErr *Error
+		if !errors.As(err, &apiErr) || (apiErr.Status != 400 && apiErr.Status != 422) {
+			return resp, err
+		}
+		detail := strings.ToLower(apiErr.Detail)
+		switch {
+		case !param.IsOmitted(params.StreamOptions) && strings.Contains(detail, "stream_options"):
+			params.StreamOptions = openai.ChatCompletionStreamOptionsParam{}
+		case !param.IsOmitted(params.ToolChoice) && strings.Contains(detail, "tool_choice"):
+			c.noToolChoice.Store(true)
+			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{}
+		default:
+			return resp, err
+		}
 	}
-	return resp, err
 }
 
 func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionNewParams, onText func(string)) (Response, error) {

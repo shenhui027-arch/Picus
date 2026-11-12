@@ -55,7 +55,7 @@ func wrapUpNote(reason string, final *FinalTool) string {
 	}
 	note := "【已到上限】本次运行的" + what + "已经用完，不能再调用工具查询。请基于已经取得的信息作答：已经确认的结论（带引用号）、还没能确认的部分，以及用户可以怎样继续查。"
 	if final != nil {
-		note += "请现在调用 " + final.Name + " 提交结论，未能确认的部分在结论里如实写明。"
+		note += "现在必须调用 " + final.Name + " 提交结论——这是唯一允许的工具调用，不要只用文字回答；未能确认的部分在结论里如实写明。"
 	}
 	return note
 }

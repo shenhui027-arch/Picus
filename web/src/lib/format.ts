@@ -1,7 +1,7 @@
 import i18n from '../i18n';
 
 /** Formats a moment in the site's time zone (not the browser's), in the language the user picked. */
-export function formatDateTime(value: string | number | Date, timeZone: string, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }): string {
+export function formatDateTime(value: string | number | Date, timeZone: string | undefined, options: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'medium' }): string {
   return new Intl.DateTimeFormat(i18n.language, { ...options, timeZone }).format(new Date(value));
 }
 
@@ -26,4 +26,25 @@ export function formatAgo(value: string | number | Date, now: string | number | 
 
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
   return new Intl.NumberFormat(i18n.language, options).format(value);
+}
+
+/** The calendar day of a moment in the site's time zone, as "2026-11-13"; for comparing days, not for showing. */
+export function dayKey(value: string | number | Date, timeZone: string | undefined): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value));
+}
+
+/** The time of day for today, the date and time for another day this year, with the year before that. */
+export function formatRecent(value: string | number | Date, timeZone: string | undefined): string {
+  const clock: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' };
+  const day = dayKey(value, timeZone);
+  const today = dayKey(new Date(), timeZone);
+  if (day === today) return formatDateTime(value, timeZone, clock);
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return formatDateTime(value, timeZone, { ...clock, month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+}
+
+/** A moment with seconds, 24-hour; the date comes first when `withDate`. */
+export function formatClock(value: string | number | Date, timeZone: string | undefined, withDate = false): string {
+  const clock: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' };
+  return formatDateTime(value, timeZone, withDate ? { ...clock, year: 'numeric', month: 'short', day: 'numeric' } : clock);
 }

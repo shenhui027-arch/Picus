@@ -1,0 +1,185 @@
+{
+  "title": "MCP",
+  "about": "接入後，AI 助手和事件調查可以呼叫其中只讀的工具；本平台的只讀工具也以 MCP 對外提供。",
+  "viewEndpoint": "本平台的 MCP 地址",
+  "addServer": "新增 MCP 服務",
+  "retry": "重試",
+  "cancel": "取消",
+  "writeCount": "{{count}} 寫",
+  "writeCountLabel_other": "其中 {{count}} 個寫工具",
+  "search": {
+    "label": "按名稱或地址搜尋",
+    "placeholder": "搜尋名稱或地址",
+    "total_other": "共 {{count}} 個",
+    "clear": "清除搜尋"
+  },
+  "list": {
+    "label": "MCP 服務列表",
+    "failed": "MCP 服務讀取失敗",
+    "emptyTitle": "還沒有接入 MCP 服務",
+    "noMatch": "沒有匹配的服務",
+    "columns": {
+      "service": "服務",
+      "status": "狀態",
+      "tools": "工具",
+      "address": "地址",
+      "lastCall": "最近呼叫"
+    },
+    "open": "檢視 {{name}}",
+    "neverCalled": "沒呼叫過",
+    "toolCount_other": "{{count}} 個工具"
+  },
+  "transport": {
+    "http": "HTTP",
+    "stdio": "本機程序"
+  },
+  "status": {
+    "disabled": "已停用",
+    "connected": "已連線",
+    "failed": "連線失敗",
+    "unknown": "未連線"
+  },
+  "actions": {
+    "test": "測試連線",
+    "testing": "正在連線",
+    "testNamed": "測試連線 {{name}}",
+    "testFailed": "連線沒有完成：{{message}}",
+    "editNamed": "編輯 {{name}}",
+    "removeNamed": "刪除 {{name}}",
+    "remove": "刪除"
+  },
+  "remove": {
+    "title": "刪除 {{name}}？",
+    "text": "刪除後不能恢復，AI 助手和事件調查也不再能用它的工具。"
+  },
+  "copy": {
+    "action": "複製",
+    "done": "已複製",
+    "failed": "複製失敗，請手動選中",
+    "address": "複製地址"
+  },
+  "drawer": {
+    "address": "地址",
+    "command": "命令",
+    "credentials": "憑據",
+    "credentialsSaved": "已加密儲存",
+    "credentialsNone": "沒有",
+    "lastChecked": "上次檢查",
+    "neverConnected": "還沒有連線過",
+    "lastCalled": "最近呼叫",
+    "never": "沒有"
+  },
+  "tools": {
+    "title": "工具",
+    "failed": "工具清單讀取失敗",
+    "searchLabel": "搜尋工具",
+    "searchPlaceholder": "搜尋工具",
+    "onlyWrite": "只看寫工具",
+    "emptyAdmin": "還沒有讀到工具。",
+    "noMatch": "沒有匹配的工具"
+  },
+  "tool": {
+    "noDescription": "沒有說明",
+    "kind": {
+      "read": "只讀",
+      "write": "寫"
+    },
+    "source": {
+      "annotation": "服務宣告",
+      "manual": "手工標記",
+      "default": "預設"
+    },
+    "enable": "啟用工具 {{name}}",
+    "writeBlocked": "需審批，暫不可用。確認它不會改動任何東西后，可以在展開區把它標為只讀再啟用。",
+    "details": "{{name}} 的說明",
+    "params": {
+      "title": "引數",
+      "name": "名稱",
+      "type": "類型",
+      "required": "必填",
+      "optional": "可選",
+      "description": "說明"
+    },
+    "marking": "讀寫標記",
+    "sourceOf": "來源：{{source}}",
+    "lastCall": "最近呼叫 {{time}}",
+    "confirmRead": {
+      "title": "把 {{name}} 標為只讀？",
+      "text": "標為只讀後 AI 助手可以直接呼叫它。請確認它不會改動任何東西。",
+      "action": "標為只讀"
+    }
+  },
+  "dialog": {
+    "edit": "編輯 {{name}}",
+    "savedEdit": "已儲存 {{name}}",
+    "savedAdd": "已新增 {{name}}",
+    "connecting": "正在連線並讀取工具清單",
+    "connectedTools_other": "讀到 {{count}} 個工具",
+    "connectFailedNote": "服務已儲存，但沒有連上。",
+    "connectNoReason": "沒有返回原因，請檢查地址和憑據後測試連線。",
+    "connectNotDone": "連線沒有完成",
+    "finish": "完成",
+    "name": "名稱",
+    "transport": "連線方式",
+    "address": "地址",
+    "trustNote": "平台伺服器會主動連線這個地址（可以是內網地址），只新增你信任的服務。",
+    "headers": "請求頭",
+    "headerName": "請求頭名稱",
+    "headerValue": "值",
+    "stdioOff": "本機程序會在平台伺服器上執行命令，預設關閉；需要時在部署配置裡設定 {{env}} 後重啟。",
+    "command": "命令",
+    "args": "引數",
+    "argsPlaceholder": "一行一個引數",
+    "env": "環境變數",
+    "envName": "變數名",
+    "envValue": "值",
+    "removeRow": "刪除這一行",
+    "addRow": "增加一行",
+    "addRowNamed": "增加一行{{name}}",
+    "credentialsKeep": "已儲存的憑據留空不改，填寫則整體替換。",
+    "clearCredentials": "清除已儲存的憑據",
+    "enabled": "啟用",
+    "saving": "正在儲存",
+    "save": "儲存"
+  },
+  "endpoint": {
+    "title": "本平台的 MCP 地址",
+    "failed": "讀取失敗",
+    "addressLabel": "MCP 地址",
+    "copyAddress": "複製 MCP 地址",
+    "tools": "對外提供的工具",
+    "toolsCount": "{{count}} 個",
+    "clientConfig": "客戶端配置",
+    "copyConfig": "複製客戶端配置",
+    "tokenPlaceholder": "<訪問令牌>"
+  },
+  "tokens": {
+    "title": "訪問令牌",
+    "once": "只顯示這一次",
+    "onceHint": "關閉後不能再檢視，請現在複製儲存。",
+    "copy": "複製訪問令牌",
+    "saved": "我已儲存",
+    "nameLabel": "新令牌的名稱",
+    "namePlaceholder": "新令牌的名稱，例如：開發機的 Claude Code",
+    "create": "生成令牌",
+    "creating": "正在生成",
+    "failed": "訪問令牌讀取失敗",
+    "none": "還沒有訪問令牌",
+    "meta": "{{creator}} · {{created}} 建立",
+    "used": "{{time}} 用過",
+    "neverUsed": "沒用過",
+    "removeNamed": "刪除訪問令牌 {{name}}",
+    "removeText": "刪除後用它的客戶端立刻失效。"
+  },
+  "adminOnly": "只有管理員可以檢視 MCP 配置",
+  "toolsEnabled": "已啟用 {{enabled}} / 共 {{count}}",
+  "omitted_other": "{{count}} 個工具因超出工具定義總量預算，沒有提供給模型",
+  "errors": {
+    "not_found": "記錄不存在",
+    "stdio_disabled": "本機程序方式預設關閉：開啟後等同允許管理員在平台程序所在的容器裡執行任意命令。確實需要時在部署配置裡設定 PICUS_MCP_ALLOW_STDIO=true 後重啟",
+    "credentials_lost": "儲存的憑據用當前主金鑰解不開，請重新填寫",
+    "server_disabled": "服務已停用，請先啟用再連線",
+    "write_not_callable": "標為寫的工具要等審批功能上線後才能啟用",
+    "unauthorized": "缺少或不正確的訪問令牌"
+  }
+}

@@ -21,6 +21,7 @@ const (
 	toolTopology  = "get_topology"
 	toolDelegate  = "delegate_task"
 	toolSubmit    = "submit_report"
+	toolSkill     = "load_skill"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -275,11 +276,11 @@ func buildReport(t *turn, svc string) map[string]any {
 		root = "错误率升高，但日志里没有找到明确的报错"
 	case poolRe.MatchString(top):
 		conclusion = "root_cause"
-		root = "数据库连接耗尽：" + svc + " 的报错日志集中在连接池/连接相关错误（候选，待人工确认）"
+		root = "数据库连接耗尽：" + svc + " 的报错日志集中在连接池/连接相关错误"
 		object = svc + " → mysql-orders"
 	default:
 		conclusion = "root_cause"
-		root = "日志中出现最多的报错：" + truncate(top, 120) + "（候选，待人工确认）"
+		root = "日志中出现最多的报错：" + truncate(top, 120) + ""
 	}
 
 	actions := []map[string]any{
@@ -328,6 +329,8 @@ func decideChat(t *turn) reply {
 	u := t.user
 	svc := serviceIn(u)
 	switch {
+	case containsAny(u, "技能") && t.has(toolSkill):
+		return oneShot(t, round{"这类问题有对应的技能，先加载它。", []call{{toolSkill, map[string]any{"name": skillFor(t.system, u)}}}}, "技能", svc)
 	case containsAny(u, "专家", "委派"):
 		plan := []round{{"这个问题交给 SRE 专家处理。", []call{{toolDelegate, map[string]any{"specialist": "sre", "task": u}}}}}
 		if r, ok := t.next(plan); ok {
@@ -359,6 +362,28 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// skillLine matches one entry of the skill list the platform puts in the system prompt ("- 名称：一句话说明").
+var skillLine = regexp.MustCompile(`(?m)^- ([^：
+]+)：`)
+
+// skillFor picks the listed skill whose name starts with a word the question mentions, or the first one listed.
+func skillFor(system, question string) string {
+	names := skillLine.FindAllStringSubmatch(system, -1)
+	for _, m := range names {
+		head := []rune(strings.Fields(m[1])[0])
+		if len(head) > 2 && head[0] > 0x2E80 {
+			head = head[:2] // two characters are enough to tell Chinese skill names apart
+		}
+		if strings.Contains(strings.ToLower(question), strings.ToLower(string(head))) {
+			return m[1]
+		}
+	}
+	if len(names) > 0 {
+		return names[0][1]
+	}
+	return ""
 }
 
 func oneShot(t *turn, r round, label, svc string) reply {

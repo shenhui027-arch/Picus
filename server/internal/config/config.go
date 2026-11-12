@@ -32,6 +32,9 @@ type Config struct {
 	TopologyInterval     time.Duration
 	TopologySNMPInterval time.Duration
 	TopologyStaleAfter   time.Duration
+	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
+	// it on is the same as letting administrators run any command in the platform's container.
+	MCPAllowStdio bool
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -67,6 +70,7 @@ func Load() (Config, error) {
 		AlertWebhookToken: os.Getenv("PICUS_ALERT_WEBHOOK_TOKEN"),
 		SecretKey:         os.Getenv("PICUS_SECRET_KEY"),
 		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
+		MCPAllowStdio:     os.Getenv("PICUS_MCP_ALLOW_STDIO") == "true",
 		Components: []Component{
 			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
 			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},

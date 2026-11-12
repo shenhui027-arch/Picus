@@ -1,0 +1,160 @@
+package investigate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/llm"
+)
+
+var (
+	errNotFound   = errors.New("report not found")
+	errNotPending = errors.New("report is not pending")
+	errBusy       = errors.New("an investigation of this incident is queued or running")
+)
+
+// Settings say which new incidents are investigated automatically and how many at once.
+type Settings struct {
+	Enabled       bool     `json:"enabled"`
+	Severities    []string `json:"severities"`
+	MaxConcurrent int      `json:"max_concurrent"`
+	UseMCP        bool     `json:"use_mcp"`      // whether investigations get the external MCP tools
+	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
+	// UsedThisHour is read-only: reports of the last hour with trigger 'auto' and a status other than 'skipped'.
+	UsedThisHour int `json:"used_this_hour"`
+}
+
+func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
+	var s Settings
+	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour,
+		(SELECT count(*) FROM investigation_reports
+		  WHERE trigger = 'auto' AND status <> 'skipped' AND created_at > now() - interval '1 hour')
+		FROM investigation_settings WHERE id = 1`).
+		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.UsedThisHour)
+	if err != nil {
+		return s, fmt.Errorf("read investigation settings: %w", err)
+	}
+	return s, nil
+}
+
+const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
+	root_cause, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
+	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note`
+
+func scanReport(row pgx.Row) (Report, error) {
+	var r Report
+	var evidence, gaps, actions []byte
+	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
+		&r.RootCause, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
+		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, errNotFound
+	}
+	if err != nil {
+		return r, err
+	}
+	for _, part := range []struct {
+		raw  []byte
+		into any
+	}{{evidence, &r.Evidence}, {gaps, &r.Gaps}, {actions, &r.Actions}} {
+		if err := json.Unmarshal(part.raw, part.into); err != nil {
+			return r, fmt.Errorf("decode report %d: %w", r.ID, err)
+		}
+	}
+	return r, nil
+}
+
+func getReport(ctx context.Context, db llm.Querier, id int64) (Report, error) {
+	return scanReport(db.QueryRow(ctx, `SELECT `+reportColumns+` FROM investigation_reports WHERE id = $1`, id))
+}
+
+// newReport records a report that waits to run (queued) or that never will (skipped).
+type newReport struct {
+	incidentID  int64
+	trigger     string
+	requestedBy string
+	status      string
+	reasonCode  string
+	reason      string
+}
+
+func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
+	r, err := scanReport(tx.QueryRow(ctx,
+		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason)
+		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+reportColumns,
+		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason))
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return r, errBusy
+	}
+	return r, err
+}
+
+// claim moves a queued report to investigating. Only one caller can win it.
+func claim(ctx context.Context, db llm.Querier, id int64) (incidentID int64, ok bool, err error) {
+	err = db.QueryRow(ctx,
+		`UPDATE investigation_reports SET status = 'investigating', started_at = now()
+		  WHERE id = $1 AND status = 'queued' RETURNING incident_id`, id).Scan(&incidentID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, false, nil
+	}
+	return incidentID, err == nil, err
+}
+
+// finished is everything a run leaves on its report.
+type finished struct {
+	outcome
+	modelName  string
+	runID      *int64
+	toolCalls  int
+	durationMS int64
+}
+
+func saveFinished(ctx context.Context, db llm.Querier, id int64, f finished) error {
+	evidence, _ := json.Marshal(orEmpty(f.evidence))
+	gaps, _ := json.Marshal(orEmpty(f.gaps))
+	actions, _ := json.Marshal(orEmpty(f.actions))
+	_, err := db.Exec(ctx,
+		`UPDATE investigation_reports
+		    SET status = $2, reason_code = $3, reason = $4, model_name = $5, run_id = COALESCE($6, run_id),
+		        root_cause = $7, object = $8, window_start = $9, window_end = $10,
+		        evidence = $11, gaps = $12, actions = $13, tool_calls = $14, duration_ms = $15, finished_at = now()
+		  WHERE id = $1`,
+		id, f.status, f.reasonCode, f.reason, f.modelName, f.runID,
+		f.rootCause, f.object, f.windowStart, f.windowEnd,
+		string(evidence), string(gaps), string(actions), f.toolCalls, f.durationMS)
+	if err != nil {
+		return fmt.Errorf("save investigation report %d: %w", id, err)
+	}
+	return nil
+}
+
+func orEmpty[T any](items []T) []T {
+	if items == nil {
+		return []T{}
+	}
+	return items
+}
+
+// historyItem is one past investigation of an incident, for the list beside the report.
+type historyItem struct {
+	ID        int64     `json:"id"`
+	Status    string    `json:"status"`
+	Trigger   string    `json:"trigger"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func incidentHistory(ctx context.Context, db llm.Querier, incidentID int64) ([]historyItem, error) {
+	rows, err := db.Query(ctx,
+		`SELECT id, status, trigger, created_at FROM investigation_reports WHERE incident_id = $1 ORDER BY id DESC`, incidentID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[historyItem])
+}
