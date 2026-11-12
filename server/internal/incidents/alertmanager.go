@@ -1,0 +1,126 @@
+package incidents
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+// webhookPayload is the part of an Alertmanager webhook (version 4) body this module reads.
+type webhookPayload struct {
+	GroupLabels       map[string]string `json:"groupLabels"`
+	CommonLabels      map[string]string `json:"commonLabels"`
+	CommonAnnotations map[string]string `json:"commonAnnotations"`
+	Alerts            []webhookAlert    `json:"alerts"`
+}
+
+type webhookAlert struct {
+	Status      string            `json:"status"` // "firing" or "resolved"
+	Labels      map[string]string `json:"labels"`
+	Annotations map[string]string `json:"annotations"`
+	StartsAt    time.Time         `json:"startsAt"`
+	EndsAt      time.Time         `json:"endsAt"` // zero time while firing
+	Fingerprint string            `json:"fingerprint"`
+}
+
+// alertGroup is the alerts of one webhook body that merge into the same incident.
+type alertGroup struct {
+	key    string
+	alerts []webhookAlert
+}
+
+// groups splits the body by group key, keeping the order alerts arrived in.
+func (p webhookPayload) groups() []alertGroup {
+	var groups []alertGroup
+	index := map[string]int{}
+	for _, alert := range p.Alerts {
+		key := p.groupKey(alert)
+		i, ok := index[key]
+		if !ok {
+			i = len(groups)
+			index[key] = i
+			groups = append(groups, alertGroup{key: key})
+		}
+		groups[i].alerts = append(groups[i].alerts, alert)
+	}
+	return groups
+}
+
+// groupKey honours an explicit incident_key label; otherwise Alertmanager's group_by decides,
+// through the body's groupLabels, which alerts become one incident.
+func (p webhookPayload) groupKey(alert webhookAlert) string {
+	if key := alert.Labels["incident_key"]; key != "" {
+		return key
+	}
+	if len(p.GroupLabels) > 0 {
+		return joinLabels(p.GroupLabels)
+	}
+	return joinLabels(alert.Labels)
+}
+
+func joinLabels(labels map[string]string) string {
+	names := make([]string, 0, len(labels))
+	for name := range labels {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	parts := make([]string, len(names))
+	for i, name := range names {
+		parts[i] = name + "=" + labels[name]
+	}
+	return strings.Join(parts, ",")
+}
+
+// severity maps the severity label to P1..P4; "P1" sorts before "P4", so the most severe of
+// two is the smaller string.
+func (a webhookAlert) severity() string {
+	switch strings.ToLower(a.Labels["severity"]) {
+	case "critical", "page", "p1":
+		return "P1"
+	case "error", "high", "major", "p2":
+		return "P2"
+	case "info", "none", "p4":
+		return "P4"
+	default:
+		return "P3"
+	}
+}
+
+func (a webhookAlert) name() string {
+	if name := a.Labels["alertname"]; name != "" {
+		return name
+	}
+	return "告警"
+}
+
+func (a webhookAlert) service() string {
+	if service := a.Labels["service"]; service != "" {
+		return service
+	}
+	return a.Labels["job"]
+}
+
+func (p webhookPayload) title(alert webhookAlert) string {
+	return firstNonEmpty(p.CommonAnnotations["summary"], alert.Annotations["summary"], alert.name())
+}
+
+func (p webhookPayload) description(alert webhookAlert) string {
+	return firstNonEmpty(p.CommonAnnotations["description"], alert.Annotations["description"])
+}
+
+// firedText is the timeline line for an alert that starts firing.
+func (a webhookAlert) firedText() string {
+	if summary := a.Annotations["summary"]; summary != "" {
+		return a.name() + " 触发：" + summary
+	}
+	return a.name() + " 触发"
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}

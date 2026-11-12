@@ -1,0 +1,586 @@
+package incidents
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/httpapi"
+	"picus/internal/store"
+)
+
+const testToken = "test-webhook-token"
+
+var (
+	poolOnce  sync.Once
+	testPool  *pgxpool.Pool
+	poolError error
+)
+
+// openTestPool creates this package's own database once, so packages tested in parallel never share one.
+func openTestPool(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	base := os.Getenv("PICUS_TEST_DATABASE_URL")
+	if base == "" {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	poolOnce.Do(func() {
+		ctx := context.Background()
+		conn, err := pgx.Connect(ctx, base)
+		if err != nil {
+			poolError = err
+			return
+		}
+		defer conn.Close(ctx)
+		for _, sql := range []string{
+			`DROP DATABASE IF EXISTS picus_test_incidents WITH (FORCE)`,
+			`CREATE DATABASE picus_test_incidents`,
+		} {
+			if _, err := conn.Exec(ctx, sql); err != nil {
+				poolError = err
+				return
+			}
+		}
+		u, err := url.Parse(base)
+		if err != nil {
+			poolError = err
+			return
+		}
+		u.Path = "/picus_test_incidents"
+		testPool, poolError = store.Open(ctx, u.String())
+	})
+	if poolError != nil {
+		t.Fatal(poolError)
+	}
+	return testPool
+}
+
+type testEnv struct {
+	t       *testing.T
+	pool    *pgxpool.Pool
+	service *Service
+	handler http.Handler
+	changes *recorder
+}
+
+type recorder struct {
+	mu      sync.Mutex
+	changes []Change
+}
+
+func (r *recorder) hook(_ context.Context, _ pgx.Tx, change Change) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.changes = append(r.changes, change)
+	return nil
+}
+
+func (r *recorder) kinds() []ChangeKind {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var kinds []ChangeKind
+	for _, c := range r.changes {
+		kinds = append(kinds, c.Kind)
+	}
+	return kinds
+}
+
+func (r *recorder) last() Change {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.changes[len(r.changes)-1]
+}
+
+func newEnv(t *testing.T, token string) *testEnv {
+	t.Helper()
+	pool := openTestPool(t)
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `TRUNCATE incidents, incident_alerts, incident_timeline, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	authService := auth.NewService(pool)
+	service := New(pool, authService, config.Config{AlertWebhookToken: token}, log)
+	rec := &recorder{}
+	service.OnChange(rec.hook)
+	handler := httpapi.New(authService, config.Config{}, "test", fstest.MapFS{}, log, pool.Ping, service)
+	return &testEnv{t: t, pool: pool, service: service, handler: handler, changes: rec}
+}
+
+func (e *testEnv) do(method, path, body string, header map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// login creates a user with the role and returns its session cookie header.
+func (e *testEnv) login(username, role string) map[string]string {
+	e.t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw-"+username), bcrypt.MinCost)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(context.Background(),
+		`INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4)`,
+		username, "显示-"+username, string(hash), role); err != nil {
+		e.t.Fatal(err)
+	}
+	rec := e.do("POST", "/api/v1/auth/login", fmt.Sprintf(`{"username":%q,"password":%q}`, username, "pw-"+username),
+		map[string]string{"Content-Type": "application/json"})
+	if rec.Code != http.StatusOK {
+		e.t.Fatalf("login %s: %d %s", username, rec.Code, rec.Body)
+	}
+	return map[string]string{"Cookie": rec.Header().Get("Set-Cookie"), "Content-Type": "application/json"}
+}
+
+var t0 = time.Date(2026, 11, 12, 10, 0, 0, 123456789, time.UTC)
+
+func firing(name, fingerprint string, startsAt time.Time, labels ...string) webhookAlert {
+	l := map[string]string{"alertname": name}
+	for i := 0; i+1 < len(labels); i += 2 {
+		l[labels[i]] = labels[i+1]
+	}
+	return webhookAlert{Status: "firing", Labels: l, Annotations: map[string]string{"summary": name + " 摘要"},
+		StartsAt: startsAt, Fingerprint: fingerprint}
+}
+
+func resolved(a webhookAlert) webhookAlert {
+	a.Status = "resolved"
+	a.EndsAt = a.StartsAt.Add(time.Minute)
+	return a
+}
+
+// send posts a webhook grouped by alertname, like Alertmanager with group_by: [alertname].
+func (e *testEnv) send(alerts ...webhookAlert) *httptest.ResponseRecorder {
+	e.t.Helper()
+	body, err := json.Marshal(webhookPayload{GroupLabels: map[string]string{"alertname": alerts[0].Labels["alertname"]}, Alerts: alerts})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return e.do("POST", "/api/v1/incidents/alertmanager", string(body), map[string]string{"Authorization": "Bearer " + testToken})
+}
+
+func (e *testEnv) mustSend(alerts ...webhookAlert) {
+	e.t.Helper()
+	if rec := e.send(alerts...); rec.Code != http.StatusOK {
+		e.t.Fatalf("webhook: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func (e *testEnv) all() []Incident {
+	e.t.Helper()
+	items, _, err := listIncidents(context.Background(), e.pool, listFilter{limit: 100})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return items
+}
+
+func (e *testEnv) only() Incident {
+	e.t.Helper()
+	items := e.all()
+	if len(items) != 1 {
+		e.t.Fatalf("want 1 incident, got %d: %+v", len(items), items)
+	}
+	return items[0]
+}
+
+func (e *testEnv) timeline(id int64) []TimelineEntry {
+	e.t.Helper()
+	entries, err := listTimeline(context.Background(), e.pool, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return entries
+}
+
+func equalKinds(got []ChangeKind, want ...ChangeKind) bool {
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func TestWebhookChecksToken(t *testing.T) {
+	e := newEnv(t, "")
+	if rec := e.send(firing("A", "fp1", t0)); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unconfigured: %d", rec.Code)
+	}
+
+	e = newEnv(t, testToken)
+	body := `{"alerts":[]}`
+	for name, header := range map[string]map[string]string{
+		"missing": nil,
+		"wrong":   {"Authorization": "Bearer nope"},
+		"scheme":  {"Authorization": testToken},
+	} {
+		if rec := e.do("POST", "/api/v1/incidents/alertmanager", body, header); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("%s token: %d", name, rec.Code)
+		}
+	}
+	if rec := e.do("POST", "/api/v1/incidents/alertmanager", body, map[string]string{"Authorization": "Bearer " + testToken}); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok"`) {
+		t.Fatalf("right token: %d %s", rec.Code, rec.Body)
+	}
+	if len(e.all()) != 0 {
+		t.Fatal("rejected calls created incidents")
+	}
+}
+
+func TestWebhookMergesAlertsOfAGroup(t *testing.T) {
+	e := newEnv(t, testToken)
+	first := firing("TargetDown", "fp1", t0, "severity", "warning", "job", "node")
+	e.mustSend(first)
+	inc := e.only()
+	if inc.Status != StatusFiring || inc.AlertCount != 1 || inc.FiringCount != 1 || inc.Severity != "P3" ||
+		inc.Title != "TargetDown 摘要" || inc.Service != "node" || inc.GroupKey != "alertname=TargetDown" || !inc.StartedAt.Equal(t0.Truncate(time.Microsecond)) {
+		t.Fatalf("created: %+v", inc)
+	}
+	if inc.Labels == nil {
+		t.Fatal("labels is nil")
+	}
+	if tl := e.timeline(inc.ID); len(tl) != 1 || tl[0].Kind != "alert" || tl[0].Text != "TargetDown 触发：TargetDown 摘要，事件创建" {
+		t.Fatalf("timeline: %+v", tl)
+	}
+
+	// A repeated notification of the same firing only refreshes last_seen_at.
+	e.mustSend(first)
+	again := e.only()
+	if again.AlertCount != 1 || !again.LastSeenAt.After(inc.LastSeenAt) || len(e.timeline(inc.ID)) != 1 {
+		t.Fatalf("repeat: %+v", again)
+	}
+
+	// Another alert of the group merges in and raises the severity; severity never drops.
+	e.mustSend(first, firing("TargetDown", "fp2", t0, "severity", "critical"))
+	e.mustSend(firing("TargetDown", "fp3", t0, "severity", "info"))
+	merged := e.only()
+	if merged.AlertCount != 3 || merged.FiringCount != 3 || merged.Severity != "P1" || len(e.timeline(inc.ID)) != 3 {
+		t.Fatalf("merged: %+v", merged)
+	}
+	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated) {
+		t.Fatalf("changes: %v", got)
+	}
+}
+
+func TestWebhookSplitsBodyByIncidentKey(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.mustSend(firing("Disk", "fp1", t0, "incident_key", "db-1"), firing("Disk", "fp2", t0, "incident_key", "db-2"))
+	items := e.all()
+	if len(items) != 2 || items[0].GroupKey == items[1].GroupKey {
+		t.Fatalf("incidents: %+v", items)
+	}
+}
+
+func TestAlertsRecoveringResolveAndReopen(t *testing.T) {
+	e := newEnv(t, testToken)
+	a, b := firing("CPU", "fp1", t0), firing("CPU", "fp2", t0)
+	e.mustSend(a, b)
+
+	e.mustSend(resolved(a), b)
+	if inc := e.only(); inc.Status != StatusFiring || inc.FiringCount != 1 {
+		t.Fatalf("partly recovered: %+v", inc)
+	}
+
+	e.mustSend(resolved(a), resolved(b))
+	inc := e.only()
+	if inc.Status != StatusResolved || inc.ResolvedAt == nil || inc.FiringCount != 0 {
+		t.Fatalf("recovered: %+v", inc)
+	}
+	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated, ChangeResolved) || e.changes.last().Incident.Status != StatusResolved {
+		t.Fatalf("changes: %v", got)
+	}
+	if tl := e.timeline(inc.ID); tl[0].Kind != "system" || tl[0].Text != "全部告警已恢复，事件自动恢复" || tl[1].Text != "CPU 恢复" {
+		t.Fatalf("timeline: %+v", tl)
+	}
+
+	// A late resolved notification changes nothing.
+	e.mustSend(resolved(b))
+	if got := e.changes.kinds(); len(got) != 2 {
+		t.Fatalf("late resolve emitted: %v", got)
+	}
+
+	// The same alert firing again (a new startsAt) reopens the incident.
+	e.mustSend(firing("CPU", "fp1", t0.Add(time.Hour)))
+	inc = e.only()
+	if inc.Status != StatusFiring || inc.ResolvedAt != nil || inc.AlertCount != 3 || inc.FiringCount != 1 {
+		t.Fatalf("reopened: %+v", inc)
+	}
+	last := e.changes.last()
+	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated, ChangeResolved, ChangeReopened) || last.Incident.Status != StatusFiring {
+		t.Fatalf("changes: %v %+v", got, last)
+	}
+	if tl := e.timeline(inc.ID); tl[0].Text != "告警再次触发，事件重开" {
+		t.Fatalf("timeline: %+v", tl)
+	}
+}
+
+func TestManualResolveIsNotUndoneByRepeats(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	a := firing("Mem", "fp1", t0)
+	e.mustSend(a)
+	id := e.only().ID
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/resolve", id), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("resolve: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(a)
+	if inc := e.only(); inc.Status != StatusResolved {
+		t.Fatalf("repeat reopened: %+v", inc)
+	}
+	e.mustSend(firing("Mem", "fp1", t0.Add(time.Hour)))
+	if inc := e.only(); inc.Status != StatusFiring {
+		t.Fatalf("new firing did not reopen: %+v", inc)
+	}
+}
+
+func TestClosedIncidentIgnoresRepeats(t *testing.T) {
+	e := newEnv(t, testToken)
+	operator := e.login("ops", "operator")
+	a := firing("Net", "fp1", t0)
+	e.mustSend(a)
+	id := e.only().ID
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", id), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d %s", rec.Code, rec.Body)
+	}
+	e.mustSend(a)
+	if inc := e.only(); inc.Status != StatusClosed {
+		t.Fatalf("repeat after close: %+v", inc)
+	}
+	e.mustSend(firing("Net", "fp1", t0.Add(time.Hour)))
+	items := e.all()
+	if len(items) != 2 || items[0].Status != StatusFiring || items[0].ID == id {
+		t.Fatalf("new firing after close: %+v", items)
+	}
+}
+
+func TestHookErrorRollsBack(t *testing.T) {
+	e := newEnv(t, testToken)
+	e.service.OnChange(func(context.Context, pgx.Tx, Change) error { return errors.New("queue down") })
+	if rec := e.send(firing("A", "fp1", t0)); rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d", rec.Code)
+	}
+	var rows int
+	if err := e.pool.QueryRow(context.Background(),
+		`SELECT (SELECT count(*) FROM incidents) + (SELECT count(*) FROM incident_alerts) + (SELECT count(*) FROM incident_timeline)`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 {
+		t.Fatalf("%d rows survived the rollback", rows)
+	}
+}
+
+func TestConcurrentWebhooksOpenOneIncident(t *testing.T) {
+	e := newEnv(t, testToken)
+	const n = 20
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			body, _ := json.Marshal(webhookPayload{
+				GroupLabels: map[string]string{"alertname": "Burst"},
+				Alerts:      []webhookAlert{firing("Burst", fmt.Sprintf("fp%d", i), t0)},
+			})
+			req := httptest.NewRequest("POST", "/api/v1/incidents/alertmanager", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+testToken)
+			rec := httptest.NewRecorder()
+			e.handler.ServeHTTP(rec, req)
+			codes[i] = rec.Code
+		}()
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Fatalf("request %d: %d", i, code)
+		}
+	}
+	if inc := e.only(); inc.AlertCount != n || inc.FiringCount != n {
+		t.Fatalf("incident: %+v", inc)
+	}
+	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated) {
+		t.Fatalf("changes: %v", got)
+	}
+}
+
+func TestActions(t *testing.T) {
+	e := newEnv(t, testToken)
+	viewer := e.login("view", "viewer")
+	operator := e.login("ops", "operator")
+	e.mustSend(firing("Svc", "fp1", t0))
+	id := e.only().ID
+	act := func(action, body string, header map[string]string) *httptest.ResponseRecorder {
+		return e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/%s", id, action), body, header)
+	}
+
+	if rec := act("acknowledge", `{}`, viewer); rec.Code != http.StatusForbidden {
+		t.Fatalf("viewer: %d", rec.Code)
+	}
+	if rec := act("acknowledge", fmt.Sprintf(`{"note":%q}`, strings.Repeat("长", 501)), operator); rec.Code != http.StatusBadRequest {
+		t.Fatalf("long note: %d", rec.Code)
+	}
+	if rec := e.do("POST", "/api/v1/incidents/999/close", `{}`, operator); rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown id: %d", rec.Code)
+	}
+
+	rec := act("acknowledge", `{"note":"我来看"}`, operator)
+	var detail struct {
+		Incident Incident        `json:"incident"`
+		Timeline []TimelineEntry `json:"timeline"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("acknowledge: %d %s", rec.Code, rec.Body)
+	}
+	if detail.Incident.Status != StatusAcknowledged || detail.Incident.Assignee != "ops" || detail.Incident.AssigneeName != "显示-ops" {
+		t.Fatalf("acknowledged: %+v", detail.Incident)
+	}
+	if tl := detail.Timeline[0]; tl.Kind != "human" || tl.Actor != "显示-ops" || tl.Text != "认领了事件：我来看" {
+		t.Fatalf("timeline: %+v", tl)
+	}
+
+	steps := []struct {
+		action string
+		code   int
+		status string
+	}{
+		{"acknowledge", 200, StatusAcknowledged},
+		{"resolve", 200, StatusResolved},
+		{"resolve", 409, StatusResolved},
+		{"acknowledge", 200, StatusResolved},
+		{"close", 200, StatusClosed},
+		{"close", 409, StatusClosed},
+		{"acknowledge", 409, StatusClosed},
+		{"resolve", 409, StatusClosed},
+	}
+	for _, step := range steps {
+		rec := act(step.action, `{}`, operator)
+		if rec.Code != step.code {
+			t.Fatalf("%s: %d %s", step.action, rec.Code, rec.Body)
+		}
+		if step.code == http.StatusConflict && !strings.Contains(rec.Body.String(), "事件") {
+			t.Fatalf("%s: conflict text %s", step.action, rec.Body)
+		}
+		inc, err := getIncident(context.Background(), e.pool, id)
+		if err != nil || inc.Status != step.status {
+			t.Fatalf("after %s: %+v %v", step.action, inc, err)
+		}
+	}
+	if got := e.changes.kinds(); !equalKinds(got, ChangeCreated, ChangeResolved) {
+		t.Fatalf("changes: %v", got)
+	}
+
+	var audits, humans int
+	ctx := context.Background()
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE actor = 'ops' AND action LIKE 'incident.%' AND target = $1`,
+		fmt.Sprintf("incident:%d", id)).Scan(&audits); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM incident_timeline WHERE kind = 'human'`).Scan(&humans); err != nil {
+		t.Fatal(err)
+	}
+	if audits != 5 || humans != 5 {
+		t.Fatalf("audit rows %d, human timeline rows %d, want 5 each", audits, humans)
+	}
+}
+
+func TestListAndDetail(t *testing.T) {
+	e := newEnv(t, testToken)
+	viewer := e.login("view", "viewer")
+	operator := e.login("ops", "operator")
+
+	if rec := e.do("GET", "/api/v1/incidents", "", viewer); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("empty list: %d %s", rec.Code, rec.Body)
+	}
+
+	e.mustSend(firing("A", "fp1", t0, "severity", "critical"))
+	e.mustSend(firing("B", "fp2", t0.Add(time.Minute), "severity", "warning"))
+	e.mustSend(firing("C", "fp3", t0.Add(2*time.Minute), "severity", "error"))
+	closedID := e.all()[0].ID // C, the newest
+	if rec := e.do("POST", fmt.Sprintf("/api/v1/incidents/%d/close", closedID), `{}`, operator); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+
+	type page struct {
+		Items []Incident `json:"items"`
+		Total int        `json:"total"`
+	}
+	get := func(query string) (int, page, string) {
+		rec := e.do("GET", "/api/v1/incidents"+query, "", viewer)
+		var p page
+		_ = json.Unmarshal(rec.Body.Bytes(), &p)
+		return rec.Code, p, rec.Body.String()
+	}
+	titles := func(p page) string {
+		var s []string
+		for _, inc := range p.Items {
+			s = append(s, inc.Title)
+		}
+		return strings.Join(s, ",")
+	}
+
+	if code, p, _ := get(""); code != 200 || p.Total != 3 || titles(p) != "C 摘要,B 摘要,A 摘要" {
+		t.Fatalf("all: %d %+v", code, p)
+	}
+	if code, p, _ := get("?status=firing,acknowledged&severity=P1,P2"); code != 200 || p.Total != 1 || titles(p) != "A 摘要" {
+		t.Fatalf("filtered: %d %+v", code, p)
+	}
+	if code, p, _ := get("?page=2&page_size=1"); code != 200 || p.Total != 3 || titles(p) != "B 摘要" {
+		t.Fatalf("page 2: %d %+v", code, p)
+	}
+	if _, _, body := get(""); !strings.Contains(body, `"labels":{}`) {
+		t.Fatalf("labels not {}: %s", body)
+	}
+	for _, query := range []string{"?status=open", "?severity=P5", "?page=0", "?page_size=x"} {
+		if code, _, _ := get(query); code != http.StatusBadRequest {
+			t.Fatalf("%s: %d", query, code)
+		}
+	}
+
+	rec := e.do("GET", fmt.Sprintf("/api/v1/incidents/%d", closedID), "", viewer)
+	var detail struct {
+		Incident Incident        `json:"incident"`
+		Timeline []TimelineEntry `json:"timeline"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil || rec.Code != 200 {
+		t.Fatalf("detail: %d %s", rec.Code, rec.Body)
+	}
+	if detail.Incident.Status != StatusClosed || detail.Incident.ClosedAt == nil || len(detail.Timeline) != 2 || detail.Timeline[0].Text != "关闭了事件" {
+		t.Fatalf("detail: %+v", detail)
+	}
+	for _, path := range []string{"/api/v1/incidents/999", "/api/v1/incidents/abc"} {
+		if rec := e.do("GET", path, "", viewer); rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "事件不存在") {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+	}
+	if rec := e.do("GET", "/api/v1/incidents", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous: %d", rec.Code)
+	}
+}
