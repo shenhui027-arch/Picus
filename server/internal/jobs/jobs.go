@@ -4,6 +4,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,10 +22,11 @@ import (
 var ErrNotStarted = errors.New("job queue is not started")
 
 type Queue struct {
-	pool    *pgxpool.Pool
-	log     *slog.Logger
-	workers *river.Workers
-	client  *river.Client[pgx.Tx]
+	pool     *pgxpool.Pool
+	log      *slog.Logger
+	workers  *river.Workers
+	periodic []*river.PeriodicJob
+	client   *river.Client[pgx.Tx]
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Queue {
@@ -34,6 +36,12 @@ func New(pool *pgxpool.Pool, log *slog.Logger) *Queue {
 // AddWorker registers a worker for its job kind. Call it before Start.
 func AddWorker[T river.JobArgs](q *Queue, worker river.Worker[T]) {
 	river.AddWorker(q.workers, worker)
+}
+
+// AddPeriodic queues a job with args every interval. Call it before Start, and register the worker for args too.
+func (q *Queue) AddPeriodic(interval time.Duration, args river.JobArgs) {
+	q.periodic = append(q.periodic, river.NewPeriodicJob(river.PeriodicInterval(interval),
+		func() (river.JobArgs, *river.InsertOpts) { return args, nil }, nil))
 }
 
 // Start brings River's own tables up to date (they are not part of the goose chain) and begins working jobs.
@@ -47,9 +55,10 @@ func (q *Queue) Start(ctx context.Context) error {
 		return fmt.Errorf("migrate job queue tables: %w", err)
 	}
 	client, err := river.NewClient(driver, &river.Config{
-		Logger:  q.log,
-		Queues:  map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
-		Workers: q.workers,
+		Logger:       q.log,
+		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Workers:      q.workers,
+		PeriodicJobs: q.periodic,
 	})
 	if err != nil {
 		return fmt.Errorf("create job queue client: %w", err)
@@ -93,4 +102,15 @@ func (q *Queue) Insert(ctx context.Context, args river.JobArgs, opts *river.Inse
 	}
 	_, err := q.client.Insert(ctx, args, opts)
 	return err
+}
+
+// UnfinishedArgs returns the JSON args of every job of the given kind that has not ended (not
+// completed, cancelled or discarded). It reads River's table here so no other module has to know its layout.
+func (q *Queue) UnfinishedArgs(ctx context.Context, kind string) ([]json.RawMessage, error) {
+	rows, err := q.pool.Query(ctx,
+		`SELECT args FROM river_job WHERE kind = $1 AND state NOT IN ('completed', 'cancelled', 'discarded')`, kind)
+	if err != nil {
+		return nil, fmt.Errorf("list unfinished %s jobs: %w", kind, err)
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[json.RawMessage])
 }

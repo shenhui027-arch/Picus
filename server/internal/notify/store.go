@@ -15,15 +15,16 @@ import (
 
 // Channel is a channel as the API shows it: the address is reduced to a hint and the secret to a flag.
 type Channel struct {
-	ID           int64         `json:"id"`
-	Name         string        `json:"name"`
-	Kind         string        `json:"kind"`
-	Enabled      bool          `json:"enabled"`
-	Target       string        `json:"target"`
-	HasSecret    bool          `json:"has_secret"`
-	CreatedAt    time.Time     `json:"created_at"`
-	UpdatedAt    time.Time     `json:"updated_at"`
-	LastDelivery *LastDelivery `json:"last_delivery"`
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	Kind          string        `json:"kind"`
+	Enabled       bool          `json:"enabled"`
+	Target        string        `json:"target"`
+	HasSecret     bool          `json:"has_secret"`
+	CredentialsOK bool          `json:"credentials_ok"` // false when the current master key cannot open the stored credentials
+	CreatedAt     time.Time     `json:"created_at"`
+	UpdatedAt     time.Time     `json:"updated_at"`
+	LastDelivery  *LastDelivery `json:"last_delivery"`
 }
 
 type LastDelivery struct {
@@ -60,7 +61,7 @@ type channelInput struct {
 // channels lists all channels, or only the one with the given id when it is not zero.
 func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT c.id, c.name, c.kind, c.enabled, c.target_hint, c.has_secret, c.created_at, c.updated_at,
+		`SELECT c.id, c.name, c.kind, c.enabled, c.target_hint, c.has_secret, c.credentials, c.created_at, c.updated_at,
 		        d.status, d.event, d.created_at, d.error
 		   FROM notify_channels c
 		   LEFT JOIN LATERAL (SELECT status, event, created_at, error FROM notify_deliveries
@@ -74,10 +75,13 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 		var c Channel
 		var status, event, reason *string
 		var at *time.Time
-		if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Enabled, &c.Target, &c.HasSecret, &c.CreatedAt, &c.UpdatedAt,
+		var sealed []byte
+		if err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.Enabled, &c.Target, &c.HasSecret, &sealed, &c.CreatedAt, &c.UpdatedAt,
 			&status, &event, &at, &reason); err != nil {
 			return c, err
 		}
+		_, err := s.openCredentials(sealed)
+		c.CredentialsOK = err == nil
 		if status != nil {
 			c.LastDelivery = &LastDelivery{Status: *status, Event: *event, At: *at, Error: *reason}
 		}
@@ -112,21 +116,22 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput) 
 	if err != nil {
 		return err
 	}
-	plain, err := s.box.Open(secretPurpose, sealed)
-	if err != nil {
-		return fmt.Errorf("open stored credentials: %w", err)
-	}
-	var c credentials
-	if err := json.Unmarshal(plain, &c); err != nil {
-		return fmt.Errorf("decode stored credentials: %w", err)
-	}
-	if in.URL != "" {
-		c.URL = in.URL
-	}
-	if in.ClearSecret {
-		c.Secret = ""
-	} else if in.Secret != "" {
-		c.Secret = in.Secret
+	c, err := s.openCredentials(sealed)
+	switch {
+	case err != nil && in.URL == "":
+		return errCredentialsLost
+	case err != nil:
+		// The master key changed or was lost: the old address and secret are gone, so the request rebuilds them.
+		c = credentials{URL: in.URL, Secret: in.Secret}
+	default:
+		if in.URL != "" {
+			c.URL = in.URL
+		}
+		if in.ClearSecret {
+			c.Secret = ""
+		} else if in.Secret != "" {
+			c.Secret = in.Secret
+		}
 	}
 	if sealed, err = s.sealCredentials(c); err != nil {
 		return err
@@ -202,4 +207,18 @@ func targetHint(address string) string {
 		return hint + "/…"
 	}
 	return hint
+}
+
+// openCredentials decrypts stored credentials. Any failure, including a malformed payload, means
+// they are unusable and need to be entered again.
+func (s *Service) openCredentials(sealed []byte) (credentials, error) {
+	var c credentials
+	plain, err := s.box.Open(secretPurpose, sealed)
+	if err != nil {
+		return c, errCredentialsLost
+	}
+	if err := json.Unmarshal(plain, &c); err != nil {
+		return c, errCredentialsLost
+	}
+	return c, nil
 }

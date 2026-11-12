@@ -61,7 +61,9 @@ func run(log *slog.Logger) error {
 	incidentService := incidents.New(pool, authService, cfg, log)
 	notifyService := notify.New(pool, authService, secretBox, queue, cfg, log)
 	notifyService.Watch(incidentService)
-	if err := queue.Start(ctx); err != nil {
+	notifyService.CheckCredentials(ctx)
+	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
+	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	defer func() {
