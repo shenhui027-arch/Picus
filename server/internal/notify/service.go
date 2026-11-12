@@ -44,7 +44,6 @@ var (
 
 type Service struct {
 	pool   *pgxpool.Pool
-	auth   *auth.Service
 	box    *secrets.Box
 	queue  *jobs.Queue
 	cfg    config.Config
@@ -62,7 +61,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue 
 	if err != nil {
 		loc = time.UTC
 	}
-	s := &Service{pool: pool, auth: authService, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: &http.Client{CheckRedirect: noRedirect}}
+	s := &Service{pool: pool, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: &http.Client{CheckRedirect: noRedirect}}
 	jobs.AddWorker(queue, river.Worker[sendArgs](&sendWorker{service: s}))
 	jobs.AddWorker(queue, river.Worker[reconcileArgs](&reconcileWorker{service: s}))
 	queue.AddPeriodic(reconcileInterval, reconcileArgs{})
@@ -187,16 +186,21 @@ func (s *Service) record(ctx context.Context, deliveryID int64, sendErr error, l
 }
 
 // sendTest sends a test message to one channel right away and returns the delivery that records it.
-func (s *Service) sendTest(ctx context.Context, channelID int64) (int64, error) {
+func (s *Service) sendTest(ctx context.Context, channelID int64, actor string) (int64, error) {
 	msg := testMessage()
 	snapshot, err := json.Marshal(msg)
 	if err != nil {
 		return 0, err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
 	var kind string
 	var sealed []byte
 	var deliveryID int64
-	err = s.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`WITH created AS (
 		     INSERT INTO notify_deliveries (channel_id, event, title, message)
 		     SELECT id, 'test', $2, $3 FROM notify_channels WHERE id = $1
@@ -209,11 +213,17 @@ func (s *Service) sendTest(ctx context.Context, channelID int64) (int64, error) 
 	if err != nil {
 		return 0, fmt.Errorf("record test delivery: %w", err)
 	}
+	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.test", fmt.Sprintf("notify_channel:%d", channelID)); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
 	return deliveryID, s.record(ctx, deliveryID, s.dispatch(ctx, kind, sealed, snapshot), true)
 }
 
 // retry puts a failed delivery back in the queue.
-func (s *Service) retry(ctx context.Context, deliveryID int64) error {
+func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -235,6 +245,9 @@ func (s *Service) retry(ctx context.Context, deliveryID int64) error {
 	}
 	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 		return fmt.Errorf("queue delivery %d: %w", deliveryID, err)
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "notify.delivery.retry", fmt.Sprintf("notify_delivery:%d", deliveryID)); err != nil {
+		return err
 	}
 	return tx.Commit(ctx)
 }
@@ -287,10 +300,15 @@ func (w *reconcileWorker) Work(ctx context.Context, _ *river.Job[reconcileArgs])
 // that was on its last attempt when the process stopped, without calling Work, which would leave
 // the delivery "retrying" forever. It returns how many deliveries it marked.
 func (s *Service) reconcile(ctx context.Context) (int64, error) {
-	// Candidates first, then the job list: a job that appears in between belongs to a delivery that was
-	// not a candidate, and the final UPDATE re-checks the status for one that finished in between.
-	rows, err := s.pool.Query(ctx,
-		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1`, time.Now().Add(-reconcileGrace))
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
+	// Lock deliveries before reading jobs. Under READ COMMITTED, the next statement sees any retry
+	// committed while this SELECT waited, and retry/record cannot change the locked deliveries.
+	rows, err := tx.Query(ctx,
+		`SELECT id FROM notify_deliveries WHERE status IN ('pending', 'retrying') AND created_at < $1 ORDER BY id FOR UPDATE`, time.Now().Add(-reconcileGrace))
 	if err != nil {
 		return 0, fmt.Errorf("list waiting deliveries: %w", err)
 	}
@@ -298,7 +316,7 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 	if err != nil || len(waiting) == 0 {
 		return 0, err
 	}
-	unfinished, err := s.queue.UnfinishedArgs(ctx, sendArgs{}.Kind())
+	unfinished, err := s.queue.UnfinishedArgs(ctx, tx, sendArgs{}.Kind())
 	if err != nil {
 		return 0, err
 	}
@@ -315,11 +333,14 @@ func (s *Service) reconcile(ctx context.Context) (int64, error) {
 			lost = append(lost, id)
 		}
 	}
-	tag, err := s.pool.Exec(ctx,
+	tag, err := tx.Exec(ctx,
 		`UPDATE notify_deliveries SET status = 'failed', error = '发送任务已丢失，可以手动重发'
 		  WHERE id = ANY($1) AND status IN ('pending', 'retrying')`, lost)
 	if err != nil {
 		return 0, fmt.Errorf("fail lost deliveries: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
 	}
 	return tag.RowsAffected(), nil
 }

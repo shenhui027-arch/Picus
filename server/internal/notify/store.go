@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/auth"
 )
 
 // Channel is a channel as the API shows it: the address is reduced to a hint and the secret to a flag.
@@ -89,20 +91,31 @@ func (s *Service) channels(ctx context.Context, id int64) ([]Channel, error) {
 	})
 }
 
-func (s *Service) createChannel(ctx context.Context, in channelInput) (int64, error) {
+func (s *Service) createChannel(ctx context.Context, in channelInput, actor string) (int64, error) {
 	sealed, err := s.sealCredentials(credentials{URL: in.URL, Secret: in.Secret})
 	if err != nil {
 		return 0, err
 	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback(ctx)
 	var id int64
-	err = s.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`INSERT INTO notify_channels (name, kind, enabled, target_hint, has_secret, credentials)
 		 VALUES ($1, $2, COALESCE($3::boolean, TRUE), $4, $5, $6) RETURNING id`,
 		in.Name, in.Kind, in.Enabled, targetHint(in.URL), in.Secret != "", sealed).Scan(&id)
-	return id, nameTaken(err)
+	if err := nameTaken(err); err != nil {
+		return 0, err
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.create", fmt.Sprintf("notify_channel:%d", id)); err != nil {
+		return 0, err
+	}
+	return id, tx.Commit(ctx)
 }
 
-func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput) error {
+func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, actor string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -143,18 +156,29 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput) 
 	if err := nameTaken(err); err != nil {
 		return err
 	}
+	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.update", fmt.Sprintf("notify_channel:%d", id)); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
-func (s *Service) deleteChannel(ctx context.Context, id int64) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM notify_channels WHERE id = $1`, id)
+func (s *Service) deleteChannel(ctx context.Context, id int64, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `DELETE FROM notify_channels WHERE id = $1`, id)
 	if err != nil {
 		return fmt.Errorf("delete channel: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return errNotFound
 	}
-	return nil
+	if err := auth.AuditIn(ctx, tx, actor, "notify.channel.delete", fmt.Sprintf("notify_channel:%d", id)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) sealCredentials(c credentials) ([]byte, error) {

@@ -15,14 +15,13 @@ import (
 // Service receives alerts, merges them into incidents and runs the people-facing actions.
 type Service struct {
 	pool  *pgxpool.Pool
-	auth  *auth.Service
 	cfg   config.Config
 	log   *slog.Logger
 	hooks []Hook
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, cfg config.Config, log *slog.Logger) *Service {
-	return &Service{pool: pool, auth: authService, cfg: cfg, log: log}
+	return &Service{pool: pool, cfg: cfg, log: log}
 }
 
 // OnChange registers a hook. Call it at startup, before the server takes requests.
@@ -47,15 +46,16 @@ func (s *Service) ingest(ctx context.Context, payload webhookPayload) error {
 }
 
 func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPayload, group alertGroup) error {
-	// Serialises notifications for the same key, so two of them cannot both open an incident.
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.key); err != nil {
+	// The legacy key also serialises groups sharing an incident opened before the upgrade.
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, group.legacyKey); err != nil {
 		return fmt.Errorf("lock group key: %w", err)
 	}
-	inc, found, err := lockOpenIncident(ctx, tx, group.key)
+	inc, found, err := lockOpenIncident(ctx, tx, group.key, group.legacyKey)
 	if err != nil {
 		return err
 	}
 	var changes []Change
+	var changeKind ChangeKind
 	recovered := false
 	for _, alert := range group.alerts {
 		if alert.Status == "resolved" {
@@ -75,16 +75,15 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			continue
 		}
 
+		// A closed incident already handled this firing, even if another incident is open.
+		closed, err := closedHasAlert(ctx, tx, alert.Fingerprint, alert.StartsAt)
+		if err != nil {
+			return err
+		}
+		if closed {
+			continue
+		}
 		if !found {
-			// Alertmanager keeps repeating an alert after people closed its incident; only a
-			// later startsAt may open a new one.
-			closed, err := closedHasAlert(ctx, tx, alert.Fingerprint, alert.StartsAt)
-			if err != nil {
-				return err
-			}
-			if closed {
-				continue
-			}
 			id, err := createIncident(ctx, tx, Incident{
 				GroupKey: group.key, Title: payload.title(alert), Description: payload.description(alert),
 				Severity: alert.severity(), Service: alert.service(), Labels: payload.CommonLabels, StartedAt: alert.StartsAt,
@@ -98,11 +97,9 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			if err := addTimeline(ctx, tx, id, "alert", "", alert.firedText()+"，事件创建"); err != nil {
 				return err
 			}
-			if inc, err = getIncident(ctx, tx, id); err != nil {
-				return err
-			}
+			inc = Incident{ID: id, Status: StatusFiring}
 			found = true
-			changes = append(changes, Change{Kind: ChangeCreated, Incident: inc})
+			changeKind = ChangeCreated
 			continue
 		}
 
@@ -134,11 +131,16 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			if err := addTimeline(ctx, tx, inc.ID, "system", "", "告警再次触发，事件重开"); err != nil {
 				return err
 			}
-			if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
-				return err
-			}
-			changes = append(changes, Change{Kind: ChangeReopened, Incident: inc})
+			inc.Status = StatusFiring
+			changeKind = ChangeReopened
 		}
+	}
+
+	if changeKind != "" {
+		if inc, err = getIncident(ctx, tx, inc.ID); err != nil {
+			return err
+		}
+		changes = append(changes, Change{Kind: changeKind, Incident: inc})
 	}
 
 	if found && recovered {
@@ -177,7 +179,7 @@ func (s *Service) emit(ctx context.Context, tx pgx.Tx, changes []Change) error {
 func (s *Service) act(ctx context.Context, id int64, action string, user auth.User, note string, takeover bool) error {
 	actor := firstNonEmpty(user.DisplayName, user.Username)
 	audit := "incident." + action
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		inc, err := lockIncident(ctx, tx, id)
 		if err != nil {
 			return err
@@ -242,6 +244,9 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		if err := addTimeline(ctx, tx, id, "human", actor, text); err != nil {
 			return err
 		}
+		if err := auth.AuditIn(ctx, tx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {
+			return err
+		}
 		if action == "resolve" {
 			if inc, err = getIncident(ctx, tx, id); err != nil {
 				return err
@@ -250,12 +255,4 @@ func (s *Service) act(ctx context.Context, id int64, action string, user auth.Us
 		}
 		return s.emit(ctx, tx, changes)
 	})
-	if err != nil {
-		return err
-	}
-	// The action is committed by now; a lost audit row is logged rather than reported as a failed action.
-	if err := s.auth.Audit(ctx, user.Username, audit, fmt.Sprintf("incident:%d", id)); err != nil {
-		s.log.Error("write audit log", "action", audit, "incident", id, "error", err)
-	}
-	return nil
 }

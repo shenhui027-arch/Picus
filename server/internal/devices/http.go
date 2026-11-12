@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"mime"
 	"net"
@@ -62,6 +61,9 @@ func (m *Module) Call(ctx context.Context, deviceID int64, method string, params
 	return m.hub.call(ctx, deviceID, method, params)
 }
 
+// Stop implements httpapi.Stopper: it ends every tunnel.
+func (m *Module) Stop(ctx context.Context) { m.hub.stop(ctx) }
+
 func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	rows, now, err := m.store.list(r.Context())
 	if err != nil {
@@ -97,7 +99,7 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if !ok {
 		return
 	}
-	name, err := m.store.remove(r.Context(), id)
+	err := m.store.remove(r.Context(), id, user.Username)
 	if errors.Is(err, ErrNotFound) {
 		httpapi.WriteError(w, http.StatusNotFound, "设备不存在，可能已被移除")
 		return
@@ -107,7 +109,6 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 		return
 	}
 	m.hub.disconnect(id)
-	m.audit(r, user.Username, "device.remove", fmt.Sprintf("device/%d %s", id, name))
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -117,7 +118,6 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	m.audit(r, user.Username, "device.enrollment_token.create", "expires "+expiresAt.UTC().Format(time.RFC3339))
 	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt})
 }
 
@@ -131,7 +131,7 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, http.StatusBadRequest, "缺少接入令牌或主机名")
 		return
 	}
-	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts)
+	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts, remoteHost(r))
 	if errors.Is(err, ErrTokenInvalid) {
 		// Nobody has proved anything yet, so nothing the client sent goes into the audit log.
 		m.audit(r, "edge", "device.enroll.failed", remoteHost(r))
@@ -142,7 +142,6 @@ func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	m.audit(r, "edge:"+body.Facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s", deviceID, body.Facts.Hostname, remoteHost(r)))
 	httpapi.WriteJSON(w, http.StatusCreated, edgeproto.EnrollResponse{DeviceID: deviceID, Credential: credential})
 }
 

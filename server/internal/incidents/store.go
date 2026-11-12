@@ -51,9 +51,10 @@ func lockIncident(ctx context.Context, tx pgx.Tx, id int64) (Incident, error) {
 }
 
 // lockOpenIncident finds the incident of a group key that is not closed; found is false when there is none.
-func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey string) (inc Incident, found bool, err error) {
+func lockOpenIncident(ctx context.Context, tx pgx.Tx, groupKey, legacyKey string) (inc Incident, found bool, err error) {
 	inc, err = scanIncident(tx.QueryRow(ctx,
-		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key = $1 AND i.status <> 'closed' FOR UPDATE`, groupKey))
+		`SELECT `+incidentColumns+` FROM incidents i WHERE i.group_key IN ($1, $2) AND i.status <> 'closed'
+		 ORDER BY (i.group_key = $1) DESC LIMIT 1 FOR UPDATE`, groupKey, legacyKey))
 	if errors.Is(err, errNotFound) {
 		return Incident{}, false, nil
 	}

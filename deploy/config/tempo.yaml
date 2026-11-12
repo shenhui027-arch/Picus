@@ -43,6 +43,7 @@ metrics_generator:
         - service.instance.id
         - deployment.environment
     service_graphs:
+      dimensions: [service.namespace, deployment.environment]
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
         - peer.service
@@ -55,3 +56,6 @@ overrides:
     metrics_generator:
       # Without this the generator is idle; overrides decide which processors run per tenant.
       processors: [service-graphs, span-metrics]
+      processor:
+        service_graphs:
+          enable_client_server_prefix: true

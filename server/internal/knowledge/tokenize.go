@@ -126,8 +126,19 @@ func latinUnit(rs []rune) unit {
 			add(part)
 		}
 	}
-	for i, r := range rs {
-		if isSeparator(r) {
+	// A suffix longer than maxLexemeBytes never reaches the index (tsvector.put drops it), so it is
+	// not built: only the tail that fits is scanned, which keeps the work linear in the input.
+	// The size is that of the folded text, the form put measures.
+	from, size := len(rs), 0
+	for from > 0 {
+		size += utf8.RuneLen(unicode.ToLower(rs[from-1]))
+		if size > maxLexemeBytes {
+			break
+		}
+		from--
+	}
+	for i := max(from-1, 0); i < len(rs); i++ {
+		if isSeparator(rs[i]) {
 			add(string(rs[i+1:]))
 		}
 	}
@@ -271,17 +282,16 @@ func parseQuery(input string) (searchQuery, bool) {
 	seen := map[string]bool{}
 	fields := strings.Fields(input)
 	if len(fields) > maxKeywords {
+		// Ignored keywords are only checked for searchable text, by a linear scan, never tokenized.
 		for _, field := range fields[maxKeywords:] {
-			if len(splitUnits(field)) > 0 {
+			if hasSearchable(field) {
 				q.ignored++
 			}
 		}
 		fields = fields[:maxKeywords]
 	}
 	for _, field := range fields {
-		if rs := []rune(field); len(rs) > maxKeywordRunes {
-			field = string(rs[:maxKeywordRunes])
-		}
+		field = truncateRunes(field, maxKeywordRunes)
 		units := splitUnits(field)
 		if len(units) == 0 {
 			continue
@@ -301,6 +311,16 @@ func parseQuery(input string) (searchQuery, bool) {
 	q.all = strings.Join(phrases, " & ")
 	q.any = strings.Join(phrases, " | ")
 	return q, true
+}
+
+// hasSearchable reports whether s holds any character splitUnits would turn into a unit.
+func hasSearchable(s string) bool {
+	for _, r := range s {
+		if r = narrowRune(r); isCJK(r) || isWordRune(r) {
+			return true
+		}
+	}
+	return false
 }
 
 // phrase joins the units of one keyword with phrase operators. A CJK run of n >= 2 characters is
