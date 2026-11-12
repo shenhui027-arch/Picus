@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -11,6 +12,13 @@ import (
 // Each module lives in its own package under internal/ and is listed once in cmd/picus/main.go.
 type Module interface {
 	Register(r *Router)
+}
+
+// Stopper is implemented by modules that hold work outside ordinary requests (long-lived
+// connections, background loops). Stop is called once at shutdown, after the grace period for
+// requests has passed; it must end that work and return before ctx expires.
+type Stopper interface {
+	Stop(ctx context.Context)
 }
 
 // Router is what a Module registers its routes on.

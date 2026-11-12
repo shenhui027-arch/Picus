@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -89,10 +90,16 @@ func run(log *slog.Logger) error {
 		notifyService,
 		knowledge.New(pool, authService, cfg, log),
 	}
+	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
+	// flight can finish, and is cancelled when the grace period ends, so that nothing still running
+	// (a handler waiting on the database, an Edge tunnel) can keep the process from exiting.
+	serveCtx, cancelServe := context.WithCancel(context.Background())
+	defer cancelServe()
 	server := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping, modules...),
 		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
 	failed := make(chan error, 1)
 	go func() { failed <- server.ListenAndServe() }()
@@ -107,6 +114,15 @@ func run(log *slog.Logger) error {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		return server.Shutdown(shutdownCtx)
+		err := server.Shutdown(shutdownCtx)
+		cancelServe()
+		for _, module := range modules {
+			if stopper, ok := module.(httpapi.Stopper); ok {
+				stopper.Stop(shutdownCtx)
+			}
+		}
+		// Shutdown does not track upgraded connections; Close drops whatever is left.
+		_ = server.Close()
+		return err
 	}
 }

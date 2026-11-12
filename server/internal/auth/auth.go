@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -138,10 +139,22 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 	return err
 }
 
-// Audit appends one row to the audit log.
-func (s *Service) Audit(ctx context.Context, actor, action, target string) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO audit_log (actor, action, target) VALUES ($1, $2, $3)`, actor, action, target)
+// Execer is what a connection pool and a transaction have in common.
+type Execer interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+}
+
+// AuditIn appends one row to the audit log through db. Pass the transaction that makes the
+// change, so the change and its audit record commit or roll back together.
+func AuditIn(ctx context.Context, db Execer, actor, action, target string) error {
+	_, err := db.Exec(ctx, `INSERT INTO audit_log (actor, action, target) VALUES ($1, $2, $3)`, actor, action, target)
 	return err
+}
+
+// Audit appends one row to the audit log on its own. Use AuditIn when the audited change
+// happens in a transaction; this form is for events with no data change, such as a login.
+func (s *Service) Audit(ctx context.Context, actor, action, target string) error {
+	return AuditIn(ctx, s.pool, actor, action, target)
 }
 
 // SessionTTL is how long a login lasts; the cookie uses the same lifetime.
