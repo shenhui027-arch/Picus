@@ -112,12 +112,12 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 	}
 	status := q.Get("status")
 	if err == nil && status != "" && status != "error" && status != "ok" {
-		err = badRequest("status 只能是 error 或 ok")
+		err = badRequest("telemetry.invalid_status", "status 只能是 error 或 ok")
 	}
 	if err == nil && q.Get("min_duration_ms") != "" {
 		minDuration, err = strconv.Atoi(q.Get("min_duration_ms"))
 		if err != nil || minDuration < 0 {
-			err = badRequest("min_duration_ms 需要是非负整数")
+			err = badRequest("telemetry.invalid_min_duration", "min_duration_ms 需要是非负整数")
 		}
 	}
 	if err == nil {
@@ -367,7 +367,7 @@ func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	var base string
 	var err error
 	if !traceIDPattern.MatchString(id) {
-		err = badRequest("Trace ID 格式不对")
+		err = badRequest("telemetry.invalid_trace_id", "Trace ID 格式不对")
 	} else {
 		base, err = m.baseURL(tempoSource)
 	}
@@ -391,7 +391,7 @@ func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		}
 	}
 	if errors.Is(err, errTraceNotFound) {
-		httpapi.WriteError(w, http.StatusNotFound, "找不到这条调用链，可能已超过保留时间")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "telemetry.trace_not_found", "找不到这条调用链，可能已超过保留时间")
 		return
 	}
 	if err != nil {

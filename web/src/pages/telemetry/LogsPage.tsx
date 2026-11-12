@@ -1,16 +1,15 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
-import { ApiError } from '../../lib/api';
-import { Button, EmptyState, StatusPill, type Tone } from '../../ui';
-import { GrafanaLink, TimeRangePicker, formatNumber, formatTime, rangePresets, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { useTranslation } from 'react-i18next';
+import { formatNumber } from '../../lib/format';
+import { Button, EmptyState, InfoTip, Input, PageHeader, StatusPill, Tooltip, type Tone } from '../../ui';
+import { errorMessage, GrafanaLink, Skeleton, TimeRangePicker, formatTime, rangePresets, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type VolumeResult } from './logsApi';
 
 const defaultQuery = '{service_name=~".+"}';
 const maxBars = 120;
 const barAreaHeight = 64;
-
-const errorMessage = (error: unknown) => (error instanceof ApiError ? error.message : '请求失败，请稍后重试');
 
 /** The range length from the URL, accepted only if it is one the picker offers. */
 function initialSeconds(param: string | null): number {
@@ -59,6 +58,7 @@ function toBuckets(volume: VolumeResult, range: TimeRange): Bucket[] {
 }
 
 function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
+  const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const volume = useQuery({
     queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end],
@@ -72,25 +72,38 @@ function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
   const ticks = [0, 1, 2, 3, 4].map(i => formatTime((range.start + ((range.end - range.start) * i) / 4) * 1000, timeZone, 'minute'));
 
   return (
-    <section aria-label="日志量" className="border-b border-panel-2 py-3.5 pb-2.5 pl-5 pr-7">
+    <section aria-label={t('logs.volume.label')} className="border-b border-panel-2 py-3.5 pb-2.5 pl-5 pr-7">
       {volume.isError ? (
-        <p role="alert" className="text-[13px] text-bad">日志量加载失败：{errorMessage(volume.error)}</p>
+        <p role="alert" className="text-[13px] text-bad">{t('logs.volume.failed')}: {errorMessage(volume.error)}</p>
       ) : (
         <>
           <div className="flex items-baseline gap-3 text-[13px]">
-            <span className="font-semibold tabular-nums">{volume.data ? `${formatNumber(volume.data.count)} 条` : '— 条'}</span>
+            <span className="font-semibold tabular-nums">{volume.data ? t('logs.volume.count', { count: volume.data.count }) : '—'}</span>
           </div>
-          <div role="img" aria-label="日志量柱状图" className="mt-2 flex items-end gap-[3px]" style={{ height: barAreaHeight }}>
+          <div role="img" aria-label={t('logs.volume.chart')} className="mt-2 flex items-end gap-[3px]" style={{ height: barAreaHeight }}>
             {buckets.map(bucket => {
               const total = bucket.error + bucket.warn + bucket.other;
-              const title = `${formatTime(bucket.time - stepMs, timeZone, 'time')} – ${formatTime(bucket.time, timeZone, 'time')}\n错误 ${bucket.error} · 警告 ${bucket.warn} · 其它 ${bucket.other}`;
-              if (total === 0) return <span key={bucket.time} title={title} className="h-0.5 min-w-0.5 flex-1 rounded-t-sm bg-panel-2" />;
+              const tip = (
+                <>
+                  <span className="block tabular-nums">{formatTime(bucket.time - stepMs, timeZone, 'time')} – {formatTime(bucket.time, timeZone, 'time')}</span>
+                  <span className="block">{t('logs.volume.bucket', { error: bucket.error, warn: bucket.warn, other: bucket.other })}</span>
+                </>
+              );
+              if (total === 0) {
+                return (
+                  <Tooltip key={bucket.time} content={tip}>
+                    <span className="h-0.5 min-w-0.5 flex-1 rounded-t-sm bg-panel-2" />
+                  </Tooltip>
+                );
+              }
               return (
-                <span key={bucket.time} title={title} className="flex min-w-0.5 flex-1 flex-col overflow-hidden rounded-t-sm" style={{ height: Math.max(2, (total / peak) * barAreaHeight) }}>
-                  {bucket.error > 0 && <span className="bg-bad" style={{ flexGrow: bucket.error }} />}
-                  {bucket.warn > 0 && <span className="bg-warn" style={{ flexGrow: bucket.warn }} />}
-                  {bucket.other > 0 && <span className="bg-bar" style={{ flexGrow: bucket.other }} />}
-                </span>
+                <Tooltip key={bucket.time} content={tip}>
+                  <span className="flex min-w-0.5 flex-1 flex-col overflow-hidden rounded-t-sm" style={{ height: Math.max(2, (total / peak) * barAreaHeight) }}>
+                    {bucket.error > 0 && <span className="bg-bad" style={{ flexGrow: bucket.error }} />}
+                    {bucket.warn > 0 && <span className="bg-warn" style={{ flexGrow: bucket.warn }} />}
+                    {bucket.other > 0 && <span className="bg-bar" style={{ flexGrow: bucket.other }} />}
+                  </span>
+                </Tooltip>
               );
             })}
           </div>
@@ -104,6 +117,7 @@ function VolumeSection({ query, range }: { query: string; range: TimeRange }) {
 }
 
 function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange; onPick: (label: string, value: string) => void }) {
+  const { t } = useTranslation('telemetry');
   const facets = useQuery({
     queryKey: ['telemetry', 'logs', 'facets', query, range.start, range.end],
     queryFn: () => fetchFacets(query, range),
@@ -113,28 +127,28 @@ function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange
   const groups = (facets.data?.items ?? []).filter(group => group.values.length > 0);
 
   return (
-    <aside aria-label="字段" className="flex max-w-full flex-[1_1_200px] flex-col gap-3.5 border-r border-panel-2 py-4 pl-7 pr-4 text-[13px]">
+    <aside aria-label={t('logs.facets.label')} className="flex max-w-full flex-[1_1_200px] flex-col gap-3.5 border-r border-panel-2 py-4 pl-7 pr-4 text-[13px]">
       {facets.isError ? (
-        <p role="alert" className="text-xs leading-5 text-bad">字段统计加载失败：{errorMessage(facets.error)}</p>
+        <p role="alert" className="text-xs leading-5 text-bad">{t('logs.facets.failed')}: {errorMessage(facets.error)}</p>
       ) : facets.isPending ? (
-        <p role="status" className="text-xs text-dim">正在加载</p>
+        <div className="flex flex-col gap-2"><Skeleton height={14} /><Skeleton height={14} /><Skeleton height={14} /></div>
       ) : groups.length === 0 ? (
-        <p role="status" className="text-xs leading-5 text-dim">这段时间没有可统计的字段</p>
+        <p role="status" className="text-xs leading-5 text-dim">{t('logs.facets.empty')}</p>
       ) : (
         groups.map(group => (
           <div key={group.label} className="flex flex-col gap-1">
-            <h2 className="text-xs font-semibold leading-[18px] text-dim">{group.title}</h2>
+            <h2 className="text-xs font-semibold leading-[18px] text-dim">{t(`logs.facets.fields.${group.label}`, { defaultValue: group.title })}</h2>
             {group.values.map(item => (
-              <button
-                key={item.value}
-                type="button"
-                onClick={() => onPick(group.label, item.value)}
-                title={`只看 ${group.title} 为 ${item.value} 的日志`}
-                className="flex min-h-[26px] w-full items-center gap-2 rounded text-left hover:bg-panel"
-              >
-                <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
-                <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
-              </button>
+              <Tooltip key={item.value} content={t('logs.facets.pick', { field: t(`logs.facets.fields.${group.label}`, { defaultValue: group.title }), value: item.value })}>
+                <button
+                  type="button"
+                  onClick={() => onPick(group.label, item.value)}
+                  className="flex min-h-[26px] w-full items-center gap-2 rounded text-left motion-fast transition-colors hover:bg-panel"
+                >
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.value}</span>
+                  <span className="tabular-nums text-dim">{formatNumber(item.count)}</span>
+                </button>
+              </Tooltip>
             ))}
           </div>
         ))
@@ -144,6 +158,7 @@ function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange
 }
 
 function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expanded: boolean; onToggle: () => void; timeZone: string | undefined }) {
+  const { t } = useTranslation('telemetry');
   const traceId = line.labels.trace_id;
   return (
     <>
@@ -157,13 +172,15 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
             onToggle();
           }
         }}
-        className={`cursor-pointer border-t border-panel-2 align-top hover:bg-panel-2/40 ${expanded ? 'bg-selected' : ''}`}
+        className={`cursor-pointer border-t border-panel-2 align-top motion-fast transition-colors hover:bg-panel-2/40 ${expanded ? 'bg-selected' : ''}`}
       >
-        <td className="whitespace-nowrap py-1.5 pl-5 pr-2 text-muted" title={formatTime(line.time, timeZone, 'date')}>{formatTime(line.time, timeZone, 'millis')}</td>
+        <td className="whitespace-nowrap py-1.5 pl-5 pr-2 text-muted">
+          <Tooltip content={formatTime(line.time, timeZone, 'date')}><span>{formatTime(line.time, timeZone, 'millis')}</span></Tooltip>
+        </td>
         <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
         <td className="whitespace-nowrap px-2 py-1.5 text-muted">
           {line.service || '—'}
-          {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">演示</StatusPill></span>}
+          {line.labels.deployment_environment === 'demo' && <span className="ml-1.5"><StatusPill tone="info">{t('common.demo')}</StatusPill></span>}
         </td>
         <td className="py-1.5 pl-2 pr-7 [overflow-wrap:anywhere]">{line.line}</td>
       </tr>
@@ -180,7 +197,7 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
             </dl>
             {traceId && (
               <Link to={`/traces?trace=${encodeURIComponent(traceId)}`} className="mt-2 inline-block font-sans text-[13px] text-accent-fg hover:underline">
-                查看调用链
+                {t('logs.table.viewTrace')}
               </Link>
             )}
           </td>
@@ -190,7 +207,8 @@ function LogRow({ line, expanded, onToggle, timeZone }: { line: LogLine; expande
   );
 }
 
-function LogTable({ query, range }: { query: string; range: TimeRange }) {
+function LogTable({ query, range, onReset }: { query: string; range: TimeRange; onReset?: () => void }) {
+  const { t } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const [expanded, setExpanded] = useState<string | null>(null);
   const logs = useQuery({
@@ -205,11 +223,11 @@ function LogTable({ query, range }: { query: string; range: TimeRange }) {
 
   let body;
   if (logs.isError) {
-    body = <EmptyState tone="bad" title="查询失败">{errorMessage(logs.error)}</EmptyState>;
+    body = <EmptyState tone="bad" title={errorMessage(logs.error)} />;
   } else if (!logs.data) {
-    body = <p role="status" className="px-5 py-6 text-[13px] text-dim">正在查询</p>;
+    body = <div className="px-5 py-4"><Skeleton height={160} /></div>;
   } else if (logs.data.items.length === 0) {
-    body = <EmptyState title="这段时间没有匹配的日志">试试放宽时间范围，或者检查查询语句里的标签和关键词。</EmptyState>;
+    body = <EmptyState title={t('logs.table.empty')} action={onReset && <Button onClick={onReset}>{t('logs.table.resetQuery')}</Button>} />;
   } else {
     const items = logs.data.items;
     body = (
@@ -217,10 +235,10 @@ function LogTable({ query, range }: { query: string; range: TimeRange }) {
         <table className="w-full min-w-[760px] border-collapse font-mono text-xs leading-5">
           <thead>
             <tr className="text-left font-sans text-dim">
-              <th className="py-2 pl-5 pr-2 font-medium">时间</th>
-              <th className="p-2 font-medium">级别</th>
-              <th className="p-2 font-medium">服务</th>
-              <th className="py-2 pl-2 pr-7 font-medium">内容</th>
+              <th className="py-2 pl-5 pr-2 font-medium">{t('logs.table.time')}</th>
+              <th className="p-2 font-medium">{t('logs.table.level')}</th>
+              <th className="p-2 font-medium">{t('logs.table.service')}</th>
+              <th className="py-2 pl-2 pr-7 font-medium">{t('logs.table.message')}</th>
             </tr>
           </thead>
           <tbody>
@@ -230,16 +248,24 @@ function LogTable({ query, range }: { query: string; range: TimeRange }) {
             })}
           </tbody>
         </table>
-        <p className="px-5 py-3 text-xs text-dim">
-          {items.length >= logLimit ? `只显示最近 ${logLimit} 条，缩小时间范围或加过滤条件可以看到更早的` : `显示最近 ${formatNumber(items.length)} 条`}
+        <p className="flex items-center gap-1 px-5 py-1.5 text-xs text-dim">
+          {items.length >= logLimit ? (
+            <>
+              {t('logs.table.limited', { count: logLimit })}
+              <InfoTip>{t('logs.table.limitedHint')}</InfoTip>
+            </>
+          ) : (
+            t('logs.table.shown', { count: items.length })
+          )}
         </p>
       </>
     );
   }
-  return <section aria-label="日志行" className="flex-1 overflow-x-auto">{body}</section>;
+  return <section aria-label={t('logs.table.label')} className="flex-1 overflow-x-auto">{body}</section>;
 }
 
 export function LogsPage() {
+  const { t } = useTranslation('telemetry');
   const [params, setParams] = useSearchParams();
   const applied = params.get('q') ?? defaultQuery;
   const fromParam = params.get('from');
@@ -268,15 +294,16 @@ export function LogsPage() {
 
   return (
     <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-          <div className="min-w-0 flex-[1_1_320px]">
-            <h1 className="text-xl font-semibold leading-7">日志</h1>
-            <p className="mt-0.5 text-[13px] leading-5 text-muted">按服务、主机和关键词查日志。</p>
-          </div>
-          <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
-          <GrafanaLink source="loki" query={applied} range={range} />
-        </div>
+      <div className="flex flex-col gap-2.5 border-b border-panel-2 px-7 pb-3 pt-4">
+        <PageHeader
+          title={t('logs.title')}
+          actions={
+            <>
+              <TimeRangePicker seconds={seconds} onChange={changeRange} fixed={fixed} />
+              <GrafanaLink source="loki" query={applied} range={range} />
+            </>
+          }
+        />
         <form
           className="flex flex-wrap gap-2"
           onSubmit={event => {
@@ -284,26 +311,19 @@ export function LogsPage() {
             run(draft);
           }}
         >
-          <label className="box-border flex min-h-10 flex-[1_1_420px] items-center gap-2.5 rounded-lg border border-line-strong bg-panel px-3">
-            <span className="rounded px-1.5 text-[11px] leading-[18px] text-muted bg-panel-2">LogQL</span>
-            <span className="sr-only">查询语句</span>
-            <input
-              type="text"
-              value={draft}
-              onChange={event => setDraft(event.target.value)}
-              spellCheck={false}
-              className="min-w-0 flex-1 border-0 bg-transparent font-mono text-[13px] leading-5 text-fg outline-none"
-            />
-          </label>
-          <Button type="submit" variant="primary" className="px-3.5">运行查询</Button>
+          <div className="relative flex-[1_1_420px]">
+            <span aria-hidden className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">LogQL</span>
+            <Input type="text" aria-label={t('logs.query')} value={draft} onChange={event => setDraft(event.target.value)} spellCheck={false} className="pl-[60px] font-mono" />
+          </div>
+          <Button type="submit" variant="primary">{t('logs.run')}</Button>
         </form>
-      </header>
+      </div>
 
       <div className="flex flex-1 flex-wrap">
         <FacetsAside query={applied} range={range} onPick={pick} />
         <div className="flex min-w-0 flex-[999_1_520px] flex-col">
           <VolumeSection query={applied} range={range} />
-          <LogTable query={applied} range={range} />
+          <LogTable query={applied} range={range} onReset={applied === defaultQuery ? undefined : () => run(defaultQuery)} />
         </div>
       </div>
     </div>

@@ -1,0 +1,213 @@
+{
+  "common": {
+    "time": "时间",
+    "ranges": {
+      "m15": "最近 15 分钟",
+      "h1": "最近 1 小时",
+      "h6": "最近 6 小时",
+      "h24": "最近 24 小时"
+    },
+    "refresh": "刷新",
+    "retry": "重试",
+    "all": "全部",
+    "demo": "演示",
+    "requestFailed": "请求失败，请稍后重试",
+    "grafana": {
+      "open": "在 Grafana 打开",
+      "openPanel": "在 Grafana 打开这个面板",
+      "notConfigured": "没有配置 Grafana 的对外地址（PICUS_GRAFANA_PUBLIC_URL）"
+    }
+  },
+  "services": {
+    "title": "服务监控",
+    "empty": "还没有发现任何服务",
+    "hint": "按异常程度排序。请求量、错误率和延迟来自调用链，按最近 {{minutes}} 分钟计算；没有接入调用链的服务只显示抓取存活或日志来源。",
+    "status": {
+      "ok": "正常",
+      "degraded": "受影响",
+      "down": "故障",
+      "idle": "无流量",
+      "unknown": "数据缺失",
+      "untraced": "未接入调用链"
+    },
+    "stats": {
+      "services": "服务",
+      "including": "其中 {{notes}}",
+      "separator": "，",
+      "untraced": "{{count}} 个未接入调用链",
+      "unknown": "{{count}} 个数据缺失"
+    },
+    "search": {
+      "label": "搜索服务",
+      "placeholder": "搜索服务、业务系统"
+    },
+    "table": {
+      "label": "服务列表",
+      "service": "服务",
+      "status": "状态",
+      "requests": "请求量",
+      "errorRate": "错误率",
+      "p99": "P99 延迟",
+      "trend": "错误率趋势",
+      "instances": "实例",
+      "dependencies": "依赖"
+    },
+    "noMatch": "没有符合条件的服务",
+    "rate": "{{value}} 次/秒",
+    "notConnected": "未接入",
+    "scrape": "Prometheus 抓取",
+    "logsOnly": "只有日志",
+    "scrapeOk": "抓取正常",
+    "scrapeFailed": "抓取失败",
+    "instancesHint": "实例数来自调用链上报的 service.instance.id",
+    "sparkline": {
+      "empty": "没有趋势数据",
+      "label": "{{name}} 错误率趋势"
+    },
+    "dependencies": {
+      "unknown": "未知",
+      "none": "无下游",
+      "allOk_one": "全部正常（{{count}} 个）",
+      "allOk_other": "全部正常（{{count}} 个）",
+      "more_one": "等 {{count}} 个",
+      "more_other": "等 {{count}} 个",
+      "status": {
+        "down": "故障",
+        "degraded": "受影响",
+        "unknown": "未知",
+        "idle": "无流量"
+      }
+    }
+  },
+  "metrics": {
+    "title": "指标",
+    "refreshOptions": {
+      "off": "关闭",
+      "s30": "每 30 秒",
+      "m1": "每 1 分钟",
+      "m5": "每 5 分钟"
+    },
+    "device": "设备",
+    "allDevices": "全部设备",
+    "hostmetricsHint": "主机指标采集默认关闭：用 deploy/compose.hostmetrics.yaml 启用后这里会有数据；被管主机的指标将由 Edge 上报。",
+    "noPanels": "还没有指标面板",
+    "noData": "这段时间没有数据",
+    "chartLabel_one": "{{title}}，{{count}} 条曲线",
+    "chartLabel_other": "{{title}}，{{count}} 条曲线",
+    "panels": {
+      "cpu": "CPU 使用率",
+      "memory": "内存使用率",
+      "load": "系统负载（1 分钟）",
+      "disk_usage": "磁盘使用率",
+      "disk_io": "磁盘读写",
+      "network": "网络吞吐"
+    }
+  },
+  "logs": {
+    "title": "日志",
+    "query": "查询语句",
+    "run": "运行查询",
+    "volume": {
+      "label": "日志量",
+      "chart": "日志量柱状图",
+      "failed": "日志量加载失败",
+      "count_one": "{{count, number}} 条",
+      "count_other": "{{count, number}} 条",
+      "bucket": "错误 {{error}} · 警告 {{warn}} · 其它 {{other}}"
+    },
+    "facets": {
+      "label": "字段",
+      "failed": "字段统计加载失败",
+      "empty": "这段时间没有可统计的字段",
+      "pick": "只看 {{field}} 为 {{value}} 的日志",
+      "fields": {
+        "service_name": "服务",
+        "detected_level": "级别"
+      }
+    },
+    "table": {
+      "label": "日志行",
+      "time": "时间",
+      "level": "级别",
+      "service": "服务",
+      "message": "内容",
+      "viewTrace": "查看调用链",
+      "empty": "这段时间没有匹配的日志",
+      "resetQuery": "恢复默认查询",
+      "shown_one": "显示最近 {{count, number}} 条",
+      "shown_other": "显示最近 {{count, number}} 条",
+      "limited_one": "只显示最近 {{count, number}} 条",
+      "limited_other": "只显示最近 {{count, number}} 条",
+      "limitedHint": "缩小时间范围或加过滤条件可以看到更早的"
+    }
+  },
+  "traces": {
+    "title": "调用链",
+    "search": "搜索",
+    "limitHint": "显示最近 {{count}} 条",
+    "filters": {
+      "service": "服务",
+      "status": "状态",
+      "minDuration": "耗时大于",
+      "error": "出错",
+      "ok": "正常"
+    },
+    "list": {
+      "label": "调用链列表",
+      "table": "调用链",
+      "startTime": "开始时间",
+      "entry": "入口",
+      "status": "状态",
+      "duration": "耗时",
+      "spans": "跨度数",
+      "traceId": "Trace ID",
+      "rootPending": "根跨度尚未上报",
+      "noServices": "还没有服务上报调用链",
+      "noServicesHint": "把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。",
+      "noMatch": "这段时间没有符合条件的调用链"
+    },
+    "detail": {
+      "label": "调用链详情",
+      "pick": "从上面的列表里选一条调用链",
+      "notFound": "找不到这条调用链",
+      "summary": "总耗时 {{duration}} · {{spans}} · {{services}}",
+      "spans_one": "{{count}} 个跨度",
+      "spans_other": "{{count}} 个跨度",
+      "services_one": "{{count}} 个服务",
+      "services_other": "{{count}} 个服务",
+      "viewLogs": "看这段时间的日志",
+      "partial": "调用链不完整：Tempo 只返回了一部分跨度",
+      "truncated": "这条调用链有 {{total}} 个跨度，只显示前 {{shown}} 个；完整内容可以在 Grafana 里看",
+      "operation": "服务与操作",
+      "failure": "{{service}} · {{name}}：{{message}}，耗时 {{duration}}",
+      "defaultFailure": "返回错误"
+    }
+  },
+  "errors": {
+    "prometheus_not_configured": "没有配置 Prometheus 的地址（PICUS_PROMETHEUS_URL）",
+    "loki_not_configured": "没有配置 Loki 的地址（PICUS_LOKI_URL）",
+    "tempo_not_configured": "没有配置 Tempo 的地址（PICUS_TEMPO_URL）",
+    "prometheus_url_invalid": "Prometheus 的地址不合法（PICUS_PROMETHEUS_URL）",
+    "response_too_large": "结果太大，请缩小时间范围或加筛选条件",
+    "query_timeout": "数据源没有在限定时间内返回结果，可以缩短时间范围后重试",
+    "source_unreachable": "连不上数据源，请检查它是否在运行",
+    "invalid_time_range": "开始时间必须早于结束时间",
+    "range_too_wide": "时间范围不能超过 31 天",
+    "invalid_start": "开始时间的格式不对，需要 Unix 秒",
+    "invalid_end": "结束时间的格式不对，需要 Unix 秒",
+    "invalid_step": "step 需要是正数（秒）",
+    "step_too_small": "step 太小：这段时间会产生超过 11000 个点，请增大 step 或缩短时间范围",
+    "query_required": "请输入查询语句",
+    "invalid_limit": "limit 需要是正整数",
+    "logs_only_query": "这里只支持日志查询；统计类语句请到指标页或 Grafana",
+    "too_many_series": "结果的序列太多，请加筛选条件或聚合",
+    "instant_query_shape": "这里只支持返回单个数值或一组瞬时值的查询；区间向量请包一层 rate() 或聚合函数",
+    "range_query_shape": "范围查询需要返回瞬时向量的表达式",
+    "label_required": "请指定 label",
+    "invalid_label": "label 不是合法的标签名",
+    "invalid_status": "status 只能是 error 或 ok",
+    "invalid_min_duration": "min_duration_ms 需要是非负整数",
+    "invalid_trace_id": "Trace ID 格式不对",
+    "trace_not_found": "找不到这条调用链，可能已超过保留时间"
+  }
+}

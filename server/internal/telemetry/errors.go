@@ -30,12 +30,13 @@ var (
 // userError is a failure whose status and text are already decided.
 type userError struct {
 	status  int
+	code    string
 	message string
 }
 
 func (e *userError) Error() string { return e.message }
 
-func badRequest(message string) error { return &userError{http.StatusBadRequest, message} }
+func badRequest(code, message string) error { return &userError{http.StatusBadRequest, code, message} }
 
 // statusError is a non-2xx answer from Loki or Tempo; their error bodies are plain text.
 type statusError struct {
@@ -58,23 +59,26 @@ var errResponseTooLarge = errors.New("upstream response too large")
 func (m *Module) baseURL(s source) (string, error) {
 	base := m.cfg.ComponentURL(s.name)
 	if base == "" {
-		return "", &userError{http.StatusServiceUnavailable, fmt.Sprintf("没有配置 %s 的地址（%s）", s.name, s.env)}
+		// One code per store: the console text names the store and its setting, and the response carries no variables.
+		return "", &userError{http.StatusServiceUnavailable, "telemetry." + strings.ToLower(s.name) + "_not_configured", fmt.Sprintf("没有配置 %s 的地址（%s）", s.name, s.env)}
 	}
 	return base, nil
 }
 
-// classify turns any failure of a store call into the status and Chinese text the console shows.
-func (m *Module) classify(s source, err error) (int, string) {
+// classify turns any failure of a store call into the status, error code and Chinese text the console shows.
+// Codes whose text embeds the store's own wording (query_invalid, query_rejected, upstream_error,
+// bad_response) have no console translation on purpose: the store's message is the useful part.
+func (m *Module) classify(s source, err error) (int, string, string) {
 	var user *userError
 	if errors.As(err, &user) {
-		return user.status, user.message
+		return user.status, user.code, user.message
 	}
 	if errors.Is(err, errResponseTooLarge) {
-		return http.StatusBadRequest, "结果太大（超过 32 MB），请缩小时间范围或加筛选条件"
+		return http.StatusBadRequest, "telemetry.response_too_large", "结果太大（超过 32 MB），请缩小时间范围或加筛选条件"
 	}
 	var netTimeout net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netTimeout) && netTimeout.Timeout()) {
-		return http.StatusGatewayTimeout, fmt.Sprintf("%s 在 %s 秒内没有返回结果，可以缩短时间范围后重试", s.name, secondsText(m.timeout))
+		return http.StatusGatewayTimeout, "telemetry.query_timeout", fmt.Sprintf("%s 在 %s 秒内没有返回结果，可以缩短时间范围后重试", s.name, secondsText(m.timeout))
 	}
 	var prom *v1.Error
 	if errors.As(err, &prom) {
@@ -86,37 +90,39 @@ func (m *Module) classify(s source, err error) (int, string) {
 	}
 	var bad *badResponseError
 	if errors.As(err, &bad) {
-		return http.StatusBadGateway, fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, truncate(bad.Error(), 200))
+		return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, truncate(bad.Error(), 200))
 	}
-	return http.StatusBadGateway, fmt.Sprintf("连不上 %s：%s", s.name, connectionReason(err))
+	return http.StatusBadGateway, "telemetry.source_unreachable", fmt.Sprintf("连不上 %s：%s", s.name, connectionReason(err))
 }
 
-func classifyStatus(s source, code int, body string) (int, string) {
+func classifyStatus(s source, code int, body string) (int, string, string) {
 	body = strings.TrimSpace(body)
 	if code == http.StatusBadRequest || code == http.StatusUnprocessableEntity {
-		return http.StatusBadRequest, rejectedQuery(s, body)
+		errCode, text := rejectedQuery(s, body)
+		return http.StatusBadRequest, errCode, text
 	}
-	return http.StatusBadGateway, fmt.Sprintf("%s 返回 %d：%s", s.name, code, truncate(body, 300))
+	return http.StatusBadGateway, "telemetry.upstream_error", fmt.Sprintf("%s 返回 %d：%s", s.name, code, truncate(body, 300))
 }
 
 // rejectedQuery words a 4xx the store gave to a query. Only real syntax problems are blamed on
 // the user's query text; limits such as a too-long time range are the store's own policy.
-func rejectedQuery(s source, text string) string {
+func rejectedQuery(s source, text string) (string, string) {
 	text = strings.TrimSpace(text)
 	lower := strings.ToLower(text)
 	text = truncate(text, 300)
 	if strings.Contains(lower, "parse error") || strings.Contains(lower, "syntax error") {
-		return "查询语句有误：" + text
+		return "telemetry.query_invalid", "查询语句有误：" + text
 	}
-	return s.name + " 拒绝了这次查询：" + text
+	return "telemetry.query_rejected", s.name + " 拒绝了这次查询：" + text
 }
 
-func classifyPrometheus(s source, e *v1.Error) (int, string) {
+func classifyPrometheus(s source, e *v1.Error) (int, string, string) {
 	switch e.Type {
 	case v1.ErrBadData, v1.ErrExec:
-		return http.StatusBadRequest, rejectedQuery(s, e.Msg)
+		errCode, text := rejectedQuery(s, e.Msg)
+		return http.StatusBadRequest, errCode, text
 	case v1.ErrTimeout:
-		return http.StatusGatewayTimeout, fmt.Sprintf("%s 在查询超时时间内没有返回结果，可以缩短时间范围后重试", s.name)
+		return http.StatusGatewayTimeout, "telemetry.query_timeout", fmt.Sprintf("%s 在查询超时时间内没有返回结果，可以缩短时间范围后重试", s.name)
 	case v1.ErrServer, v1.ErrClient:
 		// Msg is "server error: 503"; Detail is the raw body, usually JSON with an "error" field.
 		code, _ := strconv.Atoi(strings.TrimSpace(e.Msg[strings.LastIndex(e.Msg, ":")+1:]))
@@ -127,9 +133,9 @@ func classifyPrometheus(s source, e *v1.Error) (int, string) {
 		if json.Unmarshal([]byte(detail), &body) == nil && body.Error != "" {
 			detail = body.Error
 		}
-		return http.StatusBadGateway, fmt.Sprintf("%s 返回 %d：%s", s.name, code, truncate(strings.TrimSpace(detail), 300))
+		return http.StatusBadGateway, "telemetry.upstream_error", fmt.Sprintf("%s 返回 %d：%s", s.name, code, truncate(strings.TrimSpace(detail), 300))
 	}
-	return http.StatusBadGateway, fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, truncate(e.Msg, 200))
+	return http.StatusBadGateway, "telemetry.bad_response", fmt.Sprintf("%s 返回了无法解析的内容：%s", s.name, truncate(e.Msg, 200))
 }
 
 // connectionReason boils a transport error down to a fixed phrase. The raw text carries internal
@@ -160,12 +166,12 @@ func (m *Module) fail(w http.ResponseWriter, r *http.Request, s source, err erro
 	if r.Context().Err() != nil {
 		return
 	}
-	status, message := m.classify(s, err)
+	status, code, message := m.classify(s, err)
 	var user *userError
 	if !errors.As(err, &user) {
 		m.log.Warn("telemetry upstream failed", "source", s.name, "error", err)
 	}
-	httpapi.WriteError(w, status, message)
+	httpapi.WriteErrorCode(w, status, code, message)
 }
 
 func secondsText(d time.Duration) string {

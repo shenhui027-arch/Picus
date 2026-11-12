@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
+import { Tooltip } from '../../ui';
 import { formatTime, formatUnit, useSiteTimezone, type TimeRange } from './common';
 
 export interface ChartSeries {
@@ -35,6 +37,7 @@ function align(series: ChartSeries[]): (number | null)[][] {
 }
 
 export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { title: string; series: ChartSeries[]; unit: string; range: TimeRange; height?: number }) {
+  const { t, i18n } = useTranslation('telemetry');
   const timeZone = useSiteTimezone();
   const host = useRef<HTMLDivElement>(null);
   const [hover, setHover] = useState<number | null>(null);
@@ -84,13 +87,13 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { 
       observer.disconnect();
       instance.destroy();
     };
-    // Rebuilding on every change is cheap at a few hundred points and keeps colors, names and scales in sync.
-  }, [data, series, unit, range.start, range.end, timeZone, height]);
+    // The language is a dependency because tick labels are formatted once, at build time. Rebuilding is cheap at a few hundred points and keeps colors, names and scales in sync.
+  }, [data, series, unit, range.start, range.end, timeZone, height, i18n.language]);
 
   const hoverX = hover === null ? undefined : data[0][hover];
   return (
     <div className="px-3 pb-3 pt-2">
-      <div ref={host} role="img" aria-label={`${title}，${series.length} 条曲线`} onMouseLeave={() => setHover(null)} className="w-full" style={{ height }} />
+      <div ref={host} role="img" aria-label={t('metrics.chartLabel', { title, count: series.length })} onMouseLeave={() => setHover(null)} className="w-full" style={{ height }} />
       <p className="mt-1 h-4 text-[11px] leading-4 tabular-nums text-dim">{hoverX == null ? '' : formatTime(hoverX * 1000, timeZone, 'date')}</p>
       <ul className="flex max-h-[72px] flex-wrap gap-x-4 gap-y-0.5 overflow-y-auto text-[11px] leading-4 text-muted">
         {series.map((s, i) => {
@@ -98,7 +101,7 @@ export function TimeSeriesChart({ title, series, unit, range, height = 150 }: { 
           return (
             <li key={`${i}-${s.name}`} className="flex min-w-0 max-w-full items-center gap-1.5">
               <span aria-hidden className="h-2 w-3.5 shrink-0 rounded-sm" style={{ background: `var(--color-series-${(i % seriesColorCount) + 1})` }} />
-              <span className="truncate" title={s.name}>{s.name}</span>
+              <Tooltip content={s.name}><span className="truncate">{s.name}</span></Tooltip>
               {hover !== null && <span className="shrink-0 font-medium tabular-nums text-fg">{value == null ? '—' : formatUnit(value, unit)}</span>}
             </li>
           );

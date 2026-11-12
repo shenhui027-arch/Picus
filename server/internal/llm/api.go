@@ -77,29 +77,29 @@ func (b modelRequest) input(w http.ResponseWriter) (modelInput, bool) {
 		Name: strings.TrimSpace(b.Name), Provider: b.Provider, BaseURL: strings.TrimSpace(b.BaseURL),
 		ModelID: strings.TrimSpace(b.Model), APIKey: strings.TrimSpace(b.APIKey), ClearKey: b.ClearKey, Enabled: b.Enabled,
 	}
-	bad := func(message string) (modelInput, bool) {
-		httpapi.WriteError(w, http.StatusBadRequest, message)
+	bad := func(code, message string) (modelInput, bool) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm."+code, message)
 		return in, false
 	}
 	switch {
 	case in.Name == "" || utf8.RuneCountInString(in.Name) > maxNameLength:
-		return bad(fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNameLength))
+		return bad("name_invalid", fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNameLength))
 	case in.Provider != ProviderAnthropic && in.Provider != ProviderOpenAI:
-		return bad("提供方必须是 anthropic 或 openai（OpenAI 兼容）")
+		return bad("provider_invalid", "提供方必须是 anthropic 或 openai（OpenAI 兼容）")
 	case in.ModelID == "" || utf8.RuneCountInString(in.ModelID) > maxModelLength:
-		return bad(fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
+		return bad("model_invalid", fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
 	case in.Provider == ProviderOpenAI && in.BaseURL == "":
-		return bad("OpenAI 兼容的模型必须填写接口地址，例如 https://api.deepseek.com/v1")
+		return bad("base_url_required", "OpenAI 兼容的模型必须填写接口地址，例如 https://api.deepseek.com/v1")
 	case len(in.APIKey) > maxKeyLength:
-		return bad("API 密钥过长")
+		return bad("key_too_long", "API 密钥过长")
 	}
 	if in.BaseURL != "" {
 		u, err := url.Parse(in.BaseURL)
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(in.BaseURL) > maxURLLength {
-			return bad("接口地址必须是 http 或 https 的完整地址")
+			return bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
 		}
 		if u.User != nil {
-			return bad("接口地址里不能带用户名或密码，请用 API 密钥")
+			return bad("base_url_credentials", "接口地址里不能带用户名或密码，请用 API 密钥")
 		}
 	}
 	return in, true
@@ -163,7 +163,7 @@ func (s *Service) testModel(w http.ResponseWriter, r *http.Request, user auth.Us
 	var detail string
 	switch {
 	case errors.Is(err, ErrNoModel):
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "模型不存在")
 		return
 	case errors.Is(err, errKeyLost):
 		detail = "保存的密钥无法用当前主密钥解开，请重新填写 API 密钥"
@@ -207,16 +207,16 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	_, chatPresent := body[PurposeChat]
 	_, investigationPresent := body[PurposeInvestigation]
 	if len(body) != 2 || !chatPresent || !investigationPresent {
-		httpapi.WriteError(w, http.StatusBadRequest, "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.defaults_incomplete", "请同时给出 chat 和 investigation 两个用途，不指定的用 null")
 		return
 	}
 	err := s.setDefaults(r.Context(), user.Username, body)
 	switch {
 	case errors.Is(err, errDisabled):
-		httpapi.WriteError(w, http.StatusBadRequest, "这个模型已停用，请先启用它再设为默认")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.model_disabled", "这个模型已停用，请先启用它再设为默认")
 		return
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusBadRequest, "所选模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.default_model_not_found", "所选模型不存在")
 		return
 	case err != nil:
 		httpapi.Fail(s.log, w, r, err)
@@ -236,9 +236,9 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 	case err == nil:
 		return false
 	case errors.Is(err, errNameTaken):
-		httpapi.WriteError(w, http.StatusConflict, "已有同名的模型，请换一个名称")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "llm.name_taken", "已有同名的模型，请换一个名称")
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "模型不存在")
 	default:
 		httpapi.Fail(s.log, w, r, err)
 	}
@@ -257,7 +257,7 @@ func (s *Service) writeModel(w http.ResponseWriter, r *http.Request, status int,
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "模型不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "llm.not_found", "模型不存在")
 		return 0, false
 	}
 	return id, true

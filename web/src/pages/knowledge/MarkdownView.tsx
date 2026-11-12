@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SKIP, visit } from 'unist-util-visit';
@@ -45,6 +46,12 @@ function rehypeMarkTerms(options: { terms: string[] }) {
   };
 }
 
+/** Shown instead of an image whose source is not an embedded data: image; it is a component so the label follows the language. */
+function ImagePlaceholder({ src, alt }: { src: unknown; alt?: string }) {
+  const { t } = useTranslation('knowledge');
+  return <span className="break-all text-muted">{t('image', { name: alt ? `${alt} (${String(src ?? '')})` : String(src ?? '') })}</span>;
+}
+
 const components: Components = {
   h1: ({ node, ...props }) => <h2 {...props} className="mt-1 scroll-mt-2 text-base font-semibold leading-6" />,
   h2: ({ node, ...props }) => <h3 {...props} className="mt-1 scroll-mt-2 text-[15px] font-semibold leading-6" />,
@@ -73,7 +80,7 @@ const components: Components = {
     typeof src === 'string' && src.toLowerCase().startsWith('data:image/') ? (
       <img src={src} alt={alt} className="max-w-full" />
     ) : (
-      <span className="break-all text-muted">图片：{alt ? `${alt}（${String(src ?? '')}）` : String(src ?? '')}</span>
+      <ImagePlaceholder src={src} alt={alt} />
     ),
   hr: ({ node, ...props }) => <hr {...props} className="m-0 border-line" />,
   mark: ({ node, ...props }) => <Mark {...props} />,

@@ -50,5 +50,6 @@ export type StreamEvent =
   | { type: 'text'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
-  | { type: 'notice'; message: string }
+  /** `code` is set when the server can say it in the reader's language; `message` is the fallback. */
+  | { type: 'notice'; message: string; code?: string }
   | { type: 'done'; message: Message };

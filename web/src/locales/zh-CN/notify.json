@@ -1,0 +1,104 @@
+{
+  "title": "通知渠道",
+  "kind": {
+    "dingtalk": "钉钉",
+    "feishu": "飞书",
+    "wecom": "企业微信",
+    "webhook": "通用 Webhook"
+  },
+  "event": {
+    "created": "创建",
+    "reopened": "再次触发",
+    "resolved": "恢复",
+    "test": "测试"
+  },
+  "status": {
+    "pending": "等待",
+    "retrying": "重试中",
+    "sent": "已发送",
+    "failed": "失败"
+  },
+  "channels": {
+    "add": "添加渠道",
+    "loading": "正在载入通知渠道",
+    "forbidden": "只有管理员可以管理通知渠道",
+    "failed": "通知渠道读取失败",
+    "retry": "重试",
+    "empty": "还没有通知渠道",
+    "brokenBanner_one": "有 {{count}} 个渠道的凭据用当前的 PICUS_SECRET_KEY 解不开，它们发不出通知。",
+    "brokenBanner_other": "有 {{count}} 个渠道的凭据用当前的 PICUS_SECRET_KEY 解不开，它们发不出通知。",
+    "columns": {
+      "name": "名称",
+      "kind": "类型",
+      "target": "地址",
+      "status": "状态",
+      "lastDelivery": "最近一次发送",
+      "actions": "操作"
+    },
+    "enabled": "启用",
+    "disabled": "停用",
+    "undecryptable": "凭据无法解密",
+    "undecryptableHint": "保存时用的主密钥与现在的不一致。点「编辑」重新填写地址和密钥即可恢复，发送记录会保留。",
+    "lastOk": "成功",
+    "never": "还没发送过",
+    "testing": "正在发送测试消息",
+    "testSent": "测试消息已发送",
+    "testFailed": "测试失败：{{reason}}",
+    "sendTest": "发送测试",
+    "sendTestBlocked": "凭据无法解密，请先编辑并重新填写地址",
+    "edit": "编辑",
+    "delete": "删除",
+    "deletePrompt": "删除后不能恢复，确认？",
+    "confirmDelete": "确认删除",
+    "cancel": "取消"
+  },
+  "form": {
+    "addTitle": "添加渠道",
+    "editTitle": "编辑渠道：{{name}}",
+    "name": "名称",
+    "kind": "类型",
+    "url": "Webhook 地址",
+    "urlHint": "地址含机器人的令牌，加密保存，保存后不再显示。平台会从服务器向它发请求，内网地址也能访问到，只填你信任的接收端。",
+    "urlKeep": "留空表示不改（当前：{{target}}）",
+    "secret": {
+      "dingtalk": "加签密钥（可选）",
+      "feishu": "签名校验密钥（可选）",
+      "webhook": "Bearer 令牌（可选）"
+    },
+    "secretKeep": "已设置，留空表示不改",
+    "clearSecret": "清除已保存的密钥",
+    "enabled": "启用",
+    "save": "保存",
+    "saving": "正在保存",
+    "cancel": "取消"
+  },
+  "deliveries": {
+    "title": "最近发送",
+    "loading": "正在载入发送记录",
+    "failed": "发送记录读取失败",
+    "retry": "重试",
+    "empty": "还没有发送记录",
+    "resend": "重发",
+    "columns": {
+      "time": "时间",
+      "channel": "渠道",
+      "event": "事件类型",
+      "incident": "关联事件",
+      "status": "状态",
+      "attempts": "次数",
+      "error": "错误",
+      "actions": "操作"
+    }
+  },
+  "errors": {
+    "not_found": "记录不存在",
+    "kind_invalid": "渠道类型必须是 dingtalk、feishu、wecom 或 webhook",
+    "url_required": "请填写 Webhook 地址",
+    "url_invalid": "Webhook 地址必须是 http 或 https 的完整地址",
+    "name_invalid": "渠道名称不能为空，且不能太长",
+    "name_taken": "已有同名的通知渠道",
+    "credentials_lost": "这个渠道的凭据用当前主密钥解不开，请重新填写地址",
+    "not_failed": "只有发送失败的记录可以重发",
+    "page_invalid": "分页参数不合法"
+  }
+}

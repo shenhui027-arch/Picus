@@ -1,12 +1,10 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, apiError } from '../../lib/api';
 
 export type DocType = 'sop' | 'runbook' | 'case' | 'manual';
 export type DocFormat = 'markdown' | 'text' | 'docx' | 'pdf';
 
 export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual'];
-
-export const docTypeLabel: Record<DocType, string> = { sop: 'SOP', runbook: 'Runbook', case: '历史案例', manual: '产品手册' };
 
 export interface KnowledgeDocument {
   id: number;
@@ -79,6 +77,8 @@ export interface ImportItem {
   replaced?: boolean;
   document?: KnowledgeDocument;
   error?: string;
+  /** Stable reason code behind `error`, when the server has one. */
+  code?: string;
 }
 
 export interface ImportResponse {
@@ -152,13 +152,10 @@ async function uploadDocuments(input: { files: File[]; type: DocType | ''; owner
   try {
     response = await fetch('/api/v1/knowledge/documents', { method: 'POST', body: form, credentials: 'same-origin' });
   } catch {
-    throw new ApiError(0, '连不上服务器，请检查网络后重试');
+    throw new ApiError(0, '', 'network.unreachable');
   }
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message = payload && typeof payload === 'object' && 'error' in payload ? String(payload.error) : `请求失败（${response.status}）`;
-    throw new ApiError(response.status, message);
-  }
+  if (!response.ok) throw apiError(response.status, payload);
   return payload as ImportResponse;
 }
 
