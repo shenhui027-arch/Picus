@@ -1,0 +1,43 @@
+import * as Primitive from '@radix-ui/react-dialog';
+import { X } from 'lucide-react';
+import type { ComponentProps, ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { cx } from './cx';
+
+export const Dialog = Primitive.Root;
+export const DialogTrigger = Primitive.Trigger;
+export const DialogClose = Primitive.Close;
+
+const widths = { sm: 'max-w-[400px]', md: 'max-w-[480px]', lg: 'max-w-[640px]' };
+
+/** The modal: dimmed backdrop, title, optional description and a close button. Buttons go in a `DialogFooter`. */
+export function DialogContent({ title, description, size = 'md', children, ...props }: Omit<ComponentProps<typeof Primitive.Content>, 'title'> & { title: ReactNode; description?: ReactNode; size?: keyof typeof widths }) {
+  const { t } = useTranslation('ui');
+  // Radix warns about a missing description unless the attribute is explicitly undefined.
+  const describedBy = description ? {} : { 'aria-describedby': undefined };
+  return (
+    <Primitive.Portal>
+      <Primitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/60" />
+      <Primitive.Content
+        {...describedBy}
+        {...props}
+        className={cx('ui-pop fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-4 shadow-2xl shadow-black/60', widths[size])}
+      >
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <Primitive.Title className="text-sm font-semibold">{title}</Primitive.Title>
+            {description && <Primitive.Description className="mt-1 text-[13px] leading-5 text-muted">{description}</Primitive.Description>}
+          </div>
+          <Primitive.Close aria-label={t('dialog.close')} className="-mr-1 -mt-1 grid size-7 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg">
+            <X size={16} aria-hidden />
+          </Primitive.Close>
+        </div>
+        {children}
+      </Primitive.Content>
+    </Primitive.Portal>
+  );
+}
+
+export function DialogFooter({ children }: { children: ReactNode }) {
+  return <div className="mt-1 flex justify-end gap-2">{children}</div>;
+}

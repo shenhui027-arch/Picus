@@ -35,7 +35,7 @@ type Router struct {
 func (r *Router) Handle(pattern, minRole string, handler func(http.ResponseWriter, *http.Request, auth.User)) {
 	r.mux.Handle(pattern, r.authenticate(func(w http.ResponseWriter, req *http.Request, user auth.User) {
 		if !user.Can(minRole) {
-			WriteError(w, http.StatusForbidden, "没有权限执行这个操作")
+			WriteErrorCode(w, http.StatusForbidden, "auth.forbidden", "没有权限执行这个操作")
 			return
 		}
 		handler(w, req, user)
@@ -53,5 +53,5 @@ func (r *Router) HandlePublic(pattern string, handler http.HandlerFunc) {
 // Fail logs an unexpected error and answers 500 without leaking its text to the client.
 func Fail(log *slog.Logger, w http.ResponseWriter, r *http.Request, err error) {
 	log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
-	WriteError(w, http.StatusInternalServerError, "服务器内部错误")
+	WriteErrorCode(w, http.StatusInternalServerError, "server.internal", "服务器内部错误")
 }

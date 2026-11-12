@@ -1,8 +1,14 @@
-/** A failed API call: the HTTP status and the server's message, ready to show to the user. */
+import i18n from '../i18n';
+
+/**
+ * A failed API call: the HTTP status and a message ready to show to the user.
+ * `code` is the server's stable error code, when it sent one.
+ */
 export class ApiError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -19,13 +25,19 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
       body: init?.body === undefined ? undefined : JSON.stringify(init.body),
     });
   } catch {
-    throw new ApiError(0, '连不上服务器，请检查网络后重试');
+    throw new ApiError(0, i18n.t('network.unreachable', { ns: 'errors' }), 'network.unreachable');
   }
   if (response.status === 204) return undefined as T;
   const payload: unknown = await response.json().catch(() => null);
-  if (!response.ok) {
-    const message = payload && typeof payload === 'object' && 'error' in payload ? String(payload.error) : `请求失败（${response.status}）`;
-    throw new ApiError(response.status, message);
-  }
+  if (!response.ok) throw failure(response.status, payload);
   return payload as T;
+}
+
+/** Prefers the translation of the server's error code; falls back to its own text, which has no code in older modules. */
+function failure(status: number, payload: unknown): ApiError {
+  const body = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+  const code = typeof body.code === 'string' ? body.code : undefined;
+  if (code && i18n.exists(code, { ns: 'errors' })) return new ApiError(status, i18n.t(code, { ...body, status, ns: 'errors' }), code);
+  if ('error' in body) return new ApiError(status, String(body.error), code);
+  return new ApiError(status, i18n.t('request.failed', { status, ns: 'errors' }), 'request.failed');
 }

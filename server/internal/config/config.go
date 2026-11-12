@@ -11,8 +11,8 @@ import (
 type Config struct {
 	Listen        string // address the HTTP server binds to
 	DatabaseURL   string // PostgreSQL connection string
-	DataDir       string // where the generated admin password is written
-	AdminPassword string // initial admin password; generated when empty
+	DataDir       string // holds files the server keeps between runs (the generated master key)
+	AdminPassword string // password the first admin is created with; empty means "123456", flagged as initial
 	EdgeDir       string // directory holding the picus-edge-linux-<arch> binaries served to new hosts
 	SiteName      string
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in

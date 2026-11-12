@@ -24,6 +24,29 @@ func get(t *testing.T, handler http.Handler, path string) *httptest.ResponseReco
 	return recorder
 }
 
+func post(t *testing.T, handler http.Handler, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestSystemPublicNeedsNoSession(t *testing.T) {
+	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/system/public")
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "测试站点") || strings.Contains(got.Body.String(), "version") {
+		t.Fatalf("status %d body %s", got.Code, got.Body.String())
+	}
+}
+
+func TestErrorsCarryACode(t *testing.T) {
+	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/nope")
+	if !strings.Contains(got.Body.String(), `"code":"api.not_found"`) {
+		t.Fatalf("body %s", got.Body.String())
+	}
+}
+
 func TestConsoleRoutesFallBackToIndex(t *testing.T) {
 	handler := newTestServer(fstest.MapFS{
 		"index.html":    {Data: []byte("<html>console</html>")},
@@ -54,6 +77,10 @@ func TestProtectedRoutesNeedASession(t *testing.T) {
 		if got := get(t, newTestServer(fstest.MapFS{}), path); got.Code != http.StatusUnauthorized {
 			t.Fatalf("%s: status %d, want 401", path, got.Code)
 		}
+	}
+	// Changing a password is refused before the new password is even looked at.
+	if got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", `{"current_password":"old","new_password":"x"}`); got.Code != http.StatusUnauthorized {
+		t.Fatalf("password: status %d, want 401", got.Code)
 	}
 }
 
