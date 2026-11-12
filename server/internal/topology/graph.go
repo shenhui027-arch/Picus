@@ -582,7 +582,7 @@ type impacted struct {
 }
 
 // impact walks who is affected when node start is unavailable:
-//   - Y calls / depends_on / runs_on X: Y is affected;
+//   - Y calls / depends_on / runs_on X: Y is affected, marked redundant when it also runs on another node;
 //   - Y belongs_to X and X is not an application (an interface of a device, a container of a host);
 //   - X belongs_to an application: the application is (partly) affected, and the walk stops there;
 //   - X is a network device: the hosts and containers it links to directly are affected, marked
@@ -647,8 +647,19 @@ func (g *graph) impact(start int64) []impacted {
 func (g *graph) affected(x int64, e *gedge) (int64, bool, bool) {
 	kind := g.nodes[x].kind()
 	switch e.Relation {
-	case relationCalls, relationDependsOn, relationRunsOn:
+	case relationCalls, relationDependsOn:
 		return e.From, false, e.To == x
+	case relationRunsOn:
+		if e.To != x {
+			return 0, false, false
+		}
+		// Something that also runs elsewhere loses instances, not all of itself.
+		for _, other := range g.adj[e.From] {
+			if other.Relation == relationRunsOn && other.From == e.From && other.To != x {
+				return e.From, true, true
+			}
+		}
+		return e.From, false, true
 	case relationBelongsTo:
 		if e.To == x && kind != string(discover.KindApplication) {
 			return e.From, false, true

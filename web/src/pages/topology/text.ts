@@ -231,7 +231,7 @@ const text = {
     impactNodes: '{{count}} 个节点',
     direct: '直接依赖',
     via: '经 {{name}}',
-    redundant: '有冗余链路',
+    redundant: '有冗余',
     viaStale: '经过期关系',
     more: '还有 {{count}} 个未列出',
     relations: '关系来源',

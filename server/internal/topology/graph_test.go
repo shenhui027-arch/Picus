@@ -88,6 +88,7 @@ func TestImpact(t *testing.T) {
 	f.edge(26, 2, 7, "connects", nil, 0)
 	f.edge(27, 6, 8, "connects", nil, 0)
 	f.edge(28, 9, 8, "runs_on", nil, 0)
+	f.edge(29, 9, 2, "runs_on", nil, 0) // s2 has a second instance on db-host
 	g := build(f.snap, staleAfter, true)
 
 	type got struct {
@@ -110,14 +111,14 @@ func TestImpact(t *testing.T) {
 	if g := collect(1); !reflect.DeepEqual(g, want) {
 		t.Fatalf("mysql: %+v", g)
 	}
-	if g := collect(2); g["mysql"].hops != 1 || g["order-api"].hops != 2 || len(g) != 4 {
+	if g := collect(2); g["mysql"].hops != 1 || g["order-api"].hops != 2 || !g["s2"].redundant || len(g) != 5 {
 		t.Fatalf("db-host: %+v", g)
 	}
 	want = map[string]got{
 		"db-host":   {1, "connects", false, true},
 		"h2":        {1, "connects", false, false},
 		"mysql":     {2, "runs_on", false, true},
-		"s2":        {2, "runs_on", false, false},
+		"s2":        {2, "runs_on", false, true},
 		"order-api": {3, "depends_on", false, true},
 		"web":       {4, "calls", true, true},
 		"shop":      {4, "belongs_to", false, true},
