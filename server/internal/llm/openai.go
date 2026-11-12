@@ -59,6 +59,13 @@ func (c *openAIClient) Chat(ctx context.Context, req Request, onText func(string
 		params.Tools = append(params.Tools, openai.ChatCompletionFunctionTool(def))
 	}
 
+	if len(req.Tools) > 0 && req.ToolChoice != "" {
+		if req.ToolChoice == ToolChoiceNone {
+			params.ToolChoice = openai.ChatCompletionToolChoiceOptionUnionParam{OfAuto: param.NewOpt(string(openai.ChatCompletionToolChoiceOptionAutoNone))}
+		} else {
+			params.ToolChoice = openai.ToolChoiceOptionFunctionToolChoice(openai.ChatCompletionNamedToolChoiceFunctionParam{Name: req.ToolChoice})
+		}
+	}
 	// Usage is asked for, but a service that does not know the option may refuse the request over it;
 	// the call is then repeated without it and the usage stays 0.
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: param.NewOpt(true)}

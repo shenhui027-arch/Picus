@@ -180,7 +180,8 @@ func openAIToolStream(w http.ResponseWriter, withIDs, withUsage bool) {
 }
 
 // Both providers stream text piece by piece, collect parallel tool calls whose arguments arrive in
-// pieces, report usage, and send the conversation in the shape their API wants.
+// pieces, report usage, and send the conversation in the shape their API wants, a tool choice
+// (none, or one named tool) included.
 func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -189,6 +190,8 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 		calls  [2]ToolCall
 		usage  Usage
 		check  func(t *testing.T, seen *capture)
+		// forced reports whether the body asks for no tool use ("none") or for the tool "lookup".
+		forced func(b map[string]any) (none, named bool)
 	}{
 		{
 			name:   "anthropic",
@@ -228,6 +231,10 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 					get(t, msgs, 2, "content", 1, "is_error") != true {
 					t.Fatalf("tool results: %v", msgs[2])
 				}
+			},
+			forced: func(b map[string]any) (bool, bool) {
+				choice, _ := b["tool_choice"].(map[string]any)
+				return choice["type"] == "none", choice["type"] == "tool" && choice["name"] == "lookup"
 			},
 		},
 		{
@@ -271,6 +278,11 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 					t.Fatalf("tool messages: %v", msgs[3:])
 				}
 			},
+			forced: func(b map[string]any) (bool, bool) {
+				choice, _ := b["tool_choice"].(map[string]any)
+				function, _ := choice["function"].(map[string]any)
+				return b["tool_choice"] == "none", choice["type"] == "function" && function["name"] == "lookup"
+			},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -301,6 +313,20 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 				t.Fatalf("usage %+v", resp.Usage)
 			}
 			tc.check(t, &seen)
+			if none, named := tc.forced(seen.body); none || named {
+				t.Fatalf("a request without a tool choice sent %v", seen.body["tool_choice"])
+			}
+
+			for choice, want := range map[string][2]bool{ToolChoiceNone: {true, false}, "lookup": {false, true}} {
+				req := toolRequest()
+				req.ToolChoice = choice
+				if _, err := tc.client(server.URL).Chat(context.Background(), req, nil); err != nil {
+					t.Fatal(err)
+				}
+				if none, named := tc.forced(seen.body); none != want[0] || named != want[1] {
+					t.Fatalf("tool choice %q sent %v", choice, seen.body["tool_choice"])
+				}
+			}
 		})
 	}
 }

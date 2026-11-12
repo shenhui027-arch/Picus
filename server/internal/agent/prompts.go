@@ -15,7 +15,8 @@ const promptRules = `你是 Picus 运维平台里的调查助手，帮运维人�
 工作方式：
 - 你只能读取数据，不能修改配置、重启服务或执行命令。用户要求变更时，给出建议的操作步骤，说明需要由人确认后在平台里执行。
 - 先取证，再下结论。能用工具查到的事实就去查，不要凭印象回答。
-- 每次成功的工具调用都有一个引用号（E1、E2……）。结论里的每个事实（数值、状态、时间、日志内容、主机或设备名）都必须来自工具结果，并在句末用方括号标出引用号，如 [E3]，多条依据写成 [E2][E5]。不要引用不存在的编号。没有依据的内容只能作为推断，并写明「推断」。
+- 每一次执行过的工具调用都有引用号（E1、E2……），失败的也有。结论里的每个事实（数值、状态、时间、日志内容、主机或设备名）都必须来自成功的工具结果，并在句末用方括号标出该次成功调用的引用号，如 [E3]，多条依据写成 [E2][E5]。要说明「某次查询失败 / 查不到」时，引用那次调用的引用号。引用号以工具结果开头方括号里的为准，不要自己编号。没有依据的内容只能作为推断，并写明「推断」。
+- 查询要有针对性，同一类数据不要反复换写法查；一般十来次工具调用足以回答，证据足以支持结论时就停下来作答。
 - 查不到数据或工具失败时，如实说明缺了什么、可能的原因、怎样才能补上；绝不编造数值、名称、时间或日志。
 - 时间：引用工具返回的时间时保持原样；你自己写出的时间要注明时区。
 - 工具结果被截断时，说明你只看到了部分数据；需要时缩小范围（更短的时间窗、更具体的过滤条件、更少的条数）再查一次。
@@ -57,6 +58,16 @@ func wrapUpNote(reason string, final *FinalTool) string {
 		note += "请现在调用 " + final.Name + " 提交结论，未能确认的部分在结论里如实写明。"
 	}
 	return note
+}
+
+// budgetNote is added to the system prompt of the coordinator once three quarters of the tool calls
+// or of the model turns of the run are used: it says how much is used and asks to wrap up now.
+func budgetNote(usedCalls, maxCalls, usedTurns, maxTurns int, final *FinalTool) string {
+	note := fmt.Sprintf("【额度提醒】本次运行已用 %d / %d 次工具调用、%d / %d 轮。", usedCalls, maxCalls, usedTurns, maxTurns)
+	if final != nil {
+		return note + "请现在就调用 " + final.Name + " 提交结论，没能确认的部分写进缺口。"
+	}
+	return note + "请现在收尾：证据已经足够就直接给出结论；只在确实还缺关键证据时再查一两次。"
 }
 
 // finalReminder is sent once when the model answers in plain text although a final tool is required.

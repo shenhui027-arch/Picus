@@ -131,7 +131,6 @@ func TestPromQLRejectsBadArgumentsBeforeCallingAnything(t *testing.T) {
 	cases := []struct{ name, args, want string }{
 		{"bad start", `{"query":"up","start":"yesterday"}`, "start 需要是 RFC3339，例如 2026-11-13T02:00:00+08:00"},
 		{"start and lookback", `{"query":"up","start":"2026-11-13T02:00:00+08:00","lookback_minutes":10}`, "只能给一个"},
-		{"instant with window", `{"query":"up","instant":true,"lookback_minutes":5}`, "instant=true"},
 		{"step is the module's to choose", `{"query":"up","step_seconds":15}`, "参数有误"},
 	}
 	for _, c := range cases {

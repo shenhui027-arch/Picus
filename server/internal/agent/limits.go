@@ -14,8 +14,8 @@ import (
 func DefaultLimits(kind string) Limits {
 	if kind == KindInvestigation {
 		return Limits{
-			MaxSteps:        30,
-			MaxToolCalls:    40,
+			MaxSteps:        20,
+			MaxToolCalls:    24,
 			MaxDuration:     15 * time.Minute,
 			MaxResultBytes:  16 << 10,
 			ToolTimeout:     45 * time.Second,

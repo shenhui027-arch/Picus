@@ -361,7 +361,7 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 	// A failed tool result is reported as a gap, never turned into evidence.
 	rs = drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
 		if name == toolPromQL {
-			return "prometheus: query timed out"
+			return "[E2] 工具 query_promql 调用失败（引用号 E2）：prometheus: query timed out"
 		}
 		return okResults(name, a)
 	}, 4)

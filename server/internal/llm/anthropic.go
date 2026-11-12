@@ -61,6 +61,13 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &tool})
 	}
 
+	if len(req.Tools) > 0 && req.ToolChoice != "" {
+		if req.ToolChoice == ToolChoiceNone {
+			params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
+		} else {
+			params.ToolChoice = anthropic.ToolChoiceParamOfTool(req.ToolChoice)
+		}
+	}
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
 

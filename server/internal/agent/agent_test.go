@@ -426,20 +426,9 @@ func TestSpecialistSharesToolBudget(t *testing.T) {
 	model := script(
 		use("", call(delegateToolName, `{"specialist":"sre","task":"查 checkout 的错误率"}`)),
 		use("", call("query_promql", `{}`), call("query_logql", `{}`)),
-		// The budget is spent: the specialist gets a last turn without tools,
-		func(req llm.Request) (llm.Response, error) {
-			if len(req.Tools) != 0 {
-				return llm.Response{}, errors.New("wrap-up turn of the specialist offered tools")
-			}
-			return say("只查到错误率 [E1]。")(req)
-		},
-		// and so does the coordinator.
-		func(req llm.Request) (llm.Response, error) {
-			if len(req.Tools) != 0 {
-				return llm.Response{}, errors.New("wrap-up turn of the coordinator offered tools")
-			}
-			return say("错误率升高 [E1]，其余未能确认。")(req)
-		},
+		// The budget is spent: the specialist gets a last turn to conclude, and so does the coordinator.
+		say("只查到错误率 [E1]。"),
+		say("错误率升高 [E1]，其余未能确认。"),
 	)
 	var notices []string
 	res := mustRun(t, e, context.Background(), Request{
@@ -468,8 +457,9 @@ func TestMaxStepsGivesOneTurnToConclude(t *testing.T) {
 		use("", call("query_promql", `{}`)),
 		use("", call("query_promql", `{}`)),
 		func(req llm.Request) (llm.Response, error) {
-			if len(req.Tools) != 0 {
-				return llm.Response{}, errors.New("wrap-up turn offered tools")
+			// The tools are still described, so the model knows what it called, but no call is allowed.
+			if len(req.Tools) != 1 || req.ToolChoice != llm.ToolChoiceNone {
+				return llm.Response{}, fmt.Errorf("wrap-up turn: %d tools, tool choice %q", len(req.Tools), req.ToolChoice)
 			}
 			// A model that asks for a tool anyway is not obeyed.
 			return llm.Response{Text: "到目前为止：指标正常 [E1][E2]。", ToolCalls: []llm.ToolCall{call("query_promql", `{}`)}}, nil
@@ -501,9 +491,6 @@ func TestMaxToolCallsWithinOneTurn(t *testing.T) {
 	model := script(
 		use("", call("query_promql", `{"n":1}`), call("query_promql", `{"n":2}`), call("query_promql", `{"n":3}`)),
 		func(req llm.Request) (llm.Response, error) {
-			if len(req.Tools) != 0 {
-				return llm.Response{}, errors.New("wrap-up turn offered tools")
-			}
 			replies := toolMessages(req)
 			if len(replies) != 3 || replies[0].IsError || replies[1].IsError || !replies[2].IsError {
 				return llm.Response{}, fmt.Errorf("unexpected replies %+v", replies)
@@ -693,23 +680,24 @@ func TestToolErrorsAndPanics(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	replies := toolMessages(model.request(t, 1))
-	if !replies[0].IsError || !strings.Contains(replies[0].Text, "PromQL 语法错误：缺少右括号") {
+	// Every call that ran has a ref, a failed one too, and the model reads it with the failure.
+	if !replies[0].IsError || !strings.Contains(replies[0].Text, "[E1] 工具 query_promql 调用失败（引用号 E1）：PromQL 语法错误：缺少右括号") {
 		t.Fatalf("user error not passed on: %+v", replies[0])
 	}
 	if !replies[1].IsError || strings.Contains(replies[1].Text, "secret-internal-detail") || strings.Contains(replies[1].Text, "10.0.0.9") {
 		t.Fatalf("internal error leaked: %+v", replies[1])
 	}
-	if !replies[2].IsError || replies[3].IsError || !strings.Contains(replies[3].Text, "E1") {
+	if !replies[2].IsError || !strings.Contains(replies[2].Text, "E3") || replies[3].IsError || !strings.Contains(replies[3].Text, "E4") {
 		t.Fatalf("panic or the call after it: %+v / %+v", replies[2], replies[3])
 	}
 	got := steps(t, e, res.RunID)
-	for _, s := range got[1:4] {
-		if s.Status != StepError || s.Ref != "" || strings.Contains(s.Error, "secret-internal-detail") {
+	for i, s := range got[1:4] {
+		if s.Status != StepError || s.Ref != fmt.Sprintf("E%d", i+1) || strings.Contains(s.Error, "secret-internal-detail") {
 			t.Fatalf("failed step %+v", s)
 		}
 	}
-	if got[4].Ref != "E1" {
-		t.Fatalf("first successful call got %q", got[4].Ref)
+	if got[4].Ref != "E4" {
+		t.Fatalf("the call after the failures got %q", got[4].Ref)
 	}
 }
 
@@ -778,12 +766,12 @@ func TestFinalTool(t *testing.T) {
 			status: StatusLimit, stop: StopNoFinalAnswer,
 		},
 		{
-			name: "the only tool of the wrap-up turn",
+			name: "forced in the wrap-up turn",
 			turns: []turn{
 				use("", call("query_promql", `{}`)),
 				func(req llm.Request) (llm.Response, error) {
-					if names := toolNames(req.Tools); len(names) != 1 || names[0] != "submit_report" {
-						return llm.Response{}, fmt.Errorf("wrap-up turn offered %v", names)
+					if names := toolNames(req.Tools); len(names) != 2 || req.ToolChoice != "submit_report" {
+						return llm.Response{}, fmt.Errorf("wrap-up turn offered %v with tool choice %q", names, req.ToolChoice)
 					}
 					return use("", call("submit_report", `{"root_cause":"未确认","evidence":["E1"]}`))(req)
 				},
@@ -875,25 +863,17 @@ func TestBadRequestsAreRefused(t *testing.T) {
 func TestSpecialistTurnsCountTowardsTheRun(t *testing.T) {
 	e := newEngine(t)
 	counters := map[string]*counter{}
-	noTools := func(next turn) turn {
-		return func(req llm.Request) (llm.Response, error) {
-			if len(req.Tools) != 0 {
-				return llm.Response{}, errors.New("wrap-up turn offered tools")
-			}
-			return next(req)
-		}
-	}
 	model := script(
 		use("", call(delegateToolName, `{"specialist":"sre","task":"子任务 A"}`), call(delegateToolName, `{"specialist":"sre","task":"子任务 B"}`)),
 		use("", call("query_promql", `{}`)),
-		noTools(say("专家：指标正常 [E1]。")),
-		noTools(func(req llm.Request) (llm.Response, error) {
+		say("专家：指标正常 [E1]。"),
+		func(req llm.Request) (llm.Response, error) {
 			replies := toolMessages(req)
 			if len(replies) != 2 || replies[0].IsError || !replies[1].IsError || !strings.Contains(replies[1].Text, "轮数") {
 				return llm.Response{}, fmt.Errorf("delegate replies %+v", replies)
 			}
 			return say("汇总：指标正常 [E1]。")(req)
-		}),
+		},
 	)
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: fourTools(counters), Limits: Limits{MaxSteps: 2}})
 	if res.Status != StatusLimit || res.StopReason != StopMaxSteps || res.Steps != 4 || model.calls() != 4 {
@@ -980,5 +960,22 @@ func TestSetClockShapesSystemPrompt(t *testing.T) {
 	want := fixed.Format("2006-01-02 15:04:05 -07:00")
 	if want != "2027-03-04 05:06:07 +08:00" || !strings.Contains(model.request(t, 0).System, want) {
 		t.Fatalf("system prompt lacks %q", want)
+	}
+}
+
+// Once three quarters of the budget are used, the coordinator is told how much and asked to wrap up.
+func TestBudgetNoteNearTheLimit(t *testing.T) {
+	e := newEngine(t)
+	model := script(
+		use("", call("query_promql", `{"n":1}`), call("query_promql", `{"n":2}`)),
+		use("", call("query_promql", `{"n":3}`)),
+		say("错误率正常 [E1]。"),
+	)
+	mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}, Limits: Limits{MaxToolCalls: 4}})
+	if system := model.request(t, 1).System; strings.Contains(system, "/ 4") {
+		t.Fatalf("note before three quarters were used:\n%s", system)
+	}
+	if system := model.request(t, 2).System; !strings.Contains(system, "3 / 4") {
+		t.Fatalf("no note after three quarters were used:\n%s", system)
 	}
 }

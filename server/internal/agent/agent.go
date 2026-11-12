@@ -162,8 +162,9 @@ type Step struct {
 	Truncated    bool            `json:"truncated"`
 	Status       string          `json:"status"`
 	Error        string          `json:"error"`
-	// Ref is the handle ("E1", "E2", ...) of a successful tool call, unique within the run. The
-	// model cites evidence by it, so every cited fact maps back to a real call.
+	// Ref is the handle ("E1", "E2", ...) of every tool call that was carried out, successful or
+	// failed (Status says which), unique within the run. The model cites evidence by it, so every
+	// cited fact, and every reported failure, maps back to a real call.
 	Ref        string    `json:"ref"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`

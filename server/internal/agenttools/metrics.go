@@ -171,9 +171,6 @@ func (t *toolset) describeSeries(labels map[string]string, points [][2]*float64)
 }
 
 func (t *toolset) promInstant(ctx context.Context, user auth.User, query string, a promqlArgs) (agent.ToolResult, error) {
-	if a.LookbackMinutes != nil || a.Start != "" {
-		return agent.ToolResult{}, userError("instant=true 只在一个时刻取值，不需要 lookback_minutes、start；要看一段时间的变化请去掉 instant")
-	}
 	at := t.now()
 	if a.End != "" {
 		parsed, err := parseTime("end", a.End)

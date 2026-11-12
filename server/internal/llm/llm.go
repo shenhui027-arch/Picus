@@ -48,7 +48,14 @@ type Request struct {
 	Messages  []Message
 	Tools     []ToolSpec
 	MaxTokens int // upper bound on the answer; 0 means the default of the client
+	// ToolChoice says whether the model may, must or must not call a tool: "" lets the model decide;
+	// ToolChoiceNone describes the tools (so the model knows what the earlier calls were) but it must
+	// answer in text; any other value is the name of the tool it must call.
+	ToolChoice string
 }
+
+// ToolChoiceNone in Request.ToolChoice: the tools are described, but the answer must be text.
+const ToolChoiceNone = "none"
 
 // Why the model stopped.
 const (
