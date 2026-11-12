@@ -14,11 +14,15 @@ services:
       PICUS_SITE_NAME: ${PICUS_SITE_NAME:-默认站点}
       PICUS_SITE_TIMEZONE: ${PICUS_SITE_TIMEZONE:-Asia/Shanghai}
       PICUS_ADMIN_PASSWORD: ${PICUS_ADMIN_PASSWORD:-}
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
+      PICUS_SECRET_KEY: ${PICUS_SECRET_KEY:-}
+      PICUS_PUBLIC_URL: ${PICUS_PUBLIC_URL:-}
       PICUS_PROMETHEUS_URL: http://prometheus:9090
       PICUS_LOKI_URL: http://loki:3100
       PICUS_TEMPO_URL: http://tempo:3200
       PICUS_ALERTMANAGER_URL: http://alertmanager:9093
       PICUS_GRAFANA_URL: http://grafana:3000
+      PICUS_GRAFANA_PUBLIC_URL: ${PICUS_GRAFANA_PUBLIC_URL:-}
       PICUS_EDGE_DIR: ${PICUS_EDGE_DIR:-/usr/local/share/picus/edge}
     ports:
       - "${PICUS_PORT:-5280}:8080"
@@ -54,14 +58,24 @@ services:
       - --web.enable-remote-write-receiver
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/rules:/etc/prometheus/rules:ro
       - prometheus-data:/prometheus
 
   alertmanager:
     image: prom/alertmanager:v0.28.0
     restart: unless-stopped
+    # Alertmanager reads the token it sends to picus from a file, not from its environment, so the
+    # file is written first. It stays out of alertmanager.yml, and changing the token recreates the container.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - umask 077 && printf '%s' "$$PICUS_ALERT_WEBHOOK_TOKEN" > /tmp/picus_webhook_token && exec /bin/alertmanager "$$@"
+      - alertmanager
     command:
       - --config.file=/etc/alertmanager/alertmanager.yml
       - --storage.path=/alertmanager
+    environment:
+      PICUS_ALERT_WEBHOOK_TOKEN: ${PICUS_ALERT_WEBHOOK_TOKEN:-}
     volumes:
       - ./config/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
@@ -117,6 +131,17 @@ services:
       - ./config/grafana-datasources.yaml:/etc/grafana/provisioning/datasources/picus.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on: [prometheus, loki, tempo]
+
+  # Demo load for the monitoring pages: simulated services sending traces and logs. Start with --profile demo.
+  picus-demo:
+    build:
+      context: ..
+      dockerfile: deploy/demo.Dockerfile
+    profiles: [demo]
+    restart: unless-stopped
+    environment:
+      PICUS_DEMO_OTLP_ENDPOINT: otel-collector:4317
+    depends_on: [otel-collector]
 
   # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and
   # generate a one-time token, then start it once with:

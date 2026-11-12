@@ -22,6 +22,16 @@
   --color-warn: #fbbf24;
   --color-bad: #f87171;
   --color-bad-soft: #2a1215;
+  /* Border on a `bad-soft` background (failure cards and notes). */
+  --color-bad-line: #7f1d1d;
+  /* Text on a `bad-soft` background; `bad` itself is too saturated for small text there. */
+  --color-bad-text: #fca5a5;
+  /* Text on an `accent-soft` background (the selected filter chip). */
+  --color-accent-text: #c4b5fd;
+  /* P1 badge fill, and the green-outlined "success" button. */
+  --color-crit: #dc2626;
+  --color-ok-soft: #0f2a1a;
+  --color-ok-line: #14532d;
   /* Background of a warning notice and of the warn status pill. */
   --color-warn-soft: #2a1f0a;
   /* Background of the selected table row. */
@@ -33,6 +43,18 @@
   --color-mark: #3b2f73;
   --font-sans: 'Inter Variable', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+/* Chart colors, read from canvas code (so emitted even when no class uses them): one per series in
+   a time-series panel, in the prototype's order; `bar` is a neutral histogram bar. */
+@theme static {
+  --color-series-1: #60a5fa;
+  --color-series-2: #4ade80;
+  --color-series-3: #fbbf24;
+  --color-series-4: #a78bfa;
+  --color-series-5: #f87171;
+  --color-series-6: #2dd4bf;
+  --color-bar: #3f3f4d;
 }
 
 html,

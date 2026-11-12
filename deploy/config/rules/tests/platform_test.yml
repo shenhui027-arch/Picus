@@ -1,0 +1,42 @@
+# Run: promtool test rules tests/*.yml  (from deploy/config/rules, with ../platform.yml mounted alongside)
+rule_files:
+  - ../platform.yml
+  - ../host.yml
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="loki", instance="loki:3100"}'
+        values: '1x8 0x20'
+      - series: 'up{job="tempo", instance="tempo:3200"}'
+        values: '1x28'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: PlatformComponentDown
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: PlatformComponentDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              service: loki
+              job: loki
+              instance: loki:3100
+            exp_annotations:
+              summary: '平台组件 loki 不可用'
+              description: 'loki（loki:3100）已连续 1 分钟无法抓取指标，当前 up = 0。'
+  - interval: 1m
+    input_series:
+      - series: 'up{job="node", instance="web-1"}'
+        values: '1x5 0x10'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: HostDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: node
+              instance: web-1
+            exp_annotations:
+              summary: '主机 web-1 失联'
+              description: '主机 web-1 已连续 2 分钟无法抓取指标，当前 up = 0。'

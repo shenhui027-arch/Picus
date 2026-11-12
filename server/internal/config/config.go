@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -17,6 +18,13 @@ type Config struct {
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in
 	CookieSecure  bool   // set when the console is served over HTTPS
 	Components    []Component
+	// GrafanaPublicURL is the Grafana address the browser can reach; it may differ from the
+	// in-network PICUS_GRAFANA_URL the server probes.
+	GrafanaPublicURL string
+
+	AlertWebhookToken string // shared secret Alertmanager presents to the alert webhook; the webhook refuses every call while empty
+	SecretKey         string // master key that encrypts stored credentials; generated into DataDir when empty
+	PublicURL         string // address users open the console at, used for links in notifications; optional
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -25,6 +33,17 @@ type Component struct {
 	Role      string
 	URL       string // empty when not configured
 	ReadyPath string
+}
+
+// ComponentURL returns the configured address of the named component without a trailing slash,
+// or "" when it is unknown or not configured.
+func (c Config) ComponentURL(name string) string {
+	for _, component := range c.Components {
+		if component.Name == name {
+			return strings.TrimRight(component.URL, "/")
+		}
+	}
+	return ""
 }
 
 func Load() (Config, error) {
@@ -37,6 +56,10 @@ func Load() (Config, error) {
 		SiteName:      env("PICUS_SITE_NAME", "默认站点"),
 		SiteTimezone:  env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
 		CookieSecure:  os.Getenv("PICUS_COOKIE_SECURE") == "true",
+
+		AlertWebhookToken: os.Getenv("PICUS_ALERT_WEBHOOK_TOKEN"),
+		SecretKey:         os.Getenv("PICUS_SECRET_KEY"),
+		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
 		Components: []Component{
 			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
 			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},
@@ -45,6 +68,7 @@ func Load() (Config, error) {
 			{Name: "Grafana", Role: "看板与深入分析", URL: os.Getenv("PICUS_GRAFANA_URL"), ReadyPath: "/api/health"},
 		},
 	}
+	cfg.GrafanaPublicURL = strings.TrimRight(os.Getenv("PICUS_GRAFANA_PUBLIC_URL"), "/")
 	if cfg.DatabaseURL == "" {
 		return cfg, fmt.Errorf("PICUS_DATABASE_URL is required")
 	}

@@ -1,0 +1,69 @@
+// Package incidents turns alerts into incidents: alerts that share a group key are merged into
+// one incident, which people acknowledge, resolve and close, and whose timeline records every step.
+package incidents
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// The four states of an incident. An incident leaves "closed" never: an alert that fires for
+// the same group key afterwards opens a new incident.
+const (
+	StatusFiring       = "firing"       // 进行中：告警在触发，还没有人认领
+	StatusAcknowledged = "acknowledged" // 已认领
+	StatusResolved     = "resolved"     // 已恢复：告警全部恢复，或有人标记恢复；再次触发会重开
+	StatusClosed       = "closed"       // 已关闭
+)
+
+// Incident is one merged problem. Severity is "P1" (most severe) to "P4".
+type Incident struct {
+	ID           int64             `json:"id"`
+	GroupKey     string            `json:"group_key"` // 归并键
+	Title        string            `json:"title"`
+	Description  string            `json:"description"`
+	Severity     string            `json:"severity"`
+	Status       string            `json:"status"`
+	Service      string            `json:"service"`       // from the "service" label, else "job"; may be empty
+	Assignee     string            `json:"assignee"`      // username; empty while nobody owns it
+	AssigneeName string            `json:"assignee_name"` // display name at the time of acknowledging
+	Labels       map[string]string `json:"labels"`
+	AlertCount   int               `json:"alert_count"`  // how many times an alert fired into this incident
+	FiringCount  int               `json:"firing_count"` // alerts firing right now
+	StartedAt    time.Time         `json:"started_at"`
+	LastSeenAt   time.Time         `json:"last_seen_at"` // last time Alertmanager reported it firing
+	ResolvedAt   *time.Time        `json:"resolved_at"`
+	ClosedAt     *time.Time        `json:"closed_at"`
+}
+
+// TimelineEntry is one line of an incident's history.
+type TimelineEntry struct {
+	ID    int64     `json:"id"`
+	At    time.Time `json:"at"`
+	Kind  string    `json:"kind"`  // "alert", "human", "system"; "ai" is reserved for the investigation
+	Actor string    `json:"actor"` // display name for "human" entries, empty otherwise
+	Text  string    `json:"text"`
+}
+
+// ChangeKind names the moments of an incident's life other modules may react to.
+type ChangeKind string
+
+const (
+	ChangeCreated  ChangeKind = "created"  // a new incident was opened by an alert
+	ChangeReopened ChangeKind = "reopened" // a resolved incident fired again
+	ChangeResolved ChangeKind = "resolved" // its alerts all recovered, or someone marked it resolved
+)
+
+// Change is what a Hook receives: what happened and the incident as it is afterwards.
+type Change struct {
+	Kind     ChangeKind
+	Incident Incident
+}
+
+// Hook reacts to a Change. It runs inside the transaction that made the change, so it can queue
+// durable follow-up work (a notification, later the AI investigation) atomically with it: do
+// that with tx and return. A hook must not do slow work itself — it holds the incident's lock —
+// and an error from it rolls the change back.
+type Hook func(ctx context.Context, tx pgx.Tx, change Change) error

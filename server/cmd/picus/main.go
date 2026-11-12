@@ -15,8 +15,13 @@ import (
 	"picus/internal/config"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
 	"picus/internal/knowledge"
+	"picus/internal/notify"
+	"picus/internal/secrets"
 	"picus/internal/store"
+	"picus/internal/telemetry"
 	"picus/internal/web"
 )
 
@@ -50,12 +55,36 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	secretBox, err := secrets.Load(cfg.SecretKey, cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	// Modules add their background workers to the queue before it starts.
+	queue := jobs.New(pool, log)
+	incidentService := incidents.New(pool, authService, cfg, log)
+	notifyService := notify.New(pool, authService, secretBox, queue, cfg, log)
+	notifyService.Watch(incidentService)
+	notifyService.CheckCredentials(ctx)
+	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
+	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
+		return err
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := queue.Stop(stopCtx); err != nil {
+			log.Error("stop job queue", "error", err)
+		}
+	}()
+
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
+		telemetry.New(cfg, log),
 		devices.New(pool, authService, cfg.EdgeDir, log),
+		incidentService,
+		notifyService,
 		knowledge.New(pool, authService, cfg, log),
 	}
-
 	server := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           httpapi.New(authService, cfg, version, web.Console(), log, pool.Ping, modules...),
