@@ -769,7 +769,7 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := migrations.UpTo(ctx, 20261113149999); err != nil { // everything before the migration under test
+	if _, err := migrations.UpTo(ctx, 20261113169999); err != nil { // everything before the migration under test
 		t.Fatal(err)
 	}
 	for _, q := range []string{
