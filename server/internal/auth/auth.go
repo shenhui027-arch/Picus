@@ -8,8 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"sync"
 	"time"
 
@@ -25,6 +23,13 @@ const sessionTTL = 12 * time.Hour
 // so a caller cannot tell which usernames exist.
 var ErrInvalidCredentials = errors.New("invalid username or password")
 
+// ErrWrongPassword means the current password given to ChangePassword does not match.
+var ErrWrongPassword = errors.New("current password is wrong")
+
+// ErrTooManyAttempts means this source has tried this username too often; nothing is checked
+// until the window ends.
+var ErrTooManyAttempts = errors.New("too many failed logins")
+
 // ErrNoSession means the token is unknown or expired.
 var ErrNoSession = errors.New("no valid session")
 
@@ -33,6 +38,8 @@ type User struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
+	// InitialPassword is true while the account still uses the factory password.
+	InitialPassword bool `json:"initial_password"`
 }
 
 // Can reports whether the user holds at least the given role: viewer < operator < admin.
@@ -42,17 +49,22 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	limiter *loginLimiter
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
 	dummyHash() // computed now, so the first login for an unknown user takes no longer than the rest
-	return &Service{pool: pool}
+	return &Service{pool: pool, limiter: &loginLimiter{entries: map[string]limiterEntry{}}}
 }
 
-// Bootstrap creates the first administrator when the user table is empty. Without a configured
-// password it generates one and writes it to <dataDir>/admin_password, readable by the owner only.
-func (s *Service) Bootstrap(ctx context.Context, dataDir, password string) error {
+// defaultAdminPassword is the password of the first administrator when none is configured.
+// The console asks for a change at first login (User.InitialPassword).
+const defaultAdminPassword = "123456"
+
+// Bootstrap creates the first administrator ("admin") when the user table is empty. It uses the
+// configured password, or defaultAdminPassword when that is empty.
+func (s *Service) Bootstrap(ctx context.Context, password string) error {
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM users`).Scan(&count); err != nil {
 		return fmt.Errorf("count users: %w", err)
@@ -60,25 +72,16 @@ func (s *Service) Bootstrap(ctx context.Context, dataDir, password string) error
 	if count > 0 {
 		return nil
 	}
-	if password == "" {
-		generated, err := randomToken(15)
-		if err != nil {
-			return err
-		}
-		password = generated
-		if err := os.MkdirAll(dataDir, 0o700); err != nil {
-			return fmt.Errorf("create data dir: %w", err)
-		}
-		if err := os.WriteFile(filepath.Join(dataDir, "admin_password"), []byte(password+"\n"), 0o600); err != nil {
-			return fmt.Errorf("write admin password: %w", err)
-		}
+	initial := password == ""
+	if initial {
+		password = defaultAdminPassword
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
 	_, err = s.pool.Exec(ctx,
-		`INSERT INTO users (username, display_name, password_hash, role) VALUES ('admin', '管理员', $1, 'admin')`, string(hash))
+		`INSERT INTO users (username, password_hash, role, initial_password) VALUES ('admin', $1, 'admin', $2)`, string(hash), initial)
 	if err != nil {
 		return fmt.Errorf("create admin: %w", err)
 	}
@@ -86,13 +89,18 @@ func (s *Service) Bootstrap(ctx context.Context, dataDir, password string) error
 }
 
 // Login checks the password and opens a session. The returned token goes into the browser cookie.
-func (s *Service) Login(ctx context.Context, username, password string) (string, User, error) {
+// source is the caller's address; attempts are limited per username and source.
+func (s *Service) Login(ctx context.Context, username, password, source string) (string, User, error) {
+	attempts := username + "\x00" + source
+	if !s.limiter.attempt(attempts) {
+		return "", User{}, ErrTooManyAttempts
+	}
 	var user User
 	var hash string
 	var disabled bool
 	err := s.pool.QueryRow(ctx,
-		`SELECT id, username, display_name, role, password_hash, disabled FROM users WHERE username = $1`, username,
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &hash, &disabled)
+		`SELECT id, username, display_name, role, initial_password, password_hash, disabled FROM users WHERE username = $1`, username,
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword, &hash, &disabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Spend the same time as a real check so response time does not reveal whether the user exists.
 		_ = bcrypt.CompareHashAndPassword([]byte(dummyHash()), []byte(password))
@@ -104,9 +112,15 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	if bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) != nil || disabled {
 		return "", User{}, ErrInvalidCredentials
 	}
+	s.limiter.reset(attempts)
 	token, err := randomToken(32)
 	if err != nil {
 		return "", User{}, err
+	}
+	// Expired sessions are swept here rather than by a background task: logins are the only
+	// thing that adds rows, so the table cannot grow without this running.
+	if _, err := s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < now()`); err != nil {
+		return "", User{}, fmt.Errorf("delete expired sessions: %w", err)
 	}
 	_, err = s.pool.Exec(ctx,
 		`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES ($1, $2, $3)`,
@@ -117,14 +131,53 @@ func (s *Service) Login(ctx context.Context, username, password string) (string,
 	return token, user, nil
 }
 
+// InitialPasswordInUse reports whether any account still has the factory password.
+func (s *Service) InitialPasswordInUse(ctx context.Context) (bool, error) {
+	var inUse bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE initial_password AND NOT disabled)`).Scan(&inUse)
+	return inUse, err
+}
+
+// ChangePassword sets a new password for user after checking the current one, and ends every
+// other session of that user (the one identified by sessionToken stays). The change and its audit
+// row commit together.
+func (s *Service) ChangePassword(ctx context.Context, user User, sessionToken, current, next string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(next), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var stored string
+	if err := tx.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1 FOR UPDATE`, user.ID).Scan(&stored); err != nil {
+		return fmt.Errorf("lock user: %w", err)
+	}
+	if bcrypt.CompareHashAndPassword([]byte(stored), []byte(current)) != nil {
+		return ErrWrongPassword
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $1, initial_password = FALSE WHERE id = $2`, string(hash), user.ID); err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, user.ID, hashToken(sessionToken)); err != nil {
+		return fmt.Errorf("end other sessions: %w", err)
+	}
+	if err := AuditIn(ctx, tx, user.Username, "password.change", ""); err != nil {
+		return fmt.Errorf("audit: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
 // UserByToken resolves a session cookie to its user.
 func (s *Service) UserByToken(ctx context.Context, token string) (User, error) {
 	var user User
 	err := s.pool.QueryRow(ctx,
-		`SELECT u.id, u.username, u.display_name, u.role
+		`SELECT u.id, u.username, u.display_name, u.role, u.initial_password
 		   FROM sessions s JOIN users u ON u.id = s.user_id
 		  WHERE s.token_hash = $1 AND s.expires_at > now() AND NOT u.disabled`, hashToken(token),
-	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role)
+	).Scan(&user.ID, &user.Username, &user.DisplayName, &user.Role, &user.InitialPassword)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, ErrNoSession
 	}

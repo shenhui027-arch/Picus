@@ -1,0 +1,90 @@
+{
+  "loading": "Loading",
+  "logout": "Sign out",
+  "roles": {
+    "admin": "Admin",
+    "operator": "Operator",
+    "viewer": "Viewer"
+  },
+  "nav": {
+    "label": "Main navigation",
+    "groups": {
+      "observability": "Observability",
+      "resources": "Resources",
+      "agents": "Agents",
+      "knowledge": "Knowledge",
+      "daily": "Operations"
+    },
+    "items": {
+      "home": {
+        "label": "Home"
+      },
+      "services": {
+        "label": "Services"
+      },
+      "metrics": {
+        "label": "Metrics"
+      },
+      "logs": {
+        "label": "Logs"
+      },
+      "traces": {
+        "label": "Traces"
+      },
+      "incidents": {
+        "label": "Alerts & incidents"
+      },
+      "devices": {
+        "label": "Devices"
+      },
+      "topology": {
+        "label": "Topology"
+      },
+      "assistant": {
+        "label": "Assistant"
+      },
+      "workflows": {
+        "label": "Workflows"
+      },
+      "skills": {
+        "label": "Skills"
+      },
+      "mcp": {
+        "label": "MCP"
+      },
+      "knowledge": {
+        "label": "Knowledge base"
+      },
+      "docs": {
+        "label": "Doc search"
+      },
+      "tasks": {
+        "label": "Inspections"
+      },
+      "approvals": {
+        "label": "Approvals"
+      },
+      "settings": {
+        "label": "Settings"
+      }
+    }
+  },
+  "coming": "This page isn't built yet",
+  "userMenu": {
+    "label": "User menu",
+    "account": "Account settings",
+    "language": "Language"
+  },
+  "initialPasswordBanner": {
+    "text": "This account still uses its initial password",
+    "action": "Change password"
+  },
+  "duration": {
+    "underMinute": "Under a minute",
+    "minutes": "{{minutes}} min",
+    "hours": "{{hours}} h",
+    "hoursMinutes": "{{hours}} h {{minutes}} min",
+    "days": "{{days}} d",
+    "daysHours": "{{days}} d {{hours}} h"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "auth": {
+    "required": "请先登录",
+    "session_expired": "登录已过期，请重新登录",
+    "forbidden": "没有权限执行这个操作",
+    "missing_credentials": "请输入用户名和密码",
+    "invalid_credentials": "用户名或密码不正确",
+    "too_many_attempts": "尝试次数过多，请稍后再试",
+    "wrong_current_password": "当前密码不正确，请重新输入",
+    "password_too_short": "新密码太短，至少需要 6 个字符",
+    "password_too_long": "新密码太长，最多 72 个字节（一个汉字占 3 个字节）",
+    "password_unchanged": "新密码与当前密码相同，请换一个"
+  },
+  "request": {
+    "unsupported_media_type": "请求体必须是 JSON",
+    "invalid_json": "请求体不是合法的 JSON",
+    "method_not_allowed": "不支持的请求方法",
+    "failed": "请求失败（{{status}}）"
+  },
+  "api": {
+    "not_found": "接口不存在"
+  },
+  "server": {
+    "internal": "服务器内部错误"
+  },
+  "network": {
+    "unreachable": "连不上服务器，请检查网络后重试"
+  }
+}

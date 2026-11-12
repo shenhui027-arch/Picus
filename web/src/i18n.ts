@@ -1,0 +1,66 @@
+import i18n, { type BackendModule } from 'i18next';
+import LanguageDetector from 'i18next-browser-languagedetector';
+import { initReactI18next } from 'react-i18next';
+
+/** Each language is named in itself, so it stays readable to someone who cannot read the current one. */
+export const languages = [
+  { code: 'zh-CN', name: '简体中文' },
+  { code: 'zh-TW', name: '繁體中文' },
+  { code: 'en', name: 'English' },
+] as const;
+
+export type Language = (typeof languages)[number]['code'];
+
+const fallback: Language = 'zh-CN';
+
+/** Loads one namespace of one language on demand; Vite splits every locale file into its own chunk. */
+const backend: BackendModule = {
+  type: 'backend',
+  init() {},
+  read(language, namespace, callback) {
+    import(`./locales/${language}/${namespace}.json`).then(
+      module => callback(null, module.default),
+      error => callback(error, null),
+    );
+  },
+};
+
+/** Folds whatever the browser reports ("zh-HK", "zh-Hant-TW", "en-GB", ...) into a supported language. */
+function toSupported(detected: string): Language {
+  const code = detected.toLowerCase();
+  if (/^zh-(tw|hk|mo)\b/.test(code) || code.includes('hant')) return 'zh-TW';
+  if (code.startsWith('zh')) return 'zh-CN';
+  if (code.startsWith('en')) return 'en';
+  return fallback;
+}
+
+i18n.on('languageChanged', language => {
+  document.documentElement.lang = language;
+});
+
+i18n
+  .use(backend)
+  .use(LanguageDetector)
+  .use(initReactI18next)
+  .init({
+    supportedLngs: languages.map(language => language.code),
+    fallbackLng: fallback,
+    // "zh-CN" must not also pull in a bare "zh".
+    load: 'currentOnly',
+    ns: ['common', 'errors'],
+    defaultNS: 'common',
+    detection: {
+      order: ['localStorage', 'navigator'],
+      lookupLocalStorage: 'picus.lang',
+      caches: ['localStorage'],
+      convertDetectedLanguage: toSupported,
+    },
+    // React already escapes what it renders.
+    interpolation: { escapeValue: false },
+  })
+  .then(() => {
+    document.documentElement.lang = i18n.language;
+  });
+
+export { i18n };
+export default i18n;

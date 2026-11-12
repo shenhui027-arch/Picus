@@ -1,0 +1,29 @@
+{
+  "auth": {
+    "required": "請先登入",
+    "session_expired": "登入已過期，請重新登入",
+    "forbidden": "沒有權限執行這個操作",
+    "missing_credentials": "請輸入使用者名稱和密碼",
+    "invalid_credentials": "使用者名稱或密碼不正確",
+    "too_many_attempts": "嘗試次數過多，請稍後再試",
+    "wrong_current_password": "目前密碼不正確，請重新輸入",
+    "password_too_short": "新密碼太短，至少需要 6 個字元",
+    "password_too_long": "新密碼太長，最多 72 個位元組（一個漢字佔 3 個位元組）",
+    "password_unchanged": "新密碼與目前密碼相同，請換一個"
+  },
+  "request": {
+    "unsupported_media_type": "請求體必須是 JSON",
+    "invalid_json": "請求體不是合法的 JSON",
+    "method_not_allowed": "不支援的請求方法",
+    "failed": "請求失敗（{{status}}）"
+  },
+  "api": {
+    "not_found": "介面不存在"
+  },
+  "server": {
+    "internal": "伺服器內部錯誤"
+  },
+  "network": {
+    "unreachable": "連不上伺服器，請檢查網路後重試"
+  }
+}
