@@ -5,6 +5,7 @@ import { languages, type Language } from '../i18n';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui';
 import { navGroups, settingsItem, type NavItem } from './nav';
+import { PicusMark } from './PicusMark';
 
 function NavEntry({ item }: { item: NavItem }) {
   const { t } = useTranslation();
@@ -32,10 +33,7 @@ export function AppShell({ user }: { user: User }) {
     <div className="flex h-full">
       <nav aria-label={t('nav.label')} className="flex w-[232px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-panel-2 bg-sidebar px-3 py-3.5">
         <div className="flex items-center gap-2.5 px-2 pb-1 pt-1">
-          <svg aria-hidden width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="var(--color-accent-fg)" strokeWidth="1.8" strokeLinecap="round">
-            <circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="9" r="2.5" /><circle cx="9" cy="18" r="2.5" />
-            <path d="M8.3 7 15.6 8.4M7 8.3 8.4 15.6M16.4 11 10.8 16.4" />
-          </svg>
+          <PicusMark size={24} />
           <span className="text-base font-semibold text-white">Picus</span>
           {info.data && <span className="ml-auto font-mono text-[11px] text-dim">{info.data.version}</span>}
         </div>

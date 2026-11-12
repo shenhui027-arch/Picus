@@ -10,14 +10,14 @@ const buttonStyles = {
 };
 
 /** One solid `primary` button per screen; everything else is `secondary` or `ghost`. */
-export function Button({ variant = 'secondary', size = 'md', className, ...props }: ComponentProps<'button'> & { variant?: keyof typeof buttonStyles; size?: 'sm' | 'md' }) {
+export function Button({ variant = 'secondary', size = 'md', className, ...props }: ComponentProps<'button'> & { variant?: keyof typeof buttonStyles; size?: 'sm' | 'md' | 'lg' }) {
   return (
     <button
       type="button"
       {...props}
       className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg text-[13px] disabled:cursor-not-allowed disabled:opacity-60',
-        size === 'sm' ? 'h-7 px-2.5' : 'h-[34px] px-3',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg disabled:cursor-not-allowed disabled:opacity-60',
+        size === 'sm' ? 'h-7 px-2.5 text-[13px]' : size === 'lg' ? 'h-10 px-4 text-sm' : 'h-[34px] px-3 text-[13px]',
         buttonStyles[variant],
         className,
       )}

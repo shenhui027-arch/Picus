@@ -10,7 +10,7 @@ import { usePasswordPromptSkipped, useMe } from './lib/session';
 import { isBuilt, pages } from './app/pages';
 import { ComingPage } from './pages/ComingPage';
 import { PasswordPrompt } from './pages/account/PasswordPrompt';
-import { LoginPage } from './pages/LoginPage';
+import { LoginPage } from './pages/login/LoginPage';
 import { Toaster, TooltipProvider } from './ui';
 import './styles.css';
 

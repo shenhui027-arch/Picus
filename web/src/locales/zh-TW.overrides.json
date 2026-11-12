@@ -31,6 +31,7 @@
     "prompt.body": "這個帳號還在使用初始密碼，任何知道它的人都能登入。建議現在就改掉。",
     "account.info.title": "帳號資訊",
     "account.password.description": "修改後，這個帳號在其他瀏覽器和裝置上的登入會失效。",
-    "account.password.initialWarning": "這個帳號還在使用初始密碼"
+    "account.password.initialWarning": "這個帳號還在使用初始密碼",
+    "showcase.scenes.observe.body": "每個服務、每台裝置，都在同一條時間線上"
   }
 }

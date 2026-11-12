@@ -1,13 +1,14 @@
 import { useId, type ComponentProps, type ReactNode } from 'react';
 import { cx } from './cx';
 
-/** The single-line text field. Mark a failed value with `aria-invalid` (Field does this when it has an error). */
-export function Input({ className, ...props }: ComponentProps<'input'>) {
+/** The single-line text field; `lg` is for the sign-in pages, where the form stands alone. Mark a failed value with `aria-invalid` (Field does this when it has an error). */
+export function Input({ className, size = 'md', ...props }: Omit<ComponentProps<'input'>, 'size'> & { size?: 'md' | 'lg' }) {
   return (
     <input
       {...props}
       className={cx(
-        'h-8 w-full rounded-lg border border-line-strong bg-bg px-2.5 text-[13px] text-fg placeholder:text-dim hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad',
+        'w-full rounded-lg border border-line-strong bg-bg text-fg placeholder:text-dim hover:border-dim focus-visible:border-accent-fg disabled:cursor-not-allowed disabled:opacity-60 aria-invalid:border-bad',
+        size === 'lg' ? 'h-10 px-3 text-sm' : 'h-8 px-2.5 text-[13px]',
         className,
       )}
     />
