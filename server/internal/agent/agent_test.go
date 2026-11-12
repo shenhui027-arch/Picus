@@ -728,6 +728,15 @@ func reportTool(checked *[][]Step) *FinalTool {
 }
 
 func TestFinalTool(t *testing.T) {
+	// wrapUp checks that a wrap-up turn offers the final tool alone and requires it.
+	wrapUp := func(next turn) turn {
+		return func(req llm.Request) (llm.Response, error) {
+			if names := toolNames(req.Tools); len(names) != 1 || names[0] != "submit_report" || req.ToolChoice != "submit_report" {
+				return llm.Response{}, fmt.Errorf("wrap-up turn offered %v with tool choice %q", names, req.ToolChoice)
+			}
+			return next(req)
+		}
+	}
 	for _, tc := range []struct {
 		name         string
 		turns        []turn
@@ -769,16 +778,37 @@ func TestFinalTool(t *testing.T) {
 			name: "forced in the wrap-up turn",
 			turns: []turn{
 				use("", call("query_promql", `{}`)),
-				func(req llm.Request) (llm.Response, error) {
-					if names := toolNames(req.Tools); len(names) != 2 || req.ToolChoice != "submit_report" {
-						return llm.Response{}, fmt.Errorf("wrap-up turn offered %v with tool choice %q", names, req.ToolChoice)
-					}
-					return use("", call("submit_report", `{"root_cause":"未确认","evidence":["E1"]}`))(req)
-				},
+				wrapUp(use("", call("submit_report", `{"root_cause":"未确认","evidence":["E1"]}`))),
 			},
 			limits: Limits{MaxSteps: 1},
 			status: StatusLimit, stop: StopMaxSteps,
 			final: `{"root_cause":"未确认","evidence":["E1"]}`,
+		},
+		{
+			name: "a second wrap-up turn after a plain answer",
+			turns: []turn{
+				use("", call("query_promql", `{}`)),
+				wrapUp(say("磁盘满了。")),
+				wrapUp(func(req llm.Request) (llm.Response, error) {
+					if last := req.Messages[len(req.Messages)-1]; last.Role != llm.RoleUser || !strings.Contains(last.Text, "submit_report") {
+						return llm.Response{}, fmt.Errorf("no reminder before the second wrap-up turn: %+v", last)
+					}
+					return use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`))(req)
+				}),
+			},
+			limits: Limits{MaxSteps: 1},
+			status: StatusLimit, stop: StopMaxSteps,
+			final: `{"root_cause":"磁盘满","evidence":["E1"]}`,
+		},
+		{
+			name: "no report after two wrap-up turns",
+			turns: []turn{
+				use("", call("query_promql", `{}`)),
+				wrapUp(say("磁盘满了。")),
+				wrapUp(say("就是磁盘满了。")),
+			},
+			limits: Limits{MaxSteps: 1},
+			status: StatusLimit, stop: StopMaxSteps,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
