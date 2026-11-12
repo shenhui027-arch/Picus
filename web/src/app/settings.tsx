@@ -3,6 +3,7 @@ import { lazy, type ComponentType, type LazyExoticComponent } from 'react';
 export interface SettingsSection {
   /** Path segment under /settings, e.g. "edge" for /settings/edge. */
   path: string;
+  /** A translation key such as 'settings:sections.about'; modules not yet translated still pass a literal, which is shown as is. */
   label: string;
   component: LazyExoticComponent<ComponentType>;
 }
@@ -12,9 +13,10 @@ export interface SettingsSection {
  * own section (data sources, models, Edge enrollment, notification channels, users, ...).
  */
 export const settingsSections: SettingsSection[] = [
+  { path: 'account', label: 'settings:sections.account', component: lazy(() => import('../pages/account/AccountSection').then(module => ({ default: module.AccountSection }))) },
   { path: 'models', label: '模型', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
   { path: 'edge', label: 'Edge 代理', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
-  { path: 'discovery', label: '网络发现', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
-  { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
+  { path: 'discovery', label: 'topology:discovery.section', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
+  { path: 'about', label: 'settings:sections.about', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
   { path: 'channels', label: '通知渠道', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
 ];

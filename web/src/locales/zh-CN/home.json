@@ -1,0 +1,44 @@
+{
+  "title": "首页",
+  "loadFailed": "读取失败",
+  "tiles": {
+    "incidents": "进行中的事件",
+    "devices": "设备在线",
+    "components": "平台组件正常"
+  },
+  "notes": {
+    "urgent": "{{count}} 个 P1",
+    "offline": "{{count}} 台离线",
+    "down": "{{count}} 个不可用"
+  },
+  "activeIncidents": "进行中的事件",
+  "allIncidents": "全部事件",
+  "unassigned": "未认领",
+  "attention": "需要关注的设备",
+  "allDevices": "全部设备",
+  "components": {
+    "title": "平台组件",
+    "status": {
+      "ok": "正常",
+      "down": "不可用",
+      "not_configured": "未配置"
+    },
+    "role": {
+      "PostgreSQL": "业务数据",
+      "Prometheus": "指标",
+      "Loki": "日志",
+      "Tempo": "调用链",
+      "Alertmanager": "告警",
+      "Grafana": "仪表盘"
+    },
+    "detail": {
+      "connected": "连接正常",
+      "unreachable": "连不上数据库",
+      "not_configured": "没有配置地址",
+      "bad_url": "地址不合法",
+      "no_response": "没有响应",
+      "bad_status": "返回 {{value}}，可能还在启动",
+      "ready": "响应 {{value}} 毫秒"
+    }
+  }
+}

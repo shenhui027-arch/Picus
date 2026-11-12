@@ -14,6 +14,8 @@
   --color-accent: #6d4aff;
   --color-accent-fg: #a78bfa;
   --color-accent-soft: #1e1936;
+  /* The crest of the Picus mark, and what Picus itself draws in the sign-in showcase. */
+  --color-brand: #8b6cff;
   --color-ok: #4ade80;
   --color-warn: #fbbf24;
   --color-bad: #f87171;
@@ -30,6 +32,9 @@
   --color-ok-line: #14532d;
   /* Background of a warning notice and of the warn status pill. */
   --color-warn-soft: #2a1f0a;
+  /* Text and background of the info status pill. */
+  --color-info: #60a5fa;
+  --color-info-soft: #0f1f33;
   /* Background of the selected table row. */
   --color-selected: #171327;
   /* Background and text of command / code blocks. */
@@ -38,6 +43,9 @@
   /* Background of a search hit highlighted in a title, snippet or document body. */
   --color-mark: #3b2f73;
   --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', 'Noto Sans CJK SC', sans-serif;
+  /* Motion curves; with the three durations below they are the only timings the console uses. */
+  --ease-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
   --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
 }
 
@@ -80,6 +88,25 @@
   --color-topo-edge: #4b4b5a;
 }
 
+:root {
+  /* Motion durations: hover and press, things opening, a page or a large surface arriving. */
+  --motion-fast: 130ms;
+  --motion-base: 200ms;
+  --motion-slow: 320ms;
+}
+
+/* With "reduce motion" on, nothing travels or fades: every transition and animation lands at once. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+
+/* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
+@utility motion-fast { transition-duration: var(--motion-fast); transition-timing-function: var(--ease-smooth); }
+@utility motion-base { transition-duration: var(--motion-base); transition-timing-function: var(--ease-smooth); }
+@utility motion-slow { transition-duration: var(--motion-slow); transition-timing-function: var(--ease-smooth); }
+
 html,
 body,
 #root {
@@ -99,3 +126,221 @@ body {
   outline: 2px solid var(--color-accent-fg);
   outline-offset: 2px;
 }
+
+/* Shared components (web/src/ui) */
+
+/* Floating layers fade in with a slight shift; the state attributes come from Radix, which keeps the
+   element mounted until the exit animation ends. */
+@keyframes ui-fade-in { from { opacity: 0; } }
+@keyframes ui-fade-out { to { opacity: 0; } }
+@keyframes ui-pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+@keyframes ui-pop-in-up { from { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
+@keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
+
+.ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
+.ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
+.ui-pop[data-state='open'],
+.ui-pop[data-state='delayed-open'],
+.ui-pop[data-state='instant-open'] { animation: ui-pop-in var(--motion-base) var(--ease-smooth); }
+.ui-pop[data-side='top'][data-state='open'],
+.ui-pop[data-side='top'][data-state='delayed-open'],
+.ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
+.ui-pop[data-state='closed'] { animation: ui-pop-out var(--motion-fast) ease-in; }
+
+.ui-toast[data-state='open'] { animation: ui-toast-in var(--motion-base) var(--ease-smooth); }
+.ui-toast[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
+.ui-toast[data-swipe='move'] { transform: translateX(var(--radix-toast-swipe-move-x)); }
+.ui-toast[data-swipe='cancel'] { transform: translateX(0); transition: transform var(--motion-fast) var(--ease-smooth); }
+.ui-toast[data-swipe='end'] { transform: translateX(var(--radix-toast-swipe-end-x)); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-overlay,
+  .ui-pop,
+  .ui-toast { animation: none !important; transition: none !important; }
+}
+
+/* A page arriving (a route change, or lazy content replacing its placeholder), the console arriving
+   after sign-in, a message appearing in a form, a form refusing what was entered, and content
+   that is still loading. Pages get `page-enter` from the shell; the rest are opt-in classes. */
+@keyframes page-enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes shell-enter { from { opacity: 0; } }
+@keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
+@keyframes ui-skeleton { 50% { opacity: 0.45; } }
+.ui-skeleton { background: var(--color-panel-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) both; }
+  .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
+  .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) both; }
+  .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
+  .ui-skeleton { animation: ui-skeleton calc(var(--motion-slow) * 4.5) ease-in-out infinite; }
+}
+
+/* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
+.ui-item:focus-visible { outline: none; }
+
+/* Sign-in pages (web/src/pages/login): a card floating over a quiet backdrop. */
+
+.auth-backdrop {
+  /* A faint dot grid, so the card has something to float over. */
+  background-color: var(--color-bg);
+  background-image: radial-gradient(circle at 1px 1px, var(--color-panel-2) 1px, transparent 0);
+  background-size: 28px 28px;
+}
+/* The card settles into place once, when the page opens. */
+@keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
+@media (prefers-reduced-motion: no-preference) {
+  .auth-card { animation: auth-rise calc(var(--motion-slow) * 1.75) var(--ease-smooth) both; }
+}
+.auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px color-mix(in srgb, var(--color-code-bg) 85%, transparent), 0 0 160px -40px color-mix(in srgb, var(--color-accent) 28%, transparent); }
+
+/* Sign-in showcase (web/src/pages/login/Showcase.tsx): what the product does, drawn. */
+
+.showcase {
+  /* The panel and its paper-cut shapes; these colors are used nowhere else. */
+  --sc-base: #5b3aee;
+  --sc-deep: #1d1147;
+  --sc-tint: #b9a6ff;
+  --sc-warm: #ff7a3d;
+  --sc-sun: #ffc233;
+  --sc-cool: #35d0c0;
+  --sc-paper: #f4f1ff;
+  /* Inside the window: quieter than the lines of the console itself, so the bright things are what Picus draws. */
+  --sc-link: #262631;
+  --sc-estate: #3c3c4b;
+  --sc-skeleton: #2a2a35;
+  --sc-rule: #1a1a21;
+  --sc-net: #3a4a66;
+  --sc-call: #4a3f86;
+  --sc-runs: #2e2e3a;
+  --sc-span: #2f2f3b;
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 36px 40px 30px;
+  background: var(--sc-base);
+}
+/* On a narrow window the card is only the form (the breakpoint matches AuthLayout). */
+@media (max-width: 899px) {
+  .showcase { display: none; }
+}
+.sc-shapes { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sc-deep { fill: var(--sc-deep); }
+.sc-tint { fill: var(--sc-tint); }
+.sc-warm { fill: var(--sc-warm); }
+.sc-sun { fill: var(--sc-sun); }
+.sc-cool { fill: var(--sc-cool); }
+.sc-paper { fill: var(--sc-paper); }
+.sc-claw { fill: none; stroke: var(--sc-warm); stroke-width: 5; stroke-linecap: round; }
+.sc-barring { fill: none; stroke: var(--sc-paper); stroke-width: 2.5; stroke-linecap: round; }
+
+.sc-stage { position: relative; display: flex; min-height: 0; flex: 1; align-items: center; justify-content: flex-end; container-type: size; }
+/* As wide as the stage allows after leaving room for the bird, or as tall as it allows, whichever is smaller. */
+.sc-window {
+  position: relative;
+  width: min(calc(100cqw - 116px), calc((100cqh - 31px) * 720 / 470));
+  border-radius: 12px;
+  background: var(--color-bg);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--sc-paper) 10%, transparent), 0 30px 60px -16px color-mix(in srgb, var(--sc-deep) 70%, transparent);
+}
+.sc-chrome { display: flex; height: 30px; align-items: center; gap: 6px; border-bottom: 1px solid var(--color-panel-2); padding: 0 12px; }
+.sc-chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--color-line-strong); }
+.sc-screen { position: relative; overflow: hidden; border-radius: 0 0 12px 12px; aspect-ratio: 720 / 470; }
+.sc-scene { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; transition: opacity var(--motion-slow) ease; }
+.sc-scene.sc-on { opacity: 1; }
+/* The woodpecker clings to the left edge of the window; the tip of its beak sits on the frame. */
+.sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
+.sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
+
+.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity var(--motion-slow) ease, transform var(--motion-slow) var(--ease-smooth); }
+.sc-saying.sc-on { opacity: 1; transform: none; }
+/* The active turn is a longer pill whose fill grows over the time the scene stays (a transform, not a width). */
+.sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--sc-paper) 36%, transparent); }
+.sc-turn::before { content: ""; position: absolute; inset: -8px -4px; }
+.sc-turn.sc-on { width: 30px; }
+.sc-turn.sc-on { overflow: hidden; }
+.sc-turn.sc-on::after { content: ""; display: block; width: 100%; height: 100%; background: var(--sc-paper); transform-origin: left; }
+.sc-turn:focus-visible { outline-color: var(--sc-paper); }
+
+/* The drawing vocabulary of the scenes. */
+.sc-card { fill: var(--color-panel); stroke: var(--color-line-strong); }
+.sc-tab { fill: var(--color-panel-2); }
+.sc-skeleton { fill: var(--sc-skeleton); }
+.sc-mono { font: 14px var(--font-mono); fill: var(--color-fg); }
+.sc-quiet { fill: var(--color-muted); }
+.sc-slash { fill: var(--color-dim); }
+.sc-caption { font: 600 13px var(--font-sans); fill: var(--color-accent-fg); }
+.sc-label { font: 13px var(--font-sans); fill: var(--color-dim); }
+.sc-tab-text { fill: var(--color-muted); }
+.sc-rule { fill: none; stroke: var(--sc-rule); }
+.sc-axis { fill: none; stroke: var(--color-line); }
+.sc-link { fill: none; stroke: var(--sc-link); }
+.sc-dot { fill: var(--sc-estate); }
+.sc-lead { fill: none; stroke: var(--color-line-strong); }
+.sc-lead-bad { fill: none; stroke: var(--color-bad-line); }
+.sc-trail { fill: none; stroke: url(#sc-ink); stroke-width: 2; stroke-linecap: round; }
+.sc-stop-bad { stop-color: var(--color-bad); }
+.sc-stop-brand { stop-color: var(--color-brand); }
+.sc-stop-info { stop-color: var(--color-info); }
+.sc-hole { fill: var(--color-bg); stroke: var(--color-brand); stroke-width: 1.5; }
+.sc-core { fill: var(--color-brand); }
+.sc-origin .sc-hole { stroke: var(--color-bad); }
+.sc-origin .sc-core { fill: var(--color-bad); }
+.sc-ring { fill: none; stroke: var(--color-brand); stroke-width: 1.5; }
+.sc-far { opacity: 0.3; }
+.sc-bad { fill: var(--color-bad); }
+.sc-ok { fill: var(--color-ok); }
+.sc-warn { fill: var(--color-warn); }
+.sc-bad-line { fill: none; stroke: var(--color-bad); stroke-width: 1.5; }
+.sc-tick { fill: none; stroke: var(--color-ok); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sc-pill-bad { fill: var(--color-bad-soft); }
+.sc-pill-bad-text { font: 600 12.5px var(--font-sans); fill: var(--color-bad-text); }
+.sc-pill-warn { fill: var(--color-warn-soft); }
+.sc-pill-warn-text { font: 600 12.5px var(--font-sans); fill: var(--color-warn); }
+.sc-net { fill: none; stroke: var(--sc-net); stroke-width: 1.25; stroke-dasharray: 3 4; }
+.sc-net.sc-solid { stroke-dasharray: none; }
+.sc-call { fill: none; stroke: var(--sc-call); stroke-width: 1.25; }
+.sc-runs { fill: none; stroke: var(--sc-runs); }
+.sc-node { fill: var(--color-panel); stroke: var(--color-line-strong); stroke-width: 1.25; }
+.sc-glyph { fill: none; stroke: var(--color-dim); stroke-width: 1.25; stroke-linecap: round; }
+.sc-failed { fill: var(--color-bad-soft); stroke: var(--color-bad); }
+.sc-failed-glyph { stroke: var(--color-bad); }
+.sc-reached { stroke: var(--color-warn); }
+.sc-reach { fill: none; stroke: var(--color-warn); stroke-width: 1.5; }
+.sc-scan { fill: none; stroke: var(--color-brand); opacity: 0; }
+.sc-series-info { fill: none; stroke: var(--color-info); stroke-width: 1.75; stroke-linejoin: round; }
+.sc-series-brand { fill: none; stroke: var(--color-brand); stroke-width: 1.75; stroke-linejoin: round; }
+.sc-cursor { fill: none; stroke: var(--color-bad); stroke-dasharray: 2 3; }
+.sc-span { fill: var(--sc-span); }
+.sc-span-slow { fill: var(--color-brand); }
+.sc-span-bad { fill: var(--color-bad); }
+.sc-log-hot { fill: var(--color-bad-soft); }
+.sc-log-hot-text { fill: var(--color-bad-line); }
+
+/* Motion: a scene plays its sequence once when it comes on, and the woodpecker pecks it in. Nothing loops. */
+@media (prefers-reduced-motion: no-preference) {
+  .sc-on .sc-in { animation: sc-in var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop var(--motion-slow) var(--ease-spring) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-draw { stroke-dasharray: 1; animation: sc-draw var(--d, var(--motion-slow)) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-grow { transform-box: fill-box; transform-origin: left center; animation: sc-grow var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-lock { transform-box: fill-box; transform-origin: center; animation: sc-lock var(--motion-slow) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-lock.sc-far { animation-name: sc-lock-far; }
+  .sc-on .sc-scan { animation: sc-scan calc(var(--motion-slow) * 5) ease-in-out both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-slide { animation: sc-slide calc(var(--motion-slow) * 3) var(--ease-smooth) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-bird-head { animation: sc-peck calc(var(--motion-slow) * 3) ease-in-out both; }
+  .sc-turn.sc-on::after { animation: sc-dwell var(--dwell) linear both; }
+  .sc-turn.sc-held::after { animation: none; }
+}
+@keyframes sc-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes sc-pop { from { opacity: 0; transform: scale(0.3); } }
+@keyframes sc-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+@keyframes sc-grow { from { transform: scaleX(0); } }
+@keyframes sc-lock { from { opacity: 0; transform: scale(1.9); } }
+@keyframes sc-lock-far { from { opacity: 0; transform: scale(1.5); } to { opacity: 0.3; } }
+@keyframes sc-scan { 0% { opacity: 0; transform: translateY(0); } 12% { opacity: 0.7; } 88% { opacity: 0.7; } 100% { opacity: 0; transform: translateY(330px); } }
+@keyframes sc-slide { from { opacity: 0; transform: translateX(-250px); } 30% { opacity: 1; } }
+@keyframes sc-peck { 0%, 30%, 60%, 100% { transform: rotate(0deg); } 16%, 46% { transform: rotate(-17deg); } }
+@keyframes sc-dwell { from { transform: scaleX(0); } }

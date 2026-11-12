@@ -1,0 +1,44 @@
+{
+  "title": "Home",
+  "loadFailed": "Couldn't load",
+  "tiles": {
+    "incidents": "Active incidents",
+    "devices": "Devices online",
+    "components": "Components healthy"
+  },
+  "notes": {
+    "urgent": "{{count}} P1",
+    "offline": "{{count}} offline",
+    "down": "{{count}} down"
+  },
+  "activeIncidents": "Active incidents",
+  "allIncidents": "All incidents",
+  "unassigned": "Unassigned",
+  "attention": "Devices needing attention",
+  "allDevices": "All devices",
+  "components": {
+    "title": "Platform components",
+    "status": {
+      "ok": "Healthy",
+      "down": "Down",
+      "not_configured": "Not configured"
+    },
+    "role": {
+      "PostgreSQL": "Application data",
+      "Prometheus": "Metrics",
+      "Loki": "Logs",
+      "Tempo": "Traces",
+      "Alertmanager": "Alerting",
+      "Grafana": "Dashboards"
+    },
+    "detail": {
+      "connected": "Connected",
+      "unreachable": "Can't connect to the database",
+      "not_configured": "No address configured",
+      "bad_url": "Invalid address",
+      "no_response": "No response",
+      "bad_status": "Returned {{value}}; it may still be starting",
+      "ready": "Responded in {{value}} ms"
+    }
+  }
+}

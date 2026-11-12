@@ -1,0 +1,12 @@
+{
+  "pagination": {
+    "label": "Pagination",
+    "range": "{{from, number}}–{{to, number}} of {{total, number}}",
+    "empty": "0 results",
+    "previous": "Previous",
+    "next": "Next"
+  },
+  "dialog": { "close": "Close" },
+  "toast": { "close": "Dismiss", "label": "Notifications ({hotkey})" },
+  "select": { "placeholder": "Select…" }
+}

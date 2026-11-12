@@ -1,0 +1,90 @@
+{
+  "loading": "正在載入",
+  "logout": "登出",
+  "roles": {
+    "admin": "管理員",
+    "operator": "維運",
+    "viewer": "唯讀"
+  },
+  "nav": {
+    "label": "主導航",
+    "groups": {
+      "observability": "可觀測",
+      "resources": "資源",
+      "agents": "智慧體",
+      "knowledge": "知識",
+      "daily": "日常"
+    },
+    "items": {
+      "home": {
+        "label": "首頁"
+      },
+      "services": {
+        "label": "服務監控"
+      },
+      "metrics": {
+        "label": "指標"
+      },
+      "logs": {
+        "label": "日誌"
+      },
+      "traces": {
+        "label": "呼叫鏈"
+      },
+      "incidents": {
+        "label": "告警與事件"
+      },
+      "devices": {
+        "label": "全部裝置"
+      },
+      "topology": {
+        "label": "拓撲"
+      },
+      "assistant": {
+        "label": "AI 助手"
+      },
+      "workflows": {
+        "label": "工作流"
+      },
+      "skills": {
+        "label": "技能"
+      },
+      "mcp": {
+        "label": "MCP"
+      },
+      "knowledge": {
+        "label": "知識庫"
+      },
+      "docs": {
+        "label": "文件檢索"
+      },
+      "tasks": {
+        "label": "巡檢任務"
+      },
+      "approvals": {
+        "label": "審批"
+      },
+      "settings": {
+        "label": "設定"
+      }
+    }
+  },
+  "coming": "這個頁面還沒有實現",
+  "userMenu": {
+    "label": "使用者選單",
+    "account": "帳號設定",
+    "language": "語言"
+  },
+  "initialPasswordBanner": {
+    "text": "這個帳號還在使用初始密碼",
+    "action": "修改密碼"
+  },
+  "duration": {
+    "underMinute": "不到 1 分鐘",
+    "minutes": "{{minutes}} 分鐘",
+    "hours": "{{hours}} 小時",
+    "hoursMinutes": "{{hours}} 小時 {{minutes}} 分",
+    "days": "{{days}} 天",
+    "daysHours": "{{days}} 天 {{hours}} 小時"
+  }
+}
