@@ -458,6 +458,23 @@ func tone(v, warn, bad float64) string {
 	return "neutral"
 }
 
+func newImpactCounts() map[string]int {
+	return map[string]int{"service": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
+}
+
+// impactBucket is the figure an affected node of kind is counted under; "" for none.
+func impactBucket(kind string) string {
+	switch kind {
+	case "service", "application", "host":
+		return kind
+	case "middleware", "external":
+		return "middleware"
+	case "container", "network_device":
+		return "host"
+	}
+	return ""
+}
+
 func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	id, ok := pathID(w, r)
 	if !ok {
@@ -476,7 +493,7 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 		Stale     bool     `json:"stale"`
 		Redundant bool     `json:"redundant"`
 	}
-	counts := map[string]int{"service": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
+	counts := newImpactCounts()
 	items := []itemView{}
 	edgeIDs := []string{}
 	seenEdge := map[string]bool{}
@@ -487,13 +504,8 @@ func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.Us
 			names = append(names, g.nodes[p].row.Name)
 		}
 		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
-		switch n.kind() {
-		case "service", "application", "host":
-			counts[n.kind()]++
-		case "middleware", "external":
-			counts["middleware"]++
-		case "container", "network_device":
-			counts["host"]++
+		if bucket := impactBucket(n.kind()); bucket != "" {
+			counts[bucket]++
 		}
 		counts["total"]++
 		for _, e := range item.edges {

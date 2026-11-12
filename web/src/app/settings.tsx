@@ -12,6 +12,7 @@ export interface SettingsSection {
  * own section (data sources, models, Edge enrollment, notification channels, users, ...).
  */
 export const settingsSections: SettingsSection[] = [
+  { path: 'models', label: '模型', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
   { path: 'edge', label: 'Edge 代理', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
   { path: 'discovery', label: '网络发现', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
   { path: 'about', label: '关于', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },

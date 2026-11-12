@@ -1,0 +1,121 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"unicode/utf8"
+)
+
+// Error is a failure answered by the provider. It carries the status and the provider's own
+// message, never the request, so a key cannot leak through it.
+type Error struct {
+	Status int
+	Detail string // the provider's message, shortened
+}
+
+func (e *Error) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("model provider answered %d", e.Status)
+	}
+	return fmt.Sprintf("model provider answered %d: %s", e.Status, e.Detail)
+}
+
+// errTruncated means the stream ended before the model said it was done.
+var errTruncated = errors.New("model stream ended early")
+
+const maxDetail = 300
+
+// apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through.
+func apiError(status int, raw string, err error) error {
+	if status == 0 {
+		return err
+	}
+	return &Error{Status: status, Detail: providerMessage(raw)}
+}
+
+// providerMessage digs the human message out of the usual {"error":{"message":...}} bodies.
+func providerMessage(raw string) string {
+	var body struct {
+		Error json.RawMessage `json:"error"`
+		Msg   string          `json:"message"`
+	}
+	msg := strings.TrimSpace(raw)
+	if json.Unmarshal([]byte(raw), &body) == nil {
+		var obj struct {
+			Message string `json:"message"`
+		}
+		var text string
+		switch {
+		case json.Unmarshal(body.Error, &obj) == nil && obj.Message != "":
+			msg = obj.Message
+		case json.Unmarshal(body.Error, &text) == nil && text != "":
+			msg = text
+		case body.Msg != "":
+			msg = body.Msg
+		}
+	}
+	if utf8.RuneCountInString(msg) > maxDetail {
+		msg = string([]rune(msg)[:maxDetail]) + "…"
+	}
+	return msg
+}
+
+// Describe explains a model failure to a person, in Chinese, with the likely cause. It is meant for
+// the screen; the full error stays in the logs.
+func Describe(err error) string {
+	var apiErr *Error
+	var netErr net.Error
+	switch {
+	case err == nil:
+		return ""
+	case errors.Is(err, ErrNoModel):
+		return "还没有可用的模型，请先在 设置 > 模型 里添加并设为默认"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "模型响应超时，请稍后重试，或换一个更快的模型"
+	case errors.Is(err, context.Canceled):
+		return "已取消"
+	case errors.As(err, &apiErr):
+		return describeStatus(apiErr)
+	case errors.Is(err, errTruncated):
+		return "模型的响应中途断开，请重试"
+	case errors.Is(err, errTooLarge):
+		return "模型的回答超过了大小上限，已中止"
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return "连接模型服务超时，请检查地址和网络"
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
+		return "连不上模型服务，请检查地址、网络和代理设置"
+	}
+	return "调用模型失败，请稍后重试"
+}
+
+func describeStatus(e *Error) string {
+	var reason string
+	switch {
+	case e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden:
+		reason = fmt.Sprintf("密钥被拒绝（%d），请检查 API 密钥是否正确、是否有权限", e.Status)
+	case e.Status == http.StatusNotFound:
+		reason = "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
+	case e.Status == http.StatusTooManyRequests:
+		reason = "对方限流或额度用尽（429），请稍后重试或检查账户额度"
+	case e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity:
+		reason = fmt.Sprintf("对方拒绝了请求（%d），请检查模型名与参数是否被这个服务支持", e.Status)
+	case e.Status >= 500:
+		reason = fmt.Sprintf("模型服务出错（%d），请稍后重试", e.Status)
+	case e.Status >= 300 && e.Status < 400:
+		reason = fmt.Sprintf("接口地址发生了重定向（%d），出于安全不会跟随，请填写最终地址", e.Status)
+	default:
+		reason = fmt.Sprintf("模型服务返回了 %d", e.Status)
+	}
+	if e.Detail != "" {
+		reason += "：" + e.Detail
+	}
+	return reason
+}

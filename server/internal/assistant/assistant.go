@@ -1,0 +1,60 @@
+// Package assistant is the chat page of the console: conversations and messages per user, and the
+// streaming endpoint that turns one user message into one agent run.
+package assistant
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/agent"
+	"picus/internal/httpapi"
+	"picus/internal/llm"
+)
+
+// Models is the part of llm.Service this package uses; tests pass a fake.
+type Models interface {
+	Client(ctx context.Context, id int64) (llm.Client, llm.Model, error)
+	Default(ctx context.Context, purpose string) (llm.Client, llm.Model, error)
+}
+
+// Runner is the part of agent.Engine this package uses.
+type Runner interface {
+	Run(ctx context.Context, req agent.Request) (agent.Result, error)
+	Summaries(ctx context.Context, runIDs []int64) ([]agent.Step, error)
+	Step(ctx context.Context, id int64) (agent.Step, error)
+	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
+}
+
+// Module serves /api/v1/assistant.
+type Module struct {
+	pool    *pgxpool.Pool
+	models  Models
+	runner  Runner
+	toolbox agent.Toolbox
+	log     *slog.Logger
+	replies replies // replies being generated, for the concurrency limits
+
+	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
+	pingEvery time.Duration
+}
+
+var _ httpapi.Module = (*Module)(nil)
+
+func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, log *slog.Logger) *Module {
+	return &Module{pool: pool, models: models, runner: runner, toolbox: toolbox, log: log, pingEvery: 15 * time.Second}
+}
+
+// Register adds the routes; everything is open to every signed-in user and scoped to their own data.
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("GET /api/v1/assistant/conversations", "viewer", m.list)
+	r.Handle("POST /api/v1/assistant/conversations", "viewer", m.create)
+	r.Handle("GET /api/v1/assistant/conversations/{id}", "viewer", m.detail)
+	r.Handle("PATCH /api/v1/assistant/conversations/{id}", "viewer", m.rename)
+	r.Handle("DELETE /api/v1/assistant/conversations/{id}", "viewer", m.remove)
+	r.Handle("POST /api/v1/assistant/conversations/{id}/messages", "viewer", m.send)
+	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
+	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
+}

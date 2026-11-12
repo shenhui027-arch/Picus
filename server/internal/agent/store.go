@@ -1,0 +1,197 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+)
+
+// Execer is what a connection pool and a transaction have in common, so runs can be deleted in
+// the transaction that deletes whatever owns them.
+type Execer = auth.Execer
+
+// writeTimeout bounds one write of the run record. Writes are detached from the context of the
+// caller: a run that is cancelled must still record how it ended.
+const writeTimeout = 5 * time.Second
+
+func detached(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+}
+
+// clean makes text storable in PostgreSQL, which rejects NUL and invalid UTF-8 in TEXT.
+func clean(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
+}
+
+func argsParam(raw json.RawMessage) any {
+	if raw == nil {
+		return nil
+	}
+	return clean(string(raw))
+}
+
+func (e *Engine) insertRun(ctx context.Context, req Request, started time.Time) (int64, error) {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	var userID *int64
+	if req.User.ID != 0 {
+		userID = &req.User.ID
+	}
+	var id int64
+	err := e.pool.QueryRow(ctx,
+		`INSERT INTO agent_runs (kind, user_id, username, model_name, status, started_at)
+		 VALUES ($1, $2, $3, $4, 'running', $5) RETURNING id`,
+		req.Kind, userID, clean(req.User.Username), clean(req.ModelName), started).Scan(&id)
+	if err != nil {
+		return 0, fmt.Errorf("create agent run: %w", err)
+	}
+	return id, nil
+}
+
+func (e *Engine) finishRun(ctx context.Context, res Result, ended time.Time) error {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	_, err := e.pool.Exec(ctx,
+		`UPDATE agent_runs SET status = $2, stop_reason = $3, error = $4, steps = $5, tool_calls = $6,
+		        input_tokens = $7, output_tokens = $8, ended_at = $9
+		  WHERE id = $1`,
+		res.RunID, res.Status, res.StopReason, clean(res.Error), res.Steps, res.ToolCalls,
+		res.Usage.InputTokens, res.Usage.OutputTokens, ended)
+	if err != nil {
+		return fmt.Errorf("finish agent run: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) insertStep(ctx context.Context, s *Step) error {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	err := e.pool.QueryRow(ctx,
+		`INSERT INTO agent_steps (run_id, seq, parent_step_id, kind, name, arguments, text, summary, result,
+		                          truncated, status, error, ref, started_at, duration_ms)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id`,
+		s.RunID, s.Seq, s.ParentStepID, s.Kind, clean(s.Name), argsParam(s.Arguments), clean(s.Text), clean(s.Summary),
+		clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.StartedAt, s.DurationMS).Scan(&s.ID)
+	if err != nil {
+		return fmt.Errorf("record agent step: %w", err)
+	}
+	return nil
+}
+
+func (e *Engine) updateStep(ctx context.Context, s Step) error {
+	ctx, cancel := detached(ctx)
+	defer cancel()
+	_, err := e.pool.Exec(ctx,
+		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
+		        ref = $8, duration_ms = $9
+		  WHERE id = $1`,
+		s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS)
+	if err != nil {
+		return fmt.Errorf("update agent step: %w", err)
+	}
+	return nil
+}
+
+// MarkInterrupted closes the record of runs that were still going when the server last stopped:
+// nothing is running them any more, and left as "running" they would look alive for ever. Call
+// it once at startup, before any run begins.
+func (e *Engine) MarkInterrupted(ctx context.Context) error {
+	const reason = "服务重启时这次运行还没有结束，已中断。已取得的步骤保留。"
+	if _, err := e.pool.Exec(ctx,
+		`UPDATE agent_steps SET status = 'error', error = $1
+		  WHERE status = 'running' AND run_id IN (SELECT id FROM agent_runs WHERE status = 'running')`, reason); err != nil {
+		return fmt.Errorf("close interrupted agent steps: %w", err)
+	}
+	if _, err := e.pool.Exec(ctx,
+		`UPDATE agent_runs SET status = 'failed', stop_reason = $1, error = $2, ended_at = now() WHERE status = 'running'`,
+		StopInterrupted, reason); err != nil {
+		return fmt.Errorf("close interrupted agent runs: %w", err)
+	}
+	return nil
+}
+
+// Steps returns the recorded steps of a run in the order they happened, those of the specialists
+// included (their ParentStepID points at the delegate step they ran under).
+func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
+	rows, err := e.pool.Query(ctx,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
+		        status, error, ref, started_at, duration_ms
+		   FROM agent_steps WHERE run_id = $1 ORDER BY seq`, runID)
+	if err != nil {
+		return nil, fmt.Errorf("list agent steps: %w", err)
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Step, error) {
+		return scanStep(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list agent steps: %w", err)
+	}
+	return steps, nil
+}
+
+// ErrNoStep means the step asked for does not exist.
+var ErrNoStep = errors.New("no such step")
+
+// Summaries returns the steps of the given runs without their result text, ordered by run and seq.
+func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
+	rows, err := e.pool.Query(ctx,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated,
+		        status, error, ref, started_at, duration_ms
+		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list agent step summaries: %w", err)
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Step, error) {
+		return scanStep(row)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list agent step summaries: %w", err)
+	}
+	return steps, nil
+}
+
+// Step returns one step with its result. A missing step is ErrNoStep.
+func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
+	s, err := scanStep(e.pool.QueryRow(ctx,
+		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
+		        status, error, ref, started_at, duration_ms
+		   FROM agent_steps WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Step{}, ErrNoStep
+	}
+	if err != nil {
+		return Step{}, fmt.Errorf("get agent step: %w", err)
+	}
+	return s, nil
+}
+
+// scanStep reads one row of the step columns, in the order Steps selects them.
+func scanStep(row pgx.Row) (Step, error) {
+	var s Step
+	var args *string
+	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
+		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS)
+	if args != nil {
+		s.Arguments = json.RawMessage(*args)
+	}
+	return s, err
+}
+
+// DeleteRuns removes runs and their steps through db, which may be the transaction deleting the
+// conversation or report that owned them.
+func (e *Engine) DeleteRuns(ctx context.Context, db Execer, runIDs []int64) error {
+	if len(runIDs) == 0 {
+		return nil
+	}
+	if _, err := db.Exec(ctx, `DELETE FROM agent_runs WHERE id = ANY($1)`, runIDs); err != nil {
+		return fmt.Errorf("delete agent runs: %w", err)
+	}
+	return nil
+}
