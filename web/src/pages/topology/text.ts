@@ -230,6 +230,8 @@ const text = {
     impactSentence: '它不可用时，会影响 {{parts}}',
     impactNodes: '{{count}} 个节点',
     direct: '直接依赖',
+    directRunsOn: '运行在它上面',
+    directLink: '直接连接',
     via: '经 {{name}}',
     redundant: '有冗余',
     viaStale: '经过期关系',

@@ -23,7 +23,7 @@ export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: stri
   return (
     <span>
       {outcome}
-      {notes.map((note, index) => <span key={index} className="block break-words text-xs text-warn">{noteText(note)}</span>)}
+      {notes.map((note, index) => <span key={index} className={`block break-words text-xs ${note.code === 'probe_summary' ? 'text-dim' : 'text-warn'}`}>{noteText(note)}</span>)}
     </span>
   );
 }
