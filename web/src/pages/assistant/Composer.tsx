@@ -19,16 +19,12 @@ function ToolsPopover() {
           {t('composer.tools')}
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" aria-label={t('composer.toolsPanel')} className="flex max-h-80 w-[380px] max-w-[80vw] flex-col gap-2 overflow-y-auto">
+      <PopoverContent side="top" aria-label={t('composer.toolsPanel')} className="flex max-h-80 w-auto min-w-[200px] flex-col gap-1 overflow-y-auto">
         {tools.isPending && <p className="m-0 text-[13px] text-dim">{t('composer.toolsLoading')}</p>}
         {tools.isError && <p role="alert" className="m-0 text-[13px] text-bad">{t('composer.toolsFailed', { reason: tools.error.message })}</p>}
         {tools.data && tools.data.items.length === 0 && <p className="m-0 text-[13px] text-dim">{t('composer.toolsEmpty')}</p>}
-        {tools.data?.items.map(tool => (
-          <div key={tool.name} className="flex flex-col">
-            <span className="font-mono text-[13px] font-medium">{tool.name}</span>
-            <span className="text-xs leading-[18px] text-muted">{tool.description}</span>
-          </div>
-        ))}
+        {/* Names only: a tool's description is written for the model, and is long. */}
+        {tools.data?.items.map(tool => <span key={tool.name} className="font-mono text-[13px] leading-5">{tool.name}</span>)}
       </PopoverContent>
     </Popover>
   );

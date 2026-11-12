@@ -15,7 +15,7 @@ const allTypes = 'all';
 function StatCard({ label, tip, value, note }: { label: string; tip?: string; value: ReactNode; note?: string }) {
   return (
     <div className="rounded-[10px] border border-line bg-panel px-3.5 py-3">
-      <span className="flex items-center gap-1 text-xs text-muted">
+      <span className="flex h-[18px] items-center gap-1 text-xs text-muted">
         {label}
         {tip && <InfoTip>{tip}</InfoTip>}
       </span>

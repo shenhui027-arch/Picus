@@ -119,7 +119,11 @@
       "label": "Fields",
       "failed": "Couldn't load field stats",
       "empty": "No fields to summarize in this period",
-      "pick": "Show only logs where {{field}} is {{value}}"
+      "pick": "Show only logs where {{field}} is {{value}}",
+      "fields": {
+        "service_name": "Service",
+        "detected_level": "Level"
+      }
     },
     "table": {
       "label": "Log lines",

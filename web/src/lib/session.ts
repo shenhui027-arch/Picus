@@ -24,12 +24,17 @@ export interface SystemInfo {
 const meKey = ['me'];
 
 const skipKey = ['password-prompt-skipped'];
+const skipStorage = 'picus.skipPasswordPrompt';
 
-/** Whether the user dismissed the change-password prompt. It lives with the rest of the session's cache, so it ends at sign-out or a reload. */
+/** Whether the user dismissed the change-password prompt. Kept for the browser tab, so a reload does not ask again; sign-out forgets it. */
 export function usePasswordPromptSkipped() {
   const client = useQueryClient();
-  const { data: skipped = false } = useQuery({ queryKey: skipKey, queryFn: () => false, staleTime: Infinity });
-  return [skipped, () => client.setQueryData(skipKey, true)] as const;
+  const { data: skipped = false } = useQuery({ queryKey: skipKey, queryFn: () => sessionStorage.getItem(skipStorage) === '1', staleTime: Infinity });
+  const skip = () => {
+    sessionStorage.setItem(skipStorage, '1');
+    client.setQueryData(skipKey, true);
+  };
+  return [skipped, skip] as const;
 }
 
 /** The signed-in user, or null when there is no session. */
@@ -65,6 +70,7 @@ export function useLogout() {
     // signed-out, because the app is watching it to decide between the console and the login page.
     onSuccess: () => {
       client.setQueryData(meKey, null);
+      sessionStorage.removeItem(skipStorage);
       client.removeQueries({ predicate: query => query.queryKey[0] !== meKey[0] });
     },
   });

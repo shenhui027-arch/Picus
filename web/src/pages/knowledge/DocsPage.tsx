@@ -90,6 +90,7 @@ export function DocsPage() {
         <input
           ref={inputRef}
           type="search"
+          data-quiet-focus
           aria-label={t('docs.search.label')}
           value={input}
           placeholder={t('docs.search.placeholder')}

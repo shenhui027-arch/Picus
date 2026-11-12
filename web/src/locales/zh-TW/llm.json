@@ -59,7 +59,7 @@
     "preset": "常用預設",
     "baseUrl": "介面地址",
     "baseUrlOptional": "介面地址（可選）",
-    "baseUrlTip": "平臺伺服器要能訪問到這個地址，內網沒有外網時請用本地部署的模型。OpenAI 相容服務的地址通常要帶 /v1。",
+    "baseUrlTip": "平台伺服器要能訪問到這個地址，內網沒有外網時請用本地部署的模型。OpenAI 相容服務的地址通常要帶 /v1。",
     "baseUrlPlaceholderAnthropic": "留空使用 Anthropic 官方地址",
     "displayName": "顯示名",
     "modelId": "模型名",

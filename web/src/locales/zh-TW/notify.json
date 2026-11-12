@@ -1,5 +1,5 @@
 {
-  "title": "通知渠道",
+  "title": "通知管道",
   "kind": {
     "dingtalk": "釘釘",
     "feishu": "飛書",
@@ -19,17 +19,17 @@
     "failed": "失敗"
   },
   "channels": {
-    "add": "新增渠道",
-    "loading": "正在載入通知渠道",
-    "forbidden": "只有管理員可以管理通知渠道",
-    "failed": "通知渠道讀取失敗",
+    "add": "新增管道",
+    "loading": "正在載入通知管道",
+    "forbidden": "只有管理員可以管理通知管道",
+    "failed": "通知管道讀取失敗",
     "retry": "重試",
-    "empty": "還沒有通知渠道",
-    "brokenBanner_one": "有 {{count}} 個渠道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
-    "brokenBanner_other": "有 {{count}} 個渠道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
+    "empty": "還沒有通知管道",
+    "brokenBanner_one": "有 {{count}} 個管道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
+    "brokenBanner_other": "有 {{count}} 個管道的憑據用當前的 PICUS_SECRET_KEY 解不開，它們發不出通知。",
     "columns": {
       "name": "名稱",
-      "kind": "型別",
+      "kind": "類型",
       "target": "地址",
       "status": "狀態",
       "lastDelivery": "最近一次傳送",
@@ -53,12 +53,12 @@
     "cancel": "取消"
   },
   "form": {
-    "addTitle": "新增渠道",
-    "editTitle": "編輯渠道：{{name}}",
+    "addTitle": "新增管道",
+    "editTitle": "編輯管道：{{name}}",
     "name": "名稱",
-    "kind": "型別",
+    "kind": "類型",
     "url": "Webhook 地址",
-    "urlHint": "地址含機器人的令牌，加密儲存，儲存後不再顯示。平臺會從伺服器向它發請求，內網地址也能訪問到，只填你信任的接收端。",
+    "urlHint": "地址含機器人的令牌，加密儲存，儲存後不再顯示。平台會從伺服器向它發請求，內網地址也能訪問到，只填你信任的接收端。",
     "urlKeep": "留空表示不改（當前：{{target}}）",
     "secret": {
       "dingtalk": "加簽金鑰（可選）",
@@ -81,8 +81,8 @@
     "resend": "重發",
     "columns": {
       "time": "時間",
-      "channel": "渠道",
-      "event": "事件型別",
+      "channel": "管道",
+      "event": "事件類型",
       "incident": "關聯事件",
       "status": "狀態",
       "attempts": "次數",
@@ -92,12 +92,12 @@
   },
   "errors": {
     "not_found": "記錄不存在",
-    "kind_invalid": "渠道型別必須是 dingtalk、feishu、wecom 或 webhook",
+    "kind_invalid": "管道類型必須是 dingtalk、feishu、wecom 或 webhook",
     "url_required": "請填寫 Webhook 地址",
     "url_invalid": "Webhook 地址必須是 http 或 https 的完整地址",
-    "name_invalid": "渠道名稱不能為空，且不能太長",
-    "name_taken": "已有同名的通知渠道",
-    "credentials_lost": "這個渠道的憑據用當前主金鑰解不開，請重新填寫地址",
+    "name_invalid": "管道名稱不能為空，且不能太長",
+    "name_taken": "已有同名的通知管道",
+    "credentials_lost": "這個管道的憑據用當前主金鑰解不開，請重新填寫地址",
     "not_failed": "只有傳送失敗的記錄可以重發",
     "page_invalid": "分頁引數不合法"
   }

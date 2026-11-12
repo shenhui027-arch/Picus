@@ -119,7 +119,11 @@
       "label": "欄位",
       "failed": "欄位統計載入失敗",
       "empty": "這段時間沒有可統計的欄位",
-      "pick": "只看 {{field}} 為 {{value}} 的日誌"
+      "pick": "只看 {{field}} 為 {{value}} 的日誌",
+      "fields": {
+        "service_name": "服務",
+        "detected_level": "級別"
+      }
     },
     "table": {
       "label": "日誌行",
@@ -159,7 +163,7 @@
       "traceId": "Trace ID",
       "rootPending": "根跨度尚未上報",
       "noServices": "還沒有服務上報呼叫鏈",
-      "noServicesHint": "把應用的 OTLP 匯出地址指向本平臺的 OTel Collector 後，呼叫鏈會出現在這裡。",
+      "noServicesHint": "把應用的 OTLP 匯出地址指向本平台的 OTel Collector 後，呼叫鏈會出現在這裡。",
       "noMatch": "這段時間沒有符合條件的呼叫鏈"
     },
     "detail": {

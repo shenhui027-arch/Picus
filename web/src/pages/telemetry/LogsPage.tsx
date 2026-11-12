@@ -137,9 +137,9 @@ function FacetsAside({ query, range, onPick }: { query: string; range: TimeRange
       ) : (
         groups.map(group => (
           <div key={group.label} className="flex flex-col gap-1">
-            <h2 className="text-xs font-semibold leading-[18px] text-dim">{group.title}</h2>
+            <h2 className="text-xs font-semibold leading-[18px] text-dim">{t(`logs.facets.fields.${group.label}`, { defaultValue: group.title })}</h2>
             {group.values.map(item => (
-              <Tooltip key={item.value} content={t('logs.facets.pick', { field: group.title, value: item.value })}>
+              <Tooltip key={item.value} content={t('logs.facets.pick', { field: t(`logs.facets.fields.${group.label}`, { defaultValue: group.title }), value: item.value })}>
                 <button
                   type="button"
                   onClick={() => onPick(group.label, item.value)}

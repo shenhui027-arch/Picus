@@ -21,7 +21,7 @@
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入",
       "start": "輸入關鍵詞開始查詢",
       "noResults": "沒有找到包含「{{q}}」的文件",
-      "clearType": "去掉型別篩選",
+      "clearType": "去掉類型篩選",
       "pickOne": "點選一條結果，在這裡預覽"
     },
     "results": "檢索結果",
@@ -41,9 +41,9 @@
       "needsReviewTip": "超過 180 天沒有更新的文件會標為待複核。",
       "lastImported": "最近匯入"
     },
-    "tabsLabel": "知識型別",
+    "tabsLabel": "知識類型",
     "filter": {
-      "type": "型別",
+      "type": "類型",
       "all": "全部",
       "text": "按標題、路徑或維護人篩選",
       "textPlaceholder": "標題、路徑或維護人"
@@ -51,7 +51,7 @@
     "listLabel": "文件列表",
     "columns": {
       "title": "標題",
-      "type": "型別",
+      "type": "類型",
       "source": "來源",
       "owner": "維護人",
       "updated": "更新",
@@ -63,7 +63,7 @@
       "indexed": "已索引"
     },
     "empty": {
-      "filtered": "沒有符合條件的文件，換個關鍵詞或型別試試",
+      "filtered": "沒有符合條件的文件，換個關鍵詞或類型試試",
       "none": "還沒有匯入文件",
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入"
     },
@@ -96,7 +96,7 @@
     "formats": "支援 Markdown、純文本、Word（.docx）和 PDF",
     "selectedFiles": "已選檔案",
     "removeFile": "移除 {{name}}",
-    "type": "型別",
+    "type": "類型",
     "typeAuto": "按檔案自動判斷",
     "typeTip": "檔案自己在開頭寫了 type 的以檔案為準",
     "owner": "維護人（可不填）",
@@ -131,8 +131,8 @@
     "too_many_files": "一次匯入的檔案太多，請分批匯入",
     "paths_mismatch": "paths 的個數要與 files 一致，或者不傳 paths",
     "invalid_text": "維護人和來源必須是不含控制字元的 UTF-8 文本，且長度不能超過上限",
-    "invalid_type": "文件型別無法識別，可選：sop、runbook、case、manual",
-    "invalid_type_filter": "型別篩選只能是 sop、runbook、case、manual 之一",
+    "invalid_type": "文件類型無法識別，可選：sop、runbook、case、manual",
+    "invalid_type_filter": "類型篩選只能是 sop、runbook、case、manual 之一",
     "document_not_found": "文件不存在",
     "query_required": "請輸入關鍵詞",
     "invalid_page": "page 必須是從 1 開始的整數",
@@ -145,8 +145,8 @@
     "path_too_long": "檔案路徑太長，請縮短後再匯入",
     "file_empty": "檔案是空的",
     "legacy_doc": "不支援舊版 Word 格式 .doc，請在 Word 裡另存為 .docx 後再匯入",
-    "no_extension": "檔案沒有副檔名，無法判斷型別；目前支援 Markdown、純文本、Word（.docx）和 PDF",
-    "unsupported_type": "不支援的檔案型別，目前支援 Markdown、純文本、Word（.docx）和 PDF",
+    "no_extension": "檔案沒有副檔名，無法判斷類型；目前支援 Markdown、純文本、Word（.docx）和 PDF",
+    "unsupported_type": "不支援的檔案類型，目前支援 Markdown、純文本、Word（.docx）和 PDF",
     "unknown_encoding": "檔案編碼無法識別，請轉成 UTF-8 後再匯入",
     "invalid_updated": "front matter 裡的 updated 不是有效日期，請寫成 YYYY-MM-DD",
     "no_text_pdf": "這份 PDF 裡沒有可提取的文字，可能是掃描件；請匯入帶文字層的 PDF",

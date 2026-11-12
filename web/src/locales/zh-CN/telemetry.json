@@ -119,7 +119,11 @@
       "label": "字段",
       "failed": "字段统计加载失败",
       "empty": "这段时间没有可统计的字段",
-      "pick": "只看 {{field}} 为 {{value}} 的日志"
+      "pick": "只看 {{field}} 为 {{value}} 的日志",
+      "fields": {
+        "service_name": "服务",
+        "detected_level": "级别"
+      }
     },
     "table": {
       "label": "日志行",
