@@ -1,0 +1,171 @@
+import { i18n } from '../../i18n';
+import { formatDateTime, formatNumber } from '../../lib/format';
+import type { Coded, EdgeSource, Impact, NodeKind, Relation, SummaryItem, TopoNode } from './api';
+
+/**
+ * Words and numbers for what the topology API sends as codes. These run during render inside
+ * components that called useTranslation('topology'), so the namespace is loaded and they re-run
+ * when the language changes.
+ */
+const ns = 'topology';
+type Params = Record<string, unknown>;
+
+export function tt(key: string, params?: Params): string {
+  return i18n.t(key, { ns, ...params });
+}
+
+/** The words for a code from the server (`reason.error_rate`, `subtype.mysql`); an unknown code is shown as is. */
+export function codeText(group: string, code: string, params?: Params): string {
+  return i18n.t(`${group}.${code}`, { ns, defaultValue: code, ...params });
+}
+
+/** A 0–1 ratio as a percentage, with more precision for small values. */
+export function formatRatio(ratio: number): string {
+  return formatNumber(ratio, { style: 'percent', maximumFractionDigits: ratio < 0.1 ? 2 : 1 });
+}
+
+/** Seconds as "380 ms" below one second, "2.4 s" above. */
+export function formatSeconds(seconds: number): string {
+  return seconds < 1
+    ? tt('unit.milliseconds', { value: formatNumber(seconds * 1000, { maximumFractionDigits: 0 }) })
+    : tt('unit.seconds', { value: formatNumber(seconds, { maximumFractionDigits: 2 }) });
+}
+
+/** An exact moment in the site's time zone (the browser's until the server has said which), for hover titles. */
+export function siteTime(iso: string, timezone: string | undefined): string {
+  return formatDateTime(iso, timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
+const relativeFormats = new Map<string, Intl.RelativeTimeFormat>();
+
+/** "3 minutes ago" in the current language, measured against the server clock `now`. */
+export function formatAge(iso: string, now: string): string {
+  let format = relativeFormats.get(i18n.language);
+  if (!format) {
+    format = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'always', style: 'short' });
+    relativeFormats.set(i18n.language, format);
+  }
+  const seconds = Math.max(0, Math.floor((Date.parse(now) - Date.parse(iso)) / 1000));
+  if (seconds < 60) return format.format(-seconds, 'second');
+  if (seconds < 3600) return format.format(-Math.floor(seconds / 60), 'minute');
+  if (seconds < 86_400) return format.format(-Math.floor(seconds / 3600), 'hour');
+  return format.format(-Math.floor(seconds / 86_400), 'day');
+}
+
+const asNumber = (value: unknown) => (typeof value === 'number' ? value : Number(value));
+const asText = (value: unknown) => (value === undefined || value === null ? '' : String(value));
+const asList = (value: unknown) => (Array.isArray(value) ? value.map(asText) : []).join(tt('list.separator'));
+const withDetail = (words: string, detail: unknown) => (detail ? `${words}${tt('list.clauses')}${asText(detail)}` : words);
+
+/** The words for a status reason; the numbers are formatted here, not by the server. */
+export function reasonText(reason: Coded): string {
+  const params = reason.params ?? {};
+  switch (reason.code) {
+    case 'error_rate':
+    case 'call_failures':
+      return tt(`reason.${reason.code}`, { value: formatRatio(asNumber(params.value)) });
+    case 'latency_p99':
+      return tt('reason.latency_p99', { value: formatSeconds(asNumber(params.seconds)) });
+    case 'downstream_down':
+      return tt('reason.downstream_down', { names: asList(params.names) });
+    case 'high_usage': {
+      const metrics = Array.isArray(params.metrics) ? (params.metrics as { name: string; percent: number }[]) : [];
+      const items = metrics.map(metric => tt('usage.item', { name: codeText('usage', metric.name), percent: formatNumber(metric.percent / 100, { style: 'percent' }) }));
+      return tt('reason.high_usage', { metrics: items.join(tt('list.separator')) });
+    }
+    case 'source_unavailable':
+      return tt('reason.source_unavailable', { source: codeText('statusSource', asText(params.source)) });
+    default:
+      return codeText('reason', reason.code, params);
+  }
+}
+
+/** The display name of a node's type: its subtype when it has one, otherwise its kind. */
+export function typeName(kind: NodeKind, subtype: string): string {
+  return subtype ? codeText('subtype', subtype) : codeText('kind', kind);
+}
+
+/** The second line of a node: its type, and why it has its status when there is a reason. */
+export function subtitleOf(node: TopoNode): string {
+  const type = typeName(node.kind, node.subtype);
+  const reason = node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '';
+  return reason ? tt('node.subtitle', { type, reason }) : type;
+}
+
+/** A summary value with its unit; null (could not be read) is a dash. */
+export function summaryValue(item: SummaryItem): string {
+  if (item.value === null) return tt('list.dash');
+  switch (item.unit) {
+    case 'per_second': return tt('unit.per_second', { value: formatNumber(item.value, { maximumFractionDigits: item.value < 0.1 ? 2 : 1 }) });
+    case 'ratio': return formatRatio(item.value);
+    case 'seconds': return formatSeconds(item.value);
+    case 'percent': return formatNumber(item.value / 100, { style: 'percent' });
+    default: return formatNumber(item.value, { maximumFractionDigits: 0 });
+  }
+}
+
+/** A relation as seen from the node it is listed under. */
+export function relationLabel(relation: Relation, direction: 'out' | 'in'): string {
+  return codeText('relation', `${relation}_${direction}`);
+}
+
+/** Where a relation came from, e.g. "Traces, 3 min ago", "LLDP neighbors of sw-access-11", "Added by hand". */
+export function describeSource(source: EdgeSource, now: string): string {
+  if (source.source === 'manual') return tt('source.manual');
+  const specific = `${source.source}_${source.via}`;
+  const what = i18n.exists(`source.${specific}`, { ns }) ? tt(`source.${specific}`, { reporter: source.reporter }) : codeText('source', source.source, { reporter: source.reporter });
+  const age = source.last_seen_at ? formatAge(source.last_seen_at, now) : '';
+  if (source.stale) return tt('source.stale', { what, age: age || tt('source.unknownTime') });
+  return age ? tt('source.seen', { what, age }) : what;
+}
+
+const impactKinds: NodeKind[] = ['service', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
+
+/** "If it goes down: 3 services, 2 applications", leaving out kinds with none. */
+export function impactSentence(impact: Impact): string {
+  if (impact.counts.total === 0) return tt('panel.impactNone');
+  const parts = impactKinds.flatMap(kind => {
+    const count = impact.counts[kind] ?? 0;
+    return count > 0 ? [tt(`impactCount.${kind}`, { count })] : [];
+  });
+  return tt('panel.impactSentence', { parts: parts.length ? parts.join(tt('list.separator')) : tt('impactCount.nodes', { count: impact.counts.total }) });
+}
+
+/** A discovery source's display name. */
+export function sourceName(source: string): string {
+  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp' }[source];
+  return key ? tt(`discovery.${key}`) : source;
+}
+
+/** Why a run failed; the raw upstream text follows when there is one. */
+export function runErrorText(error: { code: string; detail: string }): string {
+  return withDetail(codeText('runError', error.code), error.detail);
+}
+
+/** A note a source left on its run (a missing table, a truncated list, ...). */
+export function noteText(note: Coded): string {
+  const params = note.params ?? {};
+  const word = (group: string, key: string) => codeText(group, asText(params[key]));
+  switch (note.code) {
+    case 'section_missing':
+      return withDetail(tt('note.section_missing', { section: word('section', 'section'), reason: word('missing', 'reason') }), params.detail);
+    case 'section_truncated':
+      return tt('note.section_truncated', { ...params, section: word('section', 'section') });
+    case 'neighbor_unidentified':
+      return tt(params.device ? 'note.neighbor_unidentified_device' : 'note.neighbor_unidentified', { ...params, protocol: asText(params.protocol).toUpperCase() });
+    case 'table_missing':
+      return withDetail(tt('note.table_missing', { device: params.device, table: word('table', 'table') }), params.detail);
+    case 'table_truncated':
+      return tt('note.table_truncated', { device: params.device, table: word('table', 'table') });
+    case 'walk_failed':
+      return withDetail(tt('note.walk_failed', { address: params.address }), params.detail);
+    case 'walk_skipped':
+      return tt('note.walk_skipped', { address: params.address, reason: word('skipReason', 'reason') });
+    case 'targets_invalid':
+      return tt('note.targets_invalid', { targets: asList(params.targets) });
+    case 'identity_conflict':
+      return tt('note.identity_conflict', { ...params, alias_type: word('aliasType', 'alias_type') });
+    default:
+      return codeText('note', note.code, params);
+  }
+}

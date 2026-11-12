@@ -1,0 +1,277 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useMe } from '../../lib/session';
+import {
+  Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, Field, InfoTip, Input, Panel,
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Table, TBody, Td, Th, THead, Tr,
+} from '../../ui';
+import { useDevices } from '../devices/api';
+import { useTimezone } from '../incidents/time';
+import { useDeleteSnmpProfile, useDiscovery, useSaveSnmpProfile, useSnmpProfiles, type SnmpProfile, type SnmpProfileInput, type SnmpVersion } from './api';
+import { DiscoveryStatus, RunResult } from './DiscoveryStatus';
+import { motionMs } from './motion';
+import './topology.css';
+
+const authProtocols = ['MD5', 'SHA', 'SHA224', 'SHA256', 'SHA384', 'SHA512'];
+const privProtocols = ['DES', 'AES', 'AES192', 'AES256'];
+/** Select items cannot have an empty value, so "no protocol" travels as this and is sent as "". */
+const none = 'none';
+const targetsPlaceholder = '10.0.0.1\n10.0.1.0/24\nsw-core-01:1161';
+const textareaClass = 'motion-fast w-full rounded-lg border border-line-strong bg-bg px-2.5 py-1.5 font-mono text-xs leading-5 text-fg transition-colors placeholder:text-dim hover:border-dim focus-visible:border-accent-fg';
+
+/** A field label with an explanation behind an info mark instead of a line of hint text. */
+function LabelWithTip({ label, tip }: { label: string; tip: string }): ReactNode {
+  return <span className="inline-flex items-center gap-1">{label}<InfoTip>{tip}</InfoTip></span>;
+}
+
+/**
+ * Adds or edits an SNMP profile, opened in place under the list (the NetBox list-plus-form habit).
+ * Credentials live in this form's state only (never in the URL, storage or logs) and are never
+ * returned by the server: on edit an empty field means "keep".
+ */
+function ProfileForm({ profile, onDone }: { profile?: SnmpProfile; onDone: () => void }) {
+  const { t } = useTranslation('topology');
+  const devices = useDevices();
+  const save = useSaveSnmpProfile(profile?.id ?? null);
+  const enabledId = useId();
+  const [name, setName] = useState(profile?.name ?? '');
+  const [edge, setEdge] = useState(profile ? String(profile.edge_device_id) : '');
+  const [targets, setTargets] = useState((profile?.targets ?? []).join('\n'));
+  const [version, setVersion] = useState<SnmpVersion>(profile?.version ?? '2c');
+  const [community, setCommunity] = useState('');
+  const [username, setUsername] = useState(profile?.username ?? '');
+  const [authProtocol, setAuthProtocol] = useState(profile ? profile.auth_protocol || none : 'SHA');
+  const [authPassword, setAuthPassword] = useState('');
+  const [privProtocol, setPrivProtocol] = useState(profile ? profile.priv_protocol || none : 'AES');
+  const [privPassword, setPrivPassword] = useState('');
+  const [enabled, setEnabled] = useState(profile?.enabled ?? true);
+  // A stored secret is kept when the field is left empty, so it is only required for a new profile
+  // (or one switched to a version whose secret was never entered).
+  const keeps = !!profile?.has_secret && profile.version === version;
+  const deviceList = devices.data?.items ?? [];
+  const edgeMissing = profile && !deviceList.some(device => device.id === profile.edge_device_id);
+  // Opened from a row far down the list: bring the form into view.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.scrollIntoView({ block: 'nearest', behavior: motionMs('base') ? 'smooth' : 'auto' });
+  }, []);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    const input: SnmpProfileInput = {
+      name: name.trim(),
+      edge_device_id: Number(edge),
+      targets: targets.split('\n').map(line => line.trim()).filter(Boolean),
+      version,
+      enabled,
+    };
+    if (version === '2c') {
+      if (community) input.community = community;
+    } else {
+      const auth = authProtocol === none ? '' : authProtocol;
+      input.username = username.trim();
+      input.auth_protocol = auth;
+      input.priv_protocol = auth && privProtocol !== none ? privProtocol : '';
+      if (authPassword) input.auth_password = authPassword;
+      if (privPassword) input.priv_password = privPassword;
+    }
+    save.mutate(input, { onSuccess: onDone });
+  }
+
+  const secret = (label: string, value: string, onChange: (value: string) => void) => (
+    <Field label={label}>
+      {control => <Input {...control} type="password" autoComplete="new-password" required={!keeps} value={value} onChange={event => onChange(event.target.value)} placeholder={keeps ? t('settings.kept') : ''} />}
+    </Field>
+  );
+  const hasAuth = version === '3' && authProtocol !== none;
+
+  return (
+    <div ref={box} className="topo-fade-in">
+      <Panel title={profile ? t('settings.formEdit', { name: profile.name }) : t('settings.formNew')}>
+        <form onSubmit={submit} autoComplete="off" className="grid gap-x-4 gap-y-3 px-4 py-3.5 sm:grid-cols-2">
+          <Field label={t('settings.name')}>{control => <Input {...control} required value={name} onChange={event => setName(event.target.value)} />}</Field>
+          <Field label={<LabelWithTip label={t('settings.edge')} tip={t('settings.edgeHelp')} />}>
+            {control => (
+              <Select value={edge} onValueChange={setEdge}>
+                <SelectTrigger {...control}><SelectValue placeholder={t('settings.edgePick')} /></SelectTrigger>
+                <SelectContent>
+                  {profile && edgeMissing && (
+                    <SelectItem value={String(profile.edge_device_id)}>{t('settings.edgeMissing', { name: profile.edge_device_name || t('settings.edgeFallback', { id: profile.edge_device_id }) })}</SelectItem>
+                  )}
+                  {deviceList.map(device => (
+                    <SelectItem key={device.id} value={String(device.id)}>{t('settings.edgeOption', { name: device.name, state: t(device.status === 'online' ? 'settings.online' : 'settings.offline') })}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          <div className="sm:col-span-2">
+            <Field label={<LabelWithTip label={t('settings.targets')} tip={t('settings.targetsHelp')} />} error={save.isError ? save.error.message : undefined}>
+              {control => <textarea {...control} required rows={4} value={targets} onChange={event => setTargets(event.target.value)} placeholder={targetsPlaceholder} className={textareaClass} />}
+            </Field>
+          </div>
+          <Field label={t('settings.versionLabel')}>
+            {control => (
+              <Select value={version} onValueChange={value => setVersion(value as SnmpVersion)}>
+                <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="2c">{t('settings.version', { version: '2c' })}</SelectItem>
+                  <SelectItem value="3">{t('settings.version', { version: '3' })}</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+          {version === '2c' ? (
+            secret(t('settings.community'), community, setCommunity)
+          ) : (
+            <>
+              <Field label={t('settings.username')}>{control => <Input {...control} required autoComplete="off" value={username} onChange={event => setUsername(event.target.value)} />}</Field>
+              <Field label={t('settings.authProtocol')}>
+                {control => (
+                  <Select value={authProtocol} onValueChange={setAuthProtocol}>
+                    <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={none}>{t('settings.authNone')}</SelectItem>
+                      {authProtocols.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                )}
+              </Field>
+              {hasAuth && secret(t('settings.authPassword'), authPassword, setAuthPassword)}
+              {hasAuth && (
+                <Field label={t('settings.privProtocol')}>
+                  {control => (
+                    <Select value={privProtocol} onValueChange={setPrivProtocol}>
+                      <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={none}>{t('settings.privNone')}</SelectItem>
+                        {privProtocols.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              )}
+              {hasAuth && privProtocol !== none && secret(t('settings.privPassword'), privPassword, setPrivPassword)}
+            </>
+          )}
+          <span className="inline-flex items-center gap-2 text-[13px] sm:col-span-2">
+            <Switch id={enabledId} checked={enabled} onCheckedChange={setEnabled} />
+            <label htmlFor={enabledId}>{t('settings.enable')}</label>
+          </span>
+          <div className="flex gap-2 sm:col-span-2">
+            <Button type="submit" variant="primary" disabled={save.isPending || edge === ''}>{t(save.isPending ? 'settings.saving' : 'settings.save')}</Button>
+            <Button onClick={onDone}>{t('settings.cancel')}</Button>
+          </div>
+        </form>
+      </Panel>
+    </div>
+  );
+}
+
+/** Deleting a profile asks first; the dialog says it cannot be undone and what happens to what it found. */
+function DeleteProfile({ profile }: { profile: SnmpProfile }) {
+  const { t } = useTranslation('topology');
+  const remove = useDeleteSnmpProfile();
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={next => { if (!remove.isPending) setOpen(next); }}>
+      <Button size="sm" variant="ghost" onClick={() => setOpen(true)}>{t('settings.delete')}</Button>
+      <DialogContent size="sm" title={t('settings.deleteTitle', { name: profile.name })} description={t('settings.deleteConfirm')}>
+        {remove.isError && <p role="alert" className="ui-reveal text-[13px] leading-5 text-bad">{remove.error.message}</p>}
+        <DialogFooter>
+          <Button disabled={remove.isPending} onClick={() => setOpen(false)}>{t('settings.cancel')}</Button>
+          <Button variant="danger" disabled={remove.isPending} onClick={() => remove.mutate(profile.id, { onSuccess: () => setOpen(false) })}>{t('settings.confirmDelete')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProfileRow({ profile, now, isAdmin, onEdit }: { profile: SnmpProfile; now: string | undefined; isAdmin: boolean; onEdit: () => void }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const targets = profile.targets ?? [];
+  return (
+    <Tr>
+      <Td className="whitespace-nowrap align-top font-semibold">{profile.name}</Td>
+      <Td className="whitespace-nowrap align-top">{profile.edge_device_name || <span className="text-bad">{t('settings.edgeGone')}</span>}</Td>
+      <Td className="max-w-[220px] break-all align-top font-mono text-xs leading-5">
+        {targets.slice(0, 3).map(target => <span key={target} className="block">{target}</span>)}
+        {targets.length > 3 && <span className="block text-dim">{t('settings.moreTargets', { count: targets.length })}</span>}
+      </Td>
+      <Td className="whitespace-nowrap align-top">{t('settings.version', { version: profile.version })}</Td>
+      <Td className="align-top"><Badge tone={profile.enabled ? 'ok' : 'neutral'}>{t(profile.enabled ? 'settings.enabled' : 'settings.disabled')}</Badge></Td>
+      <Td className="max-w-[300px] align-top">
+        {profile.last_run && now ? <RunResult run={profile.last_run} now={now} timezone={timezone} /> : <span className="text-muted">{t('discovery.neverRun')}</span>}
+      </Td>
+      {isAdmin && (
+        <Td className="whitespace-nowrap align-top">
+          <span className="flex gap-1.5">
+            <Button size="sm" onClick={onEdit}>{t('settings.edit')}</Button>
+            <DeleteProfile profile={profile} />
+          </span>
+        </Td>
+      )}
+    </Tr>
+  );
+}
+
+/** Settings → network discovery: the SNMP polling profiles, and how each discovery source is doing. */
+export function DiscoverySection() {
+  const { t } = useTranslation('topology');
+  const me = useMe();
+  const timezone = useTimezone();
+  const discovery = useDiscovery();
+  const profiles = useSnmpProfiles();
+  const [editing, setEditing] = useState<SnmpProfile | 'new' | null>(null);
+  const isAdmin = me.data?.role === 'admin';
+  const items = profiles.data?.items ?? [];
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h2 className="flex min-w-0 flex-[1_1_320px] items-center gap-1 text-base font-semibold leading-6">
+          {t('settings.title')}
+          <InfoTip>{t('settings.about')}</InfoTip>
+        </h2>
+        {isAdmin && profiles.data && !editing && <Button variant="primary" onClick={() => setEditing('new')}>{t('settings.add')}</Button>}
+      </div>
+
+      <Panel title={t('settings.profiles')} actions={me.data && !isAdmin ? <span className="text-xs text-dim">{t('settings.readOnly')}</span> : undefined} className="overflow-x-auto">
+        {profiles.isPending && <EmptyState title={t('settings.loading')} />}
+        {profiles.isError && (
+          <EmptyState tone="bad" title={t('settings.failed')} action={<Button onClick={() => void profiles.refetch()}>{t('settings.retry')}</Button>}>{profiles.error.message}</EmptyState>
+        )}
+        {profiles.data && items.length === 0 && (
+          <EmptyState title={t('settings.emptyTitle')} action={isAdmin && !editing ? <Button onClick={() => setEditing('new')}>{t('settings.add')}</Button> : undefined} />
+        )}
+        {items.length > 0 && (
+          <Table className="min-w-[820px]">
+            <THead>
+              <Tr>
+                <Th>{t('settings.colName')}</Th><Th>{t('settings.colEdge')}</Th><Th>{t('settings.colTargets')}</Th>
+                <Th>{t('settings.colVersion')}</Th><Th>{t('settings.colState')}</Th><Th>{t('settings.colLastRun')}</Th>
+                {isAdmin && <Th>{t('settings.colActions')}</Th>}
+              </Tr>
+            </THead>
+            <TBody>
+              {items.map(profile => <ProfileRow key={profile.id} profile={profile} now={discovery.data?.now} isAdmin={isAdmin} onEdit={() => setEditing(profile)} />)}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+
+      {editing && <ProfileForm key={editing === 'new' ? 'new' : editing.id} profile={editing === 'new' ? undefined : editing} onDone={() => setEditing(null)} />}
+
+      <Panel title={t('settings.status')}>
+        <div className="px-4 py-3.5">
+          {discovery.isPending && <p role="status" className="text-[13px] text-muted">{t('settings.statusLoading')}</p>}
+          {discovery.isError && (
+            <EmptyState tone="bad" title={t('settings.statusFailed')} action={<Button onClick={() => void discovery.refetch()}>{t('settings.retry')}</Button>}>{discovery.error.message}</EmptyState>
+          )}
+          {discovery.data && <DiscoveryStatus discovery={discovery.data} timezone={timezone} />}
+        </div>
+      </Panel>
+    </div>
+  );
+}

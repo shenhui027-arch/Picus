@@ -7,7 +7,8 @@
     "investigation": "自動調查",
     "models": "模型",
     "edge": "Edge 代理",
-    "channels": "通知管道"
+    "channels": "通知管道",
+    "discovery": "網路發現"
   },
   "about": {
     "title": "關於這套平台",

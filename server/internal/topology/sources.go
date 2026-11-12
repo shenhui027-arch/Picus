@@ -1,0 +1,499 @@
+package topology
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/topology/discover"
+)
+
+const (
+	edgeConcurrency          = 8 // Edges asked at once
+	edgeConcurrencyPerDevice = 4 // leaves room in the Edge's eight slots
+	// sourceTimeout bounds one run of the traces or devices source.
+	sourceTimeout = 2 * time.Minute
+	recordTimeout = 5 * time.Second
+	pruneAfter    = 7 * 24 * time.Hour
+	probeEvery    = time.Hour
+)
+
+// sources are the automatic sources, in the order the discovery page lists them.
+var sources = []string{string(discover.SourceTraces), string(discover.SourceDevices), string(discover.SourceEdge), string(discover.SourceSNMP)}
+
+// failure is why a run failed: a stable code the console words, and the raw error text.
+type failure struct {
+	Code   string `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, failed
+	Detail string `json:"detail"`
+}
+
+func (f *failure) Error() string { return f.Code + ": " + f.Detail }
+
+func fail(code, detail string) error { return &failure{Code: code, Detail: detail} }
+
+// loop runs discovery until Stop: a first round shortly after start, then the traces, devices
+// and Edge sources every interval and SNMP every snmpInterval. A tick that finds a round still
+// running is skipped; an SNMP tick skipped that way is done with the next round.
+func (m *Module) loop() {
+	defer m.wg.Done()
+	select {
+	case <-m.ctx.Done():
+		return
+	case <-time.After(firstRunDelay):
+	}
+	m.tryRound(true, true)
+	tick := time.NewTicker(m.interval)
+	defer tick.Stop()
+	var snmpTick <-chan time.Time
+	if m.snmpInterval > 0 {
+		t := time.NewTicker(m.snmpInterval)
+		defer t.Stop()
+		snmpTick = t.C
+	}
+	snmpDue := false
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-tick.C:
+			if m.tryRound(true, snmpDue) {
+				snmpDue = false
+			}
+		case <-snmpTick:
+			snmpDue = !m.tryRound(false, true)
+		}
+	}
+}
+
+// tryRound runs a round unless one is already running, and reports whether it ran.
+func (m *Module) tryRound(regular, snmp bool) bool {
+	if !m.begin() {
+		return false
+	}
+	defer m.end()
+	m.round(m.ctx, regular, snmp, false)
+	return true
+}
+
+func (m *Module) begin() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.running || m.stopped {
+		return false
+	}
+	m.running = true
+	return true
+}
+
+func (m *Module) end() {
+	m.mu.Lock()
+	m.running = false
+	m.mu.Unlock()
+}
+
+func (m *Module) isRunning() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running
+}
+
+// round runs the chosen sources side by side; each records its own outcome, so one failing
+// leaves the others alone.
+func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
+	var wg sync.WaitGroup
+	start := func(fn func(context.Context)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			fn(ctx)
+		}()
+	}
+	if regular {
+		start(m.runTraces)
+		start(m.runDevices)
+		start(m.runEdges)
+	}
+	if snmp {
+		start(func(ctx context.Context) { m.runSNMP(ctx, force) })
+	}
+	wg.Wait()
+	if regular {
+		nodes, edges, err := m.store.prune(ctx, pruneAfter)
+		if err != nil {
+			m.log.Error("prune topology", "error", err)
+		} else if nodes+edges > 0 {
+			m.log.Info("pruned topology", "nodes", nodes, "edges", edges)
+		}
+	}
+}
+
+// outcome is what one run produced.
+type outcome struct {
+	nodes, edges int
+	notes        []discover.Note
+}
+
+// record runs fn as one run of source in scope and stores the result. A panic in a source (a bug
+// in turning a device's report into an observation) fails that run, not the server.
+func (m *Module) record(ctx context.Context, source, scope, label string, fn func(context.Context) (outcome, error)) {
+	if err := m.store.startRun(ctx, source, scope, label); err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("record topology run", "source", source, "scope", scope, "error", err)
+		}
+		return
+	}
+	result, err := func() (result outcome, err error) {
+		defer func() {
+			if r := recover(); r != nil {
+				m.log.Error("topology source panicked", "source", source, "scope", scope, "panic", r)
+				err = fail("failed", "internal error")
+			}
+		}()
+		return fn(ctx)
+	}()
+	var f *failure
+	if err != nil && !errors.As(err, &f) {
+		if ctx.Err() == nil {
+			m.log.Error("topology source failed", "source", source, "scope", scope, "error", err)
+		}
+		f = &failure{Code: "failed", Detail: err.Error()}
+	}
+	// The outcome is stored even when the round is being cancelled, so the page does not show a run that never ends.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+	defer cancel()
+	if err := m.store.finishRun(recordCtx, source, scope, f, result.notes, result.nodes, result.edges); err != nil {
+		m.log.Error("record topology run", "source", source, "scope", scope, "error", err)
+	}
+}
+
+func (m *Module) applyObservation(ctx context.Context, obs discover.Observation) (outcome, applied, error) {
+	res, err := m.store.apply(ctx, obs)
+	if err != nil {
+		return outcome{}, res, err
+	}
+	return outcome{nodes: res.nodes, edges: res.edges, notes: append(obs.Notes, res.notes...)}, res, nil
+}
+
+func (m *Module) runTraces(ctx context.Context) {
+	m.record(ctx, string(discover.SourceTraces), "", "", func(ctx context.Context) (outcome, error) {
+		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		defer cancel()
+		services, err := m.telemetry.Services(ctx)
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		calls, err := m.telemetry.ServiceGraph(ctx)
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		hosts, err := m.telemetry.ServiceHosts(ctx)
+		if err != nil {
+			return outcome{}, fail("upstream_unreachable", err.Error())
+		}
+		var g discover.ServiceGraph
+		for _, s := range services {
+			// Services known only from logs or scrape jobs have no place in the call graph.
+			if s.Source == "traces" {
+				g.Services = append(g.Services, discover.Service{Name: s.Name, Namespace: s.Namespace, Environment: s.Environment})
+			}
+		}
+		for _, c := range calls {
+			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
+				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
+				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
+		}
+		for _, h := range hosts {
+			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
+		}
+		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
+		return result, err
+	})
+}
+
+func managedHost(d devices.Device) discover.ManagedHost {
+	return discover.ManagedHost{
+		DeviceID: d.ID, Name: d.Name, Interfaces: d.Facts.Interfaces,
+		Platform: strings.TrimSpace(d.Facts.Platform + " " + d.Facts.PlatformVersion),
+	}
+}
+
+func (m *Module) runDevices(ctx context.Context) {
+	m.record(ctx, string(discover.SourceDevices), "", "", func(ctx context.Context) (outcome, error) {
+		ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+		defer cancel()
+		list, err := m.devices.Devices(ctx)
+		if err != nil {
+			return outcome{}, err
+		}
+		hosts := make([]discover.ManagedHost, 0, len(list))
+		for _, d := range list {
+			hosts = append(hosts, managedHost(d))
+		}
+		result, _, err := m.applyObservation(ctx, discover.FromDevices(hosts))
+		return result, err
+	})
+}
+
+// runEdges asks every online Edge what it sees; an offline one is not asked and keeps its last run.
+func (m *Module) runEdges(ctx context.Context) {
+	list, err := m.devices.Devices(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("list devices for topology", "error", err)
+		}
+		return
+	}
+	sem := make(chan struct{}, edgeConcurrency)
+	var wg sync.WaitGroup
+	for _, d := range list {
+		if d.Status != "online" {
+			continue
+		}
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			m.record(ctx, string(discover.SourceEdge), strconv.FormatInt(d.ID, 10), d.Name, func(ctx context.Context) (outcome, error) {
+				var seen edgeproto.HostObservation
+				if err := m.callEdge(ctx, d.ID, edgeproto.MethodTopologyObserve, nil, m.observeTimeout, &seen); err != nil {
+					return outcome{}, err
+				}
+				capHost(&seen)
+				result, _, err := m.applyObservation(ctx, discover.FromHost(managedHost(d), seen))
+				return result, err
+			})
+		}()
+	}
+	wg.Wait()
+}
+
+// callEdge sends one request to an Edge and decodes the answer; a failure comes back as a *failure.
+func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, params any, timeout time.Duration, into any) error {
+	value, _ := m.edgeSlots.LoadOrStore(deviceID, make(chan struct{}, edgeConcurrencyPerDevice))
+	slots := value.(chan struct{})
+	select {
+	case slots <- struct{}{}:
+		defer func() { <-slots }()
+	case <-ctx.Done():
+		return fail("edge_busy", ctx.Err().Error())
+	}
+	callCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	raw, err := m.devices.Call(callCtx, deviceID, method, params)
+	switch {
+	case err == nil:
+	case errors.Is(err, devices.ErrNotConnected):
+		return fail("device_offline", "")
+	case err.Error() == "busy", errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return fail("edge_busy", err.Error())
+	case strings.HasPrefix(err.Error(), "unsupported method"):
+		return fail("edge_outdated", err.Error())
+	default:
+		return fail("failed", err.Error())
+	}
+	if err := json.Unmarshal(raw, into); err != nil {
+		return fail("failed", "decode "+method+" answer: "+err.Error())
+	}
+	return nil
+}
+
+// runSNMP walks the network of every enabled profile, each through its own Edge.
+func (m *Module) runSNMP(ctx context.Context, force bool) {
+	profiles, err := m.store.profiles(ctx, 0)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("list snmp profiles", "error", err)
+		}
+		return
+	}
+	list, listErr := m.devices.Devices(ctx)
+	byID := map[int64]devices.Device{}
+	for _, d := range list {
+		byID[d.ID] = d
+	}
+	var wg sync.WaitGroup
+	for _, p := range profiles {
+		if !p.Enabled {
+			continue
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			m.record(ctx, string(discover.SourceSNMP), strconv.FormatInt(p.ID, 10), p.Name, func(ctx context.Context) (outcome, error) {
+				if listErr != nil {
+					return outcome{}, listErr
+				}
+				d, ok := byID[p.EdgeDeviceID]
+				switch {
+				case !ok:
+					return outcome{}, fail("device_missing", "")
+				case d.Status != "online":
+					return outcome{}, fail("device_offline", d.Name)
+				}
+				return m.scanProfile(ctx, p, force)
+			})
+		}()
+	}
+	wg.Wait()
+}
+
+func (m *Module) scanProfile(ctx context.Context, p profile, force bool) (outcome, error) {
+	credential, err := m.credential(p)
+	if err != nil {
+		return outcome{}, err
+	}
+	responders := p.Responders
+	probed := force || p.ProbedAt == nil || p.ProbeDue
+	var probe edgeproto.SNMPProbeResult
+	var notes []discover.Note
+	if probed {
+		if err := m.callEdge(ctx, p.EdgeDeviceID, edgeproto.MethodSNMPProbe,
+			edgeproto.SNMPProbeParams{Targets: p.Targets, Credential: credential}, m.probeTimeout, &probe); err != nil {
+			return outcome{}, err
+		}
+		responders = make([]string, 0, len(probe.Responders))
+		for _, r := range probe.Responders {
+			responders = append(responders, r.Address)
+		}
+		if err := m.store.saveResponders(ctx, p.ID, responders); err != nil {
+			return outcome{}, err
+		}
+		notes = append(notes, discover.Note{Code: "probe_summary", Params: map[string]any{"probed": probe.Probed, "responders": len(responders)}})
+		if probe.Truncated {
+			notes = append(notes, discover.Note{Code: "probe_truncated", Params: map[string]any{"limit": edgeproto.MaxProbeAddresses}})
+		}
+		if len(probe.Invalid) > 0 {
+			targets := make([]string, 0, len(probe.Invalid))
+			for target := range probe.Invalid {
+				targets = append(targets, target)
+			}
+			sort.Strings(targets)
+			notes = append(notes, discover.Note{Code: "targets_invalid", Params: map[string]any{"targets": targets}})
+		}
+	}
+	known, err := m.store.snmpNodes(ctx, p.ID)
+	if err != nil {
+		return outcome{}, err
+	}
+	skipped := map[string]bool{}
+	// Only a complete probe can establish that a previously known device stopped answering.
+	markFailing := func(walkedOK map[string]bool, failed map[string]string) error {
+		for address, id := range known {
+			if walkedOK[address] || skipped[address] {
+				continue
+			}
+			detail, walkFailed := failed[address]
+			if !walkFailed {
+				if !probed || probe.Truncated {
+					continue
+				}
+				detail = "no answer to the probe"
+			}
+			if err := m.store.markSNMP(ctx, []int64{id}, p.ID, detail); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if len(responders) == 0 {
+		if err := markFailing(nil, nil); err != nil {
+			return outcome{}, err
+		}
+		return outcome{notes: notes}, fail("no_responders", "")
+	}
+
+	type walked struct {
+		device edgeproto.SNMPDevice
+		err    error
+	}
+	results := make([]walked, len(responders))
+	var wg sync.WaitGroup
+	for i, address := range responders {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			results[i].err = m.callEdge(ctx, p.EdgeDeviceID, edgeproto.MethodSNMPWalk,
+				edgeproto.SNMPWalkParams{Address: address, Credential: credential}, m.walkTimeout, &results[i].device)
+			capDevice(&results[i].device)
+			results[i].device.Address = address
+		}()
+	}
+	wg.Wait()
+
+	var good []edgeproto.SNMPDevice
+	failed := map[string]string{}
+	for _, r := range results {
+		if r.err != nil {
+			var f *failure
+			if errors.As(r.err, &f) && (f.Code == "edge_busy" || f.Code == "device_offline") {
+				skipped[r.device.Address] = true
+				notes = append(notes, discover.Note{Code: "walk_skipped", Params: map[string]any{"address": r.device.Address, "reason": f.Code}})
+				continue
+			}
+			failed[r.device.Address] = r.err.Error()
+			notes = append(notes, discover.Note{Code: "walk_failed", Params: map[string]any{"address": r.device.Address, "detail": r.err.Error()}})
+			continue
+		}
+		good = append(good, r.device)
+	}
+	if len(good) == 0 {
+		if err := markFailing(nil, failed); err != nil {
+			return outcome{}, err
+		}
+		if len(failed) > 0 {
+			return outcome{notes: notes}, fail("failed", "every walk failed")
+		}
+		return outcome{notes: notes}, nil
+	}
+
+	obs := discover.FromSNMP(p.Name, good)
+	result, res, err := m.applyObservation(ctx, obs)
+	if err != nil {
+		return outcome{}, err
+	}
+	result.notes = append(notes, result.notes...)
+	walkedOK := map[string]bool{}
+	for _, d := range good {
+		walkedOK[d.Address] = true
+	}
+	var okIDs []int64
+	for _, n := range obs.Nodes {
+		address, _ := n.Attrs[discover.AttrAddress].(string)
+		if !n.Weak && n.Owner == "" && walkedOK[address] {
+			okIDs = append(okIDs, res.ids[n.Ref])
+		}
+	}
+	if err := m.store.markSNMP(ctx, okIDs, p.ID, ""); err != nil {
+		return outcome{}, err
+	}
+	if err := markFailing(walkedOK, failed); err != nil {
+		return outcome{}, err
+	}
+	return result, nil
+}
+
+func capHost(seen *edgeproto.HostObservation) {
+	seen.Listeners = seen.Listeners[:min(len(seen.Listeners), edgeproto.MaxListeners)]
+	seen.Connections = seen.Connections[:min(len(seen.Connections), edgeproto.MaxConnections)]
+	seen.ARP = seen.ARP[:min(len(seen.ARP), edgeproto.MaxARPEntries)]
+	seen.LLDP = seen.LLDP[:min(len(seen.LLDP), edgeproto.MaxSNMPNeighbors)]
+}
+
+func capDevice(dev *edgeproto.SNMPDevice) {
+	dev.Interfaces = dev.Interfaces[:min(len(dev.Interfaces), edgeproto.MaxSNMPInterfaces)]
+	dev.Addresses = dev.Addresses[:min(len(dev.Addresses), edgeproto.MaxSNMPAddresses)]
+	dev.LLDPPorts = dev.LLDPPorts[:min(len(dev.LLDPPorts), edgeproto.MaxSNMPInterfaces)]
+	dev.LLDPNeighbors = dev.LLDPNeighbors[:min(len(dev.LLDPNeighbors), edgeproto.MaxSNMPNeighbors)]
+	dev.CDPNeighbors = dev.CDPNeighbors[:min(len(dev.CDPNeighbors), edgeproto.MaxSNMPNeighbors)]
+	dev.BridgePorts = dev.BridgePorts[:min(len(dev.BridgePorts), edgeproto.MaxSNMPBridgePorts)]
+	dev.FDB = dev.FDB[:min(len(dev.FDB), edgeproto.MaxFDBEntries)]
+	dev.ARP = dev.ARP[:min(len(dev.ARP), edgeproto.MaxSNMPARPEntries)]
+}

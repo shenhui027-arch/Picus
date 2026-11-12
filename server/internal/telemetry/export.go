@@ -1,0 +1,179 @@
+package telemetry
+
+import (
+	"context"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/prometheus/common/model"
+	"golang.org/x/sync/errgroup"
+)
+
+// What the topology module reads from the metrics store. Each call has its own timeout, and a
+// failure comes back as an error whose text is the Chinese reason the console shows.
+
+// Thresholds of the service verdict, for callers that explain it.
+const (
+	ErrorRateDegraded  = errorRateDegraded
+	P99DegradedSeconds = p99DegradedSecs
+)
+
+// ServiceState is one service's current verdict, as the /services overview judges it, with the
+// figures behind it rather than a worded reason.
+type ServiceState struct {
+	Name        string
+	Namespace   string
+	Environment string
+	Source      string   // "traces", "scrape" or "logs"
+	Status      string   // "ok", "degraded", "down", "idle", "unknown", "untraced"
+	RPS         *float64 // nil when unknown
+	ErrorRate   *float64
+	P99Seconds  *float64
+	// DownDependencies names the callees that are down, which degrade an otherwise healthy service.
+	DownDependencies []string
+}
+
+// GraphEdge is one edge of Tempo's service graph that carried calls within the last 5 minutes.
+// A label the series does not carry is "".
+type GraphEdge struct {
+	Client            string
+	ClientNamespace   string
+	ClientEnvironment string
+	Server            string
+	ServerNamespace   string
+	ServerEnvironment string
+	ConnectionType    string
+	VirtualNode       string
+	DBSystem          string
+	Rate              float64 // calls per second
+	FailedRate        float64
+}
+
+// ServiceHost says a service had spans from the host with this host.name within the last 5 minutes.
+type ServiceHost struct {
+	Service     string
+	Namespace   string
+	Environment string
+	Host        string
+}
+
+// storeError carries the console text of a failed store call; the cause stays reachable for logs.
+type storeError struct {
+	message string
+	err     error
+}
+
+func (e *storeError) Error() string { return e.message }
+func (e *storeError) Unwrap() error { return e.err }
+
+func (m *Module) upstream(s source, err error) error {
+	_, _, message, _ := m.classify(s, err)
+	return &storeError{message: message, err: err}
+}
+
+// Services judges every known service now, over the default one-hour range of the overview.
+func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
+	prom, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	end := m.now()
+	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-time.Hour), end: end})
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	items, _ := m.assembleServices(data)
+	out := make([]ServiceState, 0, len(items))
+	for _, item := range items {
+		var down []string
+		for _, dep := range item.Dependencies {
+			if dep.Status == statusDown {
+				down = append(down, dep.Name)
+			}
+		}
+		out = append(out, ServiceState{
+			Name: item.Name, Namespace: item.Namespace, Environment: item.Environment, Source: item.Source,
+			Status: item.Status, RPS: item.RPS, ErrorRate: item.ErrorRate, P99Seconds: item.P99Seconds, DownDependencies: down,
+		})
+	}
+	return out, nil
+}
+
+// ServiceGraph returns the service graph edges with calls in the last 5 minutes.
+func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
+	prom, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	type key struct {
+		client, clientNamespace, clientEnvironment, server, serverNamespace, serverEnvironment, connectionType, virtualNode, dbSystem string
+	}
+	keyOf := func(s *model.Sample) key {
+		l := func(name model.LabelName) string { return string(s.Metric[name]) }
+		return key{l("client"), l("client_service_namespace"), l("client_deployment_environment"),
+			l("server"), l("server_service_namespace"), l("server_deployment_environment"),
+			l("connection_type"), l("virtual_node"), l("client_db_system")}
+	}
+	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system) (rate(%s[5m]))`
+	at := m.now()
+	var total, failed model.Vector
+	group, gctx := errgroup.WithContext(ctx)
+	for query, into := range map[string]*model.Vector{
+		fmt.Sprintf(by, "traces_service_graph_request_total"):        &total,
+		fmt.Sprintf(by, "traces_service_graph_request_failed_total"): &failed,
+	} {
+		group.Go(func() error {
+			v, _, err := m.instantVector(gctx, prom, query, at)
+			*into = v
+			return err
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	failedRate := map[key]float64{}
+	for _, s := range failed {
+		if v := float64(s.Value); !math.IsNaN(v) {
+			failedRate[keyOf(s)] = v
+		}
+	}
+	out := []GraphEdge{}
+	for _, s := range total {
+		rate := float64(s.Value)
+		if math.IsNaN(rate) || rate <= 0 {
+			continue
+		}
+		k := keyOf(s)
+		out = append(out, GraphEdge{Client: k.client, ClientNamespace: k.clientNamespace, ClientEnvironment: k.clientEnvironment,
+			Server: k.server, ServerNamespace: k.serverNamespace, ServerEnvironment: k.serverEnvironment,
+			ConnectionType: k.connectionType, VirtualNode: k.virtualNode, DBSystem: k.dbSystem, Rate: rate, FailedRate: failedRate[k]})
+	}
+	return out, nil
+}
+
+// ServiceHosts returns which hosts each service had spans from in the last 5 minutes.
+func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
+	prom, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	vector, _, err := m.instantVector(ctx, prom, `group by (service, service_namespace, deployment_environment, host_name) (last_over_time(traces_spanmetrics_calls_total{host_name!=""}[5m]))`, m.now())
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	out := []ServiceHost{}
+	for _, s := range vector {
+		id, host := identity(s.Metric), string(s.Metric["host_name"])
+		if id.name != "" && host != "" {
+			out = append(out, ServiceHost{Service: id.name, Namespace: id.namespace, Environment: id.environment, Host: host})
+		}
+	}
+	return out, nil
+}

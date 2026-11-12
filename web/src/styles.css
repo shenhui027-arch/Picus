@@ -61,6 +61,33 @@
   --color-bar: #3f3f4d;
 }
 
+/* Topology nodes, one fill / border / text triple per layer (the prototype's `types` in
+   docs/原型/Topology.dc.html). Static because the canvas stylesheet and the minimap read them too. */
+@theme static {
+  /* Application layer nodes. */
+  --color-topo-app-bg: #7c2d12;
+  --color-topo-app-line: #f97316;
+  --color-topo-app-fg: #ffedd5;
+  /* Service layer nodes. */
+  --color-topo-svc-bg: #312e81;
+  --color-topo-svc-line: #818cf8;
+  --color-topo-svc-fg: #e0e7ff;
+  /* Middleware and cluster layer nodes (external systems included). */
+  --color-topo-mw-bg: #064e3b;
+  --color-topo-mw-line: #34d399;
+  --color-topo-mw-fg: #d1fae5;
+  /* Device layer nodes (hosts and containers). */
+  --color-topo-dev-bg: #1e293b;
+  --color-topo-dev-line: #64748b;
+  --color-topo-dev-fg: #e2e8f0;
+  /* Network layer nodes (network devices and interfaces). */
+  --color-topo-net-bg: #27272a;
+  --color-topo-net-line: #71717a;
+  --color-topo-net-fg: #e4e4e7;
+  /* An ordinary relation line on the topology canvas and in its legend. */
+  --color-topo-edge: #4b4b5a;
+}
+
 :root {
   /* Motion durations: hover and press, things opening, a page or a large surface arriving. */
   --motion-fast: 130ms;
