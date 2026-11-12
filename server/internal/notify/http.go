@@ -67,11 +67,10 @@ func (s *Service) createChannelHandler(w http.ResponseWriter, r *http.Request, u
 	}
 	id, err := s.createChannel(r.Context(), channelInput{
 		Name: strings.TrimSpace(body.Name), Kind: body.Kind, URL: body.URL, Secret: body.Secret, Enabled: body.Enabled,
-	})
+	}, user.Username)
 	if s.failed(w, r, err) {
 		return
 	}
-	s.audit(r, user, "notify.channel.create", "notify_channel", id)
 	s.writeChannel(w, r, http.StatusCreated, id)
 }
 
@@ -86,11 +85,10 @@ func (s *Service) updateChannelHandler(w http.ResponseWriter, r *http.Request, u
 	}
 	err := s.updateChannel(r.Context(), id, channelInput{
 		Name: strings.TrimSpace(body.Name), URL: body.URL, Secret: body.Secret, ClearSecret: body.ClearSecret, Enabled: body.Enabled,
-	})
+	}, user.Username)
 	if s.failed(w, r, err) {
 		return
 	}
-	s.audit(r, user, "notify.channel.update", "notify_channel", id)
 	s.writeChannel(w, r, http.StatusOK, id)
 }
 
@@ -99,10 +97,9 @@ func (s *Service) deleteChannelHandler(w http.ResponseWriter, r *http.Request, u
 	if !ok {
 		return
 	}
-	if s.failed(w, r, s.deleteChannel(r.Context(), id)) {
+	if s.failed(w, r, s.deleteChannel(r.Context(), id, user.Username)) {
 		return
 	}
-	s.audit(r, user, "notify.channel.delete", "notify_channel", id)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -111,11 +108,10 @@ func (s *Service) testChannel(w http.ResponseWriter, r *http.Request, user auth.
 	if !ok {
 		return
 	}
-	deliveryID, err := s.sendTest(r.Context(), id)
+	deliveryID, err := s.sendTest(r.Context(), id, user.Username)
 	if s.failed(w, r, err) {
 		return
 	}
-	s.audit(r, user, "notify.channel.test", "notify_channel", id)
 	s.writeDelivery(w, r, http.StatusOK, deliveryID)
 }
 
@@ -137,10 +133,9 @@ func (s *Service) retryDelivery(w http.ResponseWriter, r *http.Request, user aut
 	if !ok {
 		return
 	}
-	if s.failed(w, r, s.retry(r.Context(), id)) {
+	if s.failed(w, r, s.retry(r.Context(), id, user.Username)) {
 		return
 	}
-	s.audit(r, user, "notify.delivery.retry", "notify_delivery", id)
 	s.writeDelivery(w, r, http.StatusOK, id)
 }
 
@@ -196,12 +191,6 @@ func (s *Service) writeDelivery(w http.ResponseWriter, r *http.Request, status i
 		return
 	}
 	httpapi.WriteJSON(w, status, items[0])
-}
-
-func (s *Service) audit(r *http.Request, user auth.User, action, target string, id int64) {
-	if err := s.auth.Audit(r.Context(), user.Username, action, target+":"+strconv.FormatInt(id, 10)); err != nil {
-		s.log.Error("write audit log", "action", action, "error", err)
-	}
 }
 
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {

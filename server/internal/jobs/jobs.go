@@ -105,9 +105,9 @@ func (q *Queue) Insert(ctx context.Context, args river.JobArgs, opts *river.Inse
 }
 
 // UnfinishedArgs returns the JSON args of every job of the given kind that has not ended (not
-// completed, cancelled or discarded). It reads River's table here so no other module has to know its layout.
-func (q *Queue) UnfinishedArgs(ctx context.Context, kind string) ([]json.RawMessage, error) {
-	rows, err := q.pool.Query(ctx,
+// completed, cancelled or discarded) through tx. It reads River's table here so no other module has to know its layout.
+func (q *Queue) UnfinishedArgs(ctx context.Context, tx pgx.Tx, kind string) ([]json.RawMessage, error) {
+	rows, err := tx.Query(ctx,
 		`SELECT args FROM river_job WHERE kind = $1 AND state NOT IN ('completed', 'cancelled', 'discarded')`, kind)
 	if err != nil {
 		return nil, fmt.Errorf("list unfinished %s jobs: %w", kind, err)
