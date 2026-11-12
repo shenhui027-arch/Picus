@@ -1,0 +1,749 @@
+package topology
+
+import (
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/devices"
+	"picus/internal/telemetry"
+	"picus/internal/topology/discover"
+)
+
+// Everything in this file is pure: it works on a snapshot already read from the database and on
+// the status data already fetched, so it is tested without either.
+
+// Node statuses the console colors.
+const (
+	statusOK      = "ok"
+	statusWarn    = "warn"
+	statusBad     = "bad"
+	statusOffline = "offline"
+	statusIdle    = "idle"
+	statusUnknown = "unknown"
+)
+
+// Failure ratios of the calls into a middleware or external dependency.
+const (
+	failedBad  = 0.05
+	failedWarn = 0.01
+)
+
+const relationCalls, relationDependsOn, relationRunsOn, relationBelongsTo, relationConnects = string(discover.Calls),
+	string(discover.DependsOn), string(discover.RunsOn), string(discover.BelongsTo), string(discover.Connects)
+
+type gnode struct {
+	row        *nodeRow
+	stale      bool
+	discovered bool
+	sources    []string
+	lastSeen   *time.Time
+	status     string
+	reason     *reason
+}
+
+func (n *gnode) kind() string { return n.row.Kind }
+
+type edgeSource struct {
+	Source   string     `json:"source"`
+	Via      string     `json:"via"`
+	Reporter string     `json:"reporter"`
+	LastSeen *time.Time `json:"last_seen_at"` // null for a manual edge
+	Stale    bool       `json:"stale"`
+	row      *edgeRow
+}
+
+// gedge is an edge as shown: the stored rows of every source that saw it, interfaces folded.
+type gedge struct {
+	ID       string
+	IDs      []int64
+	From     int64
+	To       int64
+	Relation string
+	Stale    bool
+	Manual   bool
+	LastSeen *time.Time
+	FromPort string
+	ToPort   string
+	Sources  []edgeSource
+}
+
+func (e *gedge) other(id int64) int64 {
+	if e.From == id {
+		return e.To
+	}
+	return e.From
+}
+
+type graph struct {
+	now   time.Time
+	nodes map[int64]*gnode
+	order []int64 // node ids ascending
+	edges []*gedge
+	adj   map[int64][]*gedge // every edge touching a node, either end
+	// folded maps a folded interface to the node it was folded into.
+	folded map[int64]int64
+}
+
+// build assembles the graph. With fold, interfaces disappear into their owners: an edge ending at
+// an interface ends at the owner instead and carries the port name, and the interface's
+// belongs_to edge goes away.
+func build(snap snapshot, staleAfter func(source string) time.Duration, fold bool) *graph {
+	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{}}
+	isStale := func(source string, at time.Time) bool {
+		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
+	}
+	for i := range snap.nodes {
+		row := &snap.nodes[i]
+		n := &gnode{row: row, sources: []string{}, stale: !row.Manual}
+		n.discovered = isMachine(discover.Kind(row.Kind)) && row.Attrs[discover.AttrDiscovered] == true
+		if row.Manual {
+			n.sources = append(n.sources, string(discover.SourceManual))
+		}
+		for _, s := range row.Sources {
+			n.sources = append(n.sources, s.Source)
+			if n.lastSeen == nil || s.LastSeen.After(*n.lastSeen) {
+				at := s.LastSeen
+				n.lastSeen = &at
+			}
+			if !isStale(s.Source, s.LastSeen) {
+				n.stale = false
+			}
+		}
+		g.nodes[row.ID] = n
+		g.order = append(g.order, row.ID)
+	}
+	sort.Slice(g.order, func(i, j int) bool { return g.order[i] < g.order[j] })
+
+	target := func(id int64) int64 { return id }
+	if fold {
+		// An interface folds into its owner (a device or a host); interfaces are not nested.
+		for _, id := range g.order {
+			if n := g.nodes[id]; n.kind() == string(discover.KindInterface) && n.row.OwnerID != 0 {
+				g.folded[id] = n.row.OwnerID
+			}
+		}
+		for id := range g.folded {
+			delete(g.nodes, id)
+		}
+		kept := g.order[:0]
+		for _, id := range g.order {
+			if _, gone := g.folded[id]; !gone {
+				kept = append(kept, id)
+			}
+		}
+		g.order = kept
+		target = func(id int64) int64 {
+			if t, ok := g.folded[id]; ok {
+				return t
+			}
+			return id
+		}
+	}
+
+	type groupKey struct {
+		a, b     int64
+		relation string
+	}
+	type group struct {
+		edge               *gedge
+		fromPorts, toPorts map[string]bool
+	}
+	groups := map[groupKey]*group{}
+	var ordered []*group
+	portName := func(endpoint int64, detail map[string]any, key string) string {
+		if _, ok := g.folded[endpoint]; ok {
+			return snapName(snap, endpoint)
+		}
+		s, _ := detail[key].(string)
+		return s
+	}
+	for i := range snap.edges {
+		row := &snap.edges[i]
+		from, to := target(row.From), target(row.To)
+		if from == to {
+			continue
+		}
+		fromPort, toPort := portName(row.From, row.Detail, "from_port"), portName(row.To, row.Detail, "to_port")
+		key := groupKey{from, to, row.Relation}
+		if row.Relation == relationConnects && from > to {
+			key = groupKey{to, from, row.Relation}
+		}
+		grp := groups[key]
+		if grp == nil {
+			grp = &group{edge: &gedge{ID: "e" + strconv.FormatInt(row.ID, 10), From: from, To: to, Relation: row.Relation, Stale: true},
+				fromPorts: map[string]bool{}, toPorts: map[string]bool{}}
+			groups[key] = grp
+			ordered = append(ordered, grp)
+		}
+		e := grp.edge
+		if e.From != from { // a connects reported the other way round
+			fromPort, toPort = toPort, fromPort
+		}
+		if fromPort != "" {
+			grp.fromPorts[fromPort] = true
+		}
+		if toPort != "" {
+			grp.toPorts[toPort] = true
+		}
+		e.IDs = append(e.IDs, row.ID)
+		source := edgeSource{Source: row.Source, row: row}
+		source.Via, _ = row.Detail["via"].(string)
+		source.Reporter, _ = row.Detail["reporter"].(string)
+		if row.Source == string(discover.SourceManual) {
+			e.Manual = true
+		} else {
+			at := row.LastSeen
+			source.LastSeen = &at
+			source.Stale = isStale(row.Source, row.LastSeen)
+			if e.LastSeen == nil || at.After(*e.LastSeen) {
+				e.LastSeen = &at
+			}
+		}
+		if !source.Stale {
+			e.Stale = false
+		}
+		e.Sources = append(e.Sources, source)
+	}
+	for _, grp := range ordered {
+		e := grp.edge
+		e.FromPort, e.ToPort = joinPorts(grp.fromPorts), joinPorts(grp.toPorts)
+		sort.SliceStable(e.Sources, func(i, j int) bool { return e.Sources[i].Source < e.Sources[j].Source })
+		g.edges = append(g.edges, e)
+		g.adj[e.From] = append(g.adj[e.From], e)
+		g.adj[e.To] = append(g.adj[e.To], e)
+	}
+	return g
+}
+
+func snapName(snap snapshot, id int64) string {
+	i := sort.Search(len(snap.nodes), func(i int) bool { return snap.nodes[i].ID >= id })
+	if i < len(snap.nodes) && snap.nodes[i].ID == id {
+		return snap.nodes[i].Name
+	}
+	return ""
+}
+
+func joinPorts(ports map[string]bool) string {
+	list := make([]string, 0, len(ports))
+	for p := range ports {
+		list = append(list, p)
+	}
+	sort.Strings(list)
+	return strings.Join(list, ", ")
+}
+
+// reason says why a node has its status, as a stable code and its parameters; the console words it.
+type reason struct {
+	Code   string         `json:"code"`
+	Params map[string]any `json:"params"`
+}
+
+func because(code string, params map[string]any) *reason {
+	if params == nil {
+		params = map[string]any{}
+	}
+	return &reason{Code: code, Params: params}
+}
+
+// statusData is what node statuses are judged from. A nil map or slice means the source could not
+// be read: the affected nodes are unknown, never ok.
+type statusData struct {
+	devices  map[int64]devices.Device
+	services []telemetry.ServiceState
+	tracesOK bool
+}
+
+// judge sets every node's status and reason.
+func (g *graph) judge(data statusData) {
+	type serviceKey struct{ name, namespace, environment string }
+	exact := map[serviceKey]telemetry.ServiceState{}
+	byName := map[string]telemetry.ServiceState{}
+	for _, s := range data.services {
+		exact[serviceKey{s.Name, s.Namespace, s.Environment}] = s
+		if _, ok := byName[s.Name]; !ok {
+			byName[s.Name] = s
+		}
+	}
+	for _, id := range g.order {
+		n := g.nodes[id]
+		n.status, n.reason = statusUnknown, nil
+		attrs := n.row.Attrs
+		switch {
+		case n.discovered:
+			n.reason = because("unmanaged", nil)
+		case n.kind() == string(discover.KindService):
+			if !data.tracesOK {
+				n.reason = because("source_unavailable", map[string]any{"source": "prometheus"})
+				break
+			}
+			namespace, _ := attrs[discover.AttrNamespace].(string)
+			environment, _ := attrs[discover.AttrEnvironment].(string)
+			s, ok := exact[serviceKey{n.row.Name, namespace, environment}]
+			if !ok {
+				s, ok = byName[n.row.Name]
+			}
+			if !ok {
+				n.reason = because("not_traced", nil)
+				break
+			}
+			n.status, n.reason = serviceStatus(s)
+		case n.kind() == string(discover.KindMiddleware) || n.kind() == string(discover.KindExternal):
+			n.status, n.reason = g.callStatus(id)
+		case n.kind() == string(discover.KindHost) && attrs[discover.AttrDeviceID] != nil:
+			n.status, n.reason = deviceStatus(data.devices, attrInt(attrs, discover.AttrDeviceID))
+		case n.kind() == string(discover.KindHost) || n.kind() == string(discover.KindNetworkDevice):
+			n.status, n.reason = snmpStatus(attrs)
+		}
+	}
+	// Applications last: they summarize their services.
+	for _, id := range g.order {
+		if n := g.nodes[id]; n.kind() == string(discover.KindApplication) {
+			n.status, n.reason = g.applicationStatus(id)
+		}
+	}
+}
+
+// serviceStatus maps telemetry's verdict and explains it from the figures behind it, in the order
+// telemetry judges them.
+func serviceStatus(s telemetry.ServiceState) (string, *reason) {
+	switch s.Status {
+	case "ok":
+		return statusOK, nil
+	case "idle":
+		return statusIdle, because("no_traffic", nil)
+	case "unknown":
+		return statusUnknown, because("metrics_stale", nil)
+	case "untraced":
+		return statusUnknown, because("not_traced", nil)
+	}
+	status := statusWarn
+	if s.Status == "down" {
+		status = statusBad
+	}
+	switch {
+	case s.ErrorRate != nil && *s.ErrorRate >= telemetry.ErrorRateDegraded:
+		return status, because("error_rate", map[string]any{"value": *s.ErrorRate})
+	case s.P99Seconds != nil && *s.P99Seconds >= telemetry.P99DegradedSeconds:
+		return status, because("latency_p99", map[string]any{"seconds": *s.P99Seconds})
+	case len(s.DownDependencies) > 0:
+		return status, because("downstream_down", map[string]any{"names": s.DownDependencies})
+	}
+	return status, nil
+}
+
+// callRates sums the call and failure rates the service graph reported on fresh edges into id.
+func (g *graph) callRates(id int64) (total, failed float64, seen bool) {
+	for _, e := range g.adj[id] {
+		if e.To != id || (e.Relation != relationDependsOn && e.Relation != relationCalls) {
+			continue
+		}
+		for _, s := range e.Sources {
+			if s.Stale || s.Source != string(discover.SourceTraces) {
+				continue
+			}
+			rate, ok := s.row.Detail["rate"].(float64)
+			if !ok {
+				continue
+			}
+			failure, _ := s.row.Detail["failed_rate"].(float64)
+			total, failed, seen = total+rate, failed+failure, true
+		}
+	}
+	return total, failed, seen
+}
+
+func (g *graph) callStatus(id int64) (string, *reason) {
+	total, failed, seen := g.callRates(id)
+	if !seen || total <= 0 {
+		return statusUnknown, because("no_calls", nil)
+	}
+	ratio := failed / total
+	switch {
+	case ratio >= failedBad:
+		return statusBad, because("call_failures", map[string]any{"value": ratio})
+	case ratio >= failedWarn:
+		return statusWarn, because("call_failures", map[string]any{"value": ratio})
+	}
+	return statusOK, nil
+}
+
+func (g *graph) applicationStatus(id int64) (string, *reason) {
+	members, known, unhealthy, bad := 0, 0, 0, 0
+	for _, e := range g.adj[id] {
+		if e.To != id || e.Relation != relationBelongsTo || g.nodes[e.From].kind() != string(discover.KindService) {
+			continue
+		}
+		members++
+		switch g.nodes[e.From].status {
+		case statusBad:
+			bad++
+			unhealthy++
+			known++
+		case statusWarn:
+			unhealthy++
+			known++
+		case statusOK, statusIdle:
+			known++
+		}
+	}
+	params := map[string]any{"count": unhealthy, "total": members}
+	switch {
+	case known == 0:
+		return statusUnknown, nil
+	case bad == members:
+		return statusBad, because("members_unhealthy", params)
+	case unhealthy > 0:
+		return statusWarn, because("members_unhealthy", params)
+	}
+	return statusOK, nil
+}
+
+func deviceStatus(list map[int64]devices.Device, id int64) (string, *reason) {
+	if list == nil {
+		return statusUnknown, because("source_unavailable", map[string]any{"source": "devices"})
+	}
+	d, ok := list[id]
+	if !ok {
+		return statusUnknown, nil // removed from the device list; the node goes stale
+	}
+	switch d.Health {
+	case "ok":
+		return statusOK, nil
+	case "warn":
+		return statusWarn, because("high_usage", map[string]any{"metrics": highUsage(d)})
+	}
+	return statusOffline, because("offline", nil)
+}
+
+// highUsage lists the figures at or over the threshold.
+func highUsage(d devices.Device) []map[string]any {
+	out := []map[string]any{}
+	for _, f := range []struct {
+		name  string
+		value *float64
+	}{{"cpu", d.Metrics.CPUPercent}, {"memory", d.Metrics.MemoryPercent}, {"disk", d.Metrics.DiskPercent}} {
+		if f.value != nil && *f.value >= devices.WarnPercent {
+			out = append(out, map[string]any{"name": f.name, "percent": *f.value})
+		}
+	}
+	return out
+}
+
+func snmpStatus(attrs map[string]any) (string, *reason) {
+	ok, polled := attrs["snmp_ok"].(bool)
+	switch {
+	case !polled:
+		return statusUnknown, nil
+	case ok:
+		return statusOK, nil
+	}
+	detail, _ := attrs["snmp_error"].(string)
+	return statusOffline, because("snmp_failed", map[string]any{"detail": detail})
+}
+
+// attrInt reads a whole number from attrs, which come back from JSONB as float64.
+func attrInt(attrs map[string]any, key string) int64 {
+	v, _ := attrs[key].(float64)
+	return int64(v)
+}
+
+var (
+	kinds  = map[string]bool{}
+	layers = map[string]string{
+		"application": "application", "service": "service", "middleware": "middleware", "external": "middleware",
+		"host": "device", "container": "device", "network_device": "network", "interface": "network",
+	}
+)
+
+func init() {
+	for _, k := range discover.Kinds {
+		kinds[string(k)] = true
+	}
+}
+
+// keepSet is a set of node ids a view keeps; nil keeps everything.
+type keepSet map[int64]bool
+
+func intersect(a, b keepSet) keepSet {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	out := keepSet{}
+	for id := range a {
+		if b[id] {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (g *graph) byKinds(kinds map[string]bool) keepSet {
+	out := keepSet{}
+	for id, n := range g.nodes {
+		if kinds[n.kind()] {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func (g *graph) managedOnly() keepSet {
+	out := keepSet{}
+	for id, n := range g.nodes {
+		if !n.discovered {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// application keeps an application, its services and what they reach downstream through calls,
+// dependencies and the machines they run on; a machine's network neighbours are included but not
+// followed further, or one switch would pull in the whole network.
+func (g *graph) application(appID int64) keepSet {
+	out := keepSet{appID: true}
+	var queue []int64
+	for _, e := range g.adj[appID] {
+		if e.To == appID && e.Relation == relationBelongsTo && !out[e.From] {
+			out[e.From] = true
+			queue = append(queue, e.From)
+		}
+	}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, e := range g.adj[id] {
+			switch {
+			case e.Relation == relationConnects:
+				out[e.other(id)] = true
+			case e.From == id && (e.Relation == relationCalls || e.Relation == relationDependsOn || e.Relation == relationRunsOn):
+				if !out[e.To] {
+					out[e.To] = true
+					queue = append(queue, e.To)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// around keeps the nodes within depth hops of id, in either direction.
+func (g *graph) around(id int64, depth int) keepSet {
+	out := keepSet{id: true}
+	frontier := []int64{id}
+	for hop := 0; hop < depth && len(frontier) > 0; hop++ {
+		var next []int64
+		for _, x := range frontier {
+			for _, e := range g.adj[x] {
+				if y := e.other(x); !out[y] {
+					out[y] = true
+					next = append(next, y)
+				}
+			}
+		}
+		frontier = next
+	}
+	return out
+}
+
+// downstream keeps what the nodes depend on within depth hops: outgoing edges, and network links either way.
+func (g *graph) downstream(start []int64, depth int) keepSet {
+	out := keepSet{}
+	for _, id := range start {
+		out[id] = true
+	}
+	frontier := start
+	for hop := 0; hop < depth && len(frontier) > 0; hop++ {
+		var next []int64
+		for _, x := range frontier {
+			for _, e := range g.adj[x] {
+				if e.From != x && e.Relation != relationConnects {
+					continue
+				}
+				if y := e.other(x); !out[y] {
+					out[y] = true
+					next = append(next, y)
+				}
+			}
+		}
+		frontier = next
+	}
+	return out
+}
+
+// impacted is one node that would be affected, and how.
+type impacted struct {
+	id        int64
+	hops      int
+	via       string
+	path      []int64
+	edges     []string
+	stale     bool
+	redundant bool
+}
+
+// impact walks who is affected when node start is unavailable:
+//   - Y calls / depends_on / runs_on X: Y is affected;
+//   - Y belongs_to X and X is not an application (an interface of a device, a container of a host);
+//   - X belongs_to an application: the application is (partly) affected, and the walk stops there;
+//   - X is a network device: the hosts and containers it links to directly are affected, marked
+//     redundant when they also link to another network device. Nothing passes from one network
+//     device to another: without knowing the hierarchy, that would be guessing.
+//
+// A node reached only through stale edges is marked stale. The walk is breadth first, so each
+// node is reported at its fewest hops, preferring a path over current edges among equals.
+func (g *graph) impact(start int64) []impacted {
+	visited := map[int64]*impacted{start: {id: start, path: []int64{start}}}
+	frontier := []int64{start}
+	for hop := 1; len(frontier) > 0; hop++ {
+		next := map[int64]*impacted{}
+		for _, x := range frontier {
+			parent := visited[x]
+			xn := g.nodes[x]
+			if xn == nil || (x != start && xn.kind() == string(discover.KindApplication)) {
+				continue
+			}
+			for _, e := range g.adj[x] {
+				y, redundant, ok := g.affected(x, e)
+				if !ok || visited[y] != nil {
+					continue
+				}
+				cand := &impacted{
+					id: y, hops: hop, via: e.Relation,
+					path:      append(append([]int64{}, parent.path...), y),
+					edges:     append(append([]string{}, parent.edges...), e.ID),
+					stale:     parent.stale || e.Stale,
+					redundant: parent.redundant || redundant,
+				}
+				if prev := next[y]; prev == nil || (prev.stale && !cand.stale) {
+					next[y] = cand
+				}
+			}
+		}
+		frontier = frontier[:0]
+		for id, item := range next {
+			visited[id] = item
+			frontier = append(frontier, id)
+		}
+		sort.Slice(frontier, func(i, j int) bool { return frontier[i] < frontier[j] })
+	}
+	delete(visited, start)
+	out := make([]impacted, 0, len(visited))
+	for _, item := range visited {
+		out = append(out, *item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].hops != out[j].hops {
+			return out[i].hops < out[j].hops
+		}
+		if a, b := g.nodes[out[i].id].row.Name, g.nodes[out[j].id].row.Name; a != b {
+			return a < b
+		}
+		return out[i].id < out[j].id
+	})
+	return out
+}
+
+// affected says whom edge e passes the unavailability of x on to.
+func (g *graph) affected(x int64, e *gedge) (int64, bool, bool) {
+	kind := g.nodes[x].kind()
+	switch e.Relation {
+	case relationCalls, relationDependsOn, relationRunsOn:
+		return e.From, false, e.To == x
+	case relationBelongsTo:
+		if e.To == x && kind != string(discover.KindApplication) {
+			return e.From, false, true
+		}
+		if to := g.nodes[e.To]; e.From == x && to != nil && to.kind() == string(discover.KindApplication) {
+			return e.To, false, true
+		}
+	case relationConnects:
+		if kind != string(discover.KindNetworkDevice) {
+			return 0, false, false
+		}
+		y := e.other(x)
+		yn := g.nodes[y]
+		if yn == nil || (yn.kind() != string(discover.KindHost) && yn.kind() != string(discover.KindContainer)) {
+			return 0, false, false
+		}
+		for _, other := range g.adj[y] {
+			if z := other.other(y); other.Relation == relationConnects && z != x && g.nodes[z] != nil &&
+				g.nodes[z].kind() == string(discover.KindNetworkDevice) {
+				return y, true, true
+			}
+		}
+		return y, false, true
+	}
+	return 0, false, false
+}
+
+// incidentKeys are the label names whose values may name a node an incident is about.
+var incidentKeys = []string{"service", "service_name", "job", "host", "hostname", "host_name", "instance", "device"}
+
+// matchIncident finds the nodes an incident names: services by name, machines by name, host name
+// or IP alias, managed hosts by device id.
+func (g *graph) matchIncident(service string, labels map[string]string, aliases []aliasRow) []int64 {
+	names := map[string]bool{}
+	add := func(v string) {
+		if v = strings.ToLower(strings.TrimSpace(v)); v != "" {
+			names[v] = true
+		}
+	}
+	add(service)
+	for _, key := range incidentKeys {
+		value := labels[key]
+		if key == "instance" {
+			if host, _, err := net.SplitHostPort(value); err == nil {
+				value = host
+			} else if i := strings.LastIndex(value, ":"); i > 0 && !strings.Contains(value[:i], ":") {
+				value = value[:i]
+			}
+		}
+		add(value)
+	}
+	deviceID, _ := strconv.ParseInt(labels["device"], 10, 64)
+	matched := map[int64]bool{}
+	for _, a := range aliases {
+		if names[strings.ToLower(a.Value)] {
+			if n := g.nodes[a.NodeID]; n != nil {
+				matched[a.NodeID] = true
+			}
+		}
+	}
+	for _, id := range g.order {
+		n := g.nodes[id]
+		switch n.kind() {
+		case string(discover.KindService), string(discover.KindHost), string(discover.KindNetworkDevice),
+			string(discover.KindMiddleware), string(discover.KindContainer):
+			if names[strings.ToLower(n.row.Name)] {
+				matched[id] = true
+			}
+		}
+		if deviceID > 0 && n.kind() == string(discover.KindHost) && attrInt(n.row.Attrs, discover.AttrDeviceID) == deviceID {
+			matched[id] = true
+		}
+	}
+	out := make([]int64, 0, len(matched))
+	for id := range matched {
+		out = append(out, id)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
+}
+
+// incidentView keeps the matched nodes, everything they affect, and what they depend on within two hops.
+func (g *graph) incidentView(matched []int64) keepSet {
+	out := g.downstream(matched, 2)
+	for _, id := range matched {
+		for _, item := range g.impact(id) {
+			out[item.id] = true
+		}
+	}
+	return out
+}

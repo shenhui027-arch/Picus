@@ -1,0 +1,172 @@
+package topology
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+var testNow = time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
+
+func staleAfter(string) time.Duration { return 10 * time.Minute }
+
+// graphFixture builds a snapshot from nodes "id kind name [owner]" and edges, all seen just now
+// unless listed in old.
+type fixture struct {
+	snap snapshot
+}
+
+func (f *fixture) node(id int64, kind, name string, owner int64) {
+	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: id, Kind: kind, Name: name, OwnerID: owner, Attrs: map[string]any{},
+		Sources: []sourceSeen{{Source: "edge", LastSeen: testNow}}})
+}
+
+func (f *fixture) edge(id, from, to int64, relation string, detail map[string]any, age time.Duration) {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	f.snap.edges = append(f.snap.edges, edgeRow{ID: id, From: from, To: to, Relation: relation, Source: "edge", Detail: detail,
+		LastSeen: testNow.Add(-age)})
+}
+
+func newFixture() *fixture { return &fixture{snap: snapshot{now: testNow}} }
+
+func TestFoldInterfacesAndUndirectedConnects(t *testing.T) {
+	f := newFixture()
+	f.node(1, "network_device", "sw1", 0)
+	f.node(2, "interface", "Gi0/1", 1)
+	f.node(3, "host", "h1", 0)
+	f.edge(10, 2, 1, "belongs_to", nil, 0)
+	f.edge(11, 2, 3, "connects", map[string]any{"via": "fdb"}, 0)
+	f.edge(12, 3, 1, "connects", map[string]any{"via": "lldp", "from_port": "eth0", "to_port": "Gi0/1"}, 0)
+
+	g := build(f.snap, staleAfter, true)
+	if len(g.order) != 2 || len(g.edges) != 1 {
+		t.Fatalf("nodes %v, edges %d: want the interface folded and one link", g.order, len(g.edges))
+	}
+	e := g.edges[0]
+	if e.From != 1 || e.To != 3 || e.FromPort != "Gi0/1" || e.ToPort != "eth0" || !reflect.DeepEqual(e.IDs, []int64{11, 12}) {
+		t.Fatalf("edge %+v", e)
+	}
+
+	g = build(f.snap, staleAfter, false)
+	if len(g.order) != 3 || len(g.edges) != 3 {
+		t.Fatalf("unfolded: nodes %v, edges %d", g.order, len(g.edges))
+	}
+}
+
+func TestStaleness(t *testing.T) {
+	f := newFixture()
+	f.node(1, "service", "a", 0)
+	f.node(2, "service", "b", 0)
+	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
+	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 3, Kind: "host", Name: "manual", Manual: true, Attrs: map[string]any{}})
+	f.edge(10, 1, 2, "calls", nil, time.Hour)
+	g := build(f.snap, staleAfter, true)
+	if g.nodes[1].stale || !g.nodes[2].stale || g.nodes[3].stale || !g.edges[0].Stale {
+		t.Fatalf("stale: a=%v b=%v manual=%v edge=%v", g.nodes[1].stale, g.nodes[2].stale, g.nodes[3].stale, g.edges[0].Stale)
+	}
+}
+
+func TestImpact(t *testing.T) {
+	f := newFixture()
+	f.node(1, "middleware", "mysql", 0)
+	f.node(2, "host", "db-host", 0)
+	f.node(3, "service", "order-api", 0)
+	f.node(4, "service", "web", 0)
+	f.node(5, "application", "shop", 0)
+	f.node(6, "network_device", "sw1", 0)
+	f.node(7, "network_device", "sw2", 0)
+	f.node(8, "host", "h2", 0)
+	f.node(9, "service", "s2", 0)
+	f.edge(20, 1, 2, "runs_on", nil, 0)
+	f.edge(21, 3, 1, "depends_on", nil, 0)
+	f.edge(22, 4, 3, "calls", nil, time.Hour) // stale
+	f.edge(23, 3, 5, "belongs_to", nil, 0)
+	f.edge(24, 4, 5, "belongs_to", nil, 0)
+	f.edge(25, 6, 2, "connects", nil, 0)
+	f.edge(26, 2, 7, "connects", nil, 0)
+	f.edge(27, 6, 8, "connects", nil, 0)
+	f.edge(28, 9, 8, "runs_on", nil, 0)
+	g := build(f.snap, staleAfter, true)
+
+	type got struct {
+		hops             int
+		via              string
+		stale, redundant bool
+	}
+	collect := func(start int64) map[string]got {
+		out := map[string]got{}
+		for _, item := range g.impact(start) {
+			out[g.nodes[item.id].row.Name] = got{item.hops, item.via, item.stale, item.redundant}
+		}
+		return out
+	}
+	want := map[string]got{
+		"order-api": {1, "depends_on", false, false},
+		"web":       {2, "calls", true, false},
+		"shop":      {2, "belongs_to", false, false},
+	}
+	if g := collect(1); !reflect.DeepEqual(g, want) {
+		t.Fatalf("mysql: %+v", g)
+	}
+	if g := collect(2); g["mysql"].hops != 1 || g["order-api"].hops != 2 || len(g) != 4 {
+		t.Fatalf("db-host: %+v", g)
+	}
+	want = map[string]got{
+		"db-host":   {1, "connects", false, true},
+		"h2":        {1, "connects", false, false},
+		"mysql":     {2, "runs_on", false, true},
+		"s2":        {2, "runs_on", false, false},
+		"order-api": {3, "depends_on", false, true},
+		"web":       {4, "calls", true, true},
+		"shop":      {4, "belongs_to", false, true},
+	}
+	if g := collect(6); !reflect.DeepEqual(g, want) {
+		t.Fatalf("sw1: %+v", g)
+	}
+}
+
+func TestViews(t *testing.T) {
+	f := newFixture()
+	f.node(1, "application", "shop", 0)
+	f.node(2, "service", "web", 0)
+	f.node(3, "middleware", "redis", 0)
+	f.node(4, "host", "h1", 0)
+	f.node(5, "network_device", "sw1", 0)
+	f.node(6, "host", "h-other", 0)
+	f.node(7, "service", "other", 0)
+	f.edge(10, 2, 1, "belongs_to", nil, 0)
+	f.edge(11, 2, 3, "depends_on", nil, 0)
+	f.edge(12, 3, 4, "runs_on", nil, 0)
+	f.edge(13, 5, 4, "connects", nil, 0)
+	f.edge(14, 5, 6, "connects", nil, 0)
+	f.edge(15, 7, 6, "runs_on", nil, 0)
+	f.snap.nodes[5].Attrs["discovered"] = true
+	g := build(f.snap, staleAfter, true)
+	ids := func(k keepSet) []int64 {
+		var out []int64
+		for _, id := range g.order {
+			if k[id] {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	for name, c := range map[string]struct {
+		got  keepSet
+		want []int64
+	}{
+		"kinds":     {g.byKinds(map[string]bool{"service": true}), []int64{2, 7}},
+		"app":       {g.application(1), []int64{1, 2, 3, 4, 5}},
+		"focus":     {g.around(4, 1), []int64{3, 4, 5}},
+		"managed":   {g.managedOnly(), []int64{1, 2, 3, 4, 5, 7}},
+		"incident":  {g.incidentView(g.matchIncident("", map[string]string{"instance": "redis:6379"}, nil)), []int64{1, 2, 3, 4, 5}},
+		"no-match":  {g.incidentView(g.matchIncident("nothing", nil, nil)), nil},
+		"intersect": {intersect(g.application(1), g.byKinds(map[string]bool{"host": true})), []int64{4}},
+	} {
+		if got := ids(c.got); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

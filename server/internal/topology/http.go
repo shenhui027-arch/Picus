@@ -1,0 +1,716 @@
+package topology
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/telemetry"
+	"picus/internal/topology/discover"
+)
+
+const maxNodeName = 120
+
+// nodeView is a node as the graph shows it. Nothing in it is worded: the console turns kinds,
+// subtypes, statuses and reason codes into text in the viewer's language.
+type nodeView struct {
+	ID         int64      `json:"id"`
+	Kind       string     `json:"kind"`
+	Name       string     `json:"name"`
+	Subtype    string     `json:"subtype"`
+	Layer      string     `json:"layer"`
+	Status     string     `json:"status"`
+	Reason     *reason    `json:"reason"`
+	Stale      bool       `json:"stale"`
+	Manual     bool       `json:"manual"`
+	Discovered bool       `json:"discovered"`
+	Sources    []string   `json:"sources"`
+	LastSeenAt *time.Time `json:"last_seen_at"`
+}
+
+func presentNode(n *gnode) nodeView {
+	subtype, _ := n.row.Attrs[discover.AttrSubtype].(string)
+	return nodeView{
+		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Layer: layers[n.kind()],
+		Status: n.status, Reason: n.reason, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
+		Sources: n.sources, LastSeenAt: n.lastSeen,
+	}
+}
+
+type edgeView struct {
+	ID         string       `json:"id"`
+	IDs        []int64      `json:"ids"`
+	From       int64        `json:"from"`
+	To         int64        `json:"to"`
+	Relation   string       `json:"relation"`
+	Stale      bool         `json:"stale"`
+	Manual     bool         `json:"manual"`
+	LastSeenAt *time.Time   `json:"last_seen_at"`
+	FromPort   string       `json:"from_port"`
+	ToPort     string       `json:"to_port"`
+	Sources    []edgeSource `json:"sources"`
+}
+
+func presentEdge(e *gedge) edgeView {
+	return edgeView{ID: e.ID, IDs: e.IDs, From: e.From, To: e.To, Relation: e.Relation, Stale: e.Stale, Manual: e.Manual,
+		LastSeenAt: e.LastSeen, FromPort: e.FromPort, ToPort: e.ToPort, Sources: e.Sources}
+}
+
+// statusFor reads what node statuses are judged from, side by side. A source that cannot be read
+// leaves its nodes unknown and adds a warning.
+func (m *Module) statusFor(ctx context.Context) (statusData, []*reason) {
+	var data statusData
+	var devErr, telErr error
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		list, err := m.devices.Devices(ctx)
+		if devErr = err; err == nil {
+			data.devices = make(map[int64]devices.Device, len(list))
+			for _, d := range list {
+				data.devices[d.ID] = d
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		data.services, telErr = m.telemetry.Services(ctx)
+		data.tracesOK = telErr == nil
+	}()
+	wg.Wait()
+	warnings := []*reason{}
+	if devErr != nil {
+		m.log.Warn("list devices for topology status", "error", devErr)
+		warnings = append(warnings, because("status_source_unavailable", map[string]any{"source": "devices", "detail": devErr.Error()}))
+	}
+	if telErr != nil {
+		warnings = append(warnings, because("status_source_unavailable", map[string]any{"source": "prometheus", "detail": telErr.Error()}))
+	}
+	return data, warnings
+}
+
+// loadGraph reads the graph and judges its statuses.
+func (m *Module) loadGraph(ctx context.Context, fold bool) (*graph, snapshot, []*reason, statusData, error) {
+	var data statusData
+	var warnings []*reason
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		data, warnings = m.statusFor(ctx)
+	}()
+	snap, err := m.store.load(ctx)
+	wg.Wait()
+	if err != nil {
+		return nil, snap, nil, data, err
+	}
+	g := build(snap, m.staleAfterFor, fold)
+	g.judge(data)
+	return g, snap, warnings, data, nil
+}
+
+func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	q := r.URL.Query()
+	var only map[string]bool
+	if raw := strings.TrimSpace(q.Get("kinds")); raw != "" {
+		only = map[string]bool{}
+		for _, k := range strings.Split(raw, ",") {
+			k = strings.TrimSpace(k)
+			if !kinds[k] {
+				httpapi.WriteError(w, http.StatusBadRequest, "未知的节点类型："+k)
+				return
+			}
+			only[k] = true
+		}
+	}
+	appID, ok := optionalID(w, q.Get("app"), "应用")
+	if !ok {
+		return
+	}
+	focusID, ok := optionalID(w, q.Get("focus"), "节点")
+	if !ok {
+		return
+	}
+	incidentID, ok := optionalID(w, q.Get("incident"), "事件")
+	if !ok {
+		return
+	}
+	depth := 2
+	if raw := q.Get("depth"); raw != "" {
+		d, err := strconv.Atoi(raw)
+		if err != nil || d < 1 || d > 6 {
+			httpapi.WriteError(w, http.StatusBadRequest, "depth 必须是 1 到 6 的整数")
+			return
+		}
+		depth = d
+	}
+
+	var inc *incidents.Incident
+	incidentReason := ""
+	if incidentID != 0 {
+		found, err := m.incidents.Incident(r.Context(), incidentID)
+		switch {
+		case errors.Is(err, incidents.ErrNotFound):
+			incidentReason = "not_found"
+		case err != nil:
+			httpapi.Fail(m.log, w, r, err)
+			return
+		default:
+			inc = &found
+		}
+	}
+
+	g, _, warnings, _, err := m.loadGraph(r.Context(), q.Get("interfaces") != "1")
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	var keep keepSet
+	if q.Get("unmanaged") == "0" {
+		keep = intersect(keep, g.managedOnly())
+	}
+	if only != nil {
+		keep = intersect(keep, g.byKinds(only))
+	}
+	if appID != 0 {
+		if n := g.nodes[appID]; n == nil || n.kind() != string(discover.KindApplication) {
+			httpapi.WriteError(w, http.StatusNotFound, "应用不存在")
+			return
+		}
+		keep = intersect(keep, g.application(appID))
+	}
+	if focusID != 0 {
+		focusID = g.visible(focusID)
+		if g.nodes[focusID] == nil {
+			httpapi.WriteError(w, http.StatusNotFound, "节点不存在")
+			return
+		}
+		keep = intersect(keep, g.around(focusID, depth))
+	}
+	body := map[string]any{}
+	if incidentID != 0 {
+		matched, title := []int64{}, ""
+		if inc != nil {
+			aliases, err := m.store.aliases(r.Context(), nil)
+			if err != nil {
+				httpapi.Fail(m.log, w, r, err)
+				return
+			}
+			matched, title = g.matchIncident(inc.Service, inc.Labels, aliases), inc.Title
+			if len(matched) == 0 {
+				incidentReason = "no_match"
+			}
+		}
+		keep = intersect(keep, g.incidentView(matched))
+		body["incident"] = map[string]any{"id": incidentID, "title": title, "matched": matched, "reason": incidentReason}
+	}
+
+	nodes := []nodeView{}
+	for _, id := range g.order {
+		if keep == nil || keep[id] {
+			nodes = append(nodes, presentNode(g.nodes[id]))
+		}
+	}
+	edges := []edgeView{}
+	for _, e := range g.edges {
+		if keep == nil || (keep[e.From] && keep[e.To]) {
+			edges = append(edges, presentEdge(e))
+		}
+	}
+	type application struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	apps := []application{}
+	unmanaged := 0
+	for _, id := range g.order {
+		n := g.nodes[id]
+		if n.kind() == string(discover.KindApplication) {
+			apps = append(apps, application{id, n.row.Name})
+		}
+		if n.discovered {
+			unmanaged++
+		}
+	}
+	sort.SliceStable(apps, func(i, j int) bool { return apps[i].Name < apps[j].Name })
+	lastFinished, err := m.store.lastFinished(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	body["nodes"], body["edges"] = nodes, edges
+	body["total_nodes"], body["total_edges"] = len(g.order), len(g.edges)
+	body["applications"] = apps
+	body["discovery"] = map[string]any{"last_finished_at": lastFinished, "running": m.isRunning(), "unmanaged": unmanaged}
+	body["now"] = g.now
+	body["warnings"] = warnings
+	httpapi.WriteJSON(w, http.StatusOK, body)
+}
+
+// visible is the node id shows as: a folded interface shows as its owner.
+func (g *graph) visible(id int64) int64 {
+	if owner, ok := g.folded[id]; ok {
+		return owner
+	}
+	return id
+}
+
+type relationView struct {
+	Relation  string       `json:"relation"`
+	Direction string       `json:"direction"`
+	Peer      peerView     `json:"peer"`
+	FromPort  string       `json:"from_port"`
+	ToPort    string       `json:"to_port"`
+	Stale     bool         `json:"stale"`
+	Manual    bool         `json:"manual"`
+	EdgeIDs   []int64      `json:"edge_ids"`
+	Sources   []edgeSource `json:"sources"`
+}
+
+type peerView struct {
+	ID     int64  `json:"id"`
+	Kind   string `json:"kind"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Stale  bool   `json:"stale"`
+}
+
+func peerOf(n *gnode) peerView {
+	return peerView{ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Status: n.status, Stale: n.stale}
+}
+
+// summaryItem is one figure of a node's summary; the console labels and formats it.
+type summaryItem struct {
+	Key   string   `json:"key"`
+	Value *float64 `json:"value"` // null when unknown
+	Unit  string   `json:"unit"`  // per_second, ratio, seconds, percent, count
+	Tone  string   `json:"tone"`  // neutral, warn, bad
+}
+
+func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	g, data, ok := m.graphFor(w, r, id)
+	if !ok {
+		return
+	}
+	n := g.nodes[id]
+	aliases, err := m.store.aliases(r.Context(), []int64{id})
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	type aliasView struct {
+		Type  string `json:"type"`
+		Value string `json:"value"`
+	}
+	aliasList := make([]aliasView, 0, len(aliases))
+	for _, a := range aliases {
+		aliasList = append(aliasList, aliasView{a.Type, a.Value})
+	}
+	var owner any
+	if o := g.nodes[n.row.OwnerID]; o != nil {
+		owner = map[string]any{"id": o.row.ID, "name": o.row.Name, "kind": o.kind()}
+	}
+	attrs := n.row.Attrs
+	if attrs == nil {
+		attrs = map[string]any{}
+	}
+	view := struct {
+		nodeView
+		Attrs   map[string]any `json:"attrs"`
+		Aliases []aliasView    `json:"aliases"`
+		Owner   any            `json:"owner"`
+	}{presentNode(n), attrs, aliasList, owner}
+
+	relations := []relationView{}
+	for _, e := range g.adj[id] {
+		peer := g.nodes[e.other(id)]
+		direction := "out"
+		if e.To == id {
+			direction = "in"
+		}
+		relations = append(relations, relationView{
+			Relation: e.Relation, Direction: direction, Peer: peerOf(peer), FromPort: e.FromPort, ToPort: e.ToPort,
+			Stale: e.Stale, Manual: e.Manual, EdgeIDs: e.IDs, Sources: e.Sources,
+		})
+	}
+	links := map[string]any{}
+	if deviceID := attrInt(attrs, discover.AttrDeviceID); deviceID > 0 {
+		links["device_id"] = deviceID
+	}
+	if n.kind() == string(discover.KindService) {
+		links["service"] = n.row.Name
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"node": view, "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
+	})
+}
+
+// graphFor loads the graph a node is shown in: folded, unless the node is an interface itself.
+func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*graph, statusData, bool) {
+	g, snap, _, data, err := m.loadGraph(r.Context(), true)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return nil, data, false
+	}
+	if g.nodes[id] == nil {
+		if _, folded := g.folded[id]; !folded {
+			httpapi.WriteError(w, http.StatusNotFound, "节点不存在，可能已被删除")
+			return nil, data, false
+		}
+		g = build(snap, m.staleAfterFor, false)
+		g.judge(data)
+	}
+	return g, data, true
+}
+
+// summary is up to three figures that say how a node is doing.
+func summary(g *graph, n *gnode, data statusData) []summaryItem {
+	out := []summaryItem{}
+	item := func(key string, value *float64, unit string) summaryItem {
+		return summaryItem{Key: key, Value: value, Unit: unit, Tone: "neutral"}
+	}
+	switch n.kind() {
+	case string(discover.KindService):
+		var s telemetry.ServiceState
+		for _, candidate := range data.services {
+			if candidate.Name == n.row.Name {
+				s = candidate
+				break
+			}
+		}
+		rps, errRate, p99 := item("rps", s.RPS, "per_second"), item("error_rate", s.ErrorRate, "ratio"), item("latency_p99", s.P99Seconds, "seconds")
+		if s.ErrorRate != nil {
+			errRate.Tone = tone(*s.ErrorRate, failedWarn, failedBad)
+		}
+		if s.P99Seconds != nil && *s.P99Seconds >= telemetry.P99DegradedSeconds {
+			p99.Tone = "warn"
+		}
+		out = append(out, rps, errRate, p99)
+	case string(discover.KindHost):
+		deviceID := attrInt(n.row.Attrs, discover.AttrDeviceID)
+		if deviceID == 0 {
+			break
+		}
+		var metrics [3]*float64
+		if d, ok := data.devices[deviceID]; ok && d.Status == "online" && d.Metrics != nil {
+			metrics = [3]*float64{d.Metrics.CPUPercent, d.Metrics.MemoryPercent, d.Metrics.DiskPercent}
+		}
+		for i, key := range []string{"cpu", "memory", "disk"} {
+			it := item(key, metrics[i], "percent")
+			if v := metrics[i]; v != nil && *v >= devices.WarnPercent {
+				it.Tone = "warn"
+			}
+			out = append(out, it)
+		}
+	case string(discover.KindMiddleware), string(discover.KindExternal):
+		total, failed, seen := g.callRates(n.row.ID)
+		calls, ratio := item("calls", nil, "per_second"), item("failure_rate", nil, "ratio")
+		if seen {
+			calls.Value = &total
+			if total > 0 {
+				r := failed / total
+				ratio.Value, ratio.Tone = &r, tone(r, failedWarn, failedBad)
+			}
+		}
+		out = append(out, calls, ratio)
+	case string(discover.KindNetworkDevice):
+		interfaces := item("interfaces", nil, "count")
+		if v, ok := n.row.Attrs["interface_count"].(float64); ok {
+			interfaces.Value = &v
+		}
+		neighbours := map[int64]bool{}
+		for _, e := range g.adj[n.row.ID] {
+			if e.Relation == relationConnects {
+				neighbours[e.other(n.row.ID)] = true
+			}
+		}
+		count := float64(len(neighbours))
+		out = append(out, interfaces, item("neighbors", &count, "count"))
+	}
+	return out
+}
+
+func tone(v, warn, bad float64) string {
+	switch {
+	case v >= bad:
+		return "bad"
+	case v >= warn:
+		return "warn"
+	}
+	return "neutral"
+}
+
+func (m *Module) impactHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	g, _, ok := m.graphFor(w, r, id)
+	if !ok {
+		return
+	}
+	type itemView struct {
+		Node      peerView `json:"node"`
+		Hops      int      `json:"hops"`
+		Via       string   `json:"via"`
+		Path      []int64  `json:"path"`
+		PathNames []string `json:"path_names"`
+		Stale     bool     `json:"stale"`
+		Redundant bool     `json:"redundant"`
+	}
+	counts := map[string]int{"service": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
+	items := []itemView{}
+	edgeIDs := []string{}
+	seenEdge := map[string]bool{}
+	for _, item := range g.impact(id) {
+		n := g.nodes[item.id]
+		names := make([]string, 0, len(item.path))
+		for _, p := range item.path {
+			names = append(names, g.nodes[p].row.Name)
+		}
+		items = append(items, itemView{peerOf(n), item.hops, item.via, item.path, names, item.stale, item.redundant})
+		switch n.kind() {
+		case "service", "application", "host":
+			counts[n.kind()]++
+		case "middleware", "external":
+			counts["middleware"]++
+		case "container", "network_device":
+			counts["host"]++
+		}
+		counts["total"]++
+		for _, e := range item.edges {
+			if !seenEdge[e] {
+				seenEdge[e] = true
+				edgeIDs = append(edgeIDs, e)
+			}
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"node_id": id, "counts": counts, "items": items, "edge_ids": edgeIDs})
+}
+
+type nodeRequest struct {
+	Kind        string `json:"kind"`
+	Name        string `json:"name"`
+	Subtype     string `json:"subtype"`
+	Description string `json:"description"`
+}
+
+func (m *Module) createNodeHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body nodeRequest
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	name := strings.TrimSpace(body.Name)
+	if !kinds[body.Kind] {
+		httpapi.WriteError(w, http.StatusBadRequest, "节点类型不正确")
+		return
+	}
+	if name == "" || utf8.RuneCountInString(name) > maxNodeName {
+		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("名称不能为空，且不超过 %d 个字", maxNodeName))
+		return
+	}
+	if utf8.RuneCountInString(body.Subtype) > maxNodeName || utf8.RuneCountInString(body.Description) > 1000 {
+		httpapi.WriteError(w, http.StatusBadRequest, "类型说明或描述太长")
+		return
+	}
+	attrs := map[string]any{}
+	if s := strings.TrimSpace(body.Subtype); s != "" {
+		attrs[discover.AttrSubtype] = s
+	}
+	if s := strings.TrimSpace(body.Description); s != "" {
+		attrs[discover.AttrDescription] = s
+	}
+	id, err := m.store.createNode(r.Context(), user.Username, body.Kind, name, attrs)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	n := &gnode{row: &nodeRow{ID: id, Kind: body.Kind, Name: name, Attrs: attrs, Manual: true},
+		sources: []string{string(discover.SourceManual)}, status: statusUnknown}
+	httpapi.WriteJSON(w, http.StatusCreated, presentNode(n))
+}
+
+func (m *Module) deleteNodeHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := m.store.deleteNode(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "节点不存在，可能已被删除")
+		return
+	} else if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type edgeRequest struct {
+	From     int64  `json:"from"`
+	To       int64  `json:"to"`
+	Relation string `json:"relation"`
+}
+
+func (m *Module) createEdgeHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body edgeRequest
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	valid := false
+	for _, rel := range discover.Relations {
+		valid = valid || string(rel) == body.Relation
+	}
+	switch {
+	case !valid:
+		httpapi.WriteError(w, http.StatusBadRequest, "关系类型不正确")
+		return
+	case body.From <= 0 || body.To <= 0 || body.From == body.To:
+		httpapi.WriteError(w, http.StatusBadRequest, "请选择两个不同的节点")
+		return
+	}
+	e, err := m.store.createEdge(r.Context(), user.Username, body.From, body.To, body.Relation)
+	switch {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteError(w, http.StatusBadRequest, "节点不存在，可能已被删除")
+		return
+	case errors.Is(err, errExists):
+		httpapi.WriteError(w, http.StatusConflict, "这条关系已经存在")
+		return
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, presentEdge(&gedge{
+		ID: "e" + strconv.FormatInt(e.ID, 10), IDs: []int64{e.ID}, From: e.From, To: e.To, Relation: e.Relation, Manual: true,
+		Sources: []edgeSource{{Source: e.Source, Via: "manual"}},
+	}))
+}
+
+func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	if err := m.store.deleteEdge(r.Context(), user.Username, id); errors.Is(err, errNotFound) {
+		httpapi.WriteError(w, http.StatusNotFound, "关系不存在，可能已被删除")
+		return
+	} else if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	runs, err := m.store.runs(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	profiles, err := m.store.profiles(r.Context(), 0)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	profileIDs := map[string]bool{}
+	for _, p := range profiles {
+		profileIDs[strconv.FormatInt(p.ID, 10)] = true
+	}
+	// Only Edges online now are listed; without the device list every recorded one is.
+	var online map[string]bool
+	if list, err := m.devices.Devices(r.Context()); err == nil {
+		online = map[string]bool{}
+		for _, d := range list {
+			if d.Status == "online" {
+				online[strconv.FormatInt(d.ID, 10)] = true
+			}
+		}
+	}
+	var now time.Time
+	if err := m.store.pool.QueryRow(r.Context(), `SELECT now()`).Scan(&now); err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	type sourceView struct {
+		Source            string `json:"source"`
+		IntervalSeconds   int    `json:"interval_seconds"`
+		StaleAfterSeconds int    `json:"stale_after_seconds"`
+		Runs              []run  `json:"runs"`
+	}
+	views := make([]sourceView, 0, len(sources))
+	for _, source := range sources {
+		interval := m.interval
+		if source == string(discover.SourceSNMP) {
+			interval = m.snmpInterval
+		}
+		view := sourceView{Source: source, IntervalSeconds: int(interval.Seconds()),
+			StaleAfterSeconds: int(m.staleAfterFor(source).Seconds()), Runs: []run{}}
+		for _, rn := range runs {
+			if rn.Source != source {
+				continue
+			}
+			if (rn.Source == string(discover.SourceEdge) && online != nil && !online[rn.Scope]) ||
+				(rn.Source == string(discover.SourceSNMP) && !profileIDs[rn.Scope]) {
+				continue
+			}
+			view.Runs = append(view.Runs, rn)
+		}
+		views = append(views, view)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"running": m.isRunning(), "now": now, "sources": views})
+}
+
+// runHandler starts a round of every source, SNMP included, unless one is already running.
+func (m *Module) runHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	if !m.begin() {
+		httpapi.WriteError(w, http.StatusConflict, "正在扫描，请稍候")
+		return
+	}
+	if err := m.auth.Audit(r.Context(), user.Username, "topology.discovery.run", "topology"); err != nil {
+		m.log.Error("write audit log", "action", "topology.discovery.run", "error", err)
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer m.end()
+		m.round(m.ctx, true, true)
+	}()
+	httpapi.WriteJSON(w, http.StatusAccepted, map[string]bool{"started": true})
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusNotFound, "记录不存在")
+		return 0, false
+	}
+	return id, true
+}
+
+func optionalID(w http.ResponseWriter, raw, what string) (int64, bool) {
+	if raw == "" {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteError(w, http.StatusBadRequest, what+" id 不正确")
+		return 0, false
+	}
+	return id, true
+}

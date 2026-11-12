@@ -23,6 +23,7 @@ import (
 	"picus/internal/secrets"
 	"picus/internal/store"
 	"picus/internal/telemetry"
+	"picus/internal/topology"
 	"picus/internal/web"
 )
 
@@ -82,13 +83,16 @@ func run(log *slog.Logger) error {
 		}
 	}()
 
+	telemetryModule := telemetry.New(cfg, log)
+	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
-		telemetry.New(cfg, log),
-		devices.New(pool, authService, cfg.EdgeDir, log),
+		telemetryModule,
+		devicesModule,
 		incidentService,
 		notifyService,
 		knowledge.New(pool, authService, cfg, log),
+		topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log),
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running
