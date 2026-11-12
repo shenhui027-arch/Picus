@@ -20,7 +20,7 @@ export function LoginPage() {
             <path d="M8.3 7 15.6 8.4M7 8.3 8.4 15.6M16.4 11 10.8 16.4" />
           </svg>
           <div>
-            <h1 className="text-lg font-semibold leading-6">啄木鸟 Picus</h1>
+            <h1 className="text-lg font-semibold leading-6">Picus</h1>
             <p className="text-[13px] text-muted">基于运维的智能管理平台</p>
           </div>
         </div>

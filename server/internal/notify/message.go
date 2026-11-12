@@ -89,7 +89,7 @@ func buildMessage(change incidents.Change, loc *time.Location, publicURL string)
 func testMessage() Message {
 	return Message{
 		Event: "test",
-		Title: "【测试】啄木鸟通知渠道测试",
+		Title: "【测试】Picus 通知渠道测试",
 		Text:  "这是一条测试消息，说明这个渠道配置正确。收到它不需要做任何处理。",
 		Color: "blue",
 	}

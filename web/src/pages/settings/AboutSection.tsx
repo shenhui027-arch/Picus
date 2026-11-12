@@ -10,7 +10,7 @@ export function AboutSection() {
       {info.isError && <EmptyState tone="bad" title="系统信息读取失败">{info.error.message}</EmptyState>}
       {info.data && (
         <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px]">
-          <dt className="text-muted">产品</dt><dd>啄木鸟 {info.data.name}</dd>
+          <dt className="text-muted">产品</dt><dd>{info.data.name}</dd>
           <dt className="text-muted">版本</dt><dd className="font-mono text-xs leading-[22px]">{info.data.version}</dd>
           <dt className="text-muted">站点</dt><dd>{info.data.site.name}</dd>
           <dt className="text-muted">显示时区</dt><dd>{info.data.site.timezone}</dd>
