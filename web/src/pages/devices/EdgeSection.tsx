@@ -18,7 +18,8 @@ export function EdgeSection() {
   // The token lives in the mutation result only: never in the URL, storage or logs.
   const issued = create.data;
   const origin = window.location.origin;
-  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? PLACEHOLDER}`;
+  const insecure = window.location.protocol === 'http:';
+  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? PLACEHOLDER}${insecure ? ' --insecure' : ''}`;
 
   const copyCommand = async () => {
     try {
@@ -41,7 +42,13 @@ export function EdgeSection() {
       <Panel title="接入新机器">
         <div className="flex flex-col gap-3 px-4 py-3.5">
           <p className="text-[13px] leading-5 text-muted">在目标机器上运行下面这条命令。Edge 只主动连到平台，不需要在机器上开任何入站端口。</p>
-          <pre tabIndex={0} aria-label="安装命令" className="whitespace-pre-wrap break-all rounded-lg border border-line bg-[#08080B] px-3 py-2.5 font-mono text-xs leading-5 text-[#D4D4DC]">{command}</pre>
+          {insecure && (
+            <div role="note" className="flex flex-col gap-1 rounded-lg border border-warn bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn">
+              <p className="font-semibold">这个平台现在通过 HTTP 提供</p>
+              <p>Edge 的长期凭据和上报的数据会在网络上明文传输，同一网络里的人可以截获凭据并冒充这台机器。命令里的 --insecure 就是让 Edge 接受这种连接。只应在可信的内网演示里这样用，正式使用请先给平台配置 HTTPS。</p>
+            </div>
+          )}
+          <pre tabIndex={0} aria-label="安装命令" className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
           <p className="text-xs text-dim">安装脚本支持使用 systemd 的 Linux（x86_64、aarch64）。</p>
           {issued && (
             <p role="status" className="text-[13px] leading-5">令牌只能使用一次，{formatTime(issued.expires_at, info.data?.site.timezone)} 前有效。离开这个页面后不会再显示。</p>

@@ -18,6 +18,9 @@ type Credential struct {
 	Server     string `json:"server"`
 	DeviceID   int64  `json:"device_id"`
 	Credential string `json:"credential"`
+	// Insecure records that the administrator accepted a plain http:// server at enroll time, so
+	// the later argument-less "run" under systemd accepts it too.
+	Insecure bool `json:"insecure,omitempty"`
 }
 
 // LoadCredential reads the stored credential, or returns ErrNoCredential.

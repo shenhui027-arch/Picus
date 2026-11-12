@@ -19,6 +19,7 @@ services:
       PICUS_TEMPO_URL: http://tempo:3200
       PICUS_ALERTMANAGER_URL: http://alertmanager:9093
       PICUS_GRAFANA_URL: http://grafana:3000
+      PICUS_EDGE_DIR: ${PICUS_EDGE_DIR:-/usr/local/share/picus/edge}
     ports:
       - "${PICUS_PORT:-5280}:8080"
     volumes:
@@ -129,6 +130,9 @@ services:
       target: edge
     hostname: edge-demo-01
     restart: unless-stopped
+    # The demo reaches the platform over the compose network in plain http, so it must say --insecure.
+    # A real machine connects over https instead.
+    command: ["run", "--insecure"]
     environment:
       PICUS_EDGE_SERVER: http://picus:8080
       PICUS_EDGE_TOKEN: ${PICUS_EDGE_DEMO_TOKEN:-}

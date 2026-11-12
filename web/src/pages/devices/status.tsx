@@ -1,5 +1,5 @@
 import { StatusPill } from '../../ui';
-import type { Device, DeviceMetrics } from './api';
+import type { Device } from './api';
 
 /** The status label of a device: online, warning with the resources at fault, or Edge offline. */
 export function DeviceStatus({ device }: { device: Device }) {
@@ -11,9 +11,4 @@ export function DeviceStatus({ device }: { device: Device }) {
 /** The metrics to show for a device, or null when it is offline or has none: a stale value is never shown as current. */
 export function currentMetrics(device: Device) {
   return device.status === 'online' ? device.metrics : null;
-}
-
-/** Disk usage, or undefined when the Edge could not read any filesystem (it then reports no mount point). */
-export function diskPercent(metrics: DeviceMetrics | null): number | undefined {
-  return metrics && metrics.disk_mountpoint ? metrics.disk_percent : undefined;
 }

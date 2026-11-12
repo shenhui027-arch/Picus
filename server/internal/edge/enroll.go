@@ -17,19 +17,23 @@ import (
 
 const enrollTimeout = 15 * time.Second
 
-// NormalizeServer validates a platform address and strips a trailing slash.
-func NormalizeServer(server string) (string, error) {
+// NormalizeServer validates a platform address and strips a trailing slash. https:// is always
+// accepted; http:// only with allowInsecure, because the credential travels in a request header.
+func NormalizeServer(server string, allowInsecure bool) (string, error) {
 	server = strings.TrimRight(strings.TrimSpace(server), "/")
 	u, err := url.Parse(server)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("平台地址不正确：%q（应形如 https://picus.example.com）", server)
 	}
+	if u.Scheme == "http" && !allowInsecure {
+		return "", fmt.Errorf("平台地址 %q 是明文 http://：设备凭据会在网络上明文传输。请改用 https://；只有在可信内网里演示时，才加 --insecure（环境变量 PICUS_EDGE_INSECURE=true）", server)
+	}
 	return server, nil
 }
 
 // Enroll spends a one-time token and returns the Edge's credential. The caller stores it.
-func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts) (Credential, error) {
-	server, err := NormalizeServer(server)
+func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts, allowInsecure bool) (Credential, error) {
+	server, err := NormalizeServer(server, allowInsecure)
 	if err != nil {
 		return Credential{}, err
 	}
@@ -67,5 +71,5 @@ func Enroll(ctx context.Context, server, token string, facts edgeproto.HostFacts
 	if err := json.Unmarshal(raw, &out); err != nil || out.Credential == "" {
 		return Credential{}, errors.New("平台返回的注册结果无法解析")
 	}
-	return Credential{Server: server, DeviceID: out.DeviceID, Credential: out.Credential}, nil
+	return Credential{Server: server, DeviceID: out.DeviceID, Credential: out.Credential, Insecure: allowInsecure && strings.HasPrefix(server, "http:")}, nil
 }

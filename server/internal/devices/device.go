@@ -2,7 +2,10 @@ package devices
 
 import (
 	"net/netip"
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"picus/internal/edgeproto"
 )
@@ -26,20 +29,22 @@ type Device struct {
 	Metrics *edgeproto.Metrics `json:"metrics"`
 }
 
-func present(r row, now time.Time) Device {
+// present builds the console view of a row. Whether the device is online was decided by the database.
+func present(r row) Device {
 	d := Device{
 		ID: r.ID, Name: r.Name, EdgeVersion: r.EdgeVersion, EnrolledAt: r.EnrolledAt, LastSeenAt: r.LastSeenAt,
 		Facts: r.Facts, Metrics: r.Metrics, PrimaryIP: primaryIP(r.Facts.Interfaces), Warnings: []string{},
 		Status: "offline", Health: "offline",
 	}
-	if r.LastSeenAt != nil && now.Sub(*r.LastSeenAt) < edgeproto.OfflineAfter {
+	if r.Online {
 		d.Status, d.Health = "online", "ok"
 		if m := r.Metrics; m != nil {
 			for _, check := range []struct {
 				label string
-				value float64
+				value *float64
 			}{{"CPU", m.CPUPercent}, {"内存", m.MemoryPercent}, {"磁盘", m.DiskPercent}} {
-				if check.value >= WarnPercent {
+				// A figure the Edge could not read is neither healthy nor unhealthy.
+				if check.value != nil && *check.value >= WarnPercent {
 					d.Warnings = append(d.Warnings, check.label)
 				}
 			}
@@ -49,6 +54,30 @@ func present(r row, now time.Time) Device {
 		}
 	}
 	return d
+}
+
+// maxHostnameBytes is the longest DNS name.
+const maxHostnameBytes = 253
+
+// cleanHostname makes a client-supplied host name safe to store, show and write to the audit log:
+// control characters (newlines, tabs, escapes) are dropped, surrounding space is trimmed and the
+// result is cut to maxHostnameBytes without splitting a UTF-8 character. Empty means no host name.
+func cleanHostname(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if len(s) > maxHostnameBytes {
+		cut := maxHostnameBytes
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = strings.TrimSpace(s[:cut])
+	}
+	return s
 }
 
 // primaryIP is the first global unicast IPv4 address, else the first global IPv6 one.

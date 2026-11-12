@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -478,7 +479,289 @@ func TestTunnelRejectsBadCredentials(t *testing.T) {
 		}
 		if res == nil || res.StatusCode != http.StatusUnauthorized {
 			t.Errorf("%s credential: response %v, want 401", name, res)
+			continue
 		}
+		// Only a credential that belongs to no device means "enroll again"; a missing one does not.
+		wantRevoked := name == "wrong"
+		if got := res.Header.Get(edgeproto.RevokedHeader) == "1"; got != wantRevoked {
+			t.Errorf("%s credential: revoked header = %v, want %v", name, got, wantRevoked)
+		}
+	}
+}
+
+func TestTunnelRevokedAfterRemoval(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	if status, _ := e.do("DELETE", "/api/v1/devices/"+itoa(d.ID), e.adminCookie, nil); status != http.StatusNoContent {
+		t.Fatalf("remove: %d", status)
+	}
+	_, res, err := e.dial(d.Credential)
+	if err == nil || res == nil || res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("dial after removal: err %v, response %v, want 401", err, res)
+	}
+	if res.Header.Get(edgeproto.RevokedHeader) != "1" {
+		t.Errorf("401 for a removed device lacks %s", edgeproto.RevokedHeader)
+	}
+}
+
+func pct(v float64) *float64 { return &v }
+
+// rawEnroll posts an arbitrary body to the enroll endpoint.
+func (e *env) rawEnroll(contentType string, body []byte) (int, []byte) {
+	e.t.Helper()
+	req, err := http.NewRequest("POST", e.srv.URL+"/api/v1/devices/enroll", bytes.NewReader(body))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	data, _ := io.ReadAll(res.Body)
+	return res.StatusCode, data
+}
+
+func TestEnrollSanitizesHostname(t *testing.T) {
+	e := setup(t, t.TempDir())
+	enrollAs := func(hostname string) (int, enrolled) {
+		status, body := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: e.newToken(), Facts: facts(hostname)})
+		var out edgeproto.EnrollResponse
+		_ = json.Unmarshal(body, &out)
+		return status, enrolled{ID: out.DeviceID, Credential: out.Credential}
+	}
+
+	t.Run("a long name is cut to 253 bytes", func(t *testing.T) {
+		status, d := enrollAs(strings.Repeat("h", 5000))
+		if status != http.StatusCreated {
+			t.Fatalf("status %d", status)
+		}
+		got := e.getDevice(d.ID)
+		if len(got.Name) != 253 || len(got.Facts.Hostname) != 253 {
+			t.Fatalf("stored name %d bytes, facts hostname %d bytes, want 253", len(got.Name), len(got.Facts.Hostname))
+		}
+		var inJSON string
+		if err := e.pool.QueryRow(context.Background(), `SELECT facts->>'hostname' FROM devices WHERE id = $1`, d.ID).Scan(&inJSON); err != nil || len(inJSON) != 253 {
+			t.Fatalf("hostname in the JSONB column: %d bytes, err %v", len(inJSON), err)
+		}
+	})
+
+	t.Run("control characters are removed", func(t *testing.T) {
+		status, d := enrollAs("  web\n01\x1b[2J\t ")
+		if status != http.StatusCreated {
+			t.Fatalf("status %d", status)
+		}
+		got := e.getDevice(d.ID)
+		if got.Name != "web01[2J" || got.Facts.Hostname != "web01[2J" {
+			t.Fatalf("name %q, facts hostname %q", got.Name, got.Facts.Hostname)
+		}
+		if n := e.count(`SELECT count(*) FROM audit_log WHERE action = 'device.enroll' AND actor = 'edge:web01[2J' AND target NOT LIKE '%' || chr(10) || '%'`); n != 1 {
+			t.Errorf("audit rows with the cleaned actor = %d, want 1", n)
+		}
+	})
+
+	t.Run("only control characters is a missing hostname", func(t *testing.T) {
+		before := e.count(`SELECT count(*) FROM devices`)
+		token := e.newToken()
+		body := edgeproto.EnrollRequest{Token: token, Facts: facts("\n\t\x1b")}
+		if status, _ := e.do("POST", "/api/v1/devices/enroll", "", body); status != http.StatusBadRequest {
+			t.Errorf("status %d, want 400", status)
+		}
+		if e.count(`SELECT count(*) FROM devices`) != before {
+			t.Error("a device was created")
+		}
+		// The token was not spent.
+		if status, _ := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: token, Facts: facts("ok-host")}); status != http.StatusCreated {
+			t.Errorf("token spent by a rejected request: %d", status)
+		}
+	})
+
+	t.Run("a failed attempt is audited without anything the client sent", func(t *testing.T) {
+		mustExec(t, e.pool, `DELETE FROM audit_log WHERE action LIKE 'device.%'`)
+		status, _ := e.do("POST", "/api/v1/devices/enroll", "", edgeproto.EnrollRequest{Token: "made-up-token", Facts: facts("attacker-chosen-name")})
+		if status != http.StatusUnauthorized {
+			t.Fatalf("status %d, want 401", status)
+		}
+		var actor, target string
+		if err := e.pool.QueryRow(context.Background(), `SELECT actor, target FROM audit_log WHERE action = 'device.enroll.failed'`).Scan(&actor, &target); err != nil {
+			t.Fatalf("audit row: %v", err)
+		}
+		if actor != "edge" {
+			t.Errorf("actor = %q, want edge", actor)
+		}
+		if strings.Contains(actor+target, "attacker-chosen-name") || strings.Contains(actor+target, "made-up-token") {
+			t.Errorf("audit row repeats client input: %q %q", actor, target)
+		}
+		if target != "127.0.0.1" {
+			t.Errorf("target = %q, want the source address 127.0.0.1", target)
+		}
+	})
+}
+
+func TestEnrollBodyDecoding(t *testing.T) {
+	e := setup(t, t.TempDir())
+
+	t.Run("unknown fields are accepted", func(t *testing.T) {
+		body := fmt.Sprintf(`{"token": %q, "future_field": {"a": 1}, "facts": {"hostname": "new-edge", "gpu": "none", "cpu_cores": 2}}`, e.newToken())
+		status, out := e.rawEnroll("application/json", []byte(body))
+		if status != http.StatusCreated {
+			t.Fatalf("status %d: %s", status, out)
+		}
+		if n := e.count(`SELECT count(*) FROM devices WHERE name = 'new-edge'`); n != 1 {
+			t.Errorf("devices named new-edge = %d, want 1", n)
+		}
+	})
+	t.Run("content type is still required", func(t *testing.T) {
+		body := fmt.Sprintf(`{"token": %q, "facts": {"hostname": "x"}}`, e.newToken())
+		if status, _ := e.rawEnroll("text/plain", []byte(body)); status != http.StatusUnsupportedMediaType {
+			t.Errorf("text/plain: %d, want 415", status)
+		}
+		if status, _ := e.rawEnroll("", []byte(body)); status != http.StatusUnsupportedMediaType {
+			t.Errorf("no content type: %d, want 415", status)
+		}
+		if status, _ := e.rawEnroll("application/json; charset=utf-8", []byte(body)); status != http.StatusCreated {
+			t.Errorf("json with charset: %d, want 201", status)
+		}
+	})
+	t.Run("garbage and oversized bodies are bad requests", func(t *testing.T) {
+		if status, _ := e.rawEnroll("application/json", []byte("{not json")); status != http.StatusBadRequest {
+			t.Errorf("garbage: %d, want 400", status)
+		}
+		huge := `{"token": "x", "facts": {"hostname": "` + strings.Repeat("a", 2<<20) + `"}}`
+		if status, _ := e.rawEnroll("application/json", []byte(huge)); status != http.StatusBadRequest {
+			t.Errorf("over 1 MiB: %d, want 400", status)
+		}
+	})
+}
+
+func TestTunnelFactsHostnameIsSanitized(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	conn := e.bringOnline(d, "1.0.0")
+
+	send(t, conn, edgeproto.TypeFacts, "", facts("  db\n-02\x1b  "))
+	eventually(t, "cleaned name stored", func() bool { return e.getDevice(d.ID).Name == "db-02" })
+	if got := e.getDevice(d.ID); got.Facts.Hostname != "db-02" {
+		t.Errorf("facts hostname = %q, want db-02", got.Facts.Hostname)
+	}
+	var inJSON string
+	if err := e.pool.QueryRow(context.Background(), `SELECT facts->>'hostname' FROM devices WHERE id = $1`, d.ID).Scan(&inJSON); err != nil || inJSON != "db-02" {
+		t.Errorf("hostname in the JSONB column = %q, err %v", inJSON, err)
+	}
+
+	// A hostname that is nothing but control characters is a protocol error.
+	done := watchClose(conn)
+	send(t, conn, edgeproto.TypeFacts, "", facts("\n\x1b"))
+	waitClosed(t, done, "facts without a usable hostname")
+}
+
+func TestUnreadableMetricsStayMissing(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+	conn := e.bringOnline(d, "1.0.0")
+
+	// Memory could be read, CPU and disk could not.
+	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), MemoryPercent: pct(40)}})
+	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
+
+	got := e.getDevice(d.ID)
+	if got.Status != "online" || got.Health != "ok" || len(got.Warnings) != 0 {
+		t.Errorf("status/health/warnings = %s/%s/%v", got.Status, got.Health, got.Warnings)
+	}
+	if got.Metrics.CPUPercent != nil || got.Metrics.DiskPercent != nil || got.Metrics.MemoryPercent == nil {
+		t.Errorf("metrics = %+v", got.Metrics)
+	}
+	_, body := e.do("GET", "/api/v1/devices/"+itoa(d.ID), e.viewerCookie, nil)
+	for _, want := range []string{`"cpu_percent":null`, `"disk_percent":null`, `"memory_percent":40`} {
+		if !bytes.Contains(body, []byte(want)) {
+			t.Errorf("response lacks %s: %s", want, body)
+		}
+	}
+}
+
+func TestOnlineJudgedByDatabaseClock(t *testing.T) {
+	e := setup(t, t.TempDir())
+	d := e.enroll("web-01")
+
+	setSeen := func(offset time.Duration) {
+		mustExec(t, e.pool, `UPDATE devices SET last_seen_at = now() - make_interval(secs => $2) WHERE id = $1`, d.ID, offset.Seconds())
+	}
+	setSeen(edgeproto.OfflineAfter - 10*time.Second)
+	if got := e.getDevice(d.ID); got.Status != "online" {
+		t.Errorf("seen just inside the window: %s", got.Status)
+	}
+	setSeen(edgeproto.OfflineAfter + 10*time.Second)
+	if got := e.getDevice(d.ID); got.Status != "offline" {
+		t.Errorf("seen just outside the window: %s", got.Status)
+	}
+
+	// Both endpoints report the database's time as "now".
+	var dbNow time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT now()`).Scan(&dbNow); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/api/v1/devices", "/api/v1/devices/" + itoa(d.ID)} {
+		_, body := e.do("GET", path, e.viewerCookie, nil)
+		var out struct {
+			Now time.Time `json:"now"`
+		}
+		if err := json.Unmarshal(body, &out); err != nil || out.Now.IsZero() {
+			t.Fatalf("%s: now missing in %s (%v)", path, body, err)
+		}
+		if diff := out.Now.Sub(dbNow); diff < -time.Second || diff > 5*time.Second {
+			t.Errorf("%s: now is %v away from the database clock", path, diff)
+		}
+	}
+	// An empty list still carries the database time.
+	mustExec(t, e.pool, `DELETE FROM devices`)
+	_, body := e.do("GET", "/api/v1/devices", e.viewerCookie, nil)
+	var empty struct {
+		Now time.Time `json:"now"`
+	}
+	if err := json.Unmarshal(body, &empty); err != nil || empty.Now.IsZero() {
+		t.Errorf("empty list lacks now: %s", body)
+	}
+}
+
+func TestTunnelClosesWhenDeviceVanishes(t *testing.T) {
+	// The device row disappears behind the server's back, as it does when a DELETE lands between
+	// the credential check and the tunnel being registered.
+	for name, frame := range map[string]func(*testing.T, *websocket.Conn){
+		"heartbeat": func(t *testing.T, c *websocket.Conn) {
+			send(t, c, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(1)}})
+		},
+		"hello": func(t *testing.T, c *websocket.Conn) {
+			send(t, c, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "9"})
+		},
+		"facts": func(t *testing.T, c *websocket.Conn) { send(t, c, edgeproto.TypeFacts, "", facts("web-01")) },
+		"unknown frame type": func(t *testing.T, c *websocket.Conn) {
+			send(t, c, "from-the-future", "", struct{}{})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := setup(t, t.TempDir())
+			d := e.enroll("web-01")
+			conn := e.bringOnline(d, "1.0.0")
+			done := watchClose(conn)
+
+			mustExec(t, e.pool, `DELETE FROM devices WHERE id = $1`, d.ID)
+			frame(t, conn)
+			select {
+			case err := <-done:
+				if status := websocket.CloseStatus(err); status != websocket.StatusPolicyViolation {
+					t.Errorf("close status = %v (%v), want policy violation", status, err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("the tunnel of a removed device stayed open")
+			}
+			eventually(t, "session removed", func() bool {
+				_, err := e.mod.Call(context.Background(), d.ID, edgeproto.MethodPing, nil)
+				return errors.Is(err, devices.ErrNotConnected)
+			})
+		})
 	}
 }
 
@@ -497,7 +780,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "1.2.3"})
 	send(t, conn, edgeproto.TypeFacts, "", reported)
 	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{
-		At: time.Now(), CPUPercent: 12.5, MemoryPercent: 40, DiskPercent: 55, DiskMountpoint: "/",
+		At: time.Now(), CPUPercent: pct(12.5), MemoryPercent: pct(40), DiskPercent: pct(55), DiskMountpoint: "/",
 	}})
 	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
 
@@ -508,7 +791,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	if got.EdgeVersion != "1.2.3" || got.Name != "web-01" || got.Facts.CPUModel != "Test CPU" || got.PrimaryIP != "10.20.30.40" {
 		t.Errorf("device = %+v", got)
 	}
-	if got.Metrics.CPUPercent != 12.5 || got.Metrics.MemoryPercent != 40 || got.Metrics.DiskPercent != 55 || got.Metrics.DiskMountpoint != "/" {
+	if *got.Metrics.CPUPercent != 12.5 || *got.Metrics.MemoryPercent != 40 || *got.Metrics.DiskPercent != 55 || got.Metrics.DiskMountpoint != "/" {
 		t.Errorf("metrics = %+v", got.Metrics)
 	}
 	if got.LastSeenAt == nil || time.Since(*got.LastSeenAt) > 10*time.Second {
@@ -522,7 +805,7 @@ func TestTunnelReportsDeviceState(t *testing.T) {
 	}
 
 	// A heartbeat at or over the threshold marks the device as needing attention.
-	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: 95, MemoryPercent: 10, DiskPercent: 90}})
+	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(95), MemoryPercent: pct(10), DiskPercent: pct(90)}})
 	eventually(t, "warn health", func() bool { return e.getDevice(d.ID).Health == "warn" })
 	warned := e.getDevice(d.ID)
 	if warned.Status != "online" || len(warned.Warnings) != 2 || warned.Warnings[0] != "CPU" || warned.Warnings[1] != "磁盘" {
@@ -560,7 +843,7 @@ func TestOfflineDetection(t *testing.T) {
 
 	conn := e.connect(d.Credential)
 	send(t, conn, edgeproto.TypeHello, "", edgeproto.Hello{EdgeVersion: "1.0.0"})
-	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: 33}})
+	send(t, conn, edgeproto.TypeHeartbeat, "", edgeproto.Heartbeat{Metrics: edgeproto.Metrics{At: time.Now(), CPUPercent: pct(33)}})
 	eventually(t, "heartbeat stored", func() bool { return e.getDevice(d.ID).Metrics != nil })
 	_ = conn.CloseNow()
 	eventually(t, "tunnel gone", func() bool {
@@ -575,7 +858,7 @@ func TestOfflineDetection(t *testing.T) {
 		if got.Status != "offline" || got.Health != "offline" || len(got.Warnings) != 0 {
 			t.Errorf("stale device: %s/%s/%v", got.Status, got.Health, got.Warnings)
 		}
-		if got.Metrics == nil || got.Metrics.CPUPercent != 33 {
+		if got.Metrics == nil || got.Metrics.CPUPercent == nil || *got.Metrics.CPUPercent != 33 {
 			t.Errorf("last snapshot lost: %+v", got.Metrics)
 		}
 		if got.LastSeenAt == nil || got.LastSeenAt.Sub(stale).Abs() > time.Second {
@@ -807,6 +1090,9 @@ func TestInstallScriptAndDownload(t *testing.T) {
 	status, body := e.do("GET", "/api/v1/devices/edge/install.sh", "", nil)
 	if status != http.StatusOK || !bytes.HasPrefix(body, []byte("#!/bin/sh")) {
 		t.Errorf("install.sh: %d, starts %q", status, firstBytes(body))
+	}
+	if bytes.Contains(body, []byte("__SHA256_")) {
+		t.Errorf("install.sh still has a hash placeholder")
 	}
 
 	status, body = e.do("GET", "/api/v1/devices/edge/download/amd64", "", nil)

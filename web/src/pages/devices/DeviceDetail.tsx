@@ -15,7 +15,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function UsageRow({ label, percent }: { label: string; percent: number }) {
+/** One resource bar; a null percentage means the Edge could not read it, so there is no bar. */
+function UsageRow({ label, percent }: { label: string; percent: number | null }) {
+  if (percent === null) {
+    return (
+      <div className="flex items-center gap-3 text-[13px]">
+        <span className="w-24 shrink-0 text-muted">{label}</span>
+        <span className="text-dim">无数据，Edge 没有读到这一项</span>
+      </div>
+    );
+  }
   const value = Math.max(0, Math.min(100, percent));
   const hot = percent >= 90;
   return (
@@ -91,12 +100,7 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
           <>
             <UsageRow label="CPU" percent={metrics.cpu_percent} />
             <UsageRow label="内存" percent={metrics.memory_percent} />
-            {metrics.disk_mountpoint ? <UsageRow label={`磁盘 ${metrics.disk_mountpoint}`} percent={metrics.disk_percent} /> : (
-              <div className="flex items-center gap-3 text-[13px]">
-                <span className="w-24 shrink-0 text-muted">磁盘</span>
-                <span className="text-dim">无数据，Edge 没有读到任何文件系统</span>
-              </div>
-            )}
+            <UsageRow label={metrics.disk_mountpoint ? `磁盘 ${metrics.disk_mountpoint}` : '磁盘'} percent={metrics.disk_percent} />
             <span className="text-xs text-dim">采集于 {formatAge(metrics.at, now)}</span>
           </>
         ) : (

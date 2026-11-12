@@ -105,19 +105,33 @@ func hasFlag(flags []string, want string) bool {
 	return false
 }
 
-// partitions lists physical filesystems, one per mount point, or just the root when there is none.
+// partitions lists physical filesystems, one per device, or just the root when there is none.
 func partitions(ctx context.Context) []disk.PartitionStat {
 	parts, err := disk.PartitionsWithContext(ctx, false)
 	if err != nil {
 		slog.Warn("disk partitions failed", "error", err)
 	}
-	seen := map[string]bool{}
+	return onePerDevice(parts)
+}
+
+// onePerDevice keeps one mount per device, the one with the shortest path. A device mounted in
+// several places has one capacity, and the systemd sandbox the Edge runs in bind-mounts parts
+// of the root device (/home, /tmp, the state directory) that would otherwise show up as disks.
+func onePerDevice(parts []disk.PartitionStat) []disk.PartitionStat {
+	index := map[string]int{}
 	var out []disk.PartitionStat
 	for _, p := range parts {
-		if seen[p.Mountpoint] {
+		key := p.Device
+		if key == "" {
+			key = p.Mountpoint
+		}
+		if i, seen := index[key]; seen {
+			if len(p.Mountpoint) < len(out[i].Mountpoint) {
+				out[i] = p
+			}
 			continue
 		}
-		seen[p.Mountpoint] = true
+		index[key] = len(out)
 		out = append(out, p)
 	}
 	if len(out) == 0 {
@@ -128,7 +142,7 @@ func partitions(ctx context.Context) []disk.PartitionStat {
 }
 
 // CollectMetrics samples usage figures. CPU is measured since the previous call, so call it once
-// at startup to set the baseline. A failed item is logged and left at zero.
+// at startup to set the baseline. A failed item is logged and left nil: missing data stays missing, never 0.
 func CollectMetrics(ctx context.Context) edgeproto.Metrics {
 	m := edgeproto.Metrics{At: time.Now().UTC()}
 	if p, err := cpu.PercentWithContext(ctx, 0, false); err != nil || len(p) == 0 {
@@ -146,20 +160,22 @@ func CollectMetrics(ctx context.Context) edgeproto.Metrics {
 		if err != nil || usage.Total == 0 {
 			continue
 		}
-		if v := pct(usage.UsedPercent); v > m.DiskPercent || m.DiskMountpoint == "" {
+		v := pct(usage.UsedPercent)
+		if v == nil {
+			continue
+		}
+		if m.DiskPercent == nil || *v > *m.DiskPercent {
 			m.DiskPercent, m.DiskMountpoint = v, p.Mountpoint
 		}
 	}
 	return m
 }
 
-// pct clamps to 0-100 and rounds to one decimal.
-func pct(v float64) float64 {
-	if math.IsNaN(v) || v < 0 {
-		return 0
+// pct clamps to 0-100 and rounds to one decimal; NaN is no reading, so nil.
+func pct(v float64) *float64 {
+	if math.IsNaN(v) {
+		return nil
 	}
-	if v > 100 {
-		v = 100
-	}
-	return math.Round(v*10) / 10
+	v = math.Round(math.Min(math.Max(v, 0), 100)*10) / 10
+	return &v
 }

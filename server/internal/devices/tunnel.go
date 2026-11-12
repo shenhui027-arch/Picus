@@ -66,6 +66,16 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		conn.CloseNow()
 	}()
 
+	// The device may have been removed between the credential check and the registration above;
+	// that removal could not close a session that was not registered yet. Look once more.
+	found, err := h.store.exists(ctx, deviceID)
+	if err != nil {
+		h.log.Error("check device exists", "device", deviceID, "error", err)
+	} else if !found {
+		conn.Close(websocket.StatusPolicyViolation, "device removed")
+		return
+	}
+
 	for {
 		readCtx, cancel := context.WithTimeout(ctx, edgeproto.OfflineAfter)
 		_, data, err := conn.Read(readCtx)
@@ -76,45 +86,81 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 			}
 			return
 		}
-		if err := h.handle(ctx, sess, data); err != nil {
+		err = h.handle(ctx, sess, data)
+		if err == nil {
+			continue
+		}
+		switch outcomeOf(err) {
+		case closeBadFrame:
 			h.log.Warn("edge message rejected", "device", deviceID, "error", err)
 			conn.Close(websocket.StatusUnsupportedData, "bad message")
 			return
+		case closeRemoved:
+			h.log.Info("edge tunnel closed, device was removed", "device", deviceID)
+			conn.Close(websocket.StatusPolicyViolation, "device removed")
+			return
+		default:
+			// The Edge did nothing wrong; the next frame tries again.
+			h.log.Error("save edge message", "device", deviceID, "error", err)
 		}
+	}
+}
+
+// errBadFrame marks an error caused by what the Edge sent: a frame that does not decode or fails validation.
+var errBadFrame = errors.New("bad frame")
+
+// outcome is what serve does about an error from handle.
+type outcome int
+
+const (
+	keepTunnel    outcome = iota // a storage failure: not the Edge's fault, keep the tunnel
+	closeBadFrame                // the Edge broke the protocol
+	closeRemoved                 // the device no longer exists
+)
+
+func outcomeOf(err error) outcome {
+	switch {
+	case errors.Is(err, errBadFrame):
+		return closeBadFrame
+	case errors.Is(err, ErrNotFound):
+		return closeRemoved
+	default:
+		return keepTunnel
 	}
 }
 
 func (h *hub) handle(ctx context.Context, sess *session, data []byte) error {
 	var envelope edgeproto.Envelope
 	if err := json.Unmarshal(data, &envelope); err != nil {
-		return fmt.Errorf("decode envelope: %w", err)
+		return fmt.Errorf("%w: decode envelope: %w", errBadFrame, err)
 	}
 	switch envelope.Type {
 	case edgeproto.TypeHello:
 		var hello edgeproto.Hello
 		if err := json.Unmarshal(envelope.Payload, &hello); err != nil {
-			return fmt.Errorf("decode hello: %w", err)
+			return fmt.Errorf("%w: decode hello: %w", errBadFrame, err)
 		}
 		return h.store.saveHello(ctx, sess.deviceID, hello)
 	case edgeproto.TypeFacts:
 		var facts edgeproto.HostFacts
 		if err := json.Unmarshal(envelope.Payload, &facts); err != nil {
-			return fmt.Errorf("decode facts: %w", err)
+			return fmt.Errorf("%w: decode facts: %w", errBadFrame, err)
 		}
+		facts.Hostname = cleanHostname(facts.Hostname)
 		if facts.Hostname == "" {
-			return errors.New("facts without a hostname")
+			return fmt.Errorf("%w: facts without a hostname", errBadFrame)
 		}
 		return h.store.saveFacts(ctx, sess.deviceID, facts)
 	case edgeproto.TypeHeartbeat:
 		var heartbeat edgeproto.Heartbeat
 		if err := json.Unmarshal(envelope.Payload, &heartbeat); err != nil {
-			return fmt.Errorf("decode heartbeat: %w", err)
+			return fmt.Errorf("%w: decode heartbeat: %w", errBadFrame, err)
 		}
 		return h.store.saveMetrics(ctx, sess.deviceID, heartbeat.Metrics)
 	case edgeproto.TypeResponse:
 		var response edgeproto.Response
 		if err := json.Unmarshal(envelope.Payload, &response); err != nil {
-			return fmt.Errorf("decode response: %w", err)
+			return fmt.Errorf("%w: decode response: %w", errBadFrame, err)
 		}
 		sess.deliver(envelope.ID, response)
 		return h.store.touch(ctx, sess.deviceID)

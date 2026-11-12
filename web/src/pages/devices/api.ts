@@ -31,11 +31,12 @@ export interface DeviceFacts {
   interfaces: DeviceInterface[] | null;
 }
 
+/** A percentage is null when the Edge could not read that item; it is never filled in with 0. */
 export interface DeviceMetrics {
   at: string;
-  cpu_percent: number;
-  memory_percent: number;
-  disk_percent: number;
+  cpu_percent: number | null;
+  memory_percent: number | null;
+  disk_percent: number | null;
   disk_mountpoint: string;
 }
 

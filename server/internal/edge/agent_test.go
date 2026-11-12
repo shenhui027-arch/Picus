@@ -18,7 +18,7 @@ import (
 
 func testAgent(url string) *Agent {
 	return &Agent{
-		Server: url, Credential: "cred", Version: "test",
+		Server: url, Insecure: true, Credential: "cred", Version: "test",
 		Log:               slog.New(slog.NewTextHandler(io.Discard, nil)),
 		HeartbeatInterval: 50 * time.Millisecond, FactsInterval: time.Hour,
 		MinBackoff: 10 * time.Millisecond, MaxBackoff: 40 * time.Millisecond, StableAfter: time.Hour,
@@ -100,6 +100,7 @@ func TestAgentTunnel(t *testing.T) {
 
 func TestAgentRevoked(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(edgeproto.RevokedHeader, "1")
 		http.Error(w, "no", http.StatusUnauthorized)
 	}))
 	defer srv.Close()
@@ -107,6 +108,44 @@ func TestAgentRevoked(t *testing.T) {
 	defer cancel()
 	if err := testAgent(srv.URL).Run(ctx); err != ErrRevoked {
 		t.Fatalf("got %v, want ErrRevoked", err)
+	}
+}
+
+// A 401 without the revoked marker may come from a proxy; the agent must keep retrying.
+func TestAgentBare401Retries(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts.Add(1)
+		http.Error(w, "no", http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	errc := make(chan error, 1)
+	go func() { errc <- testAgent(srv.URL).Run(ctx) }()
+	deadline := time.Now().Add(8 * time.Second)
+	for attempts.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case err := <-errc:
+		t.Fatalf("Run returned %v after a bare 401; it must keep retrying", err)
+	default:
+	}
+	cancel()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if attempts.Load() < 3 {
+		t.Fatalf("only %d attempts", attempts.Load())
+	}
+}
+
+func TestAgentRefusesPlainHTTP(t *testing.T) {
+	a := testAgent("http://picus.example.com")
+	a.Insecure = false
+	if err := a.Run(context.Background()); err == nil {
+		t.Fatal("Run accepted http:// without Insecure")
 	}
 }
 

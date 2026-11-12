@@ -37,14 +37,20 @@ type row struct {
 	EdgeVersion string
 	EnrolledAt  time.Time
 	LastSeenAt  *time.Time
+	// Online and now come from the database clock, the one that wrote last_seen_at, so a skewed
+	// application clock cannot make a live device look offline or a dead one look alive.
+	Online bool
+	now    time.Time
 }
 
-const rowColumns = `id, name, facts, metrics, edge_version, enrolled_at, last_seen_at`
+// rowColumns ends with the online flag and the database time; $1 is the offline window in seconds.
+const rowColumns = `id, name, facts, metrics, edge_version, enrolled_at, last_seen_at,
+	(last_seen_at IS NOT NULL AND last_seen_at > now() - make_interval(secs => $1)), now()`
 
 func scanRow(scanner pgx.Row) (row, error) {
 	var r row
 	var facts, metrics []byte
-	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt); err != nil {
+	if err := scanner.Scan(&r.ID, &r.Name, &facts, &metrics, &r.EdgeVersion, &r.EnrolledAt, &r.LastSeenAt, &r.Online, &r.now); err != nil {
 		return r, err
 	}
 	if err := json.Unmarshal(facts, &r.Facts); err != nil {
@@ -130,25 +136,36 @@ func (s *store) deviceByCredential(ctx context.Context, credential string) (int6
 	return id, name, err
 }
 
-func (s *store) list(ctx context.Context) ([]row, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices ORDER BY name, id`)
+// list returns every device and the database time the answer is relative to.
+func (s *store) list(ctx context.Context) ([]row, time.Time, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+rowColumns+` FROM devices ORDER BY name, id`, edgeproto.OfflineAfter.Seconds())
 	if err != nil {
-		return nil, fmt.Errorf("list devices: %w", err)
+		return nil, time.Time{}, fmt.Errorf("list devices: %w", err)
 	}
 	defer rows.Close()
 	var out []row
 	for rows.Next() {
 		r, err := scanRow(rows)
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, time.Time{}, err
+	}
+	if len(out) > 0 {
+		return out, out[0].now, nil
+	}
+	var now time.Time
+	if err := s.pool.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
+		return nil, time.Time{}, fmt.Errorf("read database time: %w", err)
+	}
+	return out, now, nil
 }
 
 func (s *store) get(ctx context.Context, id int64) (row, error) {
-	r, err := scanRow(s.pool.QueryRow(ctx, `SELECT `+rowColumns+` FROM devices WHERE id = $1`, id))
+	r, err := scanRow(s.pool.QueryRow(ctx, `SELECT `+rowColumns+` FROM devices WHERE id = $2`, edgeproto.OfflineAfter.Seconds(), id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, ErrNotFound
 	}
@@ -165,14 +182,25 @@ func (s *store) remove(ctx context.Context, id int64) (string, error) {
 	return name, err
 }
 
+// update runs an UPDATE of one device row. It returns ErrNotFound when no row matched: the device
+// was removed while its tunnel was still open.
+func (s *store) update(ctx context.Context, sql string, args ...any) error {
+	tag, err := s.pool.Exec(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *store) touch(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE devices SET last_seen_at = now() WHERE id = $1`, id)
-	return err
+	return s.update(ctx, `UPDATE devices SET last_seen_at = now() WHERE id = $1`, id)
 }
 
 func (s *store) saveHello(ctx context.Context, id int64, hello edgeproto.Hello) error {
-	_, err := s.pool.Exec(ctx, `UPDATE devices SET edge_version = $2, last_seen_at = now() WHERE id = $1`, id, hello.EdgeVersion)
-	return err
+	return s.update(ctx, `UPDATE devices SET edge_version = $2, last_seen_at = now() WHERE id = $1`, id, hello.EdgeVersion)
 }
 
 func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFacts) error {
@@ -180,8 +208,7 @@ func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFac
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname)
-	return err
+	return s.update(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname)
 }
 
 func (s *store) saveMetrics(ctx context.Context, id int64, metrics edgeproto.Metrics) error {
@@ -189,8 +216,13 @@ func (s *store) saveMetrics(ctx context.Context, id int64, metrics edgeproto.Met
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `UPDATE devices SET metrics = $2, last_seen_at = now() WHERE id = $1`, id, raw)
-	return err
+	return s.update(ctx, `UPDATE devices SET metrics = $2, last_seen_at = now() WHERE id = $1`, id, raw)
+}
+
+func (s *store) exists(ctx context.Context, id int64) (bool, error) {
+	var found bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM devices WHERE id = $1)`, id).Scan(&found)
+	return found, err
 }
 
 func randomSecret() (string, error) {

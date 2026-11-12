@@ -6,7 +6,7 @@ import { Button, EmptyState, Page, PageHeader } from '../../ui';
 import { useDevices, type Device } from './api';
 import { DeviceDetail } from './DeviceDetail';
 import { formatAge, formatTime } from './format';
-import { currentMetrics, DeviceStatus, diskPercent } from './status';
+import { currentMetrics, DeviceStatus } from './status';
 
 function matches(device: Device, query: string): boolean {
   const addresses = (device.facts.interfaces ?? []).flatMap(item => item.addrs ?? []);
@@ -14,8 +14,8 @@ function matches(device: Device, query: string): boolean {
   return haystack.includes(query.toLowerCase());
 }
 
-function Percent({ value }: { value: number | undefined }) {
-  if (value === undefined) return <span className="text-[#8B8B99]">无数据</span>;
+function Percent({ value }: { value: number | null | undefined }) {
+  if (value === undefined || value === null) return <span className="text-dim">无数据</span>;
   return <span className={value >= 90 ? 'font-semibold text-warn' : ''}>{Math.round(value)}%</span>;
 }
 
@@ -75,7 +75,7 @@ export function DevicesPage() {
           type="button"
           aria-pressed={onlyAbnormal}
           onClick={() => setOnlyAbnormal(value => !value)}
-          className={`min-h-[34px] rounded-lg border px-3 text-[13px] ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-[#c4b5fd]' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
+          className={`min-h-[34px] rounded-lg border px-3 text-[13px] ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-accent-fg' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
         >
           只看异常 · {abnormal}
         </button>
@@ -118,7 +118,7 @@ export function DevicesPage() {
                     const platform = [device.facts.platform, device.facts.platform_version].filter(Boolean).join(' ');
                     const sub = [device.primary_ip, platform].filter(Boolean).join(' · ');
                     return (
-                      <tr key={device.id} onClick={() => select(device.id)} className={`cursor-pointer border-t border-panel-2 ${isSelected ? 'bg-[#171327] shadow-[inset_3px_0_0_var(--color-accent-fg)]' : 'hover:bg-panel-2'}`}>
+                      <tr key={device.id} onClick={() => select(device.id)} className={`cursor-pointer border-t border-panel-2 ${isSelected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : 'hover:bg-panel-2'}`}>
                         <td className="px-4 py-2.5">
                           <button type="button" aria-current={isSelected ? 'true' : undefined} onClick={event => { event.stopPropagation(); select(device.id); }} className="block text-left font-mono font-medium text-fg">{device.name}</button>
                           {sub && <span className="text-xs text-muted">{sub}</span>}
@@ -126,7 +126,7 @@ export function DevicesPage() {
                         <td className="px-2 py-2.5"><DeviceStatus device={device} /></td>
                         <td className="px-2 py-2.5 text-right"><Percent value={metrics?.cpu_percent} /></td>
                         <td className="px-2 py-2.5 text-right"><Percent value={metrics?.memory_percent} /></td>
-                        <td className="px-2 py-2.5 text-right"><Percent value={diskPercent(metrics)} /></td>
+                        <td className="px-2 py-2.5 text-right"><Percent value={metrics?.disk_percent} /></td>
                         <td className="px-4 py-2.5 text-muted">
                           {device.last_seen_at ? <span title={formatTime(device.last_seen_at, timezone)}>{formatAge(device.last_seen_at, devices.data.now)}</span> : '从未上报'}
                         </td>

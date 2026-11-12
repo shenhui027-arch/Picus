@@ -17,9 +17,13 @@
 //
 //	GET /api/v1/devices/tunnel    Authorization: Bearer <credential>    (WebSocket upgrade)
 //
-// The server checks the credential on every connection and answers 401 when it is unknown, which
-// happens once the device has been removed: the Edge then stops and asks to be enrolled again.
-// Any other failure is retried with exponential backoff, capped at MaxBackoff.
+// The server checks the credential on every connection. When no device holds it, which happens
+// once the device has been removed, the 401 carries the RevokedHeader: only then does the Edge
+// stop and ask to be enrolled again. Any other failure, a 401 without that header included (a
+// proxy in between may produce one), is retried with exponential backoff, capped at MaxBackoff.
+//
+// The credential travels in a request header, so the Edge refuses a plain http:// server unless
+// it is started with --insecure; that is for a lab on a trusted network only.
 //
 // Every frame is one JSON text message, an Envelope. The Edge speaks first:
 //
@@ -35,6 +39,8 @@
 //
 // A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
 // a tunnel that has been silent that long.
+//
+// A figure the Edge could not read is sent as null, never as zero: missing data stays missing.
 package edgeproto
 
 import (
@@ -58,6 +64,9 @@ const (
 	TypeRequest   = "request"
 	TypeResponse  = "response"
 )
+
+// RevokedHeader is set (to "1") on the 401 that means "this credential belongs to no device".
+const RevokedHeader = "X-Picus-Edge-Revoked"
 
 // MethodPing answers with an empty result; it proves the request path end to end.
 const MethodPing = "ping"
@@ -118,15 +127,16 @@ type Heartbeat struct {
 	Metrics Metrics `json:"metrics"`
 }
 
-// Metrics are percentages from 0 to 100, sampled when the heartbeat is sent.
+// Metrics are percentages from 0 to 100, sampled when the heartbeat is sent. A nil figure is one
+// the Edge could not read; it is shown as missing and never counts as healthy or unhealthy.
 type Metrics struct {
 	At            time.Time `json:"at"`
-	CPUPercent    float64   `json:"cpu_percent"`
-	MemoryPercent float64   `json:"memory_percent"`
-	// DiskPercent is the fullest of the reported filesystems, the one that runs out first.
-	// DiskMountpoint names it; when it is empty no filesystem could be read and DiskPercent means nothing.
-	DiskPercent    float64 `json:"disk_percent"`
-	DiskMountpoint string  `json:"disk_mountpoint"`
+	CPUPercent    *float64  `json:"cpu_percent"`
+	MemoryPercent *float64  `json:"memory_percent"`
+	// DiskPercent is the fullest of the reported filesystems, the one that runs out first, and
+	// DiskMountpoint names it. Both are empty when no filesystem could be read.
+	DiskPercent    *float64 `json:"disk_percent"`
+	DiskMountpoint string   `json:"disk_mountpoint"`
 }
 
 type Request struct {

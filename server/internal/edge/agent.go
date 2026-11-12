@@ -26,8 +26,12 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// ErrRevoked means the server rejected the credential: the device was removed and must enroll again.
+// ErrRevoked means the server said, with edgeproto.RevokedHeader, that no device holds this credential:
+// the device was removed and must enroll again. A bare 401 is not this error.
 var ErrRevoked = errors.New("平台已不认识这台设备（凭据被拒绝），需要重新注册")
+
+// errRejected is a 401 without the revoked marker, for example from a proxy or WAF; it is retried.
+var errRejected = errors.New("平台拒绝了连接（401）但没有标识为吊销，将继续重试")
 
 const (
 	writeTimeout = 10 * time.Second
@@ -38,6 +42,7 @@ const (
 // Agent keeps the tunnel to the server. Zero timing fields take their production defaults.
 type Agent struct {
 	Server     string // http(s) address of the platform
+	Insecure   bool   // accept a plain http:// Server (lab on a trusted network only)
 	Credential string
 	Version    string
 	Log        *slog.Logger
@@ -70,13 +75,16 @@ func (a *Agent) defaults() {
 	}
 }
 
-// Run connects and reconnects until ctx is cancelled (returns nil) or the server rejects the
-// credential (returns ErrRevoked).
+// Run connects and reconnects until ctx is cancelled (returns nil) or the server marks the
+// credential revoked (returns ErrRevoked).
 func (a *Agent) Run(ctx context.Context) error {
 	a.defaults()
-	wsURL, err := tunnelURL(a.Server)
+	wsURL, err := tunnelURL(a.Server, a.Insecure)
 	if err != nil {
 		return err
+	}
+	if a.Insecure {
+		a.Log.Warn("使用 --insecure：设备凭据在明文连接上传输，仅限可信内网")
 	}
 	CollectMetrics(ctx) // baseline: the first heartbeat should not be the average since boot
 
@@ -93,6 +101,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		if time.Since(started) >= a.StableAfter {
 			backoff = a.MinBackoff
 		}
+		if errors.Is(err, errRejected) {
+			backoff = a.MaxBackoff
+		}
 		wait := backoff/2 + rand.N(backoff/2+1)
 		a.Log.Warn("tunnel lost, will retry", "error", err, "retry_in", wait.Round(time.Millisecond).String())
 		select {
@@ -104,8 +115,8 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 }
 
-func tunnelURL(server string) (string, error) {
-	server, err := NormalizeServer(server)
+func tunnelURL(server string, insecure bool) (string, error) {
+	server, err := NormalizeServer(server, insecure)
 	if err != nil {
 		return "", err
 	}
@@ -126,7 +137,10 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	cancel()
 	if err != nil {
 		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
-			return ErrRevoked
+			if resp.Header.Get(edgeproto.RevokedHeader) == "1" {
+				return ErrRevoked
+			}
+			return errRejected
 		}
 		return fmt.Errorf("连接隧道失败：%w", withoutURL(err))
 	}

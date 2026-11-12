@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"os"
@@ -35,11 +36,12 @@ type Module struct {
 	auth    *auth.Service
 	log     *slog.Logger
 	edgeDir string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
+	sums    *checksums
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, edgeDir string, log *slog.Logger) *Module {
 	s := &store{pool: pool}
-	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir}
+	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, sums: newChecksums(edgeDir)}
 }
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -61,15 +63,14 @@ func (m *Module) Call(ctx context.Context, deviceID int64, method string, params
 }
 
 func (m *Module) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	rows, err := m.store.list(r.Context())
+	rows, now, err := m.store.list(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	now := time.Now()
 	items := make([]Device, 0, len(rows))
 	for _, row := range rows {
-		items = append(items, present(row, now))
+		items = append(items, present(row))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "now": now})
 }
@@ -88,8 +89,7 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	now := time.Now()
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": present(row, now), "now": now})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"device": present(row), "now": row.now})
 }
 
 func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -123,16 +123,18 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 
 func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {
 	var body edgeproto.EnrollRequest
-	if !httpapi.ReadJSON(w, r, &body) {
+	if !readEnrollRequest(w, r, &body) {
 		return
 	}
+	body.Facts.Hostname = cleanHostname(body.Facts.Hostname)
 	if body.Token == "" || body.Facts.Hostname == "" {
 		httpapi.WriteError(w, http.StatusBadRequest, "缺少接入令牌或主机名")
 		return
 	}
 	deviceID, credential, err := m.store.enroll(r.Context(), body.Token, body.Facts)
 	if errors.Is(err, ErrTokenInvalid) {
-		m.audit(r, "edge:"+body.Facts.Hostname, "device.enroll.failed", remoteHost(r))
+		// Nobody has proved anything yet, so nothing the client sent goes into the audit log.
+		m.audit(r, "edge", "device.enroll.failed", remoteHost(r))
 		httpapi.WriteError(w, http.StatusUnauthorized, "接入令牌无效、已使用或已过期，请在控制台重新生成")
 		return
 	}
@@ -152,6 +154,8 @@ func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	deviceID, name, err := m.store.deviceByCredential(r.Context(), credential)
 	if errors.Is(err, ErrUnknownCredential) {
+		// Only this 401 tells the Edge to give up and enroll again; any other failure is retried.
+		w.Header().Set(edgeproto.RevokedHeader, "1")
 		httpapi.WriteError(w, http.StatusUnauthorized, "Edge 凭据无效，设备可能已被移除，请重新接入")
 		return
 	}
@@ -174,7 +178,7 @@ func (m *Module) tunnel(w http.ResponseWriter, r *http.Request) {
 func (m *Module) installScript(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/x-shellscript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-cache")
-	_, _ = w.Write(installScript)
+	_, _ = w.Write(m.sums.fill(installScript))
 }
 
 func (m *Module) download(w http.ResponseWriter, r *http.Request) {
@@ -191,6 +195,21 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="picus-edge"`)
 	http.ServeFile(w, r, path)
+}
+
+// readEnrollRequest decodes the enrollment body. Unlike httpapi.ReadJSON it accepts unknown fields:
+// a newer Edge may send more than this server knows, and must still be able to enroll.
+func readEnrollRequest(w http.ResponseWriter, r *http.Request, into *edgeproto.EnrollRequest) bool {
+	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if mediaType != "application/json" {
+		httpapi.WriteError(w, http.StatusUnsupportedMediaType, "请求体必须是 JSON")
+		return false
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(into); err != nil {
+		httpapi.WriteError(w, http.StatusBadRequest, "请求体不是合法的 JSON")
+		return false
+	}
+	return true
 }
 
 func (m *Module) audit(r *http.Request, actor, action, target string) {

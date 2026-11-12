@@ -52,6 +52,7 @@ func run(args []string) int {
 	server := fs.String("server", os.Getenv("PICUS_EDGE_SERVER"), "平台地址，如 https://picus.example.com（环境变量 PICUS_EDGE_SERVER）")
 	token := fs.String("token", os.Getenv("PICUS_EDGE_TOKEN"), "一次性注册令牌（环境变量 PICUS_EDGE_TOKEN）")
 	stateDir := fs.String("state-dir", envOr("PICUS_EDGE_STATE_DIR", "/var/lib/picus-edge"), "保存凭据的目录（环境变量 PICUS_EDGE_STATE_DIR）")
+	insecure := fs.Bool("insecure", os.Getenv("PICUS_EDGE_INSECURE") == "true", "允许明文 http:// 平台地址，凭据会明文传输，仅限可信内网（环境变量 PICUS_EDGE_INSECURE=true）")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
@@ -74,10 +75,14 @@ func run(args []string) int {
 			return exitFailure
 		}
 		if *server == "" || *token == "" {
-			fmt.Fprintln(os.Stderr, "用法：picus-edge enroll --server <平台地址> --token <一次性令牌> [--state-dir <目录>]")
+			fmt.Fprintln(os.Stderr, "用法：picus-edge enroll --server <平台地址> --token <一次性令牌> [--state-dir <目录>] [--insecure]")
 			return exitUsage
 		}
-		if _, err := enroll(ctx, log, *server, *token, *stateDir); err != nil {
+		if _, err := edge.NormalizeServer(*server, *insecure); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
+		if _, err := enroll(ctx, log, *server, *token, *stateDir, *insecure); err != nil {
 			log.Error("注册失败", "error", err)
 			return exitFailure
 		}
@@ -88,18 +93,30 @@ func run(args []string) int {
 		if *server != "" {
 			cred.Server = *server
 		}
+		if *insecure {
+			cred.Insecure = true
+		}
 	} else {
 		if *server == "" || *token == "" {
 			fmt.Fprintln(os.Stderr, "这台机器还没有接入平台：请用 --server 和 --token 提供平台地址与一次性令牌（或先运行 picus-edge enroll）。")
 			return exitUsage
 		}
-		if cred, err = enroll(ctx, log, *server, *token, *stateDir); err != nil {
+		if _, err := edge.NormalizeServer(*server, *insecure); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
+		if cred, err = enroll(ctx, log, *server, *token, *stateDir, *insecure); err != nil {
 			log.Error("注册失败", "error", err)
 			return exitFailure
 		}
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Credential: cred.Credential, Version: version, Log: log}
+	if _, err := edge.NormalizeServer(cred.Server, cred.Insecure); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return exitUsage
+	}
+
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID)
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
@@ -114,12 +131,12 @@ func run(args []string) int {
 }
 
 // enroll collects facts, spends the token and stores the credential.
-func enroll(ctx context.Context, log *slog.Logger, server, token, stateDir string) (edge.Credential, error) {
+func enroll(ctx context.Context, log *slog.Logger, server, token, stateDir string, insecure bool) (edge.Credential, error) {
 	facts, err := edge.CollectFacts(ctx)
 	if err != nil {
 		return edge.Credential{}, err
 	}
-	cred, err := edge.Enroll(ctx, server, token, facts)
+	cred, err := edge.Enroll(ctx, server, token, facts, insecure)
 	if err != nil {
 		return edge.Credential{}, err
 	}

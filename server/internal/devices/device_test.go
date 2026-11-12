@@ -1,17 +1,25 @@
 package devices
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/edgeproto"
 )
 
 func TestPresent(t *testing.T) {
-	now := time.Now()
-	seen := func(ago time.Duration) *time.Time { v := now.Add(-ago); return &v }
+	seen := func(ago time.Duration) *time.Time { v := time.Now().Add(-ago); return &v }
+	pct := func(v float64) *float64 { return &v }
 	metrics := func(cpu, mem, disk float64) *edgeproto.Metrics {
-		return &edgeproto.Metrics{CPUPercent: cpu, MemoryPercent: mem, DiskPercent: disk}
+		return &edgeproto.Metrics{CPUPercent: pct(cpu), MemoryPercent: pct(mem), DiskPercent: pct(disk)}
 	}
 
 	cases := []struct {
@@ -22,19 +30,19 @@ func TestPresent(t *testing.T) {
 		wantWarnings []string
 	}{
 		{"never connected", row{}, "offline", "offline", nil},
-		{"recent without metrics", row{LastSeenAt: seen(time.Second)}, "online", "ok", nil},
-		{"recent and healthy", row{LastSeenAt: seen(time.Second), Metrics: metrics(10, 20, 30)}, "online", "ok", nil},
-		{"just inside the window", row{LastSeenAt: seen(edgeproto.OfflineAfter - time.Second), Metrics: metrics(1, 1, 1)}, "online", "ok", nil},
-		{"past the window", row{LastSeenAt: seen(edgeproto.OfflineAfter + time.Second), Metrics: metrics(1, 1, 1)}, "offline", "offline", nil},
+		{"recent without metrics", row{Online: true, LastSeenAt: seen(time.Second)}, "online", "ok", nil},
+		{"recent and healthy", row{Online: true, Metrics: metrics(10, 20, 30)}, "online", "ok", nil},
 		{"offline hides warnings", row{LastSeenAt: seen(time.Hour), Metrics: metrics(99, 99, 99)}, "offline", "offline", nil},
-		{"cpu at threshold", row{LastSeenAt: seen(0), Metrics: metrics(WarnPercent, 0, 0)}, "online", "warn", []string{"CPU"}},
-		{"just under threshold", row{LastSeenAt: seen(0), Metrics: metrics(89.9, 89.9, 89.9)}, "online", "ok", nil},
-		{"memory and disk", row{LastSeenAt: seen(0), Metrics: metrics(5, 95, 91)}, "online", "warn", []string{"内存", "磁盘"}},
-		{"all three", row{LastSeenAt: seen(0), Metrics: metrics(100, 100, 100)}, "online", "warn", []string{"CPU", "内存", "磁盘"}},
+		{"cpu at threshold", row{Online: true, Metrics: metrics(WarnPercent, 0, 0)}, "online", "warn", []string{"CPU"}},
+		{"just under threshold", row{Online: true, Metrics: metrics(89.9, 89.9, 89.9)}, "online", "ok", nil},
+		{"memory and disk", row{Online: true, Metrics: metrics(5, 95, 91)}, "online", "warn", []string{"内存", "磁盘"}},
+		{"all three", row{Online: true, Metrics: metrics(100, 100, 100)}, "online", "warn", []string{"CPU", "内存", "磁盘"}},
+		{"unreadable figures are neither healthy nor unhealthy", row{Online: true, Metrics: &edgeproto.Metrics{}}, "online", "ok", nil},
+		{"one unreadable figure does not hide the others", row{Online: true, Metrics: &edgeproto.Metrics{DiskPercent: pct(97)}}, "online", "warn", []string{"磁盘"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			d := present(c.row, now)
+			d := present(c.row)
 			if d.Status != c.wantStatus || d.Health != c.wantHealth {
 				t.Fatalf("status/health = %s/%s, want %s/%s", d.Status, d.Health, c.wantStatus, c.wantHealth)
 			}
@@ -54,11 +62,150 @@ func TestPresent(t *testing.T) {
 
 	t.Run("offline keeps last snapshot and last seen", func(t *testing.T) {
 		ls := seen(time.Hour)
-		d := present(row{LastSeenAt: ls, Metrics: metrics(7, 8, 9)}, now)
-		if d.Metrics == nil || d.Metrics.CPUPercent != 7 || d.LastSeenAt == nil || !d.LastSeenAt.Equal(*ls) {
+		d := present(row{LastSeenAt: ls, Metrics: metrics(7, 8, 9)})
+		if d.Metrics == nil || *d.Metrics.CPUPercent != 7 || d.LastSeenAt == nil || !d.LastSeenAt.Equal(*ls) {
 			t.Fatalf("snapshot or last seen lost: %+v", d)
 		}
 	})
+
+	t.Run("unreadable figures are null in the JSON", func(t *testing.T) {
+		d := present(row{Online: true, Metrics: &edgeproto.Metrics{MemoryPercent: pct(0)}})
+		raw, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out struct {
+			Metrics map[string]any `json:"metrics"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := out.Metrics["cpu_percent"]; !ok || v != nil {
+			t.Errorf("cpu_percent = %v (present %v), want null", v, ok)
+		}
+		if v, ok := out.Metrics["disk_percent"]; !ok || v != nil {
+			t.Errorf("disk_percent = %v (present %v), want null", v, ok)
+		}
+		if v, ok := out.Metrics["memory_percent"]; !ok || v != 0.0 {
+			t.Errorf("memory_percent = %v, want a real zero", v)
+		}
+	})
+}
+
+func TestCleanHostname(t *testing.T) {
+	cases := []struct{ name, in, want string }{
+		{"plain", "web-01.example.com", "web-01.example.com"},
+		{"trimmed", "  web-01 \t", "web-01"},
+		{"newline and escape dropped", "web\n-01\x1b[31m", "web-01[31m"},
+		{"forged log line", "evil\r\n2026-01-01 admin device.remove", "evil2026-01-01 admin device.remove"},
+		{"only controls", "\n\t\x00\x1b\u0085", ""},
+		{"only spaces", "   ", ""},
+		{"unicode kept", "主机-01", "主机-01"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := cleanHostname(c.in); got != c.want {
+				t.Fatalf("cleanHostname(%q) = %q, want %q", c.in, got, c.want)
+			}
+		})
+	}
+
+	t.Run("long names are cut to 253 bytes", func(t *testing.T) {
+		got := cleanHostname(strings.Repeat("a", 5000))
+		if len(got) != 253 {
+			t.Fatalf("len = %d, want 253", len(got))
+		}
+	})
+	t.Run("the cut never splits a character", func(t *testing.T) {
+		// 252 ASCII bytes then a 3-byte character straddling the limit.
+		got := cleanHostname(strings.Repeat("a", 252) + "主主")
+		if !utf8.ValidString(got) || len(got) != 252 {
+			t.Fatalf("len = %d, valid = %v", len(got), utf8.ValidString(got))
+		}
+		got = cleanHostname(strings.Repeat("主", 200))
+		if !utf8.ValidString(got) || len(got) > 253 {
+			t.Fatalf("len = %d, valid = %v", len(got), utf8.ValidString(got))
+		}
+	})
+	t.Run("space exposed by the cut is trimmed", func(t *testing.T) {
+		got := cleanHostname(strings.Repeat("a", 252) + " b")
+		if got != strings.Repeat("a", 252) {
+			t.Fatalf("got %q", got)
+		}
+	})
+}
+
+func TestOutcomeOf(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want outcome
+	}{
+		{"bad frame", fmt.Errorf("%w: decode hello", errBadFrame), closeBadFrame},
+		{"device gone", ErrNotFound, closeRemoved},
+		{"device gone, wrapped", fmt.Errorf("save: %w", ErrNotFound), closeRemoved},
+		{"database failure keeps the tunnel", errors.New("connection reset by peer"), keepTunnel},
+		{"cancelled context keeps the tunnel", fmt.Errorf("save: %w", context.Canceled), keepTunnel},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := outcomeOf(c.err); got != c.want {
+				t.Fatalf("outcomeOf(%v) = %v, want %v", c.err, got, c.want)
+			}
+		})
+	}
+}
+
+func TestFillChecksums(t *testing.T) {
+	script := []byte("A=__SHA256_AMD64__\nB=__SHA256_ARM64__\nA2=__SHA256_AMD64__\n")
+	got := string(fillChecksums(script, "aa11", ""))
+	if got != "A=aa11\nB=\nA2=aa11\n" {
+		t.Fatalf("got %q", got)
+	}
+	if strings.Contains(string(fillChecksums(script, "x", "y")), "__SHA256_") {
+		t.Fatal("placeholder left behind")
+	}
+}
+
+func TestChecksums(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "picus-edge-linux-amd64")
+	c := newChecksums(dir)
+
+	if got := c.of("amd64"); got != "" {
+		t.Fatalf("missing file hashed as %q", got)
+	}
+	if err := os.WriteFile(path, []byte("one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// sha256("one")
+	const one = "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed"
+	if got := c.of("amd64"); got != one {
+		t.Fatalf("hash = %q, want %q", got, one)
+	}
+
+	// Unchanged size and time: served from the cache, which a corrupted cache entry would reveal.
+	info, _ := os.Stat(path)
+	c.mu.Lock()
+	c.cache["amd64"] = cachedSum{size: info.Size(), modTime: info.ModTime(), sum: "cached"}
+	c.mu.Unlock()
+	if got := c.of("amd64"); got != "cached" {
+		t.Fatalf("file was read again although it did not change: %q", got)
+	}
+
+	// A replaced file (same size, new time) is hashed again.
+	if err := os.WriteFile(path, []byte("two"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	later := info.ModTime().Add(time.Minute)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	// sha256("two")
+	const two = "3fc4ccfe745870e2c0d99f71f30ff0656c8dedd41cc1d7d3d376b0dbe685e2f3"
+	if got := c.of("amd64"); got != two {
+		t.Fatalf("stale hash after the file was replaced: %q", got)
+	}
 }
 
 func TestPrimaryIP(t *testing.T) {
