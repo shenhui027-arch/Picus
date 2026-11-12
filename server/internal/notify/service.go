@@ -14,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -51,7 +50,7 @@ type Service struct {
 	loc    *time.Location
 	client *http.Client
 
-	// retryAt overrides River's default backoff; tests use it to avoid waiting.
+	// retryAt overrides the queue's default backoff; tests use it to avoid waiting.
 	retryAt func(attempt int) time.Time
 }
 
@@ -62,8 +61,8 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, queue 
 		loc = time.UTC
 	}
 	s := &Service{pool: pool, box: box, queue: queue, cfg: cfg, log: log, loc: loc, client: &http.Client{CheckRedirect: noRedirect}}
-	jobs.AddWorker(queue, river.Worker[sendArgs](&sendWorker{service: s}))
-	jobs.AddWorker(queue, river.Worker[reconcileArgs](&reconcileWorker{service: s}))
+	jobs.AddWorker[sendArgs](queue, &sendWorker{service: s})
+	jobs.AddWorker[reconcileArgs](queue, &reconcileWorker{service: s})
 	queue.AddPeriodic(reconcileInterval, reconcileArgs{})
 	return s
 }
@@ -97,7 +96,7 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg
 		return fmt.Errorf("record deliveries: %w", err)
 	}
 	for _, id := range ids {
-		if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+		if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 			return fmt.Errorf("queue delivery %d: %w", id, err)
 		}
 	}
@@ -111,21 +110,20 @@ type sendArgs struct {
 func (sendArgs) Kind() string { return "notify_send" }
 
 type sendWorker struct {
-	river.WorkerDefaults[sendArgs]
 	service *Service
 }
 
-func (w *sendWorker) NextRetry(job *river.Job[sendArgs]) time.Time {
+func (w *sendWorker) NextRetry(job *jobs.Job[sendArgs]) time.Time {
 	if w.service.retryAt == nil {
-		return time.Time{} // River's default backoff
+		return time.Time{} // use the queue's default backoff
 	}
 	return w.service.retryAt(job.Attempt)
 }
 
-// Work sends one delivery. A failure is recorded and returned so River retries it, until the last
-// attempt marks the delivery failed. The attempt budget comes from River, not from the delivery's
+// Work sends one delivery. A failure is recorded and returned so the queue retries it, until the last
+// attempt marks the delivery failed. The attempt budget comes from the queue, not from the delivery's
 // own counter, because a manual retry starts a fresh job on a delivery that already has attempts.
-func (w *sendWorker) Work(ctx context.Context, job *river.Job[sendArgs]) error {
+func (w *sendWorker) Work(ctx context.Context, job *jobs.Job[sendArgs]) error {
 	s := w.service
 	var kind, status string
 	var sealed, message []byte
@@ -243,7 +241,7 @@ func (s *Service) retry(ctx context.Context, deliveryID int64, actor string) err
 		}
 		return errNotFailed
 	}
-	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &river.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+	if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: deliveryID}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
 		return fmt.Errorf("queue delivery %d: %w", deliveryID, err)
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "notify.delivery.retry", fmt.Sprintf("notify_delivery:%d", deliveryID)); err != nil {
@@ -284,11 +282,10 @@ type reconcileArgs struct{}
 func (reconcileArgs) Kind() string { return "notify_reconcile" }
 
 type reconcileWorker struct {
-	river.WorkerDefaults[reconcileArgs]
 	service *Service
 }
 
-func (w *reconcileWorker) Work(ctx context.Context, _ *river.Job[reconcileArgs]) error {
+func (w *reconcileWorker) Work(ctx context.Context, _ *jobs.Job[reconcileArgs]) error {
 	n, err := w.service.reconcile(ctx)
 	if n > 0 {
 		w.service.log.Warn("marked deliveries whose send job was lost as failed", "count", n)
@@ -296,9 +293,10 @@ func (w *reconcileWorker) Work(ctx context.Context, _ *river.Job[reconcileArgs])
 	return err
 }
 
-// reconcile fails deliveries that wait for a send job that no longer exists. River discards a job
-// that was on its last attempt when the process stopped, without calling Work, which would leave
-// the delivery "retrying" forever. It returns how many deliveries it marked.
+// reconcile fails deliveries that wait for a send job that no longer exists. The queue discards
+// jobs whose last attempt never reported an outcome because the process stopped mid-attempt,
+// without calling Work again. This would leave the delivery "retrying" forever.
+// It returns how many deliveries it marked.
 func (s *Service) reconcile(ctx context.Context) (int64, error) {
 	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {

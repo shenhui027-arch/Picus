@@ -18,8 +18,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/rivertype"
 	"golang.org/x/crypto/bcrypt"
 
 	"picus/internal/auth"
@@ -455,7 +453,7 @@ func TestFailedSendIsRetriedUntilItWorks(t *testing.T) {
 	newChannel(t, "dingtalk", flaky.URL+"/robot/send?access_token=tok", "")
 	commitChange(t, sampleChange(incidents.ChangeCreated, 1))
 
-	// River moves a failed job back to the queue on its scheduler tick (every 5 seconds).
+	// The queue takes a failed job again on a later poll.
 	seen := map[string]bool{}
 	waitFor(t, 40*time.Second, "the third attempt to succeed", func() bool {
 		got := allDeliveries(t)
@@ -475,7 +473,7 @@ func TestLastAttemptMarksFailedAndRetryRequeues(t *testing.T) {
 	setup(t)
 	receiver := newReceiver(t, always(500, "boom"))
 	channel := newChannel(t, "webhook", receiver.URL+"/hook?token=TOKEN-XYZ", "")
-	// The delivery is inserted without a job, so River does not retry it behind the test's back.
+	// The delivery is inserted without a job, so the queue does not retry it behind the test's back.
 	snapshot, _ := json.Marshal(sampleMessage)
 	var id int64
 	if err := testPool.QueryRow(context.Background(),
@@ -484,13 +482,13 @@ func TestLastAttemptMarksFailedAndRetryRequeues(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Drive the worker directly so the attempt budget is exercised without waiting for River's backoff.
+	// Drive the worker directly so the attempt budget is exercised without waiting for the queue's backoff.
 	worker := &sendWorker{service: testService}
 	attempt := func(n, max int) error {
-		return worker.Work(context.Background(), &river.Job[sendArgs]{JobRow: &rivertype.JobRow{Attempt: n, MaxAttempts: max}, Args: sendArgs{DeliveryID: id}})
+		return worker.Work(context.Background(), &jobs.Job[sendArgs]{Attempt: n, MaxAttempts: max, Args: sendArgs{DeliveryID: id}})
 	}
 	if err := attempt(2, 6); err == nil {
-		t.Fatal("a failed send must return an error so River retries it")
+		t.Fatal("a failed send must return an error so the queue retries it")
 	}
 	if got := deliveryByID(t, id); got.Status != "retrying" || !strings.Contains(got.Error, "HTTP 500") || strings.Contains(got.Error, "TOKEN-XYZ") {
 		t.Fatalf("before the last attempt: %+v", got)
@@ -535,7 +533,7 @@ func TestDeletedChannelLeavesNothingToSend(t *testing.T) {
 		t.Fatalf("deliveries survived the channel: %+v", got)
 	}
 	worker := &sendWorker{service: testService}
-	job := &river.Job[sendArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: 6}, Args: sendArgs{DeliveryID: 12345}}
+	job := &jobs.Job[sendArgs]{Attempt: 1, MaxAttempts: 6, Args: sendArgs{DeliveryID: 12345}}
 	if err := worker.Work(context.Background(), job); err != nil {
 		t.Fatalf("a job for a vanished delivery must succeed, got %v", err)
 	}
