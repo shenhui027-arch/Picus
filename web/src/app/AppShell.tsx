@@ -1,6 +1,6 @@
 import { ChevronsUpDown, TriangleAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { languages, type Language } from '../i18n';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui';
@@ -14,7 +14,7 @@ function NavEntry({ item }: { item: NavItem }) {
       to={item.path}
       end={item.path === '/'}
       className={({ isActive }) =>
-        `flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-sm transition-colors duration-150 ${isActive ? 'bg-[#1f1f29] font-medium text-white' : 'text-muted hover:bg-panel hover:text-fg'}`
+        `flex min-h-[30px] items-center gap-2.5 rounded-lg px-2.5 text-sm motion-fast transition-colors ${isActive ? 'bg-[#1f1f29] font-medium text-white' : 'text-muted hover:bg-panel hover:text-fg'}`
       }
     >
       <item.icon size={16} strokeWidth={1.8} aria-hidden />
@@ -29,8 +29,10 @@ export function AppShell({ user }: { user: User }) {
   const navigate = useNavigate();
   const info = useSystemInfo();
   const logout = useLogout();
+  // Moving between sections replays the page transition; moving inside one (a tab, a detail) does not.
+  const section = useLocation().pathname.split('/')[1];
   return (
-    <div className="flex h-full">
+    <div className="shell-enter flex h-full">
       <nav aria-label={t('nav.label')} className="flex w-[232px] shrink-0 flex-col gap-3 overflow-y-auto border-r border-panel-2 bg-sidebar px-3 py-3.5">
         <div className="flex items-center gap-2.5 px-2 pb-1 pt-1">
           <PicusMark size={24} />
@@ -80,7 +82,7 @@ export function AppShell({ user }: { user: User }) {
           </div>
         )}
         <main className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
+          <div key={section} className="page-enter h-full"><Outlet /></div>
         </main>
       </div>
     </div>

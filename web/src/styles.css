@@ -43,6 +43,9 @@
   /* Background of a search hit highlighted in a title, snippet or document body. */
   --color-mark: #3b2f73;
   --font-sans: 'Segoe UI', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'PingFang TC', 'Microsoft YaHei', 'Microsoft JhengHei', 'Noto Sans CJK SC', sans-serif;
+  /* Motion curves; with the three durations below they are the only timings the console uses. */
+  --ease-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
   --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
 }
 
@@ -57,6 +60,18 @@
   --color-series-6: #2dd4bf;
   --color-bar: #3f3f4d;
 }
+
+:root {
+  /* Motion durations: hover and press, things opening, a page or a large surface arriving. */
+  --motion-fast: 130ms;
+  --motion-base: 200ms;
+  --motion-slow: 320ms;
+}
+
+/* `transition-colors motion-fast`: the duration and curve of a transition, from the tokens. */
+@utility motion-fast { transition-duration: var(--motion-fast); transition-timing-function: var(--ease-smooth); }
+@utility motion-base { transition-duration: var(--motion-base); transition-timing-function: var(--ease-smooth); }
+@utility motion-slow { transition-duration: var(--motion-slow); transition-timing-function: var(--ease-smooth); }
 
 html,
 body,
@@ -89,26 +104,43 @@ body {
 @keyframes ui-pop-out { to { opacity: 0; transform: scale(0.98); } }
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
 
-.ui-overlay[data-state='open'] { animation: ui-fade-in 140ms ease-out; }
-.ui-overlay[data-state='closed'] { animation: ui-fade-out 120ms ease-in; }
+.ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
+.ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
 .ui-pop[data-state='open'],
 .ui-pop[data-state='delayed-open'],
-.ui-pop[data-state='instant-open'] { animation: ui-pop-in 140ms ease-out; }
+.ui-pop[data-state='instant-open'] { animation: ui-pop-in var(--motion-base) var(--ease-smooth); }
 .ui-pop[data-side='top'][data-state='open'],
 .ui-pop[data-side='top'][data-state='delayed-open'],
 .ui-pop[data-side='top'][data-state='instant-open'] { animation-name: ui-pop-in-up; }
-.ui-pop[data-state='closed'] { animation: ui-pop-out 120ms ease-in; }
+.ui-pop[data-state='closed'] { animation: ui-pop-out var(--motion-fast) ease-in; }
 
-.ui-toast[data-state='open'] { animation: ui-toast-in 160ms ease-out; }
-.ui-toast[data-state='closed'] { animation: ui-fade-out 120ms ease-in; }
+.ui-toast[data-state='open'] { animation: ui-toast-in var(--motion-base) var(--ease-smooth); }
+.ui-toast[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
 .ui-toast[data-swipe='move'] { transform: translateX(var(--radix-toast-swipe-move-x)); }
-.ui-toast[data-swipe='cancel'] { transform: translateX(0); transition: transform 120ms ease-out; }
+.ui-toast[data-swipe='cancel'] { transform: translateX(0); transition: transform var(--motion-fast) var(--ease-smooth); }
 .ui-toast[data-swipe='end'] { transform: translateX(var(--radix-toast-swipe-end-x)); }
 
 @media (prefers-reduced-motion: reduce) {
   .ui-overlay,
   .ui-pop,
   .ui-toast { animation: none !important; transition: none !important; }
+}
+
+/* A page arriving (a route change, or lazy content replacing its placeholder), the console arriving
+   after sign-in, a message appearing in a form, a form refusing what was entered, and content
+   that is still loading. Pages get `page-enter` from the shell; the rest are opt-in classes. */
+@keyframes page-enter { from { opacity: 0; transform: translateY(6px); } }
+@keyframes shell-enter { from { opacity: 0; } }
+@keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes ui-shake { 20% { transform: translateX(-6px); } 45% { transform: translateX(5px); } 70% { transform: translateX(-3px); } 90% { transform: translateX(1px); } }
+@keyframes ui-skeleton { 50% { opacity: 0.45; } }
+.ui-skeleton { background: var(--color-panel-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .page-enter { animation: page-enter var(--motion-base) var(--ease-smooth) both; }
+  .shell-enter { animation: shell-enter var(--motion-slow) ease-out both; }
+  .ui-reveal { animation: ui-reveal var(--motion-base) var(--ease-smooth) both; }
+  .ui-shake { animation: ui-shake var(--motion-slow) ease-in-out; }
+  .ui-skeleton { animation: ui-skeleton 1.4s ease-in-out infinite; }
 }
 
 /* Menu and listbox rows show focus by their highlighted background; the global ring would double it. */
@@ -124,11 +156,8 @@ body {
 }
 /* The card settles into place once, when the page opens. */
 @keyframes auth-rise { from { opacity: 0; transform: translateY(14px) scale(0.985); } }
-/* A message that appears in a form (a failed sign-in) eases in instead of jumping. */
-@keyframes ui-reveal { from { opacity: 0; transform: translateY(-4px); } }
 @media (prefers-reduced-motion: no-preference) {
-  .auth-card { animation: auth-rise 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-  .ui-reveal { animation: ui-reveal 0.18s ease-out both; }
+  .auth-card { animation: auth-rise 0.55s var(--ease-smooth) both; }
 }
 .auth-card { box-shadow: 0 0 0 1px var(--color-line), 0 48px 120px -24px rgb(0 0 0 / 0.85), 0 0 160px -40px rgb(109 74 255 / 0.28); }
 
@@ -192,7 +221,7 @@ body {
 .sc-bird { position: absolute; top: 24%; right: calc(100% - 3px); width: clamp(96px, 24cqw, 146px); overflow: visible; }
 .sc-bird-head { transform-box: view-box; transform-origin: 80px 64px; }
 
-.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity 0.45s ease, transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.sc-saying { position: absolute; inset: 0 0 auto 0; opacity: 0; transform: translateY(8px); transition: opacity 0.45s ease, transform 0.45s var(--ease-smooth); }
 .sc-saying.sc-on { opacity: 1; transform: none; }
 .sc-turn { position: relative; width: 8px; height: 8px; border-radius: 4px; background: rgb(255 255 255 / 0.36); transition: width 0.3s ease; }
 .sc-turn::before { content: ""; position: absolute; inset: -8px -4px; }
@@ -258,7 +287,7 @@ body {
 /* Motion: a scene plays its sequence once when it comes on, and the woodpecker pecks it in. Nothing loops. */
 @media (prefers-reduced-motion: no-preference) {
   .sc-on .sc-in { animation: sc-in 0.36s ease-out both; animation-delay: calc(var(--t) * 1ms); }
-  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop 0.3s cubic-bezier(0.2, 1.7, 0.4, 1) both; animation-delay: calc(var(--t) * 1ms); }
+  .sc-on .sc-pop { transform-box: fill-box; transform-origin: center; animation: sc-pop 0.3s var(--ease-spring) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-draw { stroke-dasharray: 1; animation: sc-draw var(--d, 0.4s) cubic-bezier(0.5, 0, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-grow { transform-box: fill-box; transform-origin: left center; animation: sc-grow 0.32s cubic-bezier(0.3, 0, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }
   .sc-on .sc-lock { transform-box: fill-box; transform-origin: center; animation: sc-lock 0.42s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--t) * 1ms); }

@@ -3,7 +3,6 @@
     "logout": "登出",
     "roles.operator": "維運",
     "roles.viewer": "唯讀",
-    "nav.items.settings.summary": "模型、資料來源、Edge 代理、通知管道、使用者與權限。",
     "userMenu.account": "帳號設定",
     "initialPasswordBanner.text": "這個帳號還在使用初始密碼"
   },
@@ -19,7 +18,9 @@
     "components.detail.bad_status": "回傳 {{value}}，可能還在啟動",
     "components.detail.ready": "回應 {{value}} 毫秒",
     "components.status.not_configured": "未設定",
-    "components.detail.not_configured": "沒有設定位址"
+    "components.detail.not_configured": "沒有設定位址",
+    "tiles.components": "平台元件正常",
+    "notes.offline": "{{count}} 台離線"
   },
   "settings": {
     "about.title": "關於這套平台",

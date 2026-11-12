@@ -20,74 +20,56 @@
         "label": "首页"
       },
       "services": {
-        "label": "服务监控",
-        "summary": "每个服务的请求量、错误率、延迟，以及它依赖的东西是否正常。"
+        "label": "服务监控"
       },
       "metrics": {
-        "label": "指标",
-        "summary": "全部设备的 CPU、内存、磁盘和网络指标。"
+        "label": "指标"
       },
       "logs": {
-        "label": "日志",
-        "summary": "按服务、主机和关键词查日志。"
+        "label": "日志"
       },
       "traces": {
-        "label": "调用链",
-        "summary": "一次请求经过了哪些服务，时间花在哪一段。"
+        "label": "调用链"
       },
       "incidents": {
-        "label": "告警与事件",
-        "summary": "告警归并成事件，AI 自动调查并给出根因候选。"
+        "label": "告警与事件"
       },
       "devices": {
         "label": "全部设备"
       },
       "topology": {
-        "label": "拓扑",
-        "summary": "应用、服务、中间件、设备和网络之间的关系，网络连接自动识别。"
+        "label": "拓扑"
       },
       "assistant": {
-        "label": "AI 助手",
-        "summary": "用对话的方式调查问题。"
+        "label": "AI 助手"
       },
       "workflows": {
-        "label": "工作流",
-        "summary": "把触发、调查、审批和通知编排成固定流程。"
+        "label": "工作流"
       },
       "skills": {
-        "label": "技能",
-        "summary": "把一类问题的排查方法打包，智能体按需加载。"
+        "label": "技能"
       },
       "mcp": {
-        "label": "MCP",
-        "summary": "用 MCP 协议接入外部系统的工具。"
+        "label": "MCP"
       },
       "knowledge": {
-        "label": "知识库",
-        "summary": "Runbook、SOP、历史案例和代码仓库。"
+        "label": "知识库"
       },
       "docs": {
-        "label": "文档检索",
-        "summary": "提前导入的文档，没有外网也能按关键词查到。"
+        "label": "文档检索"
       },
       "tasks": {
-        "label": "巡检任务",
-        "summary": "定时让 AI 把该看的都看一遍，生成报告。"
+        "label": "巡检任务"
       },
       "approvals": {
-        "label": "审批",
-        "summary": "任何会改动生产环境的操作，都要由人批准后才执行。"
+        "label": "审批"
       },
       "settings": {
-        "label": "设置",
-        "summary": "模型、数据源、Edge 代理、通知渠道、用户与权限。"
+        "label": "设置"
       }
     }
   },
-  "coming": {
-    "title": "这个页面还没有实现",
-    "body": "它排在里程碑 {{milestone}}。界面长什么样，见 docs/原型 里对应的那一屏。"
-  },
+  "coming": "这个页面还没有实现",
   "userMenu": {
     "label": "用户菜单",
     "account": "账号设置",
@@ -96,5 +78,13 @@
   "initialPasswordBanner": {
     "text": "这个账号还在使用初始密码",
     "action": "修改密码"
+  },
+  "duration": {
+    "underMinute": "不到 1 分钟",
+    "minutes": "{{minutes}} 分钟",
+    "hours": "{{hours}} 小时",
+    "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",
+    "days": "{{days}} 天",
+    "daysHours": "{{days}} 天 {{hours}} 小时"
   }
 }

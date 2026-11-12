@@ -1,10 +1,23 @@
 {
   "title": "首頁",
-  "overview": "資產健康與進行中事件的概覽尚未實現",
+  "loadFailed": "讀取失敗",
+  "tiles": {
+    "incidents": "進行中的事件",
+    "devices": "裝置線上",
+    "components": "平台元件正常"
+  },
+  "notes": {
+    "urgent": "{{count}} 個 P1",
+    "offline": "{{count}} 台離線",
+    "down": "{{count}} 個不可用"
+  },
+  "activeIncidents": "進行中的事件",
+  "allIncidents": "全部事件",
+  "unassigned": "未認領",
+  "attention": "需要關注的裝置",
+  "allDevices": "全部裝置",
   "components": {
     "title": "平台元件",
-    "checking": "正在檢查各元件",
-    "loadFailed": "元件狀態讀取失敗：{{message}}",
     "status": {
       "ok": "正常",
       "down": "不可用",
@@ -27,8 +40,5 @@
       "bad_status": "回傳 {{value}}，可能還在啟動",
       "ready": "回應 {{value}} 毫秒"
     }
-  },
-  "pending": {
-    "title": "還沒有實現的頁面"
   }
 }

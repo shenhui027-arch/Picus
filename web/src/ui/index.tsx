@@ -11,6 +11,7 @@ export { Badge, type Tone } from './Badge';
 export { Button } from './Button';
 export { Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
+export { InfoTip } from './InfoTip';
 export { Field, Input } from './Input';
 export { Pagination } from './Pagination';
 export { Popover, PopoverContent, PopoverTrigger } from './Popover';
@@ -21,7 +22,7 @@ export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
 export { toast, Toaster } from './Toast';
 export { Tooltip, TooltipProvider } from './Tooltip';
 
-/** The top of a page: its name, one sentence on what it is for, and the page's actions on the right. */
+/** The top of a page: its name and the page's actions on the right. `description` is for the rare page whose name cannot say what it is; the default is none. */
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">

@@ -1,8 +1,7 @@
-import { Info } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { languages, type Language } from '../../i18n';
 import { useMe } from '../../lib/session';
-import { Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast, Tooltip } from '../../ui';
+import { InfoTip, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast } from '../../ui';
 import { PasswordForm } from './PasswordForm';
 
 /** The signed-in user's own settings: who they are, the interface language, and the password. */
@@ -32,15 +31,8 @@ export function AccountSection() {
           </Select>
         </div>
       </Panel>
-      <Panel
-        title={t('password.title')}
-        actions={(
-          // What else the change does; said once, on demand, rather than as a standing paragraph.
-          <Tooltip content={t('password.effect')} side="left">
-            <button type="button" aria-label={t('password.effect')} className="grid size-6 place-items-center rounded-md text-dim transition-colors hover:text-fg"><Info size={15} aria-hidden /></button>
-          </Tooltip>
-        )}
-      >
+      {/* What else the change does is said on demand, not as a standing paragraph. */}
+      <Panel title={t('password.title')} actions={<InfoTip side="left">{t('password.effect')}</InfoTip>}>
         <div className="px-4 py-3.5">
           <PasswordForm onDone={() => toast({ title: tp('updated'), tone: 'ok' })} />
         </div>

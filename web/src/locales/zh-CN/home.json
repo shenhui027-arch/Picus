@@ -1,10 +1,23 @@
 {
   "title": "首页",
-  "overview": "资产健康与进行中事件的概览尚未实现",
+  "loadFailed": "读取失败",
+  "tiles": {
+    "incidents": "进行中的事件",
+    "devices": "设备在线",
+    "components": "平台组件正常"
+  },
+  "notes": {
+    "urgent": "{{count}} 个 P1",
+    "offline": "{{count}} 台离线",
+    "down": "{{count}} 个不可用"
+  },
+  "activeIncidents": "进行中的事件",
+  "allIncidents": "全部事件",
+  "unassigned": "未认领",
+  "attention": "需要关注的设备",
+  "allDevices": "全部设备",
   "components": {
     "title": "平台组件",
-    "checking": "正在检查各组件",
-    "loadFailed": "组件状态读取失败：{{message}}",
     "status": {
       "ok": "正常",
       "down": "不可用",
@@ -27,8 +40,5 @@
       "bad_status": "返回 {{value}}，可能还在启动",
       "ready": "响应 {{value}} 毫秒"
     }
-  },
-  "pending": {
-    "title": "还没有实现的页面"
   }
 }

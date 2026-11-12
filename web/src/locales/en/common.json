@@ -20,74 +20,56 @@
         "label": "Home"
       },
       "services": {
-        "label": "Services",
-        "summary": "Request rate, error rate and latency for every service, and whether its dependencies are healthy."
+        "label": "Services"
       },
       "metrics": {
-        "label": "Metrics",
-        "summary": "CPU, memory, disk and network metrics across all devices."
+        "label": "Metrics"
       },
       "logs": {
-        "label": "Logs",
-        "summary": "Search logs by service, host and keyword."
+        "label": "Logs"
       },
       "traces": {
-        "label": "Traces",
-        "summary": "Which services a request passed through, and where the time went."
+        "label": "Traces"
       },
       "incidents": {
-        "label": "Alerts & incidents",
-        "summary": "Alerts are grouped into incidents; AI investigates and proposes root-cause candidates."
+        "label": "Alerts & incidents"
       },
       "devices": {
         "label": "Devices"
       },
       "topology": {
-        "label": "Topology",
-        "summary": "How applications, services, middleware, devices and networks relate, with network links discovered automatically."
+        "label": "Topology"
       },
       "assistant": {
-        "label": "Assistant",
-        "summary": "Investigate problems in a conversation."
+        "label": "Assistant"
       },
       "workflows": {
-        "label": "Workflows",
-        "summary": "Chain triggers, investigations, approvals and notifications into a fixed flow."
+        "label": "Workflows"
       },
       "skills": {
-        "label": "Skills",
-        "summary": "Package the troubleshooting steps for a class of problems; agents load them on demand."
+        "label": "Skills"
       },
       "mcp": {
-        "label": "MCP",
-        "summary": "Connect tools from external systems over the Model Context Protocol."
+        "label": "MCP"
       },
       "knowledge": {
-        "label": "Knowledge base",
-        "summary": "Runbooks, SOPs, past cases and code repositories."
+        "label": "Knowledge base"
       },
       "docs": {
-        "label": "Doc search",
-        "summary": "Documents imported ahead of time, searchable by keyword even without internet access."
+        "label": "Doc search"
       },
       "tasks": {
-        "label": "Inspections",
-        "summary": "Have AI look over everything that matters on a schedule and write a report."
+        "label": "Inspections"
       },
       "approvals": {
-        "label": "Approvals",
-        "summary": "Any action that changes production runs only after a person approves it."
+        "label": "Approvals"
       },
       "settings": {
-        "label": "Settings",
-        "summary": "Models, data sources, Edge agents, notification channels, users and permissions."
+        "label": "Settings"
       }
     }
   },
-  "coming": {
-    "title": "This page isn't built yet",
-    "body": "It is scheduled for milestone {{milestone}}. See the matching screen in docs/原型 for what it will look like."
-  },
+  "coming": "This page isn't built yet",
   "userMenu": {
     "label": "User menu",
     "account": "Account settings",
@@ -96,5 +78,13 @@
   "initialPasswordBanner": {
     "text": "This account still uses its initial password",
     "action": "Change password"
+  },
+  "duration": {
+    "underMinute": "Under a minute",
+    "minutes": "{{minutes}} min",
+    "hours": "{{hours}} h",
+    "hoursMinutes": "{{hours}} h {{minutes}} min",
+    "days": "{{days}} d",
+    "daysHours": "{{days}} d {{hours}} h"
   }
 }

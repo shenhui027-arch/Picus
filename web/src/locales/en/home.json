@@ -1,10 +1,23 @@
 {
   "title": "Home",
-  "overview": "The asset health and active incidents overview isn't built yet",
+  "loadFailed": "Couldn't load",
+  "tiles": {
+    "incidents": "Active incidents",
+    "devices": "Devices online",
+    "components": "Components healthy"
+  },
+  "notes": {
+    "urgent": "{{count}} P1",
+    "offline": "{{count}} offline",
+    "down": "{{count}} down"
+  },
+  "activeIncidents": "Active incidents",
+  "allIncidents": "All incidents",
+  "unassigned": "Unassigned",
+  "attention": "Devices needing attention",
+  "allDevices": "All devices",
   "components": {
     "title": "Platform components",
-    "checking": "Checking components",
-    "loadFailed": "Couldn't load component status: {{message}}",
     "status": {
       "ok": "Healthy",
       "down": "Down",
@@ -27,8 +40,5 @@
       "bad_status": "Returned {{value}}; it may still be starting",
       "ready": "Responded in {{value}} ms"
     }
-  },
-  "pending": {
-    "title": "Pages not built yet"
   }
 }

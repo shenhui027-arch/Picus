@@ -21,9 +21,10 @@ export function LoginPage() {
       <h1 className="text-2xl font-semibold leading-8 tracking-[-0.01em] text-white">{t('title')}</h1>
       {/* Which installation this is: people who run several sites check it before typing a password. */}
       {info.data && <p className="mt-1 text-[13px] leading-5 text-muted">{info.data.site.name}</p>}
-      <form onSubmit={submit} className="mt-7 flex flex-col gap-4">
+      {/* Re-keyed on each refusal, so the form shakes its head every time. */}
+      <form key={login.failureCount} onSubmit={submit} className={`mt-7 flex flex-col gap-4 ${login.isError ? 'ui-shake' : ''}`}>
         <Field label={t('username')}>
-          {control => <Input {...control} size="lg" autoComplete="username" autoFocus required value={username} onChange={event => setUsername(event.target.value)} />}
+          {control => <Input {...control} size="lg" autoComplete="username" autoFocus={!login.isError} required value={username} onChange={event => setUsername(event.target.value)} />}
         </Field>
         <Field label={t('password')}>
           {control => <Input {...control} size="lg" type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} />}
