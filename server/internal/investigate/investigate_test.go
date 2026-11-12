@@ -395,7 +395,8 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 		{
 			name: "cites a wrong ref until the limit",
 			steps: []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"),
-				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9")},
+				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9"),
+				submit(conclusionRootCause, "内存耗尽", "E9")}, // the wrap-up gets a second turn
 			maxSteps: 3,
 			status:   StatusInconclusive,
 			evidence: []string{"E1"},
