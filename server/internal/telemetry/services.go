@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,8 +26,16 @@ const (
 	errorRateDegraded = 0.01 // at or above: degraded
 	p99DegradedSecs   = 2.0  // at or above: degraded
 	rateWindow        = 5 * time.Minute
+	// traceStaleAfter: the generator writes every few seconds, so a newest sample older than this
+	// means it stopped writing rather than lagging behind.
+	traceStaleAfter = 120 * time.Second
 
 	noTraceMetricsWarning = "还没有调用链指标：Tempo 的 metrics-generator 没有向 Prometheus 写入 traces_spanmetrics_* 序列，或还没有服务上报调用链"
+	staleReason           = "调用链指标已停止更新"
+	staleCause            = "（Tempo 的 metrics-generator 可能已停止、它到 Prometheus 的写入中断，或所有服务都已长时间没有上报调用链）；请求量、错误率和延迟暂时未知"
+
+	demoEnvironment = "demo"
+	demoSelector    = `{deployment_environment="demo"}`
 )
 
 const (
@@ -34,21 +43,50 @@ const (
 	statusDegraded = "degraded"
 	statusDown     = "down"
 	statusIdle     = "idle"
+	statusUnknown  = "unknown"
 	statusUntraced = "untraced"
 )
 
 // serverKinds restricts span metrics to inbound spans, which is what a service "handles".
 const serverKinds = `span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"`
 
-// ownStatus is the verdict from a service's own metrics alone. p99 is nil when unknown.
-func ownStatus(rps, errorRate float64, p99 *float64) (status, reason string) {
+// traceStaleness tells whether span metrics stopped arriving and returns the warning, or "" when
+// they are fresh. It looks at the newest sample's timestamp, not at whether rates are 0: Tempo's
+// generator keeps re-writing a series with its last value for about 15 minutes after its spans
+// stop, so a flat counter while samples keep arriving is a genuinely idle service; only when no
+// series gets new samples at all are the metrics broken. last is nil when the instant query saw no
+// sample within Prometheus' 5-minute lookback.
+func traceStaleness(last *time.Time, end time.Time) string {
+	if last == nil {
+		return "调用链指标已经超过 5 分钟没有更新" + staleCause
+	}
+	age := end.Sub(*last)
+	if age <= traceStaleAfter {
+		return ""
+	}
+	return fmt.Sprintf("调用链指标已经 %d 分钟没有更新", int(age/time.Minute)) + staleCause
+}
+
+// serviceMetrics derives the displayed numbers. Without requests the error ratio and the latency
+// quantile are undefined, so they are null instead of 0 or a leftover value.
+func serviceMetrics(rps, errors float64, p99 *float64) (rpsOut, errorRate, p99Out *float64) {
+	if rps <= 0 {
+		zero := 0.0
+		return &zero, nil, nil
+	}
+	ratio := errors / rps
+	return &rps, &ratio, p99
+}
+
+// ownStatus is the verdict from a service's own metrics alone. errorRate and p99 are nil when undefined.
+func ownStatus(rps float64, errorRate, p99 *float64) (status, reason string) {
 	switch {
 	case rps <= 0:
 		return statusIdle, "最近 5 分钟没有请求"
-	case errorRate >= errorRateDown:
-		return statusDown, fmt.Sprintf("错误率 %.1f%%", errorRate*100)
-	case errorRate >= errorRateDegraded:
-		return statusDegraded, fmt.Sprintf("错误率 %.1f%%", errorRate*100)
+	case errorRate != nil && *errorRate >= errorRateDown:
+		return statusDown, fmt.Sprintf("错误率 %.1f%%", *errorRate*100)
+	case errorRate != nil && *errorRate >= errorRateDegraded:
+		return statusDegraded, fmt.Sprintf("错误率 %.1f%%", *errorRate*100)
 	case p99 != nil && *p99 >= p99DegradedSecs:
 		return statusDegraded, fmt.Sprintf("P99 延迟 %.1f 秒", *p99)
 	}
@@ -73,12 +111,16 @@ func withDownstream(status, reason string, deps []dependency) (string, string) {
 	return statusDegraded, "下游 " + strings.Join(down, "、") + " 故障"
 }
 
-// edgeStatus judges a call edge by its failure ratio; used for callees that are not services of their own.
-func edgeStatus(failureRate float64) string {
-	switch {
-	case failureRate >= errorRateDown:
+// edgeStatus judges a call edge to a callee that is not a service of its own (a database, say) by
+// its failure ratio. An edge without requests says nothing about the callee, so it is unknown.
+func edgeStatus(total, failed float64) string {
+	if total <= 0 {
+		return statusUnknown
+	}
+	switch rate := failed / total; {
+	case rate >= errorRateDown:
 		return statusDown
-	case failureRate >= errorRateDegraded:
+	case rate >= errorRateDegraded:
 		return statusDegraded
 	}
 	return statusOK
@@ -92,6 +134,7 @@ type dependency struct {
 type serviceItem struct {
 	Name         string       `json:"name"`
 	Namespace    string       `json:"namespace"`
+	Environment  string       `json:"environment"`
 	Source       string       `json:"source"`
 	Status       string       `json:"status"`
 	Reason       string       `json:"reason"`
@@ -104,11 +147,22 @@ type serviceItem struct {
 	Liveness     string       `json:"liveness"`
 }
 
+// markUnknown replaces a traced service's verdict and numbers when its metrics stopped updating.
+func markUnknown(item *serviceItem) {
+	item.Status, item.Reason = statusUnknown, staleReason
+	item.RPS, item.ErrorRate, item.P99Seconds, item.Instances = nil, nil, nil, nil
+	for i := range item.Dependencies {
+		item.Dependencies[i].Status = statusUnknown
+	}
+}
+
 type edge struct{ client, server string }
 
 // fetched holds everything one /services request reads from the stores.
 type fetched struct {
-	all        model.Vector // group by (service, service_namespace)
+	end        time.Time
+	all        model.Vector // group by (service, service_namespace, deployment_environment)
+	lastSample *time.Time   // newest span metrics sample; nil when none within the lookback
 	rps        map[string]float64
 	errors     map[string]float64
 	p99        map[string]float64
@@ -120,6 +174,8 @@ type fetched struct {
 	up         map[string]float64
 	logNames   []string
 	lokiErr    error
+	demoNames  map[string]bool
+	demoErr    error
 }
 
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -153,7 +209,7 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	trendWindow := promDuration(max(trendStep, 120))
 	errSel := k + `,status_code="STATUS_CODE_ERROR"`
 
-	data := &fetched{}
+	data := &fetched{end: tr.end}
 	group, ctx := errgroup.WithContext(ctx)
 
 	instant := func(query string, handle func(model.Vector)) {
@@ -188,8 +244,14 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 		})
 	}
 
-	instant(fmt.Sprintf(`group by (service, service_namespace) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`, k, tr.seconds()),
+	instant(fmt.Sprintf(`group by (service, service_namespace, deployment_environment) (last_over_time(traces_spanmetrics_calls_total{%s}[%ds]))`, k, tr.seconds()),
 		func(v model.Vector) { data.all = v })
+	instant(fmt.Sprintf(`max(timestamp(traces_spanmetrics_calls_total{%s}))`, k), func(v model.Vector) {
+		if len(v) > 0 && !math.IsNaN(float64(v[0].Value)) {
+			last := time.UnixMilli(int64(math.Round(float64(v[0].Value) * 1000)))
+			data.lastSample = &last
+		}
+	})
 	instant(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, win), byLabel(&data.rps, "service"))
 	instant(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, win), byLabel(&data.errors, "service"))
 	instant(fmt.Sprintf(`histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, k, win), byLabel(&data.p99, "service"))
@@ -202,16 +264,44 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	trend(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
 	trend(fmt.Sprintf(`sum by (service) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
-	// Loki only adds log-only services, so its failure must not fail the request.
+	// Loki only adds log-only services, so its failures must not fail the request.
 	group.Go(func() error {
 		names, err := m.lokiLabelValues(ctx, "service_name", tr)
 		data.logNames, data.lokiErr = names, err
+		return nil
+	})
+	group.Go(func() error {
+		data.demoNames, data.demoErr = m.lokiDemoServices(ctx, tr)
 		return nil
 	})
 	if err := group.Wait(); err != nil {
 		return nil, err
 	}
 	return data, nil
+}
+
+// lokiDemoServices lists the service_name values of the demo environment's log streams.
+func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange) (map[string]bool, error) {
+	base, err := m.baseURL(lokiSource)
+	if err != nil {
+		return nil, err
+	}
+	var resp struct {
+		Data []string `json:"data"`
+	}
+	err = m.getJSON(ctx, base, "/loki/api/v1/label/service_name/values", url.Values{
+		"start": {nanos(tr.start)},
+		"end":   {nanos(tr.end)},
+		"query": {demoSelector},
+	}, &resp)
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(resp.Data))
+	for _, name := range resp.Data {
+		names[name] = true
+	}
+	return names, nil
 }
 
 func sampleMap(v model.Vector, key func(*model.Sample) string) map[string]float64 {
@@ -250,71 +340,77 @@ func trendPoints(errors, total model.Matrix) map[string][]point {
 	return out
 }
 
+// smallestNonEmpty keeps a label value stable when a service has several: the first non-empty
+// one in lexical order.
+func smallestNonEmpty(current, candidate string) string {
+	if candidate != "" && (current == "" || candidate < current) {
+		return candidate
+	}
+	return current
+}
+
 func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
+	type labels struct{ namespace, environment string }
 	warnings := []string{}
-	namespaces := map[string]string{}
+	traced := map[string]labels{}
 	for _, s := range data.all {
 		name := string(s.Metric["service"])
 		if name == "" {
 			continue
 		}
-		if namespaces[name] == "" {
-			namespaces[name] = string(s.Metric["service_namespace"])
-		}
+		l := traced[name]
+		l.namespace = smallestNonEmpty(l.namespace, string(s.Metric["service_namespace"]))
+		l.environment = smallestNonEmpty(l.environment, string(s.Metric["deployment_environment"]))
+		traced[name] = l
 	}
 	for name := range data.rps {
-		if _, ok := namespaces[name]; !ok {
-			namespaces[name] = ""
+		if _, ok := traced[name]; !ok {
+			traced[name] = labels{}
 		}
 	}
-	if len(namespaces) == 0 {
+	stale := ""
+	if len(traced) == 0 {
 		warnings = append(warnings, noTraceMetricsWarning)
+	} else if stale = traceStaleness(data.lastSample, data.end); stale != "" {
+		warnings = append(warnings, stale)
 	}
 
-	type verdict struct{ status, reason string }
-	own := make(map[string]verdict, len(namespaces))
-	for name := range namespaces {
-		rps := data.rps[name]
-		errorRate := 0.0
-		if rps > 0 {
-			errorRate = data.errors[name] / rps
-		}
-		status, reason := ownStatus(rps, errorRate, optional(data.p99, name))
-		own[name] = verdict{status, reason}
+	type verdict struct {
+		rps, errorRate, p99 *float64
+		status, reason      string
+	}
+	own := make(map[string]verdict, len(traced))
+	for name := range traced {
+		rps, errorRate, p99 := serviceMetrics(data.rps[name], data.errors[name], optional(data.p99, name))
+		status, reason := ownStatus(*rps, errorRate, p99)
+		own[name] = verdict{rps, errorRate, p99, status, reason}
 	}
 
 	dependencies := map[string][]dependency{}
 	for e, total := range data.edgeTotal {
-		if _, traced := namespaces[e.client]; !traced || e.client == e.server {
+		if _, ok := traced[e.client]; !ok || e.client == e.server {
 			continue
 		}
-		status := edgeStatus(0)
+		status := edgeStatus(total, data.edgeFailed[e])
 		if callee, ok := own[e.server]; ok {
 			status = callee.status
-		} else if total > 0 {
-			status = edgeStatus(data.edgeFailed[e] / total)
 		}
 		dependencies[e.client] = append(dependencies[e.client], dependency{e.server, status})
 	}
 
 	trends := trendPoints(data.trendErr, data.trendTotal)
-	items := make([]serviceItem, 0, len(namespaces))
-	for name, namespace := range namespaces {
-		rps := data.rps[name]
-		errorRate := 0.0
-		if rps > 0 {
-			errorRate = data.errors[name] / rps
-		}
+	items := make([]serviceItem, 0, len(traced))
+	for name, l := range traced {
+		v := own[name]
 		deps := dependencies[name]
 		sort.Slice(deps, func(i, j int) bool { return deps[i].Name < deps[j].Name })
 		if deps == nil {
 			deps = []dependency{}
 		}
-		status, reason := withDownstream(own[name].status, own[name].reason, deps)
+		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
-			Name: name, Namespace: namespace, Source: "traces", Status: status, Reason: reason,
-			RPS: &rps, ErrorRate: &errorRate, P99Seconds: optional(data.p99, name),
-			Trend: trends[name], Dependencies: deps,
+			Name: name, Namespace: l.namespace, Environment: l.environment, Source: "traces", Status: status, Reason: reason,
+			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[name], Dependencies: deps,
 		}
 		if n, ok := data.instances[name]; ok {
 			count := int(n)
@@ -322,6 +418,9 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		}
 		if item.Trend == nil {
 			item.Trend = []point{}
+		}
+		if stale != "" {
+			markUnknown(&item)
 		}
 		items = append(items, item)
 	}
@@ -333,7 +432,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 	sort.Strings(jobs)
 	scraped := map[string]bool{}
 	for _, job := range jobs {
-		if _, traced := namespaces[job]; traced {
+		if _, ok := traced[job]; ok {
 			continue
 		}
 		scraped[job] = true
@@ -341,22 +440,39 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		if data.up[job] >= 1 {
 			liveness, reason = "up", "只有存活检查：存活"
 		}
-		items = append(items, untraced(job, "scrape", reason, liveness))
+		items = append(items, untraced(job, "scrape", reason, liveness, ""))
 	}
 
-	if data.lokiErr != nil {
-		_, message := m.classify(lokiSource, data.lokiErr)
-		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", data.lokiErr)
+	// Both calls go to the same Loki, so one outage is reported once. Log-only services are left
+	// out rather than listed with an environment that may be wrong.
+	lokiErr := data.lokiErr
+	if lokiErr == nil {
+		lokiErr = data.demoErr
+	}
+	if lokiErr != nil {
+		_, message := m.classify(lokiSource, lokiErr)
+		m.log.Warn("telemetry upstream failed", "source", lokiSource.name, "error", lokiErr)
 		warnings = append(warnings, "Loki 查询失败，只有日志的服务没有列出："+message)
-	}
-	for _, name := range data.logNames {
-		_, traced := namespaces[name]
-		if name == "unknown_service" || traced || scraped[name] {
-			continue
+	} else {
+		for _, name := range data.logNames {
+			_, ok := traced[name]
+			if name == "unknown_service" || ok || scraped[name] {
+				continue
+			}
+			environment := ""
+			if data.demoNames[name] {
+				environment = demoEnvironment
+			}
+			items = append(items, untraced(name, "logs", "只有日志，未接入调用链", "", environment))
 		}
-		items = append(items, untraced(name, "logs", "只有日志，未接入调用链", ""))
 	}
 
+	sortServices(items)
+	return items, warnings
+}
+
+// sortServices puts the most abnormal first; among untraced services, failed liveness first.
+func sortServices(items []serviceItem) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
@@ -367,12 +483,11 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []string) {
 		}
 		return a.Name < b.Name
 	})
-	return items, warnings
 }
 
-func untraced(name, source, reason, liveness string) serviceItem {
+func untraced(name, source, reason, liveness, environment string) serviceItem {
 	return serviceItem{
-		Name: name, Source: source, Status: statusUntraced, Reason: reason, Liveness: liveness,
+		Name: name, Environment: environment, Source: source, Status: statusUntraced, Reason: reason, Liveness: liveness,
 		Trend: []point{}, Dependencies: []dependency{},
 	}
 }
@@ -391,12 +506,14 @@ func statusRank(status string) int {
 		return 0
 	case statusDegraded:
 		return 1
-	case statusOK:
+	case statusUnknown:
 		return 2
-	case statusIdle:
+	case statusOK:
 		return 3
+	case statusIdle:
+		return 4
 	}
-	return 4
+	return 5
 }
 
 func promDuration(seconds int) string { return strconv.Itoa(seconds) + "s" }

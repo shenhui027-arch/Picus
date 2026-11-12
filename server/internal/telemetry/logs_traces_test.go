@@ -4,10 +4,12 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -400,5 +402,118 @@ func TestTraceSearchPendingRootAndShortID(t *testing.T) {
 	}
 	if got["trace_id"] != "05b8efff798038103d269b633813fc60" {
 		t.Errorf("trace_id = %v", got["trace_id"])
+	}
+}
+
+func TestLokiRejectionWording(t *testing.T) {
+	limit := newFakeStore(map[string]canned{"/loki/api/v1/query_range": {400, "the query time range exceeds the limit (query length: 744h0m0s, limit: 30d1h)"}})
+	defer limit.Close()
+	wantError(t, call(newModule("", limit.URL, "").logQuery, "/?query=%7B"+rangeQuery), 400,
+		"Loki 拒绝了这次查询：the query time range exceeds the limit (query length: 744h0m0s, limit: 30d1h)")
+
+	long := newFakeStore(map[string]canned{"/loki/api/v1/query_range": {400, "PARSE ERROR " + strings.Repeat("y", 500)}})
+	defer long.Close()
+	rec := call(newModule("", long.URL, "").logQuery, "/?query=%7B"+rangeQuery)
+	wantError(t, rec, 400, "查询语句有误：PARSE ERROR ")
+	msg, _ := decode(t, rec)["error"].(string)
+	if n := len([]rune(msg)); n != len([]rune("查询语句有误："))+300+1 {
+		t.Errorf("message has %d runes, want the upstream text cut to 300 plus an ellipsis", n)
+	}
+}
+
+func TestLokiAndTempoResponseBodiesAreCapped(t *testing.T) {
+	const tooLarge = "结果太大（超过 32 MB），请缩小时间范围或加筛选条件"
+	loki := newFakeStore(map[string]canned{"/loki/api/v1/query_range": {200, lokiStreams}})
+	defer loki.Close()
+	m := newModule("", loki.URL, "")
+	m.maxBody = 100
+	wantError(t, call(m.logQuery, "/?query=%7B"+rangeQuery), 400, tooLarge)
+
+	id := "7f3a0000000000000000000000000001"
+	tempo := newFakeStore(map[string]canned{"/api/v2/traces/" + id: {200, `{"trace":{"resourceSpans":[]},"pad":"` + strings.Repeat("z", 300) + `"}`}})
+	defer tempo.Close()
+	m = newModule("", "", tempo.URL)
+	m.maxBody = 100
+	wantError(t, traceRequest(m, id), 400, tooLarge)
+}
+
+func TestLogTimestampsKeepNanosecondPrecision(t *testing.T) {
+	// Two lines one nanosecond apart, in separate streams and the older one first.
+	loki := newFakeStore(map[string]canned{"/loki/api/v1/query_range": {200, `{"status":"success","data":{"resultType":"streams","result":[
+		{"stream":{"service_name":"a"},"values":[["1790000003123456788","older"]]},
+		{"stream":{"service_name":"b"},"values":[["1790000003123456789","newer"]]}]}}`}})
+	defer loki.Close()
+	items := decode(t, call(newModule("", loki.URL, "").logQuery, "/?query=%7B"+rangeQuery))["items"].([]any)
+	first, second := items[0].(map[string]any), items[1].(map[string]any)
+	if first["line"] != "newer" || second["line"] != "older" {
+		t.Errorf("order = %v, %v", first["line"], second["line"])
+	}
+	if ms := first["time"].(float64); math.Floor(ms) != 1790000003123 || ms-1790000003123 < 0.4 {
+		t.Errorf("time = %v, want 1790000003123.456…", ms)
+	}
+	if got := nsToMs(1790000003123456789); math.Floor(got) != 1790000003123 {
+		t.Errorf("nsToMs = %v", got)
+	}
+}
+
+func TestTraceByIDPartialAndEnvironment(t *testing.T) {
+	id := "7f3a0000000000000000000000000001"
+	resource := func(service, env, parent, spanID, start string) string {
+		attrs := `{"key":"service.name","value":{"stringValue":"` + service + `"}}`
+		if env != "" {
+			attrs += `,{"key":"deployment.environment","value":{"stringValue":"` + env + `"}}`
+		}
+		return `{"resource":{"attributes":[` + attrs + `]},"scopeSpans":[{"spans":[{"traceId":"` + id + `","spanId":"` + spanID +
+			`","parentSpanId":"` + parent + `","name":"op","kind":2,"startTimeUnixNano":"` + start + `","endTimeUnixNano":"` + start + `"}]}]}`
+	}
+	get := func(t *testing.T, payload string) map[string]any {
+		tempo := newFakeStore(map[string]canned{"/api/v2/traces/" + id: {200, payload}})
+		defer tempo.Close()
+		return decode(t, traceRequest(newModule("", "", tempo.URL), id))
+	}
+	child := resource("db", "staging", "00000000000000a1", "00000000000000b2", "1790000001000000000")
+	root := resource("web", "prod", "", "00000000000000a1", "1790000002000000000")
+
+	t.Run("root decides, complete", func(t *testing.T) {
+		body := get(t, `{"trace":{"resourceSpans":[`+child+`,`+root+`]},"status":"COMPLETE"}`)
+		if body["partial"] != false || body["environment"] != "prod" {
+			t.Errorf("partial/environment = %v/%v", body["partial"], body["environment"])
+		}
+	})
+	t.Run("no root falls back to first resource with the attribute", func(t *testing.T) {
+		noEnv := resource("cache", "", "00000000000000a1", "00000000000000c3", "1790000001500000000")
+		body := get(t, `{"trace":{"resourceSpans":[`+noEnv+`,`+child+`]},"status":"PARTIAL"}`)
+		if body["partial"] != true || body["environment"] != "staging" {
+			t.Errorf("partial/environment = %v/%v", body["partial"], body["environment"])
+		}
+	})
+	t.Run("no status, no environment", func(t *testing.T) {
+		body := get(t, `{"trace":{"resourceSpans":[`+resource("web", "", "", "00000000000000a1", "1790000001000000000")+`]}}`)
+		if body["partial"] != false || body["environment"] != "" {
+			t.Errorf("partial/environment = %v/%v", body["partial"], body["environment"])
+		}
+	})
+}
+
+func TestTraceSpanNanosecondOrderAndDuration(t *testing.T) {
+	id := "7f3a0000000000000000000000000001"
+	span := func(spanID, start, end string) string {
+		return `{"traceId":"` + id + `","spanId":"` + spanID + `","parentSpanId":"","name":"op","startTimeUnixNano":"` + start + `","endTimeUnixNano":"` + end + `"}`
+	}
+	payload := `{"trace":{"resourceSpans":[{"resource":{"attributes":[]},"scopeSpans":[{"spans":[` +
+		span("00000000000000b2", "1790000003123456789", "1790000003123456790") + `,` +
+		span("00000000000000a1", "1790000003123456788", "1790000003123556788") + `]}]}]}}`
+	tempo := newFakeStore(map[string]canned{"/api/v2/traces/" + id: {200, payload}})
+	defer tempo.Close()
+	body := decode(t, traceRequest(newModule("", "", tempo.URL), id))
+	spans := body["spans"].([]any)
+	if spans[0].(map[string]any)["span_id"] != "00000000000000a1" {
+		t.Errorf("spans 1 ns apart are out of order: %v", spans)
+	}
+	if math.Floor(body["start"].(float64)) != 1790000003123 {
+		t.Errorf("start = %v", body["start"])
+	}
+	if d := spans[0].(map[string]any)["duration_ms"].(float64); math.Abs(d-0.1) > 1e-9 {
+		t.Errorf("duration_ms = %v, want 0.1", d)
 	}
 }

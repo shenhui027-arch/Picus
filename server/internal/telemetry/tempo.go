@@ -1,13 +1,13 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -332,6 +332,7 @@ type otlpTrace struct {
 		ResourceSpans []otlpResourceSpans `json:"resourceSpans"`
 	} `json:"trace"`
 	Batches []otlpResourceSpans `json:"batches"`
+	Status  flexStr             `json:"status"` // "PARTIAL" when Tempo could only assemble part of the trace
 }
 
 type spanView struct {
@@ -354,6 +355,8 @@ type traceView struct {
 	SpanCount    int        `json:"span_count"`
 	ServiceCount int        `json:"service_count"`
 	ErrorCount   int        `json:"error_count"`
+	Partial      bool       `json:"partial"`
+	Environment  string     `json:"environment"`
 	Spans        []spanView `json:"spans"`
 }
 
@@ -403,25 +406,35 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 	if len(batches) == 0 {
 		batches = raw.Batches
 	}
-	view := traceView{TraceID: requestedID, Spans: []spanView{}}
+	view := traceView{TraceID: requestedID, Spans: []spanView{}, Partial: strings.EqualFold(string(raw.Status), "PARTIAL")}
 	services := map[string]bool{}
-	var traceStart, traceEnd float64 // nanoseconds
+	var starts []int64 // nanoseconds, parallel to view.Spans; integers keep 1 ns apart spans in order
+	var traceStart, traceEnd int64
+	var rootEnv, firstEnv string
 	for _, batch := range batches {
-		service := "unknown_service"
+		service, env := "unknown_service", ""
 		for _, attr := range batch.Resource.Attributes {
-			if attr.Key == "service.name" && attr.Value.text() != "" {
-				service = attr.Value.text()
+			switch attr.Key {
+			case "service.name":
+				if attr.Value.text() != "" {
+					service = attr.Value.text()
+				}
+			case "deployment.environment":
+				env = attr.Value.text()
 			}
+		}
+		if firstEnv == "" {
+			firstEnv = env
 		}
 		for _, scope := range batch.ScopeSpans {
 			for _, span := range scope.Spans {
-				start, _ := strconv.ParseFloat(string(span.StartTimeUnixNano), 64)
-				end, _ := strconv.ParseFloat(string(span.EndTimeUnixNano), 64)
-				duration := math.Max(end-start, 0)
+				start, _ := strconv.ParseInt(string(span.StartTimeUnixNano), 10, 64)
+				end, _ := strconv.ParseInt(string(span.EndTimeUnixNano), 10, 64)
+				duration := max(end-start, 0)
 				if len(view.Spans) == 0 || start < traceStart {
 					traceStart = start
 				}
-				traceEnd = math.Max(traceEnd, start+duration)
+				traceEnd = max(traceEnd, start+duration)
 				attrs := make(map[string]string, len(span.Attributes))
 				for _, attr := range span.Attributes {
 					attrs[attr.Key] = attr.Value.text()
@@ -432,14 +445,17 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 					Service:       service,
 					Name:          span.Name,
 					Kind:          spanKind(string(span.Kind)),
-					Start:         start / 1e6,
-					DurationMs:    duration / 1e6,
+					Start:         nsToMs(start),
+					DurationMs:    nsToMs(duration),
 					Status:        spanStatus(string(span.Status.Code)),
 					StatusMessage: span.Status.Message,
 					Attributes:    attrs,
 				}
 				if strings.Trim(item.ParentID, "0") == "" {
 					item.ParentID = ""
+					if rootEnv == "" {
+						rootEnv = env
+					}
 				}
 				if id := normalizeID(span.TraceID, 16); id != "" && view.SpanCount == 0 {
 					view.TraceID = id
@@ -449,15 +465,30 @@ func buildTraceView(requestedID string, raw otlpTrace) traceView {
 				}
 				services[service] = true
 				view.Spans = append(view.Spans, item)
+				starts = append(starts, start)
 				view.SpanCount++
 			}
 		}
 	}
-	sort.SliceStable(view.Spans, func(i, j int) bool { return view.Spans[i].Start < view.Spans[j].Start })
+	sort.Stable(&spansByStart{view.Spans, starts})
 	view.ServiceCount = len(services)
-	view.Start = traceStart / 1e6
-	view.DurationMs = (traceEnd - traceStart) / 1e6
+	view.Start = nsToMs(traceStart)
+	view.DurationMs = nsToMs(traceEnd - traceStart)
+	// The root's resource decides; without one (partial traces) fall back to the first resource that has the attribute.
+	view.Environment = cmp.Or(rootEnv, firstEnv)
 	return view
+}
+
+type spansByStart struct {
+	spans []spanView
+	ns    []int64
+}
+
+func (s *spansByStart) Len() int           { return len(s.spans) }
+func (s *spansByStart) Less(i, j int) bool { return s.ns[i] < s.ns[j] }
+func (s *spansByStart) Swap(i, j int) {
+	s.spans[i], s.spans[j] = s.spans[j], s.spans[i]
+	s.ns[i], s.ns[j] = s.ns[j], s.ns[i]
 }
 
 // normalizeID returns lower-case hex for an ID of byteLen bytes given as hex or base64 (OTLP JSON

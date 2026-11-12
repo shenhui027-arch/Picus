@@ -48,13 +48,28 @@ func (m *Module) getJSON(ctx context.Context, base, path string, params url.Valu
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 		return &statusError{resp.StatusCode, string(body)}
 	}
-	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+	// Read one byte past the cap so an oversized answer is reported as such instead of being
+	// handed to the decoder truncated.
+	body, err := io.ReadAll(io.LimitReader(resp.Body, m.maxBody+1))
+	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		return err
+	}
+	if int64(len(body)) > m.maxBody {
+		return errResponseTooLarge
+	}
+	if err := json.Unmarshal(body, out); err != nil {
 		return &badResponseError{err}
 	}
 	return nil
+}
+
+// nsToMs converts Unix nanoseconds to milliseconds without losing the whole-millisecond part
+// to float64 rounding.
+func nsToMs(ns int64) float64 {
+	return float64(ns/1e6) + float64(ns%1e6)/1e6
 }
 
 type lokiResponse struct {
@@ -157,7 +172,7 @@ func (m *Module) logQuery(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	for _, stream := range streams {
 		for _, entry := range stream.Values {
 			items = append(items, logItem{
-				Time:    float64(entry.ns/1e6) + float64(entry.ns%1e6)/1e6,
+				Time:    nsToMs(entry.ns),
 				Line:    entry.line,
 				Level:   logLevel(stream.Stream),
 				Service: stream.Stream["service_name"],

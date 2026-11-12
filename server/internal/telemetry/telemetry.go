@@ -15,7 +15,9 @@ import (
 
 const (
 	upstreamTimeout = 15 * time.Second
-	apiPrefix       = "/api/v1/telemetry"
+	// defaultMaxBody caps every upstream response read into memory; viewers are read-only users and must not be able to exhaust the server with a wide query.
+	defaultMaxBody = 32 << 20
+	apiPrefix      = "/api/v1/telemetry"
 )
 
 // Module serves /api/v1/telemetry/….
@@ -24,11 +26,12 @@ type Module struct {
 	log     *slog.Logger
 	client  *http.Client // Loki and Tempo; Prometheus has its own client
 	timeout time.Duration
+	maxBody int64 // largest upstream response accepted, in bytes
 	now     func() time.Time
 }
 
 func New(cfg config.Config, log *slog.Logger) *Module {
-	return &Module{cfg: cfg, log: log, client: &http.Client{}, timeout: upstreamTimeout, now: time.Now}
+	return &Module{cfg: cfg, log: log, client: &http.Client{}, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
 }
 
 func (m *Module) Register(r *httpapi.Router) {

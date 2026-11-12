@@ -11,6 +11,9 @@ import (
 // maxPoints is Prometheus' own limit on points per series in a range query.
 const maxPoints = 11000
 
+// maxRangeSpan bounds how much history one request may scan; wider ranges only produce huge answers.
+const maxRangeSpan = 31 * 24 * time.Hour
+
 type timeRange struct{ start, end time.Time }
 
 func (t timeRange) seconds() int { return int(math.Ceil(t.end.Sub(t.start).Seconds())) }
@@ -33,6 +36,9 @@ func (m *Module) parseRange(r *http.Request) (timeRange, error) {
 	}
 	if !start.Before(end) {
 		return timeRange{}, badRequest("开始时间必须早于结束时间")
+	}
+	if end.Sub(start) > maxRangeSpan {
+		return timeRange{}, badRequest("时间范围不能超过 31 天")
 	}
 	return timeRange{start, end}, nil
 }

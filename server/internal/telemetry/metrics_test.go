@@ -1,10 +1,16 @@
 package telemetry
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -163,4 +169,128 @@ func TestPanelsAndConfig(t *testing.T) {
 	if got := decode(t, call(m.metricPanels, "/"))["total"]; got != float64(6) {
 		t.Errorf("panels = %v", got)
 	}
+}
+
+func TestTimeRangeIsCappedAt31Days(t *testing.T) {
+	prom := newFakePrometheus(200, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	day := int64(86400)
+	end := int64(1790003600)
+	tooWide := fmt.Sprintf("&start=%d&end=%d", end-31*day-1, end)
+	wantError(t, call(m.metricQueryRange, "/?query=up"+tooWide), 400, "时间范围不能超过 31 天")
+	wantError(t, call(m.metricLabelValues, "/?label=job"+tooWide), 400, "时间范围不能超过 31 天")
+	exact := fmt.Sprintf("&start=%d&end=%d&step=3600", end-31*day, end)
+	if rec := call(m.metricQueryRange, "/?query=up"+exact); rec.Code != 200 {
+		t.Errorf("exactly 31 days must pass, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// seriesBody builds a Prometheus answer with n series of the given result type.
+func seriesBody(resultType string, n int) string {
+	var sb strings.Builder
+	sb.WriteString(`{"status":"success","data":{"resultType":"` + resultType + `","result":[`)
+	for i := 0; i < n; i++ {
+		if i > 0 {
+			sb.WriteString(",")
+		}
+		if resultType == "vector" {
+			fmt.Fprintf(&sb, `{"metric":{"i":"%d"},"value":[1790000000,"1"]}`, i)
+		} else {
+			fmt.Fprintf(&sb, `{"metric":{"i":"%d"},"values":[[1790000000,"1"]]}`, i)
+		}
+	}
+	sb.WriteString(`]}}`)
+	return sb.String()
+}
+
+func TestMetricQueriesRejectMoreThan500Series(t *testing.T) {
+	for _, tc := range []struct {
+		name, resultType string
+		handler          func(*Module) handlerFunc
+		target           string
+	}{
+		{"instant", "vector", func(m *Module) handlerFunc { return m.metricQuery }, "/?query=up"},
+		{"range", "matrix", func(m *Module) handlerFunc { return m.metricQueryRange }, "/?query=up" + rangeQuery},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			over := newFakePrometheus(200, seriesBody(tc.resultType, 501))
+			defer over.Close()
+			wantError(t, call(tc.handler(newModule(over.URL, "", "")), tc.target), 400, "结果有 501 条序列，超过上限 500，请加筛选条件或聚合")
+
+			at := newFakePrometheus(200, seriesBody(tc.resultType, 500))
+			defer at.Close()
+			if rec := call(tc.handler(newModule(at.URL, "", "")), tc.target); rec.Code != 200 {
+				t.Errorf("500 series must pass, got %d", rec.Code)
+			}
+		})
+	}
+}
+
+func TestPrometheusResponseBodyIsCapped(t *testing.T) {
+	prom := newFakePrometheus(200, seriesBody("vector", 50))
+	defer prom.Close()
+	m := newModule(prom.URL, "", "")
+	m.maxBody = 200
+	wantError(t, call(m.metricQuery, "/?query=up"), 400, "结果太大（超过 32 MB），请缩小时间范围或加筛选条件")
+	m.maxBody = 1 << 20
+	if rec := call(m.metricQuery, "/?query=up"); rec.Code != 200 {
+		t.Errorf("under the cap must pass, got %d", rec.Code)
+	}
+}
+
+func TestLabelValuesAsksPrometheusForALimit(t *testing.T) {
+	var got string
+	prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		got = r.Form.Get("limit")
+		_, _ = w.Write([]byte(`{"status":"success","data":[]}`))
+	}))
+	defer prom.Close()
+	call(newModule(prom.URL, "", "").metricLabelValues, "/?label=job")
+	if got != "1000" {
+		t.Errorf("limit = %q, want 1000", got)
+	}
+}
+
+func TestConnectionFailuresDoNotLeakAddresses(t *testing.T) {
+	m := newModule(closedServerURL(), "", "")
+	rec := call(m.metricQuery, "/?query=up")
+	wantError(t, rec, 502, "连不上 Prometheus：连接被拒绝")
+	if msg := rec.Body.String(); strings.Contains(msg, "127.0.0.1") || strings.Contains(msg, "dial") {
+		t.Errorf("message leaks the address: %s", msg)
+	}
+}
+
+func TestConnectionReason(t *testing.T) {
+	for want, err := range map[string]error{
+		"连接被拒绝":  syscall.ECONNREFUSED,
+		"域名解析失败": &net.DNSError{Err: "no such host", Name: "loki.internal"},
+		"连接超时":   context.DeadlineExceeded,
+		"连接被重置":  fmt.Errorf("read tcp 172.18.0.5:41234->172.18.0.9:3100: %w", syscall.ECONNRESET),
+		"网络不可达":  fmt.Errorf("dial tcp 172.18.0.9:3100: %w", syscall.ENETUNREACH),
+		"网络错误":   errors.New("something 172.18.0.9:3100 odd"),
+	} {
+		if got := connectionReason(err); got != want {
+			t.Errorf("connectionReason(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
+func TestUpstreamRejectionWording(t *testing.T) {
+	t.Run("execution error is not blamed on syntax", func(t *testing.T) {
+		prom := newFakePrometheus(422, `{"status":"error","errorType":"execution","error":"query processing would load too many samples into memory"}`)
+		defer prom.Close()
+		wantError(t, call(newModule(prom.URL, "", "").metricQuery, "/?query=up"), 400, "Prometheus 拒绝了这次查询：query processing would load too many samples")
+	})
+	t.Run("long text is cut at 300 characters", func(t *testing.T) {
+		prom := newFakePrometheus(400, `{"status":"error","errorType":"bad_data","error":"`+strings.Repeat("x", 500)+`"}`)
+		defer prom.Close()
+		rec := call(newModule(prom.URL, "", "").metricQuery, "/?query=up")
+		wantError(t, rec, 400, "Prometheus 拒绝了这次查询：")
+		msg, _ := decode(t, rec)["error"].(string)
+		if !strings.Contains(msg, strings.Repeat("x", 300)) || strings.Contains(msg, strings.Repeat("x", 301)) {
+			t.Errorf("message not cut at 300: %d runes", len([]rune(msg)))
+		}
+	})
 }

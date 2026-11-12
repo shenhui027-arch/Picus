@@ -3,6 +3,8 @@ package telemetry
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"strings"
@@ -14,6 +16,11 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+)
+
+const (
+	maxSeries      = 500  // series one metric query may return
+	maxLabelValues = 1000 // values one label-values request asks Prometheus for
 )
 
 // point is one sample, written as [unix milliseconds, value]; NaN and ±Inf become null
@@ -44,11 +51,13 @@ type panel struct {
 }
 
 // panels are the host dashboards; $host is replaced by the console. Metric names follow what
-// the OTel Collector hostmetrics receiver produces after Prometheus remote write. CPU time has
+// the OTel Collector hostmetrics receiver produces after Prometheus remote write. Memory total sums only
+// used|free|buffered|cached because slab_reclaimable and slab_unreclaimable overlap with cached/used, so adding
+// every state would inflate the denominator and understate usage. CPU time has
 // no per-core label there, so idle is taken as a share of all states rather than averaged.
 var panels = []panel{
 	{"cpu", "CPU 使用率", `100 * (1 - sum by (host_name) (rate(system_cpu_time_seconds_total{state="idle",host_name=~"$host"}[$__rate_interval])) / sum by (host_name) (rate(system_cpu_time_seconds_total{host_name=~"$host"}[$__rate_interval])))`, "percent", "{{host_name}}"},
-	{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",host_name=~"$host"}) / sum by (host_name) (system_memory_usage_bytes{host_name=~"$host"})`, "percent", "{{host_name}}"},
+	{"memory", "内存使用率", `100 * sum by (host_name) (system_memory_usage_bytes{state="used",host_name=~"$host"}) / sum by (host_name) (system_memory_usage_bytes{state=~"used|free|buffered|cached",host_name=~"$host"})`, "percent", "{{host_name}}"},
 	{"load", "系统负载（1 分钟）", `system_cpu_load_average_1m{host_name=~"$host"}`, "number", "{{host_name}}"},
 	{"disk_usage", "磁盘使用率", `100 * sum by (host_name, mountpoint) (system_filesystem_usage_bytes{state="used",host_name=~"$host"}) / sum by (host_name, mountpoint) (system_filesystem_usage_bytes{host_name=~"$host"})`, "percent", "{{host_name}} {{mountpoint}}"},
 	{"disk_io", "磁盘读写", `sum by (host_name, direction) (rate(system_disk_io_bytes_total{host_name=~"$host"}[$__rate_interval]))`, "bytes_per_second", "{{host_name}} {{direction}}"},
@@ -65,11 +74,55 @@ func (m *Module) promAPI() (v1.API, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := api.NewClient(api.Config{Address: base})
+	client, err := api.NewClient(api.Config{Address: base, RoundTripper: &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody}})
 	if err != nil {
 		return nil, &userError{http.StatusServiceUnavailable, "Prometheus 的地址不合法（" + prometheusSource.env + "）"}
 	}
 	return v1.NewAPI(client), nil
+}
+
+// limitTransport caps response bodies. client_golang reads the whole answer into memory, so the
+// cap has to sit in the transport, below it.
+type limitTransport struct {
+	base http.RoundTripper
+	max  int64
+}
+
+func (t *limitTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.base.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ContentLength > t.max {
+		resp.Body.Close()
+		return nil, errResponseTooLarge
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body, max: t.max}
+	return resp, nil
+}
+
+// limitedBody fails with errResponseTooLarge once more than max bytes have been read.
+type limitedBody struct {
+	io.ReadCloser
+	max, read int64
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.read += int64(n)
+	if b.read > b.max {
+		return 0, errResponseTooLarge
+	}
+	return n, err
+}
+
+// tooManySeries enforces the series cap on the two public query endpoints. It is not applied in
+// instantVector/rangeMatrix because the service overview reuses them with its own bounded queries.
+func tooManySeries(n int) error {
+	if n > maxSeries {
+		return badRequest(fmt.Sprintf("结果有 %d 条序列，超过上限 %d，请加筛选条件或聚合", n, maxSeries))
+	}
+	return nil
 }
 
 func labelMap(metric model.Metric) map[string]string {
@@ -113,6 +166,10 @@ func (m *Module) metricQuery(w http.ResponseWriter, r *http.Request, _ auth.User
 	defer cancel()
 	vector, warnings, err := m.instantVector(ctx, prom, expandIntervals(query, 15), at)
 	if err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
+	if err := tooManySeries(len(vector)); err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
@@ -178,6 +235,10 @@ func (m *Module) metricQueryRange(w http.ResponseWriter, r *http.Request, _ auth
 		m.fail(w, r, prometheusSource, err)
 		return
 	}
+	if err := tooManySeries(len(matrix)); err != nil {
+		m.fail(w, r, prometheusSource, err)
+		return
+	}
 	items := make([]rangeItem, 0, len(matrix))
 	for _, series := range matrix {
 		item := rangeItem{Labels: labelMap(series.Metric), Points: make([]point, 0, len(series.Values))}
@@ -219,7 +280,7 @@ func (m *Module) metricLabelValues(w http.ResponseWriter, r *http.Request, _ aut
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	values, _, err := prom.LabelValues(ctx, label, matches, tr.start, tr.end)
+	values, _, err := prom.LabelValues(ctx, label, matches, tr.start, tr.end, v1.WithLimit(maxLabelValues))
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
