@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -41,12 +42,16 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.HandleFunc("POST /api/v1/auth/login", s.login)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	mux.Handle("GET /api/v1/auth/me", s.requireUser(s.me))
+	mux.HandleFunc("POST /api/v1/auth/password", s.changePassword)
+	mux.HandleFunc("GET /api/v1/system/public", s.systemPublic)
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
 	for _, module := range modules {
 		module.Register(&Router{server: s, mux: mux})
 	}
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) { WriteError(w, http.StatusNotFound, "接口不存在") })
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
+		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
+	})
 	mux.HandleFunc("/", s.serveConsole)
 	return mux
 }
@@ -58,12 +63,12 @@ func (s *Server) requireUser(next func(http.ResponseWriter, *http.Request, auth.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cookie, err := r.Cookie(sessionCookie)
 		if err != nil {
-			WriteError(w, http.StatusUnauthorized, "请先登录")
+			WriteErrorCode(w, http.StatusUnauthorized, "auth.required", "请先登录")
 			return
 		}
 		user, err := s.auth.UserByToken(r.Context(), cookie.Value)
 		if errors.Is(err, auth.ErrNoSession) {
-			WriteError(w, http.StatusUnauthorized, "登录已过期，请重新登录")
+			WriteErrorCode(w, http.StatusUnauthorized, "auth.session_expired", "登录已过期，请重新登录")
 			return
 		}
 		if err != nil {
@@ -83,18 +88,22 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Username == "" || body.Password == "" {
-		WriteError(w, http.StatusBadRequest, "请输入用户名和密码")
+		WriteErrorCode(w, http.StatusBadRequest, "auth.missing_credentials", "请输入用户名和密码")
 		return
 	}
 	// The username of a failed attempt goes into the audit log, and anyone can send one.
 	if len(body.Username) > maxUsernameBytes || strings.ContainsFunc(body.Username, unicode.IsControl) {
-		WriteError(w, http.StatusUnauthorized, "用户名或密码不正确")
+		WriteErrorCode(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码不正确")
 		return
 	}
 	token, user, err := s.auth.Login(r.Context(), body.Username, body.Password)
+	if errors.Is(err, auth.ErrTooManyAttempts) {
+		WriteErrorCode(w, http.StatusTooManyRequests, "auth.too_many_attempts", "尝试次数过多，请 5 分钟后再试")
+		return
+	}
 	if errors.Is(err, auth.ErrInvalidCredentials) {
 		s.audit(r, body.Username, "login.failed")
-		WriteError(w, http.StatusUnauthorized, "用户名或密码不正确")
+		WriteErrorCode(w, http.StatusUnauthorized, "auth.invalid_credentials", "用户名或密码不正确")
 		return
 	}
 	if err != nil {
@@ -127,6 +136,64 @@ func (s *Server) me(w http.ResponseWriter, _ *http.Request, user auth.User) {
 	WriteJSON(w, http.StatusOK, user)
 }
 
+const (
+	minPasswordChars = 6
+	maxPasswordBytes = 72 // bcrypt ignores everything after this
+)
+
+// changePassword checks the shape of the request before the session, so a bad password is
+// refused without touching the database; ChangePassword verifies the current password itself.
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if !ReadJSON(w, r, &body) {
+		return
+	}
+	var code, message string
+	switch {
+	case utf8.RuneCountInString(body.NewPassword) < minPasswordChars:
+		code, message = "auth.password_too_short", "新密码至少 6 个字符"
+	case len(body.NewPassword) > maxPasswordBytes:
+		code, message = "auth.password_too_long", "新密码不能超过 72 字节"
+	case body.NewPassword == auth.DefaultAdminPassword:
+		code, message = "auth.password_is_initial", "新密码不能是初始密码"
+	case body.NewPassword == body.CurrentPassword:
+		code, message = "auth.password_unchanged", "新密码不能与当前密码相同"
+	}
+	if code != "" {
+		WriteErrorCode(w, http.StatusBadRequest, code, message)
+		return
+	}
+	s.requireUser(func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		cookie, err := r.Cookie(sessionCookie)
+		if err != nil { // requireUser found the cookie a moment ago
+			s.fail(w, r, err)
+			return
+		}
+		err = s.auth.ChangePassword(r.Context(), user, cookie.Value, body.CurrentPassword, body.NewPassword)
+		if errors.Is(err, auth.ErrWrongPassword) {
+			WriteErrorCode(w, http.StatusBadRequest, "auth.wrong_current_password", "当前密码不正确")
+			return
+		}
+		if err != nil {
+			s.fail(w, r, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}).ServeHTTP(w, r)
+}
+
+// systemPublic is what the login page shows before anyone is signed in.
+func (s *Server) systemPublic(w http.ResponseWriter, _ *http.Request) {
+	WriteJSON(w, http.StatusOK, map[string]any{
+		"name":    "Picus",
+		"version": s.version,
+		"site":    map[string]string{"name": s.cfg.SiteName},
+	})
+}
+
 func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User) {
 	WriteJSON(w, http.StatusOK, map[string]any{
 		"name":    "Picus",
@@ -139,7 +206,7 @@ func (s *Server) systemInfo(w http.ResponseWriter, _ *http.Request, _ auth.User)
 // so the console's own routes survive a page reload.
 func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		WriteError(w, http.StatusMethodNotAllowed, "不支持的请求方法")
+		WriteErrorCode(w, http.StatusMethodNotAllowed, "request.method_not_allowed", "不支持的请求方法")
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/")
@@ -177,13 +244,13 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 func ReadJSON(w http.ResponseWriter, r *http.Request, into any) bool {
 	mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if mediaType != "application/json" {
-		WriteError(w, http.StatusUnsupportedMediaType, "请求体必须是 JSON")
+		WriteErrorCode(w, http.StatusUnsupportedMediaType, "request.unsupported_media_type", "请求体必须是 JSON")
 		return false
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(into); err != nil {
-		WriteError(w, http.StatusBadRequest, "请求体不是合法的 JSON")
+		WriteErrorCode(w, http.StatusBadRequest, "request.invalid_json", "请求体不是合法的 JSON")
 		return false
 	}
 	return true
@@ -199,4 +266,10 @@ func WriteJSON(w http.ResponseWriter, status int, value any) {
 // WriteError answers with {"error": message}; the message is shown to the user as is.
 func WriteError(w http.ResponseWriter, status int, message string) {
 	WriteJSON(w, status, map[string]string{"error": message})
+}
+
+// WriteErrorCode answers with {"error": message, "code": code}. The code is stable and the console
+// translates it; the message is the fallback shown as is.
+func WriteErrorCode(w http.ResponseWriter, status int, code, message string) {
+	WriteJSON(w, status, map[string]string{"error": message, "code": code})
 }

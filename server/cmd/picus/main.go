@@ -56,7 +56,7 @@ func run(log *slog.Logger) error {
 	defer pool.Close()
 
 	authService := auth.NewService(pool)
-	if err := authService.Bootstrap(ctx, cfg.DataDir, cfg.AdminPassword); err != nil {
+	if err := authService.Bootstrap(ctx, cfg.AdminPassword); err != nil {
 		return err
 	}
 

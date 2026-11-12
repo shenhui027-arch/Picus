@@ -58,7 +58,7 @@ func newTestEnv(t *testing.T) *testEnv {
 	_, _ = rand.Read(buf)
 	password := hex.EncodeToString(buf)
 	authService := auth.NewService(pool)
-	if err := authService.Bootstrap(ctx, t.TempDir(), password); err != nil {
+	if err := authService.Bootstrap(ctx, password); err != nil {
 		t.Fatal(err)
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)

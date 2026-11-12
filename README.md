@@ -8,11 +8,7 @@ cp deploy/.env.example deploy/.env      # 填两个密码
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 ```
 
-控制台在 http://127.0.0.1:5280 ，用户名 admin。没有在 `.env` 里指定管理员密码时，首次启动会自动生成：
-
-```bash
-docker compose -f deploy/compose.yaml --env-file deploy/.env exec picus cat /data/admin_password
-```
+控制台在 http://127.0.0.1:5280 。初始账号 admin，初始密码 123456，首次登录后会提示修改；也可以在 `.env` 里用 `PICUS_ADMIN_PASSWORD` 指定别的初始密码。
 
 当前进度：M1 骨架（登录、控制台框架、一键栈）。蓝图与里程碑见 [docs/蓝图.md](docs/蓝图.md)，
 界面原型见 [docs/原型/](docs/原型/)，开发约定见 [AGENTS.md](AGENTS.md)。

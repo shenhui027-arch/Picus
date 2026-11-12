@@ -17,6 +17,10 @@ type ComponentStatus struct {
 	Role   string `json:"role"`
 	Status string `json:"status"` // "ok", "down" or "not_configured"
 	Detail string `json:"detail"`
+	// Code is a stable name for Detail that the console translates: connected, unreachable, not_configured,
+	// bad_url, no_response, bad_status (Value is the HTTP status) or ready (Value is the response time in ms).
+	Code  string `json:"code"`
+	Value int64  `json:"value,omitempty"`
 }
 
 const componentTimeout = 2 * time.Second
@@ -30,11 +34,11 @@ func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 
 	go func() {
 		defer wait.Done()
-		status := ComponentStatus{Name: "PostgreSQL", Role: "业务数据", Status: "ok", Detail: "连接正常"}
+		status := ComponentStatus{Name: "PostgreSQL", Role: "业务数据", Status: "ok", Detail: "连接正常", Code: "connected"}
 		pingCtx, cancel := context.WithTimeout(ctx, componentTimeout)
 		defer cancel()
 		if err := s.pingDatabase(pingCtx); err != nil {
-			status.Status, status.Detail = "down", "连不上数据库"
+			status.Status, status.Detail, status.Code = "down", "连不上数据库", "unreachable"
 		}
 		statuses[0] = status
 	}()
@@ -51,28 +55,29 @@ func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
 func probe(ctx context.Context, client *http.Client, component config.Component) ComponentStatus {
 	status := ComponentStatus{Name: component.Name, Role: component.Role}
 	if component.URL == "" {
-		status.Status, status.Detail = "not_configured", "没有配置地址"
+		status.Status, status.Detail, status.Code = "not_configured", "没有配置地址", "not_configured"
 		return status
 	}
 	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, component.URL+component.ReadyPath, nil)
 	if err != nil {
-		status.Status, status.Detail = "down", "地址不合法"
+		status.Status, status.Detail, status.Code = "down", "地址不合法", "bad_url"
 		return status
 	}
 	started := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
-		status.Status, status.Detail = "down", "没有响应"
+		status.Status, status.Detail, status.Code = "down", "没有响应", "no_response"
 		return status
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		status.Status, status.Detail = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode)
+		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode), "bad_status", int64(response.StatusCode)
 		return status
 	}
-	status.Status, status.Detail = "ok", fmt.Sprintf("响应 %d 毫秒", time.Since(started).Milliseconds())
+	status.Value = time.Since(started).Milliseconds()
+	status.Status, status.Detail, status.Code = "ok", fmt.Sprintf("响应 %d 毫秒", status.Value), "ready"
 	return status
 }
 

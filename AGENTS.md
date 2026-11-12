@@ -26,8 +26,7 @@
 # 整套环境（第一次先 cp deploy/.env.example deploy/.env 并填密码），控制台在 http://127.0.0.1:5280
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 
-# 初始管理员密码（没有在 .env 里指定时）
-docker compose -f deploy/compose.yaml --env-file deploy/.env exec picus cat /data/admin_password
+# 初始账号 admin，初始密码 123456，首次登录后会提示修改；可用 .env 里的 PICUS_ADMIN_PASSWORD 指定别的初始密码
 
 # 控制台开发（在 web/），接口转发到本机 8080
 pnpm install && pnpm dev

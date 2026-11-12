@@ -24,6 +24,51 @@ func get(t *testing.T, handler http.Handler, path string) *httptest.ResponseReco
 	return recorder
 }
 
+func post(t *testing.T, handler http.Handler, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	handler.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestPasswordRulesAreCheckedBeforeTheSession(t *testing.T) {
+	cases := []struct{ body, code string }{
+		{`{"current_password":"old","new_password":"12345"}`, "auth.password_too_short"},
+		{`{"current_password":"old","new_password":"密码太短啦"}`, "auth.password_too_short"}, // 5 characters, 15 bytes
+		{`{"current_password":"old","new_password":"` + strings.Repeat("a", 73) + `"}`, "auth.password_too_long"},
+		{`{"current_password":"old","new_password":"123456"}`, "auth.password_is_initial"},
+		{`{"current_password":"same-one","new_password":"same-one"}`, "auth.password_unchanged"},
+	}
+	for _, tc := range cases {
+		// The auth service is nil: a request that got past these checks would panic.
+		got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", tc.body)
+		if got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), `"code":"`+tc.code+`"`) {
+			t.Errorf("%s: status %d body %s", tc.code, got.Code, got.Body.String())
+		}
+	}
+	// A valid new password without a session is a 401.
+	got := post(t, newTestServer(fstest.MapFS{}), "/api/v1/auth/password", `{"current_password":"old","new_password":"a-better-one"}`)
+	if got.Code != http.StatusUnauthorized || !strings.Contains(got.Body.String(), `"code":"auth.required"`) {
+		t.Errorf("no session: status %d body %s", got.Code, got.Body.String())
+	}
+}
+
+func TestSystemPublicNeedsNoSession(t *testing.T) {
+	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/system/public")
+	if got.Code != http.StatusOK || !strings.Contains(got.Body.String(), `"name":"Picus"`) || !strings.Contains(got.Body.String(), "测试站点") {
+		t.Fatalf("status %d body %s", got.Code, got.Body.String())
+	}
+}
+
+func TestErrorsCarryACode(t *testing.T) {
+	got := get(t, newTestServer(fstest.MapFS{}), "/api/v1/nope")
+	if !strings.Contains(got.Body.String(), `"code":"api.not_found"`) {
+		t.Fatalf("body %s", got.Body.String())
+	}
+}
+
 func TestConsoleRoutesFallBackToIndex(t *testing.T) {
 	handler := newTestServer(fstest.MapFS{
 		"index.html":    {Data: []byte("<html>console</html>")},
