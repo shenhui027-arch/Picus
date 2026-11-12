@@ -1,6 +1,7 @@
 package incidents
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -25,8 +26,9 @@ type webhookAlert struct {
 
 // alertGroup is the alerts of one webhook body that merge into the same incident.
 type alertGroup struct {
-	key    string
-	alerts []webhookAlert
+	key       string
+	legacyKey string
+	alerts    []webhookAlert
 }
 
 // groups splits the body by group key, keeping the order alerts arrived in.
@@ -39,7 +41,7 @@ func (p webhookPayload) groups() []alertGroup {
 		if !ok {
 			i = len(groups)
 			index[key] = i
-			groups = append(groups, alertGroup{key: key})
+			groups = append(groups, alertGroup{key: key, legacyKey: p.legacyGroupKey(alert)})
 		}
 		groups[i].alerts = append(groups[i].alerts, alert)
 	}
@@ -50,7 +52,7 @@ func (p webhookPayload) groups() []alertGroup {
 // through the body's groupLabels, which alerts become one incident.
 func (p webhookPayload) groupKey(alert webhookAlert) string {
 	if key := alert.Labels["incident_key"]; key != "" {
-		return key
+		return "key:" + key
 	}
 	if len(p.GroupLabels) > 0 {
 		return joinLabels(p.GroupLabels)
@@ -59,16 +61,34 @@ func (p webhookPayload) groupKey(alert webhookAlert) string {
 }
 
 func joinLabels(labels map[string]string) string {
-	names := make([]string, 0, len(labels))
-	for name := range labels {
-		names = append(names, name)
+	encoded, _ := json.Marshal(labels)
+	return string(encoded)
+}
+
+// legacyGroupKey is only a fallback for unclosed incidents opened before the key encoding upgrade.
+func (p webhookPayload) legacyGroupKey(alert webhookAlert) string {
+	key := alert.Labels["incident_key"]
+	if key == "" {
+		labels := p.GroupLabels
+		if len(labels) == 0 {
+			labels = alert.Labels
+		}
+		names := make([]string, 0, len(labels))
+		for name := range labels {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		parts := make([]string, len(names))
+		for i, name := range names {
+			parts[i] = name + "=" + labels[name]
+		}
+		key = strings.Join(parts, ",")
 	}
-	sort.Strings(names)
-	parts := make([]string, len(names))
-	for i, name := range names {
-		parts[i] = name + "=" + labels[name]
+	// Disable legacy fallback when the old key could match an incident created with the new encoding.
+	if strings.HasPrefix(key, "key:") || strings.HasPrefix(key, "{") {
+		return p.groupKey(alert)
 	}
-	return strings.Join(parts, ",")
+	return key
 }
 
 // severity maps the severity label to P1..P4; "P1" sorts before "P4", so the most severe of

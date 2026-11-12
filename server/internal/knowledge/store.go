@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/auth"
 )
 
 var errNotFound = errors.New("document not found")
@@ -95,6 +97,15 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		id, ordinals, headings, sections, contents, vectors)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("insert chunks: %w", err)
+	}
+
+	// The audit row shares the transaction: if it cannot be written, the import does not happen.
+	action := "knowledge.document.import"
+	if replaced {
+		action = "knowledge.document.replace"
+	}
+	if err := auth.AuditIn(ctx, tx, doc.importedBy, action, doc.path+" sha256="+doc.sha256); err != nil {
+		return Document{}, false, fmt.Errorf("audit import: %w", err)
 	}
 
 	var stored Document
@@ -185,17 +196,29 @@ func (s *store) original(ctx context.Context, id int64) (data []byte, path, form
 	return data, path, format, nil
 }
 
-// remove deletes a document and its chunks and returns its path.
-func (s *store) remove(ctx context.Context, id int64) (string, error) {
+// remove deletes a document and its chunks, and records the deletion by actor in the audit log
+// in the same transaction.
+func (s *store) remove(ctx context.Context, id int64, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var path string
-	err := s.pool.QueryRow(ctx, `DELETE FROM knowledge_documents WHERE id = $1 RETURNING path`, id).Scan(&path)
+	err = tx.QueryRow(ctx, `DELETE FROM knowledge_documents WHERE id = $1 RETURNING path`, id).Scan(&path)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", errNotFound
+		return errNotFound
 	}
 	if err != nil {
-		return "", fmt.Errorf("delete document: %w", err)
+		return fmt.Errorf("delete document: %w", err)
 	}
-	return path, nil
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.document.delete", path); err != nil {
+		return fmt.Errorf("audit delete: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete: %w", err)
+	}
+	return nil
 }
 
 // docHit is one document matching a search, with what ranking, counting and facets need.
