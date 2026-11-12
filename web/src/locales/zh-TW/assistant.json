@@ -37,9 +37,7 @@
     "disclaimer": "由模型生成，結論需人確認"
   },
   "errors": {
-    "unreachable": "連不上伺服器，請檢查網路後重試",
-    "failed": "請求失敗（{{status}}）",
-    "noStream": "伺服器沒有返回資料流",
+    "no_stream": "伺服器沒有返回資料流",
     "no_model": "還沒有可用的模型",
     "too_many": "同時進行的回覆太多，請等其中一個結束",
     "busy": "上一條回覆還在生成中",
@@ -104,6 +102,7 @@
     "unknownWindow": "這個模型沒有填上下文視窗",
     "noUsage": "該模型未提供用量",
     "notYet": "傳送後顯示用量",
+    "approx": "約 {{value}}",
     "truncated": "較早的對話沒有帶給模型，建議新開會話",
     "total": "會話累計",
     "input": "輸入",

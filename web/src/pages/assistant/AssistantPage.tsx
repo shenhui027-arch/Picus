@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDown, ArrowUpRight, Check, Pencil, Trash2, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
@@ -11,7 +11,7 @@ import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation, useDeleteConversation, useRenameConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
-import { replyCodes, retryReply, SendError, sendMessage, type ReplyOptions } from './stream';
+import { replyCodes, retryReply, sendMessage, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 
 const exampleKeys = ['errors', 'incidents', 'offline', 'runbook'] as const;
@@ -249,12 +249,12 @@ function Chat() {
   let tail: Message[] = [];
   if (live) tail = [live.user, live.assistant];
   else if (ours && pending) tail = pending.text ? [placeholder(-1, 'user', pending.text), placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
-  const messages: ShownMessage[] = [...stored, ...tail].map(message => {
-    const key = message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id);
-    return key ? { ...message, key } : message;
-  });
+  const messages: ShownMessage[] = [...stored, ...tail].map(message => ({
+    message,
+    key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
+  }));
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
-  const lastMessage = messages[messages.length - 1];
+  const lastMessage = messages[messages.length - 1]?.message;
   const retryId = !busy && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
 
   if (enterRef.current?.id !== id) {
@@ -275,7 +275,7 @@ function Chat() {
 
   async function loadEarlier() {
     const element = scrollRef.current;
-    const first = messages[0];
+    const first = messages[0]?.message;
     if (id === undefined || !element || !first || loadingEarlier) return;
     setLoadingEarlier(true);
     setEarlierError(null);
@@ -290,6 +290,11 @@ function Chat() {
       setLoadingEarlier(false);
     }
   }
+
+  // Always the latest `reply`, behind a function that never changes: the list's rows are memoized.
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
+  const retryLast = useCallback(() => void replyRef.current(null), []);
 
   /** Sends `text`, or with null retries the last reply; both stream the same way. */
   async function reply(text: string | null) {
@@ -333,7 +338,7 @@ function Chat() {
     } catch (error) {
       pacer.reset();
       if (!controller.signal.aborted) {
-        if (error instanceof SendError && error.code === replyCodes.noModel) setNoModel(true);
+        if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
         if (!started && text !== null) setDraft(current => (current === '' ? text : current));
@@ -383,7 +388,7 @@ function Chat() {
         earlier={hasMore ? { loading: loadingEarlier, error: earlierError, onLoad: () => void loadEarlier() } : undefined}
         enterAfter={enterAfter}
         retryId={retryId}
-        onRetry={() => void reply(null)}
+        onRetry={retryLast}
       />
     );
   }
@@ -436,7 +441,7 @@ function Chat() {
           if (next.useKnowledge !== undefined) setUseKnowledge(next.useKnowledge);
         }}
         usage={detail.data?.usage}
-        replied={messages.some(message => message.role === 'assistant' && message.id > 0)}
+        replied={messages.some(({ message }) => message.role === 'assistant' && message.id > 0)}
         onSend={() => void reply(draft.trim())}
         onStop={stop}
       />

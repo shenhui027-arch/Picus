@@ -122,7 +122,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
                 <li key={part.key} className="flex items-center gap-2 text-xs leading-[18px]">
                   <span className={`size-2 shrink-0 rounded-sm ${part.color}`} aria-hidden />
                   <span className="text-muted">{t(`usage.parts.${part.key}`)}</span>
-                  <span className="ml-auto tabular-nums text-fg">{formatNumber(usage!.parts![part.key])}</span>
+                  <span className="ml-auto tabular-nums text-fg">{t('usage.approx', { value: formatNumber(usage!.parts![part.key]) })}</span>
                 </li>
               ))}
             </ul>

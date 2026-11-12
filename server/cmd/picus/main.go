@@ -107,6 +107,10 @@ func run(log *slog.Logger) error {
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
+	// Backfill what is known of models carried over from before providers.
+	if err := llmService.Backfill(ctx); err != nil {
+		return err
+	}
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)

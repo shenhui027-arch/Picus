@@ -189,14 +189,14 @@ func scanStep(row pgx.Row) (Step, error) {
 }
 
 // Usage adds up the tokens of the given runs, and gives the context of the latest of them that
-// has finished (a run still going has not recorded its context yet).
+// has finished with a recorded context; a run with no context does not blank the previous one.
 func (e *Engine) Usage(ctx context.Context, runIDs []int64) (Usage, error) {
 	var u Usage
 	var parts []byte
 	err := e.pool.QueryRow(ctx,
 		`SELECT COALESCE(sum(input_tokens), 0), COALESCE(sum(output_tokens), 0),
-		        COALESCE((array_agg(context_tokens ORDER BY id DESC) FILTER (WHERE status <> 'running'))[1], 0),
-		        COALESCE((array_agg(context_parts ORDER BY id DESC) FILTER (WHERE status <> 'running'))[1], '{}')
+		        COALESCE((array_agg(context_tokens ORDER BY id DESC) FILTER (WHERE status <> 'running' AND context_tokens > 0))[1], 0),
+		        COALESCE((array_agg(context_parts ORDER BY id DESC) FILTER (WHERE status <> 'running' AND context_tokens > 0))[1], '{}')
 		   FROM agent_runs WHERE id = ANY($1)`, runIDs).Scan(&u.InputTokens, &u.OutputTokens, &u.ContextTokens, &parts)
 	if err != nil {
 		return u, fmt.Errorf("sum agent run usage: %w", err)

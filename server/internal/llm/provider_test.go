@@ -347,6 +347,14 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 		anthropicArgs = append(anthropicArgs, ev("content_block_delta", fmt.Sprintf(`{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":%q}}`, piece)))
 		openAIArgs = append(openAIArgs, chunk(fmt.Sprintf(`{"tool_calls":[{"index":0,"function":{"arguments":%q}}]}`, piece), "", ""))
 	}
+	// One tool call after another, each a new call.
+	anthropicCalls := [][2]string{start}
+	var openAICalls [][2]string
+	for i := 0; i <= maxToolCallsPerResponse; i++ {
+		anthropicCalls = append(anthropicCalls, ev("content_block_start",
+			fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t%d","name":"f","input":{}}}`, i, i)))
+		openAICalls = append(openAICalls, chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":"c%d","type":"function","function":{"name":"f","arguments":"{}"}}]}`, i, i), "", ""))
+	}
 	anthropic := func(url string) Client { return newAnthropic(url, "m", "k", false) }
 	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k", false) }
 	for _, tc := range []struct {
@@ -358,6 +366,8 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 		{"anthropic arguments", anthropicArgs, anthropic},
 		{"openai text", openAIText, openAI},
 		{"openai arguments", openAIArgs, openAI},
+		{"anthropic tool calls", anthropicCalls, anthropic},
+		{"openai tool calls", openAICalls, openAI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { sse(w, tc.events...) }))
@@ -367,6 +377,21 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 				t.Fatalf("err = %v, want errTooLarge", err)
 			}
 		})
+	}
+}
+
+// An OpenAI stream that ends without saying why was cut off, even after some text; the text has
+// already gone out.
+func TestOpenAIStreamWithoutFinishIsTruncated(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w, chunk(`{"content":"一"}`, "", ""), chunk(`{"content":"二"}`, "", ""), ev("", "[DONE]"))
+	}))
+	defer server.Close()
+	var got []string
+	_, err := newOpenAI(server.URL+"/v1", "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
+		func(d string) { got = append(got, d) })
+	if !errors.Is(err, errTruncated) || strings.Join(got, "|") != "一|二" {
+		t.Fatalf("err %v, text %v", err, got)
 	}
 }
 

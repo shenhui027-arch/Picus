@@ -37,12 +37,37 @@ type fakeModels struct {
 	client  llm.Client
 	noModel bool
 	window  int
+	keyLost bool // the stored key cannot be opened: Client and Default fail, Model still answers
 }
 
 func (f *fakeModels) set(client llm.Client) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.client, f.noModel, f.window = client, false, 0
+	f.client, f.noModel, f.window, f.keyLost = client, false, 0, false
+}
+
+func (f *fakeModels) loseKey() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.keyLost = true
+}
+
+func (f *fakeModels) Model(_ context.Context, id int64) (llm.Model, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.noModel || f.client == nil || id == 99 {
+		return llm.Model{}, llm.ErrNoModel
+	}
+	return llm.Model{ID: id, ContextWindow: f.window}, nil
+}
+
+func (f *fakeModels) DefaultID(_ context.Context, purpose string) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if purpose != llm.PurposeChat || f.noModel || f.client == nil {
+		return 0, llm.ErrNoModel
+	}
+	return 1, nil
 }
 
 func (f *fakeModels) setWindow(window int) {
@@ -56,6 +81,9 @@ func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) 
 	defer f.mu.Unlock()
 	if f.noModel || f.client == nil || id == 99 {
 		return nil, llm.Model{}, llm.ErrNoModel
+	}
+	if f.keyLost {
+		return nil, llm.Model{}, errors.New("stored key cannot be opened")
 	}
 	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window}, nil
 }
@@ -536,6 +564,44 @@ func TestLongHistoryIsTruncated(t *testing.T) {
 	}
 }
 
+// However large the window, the history sent along stays under a fixed size.
+func TestHistoryHasAnAbsoluteCap(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Text("ok"))
+	testModels.set(model)
+	testModels.setWindow(1_000_000)
+	conv := newConversation(t, "alice")
+	for i := 0; i < 10; i++ {
+		for _, role := range []string{"user", "assistant"} {
+			if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, $2, $3)`,
+				conv.ID, role, fmt.Sprintf("%s %02d %s", role, i, strings.Repeat("-", 20<<10))); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	chat(t, "alice", conv.ID, "now", nil)
+	size := 0
+	for _, m := range model.Requests()[0].Messages {
+		size += len(m.Text)
+	}
+	if size > maxHistoryBytes+len("now") || size < 20<<10 {
+		t.Fatalf("history sent: %d bytes", size)
+	}
+}
+
+// The window shown with the usage does not need the model's key.
+func TestUsageWindowDoesNotNeedTheKey(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Text("ok")))
+	testModels.setWindow(32000)
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "hi", nil)
+	testModels.loseKey()
+	if u := storedUsage(t, "alice", conv.ID); u.ContextWindow != 32000 {
+		t.Fatalf("usage %+v", u)
+	}
+}
+
 func TestModelFailureIsRecorded(t *testing.T) {
 	setup(t)
 	testModels.set(llmtest.NewScripted(llmtest.Fail(errors.New("upstream down"))))
@@ -983,6 +1049,48 @@ func TestRetryReplacesAFailedReply(t *testing.T) {
 	status, raw := api(t, "alice", "POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/retry", conv.ID), map[string]any{})
 	if status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.not_retryable" {
 		t.Fatalf("retry of a complete reply: %d %s", status, raw)
+	}
+}
+
+// A retried run still counts in the conversation total, and a last run without usage leaves the
+// context of the one before.
+func TestRetriedRunsStayInTheUsage(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(
+		withUsage(llmtest.Text("一"), 500, 10),
+		withUsage(llmtest.Tools(llmtest.Call("c1", "query_devices", nil)), 1000, 20),
+		llmtest.Fail(errors.New("upstream down")),
+		llmtest.Text("ok"),
+	))
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "a", nil)
+	if failed := donePayload(t, chat(t, "alice", conv.ID, "b", nil)); failed.Status != statusFailed {
+		t.Fatalf("second reply %+v", failed)
+	}
+	streamed := streamedUsage(t, streamPost(t, "alice", conv.ID, "retry", map[string]any{}))
+	for _, u := range []usage{streamed, storedUsage(t, "alice", conv.ID)} {
+		if u.InputTokens != 1500 || u.OutputTokens != 30 || u.ContextTokens != 500 {
+			t.Fatalf("usage %+v", u)
+		}
+	}
+}
+
+// Shutting down stops the replies in flight and returns once they are stored as stopped.
+func TestStopAtShutdownEndsRepliesInFlight(t *testing.T) {
+	setup(t)
+	testModels.set(llmtest.NewScripted(llmtest.Hang()))
+	conv := newConversation(t, "alice")
+	response, reader := open(context.Background(), t, "alice", conv.ID, map[string]any{"content": "hi"})
+	defer response.Body.Close()
+	if e, ok := reader.next(); !ok || e.Name != "start" {
+		t.Fatalf("first event = %+v", e)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	testModule.Stop(ctx)
+	var status string
+	if err := testPool.QueryRow(ctx, `SELECT status FROM assistant_messages WHERE conversation_id = $1 AND role = 'assistant'`, conv.ID).Scan(&status); err != nil || status != statusStopped {
+		t.Fatalf("reply status %q %v", status, err)
 	}
 }
 

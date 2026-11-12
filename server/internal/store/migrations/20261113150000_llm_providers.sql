@@ -30,11 +30,11 @@ ALTER TABLE llm_models
 
 UPDATE llm_models m SET provider_id = p.id FROM llm_providers p WHERE p.from_model = m.id;
 -- The display name of a model is its model name by default; the old display name went to the provider.
+ALTER TABLE llm_models DROP CONSTRAINT llm_models_name_key;
 UPDATE llm_models SET name = model;
 
 ALTER TABLE llm_models
     ALTER COLUMN provider_id SET NOT NULL,
-    DROP CONSTRAINT llm_models_name_key,
     DROP COLUMN provider,
     DROP COLUMN base_url,
     DROP COLUMN api_key,
@@ -48,4 +48,7 @@ ALTER TABLE llm_providers DROP COLUMN from_model;
 
 -- +goose Down
 -- Not reversible: a provider with several models cannot be folded back into one row per model.
-SELECT 1;
+-- A no-op rollback would leave a schema the old code cannot use.
+-- +goose StatementBegin
+DO $$ BEGIN RAISE EXCEPTION '20261113150000_llm_providers cannot be rolled back'; END $$;
+-- +goose StatementEnd

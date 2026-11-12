@@ -40,7 +40,7 @@ func (s *Service) Register(r *httpapi.Router) {
 }
 
 func (s *Service) listPresets(w http.ResponseWriter, r *http.Request, user auth.User) {
-	httpapi.WriteJSON(w, http.StatusOK, Presets)
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": Presets, "total": len(Presets)})
 }
 
 // listChoices is what the chat box needs to offer a model: the usable ones, no address, no key.
@@ -74,7 +74,7 @@ func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": defaults})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "defaults": defaults})
 }
 
 func (s *Service) listProviders(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -88,7 +88,7 @@ func (s *Service) listProviders(w http.ResponseWriter, r *http.Request, user aut
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "defaults": defaults})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items), "defaults": defaults})
 }
 
 type providerRequest struct {
@@ -272,7 +272,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 	for i, m := range found {
 		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning}
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 // discoverFailed answers that the model list could not be fetched; params carry the reason's code

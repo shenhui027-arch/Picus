@@ -32,15 +32,21 @@ var errTruncated = errors.New("model stream ended early")
 const maxDetail = 300
 
 // apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through.
-func apiError(status int, raw string, err error) error {
+// key is the key of the client that made the request (see providerMessage).
+func apiError(status int, raw, key string, err error) error {
 	if status == 0 {
 		return err
 	}
-	return &Error{Status: status, Detail: providerMessage(raw)}
+	return &Error{Status: status, Detail: providerMessage(raw, key)}
 }
 
-// providerMessage digs the human message out of the usual {"error":{"message":...}} bodies.
-func providerMessage(raw string) string {
+// providerMessage digs the human message out of the usual {"error":{"message":...}} bodies. Some
+// providers echo the key they were sent; it is replaced with *** so that it reaches neither the
+// screen nor the stored test result. This is the only place an *Error gets its Detail from a body.
+func providerMessage(raw, key string) string {
+	if key != "" {
+		raw = strings.ReplaceAll(raw, key, "***")
+	}
 	var body struct {
 		Error json.RawMessage `json:"error"`
 		Msg   string          `json:"message"`

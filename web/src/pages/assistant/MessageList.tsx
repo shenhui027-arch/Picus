@@ -1,14 +1,20 @@
 import { CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
+import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
-import { MarkdownView } from '../knowledge/MarkdownView';
 import { Button } from '../../ui';
+import { MarkdownBlocks } from './MarkdownBlocks';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Notice } from './types';
 
 /** A message as the list shows it: `key` keeps one element from the moment it is sent until the server's copy replaces it. */
-export type ShownMessage = Message & { key?: string };
+export interface ShownMessage {
+  message: Message;
+  key?: string;
+}
+
+const noNotices: Notice[] = [];
 
 const dayFormats = new Map<string, Intl.DateTimeFormat>();
 function day(value: Date, timezone: string | undefined): string {
@@ -31,14 +37,14 @@ function when(iso: string, timezone: string | undefined): string {
   return formatDateTime(at, zone, { ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
+const UserMessage = memo(function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
   return (
     <div className="group flex items-end justify-end gap-2.5">
       <span className="shrink-0 pb-1 text-xs text-dim opacity-0 motion-base transition-opacity group-hover:opacity-100">{when(message.created_at, timezone)}</span>
       <p className="m-0 max-w-[80%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-bubble px-4 py-2.5 text-sm leading-[22px]">{message.content}</p>
     </div>
   );
-}
+});
 
 function Thinking() {
   const { t } = useTranslation('assistant');
@@ -87,7 +93,7 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
   );
 }
 
-function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void }) {
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void }) {
   const { t } = useTranslation('assistant');
   const steps = message.steps ?? [];
   const top = steps.filter(step => (step.parent_step_id ?? null) === null && !(step.kind === 'model' && step.text.trim() === ''));
@@ -101,7 +107,7 @@ function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry 
       {steps.length > 0 ? (
         <Steps steps={steps} parent={null} loadStep={loadStep} writing={writing} />
       ) : (
-        message.content !== '' && message.status !== 'streaming' && <MarkdownView body={message.content} />
+        message.content !== '' && message.status !== 'streaming' && <MarkdownBlocks body={message.content} />
       )}
       {waiting && <Thinking />}
       {notices.map((notice, index) => (
@@ -119,7 +125,7 @@ function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry 
       )}
     </div>
   );
-}
+});
 
 /**
  * The conversation, oldest first. `liveId` is the assistant message still being streamed, if any;
@@ -158,25 +164,22 @@ export function MessageList({
           {earlier.error && <p role="alert" className="m-0 text-xs text-bad">{t('page.earlierFailed', { error: earlier.error })}</p>}
         </div>
       )}
-      {messages.map(message => {
-        const enter = message.id < 0 || message.id > enterAfter ? 'chat-enter' : '';
-        return (
-          <div key={message.key ?? message.id} className={enter}>
-            {message.role === 'user' ? (
-              <UserMessage message={message} timezone={timezone} />
-            ) : (
-              <AssistantMessage
-                message={message}
-                timezone={timezone}
-                live={message.id === liveId}
-                notices={message.id === liveId ? notices : []}
-                loadStep={loadStep}
-                onRetry={message.id === retryId ? onRetry : undefined}
-              />
-            )}
-          </div>
-        );
-      })}
+      {messages.map(({ message, key }) => (
+        <div key={key ?? message.id} className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
+          {message.role === 'user' ? (
+            <UserMessage message={message} timezone={timezone} />
+          ) : (
+            <AssistantMessage
+              message={message}
+              timezone={timezone}
+              live={message.id === liveId}
+              notices={message.id === liveId ? notices : noNotices}
+              loadStep={loadStep}
+              onRetry={message.id === retryId ? onRetry : undefined}
+            />
+          )}
+        </div>
+      ))}
     </div>
   );
 }

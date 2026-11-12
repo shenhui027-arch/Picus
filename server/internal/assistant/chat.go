@@ -26,8 +26,11 @@ const (
 	// The history sent along takes at most this share of the context window, so a long
 	// conversation does not crowd out the tool results of the new answer.
 	historyPercent = 50
-	maxToolNotes   = 10
-	maxNoteSummary = 120
+	// maxHistoryBytes caps the history whatever the window: a model with a million-token window
+	// would otherwise be sent megabytes of old turns with every message.
+	maxHistoryBytes = 64 << 10
+	maxToolNotes    = 10
+	maxNoteSummary  = 120
 
 	persistTimeout = 10 * time.Second
 
@@ -160,6 +163,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	defer m.replies.untrack(m.replies.track(id, cancel))
 
 	turn, err := begin(ctx, model.Name)
 	if errors.Is(err, errBusy) {
@@ -173,18 +177,17 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if m.failed(w, r, err) {
 		return
 	}
-	defer m.replies.untrack(id, m.replies.track(id, cancel))
 	history, truncated, err := m.history(ctx, turn.prior, turn.content, model.ContextWindow)
 	if err != nil {
 		// The messages are stored already; do not leave the reply "streaming" forever.
-		m.abandon(turn, "服务器内部错误")
+		m.abandon(turn, ctx.Err() != nil)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
 
 	stream, err := newStream(w, cancel)
 	if err != nil {
-		m.abandon(turn, "服务器内部错误")
+		m.abandon(turn, ctx.Err() != nil)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
@@ -284,6 +287,15 @@ func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, model
 			return errNotRetryable
 		}
 		if last.RunID != nil {
+			used, err := m.runner.Usage(ctx, []int64{*last.RunID})
+			if err != nil {
+				return fmt.Errorf("load run usage: %w", err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE assistant_conversations
+				SET retired_input_tokens = retired_input_tokens + $2, retired_output_tokens = retired_output_tokens + $3
+				WHERE id = $1`, id, used.InputTokens, used.OutputTokens); err != nil {
+				return fmt.Errorf("retire run usage: %w", err)
+			}
 			if err := m.runner.DeleteRuns(ctx, tx, []int64{*last.RunID}); err != nil {
 				return fmt.Errorf("delete run: %w", err)
 			}
@@ -361,14 +373,18 @@ func autoTitle(content string) string {
 	return string([]rune(line)[:autoTitleLength])
 }
 
-// abandon marks a reply that never started as failed.
-func (m *Module) abandon(t turn, reason string) {
+// abandon marks a reply that never started as stopped or failed.
+func (m *Module) abandon(t turn, stopped bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	reply := t.assistant
-	reply.Status, reply.Error = statusFailed, reason
+	if stopped {
+		reply.Status, reply.Error = statusStopped, ""
+	} else {
+		reply.Status, reply.Error = statusFailed, "服务器内部错误"
+	}
 	if err := m.save(ctx, t.conversation.ID, reply, false); err != nil {
-		m.log.Error("mark reply failed", "message", reply.ID, "error", err)
+		m.log.Error("mark reply ended", "message", reply.ID, "error", err)
 	}
 }
 
@@ -450,13 +466,30 @@ func forward(s *stream, e agent.Event) {
 }
 
 // history turns the earlier messages into model input, ending with the new user message. It takes
-// at most historyPercent of the context window (estimated from bytes); past that the oldest turns
-// are left out and truncated is true.
+// at most historyPercent of the context window (estimated from bytes), capped at maxHistoryBytes;
+// past that the oldest turns are left out and truncated is true.
 func (m *Module) history(ctx context.Context, prior []Message, content string, window int) (out []llm.Message, truncated bool, err error) {
 	if window <= 0 {
 		window = agent.DefaultContextWindow
 	}
-	budget := window*historyPercent/100*agent.BytesPerToken - len(content)
+	budget := min(window*historyPercent/100*agent.BytesPerToken, maxHistoryBytes) - len(content)
+	// The tool steps of all earlier replies, read at once.
+	var runIDs []int64
+	for _, msg := range prior {
+		if msg.RunID != nil {
+			runIDs = append(runIDs, *msg.RunID)
+		}
+	}
+	byRun := map[int64][]agent.Step{}
+	if len(runIDs) > 0 {
+		steps, err := m.runner.Summaries(ctx, runIDs)
+		if err != nil {
+			return nil, false, fmt.Errorf("load steps of earlier replies: %w", err)
+		}
+		for _, step := range steps {
+			byRun[step.RunID] = append(byRun[step.RunID], step)
+		}
+	}
 	type entry struct{ role, text string }
 	var kept []entry // newest first
 	for i := len(prior) - 1; i >= 0; i-- {
@@ -466,9 +499,9 @@ func (m *Module) history(ctx context.Context, prior []Message, content string, w
 		}
 		e := entry{llm.RoleUser, msg.Content}
 		if msg.Role == "assistant" {
-			note, err := m.toolNote(ctx, msg)
-			if err != nil {
-				return nil, false, err
+			note := ""
+			if msg.RunID != nil {
+				note = toolNote(byRun[*msg.RunID])
 			}
 			e = entry{llm.RoleAssistant, msg.Content + note}
 		}
@@ -509,10 +542,15 @@ type usage struct {
 	TruncatedHistory bool                `json:"truncated_history"`
 }
 
-// usage sums the runs of the conversation. The context is that of the latest finished run, and
-// its parts are the byte sizes scaled to its token count.
+// usage sums the runs of the conversation, including tokens of runs replaced by retries even when
+// no runs remain. The context is that of the latest finished run with one, and its parts are the
+// byte sizes scaled to its token count.
 func (m *Module) usage(ctx context.Context, conversationID int64, window int, truncated bool) (usage, error) {
 	u := usage{ContextWindow: window, TruncatedHistory: truncated}
+	if err := m.pool.QueryRow(ctx, `SELECT retired_input_tokens, retired_output_tokens
+		FROM assistant_conversations WHERE id = $1`, conversationID).Scan(&u.InputTokens, &u.OutputTokens); err != nil {
+		return u, err
+	}
 	ids, err := runIDs(ctx, m.pool, conversationID)
 	if err != nil || len(ids) == 0 {
 		return u, err
@@ -521,7 +559,9 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 	if err != nil {
 		return u, err
 	}
-	u.InputTokens, u.OutputTokens, u.ContextTokens = sum.InputTokens, sum.OutputTokens, sum.ContextTokens
+	u.InputTokens += sum.InputTokens
+	u.OutputTokens += sum.OutputTokens
+	u.ContextTokens = sum.ContextTokens
 	p := sum.ContextParts
 	if total := p.System + p.Tools + p.History + p.ToolResults; sum.ContextTokens > 0 && total > 0 {
 		scale := func(bytes int) int { return bytes * sum.ContextTokens / total }
@@ -532,14 +572,7 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 
 // toolNote lists the tools an earlier reply used, with their one-line summaries, so a follow-up
 // question has the context without the full results.
-func (m *Module) toolNote(ctx context.Context, msg Message) (string, error) {
-	if msg.RunID == nil {
-		return "", nil
-	}
-	steps, err := m.runner.Summaries(ctx, []int64{*msg.RunID})
-	if err != nil {
-		return "", fmt.Errorf("load steps of run %d: %w", *msg.RunID, err)
-	}
+func toolNote(steps []agent.Step) string {
 	var notes []string
 	for _, s := range steps {
 		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || len(notes) >= maxToolNotes {
@@ -555,9 +588,9 @@ func (m *Module) toolNote(ctx context.Context, msg Message) (string, error) {
 		notes = append(notes, note)
 	}
 	if len(notes) == 0 {
-		return "", nil
+		return ""
 	}
-	return "\n\n（这一轮调用过的工具：" + strings.Join(notes, "；") + "）", nil
+	return "\n\n（这一轮调用过的工具：" + strings.Join(notes, "；") + "）"
 }
 
 // writeTimeout bounds one write to the stream: a browser that stops reading must not hold the run.

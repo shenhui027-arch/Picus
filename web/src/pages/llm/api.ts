@@ -118,7 +118,7 @@ export function useChatModels() {
 }
 
 export function usePresets() {
-  return useQuery({ queryKey: [...llmKey, 'presets'], queryFn: () => api<Preset[]>('/llm/presets'), staleTime: Infinity });
+  return useQuery({ queryKey: [...llmKey, 'presets'], queryFn: async () => (await api<{ items: Preset[]; total: number }>('/llm/presets')).items, staleTime: Infinity });
 }
 
 /** Admin only: every provider with its models, and the defaults. */
@@ -130,7 +130,7 @@ export function useProviders() {
 export function useDiscover(providerId: number, enabled: boolean) {
   return useQuery({
     queryKey: ['llm-discover', providerId],
-    queryFn: () => api<{ items: Discovered[] }>(`/llm/providers/${providerId}/discover`, { method: 'POST', body: {} }),
+    queryFn: () => api<{ items: Discovered[]; total: number }>(`/llm/providers/${providerId}/discover`, { method: 'POST', body: {} }),
     enabled,
     retry: false,
     gcTime: 0,

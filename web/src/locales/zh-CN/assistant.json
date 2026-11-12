@@ -37,9 +37,7 @@
     "disclaimer": "由模型生成，结论需人确认"
   },
   "errors": {
-    "unreachable": "连不上服务器，请检查网络后重试",
-    "failed": "请求失败（{{status}}）",
-    "noStream": "服务器没有返回数据流",
+    "no_stream": "服务器没有返回数据流",
     "no_model": "还没有可用的模型",
     "too_many": "同时进行的回复太多，请等其中一个结束",
     "busy": "上一条回复还在生成中",
@@ -104,6 +102,7 @@
     "unknownWindow": "这个模型没有填上下文窗口",
     "noUsage": "该模型未提供用量",
     "notYet": "发送后显示用量",
+    "approx": "约 {{value}}",
     "truncated": "较早的对话没有带给模型，建议新开会话",
     "total": "会话累计",
     "input": "输入",

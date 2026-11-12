@@ -126,15 +126,44 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 	return newClient(kind, base, m.ModelID, key, m.Reasoning), m, nil
 }
 
-// Default returns the model chosen for purpose, or ErrNoModel when none is.
-func (s *Service) Default(ctx context.Context, purpose string) (Client, Model, error) {
-	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT model_id FROM llm_defaults WHERE purpose = $1`, purpose).Scan(&id)
+// Model returns the model with the given id as shown to people, whether usable or not; it opens no
+// key and builds no client. A missing model is ErrNoModel.
+func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
+	var m Model
+	err := s.pool.QueryRow(ctx,
+		`SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
+		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, Model{}, ErrNoModel
+		return Model{}, ErrNoModel
 	}
 	if err != nil {
-		return nil, Model{}, fmt.Errorf("read default model: %w", err)
+		return Model{}, fmt.Errorf("load model: %w", err)
+	}
+	return m, nil
+}
+
+// DefaultID returns the id of the model chosen for purpose. A purpose without a default, or whose
+// default model or its provider is disabled, is ErrNoModel. It opens no key.
+func (s *Service) DefaultID(ctx context.Context, purpose string) (int64, error) {
+	var id int64
+	err := s.pool.QueryRow(ctx,
+		`SELECT d.model_id FROM llm_defaults d
+		   JOIN llm_models m ON m.id = d.model_id JOIN llm_providers p ON p.id = m.provider_id
+		  WHERE d.purpose = $1 AND m.enabled AND p.enabled`, purpose).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrNoModel
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read default model: %w", err)
+	}
+	return id, nil
+}
+
+// Default returns the model chosen for purpose, or ErrNoModel when none is.
+func (s *Service) Default(ctx context.Context, purpose string) (Client, Model, error) {
+	id, err := s.DefaultID(ctx, purpose)
+	if err != nil {
+		return nil, Model{}, err
 	}
 	return s.Client(ctx, id)
 }
@@ -151,6 +180,33 @@ func (s *Service) HasDefault(ctx context.Context, db Querier, purpose string) (b
 		return false, fmt.Errorf("check default model: %w", err)
 	}
 	return ok, nil
+}
+
+// Backfill fills in the context window and reasoning of models that know neither (context_window = 0
+// AND reasoning = false, as the migration from one-model-per-provider left them) from the table of
+// known models. It is idempotent; call it once at startup.
+func (s *Service) Backfill(ctx context.Context) error {
+	rows, err := s.pool.Query(ctx, `SELECT id, model FROM llm_models WHERE context_window = 0 AND NOT reasoning`)
+	if err != nil {
+		return fmt.Errorf("backfill models: %w", err)
+	}
+	models, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Model, error) {
+		var m Model
+		err := row.Scan(&m.ID, &m.ModelID)
+		return m, err
+	})
+	if err != nil {
+		return fmt.Errorf("backfill models: %w", err)
+	}
+	for _, m := range models {
+		k := known(m.ModelID)
+		if k.contextWindow > 0 || k.reasoning {
+			if _, err := s.pool.Exec(ctx, `UPDATE llm_models SET context_window = $2, reasoning = $3 WHERE id = $1`, m.ID, k.contextWindow, k.reasoning); err != nil {
+				return fmt.Errorf("backfill models: %w", err)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) openKey(sealed []byte) (string, error) {

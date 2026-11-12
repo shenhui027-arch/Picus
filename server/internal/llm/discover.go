@@ -46,7 +46,7 @@ func listAnthropic(ctx context.Context, baseURL, key string) ([]listed, error) {
 		out = append(out, listed{Model: m.ID, ContextWindow: int(m.MaxInputTokens), Reasoning: m.Capabilities.Thinking.Supported})
 	}
 	if err := pager.Err(); err != nil {
-		return nil, anthropicFailure(ctx, err)
+		return nil, anthropicFailure(ctx, err, key)
 	}
 	return out, nil
 }
@@ -74,7 +74,7 @@ func listOpenAI(ctx context.Context, baseURL, key string) ([]listed, error) {
 		return nil, errTooLarge
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		return nil, &Error{Status: resp.StatusCode, Detail: providerMessage(string(raw))}
+		return nil, &Error{Status: resp.StatusCode, Detail: providerMessage(string(raw), key)}
 	}
 	var body struct {
 		Data []struct {

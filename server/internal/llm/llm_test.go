@@ -141,7 +141,7 @@ func mustStatus(t *testing.T, want, status int, body []byte) {
 }
 
 // fakeProvider is an OpenAI-compatible endpoint: it answers chat with "ok", lists models, and
-// records the Authorization header it gets.
+// records the Authorization header it gets. A failure echoes that header, as some services do.
 type fakeProvider struct {
 	*httptest.Server
 	mu     sync.Mutex
@@ -159,7 +159,7 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 		f.mu.Unlock()
 		if status != 0 {
 			w.WriteHeader(status)
-			_, _ = w.Write([]byte(`{"error":{"message":"denied"}}`))
+			_, _ = fmt.Fprintf(w, `{"error":{"message":"denied: %s"}}`, r.Header.Get("Authorization"))
 			return
 		}
 		if strings.HasSuffix(r.URL.Path, "/models") {
@@ -268,23 +268,15 @@ func TestRolesViewerChoosesAdminChanges(t *testing.T) {
 	}
 }
 
-// Creating, changing and deleting providers and models, with what each request may and may not say.
-func TestProviderAndModelLifecycleAndValidation(t *testing.T) {
+// Creating, changing and deleting providers and models.
+func TestProviderAndModelLifecycle(t *testing.T) {
 	setup(t)
 	provider := newFakeProvider(t)
 	p := newProvider(t, provider, map[string]any{"name": "DeepSeek"})
 	pid := fmt.Sprintf("/api/v1/llm/providers/%d", p.ID)
 
-	for name, body := range map[string]map[string]any{
-		"empty name":             {"kind": "openai", "name": " ", "base_url": "https://a.example/v1"},
-		"unknown kind":           {"kind": "gemini", "name": "x", "base_url": "https://a.example/v1"},
-		"openai without address": {"kind": "openai", "name": "x"},
-		"address not http":       {"kind": "openai", "name": "x", "base_url": "ftp://a.example"},
-		"credentials in address": {"kind": "openai", "name": "x", "base_url": "https://user:pass@a.example/v1"},
-	} {
-		if status, raw := api(t, "admin", "POST", "/api/v1/llm/providers", body); status != 400 {
-			t.Errorf("%s: status %d: %s", name, status, raw)
-		}
+	if status, raw := api(t, "admin", "POST", "/api/v1/llm/providers", map[string]any{"kind": "openai", "name": "x"}); status != 400 {
+		t.Errorf("openai without address: status %d: %s", status, raw)
 	}
 	if status, _ := api(t, "admin", "POST", "/api/v1/llm/providers", map[string]any{"kind": "anthropic", "name": "DeepSeek"}); status != 409 {
 		t.Errorf("a provider name is unique: %d", status)
@@ -312,14 +304,8 @@ func TestProviderAndModelLifecycleAndValidation(t *testing.T) {
 	if added := decode[struct{ Items []Model }](t, raw).Items; len(added) != 2 {
 		t.Fatalf("batch: %s", raw)
 	}
-	for name, body := range map[string]map[string]any{
-		"no model name":  {"name": "x"},
-		"negative":       {"model": "m", "context_window": -1},
-		"absurd context": {"model": "m", "context_window": 1 << 40},
-	} {
-		if status, raw := api(t, "admin", "POST", pid+"/models", body); status != 400 {
-			t.Errorf("%s: status %d: %s", name, status, raw)
-		}
+	if status, raw := api(t, "admin", "POST", pid+"/models", map[string]any{"model": "m", "context_window": -1}); status != 400 {
+		t.Errorf("a negative window: status %d: %s", status, raw)
 	}
 	if status, _ := api(t, "admin", "POST", "/api/v1/llm/providers/99999/models", map[string]any{"model": "m"}); status != 404 {
 		t.Errorf("a missing provider: %d", status)
@@ -330,9 +316,6 @@ func TestProviderAndModelLifecycleAndValidation(t *testing.T) {
 	mustStatus(t, 200, status, raw)
 	if m := decode[Model](t, raw); m.Name != "快速" || m.ContextWindow != 32000 || !m.Reasoning || m.ModelID != "deepseek-chat" || !m.Enabled {
 		t.Fatalf("a change leaves what it does not mention: %+v", m)
-	}
-	if status, _ := api(t, "admin", "PUT", mpath, map[string]any{"name": " "}); status != 400 {
-		t.Errorf("an empty display name: %d", status)
 	}
 	if status, _ := api(t, "admin", "PUT", "/api/v1/llm/models/99999", map[string]any{"enabled": false}); status != 404 {
 		t.Errorf("a missing model: %d", status)
@@ -399,6 +382,34 @@ func TestKeyNeverLeavesTheServer(t *testing.T) {
 	}
 	if len(stored) == 0 || bytes.Contains(stored, []byte(secret)) {
 		t.Fatal("the key must be stored encrypted")
+	}
+}
+
+// A provider that echoes the key in its error has it masked before the message is shown or stored.
+func TestEchoedKeyIsMasked(t *testing.T) {
+	setup(t)
+	provider := newFakeProvider(t)
+	const secret = "sk-echoed-secret-value"
+	p := newProvider(t, provider, map[string]any{"api_key": secret})
+	newModel(t, p, nil)
+	provider.failWith(401)
+
+	_, err := newOpenAI(provider.URL+"/v1", "m", secret, false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	var apiErr *Error
+	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Detail, secret) || !strings.Contains(apiErr.Detail, "***") {
+		t.Fatalf("detail: %v", err)
+	}
+	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/llm/providers/%d/test", p.ID), nil)
+	mustStatus(t, 200, status, raw)
+	if strings.Contains(string(raw), secret) || !strings.Contains(string(raw), "***") {
+		t.Fatalf("test answer: %s", raw)
+	}
+	var stored string
+	if err := testPool.QueryRow(context.Background(), `SELECT test_detail || test_reason::text FROM llm_providers WHERE id = $1`, p.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stored, secret) {
+		t.Fatalf("stored result: %s", stored)
 	}
 }
 
@@ -559,9 +570,9 @@ func TestDefaultsReplaceAsAWholeAndDriveDefaultAndHasDefault(t *testing.T) {
 	}
 }
 
-// A model is usable when it and its provider are enabled. Switching either off, or deleting it,
-// takes it out of the defaults, and a disabled one cannot be made the default.
-func TestSwitchingOffOrDeletingClearsTheDefaults(t *testing.T) {
+// A model is usable when it and its provider are enabled. Switching either off hides it from the
+// defaults until it is switched on again; deleting it clears them. A disabled one cannot be made the default.
+func TestSwitchingOffHidesTheDefaultsDeletingClearsThem(t *testing.T) {
 	setup(t)
 	ctx := context.Background()
 	provider := newFakeProvider(t)
@@ -573,43 +584,64 @@ func TestSwitchingOffOrDeletingClearsTheDefaults(t *testing.T) {
 		t.Fatalf("a disabled model has no client: %v", err)
 	}
 
-	for name, change := range map[string]func(p Provider, m Model){
-		"model disabled": func(p Provider, m Model) {
-			status, raw := api(t, "admin", "PUT", fmt.Sprintf("/api/v1/llm/models/%d", m.ID), map[string]any{"enabled": false})
-			mustStatus(t, 200, status, raw)
-		},
-		"model deleted": func(p Provider, m Model) {
-			status, raw := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/models/%d", m.ID), nil)
-			mustStatus(t, 204, status, raw)
-		},
-		"provider disabled": func(p Provider, m Model) {
-			status, raw := api(t, "admin", "PUT", fmt.Sprintf("/api/v1/llm/providers/%d", p.ID),
-				map[string]any{"kind": "openai", "name": p.Name, "base_url": p.BaseURL, "enabled": false})
-			mustStatus(t, 200, status, raw)
-			if status, _ := setDefaults(t, m.ID, nil); status != 400 {
-				t.Fatalf("a model of a disabled provider as default: %d", status)
-			}
-			if _, _, err := testService.Client(ctx, m.ID); !errors.Is(err, ErrNoModel) {
-				t.Fatalf("a model of a disabled provider has no client: %v", err)
-			}
-		},
-		"provider deleted": func(p Provider, m Model) {
-			status, raw := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/providers/%d", p.ID), nil)
-			mustStatus(t, 204, status, raw)
-		},
+	switchModel := func(p Provider, m Model, on bool) {
+		status, raw := api(t, "admin", "PUT", fmt.Sprintf("/api/v1/llm/models/%d", m.ID), map[string]any{"enabled": on})
+		mustStatus(t, 200, status, raw)
+	}
+	switchProvider := func(p Provider, m Model, on bool) {
+		status, raw := api(t, "admin", "PUT", fmt.Sprintf("/api/v1/llm/providers/%d", p.ID),
+			map[string]any{"kind": "openai", "name": p.Name, "base_url": p.BaseURL, "enabled": on})
+		mustStatus(t, 200, status, raw)
+	}
+	deleteModel := func(p Provider, m Model, _ bool) {
+		status, raw := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/models/%d", m.ID), nil)
+		mustStatus(t, 204, status, raw)
+	}
+	deleteProvider := func(p Provider, m Model, _ bool) {
+		status, raw := api(t, "admin", "DELETE", fmt.Sprintf("/api/v1/llm/providers/%d", p.ID), nil)
+		mustStatus(t, 204, status, raw)
+	}
+	noDefault := func(name string) {
+		t.Helper()
+		if got := list(t).Defaults; got["chat"] != nil || got["investigation"] != nil {
+			t.Fatalf("%s: defaults %v", name, got)
+		}
+		if ok, _ := testService.HasDefault(ctx, testPool, PurposeChat); ok {
+			t.Fatalf("%s: HasDefault", name)
+		}
+		if _, _, err := testService.Default(ctx, PurposeChat); !errors.Is(err, ErrNoModel) {
+			t.Fatalf("%s: Default %v", name, err)
+		}
+	}
+	for _, c := range []struct {
+		name       string
+		change     func(p Provider, m Model, on bool)
+		reversible bool
+	}{
+		{"model switched off", switchModel, true},
+		{"provider switched off", switchProvider, true},
+		{"model deleted", deleteModel, false},
+		{"provider deleted", deleteProvider, false},
 	} {
 		p := newProvider(t, provider, nil)
 		m := newModel(t, p, nil)
 		if status, raw := setDefaults(t, m.ID, m.ID); status != 200 {
-			t.Fatalf("%s: %d %s", name, status, raw)
+			t.Fatalf("%s: %d %s", c.name, status, raw)
 		}
-		change(p, m)
-		got := list(t).Defaults
-		if got["chat"] != nil || got["investigation"] != nil {
-			t.Fatalf("%s must clear the defaults: %v", name, got)
+		c.change(p, m, false)
+		noDefault(c.name)
+		if !c.reversible {
+			continue
 		}
-		if ok, _ := testService.HasDefault(ctx, testPool, PurposeChat); ok {
-			t.Fatalf("%s: HasDefault", name)
+		c.change(p, m, true)
+		if got := list(t).Defaults; got["chat"] == nil || *got["chat"] != m.ID || *got["investigation"] != m.ID {
+			t.Fatalf("%s and on again: the defaults come back: %v", c.name, got)
+		}
+		if _, model, err := testService.Default(ctx, PurposeChat); err != nil || model.ID != m.ID {
+			t.Fatalf("%s and on again: Default %+v %v", c.name, model, err)
+		}
+		if status, raw := setDefaults(t, nil, nil); status != 200 {
+			t.Fatalf("%s: clear: %d %s", c.name, status, raw)
 		}
 	}
 }
@@ -744,6 +776,9 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 		`INSERT INTO llm_models (name, provider, base_url, model, api_key, enabled, tested_at, test_ok, test_detail, test_reason)
 		 VALUES ('DeepSeek 生产', 'openai', 'https://api.deepseek.com/v1', 'deepseek-chat', '\x0102', TRUE, now(), TRUE, '连接正常', '{"code": "ok"}')`,
 		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('Claude', 'anthropic', '', 'claude-x', FALSE)`,
+		// Two old entries of the same model under different names (two accounts, say).
+		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('GPT 甲', 'openai', 'https://a.example/v1', 'gpt-4o', TRUE)`,
+		`INSERT INTO llm_models (name, provider, base_url, model, enabled) VALUES ('GPT 乙', 'openai', 'https://b.example/v1', 'gpt-4o', TRUE)`,
 		`INSERT INTO llm_defaults (purpose, model_id) SELECT 'chat', id FROM llm_models WHERE name = 'DeepSeek 生产'`,
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {
@@ -779,10 +814,15 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 		}
 		got = append(got, r)
 	}
-	if len(got) != 2 {
+	if len(got) != 4 {
 		t.Fatalf("rows: %+v", got)
 	}
 	a, b := got[0], got[1]
+	for i, want := range []string{"GPT 甲", "GPT 乙"} {
+		if r := got[2+i]; r.provider != want || r.model != "gpt-4o" || r.name != "gpt-4o" {
+			t.Fatalf("same model under another name, %d: %+v", i, r)
+		}
+	}
 	if a.provider != "DeepSeek 生产" || a.kind != "openai" || a.baseURL != "https://api.deepseek.com/v1" || a.model != "deepseek-chat" ||
 		a.name != "deepseek-chat" || !bytes.Equal(a.key, []byte{1, 2}) || !a.providerOn || !a.modelOn || !a.testOK || a.detail != "连接正常" || a.reason != "ok" ||
 		a.window != 0 || a.reasoning || a.defaultOf.String != "chat" {

@@ -1,21 +1,6 @@
-import i18n from '../../i18n';
-import { ApiError } from '../../lib/api';
+import { ApiError, apiError } from '../../lib/api';
 import { createSseParser } from './sse';
 import type { Reasoning, StreamEvent } from './types';
-
-/**
- * A send the server refused before the stream began; `code` is the server's machine-readable reason,
- * if any. Like any ApiError its message is the code's translation, the server's text otherwise.
- */
-export class SendError extends ApiError {
-  constructor(
-    status: number,
-    fallback: string,
-    readonly code: string,
-  ) {
-    super(status, fallback, code);
-  }
-}
 
 /** What a reply is generated with; the same for a new message and a retry. */
 export interface ReplyOptions {
@@ -37,11 +22,10 @@ export const replyCodes = {
 
 /**
  * Posts to a reply endpoint and feeds the answering stream to `onEvent`. Resolves with whether the
- * final `done` event arrived; rejects with the abort error when `signal` fires, or with a SendError
+ * final `done` event arrived; rejects with the abort error when `signal` fires, or with an ApiError
  * when the server refuses before streaming.
  */
 async function streamReply(path: string, body: object, signal: AbortSignal, onEvent: (event: StreamEvent) => void): Promise<boolean> {
-  const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, { ns: 'assistant', ...options });
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
@@ -53,16 +37,12 @@ async function streamReply(path: string, body: object, signal: AbortSignal, onEv
     });
   } catch (error) {
     if (signal.aborted) throw error;
-    throw new SendError(0, t('errors.unreachable'), '');
+    throw new ApiError(0, '', 'network.unreachable');
   }
   if (!response.ok) {
-    const payload: unknown = await response.json().catch(() => null);
-    const record = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {};
-    const code = typeof record.code === 'string' ? record.code : '';
-    const fallback = typeof record.error === 'string' ? record.error : t('errors.failed', { status: response.status });
-    throw new SendError(response.status, fallback, code);
+    throw apiError(response.status, await response.json().catch(() => null));
   }
-  if (!response.body) throw new SendError(0, t('errors.noStream'), '');
+  if (!response.body) throw new ApiError(0, '', 'assistant.no_stream');
 
   let done = false;
   const parser = createSseParser(({ event, data }) => {

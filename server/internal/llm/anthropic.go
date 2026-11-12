@@ -14,13 +14,14 @@ import (
 type anthropicClient struct {
 	client    anthropic.Client
 	model     string
+	key       string
 	reasoning bool // the model takes a thinking effort
 	timeout   time.Duration
 }
 
 // newAnthropic talks to the Anthropic Messages API, at baseURL when given (a proxy or a compatible gateway).
 func newAnthropic(baseURL, model, key string, reasoning bool) *anthropicClient {
-	return &anthropicClient{client: anthropicSDK(baseURL, key), model: model, reasoning: reasoning, timeout: callTimeout}
+	return &anthropicClient{client: anthropicSDK(baseURL, key), model: model, key: key, reasoning: reasoning, timeout: callTimeout}
 }
 
 func anthropicSDK(baseURL, key string) anthropic.Client {
@@ -78,11 +79,12 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 	defer stream.Close()
 
 	var (
-		text    strings.Builder
-		blocks  = map[int64]*pendingCall{}
-		order   []int64
-		resp    Response
-		stopped bool
+		text          strings.Builder
+		blocks        = map[int64]*pendingCall{}
+		order         []int64
+		resp          Response
+		stopped       bool
+		responseBytes int
 	)
 	for stream.Next() {
 		event := stream.Current()
@@ -93,6 +95,13 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			resp.Usage.OutputTokens = int(u.OutputTokens)
 		case "content_block_start":
 			if event.ContentBlock.Type == "tool_use" {
+				if len(order) >= maxToolCallsPerResponse {
+					return Response{}, errTooLarge
+				}
+				responseBytes += len(event.ContentBlock.Name)
+				if responseBytes > maxResponseBytes {
+					return Response{}, errTooLarge
+				}
 				blocks[event.Index] = &pendingCall{id: event.ContentBlock.ID, name: event.ContentBlock.Name}
 				order = append(order, event.Index)
 			}
@@ -100,8 +109,9 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			switch event.Delta.Type {
 			case "text_delta":
 				if event.Delta.Text != "" {
+					responseBytes += len(event.Delta.Text)
 					text.WriteString(event.Delta.Text)
-					if text.Len() > maxAnswerBytes {
+					if text.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
 						return Response{}, errTooLarge
 					}
 					if onText != nil {
@@ -110,8 +120,9 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 				}
 			case "input_json_delta":
 				if b := blocks[event.Index]; b != nil {
+					responseBytes += len(event.Delta.PartialJSON)
 					b.args.WriteString(event.Delta.PartialJSON)
-					if b.args.Len() > maxArgumentBytes {
+					if b.args.Len() > maxArgumentBytes || responseBytes > maxResponseBytes {
 						return Response{}, errTooLarge
 					}
 				}
@@ -128,7 +139,7 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 		}
 	}
 	if err := stream.Err(); err != nil {
-		return Response{}, anthropicFailure(ctx, err)
+		return Response{}, anthropicFailure(ctx, err, c.key)
 	}
 	if err := ctx.Err(); err != nil {
 		return Response{}, err
@@ -167,7 +178,7 @@ func (c *anthropicClient) think(params *anthropic.MessageNewParams, req Request)
 }
 
 // anthropicFailure prefers the error of the context (cancelled, timed out) over the transport error it caused.
-func anthropicFailure(ctx context.Context, err error) error {
+func anthropicFailure(ctx context.Context, err error, key string) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}
@@ -177,7 +188,7 @@ func anthropicFailure(ctx context.Context, err error) error {
 	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
-		return apiError(apiErr.StatusCode, apiErr.RawJSON(), err)
+		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, err)
 	}
 	return err
 }

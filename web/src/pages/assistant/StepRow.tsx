@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
-import { MarkdownView } from '../knowledge/MarkdownView';
+import { MarkdownBlocks } from './MarkdownBlocks';
 import type { Step } from './types';
 
 /** Fetches one step in full: only called for a step opened without its result. */
@@ -142,7 +142,7 @@ const noSteps: Step[] = [];
 const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: string; quiet: boolean; writing: boolean }) {
   return (
     <div className={`${quiet ? 'text-muted' : ''} ${writing ? 'chat-caret' : ''}`}>
-      <MarkdownView body={text} />
+      <MarkdownBlocks body={text} />
     </div>
   );
 });

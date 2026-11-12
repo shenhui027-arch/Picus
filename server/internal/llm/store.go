@@ -89,9 +89,13 @@ func (s *Service) enabledProviders(ctx context.Context) (map[int64]bool, error) 
 	return out, nil
 }
 
-// defaults returns the default model id per purpose; a purpose without one maps to nil.
+// defaults returns the usable default model id per purpose; a purpose without one maps to nil.
+// Disabled models or providers keep their defaults in llm_defaults, but only count when both are enabled.
 func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
-	rows, err := s.pool.Query(ctx, `SELECT purpose, model_id FROM llm_defaults`)
+	rows, err := s.pool.Query(ctx,
+		`SELECT d.purpose, d.model_id FROM llm_defaults d
+		   JOIN llm_models m ON m.id = d.model_id JOIN llm_providers p ON p.id = m.provider_id
+		  WHERE m.enabled AND p.enabled`)
 	if err != nil {
 		return nil, fmt.Errorf("list defaults: %w", err)
 	}
@@ -175,12 +179,6 @@ func (s *Service) updateProvider(ctx context.Context, actor string, id int64, in
 	if err != nil {
 		return nameTaken(err)
 	}
-	if in.Enabled != nil && !*in.Enabled {
-		// Nothing of a disabled provider can stay the default.
-		if _, err := tx.Exec(ctx, `DELETE FROM llm_defaults WHERE model_id IN (SELECT id FROM llm_models WHERE provider_id = $1)`, id); err != nil {
-			return err
-		}
-	}
 	if err := auth.AuditIn(ctx, tx, actor, "llm.provider.update", providerTarget(id)); err != nil {
 		return err
 	}
@@ -253,12 +251,6 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, p mod
 	}
 	if tag.RowsAffected() == 0 {
 		return errNotFound
-	}
-	if p.Enabled != nil && !*p.Enabled {
-		// A disabled model cannot stay the default.
-		if _, err := tx.Exec(ctx, `DELETE FROM llm_defaults WHERE model_id = $1`, id); err != nil {
-			return err
-		}
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "llm.model.update", modelTarget(id)); err != nil {
 		return err

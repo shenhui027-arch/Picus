@@ -329,17 +329,15 @@ func (r *run) loop(l *loop) outcome {
 			}
 			var reply llm.Message
 			var final json.RawMessage
+			var done *result
 			var stop *outcome
-			ran := false
 			switch {
 			case l.final != nil && call.Name == l.final.Name:
 				reply, final = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
 			default:
-				before := len(r.steps)
-				reply, stop = r.callTool(l, call)
-				ran = len(r.steps) > before
+				reply, done, stop = r.callTool(l, call)
 			}
 			if final != nil {
 				return outcome{status: StatusCompleted, text: lastText, final: final}
@@ -351,15 +349,10 @@ func (r *run) loop(l *loop) outcome {
 				return *stop
 			}
 			l.messages = append(l.messages, reply)
-			// A tool that was carried out is the last step recorded; its result, failed or not (a
-			// failure can be as long as a result), may be compressed later.
-			if ran {
-				last := r.steps[len(r.steps)-1]
-				summary := last.Summary
-				if last.Status != StepOK {
-					summary = "调用失败：" + last.Error
-				}
-				l.results = append(l.results, result{message: len(l.messages) - 1, ref: last.Ref, summary: summary})
+			// Only an executed tool's result is registered for later compression, failed or not.
+			if done != nil {
+				done.message = len(l.messages) - 1
+				l.results = append(l.results, *done)
 			}
 		}
 	}
@@ -476,26 +469,28 @@ func humanDuration(d time.Duration) string {
 	return fmt.Sprintf("%d 毫秒", d.Milliseconds())
 }
 
-// callTool carries out one call of a run tool. stop is set when the run has to end.
-func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
-	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+// callTool carries out one call of a run tool. done carries the executed step's ref and summary
+// for compression; refused calls and a failed begin leave it nil. The caller sets its message index.
+// stop is set when the run has to end.
+func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
+	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) {
 		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("没有名为 %s 的工具。只能使用本次提供的工具。", call.Name), true
-		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
 	}
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
 		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
-		return reply, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
 	}
 	if r.toolCalls >= r.limits.MaxToolCalls {
 		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
-		return reply, nil
+		return reply, nil, nil
 	}
 
 	r.refs++
@@ -503,14 +498,13 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	idx, err := r.begin(Step{Kind: StepTool, Name: call.Name, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
 	if err != nil {
 		out := r.storeFailed(err)
-		return reply, &out
+		return reply, nil, &out
 	}
 	started := time.Now()
 	res, runErr, timedOut := r.execute(tool, args)
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
 
-	var stop *outcome
 	var userErr *UserError
 	switch {
 	case r.callerCtx.Err() != nil:
@@ -542,11 +536,15 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		reply.Text = formatResult(msgToolResult, step.Ref, call.Name, content, cut, len(res.Content))
 	}
 	step.Result = reply.Text
+	done = &result{ref: step.Ref, summary: step.Summary}
+	if step.Status != StepOK {
+		done.summary = "调用失败：" + step.Error
+	}
 	if err := r.end(idx, true); err != nil && stop == nil {
 		out := r.storeFailed(err)
 		stop = &out
 	}
-	return reply, stop
+	return reply, done, stop
 }
 
 // formatResult is the tool result as the model reads it: the handle to cite, a reminder that it is

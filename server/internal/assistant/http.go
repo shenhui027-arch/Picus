@@ -156,14 +156,20 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 
 // conversationUsage is the usage of a conversation against the window of the model it uses now
 // (its own, or the default for chat), with whether its latest reply had to leave turns out.
+// The window is read without opening a key; a model lookup error leaves it unknown (0).
 func (m *Module) conversationUsage(ctx context.Context, c Conversation) (usage, error) {
 	window := 0
-	_, model, err := m.pickModel(ctx, c.ModelID)
-	switch {
-	case err == nil:
-		window = model.ContextWindow
-	case !errors.Is(err, llm.ErrNoModel):
-		return usage{}, err
+	var id int64
+	var err error
+	if c.ModelID != nil {
+		id = *c.ModelID
+	} else {
+		id, err = m.models.DefaultID(ctx, llm.PurposeChat)
+	}
+	if err == nil {
+		if model, err := m.models.Model(ctx, id); err == nil {
+			window = model.ContextWindow
+		}
 	}
 	var truncated bool
 	err = m.pool.QueryRow(ctx, `SELECT COALESCE((SELECT truncated_history FROM assistant_messages
