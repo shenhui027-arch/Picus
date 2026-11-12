@@ -1,0 +1,94 @@
+/*
+ * React Flow ships a light stylesheet and draws edges, the minimap and the dot grid itself, outside
+ * the reach of Tailwind classes. This file maps those parts onto the console's tokens, and holds the
+ * edge line styles (dash patterns and highlight states), which are SVG strokes set by class name.
+ */
+
+.picus-topo .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--color-panel-2);
+  --xy-minimap-background-color: var(--color-panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--color-line-strong);
+  --xy-attribution-background-color: transparent;
+  /* The Shift-drag selection box. */
+  --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  --xy-selection-border: 1px dashed var(--color-accent-fg);
+  font-family: var(--font-sans);
+}
+
+.picus-topo .react-flow__attribution a {
+  color: var(--color-dim);
+}
+
+.picus-topo .react-flow__minimap {
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.picus-topo .react-flow__node {
+  cursor: default;
+}
+
+/* React Flow frames a box selection in a rectangle meant for dragging the nodes together; selection
+   here is only for looking (nodes cannot be moved), and the frame would swallow clicks on them. */
+.picus-topo .react-flow__nodesselection {
+  display: none;
+}
+
+.picus-topo .topo-handle {
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  pointer-events: none;
+}
+
+/* Edges. */
+.picus-topo .react-flow__edge.topo-edge .react-flow__edge-path {
+  stroke: var(--color-topo-edge);
+  stroke-width: 1.5;
+  transition: opacity 0.15s, stroke 0.15s;
+}
+
+.picus-topo .react-flow__edge.topo-deploy .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
+
+.picus-topo .react-flow__edge.topo-link .react-flow__edge-path {
+  stroke-dasharray: 2 4;
+}
+
+/* An expired relation: grey, sparse dashes and faded, whatever its kind. */
+.picus-topo .react-flow__edge.topo-stale .react-flow__edge-path {
+  stroke: var(--color-dim);
+  stroke-dasharray: 1 7;
+  opacity: 0.45;
+}
+
+.picus-topo .react-flow__edge.topo-impact .react-flow__edge-path {
+  stroke: var(--color-warn);
+  stroke-width: 2;
+  opacity: 1;
+}
+
+.picus-topo .react-flow__edge.topo-fault .react-flow__edge-path {
+  stroke: var(--color-bad);
+  stroke-width: 3;
+  opacity: 1;
+}
+
+.picus-topo .react-flow__edge.topo-dim {
+  opacity: 0.12;
+}
+
+/* Minimap nodes, one fill per layer. */
+.picus-topo .react-flow__minimap-node.topo-mm-application { fill: var(--color-topo-app-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-service { fill: var(--color-topo-svc-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-middleware { fill: var(--color-topo-mw-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-device { fill: var(--color-topo-dev-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-topo-net-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-label { fill: transparent; }
