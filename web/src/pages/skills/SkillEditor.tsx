@@ -1,13 +1,12 @@
 import { Plus, X } from 'lucide-react';
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
-import { Drawer } from '../../ui/Drawer';
+import { Button, Drawer, EmptyState, Field, Input, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, Tooltip } from '../../ui';
 import { useAssistantTools } from '../assistant/api';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { Confirm } from '../mcp/parts';
 import { lengthOf, limits, useSaveSkill, useSkill, type Skill, type SkillInput } from './api';
-import { useCanOperate } from './parts';
+import { useIsAdmin } from './parts';
 
 /** Picks tool names from the platform's tools as toggles, and accepts typed ones the list does not have. */
 function ToolPicker({ value, onChange }: { value: string[]; onChange: (tools: string[]) => void }) {
@@ -147,7 +146,7 @@ export function SkillEditor({ id, open, categories, onClose, onSaved }: {
 }) {
   const { t } = useTranslation('skills', { keyPrefix: 'editor' });
   const { t: tc } = useTranslation('skills');
-  const canOperate = useCanOperate();
+  const isAdmin = useIsAdmin();
   const existing = useSkill(id);
   const formID = useId();
   const [dirty, setDirty] = useState(false);
@@ -155,9 +154,9 @@ export function SkillEditor({ id, open, categories, onClose, onSaved }: {
   const [state, setState] = useState({ pending: false, tooLong: false, error: '' });
 
   const close = () => (dirty ? setAsking(true) : onClose());
-  const ready = canOperate && (id === undefined || (existing.data && !existing.data.builtin));
+  const ready = isAdmin && (id === undefined || (existing.data && !existing.data.builtin));
   let notice: ReactNode = null;
-  if (!canOperate) notice = <EmptyState title={t('noPermissionTitle')}>{t('noPermissionBody')}</EmptyState>;
+  if (!isAdmin) notice = <EmptyState title={t('noPermissionTitle')}>{t('noPermissionBody')}</EmptyState>;
   else if (id !== undefined && existing.isPending) notice = null;
   else if (id !== undefined && existing.isError) notice = <EmptyState tone="bad" title={tc('list.loadFailed')} action={<Button size="sm" onClick={() => void existing.refetch()}>{tc('retry')}</Button>}>{existing.error.message}</EmptyState>;
   else if (existing.data?.builtin) notice = <EmptyState title={t('builtinLockedTitle')}>{t('builtinLockedBody')}</EmptyState>;

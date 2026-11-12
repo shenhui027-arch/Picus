@@ -4,13 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatRecent } from '../../lib/format';
-import { Button, EmptyState, Switch } from '../../ui';
-import { Drawer } from '../../ui/Drawer';
+import { Button, Drawer, EmptyState, Switch } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { MarkdownView } from '../knowledge/MarkdownView';
 import { Confirm, IconButton } from '../mcp/parts';
 import { downloadExport, useSkill, useSkillAction, type Skill } from './api';
-import { SourceTag, StateText, ToolTags, useCanOperate } from './parts';
+import { SourceTag, StateText, ToolTags, useIsAdmin } from './parts';
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -57,12 +56,12 @@ function Actions({ skill, onError }: { skill: Skill; onError: (message: string) 
   );
 }
 
-/** One skill in full: what it is for, its suggested tools, its body, and (for operators) what can be done with it. */
+/** One skill in full: what it is for, its suggested tools, its body, and (for admins) what can be done with it. */
 export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; onClose: () => void }) {
   const { t } = useTranslation('skills', { keyPrefix: 'drawer' });
   const { t: tc } = useTranslation('skills');
   const skill = useSkill(id);
-  const canOperate = useCanOperate();
+  const isAdmin = useIsAdmin();
   const timezone = useTimezone();
   const data = skill.data;
   const toggle = useSkillAction(data?.id ?? 0);
@@ -77,7 +76,7 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
       meta={data && (
         <span className="flex items-center gap-3 text-xs">
           <SourceTag builtin={data.builtin} />
-          {canOperate ? (
+          {isAdmin ? (
             <label className="inline-flex items-center gap-2">
               <Switch checked={enabled} aria-label={t('enableNamed', { name: data.name })} onCheckedChange={next => { if (!toggle.isPending) toggle.mutate(next ? 'enable' : 'disable'); }} />
               <span className={`motion-fast transition-colors ${enabled ? 'text-ok' : 'text-dim'}`}>{enabled ? tc('state.enabled') : tc('state.disabled')}</span>
@@ -85,7 +84,7 @@ export function SkillDrawer({ id, open, onClose }: { id: string; open: boolean; 
           ) : <StateText skill={data} />}
         </span>
       )}
-      actions={data && canOperate && <Actions skill={data} onError={setActionError} />}
+      actions={data && isAdmin && <Actions skill={data} onError={setActionError} />}
     >
       {skill.isPending && (
         <div aria-hidden className="flex flex-col gap-3 px-6 py-5">

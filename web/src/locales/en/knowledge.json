@@ -1,0 +1,158 @@
+{
+  "docs": {
+    "title": "Doc search",
+    "import": "Import documents",
+    "search": {
+      "label": "Keywords",
+      "placeholder": "Search documents",
+      "tip": "Separate keywords with spaces to match documents containing all of them. You can search words in any language, or identifiers such as max_connections."
+    },
+    "resultCount_one": "{{count, number}} result · {{ms, number}} ms",
+    "resultCount_other": "{{count, number}} results · {{ms, number}} ms",
+    "all": "All",
+    "semantic": {
+      "label": "Also find similar content by meaning",
+      "unavailable": "No embedding model is configured, so only keyword search is used"
+    },
+    "matchAny": "No document contains all the keywords. Showing documents that match some of them.",
+    "ignoredKeywords": "Too many keywords. Only the first {{limit}} were used; {{ignored}} more were ignored.",
+    "empty": {
+      "none": "No documents yet",
+      "noneNoAccess": "No documents yet. Ask an operator to import some.",
+      "start": "Enter keywords to start searching",
+      "noResults": "No documents contain \"{{q}}\"",
+      "clearType": "Clear type filter",
+      "pickOne": "Select a result to preview it here"
+    },
+    "results": "Search results",
+    "loadMore": "Show {{count, number}} more",
+    "preview": "Document preview",
+    "moreHits_one": "{{count}} more match in this document",
+    "moreHits_other": "{{count}} more matches in this document"
+  },
+  "list": {
+    "title": "Knowledge base",
+    "toSearch": "Go to doc search",
+    "stats": {
+      "documents": "Documents",
+      "addedThisWeek": "{{count, number}} added this week",
+      "chunks": "Sections",
+      "needsReview": "Needs review",
+      "needsReviewTip": "Documents not updated in over 180 days are marked as needing review.",
+      "lastImported": "Last import"
+    },
+    "tabsLabel": "Knowledge types",
+    "filter": {
+      "type": "Type",
+      "all": "All",
+      "text": "Filter by title, path or owner",
+      "textPlaceholder": "Title, path or owner"
+    },
+    "listLabel": "Documents",
+    "columns": {
+      "title": "Title",
+      "type": "Type",
+      "source": "Source",
+      "owner": "Owner",
+      "updated": "Updated",
+      "status": "Status",
+      "actions": "Actions"
+    },
+    "status": {
+      "needsReview": "Needs review",
+      "indexed": "Indexed"
+    },
+    "empty": {
+      "filtered": "No documents match. Try another keyword or type.",
+      "none": "No documents yet",
+      "noneNoAccess": "No documents yet. Ask an operator to import some."
+    },
+    "delete": "Delete",
+    "deleteNamed": "Delete {{title}}",
+    "sourceImported": "Imported"
+  },
+  "document": {
+    "notFound": "This document doesn't exist. It may have been deleted.",
+    "backToList": "Back to knowledge base",
+    "downloadOriginal": "Download original",
+    "openFull": "Open full text",
+    "delete": "Delete",
+    "owner": "Owner {{owner}}",
+    "importedBy": "Imported by {{user}} on {{time}}"
+  },
+  "updatedOn": "Updated {{date}}",
+  "retry": "Retry",
+  "type": {
+    "sop": "SOP",
+    "runbook": "Runbook",
+    "case": "Case",
+    "manual": "Manual"
+  },
+  "image": "Image: {{name}}",
+  "import": {
+    "title": "Import documents",
+    "dropHint": "Drop files here, or",
+    "choose": "Choose files",
+    "chooseLabel": "Choose files to import",
+    "formats": "Markdown, plain text, Word (.docx) and PDF",
+    "selectedFiles": "Selected files",
+    "removeFile": "Remove {{name}}",
+    "type": "Type",
+    "typeAuto": "Detect from file",
+    "typeTip": "A type set at the top of the file itself takes precedence.",
+    "owner": "Owner (optional)",
+    "overwrite": "Documents with the same path are replaced by this import, including ones imported by others.",
+    "summary": "{{imported}} imported, {{failed}} failed",
+    "updated": "Updated",
+    "imported": "Imported",
+    "chunks_one": "{{count}} section",
+    "chunks_other": "{{count}} sections",
+    "failed": "Import failed",
+    "importing_one": "Importing {{count}} file",
+    "importing_other": "Importing {{count}} files",
+    "cancel": "Cancel",
+    "done": "Done",
+    "retry": "Retry",
+    "submit": "Import",
+    "submitCount_one": "Import {{count}} file",
+    "submitCount_other": "Import {{count}} files"
+  },
+  "delete": {
+    "title": "Delete \"{{title}}\"?",
+    "consequence": "The document will no longer appear in search, and the original file is deleted too. This can't be undone.",
+    "cancel": "Cancel",
+    "confirm": "Delete",
+    "deleting": "Deleting"
+  },
+  "errors": {
+    "cross_site_refused": "The request came from a different site and was refused. Upload from the console instead.",
+    "upload_too_large": "The upload is over 200 MiB. Import in smaller batches.",
+    "not_multipart": "Upload files as multipart/form-data",
+    "no_files": "Choose files to import",
+    "too_many_files": "Too many files in one import. Import in smaller batches.",
+    "paths_mismatch": "The number of paths must match the number of files, or omit paths",
+    "invalid_text": "Owner and source must be UTF-8 text without control characters, within the length limit",
+    "invalid_type": "Unknown document type. Use one of: sop, runbook, case, manual.",
+    "invalid_type_filter": "The type filter must be one of: sop, runbook, case, manual",
+    "document_not_found": "Document not found",
+    "query_required": "Enter keywords to search",
+    "invalid_page": "page must be an integer starting at 1",
+    "invalid_page_size": "page_size must be a positive integer",
+    "file_too_large": "The file is over 20 MiB. Split it and import again.",
+    "read_failed": "Couldn't read the uploaded file. Try again.",
+    "name_encoding": "The file name's encoding isn't recognized. Rename it using UTF-8 or plain English letters and digits, then import again.",
+    "name_control_chars": "The file name contains control characters. Rename it and import again.",
+    "name_empty": "The file name is empty. Give the file a name and import again.",
+    "path_too_long": "The file path is too long. Shorten it and import again.",
+    "file_empty": "The file is empty",
+    "legacy_doc": "The old Word format (.doc) isn't supported. Save it as .docx in Word and import again.",
+    "no_extension": "The file has no extension, so its type can't be determined. Supported: Markdown, plain text, Word (.docx) and PDF.",
+    "unsupported_type": "Unsupported file type. Supported: Markdown, plain text, Word (.docx) and PDF.",
+    "unknown_encoding": "The file's encoding isn't recognized. Convert it to UTF-8 and import again.",
+    "invalid_updated": "The updated value in the front matter isn't a valid date. Use YYYY-MM-DD.",
+    "no_text_pdf": "No text could be extracted from this PDF. It may be a scan; import a PDF with a text layer.",
+    "no_text": "The file has no searchable text",
+    "parse_failed": "Couldn't parse the file. Make sure it isn't corrupted.",
+    "save_failed": "Couldn't save the document because of a server error. Try again later."
+  }
+}

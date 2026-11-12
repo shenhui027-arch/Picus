@@ -32,8 +32,8 @@ func TestOwnStatus(t *testing.T) {
 	}
 	for _, tc := range cases {
 		status, reason := ownStatus(tc.rps, tc.errRate, tc.p99)
-		if status != tc.status || reason != tc.reason {
-			t.Errorf("%s: got %s %q, want %s %q", tc.name, status, reason, tc.status, tc.reason)
+		if status != tc.status || reason.text != tc.reason {
+			t.Errorf("%s: got %s %q, want %s %q", tc.name, status, reason.text, tc.status, tc.reason)
 		}
 	}
 }
@@ -81,14 +81,14 @@ func TestTraceStaleness(t *testing.T) {
 
 func TestWithDownstream(t *testing.T) {
 	down := []dependency{{Name: "b-api", Status: "down"}, {Name: "a-api", Status: "down"}, {Name: "c", Status: "degraded"}}
-	if s, r := withDownstream("ok", "", down); s != "degraded" || r != "下游 b-api、a-api 故障" {
-		t.Errorf("ok with down callee: %s %q", s, r)
+	if s, r := withDownstream("ok", cause{}, down); s != "degraded" || r.text != "下游 b-api、a-api 故障" || r.code != "downstream_down" {
+		t.Errorf("ok with down callee: %s %+v", s, r)
 	}
-	if s, r := withDownstream("ok", "", []dependency{{Name: "x", Status: "degraded"}, {Name: "y", Status: "ok"}, {Name: "z", Status: "unknown"}, {Name: "w", Status: "idle"}}); s != "ok" || r != "" {
-		t.Errorf("callees that are not down must not degrade: %s %q", s, r)
+	if s, r := withDownstream("ok", cause{}, []dependency{{Name: "x", Status: "degraded"}, {Name: "y", Status: "ok"}, {Name: "z", Status: "unknown"}, {Name: "w", Status: "idle"}}); s != "ok" || r.text != "" {
+		t.Errorf("callees that are not down must not degrade: %s %+v", s, r)
 	}
 	for _, status := range []string{"idle", "down", "degraded", "unknown"} {
-		if s, _ := withDownstream(status, "own", down); s != status {
+		if s, _ := withDownstream(status, cause{text: "own"}, down); s != status {
 			t.Errorf("%s must keep its own verdict, got %s", status, s)
 		}
 	}

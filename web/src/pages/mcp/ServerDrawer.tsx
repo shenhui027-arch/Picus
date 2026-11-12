@@ -2,33 +2,17 @@ import { ChevronRight, Pencil, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatRecent } from '../../lib/format';
-import { Badge, Button, EmptyState, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
-import { Drawer } from '../../ui/Drawer';
+import { Badge, Button, Drawer, EmptyState, Switch, Table, TBody, Td, Th, THead, Tabs, TabsList, TabsTrigger, Tooltip, Tr } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useServerTools, useUpdateTool, type McpServer, type McpTool, type ToolKind } from './api';
 import { Confirm, CopyButton, Expand, IconButton, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
 import { addressOf, type ServerActions } from './server';
-import { labelOf, paramsOf, sentencesOf, summaryOf } from './text';
+import { paramsOf, summaryOf } from './text';
 
-/**
- * The description after its first sentence (the row already shows that one), as short paragraphs, one per
- * sentence; a sentence that opens with a short heading shows it as one.
- */
+/** The description as the tool wrote it, line breaks kept. */
 function Description({ text }: { text: string }) {
-  const sentences = sentencesOf(text).slice(1);
-  if (sentences.length === 0) return null;
-  return (
-    <div className="flex max-w-[62ch] flex-col gap-2 text-[13px] leading-[22px] text-muted">
-      {sentences.map((sentence, index) => {
-        const labelled = labelOf(sentence);
-        return labelled ? (
-          <p key={index}><span className="mr-1.5 font-medium text-fg">{labelled.label}</span>{labelled.rest}</p>
-        ) : (
-          <p key={index}>{sentence}</p>
-        );
-      })}
-    </div>
-  );
+  if (!text.trim()) return null;
+  return <p className="m-0 max-w-[62ch] whitespace-pre-line text-[13px] leading-[22px] text-muted">{text.trim()}</p>;
 }
 
 function Params({ schema }: { schema: unknown }) {
@@ -171,7 +155,7 @@ function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
     <section aria-label={t('title')} className="flex flex-col">
       <div className="flex flex-wrap items-center gap-2 px-5 pb-2.5 pt-4">
         <h3 className="text-[13px] font-semibold">{t('title')}</h3>
-        <span className="text-xs tabular-nums text-dim">{tools.data ? tools.data.total : server.tool_count}</span>
+        <span className="text-xs tabular-nums text-dim">{tools.data ? tc('toolsEnabled', { enabled: items.filter(tool => tool.enabled).length, count: tools.data.total }) : server.tool_count}</span>
         {writeCount > 0 && <WriteCount count={writeCount} />}
         {filterable && (
           <div className="ml-auto flex items-center gap-2">
@@ -188,7 +172,7 @@ function Tools({ server, admin }: { server: McpServer; admin: boolean }) {
       </div>
       {tools.isPending && <SkeletonRows rows={4} className="border-t border-panel-2" />}
       {tools.isError && <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void tools.refetch()}>{tc('retry')}</Button>}>{tools.error.message}</EmptyState>}
-      {tools.data && items.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{admin ? t('emptyAdmin') : t('emptyViewer')}</p>}
+      {tools.data && items.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{t('emptyAdmin')}</p>}
       {items.length > 0 && shown.length === 0 && <p className="border-t border-panel-2 px-5 py-4 text-[13px] text-muted">{t('noMatch')}</p>}
       {shown.length > 0 && (
         <ul className="m-0 list-none border-b border-panel-2 p-0">

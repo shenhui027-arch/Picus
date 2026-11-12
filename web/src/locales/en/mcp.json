@@ -19,7 +19,6 @@
     "label": "MCP servers",
     "failed": "Couldn't load MCP servers",
     "emptyTitle": "No MCP servers connected yet",
-    "emptyViewer": "Ask an admin to add one.",
     "noMatch": "No matching servers",
     "columns": {
       "service": "Server",
@@ -80,7 +79,6 @@
     "searchPlaceholder": "Search tools",
     "onlyWrite": "Write tools only",
     "emptyAdmin": "No tools found yet.",
-    "emptyViewer": "No tools found yet. Ask an admin to test the connection.",
     "noMatch": "No matching tools"
   },
   "tool": {
@@ -95,7 +93,7 @@
       "default": "Default"
     },
     "enable": "Enable tool {{name}}",
-    "writeBlocked": "Write tools can't be called yet",
+    "writeBlocked": "Needs approval, not available yet. Once you're sure it changes nothing, mark it read-only in the expanded area, then enable it.",
     "details": "Details of {{name}}",
     "params": {
       "title": "Parameters",
@@ -176,5 +174,17 @@
     "neverUsed": "Never used",
     "removeNamed": "Delete access token {{name}}",
     "removeText": "Clients using it stop working immediately."
+  },
+  "adminOnly": "Only admins can view the MCP configuration",
+  "toolsEnabled": "{{enabled}} of {{count}} enabled",
+  "omitted_other": "{{count}} tools are not offered to the model because they exceed the tool-definition budget",
+  "omitted_one": "{{count}} tool is not offered to the model because it exceeds the tool-definition budget",
+  "errors": {
+    "not_found": "Not found",
+    "stdio_disabled": "Local processes are off by default: enabling them lets admins run any command in the platform container. If you need them, set PICUS_MCP_ALLOW_STDIO=true in the deployment config and restart.",
+    "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
+    "server_disabled": "This server is disabled. Enable it before connecting.",
+    "write_not_callable": "Tools marked as write can be enabled once approvals are available",
+    "unauthorized": "Missing or invalid access token"
   }
 }

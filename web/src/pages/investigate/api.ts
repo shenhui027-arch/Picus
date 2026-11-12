@@ -71,7 +71,16 @@ export interface InvestigationSettings {
   enabled: boolean;
   severities: string[];
   max_concurrent: number;
+  /** Whether an unattended investigation may call the external MCP tools an admin connected. */
+  use_mcp: boolean;
+  /** At most this many automatic investigations start per hour (1 to 100). */
+  max_per_hour: number;
+  /** Read-only: automatic investigations already counted against the limit this hour. */
+  used_this_hour: number;
 }
+
+/** What a save sends: the server rejects fields it does not know, so the read-only count stays out. */
+export type InvestigationSettingsInput = Omit<InvestigationSettings, 'used_this_hour'>;
 
 export const isActive = (status: ReportStatus | undefined) => status === 'queued' || status === 'investigating';
 
@@ -135,5 +144,5 @@ export function useInvestigationSettings() {
 }
 
 export function useSaveInvestigationSettings() {
-  return useInvestigateMutation((input: InvestigationSettings) => api<InvestigationSettings>('/investigations/settings', { method: 'PUT', body: input }));
+  return useInvestigateMutation((input: InvestigationSettingsInput) => api<InvestigationSettings>('/investigations/settings', { method: 'PUT', body: input }));
 }

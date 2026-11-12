@@ -2,14 +2,13 @@ import { ArrowDownWideNarrow } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useLocation, useNavigate } from 'react-router';
-import { Button, EmptyState, PageHeader, Tooltip } from '../../ui';
-import { useKept } from '../../ui/Drawer';
+import { Button, EmptyState, PageHeader, Tooltip, useKept } from '../../ui';
 import { SearchBox } from '../mcp/parts';
 import { downloadExport, useSkills, type Skill } from './api';
 import { ImportDialog } from './ImportDialog';
 import { SkillDrawer } from './SkillDrawer';
 import { SkillEditor } from './SkillEditor';
-import { SourceTag, StateText, ToolTags, useCanOperate } from './parts';
+import { SourceTag, StateText, ToolTags, useIsAdmin } from './parts';
 
 type Source = 'all' | 'builtin' | 'custom';
 
@@ -76,7 +75,7 @@ const routePattern = /^\/skills(?:\/(?:(new)|(\d+)(\/edit)?))?\/?$/;
 export function SkillListPage() {
   const { t } = useTranslation('skills');
   const skills = useSkills();
-  const canOperate = useCanOperate();
+  const isAdmin = useIsAdmin();
   const navigate = useNavigate();
   const location = useLocation();
   const [query, setQuery] = useState('');
@@ -135,7 +134,7 @@ export function SkillListPage() {
     <div className="flex flex-col gap-4 px-7 py-5">
       <PageHeader
         title={t('title')}
-        actions={canOperate && (
+        actions={isAdmin && (
           <>
             <Button onClick={() => setImporting({ key: Date.now(), open: true })}>{t('importButton')}</Button>
             <Button variant="primary" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button>
@@ -151,7 +150,7 @@ export function SkillListPage() {
       )}
       {skills.data && items.length === 0 && (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('list.emptyTitle')} action={canOperate ? <Button size="sm" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button> : undefined} />
+          <EmptyState title={t('list.emptyTitle')} action={isAdmin ? <Button size="sm" onClick={() => void navigate('/skills/new')}>{t('newButton')}</Button> : undefined} />
         </div>
       )}
       {items.length > 0 && (
@@ -181,12 +180,10 @@ export function SkillListPage() {
               {shown.map(skill => <SkillCard key={skill.id} skill={skill} selected={String(skill.id) === openID} onOpen={() => void navigate(`/skills/${skill.id}`)} />)}
             </div>
           )}
-          {canOperate && (
-            <div className="flex flex-wrap items-center gap-3 text-xs">
-              <button type="button" aria-label={t('list.exportCustomLabel')} onClick={() => void exportCustom()} className="text-accent-fg hover:underline">{t('list.exportCustom')}</button>
-              {exportError && <span role="alert" className="ui-reveal text-bad">{exportError}</span>}
-            </div>
-          )}
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <button type="button" aria-label={t('list.exportCustomLabel')} onClick={() => void exportCustom()} className="text-accent-fg hover:underline">{t('list.exportCustom')}</button>
+            {exportError && <span role="alert" className="ui-reveal text-bad">{exportError}</span>}
+          </div>
         </>
       )}
 

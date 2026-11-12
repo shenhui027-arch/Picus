@@ -57,7 +57,7 @@
     "newTitle": "新建技能",
     "editTitle": "編輯技能：{{name}}",
     "noPermissionTitle": "沒有許可權",
-    "noPermissionBody": "只有操作員和管理員可以新建或編輯技能。",
+    "noPermissionBody": "只有管理員可以新建或編輯技能。",
     "builtinLockedTitle": "內建技能不能直接修改",
     "builtinLockedBody": "先在詳情頁「複製為自建」，再改副本。",
     "name": "名稱",
@@ -65,7 +65,7 @@
     "description": "一句話說明",
     "counter": "{{length}} / {{max}}，超出了限制",
     "tools": "建議工具",
-    "toolsLoading": "正在載入平臺的工具",
+    "toolsLoading": "正在載入平台的工具",
     "toolsFailed": "工具列表沒有讀到（{{message}}），可以在下面手填工具名。",
     "removeTool": "移除工具 {{name}}",
     "typeToolLabel": "手填工具名",
@@ -95,5 +95,11 @@
     "created": "已建立",
     "skipped": "已跳過",
     "done": "完成"
+  },
+  "errors": {
+    "not_found": "技能不存在",
+    "name_taken": "已有同名的技能，請換一個名稱",
+    "builtin_edit": "內建技能不能直接編輯，請複製為自建後再改",
+    "builtin_delete": "內建技能不能刪除，可以停用它"
   }
 }

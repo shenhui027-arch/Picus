@@ -10,6 +10,7 @@ import { Badge, type Tone } from './Badge';
 export { Badge, type Tone } from './Badge';
 export { Button } from './Button';
 export { Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
+export { Drawer, useKept } from './Drawer';
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
 export { InfoTip } from './InfoTip';
 export { Field, Input, Textarea } from './Input';
@@ -75,7 +76,7 @@ export function EmptyState({ title, children, action, tone = 'neutral' }: { titl
 export function FilterBox({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span className="inline-flex h-8 items-center gap-2 rounded-lg border border-line bg-panel px-3 text-[13px]">
-      <span className="text-dim">{label}</span>
+      <span className="shrink-0 whitespace-nowrap text-dim">{label}</span>
       {children}
     </span>
   );

@@ -25,16 +25,5 @@
   },
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
-  },
-  "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
-  "busy": "An investigation for this incident is already queued or running",
-  "stdio_disabled": "Local processes are off by default because they run a command on the platform server. To use them, set PICUS_MCP_ALLOW_STDIO=true in the deployment config and restart.",
-  "name_taken": "That name is already in use. Choose another.",
-  "invalid_name": "The name is required and can be at most 60 characters",
-  "invalid_url": "The address must be a full http or https URL without a username or password (put tokens in a header)",
-  "invalid_command": "Enter the command to run",
-  "invalid_args": "At most 32 command arguments",
-  "invalid_credentials": "Invalid headers or variables: at most 20; names and values can't be empty; values are at most 4096 bytes with no line breaks",
-  "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
-  "disabled": "This server is disabled. Enable it before connecting."
+  }
 }

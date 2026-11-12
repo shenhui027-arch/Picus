@@ -1,12 +1,11 @@
-import { Pencil, RefreshCw, Trash2 } from 'lucide-react';
+import { Pencil, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo, formatRecent } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, Button, EmptyState, InfoTip, Tooltip } from '../../ui';
-import { useKept } from '../../ui/Drawer';
+import { Badge, Button, EmptyState, InfoTip, Tooltip, useKept } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useConnectServer, useDeleteServer, useServers, useWriteCounts, type McpServer } from './api';
+import { useConnectServer, useDeleteServer, useServers, useToolStats, type McpServer, type ToolStats } from './api';
 import { EndpointDialog } from './EndpointDialog';
 import { Confirm, IconButton, SearchBox, ServerStatus, SkeletonRows, WriteCount } from './parts';
 import { ServerDialog } from './ServerDialog';
@@ -19,8 +18,8 @@ const columns = (admin: boolean) =>
     ? 'grid-cols-[minmax(180px,1.25fr)_88px_minmax(104px,auto)_minmax(140px,2fr)_92px_104px]'
     : 'grid-cols-[minmax(180px,1.25fr)_88px_minmax(104px,auto)_minmax(140px,2fr)_92px]'}`;
 
-function ServerRow({ server, admin, writes, selected, actions, onOpen }: {
-  server: McpServer; admin: boolean; writes: number | undefined; selected: boolean; actions: ServerActions; onOpen: () => void;
+function ServerRow({ server, admin, stats, selected, actions, onOpen }: {
+  server: McpServer; admin: boolean; stats: ToolStats | undefined; selected: boolean; actions: ServerActions; onOpen: () => void;
 }) {
   const { t } = useTranslation('mcp');
   const timezone = useTimezone();
@@ -43,8 +42,13 @@ function ServerRow({ server, admin, writes, selected, actions, onOpen }: {
       </span>
       <span><ServerStatus server={server} /></span>
       <span className="flex items-center gap-1.5 whitespace-nowrap tabular-nums text-muted">
-        {t('list.toolCount', { count: server.tool_count })}
-        {!!writes && <WriteCount count={writes} />}
+        {stats ? t('toolsEnabled', { enabled: stats.enabled, count: server.tool_count }) : t('list.toolCount', { count: server.tool_count })}
+        {server.omitted_tools > 0 && (
+          <Tooltip content={t('omitted', { count: server.omitted_tools })}>
+            <span tabIndex={0} role="img" aria-label={t('omitted', { count: server.omitted_tools })} className="inline-flex text-warn"><TriangleAlert size={14} aria-hidden /></span>
+          </Tooltip>
+        )}
+        {!!stats?.writes && <WriteCount count={stats.writes} />}
       </span>
       {addressOf(server) ? (
         <Tooltip content={addressOf(server)}><span className="truncate font-mono text-xs text-dim">{addressOf(server)}</span></Tooltip>
@@ -69,8 +73,8 @@ function ServerRow({ server, admin, writes, selected, actions, onOpen }: {
 export function McpPage() {
   const { t } = useTranslation('mcp');
   const me = useMe();
-  const servers = useServers();
   const admin = me.data?.role === 'admin';
+  const servers = useServers(admin);
   const connect = useConnectServer();
   const [query, setQuery] = useState('');
   const [openID, setOpenID] = useState<number | null>(null);
@@ -81,7 +85,7 @@ export function McpPage() {
   const [testError, setTestError] = useState<{ id: number; message: string } | null>(null);
 
   const items = useMemo(() => servers.data?.items ?? [], [servers.data]);
-  const writes = useWriteCounts(useMemo(() => items.map(server => server.id), [items]));
+  const stats = useToolStats(useMemo(() => items.map(server => server.id), [items]));
   const needle = query.trim().toLowerCase();
   const shown = needle ? items.filter(server => [server.name, addressOf(server)].some(text => text.toLowerCase().includes(needle))) : items;
   const open = items.find(server => server.id === openID);
@@ -99,6 +103,16 @@ export function McpPage() {
     remove: server => setRemoving(server),
   };
 
+  // The server list, its tools and the endpoint are admin-only; anyone else gets one line, not an error.
+  if (me.data && !admin) {
+    return (
+      <div className="flex flex-col gap-4 px-7 py-5">
+        <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
+        <section className="rounded-[10px] border border-line bg-panel"><EmptyState title={t('adminOnly')} /></section>
+      </div>
+    );
+  }
+
   return (
     <div className="flex flex-col gap-4 px-7 py-5">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
@@ -107,7 +121,7 @@ export function McpPage() {
           <InfoTip>{t('about')}</InfoTip>
         </div>
         <Button onClick={() => setEndpoint({ key: Date.now(), open: true })}>{t('viewEndpoint')}</Button>
-        {admin && <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>}
+        <Button variant="primary" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>
       </header>
 
       {items.length > 0 && (
@@ -123,9 +137,7 @@ export function McpPage() {
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void servers.refetch()}>{t('retry')}</Button>}>{servers.error.message}</EmptyState>
         )}
         {servers.data && items.length === 0 && (
-          <EmptyState title={t('list.emptyTitle')} action={admin ? <Button size="sm" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button> : undefined}>
-            {admin ? null : t('list.emptyViewer')}
-          </EmptyState>
+          <EmptyState title={t('list.emptyTitle')} action={<Button size="sm" onClick={() => setEditing({ key: Date.now() })}>{t('addServer')}</Button>} />
         )}
         {items.length > 0 && (
           <div className="overflow-x-auto">
@@ -140,7 +152,7 @@ export function McpPage() {
                 <ul className="m-0 list-none p-0">
                   {shown.map(server => (
                     <ServerRow
-                      key={server.id} server={server} admin={admin} writes={writes.get(server.id)} selected={server.id === openID}
+                      key={server.id} server={server} admin={admin} stats={stats.get(server.id)} selected={server.id === openID}
                       actions={actions} onOpen={() => setOpenID(server.id)}
                     />
                   ))}

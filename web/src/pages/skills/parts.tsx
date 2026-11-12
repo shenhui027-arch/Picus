@@ -3,10 +3,10 @@ import { useMe } from '../../lib/session';
 import { Badge, Tooltip } from '../../ui';
 import type { Skill } from './api';
 
-/** Operators and admins may change skills; viewers only read. */
-export function useCanOperate(): boolean {
+/** Only admins change skills; everyone else reads. */
+export function useIsAdmin(): boolean {
   const role = useMe().data?.role;
-  return role === 'admin' || role === 'operator';
+  return role === 'admin';
 }
 
 export function SourceTag({ builtin }: { builtin: boolean }) {

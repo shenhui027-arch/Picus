@@ -25,16 +25,5 @@
   },
   "network": {
     "unreachable": "連不上伺服器，請檢查網路後重試"
-  },
-  "no_model": "還沒有配置事件調查用的預設模型，請先在「設定 → 模型」裡指定",
-  "busy": "這個事件已有一次調查在排隊或進行中",
-  "stdio_disabled": "本機程序方式預設關閉：它會在平臺伺服器上啟動你填寫的命令。確實需要時在部署配置裡設定 PICUS_MCP_ALLOW_STDIO=true 後重啟",
-  "name_taken": "這個名稱已被使用，請換一個",
-  "invalid_name": "名稱不能為空，且不超過 60 個字",
-  "invalid_url": "地址必須是 http 或 https 的完整地址，且不帶使用者名稱和密碼（令牌請填在請求頭裡）",
-  "invalid_command": "請填寫要啟動的命令",
-  "invalid_args": "命令引數最多 32 個",
-  "invalid_credentials": "請求頭或環境變數不合規：最多 20 個，名稱和值都不能為空，值不超過 4096 位元組、不含換行",
-  "credentials_lost": "儲存的憑據用當前主金鑰解不開，請重新填寫",
-  "disabled": "服務已停用，請先啟用再連線"
+  }
 }

@@ -1,0 +1,103 @@
+{
+  "title": "Alerts & incidents",
+  "status": {
+    "active": "Active",
+    "firing": "Firing",
+    "acknowledged": "Acknowledged",
+    "resolved": "Resolved",
+    "closed": "Closed",
+    "all": "All"
+  },
+  "filters": {
+    "status": "Status",
+    "severity": "Severity",
+    "all": "All"
+  },
+  "unassigned": "Unassigned",
+  "ingest": {
+    "title": "Alert ingestion isn't configured",
+    "body": "<code>PICUS_ALERT_WEBHOOK_TOKEN</code> isn't set, so every alert from Alertmanager is rejected. Set it to a random string in <code>deploy/.env</code>, then run docker compose up -d."
+  },
+  "list": {
+    "loading": "Loading incidents",
+    "failed": "Couldn't load incidents",
+    "retry": "Retry",
+    "emptyFiltered": "No incidents match this filter",
+    "showAll": "Show all incidents",
+    "empty": "No incidents yet",
+    "columns": {
+      "severity": "Severity",
+      "incident": "Incident",
+      "status": "Status",
+      "duration": "Duration",
+      "assignee": "Assignee"
+    },
+    "alerts_one": "{{count}} alert",
+    "alerts_other": "{{count}} alerts"
+  },
+  "detail": {
+    "back": "Back to incidents",
+    "loading": "Loading incident",
+    "notFound": "Incident not found",
+    "failed": "Couldn't load the incident",
+    "retry": "Retry",
+    "service": "Service",
+    "started": "Started",
+    "lastSeen": "Last seen",
+    "alerts": "{{total}} alerts ({{firing}} firing)",
+    "assignee": "Assignee",
+    "rootCause": {
+      "title": "Root cause report",
+      "pending": "AI investigation isn't available yet"
+    },
+    "timeline": {
+      "title": "Timeline",
+      "count_one": "{{count}} entry",
+      "count_other": "{{count}} entries"
+    },
+    "labels": {
+      "title": "Labels",
+      "groupKey": "Group key"
+    },
+    "kind": {
+      "alert": "Alert",
+      "human": "Human",
+      "system": "System",
+      "ai": "AI"
+    }
+  },
+  "actions": {
+    "acknowledge": "Acknowledge",
+    "takeover": "Take over",
+    "resolve": "Resolve",
+    "close": "Close",
+    "cancel": "Cancel",
+    "confirmTakeover": "Take over",
+    "confirmClose": "Close incident",
+    "takeoverPrompt": "{{name}} owns this incident. Take it over?",
+    "closePrompt": "A closed incident can't be changed. Close it?",
+    "reason": {
+      "closed": "The incident is closed",
+      "alreadyMine": "You already own this incident",
+      "alreadyResolved": "The incident is already resolved",
+      "forbidden": "Only operators and admins can act on incidents"
+    }
+  },
+  "errors": {
+    "not_found": "Incident not found",
+    "ingest_not_configured": "Alert ingestion has no token configured",
+    "ingest_token_invalid": "The alert ingestion token is incorrect",
+    "payload_invalid": "The request body isn't a valid Alertmanager notification",
+    "alert_invalid": "An alert is missing its fingerprint or has an invalid status",
+    "status_invalid": "Invalid status value",
+    "severity_invalid": "Invalid severity value",
+    "page_invalid": "page must be a positive integer",
+    "page_size_invalid": "page_size must be a positive integer",
+    "note_too_long": "The note can be at most 500 characters",
+    "closed_cannot_acknowledge": "The incident is closed and can't be acknowledged",
+    "already_assignee": "You already own this incident",
+    "already_resolved": "The incident is already resolved",
+    "closed_cannot_resolve": "The incident is closed and can't be resolved",
+    "already_closed": "The incident is already closed"
+  }
+}

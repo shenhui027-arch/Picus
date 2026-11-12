@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError, failure, unreachable } from '../../lib/api';
+import { api, apiError, ApiError } from '../../lib/api';
 
 export interface Skill {
   id: number;
@@ -94,11 +94,11 @@ export async function downloadExport(ids: number[]): Promise<void> {
   try {
     response = await fetch(`/api/v1/skills/export${ids.length ? `?ids=${ids.join(',')}` : ''}`, { credentials: 'same-origin' });
   } catch {
-    throw unreachable();
+    throw new ApiError(0, '', 'network.unreachable');
   }
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw failure(response.status, payload);
+    throw apiError(response.status, payload);
   }
   const blob = await response.blob();
   const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(response.headers.get('Content-Disposition') ?? '');

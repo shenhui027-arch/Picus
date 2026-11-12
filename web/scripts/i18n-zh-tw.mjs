@@ -49,13 +49,15 @@ const jsonFiles = dir => (existsSync(dir) ? readdirSync(dir).filter(name => name
 const format = value => `${JSON.stringify(value, null, 2)}\n`;
 
 const sources = jsonFiles(join(locales, 'zh-CN'));
-const overrides = existsSync(join(locales, 'zh-TW.overrides.json')) ? read(join(locales, 'zh-TW.overrides.json')) : {};
+// `$replace` holds word choices to apply to every converted string; the other keys are per-namespace overrides.
+const { $replace: wording = {}, ...overrides } = existsSync(join(locales, 'zh-TW.overrides.json')) ? read(join(locales, 'zh-TW.overrides.json')) : {};
+const reword = text => Object.entries(wording).reduce((result, [from, to]) => result.replaceAll(from, to), text);
 const problems = [];
 
 const generated = new Map();
 for (const file of sources) {
   const namespace = file.replace(/\.json$/, '');
-  const tree = mapStrings(read(join(locales, 'zh-CN', file)), convertText);
+  const tree = mapStrings(read(join(locales, 'zh-CN', file)), text => reword(convertText(text)));
   const keys = flatten(tree);
   for (const [path, text] of Object.entries(overrides[namespace] ?? {})) {
     if (!(path in keys)) problems.push(`zh-TW.overrides.json: ${namespace} has no key ${path}`);

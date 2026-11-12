@@ -149,9 +149,9 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	}
 	if !searchable(chunks) {
 		if format == "pdf" {
-			return parsedFile{}, userErrorf("这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF")
+			return parsedFile{}, userErrorCode("knowledge.no_text_pdf", "这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF")
 		}
-		return parsedFile{}, userErrorf("文件里没有可检索的文字")
+		return parsedFile{}, userErrorCode("knowledge.no_text", "文件里没有可检索的文字")
 	}
 	file.Chunks = make([]parsedChunk, len(chunks))
 	for i, c := range chunks {

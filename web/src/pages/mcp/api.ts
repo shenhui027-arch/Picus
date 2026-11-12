@@ -20,6 +20,8 @@ export interface McpServer {
   last_error: string;
   last_checked_at: string | null;
   tool_count: number;
+  /** Tools left out of what the model is offered because they exceed the total tool-definition budget. */
+  omitted_tools: number;
   last_called_at: string | null;
   created_at: string;
   updated_at: string;
@@ -76,8 +78,9 @@ export interface NewAccessToken extends AccessToken {
   token: string;
 }
 
-export function useServers() {
-  return useQuery({ queryKey: ['mcp', 'servers'], queryFn: () => api<McpServerList>('/mcp/servers'), retry: false });
+/** The server list; admins only (the API answers 403 to anyone else), so others pass `false` and nothing is requested. */
+export function useServers(enabled: boolean) {
+  return useQuery({ queryKey: ['mcp', 'servers'], queryFn: () => api<McpServerList>('/mcp/servers'), enabled, retry: false });
 }
 
 export function useServerTools(serverID: number | null) {
@@ -95,11 +98,16 @@ const toolsQuery = (serverID: number) => ({
   retry: false,
 });
 
-/** How many write tools each listed server has (the list itself only carries the total); shares the drawer's cache. */
-export function useWriteCounts(serverIDs: number[]): Map<number, number> {
+export interface ToolStats {
+  enabled: number;
+  writes: number;
+}
+
+/** How many tools are enabled and how many write, per listed server (the list itself only carries the total); shares the drawer's cache. */
+export function useToolStats(serverIDs: number[]): Map<number, ToolStats> {
   return useQueries({
     queries: serverIDs.map(toolsQuery),
-    combine: results => new Map(results.flatMap((result, index) => (result.data ? [[serverIDs[index], result.data.items.filter(tool => tool.kind === 'write').length] as const] : []))),
+    combine: results => new Map(results.flatMap((result, index) => (result.data ? [[serverIDs[index], { enabled: result.data.items.filter(tool => tool.enabled).length, writes: result.data.items.filter(tool => tool.kind === 'write').length }] as const] : []))),
   });
 }
 

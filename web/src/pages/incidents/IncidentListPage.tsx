@@ -1,29 +1,24 @@
 import { useEffect } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, WarningBanner } from '../../ui';
+import { formatDuration } from '../../lib/format';
+import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, WarningBanner } from '../../ui';
 import { pageSize, useIncidents, useIngestStatus } from './api';
 import { assigneeName, IncidentStatusPill, incidentDuration, SeverityBadge } from './parts';
-import { formatDuration } from './time';
 
-const statusOptions = [
-  ['active', '处理中'],
-  ['firing', '进行中'],
-  ['acknowledged', '已认领'],
-  ['resolved', '已恢复'],
-  ['closed', '已关闭'],
-  ['all', '全部'],
-] as const;
+const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
 const apiStatus: Record<string, string> = { active: 'firing,acknowledged', all: '' };
 const defaultStatus = 'active';
-
-const th = 'px-2 py-2 font-medium first:pl-4 last:pr-4';
-const td = 'px-2 py-2.5 first:pl-4 last:pr-4';
+/** Radix Select cannot hold an empty value, so "any severity" is this word in the control and '' in the URL. */
+const anySeverity = 'all';
+const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
 
 /** The incident list. The filters and the page live in the URL so a reload keeps them. */
 export function IncidentListPage() {
+  const { t } = useTranslation('incidents');
   const [params, setParams] = useSearchParams();
-  const status = statusOptions.find(([value]) => value === params.get('status'))?.[0] ?? defaultStatus;
+  const status = statusOptions.find(value => value === params.get('status')) ?? defaultStatus;
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const incidents = useIncidents({ status: apiStatus[status] ?? status, severity, page });
@@ -56,62 +51,66 @@ export function IncidentListPage() {
 
   return (
     <Page>
-      <PageHeader title="告警与事件" description="告警按归并键合并成事件：同一个问题反复触发只算一个事件，人在事件上认领、标记恢复和关闭。" />
+      <PageHeader title={t('title')} />
       {notConfigured && (
-        <WarningBanner title="告警接入尚未配置">
-          平台没有设置 <code className="font-mono text-xs">PICUS_ALERT_WEBHOOK_TOKEN</code>，Alertmanager 发来的告警会全部被拒收。在 <code className="font-mono text-xs">deploy/.env</code> 里设置这个变量（一串随机字符），然后重新执行 docker compose up -d，让 picus 和 Alertmanager 用上它。
+        <WarningBanner title={t('ingest.title')}>
+          <Trans t={t} i18nKey="ingest.body" components={{ code: <code className="font-mono text-xs" /> }} />
         </WarningBanner>
       )}
       <div className="flex flex-wrap gap-2">
-        <FilterBox label="状态">
-          <select aria-label="状态" value={status} onChange={event => update({ status: event.target.value, page: '' })} className="bg-transparent outline-none">
-            {statusOptions.map(([value, label]) => <option key={value} value={value} className="bg-panel">{label}</option>)}
-          </select>
+        <FilterBox label={t('filters.status')}>
+          <Select value={status} onValueChange={value => update({ status: value, page: '' })}>
+            <SelectTrigger aria-label={t('filters.status')} className={filterTrigger}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {statusOptions.map(value => <SelectItem key={value} value={value}>{t(`status.${value}`)}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </FilterBox>
-        <FilterBox label="级别">
-          <select aria-label="级别" value={severity} onChange={event => update({ severity: event.target.value, page: '' })} className="bg-transparent outline-none">
-            <option value="" className="bg-panel">全部</option>
-            {severities.map(value => <option key={value} value={value} className="bg-panel">{value}</option>)}
-          </select>
+        <FilterBox label={t('filters.severity')}>
+          <Select value={severity || anySeverity} onValueChange={value => update({ severity: value === anySeverity ? '' : value, page: '' })}>
+            <SelectTrigger aria-label={t('filters.severity')} className={filterTrigger}><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={anySeverity}>{t('filters.all')}</SelectItem>
+              {severities.map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}
+            </SelectContent>
+          </Select>
         </FilterBox>
       </div>
       <Panel className="overflow-x-auto">
-        {incidents.isPending && <EmptyState title="正在载入事件" />}
+        {incidents.isPending && (
+          <div role="status" aria-label={t('list.loading')} className="flex flex-col gap-3 px-4 py-4">
+            {[0, 1, 2].map(row => <div key={row} className="ui-skeleton h-5 rounded-md" />)}
+          </div>
+        )}
         {incidents.isError && (
-          <EmptyState tone="bad" title="事件读取失败" action={<Button onClick={() => void incidents.refetch()}>重试</Button>}>{incidents.error.message}</EmptyState>
+          <EmptyState tone="bad" title={t('list.failed')} action={<Button onClick={() => void incidents.refetch()}>{t('list.retry')}</Button>}>{incidents.error.message}</EmptyState>
         )}
         {incidents.data?.total === 0 && (
-          filtered ? (
-            <EmptyState title="这个筛选下没有事件" action={<Button onClick={() => update({ status: 'all', severity: '', page: '' })}>查看全部事件</Button>}>
-              换一个状态或级别试试，或者查看全部事件。
-            </EmptyState>
-          ) : notConfigured ? (
-            <EmptyState title="还没有任何事件">告警接入尚未配置，Alertmanager 的告警进不来；按上方提示配置后，事件才会出现在这里。</EmptyState>
-          ) : (
-            <EmptyState title="还没有任何事件">Alertmanager 把告警发到平台后，归并成的事件会出现在这里。</EmptyState>
-          )
+          filtered
+            ? <EmptyState title={t('list.emptyFiltered')} action={<Button onClick={() => update({ status: 'all', severity: '', page: '' })}>{t('list.showAll')}</Button>} />
+            : <EmptyState title={t('list.empty')} />
         )}
         {incidents.data && incidents.data.total > 0 && (
           <>
-            <table className="w-full min-w-[640px] border-collapse text-left text-[13px] leading-5">
-              <thead className="text-xs text-dim">
-                <tr><th className={th}>级别</th><th className={th}>事件</th><th className={th}>状态</th><th className={th}>持续</th><th className={th}>负责人</th></tr>
-              </thead>
-              <tbody>
+            <Table className="min-w-[640px]">
+              <THead>
+                <Tr><Th>{t('list.columns.severity')}</Th><Th>{t('list.columns.incident')}</Th><Th>{t('list.columns.status')}</Th><Th>{t('list.columns.duration')}</Th><Th>{t('list.columns.assignee')}</Th></Tr>
+              </THead>
+              <TBody>
                 {incidents.data.items.map(incident => (
-                  <tr key={incident.id} className="relative border-t border-panel-2 hover:bg-panel-2/40">
-                    <td className={td}><SeverityBadge severity={incident.severity} /></td>
-                    <td className={td}>
+                  <Tr key={incident.id} className="motion-fast relative transition-colors hover:bg-panel-2">
+                    <Td><SeverityBadge severity={incident.severity} /></Td>
+                    <Td>
                       <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incident.title}</Link>
-                      <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, `告警 ${incident.alert_count} 条`].filter(Boolean).join(' · ')}</span>
-                    </td>
-                    <td className={td}><IncidentStatusPill status={incident.status} /></td>
-                    <td className={`${td} tabular-nums`}>{formatDuration(incidentDuration(incident))}</td>
-                    <td className={`${td} ${assigneeName(incident) ? '' : 'text-muted'}`}>{assigneeName(incident) || '未认领'}</td>
-                  </tr>
+                      <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, t('list.alerts', { count: incident.alert_count })].filter(Boolean).join(' · ')}</span>
+                    </Td>
+                    <Td><IncidentStatusPill status={incident.status} /></Td>
+                    <Td>{formatDuration(incidentDuration(incident))}</Td>
+                    <Td className={assigneeName(incident) ? '' : 'text-muted'}>{assigneeName(incident) || t('unassigned')}</Td>
+                  </Tr>
                 ))}
-              </tbody>
-            </table>
+              </TBody>
+            </Table>
             <Pagination page={page} pageSize={pageSize} total={incidents.data.total} onPage={value => update({ page: String(value) })} />
           </>
         )}

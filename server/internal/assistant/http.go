@@ -23,7 +23,7 @@ func target(id int64) string { return "assistant_conversation:" + strconv.Format
 func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "会话不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.not_found", "会话不存在")
 		return 0, false
 	}
 	return id, true
@@ -35,7 +35,7 @@ func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool 
 	case err == nil:
 		return false
 	case errors.Is(err, errNotFound):
-		httpapi.WriteError(w, http.StatusNotFound, "会话不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.not_found", "会话不存在")
 	default:
 		httpapi.Fail(m.log, w, r, err)
 	}
@@ -47,7 +47,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	if value := r.URL.Query().Get("limit"); value != "" {
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 1 || n > 100 {
-			httpapi.WriteError(w, http.StatusBadRequest, "limit 必须在 1 到 100 之间")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.limit_invalid", "limit 必须在 1 到 100 之间")
 			return
 		}
 		limit = n
@@ -100,7 +100,7 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if query.Has("before") {
 		value, err := strconv.ParseInt(query.Get("before"), 10, 64)
 		if err != nil || value <= 0 {
-			httpapi.WriteError(w, http.StatusBadRequest, "before 必须是消息 id")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.before_invalid", "before 必须是消息 id")
 			return
 		}
 		before = value
@@ -109,7 +109,7 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if query.Has("limit") {
 		value, err := strconv.Atoi(query.Get("limit"))
 		if err != nil || value < 1 || value > maxMessagePage {
-			httpapi.WriteError(w, http.StatusBadRequest, "limit 必须在 1 到 100 之间")
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.limit_invalid", "limit 必须在 1 到 100 之间")
 			return
 		}
 		limit = value
@@ -185,13 +185,13 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
 	ctx := r.Context()
 	step, err := m.runner.Step(ctx, id)
 	if errors.Is(err, agent.ErrNoStep) {
-		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
 	if err != nil {
@@ -207,7 +207,7 @@ func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	if !owned {
-		httpapi.WriteError(w, http.StatusNotFound, "步骤不存在")
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": step})
@@ -226,7 +226,7 @@ func (m *Module) rename(w http.ResponseWriter, r *http.Request, user auth.User) 
 	}
 	title := strings.TrimSpace(body.Title)
 	if title == "" || utf8.RuneCountInString(title) > maxTitleLength {
-		httpapi.WriteError(w, http.StatusBadRequest, fmt.Sprintf("标题不能为空，且不超过 %d 个字", maxTitleLength))
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.title_invalid", fmt.Sprintf("标题不能为空，且不超过 %d 个字", maxTitleLength))
 		return
 	}
 	ctx := r.Context()

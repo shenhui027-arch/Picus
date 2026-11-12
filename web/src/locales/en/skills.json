@@ -58,7 +58,7 @@
     "newTitle": "New skill",
     "editTitle": "Edit skill: {{name}}",
     "noPermissionTitle": "No permission",
-    "noPermissionBody": "Only operators and admins can create or edit skills.",
+    "noPermissionBody": "Only admins can create or edit skills.",
     "builtinLockedTitle": "Built-in skills can't be edited",
     "builtinLockedBody": "Copy it as a custom skill from its details, then edit the copy.",
     "name": "Name",
@@ -96,5 +96,11 @@
     "created": "Created",
     "skipped": "Skipped",
     "done": "Done"
+  },
+  "errors": {
+    "not_found": "Skill not found",
+    "name_taken": "A skill with this name already exists. Choose another.",
+    "builtin_edit": "Built-in skills can't be edited. Copy it as a custom skill first.",
+    "builtin_delete": "Built-in skills can't be deleted. You can disable them."
   }
 }

@@ -1,26 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, Page, PageHeader, Panel, StatusPill } from '../../ui';
-import { formatDuration, formatTime, GrafanaLink, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
+import { Button, EmptyState, InfoTip, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { formatDuration, formatTime, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useSiteTimezone, useTimeRange } from './common';
 import { TraceDetailPanel } from './TraceDetail';
 import { fetchTraceServices, searchTraces, traceSearchLimit } from './tracesApi';
 
-const durationOptions = [
-  { value: '', label: '全部' },
-  { value: '100', label: '100 毫秒' },
-  { value: '500', label: '500 毫秒' },
-  { value: '1000', label: '1 秒' },
-  { value: '5000', label: '5 秒' },
-];
-
-const selectClass = 'cursor-pointer bg-transparent text-fg outline-none';
+// Milliseconds; the labels are formatted per language, so only the values live here.
+const durationThresholds = [100, 500, 1000, 5000];
 
 export function TracesPage() {
+  const { t } = useTranslation('telemetry');
   const [params, setParams] = useSearchParams();
   const { range, seconds, setSeconds, refresh } = useTimeRange(Number(params.get('range')) || undefined);
   const timeZone = useSiteTimezone();
-  // Bumped by the 搜索 button so that searching again with unchanged filters still re-queries.
+  // Bumped by the search button so that searching again with unchanged filters still re-queries.
   const [searchCount, setSearchCount] = useState(0);
 
   const service = params.get('service') ?? '';
@@ -63,8 +58,8 @@ export function TracesPage() {
   const items = search.data?.items ?? [];
   const selectedId = traceParam || items[0]?.trace_id || '';
   // A service linked in from another page may not have reported in this window; keep it selectable.
-  const serviceOptions = [...(services.data?.items ?? [])];
-  if (service && !serviceOptions.includes(service)) serviceOptions.push(service);
+  const serviceNames = [...(services.data?.items ?? [])];
+  if (service && !serviceNames.includes(service)) serviceNames.push(service);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   // The list scrolls inside a capped box, so a selection arriving from the URL or the default
   // first row must be brought into view; 'nearest' leaves rows that are already visible alone.
@@ -76,8 +71,7 @@ export function TracesPage() {
   return (
     <Page>
       <PageHeader
-        title="调用链"
-        description="一次请求经过了哪些服务，时间花在哪一段。"
+        title={t('traces.title')}
         actions={
           <>
             <GrafanaLink source="tempo" query={search.data?.query ?? '{}'} range={range} />
@@ -88,69 +82,73 @@ export function TracesPage() {
                 setSearchCount(count => count + 1);
               }}
             >
-              搜索
+              {t('traces.search')}
             </Button>
           </>
         }
       />
-      <div className="flex flex-wrap items-center gap-2">
-        <FilterBox label="服务">
-          <select aria-label="服务" value={service} onChange={event => updateFilter('service', event.target.value)} className={selectClass}>
-            <option value="" className="bg-panel">全部</option>
-            {serviceOptions.map(name => (
-              <option key={name} value={name} className="bg-panel">{name}</option>
-            ))}
-          </select>
-        </FilterBox>
-        <FilterBox label="状态">
-          <select aria-label="状态" value={status} onChange={event => updateFilter('status', event.target.value)} className={selectClass}>
-            <option value="" className="bg-panel">全部</option>
-            <option value="error" className="bg-panel">出错</option>
-            <option value="ok" className="bg-panel">正常</option>
-          </select>
-        </FilterBox>
-        <FilterBox label="耗时大于">
-          <select aria-label="耗时大于" value={minDuration} onChange={event => updateFilter('min', event.target.value)} className={selectClass}>
-            {durationOptions.map(option => (
-              <option key={option.value} value={option.value} className="bg-panel">{option.label}</option>
-            ))}
-          </select>
-        </FilterBox>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <FilterSelect label={t('traces.filters.service')} value={service} onChange={value => updateFilter('service', value)} options={[{ value: '', label: t('common.all') }, ...serviceNames.map(name => ({ value: name, label: name }))]} />
+        <FilterSelect
+          label={t('traces.filters.status')}
+          value={status}
+          onChange={value => updateFilter('status', value)}
+          options={[
+            { value: '', label: t('common.all') },
+            { value: 'error', label: t('traces.filters.error') },
+            { value: 'ok', label: t('traces.filters.ok') },
+          ]}
+        />
+        <FilterSelect
+          label={t('traces.filters.minDuration')}
+          value={minDuration}
+          onChange={value => updateFilter('min', value)}
+          options={[{ value: '', label: t('common.all') }, ...durationThresholds.map(ms => ({ value: String(ms), label: formatDuration(ms) }))]}
+        />
         <TimeRangePicker seconds={seconds} onChange={changeRange} />
-        <span className="text-xs text-dim">显示最近 {traceSearchLimit} 条</span>
+        <InfoTip>{t('traces.limitHint', { count: traceSearchLimit })}</InfoTip>
       </div>
 
       <Panel className="overflow-x-auto">
         {/* Capped at about the sticky header plus nine 37px rows so the detail below stays on the same screen. */}
-        <div aria-label="调用链列表" role="region" className="max-h-[370px] overflow-y-auto">
+        <div aria-label={t('traces.list.label')} role="region" className="max-h-[370px] overflow-y-auto">
           {search.isPending ? (
-            <EmptyState title="正在搜索调用链…" />
+            <div className="p-4"><Skeleton height={160} /></div>
           ) : search.isError ? (
-            <EmptyState tone="bad" title="搜索失败" action={<Button onClick={() => void search.refetch()}>重试</Button>}>{search.error.message}</EmptyState>
+            <EmptyState tone="bad" title={search.error.message} action={<Button onClick={() => void search.refetch()}>{t('common.retry')}</Button>} />
           ) : items.length === 0 ? (
             noServices ? (
-              <EmptyState title="还没有服务上报调用链">把应用的 OTLP 导出地址指向本平台的 OTel Collector 后，调用链会出现在这里。</EmptyState>
+              <EmptyState
+                title={t('traces.list.noServices')}
+                action={
+                  <span className="flex items-center gap-1">
+                    <Button onClick={() => void services.refetch()}>{t('common.refresh')}</Button>
+                    <InfoTip>{t('traces.list.noServicesHint')}</InfoTip>
+                  </span>
+                }
+              />
             ) : (
-              <EmptyState title="这段时间没有符合条件的调用链">试试放宽筛选条件，或把时间范围拉长。</EmptyState>
+              <EmptyState title={t('traces.list.noMatch')} action={<Button onClick={() => void search.refetch()}>{t('common.refresh')}</Button>} />
             )
           ) : (
-            <table aria-label="调用链" className="w-full min-w-[760px] border-collapse text-[13px] leading-5 tabular-nums">
-              <thead>
-                <tr className="text-left text-xs text-dim">
-                  <th className="sticky top-0 bg-panel px-4 py-2 font-medium">开始时间</th>
-                  <th className="sticky top-0 bg-panel p-2 font-medium">入口</th>
-                  <th className="sticky top-0 bg-panel p-2 font-medium">状态</th>
-                  <th className="sticky top-0 bg-panel p-2 text-right font-medium">耗时</th>
-                  <th className="sticky top-0 bg-panel p-2 text-right font-medium">跨度数</th>
-                  <th className="sticky top-0 bg-panel px-4 py-2 font-medium">Trace ID</th>
-                </tr>
-              </thead>
-              <tbody ref={bodyRef}>
+            <Table aria-label={t('traces.list.table')} className="min-w-[760px] tabular-nums">
+              <THead>
+                <Tr>
+                  <Th className="sticky top-0 bg-panel text-left text-dim">{t('traces.list.startTime')}</Th>
+                  <Th className="sticky top-0 bg-panel text-left text-dim">{t('traces.list.entry')}</Th>
+                  <Th className="sticky top-0 bg-panel text-left text-dim">{t('traces.list.status')}</Th>
+                  <Th className="sticky top-0 bg-panel text-right text-dim">{t('traces.list.duration')}</Th>
+                  <Th className="sticky top-0 bg-panel text-right text-dim">{t('traces.list.spans')}</Th>
+                  <Th className="sticky top-0 bg-panel text-left text-dim">{t('traces.list.traceId')}</Th>
+                </Tr>
+              </THead>
+              <TBody ref={bodyRef}>
                 {items.map(trace => {
                   const selected = trace.trace_id === selectedId;
                   return (
-                    <tr
+                    <Tr
                       key={trace.trace_id}
+                      selected={selected}
                       tabIndex={0}
                       aria-selected={selected}
                       onClick={() => select(trace.trace_id)}
@@ -160,19 +158,25 @@ export function TracesPage() {
                           select(trace.trace_id);
                         }
                       }}
-                      className={`scroll-mt-9 cursor-pointer border-t border-panel-2 hover:bg-panel-2 ${selected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : ''}`}
+                      className="scroll-mt-9 motion-fast transition-colors"
                     >
-                      <td className="px-4 py-2 text-muted" title={formatTime(trace.start, timeZone, 'date')}>{formatTime(trace.start, timeZone, 'time')}</td>
-                      <td className="p-2 font-mono text-xs font-medium">{trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : <span className="font-sans font-normal text-dim">根跨度尚未上报</span>}</td>
-                      <td className="p-2">{trace.error_count > 0 ? <StatusPill tone="bad">出错</StatusPill> : <StatusPill tone="ok">正常</StatusPill>}</td>
-                      <td className="p-2 text-right">{formatDuration(trace.duration_ms)}</td>
-                      <td className="p-2 text-right text-muted">{trace.span_count}</td>
-                      <td className="px-4 py-2 font-mono text-xs text-muted" title={trace.trace_id}>{trace.trace_id.slice(0, 16)}</td>
-                    </tr>
+                      <Td className="py-2 text-muted">
+                        <Tooltip content={formatTime(trace.start, timeZone, 'date')}><span>{formatTime(trace.start, timeZone, 'time')}</span></Tooltip>
+                      </Td>
+                      <Td className="py-2 font-mono text-xs font-medium">
+                        {trace.root_service || trace.root_name ? `${trace.root_service} · ${trace.root_name}` : <span className="font-sans font-normal text-dim">{t('traces.list.rootPending')}</span>}
+                      </Td>
+                      <Td className="py-2">{trace.error_count > 0 ? <StatusPill tone="bad">{t('traces.filters.error')}</StatusPill> : <StatusPill tone="ok">{t('traces.filters.ok')}</StatusPill>}</Td>
+                      <Td className="py-2 text-right">{formatDuration(trace.duration_ms)}</Td>
+                      <Td className="py-2 text-right text-muted">{trace.span_count}</Td>
+                      <Td className="py-2 font-mono text-xs text-muted">
+                        <Tooltip content={trace.trace_id}><span>{trace.trace_id.slice(0, 16)}</span></Tooltip>
+                      </Td>
+                    </Tr>
                   );
                 })}
-              </tbody>
-            </table>
+              </TBody>
+            </Table>
           )}
         </div>
       </Panel>

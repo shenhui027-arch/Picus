@@ -1,0 +1,158 @@
+{
+  "docs": {
+    "title": "文件檢索",
+    "import": "匯入文件",
+    "search": {
+      "label": "關鍵詞",
+      "placeholder": "輸入關鍵詞",
+      "tip": "多個詞用空格隔開，表示同時包含；可以搜中文詞，也可以搜英文識別符號，例如 max_connections。"
+    },
+    "resultCount_one": "{{count, number}} 條結果 · 用時 {{ms, number}} 毫秒",
+    "resultCount_other": "{{count, number}} 條結果 · 用時 {{ms, number}} 毫秒",
+    "all": "全部",
+    "semantic": {
+      "label": "同時按語義找相近內容",
+      "unavailable": "未配置向量模型，只做關鍵詞檢索"
+    },
+    "matchAny": "沒有同時包含全部關鍵詞的文件，下面是包含其中一部分關鍵詞的結果。",
+    "ignoredKeywords": "關鍵詞太多，只用了前 {{limit}} 個，後面的 {{ignored}} 個沒有參與檢索。",
+    "empty": {
+      "none": "還沒有匯入文件",
+      "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入",
+      "start": "輸入關鍵詞開始查詢",
+      "noResults": "沒有找到包含「{{q}}」的文件",
+      "clearType": "去掉類型篩選",
+      "pickOne": "點選一條結果，在這裡預覽"
+    },
+    "results": "檢索結果",
+    "loadMore": "檢視其餘 {{count, number}} 條",
+    "preview": "文件預覽",
+    "moreHits_one": "本篇另有 {{count}} 處命中",
+    "moreHits_other": "本篇另有 {{count}} 處命中"
+  },
+  "list": {
+    "title": "知識庫",
+    "toSearch": "去文件檢索",
+    "stats": {
+      "documents": "文件",
+      "addedThisWeek": "本週新增 {{count, number}}",
+      "chunks": "章節片段",
+      "needsReview": "待複核",
+      "needsReviewTip": "超過 180 天沒有更新的文件會標為待複核。",
+      "lastImported": "最近匯入"
+    },
+    "tabsLabel": "知識類型",
+    "filter": {
+      "type": "類型",
+      "all": "全部",
+      "text": "按標題、路徑或維護人篩選",
+      "textPlaceholder": "標題、路徑或維護人"
+    },
+    "listLabel": "文件列表",
+    "columns": {
+      "title": "標題",
+      "type": "類型",
+      "source": "來源",
+      "owner": "維護人",
+      "updated": "更新",
+      "status": "狀態",
+      "actions": "操作"
+    },
+    "status": {
+      "needsReview": "待複核",
+      "indexed": "已索引"
+    },
+    "empty": {
+      "filtered": "沒有符合條件的文件，換個關鍵詞或類型試試",
+      "none": "還沒有匯入文件",
+      "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入"
+    },
+    "delete": "刪除",
+    "deleteNamed": "刪除 {{title}}",
+    "sourceImported": "匯入"
+  },
+  "document": {
+    "notFound": "文件不存在，可能已被刪除",
+    "backToList": "返回知識庫",
+    "downloadOriginal": "下載原檔案",
+    "openFull": "開啟全文",
+    "delete": "刪除",
+    "owner": "維護人 {{owner}}",
+    "importedBy": "由 {{user}} 於 {{time}} 匯入"
+  },
+  "updatedOn": "{{date}}更新",
+  "retry": "重試",
+  "type": {
+    "sop": "SOP",
+    "runbook": "Runbook",
+    "case": "歷史案例",
+    "manual": "產品手冊"
+  },
+  "image": "圖片：{{name}}",
+  "import": {
+    "title": "匯入文件",
+    "dropHint": "把檔案拖到這裡，或者",
+    "choose": "選擇檔案",
+    "chooseLabel": "選擇要匯入的檔案",
+    "formats": "支援 Markdown、純文本、Word（.docx）和 PDF",
+    "selectedFiles": "已選檔案",
+    "removeFile": "移除 {{name}}",
+    "type": "類型",
+    "typeAuto": "按檔案自動判斷",
+    "typeTip": "檔案自己在開頭寫了 type 的以檔案為準",
+    "owner": "維護人（可不填）",
+    "overwrite": "路徑相同的文件會被這次匯入替換，包括別人匯入的。",
+    "summary": "成功 {{imported}} 個，失敗 {{failed}} 個",
+    "updated": "已更新",
+    "imported": "新匯入",
+    "chunks_one": "{{count}} 個分塊",
+    "chunks_other": "{{count}} 個分塊",
+    "failed": "匯入失敗",
+    "importing_one": "正在匯入 {{count}} 個檔案",
+    "importing_other": "正在匯入 {{count}} 個檔案",
+    "cancel": "取消",
+    "done": "完成",
+    "retry": "重試",
+    "submit": "匯入",
+    "submitCount_one": "匯入 {{count}} 個檔案",
+    "submitCount_other": "匯入 {{count}} 個檔案"
+  },
+  "delete": {
+    "title": "刪除「{{title}}」？",
+    "consequence": "刪除後檢索不到這篇文件，原檔案也一併刪除，不能恢復。",
+    "cancel": "取消",
+    "confirm": "確認刪除",
+    "deleting": "正在刪除"
+  },
+  "errors": {
+    "cross_site_refused": "請求來源與站點地址不一致，已拒絕；請在控制台頁面裡上傳",
+    "upload_too_large": "一次上傳的內容超過 200 MiB，請分批匯入",
+    "not_multipart": "請用 multipart/form-data 上傳檔案",
+    "no_files": "請選擇要匯入的檔案",
+    "too_many_files": "一次匯入的檔案太多，請分批匯入",
+    "paths_mismatch": "paths 的個數要與 files 一致，或者不傳 paths",
+    "invalid_text": "維護人和來源必須是不含控制字元的 UTF-8 文本，且長度不能超過上限",
+    "invalid_type": "文件類型無法識別，可選：sop、runbook、case、manual",
+    "invalid_type_filter": "類型篩選只能是 sop、runbook、case、manual 之一",
+    "document_not_found": "文件不存在",
+    "query_required": "請輸入關鍵詞",
+    "invalid_page": "page 必須是從 1 開始的整數",
+    "invalid_page_size": "page_size 必須是正整數",
+    "file_too_large": "檔案超過 20 MiB，請拆分後再匯入",
+    "read_failed": "讀取上傳的檔案失敗，請重試",
+    "name_encoding": "檔名的編碼無法識別，請改用 UTF-8 或只含英文、數字的檔名後再匯入",
+    "name_control_chars": "檔名裡有控制字元，請重新命名後再匯入",
+    "name_empty": "檔名是空的，請給檔案起個名字後再匯入",
+    "path_too_long": "檔案路徑太長，請縮短後再匯入",
+    "file_empty": "檔案是空的",
+    "legacy_doc": "不支援舊版 Word 格式 .doc，請在 Word 裡另存為 .docx 後再匯入",
+    "no_extension": "檔案沒有副檔名，無法判斷類型；目前支援 Markdown、純文本、Word（.docx）和 PDF",
+    "unsupported_type": "不支援的檔案類型，目前支援 Markdown、純文本、Word（.docx）和 PDF",
+    "unknown_encoding": "檔案編碼無法識別，請轉成 UTF-8 後再匯入",
+    "invalid_updated": "front matter 裡的 updated 不是有效日期，請寫成 YYYY-MM-DD",
+    "no_text_pdf": "這份 PDF 裡沒有可提取的文字，可能是掃描件；請匯入帶文字層的 PDF",
+    "no_text": "檔案裡沒有可檢索的文字",
+    "parse_failed": "檔案解析失敗，請確認檔案沒有損壞",
+    "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試"
+  }
+}

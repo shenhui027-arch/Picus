@@ -57,7 +57,7 @@
     "newTitle": "新建技能",
     "editTitle": "编辑技能：{{name}}",
     "noPermissionTitle": "没有权限",
-    "noPermissionBody": "只有操作员和管理员可以新建或编辑技能。",
+    "noPermissionBody": "只有管理员可以新建或编辑技能。",
     "builtinLockedTitle": "内置技能不能直接修改",
     "builtinLockedBody": "先在详情页「复制为自建」，再改副本。",
     "name": "名称",
@@ -95,5 +95,11 @@
     "created": "已创建",
     "skipped": "已跳过",
     "done": "完成"
+  },
+  "errors": {
+    "not_found": "技能不存在",
+    "name_taken": "已有同名的技能，请换一个名称",
+    "builtin_edit": "内置技能不能直接编辑，请复制为自建后再改",
+    "builtin_delete": "内置技能不能删除，可以停用它"
   }
 }

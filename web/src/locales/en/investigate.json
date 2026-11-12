@@ -88,7 +88,9 @@
   "reason": {
     "skipped": {
       "disabled": "Automatic investigation is turned off, so none was started. You can still choose Investigate.",
-      "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate."
+      "no_model": "No default model is set for investigations, so none was started. Set one, then choose Investigate.",
+      "storm": "The hourly limit for automatic investigations was reached, so none was started. You can still choose Investigate.",
+      "incident_over": "The incident was already resolved or closed, so nothing was investigated. You can still choose Analyze again."
     },
     "failed": {
       "no_model": "No default model is set for investigations (or it is disabled). Set one, then analyze again.",
@@ -123,6 +125,18 @@
     "modelMissing": "No default model for investigations",
     "modelMissingHint": "Without one, no automatic investigations are started.",
     "modelGo": "Set up a model",
-    "modelUnknown": "Can't read the model settings right now."
+    "modelUnknown": "Can't read the model settings right now.",
+    "useMcp": "Use external MCP tools in investigations",
+    "useMcpHint": "External tools are connected by admins, and investigations run unattended.",
+    "perHour": "Automatic investigations per hour",
+    "perHourHint": "1 to 100. Once this hour's limit is used, new incidents are not investigated automatically.",
+    "usedThisHour": "{{used}} of {{max}} used this hour"
+  },
+  "errors": {
+    "report_not_found": "Report not found",
+    "incident_not_found": "Incident not found",
+    "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
+    "busy": "An investigation for this incident is already queued or running",
+    "not_pending": "Only reports awaiting confirmation can be confirmed or rejected. This report has changed; refresh."
   }
 }

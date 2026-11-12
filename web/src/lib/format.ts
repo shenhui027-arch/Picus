@@ -15,18 +15,17 @@ export function formatDuration(ms: number): string {
   return i18n.t(hours % 24 ? 'duration.daysHours' : 'duration.days', { days: Math.floor(hours / 24), hours: hours % 24 });
 }
 
-export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
-  return new Intl.NumberFormat(i18n.language, options).format(value);
+const agoUnits: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86_400], ['hour', 3600], ['minute', 60], ['second', 1]];
+
+/** "3 分钟前", "2 小时前": how long ago something happened. Pass the server's clock as `now` when the page has it. */
+export function formatAgo(value: string | number | Date, now: string | number | Date = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((new Date(now).getTime() - new Date(value).getTime()) / 1000));
+  const [unit, size] = agoUnits.find(([, size]) => seconds >= size) ?? agoUnits[3];
+  return new Intl.RelativeTimeFormat(i18n.language, { numeric: 'always', style: 'short' }).format(-Math.floor(seconds / size), unit);
 }
 
-/** "3 minutes ago", "3分钟前": how long ago something happened, in the language the user picked. */
-export function formatAgo(value: string | number | Date): string {
-  const seconds = Math.max(0, Math.floor((Date.now() - new Date(value).getTime()) / 1000));
-  const format = new Intl.RelativeTimeFormat(i18n.language, { numeric: 'always' });
-  if (seconds < 60) return format.format(-seconds, 'second');
-  if (seconds < 3600) return format.format(-Math.floor(seconds / 60), 'minute');
-  if (seconds < 86_400) return format.format(-Math.floor(seconds / 3600), 'hour');
-  return format.format(-Math.floor(seconds / 86_400), 'day');
+export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
+  return new Intl.NumberFormat(i18n.language, options).format(value);
 }
 
 /** The calendar day of a moment in the site's time zone, as "2026-11-13"; for comparing days, not for showing. */
