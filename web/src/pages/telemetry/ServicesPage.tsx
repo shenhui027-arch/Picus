@@ -6,7 +6,7 @@ import { Button, EmptyState, Page, PageHeader, Panel, StatusPill, type Tone } fr
 import { formatDuration, formatNumber, formatPercent, GrafanaLink, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 
-const grafanaQuery = 'sum by (service) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
+const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
 const refreshIntervalSeconds = 30;
 
 const statusLabels: Record<ServiceStatus, { label: string; tone: Tone }> = {
@@ -60,7 +60,8 @@ function Dependencies({ service }: { service: ServiceSummary }) {
   if (service.status === 'untraced') return <span className="text-dim">未知</span>;
   const all = service.dependencies;
   if (all.length === 0) return <span className="text-dim">无下游</span>;
-  const title = all.map(dependency => dependency.name).join('、');
+  const label = (dependency: ServiceDependency) => [dependency.name, dependency.namespace, dependency.environment].filter(Boolean).join(' · ');
+  const title = all.map(label).join('、');
   // Problems first, then the ones we simply know nothing about.
   const rank = (dependency: ServiceDependency) => (dependency.status === 'down' ? 0 : dependency.status === 'degraded' ? 1 : 2);
   const listed = all.filter(dependency => dependency.status !== 'ok').sort((a, b) => rank(a) - rank(b));
@@ -70,8 +71,8 @@ function Dependencies({ service }: { service: ServiceSummary }) {
       {listed.slice(0, maxListedDependencies).map(dependency => {
         const note = dependencyNotes[dependency.status];
         return (
-          <span key={dependency.name} className={note?.className}>
-            {dependency.name} {note?.label}
+          <span key={JSON.stringify([dependency.environment, dependency.namespace, dependency.name])} className={note?.className}>
+            {label(dependency)} {note?.label}
           </span>
         );
       })}
@@ -100,7 +101,7 @@ export function ServicesPage() {
   const namespaces = useMemo(() => [...new Set((data?.items ?? []).map(item => item.namespace).filter(Boolean))], [data]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return (data?.items ?? []).filter(item => (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle)));
+    return (data?.items ?? []).filter(item => (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
   }, [data, search, namespace]);
 
   const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
@@ -213,7 +214,7 @@ export function ServicesPage() {
                 {visible.map(service => {
                   const status = statusLabels[service.status];
                   return (
-                    <tr key={`${service.namespace}/${service.name}`} className="border-t border-panel-2 align-top">
+                    <tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="border-t border-panel-2 align-top">
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-1.5">
                           {(service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
@@ -224,8 +225,8 @@ export function ServicesPage() {
                           {service.environment === 'demo' && <StatusPill tone="info">演示</StatusPill>}
                         </div>
                         <span className="text-xs text-muted">
-                          {service.namespace}
-                          {service.namespace && service.source !== 'traces' && ' · '}
+                          {[service.namespace, service.environment].filter(Boolean).join(' · ')}
+                          {(service.namespace || service.environment) && service.source !== 'traces' && ' · '}
                           {service.source === 'scrape' && 'Prometheus 抓取'}
                           {service.source === 'logs' && (
                             <Link to={`/logs?q=${encodeURIComponent(`{service_name="${service.name}"}`)}`} className="text-accent-fg hover:underline">只有日志</Link>
