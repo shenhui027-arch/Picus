@@ -140,6 +140,13 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
 		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`},
 		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
+		"query_kube": {
+			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,
+			`{"action":"list","resource":"workloads","kind":"Deployment","status":"unhealthy"}`,
+			`{"action":"list","resource":"events","type":"Warning"}`,
+			`{"action":"get","resource":"pod","namespace":"a","name":"b"}`,
+			`{"action":"logs","namespace":"a","name":"b","container":"c","tail":10,"previous":true}`,
+		},
 	}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		var schema struct {
@@ -186,7 +193,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
 	}
 	for _, tool := range tools {
-		if tool.Name == "get_topology" { // not backed by a module until the topology is merged
+		if tool.Name == "get_topology" || tool.Name == "query_kube" { // not backed by the fake modules here
 			continue
 		}
 		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {

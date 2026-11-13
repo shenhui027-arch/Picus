@@ -37,6 +37,9 @@
       "devices": {
         "label": "全部设备"
       },
+      "kube": {
+        "label": "Kubernetes"
+      },
       "topology": {
         "label": "拓扑"
       },

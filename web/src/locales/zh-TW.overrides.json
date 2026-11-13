@@ -15,7 +15,8 @@
   "errors": {
     "auth.forbidden": "沒有權限執行這個操作",
     "auth.wrong_current_password": "目前密碼不正確，請重新輸入",
-    "auth.password_unchanged": "新密碼與目前密碼相同，請換一個"
+    "auth.password_unchanged": "新密碼與目前密碼相同，請換一個",
+    "kube.reason.forbidden": "帳號沒有列出 {{resource}} 的權限"
   },
   "home": {
     "components.title": "平台元件",
@@ -59,5 +60,10 @@
     "note.probe_summary": "探測了 {{probed}} 個位址，{{responders}} 個應答",
     "note.probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
     "table.addresses": "位址表"
+  },
+  "kube": {
+    "rbac.open": "唯讀 RBAC 清單",
+    "rbac.title": "唯讀 RBAC 清單",
+    "form.edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。"
   }
 }

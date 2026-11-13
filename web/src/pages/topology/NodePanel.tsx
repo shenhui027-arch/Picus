@@ -13,6 +13,7 @@ import { impactStatusClass, layerOrder, statusTone } from './labels';
 const layerChip: Record<Layer, string> = {
   application: 'bg-topo-app-bg text-topo-app-fg',
   service: 'bg-topo-svc-bg text-topo-svc-fg',
+  workload: 'bg-topo-wl-bg text-topo-wl-fg',
   middleware: 'bg-topo-mw-bg text-topo-mw-fg',
   device: 'bg-topo-dev-bg text-topo-dev-fg',
   network: 'bg-topo-net-bg text-topo-net-fg',
@@ -116,6 +117,10 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
   const deletable = canOperate && (node.manual || node.stale || node.discovered);
+  const desired = typeof node.attrs?.desired === 'number' ? node.attrs.desired : null;
+  const kubeLink = node.kind === 'workload' && detail.links.kube_cluster_id !== undefined
+    ? `/kube/${detail.links.kube_cluster_id}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
+    : '';
   return (
     <>
       <div className="flex flex-col gap-1">
@@ -135,7 +140,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           {summary.slice(0, 3).map(item => {
             const card = item.tone === 'bad' ? 'border-bad-line bg-bad-soft' : item.tone === 'warn' ? 'border-warn/40 bg-warn-soft' : 'border-line bg-panel';
             const labelColor = item.tone === 'bad' ? 'text-bad-text' : item.tone === 'warn' ? 'text-warn' : 'text-muted';
-            const value = summaryValue(item);
+            const value = item.key === 'ready' && item.value !== null && desired !== null ? `${summaryValue(item)}/${desired}` : summaryValue(item);
             return (
               <div key={item.key} className={`min-w-0 rounded-lg border px-2.5 py-2 ${card}`}>
                 <dt className={`truncate text-[11px] leading-4 ${labelColor}`}>{codeText('summary', item.key)}</dt>
@@ -156,10 +161,11 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <Relations detail={detail} onSelect={onSelect} />
       </div>
 
-      {(detail.links.device_id !== undefined || detail.links.service || deletable) && (
+      {(detail.links.device_id !== undefined || detail.links.service || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
           {detail.links.device_id !== undefined && <Link to={`/devices?id=${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
           {detail.links.service && <Link to="/services" className={linkButton}>{t('panel.serviceMonitor')}</Link>}
+          {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>
       )}

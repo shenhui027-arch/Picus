@@ -16,6 +16,7 @@ export const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   '/assistant/*': lazy(() => import('../pages/assistant/AssistantPage').then(module => ({ default: module.AssistantPage }))),
   '/workflows/*': lazy(() => import('../pages/workflows/WorkflowsPage').then(module => ({ default: module.WorkflowsPage }))),
   '/skills/*': lazy(() => import('../pages/skills/SkillsPage').then(module => ({ default: module.SkillsPage }))),
+  '/kube/*': lazy(() => import('../pages/kube/KubePage').then(module => ({ default: module.KubePage }))),
   '/devices': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
   '/docs': lazy(() => import('../pages/knowledge/DocsPage').then(module => ({ default: module.DocsPage }))),
   '/knowledge/*': lazy(() => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }))),

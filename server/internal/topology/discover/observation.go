@@ -3,7 +3,8 @@
 // topology stores observations, merges nodes seen by several sources into one, and judges staleness.
 //
 // One file per source: traces.go (the Tempo service graph), devices.go (machines running an Edge),
-// host.go (what an Edge sees of its own network), snmp.go (network devices walked over SNMP).
+// host.go (what an Edge sees of its own network), snmp.go (network devices walked over SNMP),
+// kube.go (the nodes and workloads of a Kubernetes cluster).
 package discover
 
 // Kind is what a node is.
@@ -12,7 +13,9 @@ type Kind string
 const (
 	KindApplication   Kind = "application"    // 应用：一组服务，来自 service.namespace
 	KindService       Kind = "service"        // 服务
+	KindWorkload      Kind = "workload"       // 工作负载：Deployment、StatefulSet、DaemonSet、Job、CronJob
 	KindMiddleware    Kind = "middleware"     // 中间件与集群：数据库、缓存、消息队列
+	KindCluster       Kind = "cluster"        // Kubernetes 集群
 	KindHost          Kind = "host"           // 主机
 	KindContainer     Kind = "container"      // 容器
 	KindNetworkDevice Kind = "network_device" // 网络设备：交换机、路由器、防火墙
@@ -21,7 +24,7 @@ const (
 )
 
 // Kinds lists every kind, in the order the console's layers show them.
-var Kinds = []Kind{KindApplication, KindService, KindMiddleware, KindExternal, KindHost, KindContainer, KindNetworkDevice, KindInterface}
+var Kinds = []Kind{KindApplication, KindService, KindWorkload, KindMiddleware, KindExternal, KindCluster, KindHost, KindContainer, KindNetworkDevice, KindInterface}
 
 // Relation is what a directed edge From -> To means.
 type Relation string
@@ -44,6 +47,7 @@ const (
 	SourceDevices Source = "devices" // 设备清单（装了 Edge 的机器）
 	SourceEdge    Source = "edge"    // Edge 上报：监听端口、连接、ARP、LLDP
 	SourceSNMP    Source = "snmp"    // SNMP：接口表、LLDP / CDP 邻居、桥转发表
+	SourceKube    Source = "kube"    // Kubernetes 集群：节点与工作负载
 	SourceManual  Source = "manual"  // 手工录入
 )
 
@@ -70,7 +74,8 @@ type Alias struct {
 //   - Owner set: the node lives inside another node (an interface of a device, a middleware
 //     instance found on a host) and is identified by (owner, Kind, Key).
 //   - Key set: the source owns a stable identity for it, unique within Kind:
-//     "device:<id>" for a machine running an Edge, "<namespace>/<environment>/<name>" for a service.
+//     "device:<id>" for a machine running an Edge, "kube:<cluster id>/node/<name>" for a
+//     Kubernetes node, "<namespace>/<environment>/<name>" for a service.
 //   - otherwise Aliases identify a machine.
 //
 // A node needs at least one of the three.
@@ -89,6 +94,12 @@ type Node struct {
 	// a MAC behind a switch port, the host a trace names. A weak observation may create the node
 	// but never renames an existing one nor changes its kind.
 	Weak bool
+	// Strict marks a machine whose aliases identify it only together, as a Kubernetes node's: a
+	// host name or an address alone is reused across clusters and networks. It joins a stored host
+	// only when that host holds an alias of every type it carries (two types at least), and is
+	// stored under Key otherwise. Its aliases are never recorded, so no other observation finds or
+	// takes over a node by them.
+	Strict bool
 }
 
 // Edge is a directed relation between two nodes of the same Observation, by Ref.
@@ -122,6 +133,9 @@ type Observation struct {
 //	table_missing         device, table (interfaces, addresses, lldp, cdp, bridge, fdb, arp), detail
 //	table_truncated       device, table
 //	identity_conflict     alias_type, alias_value, node, kept
+//	kube_truncated        (none): the cluster holds more objects than were read
+//	kube_orphan_pods      count: pods no workload owns, left out of the graph
+//	retry_later           reason (edge_busy): this round was skipped, the last result stands
 type Note struct {
 	Code   string         `json:"code"`
 	Params map[string]any `json:"params,omitempty"`
@@ -138,4 +152,10 @@ const (
 	AttrDescription = "description" // sysDescr, platform, or a person's note
 	AttrAddress     = "address"     // management address ("ip:port") of an SNMP device, "ip:port" of a middleware instance
 	AttrDiscovered  = "discovered"  // true on a machine nobody manages: found only through others' reports
+
+	AttrKubeClusterID  = "kube_cluster_id" // id in package kube, on a cluster and its workloads
+	AttrKubeCluster    = "kube_cluster"    // the cluster's name, on a workload
+	AttrKubeNamespace  = "kube_namespace"  // the Kubernetes namespace of a workload
+	AttrKubeReady      = "kube_ready"      // bool: the Kubernetes node's Ready condition, on a host
+	AttrWorkloadStatus = "workload_status" // healthy, degraded, down, idle; Job and CronJob states (see package kube)
 )

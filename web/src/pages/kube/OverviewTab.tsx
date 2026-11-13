@@ -1,0 +1,292 @@
+import { ChevronRight } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatNumber } from '../../lib/format';
+import { Swap } from '../../ui';
+import { cx } from '../../ui/cx';
+import { formatBytes } from '../devices/format';
+import { useOverview, workloadKinds, type Cluster, type Overview, type Reason, type WorkloadKind } from './api';
+import { Age, Dot, PodStatus, Ratio, Restarts, ViewError, WorkloadStatus, useReasonText } from './parts';
+import { subjectOf, useDrawer } from './url';
+
+/** The resource behind each part of the overview, as `missing` names it. */
+const kindResource: Record<WorkloadKind, string> = {
+  Deployment: 'deployments', StatefulSet: 'statefulsets', DaemonSet: 'daemonsets', Job: 'jobs', CronJob: 'cronjobs',
+};
+
+export function OverviewTab({ cluster }: { cluster: Cluster }) {
+  const { t } = useTranslation('kube');
+  const overview = useOverview(cluster.id);
+  if (overview.isPending) return <OverviewSkeleton />;
+  if (overview.isError && !overview.data) {
+    return <div className="rounded-[10px] border border-line bg-panel"><ViewError error={overview.error} onRetry={() => void overview.refetch()} /></div>;
+  }
+  return (
+    <div className="flex flex-col gap-4" aria-label={t('tabs.overview')}>
+      <Stats data={overview.data} />
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        <WorkloadHealth cluster={cluster.id} data={overview.data} />
+        <UnhealthyWorkloads data={overview.data} />
+      </div>
+      <div className="grid items-start gap-4 xl:grid-cols-2">
+        <RestartingPods data={overview.data} />
+        <Warnings cluster={cluster.id} data={overview.data} />
+      </div>
+    </div>
+  );
+}
+
+/** Why a part of the overview is missing: the reason `missing` gives for its resource, or a plain "not readable". */
+function useMissing(data: Overview) {
+  const { t } = useTranslation('kube');
+  const reasonText = useReasonText();
+  return (...resources: string[]) => {
+    const reason: Reason | undefined = resources.map(resource => data.missing?.[resource]).find(Boolean);
+    return reason ? reasonText(reason) : t('overview.unreadable');
+  };
+}
+
+function Missing({ text }: { text: string }) {
+  return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><Dot tone="warn" className="mt-1.5" />{text}</p>;
+}
+
+function Card({ label, children, sub }: { label: string; children: ReactNode; sub?: ReactNode }) {
+  return (
+    <div className="flex min-h-[92px] flex-col gap-1 rounded-[10px] border border-line bg-panel px-4 py-3">
+      <span className="text-xs text-muted">{label}</span>
+      {children}
+      {sub && <div className="mt-auto text-xs text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+/** A figure that eases in when it changes on a refresh. */
+function Figure({ value, unit }: { value: string; unit?: string }) {
+  return (
+    <span className="flex items-baseline gap-1 text-[22px] font-semibold leading-8 tabular-nums">
+      <Swap token={value}>{value}</Swap>
+      {unit && <span className="text-[13px] font-normal text-muted">{unit}</span>}
+    </span>
+  );
+}
+
+function Stats({ data }: { data: Overview }) {
+  const { t } = useTranslation('kube');
+  const missing = useMissing(data);
+  const { nodes, pods } = data;
+  return (
+    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <Card
+        label={t('overview.nodes')}
+        sub={nodes && (nodes.healthy < nodes.total
+          ? <span className="inline-flex items-center gap-1.5 text-bad"><Dot tone="bad" />{t('overview.nodesNotReady', { count: nodes.total - nodes.healthy })}</span>
+          : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.allReady')}</span>)}
+      >
+        {nodes ? <Figure value={`${formatNumber(nodes.healthy)}/${formatNumber(nodes.total)}`} /> : <Missing text={missing('nodes')} />}
+      </Card>
+      <Card label={t('overview.namespaces')}>
+        {data.namespaces !== null ? <Figure value={formatNumber(data.namespaces)} /> : <Missing text={missing('namespaces')} />}
+      </Card>
+      <Card
+        label={t('overview.pods')}
+        sub={pods && (pods.unhealthy > 0
+          ? <span className="inline-flex items-center gap-1.5 text-warn"><Dot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
+          : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.podsFine')}</span>)}
+      >
+        {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
+      </Card>
+      <Card
+        label={t('overview.capacity')}
+        sub={data.memory_bytes !== null && t('overview.memory', { value: formatBytes(data.memory_bytes) })}
+      >
+        {data.cpu_cores !== null
+          ? <Figure value={formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })} unit={t('overview.cores')} />
+          : <Missing text={missing('nodes')} />}
+      </Card>
+    </div>
+  );
+}
+
+function Panel({ title, count, action, children }: { title: string; count?: number | null; action?: ReactNode; children: ReactNode }) {
+  return (
+    <section className="flex min-w-0 flex-col rounded-[10px] border border-line bg-panel">
+      <div className="flex items-center gap-2 border-b border-panel-2 px-4 py-2.5">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {count !== undefined && count !== null && <span className="text-xs tabular-nums text-dim">{formatNumber(count)}</span>}
+        {action && <div className="ml-auto">{action}</div>}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function WorkloadHealth({ cluster, data }: { cluster: number; data: Overview }) {
+  const { t } = useTranslation('kube');
+  const missing = useMissing(data);
+  return (
+    <Panel title={t('overview.workloadHealth')}>
+      <ul className="flex flex-col py-1">
+        {workloadKinds.map(kind => {
+          const tally = data.workloads?.[kind];
+          return (
+            <li key={kind}>
+              <Link
+                to={`/kube/${cluster}/workloads?kind=${kind}`}
+                className="motion-fast group flex items-center gap-3 px-4 py-2 text-[13px] transition-colors hover:bg-panel-2"
+              >
+                <span className="w-[92px] shrink-0 font-medium">{kind}</span>
+                {tally ? (
+                  <>
+                    <span aria-hidden className="h-1.5 flex-1 overflow-hidden rounded-full bg-panel-2">
+                      <span
+                        className={cx('motion-slow block h-full origin-left rounded-full transition-transform', tally.healthy < tally.total ? 'bg-warn' : 'bg-ok')}
+                        style={{ transform: `scaleX(${tally.total > 0 ? tally.healthy / tally.total : 0})` }}
+                      />
+                    </span>
+                    <span className="w-16 text-right"><Ratio ready={tally.healthy} total={tally.total} /></span>
+                  </>
+                ) : (
+                  <span className="flex-1"><Missing text={missing(kindResource[kind])} /></span>
+                )}
+                <ChevronRight size={14} aria-hidden className="motion-fast shrink-0 text-dim transition-transform group-hover:translate-x-0.5" />
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </Panel>
+  );
+}
+
+function Rows({ children }: { children: ReactNode }) {
+  return <ul className="flex flex-col divide-y divide-panel-2">{children}</ul>;
+}
+
+function RowButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return (
+    <li>
+      <button type="button" onClick={onClick} className="motion-fast flex w-full items-center gap-3 px-4 py-2 text-left text-[13px] transition-colors hover:bg-panel-2">
+        {children}
+      </button>
+    </li>
+  );
+}
+
+function Quiet({ children }: { children: ReactNode }) {
+  return <p className="flex items-center gap-2 px-4 py-6 text-[13px] text-muted"><Dot tone="ok" />{children}</p>;
+}
+
+function UnhealthyWorkloads({ data }: { data: Overview }) {
+  const { t } = useTranslation('kube');
+  const missing = useMissing(data);
+  const drawer = useDrawer();
+  const list = data.unhealthy;
+  return (
+    <Panel title={t('overview.unhealthy')} count={list?.length}>
+      {list === null ? <div className="px-4 py-4"><Missing text={missing(...Object.values(kindResource))} /></div>
+        : list.length === 0 ? <Quiet>{t('overview.noUnhealthy')}</Quiet>
+        : (
+          <Rows>
+            {list.map(item => (
+              <RowButton key={`${item.kind}/${item.namespace}/${item.name}`} onClick={() => drawer.open({ type: 'workload', kind: item.kind, namespace: item.namespace, name: item.name })}>
+                <WorkloadStatus status={item.status} />
+                <span className="min-w-0 flex-1 truncate"><span className="text-dim">{item.kind}/</span><span className="font-mono text-xs">{item.name}</span></span>
+                <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{item.namespace}</span>
+                <span className="w-14 text-right">{item.kind === 'Job' || item.kind === 'CronJob' ? <span className="text-dim">—</span> : <Ratio ready={item.ready} total={item.desired} />}</span>
+              </RowButton>
+            ))}
+          </Rows>
+        )}
+    </Panel>
+  );
+}
+
+function RestartingPods({ data }: { data: Overview }) {
+  const { t } = useTranslation('kube');
+  const missing = useMissing(data);
+  const drawer = useDrawer();
+  const list = data.restarting;
+  return (
+    <Panel title={t('overview.restarting')} count={list?.length}>
+      {list === null ? <div className="px-4 py-4"><Missing text={missing('pods')} /></div>
+        : list.length === 0 ? <Quiet>{t('overview.noRestarting')}</Quiet>
+        : (
+          <Rows>
+            {list.map(pod => (
+              <RowButton key={`${pod.namespace}/${pod.name}`} onClick={() => drawer.open({ type: 'pod', namespace: pod.namespace, name: pod.name })}>
+                <PodStatus pod={pod} />
+                <span className="min-w-0 flex-1 truncate font-mono text-xs">{pod.name}</span>
+                <span className="hidden max-w-[140px] truncate text-xs text-dim sm:block">{pod.namespace}</span>
+                <span className="w-12 text-right"><Restarts value={pod.restarts} /></span>
+              </RowButton>
+            ))}
+          </Rows>
+        )}
+    </Panel>
+  );
+}
+
+function Warnings({ cluster, data }: { cluster: number; data: Overview }) {
+  const { t } = useTranslation('kube');
+  const missing = useMissing(data);
+  const drawer = useDrawer();
+  const list = data.warnings;
+  return (
+    <Panel
+      title={t('overview.warnings')}
+      count={data.warning_count}
+      action={<Link to={`/kube/${cluster}/events?type=Warning`} className="motion-fast text-xs text-accent-fg transition-colors hover:text-accent-text">{t('overview.allEvents')}</Link>}
+    >
+      {list === null ? <div className="px-4 py-4"><Missing text={missing('events')} /></div>
+        : list.length === 0 ? <Quiet>{t('overview.noWarnings')}</Quiet>
+        : (
+          <Rows>
+            {list.map((event, index) => {
+              const subject = subjectOf(event.object.kind, event.namespace, event.object.name);
+              const body = (
+                <>
+                  <Dot tone="warn" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline gap-2">
+                      <span className="font-medium text-warn">{event.reason}</span>
+                      <span className="truncate font-mono text-xs text-dim">{event.object.kind}/{event.object.name}</span>
+                    </span>
+                    <span className="block truncate text-xs text-muted">{event.message}</span>
+                  </span>
+                  <span className="shrink-0 text-xs"><Age at={event.last_seen ?? event.first_seen} /></span>
+                </>
+              );
+              const key = `${event.object.kind}/${event.object.name}/${event.reason}/${index}`;
+              return subject
+                ? <RowButton key={key} onClick={() => drawer.open(subject)}>{body}</RowButton>
+                : <li key={key} className="flex items-center gap-3 px-4 py-2 text-[13px]">{body}</li>;
+            })}
+          </Rows>
+        )}
+    </Panel>
+  );
+}
+
+function OverviewSkeleton() {
+  const { t } = useTranslation('kube');
+  return (
+    <div role="status" aria-label={t('loading')} className="flex flex-col gap-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {[0, 1, 2, 3].map(index => (
+          <div key={index} className="flex h-[92px] flex-col gap-2.5 rounded-[10px] border border-line bg-panel px-4 py-3">
+            <span className="ui-skeleton h-3 w-16 rounded" />
+            <span className="ui-skeleton h-6 w-24 rounded" />
+          </div>
+        ))}
+      </div>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+        {[0, 1].map(index => (
+          <div key={index} className="flex flex-col gap-3 rounded-[10px] border border-line bg-panel p-4">
+            {[0, 1, 2, 3, 4].map(row => <span key={row} className="ui-skeleton h-4 rounded" style={{ width: `${60 + ((row * 13) % 35)}%` }} />)}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -30,7 +30,8 @@
     "svc": "服務",
     "mw": "中介軟體",
     "dev": "裝置",
-    "net": "網路"
+    "net": "網路",
+    "kube": "K8s"
   },
   "state": {
     "loading": "正在讀取拓撲",
@@ -62,7 +63,8 @@
     "service": "服務",
     "middleware": "中介軟體與叢集",
     "device": "裝置",
-    "network": "網路"
+    "network": "網路",
+    "workload": "工作負載"
   },
   "group": {
     "summary": "{{layer}} · {{count}} 個",
@@ -78,7 +80,9 @@
     "host": "主機",
     "container": "容器",
     "network_device": "網路裝置",
-    "interface": "介面"
+    "interface": "介面",
+    "workload": "工作負載",
+    "cluster": "K8s 叢集"
   },
   "subtype": {
     "mysql": "MySQL",
@@ -103,11 +107,18 @@
     "router": "路由器",
     "l3-switch": "三層交換機",
     "firewall": "防火牆",
-    "ap": "無線 AP"
+    "ap": "無線 AP",
+    "kubernetes": "Kubernetes",
+    "deployment": "Deployment",
+    "statefulset": "StatefulSet",
+    "daemonset": "DaemonSet",
+    "job": "Job",
+    "cronjob": "CronJob"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",
-    "unmanagedBadge": "未納管"
+    "unmanagedBadge": "未納管",
+    "namespaced": "{{type}} · {{namespace}}"
   },
   "status": {
     "ok": "正常",
@@ -131,7 +142,17 @@
     "members_unhealthy": "{{count}}/{{total}} 個服務異常",
     "snmp_failed": "SNMP 輪詢失敗：{{detail}}",
     "unmanaged": "未納管",
-    "source_unavailable": "{{source}}讀不到"
+    "source_unavailable": "{{source}}讀不到",
+    "replicas_ready": "{{ready}}/{{desired}} 就緒",
+    "job_failed": "任務失敗",
+    "workload_idle": "副本數為 0",
+    "workload_complete": "已完成",
+    "workload_suspended": "已暫停",
+    "workload_scheduled": "等待排程",
+    "workload_running": "執行中",
+    "workload_pending": "等待中",
+    "workloads_unhealthy": "{{count}}/{{total}} 個工作負載異常",
+    "node_not_ready": "Kubernetes 節點未就緒"
   },
   "usage": {
     "item": "{{name}} {{percent}}",
@@ -150,7 +171,10 @@
     "failure_rate": "失敗率",
     "interfaces": "介面數",
     "neighbors": "鄰居數",
-    "missing": "讀不到"
+    "missing": "讀不到",
+    "ready": "就緒",
+    "pods": "Pod",
+    "restarts": "重啟"
   },
   "unit": {
     "per_second": "{{value}} 次/秒",
@@ -184,7 +208,10 @@
     "seen": "{{what}}，{{age}}",
     "stale": "{{what}}：已過期，最後發現於 {{age}}",
     "unknownTime": "未知時間",
-    "unknown": "來源不明"
+    "unknown": "來源不明",
+    "kube": "叢集 {{reporter}}",
+    "kube_k8s_attributes": "叢集 {{reporter}}（呼叫鏈的 k8s 屬性）",
+    "kube_pod_name": "叢集 {{reporter}}（Pod 名）"
   },
   "panel": {
     "label": "所選節點",
@@ -224,7 +251,8 @@
     "cancel": "取消",
     "selectedCount_one": "已選 {{count}} 個節點",
     "selectedCount_other": "已選 {{count}} 個節點",
-    "clearSelection": "取消選擇"
+    "clearSelection": "取消選擇",
+    "kubeWorkload": "在叢集中檢視"
   },
   "impactCount": {
     "service_one": "{{count}} 個服務",
@@ -244,7 +272,9 @@
     "interface_one": "{{count}} 個介面",
     "interface_other": "{{count}} 個介面",
     "nodes_one": "{{count}} 個節點",
-    "nodes_other": "{{count}} 個節點"
+    "nodes_other": "{{count}} 個節點",
+    "workload_one": "{{count}} 個工作負載",
+    "workload_other": "{{count}} 個工作負載"
   },
   "impactStatus": {
     "bad": "已故障",
@@ -301,7 +331,9 @@
     "running": "正在執行",
     "runningSince": "正在執行，開始於 {{age}}",
     "failed": "失敗，{{age}}",
-    "ok": "成功，{{age}} · {{nodes}} 個節點、{{edges}} 條關係"
+    "ok": "成功，{{age}} · {{nodes}} 個節點、{{edges}} 條關係",
+    "sourceKube": "Kubernetes 叢集",
+    "retryLater": "下一輪重試"
   },
   "runError": {
     "edge_outdated": "Edge 版本過舊，不支援拓撲採集",
@@ -310,7 +342,25 @@
     "device_missing": "執行的 Edge 已被移除",
     "upstream_unreachable": "資料來源連不上",
     "no_responders": "沒有任何裝置應答 SNMP",
-    "failed": "採集失敗"
+    "failed": "採集失敗",
+    "cluster_unreachable": "叢集連不上"
+  },
+  "kubeReason": {
+    "unreachable": "API 地址沒有應答",
+    "tls": "API 地址的證書未被接受",
+    "unauthorized": "憑據被拒絕（401）",
+    "forbidden": "帳號沒有列出 {{resource}} 的許可權",
+    "not_kubernetes": "地址有應答，但不像 Kubernetes API（HTTP {{status}}）",
+    "unavailable": "API 暫時不可用（HTTP {{status}}）",
+    "resource_unsupported": "叢集不支援 {{resource}}",
+    "secret_unreadable": "已儲存的憑據無法解密",
+    "edge_offline": "Edge 離線",
+    "edge_outdated": "Edge 版本太舊，不支援轉發 Kubernetes 請求",
+    "edge_not_configured": "Edge 啟動時沒有配置 --kube-api",
+    "edge_busy": "Edge 正忙",
+    "edge_missing": "轉發的 Edge 已不存在",
+    "too_large": "單次應答超出隧道能承載的大小",
+    "failed": "讀取失敗"
   },
   "note": {
     "section_missing": "{{section}}讀不到（{{reason}}）",
@@ -326,7 +376,10 @@
     "probe_truncated": "目標展開後超過 {{limit}} 個位址，只探測了前 {{limit}} 個",
     "targets_invalid": "這些目標無法解析：{{targets}}",
     "identity_conflict": "{{alias_type}} {{alias_value}} 同時出現在 {{node}} 和 {{kept}} 上，兩台沒有合併，這個地址歸 {{kept}}",
-    "ambiguous_service": "有 {{count}} 個同名服務 {{name}}，而呼叫關係指標缺少名稱空間 / 環境標籤，這些呼叫沒有畫出來"
+    "ambiguous_service": "有 {{count}} 個同名服務 {{name}}，而呼叫關係指標缺少名稱空間 / 環境標籤，這些呼叫沒有畫出來",
+    "kube_truncated": "叢集物件太多，只讀了一部分",
+    "kube_orphan_pods": "{{count}} 個 Pod 不屬於任何工作負載，沒有畫出來",
+    "retry_later": "Edge 正忙，下一輪重試"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",

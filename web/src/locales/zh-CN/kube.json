@@ -1,0 +1,325 @@
+{
+  "title": "Kubernetes",
+  "loading": "正在读取",
+  "retry": "重试",
+  "refresh": "刷新",
+  "empty": {
+    "admin": "还没有接入集群",
+    "viewer": "还没有接入集群，请联系管理员添加",
+    "add": "去添加集群"
+  },
+  "cluster": {
+    "label": "集群",
+    "ok": "连接正常",
+    "unchecked": "尚未检查"
+  },
+  "namespace": {
+    "label": "命名空间",
+    "all": "全部命名空间"
+  },
+  "tabs": {
+    "label": "集群视图",
+    "overview": "概览",
+    "nodes": "节点",
+    "workloads": "工作负载",
+    "pods": "Pod",
+    "network": "服务与入口",
+    "events": "事件"
+  },
+  "list": {
+    "truncated": "集群里的对象超过单次读取上限，列表不完整",
+    "stale": "刷新失败，显示的是上一次读到的内容",
+    "missing": "部分类型读不到：{{items}}",
+    "noMatch": "没有符合条件的对象"
+  },
+  "search": {
+    "label": "按名称搜索",
+    "name": "搜索名称",
+    "nodes": "搜索节点",
+    "events": "搜索原因、消息或对象"
+  },
+  "filters": {
+    "all": "全部",
+    "kind": "类型",
+    "unhealthyOnly": "只看不健康",
+    "health": "健康状况",
+    "healthOptions": {
+      "all": "全部",
+      "unhealthy": "异常",
+      "ok": "正常",
+      "done": "已完成"
+    },
+    "node": "节点",
+    "clearNode": "清除节点筛选",
+    "eventType": "事件类型"
+  },
+  "columns": {
+    "status": "状态",
+    "name": "名称",
+    "namespace": "命名空间",
+    "kind": "类型",
+    "roles": "角色",
+    "version": "版本",
+    "internalIP": "内部 IP",
+    "pods": "Pod",
+    "cpu": "CPU",
+    "memory": "内存",
+    "pressure": "压力",
+    "created": "创建时间",
+    "ready": "就绪",
+    "restarts": "重启",
+    "images": "镜像",
+    "owner": "所属工作负载",
+    "node": "节点",
+    "ip": "IP",
+    "age": "存活时间",
+    "type": "类型",
+    "clusterIP": "ClusterIP",
+    "ports": "端口",
+    "backends": "后端 Pod",
+    "class": "Class",
+    "hosts": "主机名",
+    "rules": "规则",
+    "addresses": "地址",
+    "reason": "原因",
+    "object": "对象",
+    "message": "消息",
+    "count": "次数",
+    "lastSeen": "最近时间"
+  },
+  "nodeStatus": {
+    "ready": "就绪",
+    "not_ready": "未就绪",
+    "unknown": "未知"
+  },
+  "workloadStatus": {
+    "healthy": "健康",
+    "idle": "无副本",
+    "down": "不可用",
+    "degraded": "部分就绪",
+    "complete": "已完成",
+    "failed": "失败",
+    "running": "运行中",
+    "suspended": "已暂停",
+    "pending": "等待中",
+    "scheduled": "已排期"
+  },
+  "nodes": {
+    "empty": "集群里没有节点",
+    "cordoned": "已停止调度"
+  },
+  "workloads": {
+    "empty": "没有工作负载"
+  },
+  "pods": {
+    "empty": "没有 Pod"
+  },
+  "events": {
+    "none": "没有事件"
+  },
+  "network": {
+    "services": "Service",
+    "ingresses": "Ingress",
+    "noServices": "没有 Service",
+    "noIngresses": "没有 Ingress"
+  },
+  "images": {
+    "more": "+{{count}}"
+  },
+  "overview": {
+    "nodes": "节点就绪",
+    "allReady": "全部就绪",
+    "nodesNotReady": "{{count}} 个未就绪",
+    "namespaces": "命名空间",
+    "pods": "Pod",
+    "running": "运行中",
+    "podsUnhealthy": "{{count}} 个异常",
+    "podsFine": "没有异常",
+    "capacity": "容量",
+    "cores": "核",
+    "memory": "内存 {{value}}",
+    "unreadable": "读不到",
+    "workloadHealth": "工作负载健康",
+    "unhealthy": "不健康的工作负载",
+    "noUnhealthy": "所有工作负载都健康",
+    "restarting": "重启最多的 Pod",
+    "noRestarting": "没有重启过的 Pod",
+    "warnings": "最近的警告事件",
+    "noWarnings": "最近没有警告事件",
+    "allEvents": "全部事件"
+  },
+  "drawer": {
+    "back": "返回上一个对象",
+    "inNamespace": "命名空间 {{namespace}}"
+  },
+  "detail": {
+    "summary": "概况",
+    "conditions": "Conditions",
+    "taints": "Taints",
+    "labels": "标签",
+    "selector": "Selector",
+    "pods": "Pod",
+    "podsOnNode": "在 Pod 页查看",
+    "events": "事件",
+    "none": "无",
+    "noPressure": "无"
+  },
+  "fields": {
+    "kubelet": "kubelet 版本",
+    "ips": "全部 IP",
+    "hostname": "主机名",
+    "os": "操作系统",
+    "kernel": "内核",
+    "runtime": "容器运行时",
+    "arch": "架构",
+    "cores": "{{value}} 核",
+    "phase": "阶段",
+    "podIP": "Pod IP",
+    "hostIP": "节点 IP",
+    "qos": "QoS",
+    "started": "启动于",
+    "finished": "结束于",
+    "updated": "已更新",
+    "available": "可用",
+    "strategy": "更新策略",
+    "succeeded": "成功",
+    "failed": "失败",
+    "active": "运行中",
+    "schedule": "调度表达式",
+    "lastSchedule": "上次调度",
+    "externalIPs": "外部地址",
+    "portName": "名称",
+    "port": "端口",
+    "targetPort": "目标端口",
+    "nodePort": "NodePort",
+    "protocol": "协议",
+    "tlsHosts": "TLS 主机名",
+    "host": "主机名",
+    "path": "路径",
+    "backend": "后端"
+  },
+  "pod": {
+    "tabs": {
+      "label": "Pod 详情",
+      "overview": "概况",
+      "containers": "容器",
+      "events": "事件",
+      "logs": "日志"
+    }
+  },
+  "container": {
+    "init": "init",
+    "ready": "就绪",
+    "state": {
+      "running": "运行中",
+      "waiting": "等待中",
+      "terminated": "已终止",
+      "unknown": "未上报"
+    },
+    "exitCode": "退出码 {{code}}",
+    "signal": "信号 {{signal}}",
+    "lastTermination": "上一次运行结束"
+  },
+  "logs": {
+    "container": "容器",
+    "lines": "行数",
+    "lineCount": "最后 {{count}} 行",
+    "previous": "上一次运行",
+    "refresh": "重新读取日志",
+    "copy": "复制日志",
+    "truncated": "日志太长，只显示了最后一部分",
+    "empty": "没有日志输出",
+    "shown": "{{count}} 行"
+  },
+  "copy": {
+    "done": "已复制",
+    "failed": "无法复制，请手动选择"
+  },
+  "reason": {
+    "detail": "技术细节"
+  },
+  "mode": {
+    "direct": "平台直连",
+    "edge": "经 Edge"
+  },
+  "settings": {
+    "title": "Kubernetes 集群",
+    "add": "添加集群",
+    "edit": "编辑",
+    "empty": "还没有接入集群",
+    "deviceGone": "这台 Edge 已不存在",
+    "columns": {
+      "mode": "接入方式",
+      "address": "地址",
+      "status": "连接状态",
+      "checked": "上次检查",
+      "actions": "操作"
+    },
+    "remove": {
+      "action": "删除",
+      "title": "删除集群 {{name}}？",
+      "text": "Picus 将不再读取这个集群，已保存的凭据一并删除。集群本身不受任何影响。",
+      "confirm": "删除",
+      "done": "已删除 {{name}}",
+      "failed": "删除失败"
+    }
+  },
+  "test": {
+    "run": "测试连接",
+    "running": "正在连接集群",
+    "ok": "连接成功",
+    "latency": "{{ms}} ms",
+    "okNamed": "{{name}} 连接正常",
+    "okDetail": "{{version}} · {{ms}} ms",
+    "failedNamed": "{{name}} 连接失败"
+  },
+  "form": {
+    "addTitle": "添加集群",
+    "editTitle": "编辑 {{name}}",
+    "name": "名称",
+    "namePlaceholder": "例如 prod-east",
+    "nameRequired": "请填写名称",
+    "mode": "接入方式",
+    "directText": "Picus 直接访问集群的 API 地址",
+    "edgeText": "API 只在内网可达，由那里的 Edge 转发",
+    "auth": "填写方式",
+    "authKubeconfig": "粘贴 kubeconfig",
+    "authToken": "API 地址 + 令牌",
+    "kubeconfig": "kubeconfig",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
+    "context": "Context（可选）",
+    "contextPlaceholder": "留空则用 current-context",
+    "apiURL": "API 地址",
+    "token": "ServiceAccount 令牌",
+    "tokenPlaceholder": "eyJhbGciOi…",
+    "ca": "CA 证书（可选）",
+    "savedKeep": "已保存，留空则不变",
+    "edge": "Edge",
+    "edgeTip": "Edge 只把固定清单里的只读 GET 请求转发到机器主人用 --kube-api 配置的那个地址，凭据留在 Edge 上，不会交给平台。",
+    "edgeNoApi": "未配置 --kube-api",
+    "edgeStatus": {
+      "online": "在线",
+      "offline": "离线"
+    },
+    "noEdges": "还没有接入任何 Edge",
+    "cancel": "取消",
+    "save": "保存",
+    "created": "已添加 {{name}}",
+    "updated": "已保存 {{name}}"
+  },
+  "rbac": {
+    "open": "只读 RBAC 清单",
+    "title": "只读 RBAC 清单",
+    "manifest": "用 kubectl apply -f 应用",
+    "copyManifest": "复制清单",
+    "token": "取出令牌",
+    "copyCommand": "复制命令",
+    "tokenTip": "需要集群级 list 权限，只有命名空间权限的账号不可用"
+  },
+  "insecure": {
+    "tls": "未校验证书",
+    "tlsTip": "kubeconfig 设置了 insecure-skip-tls-verify，不会校验集群的证书",
+    "plain": "明文连接",
+    "plainTip": "API 地址是 http://，凭据和数据都不加密"
+  }
+}

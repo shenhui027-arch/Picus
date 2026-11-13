@@ -39,11 +39,18 @@ metrics_generator:
     span_metrics:
       # Adds service_namespace and service_instance_id labels so metrics can be split per deployment and instance.
       # host_name tells which machine an instance runs on, so the topology page can draw service -> host.
+      # The k8s.* attributes (set by the OpenTelemetry Operator or the k8sattributes processor) tie a
+      # service to its Kubernetes workload, so the topology page can draw service -> workload.
       dimensions:
         - service.namespace
         - service.instance.id
         - deployment.environment
         - host.name
+        - k8s.cluster.name
+        - k8s.namespace.name
+        - k8s.deployment.name
+        - k8s.statefulset.name
+        - k8s.daemonset.name
     service_graphs:
       # Carries the namespace and environment of both ends, so an edge names services unambiguously, and the
       # database kind (client_db_system), so the topology page can call a middleware node "mysql" rather than

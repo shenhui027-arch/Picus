@@ -27,6 +27,7 @@ import (
 	"picus/internal/investigate"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
+	"picus/internal/kube"
 	"picus/internal/llm"
 	"picus/internal/mcp"
 	"picus/internal/notify"
@@ -97,7 +98,9 @@ func run(log *slog.Logger) error {
 	telemetryModule.UseSources(sources)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
+	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
+	topologyModule.UseKube(kubeModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 
@@ -109,7 +112,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
-	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule)
+	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule)
 	builtinTools := agenttools.Builtin(readAPI, topologyModule, siteNow)
 	skillsModule := skills.New(pool, log)
 	if err := skillsModule.Seed(ctx); err != nil {
@@ -194,6 +197,7 @@ func run(log *slog.Logger) error {
 		actionsModule,
 		inspectionsModule,
 		workflowsModule,
+		kubeModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

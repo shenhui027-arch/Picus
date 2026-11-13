@@ -1,0 +1,123 @@
+package kube
+
+import (
+	"context"
+	"sort"
+
+	"golang.org/x/sync/errgroup"
+)
+
+// Inventories returns, for every configured cluster, its nodes and its workloads (Deployments,
+// StatefulSets, DaemonSets, Jobs that no CronJob owns, CronJobs) with their pods folded in: names,
+// restarts and how many run on each node. The topology module builds its cluster source from it.
+//
+// Clusters are read side by side through the same cached lists the console uses, each under
+// viewTimeout. A cluster that cannot be read (nodes or pods fail) comes back with Err set and no
+// nodes or workloads; a workload kind that alone cannot be listed (forbidden, resource_unsupported,
+// ...) is simply absent. Only a failure to read the cluster table is returned as an error.
+func (m *Module) Inventories(ctx context.Context) ([]Inventory, error) {
+	rows, err := m.store.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Inventory, len(rows))
+	var g errgroup.Group
+	g.SetLimit(4)
+	for i, r := range rows {
+		g.Go(func() error {
+			out[i] = m.inventory(ctx, r)
+			return nil
+		})
+	}
+	_ = g.Wait()
+	return out, nil
+}
+
+func (m *Module) inventory(ctx context.Context, r row) Inventory {
+	inv := Inventory{ClusterID: r.ID, Cluster: r.Name, Nodes: []InventoryNode{}, Workloads: []InventoryWorkload{}}
+	ctx, cancel := context.WithTimeout(ctx, viewTimeout)
+	defer cancel()
+	c, err := m.clients.of(r)
+	if err != nil {
+		inv.Err = reasonOf(err, "")
+		return inv
+	}
+
+	var g errgroup.Group
+	nodes := fetch(&g, func() (listing[nodeItem], error) { return m.listNodes(ctx, c) })
+	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, "") })
+	rs := fetch(&g, func() (listing[ownerItem], error) { return m.listReplicaSets(ctx, c, "") })
+	jobs := fetch(&g, func() (listing[workloadItem], error) { return m.listJobs(ctx, c, "") })
+	deployments := fetch(&g, func() (listing[workloadItem], error) { return m.listDeployments(ctx, c, "") })
+	statefulSets := fetch(&g, func() (listing[workloadItem], error) { return m.listStatefulSets(ctx, c, "") })
+	daemonSets := fetch(&g, func() (listing[workloadItem], error) { return m.listDaemonSets(ctx, c, "") })
+	cronJobs := fetch(&g, func() (listing[workloadItem], error) { return m.listCronJobs(ctx, c, "") })
+	_ = g.Wait()
+
+	if nodes.err != nil {
+		inv.Err = reasonOf(nodes.err, resNodes)
+		return inv
+	}
+	if pods.err != nil {
+		inv.Err = reasonOf(pods.err, resPods)
+		return inv
+	}
+	inv.Truncated = nodes.l.truncated || pods.l.truncated
+
+	for i := range nodes.l.items {
+		n := &nodes.l.items[i]
+		inv.Nodes = append(inv.Nodes, InventoryNode{Name: n.view.Name, Hostname: n.view.Hostname, IPs: n.view.IPs,
+			InternalIPs: n.internalIPs, Ready: n.view.Status == "ready", Version: n.view.Version})
+	}
+
+	o := ownersOf(rs.l.items, jobs.l.items)
+	stats, orphans := statsByOwner(pods.l.items, o)
+	inv.Orphans = orphans
+	add := func(items []workloadItem, keep func(*workloadItem) bool) {
+		for i := range items {
+			it := &items[i]
+			if keep != nil && !keep(it) {
+				continue
+			}
+			w := &it.view
+			iw := InventoryWorkload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,
+				Desired: w.Desired, Ready: w.Ready, Pods: []string{}, Nodes: map[string]int{}}
+			if s := stats[workloadKey(w.Kind, w.Namespace, w.Name)]; s != nil {
+				iw.Restarts = s.restarts
+				iw.Pods = append(iw.Pods, s.pods...)
+				sort.Strings(iw.Pods)
+				for node, n := range s.nodes {
+					iw.Nodes[node] = n
+				}
+			}
+			inv.Workloads = append(inv.Workloads, iw)
+		}
+	}
+
+	// A Deployment's pods are only found through its replicasets, a CronJob's through its jobs; a
+	// kind whose link cannot be listed would show pod-less workloads, so it is left out.
+	if deployments.err == nil && rs.err == nil {
+		inv.Truncated = inv.Truncated || deployments.l.truncated
+		add(deployments.l.items, nil)
+	}
+	if statefulSets.err == nil {
+		inv.Truncated = inv.Truncated || statefulSets.l.truncated
+		add(statefulSets.l.items, nil)
+	}
+	if daemonSets.err == nil {
+		inv.Truncated = inv.Truncated || daemonSets.l.truncated
+		add(daemonSets.l.items, nil)
+	}
+	if jobs.err == nil {
+		inv.Truncated = inv.Truncated || jobs.l.truncated
+		add(jobs.l.items, func(j *workloadItem) bool {
+			_, owned := o.jobs[j.view.Namespace+"/"+j.view.Name]
+			return !owned
+		})
+		if cronJobs.err == nil {
+			inv.Truncated = inv.Truncated || cronJobs.l.truncated
+			add(cronJobs.l.items, nil)
+		}
+	}
+	return inv
+}

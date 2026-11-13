@@ -58,6 +58,19 @@ type ServiceHost struct {
 	Host        string
 }
 
+// ServiceWorkload says a service had spans within the last 5 minutes carrying the k8s.* resource
+// attributes of a workload. An attribute the spans do not carry is "".
+type ServiceWorkload struct {
+	Service       string
+	Namespace     string
+	Environment   string
+	Cluster       string // k8s.cluster.name
+	KubeNamespace string // k8s.namespace.name
+	Deployment    string
+	StatefulSet   string
+	DaemonSet     string
+}
+
 // storeError carries the console text of a failed store call; the cause stays reachable for logs.
 type storeError struct {
 	message string
@@ -174,6 +187,33 @@ func (m *Module) ServiceHosts(ctx context.Context) ([]ServiceHost, error) {
 		if id.name != "" && host != "" {
 			out = append(out, ServiceHost{Service: id.name, Namespace: id.namespace, Environment: id.environment, Host: host})
 		}
+	}
+	return out, nil
+}
+
+// ServiceWorkloads returns which Kubernetes workload each service had spans from in the last 5
+// minutes. A Tempo that does not record the k8s dimensions has no such series: the answer is empty.
+func (m *Module) ServiceWorkloads(ctx context.Context) ([]ServiceWorkload, error) {
+	prom, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	vector, _, err := m.instantVector(ctx, prom, `group by (service, service_namespace, deployment_environment, k8s_cluster_name, k8s_namespace_name, k8s_deployment_name, k8s_statefulset_name, k8s_daemonset_name) (last_over_time(traces_spanmetrics_calls_total{k8s_namespace_name!=""}[5m]))`, m.now())
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	out := []ServiceWorkload{}
+	for _, s := range vector {
+		id := identity(s.Metric)
+		l := func(name model.LabelName) string { return string(s.Metric[name]) }
+		if id.name == "" {
+			continue
+		}
+		out = append(out, ServiceWorkload{Service: id.name, Namespace: id.namespace, Environment: id.environment,
+			Cluster: l("k8s_cluster_name"), KubeNamespace: l("k8s_namespace_name"),
+			Deployment: l("k8s_deployment_name"), StatefulSet: l("k8s_statefulset_name"), DaemonSet: l("k8s_daemonset_name")})
 	}
 	return out, nil
 }

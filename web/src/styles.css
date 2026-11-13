@@ -76,7 +76,11 @@
   --color-topo-svc-bg: #312e81;
   --color-topo-svc-line: #818cf8;
   --color-topo-svc-fg: #e0e7ff;
-  /* Middleware and cluster layer nodes (external systems included). */
+  /* Workload layer nodes (Kubernetes Deployments, StatefulSets, ...). */
+  --color-topo-wl-bg: #164e63;
+  --color-topo-wl-line: #22d3ee;
+  --color-topo-wl-fg: #cffafe;
+  /* Middleware and cluster layer nodes (external systems and Kubernetes clusters included). */
   --color-topo-mw-bg: #064e3b;
   --color-topo-mw-line: #34d399;
   --color-topo-mw-fg: #d1fae5;

@@ -38,6 +38,16 @@ go_in_docker() {
 REPO=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
 step secrets env MSYS_NO_PATHCONV=1 docker run --rm -v "$REPO:/repo" -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory \
   -e 'GIT_CONFIG_VALUE_0=*' ghcr.io/gitleaks/gitleaks:v8.24.3 git --no-banner --redact --log-opts="$(git rev-parse HEAD)" /repo
+# Two branches can each add a migration with the same version: git sees two files and no conflict,
+# and goose then refuses to start. So the versions here are checked together with those on v2.
+check_migration_versions() {
+  git fetch -q origin v2 2>/dev/null || true
+  local dup
+  dup=$({ ls server/internal/store/migrations; git ls-tree --name-only origin/v2 server/internal/store/migrations/ 2>/dev/null | sed 's#.*/##'; } |
+    sort -u | cut -d_ -f1 | sort | uniq -d)
+  [ -z "$dup" ] || { echo "migration versions used by more than one file (here or on origin/v2): $dup"; return 1; }
+}
+step server/migrations check_migration_versions
 step server/test-db start_test_db
 step server/fmt go_in_docker 'test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }'
 step server/vet go_in_docker 'go vet ./...'
