@@ -11,6 +11,7 @@ import "time"
 // parameters. Codes of a connection:
 //
 //	unreachable        detail            the API address did not answer (dial, DNS, timeout)
+//	timeout                              the read exceeded the waiting limit
 //	tls                detail            the certificate was not accepted
 //	unauthorized                         401: the credentials were refused
 //	forbidden          resource          403: the account may not list this resource

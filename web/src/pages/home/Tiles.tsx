@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import type { ComponentStatus } from '../../lib/session';
 import { Count, Swap } from '../../ui';
 import { cx } from '../../ui/cx';
-import type { Asset, HomeIncidents, HomeTodo } from './api';
+import type { HomeAssets, HomeIncidents, HomeTodo } from './api';
 
 type Note = { text: string; tone?: 'bad' | 'warn' | 'quiet' } | null;
 const noteColor = { bad: 'text-bad-text', warn: 'text-warn', quiet: 'text-muted' };
@@ -56,7 +56,7 @@ function Tile({ to, onClick, label, value, total, note, alarm }: {
 
 export function Tiles({ incidents, assets, todo, components, viewer, onTodo }: {
   incidents: UseQueryResult<HomeIncidents>;
-  assets: UseQueryResult<{ items: Asset[] }>;
+  assets: UseQueryResult<HomeAssets>;
   todo: UseQueryResult<HomeTodo>;
   components: UseQueryResult<ComponentStatus[]>;
   viewer: boolean;

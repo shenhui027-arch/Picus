@@ -78,7 +78,7 @@ export function IncidentsPanel({ query, className }: { query: UseQueryResult<Hom
     <HomePanel
       title={t('incidents.title')}
       count={ok ? data.total : undefined}
-      warning={ok && data.findings_state === 'error' ? t('incidents.findingsFailed') : undefined}
+      warning={ok && (data.stale || query.isError) ? t('stale') : ok && data.findings_state === 'error' ? t('incidents.findingsFailed') : undefined}
       action={<Link to="/incidents" className={panelLink}>{more > 0 ? t('incidents.allMore', { count: more }) : t('incidents.all')}</Link>}
       className={className}
     >

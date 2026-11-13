@@ -44,8 +44,7 @@ type Asset struct {
 	Bad     int    `json:"bad"`
 	Unknown int    `json:"unknown"`
 	Idle    int    `json:"idle"`
-	// Partial is set on nodes and pods when a cluster could not be read (or could not list that
-	// resource): the counts cover the readable clusters only.
+	// Partial marks unreadable or truncated cluster resources so incomplete counts are not totals.
 	Partial bool `json:"partial"`
 	// Focus is the cluster to open for this row: the one with the most trouble, else the first. 0 when
 	// the class is not about clusters or there is none.
@@ -61,6 +60,30 @@ type Issue struct {
 }
 
 const maxIssues = 3
+
+// servicesTTL is how long one read of the services stands for everyone looking at the page: the
+// read is a dozen Prometheus queries, and the page asks again every few seconds per viewer.
+const servicesTTL = 15 * time.Second
+
+type serviceCache struct {
+	mu    sync.Mutex
+	items []telemetry.ServiceState
+	at    time.Time
+}
+
+func (m *Module) services(ctx context.Context) ([]telemetry.ServiceState, error) {
+	c := &m.servicesCache
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if time.Since(c.at) < servicesTTL {
+		return c.items, nil
+	}
+	items, err := m.deps.Telemetry.Services(ctx)
+	if err == nil {
+		c.items, c.at = items, time.Now()
+	}
+	return items, err
+}
 
 type assetsResponse struct {
 	Items []Asset   `json:"items"`
@@ -114,7 +137,7 @@ func (m *Module) assets(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				return nil
 			}
 			var err error
-			services, err = m.deps.Telemetry.Services(ctx)
+			services, err = m.services(ctx)
 			return err
 		})
 	}()
@@ -202,6 +225,9 @@ func clusterAssets(clusters []kube.ClusterSummary, ok bool) (Asset, Asset, Asset
 			continue
 		}
 		c.OK++
+		if s.Truncated {
+			n.Partial, p.Partial = true, true
+		}
 		if s.NodesKnown {
 			nodesKnown++
 			n.Total += s.Nodes

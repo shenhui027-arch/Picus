@@ -158,7 +158,7 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 			sort.Strings(allowed)
 			var err error
 			if len(allowed) > 0 {
-				entries, _, err = m.deps.Audit.AuditLog(ctx, auth.AuditFilter{Actions: allowed, From: since, Limit: maxChanges})
+				entries, _, err = m.deps.Audit.AuditLog(ctx, auth.AuditFilter{Actions: allowed, From: since, Limit: maxChanges, NoTotal: true})
 			}
 			return err
 		})

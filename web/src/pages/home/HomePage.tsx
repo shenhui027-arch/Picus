@@ -49,7 +49,7 @@ export function HomePage() {
 
   const blocks = viewer ? [assets, incidents, changes] : [assets, incidents, changes, todo];
   const updated = Math.max(...blocks.map(block => block.dataUpdatedAt));
-  const failed = blocks.some(block => block.isError);
+  const failed = blocks.some(block => block.isError) || !!incidents.data?.stale || !!assets.data?.items.some(asset => asset.stale);
   const toTodo = () => {
     const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     document.getElementById('home-todo')?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });

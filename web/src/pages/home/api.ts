@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import type { Incident, Severity } from '../incidents/api';
 
@@ -28,6 +28,8 @@ export interface Asset {
   /** The cluster this row opens; 0 when there is none. */
   focus: number;
   issues: Issue[] | null;
+  /** Set by the page, not the server: this read failed and the row is the last good one. */
+  stale?: boolean;
 }
 
 export type FindingStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
@@ -43,6 +45,8 @@ export interface HomeIncidents {
   firing_alerts: number;
   items: ActiveIncident[] | null;
   findings_state: 'ok' | 'error';
+  /** Set by the page, not the server: this read failed and this is the last good answer. */
+  stale?: boolean;
 }
 
 export type ChangeKind = 'action' | 'workflow' | 'config';
@@ -93,12 +97,51 @@ export interface HomeTodo {
 // refresh never drops back to the skeleton. TanStack pauses the timers while the tab is hidden.
 const poll = { placeholderData: keepPreviousData, retry: 1 } as const;
 
+// A source that fails once after answering keeps its last good answer on screen, marked `stale`,
+// rather than flashing to "couldn't load" and back. The server reports that failure inside a 200
+// (state "error"), which TanStack's own keep-previous cannot see, so the query function merges it
+// with what the cache holds. Only a block that has never loaded shows its failure state.
+
+const assetsKey = ['home', 'assets'];
+const incidentsKey = ['home', 'incidents'];
+
+export interface HomeAssets {
+  items: Asset[];
+  now: string;
+}
+
 export function useHomeAssets() {
-  return useQuery({ queryKey: ['home', 'assets'], queryFn: () => api<{ items: Asset[]; now: string }>('/home/assets'), refetchInterval: 20_000, ...poll });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: assetsKey,
+    queryFn: async () => {
+      const next = await api<HomeAssets>('/home/assets');
+      const previous = client.getQueryData<HomeAssets>(assetsKey);
+      return {
+        ...next,
+        items: next.items.map(asset => {
+          const last = previous?.items.find(item => item.kind === asset.kind);
+          return asset.state === 'error' && last?.state === 'ok' ? { ...last, stale: true } : asset;
+        }),
+      };
+    },
+    refetchInterval: 15_000,
+    ...poll,
+  });
 }
 
 export function useHomeIncidents() {
-  return useQuery({ queryKey: ['home', 'incidents'], queryFn: () => api<HomeIncidents>('/home/incidents'), refetchInterval: 15_000, ...poll });
+  const client = useQueryClient();
+  return useQuery({
+    queryKey: incidentsKey,
+    queryFn: async (): Promise<HomeIncidents> => {
+      const next = await api<HomeIncidents>('/home/incidents');
+      const previous = client.getQueryData<HomeIncidents>(incidentsKey);
+      return next.state === 'error' && previous?.state === 'ok' ? { ...previous, stale: true } : next;
+    },
+    refetchInterval: 15_000,
+    ...poll,
+  });
 }
 
 export function useHomeChanges() {

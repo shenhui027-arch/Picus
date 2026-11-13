@@ -111,7 +111,7 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
       id={id}
       title={t('todo.title')}
       count={data ? total : undefined}
-      warning={failed.length > 0 ? t('todo.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : undefined}
+      warning={failed.length > 0 ? t('todo.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
       className={className}
     >
       {items ? (
@@ -127,9 +127,6 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
                   <h3 className="flex items-center gap-2 px-4 pb-0.5 pt-1 text-xs text-dim">
                     <span className="font-medium">{t(`todo.sources.${group.name}`)}</span>
                     <span className="tabular-nums">{formatNumber(Math.max(group.total, listed))}</span>
-                    {group.total > listed && (
-                      <Link to={sourceList[group.name]} className={cx(panelLink, 'ml-auto text-xs')}>{t('todo.more', { count: group.total - listed })}</Link>
-                    )}
                   </h3>
                   <ul>
                     {group.rows.map(({ item, key: id, gone }) => (
@@ -140,6 +137,10 @@ export function TodoPanel({ query, className, id }: { query: UseQueryResult<Home
                       </li>
                     ))}
                   </ul>
+                  {/* The source's total counts what each kind lists only in part (unclaimed and mine share one). */}
+                  {group.total > listed && (
+                    <Link to={sourceList[group.name]} className={cx(panelLink, 'mx-4 mt-0.5 block w-fit text-xs')}>{t('todo.more', { count: group.total - listed })}</Link>
+                  )}
                 </section>
               );
             })}

@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Count, Swap, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
-import { assetKinds, type Asset, type AssetKind } from './api';
+import { assetKinds, type Asset, type AssetKind, type HomeAssets } from './api';
 import { Dot, HealthBar, HomePanel, PanelError } from './parts';
 
 const icons: Record<AssetKind, LucideIcon> = { hosts: Server, clusters: ShipWheel, nodes: Cpu, pods: Box, network: Network, services: Activity };
@@ -93,9 +93,9 @@ function Row({ asset, admin }: { asset: Asset; admin: boolean }) {
       {live ? (
         <>
           <span className="flex items-center justify-end gap-1 text-right text-muted">
-            {asset.partial && (
-              <Tooltip content={t('assets.partial')}>
-                <span tabIndex={0} aria-label={t('assets.partial')} className="relative z-10 grid size-4 place-items-center rounded-full"><Dot tone="warn" /></span>
+            {(asset.partial || asset.stale) && (
+              <Tooltip content={t(asset.stale ? 'assets.stale' : 'assets.partial')}>
+                <span tabIndex={0} aria-label={t(asset.stale ? 'assets.stale' : 'assets.partial')} className="ui-reveal relative z-10 grid size-4 place-items-center rounded-full"><Dot tone="warn" /></span>
               </Tooltip>
             )}
             <Count value={asset.total} />
@@ -117,11 +117,11 @@ function Row({ asset, admin }: { asset: Asset; admin: boolean }) {
   );
 }
 
-export function AssetsPanel({ query, admin, className }: { query: UseQueryResult<{ items: Asset[] }>; admin: boolean; className?: string }) {
+export function AssetsPanel({ query, admin, className }: { query: UseQueryResult<HomeAssets>; admin: boolean; className?: string }) {
   const { t } = useTranslation('home');
   const { data } = query;
   return (
-    <HomePanel title={t('assets.title')} className={className}>
+    <HomePanel title={t('assets.title')} warning={data && query.isError ? t('stale') : undefined} className={className}>
       {data ? (
         <ul>
           {data.items.map(asset => <Row key={asset.kind} asset={asset} admin={admin} />)}

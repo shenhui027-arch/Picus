@@ -2,6 +2,7 @@
   "title": "Home",
   "loadFailed": "Couldn't load",
   "retry": "Retry",
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
   "refresh": {
     "updated": "Updated {{time}}",
     "loading": "Loading",
@@ -50,6 +51,7 @@
     "none": "None yet",
     "fine": "Healthy",
     "partial": "Some clusters couldn't be read; the figures cover the readable ones only",
+    "stale": "Couldn't read this just now; showing the last figures that loaded",
     "issue": "{{names}} {{status}}",
     "nameSeparator": ", ",
     "more": ", +{{count}} more",

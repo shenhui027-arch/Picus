@@ -25,12 +25,13 @@ type AuditFilter struct {
 	Actions       []string // Exact matches keep callers' allowlists separate from prefix searches.
 	From, To      time.Time
 	Limit, Offset int
+	NoTotal       bool // Skip the count when callers only need the entries.
 }
 
 // likeEscaper makes a literal safe inside a LIKE pattern, so a prefix of "a_b" does not match "axb".
 var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
-// AuditLog returns one page of entries, newest first, and how many entries match in all.
+// AuditLog returns one page of entries, newest first, and a total of zero when NoTotal is set.
 func (s *Service) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEntry, int, error) {
 	var (
 		where []string
@@ -60,8 +61,10 @@ func (s *Service) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEntry, in
 		filter = ` WHERE ` + strings.Join(where, ` AND `)
 	}
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log`+filter, args...).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count audit log: %w", err)
+	if !f.NoTotal {
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM audit_log`+filter, args...).Scan(&total); err != nil {
+			return nil, 0, fmt.Errorf("count audit log: %w", err)
+		}
 	}
 	args = append(args, f.Limit, f.Offset)
 	rows, err := s.pool.Query(ctx,

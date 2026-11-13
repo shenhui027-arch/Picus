@@ -56,6 +56,7 @@ type (
 	Incidents interface {
 		// Active is every firing or acknowledged incident, most severe first, at most limit items.
 		Active(ctx context.Context, limit int) (incidents.ActiveList, error)
+		Search(ctx context.Context, q incidents.Query, limit int) (items []incidents.Incident, total int, err error)
 	}
 	Investigations interface {
 		// Latest is the newest report of each of the incidents, in one query.
@@ -76,7 +77,7 @@ type (
 	}
 	Inspections interface {
 		// Failing is the tasks whose latest run failed or found failing checks.
-		Failing(ctx context.Context, limit int) ([]inspections.Task, error)
+		Failing(ctx context.Context, limit int) (items []inspections.Task, total int, err error)
 	}
 	Terminal interface {
 		// OpenWindows is the windows user asked for that are still open.
@@ -105,8 +106,9 @@ type Deps struct {
 }
 
 type Module struct {
-	deps Deps
-	log  *slog.Logger
+	deps          Deps
+	log           *slog.Logger
+	servicesCache serviceCache
 }
 
 func New(deps Deps, log *slog.Logger) *Module {

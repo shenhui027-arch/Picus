@@ -72,7 +72,7 @@ type todoResponse struct {
 // sourceTimeout, and a failed one is marked in Sources.
 //
 //	approvals    Actions.Awaiting
-//	incidents    Incidents.Active: firing P1/P2 without assignee → unclaimed; acknowledged with
+//	incidents    Incidents.Search: firing P1/P2 without assignee → unclaimed; acknowledged with
 //	             assignee == user.Username → mine
 //	terminal     Terminal.OpenWindows
 //	requests     Actions.Turned since now-turnedWindow → rejected / expired
@@ -84,10 +84,10 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	var approvals, requests []actions.Request
-	var active incidents.ActiveList
+	var unclaimed, mine []incidents.Incident
 	var windows []terminal.Window
 	var tasks []inspections.Task
-	var approvalTotal int
+	var approvalTotal, incidentTotal, inspectionTotal int
 	var approvalsOK, incidentsOK, terminalOK, requestsOK, inspectionsOK bool
 	since := time.Now().Add(-turnedWindow)
 	var wg sync.WaitGroup
@@ -103,9 +103,23 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 	go func() {
 		defer wg.Done()
 		incidentsOK = m.read(r.Context(), "incidents", func(ctx context.Context) error {
+			unassigned := ""
+			var unclaimedTotal, mineTotal int
 			var err error
-			active, err = m.deps.Incidents.Active(ctx, 200)
-			return err
+			unclaimed, unclaimedTotal, err = m.deps.Incidents.Search(ctx, incidents.Query{
+				Statuses: []string{"firing"}, Severities: []string{"P1", "P2"}, Assignee: &unassigned,
+			}, maxTodoPerKind)
+			if err != nil {
+				return err
+			}
+			mine, mineTotal, err = m.deps.Incidents.Search(ctx, incidents.Query{
+				Statuses: []string{"acknowledged"}, Assignee: &user.Username,
+			}, maxTodoPerKind)
+			if err != nil {
+				return err
+			}
+			incidentTotal = unclaimedTotal + mineTotal
+			return nil
 		})
 	}()
 	go func() {
@@ -128,7 +142,7 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 		defer wg.Done()
 		inspectionsOK = m.read(r.Context(), "inspections", func(ctx context.Context) error {
 			var err error
-			tasks, err = m.deps.Inspections.Failing(ctx, maxTodoPerKind)
+			tasks, inspectionTotal, err = m.deps.Inspections.Failing(ctx, maxTodoPerKind)
 			return err
 		})
 	}()
@@ -145,17 +159,13 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 		approvalTotal = 0
 	}
 	if incidentsOK {
-		for _, i := range active.Items {
-			kind := ""
-			if i.Status == "firing" && (i.Severity == "P1" || i.Severity == "P2") && i.Assignee == "" {
-				kind = TodoUnclaimed
-			} else if i.Status == "acknowledged" && i.Assignee == user.Username {
-				kind = TodoMine
-			}
-			if kind != "" {
+		for kind, items := range map[string][]incidents.Incident{TodoUnclaimed: unclaimed, TodoMine: mine} {
+			for _, i := range items {
 				groups[kind] = append(groups[kind], TodoItem{Kind: kind, ID: i.ID, At: i.StartedAt, Title: i.Title, Severity: i.Severity})
 			}
 		}
+	} else {
+		incidentTotal = 0
 	}
 	if terminalOK {
 		for _, window := range windows {
@@ -188,13 +198,15 @@ func (m *Module) todo(w http.ResponseWriter, r *http.Request, user auth.User) {
 				Kind: TodoInspection, ID: task.ID, At: at, Title: task.Name, Count: count,
 			})
 		}
+	} else {
+		inspectionTotal = 0
 	}
 	body.Sources = []TodoSource{
 		{Source: sourceState("approvals", approvalsOK), Total: approvalTotal},
-		{Source: sourceState("incidents", incidentsOK), Total: len(groups[TodoUnclaimed]) + len(groups[TodoMine])},
+		{Source: sourceState("incidents", incidentsOK), Total: incidentTotal},
 		{Source: sourceState("terminal", terminalOK), Total: len(groups[TodoTerminal])},
 		{Source: sourceState("requests", requestsOK), Total: len(groups[TodoRejected]) + len(groups[TodoExpired])},
-		{Source: sourceState("inspections", inspectionsOK), Total: len(groups[TodoInspection])},
+		{Source: sourceState("inspections", inspectionsOK), Total: inspectionTotal},
 	}
 	for _, kind := range []string{TodoApproval, TodoUnclaimed, TodoMine, TodoTerminal, TodoRejected, TodoExpired, TodoInspection} {
 		items := groups[kind]

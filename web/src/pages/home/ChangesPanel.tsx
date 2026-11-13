@@ -6,6 +6,8 @@ import i18n from '../../i18n';
 import { dayKey, formatDateTime } from '../../lib/format';
 import { Tooltip, useArrivals, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
+import { settingsSections } from '../../app/settings';
+import { useMe } from '../../lib/session';
 import { useActionName } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
@@ -32,7 +34,13 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['investigation.settings', () => '/settings/investigation'],
 ];
 
-function target(change: Change): string | null {
+/** Settings sections only admins can open, by path ("/settings/kubernetes"). */
+const adminSettings = new Set(settingsSections.filter(section => section.adminOnly).map(section => `/settings/${section.path}`));
+
+/** Where a non-admin goes instead of an admin-only settings section; absent means no link. */
+const readerPages: Record<string, string> = { '/settings/kubernetes': '/kube' };
+
+function target(change: Change, admin: boolean): string | null {
   switch (change.kind) {
     case 'action': return `/approvals?scope=all&id=${change.id}`;
     case 'workflow': return `/workflows/${change.parent_id}/runs/${change.id}`;
@@ -40,8 +48,10 @@ function target(change: Change): string | null {
       // A deleted object has no page of its own left; its list does, but a removed device has nowhere to go.
       if (change.action === 'device.remove') return null;
       const deleted = change.action.endsWith('.delete');
-      const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1];
-      return page ? page(deleted ? 0 : change.id) : null;
+      const page = configPages.find(([prefix]) => change.action.startsWith(prefix))?.[1](deleted ? 0 : change.id) ?? null;
+      // The feed shows some configuration changes to every role; their settings page may still be admin-only.
+      if (page && !admin && adminSettings.has(page)) return readerPages[page] ?? null;
+      return page;
     }
   }
 }
@@ -66,7 +76,7 @@ function When({ at, timezone }: { at: string; timezone: string | undefined }) {
 function Row({ change, timezone, arrived, gone, onGone }: { change: Change; timezone: string | undefined; arrived: boolean; gone: boolean; onGone: () => void }) {
   const { t } = useTranslation(['home', 'actions', 'workflows']);
   const actionName = useActionName();
-  const to = target(change);
+  const to = target(change, useMe().data?.role === 'admin');
   // An Edge acting for itself (enrolling) is named by the subject already; the sentence goes without it.
   const actor = change.actor.startsWith('edge') ? '' : change.actor_name || change.actor || t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
   const what = change.kind === 'action'
@@ -117,7 +127,7 @@ export function ChangesPanel({ query, className }: { query: UseQueryResult<HomeC
   return (
     <HomePanel
       title={t('changes.title')}
-      warning={failed.length > 0 ? t('changes.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : undefined}
+      warning={failed.length > 0 ? t('changes.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
       action={hidden > 0 && <button type="button" onClick={() => setOpen(value => !value)} className={panelLink}>{open ? t('changes.less') : t('changes.more', { count: hidden })}</button>}
       className={className}
     >
