@@ -44,7 +44,8 @@
     "incident": "Incident",
     "ai": "AI candidate",
     "onBehalf": "for {{name}}",
-    "assistant": "AI assistant"
+    "assistant": "AI assistant",
+    "workflow": "Workflow"
   },
   "catalog": {
     "service": {
@@ -230,7 +231,8 @@
     "fromConversation": "From an AI conversation",
     "fromInvestigationOf": "From the automatic investigation of incident #{{id}}",
     "fromInvestigation": "From an automatic investigation",
-    "queuedHint": "Actions on one machine run one at a time; this starts when the one before it ends."
+    "queuedHint": "Actions on one machine run one at a time; this starts when the one before it ends.",
+    "fromWorkflowRun": "From workflow run #{{id}}"
   },
   "errors": {
     "unknown_action": "There is no such action",

@@ -28,7 +28,7 @@ type Request struct {
 	RequestedByName string               `json:"requested_by_name"`
 	// RequestedByID is the requester's user id when known; it only decides who counts as the requester.
 	RequestedByID *int64     `json:"-"`
-	OriginKind    string     `json:"origin_kind"` // "", "conversation" or "investigation"
+	OriginKind    string     `json:"origin_kind"` // "", "conversation", "investigation" or "workflow"
 	OriginID      *int64     `json:"origin_id"`
 	Status        string     `json:"status"`
 	DecidedBy     string     `json:"decided_by"`

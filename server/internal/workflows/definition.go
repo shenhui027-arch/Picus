@@ -1,0 +1,564 @@
+// Package workflows runs fixed procedures: a trigger (by hand, an incident, a schedule) and a
+// directed acyclic graph of steps. A step reads through the agent's read-only tools, branches on a
+// condition, asks the agent for an analysis (a candidate, never a conclusion), sends a notification,
+// waits, or files an action request and waits for the people who approve it. There is no script
+// step, no free HTTP request and no loop; a workflow cannot change a managed host except through
+// the approval gate of package actions.
+package workflows
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"strings"
+
+	"picus/internal/actioncatalog"
+)
+
+// Trigger types.
+const (
+	TriggerManual   = "manual"
+	TriggerIncident = "incident"
+	TriggerSchedule = "schedule"
+)
+
+// Step types.
+const (
+	StepQuery     = "query"     // one read-only tool of agenttools.Builtin
+	StepCondition = "condition" // compares two values; its outgoing edges carry branch "true" or "false"
+	StepAI        = "ai"        // one agent run; the output is a candidate
+	StepNotify    = "notify"    // a message to a notify channel
+	StepPropose   = "propose"   // files an action request and waits for its outcome
+	StepWait      = "wait"      // sleeps
+)
+
+// TriggerNode is the id edges use for the trigger; no step may take it.
+const TriggerNode = "trigger"
+
+// Limits of a definition.
+const (
+	maxSteps           = 40
+	maxDefinitionBytes = 256 << 10
+	minInterval        = 5         // minutes
+	maxInterval        = 7 * 1440  // minutes
+	maxWaitSeconds     = 24 * 3600 // a wait step, and the longest any step may take
+	defaultConcurrent  = 1
+	maxConcurrent      = 5
+	defaultDedupe      = 10 // minutes
+	maxDedupe          = 1440
+	maxInputs          = 10
+)
+
+// Position is where a node sits on the canvas. The server only stores it.
+type Position struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// Trigger says what starts a run. Only the fields of its Type are read.
+type Trigger struct {
+	Type string `json:"type"`
+	// manual: the names of the values asked for when someone runs it; referenced as trigger.inputs.<name>.
+	// Each matches inputNamePattern.
+	Inputs []string `json:"inputs,omitempty"`
+	// incident: which changes start a run ("created", "reopened", "resolved"; at least one), and the
+	// filters: an empty list matches everything.
+	Events     []string `json:"events,omitempty"`
+	Severities []string `json:"severities,omitempty"` // "P1".."P4"
+	Services   []string `json:"services,omitempty"`
+	// schedule: every this many minutes.
+	IntervalMinutes int      `json:"interval_minutes,omitempty"`
+	Position        Position `json:"position"`
+}
+
+// Step is one node. Config holds the fields of its type (QueryConfig, ...); string values in it
+// may hold references (see template.go).
+type Step struct {
+	ID   string `json:"id"` // matches stepIDPattern, unique, not "trigger"
+	Type string `json:"type"`
+	Name string `json:"name"`
+	// TimeoutSeconds is how long the step may take; 0 means the default of its type (stepDefaults).
+	TimeoutSeconds int             `json:"timeout_seconds,omitempty"`
+	Position       Position        `json:"position"`
+	Config         json.RawMessage `json:"config"`
+}
+
+// Edge says To runs after From. Branch is "true" or "false" when From is a condition, "" otherwise.
+type Edge struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Branch string `json:"branch,omitempty"`
+}
+
+// Definition is one version of a workflow.
+type Definition struct {
+	Trigger Trigger `json:"trigger"`
+	Steps   []Step  `json:"steps"`
+	Edges   []Edge  `json:"edges"`
+	// MaxConcurrent caps the runs of this workflow that have not ended; 0 means defaultConcurrent.
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+	// DedupeMinutes: an incident change that already started a run of this workflow within this
+	// many minutes (or whose run has not ended) does not start another; 0 means defaultDedupe.
+	DedupeMinutes int `json:"dedupe_minutes,omitempty"`
+}
+
+// QueryConfig calls one read-only tool. Args is the tool's argument object.
+type QueryConfig struct {
+	Tool string         `json:"tool"`
+	Args map[string]any `json:"args"`
+}
+
+// Condition operators.
+const (
+	OpEq          = "eq"
+	OpNe          = "ne"
+	OpContains    = "contains"
+	OpNotContains = "not_contains"
+	OpGt          = "gt" // numbers only
+	OpLt          = "lt"
+	OpEmpty       = "empty" // unary: Left is missing, null, "", 0, false, or an empty list or object
+	OpNotEmpty    = "not_empty"
+)
+
+// ConditionConfig compares Left with Right. Left is usually a single reference.
+type ConditionConfig struct {
+	Left  string `json:"left"`
+	Op    string `json:"op"`
+	Right string `json:"right"`
+}
+
+// AIConfig is one agent run. Skill, when set, is the name of a skill whose text is given to the agent.
+type AIConfig struct {
+	Prompt string `json:"prompt"`
+	Skill  string `json:"skill,omitempty"`
+}
+
+// NotifyConfig sends Title and Text to one channel; ChannelID 0 means every enabled channel.
+type NotifyConfig struct {
+	ChannelID int64  `json:"channel_id"`
+	Title     string `json:"title"`
+	Text      string `json:"text"`
+}
+
+// ProposeConfig files one action of the catalog for approval. DeviceID is a number or a string
+// holding a single reference that resolves to one.
+type ProposeConfig struct {
+	Action   string            `json:"action"`
+	DeviceID json.RawMessage   `json:"device_id"`
+	Params   map[string]string `json:"params"`
+	Reason   string            `json:"reason"`
+}
+
+// WaitConfig sleeps for Seconds (1..maxWaitSeconds).
+type WaitConfig struct {
+	Seconds int `json:"seconds"`
+}
+
+// Issue is one thing wrong with a definition. Step is "" for the trigger and the graph as a whole;
+// Field names the config field when there is one. Codes (the console translates them):
+//
+//	bad_trigger, bad_interval, bad_input_name, no_steps, too_many_steps, bad_id, duplicate_id,
+//	unknown_type, bad_config, required, unknown_tool, unknown_action, bad_param, unknown_channel,
+//	bad_op, bad_timeout, bad_seconds, bad_edge, branch_required, branch_unexpected, cycle,
+//	unreachable, bad_ref, unknown_ref, too_large
+type Issue struct {
+	Step  string `json:"step"`
+	Field string `json:"field,omitempty"`
+	Code  string `json:"code"`
+}
+
+// Catalog is what a definition may refer to, as known when it is checked.
+type Catalog struct {
+	Tools    map[string]bool // names of the read-only tools
+	Channels map[int64]bool  // ids of the notify channels that exist
+}
+
+// Validate checks a definition and returns everything wrong with it; nil means it can be saved.
+//
+// Checked: the trigger (type, events, severities, interval range, input names); 1..maxSteps steps
+// with unique valid ids, known types, a config that decodes strictly into the struct of its type
+// with its required fields (query: tool known; condition: left and a known op, right unless the op
+// is unary; ai: prompt; notify: title, text, channel 0 or known; propose: action in
+// actioncatalog, every params value non-empty and named by the action (references are allowed, so
+// values are not range-checked here), device_id a positive number or a single reference, reason;
+// wait: seconds in range); timeout_seconds 0 or 1..maxWaitSeconds; edges between existing nodes,
+// none into the trigger, no duplicates, no self edge; branch "true"/"false" exactly on edges that
+// leave a condition; no cycle; every step reachable from the trigger; every reference well formed
+// (parseRefs) and, when it names a step, naming one that is an ancestor of the step holding it;
+// max_concurrent and dedupe_minutes in range.
+func Validate(def Definition, cat Catalog) []Issue {
+	var issues []Issue
+	add := func(step, field, code string) { issues = append(issues, Issue{Step: step, Field: field, Code: code}) }
+	raw, err := json.Marshal(def)
+	if err != nil {
+		add("", "", "bad_config")
+	} else if len(raw) > maxDefinitionBytes {
+		add("", "", "too_large")
+	}
+	t := def.Trigger
+	switch t.Type {
+	case TriggerManual:
+		seen := map[string]bool{}
+		if len(t.Inputs) > maxInputs {
+			add("", "inputs", "bad_input_name")
+		}
+		for _, name := range t.Inputs {
+			if !inputNamePattern.MatchString(name) || seen[name] {
+				add("", "inputs", "bad_input_name")
+			}
+			seen[name] = true
+		}
+	case TriggerIncident:
+		if len(t.Events) == 0 {
+			add("", "events", "bad_trigger")
+		}
+		for _, event := range t.Events {
+			if !slices.Contains([]string{"created", "reopened", "resolved"}, event) {
+				add("", "events", "bad_trigger")
+			}
+		}
+		for _, severity := range t.Severities {
+			if !slices.Contains([]string{"P1", "P2", "P3", "P4"}, severity) {
+				add("", "severities", "bad_trigger")
+			}
+		}
+	case TriggerSchedule:
+		if t.IntervalMinutes < minInterval || t.IntervalMinutes > maxInterval {
+			add("", "interval_minutes", "bad_interval")
+		}
+	default:
+		add("", "type", "bad_trigger")
+	}
+	if def.MaxConcurrent < 0 || def.MaxConcurrent > maxConcurrent {
+		add("", "max_concurrent", "bad_config")
+	}
+	if def.DedupeMinutes < 0 || def.DedupeMinutes > maxDedupe {
+		add("", "dedupe_minutes", "bad_config")
+	}
+	if len(def.Steps) == 0 {
+		add("", "", "no_steps")
+	}
+	if len(def.Steps) > maxSteps {
+		add("", "", "too_many_steps")
+	}
+	byID := map[string]Step{}
+	for _, s := range def.Steps {
+		if !stepIDPattern.MatchString(s.ID) || s.ID == TriggerNode {
+			add(s.ID, "id", "bad_id")
+		}
+		if _, exists := byID[s.ID]; exists {
+			add(s.ID, "id", "duplicate_id")
+		}
+		byID[s.ID] = s
+		if s.TimeoutSeconds < 0 || s.TimeoutSeconds > maxWaitSeconds {
+			add(s.ID, "timeout_seconds", "bad_timeout")
+		}
+		var cfg any
+		switch s.Type {
+		case StepQuery:
+			cfg = &QueryConfig{}
+		case StepCondition:
+			cfg = &ConditionConfig{}
+		case StepAI:
+			cfg = &AIConfig{}
+		case StepNotify:
+			cfg = &NotifyConfig{}
+		case StepPropose:
+			cfg = &ProposeConfig{}
+		case StepWait:
+			cfg = &WaitConfig{}
+		default:
+			add(s.ID, "type", "unknown_type")
+			continue
+		}
+		if err := decodeConfig(s.Config, cfg); err != nil {
+			add(s.ID, "config", "bad_config")
+			continue
+		}
+		required := func(field, value string) {
+			if strings.TrimSpace(value) == "" {
+				add(s.ID, field, "required")
+			}
+		}
+		switch c := cfg.(type) {
+		case *QueryConfig:
+			required("tool", c.Tool)
+			if c.Tool != "" && !cat.Tools[c.Tool] {
+				add(s.ID, "tool", "unknown_tool")
+			}
+		case *ConditionConfig:
+			required("left", c.Left)
+			if !slices.Contains([]string{OpEq, OpNe, OpContains, OpNotContains, OpGt, OpLt, OpEmpty, OpNotEmpty}, c.Op) {
+				add(s.ID, "op", "bad_op")
+			}
+			if c.Op != OpEmpty && c.Op != OpNotEmpty {
+				required("right", c.Right)
+			}
+		case *AIConfig:
+			required("prompt", c.Prompt)
+		case *NotifyConfig:
+			required("title", c.Title)
+			required("text", c.Text)
+			if c.ChannelID != 0 && !cat.Channels[c.ChannelID] {
+				add(s.ID, "channel_id", "unknown_channel")
+			}
+		case *ProposeConfig:
+			required("action", c.Action)
+			required("reason", c.Reason)
+			a, exists := actioncatalog.Lookup(c.Action)
+			if !exists {
+				add(s.ID, "action", "unknown_action")
+			} else {
+				allowed := map[string]bool{}
+				for _, p := range a.Params {
+					allowed[p.Name] = true
+					if p.Required && strings.TrimSpace(c.Params[p.Name]) == "" {
+						add(s.ID, "params."+p.Name, "required")
+					}
+				}
+				for _, name := range sortedNames(c.Params) {
+					if !allowed[name] || strings.TrimSpace(c.Params[name]) == "" {
+						add(s.ID, "params."+name, "bad_param")
+					}
+				}
+			}
+			var value any
+			if err := decodeJSON(c.DeviceID, &value); err != nil {
+				add(s.ID, "device_id", "bad_config")
+			} else if text, ok := value.(string); ok {
+				refs, valid := parseRefs(text)
+				if !valid || len(refs) != 1 || !singleReference(text) {
+					add(s.ID, "device_id", "bad_config")
+				}
+			} else if _, ok := positiveID(value); !ok {
+				add(s.ID, "device_id", "bad_config")
+			}
+		case *WaitConfig:
+			if c.Seconds < 1 || c.Seconds > maxWaitSeconds {
+				add(s.ID, "seconds", "bad_seconds")
+			}
+		}
+	}
+	// Build the graph only from valid endpoints; invalid edges still get their own issues.
+	next := map[string][]string{}
+	indegree := map[string]int{TriggerNode: 0}
+	for id := range byID {
+		indegree[id] = 0
+	}
+	seenEdges := map[Edge]bool{}
+	for _, edge := range def.Edges {
+		_, fromStep := byID[edge.From]
+		_, toStep := byID[edge.To]
+		if (!fromStep && edge.From != TriggerNode) || !toStep || edge.To == TriggerNode || edge.From == edge.To || seenEdges[edge] {
+			add(edge.To, "edges", "bad_edge")
+			continue
+		}
+		seenEdges[edge] = true
+		if byID[edge.From].Type == StepCondition {
+			if edge.Branch != "true" && edge.Branch != "false" {
+				add(edge.To, "edges", "branch_required")
+			}
+		} else if edge.Branch != "" {
+			add(edge.To, "edges", "branch_unexpected")
+		}
+		next[edge.From] = append(next[edge.From], edge.To)
+		indegree[edge.To]++
+	}
+	var roots []string
+	for id, count := range indegree {
+		if count == 0 {
+			roots = append(roots, id)
+		}
+	}
+	visited := 0
+	for len(roots) > 0 {
+		id := roots[0]
+		roots = roots[1:]
+		visited++
+		for _, child := range next[id] {
+			indegree[child]--
+			if indegree[child] == 0 {
+				roots = append(roots, child)
+			}
+		}
+	}
+	if visited != len(indegree) {
+		add("", "edges", "cycle")
+	}
+	reachable := map[string]bool{TriggerNode: true}
+	queue := []string{TriggerNode}
+	for len(queue) > 0 {
+		id := queue[0]
+		queue = queue[1:]
+		for _, child := range next[id] {
+			if !reachable[child] {
+				reachable[child] = true
+				queue = append(queue, child)
+			}
+		}
+	}
+	before := ancestors(def)
+	for _, s := range def.Steps {
+		if !reachable[s.ID] {
+			add(s.ID, "edges", "unreachable")
+		}
+		var cfg any
+		if decodeJSON(s.Config, &cfg) != nil {
+			continue
+		}
+		walkStrings(cfg, "", func(field, text string) {
+			refs, ok := parseRefs(text)
+			if !ok {
+				add(s.ID, field, "bad_ref")
+				return
+			}
+			for _, r := range refs {
+				if !knownReference(r.Path, before[s.ID]) {
+					add(s.ID, field, "unknown_ref")
+				}
+			}
+		})
+	}
+	return issues
+}
+
+// stepDefaults returns the default timeout of a step type, in seconds: query 60, condition 5,
+// ai 600, notify 180 (how long to wait for the deliveries to end), propose 86400 (how long to wait
+// for a decision and the run that follows), wait: its seconds + 30.
+func stepDefaults(stepType string) int {
+	switch stepType {
+	case StepQuery:
+		return 60
+	case StepCondition:
+		return 5
+	case StepAI:
+		return 600
+	case StepNotify:
+		return 180
+	case StepPropose:
+		return 86400
+	case StepWait:
+		return 30 // The configured seconds are added by stepTimeout.
+	default:
+		return 60
+	}
+}
+
+// ancestors returns, for every step id, the ids of the steps it runs after, directly or not.
+func ancestors(def Definition) map[string]map[string]bool {
+	parents := map[string][]string{}
+	known := map[string]bool{TriggerNode: true}
+	for _, s := range def.Steps {
+		known[s.ID] = true
+	}
+	for _, e := range def.Edges {
+		if known[e.From] && known[e.To] && e.To != TriggerNode {
+			parents[e.To] = append(parents[e.To], e.From)
+		}
+	}
+	out := map[string]map[string]bool{}
+	for _, s := range def.Steps {
+		seen := map[string]bool{s.ID: true}
+		pending := append([]string{}, parents[s.ID]...)
+		out[s.ID] = map[string]bool{}
+		for len(pending) > 0 {
+			id := pending[0]
+			pending = pending[1:]
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if id != TriggerNode {
+				out[s.ID][id] = true
+			}
+			pending = append(pending, parents[id]...)
+		}
+	}
+	return out
+}
+
+var (
+	stepIDPattern    = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+	inputNamePattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+// decodeConfig rejects null, non-objects, trailing JSON and unknown config fields.
+func decodeConfig(raw []byte, into any) error {
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) == 0 || trimmed[0] != '{' {
+		return fmt.Errorf("config must be an object")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("config has trailing content")
+	}
+	return nil
+}
+
+func decodeJSON(raw []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(into); err != nil {
+		return err
+	}
+	if err := dec.Decode(new(any)); err != io.EOF {
+		return fmt.Errorf("JSON has trailing content")
+	}
+	return nil
+}
+
+func sortedNames[V any](values map[string]V) []string {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+func walkStrings(v any, field string, visit func(string, string)) {
+	switch value := v.(type) {
+	case string:
+		visit(field, value)
+	case map[string]any:
+		for _, key := range sortedNames(value) {
+			name := key
+			if field != "" {
+				name = field + "." + key
+			}
+			walkStrings(value[key], name, visit)
+		}
+	case []any:
+		for i, child := range value {
+			walkStrings(child, fmt.Sprintf("%s.%d", field, i), visit)
+		}
+	}
+}
+
+func singleReference(s string) bool {
+	return strings.HasPrefix(s, "{{") && strings.HasSuffix(s, "}}") && strings.Count(s, "{{") == 1 && strings.Count(s, "}}") == 1
+}
+
+func knownReference(path []string, before map[string]bool) bool {
+	if path[0] != "steps" {
+		// Trigger data may be optional. Its presence is checked when the step actually runs.
+		return true
+	}
+	return len(path) >= 3 && before[path[1]] && (path[2] == "output" || (path[2] == "status" && len(path) == 3))
+}
+
+func positiveID(value any) (int64, bool) {
+	// Exact arithmetic avoids rounding a large device id while accepting numeric strings.
+	r, ok := numericValue(value)
+	if !ok || !r.IsInt() || !r.Num().IsInt64() || r.Sign() <= 0 {
+		return 0, false
+	}
+	return r.Num().Int64(), true
+}

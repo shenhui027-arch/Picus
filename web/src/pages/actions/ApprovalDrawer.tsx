@@ -1,4 +1,4 @@
-import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, Siren, TriangleAlert, X } from 'lucide-react';
+import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, Siren, TriangleAlert, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -365,6 +365,9 @@ function Body({ request }: { request: ActionRequest }) {
           <>
             <SectionTitle>{t('drawer.reason')}</SectionTitle>
             <p className="m-0 whitespace-pre-line text-[13px] leading-[22px]">{request.reason}</p>
+            {request.origin_kind === 'workflow' && request.origin_id !== null && (
+              <p className="m-0 mt-2 inline-flex items-center gap-1 text-xs text-muted"><Workflow size={13} aria-hidden />{t('drawer.fromWorkflowRun', { id: request.origin_id })}</p>
+            )}
           </>
         )}
         {request.decision_note && (

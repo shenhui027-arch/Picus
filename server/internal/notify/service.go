@@ -103,6 +103,39 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg
 	return nil
 }
 
+// SendTo records a workflow message and queues one send per enabled target in tx.
+// A zero channel id selects every enabled channel; an unavailable target returns no ids.
+func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, channelID int64, title, text string) ([]int64, error) {
+	msg := Message{Event: "workflow", Title: title, Text: text, Color: "blue"}
+	snapshot, err := json.Marshal(msg)
+	if err != nil {
+		return nil, fmt.Errorf("encode workflow notification: %w", err)
+	}
+	rows, err := tx.Query(ctx, `INSERT INTO notify_deliveries (channel_id, event, title, message)
+		SELECT id, 'workflow', $2, $3 FROM notify_channels WHERE enabled AND ($1::bigint = 0 OR id = $1)
+		ORDER BY id RETURNING id`, channelID, title, snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("record workflow deliveries: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("record workflow deliveries: %w", err)
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	for _, id := range ids {
+		if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+			return nil, fmt.Errorf("queue workflow delivery: %w", err)
+		}
+		if err := auth.AuditDetailIn(ctx, tx, "workflow", "notify.delivery.queue", fmt.Sprintf("notify_delivery:%d", id),
+			map[string]any{"event": "workflow", "channel_id": channelID}); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
 type sendArgs struct {
 	DeliveryID int64 `json:"delivery_id"`
 }

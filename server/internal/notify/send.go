@@ -96,7 +96,11 @@ func buildRequest(ctx context.Context, kind string, c credentials, msg Message, 
 	case kindWeCom:
 		body = map[string]any{"msgtype": "markdown", "markdown": map[string]string{"content": withHeading(msg)}}
 	default:
-		body = map[string]any{"event": msg.Event, "incident": msg.Incident, "url": msg.Link}
+		fields := map[string]any{"event": msg.Event, "incident": msg.Incident, "url": msg.Link}
+		if msg.Incident == nil {
+			fields["title"], fields["text"] = msg.Title, msg.Text
+		}
+		body = fields
 		if c.Secret != "" {
 			header.Set("Authorization", "Bearer "+c.Secret)
 		}

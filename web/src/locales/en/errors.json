@@ -25,5 +25,19 @@
   },
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
+  },
+  "workflows": {
+    "not_found": "This workflow does not exist or was deleted",
+    "run_not_found": "This run does not exist",
+    "version_not_found": "This version does not exist",
+    "name_required": "Enter a name for the workflow",
+    "name_too_long": "The name is too long; at most 80 characters",
+    "invalid": "The workflow has problems; fix the places marked",
+    "enabled_needs_admin": "This workflow is enabled; only admins can save changes to it",
+    "manual_trigger": "A manually triggered workflow is not enabled or disabled",
+    "concurrency_limit": "Too many runs at once; wait for earlier runs to finish",
+    "input_required": "Fill in the input {{name}}",
+    "incident_not_found": "No incident has this number",
+    "builtin_delete": "Built-in examples cannot be deleted"
   }
 }

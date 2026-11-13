@@ -1,0 +1,216 @@
+/*
+ * The workflow canvas. React Flow draws edges, handles, the minimap and the dot grid itself, outside
+ * the reach of Tailwind classes; this file maps them onto the console's tokens and holds the card
+ * states (selected, invalid, a run step's status). Only transform and opacity animate; timings are
+ * the motion tokens, and "reduce motion" lands every transition at once (styles.css).
+ */
+
+.picus-wf .react-flow {
+  --xy-background-color: transparent;
+  --xy-background-pattern-color: var(--color-panel-2);
+  --xy-minimap-background-color: var(--color-panel);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--color-bg) 70%, transparent);
+  --xy-minimap-mask-stroke-color: var(--color-line-strong);
+  --xy-selection-background-color: color-mix(in srgb, var(--color-accent) 10%, transparent);
+  --xy-selection-border: 1px dashed var(--color-accent-fg);
+  --xy-connectionline-stroke-default: var(--color-accent-fg);
+  --xy-connectionline-stroke-width-default: 1.5;
+  font-family: var(--font-sans);
+}
+
+.picus-wf .react-flow__minimap {
+  contain: layout paint;
+  margin: 0 0 16px 64px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.picus-wf .react-flow__minimap-node.wf-mm-trigger { fill: var(--color-wf-trigger); }
+.picus-wf .react-flow__minimap-node.wf-mm-query { fill: var(--color-wf-query); }
+.picus-wf .react-flow__minimap-node.wf-mm-condition { fill: var(--color-wf-condition); }
+.picus-wf .react-flow__minimap-node.wf-mm-ai { fill: var(--color-wf-ai); }
+.picus-wf .react-flow__minimap-node.wf-mm-notify { fill: var(--color-wf-notify); }
+.picus-wf .react-flow__minimap-node.wf-mm-propose { fill: var(--color-wf-propose); }
+.picus-wf .react-flow__minimap-node.wf-mm-wait { fill: var(--color-wf-wait); }
+
+.picus-wf .react-flow__selection {
+  animation: wf-fade-in var(--motion-fast) var(--ease-smooth);
+}
+
+/* A box selection is for deleting or moving several cards; its frame stays quiet. */
+.picus-wf .react-flow__nodesselection-rect {
+  border: 1px dashed var(--color-accent-fg);
+  background: color-mix(in srgb, var(--color-accent) 6%, transparent);
+  border-radius: 10px;
+}
+
+.picus-wf .react-flow__node {
+  cursor: default;
+}
+.picus-wf .react-flow__node.draggable {
+  cursor: grab;
+}
+.picus-wf .react-flow__node.dragging {
+  cursor: grabbing;
+}
+
+/* ——— Cards ——— */
+
+.wf-node {
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--color-fg) 4%, transparent) inset, 0 6px 18px -10px color-mix(in srgb, var(--color-code-bg) 90%, transparent);
+  transition: border-color var(--motion-base) var(--ease-smooth), transform var(--motion-fast) var(--ease-smooth);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wf-node { animation: wf-node-in var(--motion-base) var(--ease-smooth) both; }
+}
+.picus-wf .react-flow__node:hover .wf-node:not([data-selected]) {
+  border-color: var(--color-dim);
+}
+.picus-wf .react-flow__node.dragging .wf-node {
+  transform: scale(1.02);
+}
+
+/* The ring around a selected card fades in rather than snapping on. */
+.wf-node::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border-radius: 13px;
+  box-shadow: 0 0 0 2px var(--color-accent-fg), 0 0 0 6px color-mix(in srgb, var(--color-accent) 22%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) var(--ease-smooth);
+}
+.wf-node[data-selected]::after {
+  opacity: 1;
+}
+.wf-node[data-invalid] {
+  border-color: var(--color-bad-line);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wf-issue { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+}
+
+/* A run step's state shows on its border and its mark. */
+.wf-run .wf-node[data-status='pending'],
+.wf-run .wf-node[data-status='skipped'] {
+  opacity: 0.55;
+  transition: opacity var(--motion-slow) var(--ease-smooth), border-color var(--motion-base) var(--ease-smooth);
+}
+.wf-run .wf-node[data-status='skipped'] { border-style: dashed; }
+.wf-run .wf-node[data-status='succeeded'] { border-color: var(--color-ok-line); }
+.wf-run .wf-node[data-status='failed'] { border-color: var(--color-bad); }
+.wf-run .wf-node[data-status='waiting_approval'],
+.wf-run .wf-node[data-status='unknown'] { border-color: color-mix(in srgb, var(--color-warn) 55%, transparent); }
+.wf-run .wf-node[data-status='running'] { border-color: var(--color-accent-fg); }
+
+/* A running step breathes: a soft halo whose opacity rises and falls. */
+.wf-run .wf-node[data-status='running']::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-accent) 30%, transparent), 0 0 24px 2px color-mix(in srgb, var(--color-accent) 35%, transparent);
+  pointer-events: none;
+  animation: wf-breathe calc(var(--motion-slow) * 5) ease-in-out infinite;
+}
+
+.wf-tone-pending { color: var(--color-dim); background: var(--color-panel-2); }
+.wf-tone-running { color: var(--color-accent-text); background: var(--color-accent-soft); }
+.wf-tone-succeeded { color: var(--color-ok); background: var(--color-ok-soft); }
+.wf-tone-failed { color: var(--color-bad-text); background: var(--color-bad-soft); }
+.wf-tone-skipped { color: var(--color-dim); background: var(--color-panel-2); }
+.wf-tone-waiting_approval,
+.wf-tone-unknown { color: var(--color-warn); background: var(--color-warn-soft); }
+
+/* ——— Handles ——— */
+
+.picus-wf .wf-handle {
+  width: 10px;
+  height: 10px;
+  min-width: 0;
+  min-height: 0;
+  border: 1.5px solid var(--color-line-strong);
+  border-radius: 50%;
+  background: var(--color-bg);
+  transition: transform var(--motion-fast) var(--ease-smooth), border-color var(--motion-fast) var(--ease-smooth);
+}
+.picus-wf .wf-handle-true { border-color: color-mix(in srgb, var(--color-ok) 70%, transparent); }
+.picus-wf .wf-handle.connectingfrom { border-color: var(--color-accent-fg); }
+.picus-wf .wf-handle.react-flow__handle-right.connectionindicator:hover,
+.picus-wf .wf-handle.react-flow__handle-right.connectingto { transform: translate(50%, -50%) scale(1.45); border-color: var(--color-accent-fg); }
+.picus-wf .wf-handle.react-flow__handle-left.connectionindicator:hover,
+.picus-wf .wf-handle.react-flow__handle-left.connectingto { transform: translate(-50%, -50%) scale(1.45); border-color: var(--color-accent-fg); }
+/* A target that would close a loop or lead into the trigger says no. */
+.picus-wf .wf-handle.connectingto:not(.valid) { border-color: var(--color-bad); }
+/* Nothing connects when only looking: the handles step back. */
+.picus-wf.wf-readonly .wf-handle { opacity: 0; }
+
+/* ——— Edges ——— */
+
+.picus-wf .react-flow__edge {
+  animation: wf-fade-in var(--motion-base) var(--ease-smooth) both;
+}
+.picus-wf .wf-edge-path {
+  stroke: var(--color-wf-edge);
+  stroke-width: 1.5;
+  transition: stroke var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+.picus-wf .wf-edge-path.wf-branch-false {
+  stroke-dasharray: 5 4;
+}
+.picus-wf .react-flow__edge:hover .wf-edge-path {
+  stroke: var(--color-dim);
+}
+.picus-wf .react-flow__edge.selected .wf-edge-path {
+  stroke: var(--color-accent-fg);
+}
+.wf-run .wf-edge-path:not(.wf-walked) {
+  opacity: 0.45;
+}
+.wf-run .wf-edge-path.wf-walked {
+  stroke: var(--color-accent-fg);
+  stroke-width: 2;
+}
+.picus-wf .react-flow__connection-path {
+  stroke-dasharray: 5 4;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wf-edge-delete,
+  .wf-edge-label { animation: chat-pop var(--motion-base) var(--ease-spring) both; }
+}
+
+/* ——— Side panel ——— */
+
+/* The panel on the right of the canvas slides in a little slower than it leaves. */
+.wf-panel {
+  transform: translateX(calc(100% + 16px));
+  opacity: 0;
+  transition: transform var(--motion-base) ease-in, opacity var(--motion-fast) ease-in;
+}
+.wf-panel[data-open='true'] {
+  transform: none;
+  opacity: 1;
+  transition: transform var(--motion-slow) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+
+/* The palette entry being dragged stays where it was, a little faded. */
+.wf-palette-item:active { transform: scale(0.98); }
+
+/* A bar that rises from the bottom of the canvas (issues after a failed save). */
+.wf-rise {
+  transform: translate(-50%, 8px);
+  opacity: 0;
+  transition: transform var(--motion-fast) ease-in, opacity var(--motion-fast) ease-in;
+}
+.wf-rise[data-open='true'] {
+  transform: translate(-50%, 0);
+  opacity: 1;
+  transition: transform var(--motion-base) var(--ease-smooth), opacity var(--motion-base) var(--ease-smooth);
+}
+
+@keyframes wf-node-in { from { opacity: 0; transform: scale(0.94); } }
+@keyframes wf-fade-in { from { opacity: 0; } }
+@keyframes wf-breathe { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }

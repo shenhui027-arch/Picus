@@ -1,0 +1,68 @@
+import { X } from 'lucide-react';
+import { useState, type KeyboardEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { cx } from './cx';
+
+/**
+ * A short list of words typed one by one: Enter or a comma adds the word as a chip, Backspace in
+ * the empty box takes the last one back. `accept` refuses a word (the box shakes and keeps it).
+ */
+export function TagInput({ value, onChange, accept, max, placeholder, id, invalid, disabled, mono, ...aria }: {
+  value: string[];
+  onChange: (value: string[]) => void;
+  accept?: (word: string) => boolean;
+  max?: number;
+  placeholder?: string;
+  id?: string;
+  invalid?: boolean;
+  disabled?: boolean;
+  mono?: boolean;
+  'aria-describedby'?: string;
+  'aria-label'?: string;
+}) {
+  const { t } = useTranslation('ui');
+  const [draft, setDraft] = useState('');
+  const [refused, setRefused] = useState(0);
+  const full = max !== undefined && value.length >= max;
+  const add = () => {
+    const word = draft.trim().replace(/,$/, '');
+    if (!word) return;
+    if ((accept && !accept(word)) || full) { setRefused(count => count + 1); return; }
+    if (!value.includes(word)) onChange([...value, word]);
+    setDraft('');
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'Enter' || event.key === ',') { event.preventDefault(); add(); }
+    if (event.key === 'Backspace' && draft === '' && value.length > 0) onChange(value.slice(0, -1));
+  };
+  return (
+    <div
+      className={cx(
+        'motion-fast flex min-h-8 w-full flex-wrap items-center gap-1 rounded-lg border bg-bg px-1 py-[3px] transition-colors focus-within:border-accent-fg',
+        invalid || refused ? 'border-bad' : 'border-line-strong hover:border-dim',
+        refused > 0 && 'ui-shake',
+        disabled && 'pointer-events-none opacity-60',
+      )}
+    >
+      {value.map(word => (
+        <span key={word} className={cx('chat-pop inline-flex h-6 max-w-full items-center gap-0.5 rounded-md bg-panel-2 pl-2 pr-0.5 text-xs text-fg', mono && 'font-mono')}>
+          <span className="truncate">{word}</span>
+          <button
+            type="button" aria-label={t('tags.remove', { word })} disabled={disabled} onClick={() => onChange(value.filter(item => item !== word))}
+            className="motion-fast grid size-5 place-items-center rounded text-dim transition-colors hover:bg-line-strong hover:text-fg"
+          >
+            <X size={11} aria-hidden />
+          </button>
+        </span>
+      ))}
+      {!full && (
+        <input
+          id={id} {...aria} value={draft} disabled={disabled} placeholder={value.length ? '' : placeholder} data-quiet-focus
+          onChange={event => { setDraft(event.target.value); if (refused) setRefused(0); }}
+          onKeyDown={onKeyDown} onBlur={add} spellCheck={false}
+          className={cx('h-6 min-w-[96px] flex-1 border-0 bg-transparent px-1.5 text-[13px] text-fg outline-none placeholder:text-dim', mono && 'font-mono text-xs')}
+        />
+      )}
+    </div>
+  );
+}

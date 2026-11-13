@@ -36,6 +36,7 @@ import (
 	"picus/internal/telemetry"
 	"picus/internal/topology"
 	"picus/internal/web"
+	"picus/internal/workflows"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -141,6 +142,15 @@ func run(log *slog.Logger) error {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
 			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
 	})
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, Models: llmService, Runner: agentEngine, Actions: actionsModule, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.PublicURL}, log)
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		workflowsModule.Stop(stopCtx)
+	}()
+	if err := workflowsModule.Seed(ctx); err != nil {
+		return err
+	}
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -164,6 +174,9 @@ func run(log *slog.Logger) error {
 	if err := investigateModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
+	if err := workflowsModule.MarkInterrupted(ctx); err != nil {
+		return err
+	}
 
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
@@ -182,6 +195,7 @@ func run(log *slog.Logger) error {
 		accounts.New(authService, log),
 		actionsModule,
 		inspectionsModule,
+		workflowsModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

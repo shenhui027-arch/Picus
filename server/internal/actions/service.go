@@ -38,14 +38,16 @@ const (
 	expireInterval = time.Minute
 
 	// The actor of what the platform does on its own, and of what the AI proposes on its own.
-	actorSystem = "system"
-	actorAI     = "ai"
+	actorSystem   = "system"
+	actorAI       = "ai"
+	actorWorkflow = "workflow"
 )
 
-// Where an AI proposal came from.
+// Where an automated proposal came from.
 const (
 	OriginConversation  = "conversation"
 	OriginInvestigation = "investigation"
+	OriginWorkflow      = "workflow"
 )
 
 // Devices is what this module needs of the devices module; *devices.Module satisfies it.
@@ -113,10 +115,10 @@ type Proposal struct {
 	IncidentID int64 // 0 = none
 }
 
-// Origin says where an AI proposal came from and whom the AI was working for.
+// Origin says where an AI or workflow proposal came from and whom it was working for.
 type Origin struct {
-	Kind         string // OriginConversation or OriginInvestigation
-	ID           int64  // the conversation or the investigation report
+	Kind         string // OriginConversation, OriginInvestigation or OriginWorkflow
+	ID           int64  // the conversation, investigation report or workflow run
 	OnBehalfOf   string // username, "" = nobody
 	OnBehalfOfID int64  // 0 = unknown
 }
@@ -146,11 +148,36 @@ func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req R
 	return m.propose(ctx, p, who, "ai", &o)
 }
 
+// ProposeFromWorkflow files a candidate for approval on behalf of the run's requester.
+// An identical pending request is returned instead of creating another one.
+func (m *Module) ProposeFromWorkflow(ctx context.Context, p Proposal, o Origin) (Request, bool, error) {
+	if o.Kind != OriginWorkflow {
+		return Request{}, false, fmt.Errorf("unknown workflow proposal origin %q", o.Kind)
+	}
+	who := requester{name: actorWorkflow}
+	if o.OnBehalfOf != "" {
+		who.name = o.OnBehalfOf
+	}
+	if o.OnBehalfOfID != 0 {
+		id := o.OnBehalfOfID
+		who.id = &id
+	}
+	return m.propose(ctx, p, who, "workflow", &o)
+}
+
+// ErrNotFound means no action request has the requested id.
+var ErrNotFound = errNotFound
+
+// Request reads one action request, including its execution output.
+func (m *Module) Request(ctx context.Context, id int64) (Request, error) {
+	return getRequest(ctx, m.pool, id, false)
+}
+
 // Catalog is the fixed list of actions that can be proposed.
 func (m *Module) Catalog() []actioncatalog.Action { return actioncatalog.List() }
 
-// propose validates p and files it as a pending request. source is "ai", or "" to choose between
-// "manual" and "incident". With an origin (the AI), an identical pending request is returned
+// propose validates p and files it as a pending request. source is "ai", "workflow", or "" to choose between
+// "manual" and "incident". With an automated origin, an identical pending request is returned
 // instead of filing another (existing = true).
 func (m *Module) propose(ctx context.Context, p Proposal, who requester, source string, origin *Origin) (Request, bool, error) {
 	action, steps, err := stepsFor(p.Action, p.Params)

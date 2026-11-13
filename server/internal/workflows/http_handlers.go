@@ -1,0 +1,289 @@
+package workflows
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+	"picus/internal/notify"
+)
+
+type definitionIssues []Issue
+
+func (definitionIssues) Error() string { return "invalid workflow definition" }
+
+type requestError struct {
+	status int
+	code   string
+	text   string
+	params map[string]any
+}
+
+func (e *requestError) Error() string { return e.text }
+
+func apiError(status int, code, text string) error {
+	return &requestError{status: status, code: code, text: text}
+}
+
+func (m *Module) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var issues definitionIssues
+	var refusal *requestError
+	switch {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "workflows.not_found", "工作流不存在")
+	case errors.Is(err, errRunNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "workflows.run_not_found", "工作流运行不存在")
+	case errors.Is(err, errVersionNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "workflows.version_not_found", "工作流版本不存在")
+	case errors.As(err, &issues):
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "workflows.invalid", "工作流定义有误", map[string]any{"issues": []Issue(issues)})
+	case errors.Is(err, errConcurrency):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "workflows.concurrency_limit", "工作流未结束的运行已达上限")
+	case errors.As(err, &refusal):
+		if len(refusal.params) > 0 {
+			httpapi.WriteErrorParams(w, refusal.status, "workflows."+refusal.code, refusal.text, refusal.params)
+		} else {
+			httpapi.WriteErrorCode(w, refusal.status, "workflows."+refusal.code, refusal.text)
+		}
+	default:
+		httpapi.Fail(m.log, w, r, err)
+	}
+}
+
+func (m *Module) pathID(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue(key), 10, 64)
+	if err == nil && id > 0 {
+		return id, true
+	}
+	missing := errNotFound
+	if key == "run" {
+		missing = errRunNotFound
+	} else if key == "version" {
+		missing = errVersionNotFound
+	}
+	m.writeError(w, r, missing)
+	return 0, false
+}
+
+func (m *Module) listHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	items, err := listWorkflows(r.Context(), m.pool)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (m *Module) getHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	item, err := getWorkflow(r.Context(), m.pool, id, false)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) createHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	m.saveHTTP(w, r, user, 0)
+}
+
+func (m *Module) updateHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if ok {
+		m.saveHTTP(w, r, user, id)
+	}
+}
+
+func (m *Module) saveHTTP(w http.ResponseWriter, r *http.Request, user auth.User, id int64) {
+	var body struct {
+		Name        string     `json:"name"`
+		Description string     `json:"description"`
+		Definition  Definition `json:"definition"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	item, err := m.save(r.Context(), user, id, body.Name, body.Description, body.Definition)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	status := http.StatusOK
+	if id == 0 {
+		status = http.StatusCreated
+	}
+	httpapi.WriteJSON(w, status, item)
+}
+
+func (m *Module) enabledHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	item, err := m.setEnabled(r.Context(), user, id, body.Enabled)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) removeHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	if err := m.remove(r.Context(), user, id); err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (m *Module) versionsHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	items, err := listVersions(r.Context(), m.pool, id)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (m *Module) versionHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	version, ok := m.pathID(w, r, "version")
+	if !ok {
+		return
+	}
+	if version > 1<<31-1 {
+		m.writeError(w, r, errVersionNotFound)
+		return
+	}
+	item, err := getVersion(r.Context(), m.pool, id, int(version))
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) runsHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	limit, offset := 20, 0
+	if value, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && value > 0 {
+		limit = min(value, 100)
+	}
+	if value, err := strconv.Atoi(r.URL.Query().Get("offset")); err == nil && value >= 0 {
+		offset = value
+	}
+	items, total, err := listRuns(r.Context(), m.pool, id, limit, offset)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+func (m *Module) runHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	var body struct {
+		Inputs     map[string]string `json:"inputs"`
+		IncidentID int64             `json:"incident_id"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	item, err := m.runManually(r.Context(), user, id, body.Inputs, body.IncidentID)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, item)
+}
+
+func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	runID, ok := m.pathID(w, r, "run")
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	item, err := getRun(ctx, m.pool, id, runID)
+	if err == nil {
+		var version Version
+		version, err = getVersion(ctx, m.pool, id, item.Version)
+		item.Definition = version.Definition
+	}
+	if err == nil {
+		item.Steps, err = runSteps(ctx, m.pool, runID)
+	}
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	type toolRef struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Schema      json.RawMessage `json:"schema"`
+	}
+	tools := []toolRef{}
+	for _, tool := range m.deps.Tools {
+		if workflowUser.Can(tool.MinRole) {
+			tools = append(tools, toolRef{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
+		}
+	}
+	actions := []actioncatalog.Action{}
+	if m.deps.Actions != nil {
+		actions = append(actions, m.deps.Actions.Catalog()...)
+	}
+	channels := []notify.ChannelRef{}
+	if m.deps.Notifier != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), saveTimeout)
+		defer cancel()
+		var err error
+		channels, err = m.deps.Notifier.Channels(ctx)
+		if err != nil {
+			m.writeError(w, r, err)
+			return
+		}
+		if channels == nil {
+			channels = []notify.ChannelRef{}
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"tools": tools, "actions": actions, "channels": channels})
+}

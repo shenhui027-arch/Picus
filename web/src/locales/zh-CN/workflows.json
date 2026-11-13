@@ -1,0 +1,323 @@
+{
+  "title": "工作流",
+  "create": "新建工作流",
+  "readOnly": "只读账号不能新建或修改工作流",
+  "retry": "重试",
+  "loading": "正在载入",
+  "cancel": "取消",
+  "list": {
+    "name": "名称",
+    "trigger": "触发方式",
+    "enabled": "启用",
+    "version": "版本",
+    "lastRun": "最近运行",
+    "actions": "操作",
+    "builtin": "内置示例",
+    "steps": "{{count}} 个步骤",
+    "enable": "启用「{{name}}」",
+    "adminOnly": "只有管理员可以启用或停用",
+    "builtinDelete": "内置示例不能删除",
+    "delete": "删除「{{name}}」",
+    "deleted": "已删除「{{name}}」",
+    "deleteFailed": "删除失败",
+    "deleteTitle": "删除「{{name}}」？",
+    "deleteText": "它的全部版本和运行记录会一并删除，不能恢复；已经提交的审批申请不受影响。",
+    "deleteConfirm": "删除",
+    "failed": "工作流列表没有加载出来",
+    "empty": "还没有工作流",
+    "enabledToast": "已启用「{{name}}」",
+    "disabledToast": "已停用「{{name}}」",
+    "toggleFailed": "没能切换启用状态",
+    "separator": "、"
+  },
+  "status": {
+    "enabled": "已启用",
+    "disabled": "未启用"
+  },
+  "runStatus": {
+    "queued": "排队中",
+    "running": "运行中",
+    "waiting": "等待中",
+    "succeeded": "成功",
+    "failed": "失败",
+    "interrupted": "已中断",
+    "skipped": "已跳过"
+  },
+  "stepStatus": {
+    "pending": "等待",
+    "running": "运行中",
+    "succeeded": "成功",
+    "failed": "失败",
+    "skipped": "跳过",
+    "waiting_approval": "等待审批",
+    "unknown": "结果未知"
+  },
+  "runKind": {
+    "manual": "手动",
+    "incident": "事件",
+    "schedule": "定时"
+  },
+  "type": {
+    "query": "查询",
+    "condition": "条件",
+    "ai": "AI 分析",
+    "notify": "通知",
+    "propose": "提出动作",
+    "wait": "等待"
+  },
+  "typeTip": {
+    "query": "调用一个只读工具取数据",
+    "condition": "比较两个值，按是或否走不同的分支",
+    "ai": "让 AI 分析，结果是候选，需人确认",
+    "notify": "发消息到通知渠道",
+    "propose": "提交一个动作等人审批，批准后才执行",
+    "wait": "等一段时间再继续"
+  },
+  "trigger": {
+    "title": "触发器",
+    "kind": "触发方式",
+    "type": {
+      "manual": "手动触发",
+      "incident": "事件触发",
+      "schedule": "定时触发"
+    },
+    "event": {
+      "created": "创建",
+      "reopened": "重新触发",
+      "resolved": "恢复"
+    },
+    "summary": {
+      "manual": "需要时手动运行",
+      "manualInputs": "输入：{{names}}",
+      "schedule": "{{interval}}",
+      "noEvents": "未选事件"
+    },
+    "inputs": "输入参数",
+    "inputsTip": "运行时填写，步骤里用 {{example}} 引用；名称只用字母、数字和下划线",
+    "events": "事件变化",
+    "severities": "级别",
+    "services": "服务",
+    "emptyIsAll": "不选即全部",
+    "interval": "间隔",
+    "minutes": "分钟",
+    "advanced": "高级",
+    "maxConcurrent": "并发上限",
+    "maxConcurrentTip": "同时未结束的运行最多几个，1–5，默认 1；超出的运行直接跳过",
+    "dedupe": "去重（分钟）",
+    "dedupeTip": "同一事件的同一种变化在这段时间内只启动一次运行，默认 10"
+  },
+  "branch": {
+    "true": "是",
+    "false": "否"
+  },
+  "op": {
+    "eq": "等于",
+    "ne": "不等于",
+    "contains": "包含",
+    "not_contains": "不包含",
+    "gt": "大于",
+    "lt": "小于",
+    "empty": "为空",
+    "not_empty": "不为空"
+  },
+  "summary": {
+    "noTool": "未选择工具",
+    "noCondition": "未设置条件",
+    "skill": "技能 · {{skill}}",
+    "noPrompt": "未填写提示词",
+    "wait": "等待 {{duration}}",
+    "noAction": "未选择动作"
+  },
+  "unit": {
+    "hours": "{{count}} 小时",
+    "minutes": "{{count}} 分钟",
+    "seconds": "{{value}} 秒",
+    "ms": "{{value}} 毫秒",
+    "s": "{{value}} 秒",
+    "ms2": "{{minutes}} 分 {{seconds}} 秒",
+    "hm": "{{hours}} 小时 {{minutes}} 分"
+  },
+  "query": {
+    "tool": "工具",
+    "pickTool": "选择工具",
+    "args": "参数（JSON）"
+  },
+  "condition": {
+    "left": "值",
+    "op": "比较",
+    "right": "比较对象"
+  },
+  "ai": {
+    "prompt": "提示词",
+    "skill": "技能",
+    "noSkill": "不使用技能",
+    "candidate": "AI 候选"
+  },
+  "notify": {
+    "channel": "渠道",
+    "allChannels": "全部已启用渠道",
+    "title": "标题",
+    "text": "正文",
+    "disabled": "已停用"
+  },
+  "propose": {
+    "action": "动作",
+    "pickAction": "选择动作",
+    "device": "设备",
+    "pickDevice": "选择设备",
+    "byRef": "改用引用",
+    "offline": "离线",
+    "reason": "理由"
+  },
+  "wait": {
+    "seconds": "秒数"
+  },
+  "form": {
+    "optional": "（可选）",
+    "unset": "不设置",
+    "badJson": "不是合法的 JSON",
+    "name": "名称",
+    "more": "其他",
+    "timeout": "超时（秒）",
+    "id": "步骤 ID"
+  },
+  "refs": {
+    "trigger": "触发器",
+    "run": "运行",
+    "search": "搜索字段",
+    "none": "没有匹配的字段",
+    "insert": "插入引用"
+  },
+  "editor": {
+    "issueCount": "{{count}} 处问题",
+    "deleteEdge": "删除连线",
+    "deleteStep": "删除步骤",
+    "closePanel": "关闭",
+    "palette": "步骤",
+    "panel": "步骤设置",
+    "prevIssue": "上一处问题",
+    "nextIssue": "下一处问题",
+    "newName": "新工作流",
+    "namePlaceholder": "工作流名称",
+    "invalid": "有 {{count}} 处需要修改才能保存",
+    "savedVersion": "已保存为 v{{version}}",
+    "saved": "已保存",
+    "saveFailed": "保存失败",
+    "runFailed": "没能开始运行",
+    "back": "返回工作流列表",
+    "unsaved": "未保存",
+    "runs": "运行记录",
+    "save": "保存",
+    "run": "运行",
+    "enabledNeedsAdmin": "已启用的工作流只有管理员可以保存",
+    "saveFirst": "先保存再运行",
+    "catalogFailed": "工具和动作目录没有加载出来",
+    "discardTitle": "放弃未保存的改动？",
+    "discardText": "离开后这次的改动不会保留。",
+    "discard": "放弃改动",
+    "notFound": "这个工作流不存在或已被删除",
+    "loadFailed": "工作流没有加载出来"
+  },
+  "canvas": {
+    "label": "工作流画布",
+    "minimap": "缩略图",
+    "zoomIn": "放大",
+    "zoomOut": "缩小",
+    "fit": "适应画布"
+  },
+  "runs": {
+    "title": "运行记录",
+    "total": "共 {{count}} 次",
+    "failed": "运行记录没有加载出来",
+    "empty": "还没有运行过",
+    "status": "状态",
+    "trigger": "触发",
+    "time": "时间",
+    "duration": "耗时",
+    "version": "版本"
+  },
+  "run": {
+    "title": "运行工作流",
+    "incident": "关联事件编号",
+    "incidentTip": "步骤可以用 {{example}} 读这个事件",
+    "unsaved": "未保存的改动不参与这次运行",
+    "notFound": "这次运行不存在",
+    "loadFailed": "运行记录没有加载出来",
+    "versionFailed": "这次运行所用的版本没有加载出来",
+    "back": "返回工作流",
+    "number": "运行 #{{id}}",
+    "edit": "编辑"
+  },
+  "detail": {
+    "copy": "复制{{what}}",
+    "kind": "触发",
+    "event": "事件变化",
+    "created": "时间",
+    "incident": "事件 #{{id}}",
+    "payload": "触发数据",
+    "started": "开始",
+    "finished": "结束",
+    "duration": "耗时",
+    "approval": "查看审批 #{{id}}",
+    "input": "输入",
+    "output": "输出",
+    "truncated": "已截断",
+    "raw": "完整输出"
+  },
+  "reason": {
+    "concurrency_limit": "同时运行的数量已达上限，这次没有运行",
+    "interrupted": "运行过程中平台中断",
+    "step_failed": "步骤「{{step}}」失败",
+    "step_unknown": "步骤「{{step}}」结果未知",
+    "upstream": "前面的步骤没有成功，未运行",
+    "branch": "条件走了另一条分支，未运行",
+    "run_ended": "运行已结束，未运行",
+    "timeout": "超时",
+    "unresolved_ref": "引用 {{ref}} 取不到值",
+    "bad_input": "输入的 {{field}} 不合法",
+    "tool_error": "工具出错：{{message}}",
+    "output_unreadable": "工具的输出无法解析",
+    "no_model": "没有可用的模型",
+    "model_error": "模型出错：{{message}}",
+    "agent_stopped": "AI 中途停止：{{reason}}",
+    "skill_unavailable": "技能「{{skill}}」不可用",
+    "no_channel": "没有可用的通知渠道",
+    "delivery_failed": "通知没有送达",
+    "delivery_unknown": "通知是否送达未知",
+    "proposal_refused": "动作没能提交：{{message}}",
+    "rejected": "审批被拒绝",
+    "expired": "审批超时未处理，已过期",
+    "cancelled": "申请已撤回",
+    "approval_timeout": "等审批与执行超时",
+    "action_failed": "动作执行失败",
+    "action_unknown": "动作执行结果未知",
+    "internal": "平台内部错误"
+  },
+  "issue": {
+    "bad_trigger": "触发器设置不完整",
+    "bad_interval": "间隔须在 5 到 10080 分钟之间",
+    "bad_input_name": "输入参数名只能用字母、数字和下划线，最多 10 个",
+    "no_steps": "至少要有一个步骤",
+    "too_many_steps": "步骤太多，最多 40 个",
+    "bad_id": "步骤 ID 不合法",
+    "duplicate_id": "步骤 ID 重复",
+    "unknown_type": "不认识的步骤类型",
+    "bad_config": "设置不合法",
+    "required": "必填",
+    "unknown_tool": "没有这个工具",
+    "unknown_action": "没有这个动作",
+    "bad_param": "参数不合法",
+    "unknown_channel": "这个通知渠道不存在",
+    "bad_op": "不认识的比较方式",
+    "bad_timeout": "超时须在 1 到 86400 秒之间",
+    "bad_seconds": "秒数须在 1 到 86400 之间",
+    "bad_edge": "连线不合法",
+    "branch_required": "条件的出口要标明是或否",
+    "branch_unexpected": "只有条件步骤的出口分是或否",
+    "cycle": "连线形成了环",
+    "unreachable": "没有连到触发器，永远不会运行",
+    "bad_ref": "引用写法不对",
+    "unknown_ref": "引用的步骤不在它前面",
+    "too_large": "定义太大"
+  }
+}

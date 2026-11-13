@@ -92,6 +92,20 @@
   --color-topo-edge: #4b4b5a;
 }
 
+/* Workflow steps (web/src/pages/workflows): one color per node type, for the dot on a node card, the
+   step palette and the minimap; `edge` is an ordinary connection. Static because the canvas
+   stylesheet reads them too. */
+@theme static {
+  --color-wf-trigger: #4ade80;
+  --color-wf-query: #60a5fa;
+  --color-wf-condition: #fbbf24;
+  --color-wf-ai: #a78bfa;
+  --color-wf-notify: #2dd4bf;
+  --color-wf-propose: #f97316;
+  --color-wf-wait: #a1a1ae;
+  --color-wf-edge: #4b4b5a;
+}
+
 :root {
   /* Motion durations: hover and press, things opening, a page or a large surface arriving. */
   --motion-fast: 130ms;

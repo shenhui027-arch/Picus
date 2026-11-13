@@ -44,7 +44,8 @@
     "incident": "事件",
     "ai": "AI 候选",
     "onBehalf": "代 {{name}}",
-    "assistant": "AI 助手"
+    "assistant": "AI 助手",
+    "workflow": "工作流"
   },
   "catalog": {
     "service": {
@@ -229,7 +230,8 @@
     "fromConversation": "来自 AI 对话",
     "fromInvestigationOf": "来自事件 #{{id}} 的自动调查",
     "fromInvestigation": "来自自动调查",
-    "queuedHint": "同一台机器上的动作逐个执行，前一个结束后才会开始。"
+    "queuedHint": "同一台机器上的动作逐个执行，前一个结束后才会开始。",
+    "fromWorkflowRun": "来自工作流运行 #{{id}}"
   },
   "errors": {
     "unknown_action": "没有这个动作",

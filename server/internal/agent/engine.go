@@ -54,7 +54,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	if req.Model == nil {
 		return Result{}, errors.New("agent: no model")
 	}
-	if req.Kind != KindChat && req.Kind != KindInvestigation {
+	if req.Kind != KindChat && req.Kind != KindInvestigation && req.Kind != KindWorkflow {
 		return Result{}, fmt.Errorf("agent: unknown run kind %q", req.Kind)
 	}
 	if len(req.History) == 0 {

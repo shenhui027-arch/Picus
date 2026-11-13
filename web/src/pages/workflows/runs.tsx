@@ -1,0 +1,130 @@
+import { TriangleAlert } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
+import { ApiError } from '../../lib/api';
+import { Ago, Badge, Button, Dialog, DialogContent, DialogFooter, Drawer, EmptyState, Input, Spinner, Swap, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { useTimezone } from '../incidents/time';
+import { SkeletonRows } from '../mcp/parts';
+import { runActive, useRuns, type Run, type Trigger } from './api';
+import { Row } from './fields';
+import { RunStatusBadge, triggerIcons, useElapsed } from './parts';
+
+/** How a run started: by hand (and by whom), by an incident, or on schedule. */
+export function TriggerTag({ run }: { run: Pick<Run, 'trigger_kind' | 'triggered_by'> }) {
+  const { t } = useTranslation('workflows');
+  const kind = (['manual', 'incident', 'schedule'].includes(run.trigger_kind) ? run.trigger_kind : 'manual') as Trigger['type'];
+  const Icon = triggerIcons[kind];
+  return (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted">
+      <Icon size={13} aria-hidden className="shrink-0 text-dim" />
+      {t(`runKind.${run.trigger_kind}`, { defaultValue: run.trigger_kind })}
+      {run.trigger_kind === 'manual' && run.triggered_by && <span className="text-dim">· {run.triggered_by}</span>}
+    </span>
+  );
+}
+
+/** The runs of one workflow, newest first; a row opens that run on the canvas. */
+export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflowID: number | null; open: boolean; currentRun?: number; onClose: () => void }) {
+  const { t } = useTranslation('workflows');
+  const navigate = useNavigate();
+  const timezone = useTimezone();
+  const elapsed = useElapsed();
+  const runs = useRuns(workflowID, open);
+  const items = runs.data?.items ?? [];
+  const go = (run: Run) => { onClose(); navigate(`/workflows/${run.workflow_id}/runs/${run.id}`); };
+  return (
+    <Drawer open={open} onClose={onClose} title={t('runs.title')} width="w-[min(680px,100vw)]" meta={runs.data && runs.data.total > 0 ? <span className="text-xs text-dim">{t('runs.total', { count: runs.data.total })}</span> : undefined}>
+      {runs.isPending && <SkeletonRows rows={5} />}
+      {runs.isError && !runs.data && (
+        <EmptyState tone="bad" title={t('runs.failed')} action={<Button size="sm" onClick={() => void runs.refetch()}>{t('retry')}</Button>}>{runs.error.message}</EmptyState>
+      )}
+      {runs.data && items.length === 0 && <EmptyState title={t('runs.empty')} />}
+      {items.length > 0 && (
+        <Table>
+          <THead>
+            <Tr><Th>{t('runs.status')}</Th><Th>{t('runs.trigger')}</Th><Th>{t('runs.time')}</Th><Th className="text-right">{t('runs.duration')}</Th><Th className="text-right">{t('runs.version')}</Th></Tr>
+          </THead>
+          <TBody>
+            {items.map(run => (
+              <Tr
+                key={run.id} selected={run.id === currentRun} onClick={() => go(run)} tabIndex={0}
+                onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); go(run); } }}
+                data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2"
+              >
+                <Td className="w-[1%] whitespace-nowrap">
+                  <span className="inline-flex items-center gap-2"><Swap token={run.status}><RunStatusBadge status={run.status} /></Swap><span className="text-xs tabular-nums text-dim">#{run.id}</span></span>
+                </Td>
+                <Td><TriggerTag run={run} /></Td>
+                <Td className="whitespace-nowrap"><Ago at={run.created_at} timezone={timezone} /></Td>
+                <Td className="whitespace-nowrap text-right tabular-nums text-muted">{runActive(run.status) && !run.started_at ? '—' : elapsed(run.started_at, run.finished_at)}</Td>
+                <Td className="w-[1%] whitespace-nowrap text-right"><Badge>v{run.version}</Badge></Td>
+              </Tr>
+            ))}
+          </TBody>
+        </Table>
+      )}
+    </Drawer>
+  );
+}
+
+/** Asks for the trigger's inputs and an optional incident before a manual run. */
+export function RunDialog({ open, inputs, incident, dirty, pending, error, onClose, onRun }: {
+  open: boolean;
+  inputs: string[];
+  /** Whether to offer an incident: the trigger reads one. */
+  incident: boolean;
+  /** Unsaved edits do not take part: the saved version runs. */
+  dirty: boolean;
+  pending: boolean;
+  error: unknown;
+  onClose: () => void;
+  onRun: (input: { inputs: Record<string, string>; incident_id?: number }) => void;
+}) {
+  const { t } = useTranslation('workflows');
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [incidentID, setIncidentID] = useState('');
+  const [tried, setTried] = useState(false);
+  const apiError = error instanceof ApiError ? error : null;
+  const missingByServer = apiError?.code === 'workflows.input_required' ? String(apiError.details?.name ?? '') : '';
+  const badIncident = apiError?.code === 'workflows.incident_not_found';
+  const other = error && !missingByServer && !badIncident ? (error as Error).message : '';
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    setTried(true);
+    if (inputs.some(name => !values[name]?.trim())) return;
+    const id = Number(incidentID.replace(/^#/, ''));
+    onRun({ inputs: Object.fromEntries(inputs.map(name => [name, values[name].trim()])), ...(id > 0 ? { incident_id: id } : {}) });
+  };
+  return (
+    <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
+      <DialogContent size="sm" title={t('run.title')}>
+        <form id="workflow-run" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
+          {inputs.map((name, index) => (
+            <Row key={name} label={<span className="font-mono text-xs">{name}</span>} error={(tried && !values[name]?.trim()) || missingByServer === name ? t('issue.required') : undefined}>
+              {control => <Input {...control} data-autofocus={index === 0 || undefined} value={values[name] ?? ''} onChange={event => setValues({ ...values, [name]: event.target.value })} />}
+            </Row>
+          ))}
+          {incident && (
+            <Row label={t('run.incident')} optional={inputs.length > 0 || undefined} tip={t('run.incidentTip', { example: '{{ trigger.incident.… }}' })} error={badIncident ? apiError?.message : undefined}>
+              {control => (
+                <Input
+                  {...control} data-autofocus={inputs.length === 0 || undefined} inputMode="numeric" placeholder="#" className="w-32 tabular-nums"
+                  value={incidentID} onChange={event => setIncidentID(event.target.value.replace(/[^\d#]/g, ''))}
+                />
+              )}
+            </Row>
+          )}
+          {dirty && (
+            <p className="m-0 flex items-center gap-1.5 text-xs text-warn"><TriangleAlert size={13} aria-hidden className="shrink-0" />{t('run.unsaved')}</p>
+          )}
+          {other && <p role="alert" className="ui-reveal m-0 text-[13px] text-bad">{other}</p>}
+        </form>
+        <DialogFooter>
+          <Button onClick={onClose}>{t('cancel')}</Button>
+          <Button type="submit" form="workflow-run" variant="primary" disabled={pending}>{pending && <Spinner />}{t('editor.run')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

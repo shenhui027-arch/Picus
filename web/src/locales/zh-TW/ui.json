@@ -16,5 +16,8 @@
   },
   "select": {
     "placeholder": "請選擇"
+  },
+  "tags": {
+    "remove": "移除 {{word}}"
   }
 }
