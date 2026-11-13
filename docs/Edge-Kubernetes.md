@@ -42,13 +42,14 @@ kubectl apply -f "https://<平台>/api/v1/devices/edge/daemonset.yaml?server=htt
 | hostPath `/var/lib/picus-edge`（可写） | 各节点保存自己的设备凭据（0600），Pod 重建后不用重新注册 |
 | hostPath `/etc/os-release`（只读） | 报告节点自己的操作系统，而不是镜像的 |
 | tolerations `Exists` | 控制面节点、有污点的节点也安装 |
+| 命名空间带 `pod-security.kubernetes.io/enforce: privileged` | 上面几项会被 Pod Security 的 baseline 和 restricted 级别拒绝 |
 
 ## 开启容器采集（可选）
 
 在 `container_socket` 填节点上容器运行时的套接字路径，例如 `/run/containerd/containerd.sock`。填了才采集容器，清单会：
 
 - 设置 `PICUS_EDGE_COLLECT_CONTAINERS=true` 与 `PICUS_EDGE_CONTAINER_SOCKET`；
-- 把套接字所在目录只读挂进同一路径（挂目录而不是文件，运行时重启后套接字换了也能连上）。
+- 把套接字所在目录只读挂进同一路径（挂目录而不是文件，运行时重启后套接字换了也能连上）。套接字直接放在 `/run` 或 `/var/run` 下时（如 `/var/run/docker.sock`）只挂这一个套接字文件，免得把节点上其它套接字一并带进来；这种情况下运行时重启后要重建 Edge 的 Pod。
 
 含义：这等于让 Edge 能访问该运行时。套接字不能直接放在根目录下。
 
