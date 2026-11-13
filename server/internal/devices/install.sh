@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root]]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
 # --allow-terminal lets people approved on the platform open an interactive shell here, as
 # --terminal-user (never root, or a member of a group that amounts to root, unless
@@ -9,6 +9,11 @@
 # not. The shell inherits the unit's sandbox: system directories stay read-only, only that user's
 # home is writable, sudo and su cannot raise privileges (NoNewPrivileges), while the user's own
 # rights and groups apply as usual. Loosening it is the owner's edit to the unit.
+# --terminal-allow-upload and --terminal-allow-download (each off by default; a terminal does not
+# imply file transfer) let the same people move files within an approved terminal window. Files are
+# read and written as --terminal-user, so that user's rights decide what is reachable, and only its
+# home is writable inside the unit's sandbox. --terminal-max-file-mb (default 100) bounds one file,
+# --terminal-max-window-mb (default 1024) all transfers of one window.
 # The Edge only dials out to the server; nothing on this machine starts listening.
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
@@ -30,6 +35,10 @@ ALLOW_TERMINAL=""
 TERMINAL_USER=""
 TERMINAL_SHELL=""
 TERMINAL_ROOT=""
+TERMINAL_UPLOAD=""
+TERMINAL_DOWNLOAD=""
+TERMINAL_MAX_FILE_MB=""
+TERMINAL_MAX_WINDOW_MB=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --server) [ $# -ge 2 ] || { echo "--server 需要一个参数" >&2; exit 2; }; SERVER="$2"; shift 2 ;;
@@ -43,21 +52,32 @@ while [ $# -gt 0 ]; do
     --terminal-user) [ $# -ge 2 ] || { echo "--terminal-user 需要一个参数" >&2; exit 2; }; TERMINAL_USER="$2"; shift 2 ;;
     --terminal-shell) [ $# -ge 2 ] || { echo "--terminal-shell 需要一个参数" >&2; exit 2; }; TERMINAL_SHELL="$2"; shift 2 ;;
     --terminal-allow-root) TERMINAL_ROOT=1; shift ;;
+    --terminal-allow-upload) TERMINAL_UPLOAD=1; shift ;;
+    --terminal-allow-download) TERMINAL_DOWNLOAD=1; shift ;;
+    --terminal-max-file-mb) [ $# -ge 2 ] || { echo "--terminal-max-file-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_FILE_MB="$2"; shift 2 ;;
+    --terminal-max-window-mb) [ $# -ge 2 ] || { echo "--terminal-max-window-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_WINDOW_MB="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$SERVER" ] || [ -z "$TOKEN" ]; then
-  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>] [--allow-terminal --terminal-user <用户> [--terminal-shell <路径>] [--terminal-allow-root]]" >&2
+  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>] [--allow-terminal --terminal-user <用户> [--terminal-shell <路径>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <MB>] [--terminal-max-window-mb <MB>]]" >&2
   exit 2
 fi
 if [ -z "$ALLOW_ACTIONS" ] && { [ -n "$UNITS_GIVEN" ] || [ -n "$DIRS_GIVEN" ]; }; then
   echo "--action-units 和 --action-clean-dirs 需要同时指定 --allow-actions。" >&2
   exit 2
 fi
-if [ -z "$ALLOW_TERMINAL" ] && { [ -n "$TERMINAL_USER" ] || [ -n "$TERMINAL_SHELL" ] || [ -n "$TERMINAL_ROOT" ]; }; then
-  echo "--terminal-user、--terminal-shell 和 --terminal-allow-root 需要同时指定 --allow-terminal。" >&2
+if [ -z "$ALLOW_TERMINAL" ] && { [ -n "$TERMINAL_USER" ] || [ -n "$TERMINAL_SHELL" ] || [ -n "$TERMINAL_ROOT" ] ||
+  [ -n "$TERMINAL_UPLOAD" ] || [ -n "$TERMINAL_DOWNLOAD" ] || [ -n "$TERMINAL_MAX_FILE_MB" ] || [ -n "$TERMINAL_MAX_WINDOW_MB" ]; }; then
+  echo "--terminal-user、--terminal-shell、--terminal-allow-root、--terminal-allow-upload、--terminal-allow-download、--terminal-max-file-mb 和 --terminal-max-window-mb 需要同时指定 --allow-terminal。" >&2
   exit 2
 fi
+for mb in "$TERMINAL_MAX_FILE_MB" "$TERMINAL_MAX_WINDOW_MB"; do
+  if [ -n "$mb" ] && ! printf '%s\n' "$mb" | LC_ALL=C grep -Eq '^[1-9][0-9]{0,8}$'; then
+    echo "--terminal-max-file-mb 和 --terminal-max-window-mb 必须是正整数（MB）：$mb" >&2
+    exit 2
+  fi
+done
 if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
   echo "--allow-terminal 需要用 --terminal-user 指定终端以哪个系统用户运行。" >&2
   exit 2
@@ -350,6 +370,10 @@ if [ -n "$ALLOW_TERMINAL" ]; then
   EXEC_ARGS="$EXEC_ARGS --allow-terminal --terminal-user \"$TERMINAL_USER\""
   [ -z "$TERMINAL_SHELL" ] || EXEC_ARGS="$EXEC_ARGS --terminal-shell \"$TERMINAL_SHELL\""
   [ -z "$TERMINAL_ROOT" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-root"
+  [ -z "$TERMINAL_UPLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-upload"
+  [ -z "$TERMINAL_DOWNLOAD" ] || EXEC_ARGS="$EXEC_ARGS --terminal-allow-download"
+  [ -z "$TERMINAL_MAX_FILE_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-file-mb $TERMINAL_MAX_FILE_MB"
+  [ -z "$TERMINAL_MAX_WINDOW_MB" ] || EXEC_ARGS="$EXEC_ARGS --terminal-max-window-mb $TERMINAL_MAX_WINDOW_MB"
   # Least privilege: the shell runs inside this unit's sandbox. Only the terminal user's home joins
   # the writable paths ("-": skipped if it does not exist); never "/".
   case "$TERMINAL_HOME" in
@@ -369,12 +393,17 @@ if [ -n "$ALLOW_TERMINAL" ]; then
 TasksMax=512
 MemoryMax=1G
 "
+  UPLOAD_STATE=未开启
+  DOWNLOAD_STATE=未开启
+  [ -z "$TERMINAL_UPLOAD" ] || UPLOAD_STATE=已开启
+  [ -z "$TERMINAL_DOWNLOAD" ] || DOWNLOAD_STATE=已开启
   # PrivateDevices=yes still provides /dev/ptmx and /dev/pts, which is all a terminal needs.
   TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
 - 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
 - picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
 - shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
   但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 512 个进程、1G 内存。
+- 文件传输：上传$UPLOAD_STATE，下载$DOWNLOAD_STATE；开启的方向以 $TERMINAL_USER 的身份读写文件，只在审批的时间窗内。
 要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
 fi
 

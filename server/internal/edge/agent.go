@@ -21,7 +21,10 @@
 // The one exception is the terminal, off unless the owner starts the Edge with --allow-terminal and
 // names the system user (--terminal-user) its shells run as: then a person whose terminal request
 // was approved on the platform gets an interactive shell on a pty, as that user and never as one
-// the server names (terminal.go). Without the switch every terminal is refused.
+// the server names (terminal.go). Without the switch every terminal is refused. Within an approved
+// terminal window, and only for the directions the owner allowed (--terminal-allow-upload,
+// --terminal-allow-download), files move as that same user, in a helper process of that user
+// (files.go).
 // Credentials and tokens are never logged, and neither is anything typed into or printed by a terminal.
 package edge
 
@@ -90,6 +93,10 @@ type Agent struct {
 	methods map[string]Method
 	// spawn starts a terminal's shell; nil selects the pty-backed startShell.
 	spawn spawnFunc
+	// fileSpawn starts a file helper as the terminal user; nil selects startFileHelper.
+	fileSpawn helperSpawnFunc
+	// wins is the Edge's clock for terminal windows; it outlives every tunnel.
+	wins *windowTable
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
 
@@ -132,6 +139,12 @@ func (a *Agent) defaults() {
 	}
 	if a.spawn == nil {
 		a.spawn = startShell
+	}
+	if a.fileSpawn == nil {
+		a.fileSpawn = startFileHelper
+	}
+	if a.wins == nil {
+		a.wins = newWindowTable()
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight
@@ -229,8 +242,9 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
 	// Terminals die with the tunnel: once reqCtx ends every shell is killed, and the session does
 	// not return (and reconnect) before they are.
-	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, t, a.Log)
-	defer func() { stopReq(); rq.terms.wait() }()
+	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, a.wins, t, a.Log)
+	rq.files = newFileStreams(reqCtx, a.Terminal, a.fileSpawn, a.wins, t, a.Log)
+	defer func() { stopReq(); rq.terms.wait(); rq.files.wait() }()
 	go func() {
 		err := a.readLoop(readCtx, t, rq)
 		stopReq()
@@ -338,6 +352,9 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 		case edgeproto.TypeTermOpen, edgeproto.TypeTermData, edgeproto.TypeTermAck, edgeproto.TypeTermResize, edgeproto.TypeTermClose:
 			rq.terms.handle(env) // never blocks
 			continue
+		case edgeproto.TypeFileOpen, edgeproto.TypeFileData, edgeproto.TypeFileAck, edgeproto.TypeFileClose:
+			rq.files.handle(env) // never blocks
+			continue
 		default:
 			continue
 		}
@@ -356,6 +373,7 @@ type requests struct {
 	ctx   context.Context // the tunnel's: ends when the tunnel does
 	slots chan struct{}
 	terms *terminals
+	files *fileStreams
 }
 
 // dispatch starts the handler for one request frame. It returns an error only when writing an
