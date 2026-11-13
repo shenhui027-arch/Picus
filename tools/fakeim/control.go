@@ -107,6 +107,9 @@ func readMsgReq(w http.ResponseWriter, r *http.Request, p string) (msgReq, bool)
 	}
 	req.At = time.Now()
 	switch {
+	case p == "dingtalk" && req.Via == "http":
+		simErr(w, http.StatusBadRequest, "dingtalk only has Stream, there is no HTTP callback")
+		return req, false
 	case p == "wecom", req.Via == "http":
 		req.Via = "http"
 	case req.Via == "" || req.Via == "ws":
@@ -138,6 +141,7 @@ func (s *server) simMessage(stale bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		s.st.rememberName(p, req.User, req.Name)
 		if stale {
 			req.At = req.At.Add(-10 * time.Minute)
 		}
@@ -298,7 +302,8 @@ func (s *server) simForged(w http.ResponseWriter, r *http.Request) {
 		}
 		hr = s.feishuBuildHTTP(s.feishuMessageEvent(req, rid("ev_", 8)), bad)
 	case "dingtalk":
-		hr = s.dingBuildHTTP(s.dingBotData(req, rid("msg", 8)), true)
+		simErr(w, http.StatusBadRequest, "dingtalk only has Stream, there is no HTTP callback to forge")
+		return
 	default:
 		var err error
 		hr, _, err = s.wecomBuild(s.wecomTextXML(req.User, req.Text, req.At), req.At, true)

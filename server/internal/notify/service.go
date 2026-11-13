@@ -36,6 +36,9 @@ var (
 	errNotFound  = errors.New("not found")
 	errNameTaken = errors.New("channel name taken")
 	errNotFailed = errors.New("delivery is not failed")
+	// errTargetInvalid means the address is not of the channel's kind: only a channel of the IM
+	// bot may name a chat of the bot, and it may name nothing else.
+	errTargetInvalid = errors.New("address does not fit the channel kind")
 
 	// errCredentialsLost means the stored credentials cannot be opened with the current master key.
 	errCredentialsLost = errors.New("stored credentials cannot be opened")

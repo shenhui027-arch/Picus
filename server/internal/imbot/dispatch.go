@@ -13,12 +13,10 @@ import (
 	"picus/internal/incidents"
 )
 
-var leadingMentions = regexp.MustCompile(`^(@\S+\s+)+`)
-
-type pending struct {
-	RequestID int64
-	Expires   time.Time
-}
+var (
+	leadingMentions = regexp.MustCompile(`^(@\S+\s+)+`)
+	rejectCommand   = regexp.MustCompile(`(?i)^(拒绝|拒絕|reject)\s*#?(\d+)(?:\s+(\S[\s\S]*))?$`)
+)
 
 func (m *Module) fresh(ctx context.Context, platform, eventID string, at time.Time) bool {
 	now := time.Now()
@@ -74,10 +72,18 @@ func (m *Module) message(in inMessage) {
 		m.mu.Unlock()
 		return
 	}
+	select {
+	case m.inflight <- struct{}{}:
+	default:
+		m.mu.Unlock()
+		m.log.Warn("IM message dropped: too many in flight", "platform", in.Platform)
+		return
+	}
 	m.work.Add(1)
 	m.mu.Unlock()
 	go func() {
 		defer m.work.Done()
+		defer func() { <-m.inflight }()
 		ctx, cancel := context.WithTimeout(m.ctx, 6*time.Minute)
 		defer cancel()
 		m.handleMessage(ctx, in)
@@ -86,10 +92,13 @@ func (m *Module) message(in inMessage) {
 
 func (m *Module) handleMessage(ctx context.Context, in inMessage) {
 	if in.Group {
-		m.seen(ctx, in.Platform, in.ChatID, in.ChatName)
 		if !in.Mentioned {
 			return
 		}
+		if !m.chats.allow(in.Platform + ":" + in.ChatID) {
+			return
+		}
+		m.seen(ctx, in.Platform, in.ChatID, in.ChatName)
 	}
 	to := target{User: in.UserID}
 	if in.Group {
@@ -118,13 +127,22 @@ func (m *Module) handleMessage(ctx context.Context, in inMessage) {
 			m.reply(ctx, in.Platform, to, text(lang, "already_bound", user.Username))
 			return
 		}
-		// Platforms that do not name the sender are shown by their id, so the person confirming in
-		// the console always sees whom they are binding.
 		name := in.UserName
+		if name == "" {
+			if conn, _, enabled := m.connectorOf(in.Platform); enabled {
+				nameCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+				name, err = conn.displayName(nameCtx, in.UserID)
+				cancel()
+				if err != nil {
+					m.logUnexpected("look up IM display name", err)
+					name = ""
+				}
+			}
+		}
 		if name == "" {
 			name = in.UserID
 		}
-		code, err := m.newBindCode(ctx, in.Platform, in.UserID, name)
+		code, err := m.newBindCode(ctx, in.Platform, in.UserID, plain(name))
 		if err != nil {
 			m.logUnexpected("create IM binding code", err)
 			m.reply(ctx, in.Platform, to, text(lang, "failed"))
@@ -147,32 +165,17 @@ func (m *Module) handleMessage(ctx context.Context, in inMessage) {
 		return
 	}
 	if !in.Group {
-		key := in.Platform + ":" + in.UserID
-		m.mu.Lock()
-		p, waiting := m.pending[key]
-		if waiting && !p.Expires.After(time.Now()) {
-			delete(m.pending, key)
-			waiting = false
-		}
-		if waiting && (command == "取消" || command == "cancel") {
-			delete(m.pending, key)
-		}
-		m.mu.Unlock()
-		if waiting {
-			if command == "取消" || command == "cancel" {
-				m.reply(ctx, in.Platform, to, text(lang, "reject_cancelled"))
+		if parts := rejectCommand.FindStringSubmatch(in.Text); parts != nil {
+			id, err := strconv.ParseInt(parts[2], 10, 64)
+			if err != nil || id <= 0 {
+				m.reply(ctx, in.Platform, to, text(lang, "refuse.not_found"))
 				return
 			}
-			toast, c := m.decide(ctx, in.Platform, b, user, p.RequestID, false, in.Text)
-			// Only a reason that was too long leaves the bot waiting for another one; any other
-			// refusal is final, and the next message is a question again.
-			if c != nil || toast != text(lang, "refuse.note_too_long") {
-				m.mu.Lock()
-				if m.pending[key] == p {
-					delete(m.pending, key)
-				}
-				m.mu.Unlock()
+			if parts[3] == "" {
+				m.reply(ctx, in.Platform, to, text(lang, "reject_how", id))
+				return
 			}
+			toast, _ := m.decide(ctx, in.Platform, b, user, id, false, parts[3])
 			m.reply(ctx, in.Platform, to, toast)
 			return
 		}
@@ -220,12 +223,8 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 			toast, c := m.decide(ctx, in.Platform, b, user, id, true, "")
 			return actionResult{Toast: toast, Card: c}
 		}
-		m.mu.Lock()
-		m.pending[in.Platform+":"+in.UserID] = pending{RequestID: id, Expires: time.Now().Add(5 * time.Minute)}
-		m.mu.Unlock()
-		toast := text(lang, "reject_ask_reason", id)
-		m.reply(ctx, in.Platform, target{User: in.UserID}, toast)
-		return actionResult{Toast: toast}
+		m.reply(ctx, in.Platform, target{User: in.UserID}, text(lang, "reject_how", id))
+		return actionResult{}
 	}
 	err = m.deps.Incidents.Act(ctx, id, action, user)
 	if errors.Is(err, incidents.ErrNotFound) {
@@ -266,15 +265,22 @@ func (m *Module) action(ctx context.Context, in inAction) actionResult {
 func (m *Module) decide(ctx context.Context, platform string, b binding, user auth.User, requestID int64, approve bool, note string) (string, *card) {
 	lang := m.language(platform)
 	ctx = auth.WithSource(ctx, "im:"+platform+":"+b.IMUserID)
-	req, err := m.deps.Approvals.Decide(ctx, requestID, user, approve, note)
+	req, err := m.deps.Approvals.Request(ctx, requestID)
+	if errors.Is(err, actions.ErrNotFound) {
+		return text(lang, "refuse.not_found"), nil
+	}
+	if err != nil {
+		m.logUnexpected("read approval before IM decision", err)
+		return text(lang, "failed"), nil
+	}
+	if req.Action == actions.ActionTerminal {
+		return text(lang, "refuse.console_only"), nil
+	}
+	req, err = m.deps.Approvals.Decide(ctx, requestID, user, approve, note)
 	if err != nil {
 		var refusal *actions.Error
 		if errors.As(err, &refusal) {
-			key := "refuse." + refusal.Code
-			if _, ok := messages[key]; ok {
-				return text(lang, key), nil
-			}
-			return plain(refusal.Message), nil
+			return text(lang, "refuse."+refusal.Code), nil
 		}
 		if errors.Is(err, actions.ErrNotFound) {
 			return text(lang, "refuse.not_found"), nil

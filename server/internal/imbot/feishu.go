@@ -1,7 +1,6 @@
 package imbot
 
 import (
-	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/sha256"
@@ -20,13 +19,11 @@ import (
 )
 
 type feishu struct {
-	cfg          config
-	client       *http.Client
-	mu           sync.Mutex
-	token        string
-	tokenExpires time.Time
-	botOpenID    string
-	botOnce      sync.Once
+	cfg       config
+	client    *http.Client
+	tokens    tokenCache
+	mu        sync.Mutex
+	botOpenID string
 }
 
 var _ connector = (*feishu)(nil)
@@ -50,23 +47,20 @@ func connFeishuAuth(code int) bool {
 }
 
 func (f *feishu) accessToken(ctx context.Context) (string, error) {
-	if !connLock(ctx, &f.mu) {
-		return "", failure(reasonUnreachable, "")
-	}
-	defer f.mu.Unlock()
-	if f.token != "" && time.Now().Before(f.tokenExpires.Add(-5*time.Minute)) {
-		return f.token, nil
-	}
+	return f.tokens.get(ctx, f.fetchToken)
+}
+
+func (f *feishu) fetchToken(ctx context.Context) (string, time.Duration, error) {
 	if f.cfg.AppID == "" || f.cfg.AppSecret == "" {
-		return "", failure(reasonIncomplete, "")
+		return "", 0, failure(reasonIncomplete, "")
 	}
 	address, err := connURL(f.cfg.BaseURL, "https://open.feishu.cn", "/open-apis/auth/v3/tenant_access_token/internal", nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	body, _, err := connCall(ctx, f.client, http.MethodPost, address, nil, map[string]string{"app_id": f.cfg.AppID, "app_secret": f.cfg.AppSecret})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var response struct {
 		connFeishuResponse
@@ -74,31 +68,19 @@ func (f *feishu) accessToken(ctx context.Context) (string, error) {
 		Expire int64  `json:"expire"`
 	}
 	if json.Unmarshal(body, &response) != nil || response.Code == nil {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
 	if *response.Code != 0 {
 		reason := reasonRejected
 		if connFeishuAuth(*response.Code) {
 			reason = reasonAuth
 		}
-		return "", connFailure(f.cfg, reason, strconv.Itoa(*response.Code), response.Msg, response.Token, f.token)
+		return "", 0, connFailure(f.cfg, reason, strconv.Itoa(*response.Code), response.Msg, response.Token)
 	}
 	if response.Token == "" || response.Expire <= 0 || response.Expire > 86400 {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
-	f.token = response.Token
-	f.tokenExpires = time.Now().Add(time.Duration(response.Expire) * time.Second)
-	return f.token, nil
-}
-
-func (f *feishu) invalidate(ctx context.Context, token string) {
-	if !connLock(ctx, &f.mu) {
-		return
-	}
-	defer f.mu.Unlock()
-	if f.token == token {
-		f.token, f.tokenExpires = "", time.Time{}
-	}
+	return response.Token, time.Duration(response.Expire) * time.Second, nil
 }
 
 func (f *feishu) api(ctx context.Context, method, path string, query url.Values, payload, result any) error {
@@ -115,9 +97,11 @@ func (f *feishu) api(ctx context.Context, method, path string, query url.Values,
 		var response connFeishuResponse
 		parseErr := json.Unmarshal(body, &response)
 		expired := response.Code != nil && *response.Code == 99991663
-		if attempt == 0 && (expired || status == http.StatusUnauthorized) {
-			f.invalidate(ctx, token)
-			continue
+		if expired || status == http.StatusUnauthorized {
+			f.tokens.drop(token)
+			if attempt == 0 {
+				continue
+			}
 		}
 		if callErr != nil {
 			return callErr
@@ -145,6 +129,22 @@ func (f *feishu) check(ctx context.Context) error {
 	return err
 }
 
+func (f *feishu) displayName(ctx context.Context, userID string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var response struct {
+		Data struct {
+			User struct {
+				Name string `json:"name"`
+			} `json:"user"`
+		} `json:"data"`
+	}
+	if userID == "" || f.api(ctx, http.MethodGet, "/open-apis/contact/v3/users/"+url.PathEscape(userID), url.Values{"user_id_type": {"open_id"}}, nil, &response) != nil {
+		return "", nil
+	}
+	return connCut(response.Data.User.Name, 64), nil
+}
+
 func (f *feishu) loadBot(ctx context.Context) {
 	var response struct {
 		Bot struct {
@@ -163,6 +163,9 @@ func (f *feishu) loadBot(ctx context.Context) {
 	id := response.Bot.OpenID
 	if id == "" {
 		id = response.Data.Bot.OpenID
+	}
+	if id == "" {
+		return
 	}
 	if !connLock(ctx, &f.mu) {
 		return
@@ -294,6 +297,65 @@ type connFeishuEvent struct {
 	Event json.RawMessage `json:"event"`
 }
 
+type connFeishuMessage struct {
+	UserID      string
+	ChatID      string
+	ChatType    string
+	MessageType string
+	Content     string
+	MentionIDs  []string
+}
+
+func (f *feishu) message(ctx context.Context, event connFeishuMessage, h handler) error {
+	if event.MessageType != "text" {
+		return nil
+	}
+	if event.UserID == "" || (event.ChatType != "p2p" && event.ChatType != "group") {
+		return failure(reasonProtocol, "")
+	}
+	var content struct {
+		Text string `json:"text"`
+	}
+	if json.Unmarshal([]byte(event.Content), &content) != nil {
+		return failure(reasonProtocol, "")
+	}
+	if !connLock(ctx, &f.mu) {
+		return nil
+	}
+	botID := f.botOpenID
+	f.mu.Unlock()
+	if botID == "" {
+		lookupCtx, lookupCancel := context.WithTimeout(ctx, 750*time.Millisecond)
+		f.loadBot(lookupCtx)
+		lookupCancel()
+		if !connLock(ctx, &f.mu) {
+			return nil
+		}
+		botID = f.botOpenID
+		f.mu.Unlock()
+	}
+	group := event.ChatType == "group"
+	mentioned := !group
+	if group && botID != "" {
+		for _, id := range event.MentionIDs {
+			if id == botID {
+				mentioned = true
+				break
+			}
+		}
+	}
+	chatID := ""
+	if group {
+		chatID = event.ChatID
+		if chatID == "" {
+			return failure(reasonProtocol, "")
+		}
+	}
+	h.message(inMessage{Platform: Feishu, UserID: event.UserID, ChatID: chatID,
+		Group: group, Mentioned: mentioned, Text: strings.TrimSpace(connFeishuMention.ReplaceAllString(content.Text, ""))})
+	return nil
+}
+
 func (f *feishu) event(ctx context.Context, body []byte, h handler) (map[string]any, error) {
 	var envelope connFeishuEvent
 	if json.Unmarshal(body, &envelope) != nil {
@@ -304,7 +366,10 @@ func (f *feishu) event(ctx context.Context, body []byte, h handler) (map[string]
 	}
 	// Card timestamp precision is inconsistent in docs and has not been verified live.
 	at, valid := connTime(envelope.Header.CreateTime)
-	if !valid || !h.fresh(ctx, Feishu, envelope.Header.EventID, at) {
+	if !valid || envelope.Header.EventID == "" || envelope.Header.EventType == "" {
+		return nil, failure(reasonProtocol, "")
+	}
+	if !h.fresh(ctx, Feishu, envelope.Header.EventID, at) {
 		return nil, nil
 	}
 	switch envelope.Header.EventType {
@@ -331,44 +396,15 @@ func (f *feishu) event(ctx context.Context, body []byte, h handler) (map[string]
 		if json.Unmarshal(envelope.Event, &event) != nil {
 			return nil, failure(reasonProtocol, "")
 		}
-		if event.Message.MessageType != "text" || event.Sender.SenderID.OpenID == "" || event.Sender.SenderType == "bot" {
+		if event.Sender.SenderType == "bot" {
 			return nil, nil
 		}
-		if event.Message.ChatType != "p2p" && event.Message.ChatType != "group" {
-			return nil, nil
-		}
-		var content struct {
-			Text string `json:"text"`
-		}
-		if json.Unmarshal([]byte(event.Message.Content), &content) != nil {
-			return nil, failure(reasonProtocol, "")
-		}
-		group := event.Message.ChatType == "group"
-		mentioned := !group
-		if group && f.cfg.Mode == modeCallback {
-			// Callback mode has no startup hook; learn the bot only after a verified, fresh event.
-			f.botOnce.Do(func() {
-				lookupCtx, lookupCancel := context.WithTimeout(ctx, 750*time.Millisecond)
-				defer lookupCancel()
-				f.loadBot(lookupCtx)
-			})
-		}
-		if !connLock(ctx, &f.mu) {
-			return nil, nil
-		}
-		botID := f.botOpenID
-		f.mu.Unlock()
+		message := connFeishuMessage{UserID: event.Sender.SenderID.OpenID, ChatID: event.Message.ChatID,
+			ChatType: event.Message.ChatType, MessageType: event.Message.MessageType, Content: event.Message.Content}
 		for _, mention := range event.Message.Mentions {
-			if botID == "" || mention.ID.OpenID == botID {
-				mentioned = true
-			}
+			message.MentionIDs = append(message.MentionIDs, mention.ID.OpenID)
 		}
-		chatID := ""
-		if group {
-			chatID = event.Message.ChatID
-		}
-		h.message(inMessage{Platform: Feishu, UserID: event.Sender.SenderID.OpenID, ChatID: chatID,
-			Group: group, Mentioned: mentioned, Text: strings.TrimSpace(connFeishuMention.ReplaceAllString(content.Text, ""))})
+		return nil, f.message(ctx, message, h)
 	case "card.action.trigger":
 		var event struct {
 			Operator struct {
@@ -387,10 +423,13 @@ func (f *feishu) event(ctx context.Context, body []byte, h handler) (map[string]
 			return nil, failure(reasonProtocol, "")
 		}
 		if event.Operator.OpenID == "" || event.Action.Value.Token == "" {
-			return nil, nil
+			return nil, failure(reasonProtocol, "")
 		}
 		result := h.action(ctx, inAction{Platform: Feishu, UserID: event.Operator.OpenID, Token: event.Action.Value.Token, MessageRef: event.Context.MessageID})
-		response := map[string]any{"toast": map[string]string{"type": "info", "content": result.Toast}}
+		response := map[string]any{}
+		if result.Toast != "" {
+			response["toast"] = map[string]string{"type": "info", "content": result.Toast}
+		}
 		if result.Card != nil {
 			response["card"] = map[string]any{"type": "raw", "data": connFeishuCard(*result.Card)}
 		}
@@ -405,6 +444,8 @@ func (f *feishu) event(ctx context.Context, body []byte, h handler) (map[string]
 		}
 		if event.ChatID != "" {
 			h.seen(ctx, Feishu, event.ChatID, event.Name)
+		} else {
+			return nil, failure(reasonProtocol, "")
 		}
 	}
 	return nil, nil
@@ -423,30 +464,22 @@ func (f *feishu) decrypt(body []byte) ([]byte, error) {
 	}
 	key := sha256.Sum256([]byte(f.cfg.EncryptKey))
 	plain, err := aesCBCDecrypt(key[:], data[:aes.BlockSize], data[aes.BlockSize:])
-	if err == nil && json.Valid(plain) {
-		return plain, nil
+	if err != nil || !json.Valid(plain) {
+		return nil, failure(reasonProtocol, "")
 	}
-	// The documented SDK-compatible padding fallback has not been live-verified.
-	plain, err = connCBCPlain(key[:], data[:aes.BlockSize], data[aes.BlockSize:])
-	if err == nil {
-		first, last := bytes.IndexByte(plain, '{'), bytes.LastIndexByte(plain, '}')
-		if first >= 0 && last >= first && json.Valid(plain[first:last+1]) {
-			return plain[first : last+1], nil
-		}
-	}
-	return nil, failure(reasonProtocol, "")
+	return plain, nil
 }
 
 func (f *feishu) callback(w http.ResponseWriter, r *http.Request, h handler) {
 	if r.Method != http.MethodPost {
-		httpapi.WriteErrorCode(w, http.StatusMethodNotAllowed, "imbot.method_invalid", "请求方法不支持")
+		connRefuse(w)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
 	defer cancel()
 	body, err := connRead(r.Body)
 	if err != nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.callback_invalid", "回调内容无效")
+		connRefuse(w)
 		return
 	}
 	timestamp, nonce := r.Header.Get("X-Lark-Request-Timestamp"), r.Header.Get("X-Lark-Request-Nonce")
@@ -455,17 +488,17 @@ func (f *feishu) callback(w http.ResponseWriter, r *http.Request, h handler) {
 	signature.Write([]byte(timestamp + nonce + f.cfg.EncryptKey))
 	signature.Write(body)
 	if f.cfg.EncryptKey == "" || nonce == "" || !valid || !connInWindow(at) || !connEqualHex(r.Header.Get("X-Lark-Signature"), signature.Sum(nil)) {
-		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.signature_invalid", "回调验证失败")
+		connRefuse(w)
 		return
 	}
 	plain, err := f.decrypt(body)
 	if err != nil {
-		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_invalid", "回调验证失败")
+		connRefuse(w)
 		return
 	}
 	var envelope connFeishuEvent
 	if json.Unmarshal(plain, &envelope) != nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.callback_invalid", "回调内容无效")
+		connRefuse(w)
 		return
 	}
 	token := envelope.Header.Token
@@ -473,12 +506,12 @@ func (f *feishu) callback(w http.ResponseWriter, r *http.Request, h handler) {
 		token = envelope.Token
 	}
 	if f.cfg.VerifyToken != "" && !connEqual(token, f.cfg.VerifyToken) {
-		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.signature_invalid", "回调验证失败")
+		connRefuse(w)
 		return
 	}
 	if envelope.Type == "url_verification" {
 		if envelope.Challenge == "" || !h.fresh(ctx, Feishu, "verify:"+r.Header.Get("X-Lark-Signature"), at) {
-			httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_expired", "回调已过期或重复")
+			connRefuse(w)
 			return
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]string{"challenge": envelope.Challenge})
@@ -486,7 +519,7 @@ func (f *feishu) callback(w http.ResponseWriter, r *http.Request, h handler) {
 	}
 	response, err := f.event(ctx, plain, h)
 	if err != nil {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.callback_invalid", "回调内容无效")
+		connRefuse(w)
 		return
 	}
 	if response == nil {

@@ -78,6 +78,8 @@ CREATE TABLE imbot_cards (
 CREATE INDEX imbot_cards_ref ON imbot_cards (kind, ref_id);
 CREATE INDEX imbot_cards_open ON imbot_cards (id) WHERE NOT final;
 CREATE UNIQUE INDEX imbot_cards_message ON imbot_cards (platform, message_ref);
+-- One approval card per request and person, however often the push loop runs.
+CREATE UNIQUE INDEX imbot_cards_approval ON imbot_cards (ref_id, platform, im_user_id) WHERE kind = 'approval';
 
 -- The assistant conversation a bound person's questions in one chat continue.
 CREATE TABLE imbot_threads (

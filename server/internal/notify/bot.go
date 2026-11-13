@@ -17,6 +17,12 @@ type Bot interface {
 // UseBot lets channels of kind "imbot" deliver through the IM bot. Call it before serving.
 func (s *Service) UseBot(bot Bot) { s.bot = bot }
 
+// targetFits reports whether address is of the kind's form: "imbot://…" for a channel of the IM
+// bot and only for it.
+func targetFits(kind, address string) bool {
+	return (kind == kindIMBot) == strings.HasPrefix(address, kindIMBot+"://")
+}
+
 // viaBot sends msg to the chat an "imbot://<platform>/<chat id>" address names.
 func (s *Service) viaBot(ctx context.Context, address string, msg Message) error {
 	u, err := url.Parse(address)

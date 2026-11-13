@@ -278,25 +278,9 @@ func (s *server) dingBotData(r msgReq, id string) []byte {
 	return b
 }
 
-func (s *server) dingBuildHTTP(data []byte, bad bool) *httpReq {
-	ts := strconv.FormatInt(time.Now().UnixMilli(), 10)
-	secret := s.cfg.DingSecret
-	if bad {
-		secret += "-forged"
-	}
-	return &httpReq{Path: "/api/v1/imbot/callback/dingtalk", Body: data,
-		Header: map[string]string{"Content-Type": "application/json; charset=utf-8", "timestamp": ts, "sign": dingSign(ts, secret)}}
-}
-
 func (s *server) dingInject(r msgReq) (sendResult, error) {
 	id := rid("msg", 8)
 	data := s.dingBotData(r, id)
-	if r.Via == "http" {
-		req := s.dingBuildHTTP(data, false)
-		s.st.putEvent(&sentEvent{ID: id, Platform: "dingtalk", Via: "http", Req: req})
-		d, err := s.doHTTP(req)
-		return d.result(id, "http"), err
-	}
 	frame := s.dingFrame("CALLBACK", dingTopicBot, id, string(data), r.At)
 	s.st.putEvent(&sentEvent{ID: id, Platform: "dingtalk", Via: "ws", Frames: [][]byte{frame}, FrameID: id})
 	ack, err := s.dingWSSend(frame, id)

@@ -203,34 +203,16 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	result, runErr := m.runner.Run(ctx, agent.Request{
-		Kind:          agent.KindChat,
-		User:          user,
-		Model:         client,
-		ModelName:     model.Name,
-		Instructions:  strings.TrimSpace(instructions + "\n\n" + languages[opts.Language]),
-		History:       history,
-		Tools:         tools,
-		Reasoning:     opts.Reasoning,
-		ContextWindow: model.ContextWindow,
-		OnEvent:       func(e agent.Event) { forward(stream, e) },
-		OnStart: func(runID int64) {
-			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-			defer cancel()
-			if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, turn.assistant.ID, runID); err != nil {
-				m.log.Error("link run to reply", "message", turn.assistant.ID, "run", runID, "error", err)
-			}
-		},
-	})
-
-	reply := m.settle(turn.assistant, result, runErr, ctx.Err() != nil)
-	// The browser may be gone and the request context cancelled; the outcome is stored regardless.
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-	defer cancel()
-	if err := m.save(saveCtx, id, reply, truncated); err != nil {
+	reply, err := m.run(ctx, user, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+		instructions: strings.TrimSpace(instructions + "\n\n" + languages[opts.Language]), reasoning: opts.Reasoning,
+		onEvent: func(e agent.Event) { forward(stream, e) }})
+	if err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
 	}
+	// The browser may be gone and the request context cancelled; what follows is read regardless.
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
 	// On failure the reply keeps the empty step list it was started with.
 	finished := []Message{reply}
 	if err := m.attachSteps(saveCtx, finished); err != nil {
@@ -242,6 +224,46 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 	stopPing()
 	stream.send("done", map[string]any{"message": finished[0], "usage": use})
+}
+
+// runInput is what a started turn is answered with.
+type runInput struct {
+	client       llm.Client
+	model        llm.Model
+	instructions string
+	history      []llm.Message
+	truncated    bool // older turns were left out of history
+	tools        []agent.Tool
+	reasoning    string
+	onEvent      func(agent.Event) // nil when nobody watches the reply being written
+}
+
+// run answers a started turn: one agent run, whose outcome becomes the stored reply. The reply is
+// stored even when ctx is cancelled meanwhile; err says that storing it failed.
+func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (Message, error) {
+	result, runErr := m.runner.Run(ctx, agent.Request{
+		Kind:          agent.KindChat,
+		User:          user,
+		Model:         in.client,
+		ModelName:     in.model.Name,
+		Instructions:  in.instructions,
+		History:       in.history,
+		Tools:         in.tools,
+		Reasoning:     in.reasoning,
+		ContextWindow: in.model.ContextWindow,
+		OnEvent:       in.onEvent,
+		OnStart: func(runID int64) {
+			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+			defer cancel()
+			if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, t.assistant.ID, runID); err != nil {
+				m.log.Error("link run to reply", "message", t.assistant.ID, "run", runID, "error", err)
+			}
+		},
+	})
+	reply := m.settle(t.assistant, result, runErr, ctx.Err() != nil)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+	defer cancel()
+	return reply, m.save(saveCtx, t.conversation.ID, reply, in.truncated)
 }
 
 func (m *Module) pickModel(ctx context.Context, id *int64) (llm.Client, llm.Model, error) {

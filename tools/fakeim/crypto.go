@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -82,11 +81,4 @@ func wecomSig(token, ts, nonce, enc string) string {
 	sort.Strings(parts)
 	sum := sha1.Sum([]byte(strings.Join(parts, "")))
 	return hex.EncodeToString(sum[:])
-}
-
-// dingSign is base64(HMAC-SHA256(key=secret, timestamp + "\n" + secret)).
-func dingSign(ts, secret string) string {
-	mac := hmac.New(sha256.New, []byte(secret))
-	mac.Write([]byte(ts + "\n" + secret))
-	return base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }

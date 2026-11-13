@@ -60,6 +60,9 @@ type Deps struct {
 	Approvals Approvals
 	Assistant Assistant
 	PublicURL string // console address for links; may be empty
+	// AllowHTTP lets a platform's API address be plain http. Off outside local checks against
+	// tools/fakeim: the application secret is sent to that address.
+	AllowHTTP bool
 }
 
 // status is the state of a platform's connection as the console shows it.
@@ -105,7 +108,8 @@ type Module struct {
 
 	asks      rateLimiter          // questions per person
 	binds     rateLimiter          // binding codes tried per console user
-	pending   map[string]pending   // "<platform>:<im user id>" -> a rejection waiting for its reason; guarded by mu
+	chats     rateLimiter          // messages addressed to the bot per group
+	inflight  chan struct{}        // bounds background message handlers
 	cooldowns map[string]time.Time // failed approval pushes; guarded by mu
 
 	// syncEvery overrides syncInterval; tests use it.
@@ -134,11 +138,12 @@ func New(pool *pgxpool.Pool, box *secrets.Box, deps Deps, log *slog.Logger) *Mod
 		cancel:    cancel,
 		running:   map[string]*running{},
 		statuses:  map[string]status{},
-		pending:   map[string]pending{},
+		inflight:  make(chan struct{}, 16),
 		cooldowns: map[string]time.Time{},
 		loc:       time.Local,
 		asks:      rateLimiter{limit: asksPerMinute, window: time.Minute},
 		binds:     rateLimiter{limit: bindTriesPerWindow, window: bindCodeTTL},
+		chats:     rateLimiter{limit: 20, window: time.Minute},
 	}
 }
 
@@ -234,7 +239,8 @@ func (m *Module) apply(cfg config) {
 		s.State, s.Code = "error", reasonNoStream
 		return
 	}
-	if !completeConfig(cfg) || (cfg.Mode != modeStream && cfg.Mode != modeCallback) {
+	if !completeConfig(cfg) || (cfg.Mode != modeStream && cfg.Mode != modeCallback) ||
+		(cfg.Platform == DingTalk && cfg.Mode == modeCallback) {
 		s.State, s.Code = "error", reasonIncomplete
 		return
 	}

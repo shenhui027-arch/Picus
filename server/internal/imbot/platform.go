@@ -27,7 +27,8 @@ const (
 var platforms = []string{Feishu, DingTalk, WeCom}
 
 // How events arrive: over a connection the server opens (no inbound access needed), or by the
-// platform calling our public callback route.
+// platform calling our public callback route. Feishu offers both; DingTalk is stream only, because
+// its HTTP callback signs the timestamp and not the body; WeCom is callback only.
 const (
 	modeStream   = "stream"
 	modeCallback = "callback"
@@ -146,6 +147,9 @@ type connector interface {
 	// else the platform needs to update it later (aux).
 	sendCard(ctx context.Context, to target, c card) (ref, aux string, err error)
 	updateCard(ctx context.Context, ref, aux string, c card) error
+	// displayName asks the platform's directory for a person's name, for showing whom a binding
+	// code belongs to. An empty name with a nil error means the platform would not say.
+	displayName(ctx context.Context, userID string) (string, error)
 }
 
 // Reason codes of a failed platform call, shown in the console as "imbot.reason.<code>".

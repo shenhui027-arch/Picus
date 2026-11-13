@@ -16,18 +16,14 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"picus/internal/httpapi"
 )
 
 type wecom struct {
-	cfg          config
-	client       *http.Client
-	mu           sync.Mutex
-	token        string
-	tokenExpires time.Time
-	updateMu     sync.Mutex
-	usedCodes    map[[32]byte]time.Time
+	cfg       config
+	client    *http.Client
+	tokens    tokenCache
+	updateMu  sync.Mutex
+	usedCodes map[[32]byte]time.Time
 }
 
 var _ connector = (*wecom)(nil)
@@ -52,23 +48,20 @@ func connWecomAuth(code int) bool {
 }
 
 func (c *wecom) accessToken(ctx context.Context) (string, error) {
-	if !connLock(ctx, &c.mu) {
-		return "", failure(reasonUnreachable, "")
-	}
-	defer c.mu.Unlock()
-	if c.token != "" && time.Now().Before(c.tokenExpires.Add(-5*time.Minute)) {
-		return c.token, nil
-	}
+	return c.tokens.get(ctx, c.fetchToken)
+}
+
+func (c *wecom) fetchToken(ctx context.Context) (string, time.Duration, error) {
 	if c.cfg.AppID == "" || c.cfg.AppSecret == "" {
-		return "", failure(reasonIncomplete, "")
+		return "", 0, failure(reasonIncomplete, "")
 	}
 	address, err := connURL(c.cfg.BaseURL, "https://qyapi.weixin.qq.com", "/cgi-bin/gettoken", url.Values{"corpid": {c.cfg.AppID}, "corpsecret": {c.cfg.AppSecret}})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	body, _, err := connCall(ctx, c.client, http.MethodGet, address, nil, nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var response struct {
 		connWecomResponse
@@ -76,48 +69,44 @@ func (c *wecom) accessToken(ctx context.Context) (string, error) {
 		Expire int64  `json:"expires_in"`
 	}
 	if json.Unmarshal(body, &response) != nil || response.Code == nil {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
 	if *response.Code != 0 {
 		reason := reasonRejected
 		if connWecomAuth(*response.Code) {
 			reason = reasonAuth
 		}
-		return "", connFailure(c.cfg, reason, strconv.Itoa(*response.Code), response.Msg, c.token, response.Token)
+		return "", 0, connFailure(c.cfg, reason, strconv.Itoa(*response.Code), response.Msg, response.Token)
 	}
 	if response.Token == "" || response.Expire <= 0 || response.Expire > 86400 {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
-	c.token, c.tokenExpires = response.Token, time.Now().Add(time.Duration(response.Expire)*time.Second)
-	return c.token, nil
+	return response.Token, time.Duration(response.Expire) * time.Second, nil
 }
 
-func (c *wecom) invalidate(ctx context.Context, token string) {
-	if !connLock(ctx, &c.mu) {
-		return
-	}
-	defer c.mu.Unlock()
-	if c.token == token {
-		c.token, c.tokenExpires = "", time.Time{}
-	}
-}
-
-func (c *wecom) api(ctx context.Context, path string, payload, result any, secrets ...string) error {
+func (c *wecom) api(ctx context.Context, method, path string, query url.Values, payload, result any, secrets ...string) error {
 	for attempt := 0; attempt < 2; attempt++ {
 		token, err := c.accessToken(ctx)
 		if err != nil {
 			return err
 		}
-		address, err := connURL(c.cfg.BaseURL, "https://qyapi.weixin.qq.com", path, url.Values{"access_token": {token}})
+		values := make(url.Values, len(query)+1)
+		for key, value := range query {
+			values[key] = value
+		}
+		values.Set("access_token", token)
+		address, err := connURL(c.cfg.BaseURL, "https://qyapi.weixin.qq.com", path, values)
 		if err != nil {
 			return err
 		}
-		body, status, callErr := connCall(ctx, c.client, http.MethodPost, address, nil, payload)
+		body, status, callErr := connCall(ctx, c.client, method, address, nil, payload)
 		var response connWecomResponse
 		parseErr := json.Unmarshal(body, &response)
-		if attempt == 0 && ((response.Code != nil && connWecomExpired(*response.Code)) || status == http.StatusUnauthorized) {
-			c.invalidate(ctx, token)
-			continue
+		if (response.Code != nil && connWecomExpired(*response.Code)) || status == http.StatusUnauthorized {
+			c.tokens.drop(token)
+			if attempt == 0 {
+				continue
+			}
 		}
 		if callErr != nil {
 			return callErr
@@ -143,6 +132,18 @@ func (c *wecom) api(ctx context.Context, path string, payload, result any, secre
 func (c *wecom) check(ctx context.Context) error {
 	_, err := c.accessToken(ctx)
 	return err
+}
+
+func (c *wecom) displayName(ctx context.Context, userID string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
+	var response struct {
+		Name string `json:"name"`
+	}
+	if userID == "" || c.api(ctx, http.MethodGet, "/cgi-bin/user/get", url.Values{"userid": {userID}}, nil, &response) != nil {
+		return "", nil
+	}
+	return connCut(response.Name, 64), nil
 }
 
 func (c *wecom) run(context.Context, handler, func()) error {
@@ -187,7 +188,7 @@ func (c *wecom) send(ctx context.Context, to target, kind string, content any) (
 		return "", err
 	}
 	var response connWecomSendResponse
-	if err := c.api(ctx, "/cgi-bin/message/send", payload, &response); err != nil {
+	if err := c.api(ctx, http.MethodPost, "/cgi-bin/message/send", nil, payload, &response); err != nil {
 		return "", err
 	}
 	if response.InvalidUser != "" || response.UnlicensedUser != "" {
@@ -330,7 +331,7 @@ func (c *wecom) updateWithCode(ctx context.Context, ref, code string, card card,
 		payload["atall"] = 1
 	}
 	var response connWecomSendResponse
-	if err := c.api(ctx, "/cgi-bin/message/update_template_card", payload, &response, code); err != nil {
+	if err := c.api(ctx, http.MethodPost, "/cgi-bin/message/update_template_card", nil, payload, &response, code); err != nil {
 		return err
 	}
 	if response.InvalidUser != "" {
@@ -373,7 +374,7 @@ func (c *wecom) decrypt(encrypted string) ([]byte, error) {
 
 func (c *wecom) verify(signature, timestamp, nonce, encrypted string) (time.Time, bool) {
 	at, valid := connTime(timestamp)
-	if c.cfg.VerifyToken == "" || nonce == "" || encrypted == "" || !valid || !connInWindow(at) {
+	if c.cfg.VerifyToken == "" || nonce == "" || encrypted == "" || !valid {
 		return time.Time{}, false
 	}
 	values := []string{c.cfg.VerifyToken, timestamp, nonce, encrypted}
@@ -384,49 +385,45 @@ func (c *wecom) verify(signature, timestamp, nonce, encrypted string) (time.Time
 
 func (c *wecom) callback(w http.ResponseWriter, r *http.Request, h handler) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
-		httpapi.WriteErrorCode(w, http.StatusMethodNotAllowed, "imbot.method_invalid", "请求方法不支持")
+		connRefuse(w)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
 	defer cancel()
 	query := r.URL.Query()
 	encrypted := query.Get("echostr")
-	refuse := func() {}
 	if r.Method == http.MethodPost {
-		// A verified POST is acknowledged with an empty body, discarded events included, so the
-		// platform does not retry; one that fails verification is refused.
-		status := http.StatusOK
-		defer func() { w.WriteHeader(status) }()
-		refuse = func() { status = http.StatusUnauthorized }
 		body, err := connRead(r.Body)
 		if err != nil {
+			connRefuse(w)
 			return
 		}
 		var envelope struct {
 			Encrypt string `xml:"Encrypt"`
 		}
 		if xml.Unmarshal(body, &envelope) != nil {
+			connRefuse(w)
 			return
 		}
 		encrypted = envelope.Encrypt
 	}
 	at, verified := c.verify(query.Get("msg_signature"), query.Get("timestamp"), query.Get("nonce"), encrypted)
 	if !verified {
-		if r.Method == http.MethodGet {
-			httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.signature_invalid", "回调验证失败")
-		}
-		refuse()
+		connRefuse(w)
+		return
+	}
+	if r.Method == http.MethodPost {
+		// A signed POST is acknowledged even when decryption, parsing or freshness rejects it.
+		defer w.WriteHeader(http.StatusOK)
+	} else if !connInWindow(at) {
+		connRefuse(w)
 		return
 	}
 	plain, err := c.decrypt(encrypted)
 	if err != nil {
 		if r.Method == http.MethodGet {
-			httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_invalid", "回调验证失败")
+			connRefuse(w)
 		}
-		refuse()
-		return
-	}
-	if !h.fresh(ctx, WeCom, strings.ToLower(query.Get("msg_signature")), at) {
 		return
 	}
 	if r.Method == http.MethodGet {
@@ -440,6 +437,8 @@ func (c *wecom) callback(w http.ResponseWriter, r *http.Request, h handler) {
 		FromUser     string `xml:"FromUserName"`
 		AgentID      string `xml:"AgentID"`
 		MsgType      string `xml:"MsgType"`
+		MsgID        string `xml:"MsgId"`
+		CreateTime   string `xml:"CreateTime"`
 		Content      string `xml:"Content"`
 		Event        string `xml:"Event"`
 		EventKey     string `xml:"EventKey"`
@@ -449,9 +448,20 @@ func (c *wecom) callback(w http.ResponseWriter, r *http.Request, h handler) {
 	if xml.Unmarshal(plain, &event) != nil || event.ToUser != c.cfg.AppID || !connWecomUser(event.FromUser) || (event.AgentID != "" && event.AgentID != c.cfg.AgentID) {
 		return
 	}
+	var eventID string
+	if event.MsgType == "text" {
+		eventID = event.MsgID
+	} else if event.MsgType == "event" && event.Event == "template_card_event" && event.EventKey != "" && event.CreateTime != "" && event.TaskID != "" {
+		eventID = event.FromUser + ":" + event.CreateTime + ":" + event.EventKey + ":" + event.TaskID
+	} else {
+		return
+	}
+	if eventID == "" || !h.fresh(ctx, WeCom, eventID, at) {
+		return
+	}
 	if event.MsgType == "text" {
 		h.message(inMessage{Platform: WeCom, UserID: event.FromUser, Mentioned: true, Text: event.Content})
-	} else if event.MsgType == "event" && event.Event == "template_card_event" && event.EventKey != "" {
+	} else {
 		result := h.action(ctx, inAction{Platform: WeCom, UserID: event.FromUser, Token: event.EventKey, MessageRef: event.TaskID})
 		if result.Card != nil {
 			// The callback response code is assumed to update only the clicking user; verify live.

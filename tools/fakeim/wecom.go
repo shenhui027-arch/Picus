@@ -24,12 +24,14 @@ const (
 	wcBadParam   = 40058
 	wcBadMsgType = 40008
 	wcBadCode    = 84064
+	wcNoUser     = 60111
 )
 
 var taskIDRe = regexp.MustCompile(`^[0-9A-Za-z_\-@]{1,128}$`)
 
 func (s *server) wecomRoutes(m *http.ServeMux) {
 	m.HandleFunc("GET /wecom/cgi-bin/gettoken", s.wecomToken)
+	m.HandleFunc("GET /wecom/cgi-bin/user/get", s.wecomUser)
 	m.HandleFunc("POST /wecom/cgi-bin/message/send", s.wecomSend)
 	m.HandleFunc("POST /wecom/cgi-bin/message/update_template_card", s.wecomUpdate)
 }
@@ -65,6 +67,21 @@ func (s *server) wecomAuth(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// wecomUser resolves a member's name from the names seen in /sim/wecom/message requests.
+func (s *server) wecomUser(w http.ResponseWriter, r *http.Request) {
+	if !s.wecomAuth(w, r) {
+		return
+	}
+	s.st.stat("wecom", "user_requests", 1)
+	id := r.URL.Query().Get("userid")
+	name, ok := s.st.nameOf("wecom", id)
+	if !ok {
+		wecomOut(w, wcNoUser, "userid not found", nil)
+		return
+	}
+	wecomOut(w, 0, "ok", map[string]any{"userid": id, "name": name})
 }
 
 // checkWecomCard validates the template_card subset the connector is specified to send.

@@ -5,6 +5,14 @@ import (
 	"unicode"
 )
 
+func cardValue(lang, prefix, value string) string {
+	key := prefix + value
+	if _, ok := messages[key]; !ok {
+		return plain(value)
+	}
+	return text(lang, key)
+}
+
 func plain(s string) string {
 	var out strings.Builder
 	runes := []rune(s)

@@ -118,6 +118,7 @@ type store struct {
 	events map[string]*sentEvent
 	stats  map[string]map[string]int64
 	chats  map[string]bool
+	names  map[string]string // platform|user -> latest name sent with a /sim message request
 }
 
 func newStore() *store {
@@ -127,7 +128,26 @@ func newStore() *store {
 		events: map[string]*sentEvent{},
 		stats:  map[string]map[string]int64{},
 		chats:  map[string]bool{},
+		names:  map[string]string{},
 	}
+}
+
+// rememberName keeps the latest name a simulated user was sent with.
+func (st *store) rememberName(platform, user, name string) {
+	if name == "" {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.names[platform+"|"+user] = name
+}
+
+// nameOf returns the remembered name of a user, if any.
+func (st *store) nameOf(platform, user string) (string, bool) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	n, ok := st.names[platform+"|"+user]
+	return n, ok
 }
 
 func (st *store) add(m *message) {

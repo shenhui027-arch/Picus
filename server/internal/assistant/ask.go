@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"picus/internal/agent"
 	"picus/internal/auth"
 )
 
@@ -84,27 +83,9 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err
 	}
-	result, runErr := m.runner.Run(ctx, agent.Request{
-		Kind:          agent.KindChat,
-		User:          user,
-		Model:         client,
-		ModelName:     model.Name,
-		Instructions:  strings.TrimSpace(instructions + "\n\n" + language + "\n\n" + req.Instructions),
-		History:       history,
-		Tools:         tools,
-		ContextWindow: model.ContextWindow,
-		OnStart: func(runID int64) {
-			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-			defer cancel()
-			if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, turn.assistant.ID, runID); err != nil {
-				m.log.Error("link run to reply", "message", turn.assistant.ID, "run", runID, "error", err)
-			}
-		},
-	})
-	reply := m.settle(turn.assistant, result, runErr, ctx.Err() != nil)
-	saveCtx, cancelSave := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-	defer cancelSave()
-	if err := m.save(saveCtx, id, reply, truncated); err != nil {
+	reply, err := m.run(ctx, user, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+		instructions: strings.TrimSpace(instructions + "\n\n" + language + "\n\n" + req.Instructions)})
+	if err != nil {
 		return AskResult{}, fmt.Errorf("store assistant reply: %w", err)
 	}
 	return AskResult{ConversationID: id, Status: reply.Status, Text: reply.Content, Notice: reply.Notice, Error: reply.Error}, nil

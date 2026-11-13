@@ -34,6 +34,8 @@ export interface Platform {
   /** Empty when PICUS_PUBLIC_URL is not set. */
   callback_url: string;
   supports_stream: boolean;
+  /** False for DingTalk, which only has Stream. */
+  supports_callback: boolean;
   status: PlatformStatus;
 }
 

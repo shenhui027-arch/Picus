@@ -29,6 +29,11 @@
   "enabled": "Enabled",
   "credentialsLost": "The saved credentials cannot be decrypted with the current master key. Enter the secrets again and save.",
   "secretKept": "Saved. Leave empty to keep.",
+  "secretRetype": "Enter it again",
+  "scopeTip": "In group chats, questions run with a read-only role and the answer is visible to everyone in the group. In private chats the asker's own role applies.",
+  "baseUrlTip": "Must be https. If the API address or app ID changes, the secrets must be entered again.",
+  "appChangeTitle": "Change the {{platform}} app ID?",
+  "appChangeBody": "Saving removes every IM binding and known group on this platform, and everyone will need to bind again.",
   "field": {
     "mode": "Connection",
     "callbackUrl": "Callback URL",
@@ -56,7 +61,6 @@
   },
   "mode": {
     "stream": "Long connection",
-    "dingtalkStream": "Stream",
     "callback": "HTTP callback"
   },
   "robotCodePlaceholder": "Defaults to the AppKey",

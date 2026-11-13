@@ -62,8 +62,8 @@ func (s *Service) createChannelHandler(w http.ResponseWriter, r *http.Request, u
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_required", "请填写 Webhook 地址")
 		return
 	}
-	if (body.Kind == kindIMBot) != strings.HasPrefix(body.URL, kindIMBot+"://") {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_invalid", "Webhook 地址必须是 http 或 https 的完整地址")
+	if !targetFits(body.Kind, body.URL) {
+		s.failed(w, r, errTargetInvalid)
 		return
 	}
 	if !validInput(w, body) {
@@ -167,6 +167,8 @@ func (s *Service) failed(w http.ResponseWriter, r *http.Request, err error) bool
 		return false
 	case errors.Is(err, errNameTaken):
 		httpapi.WriteErrorCode(w, http.StatusConflict, "notify.name_taken", "已有同名的通知渠道")
+	case errors.Is(err, errTargetInvalid):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.target_invalid", "这类渠道的地址不对：IM 机器人渠道要选择机器人会话，其它渠道要填 http 或 https 地址")
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "notify.not_found", "记录不存在")
 	case errors.Is(err, errCredentialsLost):

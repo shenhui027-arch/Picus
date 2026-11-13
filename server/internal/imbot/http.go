@@ -36,13 +36,14 @@ type platformView struct {
 	Mode     string `json:"mode"`
 	AppID    string `json:"app_id"`
 	settings
-	HasAppSecret   bool   `json:"has_app_secret"`
-	HasVerifyToken bool   `json:"has_verify_token"`
-	HasEncryptKey  bool   `json:"has_encrypt_key"`
-	CredentialsOK  bool   `json:"credentials_ok"`
-	CallbackURL    string `json:"callback_url"`
-	SupportsStream bool   `json:"supports_stream"`
-	Status         status `json:"status"`
+	HasAppSecret     bool   `json:"has_app_secret"`
+	HasVerifyToken   bool   `json:"has_verify_token"`
+	HasEncryptKey    bool   `json:"has_encrypt_key"`
+	CredentialsOK    bool   `json:"credentials_ok"`
+	CallbackURL      string `json:"callback_url"`
+	SupportsStream   bool   `json:"supports_stream"`
+	SupportsCallback bool   `json:"supports_callback"`
+	Status           status `json:"status"`
 }
 
 func (m *Module) view(cfg config, credentialsOK bool) platformView {
@@ -62,7 +63,8 @@ func (m *Module) view(cfg config, credentialsOK bool) platformView {
 	return platformView{
 		Platform: cfg.Platform, Enabled: cfg.Enabled, Mode: cfg.Mode, AppID: cfg.AppID, settings: cfg.settings,
 		HasAppSecret: cfg.AppSecret != "", HasVerifyToken: cfg.VerifyToken != "", HasEncryptKey: cfg.EncryptKey != "",
-		CredentialsOK: credentialsOK, CallbackURL: callbackURL, SupportsStream: cfg.Platform != WeCom, Status: s,
+		CredentialsOK: credentialsOK, CallbackURL: callbackURL, SupportsStream: cfg.Platform != WeCom,
+		SupportsCallback: cfg.Platform != DingTalk, Status: s,
 	}
 }
 
@@ -116,7 +118,8 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 			return
 		}
 	}
-	if body.Mode != modeStream && body.Mode != modeCallback || platform == WeCom && body.Mode == modeStream {
+	if body.Mode != modeStream && body.Mode != modeCallback || platform == WeCom && body.Mode == modeStream ||
+		platform == DingTalk && body.Mode == modeCallback {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.mode_invalid", "该平台不支持所选连接模式")
 		return
 	}
@@ -129,8 +132,8 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 	}
 	if body.BaseURL != "" {
 		u, err := url.Parse(body.BaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.base_url_invalid", "平台地址必须是无内嵌凭据的 http 或 https 完整地址")
+		if err != nil || (u.Scheme != "https" && !(m.deps.AllowHTTP && u.Scheme == "http")) || u.Hostname() == "" || u.User != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.base_url_invalid", "接口地址必须是 https 的完整地址")
 			return
 		}
 	}
@@ -143,12 +146,17 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		m.failHTTP(w, r, err)
 		return
 	}
-	if !credentialsOK[platform] && body.AppSecret == "" && body.VerifyToken == "" && body.EncryptKey == "" {
+	previous := configs[platform]
+	identityChanged := body.BaseURL != previous.BaseURL || body.AppID != previous.AppID
+	if !identityChanged && !credentialsOK[platform] && body.AppSecret == "" && body.VerifyToken == "" && body.EncryptKey == "" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.credentials_lost", "原凭据无法解密，请重新填写凭据")
 		return
 	}
 	cfg := config{Platform: platform, Enabled: body.Enabled, Mode: body.Mode, AppID: body.AppID,
-		settings: body.settings, credentials: configs[platform].credentials}
+		settings: body.settings, credentials: previous.credentials}
+	if identityChanged {
+		cfg.credentials = credentials{}
+	}
 	if body.AppSecret != "" {
 		cfg.AppSecret = body.AppSecret
 	}
@@ -157,6 +165,10 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 	}
 	if body.EncryptKey != "" {
 		cfg.EncryptKey = body.EncryptKey
+	}
+	if identityChanged && !completeCredentials(cfg) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.secret_required", "接口地址或应用 ID 改了，请重新填写密钥")
+		return
 	}
 	if cfg.Enabled && !completeConfig(cfg) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.incomplete", "请填写启用该平台所需的完整配置")
@@ -168,9 +180,13 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	defer tx.Rollback(ctx)
-	if err = m.saveConfig(ctx, tx, cfg); err == nil {
+	err = m.saveConfig(ctx, tx, cfg)
+	if err == nil && previous.AppID != "" && cfg.AppID != previous.AppID {
+		err = clearPlatformBindings(ctx, tx, platform, user.Username)
+	}
+	if err == nil {
 		err = auth.AuditDetailIn(ctx, tx, user.Username, "imbot.platform.update", "imbot_platform:"+platform,
-			map[string]any{"enabled": cfg.Enabled, "mode": cfg.Mode})
+			map[string]any{"enabled": cfg.Enabled, "mode": cfg.Mode, "base_url": cfg.BaseURL, "app_id": cfg.AppID})
 	}
 	if err == nil {
 		err = tx.Commit(ctx)
@@ -218,7 +234,7 @@ func (m *Module) testPlatform(w http.ResponseWriter, r *http.Request, user auth.
 func (m *Module) callback(w http.ResponseWriter, r *http.Request) {
 	conn, cfg, ok := m.connectorOf(r.PathValue("platform"))
 	if !ok || cfg.Mode != modeCallback {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "imbot.platform_unavailable", "该平台的回调未启用")
+		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_refused", "回调被拒绝")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)

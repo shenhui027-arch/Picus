@@ -27,7 +27,7 @@ func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, stat
 	case incidents.StatusClosed:
 		c.Tone = "grey"
 	}
-	c.Fields = []field{{text(lang, "card.incident.status"), text(lang, "card.incident."+inc.Status)}}
+	c.Fields = []field{{text(lang, "card.incident.status"), cardValue(lang, "card.incident.status.", inc.Status)}}
 	if inc.Service != "" {
 		c.Fields = append(c.Fields, field{text(lang, "card.incident.service"), plain(inc.Service)})
 	}
@@ -87,12 +87,9 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 	if device == "" {
 		device = fmt.Sprintf("#%d", req.DeviceID)
 	}
-	source := req.Source
-	if _, ok := messages["source."+req.Source]; ok {
-		source = text(lang, "source."+req.Source)
-	}
+	source := cardValue(lang, "card.approval.source.", req.Source)
 	if req.OriginKind != "" {
-		source += " · " + req.OriginKind
+		source += " · " + cardValue(lang, "card.approval.origin.", req.OriginKind)
 		if req.OriginID != nil {
 			source += fmt.Sprintf(" #%d", *req.OriginID)
 		}
@@ -102,13 +99,13 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 		requester = req.RequestedBy
 	}
 	c.Fields = []field{
-		{text(lang, "card.approval.action"), plain(req.Action)},
+		{text(lang, "card.approval.action"), cardValue(lang, "card.approval.action.", req.Action)},
 		{text(lang, "card.approval.device"), plain(device)},
 		{text(lang, "card.approval.params"), parameters},
 		{text(lang, "card.approval.reason"), plain(req.Reason)},
 		{text(lang, "card.approval.source"), plain(source)},
 		{text(lang, "card.approval.requested_by"), plain(requester)},
-		{text(lang, "card.approval.risk"), plain(req.Risk)},
+		{text(lang, "card.approval.risk"), cardValue(lang, "card.approval.risk.", req.Risk)},
 	}
 	if req.Status == actions.StatusPending {
 		c.Fields = append(c.Fields, field{text(lang, "card.approval.expires"), m.formatTime(req.ExpiresAt)})
@@ -118,7 +115,7 @@ func (m *Module) approvalCard(req actions.Request, lang string) (c card, state s
 			{Label: text(lang, "card.approval.btn_reject"), Token: token + "reject", Style: "danger"},
 		}
 	} else {
-		c.Footer = text(lang, "card.approval."+req.Status)
+		c.Footer = cardValue(lang, "card.approval.status.", req.Status)
 		if req.DecidedBy != "" {
 			name := req.DecidedByName
 			if name == "" {
@@ -312,11 +309,6 @@ func (m *Module) cleanup(ctx context.Context) {
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for key, p := range m.pending {
-		if !p.Expires.After(now) {
-			delete(m.pending, key)
-		}
-	}
 	for key, until := range m.cooldowns {
 		if !until.After(now) {
 			delete(m.cooldowns, key)
@@ -343,6 +335,9 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 	}
 	var lastErr error
 	for _, req := range requests {
+		if req.Action == actions.ActionTerminal {
+			continue
+		}
 		for _, b := range bindings {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -375,21 +370,35 @@ func (m *Module) pushApproval(ctx context.Context, req actions.Request, b boundU
 	}
 	m.cardsMu.Lock()
 	defer m.cardsMu.Unlock()
-	var exists bool
-	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM imbot_cards
-		WHERE kind = 'approval' AND ref_id = $1 AND platform = $2 AND im_user_id = $3)`, req.ID, b.Platform, b.IMUserID).Scan(&exists); err != nil {
+	uuid, err := connUUID()
+	if err != nil {
 		return err
 	}
-	if exists {
+	placeholder := "pending:" + uuid
+	var id int64
+	err = m.pool.QueryRow(ctx, `INSERT INTO imbot_cards (kind, ref_id, platform, im_user_id, message_ref, state)
+		VALUES ('approval', $1, $2, $3, $4, 'pending') ON CONFLICT DO NOTHING RETURNING id`,
+		req.ID, b.Platform, b.IMUserID, placeholder).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
+	}
+	if err != nil {
+		return err
 	}
 	c, state, final := m.approvalCard(req, cfg.Language)
 	ref, aux, err := m.sendCard(ctx, conn, target{User: b.IMUserID}, c)
+	// The platform call may exhaust ctx; still finish recording or removing its reservation.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
 	if err == nil {
-		err = insertCard(ctx, m.pool, trackedCard{Kind: "approval", RefID: req.ID, Platform: b.Platform,
-			IMUserID: b.IMUserID, MessageRef: ref, Aux: aux, State: state, Final: final})
+		// Keep the reservation on a recording failure so an already delivered card is not sent twice.
+		_, err = m.pool.Exec(recordCtx, `UPDATE imbot_cards SET message_ref = $2, aux = $3, state = $4,
+			final = final OR $5, tried_at = now() WHERE id = $1 AND message_ref = $6`, id, ref, aux, state, final, placeholder)
 	} else {
 		m.logPlatform("push approval card", b.Platform, err)
+		if _, cleanupErr := m.pool.Exec(recordCtx, `DELETE FROM imbot_cards WHERE id = $1 AND message_ref = $2`, id, placeholder); cleanupErr != nil {
+			m.logUnexpected("remove failed approval card reservation", cleanupErr)
+		}
 	}
 	if err != nil {
 		m.mu.Lock()
@@ -411,7 +420,7 @@ func (m *Module) syncCards(ctx context.Context) error {
 	}
 	// Filter disabled platforms before the limit, or their old cards could starve active ones.
 	rows, err := m.pool.Query(ctx, `SELECT id FROM imbot_cards WHERE NOT final
-		AND platform = ANY($1::text[]) AND tried_at < now() - interval '4 seconds'
+		AND message_ref NOT LIKE 'pending:%' AND platform = ANY($1::text[]) AND tried_at < now() - interval '4 seconds'
 		ORDER BY tried_at, id LIMIT 200`, active)
 	if err != nil {
 		return err
@@ -437,7 +446,7 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	defer m.cardsMu.Unlock()
 	var item trackedCard
 	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at
-		FROM imbot_cards WHERE id = $1 AND NOT final`, id).
+		FROM imbot_cards WHERE id = $1 AND NOT final AND message_ref NOT LIKE 'pending:%'`, id).
 		Scan(&item.ID, &item.Kind, &item.RefID, &item.Platform, &item.ChatID, &item.IMUserID,
 			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -473,6 +482,9 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 		}
 		if err != nil {
 			return m.cardAttemptFailed(ctx, item.ID, err)
+		}
+		if req.Action == actions.ActionTerminal {
+			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
 		c, state, final = m.approvalCard(req, cfg.Language)
 	default:

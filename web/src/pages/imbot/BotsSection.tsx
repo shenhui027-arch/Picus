@@ -3,7 +3,7 @@ import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { languages } from '../../i18n';
 import {
-  Button, EmptyState, IconButton, InfoTip, Input, Monogram, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
+  Button, ConfirmDialog, EmptyState, IconButton, InfoTip, Input, Monogram, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner,
   StatusPill, Swap, Switch, toast, ToggleChips, WarningBanner, type Tone,
 } from '../../ui';
 import { usePlatforms, useSavePlatform, useTestPlatform, type BotMode, type BotState, type Platform, type PlatformId, type PlatformInput, type TestResult } from './api';
@@ -115,20 +115,38 @@ function PlatformDetail({ platform }: { platform: Platform }) {
   const [draft, setDraft] = useState<PlatformInput>(() => baselineOf(platform));
   const [advanced, setAdvanced] = useState(!!platform.base_url);
   const [result, setResult] = useState<TestResult | null>(null);
+  const [confirming, setConfirming] = useState(false);
 
   const baseline = baselineOf(platform);
   const dirty = keys.some(key => draft[key] !== baseline[key]) || secretKeys.some(key => draft[key].trim() !== '');
-  const mode: BotMode = platform.supports_stream ? draft.mode : 'callback';
+  // The mode is chosen only where both exist; DingTalk has Stream alone, WeCom callbacks alone.
+  const chooseMode = platform.supports_stream && platform.supports_callback;
+  const mode: BotMode = chooseMode ? draft.mode : platform.supports_stream ? 'stream' : 'callback';
   const callbackMode = mode === 'callback';
+  // A new address or app ID drops the stored secrets on the server, so they have to be typed again.
+  const credentialsChanged = draft.base_url.trim() !== baseline.base_url || draft.app_id.trim() !== baseline.app_id;
+  const needsToken = id === 'wecom' || (id === 'feishu' && callbackMode);
+  const secretMissing = credentialsChanged && (
+    draft.app_secret.trim() === '' ||
+    (needsToken && ((platform.has_verify_token && draft.verify_token.trim() === '') || (platform.has_encrypt_key && draft.encrypt_key.trim() === '')))
+  );
+  // Changing the app ID wipes this platform's bindings, which cannot be undone.
+  const appChanged = baseline.app_id !== '' && draft.app_id.trim() !== baseline.app_id;
   const set = <K extends keyof PlatformInput>(key: K, value: PlatformInput[K]) => {
     setDraft(current => ({ ...current, [key]: value }));
     setResult(null);
   };
-  const keeps = (has: boolean) => (has && platform.credentials_ok ? t('secretKept') : '');
+  const keeps = (has: boolean) => (credentialsChanged ? t('secretRetype') : has && platform.credentials_ok ? t('secretKept') : '');
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!dirty || save.isPending) return;
+    if (!dirty || save.isPending || secretMissing) return;
+    if (appChanged) setConfirming(true);
+    else commit();
+  };
+
+  const commit = () => {
+    setConfirming(false);
     const trimmed = Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value])) as unknown as PlatformInput;
     save.mutate({ ...trimmed, mode }, {
       onSuccess: saved => { setDraft(baselineOf(saved)); toast({ title: t('saved'), tone: 'ok' }); },
@@ -145,6 +163,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         <Monogram name={t(`platform.${id}`)} size="lg" muted={!draft.enabled} />
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <h3 className="truncate text-[15px] font-semibold">{t(`platform.${id}`)}</h3>
+          <InfoTip>{t('scopeTip')}</InfoTip>
           <Swap token={`${state}`}><StatusPill tone={stateTone[state]}>{t(`state.${state}`)}</StatusPill></Swap>
         </div>
         <label className="flex shrink-0 items-center gap-2 text-[13px] text-muted">
@@ -169,7 +188,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
       )}
 
       <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
-        {platform.supports_stream && (
+        {chooseMode && (
           <Row label={t('field.mode')}>
             {fid => (
               <ToggleChips
@@ -178,7 +197,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
                 value={[mode]}
                 onChange={([value]) => set('mode', value)}
                 options={[
-                  { value: 'stream', label: t(id === 'dingtalk' ? 'mode.dingtalkStream' : 'mode.stream') },
+                  { value: 'stream', label: t('mode.stream') },
                   { value: 'callback', label: t('mode.callback') },
                 ]}
               />
@@ -261,7 +280,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
         </button>
         {advanced && (
           <div className="ui-reveal mt-3 grid grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 max-sm:grid-cols-1 max-sm:gap-y-1.5">
-            <Row label={t('field.base_url')}>
+            <Row label={t('field.base_url')} tip={t('baseUrlTip')}>
               {fid => (
                 <Input id={fid} value={draft.base_url} onChange={event => set('base_url', event.target.value)} placeholder={officialUrl[id]} maxLength={512} spellCheck={false} className="font-mono" />
               )}
@@ -291,11 +310,22 @@ function PlatformDetail({ platform }: { platform: Platform }) {
             </span>
           )}
         </div>
-        <Button type="submit" variant="primary" disabled={!dirty || save.isPending}>
+        <Button type="submit" variant="primary" disabled={!dirty || save.isPending || secretMissing}>
           {save.isPending && <Spinner />}
           {t('save')}
         </Button>
       </div>
+
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t('appChangeTitle', { platform: t(`platform.${id}`) })}
+        confirm={t('save')}
+        pending={save.isPending}
+        onConfirm={commit}
+      >
+        {t('appChangeBody')}
+      </ConfirmDialog>
     </form>
   );
 }

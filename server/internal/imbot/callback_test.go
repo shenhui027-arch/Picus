@@ -25,9 +25,12 @@ type recorder struct {
 	actions  []inAction
 }
 
-func (r *recorder) fresh(context.Context, string, string, time.Time) bool { return true }
-func (r *recorder) message(in inMessage)                                  { r.messages = append(r.messages, in) }
-func (r *recorder) seen(context.Context, string, string, string)          {}
+// fresh applies the replay window like the module does; it remembers no event ids.
+func (r *recorder) fresh(_ context.Context, _, _ string, at time.Time) bool {
+	return time.Since(at).Abs() <= replayWindow
+}
+func (r *recorder) message(in inMessage)                         { r.messages = append(r.messages, in) }
+func (r *recorder) seen(context.Context, string, string, string) {}
 func (r *recorder) action(_ context.Context, in inAction) actionResult {
 	r.actions = append(r.actions, in)
 	return actionResult{}
@@ -107,5 +110,35 @@ func TestPlainKeepsMentionsFromBeingParsed(t *testing.T) {
 	}
 	if got := plain("a\x00b\x1bc\nd"); got != "abc\nd" {
 		t.Errorf("control characters: %q", got)
+	}
+}
+
+func TestFeishuCallbackRefusesABadSignature(t *testing.T) {
+	conn := newConnector(config{Platform: Feishu, Mode: modeCallback, AppID: "cli_test",
+		credentials: credentials{AppSecret: "s", VerifyToken: "v", EncryptKey: "encrypt-key"}}, http.DefaultClient)
+	h := &recorder{}
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/imbot/callback/feishu", strings.NewReader(`{"encrypt":"AAAA"}`))
+	r.Header.Set("X-Lark-Request-Timestamp", strconv.FormatInt(time.Now().Unix(), 10))
+	r.Header.Set("X-Lark-Request-Nonce", "n")
+	r.Header.Set("X-Lark-Signature", strings.Repeat("0", 64))
+	w := httptest.NewRecorder()
+	conn.callback(w, r, h)
+	if w.Code != http.StatusUnauthorized || len(h.messages)+len(h.actions) != 0 {
+		t.Fatalf("status %d, messages %+v, actions %+v", w.Code, h.messages, h.actions)
+	}
+}
+
+// DingTalk's HTTP callback signs only the timestamp, so it is not served at all.
+func TestDingTalkHasNoHTTPCallback(t *testing.T) {
+	conn := newConnector(config{Platform: DingTalk, Mode: modeStream, AppID: "ding", credentials: credentials{AppSecret: "s"}}, http.DefaultClient)
+	h := &recorder{}
+	body := `{"msgtype":"text","msgId":"m1","senderStaffId":"boss","conversationType":"1","text":{"content":"hi"}}`
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/imbot/callback/dingtalk", strings.NewReader(body))
+	r.Header.Set("timestamp", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	r.Header.Set("sign", "anything")
+	w := httptest.NewRecorder()
+	conn.callback(w, r, h)
+	if w.Code != http.StatusUnauthorized || len(h.messages) != 0 {
+		t.Fatalf("status %d, messages %+v", w.Code, h.messages)
 	}
 }

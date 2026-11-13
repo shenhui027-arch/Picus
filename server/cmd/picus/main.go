@@ -145,7 +145,7 @@ func run(log *slog.Logger) error {
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
 	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,
-		Assistant: assistantModule, PublicURL: cfg.PublicURL}, log)
+		Assistant: assistantModule, PublicURL: cfg.PublicURL, AllowHTTP: cfg.IMBotAllowHTTP}, log)
 	imbotModule.SetLocation(siteZone)
 	notifyService.UseBot(imbotModule)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)

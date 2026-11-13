@@ -330,10 +330,10 @@ func (m *Module) deleteBinding(w http.ResponseWriter, r *http.Request, user auth
 		return
 	}
 	defer tx.Rollback(ctx)
-	var platform, imUserID string
+	var platform string
 	var userID int64
-	err = tx.QueryRow(ctx, `SELECT platform, im_user_id, user_id FROM imbot_bindings WHERE id = $1 FOR UPDATE`, id).
-		Scan(&platform, &imUserID, &userID)
+	err = tx.QueryRow(ctx, `SELECT platform, user_id FROM imbot_bindings WHERE id = $1 FOR UPDATE`, id).
+		Scan(&platform, &userID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "imbot.binding_not_found", "绑定不存在")
 		return
@@ -357,8 +357,5 @@ func (m *Module) deleteBinding(w http.ResponseWriter, r *http.Request, user auth
 		m.failHTTP(w, r, err)
 		return
 	}
-	m.mu.Lock()
-	delete(m.pending, platform+":"+imUserID)
-	m.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

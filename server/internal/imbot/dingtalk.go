@@ -2,20 +2,14 @@ package imbot
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/coder/websocket"
-
-	"picus/internal/httpapi"
 )
 
 const (
@@ -24,11 +18,9 @@ const (
 )
 
 type dingtalk struct {
-	cfg          config
-	client       *http.Client
-	mu           sync.Mutex
-	token        string
-	tokenExpires time.Time
+	cfg    config
+	client *http.Client
+	tokens tokenCache
 }
 
 var _ connector = (*dingtalk)(nil)
@@ -55,23 +47,20 @@ func connDingAuth(code string) bool {
 }
 
 func (d *dingtalk) accessToken(ctx context.Context) (string, error) {
-	if !connLock(ctx, &d.mu) {
-		return "", failure(reasonUnreachable, "")
-	}
-	defer d.mu.Unlock()
-	if d.token != "" && time.Now().Before(d.tokenExpires.Add(-5*time.Minute)) {
-		return d.token, nil
-	}
+	return d.tokens.get(ctx, d.fetchToken)
+}
+
+func (d *dingtalk) fetchToken(ctx context.Context) (string, time.Duration, error) {
 	if d.cfg.AppID == "" || d.cfg.AppSecret == "" {
-		return "", failure(reasonIncomplete, "")
+		return "", 0, failure(reasonIncomplete, "")
 	}
 	address, err := connURL(d.cfg.BaseURL, "https://api.dingtalk.com", "/v1.0/oauth2/accessToken", nil)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	body, _, err := connCall(ctx, d.client, http.MethodPost, address, nil, map[string]string{"appKey": d.cfg.AppID, "appSecret": d.cfg.AppSecret})
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	var response struct {
 		connDingResponse
@@ -79,34 +68,23 @@ func (d *dingtalk) accessToken(ctx context.Context) (string, error) {
 		Expire int64  `json:"expireIn"`
 	}
 	if json.Unmarshal(body, &response) != nil {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
 	code := connCode(response.Code)
 	if len(response.Code) > 0 && code == "" {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
 	if (code != "" && code != "0") || (response.Success != nil && !*response.Success) {
 		reason := reasonRejected
 		if connDingAuth(code) {
 			reason = reasonAuth
 		}
-		return "", connFailure(d.cfg, reason, code, response.Message, d.token, response.Token)
+		return "", 0, connFailure(d.cfg, reason, code, response.Message, response.Token)
 	}
 	if response.Token == "" || response.Expire <= 0 || response.Expire > 86400 {
-		return "", failure(reasonProtocol, "")
+		return "", 0, failure(reasonProtocol, "")
 	}
-	d.token, d.tokenExpires = response.Token, time.Now().Add(time.Duration(response.Expire)*time.Second)
-	return d.token, nil
-}
-
-func (d *dingtalk) invalidate(ctx context.Context, token string) {
-	if !connLock(ctx, &d.mu) {
-		return
-	}
-	defer d.mu.Unlock()
-	if d.token == token {
-		d.token, d.tokenExpires = "", time.Time{}
-	}
+	return response.Token, time.Duration(response.Expire) * time.Second, nil
 }
 
 func (d *dingtalk) api(ctx context.Context, method, path string, payload, result any) error {
@@ -123,9 +101,11 @@ func (d *dingtalk) api(ctx context.Context, method, path string, payload, result
 		var response connDingResponse
 		parseErr := json.Unmarshal(body, &response)
 		code := connCode(response.Code)
-		if attempt == 0 && (connDingExpired(code) || status == http.StatusUnauthorized) {
-			d.invalidate(ctx, token)
-			continue
+		if connDingExpired(code) || status == http.StatusUnauthorized {
+			d.tokens.drop(token)
+			if attempt == 0 {
+				continue
+			}
 		}
 		if callErr != nil {
 			return callErr
@@ -154,6 +134,10 @@ func (d *dingtalk) api(ctx context.Context, method, path string, payload, result
 func (d *dingtalk) check(ctx context.Context) error {
 	_, err := d.accessToken(ctx)
 	return err
+}
+
+func (d *dingtalk) displayName(context.Context, string) (string, error) {
+	return "", nil
 }
 
 func (d *dingtalk) robotCode() string {
@@ -221,7 +205,7 @@ func (d *dingtalk) sendCard(ctx context.Context, to target, c card) (string, str
 	if err != nil {
 		return "", "", err
 	}
-	if d.cfg.CardTemplateID == "" || d.cfg.Mode == modeCallback {
+	if d.cfg.CardTemplateID == "" {
 		body := "### " + connMarkdown(c.Title) + "\n\n" + connCardContent(c)
 		if c.Footer != "" {
 			body += "\n\n" + connMarkdown(c.Footer)
@@ -310,7 +294,7 @@ func (d *dingtalk) message(ctx context.Context, body []byte, id string, fallback
 		chatID = msg.ConversationID
 		h.seen(ctx, DingTalk, chatID, msg.ConversationTitle)
 	}
-	h.message(inMessage{Platform: DingTalk, UserID: msg.SenderStaffID, UserName: msg.SenderNick,
+	h.message(inMessage{Platform: DingTalk, UserID: msg.SenderStaffID, UserName: connCut(msg.SenderNick, 64),
 		ChatID: chatID, ChatName: msg.ConversationTitle, Group: group, Mentioned: !group || msg.IsInAtList, Text: strings.TrimSpace(msg.Text.Content)})
 }
 
@@ -349,28 +333,7 @@ func (d *dingtalk) cardAction(ctx context.Context, data, id string, at time.Time
 }
 
 func (d *dingtalk) callback(w http.ResponseWriter, r *http.Request, h handler) {
-	if r.Method != http.MethodPost {
-		httpapi.WriteErrorCode(w, http.StatusMethodNotAllowed, "imbot.method_invalid", "请求方法不支持")
-		return
-	}
-	timestamp := r.Header.Get("timestamp")
-	at, valid := connTime(timestamp)
-	mac := hmac.New(sha256.New, []byte(d.cfg.AppSecret))
-	mac.Write([]byte(timestamp + "\n" + d.cfg.AppSecret))
-	expected := base64.StdEncoding.EncodeToString(mac.Sum(nil))
-	if d.cfg.AppSecret == "" || !valid || !connInWindow(at) || !connEqual(r.Header.Get("sign"), expected) {
-		httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.signature_invalid", "回调验证失败")
-		return
-	}
-	body, err := connRead(r.Body)
-	if err != nil || !json.Valid(body) {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.callback_invalid", "回调内容无效")
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), 2500*time.Millisecond)
-	defer cancel()
-	d.message(ctx, body, "", at, h)
-	w.WriteHeader(http.StatusOK)
+	connRefuse(w)
 }
 
 func (d *dingtalk) run(ctx context.Context, h handler, up func()) error {

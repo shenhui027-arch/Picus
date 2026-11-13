@@ -34,6 +34,7 @@ func (f *feishuWS) current() (*websocket.Conn, int32) {
 func (s *server) feishuRoutes(m *http.ServeMux) {
 	m.HandleFunc("POST /feishu/open-apis/auth/v3/tenant_access_token/internal", s.feishuToken)
 	m.HandleFunc("GET /feishu/open-apis/bot/v3/info", s.feishuBotInfo)
+	m.HandleFunc("GET /feishu/open-apis/contact/v3/users/{open_id}", s.feishuUser)
 	m.HandleFunc("POST /feishu/open-apis/im/v1/messages", s.feishuSend)
 	m.HandleFunc("PATCH /feishu/open-apis/im/v1/messages/{id}", s.feishuPatch)
 	m.HandleFunc("POST /feishu/callback/ws/endpoint", s.feishuEndpoint)
@@ -80,6 +81,26 @@ func (s *server) feishuBotInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"code": 0, "msg": "ok", "bot": map[string]any{
 		"activate_status": 2, "app_name": "Picus", "open_id": feishuBotOpenID,
 	}})
+}
+
+// feishuUser resolves a user's display name from the names seen in /sim/feishu/message requests.
+func (s *server) feishuUser(w http.ResponseWriter, r *http.Request) {
+	if !s.feishuAuth(w, r) {
+		return
+	}
+	s.st.stat("feishu", "user_requests", 1)
+	if t := r.URL.Query().Get("user_id_type"); t != "" && t != "open_id" {
+		feishuReply(w, 400, 9499, "Bad Request: only user_id_type=open_id is simulated")
+		return
+	}
+	id := r.PathValue("open_id")
+	name, ok := s.st.nameOf("feishu", id)
+	if !ok {
+		feishuReply(w, 200, 41050, "no user authority: user not found or out of the app's contact scope")
+		return
+	}
+	writeJSON(w, 200, map[string]any{"code": 0, "msg": "success", "data": map[string]any{
+		"user": map[string]any{"open_id": id, "name": name}}})
 }
 
 var feishuTones = map[string]bool{"blue": true, "wathet": true, "turquoise": true, "green": true, "yellow": true, "orange": true,
@@ -505,7 +526,7 @@ func (s *server) feishuWSSend(frames [][]byte, id string) (delivery, error) {
 		if json.Unmarshal(p, &resp) != nil {
 			return delivery{Acked: true}, nil
 		}
-		d := delivery{Acked: true, Code: resp.Code}
+		d := delivery{Acked: resp.Code == 200 || resp.Code == 0, Code: resp.Code}
 		if resp.Data != "" {
 			d.Body, _ = base64.StdEncoding.DecodeString(resp.Data)
 		}

@@ -43,11 +43,11 @@ docker build -t fakeim . && docker run --rm -p 8090:8090 fakeim -picus http://pi
 
 - **飞书**：`tenant_access_token`、`bot/v3/info`、`im/v1/messages`（text、interactive）、`PATCH im/v1/messages/{id}`（要求 `update_multi` 为 true）、`/callback/ws/endpoint`、
   WebSocket protobuf Frame（ping/pong、`type=event` 数据帧、分片、响应帧）、`im.message.receive_v1`、`card.action.trigger`（响应里的 toast 与 `card.raw` 会被记录）、
-  `im.chat.member.bot.added_v1`（某群第一次收到带 `chat_name` 的消息时先发一次）、HTTP 回调（Encrypt Key 加密 + `X-Lark-Signature`）与 `url_verification`。
+  `im.chat.member.bot.added_v1`（某群第一次收到带 `chat_name` 的消息时先发一次）、`contact/v3/users/{open_id}`（显示名，没见过的用户返回 41050）、HTTP 回调（Encrypt Key 加密 + `X-Lark-Signature`）与 `url_verification`。
 - **钉钉**：`oauth2/accessToken`、`gateway/connections/open`（一次性 ticket）、WebSocket JSON 帧（SYSTEM ping 并检查应答回显、机器人消息 CALLBACK、卡片回调 CALLBACK）、
   `robot/groupMessages/send`、`robot/oToMessages/batchSend`（≤20 人）、`card/instances/createAndDeliver`（`cardParamMap` 必须全是字符串）、`PUT card/instances`（按 `updateCardDataByKey` 合并或整体覆盖）、
-  HTTP 回调（`timestamp` + `sign` 头，仅消息）。
-- **企业微信**：`gettoken`、`message/send`（text、markdown、template_card；校验 task_id、按钮数、`card_action` 等）、`message/update_template_card`（`response_code` 必须存在且未用过，整卡替换或 `button.replace_name` 置灰）、
+  只有 Stream，没有 HTTP 回调。
+- **企业微信**：`gettoken`、`user/get`（显示名；没见过的用户返回 60111）、`message/send`（text、markdown、template_card；校验 task_id、按钮数、`card_action` 等）、`message/update_template_card`（`response_code` 必须存在且未用过，整卡替换或 `button.replace_name` 置灰）、
   入站只走 HTTP 回调（XML 加密、`msg_signature`、32 字节块填充）、GET URL 验证。企业微信没有群：`chat` 必须为空。
 
 fakeim 会在 outbox 的 `warnings` 里提示可疑输出：未转义的 `@all` / `@所有人`、飞书文本或卡片里的裸 `<at>`、不可更新的飞书卡片、`callbackType` 不是 STREAM、企业微信超长标题等。
@@ -58,7 +58,7 @@ fakeim 会在 outbox 的 `warnings` 里提示可疑输出：未转义的 `@all` 
 curl -s -XPOST localhost:8090/sim/feishu/message -d '{"user":"ou_alice","text":"绑定"}'
 curl -s -XPOST localhost:8090/sim/feishu/message -d '{"user":"ou_alice","chat":"oc_ops","chat_name":"运维群","text":"查一下 api 错误率","mention":true}'
 curl -s -XPOST localhost:8090/sim/wecom/message -d '{"user":"alice","text":"帮助"}'
-curl -s -XPOST localhost:8090/sim/dingtalk/message -d '{"user":"staff1","name":"Alice","text":"hi","via":"http"}'
+curl -s -XPOST localhost:8090/sim/dingtalk/message -d '{"user":"staff1","name":"Alice","text":"hi"}'
 curl -s -XPOST localhost:8090/sim/feishu/click -d '{"user":"ou_alice","message":"om_xxx","button":0}'
 curl -s -XPOST localhost:8090/sim/dingtalk/click -d '{"user":"staff1","message":"<outTrackId>","button":"incident:12:acknowledge"}'
 curl -s -XPOST localhost:8090/sim/feishu/replay -d '{"event_id":"ev_xxx"}'
@@ -71,11 +71,11 @@ curl -s -XDELETE localhost:8090/sim/outbox
 curl -s localhost:8090/sim/state
 ```
 
-- `message` 与 `stale` 的字段：`user`（必填）、`name`（钉钉昵称）、`chat`（空 = 私聊）、`chat_name`、`text`、`mention`（群里是否 @ 了机器人）、`via`（`ws` 默认 / `http`；企业微信恒为 http）、`split`（仅飞书 ws：把事件拆成 N 个分片下发）。返回 `{event_id, via, acked, status, code, body}`；`stale` 把事件时间戳设为 10 分钟前（HTTP 回调的签名仍然有效）。
+- `message` 与 `stale` 的字段：`user`（必填）、`name`（显示名，钉钉随消息带昵称；飞书、企业微信的通讯录接口按用户记住最近一次）、`chat`（空 = 私聊）、`chat_name`、`text`、`mention`（群里是否 @ 了机器人）、`via`（`ws` 默认 / `http`；企业微信恒为 http；钉钉只有 Stream，`via=http` 返回 400）、`split`（仅飞书 ws：把事件拆成 N 个分片下发）。返回 `{event_id, via, acked, status, code, body}`；`stale` 把事件时间戳设为 10 分钟前（HTTP 回调的签名仍然有效）。
   `event_id`：飞书为 `header.event_id`，钉钉为 `messageId`（与 `msgId` 同值），企业微信为 `msg_signature`。
 - `click` 的 `message` 是 outbox 里卡片的 `id` 或 `ref`（企业微信 `ref` 为 task_id）；`button` 是从 0 起的序号或 token 字符串；`user` 省略时取该卡片的收件人。返回 `{click, message, changes}`：`click` 含 toast、`card_updated`、原始响应；`message` 是点击后卡片的当前内容；
   `changes` 是点击期间 outbox 的全部新增/更新（企业微信的 toast 以文本消息出现在这里）。
-- `replay` 把此前推过的事件字节级原样再发一次；`forged` 发一个签名错误的 HTTP 回调并返回 Picus 的 HTTP 状态码（飞书可加 `"missing":true` 表示不带签名头）。
+- `replay` 把此前推过的事件字节级原样再发一次；`forged`（仅飞书、企业微信；钉钉返回 400）发一个签名错误的 HTTP 回调并返回 Picus 的 HTTP 状态码（Picus 对「未配置 / 验签失败」统一回 401，错误码 `imbot.callback_refused`；飞书可加 `"missing":true` 表示不带签名头）。
 - `verify`：飞书发加密的 `url_verification`，企业微信发 GET 验证；返回 `match` 表示 Picus 是否原样回了 challenge / echostr。
 - `expire-tokens`：让已发出的 access token 全部失效，用来验证连接器会刷新并重试。
 - `outbox` 的 `since` 是序号：只返回此序号之后新增或更新过的消息；响应里的 `seq` 是当前序号。每条含 `id`、`ref`、`kind`（text / markdown / card）、`chat` 或 `user`（收件人）、`title`、`tone`、`fields`、`text`、`buttons`（序号、文字、token、是否置灰）、`footer`、`link`、`updates`（更新次数）、`toasts`、`warnings`、`raw`（当前原始内容）。
@@ -92,6 +92,5 @@ fakeim 按三份协议说明实现；说明里标「未能确认」的地方，�
 - 飞书 PATCH：只接受 1.0 / 2.0 卡片 JSON 字符串，要求 `update_multi` 为 true（2.0 默认 true）；不模拟 14 天、频率和 230xxx 以外的错误码；`230002`、`230099` 等码值是占位。
 - 钉钉：`ticket` 一次性且 2 分钟有效（真实行为未确认）；`createAndDeliver` 与 `PUT` 的响应体是假设；卡片按钮的回传参数名固定为 `token`，`actionIds` 为 `btn1`、`btn2`…；`userId` 恒为 staffId、`userIdType` 为 1；
   `conversationId` 群里为 `cid<chat>`、私聊为 `cid_p2p_<user>`；SYSTEM ping 的 data 为 `{"opaque":…}`，应答须回显，否则记入 `ping_bad`；没有实现 sessionWebhook（消息里的该字段指向一个不存在的路径）。
-- 钉钉 HTTP 回调：只发消息，不发卡片回调；`timestamp` 为当前毫秒，`stale` 只改 `createAt`。
 - 企业微信：`send` 返回的 `response_code` 与点击事件里的 `ResponseCode` 都当成「只能用一次、可更新这张卡」；不区分只更新点击者还是全部接收人；不校验 IP 白名单；不模拟 5 秒超时重试与 1 秒 GET 时限；文本不做 2048 字节截断，只给 warning；`touser` 里的多个用户记为一条 outbox 消息。
-- 不模拟限流、14 天更新期限、权限范围、消息撤回、群成员关系、用户昵称查询。
+- 不模拟限流、14 天更新期限、权限范围、消息撤回、群成员关系。

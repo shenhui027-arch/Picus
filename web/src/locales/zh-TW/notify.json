@@ -99,7 +99,8 @@
   },
   "errors": {
     "not_found": "記錄不存在",
-    "kind_invalid": "管道類型必須是 dingtalk、feishu、wecom 或 webhook",
+    "kind_invalid": "管道類型必須是 dingtalk、feishu、wecom、webhook 或 IM 機器人",
+    "target_invalid": "這類管道的地址不對：IM 機器人管道要選擇機器人會話，其它管道要填 http 或 https 地址",
     "url_required": "請填寫 Webhook 地址",
     "url_invalid": "Webhook 地址必須是 http 或 https 的完整地址",
     "name_invalid": "管道名稱不能為空，且不能太長",

@@ -6,6 +6,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
 )
 
 type rowQuerier interface {
@@ -74,11 +76,42 @@ func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config) error {
 }
 
 func completeConfig(cfg config) bool {
-	if cfg.AppID == "" || cfg.AppSecret == "" {
+	return cfg.AppID != "" && (cfg.Platform != WeCom || cfg.AgentID != "") && completeCredentials(cfg)
+}
+
+func completeCredentials(cfg config) bool {
+	if cfg.AppSecret == "" {
 		return false
 	}
 	if cfg.Platform == WeCom {
-		return cfg.AgentID != "" && cfg.VerifyToken != "" && len(cfg.EncryptKey) == 43
+		return cfg.VerifyToken != "" && len(cfg.EncryptKey) == 43
 	}
 	return cfg.Platform != Feishu || cfg.Mode != modeCallback || cfg.EncryptKey != ""
+}
+
+func clearPlatformBindings(ctx context.Context, tx pgx.Tx, platform, actor string) error {
+	rows, err := tx.Query(ctx, `DELETE FROM imbot_bindings WHERE platform = $1 RETURNING id`, platform)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "imbot.binding.delete", fmt.Sprintf("imbot_binding:%d", id),
+			map[string]any{"platform": platform, "reason": "app_changed"}); err != nil {
+			return err
+		}
+	}
+	for _, query := range []string{
+		`DELETE FROM imbot_bind_codes WHERE platform = $1`,
+		`DELETE FROM imbot_chats WHERE platform = $1`,
+		`UPDATE imbot_cards SET final = true, tried_at = now() WHERE platform = $1`,
+	} {
+		if _, err := tx.Exec(ctx, query, platform); err != nil {
+			return err
+		}
+	}
+	return nil
 }

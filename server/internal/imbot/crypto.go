@@ -20,11 +20,53 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"picus/internal/httpapi"
 )
 
 const connBodyLimit = 1 << 20
 
 var connURLs = regexp.MustCompile(`(?i)(?:https?|wss?)://[^\s<>"']+`)
+
+func connRefuse(w http.ResponseWriter) {
+	httpapi.WriteErrorCode(w, http.StatusUnauthorized, "imbot.callback_refused", "回调被拒绝")
+}
+
+// tokenCache holds one access token until shortly before it expires.
+type tokenCache struct {
+	mu      sync.Mutex
+	token   string
+	expires time.Time
+}
+
+// get returns the cached token, or calls fetch (which returns the token and its lifetime).
+func (c *tokenCache) get(ctx context.Context, fetch func(context.Context) (string, time.Duration, error)) (string, error) {
+	if !connLock(ctx, &c.mu) {
+		return "", failure(reasonUnreachable, "")
+	}
+	defer c.mu.Unlock()
+	if c.token != "" && time.Now().Before(c.expires.Add(-5*time.Minute)) {
+		return c.token, nil
+	}
+	token, lifetime, err := fetch(ctx)
+	if err != nil {
+		return "", err
+	}
+	if token == "" || lifetime <= 0 {
+		return "", failure(reasonProtocol, "")
+	}
+	c.token, c.expires = token, time.Now().Add(lifetime)
+	return token, nil
+}
+
+// drop forgets token if it is still the cached one, so the next get fetches a new one.
+func (c *tokenCache) drop(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token == token {
+		c.token, c.expires = "", time.Time{}
+	}
+}
 
 func aesCBCDecrypt(key, iv, data []byte) ([]byte, error) {
 	return connCBCDecrypt(key, iv, data, aes.BlockSize)

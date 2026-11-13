@@ -29,6 +29,11 @@
   "enabled": "啟用",
   "credentialsLost": "已儲存的憑據用當前主金鑰解不開，請重新填寫金鑰後儲存",
   "secretKept": "已儲存，留空則保留",
+  "secretRetype": "需要重新填寫",
+  "scopeTip": "群聊裡的提問按只讀角色查詢，回答對群內所有人可見；私聊按提問者自己的角色",
+  "baseUrlTip": "必須是 https。改了介面地址或應用 ID，需要重新填寫金鑰",
+  "appChangeTitle": "更換 {{platform}} 的應用 ID？",
+  "appChangeBody": "儲存後會清空這個平台上的全部 IM 繫結和已記錄的群，所有人需要重新繫結。",
   "field": {
     "mode": "接入方式",
     "callbackUrl": "回撥地址",
@@ -56,7 +61,6 @@
   },
   "mode": {
     "stream": "長連線",
-    "dingtalkStream": "Stream",
     "callback": "HTTP 回撥"
   },
   "robotCodePlaceholder": "默認同 AppKey",
