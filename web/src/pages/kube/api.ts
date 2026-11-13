@@ -286,6 +286,8 @@ export interface Overview {
   warnings: KubeEvent[] | null;
   warning_count: number | null;
   missing?: Record<string, Reason> | null;
+  /** Resources whose list was cut at the read limit: their counts are lower bounds, their lists partial. */
+  truncated?: string[] | null;
   fetched_at: string;
 }
 

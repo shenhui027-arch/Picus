@@ -12,7 +12,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"golang.org/x/sync/errgroup"
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -22,7 +21,7 @@ import (
 
 const (
 	tickInterval       = 30 * time.Second
-	maxConcurrent      = 8                // devices inspected at once in one run
+	deviceBudget       = 45 * time.Second // checks within one device attempt
 	callTimeout        = 35 * time.Second // each inspect.run call
 	runAttempts        = 2
 	maxDueTasks        = 50
@@ -53,10 +52,11 @@ type Module struct {
 	log   *slog.Logger
 }
 
-// New registers the run and tick jobs, so it must run before the queue starts.
+// New registers the plan, device and tick jobs before the queue starts.
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
 	m := &Module{pool: pool, queue: queue, devs: devs, incs: incs, log: log}
 	jobs.AddWorker[runArgs](queue, runWorker{m})
+	jobs.AddWorker[deviceArgs](queue, deviceWorker{m})
 	jobs.AddWorker[tickArgs](queue, tickWorker{m})
 	queue.AddPeriodic(tickInterval, tickArgs{})
 	return m
@@ -68,26 +68,49 @@ type runArgs struct {
 
 func (runArgs) Kind() string { return "inspection_run" }
 
+type deviceArgs struct {
+	RunID      int64  `json:"run_id"`
+	DeviceID   int64  `json:"device_id"`
+	DeviceName string `json:"device_name"`
+}
+
+func (deviceArgs) Kind() string { return "inspection_device" }
+
 type tickArgs struct{}
 
 func (tickArgs) Kind() string { return "inspection_tick" }
 
 type runWorker struct{ m *Module }
 
-// Work inspects the devices of one run. Inspecting only reads, so a repeated job just measures again.
+// Work plans a run once; the transaction also queues its devices.
 func (w runWorker) Work(ctx context.Context, job *jobs.Job[runArgs]) error {
-	err := w.m.execute(ctx, job.Args.RunID)
+	err := w.m.plan(ctx, job.Args.RunID)
 	if err != nil && job.Attempt >= job.MaxAttempts {
-		// Without this the run would stay unfinished and block the task's next one.
-		rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordDeadline)
-		defer cancel()
-		if _, ferr := w.m.pool.Exec(rec,
-			`UPDATE inspection_runs SET status = 'failed', finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`,
-			job.Args.RunID); ferr != nil {
-			w.m.log.Error("mark inspection run failed", "run", job.Args.RunID, "error", ferr)
-		}
+		w.m.failRun(ctx, job.Args.RunID)
 	}
 	return err
+}
+
+type deviceWorker struct{ m *Module }
+
+// Work measures one device; a repeated job replaces only that device's results.
+func (w deviceWorker) Work(ctx context.Context, job *jobs.Job[deviceArgs]) error {
+	err := w.m.inspectOne(ctx, job.Args)
+	if err != nil && job.Attempt >= job.MaxAttempts {
+		w.m.failRun(ctx, job.Args.RunID)
+	}
+	return err
+}
+
+// failRun unblocks the task after its last failed attempt, even if the job timed out.
+func (m *Module) failRun(ctx context.Context, runID int64) {
+	rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordDeadline)
+	defer cancel()
+	if _, err := m.pool.Exec(rec,
+		`UPDATE inspection_runs SET status = 'failed', finished_at = now() WHERE id = $1 AND status IN ('queued', 'running')`,
+		runID); err != nil {
+		m.log.Error("mark inspection run failed", "run", runID, "error", err)
+	}
 }
 
 type tickWorker struct{ m *Module }
@@ -162,23 +185,53 @@ func (m *Module) tick(ctx context.Context) error {
 	})
 }
 
-var errRunGone = errors.New("run no longer running")
+// plan starts a queued run and files all of its device jobs atomically.
+func (m *Module) plan(ctx context.Context, runID int64) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var taskID int64
+		err := tx.QueryRow(ctx,
+			`UPDATE inspection_runs SET status = 'running', started_at = COALESCE(started_at, now())
+			  WHERE id = $1 AND status = 'queued' RETURNING task_id`, runID).Scan(&taskID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // planned already, finished, or its task was deleted
+		}
+		if err != nil {
+			return fmt.Errorf("start run: %w", err)
+		}
+		var deviceIDs []int64
+		if err := tx.QueryRow(ctx, `SELECT device_ids FROM inspection_tasks WHERE id = $1`, taskID).Scan(&deviceIDs); err != nil {
+			return fmt.Errorf("load task: %w", err)
+		}
+		all, err := m.devs.Devices(ctx)
+		if err != nil {
+			return fmt.Errorf("list devices: %w", err)
+		}
+		// Devices removed since the task was written are skipped.
+		targets := slices.DeleteFunc(slices.Clone(all), func(d devices.Device) bool {
+			return len(deviceIDs) > 0 && !slices.Contains(deviceIDs, d.ID)
+		})
+		if _, err := tx.Exec(ctx, `UPDATE inspection_runs SET device_total = $2 WHERE id = $1`, runID, len(targets)); err != nil {
+			return fmt.Errorf("set device total: %w", err)
+		}
+		for _, d := range targets {
+			if err := m.queue.InsertTx(ctx, tx, deviceArgs{RunID: runID, DeviceID: d.ID, DeviceName: d.Name},
+				&jobs.InsertOpts{MaxAttempts: runAttempts}); err != nil {
+				return err
+			}
+		}
+		if len(targets) == 0 {
+			return m.finish(ctx, tx, runID)
+		}
+		return nil
+	})
+}
 
-// execute inspects the devices of a run and stores the results.
-func (m *Module) execute(ctx context.Context, runID int64) error {
-	var taskID int64
-	err := m.pool.QueryRow(ctx,
-		`UPDATE inspection_runs SET status = 'running', started_at = COALESCE(started_at, now())
-		  WHERE id = $1 AND status IN ('queued', 'running') RETURNING task_id`, runID).Scan(&taskID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // finished already, or its task was deleted
-	}
-	if err != nil {
-		return fmt.Errorf("start run: %w", err)
-	}
+// inspectOne measures within deviceBudget and saves under the job's own context.
+func (m *Module) inspectOne(ctx context.Context, args deviceArgs) error {
 	var rawChecks []byte
-	var deviceIDs []int64
-	err = m.pool.QueryRow(ctx, `SELECT checks, device_ids FROM inspection_tasks WHERE id = $1`, taskID).Scan(&rawChecks, &deviceIDs)
+	err := m.pool.QueryRow(ctx,
+		`SELECT t.checks FROM inspection_runs r JOIN inspection_tasks t ON t.id = r.task_id
+		  WHERE r.id = $1 AND r.status = 'running'`, args.RunID).Scan(&rawChecks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -193,72 +246,67 @@ func (m *Module) execute(ctx context.Context, runID int64) error {
 	if err != nil {
 		return fmt.Errorf("list devices: %w", err)
 	}
-	// Devices removed since the task was written are skipped.
-	targets := slices.DeleteFunc(slices.Clone(all), func(d devices.Device) bool {
-		return len(deviceIDs) > 0 && !slices.Contains(deviceIDs, d.ID)
-	})
+	d := devices.Device{ID: args.DeviceID, Name: args.DeviceName}
+	for _, candidate := range all {
+		if candidate.ID == args.DeviceID {
+			d = candidate
+			break
+		}
+	}
+	inspectCtx, cancel := context.WithTimeout(ctx, deviceBudget)
+	outs := m.inspectDevice(inspectCtx, d, checks)
+	cancel()
 
-	saveErrors := make([]error, len(targets))
-	var group errgroup.Group
-	group.SetLimit(maxConcurrent)
-	for i, d := range targets {
-		group.Go(func() error {
-			outs := m.inspectDevice(ctx, d, checks)
-			err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-				if _, err := tx.Exec(ctx, `DELETE FROM inspection_results WHERE run_id = $1 AND device_id = $2`, runID, d.ID); err != nil {
-					return fmt.Errorf("clear device results: %w", err)
-				}
-				batch := &pgx.Batch{}
-				for _, o := range outs {
-					readings, err := json.Marshal(o.Readings)
-					if err != nil {
-						return err
-					}
-					batch.Queue(`INSERT INTO inspection_results (run_id, device_id, device_name, check_id, status, readings, error_code, error_text)
-					             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-						runID, d.ID, d.Name, o.CheckID, o.Status, readings, o.ErrorCode, o.ErrorText)
-				}
-				if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-					return fmt.Errorf("save device results: %w", err)
-				}
-				return nil
-			})
-			if err != nil {
-				m.log.Warn("save inspection device results", "run", runID, "device", d.ID, "error", err)
-				saveErrors[i] = fmt.Errorf("save results for device %d: %w", d.ID, err)
-			}
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var total int
+		err := tx.QueryRow(ctx,
+			`SELECT device_total FROM inspection_runs WHERE id = $1 AND status = 'running' FOR UPDATE`, args.RunID).Scan(&total)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
-		})
-	}
-	_ = group.Wait()
-	if err := ctx.Err(); err != nil {
-		return err // committed device results are kept when the job is retried
-	}
-	if err := errors.Join(saveErrors...); err != nil {
+		}
+		if err != nil {
+			return fmt.Errorf("lock run: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM inspection_results WHERE run_id = $1 AND device_id = $2`, args.RunID, d.ID); err != nil {
+			return fmt.Errorf("clear device results: %w", err)
+		}
+		batch := &pgx.Batch{}
+		for _, o := range outs {
+			readings, err := json.Marshal(o.Readings)
+			if err != nil {
+				return err
+			}
+			batch.Queue(`INSERT INTO inspection_results (run_id, device_id, device_name, check_id, status, readings, error_code, error_text)
+			             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+				args.RunID, d.ID, d.Name, o.CheckID, o.Status, readings, o.ErrorCode, o.ErrorText)
+		}
+		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+			return fmt.Errorf("save device results: %w", err)
+		}
+		var completed int
+		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT device_id) FROM inspection_results WHERE run_id = $1`, args.RunID).Scan(&completed); err != nil {
+			return fmt.Errorf("count completed devices: %w", err)
+		}
+		if completed == total {
+			return m.finish(ctx, tx, args.RunID)
+		}
+		return nil
+	})
+}
+
+// finish summarizes a run while its row is locked by the caller.
+func (m *Module) finish(ctx context.Context, tx pgx.Tx, runID int64) error {
+	counts, err := countResults(ctx, tx, runID)
+	if err != nil {
 		return err
 	}
-
-	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		counts, err := countResults(ctx, tx, runID)
-		if err != nil {
-			return err
-		}
-		tag, err := tx.Exec(ctx,
-			`UPDATE inspection_runs SET status = 'done', finished_at = now(),
-			        pass_count = $2, warn_count = $3, fail_count = $4, nodata_count = $5
-			  WHERE id = $1 AND status = 'running'`, runID, counts.Pass, counts.Warn, counts.Fail, counts.NoData)
-		if err != nil {
-			return fmt.Errorf("finish run: %w", err)
-		}
-		if tag.RowsAffected() == 0 {
-			return errRunGone
-		}
-		return nil
-	})
-	if errors.Is(err, errRunGone) {
-		return nil
+	if _, err := tx.Exec(ctx,
+		`UPDATE inspection_runs SET status = 'done', finished_at = now(),
+		        pass_count = $2, warn_count = $3, fail_count = $4, nodata_count = $5
+		  WHERE id = $1 AND status = 'running'`, runID, counts.Pass, counts.Warn, counts.Fail, counts.NoData); err != nil {
+		return fmt.Errorf("finish run: %w", err)
 	}
-	return err
+	return nil
 }
 
 // inspectDevice asks one device. A device that cannot answer yields no-data results, never passes.

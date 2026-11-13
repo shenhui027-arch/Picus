@@ -21,6 +21,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"picus/internal/edgeproto"
 )
 
 // errWrite is what readOnly answers anything but a GET with. It never happens: it is the proof
@@ -48,6 +50,36 @@ func (t readOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errOtherHost
 	}
 	return t.next.RoundTrip(req)
+}
+
+// bodyLimit caps what a direct cluster's answer may put in memory at the Edge's limit.
+type bodyLimit struct{ next http.RoundTripper }
+
+func (t bodyLimit) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.ContentLength > edgeproto.KubeMaxBody {
+		resp.Body.Close()
+		return nil, newReason("too_large", nil)
+	}
+	resp.Body = &limitedBody{ReadCloser: resp.Body}
+	return resp, nil
+}
+
+type limitedBody struct {
+	io.ReadCloser
+	read int
+}
+
+func (b *limitedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if b.read += n; b.read > edgeproto.KubeMaxBody {
+		b.ReadCloser.Close()
+		return 0, newReason("too_large", nil)
+	}
+	return n, err
 }
 
 // canonicalHost is u's host in lower case with its port, the scheme's default when it has none:
@@ -253,13 +285,13 @@ func (m *Module) openCredentials(sealed []byte) (credentials, error) {
 // draft before saving it):
 //
 //   - direct: rest.Config{Host: r.APIURL, BearerToken, TLSClientConfig from creds (CAData,
-//     CertData, KeyData, Insecure), Timeout: requestTimeout, WrapTransport: readOnly}; QPS 20, Burst 40.
+//     CertData, KeyData, Insecure), Timeout: requestTimeout, WrapTransport: readOnly{bodyLimit}}; QPS 20, Burst 40.
 //   - edge: rest.Config{Host: "http://edge.invalid", Transport: readOnly{edgeTransport{...}}}
 //     and the Edge's shared slots (clients.slotsOf).
 //
 // Either way readOnly only lets GETs to the configured host through, and the http.Client never
 // follows a redirect (noRedirect). The content type stays JSON (the Edge allowlist and gzip are
-// built for it).
+// built for it). Both paths cap each answer at edgeproto.KubeMaxBody.
 func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 	cfg := &rest.Config{
 		QPS:     20,
@@ -288,7 +320,9 @@ func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 			// client-go refuses roots together with insecure; insecure needs none.
 			cfg.TLSClientConfig.CAData = creds.CA
 		}
-		cfg.WrapTransport = func(next http.RoundTripper) http.RoundTripper { return readOnly{host: host, next: next} }
+		cfg.WrapTransport = func(next http.RoundTripper) http.RoundTripper {
+			return readOnly{host: host, next: bodyLimit{next}}
+		}
 	case "edge":
 		if r.DeviceID == nil {
 			return nil, newReason("failed", map[string]any{"detail": "no device"})

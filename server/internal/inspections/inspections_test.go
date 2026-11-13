@@ -165,6 +165,27 @@ func newEnv(t *testing.T, devs ...devices.Device) *testEnv {
 	return e
 }
 
+// run executes the planned device jobs synchronously for existing assertions.
+func (e *testEnv) run(ctx context.Context, runID int64) error {
+	if err := e.mod.plan(ctx, runID); err != nil {
+		return err
+	}
+	rows, err := e.pool.Query(ctx,
+		`SELECT args FROM jobs WHERE kind = 'inspection_device' AND (args->>'run_id')::bigint = $1 ORDER BY id`, runID)
+	if err != nil {
+		return err
+	}
+	args, err := pgx.CollectRows(rows, pgx.RowTo[deviceArgs])
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, a := range args {
+		errs = append(errs, e.mod.inspectOne(ctx, a))
+	}
+	return errors.Join(errs...)
+}
+
 func (e *testEnv) do(method, path string, body any, header map[string]string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	var buf bytes.Buffer
@@ -517,7 +538,7 @@ func TestSchedulerStartsDueTasksOnceAtATime(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT id FROM inspection_runs WHERE task_id = $1`, task.ID).Scan(&runID); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.mod.execute(ctx, runID); err != nil {
+	if err := e.run(ctx, runID); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.detail(runID); got.Run.Status != StatusDone || got.Run.Counts.Pass != 1 {
@@ -528,7 +549,7 @@ func TestSchedulerStartsDueTasksOnceAtATime(t *testing.T) {
 	}
 
 	// Executing a run that is already done changes nothing.
-	if err := e.mod.execute(ctx, runID); err != nil {
+	if err := e.run(ctx, runID); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -542,7 +563,7 @@ func TestFailedResultBecomesOneIncident(t *testing.T) {
 	runOnce := func() RunDetail {
 		var run Run
 		e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
-		if err := e.mod.execute(ctx, run.ID); err != nil {
+		if err := e.run(ctx, run.ID); err != nil {
 			t.Fatal(err)
 		}
 		return e.detail(run.ID)
@@ -599,12 +620,16 @@ func TestFailedResultBecomesOneIncident(t *testing.T) {
 
 func TestOneDevicesFailureKeepsTheOthersResults(t *testing.T) {
 	// A NUL byte in the name makes the database refuse that device's rows.
-	e := newEnv(t, device(1, "good", "online"), device(2, "bad\x00name", "online"))
+	e := newEnv(t, device(1, "good", "online"), device(2, "bad", "online"))
 	e.devs.setAnswer(func(int64) (any, error) { return edgeAnswer(10), nil })
 	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}, {"id": "memory"}}})
 	var run Run
 	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
-	if err := e.mod.execute(context.Background(), run.ID); err == nil {
+	if err := e.mod.plan(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.devs.list[1].Name = "bad\x00name"
+	if err := e.run(context.Background(), run.ID); err == nil {
 		t.Fatal("a device whose results could not be stored must fail the run")
 	}
 	d := e.detail(run.ID)
@@ -619,7 +644,7 @@ func TestClockSkewIsMeasuredByACallOfItsOwn(t *testing.T) {
 	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}, {"id": "time"}, {"id": "memory"}}})
 	var run Run
 	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
-	if err := e.mod.execute(context.Background(), run.ID); err != nil {
+	if err := e.run(context.Background(), run.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := fmt.Sprint(e.devs.asked); got != "[[time] [disk memory]]" {
@@ -661,5 +686,44 @@ func TestTickDeletesOldFinishedRunsInBatches(t *testing.T) {
 	var results int
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM inspection_results`).Scan(&results); err != nil || results != 0 {
 		t.Fatalf("results of deleted runs remain: %d %v", results, err)
+	}
+}
+
+// Every device is its own job, so a run that takes longer than one queue attempt still reaches the
+// last device: here each attempt has room for a few slow devices, not for all of them.
+func TestSlowDevicesEachGetTheirOwnAttempt(t *testing.T) {
+	const count, slow, attempt = 12, 40 * time.Millisecond, 250 * time.Millisecond
+	var devs []devices.Device
+	for i := 1; i <= count; i++ {
+		devs = append(devs, device(int64(i), fmt.Sprintf("host-%02d", i), "online"))
+	}
+	e := newEnv(t, devs...)
+	e.devs.setAnswer(func(int64) (any, error) { time.Sleep(slow); return edgeAnswer(10), nil })
+	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}}})
+	var run Run
+	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
+	ctx := context.Background()
+	if err := e.mod.plan(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := e.pool.Query(ctx, `SELECT args FROM jobs WHERE kind = 'inspection_device' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobArgs, err := pgx.CollectRows(rows, pgx.RowTo[deviceArgs])
+	if err != nil || len(jobArgs) != count {
+		t.Fatalf("%d device jobs, err %v", len(jobArgs), err)
+	}
+	for _, a := range jobArgs {
+		attemptCtx, cancel := context.WithTimeout(ctx, attempt)
+		err := e.mod.inspectOne(attemptCtx, a)
+		cancel()
+		if err != nil {
+			t.Fatalf("device %d: %v", a.DeviceID, err)
+		}
+	}
+	d := e.detail(run.ID)
+	if d.Run.Status != StatusDone || d.Run.Counts.Pass != count || len(d.Results) != count || d.Results[count-1].DeviceName != "host-12" {
+		t.Fatalf("run %+v with %d results", d.Run, len(d.Results))
 	}
 }

@@ -132,7 +132,7 @@ func cached[T any](ctx context.Context, c *cache, key cacheKey, fetch func(ctx c
 	return e.value.(listing[T]), nil
 }
 
-// minChunk is the smallest page fetchAll asks for after an answer was too large for the tunnel.
+// minChunk is the smallest page fetchAll asks for after an answer exceeded the body limit.
 const minChunk = 10
 
 // fetchAll pages through one list, starting with listChunk objects per request
@@ -140,7 +140,7 @@ const minChunk = 10
 // request through c.do. page lists one chunk, already converted to the cached item type, and
 // returns the items and the continue token.
 //
-//   - An answer too large for the Edge tunnel (Reason too_large) is asked again with half the
+//   - An answer exceeding the body limit (Reason too_large) is asked again with half the
 //     limit, down to minChunk; the smaller limit is kept for the pages that follow.
 //   - An expired continue token (apierrors.IsResourceExpired) restarts the list once.
 //

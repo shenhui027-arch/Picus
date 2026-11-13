@@ -139,6 +139,8 @@
     "cores": "核",
     "memory": "内存 {{value}}",
     "unreadable": "读不到",
+    "partial": "只读到一部分",
+    "partialList": "对象超过单次读取上限，这里只是一部分",
     "workloadHealth": "工作负载健康",
     "unhealthy": "不健康的工作负载",
     "noUnhealthy": "所有工作负载都健康",

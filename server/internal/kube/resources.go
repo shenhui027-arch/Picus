@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -375,7 +376,7 @@ func (m *Module) listKind(ctx context.Context, c *clusterClient, kind, namespace
 // resource that cannot be listed (forbidden, resource_unsupported, or any other Reason) leaves its
 // section nil and is named in Missing; when every resource failed and some failure is a connection
 // problem (not forbidden or resource_unsupported), the route answers kube.unavailable instead of
-// an empty overview. Version comes from the cluster's last test.
+// an empty overview. Truncated names lists cut at maxObjects. Version comes from the cluster's last test.
 func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx, cancel, c, ok := m.begin(w, r)
 	if !ok {
@@ -421,6 +422,18 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		Unhealthy: []Workload{}, Restarting: []Pod{}, Warnings: []Event{}}
 	var oldest time.Time
 	miss := func(resource string, err error) { ov.Missing[resource] = *reasonOf(err, resource) }
+	for resource, truncated := range map[string]bool{
+		resNodes:       nodes.err == nil && nodes.l.truncated,
+		resNamespaces:  namespaces.err == nil && namespaces.l.truncated,
+		resPods:        pods.err == nil && pods.l.truncated,
+		resReplicaSets: rs.err == nil && rs.l.truncated,
+		resJobs:        jobs.err == nil && jobs.l.truncated,
+		resEvents:      events.err == nil && events.l.truncated,
+	} {
+		if truncated {
+			ov.Truncated = append(ov.Truncated, resource)
+		}
+	}
 
 	if nodes.err != nil {
 		miss(resNodes, nodes.err)
@@ -502,6 +515,9 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			continue
 		}
 		oldest = older(oldest, k.l.at)
+		if k.l.truncated {
+			ov.Truncated = append(ov.Truncated, kindResource[kind])
+		}
 		tally := &Tally{Total: len(k.l.items)}
 		for j := range k.l.items {
 			wl := k.l.items[j].view
@@ -542,6 +558,8 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		oldest = time.Now()
 	}
 	ov.FetchedAt = oldest
+	sort.Strings(ov.Truncated)
+	ov.Truncated = slices.Compact(ov.Truncated)
 	httpapi.WriteJSON(w, http.StatusOK, ov)
 }
 
