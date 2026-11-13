@@ -1,0 +1,166 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '../../lib/api';
+import type { ComponentStatus, User } from '../../lib/session';
+
+export type Role = User['role'];
+export const roles: Role[] = ['viewer', 'operator', 'admin'];
+
+interface List<T> {
+  items: T[];
+  total: number;
+}
+
+// ---- Users ---------------------------------------------------------------------------------
+
+export interface UserRow extends User {
+  disabled: boolean;
+  created_at: string;
+  /** Sessions of this user that have not expired. */
+  sessions: number;
+}
+
+export interface UserPatch {
+  display_name?: string;
+  role?: Role;
+  disabled?: boolean;
+}
+
+const usersKey = ['users'];
+
+export function useUsers() {
+  return useQuery({ queryKey: usersKey, queryFn: () => api<List<UserRow>>('/users'), retry: false });
+}
+
+/** Puts the row the server answered with into the cached list at once, so the table changes in place rather than reloading. */
+function useUsersMutation<Input, Output>(request: (input: Input) => Promise<Output>, apply?: (items: UserRow[], output: Output, input: Input) => UserRow[]) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: (output, input) => {
+      if (apply) client.setQueryData<List<UserRow>>(usersKey, data => (data ? { items: apply(data.items, output, input), total: data.total } : data));
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: usersKey }),
+  });
+}
+
+const replace = (items: UserRow[], row: UserRow) => items.map(item => (item.id === row.id ? row : item));
+
+export const useCreateUser = () =>
+  useUsersMutation((input: { username: string; display_name: string; role: Role; password: string }) => api<UserRow>('/users', { method: 'POST', body: input }), (items, row) => [...items, row]);
+
+export const useUpdateUser = () =>
+  useUsersMutation(({ id, ...patch }: UserPatch & { id: number }) => api<UserRow>(`/users/${id}`, { method: 'PATCH', body: patch }), replace);
+
+/** Every session of the user ends; the next sign-in asks for a new password. */
+export const useResetPassword = () =>
+  useUsersMutation(
+    ({ id, password }: { id: number; password: string }) => api<void>(`/users/${id}/password`, { method: 'POST', body: { password } }),
+    (items, _, { id }) => items.map(item => (item.id === id ? { ...item, initial_password: true, sessions: 0 } : item)),
+  );
+
+export const useDeleteUser = () => useUsersMutation((id: number) => api<void>(`/users/${id}`, { method: 'DELETE' }), (items, _, id) => items.filter(item => item.id !== id));
+
+// ---- Audit log -----------------------------------------------------------------------------
+
+export interface AuditRow {
+  id: number;
+  at: string;
+  actor: string;
+  action: string;
+  target: string;
+  /** The address the request came from, host only. */
+  source: string;
+  detail: Record<string, unknown>;
+}
+
+export type AuditRange = '1h' | '24h' | '7d' | '30d' | 'all';
+export const auditRanges: AuditRange[] = ['1h', '24h', '7d', '30d', 'all'];
+const rangeMs: Record<Exclude<AuditRange, 'all'>, number> = { '1h': 3_600_000, '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000 };
+
+export const auditPageSize = 50;
+
+export interface AuditFilter {
+  /** Prefixes. */
+  actor: string;
+  action: string;
+  range: AuditRange;
+  page: number;
+}
+
+export function useAuditLog(filter: AuditFilter) {
+  return useQuery({
+    queryKey: ['audit', filter],
+    queryFn: () => {
+      const query = new URLSearchParams({ limit: String(auditPageSize), offset: String((filter.page - 1) * auditPageSize) });
+      if (filter.actor) query.set('actor', filter.actor);
+      if (filter.action) query.set('action', filter.action);
+      // The window is measured when the page is fetched, so a refetch moves with the clock.
+      if (filter.range !== 'all') query.set('from', new Date(Date.now() - rangeMs[filter.range]).toISOString());
+      return api<List<AuditRow>>(`/audit?${query}`);
+    },
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+// ---- Data sources --------------------------------------------------------------------------
+
+export type SourceKind = 'prometheus' | 'loki' | 'tempo' | 'alertmanager' | 'grafana';
+export type AuthType = 'none' | 'basic' | 'bearer';
+export const authTypes: AuthType[] = ['none', 'basic', 'bearer'];
+
+export interface Source {
+  kind: SourceKind;
+  /** Display name, also the component's name in /system/components. */
+  name: string;
+  url: string;
+  /** Only Grafana: the address a browser can reach. */
+  public_url: string;
+  auth_type: AuthType;
+  username: string;
+  has_secret: boolean;
+  /** `default` comes from the deployment's environment; `saved` was set here. */
+  origin: 'default' | 'saved';
+  updated_at: string | null;
+  updated_by: string;
+}
+
+export interface Draft {
+  url: string;
+  public_url: string;
+  auth_type: AuthType;
+  username: string;
+  /** Empty keeps the saved secret (when the auth type is unchanged). */
+  secret: string;
+}
+
+const sourcesKey = ['datasources'];
+
+export function useSources() {
+  return useQuery({ queryKey: sourcesKey, queryFn: () => api<List<Source>>('/datasources'), retry: false });
+}
+
+/** Saving or resetting changes where every module reads from: the list, the live status and the telemetry config follow. */
+function useSourceMutation<Input>(request: (input: Input) => Promise<Source>) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: request,
+    onSuccess: saved => client.setQueryData<List<Source>>(sourcesKey, data => (data ? { ...data, items: data.items.map(item => (item.kind === saved.kind ? saved : item)) } : data)),
+    onSettled: () => Promise.all([
+      client.invalidateQueries({ queryKey: sourcesKey }),
+      client.invalidateQueries({ queryKey: ['system-components'] }),
+      client.invalidateQueries({ queryKey: ['telemetry', 'config'] }),
+    ]),
+  });
+}
+
+export const useSaveSource = () => useSourceMutation(({ kind, ...draft }: Draft & { kind: SourceKind }) => api<Source>(`/datasources/${kind}`, { method: 'PUT', body: draft }));
+
+export const useResetSource = () => useSourceMutation((kind: SourceKind) => api<Source>(`/datasources/${kind}`, { method: 'DELETE' }));
+
+/** Tries a draft without saving it. */
+export const useTestSource = () =>
+  useMutation({ mutationFn: ({ kind, ...draft }: Draft & { kind: SourceKind }) => api<ComponentStatus>(`/datasources/${kind}/test`, { method: 'POST', body: draft }) });
+
+/** The draft that tests a saved source exactly as it is. */
+export const savedDraft = (source: Source): Draft => ({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '' });

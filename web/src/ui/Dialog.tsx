@@ -2,7 +2,9 @@ import * as Primitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from './Button';
 import { cx } from './cx';
+import { Spinner } from './Spinner';
 
 export const Dialog = Primitive.Root;
 export const DialogTrigger = Primitive.Trigger;
@@ -40,4 +42,34 @@ export function DialogContent({ title, description, size = 'md', children, ...pr
 
 export function DialogFooter({ children }: { children: ReactNode }) {
   return <div className="mt-1 flex justify-end gap-2">{children}</div>;
+}
+
+/**
+ * A yes/no before something that cannot be taken back: the consequence is the description. The
+ * confirm button is `danger` unless `tone="primary"` (a reversible but noticeable change).
+ */
+export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, tone = 'danger', onConfirm }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  children?: ReactNode;
+  confirm: string;
+  pending?: boolean;
+  tone?: 'danger' | 'primary';
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation('ui');
+  return (
+    <Primitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="sm" title={title} description={children}>
+        <DialogFooter>
+          <Button autoFocus onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
+          <Button variant={tone} disabled={pending} onClick={onConfirm}>
+            {pending && <Spinner />}
+            {confirm}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Primitive.Root>
+  );
 }

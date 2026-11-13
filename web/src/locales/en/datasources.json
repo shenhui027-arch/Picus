@@ -1,0 +1,70 @@
+{
+  "title": "Data sources",
+  "loading": "Loading data sources",
+  "failed": "Couldn't load data sources",
+  "retry": "Retry",
+  "columns": {
+    "name": "Name",
+    "url": "URL",
+    "auth": "Auth",
+    "status": "Status",
+    "actions": "Actions"
+  },
+  "notConfigured": "Not configured",
+  "origin": {
+    "default": "Default",
+    "saved": "Modified",
+    "defaultTip": "The configuration from deployment",
+    "savedBy": "Changed by {{who}}, {{when}}"
+  },
+  "auth": {
+    "none": "None",
+    "basic": "Basic",
+    "bearer": "Bearer token"
+  },
+  "status": {
+    "ok": "OK",
+    "down": "No response",
+    "not_configured": "Not configured",
+    "ms": "{{ms}} ms"
+  },
+  "edit": "Edit",
+  "test": {
+    "run": "Test connection",
+    "needsUrl": "Set a URL to test",
+    "draft": "Test connection",
+    "running": "Testing",
+    "ok": "{{name}} is reachable",
+    "failed": "Couldn't reach {{name}}"
+  },
+  "drawer": {
+    "title": "{{name}}"
+  },
+  "form": {
+    "url": "URL",
+    "publicUrl": "Browser URL",
+    "publicUrlTip": "The address users' browsers open Grafana at; leave empty to hide links to Grafana",
+    "auth": "Authentication",
+    "username": "Username",
+    "password": "Password",
+    "token": "Token",
+    "secretKept": "Saved; leave empty to keep",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "saved": "{{name}} saved and in effect",
+  "reset": {
+    "action": "Restore default",
+    "title": "Restore {{name}} to its default?",
+    "body": "The URL and credentials saved here are deleted and the address from deployment takes over, right away.",
+    "confirm": "Restore default",
+    "done": "{{name}} restored to default"
+  },
+  "errors": {
+    "unknown_kind": "No such data source",
+    "invalid_url": "Invalid URL: use http or https, without a user name, query or fragment",
+    "invalid_auth": "Invalid authentication type",
+    "username_required": "Enter a username",
+    "secret_required": "Enter a password or token"
+  }
+}

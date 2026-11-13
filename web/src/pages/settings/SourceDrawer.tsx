@@ -1,0 +1,154 @@
+import { CheckCircle2, RotateCcw, XCircle } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
+import { formatRecent } from '../../lib/format';
+import { useSystemInfo } from '../../lib/session';
+import {
+  Badge, Button, ConfirmDialog, Drawer, Field, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, toast, useKept,
+} from '../../ui';
+import { authTypes, useResetSource, useSaveSource, useTestSource, type AuthType, type Draft, type Source } from './api';
+import { FormError, probeText, useOpenCount } from './parts';
+
+/** Editing one data source in a side drawer; `source` null closes it. */
+export function SourceDrawer({ source, onClose }: { source: Source | null; onClose: () => void }) {
+  const { t } = useTranslation('datasources');
+  const system = useSystemInfo();
+  const kept = useKept(source);
+  const reset = useResetSource();
+  const [confirming, setConfirming] = useState(false);
+  const opened = useOpenCount(!!source);
+
+  const restore = () =>
+    reset.mutate(kept!.kind, {
+      onSuccess: () => { setConfirming(false); toast({ title: t('reset.done', { name: kept!.name }), tone: 'ok' }); onClose(); },
+      onError: error => toast({ title: error.message, tone: 'bad' }),
+    });
+
+  return (
+    <Drawer
+      open={!!source}
+      onClose={onClose}
+      width="w-[min(500px,100vw)]"
+      title={kept ? t('drawer.title', { name: kept.name }) : ''}
+      meta={kept && (
+        <span className="flex items-center gap-2 text-xs text-dim">
+          <Badge tone={kept.origin === 'saved' ? 'accent' : 'neutral'}>{t(`origin.${kept.origin}`)}</Badge>
+          {kept.origin === 'saved' && kept.updated_at && t('origin.savedBy', { who: kept.updated_by || '—', when: formatRecent(kept.updated_at, system.data?.site.timezone) })}
+        </span>
+      )}
+      actions={kept?.origin === 'saved' && (
+        <IconButton label={t('reset.action')} onClick={() => setConfirming(true)} className="size-8 rounded-lg"><RotateCcw size={15} aria-hidden /></IconButton>
+      )}
+    >
+      {kept && <SourceForm key={`${kept.kind}-${opened}`} source={kept} onDone={onClose} />}
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={t('reset.title', { name: kept?.name ?? '' })}
+        confirm={t('reset.confirm')}
+        pending={reset.isPending}
+        onConfirm={restore}
+      >
+        {t('reset.body')}
+      </ConfirmDialog>
+    </Drawer>
+  );
+}
+
+/** Which field an error code belongs to; the rest go under the form. */
+const fieldOf: Record<string, keyof Draft> = {
+  'datasources.invalid_url': 'url',
+  'datasources.username_required': 'username',
+  'datasources.secret_required': 'secret',
+};
+
+function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) {
+  const { t } = useTranslation(['datasources', 'home']);
+  const save = useSaveSource();
+  const test = useTestSource();
+  const [draft, setDraft] = useState<Draft>({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '' });
+  // The saved secret is kept only while the kind of sign-in stays the same.
+  const keepsSecret = source.has_secret && draft.auth_type === source.auth_type;
+
+  const change = (patch: Partial<Draft>) => {
+    setDraft(current => ({ ...current, ...patch }));
+    test.reset();
+    save.reset();
+  };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    save.mutate({ kind: source.kind, ...trimmed(draft) }, {
+      onSuccess: saved => { toast({ title: t('saved', { name: saved.name }), tone: 'ok' }); onDone(); },
+    });
+  };
+
+  const error = save.error ?? test.error;
+  const errorField = error instanceof ApiError && error.code ? fieldOf[error.code] : undefined;
+  const fieldError = (field: keyof Draft) => (errorField === field ? error?.message : undefined);
+
+  return (
+    <form onSubmit={submit} autoComplete="off" className="flex h-full flex-col">
+      <div className="flex flex-1 flex-col gap-4 px-5 py-4">
+        <Field label={t('form.url')} error={fieldError('url')}>
+          {control => (
+            <Input {...control} data-autofocus value={draft.url} onChange={e => change({ url: e.target.value })} placeholder="http://host:port" spellCheck={false} className="font-mono" />
+          )}
+        </Field>
+        {source.kind === 'grafana' && (
+          <Field label={<span className="inline-flex items-center gap-1">{t('form.publicUrl')}<InfoTip side="right">{t('form.publicUrlTip')}</InfoTip></span>}>
+            {control => <Input {...control} value={draft.public_url} onChange={e => change({ public_url: e.target.value })} placeholder="https://grafana.example.com" spellCheck={false} className="font-mono" />}
+          </Field>
+        )}
+        <Field label={t('form.auth')}>
+          {control => (
+            <Select value={draft.auth_type} onValueChange={value => change({ auth_type: value as AuthType, secret: '' })}>
+              <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+              <SelectContent>{authTypes.map(type => <SelectItem key={type} value={type}>{t(`auth.${type}`)}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+        </Field>
+        {draft.auth_type !== 'none' && (
+          <div key={draft.auth_type} className="ui-reveal flex flex-col gap-4 rounded-lg border border-panel-2 bg-bg/40 p-3">
+            {draft.auth_type === 'basic' && (
+              <Field label={t('form.username')} error={fieldError('username')}>
+                {control => <Input {...control} value={draft.username} onChange={e => change({ username: e.target.value })} autoComplete="off" spellCheck={false} />}
+              </Field>
+            )}
+            <Field label={draft.auth_type === 'basic' ? t('form.password') : t('form.token')} error={fieldError('secret')}>
+              {control => (
+                <Input
+                  {...control} type="password" autoComplete="new-password" value={draft.secret} onChange={e => change({ secret: e.target.value })}
+                  placeholder={keepsSecret ? t('form.secretKept') : ''} spellCheck={false} className="font-mono"
+                />
+              )}
+            </Field>
+          </div>
+        )}
+        <div className="min-h-5" role="status">
+          {test.data && (
+            <p key={test.submittedAt} className={`ui-reveal flex items-start gap-1.5 text-[13px] leading-5 ${test.data.status === 'ok' ? 'text-ok' : 'text-bad-text'}`}>
+              {test.data.status === 'ok' ? <CheckCircle2 size={15} aria-hidden className="mt-0.5 shrink-0" /> : <XCircle size={15} aria-hidden className="mt-0.5 shrink-0 text-bad" />}
+              <span className="break-words">{probeText(t, test.data)}</span>
+            </p>
+          )}
+        </div>
+        <FormError message={errorField ? undefined : error?.message} />
+      </div>
+      <footer className="sticky bottom-0 flex shrink-0 items-center gap-2 border-t border-panel-2 bg-panel px-5 py-3">
+        <Button disabled={test.isPending || !draft.url.trim()} onClick={() => test.mutate({ kind: source.kind, ...trimmed(draft) })}>
+          {test.isPending && <Spinner />}
+          {test.isPending ? t('test.running') : t('test.draft')}
+        </Button>
+        <span className="flex-1" />
+        <Button onClick={onDone}>{t('form.cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={save.isPending}>
+          {save.isPending && <Spinner />}
+          {t('form.save')}
+        </Button>
+      </footer>
+    </form>
+  );
+}
+
+const trimmed = (draft: Draft): Draft => ({ ...draft, url: draft.url.trim(), public_url: draft.public_url.trim(), username: draft.username.trim() });

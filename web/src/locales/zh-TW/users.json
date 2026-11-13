@@ -1,0 +1,98 @@
+{
+  "title": "使用者",
+  "loading": "正在讀取使用者",
+  "failed": "使用者讀取失敗",
+  "retry": "重試",
+  "columns": {
+    "user": "使用者",
+    "role": "角色",
+    "status": "狀態",
+    "created": "建立時間",
+    "actions": "操作"
+  },
+  "you": "你",
+  "more": "更多操作",
+  "selfLocked": "不能修改自己的角色、停用、重置密碼或刪除自己；改自己的密碼請到「帳號」",
+  "roles": {
+    "viewer": {
+      "name": "檢視者"
+    },
+    "operator": {
+      "name": "操作員"
+    },
+    "admin": {
+      "name": "管理員"
+    }
+  },
+  "status": {
+    "active": "啟用",
+    "disabled": "已停用",
+    "initialPassword": "初始密碼",
+    "initialPasswordTip": "還沒改過初始密碼，下次登入時會被要求修改",
+    "sessions": "{{count}} 個登入中的會話"
+  },
+  "menu": {
+    "edit": "編輯",
+    "resetPassword": "重置密碼",
+    "disable": "停用",
+    "enable": "啟用",
+    "delete": "刪除"
+  },
+  "form": {
+    "username": "使用者名稱",
+    "displayName": "顯示名",
+    "role": "角色",
+    "roleTip": "檢視者：只讀。操作員：日常操作，如認領、處理事件。管理員：另可修改平台配置、管理使用者。",
+    "initialPassword": "初始密碼",
+    "newPassword": "新密碼",
+    "cancel": "取消",
+    "save": "儲存"
+  },
+  "password": {
+    "show": "顯示密碼",
+    "hide": "隱藏密碼",
+    "copy": "複製密碼",
+    "copied": "密碼已複製",
+    "copyFailed": "複製失敗，請手動選中複製",
+    "generate": "生成",
+    "generateTip": "生成一個隨機密碼",
+    "title": "重置 {{name}} 的密碼",
+    "body": "該使用者的所有登入會立即失效，下次登入需修改密碼。",
+    "submit": "重置密碼",
+    "done": "已重置 {{name}} 的密碼"
+  },
+  "create": {
+    "action": "新建使用者",
+    "title": "新建使用者",
+    "submit": "建立",
+    "done": "已建立 {{name}}"
+  },
+  "edit": {
+    "title": "編輯 {{name}}",
+    "done": "已儲存 {{name}}"
+  },
+  "disable": {
+    "title": "停用 {{name}}？",
+    "body": "立即退出其所有會話，停用期間不能登入。之後可以重新啟用。",
+    "confirm": "停用",
+    "done": "已停用 {{name}}"
+  },
+  "enable": {
+    "done": "已啟用 {{name}}"
+  },
+  "delete": {
+    "title": "刪除使用者 {{name}}？",
+    "body": "刪除後不能恢復，這個帳號會立即無法登入。",
+    "confirm": "刪除",
+    "done": "已刪除 {{name}}"
+  },
+  "errors": {
+    "not_found": "使用者不存在，可能已被刪除",
+    "username_taken": "使用者名稱已被使用",
+    "invalid_username": "使用者名稱只能用字母、數字和 . _ -，以字母或數字開頭，最長 64 個字元",
+    "invalid_role": "角色不正確",
+    "display_name_too_long": "顯示名最長 64 個字元",
+    "self_forbidden": "不能對自己做這個操作",
+    "last_admin": "至少要保留一個啟用的管理員"
+  }
+}

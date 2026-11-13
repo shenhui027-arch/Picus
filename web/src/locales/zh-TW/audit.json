@@ -1,0 +1,32 @@
+{
+  "title": "審計日誌",
+  "loading": "正在讀取審計日誌",
+  "failed": "審計日誌讀取失敗",
+  "retry": "重試",
+  "empty": "還沒有審計記錄",
+  "emptyFiltered": "沒有符合條件的記錄",
+  "clear": "清除篩選",
+  "filter": {
+    "actor": "操作者",
+    "action": "動作",
+    "range": "時間範圍"
+  },
+  "range": {
+    "1h": "最近 1 小時",
+    "24h": "最近 24 小時",
+    "7d": "最近 7 天",
+    "30d": "最近 30 天",
+    "all": "全部時間"
+  },
+  "columns": {
+    "at": "時間",
+    "actor": "操作者",
+    "action": "動作",
+    "target": "目標",
+    "source": "來源地址"
+  },
+  "detail": "詳情",
+  "errors": {
+    "invalid_time": "時間範圍不合法"
+  }
+}

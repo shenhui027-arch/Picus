@@ -16,6 +16,7 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -29,8 +30,8 @@ const (
 
 // getJSON sends a GET to a store's HTTP API and decodes the JSON answer into out. Loki and Tempo
 // answer errors with a plain-text body, which becomes the statusError text.
-func (m *Module) getJSON(ctx context.Context, base, path string, params url.Values, out any) error {
-	target := base + path
+func (m *Module) getJSON(ctx context.Context, store config.Component, path string, params url.Values, out any) error {
+	target := store.URL + path
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
@@ -39,6 +40,9 @@ func (m *Module) getJSON(ctx context.Context, base, path string, params url.Valu
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	if store.AuthHeader != "" {
+		req.Header.Set("Authorization", store.AuthHeader)
+	}
 	resp, err := m.client.Do(req)
 	if err != nil {
 		return err

@@ -3,6 +3,9 @@
   "categories": "設定分類",
   "sections": {
     "account": "帳號",
+    "datasources": "資料來源",
+    "users": "使用者與許可權",
+    "audit": "審計日誌",
     "about": "關於",
     "investigation": "自動調查",
     "models": "模型",

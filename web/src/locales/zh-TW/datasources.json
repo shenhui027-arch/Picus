@@ -1,0 +1,70 @@
+{
+  "title": "資料來源",
+  "loading": "正在讀取資料來源",
+  "failed": "資料來源讀取失敗",
+  "retry": "重試",
+  "columns": {
+    "name": "名稱",
+    "url": "地址",
+    "auth": "認證",
+    "status": "狀態",
+    "actions": "操作"
+  },
+  "notConfigured": "未配置",
+  "origin": {
+    "default": "預設",
+    "saved": "已修改",
+    "defaultTip": "部署時的預設配置",
+    "savedBy": "{{who}} 修改於 {{when}}"
+  },
+  "auth": {
+    "none": "無",
+    "basic": "Basic",
+    "bearer": "Bearer 令牌"
+  },
+  "status": {
+    "ok": "正常",
+    "down": "無響應",
+    "not_configured": "未配置",
+    "ms": "{{ms}} 毫秒"
+  },
+  "edit": "編輯",
+  "test": {
+    "run": "測試連線",
+    "needsUrl": "先配置地址再測試",
+    "draft": "測試連線",
+    "running": "正在測試",
+    "ok": "{{name}} 連線正常",
+    "failed": "{{name}} 連線失敗"
+  },
+  "drawer": {
+    "title": "{{name}}"
+  },
+  "form": {
+    "url": "地址",
+    "publicUrl": "瀏覽器訪問地址",
+    "publicUrlTip": "使用者在瀏覽器裡開啟 Grafana 用的地址；留空則不顯示跳轉到 Grafana 的連結",
+    "auth": "認證方式",
+    "username": "使用者名稱",
+    "password": "密碼",
+    "token": "令牌",
+    "secretKept": "已儲存，留空則不改",
+    "cancel": "取消",
+    "save": "儲存"
+  },
+  "saved": "{{name}} 已儲存，立即生效",
+  "reset": {
+    "action": "恢復預設",
+    "title": "把 {{name}} 恢復為預設配置？",
+    "body": "這裡儲存的地址和憑據會被刪除，回到部署時的預設地址，立即生效。",
+    "confirm": "恢復預設",
+    "done": "{{name}} 已恢復預設"
+  },
+  "errors": {
+    "unknown_kind": "沒有這種資料來源",
+    "invalid_url": "地址不合法：只能是 http 或 https，不能帶使用者名稱、查詢引數或錨點",
+    "invalid_auth": "認證方式不正確",
+    "username_required": "請填寫使用者名稱",
+    "secret_required": "請填寫密碼或令牌"
+  }
+}

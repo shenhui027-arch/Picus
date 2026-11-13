@@ -25,45 +25,54 @@ type ComponentStatus struct {
 
 const componentTimeout = 2 * time.Second
 
+// ComponentSource is implemented by a module that owns the list of components to probe, such as the
+// data source settings; without one the list comes from the environment configuration.
+type ComponentSource interface {
+	Components() []config.Component
+}
+
 // componentStatuses probes the database and every configured component at the same time.
 // A component that does not answer within the timeout is reported as down, never as healthy.
 func (s *Server) componentStatuses(ctx context.Context) []ComponentStatus {
-	statuses := make([]ComponentStatus, len(s.cfg.Components)+1)
+	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
+	defer cancel()
+	components := s.componentList()
+	statuses := make([]ComponentStatus, len(components)+1)
 	var wait sync.WaitGroup
 	wait.Add(len(statuses))
 
 	go func() {
 		defer wait.Done()
 		status := ComponentStatus{Name: "PostgreSQL", Role: "业务数据", Status: "ok", Detail: "连接正常", Code: "connected"}
-		pingCtx, cancel := context.WithTimeout(ctx, componentTimeout)
-		defer cancel()
-		if err := s.pingDatabase(pingCtx); err != nil {
+		if err := s.pingDatabase(ctx); err != nil {
 			status.Status, status.Detail, status.Code = "down", "连不上数据库", "unreachable"
 		}
 		statuses[0] = status
 	}()
-	for i, component := range s.cfg.Components {
+	for i, component := range components {
 		go func(i int, component config.Component) {
 			defer wait.Done()
-			statuses[i+1] = probe(ctx, s.probeClient, component)
+			statuses[i+1] = Probe(ctx, s.probeClient, component)
 		}(i, component)
 	}
 	wait.Wait()
 	return statuses
 }
 
-func probe(ctx context.Context, client *http.Client, component config.Component) ComponentStatus {
+// Probe asks one component whether it is ready. The caller's ctx sets how long to wait.
+func Probe(ctx context.Context, client *http.Client, component config.Component) ComponentStatus {
 	status := ComponentStatus{Name: component.Name, Role: component.Role}
 	if component.URL == "" {
 		status.Status, status.Detail, status.Code = "not_configured", "没有配置地址", "not_configured"
 		return status
 	}
-	ctx, cancel := context.WithTimeout(ctx, componentTimeout)
-	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, component.URL+component.ReadyPath, nil)
 	if err != nil {
 		status.Status, status.Detail, status.Code = "down", "地址不合法", "bad_url"
 		return status
+	}
+	if component.AuthHeader != "" {
+		request.Header.Set("Authorization", component.AuthHeader)
 	}
 	started := time.Now()
 	response, err := client.Do(request)

@@ -43,6 +43,26 @@ type Component struct {
 	Role      string
 	URL       string // empty when not configured
 	ReadyPath string
+	// PublicURL is the address the browser can reach; only Grafana has one.
+	PublicURL string
+	// AuthHeader is the Authorization header value sent to the component; empty sends none.
+	// Environment settings never carry one, administrators add it in the console.
+	AuthHeader string
+}
+
+// Component returns the named component with its address cleaned of a trailing slash.
+// An unknown name gives the zero value.
+func (c Config) Component(name string) Component {
+	for _, component := range c.Components {
+		if component.Name == name {
+			component.URL = strings.TrimRight(component.URL, "/")
+			if name == "Grafana" {
+				component.PublicURL = c.GrafanaPublicURL
+			}
+			return component
+		}
+	}
+	return Component{}
 }
 
 // ComponentURL returns the configured address of the named component without a trailing slash,

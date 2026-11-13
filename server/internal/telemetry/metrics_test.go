@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"picus/internal/config"
 )
 
 // fakePrometheus answers every query with the given JSON body and records the last query.
@@ -162,7 +164,9 @@ func TestUnavailableStoresAreReportedNotHidden(t *testing.T) {
 
 func TestPanelsAndConfig(t *testing.T) {
 	m := newModule("", "", "")
-	m.cfg.GrafanaPublicURL = "http://127.0.0.1:5321"
+	m.source = func(name string) config.Component {
+		return config.Component{Name: name, PublicURL: "http://127.0.0.1:5321"}
+	}
 	if got := decode(t, call(m.config, "/"))["grafana_url"]; got != "http://127.0.0.1:5321" {
 		t.Errorf("grafana_url = %v", got)
 	}

@@ -1,9 +1,8 @@
 import { AlertCircle, Brain, Check, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Switch, toast } from '../../ui';
+import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Monogram, Spinner, Switch, toast } from '../../ui';
 import { discoverError, formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Model, type Preset } from './api';
-import { ProviderMark, Spinner } from './parts';
 
 /**
  * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
@@ -68,7 +67,7 @@ function AddProviderForm({ onCancel, onCreated }: { onCancel: () => void; onCrea
                   onClick={() => choose(p)}
                   className={`motion-fast flex h-10 min-w-0 items-center ${i === all.length - 1 && all.length % 4 === 3 ? 'sm:col-span-2' : ''} gap-2 rounded-lg border px-2.5 text-left text-[13px] transition-[background-color,border-color,transform] active:scale-[0.98] ${selected ? 'border-accent-fg bg-accent-soft text-fg' : 'border-line-strong bg-bg text-muted hover:border-dim hover:text-fg'}`}
                 >
-                  <ProviderMark name={presetName(p)} size="sm" />
+                  <Monogram name={presetName(p)} size="sm" />
                   <span className="truncate">{presetName(p)}</span>
                 </button>
               );

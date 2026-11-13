@@ -6,7 +6,7 @@
     "previous": "上一页",
     "next": "下一页"
   },
-  "dialog": { "close": "关闭" },
+  "dialog": { "close": "关闭", "cancel": "取消" },
   "toast": { "close": "关闭通知", "label": "通知（{hotkey}）" },
   "select": { "placeholder": "请选择" }
 }

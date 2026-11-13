@@ -1,0 +1,259 @@
+package auth
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"golang.org/x/crypto/bcrypt"
+)
+
+var (
+	ErrUserNotFound  = errors.New("user not found")
+	ErrUsernameTaken = errors.New("username is taken")
+	// ErrSelfForbidden means an administrator tried to change their own role or state, or reset their own password here.
+	ErrSelfForbidden = errors.New("not allowed on your own account")
+	// ErrLastAdmin means the change would leave no enabled administrator.
+	ErrLastAdmin = errors.New("the last enabled administrator cannot be changed this way")
+)
+
+// UserRow is a user as the user management page lists it.
+type UserRow struct {
+	User
+	Disabled  bool      `json:"disabled"`
+	CreatedAt time.Time `json:"created_at"`
+	// Sessions counts the sessions that have not expired.
+	Sessions int `json:"sessions"`
+}
+
+// UserChange holds only the fields to change.
+type UserChange struct {
+	DisplayName *string
+	Role        *string
+	Disabled    *bool
+}
+
+const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.disabled, u.created_at,
+	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now())
+	FROM users u`
+
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func userRowByID(ctx context.Context, db rowQuerier, id int64) (UserRow, error) {
+	var u UserRow
+	err := db.QueryRow(ctx, userRowSelect+` WHERE u.id = $1`, id).
+		Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.Disabled, &u.CreatedAt, &u.Sessions)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserRow{}, ErrUserNotFound
+	}
+	return u, err
+}
+
+// Users lists every account, oldest first.
+func (s *Service) Users(ctx context.Context) ([]UserRow, error) {
+	rows, err := s.pool.Query(ctx, userRowSelect+` ORDER BY u.id`)
+	if err != nil {
+		return nil, fmt.Errorf("list users: %w", err)
+	}
+	defer rows.Close()
+	users := []UserRow{}
+	for rows.Next() {
+		var u UserRow
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Role, &u.InitialPassword, &u.Disabled, &u.CreatedAt, &u.Sessions); err != nil {
+			return nil, err
+		}
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
+// CreateUser adds an account that must change its password at first login. The caller has checked the formats.
+func (s *Service) CreateUser(ctx context.Context, actor User, username, displayName, role, password string) (UserRow, error) {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return UserRow{}, fmt.Errorf("hash password: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return UserRow{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var id int64
+	err = tx.QueryRow(ctx,
+		`INSERT INTO users (username, display_name, password_hash, role, initial_password) VALUES ($1, $2, $3, $4, TRUE) RETURNING id`,
+		username, displayName, string(hash), role).Scan(&id)
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return UserRow{}, ErrUsernameTaken
+	}
+	if err != nil {
+		return UserRow{}, fmt.Errorf("insert user: %w", err)
+	}
+	if err := AuditDetailIn(ctx, tx, actor.Username, "user.create", username, map[string]any{"role": role}); err != nil {
+		return UserRow{}, fmt.Errorf("audit: %w", err)
+	}
+	row, err := userRowByID(ctx, tx, id)
+	if err != nil {
+		return UserRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+// lockTarget locks the enabled administrators (in id order, so concurrent changes cannot deadlock)
+// and then the user being changed. It returns that user and how many enabled administrators
+// are left besides it.
+func lockTarget(ctx context.Context, tx pgx.Tx, id int64) (target UserRow, otherAdmins int, err error) {
+	rows, err := tx.Query(ctx, `SELECT id FROM users WHERE role = 'admin' AND NOT disabled ORDER BY id FOR UPDATE`)
+	if err != nil {
+		return UserRow{}, 0, fmt.Errorf("lock administrators: %w", err)
+	}
+	for rows.Next() {
+		var adminID int64
+		if err := rows.Scan(&adminID); err != nil {
+			rows.Close()
+			return UserRow{}, 0, err
+		}
+		if adminID != id {
+			otherAdmins++
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return UserRow{}, 0, err
+	}
+	err = tx.QueryRow(ctx, `SELECT id, username, display_name, role, disabled FROM users WHERE id = $1 FOR UPDATE`, id).
+		Scan(&target.ID, &target.Username, &target.DisplayName, &target.Role, &target.Disabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return UserRow{}, 0, ErrUserNotFound
+	}
+	return target, otherAdmins, err
+}
+
+// UpdateUser applies the given fields. Disabling an account also ends its sessions.
+func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change UserChange) (UserRow, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return UserRow{}, fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	target, otherAdmins, err := lockTarget(ctx, tx, id)
+	if err != nil {
+		return UserRow{}, err
+	}
+	next := target
+	if change.DisplayName != nil {
+		next.DisplayName = *change.DisplayName
+	}
+	if change.Role != nil {
+		next.Role = *change.Role
+	}
+	if change.Disabled != nil {
+		next.Disabled = *change.Disabled
+	}
+	roleChanged, stateChanged := next.Role != target.Role, next.Disabled != target.Disabled
+	if id == actor.ID && (roleChanged || stateChanged) {
+		return UserRow{}, ErrSelfForbidden
+	}
+	wasActiveAdmin := target.Role == "admin" && !target.Disabled
+	if wasActiveAdmin && (next.Role != "admin" || next.Disabled) && otherAdmins == 0 {
+		return UserRow{}, ErrLastAdmin
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET display_name = $2, role = $3, disabled = $4 WHERE id = $1`,
+		id, next.DisplayName, next.Role, next.Disabled); err != nil {
+		return UserRow{}, fmt.Errorf("update user: %w", err)
+	}
+	if next.Disabled && stateChanged {
+		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+			return UserRow{}, fmt.Errorf("end sessions: %w", err)
+		}
+	}
+	if next.DisplayName != target.DisplayName {
+		if err := AuditDetailIn(ctx, tx, actor.Username, "user.update", target.Username, nil); err != nil {
+			return UserRow{}, fmt.Errorf("audit: %w", err)
+		}
+	}
+	if roleChanged {
+		if err := AuditDetailIn(ctx, tx, actor.Username, "user.role", target.Username, map[string]any{"from": target.Role, "to": next.Role}); err != nil {
+			return UserRow{}, fmt.Errorf("audit: %w", err)
+		}
+	}
+	if stateChanged {
+		action := "user.enable"
+		if next.Disabled {
+			action = "user.disable"
+		}
+		if err := AuditDetailIn(ctx, tx, actor.Username, action, target.Username, nil); err != nil {
+			return UserRow{}, fmt.Errorf("audit: %w", err)
+		}
+	}
+	row, err := userRowByID(ctx, tx, id)
+	if err != nil {
+		return UserRow{}, err
+	}
+	return row, tx.Commit(ctx)
+}
+
+// ResetPassword sets a new password the user must change at next login, and ends all their sessions.
+func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, password string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var username string
+	err = tx.QueryRow(ctx, `SELECT username FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&username)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrUserNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock user: %w", err)
+	}
+	if id == actor.ID {
+		return ErrSelfForbidden
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2, initial_password = TRUE WHERE id = $1`, id, string(hash)); err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
+		return fmt.Errorf("end sessions: %w", err)
+	}
+	if err := AuditDetailIn(ctx, tx, actor.Username, "user.password.reset", username, nil); err != nil {
+		return fmt.Errorf("audit: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// DeleteUser removes the account; its sessions go with it.
+func (s *Service) DeleteUser(ctx context.Context, actor User, id int64) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	target, otherAdmins, err := lockTarget(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	if id == actor.ID {
+		return ErrSelfForbidden
+	}
+	if target.Role == "admin" && !target.Disabled && otherAdmins == 0 {
+		return ErrLastAdmin
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
+		return fmt.Errorf("delete user: %w", err)
+	}
+	if err := AuditDetailIn(ctx, tx, actor.Username, "user.delete", target.Username, nil); err != nil {
+		return fmt.Errorf("audit: %w", err)
+	}
+	return tx.Commit(ctx)
+}

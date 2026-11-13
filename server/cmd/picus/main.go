@@ -12,11 +12,13 @@ import (
 	"syscall"
 	"time"
 
+	"picus/internal/accounts"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/datasources"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -85,6 +87,11 @@ func run(log *slog.Logger) error {
 	notifyService.Watch(incidentService)
 	notifyService.CheckCredentials(ctx)
 	telemetryModule := telemetry.New(cfg, log)
+	sources := datasources.New(pool, secretBox, cfg, log)
+	if err := sources.Load(ctx); err != nil {
+		return err
+	}
+	telemetryModule.UseSources(sources)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
@@ -154,6 +161,8 @@ func run(log *slog.Logger) error {
 		mcpModule,
 		investigateModule,
 		topologyModule,
+		sources,
+		accounts.New(authService, log),
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running
