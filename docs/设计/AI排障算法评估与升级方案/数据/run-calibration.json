@@ -1,0 +1,12 @@
+{
+ "说明": "用 tools/fakellm（剧本 picus-fake）在 picus-rca 环境对两个演示事件各跑一次真实的调查，从 agent_runs.context_parts 与 agent_steps 读出的字节数。用来校准每轮固定开销。",
+ "context_parts_bytes": {"tools": 20866, "system": 6710, "history": 1297, "tool_results": 7842},
+ "fixed_per_turn_bytes": 27576,
+ "fixed_per_turn_tokens_at_3_bytes": 9192,
+ "steps": [
+  {"tool": "get_service_overview", "args": "service=order-api, lookback 30m", "result_bytes": 565},
+  {"tool": "query_promql", "args": "单条错误率序列, lookback 30m", "result_bytes": 1836},
+  {"tool": "query_logql", "args": "{service_name=\"order-api\"} | detected_level=\"error\", limit 30", "result_bytes": 5441}
+ ],
+ "report": "fakellm 的结论是「日志中出现最多的报错：POST /api/orders 500 163ms」——它只是规则，不代表模型质量"
+}
