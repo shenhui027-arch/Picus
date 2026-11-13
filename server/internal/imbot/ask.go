@@ -49,11 +49,9 @@ func (m *Module) ask(ctx context.Context, in inMessage, b binding, user auth.Use
 		return
 	}
 	chatKind := "direct"
-	asker := user
 	extra := "本次回答会发送到 IM。回答应简洁，不使用表格，不输出任何 @ 提及。只引用本次查询角色有权查看的数据，工具按该角色过滤。"
 	if in.Group {
 		chatKind = "group"
-		asker.Role = "viewer"
 		extra += "本次按只读角色查询，回答对群内所有人可见。"
 	}
 	// Escaping every opening bracket also prevents a differently-cased closing tag or a new
@@ -63,10 +61,13 @@ func (m *Module) ask(ctx context.Context, in inMessage, b binding, user auth.Use
 		fmt.Sprintf("<im_message platform=\"%s\" chat=\"%s\">%s</im_message>", html.EscapeString(in.Platform), chatKind, body)
 	ctx = auth.WithSource(ctx, "im:"+in.Platform+":"+in.UserID)
 	req := assistant.AskRequest{ConversationID: conversationID, Content: in.Text, Framed: framed, Instructions: extra, Language: lang}
-	result, err := m.deps.Assistant.Ask(ctx, asker, req)
+	if in.Group {
+		req.RoleCap = "viewer"
+	}
+	result, err := m.deps.Assistant.Ask(ctx, user, req)
 	if errors.Is(err, assistant.ErrNotFound) && req.ConversationID != 0 {
 		req.ConversationID = 0
-		result, err = m.deps.Assistant.Ask(ctx, asker, req)
+		result, err = m.deps.Assistant.Ask(ctx, user, req)
 	}
 	if err != nil {
 		key := "ask_failed"

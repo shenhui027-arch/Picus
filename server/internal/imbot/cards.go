@@ -15,6 +15,8 @@ import (
 	"picus/internal/incidents"
 )
 
+const reservationLease = time.Minute
+
 func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, state string, final bool) {
 	c.Title = plain("[" + inc.Severity + "] " + inc.Title)
 	c.Tone = map[string]string{"P1": "red", "P2": "orange", "P3": "yellow", "P4": "blue"}[inc.Severity]
@@ -149,10 +151,17 @@ func insertCard(ctx context.Context, db rowQuerier, item trackedCard) error {
 		item.Kind, item.RefID, item.Platform, item.ChatID, item.IMUserID, item.MessageRef, item.Aux, item.State, item.Final).Scan(&id)
 }
 
-func (m *Module) sendCard(ctx context.Context, conn connector, to target, c card) (string, string, error) {
+func (m *Module) sendCard(ctx context.Context, conn connector, to target, c card, key string) (string, string, error) {
+	if key == "" {
+		var err error
+		key, err = connUUID()
+		if err != nil {
+			return "", "", err
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	ref, aux, err := conn.sendCard(ctx, to, c)
+	ref, aux, err := conn.sendCard(ctx, to, c, key)
 	if err == nil && ref == "" {
 		err = failure(reasonProtocol, "")
 	}
@@ -238,11 +247,11 @@ func (m *Module) deliverIncident(ctx context.Context, conn connector, platform s
 				return errors.New("记录 IM 卡片失败")
 			}
 			return nil
-		} else {
+		} else if !errors.Is(err, errNotUpdatable) {
 			m.logPlatform("update incident card before redelivery", platform, err)
 		}
 	}
-	ref, aux, err = m.sendCard(ctx, conn, to, c)
+	ref, aux, err = m.sendCard(ctx, conn, to, c, "")
 	if err != nil {
 		return err
 	}
@@ -301,6 +310,7 @@ func (m *Module) cleanup(ctx context.Context) {
 	for _, query := range []string{
 		`DELETE FROM imbot_events WHERE seen_at < now() - interval '24 hours'`,
 		`DELETE FROM imbot_bind_codes WHERE expires_at <= now()`,
+		`DELETE FROM imbot_cards WHERE message_ref LIKE 'pending:%' AND tried_at < now() - interval '1 hour'`,
 	} {
 		if _, err := m.pool.Exec(ctx, query); err != nil {
 			m.logUnexpected("clean expired IM records", err)
@@ -354,11 +364,11 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 }
 
 func (m *Module) pushApproval(ctx context.Context, req actions.Request, b boundUser) error {
-	key := fmt.Sprintf("%d:%s:%s", req.ID, b.Platform, b.IMUserID)
+	cooldownKey := fmt.Sprintf("%d:%s:%s", req.ID, b.Platform, b.IMUserID)
 	m.mu.Lock()
-	until := m.cooldowns[key]
+	until := m.cooldowns[cooldownKey]
 	if !until.After(time.Now()) {
-		delete(m.cooldowns, key)
+		delete(m.cooldowns, cooldownKey)
 	}
 	m.mu.Unlock()
 	if until.After(time.Now()) {
@@ -377,8 +387,11 @@ func (m *Module) pushApproval(ctx context.Context, req actions.Request, b boundU
 	placeholder := "pending:" + uuid
 	var id int64
 	err = m.pool.QueryRow(ctx, `INSERT INTO imbot_cards (kind, ref_id, platform, im_user_id, message_ref, state)
-		VALUES ('approval', $1, $2, $3, $4, 'pending') ON CONFLICT DO NOTHING RETURNING id`,
-		req.ID, b.Platform, b.IMUserID, placeholder).Scan(&id)
+		VALUES ('approval', $1, $2, $3, $4, 'pending')
+		ON CONFLICT (ref_id, platform, im_user_id) WHERE kind = 'approval' DO UPDATE SET tried_at = now()
+		WHERE imbot_cards.message_ref LIKE 'pending:%' AND imbot_cards.tried_at < now() - make_interval(secs => $5)
+		RETURNING id, message_ref`,
+		req.ID, b.Platform, b.IMUserID, placeholder, reservationLease.Seconds()).Scan(&id, &placeholder)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -386,23 +399,26 @@ func (m *Module) pushApproval(ctx context.Context, req actions.Request, b boundU
 		return err
 	}
 	c, state, final := m.approvalCard(req, cfg.Language)
-	ref, aux, err := m.sendCard(ctx, conn, target{User: b.IMUserID}, c)
+	key := strings.TrimPrefix(placeholder, "pending:")
+	ref, aux, err := m.sendCard(ctx, conn, target{User: b.IMUserID}, c, key)
 	// The platform call may exhaust ctx; still finish recording or removing its reservation.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
 	defer cancel()
 	if err == nil {
-		// Keep the reservation on a recording failure so an already delivered card is not sent twice.
+		// Keep the key on a recording failure so takeover retries the same delivery.
 		_, err = m.pool.Exec(recordCtx, `UPDATE imbot_cards SET message_ref = $2, aux = $3, state = $4,
 			final = final OR $5, tried_at = now() WHERE id = $1 AND message_ref = $6`, id, ref, aux, state, final, placeholder)
 	} else {
 		m.logPlatform("push approval card", b.Platform, err)
-		if _, cleanupErr := m.pool.Exec(recordCtx, `DELETE FROM imbot_cards WHERE id = $1 AND message_ref = $2`, id, placeholder); cleanupErr != nil {
-			m.logUnexpected("remove failed approval card reservation", cleanupErr)
+		if code, _ := reasonOf(err); code != reasonUnreachable {
+			if _, cleanupErr := m.pool.Exec(recordCtx, `DELETE FROM imbot_cards WHERE id = $1 AND message_ref = $2`, id, placeholder); cleanupErr != nil {
+				m.logUnexpected("remove failed approval card reservation", cleanupErr)
+			}
 		}
 	}
 	if err != nil {
 		m.mu.Lock()
-		m.cooldowns[key] = time.Now().Add(time.Minute)
+		m.cooldowns[cooldownKey] = time.Now().Add(time.Minute)
 		m.mu.Unlock()
 	}
 	return err
@@ -492,9 +508,17 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 	}
 	if state != item.State {
 		if err := m.updateCard(ctx, conn, item.MessageRef, item.Aux, c); err != nil {
+			if errors.Is(err, errNotUpdatable) {
+				ref, aux, err := m.sendCard(ctx, conn, target{Chat: item.ChatID, User: item.IMUserID}, c, "")
+				if err != nil {
+					return m.cardAttemptFailed(ctx, item.ID, err)
+				}
+				_, err = m.pool.Exec(ctx, `UPDATE imbot_cards SET message_ref = $2, aux = $3, state = $4,
+					final = $5, tried_at = now() WHERE id = $1 AND NOT final`, item.ID, ref, aux, state, final)
+				return err
+			}
 			m.logPlatform("synchronize IM card", item.Platform, err)
-			// A platform that refuses the update (the message is gone, a one-time code is spent)
-			// will refuse it again: the card stays as it is. Anything else is tried again.
+			// A platform rejection is final; transient failures are retried.
 			if code, _ := reasonOf(err); code == reasonRejected {
 				return m.recordCardState(ctx, item.ID, item.State, true)
 			}

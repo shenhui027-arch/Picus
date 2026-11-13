@@ -89,6 +89,7 @@
   "imbot": {
     "platform_unknown": "不支持这个 IM 平台",
     "mode_invalid": "接入方式不正确；企业微信只支持 HTTP 回调",
+    "stream_official_only": "长连接只能连接飞书官方地址；自定义接口地址请改用 HTTP 回调",
     "language_invalid": "机器人语言只能是简体中文、繁體中文或 English",
     "base_url_invalid": "接口地址必须是 https 的完整地址",
     "secret_required": "接口地址或应用 ID 改了，请重新填写密钥",

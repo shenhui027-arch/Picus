@@ -3,6 +3,7 @@ package imbot
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	larkcore "github.com/larksuite/oapi-sdk-go/v3/core"
@@ -96,7 +97,11 @@ func (f *feishu) run(ctx context.Context, h handler, up func()) error {
 			}
 			return response, nil
 		})
+	var tooLarge atomic.Bool
+	httpClient := connClient(f.client)
+	httpClient.Transport = &cappedTransport{next: httpClient.Transport, limit: connBodyLimit, tripped: &tooLarge}
 	opts := []larkws.ClientOption{
+		larkws.WithHttpClient(httpClient),
 		larkws.WithEventHandler(d),
 		larkws.WithAutoReconnect(false),
 		larkws.WithOnReady(func() {
@@ -112,6 +117,9 @@ func (f *feishu) run(ctx context.Context, h handler, up func()) error {
 	client := larkws.NewClient(f.cfg.AppID, f.cfg.AppSecret, opts...)
 	defer client.Close()
 	if err := client.Start(ctx); err != nil {
+		if tooLarge.Load() {
+			return failure(reasonProtocol, "")
+		}
 		reason := reasonUnreachable
 		message := strings.ToLower(err.Error())
 		if strings.Contains(message, "auth") || (strings.Contains(message, "app") && strings.Contains(message, "secret")) {

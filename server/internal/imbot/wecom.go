@@ -283,16 +283,12 @@ func connWecomCard(c card, task string) map[string]any {
 	return result
 }
 
-func (c *wecom) sendCard(ctx context.Context, to target, card card) (string, string, error) {
-	ref, err := connUUID()
+func (c *wecom) sendCard(ctx context.Context, to target, card card, key string) (string, string, error) {
+	code, err := c.send(ctx, to, "template_card", connWecomCard(card, key))
 	if err != nil {
 		return "", "", err
 	}
-	code, err := c.send(ctx, to, "template_card", connWecomCard(card, ref))
-	if err != nil {
-		return "", "", err
-	}
-	return ref, code, nil
+	return key, code, nil
 }
 
 func (c *wecom) updateCard(ctx context.Context, ref, aux string, card card) error {
@@ -301,7 +297,7 @@ func (c *wecom) updateCard(ctx context.Context, ref, aux string, card card) erro
 
 func (c *wecom) updateWithCode(ctx context.Context, ref, code string, card card, user string) error {
 	if code == "" {
-		return nil
+		return errNotUpdatable
 	}
 	if !connLock(ctx, &c.updateMu) {
 		return failure(reasonUnreachable, "")
@@ -314,7 +310,7 @@ func (c *wecom) updateWithCode(ctx context.Context, ref, code string, card card,
 		}
 	}
 	if _, used := c.usedCodes[hash]; used {
-		return nil
+		return errNotUpdatable
 	}
 	agent, err := strconv.ParseInt(c.cfg.AgentID, 10, 64)
 	if err != nil || agent <= 0 {

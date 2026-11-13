@@ -20,7 +20,8 @@
     "protocol": "The platform answered in an unexpected format",
     "credentials_lost": "The saved credentials cannot be decrypted",
     "incomplete": "The configuration is incomplete",
-    "no_stream": "This platform has no long connection. Use HTTP callback."
+    "no_stream": "This platform has no long connection. Use HTTP callback.",
+    "stream_official_only": "The long connection only goes to the official Feishu address; use HTTP callback with a custom API address"
   },
   "loading": "Loading IM bots",
   "failed": "Could not load IM bots",
@@ -31,6 +32,7 @@
   "secretKept": "Saved. Leave empty to keep.",
   "secretRetype": "Enter it again",
   "scopeTip": "In group chats, questions run with a read-only role and the answer is visible to everyone in the group. In private chats the asker's own role applies.",
+  "streamOfficialTip": "The long connection only goes to the official Feishu / Lark address. With a private deployment or a custom API address, use HTTP callback.",
   "baseUrlTip": "Must be https. If the API address or app ID changes, the secrets must be entered again.",
   "appChangeTitle": "Change the {{platform}} app ID?",
   "appChangeBody": "Saving removes every IM binding and known group on this platform, and everyone will need to bind again.",

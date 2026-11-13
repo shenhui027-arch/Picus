@@ -31,6 +31,8 @@ const (
 	maxErrorText       = 300
 	statusOnline       = "online"
 	recordDeadline     = 5 * time.Second
+	// A run started by a version that did not plan device jobs from a snapshot; it has nothing left to continue it.
+	failureInterrupted = "interrupted_by_upgrade"
 )
 
 // Devices is what the module needs of the device module.
@@ -139,6 +141,11 @@ func (m *Module) createRun(ctx context.Context, tx pgx.Tx, taskID int64, trigger
 func (m *Module) tick(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx,
+			`UPDATE inspection_runs SET status = 'failed', finished_at = now(), failure_code = $1
+			  WHERE status = 'running' AND checks IS NULL`, failureInterrupted); err != nil {
+			return fmt.Errorf("fail interrupted runs: %w", err)
+		}
+		if _, err := tx.Exec(ctx,
 			`UPDATE inspection_runs SET status = 'failed', finished_at = now()
 			  WHERE status IN ('queued', 'running') AND created_at < now() - make_interval(secs => $1)`,
 			staleRunAfter.Seconds()); err != nil {
@@ -188,19 +195,16 @@ func (m *Module) tick(ctx context.Context) error {
 // plan starts a queued run and files all of its device jobs atomically.
 func (m *Module) plan(ctx context.Context, runID int64) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		var taskID int64
+		var deviceIDs []int64
 		err := tx.QueryRow(ctx,
-			`UPDATE inspection_runs SET status = 'running', started_at = COALESCE(started_at, now())
-			  WHERE id = $1 AND status = 'queued' RETURNING task_id`, runID).Scan(&taskID)
+			`UPDATE inspection_runs r SET status = 'running', started_at = COALESCE(r.started_at, now()), checks = t.checks
+			  FROM inspection_tasks t
+			  WHERE r.id = $1 AND r.status = 'queued' AND t.id = r.task_id RETURNING t.device_ids`, runID).Scan(&deviceIDs)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil // planned already, finished, or its task was deleted
 		}
 		if err != nil {
 			return fmt.Errorf("start run: %w", err)
-		}
-		var deviceIDs []int64
-		if err := tx.QueryRow(ctx, `SELECT device_ids FROM inspection_tasks WHERE id = $1`, taskID).Scan(&deviceIDs); err != nil {
-			return fmt.Errorf("load task: %w", err)
 		}
 		all, err := m.devs.Devices(ctx)
 		if err != nil {
@@ -230,13 +234,13 @@ func (m *Module) plan(ctx context.Context, runID int64) error {
 func (m *Module) inspectOne(ctx context.Context, args deviceArgs) error {
 	var rawChecks []byte
 	err := m.pool.QueryRow(ctx,
-		`SELECT t.checks FROM inspection_runs r JOIN inspection_tasks t ON t.id = r.task_id
-		  WHERE r.id = $1 AND r.status = 'running'`, args.RunID).Scan(&rawChecks)
+		`SELECT checks FROM inspection_runs
+		  WHERE id = $1 AND status = 'running' AND checks IS NOT NULL`, args.RunID).Scan(&rawChecks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("load task: %w", err)
+		return fmt.Errorf("load run checks: %w", err)
 	}
 	checks, err := decodeChecks(rawChecks)
 	if err != nil {

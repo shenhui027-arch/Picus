@@ -28,6 +28,7 @@
     "notFound": "找不到这个会话，可能已被删除",
     "loadFailed": "会话加载失败：{{error}}",
     "retry": "重试",
+    "viewerCap": "这是群聊会话，按只读权限回答；需要更高权限请新开会话",
     "earlier": "加载更早的消息",
     "earlierLoading": "正在加载…",
     "earlierFailed": "加载失败：{{error}}",
