@@ -172,6 +172,15 @@ export function useCatalog() {
   return useQuery({ queryKey: ['workflows', 'catalog'], queryFn: () => api<Catalog>('/workflows/catalog'), staleTime: 60_000 });
 }
 
+/** The saved versions, newest first; asked for only while the list is open. */
+export function useVersions(id: number | null, open: boolean) {
+  return useQuery({
+    queryKey: ['workflows', 'versions', id],
+    queryFn: () => api<{ items: Version[]; total: number }>(`/workflows/${id}/versions`),
+    enabled: id !== null && open,
+  });
+}
+
 export function useVersion(id: number, version: number | null) {
   return useQuery({
     queryKey: ['workflows', 'version', id, version],

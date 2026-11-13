@@ -161,7 +161,7 @@ function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): Set<string> 
   return walked;
 }
 
-function RunCanvas({ run, definition }: { run: Run; definition: Definition }) {
+function RunCanvas({ run, definition, notice }: { run: Run; definition: Definition; notice?: ReactNode }) {
   const catalog = useCatalog();
   const steps = useMemo(() => new Map((run.steps ?? []).map(step => [step.step_id, step])), [run.steps]);
   // The graph is the run's version and does not change while the run is polled; only the states do.
@@ -179,10 +179,12 @@ function RunCanvas({ run, definition }: { run: Run; definition: Definition }) {
   const close = () => setNodes(current => current.map(node => (node.selected ? { ...node, selected: false } : node)));
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
-      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} walked={walked} onNodesChange={onNodesChange} />
+      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+        {notice}
+      </Canvas>
       <aside
         data-open={!!open} inert={!open}
-        className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(420px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
+        className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
         onKeyDown={event => { if (event.key === 'Escape') close(); }}
       >
         {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} onClose={close} />}
@@ -248,14 +250,19 @@ export function RunPage() {
           <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
         </span>
       </header>
-      {r.reason_code && (
-        <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal m-0 flex shrink-0 items-center gap-2 border-b px-5 py-1.5 text-[13px]', tone)}>
-          {reason(r.reason_code, r.reason_params)}
-        </p>
-      )}
       {definition ? (
         <ReactFlowProvider>
-          <Fragment key={`${r.id}-${r.version}`}><RunCanvas run={r} definition={definition} /></Fragment>
+          <Fragment key={`${r.id}-${r.version}`}>
+            <RunCanvas
+              run={r} definition={definition}
+              notice={r.reason_code ? (
+                // Floats over the canvas, so the graph does not jump when a run ends with a reason.
+                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
+                  {reason(r.reason_code, r.reason_params)}
+                </p>
+              ) : undefined}
+            />
+          </Fragment>
         </ReactFlowProvider>
       ) : version.isError ? (
         <EmptyState tone="bad" title={t('run.versionFailed')} action={<Button size="sm" onClick={() => void version.refetch()}>{t('retry')}</Button>}>{version.error.message}</EmptyState>

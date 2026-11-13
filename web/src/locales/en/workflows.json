@@ -326,5 +326,13 @@
     "bad_ref": "Malformed reference",
     "unknown_ref": "The referenced step does not come before this one",
     "too_large": "The definition is too large"
+  },
+  "versions": {
+    "label": "Version history",
+    "current": "Current version",
+    "restore": "Restore as draft",
+    "back": "Back to the draft",
+    "failed": "This version did not load",
+    "restored": "Loaded v{{version}} into the draft; save to apply it"
   }
 }

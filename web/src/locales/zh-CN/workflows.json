@@ -319,5 +319,13 @@
     "bad_ref": "引用写法不对",
     "unknown_ref": "引用的步骤不在它前面",
     "too_large": "定义太大"
+  },
+  "versions": {
+    "label": "版本历史",
+    "current": "当前版本",
+    "restore": "恢复为草稿",
+    "back": "回到草稿",
+    "failed": "这个版本没有加载出来",
+    "restored": "已将 v{{version}} 载入草稿，保存后生效"
   }
 }

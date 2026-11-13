@@ -87,7 +87,7 @@ export function ListPage() {
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
 
   const create = () => navigate('/workflows/new');
-  const createButton = <Button variant="primary" disabled={!canOperate} onClick={create}>{t('create')}</Button>;
+  const createButton = <Button variant="primary" onClick={create}>{t('create')}</Button>;
   const confirmDelete = () => {
     const target = deleting;
     if (!target) return;
@@ -102,7 +102,7 @@ export function ListPage() {
     <Page>
       <PageHeader
         title={t('title')}
-        actions={canOperate ? createButton : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{createButton}</span></Tooltip>}
+        actions={canOperate ? createButton : undefined}
       />
       <Panel className="overflow-hidden">
         {list.isPending && <SkeletonRows rows={4} />}

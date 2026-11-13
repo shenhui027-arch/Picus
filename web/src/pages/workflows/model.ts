@@ -9,7 +9,7 @@ export const severities = ['P1', 'P2', 'P3', 'P4'];
 export const events = ['created', 'reopened', 'resolved'] as const;
 
 export const TRIGGER = 'trigger';
-export const NODE_W = 232;
+export const NODE_W = 216;
 /** Horizontal and vertical spacing when a step is placed for the user. */
 export const GAP_X = 300;
 export const GAP_Y = 120;

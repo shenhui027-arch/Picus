@@ -9,8 +9,7 @@ import { useMe } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useCanOperate } from '../actions/parts';
-import { viewMotion } from '../topology/motion';
-import { useCatalog, useCreateWorkflow, useSaveWorkflow, useSetEnabled, useStartRun, useWorkflow, type Issue, type Position, type Step, type StepType, type Trigger, type Workflow } from './api';
+import { useCatalog, useCreateWorkflow, useSaveWorkflow, useSetEnabled, useStartRun, useVersion, useWorkflow, type Definition, type Issue, type Position, type Step, type StepType, type Trigger, type Workflow } from './api';
 import { Canvas, dragType } from './Canvas';
 import { RefsContext, useRefGroups } from './fields';
 import { Inspector, type RunLimits } from './Inspector';
@@ -20,6 +19,7 @@ import {
 } from './model';
 import { TypeMark, useIssueText } from './parts';
 import { RunDialog, RunsDrawer } from './runs';
+import { VersionMenu, VersionView } from './versions';
 
 const snapshot = (name: string, nodes: WfNode[], edges: WfEdge[], runLimits: RunLimits) => JSON.stringify({ name: name.trim(), def: fromFlow(nodes, edges, runLimits) });
 
@@ -36,7 +36,7 @@ function valueAt(subject: Step | Trigger | undefined, field: string): string {
 function Palette({ onAdd }: { onAdd: (type: StepType) => void }) {
   const { t } = useTranslation('workflows');
   return (
-    <aside aria-label={t('editor.palette')} className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 bg-sidebar px-2.5 py-3">
+    <aside aria-label={t('editor.palette')} className="flex w-[164px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 bg-sidebar px-2.5 py-3">
       <h2 className="m-0 px-2 pb-1.5 text-xs font-semibold text-dim">{t('editor.palette')}</h2>
       {stepTypes.map(type => (
         <Tooltip key={type} content={t(`typeTip.${type}`)} side="right">
@@ -114,6 +114,8 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
   const [runsOpen, setRunsOpen] = useState(false);
   const [runDialog, setRunDialog] = useState<{ key: number; open: boolean } | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [viewing, setViewing] = useState<number | null>(null);
+  const version = useVersion(workflowID ?? 0, workflowID === null ? null : viewing);
   const nameField = useRef<HTMLInputElement>(null);
   const box = useRef<HTMLDivElement>(null);
 
@@ -152,14 +154,20 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
 
   const selectOnly = useCallback((id: string | null) => setNodes(current => current.map(node => (node.selected === (node.id === id) ? node : { ...node, selected: node.id === id }))), []);
 
-  /** Brings a card into view (without changing the zoom when it can be helped) and opens it. */
+  /** Opens a card and brings it into view beside the panel, even when it already was the open one. */
+  const [focusKey, setFocusKey] = useState(0);
   const focusNode = useCallback((id: string) => {
     selectOnly(id);
-    const node = flow.getNode(id);
-    if (!node) return;
-    const zoom = Math.max(flow.getZoom(), 0.8);
-    void flow.setCenter(node.position.x + NODE_W / 2 + 180 / zoom, node.position.y + 32, { zoom, ...viewMotion('slow') });
-  }, [flow, selectOnly]);
+    setFocusKey(key => key + 1);
+  }, [selectOnly]);
+
+  // The keyboard deletes cards only while the canvas has focus: Backspace in a menu or a field of the panel is not for it.
+  const explicitDelete = useRef(false);
+  const onBeforeDelete = useCallback(async () => {
+    if (explicitDelete.current) { explicitDelete.current = false; return true; }
+    const active = document.activeElement;
+    return !active || active === document.body || !!active.closest('.react-flow');
+  }, []);
 
   const focusIssue = (issue: Issue) => {
     if (issue.step) focusNode(issue.step);
@@ -198,6 +206,17 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
     setIssues(current => current.filter(issue => issue.code !== 'unreachable' && issue.code !== 'no_steps'));
   }, [isValidConnection, nodes]);
 
+  /** Loads a saved version into the draft; it takes effect only once saved. */
+  const restore = (def: Definition) => {
+    const next = toFlow(def);
+    setNodes(next.nodes);
+    setEdges(next.edges);
+    setRunLimits({ max_concurrent: def.max_concurrent, dedupe_minutes: def.dedupe_minutes });
+    setIssues([]);
+    setViewing(null);
+    toast({ title: t('versions.restored', { version: viewing }), tone: 'ok' });
+  };
+
   const deleteEdge = useCallback((id: string) => setEdges(current => current.filter(edge => edge.id !== id)), []);
 
   /** Adds a step: where it was dropped, or after the selected card (and connected to it). */
@@ -220,15 +239,6 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
       setEdges(current => [...current, toEdge({ from: anchor.id, to: id, branch })]);
     }
     setIssues(current => current.filter(issue => issue.code !== 'no_steps'));
-    // Keep the new card in sight.
-    const rect = box.current?.getBoundingClientRect();
-    if (rect) {
-      const screen = flow.flowToScreenPosition(position);
-      if (screen.x < rect.left || screen.x + NODE_W > rect.right - 380 || screen.y < rect.top || screen.y + 80 > rect.bottom) {
-        const zoom = flow.getZoom();
-        void flow.setCenter(position.x + NODE_W / 2 + 180 / zoom, position.y + 32, { zoom, ...viewMotion('slow') });
-      }
-    }
   };
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -249,7 +259,7 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
     setIssues(current => current.filter(issue => issue.step !== stepKey || !issue.field || valueAt(before, issue.field) === valueAt(next, issue.field)));
   };
 
-  const deleteNode = (id: string) => void flow.deleteElements({ nodes: [{ id }] });
+  const deleteNode = (id: string) => { explicitDelete.current = true; void flow.deleteElements({ nodes: [{ id }] }); };
 
   // ——— Saving and running ———
 
@@ -343,7 +353,7 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
             nameBad > 0 && 'ui-shake',
           )}
         />
-        {workflow && <Badge>v{workflow.version}</Badge>}
+        {workflow && <VersionMenu workflowID={workflow.id} current={workflow.version} viewing={viewing} onView={version => { setViewing(version === workflow.version && !dirty ? null : version); }} />}
         {workflow?.builtin && <Badge tone="accent">{t('list.builtin')}</Badge>}
         {workflow && savedTrigger && savedTrigger.type !== 'manual' && (
           isAdmin ? (
@@ -379,12 +389,26 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
       )}
 
       <div className="relative flex min-h-0 flex-1">
-        {canOperate && <Palette onAdd={type => addStep(type)} />}
+        {canOperate && viewing === null && <Palette onAdd={type => addStep(type)} />}
         <div ref={box} className="relative min-w-0 flex-1 overflow-hidden">
+          {viewing !== null && (
+            version.data?.definition ? (
+              <VersionView
+                key={viewing} version={version.data} definition={version.data.definition} catalog={catalog.data} current={false}
+                onClose={() => setViewing(null)} onRestore={() => restore(version.data!.definition!)}
+              />
+            ) : (
+              <div className="grid h-full place-items-center">
+                {version.isError ? <EmptyState tone="bad" title={t('versions.failed')} action={<Button size="sm" onClick={() => setViewing(null)}>{t('versions.back')}</Button>}>{version.error.message}</EmptyState> : <Spinner size={18} />}
+              </div>
+            )
+          )}
+          {viewing === null && <>
           <Canvas
             mode={readOnly ? 'view' : 'edit'} nodes={nodes} edges={edges} catalog={catalog.data} issues={issueCounts}
+            focusId={selected?.id} focusKey={focusKey} panelOpen={!!selected}
             onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} isValidConnection={isValidConnection}
-            onDeleteEdge={deleteEdge} onDrop={onDrop}
+            onDeleteEdge={deleteEdge} onDrop={onDrop} onBeforeDelete={onBeforeDelete}
           >
             <IssuesBar issues={liveIssues} onFocus={focusIssue} />
           </Canvas>
@@ -411,6 +435,7 @@ function EditorBody({ workflow, workflowID }: { workflow: Workflow | null; workf
               </RefsContext.Provider>
             )}
           </aside>
+          </>}
         </div>
       </div>
 

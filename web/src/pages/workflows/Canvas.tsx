@@ -1,16 +1,17 @@
 import {
-  Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, MiniMap, Position, ReactFlow, SelectionMode, useReactFlow,
+  Background, BackgroundVariant, BaseEdge, EdgeLabelRenderer, getBezierPath, Handle, MiniMap, Position, ReactFlow, SelectionMode, useNodesInitialized, useReactFlow,
   type Connection, type EdgeChange, type EdgeProps, type IsValidConnection, type NodeChange, type NodeProps, type OnConnect,
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Maximize, Minus, Plus, X } from 'lucide-react';
-import { createContext, memo, useContext, type DragEvent, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../ui';
-import { viewMotion } from '../topology/motion';
+import { motionMs, viewMotion } from '../topology/motion';
 import type { Catalog, RunStep, StepStatus } from './api';
 import { NODE_W, type StepNode, type TriggerNode, type WfEdge, type WfNode } from './model';
 import { stepStatusIcons, TypeMark, useStepSummary, useTriggerSummary } from './parts';
+import { fitGraph, PANEL_COVER, revealNode } from './viewport';
 import './workflows.css';
 
 export type CanvasMode = 'edit' | 'view' | 'run';
@@ -29,8 +30,6 @@ interface CanvasState {
 }
 
 const CanvasContext = createContext<CanvasState>({ mode: 'view', catalog: undefined, issues: new Map() });
-
-export const fitOptions = { padding: { top: '56px', bottom: '72px', left: '48px', right: '48px' }, maxZoom: 1.1 } as const;
 
 function IssueMark({ count }: { count: number }) {
   const { t } = useTranslation('workflows');
@@ -98,7 +97,7 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
       <Handle type="target" id="in" position={Position.Left} isConnectable={edit} className="wf-handle" />
       <div className="flex items-center gap-2.5">
         <TypeMark type={step.type} />
-        <div className={`min-w-0 flex-1 ${step.type === 'condition' ? 'pr-5' : ''}`}>
+        <div className={`min-w-0 flex-1 ${step.type === 'condition' ? 'pr-6' : ''}`}>
           <p className="m-0 truncate text-[13px] font-semibold leading-5">{step.name || t(`type.${step.type}`)}</p>
           <p className="m-0 truncate text-[11px] leading-4 text-muted">{summary}</p>
         </div>
@@ -107,10 +106,10 @@ const StepView = memo(function StepView({ id, data, selected }: NodeProps<StepNo
       <IssueMark count={count} />
       {step.type === 'condition' ? (
         <>
-          <Handle type="source" id="true" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-true" style={{ top: '32%' }} />
-          <Handle type="source" id="false" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-false" style={{ top: '72%' }} />
-          <span aria-hidden className="pointer-events-none absolute right-2 top-[32%] -translate-y-1/2 text-[10px] font-semibold leading-none text-ok">{t('branch.true')}</span>
-          <span aria-hidden className="pointer-events-none absolute right-2 top-[72%] -translate-y-1/2 text-[10px] font-semibold leading-none text-dim">{t('branch.false')}</span>
+          <Handle type="source" id="true" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-true" style={{ top: '30%' }} />
+          <Handle type="source" id="false" position={Position.Right} isConnectable={edit} className="wf-handle wf-handle-false" style={{ top: '70%' }} />
+          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[30%] -translate-y-1/2 text-[10px] font-semibold leading-none text-ok">{t('branch.true')}</span>
+          <span aria-hidden className="pointer-events-none absolute right-3.5 top-[70%] -translate-y-1/2 text-[10px] font-semibold leading-none text-dim">{t('branch.false')}</span>
         </>
       ) : (
         <Handle type="source" id="out" position={Position.Right} isConnectable={edit} className="wf-handle" />
@@ -123,12 +122,14 @@ function EdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
   const { t } = useTranslation('workflows');
   const { mode, walked, onDeleteEdge } = useContext(CanvasContext);
   const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, curvature: 0.35 });
-  const branch = data?.branch;
+  // Between cards set close together the label would sit on a card; the card's own yes / no marks say it there.
+  const branch = targetX - sourceX >= 84 ? data?.branch : undefined;
+  const dashed = data?.branch === 'false';
   const lit = walked?.has(id);
   const deletable = mode === 'edit' && selected;
   return (
     <>
-      <BaseEdge id={id} path={path} interactionWidth={18} className={`wf-edge-path ${lit ? 'wf-walked' : ''} ${branch === 'false' ? 'wf-branch-false' : ''}`} />
+      <BaseEdge id={id} path={path} interactionWidth={18} className={`wf-edge-path ${lit ? 'wf-walked' : ''} ${dashed ? 'wf-branch-false' : ''}`} />
       {(branch || deletable) && (
         <EdgeLabelRenderer>
           <div
@@ -158,7 +159,7 @@ function EdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targ
 const nodeTypes = { trigger: TriggerView, step: StepView };
 const edgeTypes = { wf: EdgeView };
 
-function ZoomButtons() {
+function ZoomButtons({ onFit }: { onFit: () => void }) {
   const { t } = useTranslation('workflows');
   const flow = useReactFlow();
   const button = 'motion-fast grid size-8 place-items-center text-muted transition-colors hover:bg-panel-2 hover:text-fg';
@@ -171,7 +172,7 @@ function ZoomButtons() {
         <button type="button" aria-label={t('canvas.zoomOut')} className={`${button} border-b border-line`} onClick={() => void flow.zoomOut(viewMotion())}><Minus size={15} aria-hidden /></button>
       </Tooltip>
       <Tooltip content={t('canvas.fit')} side="right">
-        <button type="button" aria-label={t('canvas.fit')} className={button} onClick={() => void flow.fitView({ ...fitOptions, ...viewMotion('slow') })}><Maximize size={14} aria-hidden /></button>
+        <button type="button" aria-label={t('canvas.fit')} className={button} onClick={onFit}><Maximize size={14} aria-hidden /></button>
       </Tooltip>
     </div>
   );
@@ -185,11 +186,18 @@ export interface CanvasProps {
   issues?: Map<string, number>;
   runSteps?: Map<string, RunStep>;
   walked?: Set<string>;
+  /** The card to keep in sight of the side panel; a new `focusKey` brings it back again. */
+  focusId?: string | null;
+  focusKey?: number;
+  /** Whether the side panel is open over the right of the canvas. */
+  panelOpen?: boolean;
   onNodesChange?: (changes: NodeChange<WfNode>[]) => void;
   onEdgesChange?: (changes: EdgeChange<WfEdge>[]) => void;
   onConnect?: OnConnect;
   isValidConnection?: (connection: Connection) => boolean;
   onDeleteEdge?: (id: string) => void;
+  /** Asked before the keyboard (or deleteElements) removes cards or connections. */
+  onBeforeDelete?: () => Promise<boolean>;
   onDrop?: (event: DragEvent<HTMLDivElement>) => void;
   onPaneClick?: () => void;
   children?: ReactNode;
@@ -198,15 +206,41 @@ export interface CanvasProps {
 /**
  * The workflow graph, left to right: the trigger first, steps as cards, connections as curves.
  * In `edit` mode cards move, connect and delete; `view` and `run` only look (a run overlays each
- * step's state and lights up the path it took).
+ * step's state and lights up the path it took). Fitting and following the selection leave out the
+ * part of the canvas the side panel covers.
  */
-export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, onNodesChange, onEdgesChange, onConnect, isValidConnection, onDeleteEdge, onDrop, onPaneClick, children }: CanvasProps) {
+export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, focusId, focusKey, panelOpen = false, onNodesChange, onEdgesChange, onConnect, isValidConnection, onDeleteEdge, onBeforeDelete, onDrop, onPaneClick, children }: CanvasProps) {
   const { t } = useTranslation('workflows');
+  const flow = useReactFlow<WfNode, WfEdge>();
+  const box = useRef<HTMLDivElement>(null);
   const edit = mode === 'edit';
   const state: CanvasState = { mode, catalog, issues: issues ?? new Map(), runSteps, walked, onDeleteEdge };
+  const fit = (duration: number) => fitGraph(flow, box.current, panelOpen ? PANEL_COVER : 0, duration);
+
+  // The first fit waits until every card has been measured and the canvas has its size.
+  const measured = useNodesInitialized();
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!measured || fitted.current) return;
+    const frame = requestAnimationFrame(() => {
+      fitted.current = true;
+      fit(0);
+      if (focusId && panelOpen) revealNode(flow, box.current, PANEL_COVER, focusId, 0);
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
+  // The selected card slides out from under the panel when the panel opens or the selection moves.
+  useEffect(() => {
+    if (!focusId || !panelOpen) return;
+    const frame = requestAnimationFrame(() => revealNode(flow, box.current, PANEL_COVER, focusId, motionMs('slow')));
+    return () => cancelAnimationFrame(frame);
+  }, [flow, focusId, focusKey, panelOpen]);
+
   return (
     <CanvasContext.Provider value={state}>
       <div
+        ref={box}
         className={`picus-wf relative h-full w-full ${mode === 'run' ? 'wf-run' : ''} ${edit ? '' : 'wf-readonly'}`}
         onDragOver={edit ? event => { if (event.dataTransfer.types.includes(dragType)) { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; } } : undefined}
         onDrop={edit ? onDrop : undefined}
@@ -221,6 +255,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}
           isValidConnection={isValidConnection as IsValidConnection<WfEdge> | undefined}
+          onBeforeDelete={onBeforeDelete}
           nodesDraggable={edit}
           nodesConnectable={edit}
           elementsSelectable
@@ -234,8 +269,6 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
           snapGrid={[10, 10]}
           minZoom={0.2}
           maxZoom={1.75}
-          fitView
-          fitViewOptions={fitOptions}
           onPaneClick={onPaneClick}
           proOptions={{ hideAttribution: true }}
           aria-label={t('canvas.label')}
@@ -247,7 +280,7 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
             className="wf-minimap" style={{ width: 168, height: 112 }}
           />
         </ReactFlow>
-        <ZoomButtons />
+        <ZoomButtons onFit={() => fit(motionMs('slow'))} />
         {children}
       </div>
     </CanvasContext.Provider>
