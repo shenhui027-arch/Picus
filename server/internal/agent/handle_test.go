@@ -1,0 +1,130 @@
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+
+	"picus/internal/llm"
+)
+
+// logResult is a query_logql-shaped answer: a big array in the middle and fields after it, which
+// a byte cut used to lose.
+func logResult(lines int) string {
+	var b strings.Builder
+	b.WriteString(`{"query":"{service_name=\"order-api\"}","returned":` + fmt.Sprint(lines) + `,"lines":[`)
+	for i := 0; i < lines; i++ {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		kind := "连接池已满"
+		if i%10 == 7 {
+			kind = "支付网关超时"
+		}
+		fmt.Fprintf(&b, `{"time":"2026-11-13T10:%02d:%02d+08:00","line":"%s，第 %d 行"}`, i/60, i%60, kind, i)
+	}
+	b.WriteString(`],"lines_clipped":3,"note":"尾部的字段"}`)
+	return b.String()
+}
+
+// resultBody is the JSON of a tool reply as the model reads it: between the header line and the note.
+func resultBody(t *testing.T, reply string) map[string]any {
+	t.Helper()
+	_, body, _ := strings.Cut(reply, "\n")
+	body, _, _ = strings.Cut(body, "\n\n[结果未给全]")
+	var out map[string]any
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatalf("the result given to the model is not well-formed JSON: %v\n%s", err, body)
+	}
+	return out
+}
+
+func TestOversizedJSONResultGivesAHeadAndAHandle(t *testing.T) {
+	e := newEngine(t)
+	full := logResult(120)
+	model := script(
+		use("", call("query_logql", `{}`)),
+		use("", call("read_result", `{"ref":"E1","offset":100}`), call("read_result", `{"ref":"E1","contains":"支付网关"}`)),
+		use("", call("read_result", `{"ref":"E9"}`), call("read_result", `{"ref":"E2"}`)),
+		say("看完了 [E1][E2]。"),
+	)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_logql", "viewer", nil, full)}, Limits: Limits{MaxResultBytes: 2000}})
+	if res.Status != StatusCompleted || res.ToolCalls != 5 {
+		t.Fatalf("result %+v", res)
+	}
+
+	// The model gets whole lines, the fields after the array, and how to get the rest.
+	reply := toolMessages(model.request(t, 1))[0].Text
+	head := resultBody(t, reply)
+	shown := len(head["lines"].([]any))
+	if shown == 0 || shown >= 120 || head["note"] != "尾部的字段" || head["lines_clipped"] != float64(3) {
+		t.Fatalf("head: %d lines, %v", shown, head)
+	}
+	if want := fmt.Sprintf(`这次结果共 120 条（%s），这里给了前 %d 条`, formatBytes(len(full)), shown); !strings.Contains(reply, want) ||
+		!strings.Contains(reply, fmt.Sprintf(`read_result（ref="E1"，offset=%d）`, shown)) {
+		t.Fatalf("note: %q", reply[len(reply)-300:])
+	}
+
+	// read_result pages over what was held back, and filters by keyword.
+	pages := toolMessages(model.request(t, 2))[1:]
+	rest := resultBody(t, pages[0].Text)
+	if rest["total"] != float64(120) || rest["offset"] != float64(100) || rest["returned"] != float64(20) || rest["next_offset"] != nil {
+		t.Fatalf("page: %v", rest)
+	}
+	if first := rest["items"].([]any)[0].(map[string]any)["line"]; first != "连接池已满，第 100 行" {
+		t.Fatalf("page starts at %v", first)
+	}
+	filtered := resultBody(t, pages[1].Text)
+	if filtered["matched"] != float64(12) || filtered["returned"] != float64(12) {
+		t.Fatalf("filtered page: %v", filtered)
+	}
+
+	// A reference that does not exist, or whose result was given whole, is a failed call that says so.
+	failed := toolMessages(model.request(t, 3))[3:]
+	if !failed[0].IsError || !strings.Contains(failed[0].Text, "没有引用号为 E9") ||
+		!failed[1].IsError || !strings.Contains(failed[1].Text, "已经完整给出") {
+		t.Fatalf("failed pages: %+v", failed)
+	}
+
+	// The whole result is kept with the step, for people to check; lists do not carry it.
+	got := steps(t, e, res.RunID)
+	if !got[1].Truncated || got[1].FullResult != "" {
+		t.Fatalf("listed step %+v", got[1])
+	}
+	one, err := e.Step(context.Background(), got[1].ID)
+	if err != nil || one.FullResult != full {
+		t.Fatalf("stored full result: %d bytes, err %v", len(one.FullResult), err)
+	}
+}
+
+func TestPrefetchPutsEvidenceInTheFirstMessage(t *testing.T) {
+	e := newEngine(t)
+	overview := &counter{}
+	model := script(say("开场的概览已经够了 [E1]。"))
+	history := []llm.Message{{Role: llm.RoleUser, Text: "请调查这个事件。"}}
+	res := mustRun(t, e, context.Background(), Request{
+		Model: model, History: history,
+		Tools: []Tool{tool("log_overview", "viewer", overview, `{"templates":[]}`), tool("admin_only", "admin", nil, "x")},
+		Prefetch: []Prefetch{
+			{Name: "log_overview", Arguments: json.RawMessage(`{"service":"order-api"}`)},
+			{Name: "admin_only", Arguments: json.RawMessage(`{}`)}, // not a tool of this run: skipped
+		},
+	})
+	if res.Status != StatusCompleted || res.ToolCalls != 1 || overview.n() != 1 || overview.args[0] != `{"service":"order-api"}` {
+		t.Fatalf("result %+v, overview ran with %v", res, overview.args)
+	}
+	first := model.request(t, 0).Messages
+	if len(first) != 1 || !strings.HasPrefix(first[0].Text, "请调查这个事件。") ||
+		!strings.Contains(first[0].Text, "[E1] 工具 log_overview 的结果") || !strings.Contains(first[0].Text, `{"templates":[]}`) {
+		t.Fatalf("first message: %+v", first)
+	}
+	if history[0].Text != "请调查这个事件。" {
+		t.Fatal("the caller's history was changed")
+	}
+	got := steps(t, e, res.RunID)
+	if got[0].Kind != StepTool || got[0].Ref != "E1" || got[0].Name != "log_overview" || got[0].Status != StepOK {
+		t.Fatalf("prefetch step %+v", got[0])
+	}
+}

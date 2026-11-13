@@ -12,17 +12,19 @@ import (
 
 // Tool names of the Picus platform.
 const (
-	toolOverview  = "get_service_overview"
-	toolPromQL    = "query_promql"
-	toolLogQL     = "query_logql"
-	toolIncidents = "query_incidents"
-	toolDevices   = "query_devices"
-	toolKnowledge = "search_knowledge"
-	toolTopology  = "get_topology"
-	toolDelegate  = "delegate_task"
-	toolSubmit    = "submit_report"
-	toolSkill     = "load_skill"
-	toolKube      = "query_kube"
+	toolOverview    = "get_service_overview"
+	toolPromQL      = "query_promql"
+	toolLogQL       = "query_logql"
+	toolLogOverview = "log_overview"
+	toolLogSamples  = "log_samples"
+	toolIncidents   = "query_incidents"
+	toolDevices     = "query_devices"
+	toolKnowledge   = "search_knowledge"
+	toolTopology    = "get_topology"
+	toolDelegate    = "delegate_task"
+	toolSubmit      = "submit_report"
+	toolSkill       = "load_skill"
+	toolKube        = "query_kube"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -49,11 +51,12 @@ func errorLogQuery(svc string) string {
 }
 
 var (
-	refRe     = regexp.MustCompile(`\bE\d+\b`)
-	svcLineRe = regexp.MustCompile(`服务[：:]\s*([A-Za-z0-9._-]+)`)
-	digitsRe  = regexp.MustCompile(`[0-9][0-9.:]*`)
-	poolRe    = regexp.MustCompile(`(?i)连接池|connection|pool|连接`)
-	genericRe = regexp.MustCompile(`[a-z]+-(?:api|web)`)
+	refRe          = regexp.MustCompile(`\bE\d+\b`)
+	svcLineRe      = regexp.MustCompile(`服务[：:]\s*([A-Za-z0-9._-]+)`)
+	digitsRe       = regexp.MustCompile(`[0-9][0-9.:]*`)
+	poolRe         = regexp.MustCompile(`(?i)连接池|connection|pool|连接`)
+	genericRe      = regexp.MustCompile(`[a-z]+-(?:api|web)`)
+	resultHeaderRe = regexp.MustCompile(`(?m)^\[(E\d+)\] 工具 ([A-Za-z0-9_]+) (的结果|调用失败)（[^\r\n]*）：[ \t]*\r?$`)
 )
 
 // result is one tool message of the current turn.
@@ -68,16 +71,17 @@ func (r result) ok() bool { return r.Ref != "" && !strings.Contains(r.Content, "
 
 // turn is the view of a request the rules work on: everything after the last user message.
 type turn struct {
-	req      *chatRequest
-	tools    map[string]bool
-	system   string
-	user     string // last user message
-	all      string // system + all user messages, for service-name lookup
-	rounds   int    // assistant messages with tool calls so far this turn
-	results  []result
-	lastName string // tool name of the most recent result
-	planLen  int    // rounds of the plan last passed to next, after dropping absent tools
-	anyTool  bool   // any tool message anywhere in the conversation, even before the last user message
+	req        *chatRequest
+	tools      map[string]bool
+	system     string
+	user       string // last user message
+	all        string // system + all user messages, for service-name lookup
+	rounds     int    // assistant messages with tool calls so far this turn
+	results    []result
+	prefetched int    // leading results supplied in the last user message, not tool-call rounds
+	lastName   string // tool name of the most recent result
+	planLen    int    // rounds of the plan last passed to next, after dropping absent tools
+	anyTool    bool   // any tool message anywhere in the conversation, even before the last user message
 }
 
 func buildTurn(req *chatRequest) *turn {
@@ -110,6 +114,8 @@ func buildTurn(req *chatRequest) *turn {
 	t.all = strings.Join(all, "\n")
 	if last >= 0 {
 		t.user = req.Messages[last].text()
+		t.results = prefetchedResults(t.user)
+		t.prefetched = len(t.results)
 	}
 	for _, m := range req.Messages[last+1:] {
 		switch m.Role {
@@ -128,6 +134,22 @@ func buildTurn(req *chatRequest) *turn {
 		}
 	}
 	return t
+}
+
+// prefetchedResults keeps headers so success detection and evidence references work as for tool messages.
+func prefetchedResults(content string) []result {
+	headers := resultHeaderRe.FindAllStringSubmatchIndex(content, -1)
+	var out []result
+	for i, h := range headers {
+		end := len(content)
+		if i+1 < len(headers) {
+			end = headers[i+1][0]
+		}
+		out = append(out, result{
+			Name: content[h[4]:h[5]], Content: strings.TrimSpace(content[h[0]:end]), Ref: content[h[2]:h[3]],
+		})
+	}
+	return out
 }
 
 func (t *turn) has(name string) bool { return t.tools[name] }
@@ -217,6 +239,23 @@ func decideInvestigate(t *turn) reply {
 			{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}},
 		}},
 	}
+	if t.has(toolLogOverview) {
+		logs := []call{}
+		if r, ok := successfulLogOverview(t.results[:t.prefetched]); ok {
+			if picked := pickLogTemplate(r.Content); picked.ID != "" {
+				logs = append(logs, logSamplesCall(picked.ID))
+			}
+		} else {
+			logs = append(logs, call{toolLogOverview, overviewArgs(svc)})
+			// Only a newly queried overview adds a round; later results must not rewrite round two.
+			if r, ok := successfulLogOverview(t.results[t.prefetched:]); ok {
+				if picked := pickLogTemplate(r.Content); picked.ID != "" {
+					plan = append(plan, round{"再看变化模板最早的日志原文。", []call{logSamplesCall(picked.ID)}})
+				}
+			}
+		}
+		plan[1].Calls = append(plan[1].Calls[:1], logs...)
+	}
 	if t.req.Model == modelNoReport && t.anyTool && t.rounds == 0 {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
@@ -226,7 +265,7 @@ func decideInvestigate(t *turn) reply {
 	if t.req.Model == modelNoReport {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
-	// The platform answers a rejected report with another tool message, so a round beyond the third is a retry.
+	// The platform answers a rejected report with another tool message, so allow one report retry.
 	if t.rounds >= t.planLen+2 {
 		return reply{Text: "报告仍未通过校验，我不再重试。"}
 	}
@@ -237,6 +276,9 @@ func buildReport(t *turn, svc string) map[string]any {
 	evidence := []map[string]any{}
 	gaps := []string{}
 	var logLines []string
+	var sampleLines []string
+	hasSamples := false
+	var picked logTemplate
 	logOK := false
 	var winStart, winEnd string
 	for _, r := range t.results {
@@ -257,10 +299,23 @@ func buildReport(t *turn, svc string) map[string]any {
 				winEnd = e
 			}
 		}
-		if r.Name == toolLogQL {
+		switch r.Name {
+		case toolLogQL:
 			logOK = true
 			logLines = extractLogLines(r.Content)
+		case toolLogOverview:
+			logOK = true
+			picked = pickLogTemplate(r.Content)
+		case toolLogSamples:
+			logOK = true
+			hasSamples = true
+			sampleLines = logSampleLines(r.Content)
 		}
+	}
+	if hasSamples {
+		logLines = sampleLines
+	} else if picked.Sample != "" {
+		logLines = []string{picked.Sample}
 	}
 	if t.req.Model == modelBadRef {
 		evidence = append(evidence, map[string]any{"ref": "E99", "finding": "（验收用：这条引用并不存在）"})
@@ -281,15 +336,19 @@ func buildReport(t *turn, svc string) map[string]any {
 		object = svc + " → mysql-orders"
 	default:
 		conclusion = "root_cause"
-		root = "日志中出现最多的报错：" + truncate(top, 120) + ""
+		root = "日志中出现最多的报错：" + truncate(top, 120)
 	}
 
+	command := errorLogQuery(svc)
+	if picked.LogQL != "" {
+		command = picked.LogQL
+	}
 	actions := []map[string]any{
-		{"kind": "readonly", "title": "查看 " + svc + " 的报错日志与相关调用链", "command": errorLogQuery(svc)},
+		{"kind": "readonly", "title": "查看 " + svc + " 的报错日志与相关调用链", "command": command},
 	}
 	if conclusion == "root_cause" && poolRe.MatchString(top) {
 		actions = append(actions,
-			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更，释放被占满的连接"},
+			map[string]any{"kind": "approval", "title": "经审批后评估重启 " + svc + " 或回滚最近一次变更"},
 			map[string]any{"kind": "ticket", "title": "提交工单：核对连接池上限、慢查询与连接泄漏，做根治"})
 	} else {
 		actions = append(actions,
@@ -311,8 +370,8 @@ func decideExpert(t *turn) reply {
 	switch {
 	case t.has(toolPromQL):
 		plan = []round{{"我先查一下相关指标。", []call{{toolPromQL, map[string]any{"query": errorRateQuery(svc), "lookback_minutes": 30}}}}}
-	case t.has(toolLogQL):
-		plan = []round{{"我先查一下相关日志。", []call{{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}}}}}
+	case t.has(toolLogOverview) || t.has(toolLogQL):
+		plan = []round{{"我先查一下相关日志。", []call{serviceLogsCall(t, svc)}}}
 	case t.has(toolDevices):
 		plan = []round{{"我先看一下设备。", []call{{toolDevices, map[string]any{}}}}}
 	case t.has(toolTopology):
@@ -345,7 +404,7 @@ func decideChat(t *turn) reply {
 			{"先看服务整体状态。", []call{{toolOverview, overviewArgs(svc)}}},
 			{"再查错误率和报错日志。", []call{
 				{toolPromQL, map[string]any{"query": errorRateQuery(svc), "lookback_minutes": 30}},
-				{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}},
+				serviceLogsCall(t, svc),
 			}},
 		}
 		if r, ok := t.next(plan); ok {
@@ -485,6 +544,31 @@ func overviewArgs(svc string) map[string]any {
 	return a
 }
 
+func serviceLogsCall(t *turn, svc string) call {
+	if t.has(toolLogOverview) {
+		args := overviewArgs(svc)
+		if svc == "" {
+			args["selector"] = `{service_name=~".+"}`
+		}
+		return call{toolLogOverview, args}
+	}
+	return call{toolLogQL, map[string]any{"query": errorLogQuery(svc), "lookback_minutes": 30, "limit": 30}}
+}
+
+func logSamplesCall(id string) call {
+	return call{toolLogSamples, map[string]any{"id": id, "order": "first", "limit": 5}}
+}
+
+// successfulLogOverview accepts only evidence from the requested part of the history.
+func successfulLogOverview(results []result) (result, bool) {
+	for _, r := range results {
+		if r.Name == toolLogOverview && r.ok() {
+			return r, true
+		}
+	}
+	return result{}, false
+}
+
 func delegateAnswer(t *turn) string {
 	for _, r := range t.results {
 		if r.Name == toolDelegate {
@@ -500,6 +584,7 @@ func delegateAnswer(t *turn) string {
 
 var toolLabels = map[string]string{
 	toolOverview: "服务概览", toolPromQL: "错误率指标", toolLogQL: "报错日志",
+	toolLogOverview: "日志概览", toolLogSamples: "日志原文",
 	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑", toolKube: "Kubernetes",
 	"query_traces": "调用链", "get_trace": "调用链详情",
 }
@@ -521,6 +606,7 @@ func serviceAnswer(t *turn, svc string) string {
 	b.WriteString("## " + title + "\n\n")
 	var rows, failed []string
 	var logs []string
+	var templates []string
 	var logRef string
 	for _, r := range t.results {
 		if !r.ok() {
@@ -531,10 +617,18 @@ func serviceAnswer(t *turn, svc string) string {
 		if r.Name == toolLogQL {
 			logRef = r.Ref
 			logs = extractLogLines(r.Content)
+		} else if r.Name == toolLogSamples {
+			logRef = r.Ref
+			logs = logSampleLines(r.Content)
+		} else if r.Name == toolLogOverview {
+			templates = append(templates, logTemplateBullets(r)...)
 		}
 	}
 	if len(rows) > 0 {
 		b.WriteString("| 项目 | 取到的内容 | 引用 |\n|---|---|---|\n" + strings.Join(rows, "\n") + "\n\n")
+	}
+	if len(templates) > 0 {
+		b.WriteString("日志模板：\n\n" + strings.Join(templates, "\n") + "\n\n")
 	}
 	if len(logs) > 0 {
 		b.WriteString("报错日志摘录：\n\n")
@@ -573,6 +667,12 @@ func summarize(t *turn, intro, svc string) string {
 			b.WriteString(fmt.Sprintf("- 这一项没取到：%s，原因：%s\n", label(r.Name), truncate(squeeze(r.Content), 200)))
 			continue
 		}
+		if r.Name == toolLogOverview {
+			if templates := logTemplateBullets(r); len(templates) > 0 {
+				b.WriteString(strings.Join(templates, "\n") + "\n")
+				continue
+			}
+		}
 		b.WriteString(fmt.Sprintf("- %s：%s（%s）\n", label(r.Name), finding(r, svc), r.Ref))
 	}
 	b.WriteString("\n这是按规则生成的回答，不是模型推理。")
@@ -580,6 +680,143 @@ func summarize(t *turn, intro, svc string) string {
 }
 
 // ---- extracting real content from tool results ----
+
+type logTemplate struct {
+	ID       string
+	Change   string
+	Level    string
+	Service  string
+	Count    float64
+	Template string
+	Sample   string
+	LogQL    string
+}
+
+// logTemplates reads only the overview's templates, so headers and scan metadata cannot become log evidence.
+func logTemplates(content string) ([]logTemplate, bool) {
+	v, ok := parseJSON(content)
+	if !ok {
+		return nil, false
+	}
+	root, _ := v.(map[string]any)
+	items, ok := root["templates"].([]any)
+	if !ok {
+		return nil, false
+	}
+	var out []logTemplate
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		var tmpl logTemplate
+		tmpl.ID, _ = m["id"].(string)
+		tmpl.Change, _ = m["change"].(string)
+		tmpl.Level, _ = m["level"].(string)
+		tmpl.Service, _ = m["service"].(string)
+		count, ok := m["count"].(float64)
+		if tmpl.ID == "" || !ok {
+			return nil, false
+		}
+		tmpl.Count = count
+		tmpl.Template, _ = m["template"].(string)
+		tmpl.Sample, _ = m["sample"].(string)
+		tmpl.LogQL, _ = m["logql"].(string)
+		out = append(out, tmpl)
+	}
+	return out, true
+}
+
+// pickLogTemplate preserves tool order within each priority instead of inventing a ranking.
+func pickLogTemplate(content string) logTemplate {
+	templates, _ := logTemplates(content)
+	for _, tmpl := range templates {
+		if isLogChange(tmpl.Change) && (tmpl.Level == "error" || tmpl.Level == "fatal") {
+			return tmpl
+		}
+	}
+	for _, tmpl := range templates {
+		if isLogChange(tmpl.Change) {
+			return tmpl
+		}
+	}
+	if len(templates) > 0 {
+		return templates[0]
+	}
+	return logTemplate{}
+}
+
+func isLogChange(change string) bool { return change == "new" || change == "surge" }
+
+func logTemplateLine(tmpl logTemplate, change string) string {
+	return fmt.Sprintf("模板 %s（%s，%s，%s 行，%s）：%s", tmpl.ID, tmpl.Service, tmpl.Level,
+		strconv.FormatFloat(tmpl.Count, 'f', -1, 64), change, tmpl.Template)
+}
+
+func logTemplateBullets(r result) []string {
+	templates, _ := logTemplates(r.Content)
+	var lines []string
+	for _, tmpl := range templates[:min(3, len(templates))] {
+		lines = append(lines, "- "+logTemplateLine(tmpl, tmpl.Change)+"（"+r.Ref+"）")
+	}
+	return lines
+}
+
+func logOverviewFinding(content string) string {
+	if _, ok := logTemplates(content); !ok {
+		return ""
+	}
+	tmpl := pickLogTemplate(content)
+	if tmpl.ID == "" {
+		return "日志概览里没有新出现或突增的模板"
+	}
+	change := tmpl.Change
+	switch change {
+	case "new":
+		change = "新出现"
+	case "surge":
+		change = "突增"
+	case "gone":
+		change = "消失"
+	case "steady":
+		change = "稳定"
+	}
+	return "日志概览里排在最前的变化：" + logTemplateLine(tmpl, change)
+}
+
+// logSampleLines keeps the tool's order and never treats a non-JSON error or header as a sample.
+func logSampleLines(content string) []string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return nil
+	}
+	root, _ := v.(map[string]any)
+	items, _ := root["lines"].([]any)
+	var lines []string
+	for _, item := range items {
+		m, _ := item.(map[string]any)
+		if line, _ := m["line"].(string); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+func logSamplesFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	id, _ := root["id"].(string)
+	returned, ok := root["returned"].(float64)
+	if id == "" || !ok {
+		return ""
+	}
+	count := strconv.FormatFloat(returned, 'f', -1, 64)
+	lines := logSampleLines(content)
+	if len(lines) == 0 {
+		return fmt.Sprintf("模板 %s 的原文（%s 行），未提取到日志行", id, count)
+	}
+	return fmt.Sprintf("模板 %s 的原文（%s 行，最早一条）：%s", id, count, lines[0])
+}
 
 // finding describes what one successful tool result actually contained; it never invents numbers.
 func finding(r result, svc string) string {
@@ -605,6 +842,16 @@ func finding(r result, svc string) string {
 		return fmt.Sprintf("最新值 %s，最大值 %s（共 %d 个点）", fmtNum(nums[len(nums)-1]), fmtNum(mx), len(nums))
 	case toolKube:
 		if s := kubeFinding(r.Content); s != "" {
+			return s
+		}
+		return fallback
+	case toolLogOverview:
+		if s := logOverviewFinding(r.Content); s != "" {
+			return s
+		}
+		return fallback
+	case toolLogSamples:
+		if s := logSamplesFinding(r.Content); s != "" {
 			return s
 		}
 		return fallback

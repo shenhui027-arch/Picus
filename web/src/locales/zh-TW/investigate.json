@@ -140,5 +140,25 @@
     "no_model": "還沒有配置事件調查用的預設模型，請先在「設定 → 模型」裡指定",
     "busy": "這個事件已有一次調查在排隊或進行中",
     "not_pending": "只有「待人確認」的報告可以確認或否定，這份報告的狀態已經變了，請重新整理"
+  },
+  "logEvidence": {
+    "open": "在日誌頁開啟",
+    "faultWindow": "故障時間窗",
+    "baselines_other": "{{count}} 段基線",
+    "change": {
+      "new": "新出現",
+      "surge": "突增",
+      "gone": "消失",
+      "steady": "無明顯變化"
+    },
+    "warnPlus": {
+      "complete": "警告及以上已讀全",
+      "incomplete": "警告及以上未讀全"
+    },
+    "otherLevels": {
+      "exact": "其他級別精確",
+      "sampled_estimate": "其他級別抽樣估算"
+    },
+    "lines_other": "{{mark}}{{count}} 行 / 基線 {{baseline}}"
   }
 }

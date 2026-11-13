@@ -94,9 +94,9 @@ func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	defer cancel()
 	_, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
-		        ref = $8, duration_ms = $9
+		        ref = $8, duration_ms = $9, full_result = NULLIF($10, '')
 		  WHERE id = $1`,
-		s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS)
+		s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS, clean(s.FullResult))
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
 	}
@@ -126,7 +126,7 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
-		        status, error, ref, started_at, duration_ms
+		        status, error, ref, started_at, duration_ms, ''
 		   FROM agent_steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
@@ -147,7 +147,7 @@ var ErrNoStep = errors.New("no such step")
 func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated,
-		        status, error, ref, started_at, duration_ms
+		        status, error, ref, started_at, duration_ms, ''
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list agent step summaries: %w", err)
@@ -165,7 +165,7 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	s, err := scanStep(e.pool.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
-		        status, error, ref, started_at, duration_ms
+		        status, error, ref, started_at, duration_ms, COALESCE(full_result, '')
 		   FROM agent_steps WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Step{}, ErrNoStep
@@ -181,7 +181,7 @@ func scanStep(row pgx.Row) (Step, error) {
 	var s Step
 	var args *string
 	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
-		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS)
+		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult)
 	if args != nil {
 		s.Arguments = json.RawMessage(*args)
 	}

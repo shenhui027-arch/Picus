@@ -82,7 +82,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	r := &run{
 		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx,
-		tools: map[string]Tool{}, notified: map[string]bool{},
+		tools: map[string]Tool{}, full: map[string]string{}, notified: map[string]bool{},
 	}
 	for _, tool := range tools {
 		r.tools[tool.Name] = tool
@@ -108,7 +108,28 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	}
 	coordinator.system = joinPrompt(promptRules, promptNow(started), promptCoordinator, delegation, finalPrompt, req.Instructions)
 
-	out := r.loop(coordinator)
+	var texts []string
+	var stopped *outcome
+	for i, p := range req.Prefetch {
+		if _, ok := r.tools[p.Name]; !ok {
+			continue
+		}
+		reply, _, stop := r.callTool(coordinator, llm.ToolCall{ID: fmt.Sprintf("prefetch_%d", i+1), Name: p.Name, Arguments: p.Arguments})
+		if stop != nil {
+			stopped = stop
+			break
+		}
+		texts = append(texts, reply.Text)
+	}
+	if len(texts) > 0 {
+		coordinator.messages[len(coordinator.messages)-1].Text += "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
+	}
+	var out outcome
+	if stopped != nil {
+		out = *stopped
+	} else {
+		out = r.loop(coordinator)
+	}
 
 	ended := e.now()
 	res := Result{
@@ -143,6 +164,7 @@ type run struct {
 
 	tools           map[string]Tool     // fixed at the start, already filtered by role
 	specialistTools map[string][]string // specialist key -> tool names
+	full            map[string]string   // results whose heads were given to the model, keyed by ref
 
 	steps     []Step
 	refs      int
@@ -185,8 +207,14 @@ type outcome struct {
 func (r *run) specs(l *loop) []llm.ToolSpec {
 	var specs []llm.ToolSpec
 	for _, name := range l.tools {
+		if name == readResultToolName {
+			continue
+		}
 		tool := r.tools[name]
 		specs = append(specs, llm.ToolSpec{Name: tool.Name, Description: tool.Description, Schema: tool.Schema})
+	}
+	if len(l.tools) > 0 {
+		specs = append(specs, readResultSpec())
 	}
 	if len(l.specialists) > 0 {
 		description, schema := delegateSpec(l.specialists)
@@ -336,6 +364,8 @@ func (r *run) loop(l *loop) outcome {
 				reply, final = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
+			case call.Name == readResultToolName && len(l.tools) > 0:
+				reply, done, stop = r.readResult(l, call)
 			default:
 				reply, done, stop = r.callTool(l, call)
 			}
@@ -473,9 +503,13 @@ func humanDuration(d time.Duration) string {
 // for compression; refused calls and a failed begin leave it nil. The caller sets its message index.
 // stop is set when the run has to end.
 func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
+	// Prefetch uses this entry point too; a run tool cannot replace the engine's reader.
+	if call.Name == readResultToolName && len(l.tools) > 0 {
+		return r.readResult(l, call)
+	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
 	tool, inRun := r.tools[call.Name]
-	if !inRun || !l.allows(call.Name) {
+	if !inRun || !l.allows(call.Name) || call.Name == readResultToolName {
 		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("没有名为 %s 的工具。只能使用本次提供的工具。", call.Name), true
 		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
@@ -531,9 +565,35 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 		step.Status, step.Error = StepError, "工具内部出错"
 		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, msgInternalToolError), true
 	default:
-		content, cut := truncate(clean(res.Content), r.limits.MaxResultBytes)
-		step.Status, step.Summary, step.Truncated = StepOK, res.Summary, cut
-		reply.Text = formatResult(msgToolResult, step.Ref, call.Name, content, cut, len(res.Content))
+		content := clean(res.Content)
+		step.Status, step.Summary = StepOK, res.Summary
+		if len(content) > r.limits.MaxResultBytes {
+			full, cut := truncate(content, maxFullResult)
+			if r.full == nil {
+				r.full = map[string]string{}
+			}
+			r.full[step.Ref], step.FullResult = full, full
+			budget := r.limits.MaxResultBytes // the note below comes on top, as the old cut notice did
+			text, shown, total, isJSON := head(content, budget)
+			var note string
+			if shown == 0 {
+				text, _ = truncate(content, budget)
+				note = fmt.Sprintf("\n\n[结果未给全] 原始结果 %s，这里只给了前 %s。需要其余的，调用 read_result（ref=\"%s\"，offset=0，加 contains 按关键字筛选）；也可以缩小查询范围后重查。",
+					formatBytes(len(content)), formatBytes(len(text)), step.Ref)
+			} else {
+				unit := "行"
+				if isJSON {
+					unit = "条"
+				}
+				note = fmt.Sprintf("\n\n[结果未给全] 这次结果共 %d %s（%s），这里给了前 %d %s，其余字段完整。需要其余的，调用 read_result（ref=\"%s\"，offset=%d），可加 contains 按关键字筛选；也可以缩小查询范围后重查。",
+					total, unit, formatBytes(len(content)), shown, unit, step.Ref, shown)
+			}
+			if cut {
+				note += "（原始结果超过 2 MB，只保存了前 2 MB。）"
+			}
+			content, step.Truncated = text+note, true
+		}
+		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}
 	step.Result = reply.Text
 	done = &result{ref: step.Ref, summary: step.Summary}
@@ -547,8 +607,8 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 	return reply, done, stop
 }
 
-// formatResult is the tool result as the model reads it: the handle to cite, a reminder that it is
-// data, the content, and when cut short, by how much and what to do about it.
+// formatResult keeps the old truncation wording for user-facing tool failures; only successful
+// results are saved for read_result.
 func formatResult(format, ref, name, content string, cut bool, original int) string {
 	text := fmt.Sprintf(format, ref, name, ref, content)
 	if cut {

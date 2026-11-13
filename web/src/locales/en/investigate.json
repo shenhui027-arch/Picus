@@ -141,5 +141,27 @@
     "no_model": "No default model is set for incident investigations. Choose one in Settings → Models.",
     "busy": "An investigation for this incident is already queued or running",
     "not_pending": "Only reports awaiting confirmation can be confirmed or rejected. This report has changed; refresh."
+  },
+  "logEvidence": {
+    "open": "Open in Logs",
+    "faultWindow": "Fault window",
+    "baselines_one": "{{count}} baseline",
+    "baselines_other": "{{count}} baselines",
+    "change": {
+      "new": "New",
+      "surge": "Surge",
+      "gone": "Gone",
+      "steady": "Steady"
+    },
+    "warnPlus": {
+      "complete": "Warn+ fully read",
+      "incomplete": "Warn+ incomplete"
+    },
+    "otherLevels": {
+      "exact": "Other levels exact",
+      "sampled_estimate": "Other levels sampled"
+    },
+    "lines_one": "{{mark}}{{count}} line / baseline {{baseline}}",
+    "lines_other": "{{mark}}{{count}} lines / baseline {{baseline}}"
   }
 }

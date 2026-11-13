@@ -85,11 +85,11 @@ const incidentJSON = `{"id":12,"group_key":"HighErrorRate|checkout","title":"che
  "started_at":"2026-11-13T01:30:00Z","last_seen_at":"2026-11-13T01:58:00Z","resolved_at":null,"closed_at":null}`
 
 func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
-	var entries []string
-	for i := 0; i < 55; i++ {
+	// The incidents route lists the timeline newest first (ORDER BY id DESC).
+	entries := []string{`{"id":54,"at":"2026-11-13T01:59:00Z","kind":"human","actor":"小王","text":"` + strings.Repeat("长", 400) + `"}`}
+	for i := 53; i >= 0; i-- {
 		entries = append(entries, fmt.Sprintf(`{"id":%d,"at":"2026-11-13T01:%02d:00Z","kind":"alert","actor":"","text":"entry %d"}`, i, i, i))
 	}
-	entries[54] = `{"id":54,"at":"2026-11-13T01:59:00Z","kind":"human","actor":"小王","text":"` + strings.Repeat("长", 400) + `"}`
 	f := newFake(map[string]reply{incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[` + strings.Join(entries, ",") + `]}`)})
 
 	res, out := mustRun(t, f, "query_incidents", `{"id":12}`)
@@ -104,12 +104,12 @@ func TestIncidentDetailKeepsTheLatestTimelineEntries(t *testing.T) {
 	if len(timeline) != 40 || out["timeline_total"] != float64(55) || out["timeline_omitted_earliest"] != float64(15) {
 		t.Fatalf("timeline %d, total %v, omitted %v", len(timeline), out["timeline_total"], out["timeline_omitted_earliest"])
 	}
-	if asMap(t, timeline[0])["text"] != "entry 15" {
-		t.Errorf("first kept = %v", timeline[0])
+	if asMap(t, timeline[39])["text"] != "entry 15" {
+		t.Errorf("oldest kept = %v", timeline[39])
 	}
-	last := asMap(t, timeline[39])
-	if last["actor"] != "小王" || !strings.Contains(last["text"].(string), "已截断") {
-		t.Errorf("last = %v", last)
+	latest := asMap(t, timeline[0])
+	if latest["actor"] != "小王" || !strings.Contains(latest["text"].(string), "已截断") {
+		t.Errorf("latest = %v", latest)
 	}
 	if !strings.Contains(res.Summary, "#12") || !strings.Contains(res.Summary, "时间线 55 条") {
 		t.Errorf("summary = %q", res.Summary)
@@ -133,6 +133,9 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 	samples := map[string][]string{
 		"query_promql":         {`{"query":"up","instant":false,"lookback_minutes":5}`, `{"query":"up","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"query_logql":          {`{"query":"{a=\"b\"}","lookback_minutes":5,"limit":5}`, `{"query":"{a=\"b\"}","start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
+		"log_samples":          {`{"id":"T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
 		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
@@ -193,7 +196,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
 	}
 	for _, tool := range tools {
-		if tool.Name == "get_topology" || tool.Name == "query_kube" { // not backed by the fake modules here
+		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") { // not backed by the fake modules here; the log tools go through the real routes in logeval_test.go
 			continue
 		}
 		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {

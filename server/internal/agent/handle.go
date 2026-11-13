@@ -1,0 +1,268 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"picus/internal/llm"
+)
+
+// maxFullResult bounds what is kept of one tool result for read_result.
+const maxFullResult = 2 << 20
+
+// readResultBytes is the size of one read_result answer.
+const readResultBytes = 8 << 10
+
+// split cuts a tool result into the items read_result pages over. The largest top-level array
+// of an object is used when it has at least two elements; a top-level array is used as it is.
+// Other results use lines so even incomplete JSON kept at the storage limit remains readable.
+func split(content string) (before string, items []string, after string, isJSON bool) {
+	lines := func() (string, []string, string, bool) {
+		items := strings.Split(content, "\n")
+		if items[len(items)-1] == "" {
+			items = items[:len(items)-1]
+		}
+		return "", items, "", false
+	}
+	if !json.Valid([]byte(content)) {
+		return lines()
+	}
+	d := json.NewDecoder(strings.NewReader(content))
+	token, _ := d.Token()
+	switch token {
+	case json.Delim('['):
+		start := int(d.InputOffset()) - 1
+		end := len(strings.TrimRight(content, " \t\r\n"))
+		before, items, after = arrayParts(content, start, end)
+		return before, items, after, true
+	case json.Delim('{'):
+		largest := 0
+		for d.More() {
+			_, _ = d.Token()
+			var value json.RawMessage
+			_ = d.Decode(&value)
+			if len(value) <= largest || value[0] != '[' {
+				continue
+			}
+			end := int(d.InputOffset())
+			prefix, elements, suffix := arrayParts(content, end-len(value), end)
+			if len(elements) >= 2 {
+				before, items, after = prefix, elements, suffix
+				largest = len(value)
+			}
+		}
+		if largest > 0 {
+			return before, items, after, true
+		}
+	}
+	return lines()
+}
+
+// arrayParts keeps the surrounding document verbatim; only whitespace between elements may
+// change when they are joined. split has already validated the JSON, so decoding cannot fail.
+func arrayParts(content string, start, end int) (string, []string, string) {
+	d := json.NewDecoder(strings.NewReader(content[start:end]))
+	_, _ = d.Token()
+	first, last := start+1, start+1
+	items := []string{}
+	for d.More() {
+		var value json.RawMessage
+		_ = d.Decode(&value)
+		last = start + int(d.InputOffset())
+		if len(items) == 0 {
+			first = last - len(value)
+		}
+		items = append(items, string(value))
+	}
+	return content[:first], items, content[last:]
+}
+
+// head keeps whole leading items within max, including the surrounding JSON fields.
+// A zero shown count tells the caller to fall back to a plain cut.
+func head(content string, max int) (text string, shown, total int, isJSON bool) {
+	before, items, after, isJSON := split(content)
+	total = len(items)
+	separator := "\n"
+	if isJSON {
+		separator = ","
+	}
+	size := len(before) + len(after)
+	for _, item := range items {
+		next := size + len(item)
+		if shown > 0 {
+			next += len(separator)
+		}
+		if next > max {
+			break
+		}
+		size = next
+		shown++
+	}
+	return before + strings.Join(items[:shown], separator) + after, shown, total, isJSON
+}
+
+// resultJSON only encodes known fields, strings and validated raw elements, so it cannot fail.
+// Keeping HTML characters readable also makes the byte budget match what the model receives.
+func resultJSON(value any) string {
+	var out strings.Builder
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(value)
+	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// page answers one read_result call over the full text of a result.
+func page(full string, ref string, offset int, contains string, max int) (content string, summary string) {
+	_, items, _, isJSON := split(full)
+	body := struct {
+		Ref        string            `json:"ref"`
+		Mode       string            `json:"mode"`
+		Total      int               `json:"total"`
+		Matched    *int              `json:"matched,omitempty"`
+		Offset     int               `json:"offset"`
+		Returned   int               `json:"returned"`
+		NextOffset *int              `json:"next_offset,omitempty"`
+		Items      []json.RawMessage `json:"items"`
+	}{Ref: ref, Mode: "lines", Total: len(items), Offset: offset, Items: []json.RawMessage{}}
+	unit := "行"
+	if isJSON {
+		body.Mode, unit = "items", "条"
+	}
+	if contains != "" {
+		needle := strings.ToLower(contains)
+		var kept []string
+		for _, item := range items {
+			if strings.Contains(strings.ToLower(item), needle) {
+				kept = append(kept, item)
+			}
+		}
+		items = kept
+		matched := len(items)
+		body.Matched = &matched
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	body.Offset = offset
+	encode := func() string {
+		body.Returned = len(body.Items)
+		body.NextOffset = nil
+		if next := offset + body.Returned; next < len(items) {
+			body.NextOffset = &next
+		}
+		return resultJSON(body)
+	}
+	for i := offset; i < len(items); i++ {
+		item := items[i]
+		raw := json.RawMessage(item)
+		if !isJSON {
+			raw = json.RawMessage(resultJSON(item))
+		}
+		body.Items = append(body.Items, raw)
+		if len(encode()) <= max {
+			continue
+		}
+		if len(body.Items) > 1 {
+			body.Items = body.Items[:len(body.Items)-1]
+			break
+		}
+		// A partial JSON value must become a string to keep the page itself valid JSON. Search
+		// the encoded size because quotes, control characters and metadata also use the budget.
+		const marker = "…[这一条已截断]"
+		best := json.RawMessage(resultJSON(marker))
+		low, high := 0, min(len(item), max)
+		for low <= high {
+			mid := low + (high-low)/2
+			cut, _ := truncate(item, mid)
+			body.Items[0] = json.RawMessage(resultJSON(cut + marker))
+			if len(encode()) <= max {
+				best = body.Items[0]
+				low = mid + 1
+			} else {
+				high = mid - 1
+			}
+		}
+		body.Items[0] = best
+		break
+	}
+	content = encode()
+	switch {
+	case len(items) == 0:
+		summary = fmt.Sprintf("%s 里没有匹配的内容", ref)
+	case body.Returned == 0:
+		summary = fmt.Sprintf("%s 已没有更多内容，共 %d %s", ref, body.Total, unit)
+	default:
+		summary = fmt.Sprintf("%s 的第 %d–%d %s，共 %d %s", ref, offset+1, offset+body.Returned, unit, body.Total, unit)
+	}
+	return content, summary
+}
+
+func readResultSpec() llm.ToolSpec {
+	return llm.ToolSpec{
+		Name:        readResultToolName,
+		Description: "取回某次工具结果里没给全的部分。结果开头注明「结果未给全」时才需要用。参数：ref 是那次调用的引用号（如 E3）；offset 从第几条（或第几行）开始，从 0 数；contains 可选，只要包含这个关键字的条目。每次最多返回约 8 KB，next_offset 不为空时说明还有后续。",
+		Schema:      json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"string"},"offset":{"type":"integer","minimum":0},"contains":{"type":"string"}},"required":["ref"]}`),
+	}
+}
+
+// readResult shares the run's reference sequence and budget; a page is ordinary evidence too.
+func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
+	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	var in struct {
+		Ref      string `json:"ref"`
+		Offset   int    `json:"offset"`
+		Contains string `json:"contains"`
+	}
+	args, ok := objectArgs(call.Arguments)
+	if !ok || json.Unmarshal(args, &in) != nil {
+		r.toolCalls++
+		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
+	}
+	if r.toolCalls >= r.limits.MaxToolCalls {
+		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
+		return reply, nil, nil
+	}
+	r.refs++
+	r.toolCalls++
+	idx, err := r.begin(Step{Kind: StepTool, Name: readResultToolName, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
+	if err != nil {
+		out := r.storeFailed(err)
+		return reply, nil, &out
+	}
+	started := time.Now()
+	exists := false
+	for _, s := range r.steps {
+		if s.Kind == StepTool && s.Ref != "" && s.Ref == in.Ref {
+			exists = true
+			break
+		}
+	}
+	step := &r.steps[idx]
+	full, saved := r.full[in.Ref]
+	switch {
+	case !exists:
+		step.Status, step.Error = StepError, fmt.Sprintf("本次运行里没有引用号为 %s 的工具调用。", in.Ref)
+	case !saved:
+		step.Status, step.Error = StepError, fmt.Sprintf("%s 的结果已经完整给出，没有更多内容可取。", in.Ref)
+	default:
+		content, summary := page(full, in.Ref, in.Offset, in.Contains, readResultBytes)
+		step.Status, step.Summary = StepOK, summary
+		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
+	}
+	done = &result{ref: step.Ref, summary: step.Summary}
+	if step.Status != StepOK {
+		reply.Text, reply.IsError = fmt.Sprintf(msgToolFailed, step.Ref, call.Name, step.Ref, step.Error), true
+		done.summary = "调用失败：" + step.Error
+	}
+	step.Result = reply.Text
+	step.DurationMS = time.Since(started).Milliseconds()
+	if err := r.end(idx, true); err != nil {
+		out := r.storeFailed(err)
+		stop = &out
+	}
+	return reply, done, stop
+}

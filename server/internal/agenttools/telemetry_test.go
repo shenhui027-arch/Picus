@@ -156,7 +156,7 @@ func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	res, out := mustRun(t, f, "query_logql", `{"query":"{service_name=\"order-api\"} |= \"boom\"","lookback_minutes":15,"limit":3}`)
 
 	call := f.only(t)
-	if call.query.Get("query") != `{service_name="order-api"} |= "boom"` || call.query.Get("limit") != "3" {
+	if call.query.Get("query") != `{service_name="order-api"} |= "boom"` || call.query.Get("limit") != "4" { // one more than asked, to tell whether more are left
 		t.Errorf("params = %v", call.query)
 	}
 	if call.query.Get("start") != strconv.FormatInt(testNow.Add(-15*time.Minute).Unix(), 10) {
@@ -181,11 +181,17 @@ func TestLogQLShapesLinesAndCountsLevels(t *testing.T) {
 	if counts["error"] != float64(1) || counts["warn"] != float64(1) || counts["unknown"] != float64(1) {
 		t.Errorf("level counts = %v", counts)
 	}
-	if out["returned"] != float64(3) || out["may_have_more"] != true {
-		t.Errorf("returned = %v, may_have_more = %v (3 rows with limit 3)", out["returned"], out["may_have_more"])
+	if out["returned"] != float64(3) || out["has_more"] != false {
+		t.Errorf("returned = %v, has_more = %v (3 rows when 4 were asked for)", out["returned"], out["has_more"])
 	}
-	if res.Summary != "3 行日志（已达上限，可能还有更多），其中 error 1 行" {
+	if res.Summary != "3 行日志，其中 error 1 行" {
 		t.Errorf("summary = %q", res.Summary)
+	}
+
+	// With a limit of 2 the third row is only proof that more are left: it is not returned.
+	_, out = mustRun(t, newFake(map[string]reply{lokiQuery: ok(logsBody)}), "query_logql", `{"query":"{service_name=\"order-api\"}","limit":2}`)
+	if out["returned"] != float64(2) || out["has_more"] != true || len(asList(t, out["lines"])) != 2 {
+		t.Errorf("returned = %v, has_more = %v", out["returned"], out["has_more"])
 	}
 }
 

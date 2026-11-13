@@ -76,6 +76,14 @@ type FinalTool struct {
 	Check func(args json.RawMessage, steps []Step) error
 }
 
+// Prefetch is a tool call the system itself makes when a run starts, before the model is asked
+// anything: the result is recorded as an ordinary tool step with its own reference number and is
+// put into the first message, so the model starts with evidence instead of spending turns on it.
+type Prefetch struct {
+	Name      string          // a tool of the run
+	Arguments json.RawMessage // a JSON object
+}
+
 // Request is one run.
 type Request struct {
 	Kind      string
@@ -91,6 +99,8 @@ type Request struct {
 	Tools   []Tool
 	Final   *FinalTool
 	Limits  Limits
+	// Prefetch is carried out in order before the first model turn. Empty leaves the run as it was.
+	Prefetch []Prefetch
 	// Reasoning is the thinking effort asked of the model on every turn (llm.Request.Reasoning).
 	Reasoning string
 	// ContextWindow is the context size of the model in tokens; 0 when not known. Older tool results
@@ -188,9 +198,12 @@ type Step struct {
 	Text         string          `json:"text"`      // model steps: the text of that turn
 	Summary      string          `json:"summary"`   // one line for people
 	Result       string          `json:"result"`    // what the model was given (already cut to the limit)
-	Truncated    bool            `json:"truncated"`
-	Status       string          `json:"status"`
-	Error        string          `json:"error"`
+	// FullResult is the whole result when the model was given only its head; loaded by Engine.Step
+	// only, empty in lists.
+	FullResult string `json:"full_result,omitempty"`
+	Truncated  bool   `json:"truncated"`
+	Status     string `json:"status"`
+	Error      string `json:"error"`
 	// Ref is the handle ("E1", "E2", ...) of every tool call that was carried out, successful or
 	// failed (Status says which), unique within the run. The model cites evidence by it, so every
 	// cited fact, and every reported failure, maps back to a real call.
