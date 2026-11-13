@@ -126,7 +126,7 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
 function LiveStatus({ status, loading }: { status?: ComponentStatus; loading: boolean }) {
   const { t } = useTranslation(['datasources', 'home']);
   if (!status) return loading ? <span aria-hidden className="ui-skeleton inline-block h-5 w-14 rounded" /> : <span className="text-dim">—</span>;
-  const ms = status.status === 'ok' && status.code === 'ready' ? status.value : undefined;
+  const ms = status.status === 'ok' && status.code === 'ready' ? status.value ?? 0 : undefined;
   const pill = <StatusPill tone={statusTone[status.status]}>{t(`status.${status.status}`)}</StatusPill>;
   return (
     <span key={status.status} className="ui-swap inline-flex items-center gap-2">

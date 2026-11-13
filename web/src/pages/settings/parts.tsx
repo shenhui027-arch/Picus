@@ -4,7 +4,7 @@ import type { ComponentStatus } from '../../lib/session';
 
 /** What a probe said, in words: the home page's wording for the same codes (the caller loads the `home` namespace). */
 export function probeText(t: TFunction<any>, status: ComponentStatus): string {
-  return status.code ? t(`home:components.detail.${status.code}`, { value: status.value, defaultValue: status.detail }) : status.detail;
+  return status.code ? t(`home:components.detail.${status.code}`, { value: status.value ?? 0, defaultValue: status.detail }) : status.detail;
 }
 
 /** Placeholder rows in the shape of the table they stand for, while it loads. */

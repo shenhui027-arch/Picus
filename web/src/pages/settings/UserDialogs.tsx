@@ -139,7 +139,7 @@ function RoleField({ value, onChange, error, locked }: { value: Role; onChange: 
 }
 
 /** A password field with show, copy and generate: an admin hands the result to the user. */
-function PasswordField({ label, value, onChange, error }: { label: string; value: string; onChange: (value: string) => void; error?: string }) {
+function PasswordField({ label, value, onChange, error, autoFocus }: { label: string; value: string; onChange: (value: string) => void; error?: string; autoFocus?: boolean }) {
   const { t } = useTranslation('users');
   const [shown, setShown] = useState(false);
   const copy = () => navigator.clipboard.writeText(value).then(
@@ -152,7 +152,7 @@ function PasswordField({ label, value, onChange, error }: { label: string; value
         <div className="flex items-center gap-2">
           <div className="relative min-w-0 flex-1">
             <Input
-              {...control} type={shown ? 'text' : 'password'} required autoComplete="new-password" value={value} onChange={e => onChange(e.target.value)}
+              {...control} type={shown ? 'text' : 'password'} required data-autofocus={autoFocus || undefined} autoComplete="new-password" value={value} onChange={e => onChange(e.target.value)}
               spellCheck={false} className="pr-16 font-mono"
             />
             <span className="absolute inset-y-0 right-0.5 flex items-center">
@@ -205,7 +205,7 @@ function PasswordForm({ user, onDone }: { user: UserRow; onDone: () => void }) {
   };
   return (
     <form onSubmit={submit} autoComplete="off" className="flex flex-col gap-3">
-      <PasswordField label={t('form.newPassword')} value={password} onChange={value => { setPassword(value); reset.reset(); }} error={errors.of('password')} />
+      <PasswordField autoFocus label={t('form.newPassword')} value={password} onChange={value => { setPassword(value); reset.reset(); }} error={errors.of('password')} />
       <FormError message={errors.rest} />
       <DialogFooter>
         <Button onClick={onDone}>{t('form.cancel')}</Button>

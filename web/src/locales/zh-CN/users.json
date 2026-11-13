@@ -14,8 +14,8 @@
   "more": "更多操作",
   "selfLocked": "不能修改自己的角色、停用、重置密码或删除自己；改自己的密码请到「账号」",
   "roles": {
-    "viewer": { "name": "查看者" },
-    "operator": { "name": "操作员" },
+    "viewer": { "name": "只读" },
+    "operator": { "name": "运维" },
     "admin": { "name": "管理员" }
   },
   "status": {
@@ -36,7 +36,7 @@
     "username": "用户名",
     "displayName": "显示名",
     "role": "角色",
-    "roleTip": "查看者：只读。操作员：日常操作，如认领、处理事件。管理员：另可修改平台配置、管理用户。",
+    "roleTip": "只读：只能查看。运维：日常操作，如认领、处理事件。管理员：另可修改平台配置、管理用户。",
     "initialPassword": "初始密码",
     "newPassword": "新密码",
     "cancel": "取消",
