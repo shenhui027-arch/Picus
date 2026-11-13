@@ -14,6 +14,7 @@ import {
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
+import { LogEvidence } from './LogEvidence';
 
 /** The server's own wording for why a report has no conclusion, translated when its stable reason code is known; otherwise its text as is. */
 function useReason() {
@@ -86,6 +87,7 @@ function StepDetail({ step }: { step: Step }) {
         {step.truncated && ` · ${t('truncated')}`}
       </p>
       {args && <Block title={t('arguments')}>{args}</Block>}
+      <LogEvidence step={step} />
       {step.error && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
       {step.result ? <Block title={t('result')}>{step.result}</Block> : <p className="m-0 text-[13px] text-dim">{t('noResult')}</p>}
     </div>

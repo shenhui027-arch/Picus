@@ -35,7 +35,7 @@ const incidentsSchema = `{
 func (t *toolset) queryIncidents() agent.Tool {
 	return tool("query_incidents",
 		"查询事件（由告警归并而成）。不给 id 时列出事件（最近的在前）：级别、状态、服务、认领人、开始与最近触发时间、告警次数，可按状态和级别筛选，并给出符合条件的总数；"+
-			"给 id 时返回这个事件的详情（描述、标签、归并键）和完整时间线（告警触发与恢复、人工操作、系统动作，最多保留最近 40 条并写明省略数）。"+
+			"给 id 时返回这个事件的详情（描述、标签、归并键）和时间线（告警触发与恢复、人工操作、系统动作；新的在前，最多保留最近 40 条并写明省略了多少条更早的）。"+
 			"何时用：了解现在有哪些进行中的事件、某个事件从什么时候开始、有没有相关的历史事件。"+
 			"注意：事件列表不支持关键字搜索，只能按状态和级别筛选；按服务找事件时，请在返回的 service 字段里自行比对。",
 		incidentsSchema, t.runIncidents)
@@ -199,8 +199,9 @@ func (t *toolset) incidentDetail(ctx context.Context, user auth.User, id int64) 
 	}
 	timeline := resp.Timeline
 	if len(timeline) > maxTimelineShown {
+		// The route lists the newest first, so the head is what is latest.
 		out.TimelineOmitted = len(timeline) - maxTimelineShown
-		timeline = timeline[out.TimelineOmitted:]
+		timeline = timeline[:maxTimelineShown]
 	}
 	for _, e := range timeline {
 		out.Timeline = append(out.Timeline, entry{t.formatTime(e.At), e.Kind, e.Actor, clip(singleLine(e.Text), maxTimelineRunes)})

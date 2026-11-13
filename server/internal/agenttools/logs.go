@@ -16,6 +16,7 @@ import (
 const (
 	defaultLogLimit = 50
 	maxLogLineRunes = 500
+	noLogsNote      = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
 )
 
 const logqlSchema = `{
@@ -33,12 +34,10 @@ const logqlSchema = `{
 
 func (t *toolset) queryLogQL() agent.Tool {
 	return tool("query_logql",
-		"查询 Loki 日志。返回最新的若干行（新的在前），每行带时间、级别、服务、少量关键标签和正文（单行超过 500 字符会截断并标明），"+
-			"另给出返回行的级别分布，并回显实际查询的时间窗口。"+
-			"何时用：核对某个服务在故障时间窗里有没有报错、报了什么；按关键字找某条日志。"+
+		"按关键字、trace_id 或具体条件精确查找日志原文时用。想知道一个服务在一段时间里报了什么、什么变多了，先用 log_overview（模板和计数，不是原文），再按模板用 log_samples 取原文；要行数分布用 log_stats。返回最新的若干行（新的在前），每行带时间、级别、服务、trace_id（有的话）和正文（单行超过 500 字符会截断并标明）；各行都相同的标签只在 common_labels 里给一次。"+
 			"参数：query 必填（LogQL，选择器如 {service_name=\"checkout\"}，可加 |= \"关键字\" 过滤）；默认查最近 60 分钟；limit 默认 50，上限 200。"+
 			"按级别过滤用管道 | detected_level=\"error\"（级别是结构化元数据，不是流标签；|= \"error\" 只匹配日志正文）。"+
-			"注意：结果最多 limit 行，返回行数等于 limit 时说明可能还有更多，应缩小时间窗或加过滤条件；总行数无法得知。"+
+			"has_more 为 true 表示窗口里还有更多匹配的行没有返回，应缩小时间窗或加过滤条件。"+
 			"没有匹配不等于出错：可能是选择器的标签不对、关键字不对或这段时间确实没有日志。",
 		logqlSchema, t.runLogQL)
 }
@@ -63,11 +62,14 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 	if a.Limit != nil {
 		limit = *a.Limit
 	}
+	if limit < 1 || limit > 200 {
+		return agent.ToolResult{}, userError("limit 必须在 1 到 200 之间")
+	}
 	win, err := t.resolveWindow(a.timeArgs, defaultLookbackM)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
-	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit)}}
+	q := url.Values{"query": {query}, "limit": {strconv.Itoa(limit + 1)}}
 	win.values(q)
 	var resp struct {
 		Items []struct {
@@ -77,7 +79,6 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 			Service string            `json:"service"`
 			Labels  map[string]string `json:"labels"`
 		} `json:"items"`
-		Limit int `json:"limit"`
 	}
 	if err := t.get(ctx, user, "/api/v1/telemetry/logs/query", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -87,25 +88,48 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		Time    string            `json:"time"`
 		Level   string            `json:"level,omitempty"`
 		Service string            `json:"service,omitempty"`
+		TraceID string            `json:"trace_id,omitempty"`
 		Labels  map[string]string `json:"labels,omitempty"`
 		Line    string            `json:"line"`
 	}
 	out := struct {
-		Query        string         `json:"query"`
-		Window       windowOut      `json:"window"`
-		Limit        int            `json:"limit"`
-		Returned     int            `json:"returned"`
-		MayHaveMore  bool           `json:"may_have_more"`
-		LevelCounts  map[string]int `json:"level_counts,omitempty"`
-		Lines        []line         `json:"lines"`
-		Note         string         `json:"note,omitempty"`
-		LinesClipped int            `json:"lines_clipped,omitempty"`
-	}{Query: query, Window: win.out(), Limit: resp.Limit, Returned: len(resp.Items), Lines: []line{}}
+		Query         string            `json:"query"`
+		Window        windowOut         `json:"window"`
+		Limit         int               `json:"limit"`
+		Returned      int               `json:"returned"`
+		HasMore       bool              `json:"has_more"`
+		LevelCounts   map[string]int    `json:"level_counts,omitempty"`
+		LevelCountsOf string            `json:"level_counts_of"`
+		CommonLabels  map[string]string `json:"common_labels,omitempty"`
+		LinesClipped  int               `json:"lines_clipped,omitempty"`
+		Note          string            `json:"note,omitempty"`
+		Lines         []line            `json:"lines"`
+	}{Query: query, Window: win.out(), Limit: limit, HasMore: len(resp.Items) > limit, LevelCountsOf: "返回的这些行", Lines: []line{}}
+	if len(resp.Items) > limit {
+		resp.Items = resp.Items[:limit]
+	}
+	out.Returned = len(resp.Items)
 	if len(resp.Items) == 0 {
-		out.Note = "这段时间内该查询没有匹配的日志。可能是选择器的标签或关键字不对、这个时间段确实没有日志，或日志还没有进入 Loki；这里无法区分。"
+		out.Note = noLogsNote
 		return result(out, "没有匹配的日志")
 	}
-	out.MayHaveMore = len(resp.Items) >= resp.Limit
+	out.CommonLabels = map[string]string{}
+	for _, key := range shownLabels {
+		value := resp.Items[0].Labels[key]
+		if value == "" {
+			continue
+		}
+		common := true
+		for _, item := range resp.Items[1:] {
+			if item.Labels[key] != value {
+				common = false
+				break
+			}
+		}
+		if common {
+			out.CommonLabels[key] = value
+		}
+	}
 	out.LevelCounts = map[string]int{}
 	for _, item := range resp.Items {
 		level := item.Level
@@ -115,7 +139,7 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		out.LevelCounts[level]++
 		labels := map[string]string{}
 		for _, key := range shownLabels {
-			if v := item.Labels[key]; v != "" {
+			if v := item.Labels[key]; v != "" && out.CommonLabels[key] == "" {
 				labels[key] = v
 			}
 		}
@@ -127,11 +151,12 @@ func (t *toolset) runLogQL(ctx context.Context, user auth.User, raw json.RawMess
 		if len(labels) == 0 {
 			labels = nil
 		}
-		out.Lines = append(out.Lines, line{t.formatMillis(item.Time), item.Level, item.Service, labels, text})
+		traceID := firstNonEmpty(item.Labels["trace_id"], item.Labels["traceid"], item.Labels["traceID"], item.Labels["TraceId"])
+		out.Lines = append(out.Lines, line{t.formatMillis(item.Time), item.Level, item.Service, traceID, labels, text})
 	}
 	summary := fmt.Sprintf("%d 行日志", len(resp.Items))
-	if out.MayHaveMore {
-		summary += "（已达上限，可能还有更多）"
+	if out.HasMore {
+		summary += "（还有更多）"
 	}
 	if n := out.LevelCounts["error"]; n > 0 {
 		summary += fmt.Sprintf("，其中 error %d 行", n)

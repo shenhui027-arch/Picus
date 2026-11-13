@@ -39,10 +39,13 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 	if now == nil {
 		now = time.Now
 	}
-	t := &toolset{api: api, topology: topology, now: now}
+	t := &toolset{api: api, topology: topology, now: now, templates: newTemplateCache()}
 	return []agent.Tool{
 		t.queryPromQL(),
 		t.queryLogQL(),
+		t.logStats(),
+		t.logOverview(),
+		t.logSamples(),
 		t.queryTraces(),
 		t.getTrace(),
 		t.getServiceOverview(),
@@ -55,9 +58,10 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 }
 
 type toolset struct {
-	api      http.Handler
-	topology Topology
-	now      func() time.Time
+	api       http.Handler
+	topology  Topology
+	now       func() time.Time
+	templates *templateCache
 }
 
 // tool fills in what every built-in tool shares.

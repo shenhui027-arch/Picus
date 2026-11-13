@@ -177,7 +177,10 @@ func tool(name, minRole string, c *counter, content string) Tool {
 func toolNames(specs []llm.ToolSpec) []string {
 	var names []string
 	for _, s := range specs {
-		names = append(names, s.Name)
+		// read_result is the engine's own and comes with any tool; these lists are about the run's tools.
+		if s.Name != readResultToolName {
+			names = append(names, s.Name)
+		}
 	}
 	return names
 }
@@ -458,7 +461,7 @@ func TestMaxStepsGivesOneTurnToConclude(t *testing.T) {
 		use("", call("query_promql", `{}`)),
 		func(req llm.Request) (llm.Response, error) {
 			// The tools are still described, so the model knows what it called, but no call is allowed.
-			if len(req.Tools) != 1 || req.ToolChoice != llm.ToolChoiceNone {
+			if len(toolNames(req.Tools)) != 1 || req.ToolChoice != llm.ToolChoiceNone {
 				return llm.Response{}, fmt.Errorf("wrap-up turn: %d tools, tool choice %q", len(req.Tools), req.ToolChoice)
 			}
 			// A model that asks for a tool anyway is not obeyed.
@@ -563,7 +566,8 @@ func TestOversizedResultIsCutAndSaysSo(t *testing.T) {
 	if !utf8.ValidString(reply) {
 		t.Fatal("cut through a UTF-8 sequence")
 	}
-	if !strings.Contains(reply, "截断") || !strings.Contains(reply, formatBytes(len(big))) || !strings.Contains(reply, "缩小查询范围") {
+	if !strings.Contains(reply, "[结果未给全] 这次结果共 200 行") || !strings.Contains(reply, formatBytes(len(big))) ||
+		!strings.Contains(reply, `read_result（ref="E1"，offset=6）`) || !strings.Contains(reply, "缩小查询范围") {
 		t.Fatalf("reply does not explain the cut: %q", reply)
 	}
 	if strings.Count(reply, "错误日志行") >= 200 || len(reply) > 100+600 {

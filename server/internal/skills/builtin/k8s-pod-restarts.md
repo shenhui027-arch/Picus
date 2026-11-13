@@ -2,7 +2,7 @@
 name: Kubernetes Pod 反复重启
 description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、容器上次终止的原因和退出码、崩溃前的日志与相关事件。"
 category: Kubernetes
-tools: [query_kube, query_promql, query_logql, query_incidents, query_devices, get_topology, search_knowledge]
+tools: [query_kube, query_promql, log_overview, log_samples, query_logql, query_incidents, query_devices, get_topology, search_knowledge]
 ---
 ## 适用场景
 收到容器重启、CrashLoopBackOff、OOMKilled 相关告警，Pod 的重启次数持续增加，或某个服务的实例数忽高忽低。
@@ -14,7 +14,7 @@ tools: [query_kube, query_promql, query_logql, query_incidents, query_devices, g
 4. 看事件：`get pod` 返回的事件，必要时用 `action=list, resource=events, type=Warning, q=<Pod 名>`，找探针失败（Liveness/Readiness probe failed）、OOM、镜像拉取失败（Failed/BackOff pulling image）、调度失败（FailedScheduling）、节点压力等。
 5. 若是 OOMKilled 或怀疑资源触顶，用 `query_promql` 对比内存与 CPU 用量和上限：`container_memory_working_set_bytes{namespace="<命名空间>",pod=~"<Pod 名前缀>.*"}`、`kube_pod_container_resource_limits{resource="memory",namespace="<命名空间>"}`；没有这些指标时如实说明。
 6. 多个 Pod 在同一个节点上一起重启时，用 `get node` 看节点的压力状态和事件。
-7. 用 `get_topology` 看它依赖的下游（数据库、缓存、其他服务）是否同时异常；也可用 `query_logql` 按服务补看报错日志，`query_incidents` 看相关告警。
+7. 用 `get_topology` 看它依赖的下游（数据库、缓存、其他服务）是否同时异常；也可用 `log_overview` 按服务看报错日志里新出现和突增的模板（原文用 `log_samples`，按关键字查用 `query_logql`），`query_incidents` 看相关告警。
 
 ## 判断依据
 - last_termination 原因是 OOMKilled、退出码 137：内存上限偏小或内存泄漏，对照用量是否贴近上限。

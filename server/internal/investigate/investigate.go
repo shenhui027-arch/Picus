@@ -377,6 +377,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		ContextWindow: model.ContextWindow,
 		Instructions:  joinNonEmpty(promptInvestigation, notes),
 		History:       []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
+		Prefetch:      opening(detail.Incident, tools, started, m.loc),
 		Tools:         tools,
 		Final:         submitTool(),
 		Limits:        m.limits,

@@ -2,7 +2,7 @@
 name: 服务错误率升高排查
 description: "某个服务的错误率升高时，定位是哪个接口、哪个下游或哪类错误造成的。"
 category: 服务
-tools: [get_service_overview, query_promql, query_logql, query_traces, get_trace, query_incidents, get_topology, search_knowledge]
+tools: [get_service_overview, query_promql, log_overview, log_samples, query_logql, query_traces, get_trace, query_incidents, get_topology, search_knowledge]
 ---
 ## 适用场景
 服务的错误率告警，或用户反馈接口报错增多。先确认服务名和错误开始的大致时间。
@@ -10,7 +10,7 @@ tools: [get_service_overview, query_promql, query_logql, query_traces, get_trace
 ## 步骤
 1. 用 `get_service_overview` 看服务现状：请求量、错误率、P99、实例数，确认错误率确实在升。
 2. 用 `query_promql` 看错误随时间的变化：`sum(rate(traces_spanmetrics_calls_total{service="<服务>",status_code="STATUS_CODE_ERROR"}[5m]))`，找到抬升的起点，再按 `by (span_name)` 拆开，看是哪个接口。
-3. 用 `query_logql` 看错误内容：`{service_name="<服务>"} | detected_level="error"`，归纳出现最多的几种信息。
+3. 用 `log_overview`（`service` 填该服务，会连同它的上下游一起看）看错误内容：哪些模板新出现、哪些突增、分别在哪个服务上、谁最先出现；排在前面的常是症状，行数少但更早出现在下游的更可能是原因。用 `log_samples` 取原文和 trace_id。
 4. 用 `query_traces` 取这个时段的错误调用链，用 `get_trace` 看是本服务出错，还是调用下游时失败。
 5. 如果可用，用 `get_topology` 查它的上下游，再对可疑的下游重复第 1、2 步。
 6. 用 `query_incidents` 看起点前后是否有发布、告警或基础设施事件。

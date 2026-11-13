@@ -68,3 +68,21 @@ Windows 的 Git Bash 下挂载路径要写成 `$(pwd -W)` 并加 `MSYS_NO_PATHCO
 - 合成负载的随机数种子取自场景名，每次重跑的时间戳不同，行数和排名会有小的出入。
 - 单机 Loki、镜像默认配置。`scale.py` 的耗时只说明量级。
 - 原型里已知的不准：排除刷屏模板时只用了一个常量词做行过滤，两个模板共用一个类名时加权后的行数会偏（`result-s4.json` 里「下单失败」是 1846 行，实际 3000 行）。排名不受影响。
+
+## 第一期落地后：评测与对比
+
+第一期（日志概览）的验收不再用上面的 Python 脚本，改成产品仓库里可重复跑的评测：
+
+- 场景和 Loki 替身在 `server/internal/logeval`：十七个带标注的场景（s1–s4 是上面四个场景的移植，s5–s10 是多行堆栈、纯中文、没有级别、变长 SQL、行首是变量、每行都不一样，s11–s17 是复核时补的反例：跨服务同短语、长尾 info、无级别 access 日志、Serilog 风格 JSON、杂乱 error 流里的新根因、延迟调查、退出码），按固定种子生成，每行带它出自哪个模板的标注。
+- 评测是一个 Go 测试，走真实的 telemetry 接口和工具，规则式打分，不需要起环境也不需要模型，随 `tools/gate.sh` 一起跑：
+
+  ```bash
+  # 在 server/ 下（本机没有 Go 时放进 golang:1.24-alpine 容器里跑）
+  go test ./internal/agenttools -run TestLogOverviewEval -v
+  LOGEVAL_REPORT=eval.md go test ./internal/agenttools -run TestLogOverviewEval      # 另存一份 Markdown 表
+  LOGEVAL_LOKI_URL=http://loki:3100 go test ./internal/agenttools -run TestLogOverviewEval -v   # 把场景推进真实 Loki 再评，用来核对替身
+  ```
+
+  用真实 Loki 核对时要用一套单独的 Loki：场景里的服务名（如 `order-api`）和演示负载重名，推进同一套环境会污染那里按服务名查的日志。
+- 夹具没有用「录下来的 Loki 响应」：录制的响应和具体的查询语句绑定，取数策略一改就全部失效。替身实现的是 telemetry 用到的那几种查询，并在真实 Loki 3.4.2 上用同一套场景核对过（排名、查询次数、读取行数一致）。
+- 真实模型的升级前后对比用 `tools/rca-compare.sh`（用法在脚本开头）。它没有连过真实模型，数字要由配好模型的人来跑。
