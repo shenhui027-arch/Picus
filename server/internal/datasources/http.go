@@ -12,20 +12,26 @@ import (
 	"picus/internal/httpapi"
 )
 
-const testTimeout = 5 * time.Second
+const (
+	testTimeout       = 5 * time.Second
+	maxURLLength      = 2048
+	maxUsernameLength = 256
+	maxSecretLength   = 4096
+)
 
 // Source is a data source as the settings page shows it. It never carries the secret.
 type Source struct {
-	Kind      string     `json:"kind"`
-	Name      string     `json:"name"`
-	URL       string     `json:"url"`
-	PublicURL string     `json:"public_url"`
-	AuthType  string     `json:"auth_type"`
-	Username  string     `json:"username"`
-	HasSecret bool       `json:"has_secret"`
-	Origin    string     `json:"origin"` // "default" (environment) or "saved"
-	UpdatedAt *time.Time `json:"updated_at"`
-	UpdatedBy string     `json:"updated_by"`
+	Kind             string     `json:"kind"`
+	Name             string     `json:"name"`
+	URL              string     `json:"url"`
+	PublicURL        string     `json:"public_url"`
+	AuthType         string     `json:"auth_type"`
+	Username         string     `json:"username"`
+	HasSecret        bool       `json:"has_secret"`
+	SecretUnreadable bool       `json:"secret_unreadable"`
+	Origin           string     `json:"origin"` // "default" (environment) or "saved"
+	UpdatedAt        *time.Time `json:"updated_at"`
+	UpdatedBy        string     `json:"updated_by"`
 }
 
 func (s *Service) Register(r *httpapi.Router) {
@@ -40,11 +46,17 @@ func (s *Service) view(kind string, rows map[string]saved) Source {
 	name, _ := nameOf(kind)
 	if r, ok := rows[kind]; ok {
 		at := r.UpdatedAt
+		secretUnreadable := false
+		if r.Secret != nil {
+			_, err := s.box.Open("datasources/"+kind, r.Secret)
+			secretUnreadable = err != nil
+		}
 		return Source{Kind: kind, Name: name, URL: r.URL, PublicURL: r.PublicURL, AuthType: r.AuthType, Username: r.Username,
-			HasSecret: r.Secret != nil, Origin: "saved", UpdatedAt: &at, UpdatedBy: r.UpdatedBy}
+			HasSecret: r.Secret != nil, SecretUnreadable: secretUnreadable,
+			Origin: "saved", UpdatedAt: &at, UpdatedBy: r.UpdatedBy}
 	}
 	def := s.cfg.Component(name)
-	return Source{Kind: kind, Name: name, URL: def.URL, PublicURL: def.PublicURL, AuthType: "none", Origin: "default"}
+	return Source{Kind: kind, Name: name, URL: redactURL(def.URL), PublicURL: redactURL(def.PublicURL), AuthType: "none", Origin: "default"}
 }
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -74,6 +86,10 @@ func kindOf(w http.ResponseWriter, r *http.Request) (string, bool) {
 func draftOf(w http.ResponseWriter, r *http.Request, kind string) (Draft, bool) {
 	var d Draft
 	if !httpapi.ReadJSON(w, r, &d) {
+		return d, false
+	}
+	if len(d.Username) > maxUsernameLength || len(d.Secret) > maxSecretLength {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_auth", "用户名或密钥太长")
 		return d, false
 	}
 	var ok bool
@@ -109,8 +125,8 @@ func cleanURL(w http.ResponseWriter, raw string) (string, bool) {
 		return "", true
 	}
 	u, err := url.Parse(raw)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#") {
+	if len(raw) > maxURLLength || err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil ||
+		u.RawQuery != "" || u.ForceQuery || strings.Contains(raw, "#") {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.invalid_url", "地址需要是 http:// 或 https:// 开头的完整地址，不能带用户名、参数或锚点")
 		return "", false
 	}
@@ -129,6 +145,10 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, actor auth.User) {
 	err := s.save(r.Context(), actor, kind, d)
 	if errors.Is(err, errSecretRequired) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "请填写密码或令牌")
+		return
+	}
+	if errors.Is(err, errSecretUnreadable) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_unreadable", "已保存的密码或令牌无法解密，请重新填写")
 		return
 	}
 	s.respond(w, r, kind, err)
@@ -176,16 +196,16 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			httpapi.Fail(s.log, w, r, err)
 			return
 		}
-		if row, ok := rows[kind]; ok && row.AuthType == d.AuthType && row.Secret != nil {
-			if secret, err = s.box.Open("datasources/"+kind, row.Secret); err != nil {
-				httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "已保存的密码或令牌无法解密，请重新填写")
-				return
-			}
+		row, exists := rows[kind]
+		sealed, ok := keptSecret(row, exists, d)
+		if !ok {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "请填写密码或令牌")
+			return
 		}
-	}
-	if len(secret) == 0 && d.AuthType != "none" {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_required", "请填写密码或令牌")
-		return
+		if secret, err = s.box.Open("datasources/"+kind, sealed); err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "datasources.secret_unreadable", "已保存的密码或令牌无法解密，请重新填写")
+			return
+		}
 	}
 	component.AuthHeader = authHeader(d.AuthType, d.Username, secret)
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)

@@ -4,16 +4,16 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime, formatRecent } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
 import {
-  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, IconButton,
-  Monogram, Panel, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, useLeaving, type Tone,
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton,
+  Monogram, Panel, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
 } from '../../ui';
-import { useDeleteUser, useUpdateUser, useUsers, type Role, type UserRow } from './api';
+import { useUpdateUser, useUsers, type Role, type UserRow } from './api';
 import { nameOf, TableSkeleton } from './parts';
 import { PasswordDialog, UserDialog } from './UserDialogs';
 
 export const roleTone: Record<Role, Tone> = { admin: 'accent', operator: 'info', viewer: 'neutral' };
 
-type Pending = { kind: 'edit' | 'password' | 'disable' | 'delete'; user: UserRow } | { kind: 'create' };
+type Pending = { kind: 'edit' | 'password' | 'disable'; user: UserRow } | { kind: 'create' };
 
 /** Settings → users and roles: who can sign in and what each of them may do. */
 export function UsersSection() {
@@ -21,8 +21,6 @@ export function UsersSection() {
   const users = useUsers();
   const me = useMe();
   const update = useUpdateUser();
-  const remove = useDeleteUser();
-  const leaving = useLeaving();
   const isNew = useArrivals(users.data?.items.map(user => user.id));
   const [pending, setPending] = useState<Pending | null>(null);
   // Dialogs keep their subject while they close, so their text does not vanish mid-animation.
@@ -30,21 +28,13 @@ export function UsersSection() {
   const open = (next: Pending) => { setPending(next); setSubject(next); };
   const close = () => setPending(null);
   const target = subject && subject.kind !== 'create' ? subject.user : null;
-  const items = users.data?.items.filter(user => !leaving.isHidden(user.id)) ?? [];
+  const items = users.data?.items ?? [];
 
   const setDisabled = (user: UserRow, disabled: boolean) =>
     update.mutate({ id: user.id, disabled }, {
       onSuccess: () => { close(); toast({ title: t(disabled ? 'disable.done' : 'enable.done', { name: nameOf(user) }), tone: 'ok' }); },
       onError: error => toast({ title: error.message, tone: 'bad' }),
     });
-  const confirmDelete = (user: UserRow) => {
-    close();
-    leaving.leave(user.id, () =>
-      remove.mutate(user.id, {
-        onSuccess: () => toast({ title: t('delete.done', { name: nameOf(user) }), tone: 'ok' }),
-        onError: error => { leaving.restore(user.id); toast({ title: error.message, tone: 'bad' }); },
-      }));
-  };
 
   return (
     <div className="flex max-w-[1120px] flex-col gap-4">
@@ -75,7 +65,6 @@ export function UsersSection() {
                   user={user}
                   self={user.id === me.data?.id}
                   arriving={isNew(user.id)}
-                  leaveProps={leaving.rowProps(user.id)}
                   onAction={kind => (kind === 'enable' ? setDisabled(user, false) : open({ kind, user }))}
                 />
               ))}
@@ -101,25 +90,15 @@ export function UsersSection() {
       >
         {t('disable.body')}
       </ConfirmDialog>
-      <ConfirmDialog
-        open={pending?.kind === 'delete'}
-        onOpenChange={next => { if (!next) close(); }}
-        title={t('delete.title', { name: target ? nameOf(target) : '' })}
-        confirm={t('delete.confirm')}
-        onConfirm={() => target && confirmDelete(target)}
-      >
-        {t('delete.body')}
-      </ConfirmDialog>
     </div>
   );
 }
 
-function UserRowView({ user, self, arriving, leaveProps, onAction }: {
+function UserRowView({ user, self, arriving, onAction }: {
   user: UserRow;
   self: boolean;
   arriving: boolean;
-  leaveProps: { className?: string; onAnimationEnd?: () => void };
-  onAction: (kind: 'edit' | 'password' | 'disable' | 'enable' | 'delete') => void;
+  onAction: (kind: 'edit' | 'password' | 'disable' | 'enable') => void;
 }) {
   const { t } = useTranslation('users');
   const timezone = useSystemInfo().data?.site.timezone;
@@ -127,7 +106,7 @@ function UserRowView({ user, self, arriving, leaveProps, onAction }: {
   const faded = `motion-base transition-opacity ${user.disabled ? 'opacity-50' : ''}`;
 
   return (
-    <Tr onAnimationEnd={event => { if (event.target === event.currentTarget) leaveProps.onAnimationEnd?.(); }} className={`${arriving ? 'ui-reveal' : ''} ${leaveProps.className ?? ''}`}>
+    <Tr className={arriving ? 'ui-reveal' : undefined}>
       <Td className={faded}>
         <div className="flex min-w-0 items-center gap-2.5">
           <Monogram name={nameOf(user)} round />
@@ -176,10 +155,6 @@ function UserRowView({ user, self, arriving, leaveProps, onAction }: {
             </SelfLocked>
             <SelfLocked self={self}>
               <DropdownMenuItem disabled={self} onSelect={() => onAction(user.disabled ? 'enable' : 'disable')}>{user.disabled ? t('menu.enable') : t('menu.disable')}</DropdownMenuItem>
-            </SelfLocked>
-            <DropdownMenuSeparator />
-            <SelfLocked self={self}>
-              <DropdownMenuItem tone="danger" disabled={self} onSelect={() => onAction('delete')}>{t('menu.delete')}</DropdownMenuItem>
             </SelfLocked>
           </DropdownMenuContent>
         </DropdownMenu>

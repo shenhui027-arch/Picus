@@ -20,12 +20,12 @@ import (
 )
 
 // source names one of the stores, for messages and logs.
-type source struct{ name, env string }
+type source struct{ name string }
 
 var (
-	prometheusSource = source{"Prometheus", "PICUS_PROMETHEUS_URL"}
-	lokiSource       = source{"Loki", "PICUS_LOKI_URL"}
-	tempoSource      = source{"Tempo", "PICUS_TEMPO_URL"}
+	prometheusSource = source{"Prometheus"}
+	lokiSource       = source{"Loki"}
+	tempoSource      = source{"Tempo"}
 )
 
 // userError is a failure whose status and text are already decided.
@@ -63,7 +63,7 @@ var errResponseTooLarge = errors.New("upstream response too large")
 func (m *Module) baseURL(s source) (config.Component, error) {
 	base := m.source(s.name)
 	if base.URL == "" {
-		return config.Component{}, &userError{status: http.StatusServiceUnavailable, code: "telemetry." + strings.ToLower(s.name) + "_not_configured", message: fmt.Sprintf("没有配置 %s 的地址（%s）", s.name, s.env)}
+		return config.Component{}, &userError{status: http.StatusServiceUnavailable, code: "telemetry." + strings.ToLower(s.name) + "_not_configured", message: fmt.Sprintf("没有配置 %s 的地址，请到「设置 → 数据源」填写", s.name)}
 	}
 	return base, nil
 }

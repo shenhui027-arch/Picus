@@ -75,9 +75,6 @@ func TestUserRulesProtectAdministrators(t *testing.T) {
 	if err := service.ResetPassword(ctx, actor, actor.ID, "whatever-1"); !errors.Is(err, ErrSelfForbidden) {
 		t.Fatalf("reset self: %v", err)
 	}
-	if err := service.DeleteUser(ctx, actor, actor.ID); !errors.Is(err, ErrSelfForbidden) {
-		t.Fatalf("delete self: %v", err)
-	}
 	name := "Admin"
 	if _, err := service.UpdateUser(ctx, actor, actor.ID, UserChange{DisplayName: &name}); err != nil {
 		t.Fatalf("rename self: %v", err)
@@ -100,14 +97,15 @@ func TestUserRulesProtectAdministrators(t *testing.T) {
 	if _, err := service.UpdateUser(ctx, third, ops.ID, UserChange{Disabled: &disabled}); !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("disable last admin: %v", err)
 	}
-	if err := service.DeleteUser(ctx, third, ops.ID); !errors.Is(err, ErrLastAdmin) {
-		t.Fatalf("delete last admin: %v", err)
-	}
-	if err := service.DeleteUser(ctx, third, 12345); !errors.Is(err, ErrUserNotFound) {
-		t.Fatalf("delete unknown: %v", err)
+	if _, err := service.UpdateUser(ctx, third, 12345, UserChange{Disabled: &disabled}); !errors.Is(err, ErrUserNotFound) {
+		t.Fatalf("disable unknown: %v", err)
 	}
 	if _, err := service.CreateUser(ctx, opsActor, "ops", "", "viewer", "secret-1"); !errors.Is(err, ErrUsernameTaken) {
 		t.Fatalf("duplicate username: %v", err)
+	}
+	// A name that differs only in case would pass for the existing account.
+	if _, err := service.CreateUser(ctx, opsActor, "Ops", "", "viewer", "secret-1"); !errors.Is(err, ErrUsernameTaken) {
+		t.Fatalf("username differing only in case: %v", err)
 	}
 }
 

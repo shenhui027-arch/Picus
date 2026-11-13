@@ -98,6 +98,11 @@ function SourceRow({ source, status, statusLoading, selected, onEdit }: { source
               <Badge tone={source.origin === 'saved' ? 'accent' : 'neutral'}>{t(`origin.${source.origin}`)}</Badge>
             </span>
           </Tooltip>
+          {source.secret_unreadable && (
+            <Tooltip content={t('secretUnreadableTip')}>
+              <span tabIndex={0} className="inline-flex"><Badge tone="warn">{t('secretUnreadable')}</Badge></span>
+            </Tooltip>
+          )}
         </div>
         <span className="text-xs text-dim">{t(`home:components.role.${source.name}`, { defaultValue: '' })}</span>
       </Td>

@@ -14,9 +14,15 @@
   "more": "More actions",
   "selfLocked": "You can't change your own role, disable, reset or delete yourself; change your password under Account",
   "roles": {
-    "viewer": { "name": "Viewer" },
-    "operator": { "name": "Operator" },
-    "admin": { "name": "Admin" }
+    "viewer": {
+      "name": "Viewer"
+    },
+    "operator": {
+      "name": "Operator"
+    },
+    "admin": {
+      "name": "Admin"
+    }
   },
   "status": {
     "active": "Active",
@@ -29,8 +35,7 @@
     "edit": "Edit",
     "resetPassword": "Reset password",
     "disable": "Disable",
-    "enable": "Enable",
-    "delete": "Delete"
+    "enable": "Enable"
   },
   "form": {
     "username": "Username",
@@ -67,26 +72,21 @@
   },
   "disable": {
     "title": "Disable {{name}}?",
-    "body": "Signs them out of every session at once; they can't sign in while disabled. You can enable them again later.",
+    "body": "Signs them out of every session at once and revokes the MCP access tokens they created; they can't sign in while disabled. You can enable them again later, but the tokens have to be created anew.",
     "confirm": "Disable",
     "done": "Disabled {{name}}"
   },
   "enable": {
     "done": "Enabled {{name}}"
   },
-  "delete": {
-    "title": "Delete user {{name}}?",
-    "body": "This can't be undone; the account can no longer sign in.",
-    "confirm": "Delete",
-    "done": "Deleted {{name}}"
-  },
   "errors": {
-    "not_found": "User not found; it may have been deleted",
+    "not_found": "No such user",
     "username_taken": "That username is taken",
     "invalid_username": "Use letters, digits and . _ -, starting with a letter or digit, up to 64 characters",
     "invalid_role": "Invalid role",
     "display_name_too_long": "Display name can be at most 64 characters",
     "self_forbidden": "You can't do this to your own account",
-    "last_admin": "At least one active admin must remain"
+    "last_admin": "At least one active admin must remain",
+    "invalid_display_name": "The display name can't contain control characters"
   }
 }

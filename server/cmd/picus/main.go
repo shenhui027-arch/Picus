@@ -111,6 +111,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)

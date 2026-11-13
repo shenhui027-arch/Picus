@@ -63,8 +63,11 @@
   "errors": {
     "unknown_kind": "沒有這種資料來源",
     "invalid_url": "地址不合法：只能是 http 或 https，不能帶使用者名稱、查詢引數或錨點",
-    "invalid_auth": "認證方式不正確",
+    "invalid_auth": "認證方式不正確，或使用者名稱、金鑰太長",
     "username_required": "請填寫使用者名稱",
-    "secret_required": "請填寫密碼或令牌"
-  }
+    "secret_required": "請填寫密碼或令牌",
+    "secret_unreadable": "已儲存的密碼或令牌無法解密，請重新填寫"
+  },
+  "secretUnreadable": "憑據失效",
+  "secretUnreadableTip": "已儲存的密碼或令牌無法解密（主金鑰變了），請在編輯裡重新填寫"
 }

@@ -63,8 +63,11 @@
   "errors": {
     "unknown_kind": "没有这种数据源",
     "invalid_url": "地址不合法：只能是 http 或 https，不能带用户名、查询参数或锚点",
-    "invalid_auth": "认证方式不正确",
+    "invalid_auth": "认证方式不正确，或用户名、密钥太长",
     "username_required": "请填写用户名",
-    "secret_required": "请填写密码或令牌"
-  }
+    "secret_required": "请填写密码或令牌",
+    "secret_unreadable": "已保存的密码或令牌无法解密，请重新填写"
+  },
+  "secretUnreadable": "凭据失效",
+  "secretUnreadableTip": "已保存的密码或令牌无法解密（主密钥变了），请在编辑里重新填写"
 }

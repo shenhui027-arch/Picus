@@ -10,7 +10,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -61,7 +64,8 @@ type Service struct {
 	log         *slog.Logger
 	probeClient *http.Client
 
-	current atomic.Pointer[[]config.Component] // environment defaults overridden by saved rows
+	reloadMu sync.Mutex
+	current  atomic.Pointer[[]config.Component] // environment defaults overridden by saved rows
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
@@ -106,6 +110,10 @@ func (s *Service) rows(ctx context.Context) (map[string]saved, error) {
 }
 
 func (s *Service) reload(ctx context.Context) error {
+	// Two saves finishing out of order must not leave the older rows current.
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
 	rows, err := s.rows(ctx)
 	if err != nil {
 		return err
@@ -150,7 +158,7 @@ func authHeader(authType, username string, secret []byte) string {
 	return ""
 }
 
-// Draft is what the settings form sends. An empty Secret keeps the saved one.
+// Draft is what the settings form sends. An empty Secret may keep the saved one.
 type Draft struct {
 	URL       string `json:"url"`
 	PublicURL string `json:"public_url"`
@@ -159,7 +167,32 @@ type Draft struct {
 	Secret    string `json:"secret"`
 }
 
-var errSecretRequired = errors.New("a password or token is required")
+var (
+	errSecretRequired   = errors.New("a password or token is required")
+	errSecretUnreadable = errors.New("the saved password or token cannot be opened")
+)
+
+// keptSecret returns the saved sealed secret when the draft may go on using it: same kind of
+// sign-in and same host. A secret belongs to the host it was entered for, so a draft that
+// points somewhere else must bring its own.
+func keptSecret(row saved, exists bool, d Draft) (sealed []byte, ok bool) {
+	if exists && row.Secret != nil && row.AuthType == d.AuthType && sameHost(row.URL, d.URL) {
+		return row.Secret, true
+	}
+	return nil, false
+}
+
+func sameHost(first, second string) bool {
+	a, err := url.Parse(first)
+	if err != nil {
+		return false
+	}
+	b, err := url.Parse(second)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(a.Host, b.Host)
+}
 
 // save stores the draft and makes it current. The caller has normalized the draft.
 func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draft) error {
@@ -169,12 +202,13 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	var sealed []byte
-	var oldAuthType string
-	err = tx.QueryRow(ctx, `SELECT auth_type, secret FROM datasources WHERE kind = $1 FOR UPDATE`, kind).Scan(&oldAuthType, &sealed)
+	var row saved
+	err = tx.QueryRow(ctx, `SELECT url, auth_type, secret FROM datasources WHERE kind = $1 FOR UPDATE`, kind).Scan(&row.URL, &row.AuthType, &row.Secret)
+	exists := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("load saved source: %w", err)
 	}
+	var sealed []byte
 	switch {
 	case d.AuthType == "none":
 		sealed = nil
@@ -182,8 +216,15 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 		if sealed, err = s.box.Seal("datasources/"+kind, []byte(d.Secret)); err != nil {
 			return fmt.Errorf("seal secret: %w", err)
 		}
-	case oldAuthType != d.AuthType || sealed == nil:
-		return errSecretRequired
+	default:
+		var ok bool
+		sealed, ok = keptSecret(row, exists, d)
+		if !ok {
+			return errSecretRequired
+		}
+		if _, err := s.box.Open("datasources/"+kind, sealed); err != nil {
+			return errSecretUnreadable
+		}
 	}
 	_, err = tx.Exec(ctx,
 		`INSERT INTO datasources (kind, url, public_url, auth_type, username, secret, updated_at, updated_by)
@@ -214,11 +255,21 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 		return fmt.Errorf("delete source: %w", err)
 	}
 	def := s.cfg.Component(name)
-	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": def.URL, "auth_type": "none"}); err != nil {
+	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": redactURL(def.URL), "auth_type": "none"}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
 	return s.reload(ctx)
+}
+
+// An address from the environment may carry user:password; it must not reach the page or the audit log.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.User == nil {
+		return raw
+	}
+	u.User = nil
+	return u.String()
 }

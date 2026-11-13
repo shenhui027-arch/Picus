@@ -76,7 +76,7 @@ func (m *Module) promAPI() (v1.API, error) {
 	}
 	client, err := api.NewClient(api.Config{Address: base.URL, RoundTripper: &authTransport{header: base.AuthHeader, next: &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody}}})
 	if err != nil {
-		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法（" + prometheusSource.env + "）"}
+		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}
 	return v1.NewAPI(client), nil
 }

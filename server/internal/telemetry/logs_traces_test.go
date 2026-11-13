@@ -108,7 +108,7 @@ func TestLokiErrors(t *testing.T) {
 	wantError(t, call(newModule("", broken.URL, "").logQuery, "/?query=%7B"+rangeQuery), 502, "Loki 返回 500：ingester down")
 
 	wantError(t, call(newModule("", closedServerURL(), "").logQuery, "/?query=%7B"+rangeQuery), 502, "连不上 Loki：连接被拒绝")
-	wantError(t, call(newModule("", "", "").logQuery, "/?query=%7B"), 503, "没有配置 Loki 的地址（PICUS_LOKI_URL）")
+	wantError(t, call(newModule("", "", "").logQuery, "/?query=%7B"), 503, "没有配置 Loki 的地址，请到「设置 → 数据源」填写")
 }
 
 func TestLogVolumeWrapsTheUserQuery(t *testing.T) {
@@ -232,7 +232,7 @@ func TestTraceServices(t *testing.T) {
 	if len(items) != 2 || items[0] != "a" {
 		t.Errorf("items = %v", items)
 	}
-	wantError(t, call(newModule("", "", "").traceServices, "/"), 503, "没有配置 Tempo 的地址（PICUS_TEMPO_URL）")
+	wantError(t, call(newModule("", "", "").traceServices, "/"), 503, "没有配置 Tempo 的地址，请到「设置 → 数据源」填写")
 }
 
 func b64(hexID string) string {

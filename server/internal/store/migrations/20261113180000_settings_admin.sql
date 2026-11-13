@@ -4,6 +4,12 @@ ALTER TABLE audit_log ADD COLUMN source TEXT NOT NULL DEFAULT '';
 UPDATE audit_log SET source = regexp_replace(target, ':\d+$', ''), target = ''
  WHERE action IN ('login', 'login.failed', 'logout', 'password.change.failed');
 
+-- so "Admin" cannot be created next to "admin"
+CREATE UNIQUE INDEX users_username_lower ON users (lower(username));
+-- the audit page filters by prefix
+CREATE INDEX audit_log_action ON audit_log (action text_pattern_ops, at DESC);
+CREATE INDEX audit_log_actor ON audit_log (actor text_pattern_ops, at DESC);
+
 -- What an administrator saved for a data source; a source with no row uses the environment setting.
 CREATE TABLE datasources (
     kind       TEXT PRIMARY KEY,
@@ -18,4 +24,7 @@ CREATE TABLE datasources (
 
 -- +goose Down
 DROP TABLE datasources;
+DROP INDEX audit_log_actor;
+DROP INDEX audit_log_action;
+DROP INDEX users_username_lower;
 ALTER TABLE audit_log DROP COLUMN source;

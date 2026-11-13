@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"picus/internal/auth"
@@ -20,6 +21,7 @@ const (
 	maxDisplayNameChars = 64
 	defaultAuditLimit   = 50
 	maxAuditLimit       = 200
+	maxAuditOffset      = 10000
 )
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -38,7 +40,6 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/users", "admin", m.createUser)
 	r.Handle("PATCH /api/v1/users/{id}", "admin", m.updateUser)
 	r.Handle("POST /api/v1/users/{id}/password", "admin", m.resetPassword)
-	r.Handle("DELETE /api/v1/users/{id}", "admin", m.deleteUser)
 	r.Handle("GET /api/v1/audit", "admin", m.listAudit)
 }
 
@@ -118,17 +119,6 @@ func (m *Module) resetPassword(w http.ResponseWriter, r *http.Request, actor aut
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (m *Module) deleteUser(w http.ResponseWriter, r *http.Request, actor auth.User) {
-	id, ok := pathID(w, r)
-	if !ok {
-		return
-	}
-	if m.failed(w, r, m.auth.DeleteUser(r.Context(), actor, id)) {
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
 func (m *Module) listAudit(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	q := r.URL.Query()
 	filter := auth.AuditFilter{Actor: q.Get("actor"), Action: q.Get("action"), Limit: defaultAuditLimit}
@@ -147,7 +137,7 @@ func (m *Module) listAudit(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		filter.Limit = min(n, maxAuditLimit)
 	}
 	if n, err := strconv.Atoi(q.Get("offset")); err == nil && n > 0 {
-		filter.Offset = n
+		filter.Offset = min(n, maxAuditOffset)
 	}
 	items, total, err := m.auth.AuditLog(r.Context(), filter)
 	if err != nil {
@@ -176,11 +166,18 @@ func validRole(w http.ResponseWriter, role string) bool {
 }
 
 func validDisplayName(w http.ResponseWriter, name string) bool {
-	if utf8.RuneCountInString(name) <= maxDisplayNameChars {
-		return true
+	if utf8.RuneCountInString(name) > maxDisplayNameChars {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.display_name_too_long", "显示名不能超过 64 个字符")
+		return false
 	}
-	httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.display_name_too_long", "显示名不能超过 64 个字符")
-	return false
+	for _, r := range name {
+		if unicode.IsControl(r) || r == '\u061c' || r == '\u200e' || r == '\u200f' ||
+			(r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069') {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.invalid_display_name", "显示名不能包含控制字符")
+			return false
+		}
+	}
+	return true
 }
 
 func validPassword(w http.ResponseWriter, password string) bool {

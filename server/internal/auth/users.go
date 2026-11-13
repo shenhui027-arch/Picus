@@ -36,6 +36,12 @@ type UserChange struct {
 	Disabled    *bool
 }
 
+// OnUserDisabled registers a hook that runs inside the transaction that disables the account,
+// so other modules can withdraw what that user holds. Register at startup, before serving.
+func (s *Service) OnUserDisabled(hook func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
+	s.onDisable = append(s.onDisable, hook)
+}
+
 const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.disabled, u.created_at,
 	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now())
 	FROM users u`
@@ -171,6 +177,11 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 		if _, err := tx.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, id); err != nil {
 			return UserRow{}, fmt.Errorf("end sessions: %w", err)
 		}
+		for _, hook := range s.onDisable {
+			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
+				return UserRow{}, err
+			}
+		}
 	}
 	if next.DisplayName != target.DisplayName {
 		if err := AuditDetailIn(ctx, tx, actor.Username, "user.update", target.Username, nil); err != nil {
@@ -227,32 +238,6 @@ func (s *Service) ResetPassword(ctx context.Context, actor User, id int64, passw
 		return fmt.Errorf("end sessions: %w", err)
 	}
 	if err := AuditDetailIn(ctx, tx, actor.Username, "user.password.reset", username, nil); err != nil {
-		return fmt.Errorf("audit: %w", err)
-	}
-	return tx.Commit(ctx)
-}
-
-// DeleteUser removes the account; its sessions go with it.
-func (s *Service) DeleteUser(ctx context.Context, actor User, id int64) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-	target, otherAdmins, err := lockTarget(ctx, tx, id)
-	if err != nil {
-		return err
-	}
-	if id == actor.ID {
-		return ErrSelfForbidden
-	}
-	if target.Role == "admin" && !target.Disabled && otherAdmins == 0 {
-		return ErrLastAdmin
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, id); err != nil {
-		return fmt.Errorf("delete user: %w", err)
-	}
-	if err := AuditDetailIn(ctx, tx, actor.Username, "user.delete", target.Username, nil); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
 	return tx.Commit(ctx)

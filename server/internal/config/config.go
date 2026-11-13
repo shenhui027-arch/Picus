@@ -65,17 +65,6 @@ func (c Config) Component(name string) Component {
 	return Component{}
 }
 
-// ComponentURL returns the configured address of the named component without a trailing slash,
-// or "" when it is unknown or not configured.
-func (c Config) ComponentURL(name string) string {
-	for _, component := range c.Components {
-		if component.Name == name {
-			return strings.TrimRight(component.URL, "/")
-		}
-	}
-	return ""
-}
-
 func Load() (Config, error) {
 	cfg := Config{
 		Listen:        env("PICUS_LISTEN", ":8080"),

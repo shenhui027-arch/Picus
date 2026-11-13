@@ -61,6 +61,7 @@ const fieldOf: Record<string, keyof Draft> = {
   'datasources.invalid_url': 'url',
   'datasources.username_required': 'username',
   'datasources.secret_required': 'secret',
+  'datasources.secret_unreadable': 'secret',
 };
 
 function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) {
@@ -68,8 +69,8 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
   const save = useSaveSource();
   const test = useTestSource();
   const [draft, setDraft] = useState<Draft>({ url: source.url, public_url: source.public_url, auth_type: source.auth_type, username: source.username, secret: '' });
-  // The saved secret is kept only while the kind of sign-in stays the same.
-  const keepsSecret = source.has_secret && draft.auth_type === source.auth_type;
+  // The saved secret is kept only while the kind of sign-in and the host stay the same: it was entered for that host.
+  const keepsSecret = source.has_secret && !source.secret_unreadable && draft.auth_type === source.auth_type && hostOf(draft.url) === hostOf(source.url);
 
   const change = (patch: Partial<Draft>) => {
     setDraft(current => ({ ...current, ...patch }));
@@ -149,6 +150,15 @@ function SourceForm({ source, onDone }: { source: Source; onDone: () => void }) 
       </footer>
     </form>
   );
+}
+
+/** The host of an address, or '' when it cannot be read as one. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address.trim()).host.toLowerCase();
+  } catch {
+    return '';
+  }
 }
 
 const trimmed = (draft: Draft): Draft => ({ ...draft, url: draft.url.trim(), public_url: draft.public_url.trim(), username: draft.username.trim() });

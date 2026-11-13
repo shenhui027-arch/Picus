@@ -14,9 +14,15 @@
   "more": "更多操作",
   "selfLocked": "不能修改自己的角色、停用、重置密码或删除自己；改自己的密码请到「账号」",
   "roles": {
-    "viewer": { "name": "只读" },
-    "operator": { "name": "运维" },
-    "admin": { "name": "管理员" }
+    "viewer": {
+      "name": "只读"
+    },
+    "operator": {
+      "name": "运维"
+    },
+    "admin": {
+      "name": "管理员"
+    }
   },
   "status": {
     "active": "启用",
@@ -29,8 +35,7 @@
     "edit": "编辑",
     "resetPassword": "重置密码",
     "disable": "停用",
-    "enable": "启用",
-    "delete": "删除"
+    "enable": "启用"
   },
   "form": {
     "username": "用户名",
@@ -67,26 +72,21 @@
   },
   "disable": {
     "title": "停用 {{name}}？",
-    "body": "立即退出其所有会话，停用期间不能登录。之后可以重新启用。",
+    "body": "立即退出其所有会话，并撤销其创建的 MCP 访问令牌；停用期间不能登录。之后可以重新启用，令牌需要重新创建。",
     "confirm": "停用",
     "done": "已停用 {{name}}"
   },
   "enable": {
     "done": "已启用 {{name}}"
   },
-  "delete": {
-    "title": "删除用户 {{name}}？",
-    "body": "删除后不能恢复，这个账号会立即无法登录。",
-    "confirm": "删除",
-    "done": "已删除 {{name}}"
-  },
   "errors": {
-    "not_found": "用户不存在，可能已被删除",
+    "not_found": "用户不存在",
     "username_taken": "用户名已被使用",
     "invalid_username": "用户名只能用字母、数字和 . _ -，以字母或数字开头，最长 64 个字符",
     "invalid_role": "角色不正确",
     "display_name_too_long": "显示名最长 64 个字符",
     "self_forbidden": "不能对自己做这个操作",
-    "last_admin": "至少要保留一个启用的管理员"
+    "last_admin": "至少要保留一个启用的管理员",
+    "invalid_display_name": "显示名不能包含控制字符"
   }
 }

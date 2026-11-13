@@ -103,20 +103,25 @@ func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
 		t.Fatalf("list leaks the secret: %s", rec.Body.String())
 	}
 
-	// An empty secret keeps the saved one; switching the type without one is refused.
-	if rec := send(s.put, http.MethodPut, "prometheus", `{"url":"http://other:9090","auth_type":"basic","username":"u2"}`); rec.Code != http.StatusOK {
+	// An empty secret keeps the saved one while the host stays; another host or another kind of sign-in must bring its own.
+	if rec := send(s.put, http.MethodPut, "prometheus", `{"url":"http://saved-prom:9090/api","auth_type":"basic","username":"u2"}`); rec.Code != http.StatusOK {
 		t.Fatalf("keep secret: %d %s", rec.Code, rec.Body.String())
 	}
 	if want := "Basic " + base64.StdEncoding.EncodeToString([]byte("u2:hunter2")); s.Source("Prometheus").AuthHeader != want {
 		t.Fatalf("kept secret: %+v", s.Source("Prometheus"))
 	}
-	if rec := send(s.put, http.MethodPut, "prometheus", `{"url":"http://other:9090","auth_type":"bearer"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "datasources.secret_required") {
+	for _, call := range []func(http.ResponseWriter, *http.Request, auth.User){s.put, s.test} {
+		if rec := send(call, http.MethodPut, "prometheus", `{"url":"http://other:9090","auth_type":"basic","username":"u2"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "datasources.secret_required") {
+			t.Fatalf("saved secret offered to another host: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	if rec := send(s.put, http.MethodPut, "prometheus", `{"url":"http://saved-prom:9090/api","auth_type":"bearer"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "datasources.secret_required") {
 		t.Fatalf("bearer without token: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := send(s.put, http.MethodPut, "prometheus", `{"url":"ftp://x","auth_type":"none"}`); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "datasources.invalid_url") {
 		t.Fatalf("ftp url: %d %s", rec.Code, rec.Body.String())
 	}
-	if got := s.Source("Prometheus").URL; got != "http://other:9090" {
+	if got := s.Source("Prometheus").URL; got != "http://saved-prom:9090/api" {
 		t.Fatalf("a rejected save changed the setting: %s", got)
 	}
 

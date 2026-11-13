@@ -58,7 +58,6 @@ export const useResetPassword = () =>
     (items, _, { id }) => items.map(item => (item.id === id ? { ...item, initial_password: true, sessions: 0 } : item)),
   );
 
-export const useDeleteUser = () => useUsersMutation((id: number) => api<void>(`/users/${id}`, { method: 'DELETE' }), (items, _, id) => items.filter(item => item.id !== id));
 
 // ---- Audit log -----------------------------------------------------------------------------
 
@@ -119,6 +118,8 @@ export interface Source {
   auth_type: AuthType;
   username: string;
   has_secret: boolean;
+  /** The saved secret cannot be decrypted any more (the master key changed); it has to be entered again. */
+  secret_unreadable: boolean;
   /** `default` comes from the deployment's environment; `saved` was set here. */
   origin: 'default' | 'saved';
   updated_at: string | null;

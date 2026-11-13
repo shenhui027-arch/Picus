@@ -35,8 +35,7 @@
     "edit": "編輯",
     "resetPassword": "重置密碼",
     "disable": "停用",
-    "enable": "啟用",
-    "delete": "刪除"
+    "enable": "啟用"
   },
   "form": {
     "username": "使用者名稱",
@@ -73,26 +72,21 @@
   },
   "disable": {
     "title": "停用 {{name}}？",
-    "body": "立即退出其所有會話，停用期間不能登入。之後可以重新啟用。",
+    "body": "立即退出其所有會話，並撤銷其建立的 MCP 訪問令牌；停用期間不能登入。之後可以重新啟用，令牌需要重新建立。",
     "confirm": "停用",
     "done": "已停用 {{name}}"
   },
   "enable": {
     "done": "已啟用 {{name}}"
   },
-  "delete": {
-    "title": "刪除使用者 {{name}}？",
-    "body": "刪除後不能恢復，這個帳號會立即無法登入。",
-    "confirm": "刪除",
-    "done": "已刪除 {{name}}"
-  },
   "errors": {
-    "not_found": "使用者不存在，可能已被刪除",
+    "not_found": "使用者不存在",
     "username_taken": "使用者名稱已被使用",
     "invalid_username": "使用者名稱只能用字母、數字和 . _ -，以字母或數字開頭，最長 64 個字元",
     "invalid_role": "角色不正確",
     "display_name_too_long": "顯示名最長 64 個字元",
     "self_forbidden": "不能對自己做這個操作",
-    "last_admin": "至少要保留一個啟用的管理員"
+    "last_admin": "至少要保留一個啟用的管理員",
+    "invalid_display_name": "顯示名不能包含控制字元"
   }
 }
