@@ -99,6 +99,13 @@ func TestLogOverviewEval(t *testing.T) {
 	var rows []evalRow
 	for _, name := range logeval.Names() {
 		sc := logeval.Build(name, end)
+		if realLoki != "" && !sc.Now.IsZero() {
+			// Lines stamped hours ago but pushed just now sit in the ingester, which Loki only asks
+			// about the last query_ingesters_within (3h by default): a real Loki cannot serve this
+			// scenario until they are flushed. It is judged on the stand-in only.
+			t.Logf("%s: skipped against a real Loki (freshly pushed old lines are not queryable there)", name)
+			continue
+		}
 		row := evalScenario(t, sc, realLoki)
 		rows = append(rows, row)
 		for _, p := range row.problems {
