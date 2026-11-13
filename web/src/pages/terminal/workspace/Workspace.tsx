@@ -1,0 +1,547 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProperties } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Switch, toast } from '../../../ui';
+import { cx } from '../../../ui/cx';
+import { maxShells, useEndWindow, windowKey, type TerminalWindow, type WindowDetail } from './api';
+import { conflictHandler, FilesPanel } from './FilesPanel';
+import { FindBar } from './FindBar';
+import { paneIds, setRatio } from './layout';
+import { TerminalPane, type PaneHooks } from './pane';
+import { defaults, fontSizes, useTerminalSettings } from './settings';
+import { SettingsPanel } from './SettingsPanel';
+import { commandOf, type Command } from './shortcuts';
+import { ShortcutsPanel } from './ShortcutsPanel';
+import { TabStrip } from './TabStrip';
+import { createTab, removePane, splitTab, type Tab } from './tabs';
+import { TabView } from './TabView';
+import { TopBar } from './TopBar';
+import { schemeById } from './themes';
+import { TransferQueue } from './transfers';
+
+interface State { tabs: Tab[]; active: string }
+
+type CloseAsk = { kind: 'pane'; tab: string; pane: string } | { kind: 'tab'; tab: string } | { kind: 'others'; tab: string };
+
+/** Files panel: mounted off to the side, sliding in, docked (the terminals make room), sliding out. */
+type FilesPhase = 'closed' | 'mounted' | 'opening' | 'open' | 'closing';
+
+const isRunning = (pane: TerminalPane | undefined) => !!pane && pane.getState().phase !== 'ended';
+
+function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null; onDone: (ok: boolean) => void; onNeverAsk: () => void }) {
+  const { t } = useTranslation('terminalWorkspace');
+  const id = useId();
+  const [never, setNever] = useState(false);
+  const lines = ask ? ask.text.replace(/\r?\n$/, '').split(/\r?\n/) : [];
+  const preview = lines.slice(0, 8).map(line => (line.length > 160 ? `${line.slice(0, 160)}…` : line)).join('\n');
+  return (
+    <Dialog open={!!ask} onOpenChange={open => { if (!open) onDone(false); }}>
+      <DialogContent size="lg" title={t('paste.title', { count: lines.length })}>
+        <pre className="m-0 max-h-48 overflow-auto rounded-lg border border-line bg-code-bg px-3 py-2 font-mono text-xs leading-5 text-code-fg">{preview}{lines.length > 8 && <span className="text-dim">{`\n${t('paste.more', { count: lines.length - 8 })}`}</span>}</pre>
+        <div className="flex items-center gap-2">
+          <Switch id={id} checked={never} onCheckedChange={setNever} />
+          <label htmlFor={id} className="text-[13px] text-muted">{t('paste.never')}</label>
+        </div>
+        <DialogFooter>
+          <Button onClick={() => onDone(false)}>{t('paste.cancel')}</Button>
+          <Button variant="primary" data-autofocus onClick={() => { if (never) onNeverAsk(); onDone(true); }}>{t('paste.confirm')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** The workspace of one usable window: tabs of split panes, each pane one shell, and the files panel. */
+export function Workspace({ window: win }: { window: WindowDetail }) {
+  const { t } = useTranslation('terminalWorkspace');
+  const client = useQueryClient();
+  const { settings, update, reset } = useTerminalSettings();
+  const endWindow = useEndWindow(win.id);
+  const [state, setState] = useState<State>(() => {
+    const tab = createTab();
+    return { tabs: [tab], active: tab.id };
+  });
+  const [, bump] = useReducer((count: number) => count + 1, 0);
+  const [expired, setExpired] = useState(() => Date.parse(win.expires_at) <= Date.now());
+  const [finding, setFinding] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
+  const [endAsk, setEndAsk] = useState(false);
+  const [pasteAsk, setPasteAsk] = useState<{ text: string; resolve: (ok: boolean) => void } | null>(null);
+  const [filesPhase, setFilesPhase] = useState<FilesPhase>('closed');
+  const [filesWidth, setFilesWidth] = useState(settings.filesWidth);
+  const registry = useRef(new Map<string, TerminalPane>());
+  const focusRequest = useRef<string | null>(null);
+  const disposeTimer = useRef(0);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
+  const over = win.status !== 'active' || expired;
+  const activeTab = state.tabs.find(tab => tab.id === state.active);
+  const allPanes = state.tabs.flatMap(tab => paneIds(tab.layout));
+  const shells = allPanes.filter(id => isRunning(registry.current.get(id))).length;
+  const canOpen = !over && shells < maxShells;
+  const filesAllowed = win.upload || win.download;
+  const scheme = schemeById(settings.scheme);
+
+  // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
+  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true) });
+  const hooks = useMemo<PaneHooks>(() => ({
+    windowId: win.id,
+    onCommand: command => live.current.run(command),
+    onReady: window => live.current.onReady(window),
+    onFocus: pane => live.current.onFocus(pane),
+    confirmPaste: text => live.current.confirmPaste(text),
+    separator: () => t('pane.separator'),
+  }), [win.id, t]);
+
+  const pane = (id: string) => {
+    let found = registry.current.get(id);
+    if (!found) {
+      found = new TerminalPane(id, hooks, settingsRef.current);
+      found.subscribe(bump);
+      registry.current.set(id, found);
+    }
+    return found;
+  };
+
+  const queue = useMemo(() => new TransferQueue(win.id, {
+    onFinished: () => {
+      void client.invalidateQueries({ queryKey: ['terminal', 'files', win.id] });
+      void client.invalidateQueries({ queryKey: windowKey(win.id) });
+    },
+    onConflict: item => conflictHandler.current?.(item),
+  }), [win.id, client]);
+
+  // Leaving the page closes every shell. Deferred a tick so React's development double run does not.
+  useEffect(() => {
+    window.clearTimeout(disposeTimer.current);
+    const panes = registry.current;
+    return () => {
+      disposeTimer.current = window.setTimeout(() => {
+        panes.forEach(item => item.dispose());
+        panes.clear();
+        queue.dispose();
+      }, 0);
+    };
+  }, [queue]);
+
+  function requestFocus(id: string | undefined) {
+    focusRequest.current = id ?? null;
+  }
+  useEffect(() => {
+    if (!focusRequest.current) return;
+    const id = focusRequest.current;
+    focusRequest.current = null;
+    requestAnimationFrame(() => registry.current.get(id)?.focus());
+  });
+  const focusActive = () => {
+    const id = activeTab?.focused;
+    if (id) requestAnimationFrame(() => registry.current.get(id)?.focus());
+  };
+  // After a dialog has finished closing (it hands focus back to whatever had it, which may be gone by then).
+  const latest = useRef(state);
+  latest.current = state;
+  const focusAfterDialog = () => {
+    const wait = (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--motion-base')) || 0) + 60;
+    window.setTimeout(() => {
+      const { tabs, active } = latest.current;
+      const id = tabs.find(tab => tab.id === active)?.focused;
+      if (id) registry.current.get(id)?.focus();
+    }, wait);
+  };
+
+  // Background tabs mark output; the tab on screen clears its marks.
+  useEffect(() => {
+    for (const tab of state.tabs) {
+      for (const id of paneIds(tab.layout)) {
+        const item = registry.current.get(id);
+        if (!item) continue;
+        item.background = tab.id !== state.active;
+        if (!item.background) item.clearActivity();
+      }
+    }
+  }, [state]);
+
+  useEffect(() => { registry.current.forEach(item => item.applySettings(settings)); }, [settings]);
+  useEffect(() => { setFilesWidth(settings.filesWidth); }, [settings.filesWidth]);
+
+  // The window's clock: at zero every shell shows the ended state.
+  useEffect(() => {
+    const left = Date.parse(win.expires_at) - Date.now();
+    if (left <= 0) { setExpired(true); return; }
+    setExpired(false);
+    const timer = window.setTimeout(() => setExpired(true), Math.min(left + 250, 2 ** 31 - 1));
+    return () => window.clearTimeout(timer);
+  }, [win.expires_at]);
+  useEffect(() => {
+    if (!over) return;
+    const ended = win.status !== 'active';
+    registry.current.forEach(item => item.endLocally(ended ? 'window_ended' : 'window_expired', ended ? win.end_reason : ''));
+    setFinding(false);
+    if (!ended) void client.invalidateQueries({ queryKey: windowKey(win.id) });
+  }, [over, win.status, win.end_reason, win.id, client]);
+
+  // Closing the browser tab ends the shells; the browser's own prompt is the only brake there is.
+  useEffect(() => {
+    if (shells === 0) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [shells]);
+
+  // Shortcuts while the focus is outside a terminal (the tab strip, the files panel); inside one the pane handles them.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as Element | null;
+      if (target?.closest?.('.xterm, [role="dialog"]')) return;
+      const command = commandOf(event);
+      if (!command) return;
+      event.preventDefault();
+      live.current.run(command);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // ---- Tabs and panes
+
+  function activate(id: string) {
+    const tab = state.tabs.find(item => item.id === id);
+    if (!tab) return;
+    setState(current => ({ ...current, active: id }));
+    requestFocus(tab.focused);
+  }
+
+  function openTab() {
+    if (!canOpen) return;
+    const tab = createTab();
+    setState(current => ({ tabs: [...current.tabs, tab], active: tab.id }));
+    requestFocus(tab.focused);
+  }
+
+  function splitActive(dir: 'row' | 'column') {
+    if (!canOpen || !activeTab) {
+      if (!activeTab && canOpen) openTab();
+      return;
+    }
+    const { tab, pane: added } = splitTab(activeTab, dir);
+    setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tab.id ? tab : item)) }));
+    requestFocus(added);
+  }
+
+  function dropPanes(ids: string[]) {
+    ids.forEach(id => {
+      registry.current.get(id)?.dispose();
+      registry.current.delete(id);
+    });
+  }
+
+  function removeTabs(ids: Set<string>) {
+    setState(current => {
+      const index = current.tabs.findIndex(tab => tab.id === current.active);
+      const tabs = current.tabs.filter(tab => !ids.has(tab.id));
+      let active = current.active;
+      if (ids.has(active)) active = (tabs[Math.min(index, tabs.length - 1)] ?? tabs[tabs.length - 1])?.id ?? '';
+      const next = tabs.find(tab => tab.id === active);
+      requestFocus(next?.focused);
+      return { tabs, active };
+    });
+  }
+
+  function closePane(tabId: string, paneId: string, force = false) {
+    if (!force && isRunning(registry.current.get(paneId))) {
+      setCloseAsk({ kind: 'pane', tab: tabId, pane: paneId });
+      return;
+    }
+    const tab = state.tabs.find(item => item.id === tabId);
+    if (!tab) return;
+    dropPanes([paneId]);
+    const next = removePane(tab, paneId);
+    if (!next) removeTabs(new Set([tabId]));
+    else {
+      setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tabId ? next : item)) }));
+      requestFocus(next.focused);
+    }
+  }
+
+  function closeTab(tabId: string, force = false) {
+    const tab = state.tabs.find(item => item.id === tabId);
+    if (!tab) return;
+    const ids = paneIds(tab.layout);
+    if (!force && ids.some(id => isRunning(registry.current.get(id)))) {
+      setCloseAsk({ kind: 'tab', tab: tabId });
+      return;
+    }
+    dropPanes(ids);
+    removeTabs(new Set([tabId]));
+  }
+
+  function closeOthers(tabId: string, force = false) {
+    const others = state.tabs.filter(tab => tab.id !== tabId);
+    const ids = others.flatMap(tab => paneIds(tab.layout));
+    if (!force && ids.some(id => isRunning(registry.current.get(id)))) {
+      setCloseAsk({ kind: 'others', tab: tabId });
+      return;
+    }
+    dropPanes(ids);
+    setState(current => ({ tabs: current.tabs.filter(tab => tab.id === tabId), active: tabId }));
+    requestFocus(state.tabs.find(tab => tab.id === tabId)?.focused);
+  }
+
+  function focusPane(tabId: string, paneId: string) {
+    setState(current => ({ ...current, tabs: current.tabs.map(tab => (tab.id === tabId && tab.focused !== paneId ? { ...tab, focused: paneId } : tab)) }));
+  }
+
+  function toggleMaximize(tabId: string, paneId: string) {
+    setState(current => ({
+      ...current,
+      tabs: current.tabs.map(tab => (tab.id === tabId && paneIds(tab.layout).length > 1 ? { ...tab, maximized: tab.maximized ? null : paneId, focused: paneId } : tab)),
+    }));
+    requestFocus(paneId);
+  }
+
+  function stepTab(delta: number) {
+    if (state.tabs.length === 0) return;
+    const index = state.tabs.findIndex(tab => tab.id === state.active);
+    activate(state.tabs[(index + delta + state.tabs.length) % state.tabs.length].id);
+  }
+
+  // ---- Files panel
+
+  function toggleFiles() {
+    if (!filesAllowed || over) return;
+    if (filesPhase === 'closed' || filesPhase === 'closing') setFilesPhase('mounted');
+    else {
+      setFilesPhase('closing');
+      focusActive();
+    }
+  }
+  useEffect(() => {
+    if (filesPhase === 'mounted') {
+      const frame = requestAnimationFrame(() => requestAnimationFrame(() => setFilesPhase('opening')));
+      return () => cancelAnimationFrame(frame);
+    }
+    // The transition's end settles it; this is the backstop for when no transition runs.
+    if (filesPhase === 'opening' || filesPhase === 'closing') {
+      const timer = window.setTimeout(() => setFilesPhase(phase => (phase === 'opening' ? 'open' : phase === 'closing' ? 'closed' : phase)), 600);
+      return () => window.clearTimeout(timer);
+    }
+  }, [filesPhase]);
+  useEffect(() => { if (over && filesPhase !== 'closed') setFilesPhase('closing'); }, [over, filesPhase]);
+
+  // ---- Commands (buttons, shortcuts in a terminal, shortcuts elsewhere)
+
+  function run(command: Command) {
+    switch (command) {
+      case 'newTab': openTab(); break;
+      case 'close': if (activeTab) closePane(activeTab.id, activeTab.focused); break;
+      case 'nextTab': stepTab(1); break;
+      case 'prevTab': stepTab(-1); break;
+      case 'splitRight': splitActive('row'); break;
+      case 'splitDown': splitActive('column'); break;
+      case 'focusNext': {
+        if (!activeTab) break;
+        const ids = paneIds(activeTab.layout);
+        const next = ids[(ids.indexOf(activeTab.focused) + 1) % ids.length];
+        focusPane(activeTab.id, next);
+        requestFocus(next);
+        bump();
+        break;
+      }
+      case 'maximize': if (activeTab) toggleMaximize(activeTab.id, activeTab.focused); break;
+      case 'search': if (activeTab) setFinding(true); break;
+      case 'files': toggleFiles(); break;
+      case 'fontUp': update(current => ({ fontSize: Math.min(fontSizes.max, current.fontSize + 1) })); break;
+      case 'fontDown': update(current => ({ fontSize: Math.max(fontSizes.min, current.fontSize - 1) })); break;
+      case 'fontReset': update({ fontSize: defaults.fontSize }); break;
+      default: {
+        const index = Number(command.slice(3)) - 1;
+        const tab = command === 'tab9' ? state.tabs[state.tabs.length - 1] : state.tabs[index];
+        if (tab) activate(tab.id);
+      }
+    }
+  }
+
+  live.current = {
+    run,
+    onReady: window => {
+      if (window) client.setQueryData<WindowDetail>(windowKey(win.id), current => (current ? { ...current, ...window } : current));
+    },
+    onFocus: item => {
+      const tab = state.tabs.find(entry => paneIds(entry.layout).includes(item.id));
+      if (tab && (tab.focused !== item.id || tab.id !== state.active)) {
+        setState(current => ({ active: tab.id, tabs: current.tabs.map(entry => (entry.id === tab.id ? { ...entry, focused: item.id } : entry)) }));
+      }
+    },
+    confirmPaste: text => new Promise(resolve => setPasteAsk({ text, resolve })),
+  };
+
+  const baseTitle = `${win.login_user}@${win.device_name}`;
+  const title = (tab: Tab) => tab.title ?? (tab.number > 1 ? `${baseTitle} (${tab.number})` : baseTitle);
+  const marks = (tab: Tab) => {
+    const items = paneIds(tab.layout).map(id => registry.current.get(id)?.getState());
+    return { activity: items.some(item => item?.activity), ended: items.some(item => item?.phase === 'ended') };
+  };
+
+  const docked = filesPhase === 'open';
+  const filesShown = filesPhase === 'opening' || filesPhase === 'open';
+  const surface = { '--term-bg': scheme.theme.background, '--term-fg': scheme.theme.foreground } as CSSProperties;
+  const focusedPane = activeTab ? registry.current.get(activeTab.focused) : undefined;
+
+  const closeTitle = closeAsk?.kind === 'pane' ? t('close.paneTitle') : closeAsk?.kind === 'tab' ? t('close.tabTitle') : t('close.othersTitle');
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-bg" style={surface}>
+      <TopBar
+        window={win}
+        over={over}
+        shells={shells}
+        canOpen={canOpen}
+        filesOpen={filesShown}
+        settingsOpen={settingsOpen}
+        onSettingsOpen={setSettingsOpen}
+        settings={<SettingsPanel settings={settings} update={update} reset={reset} />}
+        shortcuts={<ShortcutsPanel />}
+        onNewTab={openTab}
+        onSplit={splitActive}
+        onSearch={() => run('search')}
+        onFiles={toggleFiles}
+        onEnd={() => setEndAsk(true)}
+        onPopoverClosed={focusActive}
+      />
+      <TabStrip
+        tabs={state.tabs}
+        active={state.active}
+        title={title}
+        marks={marks}
+        canOpen={canOpen}
+        onActivate={activate}
+        onClose={id => closeTab(id)}
+        onCloseOthers={id => closeOthers(id)}
+        onDuplicate={() => openTab()}
+        onRename={(id, value) => setState(current => ({ ...current, tabs: current.tabs.map(tab => (tab.id === id ? { ...tab, title: value } : tab)) }))}
+        onReorder={(from, to) => setState(current => {
+          const tabs = [...current.tabs];
+          const [moved] = tabs.splice(from, 1);
+          tabs.splice(to, 0, moved);
+          return { ...current, tabs };
+        })}
+        onNew={openTab}
+        onMenuClosed={focusActive}
+      />
+
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="term-surface absolute inset-y-0 left-0 bg-(--term-bg)" style={{ right: docked ? filesWidth : 0 }}>
+          {state.tabs.map(tab => (
+            <TabView
+              key={tab.id}
+              tab={tab}
+              active={tab.id === state.active}
+              panes={pane}
+              windowOver={over}
+              recorded={win.recorded}
+              onFocusPane={id => focusPane(tab.id, id)}
+              onClosePane={id => closePane(tab.id, id)}
+              onToggleMaximize={id => toggleMaximize(tab.id, id)}
+              onRatio={(splitId, ratio) => setState(current => ({ ...current, tabs: current.tabs.map(item => (item.id === tab.id ? { ...item, layout: setRatio(item.layout, splitId, ratio) } : item)) }))}
+            />
+          ))}
+          {state.tabs.length === 0 && (
+            <div className="page-enter grid h-full place-items-center">
+              <Button variant="primary" disabled={!canOpen} onClick={openTab}><Plus size={14} aria-hidden />{t('cmd.newTab')}</Button>
+            </div>
+          )}
+          {finding && focusedPane && <FindBar pane={focusedPane} onClose={() => { setFinding(false); focusActive(); }} />}
+        </div>
+
+        {filesAllowed && filesPhase !== 'closed' && (
+          <div
+            className={cx('motion-slow absolute inset-y-0 right-0 z-20 border-l border-line transition-transform', !docked && 'shadow-2xl shadow-black/50')}
+            style={{ width: filesWidth, transform: filesShown ? 'translateX(0)' : 'translateX(100%)' }}
+            onTransitionEnd={event => {
+              if (event.target !== event.currentTarget || event.propertyName !== 'transform') return;
+              setFilesPhase(phase => (phase === 'opening' ? 'open' : phase === 'closing' ? 'closed' : phase));
+            }}
+          >
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('files.resize')}
+              className="group absolute inset-y-0 -left-[3px] z-10 w-[7px] cursor-col-resize touch-none"
+              onPointerDown={event => {
+                if (event.button !== 0) return;
+                event.preventDefault();
+                event.currentTarget.setPointerCapture(event.pointerId);
+                const startX = event.clientX;
+                const startWidth = filesWidth;
+                const parent = event.currentTarget.parentElement?.parentElement?.getBoundingClientRect().width ?? 1200;
+                const target = event.currentTarget;
+                let width = startWidth;
+                const move = (moveEvent: PointerEvent) => {
+                  width = Math.round(Math.min(Math.min(900, parent * 0.7), Math.max(240, startWidth + startX - moveEvent.clientX)));
+                  setFilesWidth(width);
+                };
+                const up = () => {
+                  target.removeEventListener('pointermove', move);
+                  target.removeEventListener('pointerup', up);
+                  target.removeEventListener('pointercancel', up);
+                  update({ filesWidth: width });
+                };
+                target.addEventListener('pointermove', move);
+                target.addEventListener('pointerup', up);
+                target.addEventListener('pointercancel', up);
+              }}
+            >
+              <span aria-hidden className="motion-fast absolute inset-y-0 left-[3px] w-px transition-colors group-hover:bg-accent-fg/60" />
+            </div>
+            <FilesPanel window={win} queue={queue} onClose={toggleFiles} onRefreshWindow={() => void client.invalidateQueries({ queryKey: windowKey(win.id) })} />
+          </div>
+        )}
+      </div>
+
+      <ConfirmDialog
+        open={!!closeAsk}
+        onOpenChange={open => { if (!open) { setCloseAsk(null); focusAfterDialog(); } }}
+        title={closeTitle}
+        confirm={t('close.confirm')}
+        onConfirm={() => {
+          const ask = closeAsk;
+          setCloseAsk(null);
+          focusAfterDialog();
+          if (!ask) return;
+          if (ask.kind === 'pane') closePane(ask.tab, ask.pane, true);
+          else if (ask.kind === 'tab') closeTab(ask.tab, true);
+          else closeOthers(ask.tab, true);
+        }}
+      >
+        {t('close.text')}
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={endAsk}
+        onOpenChange={open => { if (!open) { setEndAsk(false); focusAfterDialog(); } }}
+        title={t('endWindow.title')}
+        confirm={t('endWindow.confirm')}
+        pending={endWindow.isPending}
+        onConfirm={() => endWindow.mutate(undefined, {
+          onSuccess: () => setEndAsk(false),
+          onError: error => toast({ title: t('endWindow.failed'), description: error.message, tone: 'bad' }),
+        })}
+      >
+        {t('endWindow.text')}
+      </ConfirmDialog>
+
+      <PasteDialog
+        ask={pasteAsk}
+        onNeverAsk={() => update({ confirmMultiline: false })}
+        onDone={ok => {
+          pasteAsk?.resolve(ok);
+          setPasteAsk(null);
+          focusAfterDialog();
+        }}
+      />
+    </div>
+  );
+}

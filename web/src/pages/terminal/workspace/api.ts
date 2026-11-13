@@ -1,0 +1,248 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, ApiError, apiError } from '../../../lib/api';
+
+/**
+ * The network layer of the terminal workspace: the window, its files, its transfers and the address
+ * of a shell's socket. Everything the workspace sends or receives goes through this file.
+ */
+
+/** One approved terminal request: a span of time in which its requester may open shells and move files. */
+export interface TerminalWindow {
+  id: number;
+  device_id: number;
+  device_name: string;
+  username: string;
+  user_display_name: string;
+  approved_by: string;
+  reason: string;
+  login_user: string;
+  shell: string;
+  privileged: boolean;
+  upload: boolean;
+  download: boolean;
+  /** Whether the shells of this window are recorded (the approver's choice). */
+  recorded: boolean;
+  /** The device's current limits; 0 = unknown. */
+  max_file_bytes: number;
+  max_window_bytes: number;
+  transferred_bytes: number;
+  starts_at: string;
+  expires_at: string;
+  ended_at: string | null;
+  end_reason: string;
+  ended_by: string;
+  status: 'active' | 'ended';
+  session_count: number;
+  active_sessions: number;
+  transfer_count: number;
+  can_use: boolean;
+  can_end: boolean;
+}
+
+export interface WindowSession {
+  id: number;
+  window_id: number;
+  status: 'active' | 'ended';
+  started_at: string;
+  ended_at: string | null;
+  end_reason: string;
+  end_detail: string;
+}
+
+export interface Transfer {
+  id: number;
+  window_id: number;
+  direction: 'upload' | 'download';
+  path: string;
+  bytes: number;
+  sha256: string;
+  result: string;
+  overwrite: boolean;
+  started_at: string;
+  ended_at: string | null;
+}
+
+export interface WindowDetail extends TerminalWindow {
+  sessions: WindowSession[];
+  transfers: Transfer[];
+}
+
+export interface FileEntry {
+  name: string;
+  kind: 'file' | 'dir' | 'link' | 'other';
+  /** What a link points at; '' when it is broken. */
+  link_kind?: 'file' | 'dir' | 'other' | '';
+  size: number;
+  mode: string;
+  /** Unix seconds. */
+  mtime: number;
+}
+
+export interface FileListing {
+  /** The absolute directory listed (the home directory resolved when none was asked for). */
+  path: string;
+  entries: FileEntry[];
+  truncated: boolean;
+}
+
+/** The longest a window may hold at once: the Edge refuses a seventh shell. */
+export const maxShells = 6;
+
+const base = (id: number) => `/terminal/windows/${id}`;
+
+export const windowKey = (id: number) => ['terminal', 'window', id] as const;
+
+/** The window with its sessions and transfers; refreshed now and then so its counters and its end show up. */
+export function useWindow(id: number) {
+  return useQuery({
+    queryKey: windowKey(id),
+    queryFn: () => api<WindowDetail>(base(id)),
+    retry: (count, error) => !(error instanceof ApiError && error.status > 0 && error.status < 500) && count < 2,
+    refetchInterval: query => (query.state.data?.status === 'active' ? 15_000 : false),
+  });
+}
+
+export function useEndWindow(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<TerminalWindow>(`${base(id)}/end`, { method: 'POST', body: {} }),
+    onSettled: () => client.invalidateQueries({ queryKey: windowKey(id) }),
+  });
+}
+
+/** A directory on the device; `path` '' is the login user's home. */
+export function useFiles(id: number, path: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['terminal', 'files', id, path],
+    queryFn: () => api<FileListing>(`${base(id)}/files?path=${encodeURIComponent(path)}`),
+    enabled,
+    retry: false,
+    staleTime: 5_000,
+  });
+}
+
+/** The address of a new shell in the window: same origin as the console, so the session cookie authenticates it. */
+export function connectUrl(id: number, cols: number, rows: number): string {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}/api/v1${base(id)}/connect?cols=${cols}&rows=${rows}`;
+}
+
+/** The server's text frames on the socket; output and keystrokes are binary frames. */
+export type ServerFrame =
+  | { type: 'ready'; session_id: number; window?: TerminalWindow; idle_timeout_seconds: number }
+  | { type: 'end'; reason: string; detail?: string };
+
+export function parseFrame(text: string): ServerFrame | null {
+  try {
+    const frame = JSON.parse(text) as { type?: unknown };
+    return frame.type === 'ready' || frame.type === 'end' ? (frame as ServerFrame) : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface Progress {
+  loaded: number;
+  total: number;
+}
+
+/** A transfer that did not finish: the server's code when it sent one, `network` or `aborted` otherwise. */
+export class TransferError extends Error {
+  constructor(readonly code: string, readonly api?: ApiError) {
+    super(code);
+  }
+}
+
+/** The short reason of a transfer code: "terminal.transfer_exists" → "exists". */
+function reasonOf(error: ApiError): string {
+  const code = error.code ?? '';
+  return code.startsWith('terminal.transfer_') ? code.slice('terminal.transfer_'.length) : code.startsWith('terminal.') ? code.slice('terminal.'.length) : code || 'failed';
+}
+
+/**
+ * Sends a file to `path` (the full remote path of the new file). The body is the File itself, so the
+ * browser sends its Content-Length and streams it from disk. Resolves to the recorded transfer.
+ */
+export function uploadFile(id: number, path: string, file: File, overwrite: boolean, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<Transfer> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/v1${base(id)}/upload?path=${encodeURIComponent(path)}${overwrite ? '&overwrite=true' : ''}`);
+    xhr.withCredentials = true;
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = event => onProgress({ loaded: event.loaded, total: event.lengthComputable ? event.total : file.size });
+    xhr.onload = () => {
+      let payload: unknown = null;
+      try { payload = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(payload as Transfer);
+      else {
+        const error = apiError(xhr.status, payload);
+        reject(new TransferError(reasonOf(error), error));
+      }
+    };
+    xhr.onerror = () => reject(new TransferError('network'));
+    xhr.onabort = () => reject(new TransferError('cancelled'));
+    signal.addEventListener('abort', () => xhr.abort(), { once: true });
+    xhr.send(file);
+  });
+}
+
+/**
+ * Reads a remote file into memory with progress (the device's per-file limit keeps it small: 100 MiB by
+ * default). A connection cut before Content-Length bytes arrived is a failure, never a short file.
+ */
+export async function downloadFile(id: number, path: string, onProgress: (progress: Progress) => void, signal: AbortSignal): Promise<{ blob: Blob; transferId: number | null }> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${base(id)}/download?path=${encodeURIComponent(path)}`, { credentials: 'same-origin', signal });
+  } catch {
+    throw new TransferError(signal.aborted ? 'cancelled' : 'network');
+  }
+  if (!response.ok) {
+    const error = apiError(response.status, await response.json().catch(() => null));
+    throw new TransferError(reasonOf(error), error);
+  }
+  const total = Number(response.headers.get('Content-Length')) || 0;
+  const transferId = Number(response.headers.get('X-Picus-Transfer-Id')) || null;
+  const reader = response.body?.getReader();
+  if (!reader) throw new TransferError('network');
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let loaded = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      loaded += value.byteLength;
+      onProgress({ loaded, total });
+    }
+  } catch {
+    throw new TransferError(signal.aborted ? 'cancelled' : 'broken');
+  }
+  if (total > 0 && loaded !== total) throw new TransferError('broken');
+  return { blob: new Blob(chunks, { type: 'application/octet-stream' }), transferId };
+}
+
+/** Hands a downloaded file to the browser to save. */
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.rel = 'noopener';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
+/** Path helpers for the device's (POSIX) paths. */
+export function joinPath(dir: string, name: string): string {
+  return dir.endsWith('/') ? `${dir}${name}` : `${dir}/${name}`;
+}
+
+export function parentPath(path: string): string {
+  if (path === '/' || !path) return '/';
+  const trimmed = path.replace(/\/+$/, '');
+  const index = trimmed.lastIndexOf('/');
+  return index <= 0 ? '/' : trimmed.slice(0, index);
+}
