@@ -25,5 +25,44 @@
   },
   "network": {
     "unreachable": "連不上伺服器，請檢查網路後重試"
+  },
+  "kube": {
+    "not_found": "沒有這個叢集",
+    "invalid_id": "叢集編號不對",
+    "invalid_query": "查詢引數不對",
+    "object_not_found": "集群裡沒有這個物件",
+    "unavailable": "叢集暫時讀不到",
+    "log_unavailable": "讀不到這段日誌：{{detail}}",
+    "name_required": "請填寫名稱",
+    "name_taken": "已有同名的叢集",
+    "invalid_mode": "接入方式必須是平台直連或經 Edge",
+    "invalid_url": "API 地址需要是 https:// 開頭的完整地址",
+    "secret_required": "請填寫 kubeconfig 或令牌",
+    "secret_unreadable": "已儲存的憑據無法解密，請重新填寫",
+    "too_long": "內容太長",
+    "invalid_ca": "CA 證書不是有效的 PEM",
+    "kubeconfig_invalid": "kubeconfig 無法解析，或缺少它引用的叢集、使用者",
+    "kubeconfig_exec": "不接受需要執行外部程式的 kubeconfig（exec / auth-provider）",
+    "kubeconfig_file": "kubeconfig 引用了本地檔案，請改用內嵌的 *-data 欄位",
+    "kubeconfig_proxy": "不接受帶 proxy-url 的 kubeconfig",
+    "kubeconfig_basic": "不接受使用者名稱密碼認證的 kubeconfig",
+    "kubeconfig_no_auth": "kubeconfig 裡沒有令牌或客戶端證書",
+    "device_required": "請選擇一台 Edge",
+    "device_missing": "這台 Edge 不存在",
+    "reason": {
+      "unreachable": "連不上 API 地址",
+      "tls": "API 地址的證書未被接受",
+      "unauthorized": "憑據被拒絕（401）",
+      "forbidden": "帳號沒有列出 {{resource}} 的權限",
+      "not_kubernetes": "這個地址有應答，但不像 Kubernetes API（HTTP {{status}}）",
+      "secret_unreadable": "已儲存的憑據無法解密，請重新填寫",
+      "edge_offline": "Edge 當前離線",
+      "edge_outdated": "Edge 版本太舊，不支援轉發 Kubernetes 請求",
+      "edge_not_configured": "Edge 啟動時沒有配置 --kube-api",
+      "edge_busy": "Edge 正忙，請稍後重試",
+      "edge_missing": "這台 Edge 已不存在",
+      "too_large": "單次應答太大，超出隧道能承載的大小",
+      "failed": "讀取失敗"
+    }
   }
 }

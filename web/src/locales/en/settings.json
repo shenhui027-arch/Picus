@@ -11,7 +11,8 @@
     "models": "Models",
     "edge": "Edge agents",
     "channels": "Notification channels",
-    "discovery": "Network discovery"
+    "discovery": "Network discovery",
+    "kubernetes": "Kubernetes clusters"
   },
   "about": {
     "title": "About this platform",

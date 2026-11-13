@@ -25,5 +25,44 @@
   },
   "network": {
     "unreachable": "连不上服务器，请检查网络后重试"
+  },
+  "kube": {
+    "not_found": "没有这个集群",
+    "invalid_id": "集群编号不对",
+    "invalid_query": "查询参数不对",
+    "object_not_found": "集群里没有这个对象",
+    "unavailable": "集群暂时读不到",
+    "log_unavailable": "读不到这段日志：{{detail}}",
+    "name_required": "请填写名称",
+    "name_taken": "已有同名的集群",
+    "invalid_mode": "接入方式必须是平台直连或经 Edge",
+    "invalid_url": "API 地址需要是 https:// 开头的完整地址",
+    "secret_required": "请填写 kubeconfig 或令牌",
+    "secret_unreadable": "已保存的凭据无法解密，请重新填写",
+    "too_long": "内容太长",
+    "invalid_ca": "CA 证书不是有效的 PEM",
+    "kubeconfig_invalid": "kubeconfig 无法解析，或缺少它引用的集群、用户",
+    "kubeconfig_exec": "不接受需要执行外部程序的 kubeconfig（exec / auth-provider）",
+    "kubeconfig_file": "kubeconfig 引用了本地文件，请改用内嵌的 *-data 字段",
+    "kubeconfig_proxy": "不接受带 proxy-url 的 kubeconfig",
+    "kubeconfig_basic": "不接受用户名密码认证的 kubeconfig",
+    "kubeconfig_no_auth": "kubeconfig 里没有令牌或客户端证书",
+    "device_required": "请选择一台 Edge",
+    "device_missing": "这台 Edge 不存在",
+    "reason": {
+      "unreachable": "连不上 API 地址",
+      "tls": "API 地址的证书未被接受",
+      "unauthorized": "凭据被拒绝（401）",
+      "forbidden": "账号没有列出 {{resource}} 的权限",
+      "not_kubernetes": "这个地址有应答，但不像 Kubernetes API（HTTP {{status}}）",
+      "secret_unreadable": "已保存的凭据无法解密，请重新填写",
+      "edge_offline": "Edge 当前离线",
+      "edge_outdated": "Edge 版本太旧，不支持转发 Kubernetes 请求",
+      "edge_not_configured": "Edge 启动时没有配置 --kube-api",
+      "edge_busy": "Edge 正忙，请稍后重试",
+      "edge_missing": "这台 Edge 已不存在",
+      "too_large": "单次应答太大，超出隧道能承载的大小",
+      "failed": "读取失败"
+    }
   }
 }

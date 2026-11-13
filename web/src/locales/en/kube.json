@@ -1,0 +1,321 @@
+{
+  "title": "Kubernetes",
+  "loading": "Loading",
+  "retry": "Retry",
+  "refresh": "Refresh",
+  "empty": {
+    "admin": "No clusters connected yet",
+    "viewer": "No clusters connected yet. Ask an admin to add one",
+    "add": "Add a cluster"
+  },
+  "cluster": {
+    "label": "Cluster",
+    "ok": "Connected",
+    "unchecked": "Not checked yet"
+  },
+  "namespace": {
+    "label": "Namespace",
+    "all": "All namespaces"
+  },
+  "tabs": {
+    "label": "Cluster views",
+    "overview": "Overview",
+    "nodes": "Nodes",
+    "workloads": "Workloads",
+    "pods": "Pods",
+    "network": "Services & Ingresses",
+    "events": "Events"
+  },
+  "list": {
+    "truncated": "The cluster holds more objects than are read at once, so this list is incomplete",
+    "stale": "Refresh failed; showing what was read last",
+    "noMatch": "Nothing matches these filters"
+  },
+  "search": {
+    "label": "Search by name",
+    "name": "Search names",
+    "nodes": "Search nodes",
+    "events": "Search reason, message or object"
+  },
+  "filters": {
+    "all": "All",
+    "kind": "Kind",
+    "unhealthyOnly": "Unhealthy only",
+    "health": "Health",
+    "healthOptions": {
+      "all": "All",
+      "unhealthy": "Unhealthy",
+      "ok": "Healthy",
+      "done": "Completed"
+    },
+    "node": "Node",
+    "clearNode": "Clear node filter",
+    "eventType": "Event type"
+  },
+  "columns": {
+    "status": "Status",
+    "name": "Name",
+    "namespace": "Namespace",
+    "kind": "Kind",
+    "roles": "Roles",
+    "version": "Version",
+    "internalIP": "Internal IP",
+    "pods": "Pods",
+    "cpu": "CPU",
+    "memory": "Memory",
+    "pressure": "Pressure",
+    "created": "Created",
+    "ready": "Ready",
+    "restarts": "Restarts",
+    "images": "Images",
+    "owner": "Owner",
+    "node": "Node",
+    "ip": "IP",
+    "age": "Age",
+    "type": "Type",
+    "clusterIP": "ClusterIP",
+    "ports": "Ports",
+    "backends": "Backend pods",
+    "class": "Class",
+    "hosts": "Hosts",
+    "rules": "Rules",
+    "addresses": "Addresses",
+    "reason": "Reason",
+    "object": "Object",
+    "message": "Message",
+    "count": "Count",
+    "lastSeen": "Last seen"
+  },
+  "nodeStatus": {
+    "ready": "Ready",
+    "not_ready": "Not ready",
+    "unknown": "Unknown"
+  },
+  "workloadStatus": {
+    "healthy": "Healthy",
+    "idle": "Scaled to zero",
+    "down": "Down",
+    "degraded": "Degraded",
+    "complete": "Complete",
+    "failed": "Failed",
+    "running": "Running",
+    "suspended": "Suspended",
+    "pending": "Pending",
+    "scheduled": "Scheduled"
+  },
+  "nodes": {
+    "empty": "The cluster has no nodes",
+    "cordoned": "Cordoned"
+  },
+  "workloads": {
+    "empty": "No workloads"
+  },
+  "pods": {
+    "empty": "No pods"
+  },
+  "events": {
+    "none": "No events"
+  },
+  "network": {
+    "services": "Services",
+    "ingresses": "Ingresses",
+    "noServices": "No Services",
+    "noIngresses": "No Ingresses"
+  },
+  "images": {
+    "more": "+{{count}}"
+  },
+  "overview": {
+    "nodes": "Nodes ready",
+    "allReady": "All ready",
+    "nodesNotReady_one": "{{count}} not ready",
+    "nodesNotReady_other": "{{count}} not ready",
+    "namespaces": "Namespaces",
+    "pods": "Pods",
+    "running": "running",
+    "podsUnhealthy_one": "{{count}} unhealthy",
+    "podsUnhealthy_other": "{{count}} unhealthy",
+    "podsFine": "None unhealthy",
+    "capacity": "Capacity",
+    "cores": "cores",
+    "memory": "Memory {{value}}",
+    "unreadable": "Not readable",
+    "workloadHealth": "Workload health",
+    "unhealthy": "Unhealthy workloads",
+    "noUnhealthy": "Every workload is healthy",
+    "restarting": "Most restarted pods",
+    "noRestarting": "No pod has restarted",
+    "warnings": "Recent warnings",
+    "noWarnings": "No recent warnings",
+    "allEvents": "All events"
+  },
+  "drawer": {
+    "back": "Back to the previous object",
+    "inNamespace": "Namespace {{namespace}}"
+  },
+  "detail": {
+    "summary": "Summary",
+    "conditions": "Conditions",
+    "taints": "Taints",
+    "labels": "Labels",
+    "selector": "Selector",
+    "pods": "Pods",
+    "podsOnNode": "Open in Pods",
+    "events": "Events",
+    "none": "None",
+    "noPressure": "None"
+  },
+  "fields": {
+    "kubelet": "Kubelet",
+    "ips": "All IPs",
+    "hostname": "Hostname",
+    "os": "OS",
+    "kernel": "Kernel",
+    "runtime": "Container runtime",
+    "arch": "Architecture",
+    "cores": "{{value}} cores",
+    "phase": "Phase",
+    "podIP": "Pod IP",
+    "hostIP": "Host IP",
+    "qos": "QoS",
+    "started": "Started",
+    "finished": "Finished",
+    "updated": "Up to date",
+    "available": "Available",
+    "strategy": "Update strategy",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "active": "Active",
+    "schedule": "Schedule",
+    "lastSchedule": "Last scheduled",
+    "externalIPs": "External addresses",
+    "portName": "Name",
+    "port": "Port",
+    "targetPort": "Target port",
+    "nodePort": "NodePort",
+    "protocol": "Protocol",
+    "tlsHosts": "TLS hosts",
+    "host": "Host",
+    "path": "Path",
+    "backend": "Backend"
+  },
+  "pod": {
+    "tabs": {
+      "label": "Pod details",
+      "overview": "Summary",
+      "containers": "Containers",
+      "events": "Events",
+      "logs": "Logs"
+    }
+  },
+  "container": {
+    "init": "init",
+    "ready": "Ready",
+    "state": {
+      "running": "Running",
+      "waiting": "Waiting",
+      "terminated": "Terminated",
+      "unknown": "Not reported"
+    },
+    "exitCode": "Exit code {{code}}",
+    "signal": "Signal {{signal}}",
+    "lastTermination": "Last run ended"
+  },
+  "logs": {
+    "container": "Container",
+    "lines": "Lines",
+    "lineCount_one": "Last {{count}} line",
+    "lineCount_other": "Last {{count}} lines",
+    "previous": "Previous run",
+    "refresh": "Read the log again",
+    "copy": "Copy log",
+    "truncated": "The log is too long; only its last part is shown",
+    "empty": "No log output",
+    "shown_one": "{{count}} line",
+    "shown_other": "{{count}} lines"
+  },
+  "copy": {
+    "done": "Copied",
+    "failed": "Couldn't copy; select it by hand"
+  },
+  "reason": {
+    "detail": "Technical detail"
+  },
+  "mode": {
+    "direct": "Direct",
+    "edge": "Through Edge"
+  },
+  "settings": {
+    "title": "Kubernetes clusters",
+    "add": "Add cluster",
+    "edit": "Edit",
+    "empty": "No clusters connected yet",
+    "deviceGone": "This Edge no longer exists",
+    "columns": {
+      "mode": "Connection",
+      "address": "Address",
+      "status": "Status",
+      "checked": "Last checked",
+      "actions": "Actions"
+    },
+    "remove": {
+      "action": "Delete",
+      "title": "Delete cluster {{name}}?",
+      "text": "Picus stops reading this cluster and deletes its saved credentials. The cluster itself is not touched.",
+      "confirm": "Delete",
+      "done": "Deleted {{name}}",
+      "failed": "Couldn't delete"
+    }
+  },
+  "test": {
+    "run": "Test connection",
+    "running": "Connecting to the cluster",
+    "ok": "Connected",
+    "latency": "{{ms}} ms",
+    "okNamed": "{{name}} is reachable",
+    "okDetail": "{{version}} · {{ms}} ms",
+    "failedNamed": "Couldn't reach {{name}}"
+  },
+  "form": {
+    "addTitle": "Add cluster",
+    "editTitle": "Edit {{name}}",
+    "name": "Name",
+    "namePlaceholder": "e.g. prod-east",
+    "nameRequired": "Enter a name",
+    "mode": "Connection",
+    "directText": "Picus calls the cluster's API address itself",
+    "edgeText": "The API is only reachable inside its network; an Edge there forwards",
+    "auth": "Credentials",
+    "authKubeconfig": "Paste kubeconfig",
+    "authToken": "API address + token",
+    "kubeconfig": "kubeconfig",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
+    "context": "Context (optional)",
+    "contextPlaceholder": "Empty uses current-context",
+    "apiURL": "API address",
+    "token": "ServiceAccount token",
+    "tokenPlaceholder": "eyJhbGciOi…",
+    "ca": "CA certificate (optional)",
+    "savedKeep": "Saved; leave empty to keep",
+    "edge": "Edge",
+    "edgeTip": "The Edge forwards only read-only GET requests from a fixed list, to the address its owner set with --kube-api. The credentials stay on the Edge and never reach the platform.",
+    "edgeNoApi": "--kube-api not set",
+    "edgeStatus": {
+      "online": "Online",
+      "offline": "Offline"
+    },
+    "noEdges": "No Edge enrolled yet",
+    "cancel": "Cancel",
+    "save": "Save",
+    "created": "Added {{name}}",
+    "updated": "Saved {{name}}"
+  },
+  "rbac": {
+    "open": "Read-only RBAC",
+    "title": "Read-only RBAC manifest",
+    "manifest": "Apply with kubectl apply -f",
+    "copyManifest": "Copy manifest",
+    "token": "Read the token",
+    "copyCommand": "Copy command"
+  }
+}
