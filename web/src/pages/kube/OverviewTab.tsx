@@ -189,7 +189,8 @@ function UnhealthyWorkloads({ data }: { data: Overview }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   const drawer = useDrawer();
-  const list = data.unhealthy;
+  // With no kind readable the empty list says nothing about health.
+  const list = workloadKinds.some(kind => data.workloads?.[kind]) ? data.unhealthy : null;
   const partial = cutOf(data, ...Object.values(kindResource));
   return (
     <Panel title={t('overview.unhealthy')} count={list?.length} partial={partial}>

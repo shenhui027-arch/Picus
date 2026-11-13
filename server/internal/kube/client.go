@@ -458,7 +458,8 @@ func reasonOf(err error, resource string) *Reason {
 	var typeErr *json.UnmarshalTypeError
 	if errors.As(err, &syntax) || errors.As(err, &typeErr) ||
 		runtime.IsMissingKind(err) || runtime.IsMissingVersion(err) || runtime.IsNotRegisteredError(err) {
-		return newReason("not_kubernetes", nil)
+		// client-go only decodes the body of a 2xx, and every request here is a GET.
+		return newReason("not_kubernetes", map[string]any{"status": http.StatusOK})
 	}
 
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
