@@ -39,18 +39,18 @@ PKG=/dist/picus-$VERSION-linux-$ARCH
 BUNDLE=/dist/picus-$VERSION-images-$ARCH.tar.gz
 PKG_NEXT=/dist/picus-$NEXT-linux-$ARCH
 
-say "start the machines"
+machine() {  # machine <a|b> <network> [dockerd options]: one machine at a time, each runs a whole stack
+  local name=$ID-$1 network=$2; shift 2
+  docker run -d --privileged --name "$name" --network "$network" -e DOCKER_TLS_CERTDIR= -v "$ROOT/dist:/dist:ro" \
+    docker:27-dind "$@" >/dev/null
+  for _ in $(seq 1 60); do docker exec "$name" docker info >/dev/null 2>&1 && break; sleep 1; done
+  docker exec "$name" docker info >/dev/null
+}
+
+say "start machine A and the registry"
 docker network create $ID-net >/dev/null
-docker network create --internal $ID-offline >/dev/null
 docker run -d --name $ID-registry --network $ID-net -p "127.0.0.1:$REGISTRY_PORT:5000" registry:2 >/dev/null
-docker run -d --privileged --name $ID-a --network $ID-net -e DOCKER_TLS_CERTDIR= -v "$ROOT/dist:/dist:ro" \
-  docker:27-dind --insecure-registry $ID-registry:5000 >/dev/null
-docker run -d --privileged --name $ID-b --network $ID-offline -e DOCKER_TLS_CERTDIR= -v "$ROOT/dist:/dist:ro" \
-  docker:27-dind >/dev/null
-for m in a b; do
-  for _ in $(seq 1 60); do docker exec $ID-$m docker info >/dev/null 2>&1 && break; sleep 1; done
-  docker exec $ID-$m docker info >/dev/null
-done
+machine a $ID-net --insecure-registry $ID-registry:5000
 
 say "fill the registry (stands in for an internal mirror)"
 docker load -q -i "$ROOT/dist/picus-$VERSION-linux-$ARCH/images/picus-$VERSION.tar.gz" >/dev/null
@@ -122,6 +122,9 @@ in_a "$CTL uninstall --yes --purge --confirm-purge picus"
 in_a "test ! -e /opt/picus/.env && test -z \"\$(ls -A /srv/picus-data 2>/dev/null)\" && test -d /opt/picus/backups && test -z \"\$(docker ps -aq)\""
 
 say "B: no route out"
+docker rm -fv $ID-a $ID-registry >/dev/null
+docker network create --internal $ID-offline >/dev/null
+machine b $ID-offline
 must_fail in_b "wget -q -T 5 -O /dev/null http://registry-1.docker.io/v2/"
 must_fail in_b "$INSTALL install --skip-checks"
 
