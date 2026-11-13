@@ -242,6 +242,10 @@ export function ServicesPage() {
                           <span className="font-mono text-[13px] font-medium">{service.name}</span>
                         )}
                         {service.environment === 'demo' && <StatusPill tone="info">{t('common.demo')}</StatusPill>}
+                        {service.source === 'traces' && (
+                          <GrafanaLink compact source="prometheus" range={range}
+                            query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
+                        )}
                       </div>
                       <span className="text-xs text-muted">
                         {[service.namespace, service.environment].filter(Boolean).join(' · ')}
