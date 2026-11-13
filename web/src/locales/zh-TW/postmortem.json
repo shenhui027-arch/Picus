@@ -23,6 +23,11 @@
   "confirmedBy": "<name>{{name}}</name> 於 {{when}} 確認",
   "updatedBy": "{{name}} 更新於 {{when}}",
   "unsaved": "未儲存",
+  "reopened": "事件已重新開啟",
+  "conflict": {
+    "text": "內容已被他人修改；重新載入會丟掉你未儲存的改動。",
+    "reload": "重新載入"
+  },
   "save": "儲存",
   "aiMark": "來自 AI · 待確認",
   "fields": {
@@ -64,9 +69,13 @@
     "run": "執行 #{{id}}"
   },
   "import": {
-    "button": "帶入調查結論",
+    "button": "帶入調查結論（{{state}}）",
+    "unconfirmed": "未經確認",
+    "confirmed": "已確認",
     "replaceTitle": "用調查結論替換根因？",
-    "replaceText": "現在填寫的根因會被調查報告的結論替換。",
+    "replaceText": "現在填寫的根因會被{{source}}的結論替換。",
+    "sourceUnconfirmed": "尚未經人確認的 AI 調查",
+    "sourceConfirmed": "已確認的調查",
     "replace": "替換"
   },
   "draft": {
@@ -90,7 +99,8 @@
   "reason": {
     "rootCause": "先填寫根因",
     "blankLine": "時間線裡有空白的記錄",
-    "noModel": "沒有配置可用的模型，無法起草"
+    "noModel": "沒有配置可用的模型，無法起草",
+    "reopened": "事件恢復後才能進行這一步"
   },
   "discard": {
     "title": "放棄未儲存的改動？",

@@ -10,13 +10,16 @@ import (
 	"picus/internal/auth"
 )
 
+const casePathPrefix = "cases/incident-"
+
 // CaseInput is a confirmed postmortem written out as a Markdown document.
 type CaseInput struct {
 	IncidentID      int64
+	Version         int64
 	Title, Markdown string
 }
 
-func casePath(incidentID int64) string { return fmt.Sprintf("cases/incident-%d.md", incidentID) }
+func casePath(incidentID int64) string { return fmt.Sprintf(casePathPrefix+"%d.md", incidentID) }
 
 // SaveCase stores (or replaces) the case of an incident: type "case", path "cases/incident-<id>.md", source "事件复盘".
 func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Document, error) {
@@ -32,6 +35,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	}
 	doc.title = truncateRunes(in.Title, maxTitleRunes)
 	doc.incidentID = &in.IncidentID
+	doc.caseVersion = &in.Version
 	stored, _, err := m.store.save(ctx, doc)
 	if err != nil {
 		return Document{}, err

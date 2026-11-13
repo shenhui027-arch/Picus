@@ -153,6 +153,9 @@
     "confirmed_no_draft": "已确认的复盘不能再让 AI 起草",
     "model_not_configured": "没有配置可用的模型，无法起草",
     "draft_failed": "AI 起草失败，请稍后再试",
-    "not_confirmed": "复盘确认后才能存为案例"
+    "not_confirmed": "复盘确认后才能存为案例",
+    "conflict": "复盘已被其他人修改，请重新载入",
+    "draft_running": "这份复盘正在起草，请稍后",
+    "draft_busy": "正在进行的 AI 起草较多，请稍后再试"
   }
 }

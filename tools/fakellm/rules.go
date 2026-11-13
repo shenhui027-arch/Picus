@@ -1263,7 +1263,7 @@ var (
 	pmServiceRe    = regexp.MustCompile(`(?m)^服务：(.+)$`)
 	pmStartRe      = regexp.MustCompile(`(?m)^开始：(\S+)$`)
 	pmRecoverRe    = regexp.MustCompile(`(?m)^恢复：(\S+)$`)
-	pmConclusionRe = regexp.MustCompile(`(?m)^调查结论：(.+)$`)
+	pmConclusionRe = regexp.MustCompile(`(?m)^调查结论(?:（[^）]*）)?：(.+)$`)
 )
 
 // decidePostmortem answers a postmortem draft request with a call of its tool. Every word comes
@@ -1290,6 +1290,8 @@ func decidePostmortem(t *turn) reply {
 	root := field(pmConclusionRe)
 	if root == "" || root == "没有调查结论" {
 		root = "材料里没有调查结论，需人工补充"
+	} else if strings.HasPrefix(pmConclusionRe.FindString(t.user), "调查结论（AI 调查，尚未经人确认）：") {
+		root += "（来自尚未确认的 AI 调查）"
 	}
 	return reply{Text: "我来起草复盘。", Calls: []call{{toolPostmortem, map[string]any{
 		"summary":    summary + "。",

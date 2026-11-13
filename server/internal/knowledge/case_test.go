@@ -11,7 +11,7 @@ func TestSaveCaseIsFoundByServiceAndReplacedOnResave(t *testing.T) {
 	e := newTestEnv(t)
 	ctx := context.Background()
 	user := auth.User{Username: "operator"}
-	input := CaseInput{IncidentID: 9, Title: "支付接口 5xx 升高 · 2026-11-15",
+	input := CaseInput{IncidentID: 9, Version: 3, Title: "支付接口 5xx 升高 · 2026-11-15",
 		Markdown: "# 支付接口 5xx 升高\n\n## 根因\n\npayment-api 的连接池配置错误。\n"}
 
 	saved, err := e.module.SaveCase(ctx, user, input)
@@ -39,10 +39,14 @@ func TestSaveCaseIsFoundByServiceAndReplacedOnResave(t *testing.T) {
 	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents WHERE doc_type = 'case'`).Scan(&cases); err != nil || cases != 1 {
 		t.Fatalf("case documents = %d, err %v", cases, err)
 	}
-	if doc, ok, err := e.module.CaseOf(ctx, 9); err != nil || !ok || doc.ID != saved.ID {
+	if doc, ok, err := e.module.CaseOf(ctx, 9); err != nil || !ok || doc.ID != saved.ID || doc.CaseVersion == nil || *doc.CaseVersion != 3 {
 		t.Fatalf("CaseOf = %+v %v %v", doc, ok, err)
 	}
 	if _, ok, _ := e.module.CaseOf(ctx, 10); ok {
 		t.Fatal("CaseOf found a case for an incident without one")
+	}
+	// An upload cannot take the path of a case, or it would replace one and cut it from its incident.
+	if _, _, code := documentPath("Cases/incident-9.md"); code != "knowledge.reserved_path" {
+		t.Fatalf("uploading to a case path: code %q", code)
 	}
 }

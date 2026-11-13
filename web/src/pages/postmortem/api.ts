@@ -19,6 +19,8 @@ export interface Postmortem {
   id: number;
   incident_id: number;
   status: PostmortemStatus;
+  /** Bumped on every write; a save or step sends the one it read, and a stale one is refused. */
+  version: number;
   summary: string;
   services: string[];
   timeline: TimelineItem[];
@@ -64,7 +66,7 @@ export interface DisposalRun {
 
 export interface PostmortemView {
   postmortem: Postmortem | null;
-  /** The incident is resolved or closed, so a postmortem may be started. */
+  /** The incident is resolved or closed, so a postmortem may be started. False with a postmortem present: the incident was reopened. */
   eligible: boolean;
   impact: { started_at: string; ended_at: string | null; duration_seconds: number | null };
   investigation: { report_id: number; status: string; root_cause: string; object: string; model_name: string } | null;
@@ -87,13 +89,26 @@ export function editableOf(postmortem: Postmortem): Editable {
 
 const viewKey = (incidentId: number) => ['postmortems', 'incident', incidentId];
 
-export function usePostmortemView(incidentId: number) {
+const fetchView = (incidentId: number) => api<PostmortemView>(`/postmortems/incident/${incidentId}`);
+
+export function usePostmortemView(incidentId: number, enabled = true) {
   return useQuery({
     queryKey: viewKey(incidentId),
-    queryFn: () => api<PostmortemView>(`/postmortems/incident/${incidentId}`),
-    enabled: incidentId > 0,
+    queryFn: () => fetchView(incidentId),
+    enabled: enabled && incidentId > 0,
     retry: false,
   });
+}
+
+/** Fetches the view afresh, ignoring the cache, and puts it there. */
+export function useReloadPostmortem(incidentId: number) {
+  const client = useQueryClient();
+  return async () => {
+    const view = await fetchView(incidentId);
+    client.setQueryData(viewKey(incidentId), view);
+    void client.invalidateQueries({ queryKey: ['postmortems', 'status'] });
+    return view;
+  };
 }
 
 /** Which of these incidents have a postmortem, and in what state; for the marks on the incident list. */
@@ -129,10 +144,10 @@ export function useCreatePostmortem(incidentId: number) {
 }
 
 export function useSavePostmortem(incidentId: number) {
-  return useViewMutation<{ id: number; body: Editable }>(incidentId, ({ id, body }) => api<PostmortemView>(`/postmortems/${id}`, { method: 'PUT', body }));
+  return useViewMutation<{ id: number; body: Editable & { version: number } }>(incidentId, ({ id, body }) => api<PostmortemView>(`/postmortems/${id}`, { method: 'PUT', body }));
 }
 
-/** confirm, draft (AI, may take a minute) and case (save as / update the knowledge-base case). */
+/** confirm and draft (AI, may take a minute) carry the version read; case (save as / update the knowledge-base case) takes no body. */
 export function usePostmortemStep(incidentId: number, step: 'confirm' | 'draft' | 'case') {
-  return useViewMutation<number>(incidentId, id => api<PostmortemView>(`/postmortems/${id}/${step}`, { method: 'POST', body: {} }));
+  return useViewMutation<{ id: number; version: number }>(incidentId, ({ id, version }) => api<PostmortemView>(`/postmortems/${id}/${step}`, { method: 'POST', body: step === 'case' ? {} : { version } }));
 }

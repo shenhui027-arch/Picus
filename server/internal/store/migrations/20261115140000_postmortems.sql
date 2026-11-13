@@ -4,6 +4,7 @@
 CREATE TABLE postmortems (
     id                BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     incident_id       BIGINT NOT NULL UNIQUE,
+    version           BIGINT NOT NULL DEFAULT 1,
     status            TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft', 'confirmed')),
     summary           TEXT NOT NULL DEFAULT '',
     services          TEXT[] NOT NULL DEFAULT '{}',
@@ -21,9 +22,15 @@ CREATE TABLE postmortems (
 );
 -- The incident a case document was written from; NULL for every other document.
 ALTER TABLE knowledge_documents ADD COLUMN incident_id BIGINT;
+ALTER TABLE knowledge_documents ADD COLUMN case_version BIGINT;
 CREATE INDEX knowledge_documents_incident_idx ON knowledge_documents (incident_id) WHERE incident_id IS NOT NULL;
+CREATE INDEX action_requests_incident_id_idx ON action_requests (incident_id) WHERE incident_id IS NOT NULL;
+CREATE INDEX workflow_runs_trigger_incident_idx ON workflow_runs ((trigger->'incident'->>'id'));
 
 -- +goose Down
+DROP INDEX workflow_runs_trigger_incident_idx;
+DROP INDEX action_requests_incident_id_idx;
 DROP INDEX knowledge_documents_incident_idx;
+ALTER TABLE knowledge_documents DROP COLUMN case_version;
 ALTER TABLE knowledge_documents DROP COLUMN incident_id;
 DROP TABLE postmortems;

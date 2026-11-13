@@ -23,6 +23,11 @@
   "confirmedBy": "Confirmed by <name>{{name}}</name> on {{when}}",
   "updatedBy": "Updated by {{name}} on {{when}}",
   "unsaved": "Unsaved",
+  "reopened": "Incident reopened",
+  "conflict": {
+    "text": "Someone else changed this postmortem. Reloading discards your unsaved edits.",
+    "reload": "Reload"
+  },
   "save": "Save",
   "aiMark": "From AI · needs review",
   "fields": {
@@ -64,9 +69,13 @@
     "run": "Run #{{id}}"
   },
   "import": {
-    "button": "Use investigation finding",
+    "button": "Use investigation finding ({{state}})",
+    "unconfirmed": "unconfirmed",
+    "confirmed": "confirmed",
     "replaceTitle": "Replace the root cause with the finding?",
-    "replaceText": "The root cause written here will be replaced by the investigation report's conclusion.",
+    "replaceText": "The root cause written here will be replaced by the conclusion of {{source}}.",
+    "sourceUnconfirmed": "an AI investigation no one has confirmed yet",
+    "sourceConfirmed": "a confirmed investigation",
     "replace": "Replace"
   },
   "draft": {
@@ -90,7 +99,8 @@
   "reason": {
     "rootCause": "Fill in the root cause first",
     "blankLine": "The timeline has an empty entry",
-    "noModel": "No model is configured, so AI can't draft"
+    "noModel": "No model is configured, so AI can't draft",
+    "reopened": "Wait until the incident is resolved again"
   },
   "discard": {
     "title": "Discard unsaved changes?",

@@ -7,7 +7,7 @@ import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
-import { usePostmortemView } from '../postmortem/api';
+import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
 import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
@@ -190,9 +190,13 @@ const postmortemTab = 'postmortem';
 function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
   const { t } = useTranslation('postmortem');
   const [params, setParams] = useSearchParams();
-  const view = usePostmortemView(incident.id);
-  const status = view.data?.postmortem?.status;
-  const available = incident.status === 'resolved' || incident.status === 'closed' || !!status;
+  const over = incident.status === 'resolved' || incident.status === 'closed';
+  // An open incident is asked about only if it has a postmortem (a reopened one); a finished one always is.
+  const marks = usePostmortemStatuses(over ? [] : [incident.id]);
+  const existing = over || marks.data?.has(incident.id) === true;
+  const view = usePostmortemView(incident.id, existing);
+  const status = view.data?.postmortem?.status ?? marks.data?.get(incident.id);
+  const available = over || existing;
   const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
 
   if (!available) return <div className="flex flex-col gap-4 px-7 pb-7 pt-5">{children}</div>;

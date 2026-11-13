@@ -155,6 +155,7 @@
     "no_text_pdf": "No text could be extracted from this PDF. It may be a scan; import a PDF with a text layer.",
     "no_text": "The file has no searchable text",
     "parse_failed": "Couldn't parse the file. Make sure it isn't corrupted.",
-    "save_failed": "Couldn't save the document because of a server error. Try again later."
+    "save_failed": "Couldn't save the document because of a server error. Try again later.",
+    "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path."
   }
 }

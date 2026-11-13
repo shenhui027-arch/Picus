@@ -32,6 +32,7 @@ type Postmortem struct {
 	ID              int64          `json:"id"`
 	IncidentID      int64          `json:"incident_id"`
 	Status          string         `json:"status"`
+	Version         int64          `json:"version"`
 	Summary         string         `json:"summary"`
 	Services        []string       `json:"services"`
 	Timeline        []TimelineItem `json:"timeline"`
@@ -49,6 +50,7 @@ type Postmortem struct {
 
 // Editable is what a person may change; PUT replaces all of it.
 type Editable struct {
+	Version     int64          `json:"version"`
 	Summary     string         `json:"summary"`
 	Services    []string       `json:"services"`
 	Timeline    []TimelineItem `json:"timeline"`

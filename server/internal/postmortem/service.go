@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -68,15 +69,23 @@ type Deps struct {
 	Location       *time.Location
 }
 
+const maxConcurrentDrafts = 2
+
 // Module serves /api/v1/postmortems.
 type Module struct {
-	pool *pgxpool.Pool
-	deps Deps
-	log  *slog.Logger
+	pool       *pgxpool.Pool
+	deps       Deps
+	log        *slog.Logger
+	draftSlots chan struct{}
+	mu         sync.Mutex
+	drafting   map[int64]struct{}
 }
 
 func New(pool *pgxpool.Pool, deps Deps, log *slog.Logger) *Module {
-	return &Module{pool: pool, deps: deps, log: log}
+	return &Module{
+		pool: pool, deps: deps, log: log, draftSlots: make(chan struct{}, maxConcurrentDrafts),
+		drafting: make(map[int64]struct{}),
+	}
 }
 
 // refusal is a request the state of things does not allow; the code is what the console translates.
@@ -92,6 +101,7 @@ var (
 	errPostmortemGone   = refusal{http.StatusNotFound, "postmortem.not_found", "复盘不存在"}
 	errIncidentOpen     = refusal{http.StatusConflict, "postmortem.incident_open", "事件恢复或关闭后才能复盘"}
 	errExists           = refusal{http.StatusConflict, "postmortem.exists", "这个事件已经有复盘了"}
+	errConflict         = refusal{http.StatusConflict, "postmortem.conflict", "复盘已被其他人修改，请重新载入后再操作"}
 	errRootCause        = refusal{http.StatusBadRequest, "postmortem.root_cause_required", "根因不能为空"}
 	errAINeedsConfirm   = refusal{http.StatusBadRequest, "postmortem.ai_needs_confirm", "已确认的复盘不能再有待确认的 AI 内容"}
 	errAlreadyConfirmed = refusal{http.StatusConflict, "postmortem.already_confirmed", "复盘已经确认"}
@@ -168,8 +178,7 @@ func (m *Module) view(ctx context.Context, user auth.User, incidentID int64) (Vi
 		return View{}, err
 	} else if ok {
 		v.Case = &CaseRef{DocumentID: doc.ID, Title: doc.Title, SavedAt: doc.ImportedAt}
-		// The document's time is cut to the second.
-		v.Case.Stale = v.Postmortem != nil && v.Postmortem.UpdatedAt.Truncate(time.Second).After(doc.ImportedAt)
+		v.Case.Stale = v.Postmortem != nil && (doc.CaseVersion == nil || *doc.CaseVersion != v.Postmortem.Version)
 	}
 	if v.AI.ModelConfigured, err = m.modelConfigured(ctx); err != nil {
 		return View{}, err
@@ -265,9 +274,17 @@ func (m *Module) create(ctx context.Context, user auth.User, incidentID int64) (
 		if e.Kind == "human" && e.Actor != "" {
 			text = e.Actor + "：" + text
 		}
-		if text = strings.TrimSpace(text); text != "" && len(timeline) < maxTimelineItems {
-			timeline = append(timeline, TimelineItem{At: e.At, Text: clip(text, maxTimelineText)})
+		if text = strings.TrimSpace(text); text != "" {
+			if tooLong(text, maxTimelineText) {
+				text = clip(text, maxTimelineText-6) + "…（已截断）"
+			}
+			timeline = append(timeline, TimelineItem{At: e.At, Text: text})
 		}
+	}
+	if len(timeline) > maxTimelineItems {
+		const head, tail = 60, 139
+		omitted := TimelineItem{At: timeline[head].At, Text: fmt.Sprintf("（省略 %d 条）", len(timeline)-head-tail)}
+		timeline = append(append(timeline[:head], omitted), timeline[len(timeline)-tail:]...)
 	}
 	services := m.affectedServices(ctx, user, inc)
 
@@ -397,6 +414,9 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 		if err != nil {
 			return err
 		}
+		if current.Version != e.Version {
+			return errConflict
+		}
 		if current.Status == StatusConfirmed {
 			if len(e.AIFields) > 0 {
 				return errAINeedsConfirm
@@ -413,12 +433,22 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, e Editable)
 	return m.finish(p, err)
 }
 
-func (m *Module) confirm(ctx context.Context, user auth.User, id int64) (Postmortem, error) {
+func (m *Module) confirm(ctx context.Context, user auth.User, id, version int64) (Postmortem, error) {
 	var p Postmortem
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		current, err := lock(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if current.Version != version {
+			return errConflict
+		}
+		inc, err := m.incident(ctx, current.IncidentID)
+		if err != nil {
+			return err
+		}
+		if !eligible(inc) {
+			return errIncidentOpen
 		}
 		switch {
 		case current.Status == StatusConfirmed:
@@ -461,11 +491,14 @@ func (m *Module) saveCase(ctx context.Context, user auth.User, id int64) (int64,
 	if err != nil {
 		return 0, err
 	}
+	if !eligible(inc) {
+		return 0, errIncidentOpen
+	}
 	d, err := m.disposal(ctx, p.IncidentID)
 	if err != nil {
 		return 0, err
 	}
 	title, markdown := caseDocument(m.present(p), inc, m.impact(inc), d, m.deps.Location)
-	_, err = m.deps.Knowledge.SaveCase(ctx, user, knowledge.CaseInput{IncidentID: p.IncidentID, Title: title, Markdown: markdown})
+	_, err = m.deps.Knowledge.SaveCase(ctx, user, knowledge.CaseInput{IncidentID: p.IncidentID, Version: p.Version, Title: title, Markdown: markdown})
 	return p.IncidentID, err
 }

@@ -16,12 +16,12 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const columns = `id, incident_id, status, summary, services, timeline, root_cause, lessons, action_items, ai_fields,
+const columns = `id, incident_id, status, version, summary, services, timeline, root_cause, lessons, action_items, ai_fields,
 	created_by_name, created_at, updated_by_name, updated_at, confirmed_by_name, confirmed_at`
 
 func scan(row pgx.Row) (Postmortem, error) {
 	var p Postmortem
-	err := row.Scan(&p.ID, &p.IncidentID, &p.Status, &p.Summary, &p.Services, &p.Timeline, &p.RootCause, &p.Lessons, &p.ActionItems, &p.AIFields,
+	err := row.Scan(&p.ID, &p.IncidentID, &p.Status, &p.Version, &p.Summary, &p.Services, &p.Timeline, &p.RootCause, &p.Lessons, &p.ActionItems, &p.AIFields,
 		&p.CreatedByName, &p.CreatedAt, &p.UpdatedByName, &p.UpdatedAt, &p.ConfirmedByName, &p.ConfirmedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, errNotFound
@@ -66,7 +66,7 @@ func insert(ctx context.Context, tx pgx.Tx, incidentID int64, services []string,
 func update(ctx context.Context, tx pgx.Tx, id int64, e Editable, by string) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx,
 		`UPDATE postmortems SET summary = $2, services = $3, timeline = $4, root_cause = $5, lessons = $6,
-		        action_items = $7, ai_fields = $8, updated_by_name = $9, updated_at = now()
+		        action_items = $7, ai_fields = $8, updated_by_name = $9, updated_at = now(), version = version + 1
 		  WHERE id = $1 RETURNING `+columns,
 		id, e.Summary, e.Services, e.Timeline, e.RootCause, e.Lessons, e.ActionItems, e.AIFields, by))
 }
@@ -75,7 +75,7 @@ func update(ctx context.Context, tx pgx.Tx, id int64, e Editable, by string) (Po
 func confirm(ctx context.Context, tx pgx.Tx, id int64, by string) (Postmortem, error) {
 	return scan(tx.QueryRow(ctx,
 		`UPDATE postmortems SET status = 'confirmed', ai_fields = '{}', confirmed_by_name = $2, confirmed_at = now(),
-		        updated_by_name = $2, updated_at = now()
+		        updated_by_name = $2, updated_at = now(), version = version + 1
 		  WHERE id = $1 RETURNING `+columns, id, by))
 }
 

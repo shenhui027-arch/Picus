@@ -118,15 +118,27 @@ func (m *Module) handlePut(w http.ResponseWriter, r *http.Request, user auth.Use
 }
 
 func (m *Module) handleConfirm(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body struct {
+		Version int64 `json:"version"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
 	m.changed(w, r, user, func(id int64) (int64, error) {
-		p, err := m.confirm(r.Context(), user, id)
+		p, err := m.confirm(r.Context(), user, id, body.Version)
 		return p.IncidentID, err
 	})
 }
 
 func (m *Module) handleDraft(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body struct {
+		Version int64 `json:"version"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
 	m.changed(w, r, user, func(id int64) (int64, error) {
-		p, err := m.draft(r.Context(), user, id)
+		p, err := m.draft(r.Context(), user, id, body.Version)
 		return p.IncidentID, err
 	})
 }

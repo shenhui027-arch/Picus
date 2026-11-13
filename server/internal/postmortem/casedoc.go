@@ -21,11 +21,15 @@ func caseDocument(p Postmortem, inc incidents.Incident, impact Impact, d Disposa
 	}
 	// One line per item: a line break would start another block of the document.
 	line := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	services := make([]string, len(p.Services))
+	for i, service := range p.Services {
+		services[i] = line(service)
+	}
 
 	title = inc.Title + " · " + inc.StartedAt.In(loc).Format("2006-01-02")
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s\n\n## 摘要\n\n%s\n\n## 影响\n\n", line(inc.Title), orMissing(p.Summary))
-	fmt.Fprintf(&b, "- 服务：%s\n", orMissing(strings.Join(p.Services, "、")))
+	fmt.Fprintf(&b, "- 服务：%s\n", orMissing(strings.Join(services, "、")))
 	ended, duration := missing, missing
 	if impact.EndedAt != nil {
 		ended = at(*impact.EndedAt)
@@ -34,7 +38,7 @@ func caseDocument(p Postmortem, inc incidents.Incident, impact Impact, d Disposa
 		duration = spell(*impact.DurationSeconds)
 	}
 	fmt.Fprintf(&b, "- 开始：%s\n- 结束：%s\n- 持续：%s\n", at(impact.StartedAt), ended, duration)
-	fmt.Fprintf(&b, "- 级别：%s\n- 告警名：%s\n", orMissing(inc.Severity), orMissing(inc.Labels["alertname"]))
+	fmt.Fprintf(&b, "- 级别：%s\n- 告警名：%s\n", orMissing(line(inc.Severity)), orMissing(line(inc.Labels["alertname"])))
 	fmt.Fprintf(&b, "\n## 根因\n\n%s\n\n## 处置\n\n", orMissing(p.RootCause))
 	if len(d.Actions)+len(d.WorkflowRuns) == 0 {
 		b.WriteString("没有审批单或工作流运行\n")
@@ -67,7 +71,7 @@ func caseDocument(p Postmortem, inc incidents.Incident, impact Impact, d Disposa
 		}
 		fmt.Fprintf(&b, "- %s%s · %s\n", line(a.Text), owner, state)
 	}
-	fmt.Fprintf(&b, "\n## 经验\n\n%s\n\n来源：事件 #%d 的复盘，确认人 %s\n", orMissing(p.Lessons), p.IncidentID, orMissing(p.ConfirmedByName))
+	fmt.Fprintf(&b, "\n## 经验\n\n%s\n\n来源：事件 #%d 的复盘，确认人 %s\n", orMissing(p.Lessons), p.IncidentID, orMissing(line(p.ConfirmedByName)))
 	return title, b.String()
 }
 
