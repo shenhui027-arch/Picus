@@ -11,7 +11,7 @@ import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
-import { replyCodes, retryReply, sendMessage, type ReplyOptions } from './stream';
+import { replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 
 export type ChatVariant = 'page' | 'panel';
@@ -117,6 +117,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // Keeps the element of a sent message the same from the moment it is sent to the server's copy.
   const keysRef = useRef(new Map<number, string>());
   const sentCount = useRef(0);
+  // What the last message sent from here carried, so a retry of its reply is about the same object
+  // even after the reader moved on to another page.
+  const sentContextRef = useRef<{ convId: string; context: ReplyContext | undefined } | null>(null);
   // Messages newer than this rise in; what a conversation opens with does not.
   const enterRef = useRef<{ id: string | undefined; after: number } | null>(null);
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
@@ -244,7 +247,10 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     let convId = id;
     let started = false;
     const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
-    if (subject) options.context = { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to };
+    const sent = sentContextRef.current;
+    const context = text === null && sent && sent.convId === id ? sent.context
+      : subject ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    if (context) options.context = context;
     try {
       if (convId === undefined) {
         convId = String((await createConversation()).id);
@@ -255,6 +261,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onOpen(convId);
       }
       const target = convId;
+      if (text !== null) sentContextRef.current = { convId: target, context };
       targetRef.current = target;
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {

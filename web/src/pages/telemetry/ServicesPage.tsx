@@ -224,13 +224,12 @@ export function ServicesPage() {
                   <Th className="text-left">{t('services.table.trend')}</Th>
                   <Th className="text-left">{t('services.table.instances')}</Th>
                   <Th className="text-left">{t('services.table.dependencies')}</Th>
-                  <Th className="w-9" />
                 </Tr>
               </THead>
               <TBody>
                 {visible.length === 0 && (
                   <Tr>
-                    <Td colSpan={9} className="py-6 text-center text-muted">{t('services.noMatch')}</Td>
+                    <Td colSpan={8} className="py-6 text-center text-muted">{t('services.noMatch')}</Td>
                   </Tr>
                 )}
                 {visible.map(service => (
@@ -247,6 +246,10 @@ export function ServicesPage() {
                           <GrafanaLink compact source="prometheus" range={range}
                             query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
                         )}
+                        {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
+                        <span className="-my-1 opacity-0 motion-fast transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                          <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
+                        </span>
                       </div>
                       <span className="text-xs text-muted">
                         {[service.namespace, service.environment].filter(Boolean).join(' · ')}
@@ -275,9 +278,6 @@ export function ServicesPage() {
                       )}
                     </Td>
                     <Td className="text-muted"><Dependencies service={service} /></Td>
-                    <Td className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                      <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
-                    </Td>
                   </Tr>
                 ))}
               </TBody>
