@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 
-/** The eight node kinds the server knows. */
-export type NodeKind = 'application' | 'service' | 'middleware' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
-export type Layer = 'application' | 'service' | 'middleware' | 'device' | 'network';
+/** The node kinds the server knows. */
+export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
+export type Layer = 'application' | 'service' | 'workload' | 'middleware' | 'device' | 'network';
 export type NodeStatus = 'ok' | 'warn' | 'bad' | 'offline' | 'idle' | 'unknown';
 export type Relation = 'calls' | 'depends_on' | 'runs_on' | 'belongs_to' | 'connects';
 
@@ -29,6 +29,8 @@ export interface TopoNode {
   name: string;
   /** The source's subtype code (mysql, switch, ...); empty when there is none. */
   subtype: string;
+  /** The Kubernetes namespace of a workload. */
+  namespace?: string;
   layer: Layer;
   status: NodeStatus;
   /** Why the node has its status; null when there is nothing to say. */
@@ -104,7 +106,7 @@ export interface NodeDetail {
     edge_ids: number[] | null;
     sources: EdgeSource[] | null;
   }[] | null;
-  links: { device_id?: number; service?: string };
+  links: { device_id?: number; service?: string; kube_cluster_id?: number };
   now: string;
 }
 

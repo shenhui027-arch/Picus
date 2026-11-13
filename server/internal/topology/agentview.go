@@ -27,6 +27,7 @@ type agentNode struct {
 	Kind       string  `json:"kind"`
 	Name       string  `json:"name"`
 	Subtype    string  `json:"subtype,omitempty"`
+	Namespace  string  `json:"namespace,omitempty"`
 	Status     string  `json:"status"`
 	Reason     *reason `json:"reason,omitempty"`
 	Stale      bool    `json:"stale"`
@@ -35,7 +36,7 @@ type agentNode struct {
 
 func agentNodeOf(n *gnode) agentNode {
 	v := presentNode(n)
-	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Status: v.Status, Reason: v.Reason,
+	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Namespace: v.Namespace, Status: v.Status, Reason: v.Reason,
 		Stale: v.Stale, Discovered: v.Discovered}
 }
 

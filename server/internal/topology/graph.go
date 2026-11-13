@@ -289,14 +289,51 @@ func (g *graph) judge(data statusData) {
 			n.status, n.reason = deviceStatus(data.devices, attrInt(attrs, discover.AttrDeviceID))
 		case n.kind() == string(discover.KindHost) || n.kind() == string(discover.KindNetworkDevice):
 			n.status, n.reason = snmpStatus(attrs)
+			if _, polled := attrs["snmp"]; !polled && n.kind() == string(discover.KindHost) {
+				if ready, ok := attrs[discover.AttrKubeReady].(bool); ok {
+					n.status, n.reason = kubeNodeStatus(ready)
+				}
+			}
+		case n.kind() == string(discover.KindWorkload):
+			n.status, n.reason = workloadStatus(attrs)
 		}
 	}
-	// Applications last: they summarize their services.
+	// Applications and clusters last: they summarize their services and workloads.
 	for _, id := range g.order {
-		if n := g.nodes[id]; n.kind() == string(discover.KindApplication) {
-			n.status, n.reason = g.applicationStatus(id)
+		switch n := g.nodes[id]; n.kind() {
+		case string(discover.KindApplication):
+			n.status, n.reason = g.membersStatus(id, discover.KindService, "members_unhealthy")
+		case string(discover.KindCluster):
+			n.status, n.reason = g.membersStatus(id, discover.KindWorkload, "workloads_unhealthy")
 		}
 	}
+}
+
+func kubeNodeStatus(ready bool) (string, *reason) {
+	if ready {
+		return statusOK, nil
+	}
+	return statusOffline, because("node_not_ready", nil)
+}
+
+// workloadStatus maps package kube's verdict. A state that is neither healthy nor failing (scaled
+// to zero, a finished or suspended job, a scheduled cron job) is told, not judged.
+func workloadStatus(attrs map[string]any) (string, *reason) {
+	state, _ := attrs[discover.AttrWorkloadStatus].(string)
+	replicas := map[string]any{"ready": attrInt(attrs, "ready"), "desired": attrInt(attrs, "desired")}
+	switch state {
+	case "healthy":
+		return statusOK, nil
+	case "degraded":
+		return statusWarn, because("replicas_ready", replicas)
+	case "down":
+		return statusBad, because("replicas_ready", replicas)
+	case "failed":
+		return statusBad, because("job_failed", nil)
+	case "idle", "complete", "suspended", "scheduled", "running", "pending":
+		return statusUnknown, because("workload_"+state, nil)
+	}
+	return statusUnknown, nil
 }
 
 // serviceStatus maps telemetry's verdict and explains it from the figures behind it, in the order
@@ -363,10 +400,12 @@ func (g *graph) callStatus(id int64) (string, *reason) {
 	return statusOK, nil
 }
 
-func (g *graph) applicationStatus(id int64) (string, *reason) {
+// membersStatus summarizes the members of kind that belong to node id: an application's services,
+// a cluster's workloads.
+func (g *graph) membersStatus(id int64, kind discover.Kind, code string) (string, *reason) {
 	members, known, unhealthy, bad := 0, 0, 0, 0
 	for _, e := range g.adj[id] {
-		if e.To != id || e.Relation != relationBelongsTo || g.nodes[e.From].kind() != string(discover.KindService) {
+		if e.To != id || e.Relation != relationBelongsTo || g.nodes[e.From].kind() != string(kind) {
 			continue
 		}
 		members++
@@ -387,9 +426,9 @@ func (g *graph) applicationStatus(id int64) (string, *reason) {
 	case known == 0:
 		return statusUnknown, nil
 	case bad == members:
-		return statusBad, because("members_unhealthy", params)
+		return statusBad, because(code, params)
 	case unhealthy > 0:
-		return statusWarn, because("members_unhealthy", params)
+		return statusWarn, because(code, params)
 	}
 	return statusOK, nil
 }
@@ -452,7 +491,8 @@ func attrInt(attrs map[string]any, key string) int64 {
 var (
 	kinds  = map[string]bool{}
 	layers = map[string]string{
-		"application": "application", "service": "service", "middleware": "middleware", "external": "middleware",
+		"application": "application", "service": "service", "workload": "workload",
+		"middleware": "middleware", "external": "middleware", "cluster": "middleware",
 		"host": "device", "container": "device", "network_device": "network", "interface": "network",
 	}
 )

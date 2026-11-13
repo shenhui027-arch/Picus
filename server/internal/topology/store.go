@@ -206,6 +206,9 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	})
 }
 
+// prune deletes the automatic edges not seen for olderThan, and the automatic nodes no source has
+// seen for as long that nobody manages: machines only heard of, machines only a cluster reported,
+// and the workloads and clusters of the kube source. Manual nodes and edges stay.
 func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -217,8 +220,12 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		edges = tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_nodes n
-			 WHERE NOT n.manual AND n.attrs->'discovered' = 'true'::jsonb
-			   AND n.key LIKE 'auto:%' AND n.owner_id IS NULL
+			 WHERE NOT n.manual AND n.owner_id IS NULL
+			   AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
+			        OR n.kind IN ('workload', 'cluster')
+			        OR (n.kind = 'host' AND n.key LIKE 'auto:%'
+			            AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
+			            AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube')))
 			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
 			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
 		if err != nil {
@@ -231,6 +238,12 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		return 0, 0, err
 	}
 	return nodes, edges, nil
+}
+
+// forgetRuns deletes the runs of source whose scope is not in keep: clusters since removed.
+func (s *store) forgetRuns(ctx context.Context, source string, keep []string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM topology_runs WHERE source = $1 AND NOT (scope = ANY($2))`, source, keep)
+	return err
 }
 
 // run is the last run of one source in one scope.

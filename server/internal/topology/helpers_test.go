@@ -90,6 +90,12 @@ func (f *fakeTelemetry) ServiceHosts(context.Context) ([]telemetry.ServiceHost, 
 	return f.hosts, f.err
 }
 
+func (f *fakeTelemetry) ServiceWorkloads(context.Context) ([]telemetry.ServiceWorkload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return nil, f.err
+}
+
 type fakeIncidents map[int64]incidents.Incident
 
 func (f fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident, error) {

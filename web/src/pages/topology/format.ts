@@ -87,7 +87,8 @@ export function typeName(kind: NodeKind, subtype: string): string {
 
 /** The second line of a node: its type, and why it has its status when there is a reason. */
 export function subtitleOf(node: TopoNode): string {
-  const type = typeName(node.kind, node.subtype);
+  const kindName = typeName(node.kind, node.subtype);
+  const type = node.namespace ? tt('node.namespaced', { type: kindName, namespace: node.namespace }) : kindName;
   const reason = node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '';
   return reason ? tt('node.subtitle', { type, reason }) : type;
 }
@@ -119,7 +120,7 @@ export function describeSource(source: EdgeSource, now: string): string {
   return age ? tt('source.seen', { what, age }) : what;
 }
 
-const impactKinds: NodeKind[] = ['service', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
+const impactKinds: NodeKind[] = ['service', 'workload', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
 
 /** "If it goes down: 3 services, 2 applications", leaving out kinds with none. */
 export function impactSentence(impact: Impact): string {
@@ -133,7 +134,7 @@ export function impactSentence(impact: Impact): string {
 
 /** A discovery source's display name. */
 export function sourceName(source: string): string {
-  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp' }[source];
+  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp', kube: 'sourceKube' }[source];
   return key ? tt(`discovery.${key}`) : source;
 }
 

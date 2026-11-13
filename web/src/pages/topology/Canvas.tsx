@@ -39,6 +39,7 @@ const layerOf = (node: FlowNode): Layer => (node.type === 'topo' ? node.data.nod
 const layerColors: Record<Layer, string> = {
   application: 'border-topo-app-line bg-topo-app-bg text-topo-app-fg',
   service: 'border-topo-svc-line bg-topo-svc-bg text-topo-svc-fg',
+  workload: 'border-topo-wl-line bg-topo-wl-bg text-topo-wl-fg',
   middleware: 'border-topo-mw-line bg-topo-mw-bg text-topo-mw-fg',
   device: 'border-topo-dev-line bg-topo-dev-bg text-topo-dev-fg',
   network: 'border-topo-net-line bg-topo-net-bg text-topo-net-fg',
@@ -622,7 +623,7 @@ function SearchBox({ nodes, onPick }: { nodes: TopoNode[]; onPick: (id: number) 
     if (!text) return [];
     const found: TopoNode[] = [];
     for (const node of nodes) {
-      if (node.name.toLowerCase().includes(text) || node.subtype.toLowerCase().includes(text) || typeName(node.kind, node.subtype).toLowerCase().includes(text)) found.push(node);
+      if (node.name.toLowerCase().includes(text) || node.namespace?.toLowerCase().includes(text) || node.subtype.toLowerCase().includes(text) || typeName(node.kind, node.subtype).toLowerCase().includes(text)) found.push(node);
       if (found.length === maxMatches) break;
     }
     return found;

@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
+	"picus/internal/kube"
 	"picus/internal/topology/discover"
 )
 
@@ -26,11 +27,12 @@ const (
 )
 
 // sources are the automatic sources, in the order the discovery page lists them.
-var sources = []string{string(discover.SourceTraces), string(discover.SourceDevices), string(discover.SourceEdge), string(discover.SourceSNMP)}
+var sources = []string{string(discover.SourceTraces), string(discover.SourceDevices), string(discover.SourceEdge), string(discover.SourceSNMP),
+	string(discover.SourceKube)}
 
 // failure is why a run failed: a stable code the console words, and the raw error text.
 type failure struct {
-	Code   string `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, failed
+	Code   string `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, cluster_unreachable, failed
 	Detail string `json:"detail"`
 }
 
@@ -119,6 +121,9 @@ func (m *Module) round(ctx context.Context, regular, snmp, force bool) {
 		start(m.runTraces)
 		start(m.runDevices)
 		start(m.runEdges)
+		if k := m.kubeSource(); k != nil {
+			start(func(ctx context.Context) { m.runKube(ctx, k) })
+		}
 	}
 	if snmp {
 		start(func(ctx context.Context) { m.runSNMP(ctx, force) })
@@ -209,12 +214,93 @@ func (m *Module) runTraces(ctx context.Context) {
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
+		pods := m.podNames(ctx)
 		for _, h := range hosts {
+			if pods[strings.ToLower(strings.TrimSpace(h.Host))] {
+				continue // a pod, which the kube source folds into its workload, not a machine
+			}
 			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
 		return result, err
 	})
+}
+
+// podNames is the set of pod names in every readable cluster; nil without a cluster source.
+func (m *Module) podNames(ctx context.Context) map[string]bool {
+	k := m.kubeSource()
+	if k == nil {
+		return nil
+	}
+	inventories, err := k.Inventories(ctx)
+	if err != nil {
+		return nil
+	}
+	out := map[string]bool{}
+	for _, inv := range inventories {
+		for _, w := range inv.Workloads {
+			for _, pod := range w.Pods {
+				out[strings.ToLower(pod)] = true
+			}
+		}
+	}
+	return out
+}
+
+// runKube reads every configured cluster, one run each. The runs of clusters no longer configured
+// are forgotten, as the discovery page lists only what exists.
+func (m *Module) runKube(ctx context.Context, k Kube) {
+	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
+	defer cancel()
+	inventories, err := k.Inventories(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Error("list kubernetes clusters for topology", "error", err)
+		}
+		return
+	}
+	scopes := make([]string, 0, len(inventories))
+	for _, inv := range inventories {
+		scopes = append(scopes, strconv.FormatInt(inv.ClusterID, 10))
+	}
+	if err := m.store.forgetRuns(ctx, string(discover.SourceKube), scopes); err != nil && ctx.Err() == nil {
+		m.log.Error("forget topology runs", "source", discover.SourceKube, "error", err)
+	}
+	// The hints are optional: without telemetry, workloads are still drawn, only not tied to services.
+	var hints discover.ServiceHints
+	if list, err := m.telemetry.ServiceWorkloads(ctx); err == nil {
+		for _, w := range list {
+			hints.Workloads = append(hints.Workloads, discover.ServiceWorkload{Service: w.Service, Namespace: w.Namespace,
+				Environment: w.Environment, Cluster: w.Cluster, KubeNamespace: w.KubeNamespace,
+				Deployment: w.Deployment, StatefulSet: w.StatefulSet, DaemonSet: w.DaemonSet})
+		}
+	}
+	if list, err := m.telemetry.ServiceHosts(ctx); err == nil {
+		for _, h := range list {
+			hints.Hosts = append(hints.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
+		}
+	}
+	for _, inv := range inventories {
+		m.record(ctx, string(discover.SourceKube), strconv.FormatInt(inv.ClusterID, 10), inv.Cluster, func(ctx context.Context) (outcome, error) {
+			if inv.Err != nil {
+				return outcome{}, fail("cluster_unreachable", inv.Err.Code)
+			}
+			result, _, err := m.applyObservation(ctx, discover.FromCluster(clusterOf(inv), hints))
+			return result, err
+		})
+	}
+}
+
+func clusterOf(inv kube.Inventory) discover.Cluster {
+	c := discover.Cluster{ID: inv.ClusterID, Name: inv.Cluster, Truncated: inv.Truncated, Orphans: inv.Orphans}
+	for _, n := range inv.Nodes {
+		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, IPs: n.IPs, Ready: n.Ready})
+	}
+	for _, w := range inv.Workloads {
+		c.Workloads = append(c.Workloads, discover.Workload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,
+			Desired: w.Desired, Ready: w.Ready, Restarts: w.Restarts, Pods: w.Pods, Nodes: w.Nodes})
+	}
+	return c
 }
 
 func managedHost(d devices.Device) discover.ManagedHost {

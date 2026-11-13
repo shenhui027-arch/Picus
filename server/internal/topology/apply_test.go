@@ -278,3 +278,40 @@ func TestPruneForgetsOnlyOldAutomaticData(t *testing.T) {
 		t.Errorf("%d edges left, want the recent one and the manual one", got)
 	}
 }
+
+// TestKubeNodeJoinsEdgeHost applies a cluster after the device list: the Kubernetes node with the
+// same host name and IP as a machine running an Edge becomes that machine, the other node is new.
+func TestKubeNodeJoinsEdgeHost(t *testing.T) {
+	e := setup(t)
+	e.apply(obs(discover.SourceDevices, []discover.Node{managed("h", 30, "k8s-worker-1", host("k8s-worker-1"), ip("10.8.0.11"), mac("a8:00:00:00:00:01"))}))
+	cluster := discover.Cluster{ID: 1, Name: "prod",
+		Nodes: []discover.ClusterNode{
+			{Name: "k8s-worker-1", Hostname: "k8s-worker-1", IPs: []string{"10.8.0.11"}, Ready: true},
+			{Name: "k8s-worker-2", Hostname: "k8s-worker-2", IPs: []string{"10.8.0.12"}, Ready: true},
+		},
+		Workloads: []discover.Workload{{Kind: "Deployment", Namespace: "shop", Name: "web", Status: "healthy", Desired: 2, Ready: 2,
+			Pods: []string{"web-1", "web-2"}, Nodes: map[string]int{"k8s-worker-1": 1, "k8s-worker-2": 1}}},
+	}
+	e.apply(discover.FromCluster(cluster, discover.ServiceHints{}))
+
+	edgeHost := e.aliasNode("ip", "10.8.0.11")
+	if n := e.node(edgeHost); n.Key != "device:30" || n.Name != "k8s-worker-1" || e.count(machines) != 2 {
+		t.Fatalf("node %+v, machines %d, want the Edge host kept and one new host", n, e.count(machines))
+	}
+	if got := e.count(`SELECT count(*) FROM topology_node_sources WHERE node_id = $1 AND source IN ('devices', 'kube')`, edgeHost); got != 2 {
+		t.Fatalf("sources %d, want devices and kube", got)
+	}
+	if got := e.count(`SELECT count(*) FROM topology_edges e JOIN topology_nodes w ON w.id = e.from_id
+		WHERE w.kind = 'workload' AND e.relation = 'runs_on' AND e.to_id = ANY($1)`, []int64{edgeHost, e.aliasNode("ip", "10.8.0.12")}); got != 2 {
+		t.Fatalf("workload runs on %d hosts, want 2", got)
+	}
+
+	// A week later the cluster is gone: what only it reported is pruned, the Edge host stays.
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() - interval '8 days' WHERE source = 'kube'`)
+	if nodes, _, err := e.mod.store.prune(context.Background(), pruneAfter); err != nil || nodes != 3 {
+		t.Fatalf("pruned %d nodes, %v; want the cluster, the workload and the second worker", nodes, err)
+	}
+	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, edgeHost); got != 1 {
+		t.Fatal("the Edge host was pruned")
+	}
+}

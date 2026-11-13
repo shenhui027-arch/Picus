@@ -30,7 +30,8 @@
     "svc": "Services",
     "mw": "Middleware",
     "dev": "Devices",
-    "net": "Network"
+    "net": "Network",
+    "kube": "K8s"
   },
   "state": {
     "loading": "Loading topology",
@@ -62,7 +63,8 @@
     "service": "Services",
     "middleware": "Middleware",
     "device": "Devices",
-    "network": "Network"
+    "network": "Network",
+    "workload": "Workloads"
   },
   "group": {
     "summary": "{{layer}} · {{count}}",
@@ -78,7 +80,9 @@
     "host": "Host",
     "container": "Container",
     "network_device": "Network device",
-    "interface": "Interface"
+    "interface": "Interface",
+    "workload": "Workload",
+    "cluster": "K8s cluster"
   },
   "subtype": {
     "mysql": "MySQL",
@@ -103,11 +107,18 @@
     "router": "Router",
     "l3-switch": "L3 switch",
     "firewall": "Firewall",
-    "ap": "Wireless AP"
+    "ap": "Wireless AP",
+    "kubernetes": "Kubernetes",
+    "deployment": "Deployment",
+    "statefulset": "StatefulSet",
+    "daemonset": "DaemonSet",
+    "job": "Job",
+    "cronjob": "CronJob"
   },
   "node": {
     "subtitle": "{{type}} · {{reason}}",
-    "unmanagedBadge": "Unmanaged"
+    "unmanagedBadge": "Unmanaged",
+    "namespaced": "{{type}} · {{namespace}}"
   },
   "status": {
     "ok": "Healthy",
@@ -131,7 +142,17 @@
     "members_unhealthy": "{{count}}/{{total}} services unhealthy",
     "snmp_failed": "SNMP poll failed: {{detail}}",
     "unmanaged": "Unmanaged",
-    "source_unavailable": "Can't reach {{source}}"
+    "source_unavailable": "Can't reach {{source}}",
+    "replicas_ready": "{{ready}}/{{desired}} ready",
+    "job_failed": "Job failed",
+    "workload_idle": "Scaled to zero",
+    "workload_complete": "Completed",
+    "workload_suspended": "Suspended",
+    "workload_scheduled": "Scheduled",
+    "workload_running": "Running",
+    "workload_pending": "Pending",
+    "workloads_unhealthy": "{{count}}/{{total}} workloads unhealthy",
+    "node_not_ready": "Node not ready"
   },
   "usage": {
     "item": "{{name}} {{percent}}",
@@ -150,7 +171,10 @@
     "failure_rate": "Failures",
     "interfaces": "Interfaces",
     "neighbors": "Neighbors",
-    "missing": "Not available"
+    "missing": "Not available",
+    "ready": "Ready",
+    "pods": "Pods",
+    "restarts": "Restarts"
   },
   "unit": {
     "per_second": "{{value}}/s",
@@ -184,7 +208,10 @@
     "seen": "{{what}}, {{age}}",
     "stale": "{{what}}: expired, last seen {{age}}",
     "unknownTime": "at an unknown time",
-    "unknown": "Unknown source"
+    "unknown": "Unknown source",
+    "kube": "Cluster {{reporter}}",
+    "kube_k8s_attributes": "Cluster {{reporter}} (k8s attributes of traces)",
+    "kube_pod_name": "Cluster {{reporter}} (pod name)"
   },
   "panel": {
     "label": "Selected node",
@@ -224,7 +251,8 @@
     "cancel": "Cancel",
     "selectedCount_one": "{{count}} node selected",
     "selectedCount_other": "{{count}} nodes selected",
-    "clearSelection": "Clear selection"
+    "clearSelection": "Clear selection",
+    "kubeWorkload": "View in cluster"
   },
   "impactCount": {
     "service_one": "{{count}} service",
@@ -244,7 +272,9 @@
     "interface_one": "{{count}} interface",
     "interface_other": "{{count}} interfaces",
     "nodes_one": "{{count}} node",
-    "nodes_other": "{{count}} nodes"
+    "nodes_other": "{{count}} nodes",
+    "workload_one": "{{count}} workload",
+    "workload_other": "{{count}} workloads"
   },
   "impactStatus": {
     "bad": "Down",
@@ -301,7 +331,8 @@
     "running": "Running",
     "runningSince": "Running since {{age}}",
     "failed": "Failed {{age}}",
-    "ok": "OK {{age}} · nodes {{nodes}}, relations {{edges}}"
+    "ok": "OK {{age}} · nodes {{nodes}}, relations {{edges}}",
+    "sourceKube": "Kubernetes clusters"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -310,7 +341,8 @@
     "device_missing": "The Edge for this profile was removed",
     "upstream_unreachable": "Can't reach the data source",
     "no_responders": "No device answered SNMP",
-    "failed": "Collection failed"
+    "failed": "Collection failed",
+    "cluster_unreachable": "Can't reach the cluster"
   },
   "note": {
     "section_missing": "Couldn't read {{section}} ({{reason}})",
@@ -326,7 +358,9 @@
     "probe_truncated": "Targets expand to more than {{limit}} addresses; probed the first {{limit}}",
     "targets_invalid": "Couldn't parse these targets: {{targets}}",
     "identity_conflict": "{{alias_type}} {{alias_value}} appears on both {{node}} and {{kept}}; they were kept apart and the address stays with {{kept}}",
-    "ambiguous_service": "{{count}} services are named {{name}} and the call metrics lack namespace/environment labels, so these calls aren't drawn"
+    "ambiguous_service": "{{count}} services are named {{name}} and the call metrics lack namespace/environment labels, so these calls aren't drawn",
+    "kube_truncated": "The cluster holds too many objects; only part was read",
+    "kube_orphan_pods": "{{count}} pods belong to no workload and are not drawn"
   },
   "skipReason": {
     "edge_busy": "Edge busy",
