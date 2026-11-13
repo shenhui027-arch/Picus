@@ -525,8 +525,15 @@ func (t *toolset) kubeOverview(ctx context.Context, user auth.User, c kubeCluste
 	out := t.pick(body, kubeFields["overview"]).(map[string]any)
 	out["cluster"] = c.Name
 	partial := len(kubeList(body, "truncated")) > 0
+	var notes []string
+	if missing, _ := body["missing"].(map[string]any); len(missing) > 0 {
+		notes = append(notes, "missing 列出的资源读不到，对应的数量和列表为 null 或缺席，表示未知，不能据此断定没有异常。")
+	}
 	if partial {
-		out["note"] = "truncated 列出的资源超过单次读取上限，相关数量只是下限，健康汇总和异常列表是部分结果，不能据此断定没有异常。"
+		notes = append(notes, "truncated 列出的资源超过单次读取上限，相关数量只是下限，健康汇总和异常列表是部分结果，不能据此断定没有异常。")
+	}
+	if len(notes) > 0 {
+		out["note"] = strings.Join(notes, "")
 	}
 	content, _, err := kubeFit(out, []string{"unhealthy", "restarting", "warnings"}, maxKubeOverviewRows, 0)
 	if err != nil {

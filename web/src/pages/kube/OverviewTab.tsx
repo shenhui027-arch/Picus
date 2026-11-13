@@ -104,10 +104,10 @@ function Stats({ data }: { data: Overview }) {
       </Card>
       <Card
         label={t('overview.capacity')}
-        sub={data.memory_bytes !== null && t('overview.memory', { value: formatBytes(data.memory_bytes) })}
+        sub={data.memory_bytes !== null && t('overview.memory', { value: `${formatBytes(data.memory_bytes)}${nodesCut ? '+' : ''}` })}
       >
         {data.cpu_cores !== null
-          ? <Figure value={formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })} unit={t('overview.cores')} />
+          ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores')} />
           : <Missing text={missing('nodes')} />}
       </Card>
     </div>
