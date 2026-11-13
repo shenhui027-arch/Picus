@@ -193,9 +193,14 @@
       "done": "Done",
       "failed": "Failed",
       "cancelled": "Cancelled"
-    }
+    },
+    "used": "Used {{used}} / {{max}}",
+    "limitHint": "The approver allows at most {{max}} transfers in this window",
+    "limitReached": "This window has no transfers left",
+    "limitReachedShort": "None left · {{used}} / {{max}}"
   },
   "reason": {
+    "limit_reached": "Transfer limit reached",
     "too_large": "Larger than the per-file limit",
     "window_quota": "Over this window's transfer allowance",
     "exists": "A file with this name exists",

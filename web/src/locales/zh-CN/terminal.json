@@ -22,6 +22,7 @@
     "countsHead": "终端 / 传输",
     "counts": "{{terminals}} 个终端（{{live}} 在线）· {{transfers}} 次传输",
     "left": "还剩 {{time}}",
+    "used": "传输 已用 {{used}} / {{max}}",
     "startedAt": "开始时间",
     "length": "时长",
     "status": "状态",
@@ -80,6 +81,7 @@
     "copyHash": "复制 SHA-256",
     "result": {
       "done": "完成",
+      "limit_reached": "传输次数已用完",
       "cancelled": "已取消",
       "corrupt": "校验不符",
       "transfer_disabled": "未开放传输",

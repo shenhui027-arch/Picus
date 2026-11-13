@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, ChevronDown, Copy, RotateCcw, X } from 'lucide-reac
 import { useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../../lib/format';
-import { toast } from '../../../ui';
+import { toast, Tooltip } from '../../../ui';
 import { cx } from '../../../ui/cx';
 import type { Transfer } from './api';
 import { BarButton } from './bits';
@@ -31,7 +31,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
         {running || item.state === 'queued' ? (
           <BarButton label={t('transfers.cancel')} className="size-6" onClick={() => queue.cancel(item.key)}><X size={12} aria-hidden /></BarButton>
         ) : failed || item.state === 'cancelled' ? (
-          (item.direction === 'download' || item.file) && <BarButton label={t('transfers.retry')} className="size-6" onClick={() => queue.retry(item.key)}><RotateCcw size={12} aria-hidden /></BarButton>
+          (item.direction === 'download' || item.file) && item.error?.code !== 'limit_reached' && <BarButton label={t('transfers.retry')} className="size-6" onClick={() => queue.retry(item.key)}><RotateCcw size={12} aria-hidden /></BarButton>
         ) : null}
       </div>
       {(running || item.state === 'queued') && (
@@ -61,11 +61,12 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
 }
 
 /** The transfer queue, docked under the file list; it folds to its header. */
-export function TransferList({ queue, transfers }: { queue: TransferQueue; transfers: Transfer[] }) {
+export function TransferList({ queue, transfers, max }: { queue: TransferQueue; transfers: Transfer[]; max: number | null }) {
   const { t } = useTranslation('terminalWorkspace');
   const items = useSyncExternalStore(queue.subscribe, queue.getItems);
   const [open, setOpen] = useState(true);
-  if (items.length === 0) return null;
+  const left = useSyncExternalStore(queue.subscribe, () => queue.left());
+  if (items.length === 0 && max === null) return null;
   const active = items.filter(item => item.state === 'running' || item.state === 'queued').length;
   const finished = items.length - active;
   const shaOf = (item: TransferItem) => item.sha256 || transfers.find(transfer => transfer.id === item.transferId)?.sha256 || undefined;
@@ -83,6 +84,13 @@ export function TransferList({ queue, transfers }: { queue: TransferQueue; trans
           <span className="truncate">{t('transfers.title')}</span>
           {active > 0 && <span className="tabular-nums text-dim">{formatNumber(active)}</span>}
         </button>
+        {max !== null && (
+          <Tooltip content={left <= 0 ? t('transfers.limitReached') : t('transfers.limitHint', { max: formatNumber(max) })}>
+            <span tabIndex={0} className={cx('shrink-0 rounded px-1 text-[11px] tabular-nums', left <= 0 ? 'text-warn' : 'text-dim')}>
+              {left <= 0 ? t('transfers.limitReachedShort', { used: formatNumber(max - left), max: formatNumber(max) }) : t('transfers.used', { used: formatNumber(max - left), max: formatNumber(max) })}
+            </span>
+          </Tooltip>
+        )}
         {finished > 0 && <button type="button" onClick={() => queue.clearFinished()} className="motion-fast h-6 rounded px-1.5 text-[11px] text-dim transition-colors hover:bg-panel-2 hover:text-fg">{t('transfers.clear')}</button>}
       </div>
       {open && (

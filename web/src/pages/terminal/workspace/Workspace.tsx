@@ -53,7 +53,7 @@ function PasteDialog({ ask, onDone, onNeverAsk }: { ask: { text: string } | null
 }
 
 /** The workspace of one usable window: tabs of split panes, each pane one shell, and the files panel. */
-export function Workspace({ window: win }: { window: WindowDetail }) {
+export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fetchedAt: number }) {
   const { t } = useTranslation('terminalWorkspace');
   const client = useQueryClient();
   const { settings, update, reset } = useTerminalSettings();
@@ -113,6 +113,7 @@ export function Workspace({ window: win }: { window: WindowDetail }) {
     },
     onConflict: item => conflictHandler.current?.(item),
   }), [win.id, client]);
+  useEffect(() => { queue.setLimit(win.max_transfers ?? null, win.transfers_used ?? 0, fetchedAt); }, [queue, win.max_transfers, win.transfers_used, fetchedAt]);
 
   // Leaving the page closes every shell. Deferred a tick so React's development double run does not.
   useEffect(() => {

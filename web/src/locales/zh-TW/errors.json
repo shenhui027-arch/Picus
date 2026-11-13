@@ -115,6 +115,7 @@
     "not_found": "這個會話不存在，或與你無關",
     "not_recorded": "這次會話沒有錄製",
     "window_not_active": "這個時間窗已經結束",
+    "transfer_limit_reached": "這個時間窗的傳輸次數已用完",
     "transfer_not_enabled": "這台機器沒有開放這個方向的檔案傳輸",
     "transfer_transfer_disabled": "這台機器沒有開放檔案傳輸",
     "transfer_scope_changed": "這台機器的設定變了，傳輸已停止",

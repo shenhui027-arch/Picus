@@ -26,6 +26,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -44,6 +45,7 @@ const (
 	resultCancelled = "cancelled"
 	// Results the server gives on its own, besides the Edge's file.close reasons.
 	resultNotApproved      = "not_approved"      // the window was not approved for this direction
+	resultLimitReached     = "limit_reached"     // the window's allowance of transfers is used up
 	resultDeviceOffline    = "device_offline"    // no tunnel to the device
 	resultEdgeDisconnected = "edge_disconnected" // the tunnel dropped during the transfer
 	resultNoAnswer         = "no_answer"         // the Edge did not answer the opening in time
@@ -57,7 +59,7 @@ const (
 // transferStatus is how a result that is not "done" is answered: its HTTP status and error code.
 func transferStatus(result string) (int, string) {
 	switch result {
-	case edgeproto.FileReasonPermission, edgeproto.FileReasonTransferDisabled, edgeproto.FileReasonDisabled, resultNotApproved:
+	case edgeproto.FileReasonPermission, edgeproto.FileReasonTransferDisabled, edgeproto.FileReasonDisabled, resultNotApproved, resultLimitReached:
 		code := result
 		if result == edgeproto.FileReasonDisabled {
 			code = edgeproto.FileReasonTransferDisabled
@@ -157,6 +159,8 @@ type transferRun struct {
 	t    Transfer
 	ctx  context.Context // ends at the window's expiry, its end, Stop, or the client leaving
 	h    []func()        // what done undoes
+	// release gives the transfer's place back, once; nil until it has one.
+	release func()
 }
 
 // newTransfer starts the record of a transfer that passed the checks of the request itself.
@@ -168,11 +172,38 @@ func (m *Module) newTransfer(r *http.Request, win Window, user auth.User, direct
 }
 
 // reserve takes one of the window's transfer places and gives the transfer its context. "" when
-// it may go on, else the result that refuses it.
+// it may go on, else the result that refuses it. The window's row is locked meanwhile, so the
+// window is still active once the place is taken (an end afterwards sees the transfer), and the
+// transfers done cannot change under the limit's check.
 func (tr *transferRun) reserve(r *http.Request) string {
 	base, cancel := context.WithCancelCause(r.Context())
-	lw, lt, why := tr.m.reserveTransfer(tr.win, cancel)
-	if lw == nil {
+	why := ""
+	err := pgx.BeginFunc(r.Context(), tr.m.pool, func(tx pgx.Tx) error {
+		active, limit, done, err := transferAllowance(r.Context(), tx, tr.win.ID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			why = reasonWindowNotActive
+			return nil
+		}
+		lw, lt, refused := tr.m.reserveTransfer(tr.win, cancel, limit, done)
+		if lw == nil {
+			why = refused
+			return nil
+		}
+		var once sync.Once
+		tr.release = func() { once.Do(func() { tr.m.transferGone(lw, lt) }) }
+		return nil
+	})
+	if err != nil {
+		tr.m.log.Error("reserve terminal transfer", "window", tr.win.ID, "error", err)
+		why = resultEdgeError
+	}
+	if why != "" || tr.release == nil {
+		if tr.release != nil {
+			tr.release()
+		}
 		cancel(nil)
 		return why
 	}
@@ -181,12 +212,8 @@ func (tr *transferRun) reserve(r *http.Request) string {
 	tr.h = append(tr.h, func() {
 		cancelDeadline()
 		cancel(nil)
-		tr.m.transferGone(lw, lt)
+		tr.release()
 	})
-	// Ended between the first look and the reservation: the end did not see this transfer.
-	if w, err := getWindow(ctx, tr.m.pool, tr.win.ID); err != nil || !w.active() {
-		return reasonWindowNotActive
-	}
 	return ""
 }
 
@@ -233,6 +260,14 @@ func (tr *transferRun) record(result string, n int64, sum string) Transfer {
 	tr.t.Result, tr.t.Bytes, tr.t.SHA256 = result, n, sum
 	out := tr.t
 	err := pgx.BeginFunc(ctx, tr.m.pool, func(tx pgx.Tx) error {
+		// Under the window's lock, the place is given back as the row lands: a reservation
+		// waiting for the lock then counts this transfer once, as done or not at all.
+		if _, _, _, err := transferAllowance(ctx, tx, tr.win.ID); err != nil {
+			return err
+		}
+		if tr.release != nil {
+			tr.release()
+		}
 		if tr.t.ID == 0 {
 			id, err := nextTransferID(ctx, tx)
 			if err != nil {

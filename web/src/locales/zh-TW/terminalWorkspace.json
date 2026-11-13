@@ -193,9 +193,14 @@
       "done": "完成",
       "failed": "失敗",
       "cancelled": "已取消"
-    }
+    },
+    "used": "已用 {{used}} / {{max}}",
+    "limitHint": "審批人限定這個視窗最多傳輸 {{max}} 次",
+    "limitReached": "這個視窗的傳輸次數已用完",
+    "limitReachedShort": "已用完 {{used}} / {{max}}"
   },
   "reason": {
+    "limit_reached": "已達傳輸次數上限",
     "too_large": "超過單個檔案的大小上限",
     "window_quota": "超出這個時間窗的傳輸總量",
     "exists": "已有同名檔案",

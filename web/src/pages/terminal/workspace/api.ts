@@ -26,6 +26,10 @@ export interface TerminalWindow {
   max_file_bytes: number;
   max_window_bytes: number;
   transferred_bytes: number;
+  /** How many transfers the approver allows in this window; null = no limit. */
+  max_transfers: number | null;
+  /** Transfers done plus running, counted against `max_transfers`. */
+  transfers_used: number;
   starts_at: string;
   expires_at: string;
   ended_at: string | null;

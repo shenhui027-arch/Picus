@@ -59,6 +59,8 @@ type Request struct {
 	CanOpen bool `json:"can_open"`
 	// Record: whether the approver had a terminal window recorded; nil until a terminal is approved.
 	Record *bool `json:"record,omitempty"`
+	// MaxTransfers: how many file transfers the approver allowed a terminal window; nil = unlimited.
+	MaxTransfers *int `json:"max_transfers,omitempty"`
 }
 
 // Request statuses.
@@ -88,7 +90,7 @@ type querier interface {
 const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
 	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_id, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
-	output_truncated, error_code, error_text, terminal_record`
+	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers`
 
 func selectColumns(withOutput bool) string {
 	if withOutput {
@@ -102,7 +104,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
 		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
-		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record)
+		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -170,12 +172,18 @@ func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, 
 
 // setDecision moves a request to a decided status and records who decided. Approval also sets
 // execute_by, window from now: the time the run must start by, or a terminal window's end.
-// record is a terminal's recording choice, nil for anything else.
-func setDecision(ctx context.Context, db querier, id int64, status, by string, byID int64, byName, note string, window time.Duration, record *bool) (Request, error) {
+// terms are an approved terminal's, nil for anything else.
+func setDecision(ctx context.Context, db querier, id int64, status, by string, byID int64, byName, note string, window time.Duration, terms *TerminalTerms) (Request, error) {
+	var record *bool
+	var maxTransfers *int
+	if terms != nil {
+		record, maxTransfers = &terms.Record, terms.MaxTransfers
+	}
 	r, err := scanRequest(db.QueryRow(ctx,
 		`UPDATE action_requests SET status = $2, decided_by = $3, decided_by_id = $7, decided_by_name = $4, decided_at = now(), decision_note = $5,
-		     execute_by = CASE WHEN $2 = 'approved' THEN now() + make_interval(secs => $6) END, terminal_record = $8
-		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, window.Seconds(), byID, record))
+		     execute_by = CASE WHEN $2 = 'approved' THEN now() + make_interval(secs => $6) END, terminal_record = $8,
+		     terminal_max_transfers = $9
+		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, window.Seconds(), byID, record, maxTransfers))
 	if err != nil {
 		return r, fmt.Errorf("decide action request: %w", err)
 	}

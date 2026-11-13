@@ -654,17 +654,17 @@ func (e *testEnv) terminalRequest(username string) Request {
 type windows struct {
 	mu    sync.Mutex
 	calls []Request
-	recs  []bool
+	terms []TerminalTerms
 	fail  error
 }
 
-func (w *windows) hook(_ context.Context, _ pgx.Tx, req Request, record bool) error {
+func (w *windows) hook(_ context.Context, _ pgx.Tx, req Request, terms TerminalTerms) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.fail != nil {
 		return w.fail
 	}
-	w.calls, w.recs = append(w.calls, req), append(w.recs, record)
+	w.calls, w.terms = append(w.calls, req), append(w.terms, terms)
 	return nil
 }
 
@@ -701,10 +701,10 @@ func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 	if length := approved.ExecuteBy.Sub(*approved.DecidedAt); length != 30*time.Minute {
 		t.Fatalf("window of %v", length)
 	}
-	if len(hooked.calls) != 1 || hooked.calls[0].ID != 1 || hooked.recs[0] != false || hooked.calls[0].DecidedBy != "carol" {
-		t.Fatalf("hook %+v %v", hooked.calls, hooked.recs)
+	if len(hooked.calls) != 1 || hooked.calls[0].ID != 1 || hooked.terms[0].Record || hooked.terms[0].MaxTransfers != nil || hooked.calls[0].DecidedBy != "carol" {
+		t.Fatalf("hook %+v %+v", hooked.calls, hooked.terms)
 	}
-	if detail := e.auditDetailOf("action.approve"); detail["record"] != false {
+	if detail := e.auditDetailOf("action.approve"); detail["record"] != false || detail["max_transfers"] != nil {
 		t.Fatalf("approve audit %v", detail)
 	}
 	var queued int
@@ -732,8 +732,8 @@ func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 	}
 	// Recording is on unless the approver turns it off.
 	e.terminalRequest("alice")
-	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol); got["record"] != true || hooked.recs[1] != true {
-		t.Fatalf("default recording %v %v", got, hooked.recs)
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol); got["record"] != true || !hooked.terms[1].Record {
+		t.Fatalf("default recording %v %+v", got, hooked.terms)
 	}
 	if n := e.devs.callCount(); n != 0 {
 		t.Fatalf("the Edge was asked to run %d actions", n)
@@ -814,5 +814,54 @@ func TestOpenTerminalDoesNotBlockOtherActions(t *testing.T) {
 	}
 	if got := e.request(1); got.Status != StatusApproved {
 		t.Fatalf("terminal %+v", got)
+	}
+}
+
+func TestApproverLimitsTransfers(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	var hooked windows
+	e.module.OnTerminalApproved(hooked.hook)
+	e.terminalRequest("alice") // 1, asks for download
+
+	// Only whole numbers 0..TerminalMaxTransfers; the request stays pending.
+	for _, bad := range []string{`-1`, `10001`, `1.5`, `"3"`, `true`} {
+		got := e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/approve", `{"max_transfers":`+bad+`}`, carol)
+		if got["code"] != "actions.invalid_params" || got["params"].(map[string]any)["param"] != "max_transfers" {
+			t.Fatalf("%s: %v", bad, got)
+		}
+	}
+	// The requester cannot set it: they cannot approve at all.
+	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{"max_transfers":1}`, alice)
+	if e.request(1).Status != StatusPending || len(hooked.calls) != 0 {
+		t.Fatalf("decided anyway: %+v", e.request(1))
+	}
+	got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{"max_transfers":3}`, carol)
+	if got["max_transfers"] != float64(3) || hooked.terms[0].MaxTransfers == nil || *hooked.terms[0].MaxTransfers != 3 {
+		t.Fatalf("approved %v %+v", got, hooked.terms)
+	}
+	if detail := e.auditDetailOf("action.approve"); detail["max_transfers"] != float64(3) {
+		t.Fatalf("approve audit %v", detail)
+	}
+	// 0 and null mean unlimited, and so does anything on a window without file transfer.
+	e.terminalRequest("alice")
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{"max_transfers":0}`, carol); got["max_transfers"] != nil || hooked.terms[1].MaxTransfers != nil {
+		t.Fatalf("zero %v", got)
+	}
+	if _, err := e.module.RequestTerminal(context.Background(), auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"},
+		TerminalProposal{DeviceID: 3, Minutes: 30, Reason: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/3/approve", `{"max_transfers":2}`, carol); got["max_transfers"] != nil {
+		t.Fatalf("no transfers asked %v", got)
+	}
+	// The other way to approve (the IM bot) has no say: the defaults apply.
+	e.terminalRequest("alice")
+	if _, err := e.module.Decide(context.Background(), 4, auth.User{ID: e.userID("carol"), Username: "carol", Role: "operator"}, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if last := hooked.terms[len(hooked.terms)-1]; !last.Record || last.MaxTransfers != nil {
+		t.Fatalf("IM approval %+v", last)
 	}
 }

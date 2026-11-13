@@ -5,7 +5,8 @@
 -- written to: active means ended_at IS NULL AND expires_at > now(). end_reason is a stable code:
 -- user_revoked, terminated, ended_by_user, device_removed, scope_changed (rows carried over from
 -- one-session terminals hold that session's end reason). What the approver saw is kept here
--- (login_user, shell, privileged, the directions of file transfer, whether sessions are recorded),
+-- (login_user, shell, privileged, the directions of file transfer, whether sessions are recorded,
+-- how many transfers are allowed: max_transfers, NULL = unlimited),
 -- so the window can be held to it. No foreign keys to other modules' tables, like terminal_sessions.
 CREATE TABLE terminal_windows (
     request_id        BIGINT PRIMARY KEY,
@@ -23,6 +24,7 @@ CREATE TABLE terminal_windows (
     allow_upload      BOOLEAN NOT NULL DEFAULT FALSE,
     allow_download    BOOLEAN NOT NULL DEFAULT FALSE,
     recorded          BOOLEAN NOT NULL DEFAULT TRUE,
+    max_transfers     INTEGER CHECK (max_transfers > 0),
     starts_at         TIMESTAMPTZ NOT NULL,
     expires_at        TIMESTAMPTZ NOT NULL,
     ended_at          TIMESTAMPTZ,
@@ -59,8 +61,10 @@ CREATE TABLE terminal_transfers (
 );
 CREATE INDEX terminal_transfers_request ON terminal_transfers (request_id, id);
 
--- The approver's choice whether a terminal window is recorded; NULL on anything else.
+-- The approver's choices for a terminal window: whether it is recorded (NULL on anything else), and
+-- how many file transfers it allows (NULL = unlimited).
 ALTER TABLE action_requests ADD COLUMN terminal_record BOOLEAN;
+ALTER TABLE action_requests ADD COLUMN terminal_max_transfers INTEGER;
 
 -- Carry the one-session terminals over. Every session becomes a window of its own, ended when the
 -- session ended; a request still approved (not opened yet) gets a window from its decision on.
@@ -97,6 +101,7 @@ FROM terminal_windows w WHERE w.request_id = r.id AND r.action = 'terminal.open'
 -- constraint comes back only where it holds.
 UPDATE action_requests r SET status = 'running'
 FROM terminal_sessions s WHERE s.request_id = r.id AND s.status = 'active' AND r.action = 'terminal.open' AND r.status = 'approved';
+ALTER TABLE action_requests DROP COLUMN terminal_max_transfers;
 ALTER TABLE action_requests DROP COLUMN terminal_record;
 DROP TABLE terminal_transfers;
 DROP INDEX IF EXISTS terminal_sessions_request;

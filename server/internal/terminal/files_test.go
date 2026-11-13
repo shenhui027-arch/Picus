@@ -376,7 +376,9 @@ func TestMigrationBackfill(t *testing.T) {
 		t.Fatalf("unopened %+v", r)
 	}
 	var count int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_windows`).Scan(&count); err != nil || count != 3 {
+	// Carried-over windows were approved before limits and recording choices: unlimited and recorded.
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_windows w JOIN action_requests r ON r.id = w.request_id
+		WHERE w.max_transfers IS NULL AND r.terminal_max_transfers IS NULL AND w.recorded AND r.terminal_record`).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("%d windows %v", count, err)
 	}
 	// A window takes more than one session now.
@@ -392,5 +394,108 @@ func TestMigrationBackfill(t *testing.T) {
 	}
 	if _, err := provider.UpTo(ctx, windows); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+func TestTransferLimit(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	e.devs.set(func(f *fakeDevices) { f.content = []byte("hello") })
+	approve := func(body string) int64 {
+		id := e.requested(alice, `"upload":true,"download":true`)
+		e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), body, bob)
+		return id
+	}
+	get := func(cookie string, id int64, p string) (int, map[string]any) {
+		resp := e.send("GET", fmt.Sprintf("/api/v1/terminal/windows/%d/download?path=%s", id, p), nil, cookie, nil)
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		return resp.StatusCode, out
+	}
+
+	// By default there is no limit.
+	free := approve(`{}`)
+	if w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", free), ``, alice); w["max_transfers"] != nil || w["transfers_used"] != float64(0) {
+		t.Fatalf("window %v", w)
+	}
+	for range 3 {
+		if status, _ := get(alice, free, "/etc/hosts"); status != http.StatusOK {
+			t.Fatalf("unlimited download %d", status)
+		}
+	}
+
+	// A limit of 2: refusals, failures and listings do not use it up; two done transfers do.
+	id := approve(`{"max_transfers":2}`)
+	e.devs.set(func(f *fakeDevices) { f.fileErr = &devices.FileClosed{Reason: edgeproto.FileReasonNotFound} })
+	get(alice, id, "/missing")
+	e.devs.set(func(f *fakeDevices) { f.fileErr = nil })
+	e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", id), ``, alice)
+	e.upload(alice, id, "/tmp/x", bytes.NewReader(make([]byte, fullScope.MaxFileBytes+1)), fullScope.MaxFileBytes+1, nil)
+	if status, _ := get(alice, id, "/etc/hosts"); status != http.StatusOK {
+		t.Fatalf("first %d", status)
+	}
+	if status, got := e.upload(alice, id, "/tmp/y", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusCreated {
+		t.Fatalf("second %d %v", status, got)
+	}
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'done'`, id) == 2
+	})
+	if status, got := get(alice, id, "/etc/hosts"); status != http.StatusForbidden || got["code"] != "terminal.transfer_limit_reached" {
+		t.Fatalf("third %d %v", status, got)
+	}
+	if status, got := e.upload(alice, id, "/tmp/z", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusForbidden || got["code"] != "terminal.transfer_limit_reached" {
+		t.Fatalf("third upload %d %v", status, got)
+	}
+	if e.lastTransfer(id).Result != resultLimitReached || len(e.audit("terminal.transfer")) != e.count(`SELECT count(*) FROM terminal_transfers`) {
+		t.Fatalf("refusal not recorded: %+v", e.transfers(id))
+	}
+	if w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice); w["max_transfers"] != float64(2) || w["transfers_used"] != float64(2) {
+		t.Fatalf("window %v", w)
+	}
+	// Listing still works with the allowance used up.
+	e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", id), ``, alice)
+
+	// The last place goes to one of two requests at once; a running transfer holds it, a
+	// cancelled one gives it back.
+	last := approve(`{"max_transfers":1}`)
+	e.devs.set(func(f *fakeDevices) { f.hold = true })
+	type answer struct {
+		resp *http.Response
+	}
+	answers := make(chan answer, 2)
+	for _, p := range []string{"/a", "/b"} {
+		go func() {
+			answers <- answer{e.send("GET", fmt.Sprintf("/api/v1/terminal/windows/%d/download?path=%s", last, p), nil, alice, nil)}
+		}()
+	}
+	a, b := <-answers, <-answers
+	if a.resp.StatusCode == b.resp.StatusCode || (a.resp.StatusCode != http.StatusOK && b.resp.StatusCode != http.StatusOK) {
+		t.Fatalf("statuses %d and %d", a.resp.StatusCode, b.resp.StatusCode)
+	}
+	running, refused := a.resp, b.resp
+	if b.resp.StatusCode == http.StatusOK {
+		running, refused = b.resp, a.resp
+	}
+	refused.Body.Close()
+	if w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", last), ``, alice); w["transfers_used"] != float64(1) {
+		t.Fatalf("running not counted: %v", w)
+	}
+	running.Body.Close()
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'cancelled'`, last) == 1
+	})
+	e.devs.set(func(f *fakeDevices) { f.hold = false })
+	eventually(t, func() bool { return e.m.runningTransfers(last) == 0 })
+	if status, _ := get(alice, last, "/c"); status != http.StatusOK {
+		t.Fatalf("after the cancel %d", status)
+	}
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'done'`, last) == 1
+	})
+	if status, _ := get(alice, last, "/d"); status != http.StatusForbidden {
+		t.Fatalf("over the limit %d", status)
 	}
 }

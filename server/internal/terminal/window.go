@@ -33,16 +33,21 @@ const watchTimeout = 10 * time.Second
 
 // windowApproved starts the window of a terminal request inside the transaction that approves it
 // (registered with actions.Module.OnTerminalApproved).
-func (m *Module) windowApproved(ctx context.Context, tx pgx.Tx, req actions.Request, record bool) error {
+func (m *Module) windowApproved(ctx context.Context, tx pgx.Tx, req actions.Request, terms actions.TerminalTerms) error {
 	if req.RequestedByID == nil || req.DecidedAt == nil || req.ExecuteBy == nil {
 		return fmt.Errorf("terminal request %d has no requester id or no window", req.ID)
+	}
+	var maxTransfers *int64
+	if terms.MaxTransfers != nil {
+		n := int64(*terms.MaxTransfers)
+		maxTransfers = &n
 	}
 	return insertWindow(ctx, tx, newWindow{
 		requestID: req.ID, deviceID: req.DeviceID, userID: *req.RequestedByID, deviceName: req.DeviceName,
 		username: req.RequestedBy, displayName: req.RequestedByName, approvedBy: req.DecidedBy, approvedByID: req.DecidedByID,
 		reason: req.Reason, loginUser: req.Params["user"], shell: req.Params["shell"], privileged: req.Params["privileged"] == "true",
-		upload: req.Params["upload"] == "true", download: req.Params["download"] == "true", recorded: record,
-		startsAt: *req.DecidedAt, expiresAt: *req.ExecuteBy,
+		upload: req.Params["upload"] == "true", download: req.Params["download"] == "true", recorded: terms.Record,
+		maxTransfers: maxTransfers, startsAt: *req.DecidedAt, expiresAt: *req.ExecuteBy,
 	})
 }
 
@@ -197,7 +202,13 @@ func (m *Module) present(ctx context.Context, w Window, user auth.User) Window {
 	if err != nil {
 		m.log.Warn("list devices for terminal window", "window", w.ID, "error", err)
 	}
-	return windowForUser(withLimits(w, devs), user)
+	return m.withRunning(windowForUser(withLimits(w, devs), user))
+}
+
+// withRunning counts the transfers running now as used.
+func (m *Module) withRunning(w Window) Window {
+	w.TransfersUsed += m.runningTransfers(w.ID)
+	return w
 }
 
 // windowOf reads the window the path names, or answers 404. A window the user may not see answers
@@ -255,7 +266,7 @@ func (m *Module) listWindowsHTTP(w http.ResponseWriter, r *http.Request, user au
 		m.log.Warn("list devices for terminal windows", "error", err)
 	}
 	for i := range items {
-		items[i] = windowForUser(withLimits(items[i], devs), user)
+		items[i] = m.withRunning(windowForUser(withLimits(items[i], devs), user))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }

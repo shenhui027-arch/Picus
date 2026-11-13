@@ -115,6 +115,7 @@
     "not_found": "这个会话不存在，或与你无关",
     "not_recorded": "这次会话没有录制",
     "window_not_active": "这个时间窗已经结束",
+    "transfer_limit_reached": "这个时间窗的传输次数已用完",
     "transfer_not_enabled": "这台机器没有开放这个方向的文件传输",
     "transfer_transfer_disabled": "这台机器没有开放文件传输",
     "transfer_scope_changed": "这台机器的设置变了，传输已停止",

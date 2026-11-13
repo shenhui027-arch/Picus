@@ -28,6 +28,10 @@ type Window struct {
 	Upload          bool   `json:"upload"`
 	Download        bool   `json:"download"`
 	Recorded        bool   `json:"recorded"`
+	// MaxTransfers is the approver's limit on file transfers (nil = unlimited); TransfersUsed counts
+	// those done and those running now.
+	MaxTransfers  *int `json:"max_transfers"`
+	TransfersUsed int  `json:"transfers_used"`
 	// The device's current limits of file transfer, in bytes; 0 = unknown. Filled in per response.
 	MaxFileBytes   int64 `json:"max_file_bytes"`
 	MaxWindowBytes int64 `json:"max_window_bytes"`
@@ -122,19 +126,20 @@ type querier interface {
 const windowActive = `(w.ended_at IS NULL AND w.expires_at > now())`
 
 const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.user_id, w.user_display_name, w.approved_by, w.approved_by_id,
-	w.reason, w.login_user, w.shell, w.privileged, w.allow_upload, w.allow_download, w.recorded, w.starts_at, w.expires_at, w.ended_at,
+	w.reason, w.login_user, w.shell, w.privileged, w.allow_upload, w.allow_download, w.recorded, w.max_transfers, w.starts_at, w.expires_at, w.ended_at,
 	w.end_reason, w.ended_by, ` + windowActive + `,
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id),
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status = 'active'),
 	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id),
-	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id)`
+	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id),
+	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND t.result = 'done')`
 
 func scanWindow(row pgx.Row) (Window, error) {
 	var w Window
 	var active bool
 	err := row.Scan(&w.ID, &w.DeviceID, &w.DeviceName, &w.Username, &w.UserID, &w.UserDisplayName, &w.ApprovedBy, &w.ApprovedByID,
-		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Upload, &w.Download, &w.Recorded, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
-		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes)
+		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Upload, &w.Download, &w.Recorded, &w.MaxTransfers, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
+		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes, &w.TransfersUsed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, errNoWindow
 	}
@@ -195,17 +200,17 @@ type newWindow struct {
 	requestID, deviceID, userID                   int64
 	deviceName, username, displayName, approvedBy string
 	reason, loginUser, shell                      string
-	approvedByID                                  *int64
+	approvedByID, maxTransfers                    *int64
 	privileged, upload, download, recorded        bool
 	startsAt, expiresAt                           time.Time
 }
 
 func insertWindow(ctx context.Context, db querier, n newWindow) error {
 	_, err := db.Exec(ctx, `INSERT INTO terminal_windows (request_id, device_id, device_name, username, user_id, user_display_name,
-		approved_by, approved_by_id, reason, login_user, shell, privileged, allow_upload, allow_download, recorded, starts_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		approved_by, approved_by_id, reason, login_user, shell, privileged, allow_upload, allow_download, recorded, starts_at, expires_at, max_transfers)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
 		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason,
-		n.loginUser, n.shell, n.privileged, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt)
+		n.loginUser, n.shell, n.privileged, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt, n.maxTransfers)
 	if err != nil {
 		return fmt.Errorf("insert terminal window: %w", err)
 	}
@@ -220,6 +225,22 @@ func endWindow(ctx context.Context, db querier, id int64, reason, by string) (bo
 		return false, fmt.Errorf("end terminal window: %w", err)
 	}
 	return tag.RowsAffected() == 1, nil
+}
+
+// transferAllowance locks the window's row for the rest of tx and says whether it is active, its
+// transfer limit (nil = unlimited) and how many of its transfers are done. Reserving a place and
+// recording an end both go through this lock, so the count and the running transfers agree.
+func transferAllowance(ctx context.Context, tx pgx.Tx, id int64) (active bool, limit *int, done int, err error) {
+	err = tx.QueryRow(ctx, `SELECT `+windowActive+`, w.max_transfers,
+		(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND t.result = 'done')
+		FROM terminal_windows w WHERE w.request_id = $1 FOR UPDATE OF w`, id).Scan(&active, &limit, &done)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, 0, nil
+	}
+	if err != nil {
+		return false, nil, 0, fmt.Errorf("lock terminal window: %w", err)
+	}
+	return active, limit, done, nil
 }
 
 // lockActiveWindow holds an active window for the rest of tx, so it cannot be ended meanwhile;

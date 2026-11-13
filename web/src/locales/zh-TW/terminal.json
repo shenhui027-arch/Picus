@@ -22,6 +22,7 @@
     "countsHead": "終端 / 傳輸",
     "counts": "{{terminals}} 個終端（{{live}} 線上）· {{transfers}} 次傳輸",
     "left": "還剩 {{time}}",
+    "used": "傳輸 已用 {{used}} / {{max}}",
     "startedAt": "開始時間",
     "length": "時長",
     "status": "狀態",
@@ -78,6 +79,7 @@
     "copyHash": "複製 SHA-256",
     "result": {
       "done": "完成",
+      "limit_reached": "傳輸次數已用完",
       "cancelled": "已取消",
       "corrupt": "校驗不符",
       "transfer_disabled": "未開放傳輸",

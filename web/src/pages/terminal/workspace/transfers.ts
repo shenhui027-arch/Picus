@@ -19,6 +19,8 @@ export interface TransferItem {
   transferId?: number;
   overwrite: boolean;
   file?: File;
+  /** When it was sent (ms since the epoch), for counting it against the window's cap. */
+  startedAt?: number;
 }
 
 /** Transfers at once; the server allows two per window. */
@@ -84,7 +86,7 @@ export class TransferQueue {
   retry(key: number, overwrite?: boolean) {
     const item = this.items.find(entry => entry.key === key);
     if (!item || (item.state !== 'failed' && item.state !== 'cancelled')) return;
-    if (item.direction === 'upload' && !item.file) return;
+    if ((item.direction === 'upload' && !item.file) || item.error?.code === 'limit_reached') return;
     this.change(key, { state: 'queued', loaded: 0, speed: 0, error: undefined, overwrite: overwrite ?? item.overwrite });
     this.pump();
   }
@@ -94,10 +96,33 @@ export class TransferQueue {
     this.listeners.forEach(listener => listener());
   }
 
+  /** The approver's cap on transfers: the window's numbers and when they were read. */
+  private limit: { max: number | null; used: number; at: number } = { max: null, used: 0, at: 0 };
+
+  setLimit(max: number | null, used: number, at: number) {
+    const { limit } = this;
+    if (limit.max === max && limit.used === used && limit.at === at) return;
+    this.limit = { max, used, at };
+    this.listeners.forEach(listener => listener());
+  }
+
+  /** Transfers still allowed: the window's count, less those this page started after it was read. Infinity without a cap. */
+  left(): number {
+    const { max, used, at } = this.limit;
+    if (max === null) return Infinity;
+    const since = this.items.filter(item => item.startedAt !== undefined && item.startedAt > at && (item.state === 'running' || item.state === 'done')).length;
+    return Math.max(0, max - used - since);
+  }
+
   private pump() {
     while (this.items.filter(item => item.state === 'running').length < parallel) {
       const item = this.items.find(entry => entry.state === 'queued');
       if (!item) return;
+      // Over the cap: refused here, never sent.
+      if (this.left() <= 0) {
+        this.change(item.key, { state: 'failed', error: { code: 'limit_reached' } });
+        continue;
+      }
       void this.run(item);
     }
   }
@@ -105,7 +130,7 @@ export class TransferQueue {
   private async run(item: TransferItem) {
     const controller = new AbortController();
     this.aborts.set(item.key, controller);
-    this.change(item.key, { state: 'running', loaded: 0, speed: 0 });
+    this.change(item.key, { state: 'running', loaded: 0, speed: 0, startedAt: Date.now() });
     let last = { at: performance.now(), loaded: 0 };
     let speed = 0;
     const onProgress = ({ loaded, total }: Progress) => {

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
 import { formatAgo, formatClock, formatDateTime } from '../../lib/format';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, Tooltip } from '../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { clockText, useNow } from '../terminal/clock';
@@ -210,6 +210,12 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const [note, setNote] = useState('');
   // Recording is the approver's call, on by default; the requester never sees a choice.
   const [record, setRecord] = useState(true);
+  // How many file transfers the window may carry: unlimited unless the approver types a number.
+  const transfers = request.params.upload === 'true' || request.params.download === 'true';
+  const [limited, setLimited] = useState(false);
+  const [limit, setLimit] = useState('');
+  const limitValue = Number(limit);
+  const limitBad = limited && !(Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, minutes: Number(request.params.minutes) || 60 }) : t('consequence', { device: request.device_name })}>
@@ -217,13 +223,30 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
         {terminal && <TerminalWho user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />}
         {terminal && <TerminalAsk params={request.params} />}
         {terminal && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={record} onCheckedChange={setRecord} />{t('record')}</label>}
+        {terminal && transfers && (
+          <div className="flex flex-wrap items-center gap-2.5 text-[13px]">
+            <span id="transfer-limit">{t('transferLimit')}</span>
+            <ToggleChips
+              single aria-labelledby="transfer-limit" value={[limited ? 'limited' : 'unlimited']}
+              options={[{ value: 'unlimited', label: t('unlimited') }, { value: 'limited', label: t('limited') }]}
+              onChange={([next]) => setLimited(next === 'limited')}
+            />
+            {limited && (
+              <input
+                type="number" min={1} max={10000} step={1} inputMode="numeric" value={limit} onChange={event => setLimit(event.target.value)} aria-label={t('transferLimit')} aria-invalid={limitBad}
+                className={`ui-reveal h-7 w-24 rounded-md border bg-bg px-2 text-[13px] tabular-nums ${limitBad && limit ? 'border-bad' : 'border-line-strong'}`}
+              />
+            )}
+            {limitBad && limit !== '' && <span role="alert" className="text-xs text-bad">{t('limitInvalid')}</span>}
+          </div>
+        )}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
           <Button onClick={onClose}>{t('cancel')}</Button>
           <Button
-            variant="primary" disabled={approve.isPending}
-            onClick={() => approve.mutate({ note: note.trim(), record: terminal ? record : undefined }, { onSuccess: () => { toast({ title: terminal ? t('terminalDone') : t('done', { name }), tone: 'ok' }); onClose(); } })}
+            variant="primary" disabled={approve.isPending || limitBad}
+            onClick={() => approve.mutate({ note: note.trim(), record: terminal ? record : undefined, max_transfers: terminal && transfers && limited ? limitValue : undefined }, { onSuccess: () => { toast({ title: terminal ? t('terminalDone') : t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
             {approve.isPending && <Spinner />}
             {t(terminal ? 'terminalConfirm' : 'confirm')}
@@ -413,6 +436,9 @@ function Body({ request }: { request: ActionRequest }) {
             <Fact label={t('drawer.duration')}>{t('drawer.minutes', { count: Number(request.params.minutes) || 0 })}</Fact>
             {request.record !== undefined && request.status !== 'pending' && request.status !== 'rejected' && (
               <Fact label={t('drawer.recording')}>{t(request.record ? 'drawer.recorded' : 'drawer.notRecorded')}</Fact>
+            )}
+            {request.max_transfers !== undefined && request.status !== 'pending' && request.status !== 'rejected' && (request.params.upload === 'true' || request.params.download === 'true') && (
+              <Fact label={t('drawer.transferLimit')}>{request.max_transfers ? t('drawer.transferMax', { count: request.max_transfers }) : t('approve.unlimited')}</Fact>
             )}
           </>
         ) : (

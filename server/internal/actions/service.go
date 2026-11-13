@@ -363,10 +363,13 @@ func isOwn(r Request, user auth.User) bool {
 }
 
 // decide approves or rejects a pending request for user. Approving queues its execution in the
-// same transaction, or for a terminal starts its window. record is the approver's choice whether a
-// terminal window is recorded (nil = yes); other actions ignore it. A request found past its time
-// is marked expired (and that committed) before the refusal.
-func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string, record *bool) (Request, error) {
+// same transaction, or for a terminal starts its window. choice is what the approver chose for a
+// terminal window (nil = the defaults); other actions ignore it. A request found past its time is
+// marked expired (and that committed) before the refusal.
+func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string, choice *TerminalChoice) (Request, error) {
+	if choice == nil {
+		choice = &TerminalChoice{}
+	}
 	note = strings.TrimSpace(note)
 	if !approve && note == "" {
 		return Request{}, errNoteRequired
@@ -413,20 +416,19 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		// An approved terminal is a window of its own length; anything else must start soon.
 		window := executeWindow
 		terminal := req.Action == ActionTerminal
-		var recordOutput *bool
-		if terminal {
+		var terms *TerminalTerms
+		if terminal && approve {
 			window = time.Duration(TerminalMinutes(req)) * time.Minute
-			if approve {
-				on := record == nil || *record
-				recordOutput = &on
+			if terms, refusal = choice.terms(req); refusal != nil {
+				return nil
 			}
 		}
-		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note, window, recordOutput); err != nil {
+		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note, window, terms); err != nil {
 			return err
 		}
 		extra := map[string]any{"requested_by": req.RequestedBy}
-		if recordOutput != nil {
-			extra["record"] = *recordOutput
+		if terms != nil {
+			extra["record"], extra["max_transfers"] = terms.Record, terms.MaxTransfers
 		}
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id), auditDetail(req, extra)); err != nil {
 			return err
@@ -439,7 +441,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			if m.onTerminal == nil {
 				return errors.New("no terminal module to keep the window")
 			}
-			return m.onTerminal(ctx, tx, req, *recordOutput)
+			return m.onTerminal(ctx, tx, req, *terms)
 		}
 		return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
 	})

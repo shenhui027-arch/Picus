@@ -267,8 +267,10 @@ func (m *Module) liveSessionOf(id int64) *liveSession {
 }
 
 // reserveTransfer takes one of the window's places for a transfer. cancel ends the transfer's
-// context; the window's end and Stop call it.
-func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc) (*liveWindow, *liveTransfer, string) {
+// context; the window's end and Stop call it. With a limit, the transfers done and those running
+// together may not reach it; the caller holds the window's row lock (transferAllowance), so done
+// cannot change meanwhile.
+func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc, limit *int, done int) (*liveWindow, *liveTransfer, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped {
@@ -278,6 +280,9 @@ func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc) (*liv
 	switch {
 	case lw.isEnded():
 		return nil, nil, reasonWindowNotActive
+	case limit != nil && done+len(lw.transfers) >= *limit:
+		m.dropIfIdleLocked(lw)
+		return nil, nil, resultLimitReached
 	case len(lw.transfers) >= maxTransfersPerWindow:
 		m.dropIfIdleLocked(lw)
 		return nil, nil, edgeproto.FileReasonTooMany
@@ -287,6 +292,17 @@ func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc) (*liv
 	return lw, t, ""
 }
 
+// runningTransfers counts the transfers of a window running in this process.
+func (m *Module) runningTransfers(id int64) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if lw := m.windows[id]; lw != nil {
+		return len(lw.transfers)
+	}
+	return 0
+}
+
+// transferGone gives a transfer's place back; calling it twice is harmless.
 func (m *Module) transferGone(lw *liveWindow, t *liveTransfer) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

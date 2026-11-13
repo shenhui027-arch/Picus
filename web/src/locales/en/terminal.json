@@ -22,6 +22,7 @@
     "countsHead": "Terminals / transfers",
     "counts": "{{terminals}} terminals ({{live}} live) · {{transfers}} transfers",
     "left": "{{time}} left",
+    "used": "Transfers {{used}} / {{max}} used",
     "startedAt": "Started",
     "length": "Duration",
     "status": "Status",
@@ -80,6 +81,7 @@
     "copyHash": "Copy SHA-256",
     "result": {
       "done": "Done",
+      "limit_reached": "Transfer limit reached",
       "cancelled": "Cancelled",
       "corrupt": "Checksum mismatch",
       "transfer_disabled": "Transfer not enabled",

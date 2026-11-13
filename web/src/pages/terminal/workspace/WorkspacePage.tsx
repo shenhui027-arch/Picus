@@ -87,6 +87,6 @@ export function WorkspacePage() {
   // Once open, the workspace stays when the window ends, so its scrollback stays readable.
   if (opened !== win.id && (win.status !== 'active' || !win.can_use)) return <Unusable window={win} />;
   if (opened !== win.id) setOpened(win.id);
-  return <Workspace key={win.id} window={win} />;
+  return <Workspace key={win.id} window={win} fetchedAt={query.dataUpdatedAt} />;
 }
 

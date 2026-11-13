@@ -115,6 +115,7 @@
     "not_found": "This session does not exist, or it is not yours",
     "not_recorded": "This session was not recorded",
     "window_not_active": "This window is no longer active",
+    "transfer_limit_reached": "This window has used up its allowed number of transfers",
     "transfer_not_enabled": "This machine has not enabled this direction of file transfer",
     "transfer_transfer_disabled": "File transfer is not enabled on this machine",
     "transfer_scope_changed": "The machine's settings changed; file transfer was stopped",

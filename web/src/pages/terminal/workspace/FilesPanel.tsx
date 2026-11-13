@@ -1,5 +1,5 @@
 import { ArrowUp, Download, Eye, EyeOff, File, FileQuestion, FileSymlink, Folder, FolderSymlink, House, Pencil, RefreshCw, Upload, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatRecent } from '../../../lib/format';
 import { Button, ConfirmDialog } from '../../../ui';
@@ -61,6 +61,10 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   const [cursor, setCursor] = useState(0);
   const [ask, setAsk] = useState<{ names: string[]; confirm: () => void } | null>(null);
   const files = useFiles(win.id, path, true);
+  // None left under the approver's cap: nothing more can be sent either way.
+  const exhausted = useSyncExternalStore(queue.subscribe, () => queue.left() <= 0);
+  const canUpload = win.upload && !exhausted;
+  const mayDownload = win.download && !exhausted;
   const fileInput = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const current = files.data?.path ?? path;
@@ -89,7 +93,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   }
 
   function upload(list: File[]) {
-    if (!win.upload || list.length === 0) return;
+    if (!canUpload || list.length === 0) return;
     const dir = current;
     const names = new Set((files.data?.entries ?? []).map(entry => entry.name));
     const send = (file: File, overwrite: boolean) => {
@@ -102,7 +106,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   }
 
   function download(entry: FileEntry) {
-    if (!win.download || !isFile(entry)) return;
+    if (!mayDownload || !isFile(entry)) return;
     const target = joinPath(current, entry.name);
     if (check('download', entry.name, target, entry.size)) queue.download(target, entry.name, entry.size);
   }
@@ -121,7 +125,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
   function onDrop(event: DragEvent) {
     event.preventDefault();
     setDropping(false);
-    if (!win.upload) return;
+    if (!canUpload) return;
     const items = Array.from(event.dataTransfer.items ?? []);
     const folders = items.some(item => item.kind === 'file' && item.webkitGetAsEntry?.()?.isDirectory);
     const list = Array.from(event.dataTransfer.files).filter((_, index) => !items[index]?.webkitGetAsEntry?.()?.isDirectory);
@@ -135,8 +139,8 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
     <aside
       aria-label={t('files.title')}
       className="relative flex h-full min-h-0 flex-col bg-panel"
-      onDragEnter={event => { if (win.upload && event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDropping(true); } }}
-      onDragOver={event => { if (win.upload && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy'; } }}
+      onDragEnter={event => { if (win.upload && event.dataTransfer.types.includes('Files')) { event.preventDefault(); setDropping(canUpload); } }}
+      onDragOver={event => { if (win.upload && event.dataTransfer.types.includes('Files')) { event.preventDefault(); event.dataTransfer.dropEffect = canUpload ? 'copy' : 'none'; } }}
       onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(false); }}
       onDrop={onDrop}
     >
@@ -144,7 +148,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
         <h2 className="min-w-0 flex-1 truncate text-[13px] font-semibold">{t('files.title')}</h2>
         <BarButton label={t(hidden ? 'files.hideHidden' : 'files.showHidden')} active={hidden} onClick={() => setHidden(value => !value)}>{hidden ? <Eye size={14} aria-hidden /> : <EyeOff size={14} aria-hidden />}</BarButton>
         <BarButton label={t('files.refresh')} onClick={() => void files.refetch()}><RefreshCw size={13} aria-hidden className={cx(files.isFetching && 'animate-spin')} /></BarButton>
-        {win.upload && <BarButton label={t('files.upload')} onClick={() => fileInput.current?.click()}><Upload size={14} aria-hidden /></BarButton>}
+        {win.upload && <BarButton label={exhausted ? t('transfers.limitReached') : t('files.upload')} disabled={exhausted} onClick={() => fileInput.current?.click()}><Upload size={14} aria-hidden /></BarButton>}
         <BarButton label={t('cmd.files')} shortcut="E" onClick={onClose}><X size={14} aria-hidden /></BarButton>
         <input ref={fileInput} type="file" multiple hidden onChange={event => { upload(Array.from(event.target.files ?? [])); event.target.value = ''; }} />
       </div>
@@ -224,7 +228,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
             {entries.map((entry, index) => {
               const file = isFile(entry);
               const dir = isDir(entry);
-              const canDownload = win.download && file;
+              const canDownload = mayDownload && file;
               return (
                 <div
                   key={entry.name}
@@ -276,7 +280,7 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
         {notice && <p role="status" className="ui-reveal absolute inset-x-2 bottom-2 rounded-md border border-warn/40 bg-warn-soft px-2.5 py-1.5 text-xs text-warn">{notice}</p>}
       </div>
 
-      <TransferList queue={queue} transfers={win.transfers ?? []} />
+      <TransferList queue={queue} transfers={win.transfers ?? []} max={win.max_transfers ?? null} />
 
       <ConfirmDialog
         open={!!ask}

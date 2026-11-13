@@ -69,6 +69,10 @@ export interface TerminalWindow {
   max_file_bytes: number;
   max_window_bytes: number;
   transferred_bytes: number;
+  /** The approver's cap on file transfers in the window; null = unlimited. */
+  max_transfers: number | null;
+  /** Transfers done plus running, counted against `max_transfers`. */
+  transfers_used: number;
   /** The approver's choice: false means no session of the window is recorded. */
   recorded: boolean;
   starts_at: string;

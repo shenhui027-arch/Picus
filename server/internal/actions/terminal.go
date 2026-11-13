@@ -108,10 +108,46 @@ func TerminalMinutes(r Request) int {
 	return min(n, TerminalMaxMinutes)
 }
 
+// TerminalMaxTransfers is the largest transfer count an approver may set on a window.
+const TerminalMaxTransfers = 10000
+
+var errInvalidMaxTransfers = &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 max_transfers 不合法", Param: "max_transfers"}
+
+// TerminalChoice is what the approver of a terminal request may choose; nil fields are the
+// defaults. Only the console's approval passes one: no other path can change them.
+type TerminalChoice struct {
+	Record       *bool // default true
+	MaxTransfers *int  // 0 or nil = unlimited, else 1..TerminalMaxTransfers
+}
+
+// TerminalTerms are the terms a terminal window was approved with.
+type TerminalTerms struct {
+	Record bool
+	// MaxTransfers: at most this many file transfers, uploads and downloads together; nil =
+	// unlimited. Always nil for a window that asked for no file transfer.
+	MaxTransfers *int
+}
+
+// terms checks the choice against the request and returns the window's terms, or the refusal.
+func (c TerminalChoice) terms(req Request) (*TerminalTerms, *Error) {
+	t := &TerminalTerms{Record: c.Record == nil || *c.Record}
+	if c.MaxTransfers == nil {
+		return t, nil
+	}
+	n := *c.MaxTransfers
+	if n < 0 || n > TerminalMaxTransfers {
+		return nil, errInvalidMaxTransfers
+	}
+	if n > 0 && (req.Params["upload"] == "true" || req.Params["download"] == "true") {
+		t.MaxTransfers = &n
+	}
+	return t, nil
+}
+
 // TerminalApprovedHook runs inside the transaction that approves a terminal request: req is the
-// approved request (DecidedAt is the window's start, ExecuteBy its end), record the approver's
-// choice whether the window's sessions are recorded. An error fails the approval.
-type TerminalApprovedHook func(ctx context.Context, tx pgx.Tx, req Request, record bool) error
+// approved request (DecidedAt is the window's start, ExecuteBy its end), terms what the approver
+// chose. An error fails the approval.
+type TerminalApprovedHook func(ctx context.Context, tx pgx.Tx, req Request, terms TerminalTerms) error
 
 // OnTerminalApproved registers the hook of the module that keeps terminal windows. Register at
 // startup, before serving.
