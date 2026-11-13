@@ -72,7 +72,7 @@
     "terminal": {
       "open": {
         "name": "遠端終端",
-        "impact": "登入後可執行任意命令，全程錄製",
+        "impact": "登入後可執行任意命令",
         "undo": "已執行的命令無法撤銷；會話與錄製可在「遠端終端」頁檢視"
       }
     }
@@ -170,13 +170,23 @@
     "cancelledRun": "工作流執行已取消，隨之撤回",
     "cancelledDeleted": "工作流已刪除，隨之撤回",
     "terminal": {
-      "queued": "等待申請人開啟",
-      "running": "會話進行中",
+      "queued": "時間窗進行中",
+      "active": "時間窗進行中",
+      "running": "時間窗進行中",
       "notOpened": "沒有開啟",
-      "ran": "會話已結束",
+      "ran": "時間窗已結束",
       "skipped": "未開啟",
-      "afterApproval": "批准後由申請人開啟",
-      "ended": "已結束"
+      "afterApproval": "批准後開始計時",
+      "ended": "已結束",
+      "expired": "已到期",
+      "endedEarly": "提前結束",
+      "reason": {
+        "user_revoked": "許可權被收回",
+        "terminated": "被管理員結束",
+        "ended_by_user": "申請人結束",
+        "device_removed": "裝置已移除",
+        "scope_changed": "裝置設定已變"
+      }
     }
   },
   "failure": {
@@ -205,9 +215,10 @@
     "confirm": "批准並執行",
     "done": "已批准「{{name}}」，開始執行",
     "terminalTitle": "批准這次遠端終端？",
-    "terminalConsequence": "批准後 {{requester}} 可在 10 分鐘內開啟 {{device}} 的終端並執行任意命令，全程錄製。",
+    "terminalConsequence": "批准後 {{requester}} 可在 {{minutes}} 分鐘內多次開啟 {{device}} 的終端並執行任意命令。",
+    "record": "錄製本次會話",
     "terminalConfirm": "批准",
-    "terminalDone": "已批准，等待申請人開啟"
+    "terminalDone": "已批准，時間窗已開始"
   },
   "reject": {
     "title": "拒絕「{{name}}」",
@@ -238,10 +249,11 @@
     },
     "openTerminal": "開啟終端",
     "afterTerminal": {
-      "approved": "已批准，等待申請人開啟",
-      "running": "會話進行中",
-      "succeeded": "會話已結束",
-      "failed": "沒能開啟"
+      "approved": "時間窗進行中",
+      "running": "時間窗進行中",
+      "succeeded": "已到期",
+      "failed": "沒能開啟",
+      "endedEarly": "提前結束"
     },
     "approveTerminal": "批准"
   },
@@ -274,7 +286,10 @@
     "terminalTitle": "遠端終端 · {{minutes}} 分鐘",
     "duration": "時長",
     "minutes": "{{count}} 分鐘",
-    "openBy": "須在此時之前開啟終端，否則作廢：",
+    "windowEnds": "時間窗截止：",
+    "recording": "錄製",
+    "recorded": "錄製",
+    "notRecorded": "不錄製",
     "openLeft": "還剩 {{time}}",
     "device": "裝置"
   },
@@ -323,9 +338,10 @@
     "spawn_failed": "shell 沒能啟動"
   },
   "statusTerminal": {
-    "approved": "待開啟",
-    "running": "會話進行中",
-    "succeeded": "已結束",
-    "failed": "沒能開啟"
+    "approved": "時間窗進行中",
+    "running": "時間窗進行中",
+    "succeeded": "已到期",
+    "failed": "沒能開啟",
+    "endedEarly": "提前結束"
   }
 }

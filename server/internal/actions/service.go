@@ -202,7 +202,7 @@ func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve b
 	if !user.Can("operator") {
 		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
 	}
-	return m.decide(ctx, id, user, approve, note)
+	return m.decide(ctx, id, user, approve, note, nil)
 }
 
 // Catalog is the fixed list of actions that can be proposed.
