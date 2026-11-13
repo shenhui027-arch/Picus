@@ -137,6 +137,10 @@ func (m *Module) updatePlatform(w http.ResponseWriter, r *http.Request, user aut
 			return
 		}
 	}
+	if !streamAllowed(config{Platform: platform, Mode: body.Mode, settings: body.settings}, m.deps.AllowHTTP) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "imbot.stream_official_only", "长连接只能连接飞书官方地址；自定义接口地址请改用 HTTP 回调")
+		return
+	}
 	// Serialize read/merge/save/apply so an older request cannot replace a newer connector.
 	m.configMu.Lock()
 	defer m.configMu.Unlock()

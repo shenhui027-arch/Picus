@@ -11,24 +11,102 @@
     "active": "進行中"
   },
   "list": {
-    "failed": "會話列表沒有加載出來",
+    "failed": "時間窗列表沒有加載出來",
+    "detailFailed": "詳情沒有加載出來",
     "device": "裝置",
     "requester": "申請人",
     "approver": "審批人",
     "loginUser": "登入使用者",
+    "scope": "檔案傳輸",
+    "time": "時間",
+    "countsHead": "終端 / 傳輸",
+    "terminalsCount_other": "{{count}} 個終端（{{live}} 線上）",
+    "transfersCount_other": "{{count}} 次傳輸",
+    "left": "還剩 {{time}}",
+    "used": "傳輸 已用 {{used}} / {{max}}",
     "startedAt": "開始時間",
     "length": "時長",
     "status": "狀態",
     "actions": "操作",
+    "expand": "展開",
+    "collapse": "收起",
+    "open": "開啟",
+    "end": "結束",
     "replay": "回放",
     "terminate": "強制結束"
   },
+  "windowDetail": {
+    "terminals": "終端",
+    "noTerminals": "還沒有開啟過終端",
+    "transfers": "檔案傳輸",
+    "noTransfers": "沒有檔案傳輸"
+  },
   "empty": {
-    "all": "還沒有終端會話",
-    "active": "沒有進行中的會話",
-    "ended": "沒有已結束的會話",
+    "all": "還沒有終端時間窗",
+    "active": "沒有進行中的時間窗",
+    "ended": "沒有已結束的時間窗",
     "devices": "去裝置頁申請終端",
-    "mine": "沒有與你相關的終端會話"
+    "mine": "沒有與你相關的終端時間窗"
+  },
+  "endWindow": {
+    "title": "結束 {{device}} 上的時間窗？",
+    "text": "{{user}} 在這個時間窗裡的所有終端和檔案傳輸會立即斷開，之後需要重新申請。",
+    "confirm": "結束時間窗",
+    "done": "時間窗已結束"
+  },
+  "window": {
+    "expired": "已到期",
+    "ended": "已結束",
+    "end": {
+      "user_revoked": "許可權被收回",
+      "terminated": "被管理員結束",
+      "ended_by_user": "申請人結束",
+      "device_removed": "裝置已移除",
+      "scope_changed": "裝置設定已變"
+    }
+  },
+  "scope": {
+    "upload": "上傳",
+    "download": "下載",
+    "terminal": "終端",
+    "noTransfer": "不傳檔案",
+    "maxFile": "單檔案 ≤ {{size}}",
+    "maxWindow": "每次 ≤ {{size}}",
+    "minutes": "{{count}} 分鐘"
+  },
+  "recording": {
+    "off": "未錄製"
+  },
+  "transfer": {
+    "upload": "上傳",
+    "download": "下載",
+    "copyHash": "複製 SHA-256",
+    "result": {
+      "done": "完成",
+      "limit_reached": "傳輸次數已用完",
+      "cancelled": "已取消",
+      "corrupt": "校驗不符",
+      "transfer_disabled": "未開放傳輸",
+      "scope_changed": "裝置設定已變",
+      "window_expired": "時間窗已到期",
+      "too_many_transfers": "同時傳輸過多",
+      "invalid_path": "路徑不合法",
+      "not_found": "檔案不存在",
+      "permission_denied": "沒有許可權",
+      "not_regular": "不是普通檔案",
+      "exists": "檔案已存在",
+      "too_large": "檔案太大",
+      "window_quota": "超出時間窗總量",
+      "no_space": "磁碟空間不足",
+      "size_mismatch": "大小不符",
+      "io_error": "讀寫出錯",
+      "protocol": "裝置應答異常",
+      "terminal_disabled": "裝置未開放終端",
+      "unsupported_platform": "系統不支援",
+      "invalid_request": "請求不完整",
+      "running": "傳輸中",
+      "uncertain": "結果不確定"
+    }
   },
   "terminate": {
     "title": "強制結束 {{device}} 上的會話？",
@@ -59,9 +137,15 @@
     "internal": "內部錯誤",
     "scope_changed": "裝置設定已變",
     "too_many_sessions": "會話數已滿",
-    "spawn_failed": "shell 沒能啟動"
+    "spawn_failed": "shell 沒能啟動",
+    "window_expired": "時間窗到期",
+    "window_ended": "時間窗結束",
+    "ended_by_user": "申請人結束",
+    "device_removed": "裝置已移除"
   },
   "endText": {
+    "window_expired": "時間窗到期，會話已結束。",
+    "window_ended": "時間窗提前結束，會話已結束。",
     "exit": "shell 已退出，會話結束。",
     "client_closed": "你已斷開連線，會話結束。",
     "idle_timeout": "長時間沒有輸入，會話已自動結束。",
@@ -106,13 +190,16 @@
     "required": "必填",
     "duration": "時長",
     "minutes": "{{count}} 分鐘",
+    "hours": "{{count}} 小時",
+    "upload": "上傳",
+    "download": "下載",
     "cancel": "取消",
     "submit": "提交申請",
     "done": "已提交終端申請",
-    "doneText": "申請已提交，另一位運維批准後即可開啟終端。",
+    "doneText": "申請已提交，另一位運維批准後開始計時。",
     "close": "關閉",
     "toApprovals": "前往審批",
-    "note": "需另一位運維批准，全程錄製。"
+    "note": "需另一位運維批准，批准後開始計時。"
   },
   "open": {
     "title": "遠端終端",
@@ -163,6 +250,15 @@
     "again": "重新播放",
     "position": "播放位置",
     "speed": "倍速",
+    "side": {
+      "title": "同一時間窗",
+      "show": "顯示時間窗",
+      "hide": "收起時間窗",
+      "loading": "正在載入",
+      "terminal": "終端 {{n}}",
+      "current": "終端 {{n}}（當前）",
+      "live": "進行中"
+    },
     "meta": {
       "requester": "申請人",
       "approver": "審批人",

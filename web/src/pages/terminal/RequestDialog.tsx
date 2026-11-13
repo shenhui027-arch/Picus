@@ -2,9 +2,10 @@ import { CircleCheck, TerminalSquare } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import { formatDuration } from '../../lib/format';
+import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import type { Device } from '../devices/api';
-import { durations, useRequestTerminal } from './api';
+import { defaultMinutes, durations, useRequestTerminal } from './api';
 import { TerminalWho } from './parts';
 
 function Form({ device, onClose }: { device: Device; onClose: () => void }) {
@@ -12,14 +13,20 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   const navigate = useNavigate();
   const create = useRequestTerminal();
   const [reason, setReason] = useState('');
-  const [minutes, setMinutes] = useState<number>(30);
+  const [minutes, setMinutes] = useState<number>(defaultMinutes);
+  const [upload, setUpload] = useState(false);
+  const [download, setDownload] = useState(false);
   const [tried, setTried] = useState(false);
+  const scope = device.facts.terminal;
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
     if (!reason.trim()) return;
-    create.mutate({ device_id: device.id, reason: reason.trim(), minutes }, { onSuccess: () => toast({ title: t('done'), tone: 'ok' }) });
+    create.mutate(
+      { device_id: device.id, reason: reason.trim(), minutes, upload: !!scope?.upload && upload, download: !!scope?.download && download },
+      { onSuccess: () => toast({ title: t('done'), tone: 'ok' }) },
+    );
   }
 
   if (create.isSuccess) {
@@ -46,10 +53,16 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
       <div className="flex flex-col gap-1">
         <span id="terminal-minutes" className="text-[13px] font-medium">{t('duration')}</span>
         <ToggleChips
-          single aria-labelledby="terminal-minutes" value={[String(minutes)]} options={durations.map(value => ({ value: String(value), label: t('minutes', { count: value }) }))}
+          single aria-labelledby="terminal-minutes" value={[String(minutes)]} options={durations.map(value => ({ value: String(value), label: formatDuration(value * 60_000) }))}
           onChange={([next]) => setMinutes(Number(next))}
         />
       </div>
+      {(scope?.upload || scope?.download) && (
+        <div className="flex flex-col gap-2">
+          {scope.upload && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={upload} onCheckedChange={setUpload} />{t('upload')}</label>}
+          {scope.download && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={download} onCheckedChange={setDownload} />{t('download')}</label>}
+        </div>
+      )}
       {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
       <DialogFooter>
         <Button onClick={onClose}>{t('cancel')}</Button>

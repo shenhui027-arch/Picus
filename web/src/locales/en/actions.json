@@ -72,7 +72,7 @@
     "terminal": {
       "open": {
         "name": "Remote terminal",
-        "impact": "Once logged in, any command can be run. Everything is recorded.",
+        "impact": "Once logged in, any command can be run.",
         "undo": "Commands that have run cannot be undone; the session and its recording are on the Terminal page"
       }
     }
@@ -171,13 +171,23 @@
     "cancelledRun": "Withdrawn: the workflow run was cancelled",
     "cancelledDeleted": "Withdrawn: the workflow was deleted",
     "terminal": {
-      "queued": "Waiting for the requester to open it",
-      "running": "Session active",
+      "queued": "Window open",
+      "active": "Window open",
+      "running": "Window open",
       "notOpened": "Not opened",
-      "ran": "Session ended",
+      "ran": "Window over",
       "skipped": "Not opened",
-      "afterApproval": "The requester opens it once approved",
-      "ended": "Ended"
+      "afterApproval": "Starts once approved",
+      "ended": "Ended",
+      "expired": "Expired",
+      "endedEarly": "Ended early",
+      "reason": {
+        "user_revoked": "Access revoked",
+        "terminated": "Ended by admin",
+        "ended_by_user": "Ended by requester",
+        "device_removed": "Device removed",
+        "scope_changed": "Device settings changed"
+      }
     }
   },
   "failure": {
@@ -206,9 +216,14 @@
     "confirm": "Approve and run",
     "done": "Approved “{{name}}”; it is running",
     "terminalTitle": "Approve this terminal session?",
-    "terminalConsequence": "Once approved, {{requester}} has 10 minutes to open a terminal on {{device}} and can run any command there. The session is recorded.",
+    "terminalConsequence": "Once approved, {{requester}} has {{duration}} to open any number of terminals on {{device}} and run any command there.",
+    "record": "Record this session",
+    "transferLimit": "Transfers",
+    "unlimited": "Unlimited",
+    "limited": "Limit",
+    "limitInvalid": "Enter a whole number from 1 to 10000",
     "terminalConfirm": "Approve",
-    "terminalDone": "Approved; waiting for the requester to open it"
+    "terminalDone": "Approved; the window is open"
   },
   "reject": {
     "title": "Reject “{{name}}”",
@@ -239,10 +254,11 @@
     },
     "openTerminal": "Open terminal",
     "afterTerminal": {
-      "approved": "Approved, waiting for the requester to open it",
-      "running": "Session active",
-      "succeeded": "Session ended",
-      "failed": "Not opened"
+      "approved": "Window open",
+      "running": "Window open",
+      "succeeded": "Expired",
+      "failed": "Not opened",
+      "endedEarly": "Ended early"
     },
     "approveTerminal": "Approve"
   },
@@ -272,10 +288,15 @@
     "workflowVersion": "Definition v{{version}}",
     "workflowAuthor": "Definition by {{name}}",
     "workflowReason": "The reason text comes from the workflow definition, not from a person writing it at the time",
-    "terminalTitle": "Remote terminal, {{minutes}} min",
+    "terminalTitle": "Remote terminal, {{duration}}",
     "duration": "Duration",
     "minutes": "{{count}} min",
-    "openBy": "Must be opened before this time, or it is void: ",
+    "windowEnds": "The window ends at ",
+    "transferLimit": "Transfers",
+    "transferMax": "At most {{count}}",
+    "recording": "Recording",
+    "recorded": "Recorded",
+    "notRecorded": "Not recorded",
     "openLeft": "{{time}} left",
     "device": "Device"
   },
@@ -326,9 +347,10 @@
     "spawn_failed": "The shell could not be started"
   },
   "statusTerminal": {
-    "approved": "Ready to open",
-    "running": "Session active",
-    "succeeded": "Ended",
-    "failed": "Not opened"
+    "approved": "Window open",
+    "running": "Window open",
+    "succeeded": "Expired",
+    "failed": "Not opened",
+    "endedEarly": "Ended early"
   }
 }

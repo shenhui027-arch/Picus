@@ -11,24 +11,102 @@
     "active": "进行中"
   },
   "list": {
-    "failed": "会话列表没有加载出来",
+    "failed": "时间窗列表没有加载出来",
+    "detailFailed": "详情没有加载出来",
     "device": "设备",
     "requester": "申请人",
     "approver": "审批人",
     "loginUser": "登录用户",
+    "scope": "文件传输",
+    "time": "时间",
+    "countsHead": "终端 / 传输",
+    "terminalsCount_other": "{{count}} 个终端（{{live}} 在线）",
+    "transfersCount_other": "{{count}} 次传输",
+    "left": "还剩 {{time}}",
+    "used": "传输 已用 {{used}} / {{max}}",
     "startedAt": "开始时间",
     "length": "时长",
     "status": "状态",
     "actions": "操作",
+    "expand": "展开",
+    "collapse": "收起",
+    "open": "打开",
+    "end": "结束",
     "replay": "回放",
     "terminate": "强制结束"
   },
+  "windowDetail": {
+    "terminals": "终端",
+    "noTerminals": "还没有打开过终端",
+    "transfers": "文件传输",
+    "noTransfers": "没有文件传输"
+  },
   "empty": {
-    "all": "还没有终端会话",
-    "active": "没有进行中的会话",
-    "ended": "没有已结束的会话",
+    "all": "还没有终端时间窗",
+    "active": "没有进行中的时间窗",
+    "ended": "没有已结束的时间窗",
     "devices": "去设备页申请终端",
-    "mine": "没有与你相关的终端会话"
+    "mine": "没有与你相关的终端时间窗"
+  },
+  "endWindow": {
+    "title": "结束 {{device}} 上的时间窗？",
+    "text": "{{user}} 在这个时间窗里的所有终端和文件传输会立即断开，之后需要重新申请。",
+    "confirm": "结束时间窗",
+    "done": "时间窗已结束"
+  },
+  "window": {
+    "expired": "已到期",
+    "ended": "已结束",
+    "end": {
+      "user_revoked": "权限被收回",
+      "terminated": "被管理员结束",
+      "ended_by_user": "申请人结束",
+      "device_removed": "设备已移除",
+      "scope_changed": "设备设置已变"
+    }
+  },
+  "scope": {
+    "upload": "上传",
+    "download": "下载",
+    "terminal": "终端",
+    "noTransfer": "不传文件",
+    "maxFile": "单文件 ≤ {{size}}",
+    "maxWindow": "每次 ≤ {{size}}",
+    "minutes": "{{count}} 分钟"
+  },
+  "recording": {
+    "off": "未录制"
+  },
+  "transfer": {
+    "upload": "上传",
+    "download": "下载",
+    "copyHash": "复制 SHA-256",
+    "result": {
+      "done": "完成",
+      "limit_reached": "传输次数已用完",
+      "cancelled": "已取消",
+      "corrupt": "校验不符",
+      "transfer_disabled": "未开放传输",
+      "scope_changed": "设备设置已变",
+      "window_expired": "时间窗已到期",
+      "too_many_transfers": "同时传输过多",
+      "invalid_path": "路径不合法",
+      "not_found": "文件不存在",
+      "permission_denied": "没有权限",
+      "not_regular": "不是普通文件",
+      "exists": "文件已存在",
+      "too_large": "文件太大",
+      "window_quota": "超出时间窗总量",
+      "no_space": "磁盘空间不足",
+      "size_mismatch": "大小不符",
+      "io_error": "读写出错",
+      "protocol": "设备应答异常",
+      "terminal_disabled": "设备未开放终端",
+      "unsupported_platform": "系统不支持",
+      "invalid_request": "请求不完整",
+      "running": "传输中",
+      "uncertain": "结果不确定"
+    }
   },
   "terminate": {
     "title": "强制结束 {{device}} 上的会话？",
@@ -59,9 +137,15 @@
     "internal": "内部错误",
     "scope_changed": "设备设置已变",
     "too_many_sessions": "会话数已满",
-    "spawn_failed": "shell 没能启动"
+    "spawn_failed": "shell 没能启动",
+    "window_expired": "时间窗到期",
+    "window_ended": "时间窗结束",
+    "ended_by_user": "申请人结束",
+    "device_removed": "设备已移除"
   },
   "endText": {
+    "window_expired": "时间窗到期，会话已结束。",
+    "window_ended": "时间窗提前结束，会话已结束。",
     "exit": "shell 已退出，会话结束。",
     "client_closed": "你已断开连接，会话结束。",
     "idle_timeout": "长时间没有输入，会话已自动结束。",
@@ -106,13 +190,16 @@
     "required": "必填",
     "duration": "时长",
     "minutes": "{{count}} 分钟",
+    "hours": "{{count}} 小时",
+    "upload": "上传",
+    "download": "下载",
     "cancel": "取消",
     "submit": "提交申请",
     "done": "已提交终端申请",
-    "doneText": "申请已提交，另一位运维批准后即可打开终端。",
+    "doneText": "申请已提交，另一位运维批准后开始计时。",
     "close": "关闭",
     "toApprovals": "前往审批",
-    "note": "需另一位运维批准，全程录制。"
+    "note": "需另一位运维批准，批准后开始计时。"
   },
   "open": {
     "title": "远程终端",
@@ -163,6 +250,15 @@
     "again": "重新播放",
     "position": "播放位置",
     "speed": "倍速",
+    "side": {
+      "title": "同一时间窗",
+      "show": "显示时间窗",
+      "hide": "收起时间窗",
+      "loading": "正在载入",
+      "terminal": "终端 {{n}}",
+      "current": "终端 {{n}}（当前）",
+      "live": "进行中"
+    },
     "meta": {
       "requester": "申请人",
       "approver": "审批人",

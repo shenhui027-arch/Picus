@@ -34,9 +34,10 @@ func (m *Module) purge(ctx context.Context) error {
 func (m *Module) purgeBatch(ctx context.Context) (int, error) {
 	var n int
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+` FROM terminal_sessions
-			WHERE status = 'ended' AND recording_purged_at IS NULL AND ended_at < now() - make_interval(secs => $1)
-			ORDER BY id LIMIT $2 FOR UPDATE SKIP LOCKED`, m.opts.RecordingRetention.Seconds(), purgeLimit)
+		// Only recorded windows have anything to purge.
+		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+sessionFrom+`
+			WHERE s.status = 'ended' AND s.recording_purged_at IS NULL AND s.ended_at < now() - make_interval(secs => $1)
+			AND coalesce(w.recorded, TRUE) ORDER BY s.id LIMIT $2 FOR UPDATE OF s SKIP LOCKED`, m.opts.RecordingRetention.Seconds(), purgeLimit)
 		if err != nil {
 			return fmt.Errorf("list recordings to purge: %w", err)
 		}

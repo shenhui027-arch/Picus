@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/jackc/pgx/v5"
 
@@ -77,6 +78,19 @@ func (m *Module) saveConfig(ctx context.Context, tx pgx.Tx, cfg config) error {
 
 func completeConfig(cfg config) bool {
 	return cfg.AppID != "" && (cfg.Platform != WeCom || cfg.AgentID != "") && completeCredentials(cfg)
+}
+
+// streamAllowed reports whether cfg may use the long connection. The Feishu SDK reads frames
+// without a size limit we can set, so that channel only goes to the official platform; a
+// private deployment uses callback mode. allowHTTP is the local-check switch (tools/fakeim).
+func streamAllowed(cfg config, allowHTTP bool) bool {
+	if cfg.Platform != Feishu || cfg.Mode != modeStream || cfg.BaseURL == "" || allowHTTP {
+		return true
+	}
+	u, err := url.Parse(cfg.BaseURL)
+	return err == nil && u.Scheme == "https" &&
+		(u.Hostname() == "open.feishu.cn" || u.Hostname() == "open.larksuite.com") &&
+		(u.Port() == "" || u.Port() == "443")
 }
 
 func completeCredentials(cfg config) bool {

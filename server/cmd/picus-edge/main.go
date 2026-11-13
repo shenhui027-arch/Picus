@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/edge"
+	"picus/internal/edgeproto"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -25,6 +27,11 @@ const (
 )
 
 func main() {
+	// The file helper of a terminal window (started by the Edge itself, as the terminal user): it
+	// reads its one request from stdin and must not parse flags or read the environment.
+	if len(os.Args) > 1 && os.Args[1] == edge.FileHelperCommand {
+		os.Exit(edge.RunFileHelper(os.Stdin, os.Stdout))
+	}
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -34,6 +41,20 @@ func envOr(name, fallback string) string {
 	}
 	return fallback
 }
+
+// envInt is the integer in environment variable name, or fallback when it is unset; ok is false
+// when it is set but not an integer.
+func envInt(name string, fallback int64) (v int64, ok bool) {
+	s := os.Getenv(name)
+	if s == "" {
+		return fallback, true
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	return v, err == nil
+}
+
+// maxMB bounds the size flags, so the byte counts cannot overflow.
+const maxMB = 1 << 30
 
 func run(args []string) int {
 	cmd := "run"
@@ -65,7 +86,21 @@ func run(args []string) int {
 	terminalUser := fs.String("terminal-user", os.Getenv("PICUS_EDGE_TERMINAL_USER"), "终端里的 shell 以哪个系统用户运行，需要 --allow-terminal（环境变量 PICUS_EDGE_TERMINAL_USER）")
 	terminalShell := fs.String("terminal-shell", os.Getenv("PICUS_EDGE_TERMINAL_SHELL"), "终端用的 shell，必须列在 /etc/shells 里；默认取该用户在 /etc/passwd 里的登录 shell（环境变量 PICUS_EDGE_TERMINAL_SHELL）")
 	terminalRoot := fs.Bool("terminal-allow-root", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_ROOT") == "true", "允许 --terminal-user 是 root（uid 0）或等同 root 的组的成员（gid 0、docker、lxd、incus-admin、disk、sudo、wheel、libvirt）；默认拒绝（环境变量 PICUS_EDGE_TERMINAL_ALLOW_ROOT=true）")
+	allowUpload := fs.Bool("terminal-allow-upload", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_UPLOAD") == "true", "允许在终端审批的时间窗内向这台机器上传文件，需要 --allow-terminal。文件以终端用户的身份写入，能写哪里由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_UPLOAD=true）")
+	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
+	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
+	maxWindowDefault, ok2 := envInt("PICUS_EDGE_TERMINAL_MAX_WINDOW_MB", edgeproto.FileDefaultMaxAll>>20)
+	maxFileMB := fs.Int64("terminal-max-file-mb", maxFileDefault, "上传或下载的单个文件最大多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_FILE_MB）")
+	maxWindowMB := fs.Int64("terminal-max-window-mb", maxWindowDefault, "一个终端时间窗内上传和下载合计最多多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_WINDOW_MB）")
 	if err := fs.Parse(args); err != nil {
+		return exitUsage
+	}
+	if !ok1 || !ok2 {
+		fmt.Fprintln(os.Stderr, "PICUS_EDGE_TERMINAL_MAX_FILE_MB 和 PICUS_EDGE_TERMINAL_MAX_WINDOW_MB 必须是整数")
+		return exitUsage
+	}
+	if *maxFileMB <= 0 || *maxFileMB > maxMB || *maxWindowMB <= 0 || *maxWindowMB > maxMB {
+		fmt.Fprintf(os.Stderr, "--terminal-max-file-mb 和 --terminal-max-window-mb 必须在 1 到 %d 之间\n", maxMB)
 		return exitUsage
 	}
 	var scope actioncatalog.Scope
@@ -82,7 +117,8 @@ func run(args []string) int {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
-		if terminal, err = edge.ResolveTerminal(*allowTerminal, *terminalUser, *terminalShell, *terminalRoot); err != nil {
+		files := edge.TransferOptions{Upload: *allowUpload, Download: *allowDownload, MaxFileBytes: *maxFileMB << 20, MaxWindowBytes: *maxWindowMB << 20}
+		if terminal, err = edge.ResolveTerminal(*allowTerminal, *terminalUser, *terminalShell, *terminalRoot, files); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
@@ -154,7 +190,9 @@ func run(args []string) int {
 
 	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal}
 	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL,
-		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged())
+		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
+		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
+		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes)
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
 		log.Error(err.Error())

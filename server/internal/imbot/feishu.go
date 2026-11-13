@@ -174,7 +174,7 @@ func (f *feishu) loadBot(ctx context.Context) {
 	f.mu.Unlock()
 }
 
-func (f *feishu) send(ctx context.Context, to target, kind string, content any) (string, error) {
+func (f *feishu) send(ctx context.Context, to target, kind string, content any, key string) (string, error) {
 	id, idType := to.User, "open_id"
 	if to.Chat != "" {
 		id, idType = to.Chat, "chat_id"
@@ -186,17 +186,13 @@ func (f *feishu) send(ctx context.Context, to target, kind string, content any) 
 	if err != nil {
 		return "", failure(reasonProtocol, "")
 	}
-	uuid, err := connUUID()
-	if err != nil {
-		return "", err
-	}
 	var response struct {
 		Data struct {
 			MessageID string `json:"message_id"`
 		} `json:"data"`
 	}
 	err = f.api(ctx, http.MethodPost, "/open-apis/im/v1/messages", url.Values{"receive_id_type": {idType}}, map[string]string{
-		"receive_id": id, "msg_type": kind, "content": string(encoded), "uuid": uuid,
+		"receive_id": id, "msg_type": kind, "content": string(encoded), "uuid": key,
 	}, &response)
 	if err != nil {
 		return "", err
@@ -208,14 +204,18 @@ func (f *feishu) send(ctx context.Context, to target, kind string, content any) 
 }
 
 func (f *feishu) sendText(ctx context.Context, to target, text string) error {
+	key, err := connUUID()
+	if err != nil {
+		return err
+	}
 	// Entity handling in text messages still needs live verification.
 	text = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;").Replace(text)
-	_, err := f.send(ctx, to, "text", map[string]string{"text": text})
+	_, err = f.send(ctx, to, "text", map[string]string{"text": text}, key)
 	return err
 }
 
-func (f *feishu) sendCard(ctx context.Context, to target, c card) (string, string, error) {
-	ref, err := f.send(ctx, to, "interactive", connFeishuCard(c))
+func (f *feishu) sendCard(ctx context.Context, to target, c card, key string) (string, string, error) {
+	ref, err := f.send(ctx, to, "interactive", connFeishuCard(c), key)
 	return ref, "", err
 }
 

@@ -145,22 +145,29 @@ type connector interface {
 	sendText(ctx context.Context, to target, text string) error
 	// sendCard returns what updateCard and inAction.MessageRef identify the card by, and what
 	// else the platform needs to update it later (aux).
-	sendCard(ctx context.Context, to target, c card) (ref, aux string, err error)
+	// key is the caller's UUID; retries reuse it to avoid duplicate messages.
+	// DingTalk text delivery has no platform idempotency key.
+	sendCard(ctx context.Context, to target, c card, key string) (ref, aux string, err error)
 	updateCard(ctx context.Context, ref, aux string, c card) error
 	// displayName asks the platform's directory for a person's name, for showing whom a binding
 	// code belongs to. An empty name with a nil error means the platform would not say.
 	displayName(ctx context.Context, userID string) (string, error)
 }
 
+// errNotUpdatable is what updateCard returns for a message the platform can never change in
+// place; the caller sends the current state as a new message instead.
+var errNotUpdatable = errors.New("imbot: message cannot be updated")
+
 // Reason codes of a failed platform call, shown in the console as "imbot.reason.<code>".
 const (
-	reasonAuth        = "auth_failed"      // the platform refused the application's credentials
-	reasonUnreachable = "unreachable"      // no answer from the platform's address
-	reasonRejected    = "rejected"         // the platform answered with an error; Detail carries its code
-	reasonProtocol    = "protocol"         // the answer was not what the protocol says
-	reasonCredentials = "credentials_lost" // the stored credentials cannot be opened with the current master key
-	reasonIncomplete  = "incomplete"       // a required field of the configuration is empty
-	reasonNoStream    = "no_stream"        // the platform has no long connection; use callback mode
+	reasonAuth               = "auth_failed"          // the platform refused the application's credentials
+	reasonUnreachable        = "unreachable"          // no answer from the platform's address
+	reasonRejected           = "rejected"             // the platform answered with an error; Detail carries its code
+	reasonProtocol           = "protocol"             // the answer was not what the protocol says
+	reasonCredentials        = "credentials_lost"     // the stored credentials cannot be opened with the current master key
+	reasonIncomplete         = "incomplete"           // a required field of the configuration is empty
+	reasonNoStream           = "no_stream"            // the platform has no long connection; use callback mode
+	reasonStreamOfficialOnly = "stream_official_only" // the long connection only goes to the official platform; use callback mode
 )
 
 // platformError is a failed platform call. Detail is the platform's own error code and message,

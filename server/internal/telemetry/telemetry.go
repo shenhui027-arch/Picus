@@ -83,7 +83,7 @@ func redactAuth(text, header string) string {
 		}
 	}
 	for _, value := range values {
-		if len(value) >= 6 {
+		if value != "" {
 			text = strings.ReplaceAll(text, value, "***")
 		}
 	}

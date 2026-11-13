@@ -219,7 +219,7 @@ func (m *Module) Stop(ctx context.Context) {
 // apply makes the running state of one platform match cfg: it stops what ran before, builds the
 // connector, and in stream mode starts connectLoop. A disabled platform keeps its connector out of
 // the map. It sets the status ("disabled", "connecting", "listening", or "error" with
-// reasonIncomplete / reasonNoStream when cfg cannot work: WeCom has no stream mode).
+// a reason code when cfg cannot work).
 func (m *Module) apply(cfg config) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -237,6 +237,10 @@ func (m *Module) apply(cfg config) {
 	}
 	if cfg.Platform == WeCom && cfg.Mode == modeStream {
 		s.State, s.Code = "error", reasonNoStream
+		return
+	}
+	if !streamAllowed(cfg, m.deps.AllowHTTP) {
+		s.State, s.Code = "error", reasonStreamOfficialOnly
 		return
 	}
 	if !completeConfig(cfg) || (cfg.Mode != modeStream && cfg.Mode != modeCallback) ||

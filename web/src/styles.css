@@ -420,3 +420,13 @@ body {
 .chat-fold[data-open='true'] { grid-template-rows: 1fr; }
 .chat-fold > * { min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--motion-fast) ease; }
 .chat-fold[data-open='true'] > * { opacity: 1; transition-duration: var(--motion-base); }
+
+/* Terminal workspace (web/src/pages/terminal/workspace): a pane or tab arriving, and the files panel
+   sliding in over the terminals (they re-fit once it has docked). The terminal's own colours are
+   data in workspace/themes.ts, set on the surface as --term-bg / --term-fg. */
+@keyframes term-in { from { opacity: 0; transform: scale(0.985); } }
+@keyframes term-tab-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: no-preference) {
+  .term-in { animation: term-in var(--motion-base) var(--ease-smooth) both; }
+  .term-tab-in { animation: term-tab-in var(--motion-base) var(--ease-smooth) both; }
+}

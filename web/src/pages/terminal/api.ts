@@ -2,12 +2,16 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { api, ApiError, apiError } from '../../lib/api';
 import type { ActionRequest } from '../actions/api';
 
-export type SessionFilter = 'all' | 'active' | 'ended';
+export type WindowFilter = 'all' | 'active' | 'ended';
 
 /** One remote shell session: who asked, who approved, where, and how it ended. */
 export interface TerminalSession {
   id: number;
   request_id: number;
+  /** The window (approval) the session ran in; the same number as `request_id`. */
+  window_id: number;
+  /** False when the approver chose not to record: nothing to replay. */
+  recorded: boolean;
   device_id: number;
   device_name: string;
   username: string;
@@ -19,7 +23,8 @@ export interface TerminalSession {
   cols: number;
   rows: number;
   max_seconds: number;
-  status: 'active' | 'ended';
+  /** `opening`: its place is taken and the Edge is starting the shell. */
+  status: 'opening' | 'active' | 'ended';
   started_at: string;
   ended_at: string | null;
   /** The code the console translates; `detail` carries the exit code or the Edge's refusal code. */
@@ -32,23 +37,107 @@ export interface TerminalSession {
   can_terminate: boolean;
 }
 
-export interface SessionList {
-  items: TerminalSession[];
+/** One file moved through a window. Only the facts about it: never its content. */
+export interface TerminalTransfer {
+  id: number;
+  window_id: number;
+  direction: 'upload' | 'download';
+  path: string;
+  bytes: number;
+  sha256: string;
+  /** `done`, `cancelled`, `corrupt`, or the refusal / failure code. */
+  result: string;
+  overwrite: boolean;
+  started_at: string;
+  ended_at: string | null;
+}
+
+/** One approval: a span of time in which the requester may open terminals and move files. */
+export interface TerminalWindow {
+  id: number;
+  device_id: number;
+  device_name: string;
+  username: string;
+  user_display_name: string;
+  approved_by: string;
+  reason: string;
+  login_user: string;
+  shell: string;
+  privileged: boolean;
+  upload: boolean;
+  download: boolean;
+  /** The device's current limits; 0 = unknown. */
+  max_file_bytes: number;
+  max_window_bytes: number;
+  transferred_bytes: number;
+  /** The approver's cap on file transfers in the window; null = unlimited. */
+  max_transfers: number | null;
+  /** Transfers done plus running, counted against `max_transfers`. */
+  transfers_used: number;
+  /** The approver's choice: false means no session of the window is recorded. */
+  recorded: boolean;
+  starts_at: string;
+  expires_at: string;
+  ended_at: string | null;
+  /** Why it ended before its time: `user_revoked`, `terminated`, `ended_by_user`, `device_removed`, `scope_changed`. */
+  end_reason: string;
+  ended_by: string;
+  status: 'active' | 'ended';
+  session_count: number;
+  active_sessions: number;
+  transfer_count: number;
+  can_use: boolean;
+  can_end: boolean;
+}
+
+export interface TerminalWindowDetail extends TerminalWindow {
+  sessions: TerminalSession[];
+  transfers: TerminalTransfer[];
+}
+
+export interface WindowList {
+  items: TerminalWindow[];
   total: number;
 }
 
 export const pageSize = 20;
 
 /** What a person can choose for how long a terminal approval lasts. */
-export const durations = [15, 30, 60, 120] as const;
+export const durations = [30, 60, 120, 240, 480] as const;
+export const defaultMinutes = 60;
 
-/** One page of sessions; quick polling while one is running so its end shows up, slower otherwise. */
-export function useSessions(filter: SessionFilter, page: number) {
+/** The window's end as a moment: the time it was cut short, or its scheduled end. */
+export const windowEnd = (window: Pick<TerminalWindow, 'ended_at' | 'expires_at'>): string => window.ended_at ?? window.expires_at;
+
+/** One page of windows; quick polling while one is active so its end shows up, slower otherwise. */
+export function useWindows(filter: WindowFilter, page: number) {
   return useQuery({
-    queryKey: ['terminal', 'sessions', filter, page],
-    queryFn: () => api<SessionList>(`/terminal/sessions?page=${page}&page_size=${pageSize}${filter === 'all' ? '' : `&status=${filter}`}`),
+    queryKey: ['terminal', 'windows', filter, page],
+    queryFn: () => api<WindowList>(`/terminal/windows?page=${page}&page_size=${pageSize}${filter === 'all' ? '' : `&status=${filter}`}`),
     placeholderData: keepPreviousData,
     refetchInterval: query => (query.state.data?.items.some(item => item.status === 'active') ? 5000 : 15_000),
+  });
+}
+
+/** One window with its terminals and transfers; follows the window while it is active. */
+export function useWindow(id: number, enabled = true) {
+  return useQuery({
+    queryKey: ['terminal', 'window', id],
+    queryFn: () => api<TerminalWindowDetail>(`/terminal/windows/${id}`),
+    enabled: enabled && id > 0,
+    retry: false,
+    refetchInterval: query => (query.state.data?.status === 'active' ? 5000 : false),
+  });
+}
+
+export function useEndWindow() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<TerminalWindow>(`/terminal/windows/${id}/end`, { method: 'POST', body: {} }),
+    onSettled: () => {
+      void client.invalidateQueries({ queryKey: ['terminal'] });
+      void client.invalidateQueries({ queryKey: ['actions'] });
+    },
   });
 }
 
@@ -67,15 +156,15 @@ export function useTerminate() {
 export function useRequestTerminal() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { device_id: number; reason: string; minutes: number }) => api<ActionRequest>('/terminal/requests', { method: 'POST', body: input }),
+    mutationFn: (input: { device_id: number; reason: string; minutes: number; upload: boolean; download: boolean }) => api<ActionRequest>('/terminal/requests', { method: 'POST', body: input }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ['actions', 'approvals'] }),
   });
 }
 
-/** The address of the connect socket: same origin as the console, so the session cookie authenticates it. */
-export function connectUrl(requestId: number, cols: number, rows: number): string {
+/** The address of a window's connect socket: same origin as the console, so the session cookie authenticates it. */
+export function connectUrl(windowId: number, cols: number, rows: number): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  return `${scheme}://${location.host}/api/v1/terminal/requests/${requestId}/connect?cols=${cols}&rows=${rows}`;
+  return `${scheme}://${location.host}/api/v1/terminal/windows/${windowId}/connect?cols=${cols}&rows=${rows}`;
 }
 
 export interface RecordingHeader {

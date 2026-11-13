@@ -34,7 +34,8 @@ const (
 	writeRecordTimeout = 10 * time.Second
 )
 
-// recorder collects a session's events and stores them in chunks. It is used by one goroutine.
+// recorder collects a session's events and stores them in chunks. It is used by one goroutine. A
+// nil recorder is a session of a window its approver chose not to record: it keeps nothing.
 type recorder struct {
 	db        querier
 	sessionID int64
@@ -55,6 +56,9 @@ func newRecorder(db querier, sessionID int64, max int64, cols, rows int) *record
 func (r *recorder) offset() int64 { return time.Since(r.start).Milliseconds() }
 
 func (r *recorder) resize(cols, rows int) {
+	if r == nil {
+		return
+	}
 	r.buf = append(r.buf, '[')
 	r.buf = strconv.AppendInt(r.buf, r.offset(), 10)
 	r.buf = append(r.buf, `,"r","`...)
@@ -67,6 +71,9 @@ func (r *recorder) resize(cols, rows int) {
 // output adds what the terminal printed; false when it would take the recording past its limit, in
 // which case nothing is added.
 func (r *recorder) output(p []byte) bool {
+	if r == nil {
+		return true
+	}
 	if r.bytes+int64(len(p)) > r.max {
 		return false
 	}
@@ -79,11 +86,19 @@ func (r *recorder) output(p []byte) bool {
 	return true
 }
 
-func (r *recorder) full() bool { return len(r.buf) >= flushBytes }
+func (r *recorder) full() bool { return r != nil && len(r.buf) >= flushBytes }
+
+// size is the raw output kept so far.
+func (r *recorder) size() int64 {
+	if r == nil {
+		return 0
+	}
+	return r.bytes
+}
 
 // flush stores what is waiting. On failure the buffer is kept; the caller ends the session.
 func (r *recorder) flush(ctx context.Context) error {
-	if len(r.buf) == 0 {
+	if r == nil || len(r.buf) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeRecordTimeout)

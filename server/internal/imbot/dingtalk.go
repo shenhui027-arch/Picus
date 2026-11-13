@@ -200,11 +200,7 @@ func connDingParams(c card) map[string]string {
 	return params
 }
 
-func (d *dingtalk) sendCard(ctx context.Context, to target, c card) (string, string, error) {
-	ref, err := connUUID()
-	if err != nil {
-		return "", "", err
-	}
+func (d *dingtalk) sendCard(ctx context.Context, to target, c card, key string) (string, string, error) {
 	if d.cfg.CardTemplateID == "" {
 		body := "### " + connMarkdown(c.Title) + "\n\n" + connCardContent(c)
 		if c.Footer != "" {
@@ -217,10 +213,10 @@ func (d *dingtalk) sendCard(ctx context.Context, to target, c card) (string, str
 		if err != nil {
 			return "", "", err
 		}
-		return "text:" + ref, "", nil
+		return "text:" + key, "", nil
 	}
 	payload := map[string]any{
-		"cardTemplateId": d.cfg.CardTemplateID, "outTrackId": ref, "callbackType": "STREAM",
+		"cardTemplateId": d.cfg.CardTemplateID, "outTrackId": key, "callbackType": "STREAM",
 		"cardData": map[string]any{"cardParamMap": connDingParams(c)},
 	}
 	if to.Chat != "" {
@@ -237,14 +233,19 @@ func (d *dingtalk) sendCard(ctx context.Context, to target, c card) (string, str
 	}
 	// Delivery-result fields and variable interpolation in button params need live verification.
 	if err := d.api(ctx, http.MethodPost, "/v1.0/card/instances/createAndDeliver", payload, nil); err != nil {
+		if code, _ := reasonOf(err); code == reasonRejected {
+			if d.updateCard(ctx, key, "", c) == nil {
+				return key, "", nil
+			}
+		}
 		return "", "", err
 	}
-	return ref, "", nil
+	return key, "", nil
 }
 
 func (d *dingtalk) updateCard(ctx context.Context, ref, aux string, c card) error {
 	if strings.HasPrefix(ref, "text:") {
-		return nil
+		return errNotUpdatable
 	}
 	if ref == "" {
 		return failure(reasonRejected, "")

@@ -46,7 +46,7 @@ func currentTerminal(t *testing.T) TerminalConfig {
 	if err != nil {
 		t.Skip(err)
 	}
-	cfg, err := ResolveTerminal(true, u.Username, "/bin/sh", true)
+	cfg, err := ResolveTerminal(true, u.Username, "/bin/sh", true, DefaultTransferOptions())
 	if err != nil {
 		t.Skipf("cannot open terminals here: %v", err)
 	}
@@ -68,7 +68,7 @@ func TestRealShell(t *testing.T) {
 	t.Setenv("PICUS_TEST_LEAK", "leaked")
 	var shellPID, jobPID int
 	termScript(t, cfg, startShell, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeTermOpen, "t1", open(80, 24, 60))
+		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		var out strings.Builder
 		// readUntil collects output (acknowledging it) until it matches re.
@@ -131,7 +131,7 @@ func TestRealShell(t *testing.T) {
 func TestRealShellExit(t *testing.T) {
 	cfg := currentTerminal(t)
 	termScript(t, cfg, startShell, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeTermOpen, "t1", open(80, 24, 60))
+		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("exit 7\n")})
 		for {
@@ -152,7 +152,7 @@ func TestRealShellExit(t *testing.T) {
 func TestRealShellWindow(t *testing.T) {
 	cfg := currentTerminal(t)
 	termScript(t, cfg, startShell, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeTermOpen, "t1", open(80, 24, 60))
+		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("yes\n")})
 		received := 0
@@ -269,7 +269,7 @@ func TestClearInheritableCaps(t *testing.T) {
 // unprivileged with ambient CAP_SETUID, CAP_SETGID and CAP_KILL (as the systemd unit grants them)
 // it also shows the shell does not keep those capabilities and its leftovers are still killed.
 func TestRealShellAsAnotherUser(t *testing.T) {
-	cfg, err := ResolveTerminal(true, "nobody", "/bin/sh", false)
+	cfg, err := ResolveTerminal(true, "nobody", "/bin/sh", false, DefaultTransferOptions())
 	if err != nil {
 		t.Skipf("cannot open terminals as nobody here: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestRealShellAsAnotherUser(t *testing.T) {
 		t.Skip("the test already runs as nobody")
 	}
 	termScript(t, cfg, startShell, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeTermOpen, "t1", open(80, 24, 60))
+		tt.send(edgeproto.TypeTermOpen, "t1", openAs(cfg))
 		tt.expectOpened("t1")
 		var out strings.Builder
 		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("sleep 300 & echo U=$(id -u) G=$(id -g) JOB=$!; grep ^Cap /proc/$$/status; echo E''ND\n")})

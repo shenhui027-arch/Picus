@@ -27,8 +27,20 @@ import "time"
 // bytes of output unacknowledged: once that much is on its way it stops reading the pty until a
 // term.ack arrives, which blocks the program writing to the terminal rather than the tunnel.
 // The Edge queues at most TermInputQueue input frames and closes the stream ("input_overflow") past
-// that. An Edge runs at most TermMaxSessions terminals at once and ends each after MaxSeconds, never
-// more than TermMaxDuration.
+// that.
+//
+// Windows. An approval is a time window, not one shell: within it its requester opens and closes as
+// many terminals as they like, all as the same user. Every term.open (and file.open, see file.go)
+// names its window (Window, chosen by the server: the approval's id) and says how long the window
+// still lasts (RemainingSeconds). The Edge keeps its own clock per window id, in memory, for as long
+// as the id stays in its table (a tunnel that reconnects does not reset it): the first open of a
+// window sets the deadline to now + min(RemainingSeconds, TermMaxWindow); every later open may only
+// bring it closer, never push it out. Ids are the server's: a window that is over and idle may be
+// dropped, and an id the Edge does not know starts afresh. The Edge cannot verify the approval, so
+// this does not hold back a compromised server that changes ids; the owner's scope (the switches,
+// the user, the size limits, TermMaxWindow per id) is the Edge's hard boundary. At the deadline the Edge kills every shell and transfer of the
+// window ("window_expired") and refuses new ones. A window holds at most TermMaxPerWindow shells,
+// an Edge at most TermMaxSessions in all and TermMaxWindows windows it keeps track of.
 //
 // A terminal dies with its tunnel: when the tunnel drops, the Edge kills the shell and everything
 // in its session. There is no reattaching to a running shell.
@@ -44,12 +56,14 @@ const (
 )
 
 const (
-	TermMaxChunk    = 16 << 10
-	TermWindow      = 256 << 10
-	TermInputQueue  = 256
-	TermMaxSessions = 2
-	TermMaxDuration = 2 * time.Hour
-	TermOpenTimeout = 10 * time.Second
+	TermMaxChunk     = 16 << 10
+	TermWindow       = 256 << 10
+	TermInputQueue   = 256
+	TermMaxSessions  = 8 // shells on one Edge, all windows together
+	TermMaxPerWindow = 6 // shells of one window at once
+	TermMaxWindows   = 32
+	TermMaxWindow    = 8 * time.Hour
+	TermOpenTimeout  = 10 * time.Second
 	// Bounds of a window size; anything outside is clamped by the Edge.
 	TermMinCols, TermMaxCols = 20, 500
 	TermMinRows, TermMaxRows = 5, 200
@@ -60,14 +74,15 @@ const (
 const (
 	TermReasonExit          = "exit"           // the shell exited; ExitCode is set
 	TermReasonClosed        = "closed"         // the server asked for it
-	TermReasonMaxDuration   = "max_duration"   // the Edge's own clock ran out
+	TermReasonWindowExpired = "window_expired" // the Edge's own clock for the window ran out
 	TermReasonInputOverflow = "input_overflow" // input arrived faster than the shell read it
 	TermReasonProtocol      = "protocol"       // a frame broke the rules above
 	TermReasonTunnelLost    = "tunnel_lost"    // never on the wire: what the Edge logs
 
 	TermReasonDisabled     = "terminal_disabled"
 	TermReasonUnsupported  = "unsupported_platform"
-	TermReasonTooMany      = "too_many_sessions"
+	TermReasonTooMany      = "too_many_sessions" // the Edge's total, or the windows it keeps track of
+	TermReasonWindowFull   = "window_full"       // TermMaxPerWindow shells of this window run already
 	TermReasonBadRequest   = "invalid_request"
 	TermReasonSpawnFailed  = "spawn_failed"
 	TermReasonScopeChanged = "scope_changed"
@@ -81,12 +96,21 @@ type TerminalScope struct {
 	// Privileged: the user is root, or in a group that amounts to root on the host (docker, lxd,
 	// disk, gid 0 ...). The owner had to say --terminal-allow-root for the Edge to start this way.
 	Privileged bool `json:"privileged,omitempty"`
+	// Upload and Download are separate switches of the owner (--terminal-allow-upload,
+	// --terminal-allow-download), both off by default: a terminal does not imply file transfer.
+	// Browsing directories needs either. The two limits are the Edge's own, in bytes.
+	Upload         bool  `json:"upload,omitempty"`
+	Download       bool  `json:"download,omitempty"`
+	MaxFileBytes   int64 `json:"max_file_bytes,omitempty"`   // one file
+	MaxWindowBytes int64 `json:"max_window_bytes,omitempty"` // all transfers of one window, both directions
 }
 
 type TermOpen struct {
-	Cols       int `json:"cols"`
-	Rows       int `json:"rows"`
-	MaxSeconds int `json:"max_seconds"` // the Edge ends the shell after this long
+	Cols int `json:"cols"`
+	Rows int `json:"rows"`
+	// Window and RemainingSeconds: see "Windows" above. Both are required.
+	Window           string `json:"window"`
+	RemainingSeconds int    `json:"remaining_seconds"`
 	// User and Shell are what the approver saw. The Edge never uses them to start anything: it
 	// compares them with its own configuration and refuses ("scope_changed") when they differ, so
 	// a machine reconfigured between the approval and the opening needs a new approval.

@@ -73,8 +73,12 @@ export interface ActionRequest {
   error_text: string;
   can_decide: boolean;
   can_cancel: boolean;
-  /** A terminal request that is approved and not yet opened: the requester may connect now. */
+  /** A terminal request whose window is active: the requester may open the workspace. */
   can_open: boolean;
+  /** A terminal request once decided: whether its sessions are recorded (the approver's choice). */
+  record?: boolean;
+  /** A decided terminal request: at most this many file transfers in the window; null = unlimited. */
+  max_transfers?: number | null;
 }
 
 export interface ApprovalList {
@@ -149,6 +153,10 @@ function useRequestMutation<Input>(request: (input: Input) => Promise<ActionRequ
 }
 
 export const useCreateRequest = () => useRequestMutation((input: NewRequest) => api<ActionRequest>('/actions/requests', { method: 'POST', body: input }));
-export const useApprove = (id: number) => useRequestMutation((note: string) => api<ActionRequest>(`/approvals/${id}/approve`, { method: 'POST', body: note ? { note } : {} }));
+/** `record` is only sent for a terminal request (the approver decides whether it is recorded). */
+export const useApprove = (id: number) => useRequestMutation((input: { note: string; record?: boolean; max_transfers?: number }) => api<ActionRequest>(`/approvals/${id}/approve`, {
+  method: 'POST',
+  body: { ...(input.note ? { note: input.note } : {}), ...(input.record === undefined ? {} : { record: input.record }), ...(input.max_transfers ? { max_transfers: input.max_transfers } : {}) },
+}));
 export const useReject = (id: number) => useRequestMutation((note: string) => api<ActionRequest>(`/approvals/${id}/reject`, { method: 'POST', body: { note } }));
 export const useCancel = (id: number) => useRequestMutation(() => api<ActionRequest>(`/approvals/${id}/cancel`, { method: 'POST', body: {} }));

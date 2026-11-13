@@ -69,6 +69,8 @@ type Module struct {
 	devs  Devices
 	incs  Incidents
 	log   *slog.Logger
+
+	onTerminal TerminalApprovedHook // set by OnTerminalApproved
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -97,13 +99,14 @@ func refuse(status int, code, message string) *Error {
 }
 
 var (
-	errNotFoundAPI  = refuse(http.StatusNotFound, "not_found", "审批单不存在")
-	errNotPending   = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
-	errExpired      = refuse(http.StatusConflict, "expired", "审批单已过期")
-	errSelfApproval = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求或自己编写的工作流提出的请求")
-	errNoteRequired = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
-	errNoteTooLong  = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
-	errCannotCancel = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
+	errNotFoundAPI         = refuse(http.StatusNotFound, "not_found", "审批单不存在")
+	errNotPending          = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
+	errExpired             = refuse(http.StatusConflict, "expired", "审批单已过期")
+	errSelfApproval        = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求或自己编写的工作流提出的请求")
+	errNoteRequired        = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
+	errNoteTooLong         = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
+	errTerminalConsoleOnly = refuse(http.StatusForbidden, "terminal_console_only", "终端申请只能在控制台审批")
+	errCannotCancel        = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
 )
 
 // Proposal is an action someone wants run. Proposing only files a pending request: nothing runs
@@ -200,7 +203,12 @@ func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve b
 	if !user.Can("operator") {
 		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
 	}
-	return m.decide(ctx, id, user, approve, note)
+	// A terminal window is decided at the console only, where its approver sees what the shell
+	// would be and chooses the recording and the transfer limit.
+	if req, err := getRequest(ctx, m.pool, id, false); err == nil && req.Action == ActionTerminal {
+		return Request{}, errTerminalConsoleOnly
+	}
+	return m.decide(ctx, id, user, approve, note, nil)
 }
 
 // Catalog is the fixed list of actions that can be proposed.
@@ -361,9 +369,13 @@ func isOwn(r Request, user auth.User) bool {
 }
 
 // decide approves or rejects a pending request for user. Approving queues its execution in the
-// same transaction. A request found past its time is marked expired (and that committed) before
-// the refusal.
-func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Request, error) {
+// same transaction, or for a terminal starts its window. choice is what the approver chose for a
+// terminal window (nil = the defaults); other actions ignore it. A request found past its time is
+// marked expired (and that committed) before the refusal.
+func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string, choice *TerminalChoice) (Request, error) {
+	if choice == nil {
+		choice = &TerminalChoice{}
+	}
 	note = strings.TrimSpace(note)
 	if !approve && note == "" {
 		return Request{}, errNoteRequired
@@ -407,18 +419,37 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		if approve {
 			status, auditAction = StatusApproved, "action.approve"
 		}
-		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note); err != nil {
+		// An approved terminal is a window of its own length; anything else must start soon.
+		window := executeWindow
+		terminal := req.Action == ActionTerminal
+		var terms *TerminalTerms
+		if terminal && approve {
+			window = time.Duration(TerminalMinutes(req)) * time.Minute
+			if terms, refusal = choice.terms(req); refusal != nil {
+				return nil
+			}
+		}
+		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note, window, terms); err != nil {
 			return err
 		}
-		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id),
-			auditDetail(req, map[string]any{"requested_by": req.RequestedBy})); err != nil {
+		extra := map[string]any{"requested_by": req.RequestedBy}
+		if terms != nil {
+			extra["record"], extra["max_transfers"] = terms.Record, terms.MaxTransfers
+		}
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id), auditDetail(req, extra)); err != nil {
 			return err
 		}
-		// An approved terminal is not run by the platform: its requester opens it (ClaimTerminal).
-		if approve && req.Action != ActionTerminal {
-			return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
+		switch {
+		case !approve:
+			return nil
+		case terminal:
+			// The platform does not run a terminal: the window starts now, kept by package terminal.
+			if m.onTerminal == nil {
+				return errors.New("no terminal module to keep the window")
+			}
+			return m.onTerminal(ctx, tx, req, *terms)
 		}
-		return nil
+		return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
 	})
 	if err != nil {
 		return Request{}, err
@@ -438,7 +469,8 @@ func mayCancel(r Request, user auth.User) bool {
 
 // cancel withdraws a request that has not started: pending, or approved and not yet claimed by the
 // worker. The worker claims under the same row lock and only from approved, so a request withdrawn
-// here is never sent to the Edge.
+// here is never sent to the Edge. An approved terminal is an open window: it is ended through
+// package terminal, which also ends its sessions.
 func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request, error) {
 	var req Request
 	var refusal *Error
@@ -456,7 +488,7 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 		}
 		req, err = scanRequest(tx.QueryRow(ctx,
 			`UPDATE action_requests SET status = 'cancelled' WHERE id = $1 AND status IN ('pending', 'approved')
-			 RETURNING `+selectColumns(true), id))
+			 AND NOT (action = $2 AND status = 'approved') RETURNING `+selectColumns(true), id, ActionTerminal))
 		if errors.Is(err, errNotFound) {
 			refusal = errNotPending
 			return nil
@@ -489,7 +521,8 @@ func collectEnded(rows pgx.Rows) ([]Request, error) {
 
 // WithdrawRequestsOf cancels the pending requests of an account that is being disabled: what that
 // person asked for no longer has anyone standing behind it. Requests already approved are left to
-// run (a second person decided them) and requests already decided keep their record. It runs
+// run (a second person decided them) and requests already decided keep their record; an open
+// terminal window of the account is ended by package terminal, which watches its owners. It runs
 // inside the transaction that disables the account; register it with auth.Service.OnUserDisabled.
 func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx,
@@ -554,7 +587,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 				return err
 			}
 		}
-		return expireUnopenedTerminals(ctx, tx)
+		return finishElapsedTerminals(ctx, tx)
 	})
 }
 
@@ -563,7 +596,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 func forUser(r Request, user auth.User, now time.Time) Request {
 	pending := r.Status == StatusPending && r.ExpiresAt.After(now)
 	r.CanDecide = pending && user.Can("operator") && !isOwn(r, user)
-	notStarted := r.Status == StatusPending || r.Status == StatusApproved
+	notStarted := r.Status == StatusPending || (r.Status == StatusApproved && r.Action != ActionTerminal)
 	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
 	r.CanOpen = r.Action == ActionTerminal && r.Status == StatusApproved && r.ExecuteBy != nil && r.ExecuteBy.After(now) &&
 		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID

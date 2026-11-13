@@ -26,7 +26,7 @@ func startOpen(t *testing.T, e *env, ctx context.Context, d enrolled, conn *webs
 	t.Helper()
 	out := make(chan openResult, 1)
 	go func() {
-		s, o, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{Cols: 100, Rows: 30, MaxSeconds: 600})
+		s, o, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{Cols: 100, Rows: 30, Window: "7", RemainingSeconds: 600})
 		out <- openResult{s, o, err}
 	}()
 	frame := readEnvelope(t, conn)
@@ -34,7 +34,7 @@ func startOpen(t *testing.T, e *env, ctx context.Context, d enrolled, conn *webs
 		t.Fatalf("frame = %s %s", frame.Type, frame.ID)
 	}
 	var open edgeproto.TermOpen
-	if err := json.Unmarshal(frame.Payload, &open); err != nil || open != (edgeproto.TermOpen{Cols: 100, Rows: 30, MaxSeconds: 600}) {
+	if err := json.Unmarshal(frame.Payload, &open); err != nil || open != (edgeproto.TermOpen{Cols: 100, Rows: 30, Window: "7", RemainingSeconds: 600}) {
 		t.Fatalf("term.open payload %s: %v", frame.Payload, err)
 	}
 	return frame, out
@@ -101,7 +101,7 @@ func TestOpenTerminal(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	if _, _, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{Cols: 80, Rows: 24, MaxSeconds: 60}); !errors.Is(err, devices.ErrNotConnected) {
+	if _, _, err := e.mod.OpenTerminal(ctx, d.ID, edgeproto.TermOpen{Cols: 80, Rows: 24, Window: "7", RemainingSeconds: 60}); !errors.Is(err, devices.ErrNotConnected) {
 		t.Fatalf("no tunnel: %v, want ErrNotConnected", err)
 	}
 	conn := e.bringOnline(d, "1.0.0")

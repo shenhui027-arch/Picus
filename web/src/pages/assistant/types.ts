@@ -40,6 +40,8 @@ export interface Conversation {
   id: number;
   title: string;
   model_id: number | null;
+  /** 'viewer' for a conversation born in an IM group chat: answers stay read-only here too. */
+  role_cap: '' | 'viewer';
   updated_at: string;
   created_at: string;
 }

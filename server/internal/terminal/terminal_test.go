@@ -1,8 +1,11 @@
 package terminal
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,7 +36,10 @@ import (
 	"picus/internal/store"
 )
 
-var testPool *pgxpool.Pool
+var (
+	testPool *pgxpool.Pool
+	testBase string // the server's URL, without a database
+)
 
 func TestMain(m *testing.M) {
 	os.Exit(run(m))
@@ -42,33 +48,41 @@ func TestMain(m *testing.M) {
 // run gives this package its own database so packages can test in parallel.
 func run(m *testing.M) int {
 	flushEvery, checkEvery = 50*time.Millisecond, 50*time.Millisecond
-	base := os.Getenv("PICUS_TEST_DATABASE_URL")
-	if base == "" {
+	testBase = os.Getenv("PICUS_TEST_DATABASE_URL")
+	if testBase == "" {
 		return m.Run() // tests skip themselves
 	}
 	ctx := context.Background()
-	admin, err := pgxpool.New(ctx, base)
+	dbURL, err := freshDatabase(ctx, "picus_test_terminal")
 	if err != nil {
 		panic(err)
 	}
-	defer admin.Close()
-	const name = "picus_test_terminal"
-	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
-		if _, err := admin.Exec(ctx, statement); err != nil {
-			panic(err)
-		}
-	}
-	parsed, err := url.Parse(base)
-	if err != nil {
-		panic(err)
-	}
-	parsed.Path = "/" + name
-	testPool, err = store.Open(ctx, parsed.String())
+	testPool, err = store.Open(ctx, dbURL)
 	if err != nil {
 		panic(err)
 	}
 	defer testPool.Close()
 	return m.Run()
+}
+
+// freshDatabase creates an empty database and returns its URL.
+func freshDatabase(ctx context.Context, name string) (string, error) {
+	admin, err := pgxpool.New(ctx, testBase)
+	if err != nil {
+		return "", err
+	}
+	defer admin.Close()
+	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			return "", err
+		}
+	}
+	parsed, err := url.Parse(testBase)
+	if err != nil {
+		return "", err
+	}
+	parsed.Path = "/" + name
+	return parsed.String(), nil
 }
 
 // memStream is a terminal in memory: tests feed its output and read what was typed into it.
@@ -154,59 +168,258 @@ func (s *memStream) isClosed() bool {
 	}
 }
 
-// fakeDevices has one device, 3.
+// memFile is a file stream in memory. A download sends content in chunks and ends "done" with
+// the content's size and SHA-256 (or a wrong one); with hold it stops after the first chunk until
+// it is closed. An upload keeps what it is sent; with hold it takes nothing.
+type memFile struct {
+	open   edgeproto.FileOpen
+	closed chan struct{}
+	once   sync.Once
+
+	mu      sync.Mutex
+	chunks  [][]byte
+	sent    int
+	total   int64
+	sum     string
+	hold    bool
+	written bytes.Buffer
+	// finishGate, when set, holds Finish (signalling finishing) until it is closed or ctx ends.
+	finishGate chan struct{}
+	finishing  chan struct{}
+}
+
+func (f *memFile) Read(ctx context.Context) ([]byte, error) {
+	for {
+		f.mu.Lock()
+		switch {
+		case f.isClosed():
+			f.mu.Unlock()
+			return nil, &devices.FileClosed{Reason: edgeproto.FileReasonCancelled}
+		case len(f.chunks) > 0 && (!f.hold || f.sent == 0):
+			data := f.chunks[0]
+			f.chunks = f.chunks[1:]
+			f.sent++
+			f.mu.Unlock()
+			return data, nil
+		case len(f.chunks) == 0 && !f.hold:
+			f.mu.Unlock()
+			return nil, &devices.FileClosed{Reason: edgeproto.FileReasonDone, Bytes: f.total, SHA256: f.sum}
+		}
+		f.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-f.closed:
+		}
+	}
+}
+
+// Ack fails like the real stream does once the Edge has sent everything and closed: the bytes already
+// queued are still to be read, so an acknowledgement that finds the stream over must not end a transfer.
+func (f *memFile) Ack(context.Context, int) error {
+	return &devices.FileClosed{Reason: edgeproto.FileReasonDone}
+}
+
+func (f *memFile) Write(ctx context.Context, data []byte) error {
+	f.mu.Lock()
+	hold := f.hold
+	f.mu.Unlock()
+	if hold {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-f.closed:
+			return &devices.FileClosed{Reason: edgeproto.FileReasonCancelled}
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.written.Write(data)
+	return nil
+}
+
+func (f *memFile) Finish(ctx context.Context) (devices.FileClosed, error) {
+	if f.finishGate != nil { // the Edge takes its time to put the file in place
+		select {
+		case f.finishing <- struct{}{}:
+		default:
+		}
+		select {
+		case <-f.finishGate:
+		case <-ctx.Done():
+			return devices.FileClosed{}, ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sum := sha256.Sum256(f.written.Bytes())
+	digest := hex.EncodeToString(sum[:])
+	if f.sum != "" {
+		digest = f.sum
+	}
+	return devices.FileClosed{Reason: edgeproto.FileReasonDone, Bytes: int64(f.written.Len()), SHA256: digest}, nil
+}
+
+func (f *memFile) Close() { f.once.Do(func() { close(f.closed) }) }
+
+func (f *memFile) isClosed() bool {
+	select {
+	case <-f.closed:
+		return true
+	default:
+		return false
+	}
+}
+
+func (f *memFile) received() []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return bytes.Clone(f.written.Bytes())
+}
+
+// fakeDevices has one device, 3, unless it was removed.
 type fakeDevices struct {
 	mu      sync.Mutex
 	scope   *edgeproto.TerminalScope
 	online  bool
+	removed bool
 	openErr error
 	streams []*memStream
+	opens   []edgeproto.TermOpen
+	// calls counts every OpenTerminal; with gate set each waits for it (or, unless ignoreCtx, for
+	// its context) before answering.
+	calls     int
+	gate      chan struct{}
+	ignoreCtx bool
+
+	fileErr error
+	content []byte // what a download sends
+	badSum  bool   // the Edge reports a SHA-256 of other bytes
+	hold    bool
+	listing []edgeproto.FileEntry
+	files   []*memFile
+
+	finishGate chan struct{}
+	finishing  chan struct{}
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removed {
+		return nil, nil
+	}
 	status := "offline"
 	if f.online {
 		status = "online"
 	}
-	return []devices.Device{{ID: 3, Name: "edge-demo-01", Status: status, Facts: edgeproto.HostFacts{Terminal: f.scope}}}, nil
+	var scope *edgeproto.TerminalScope
+	if f.scope != nil {
+		copied := *f.scope
+		scope = &copied
+	}
+	return []devices.Device{{ID: 3, Name: "edge-demo-01", Status: status, Facts: edgeproto.HostFacts{Terminal: scope}}}, nil
 }
 
-func (f *fakeDevices) setOnline(v bool) {
+func (f *fakeDevices) set(change func(f *fakeDevices)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.online = v
+	change(f)
 }
 
+func (f *fakeDevices) setOnline(v bool) { f.set(func(f *fakeDevices) { f.online = v }) }
 func (f *fakeDevices) setScope(v *edgeproto.TerminalScope) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.scope = v
+	f.set(func(f *fakeDevices) { f.scope = v })
 }
-
-func (f *fakeDevices) setOpenErr(err error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.openErr = err
-}
+func (f *fakeDevices) setOpenErr(err error) { f.set(func(f *fakeDevices) { f.openErr = err }) }
 
 func (f *fakeDevices) Call(context.Context, int64, string, any) (json.RawMessage, error) {
 	return nil, errors.New("unexpected call")
 }
 
-func (f *fakeDevices) OpenTerminal(_ context.Context, deviceID int64, open edgeproto.TermOpen) (devices.TerminalStream, edgeproto.TermOpened, error) {
+func (f *fakeDevices) OpenTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (devices.TerminalStream, edgeproto.TermOpened, error) {
+	f.mu.Lock()
+	f.calls++
+	gate, ignoreCtx := f.gate, f.ignoreCtx
+	f.mu.Unlock()
+	if gate != nil { // the Edge takes its time
+		if ignoreCtx {
+			<-gate
+		} else {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, edgeproto.TermOpened{}, ctx.Err()
+			}
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.openErr != nil {
 		return nil, edgeproto.TermOpened{}, f.openErr
 	}
-	if deviceID != 3 || open.MaxSeconds != 300 || open.Cols != 100 || open.Rows != 30 || open.User != "ops" || open.Shell != "/bin/bash" {
+	if deviceID != 3 || open.Window == "" || open.RemainingSeconds <= 0 || open.Cols != 100 || open.Rows != 30 || open.User != "ops" || open.Shell != "/bin/bash" {
 		return nil, edgeproto.TermOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
 	s := newMemStream()
 	f.streams = append(f.streams, s)
+	f.opens = append(f.opens, open)
 	return s, edgeproto.TermOpened{User: "ops", Shell: "/bin/bash"}, nil
+}
+
+func (f *fakeDevices) OpenFile(_ context.Context, deviceID int64, open edgeproto.FileOpen) (devices.FileStream, edgeproto.FileOpened, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fileErr != nil {
+		return nil, edgeproto.FileOpened{}, f.fileErr
+	}
+	if deviceID != 3 || open.Window == "" || open.RemainingSeconds <= 0 || open.User != "ops" || open.Shell != "/bin/bash" {
+		return nil, edgeproto.FileOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
+	}
+	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing}
+	opened := edgeproto.FileOpened{Path: open.Path}
+	switch open.Op {
+	case edgeproto.FileOpDownload:
+		for rest := f.content; len(rest) > 0; {
+			n := min(len(rest), edgeproto.FileMaxChunk)
+			file.chunks, rest = append(file.chunks, rest[:n]), rest[n:]
+		}
+		sum := sha256.Sum256(f.content)
+		if f.badSum {
+			sum = sha256.Sum256([]byte("other"))
+		}
+		file.total, file.sum, opened.Size = int64(len(f.content)), hex.EncodeToString(sum[:]), int64(len(f.content))
+	case edgeproto.FileOpUpload:
+		if f.badSum {
+			file.sum = strings.Repeat("0", 64)
+		}
+	case edgeproto.FileOpList:
+		var lines []byte
+		for _, entry := range f.listing {
+			line, _ := json.Marshal(entry)
+			lines = append(append(lines, line...), '\n')
+		}
+		file.chunks = [][]byte{lines}
+		if open.Path == "" {
+			opened.Path = "/home/ops"
+		}
+	}
+	f.files = append(f.files, file)
+	return file, opened, nil
+}
+
+func (f *fakeDevices) lastFile(t *testing.T) *memFile {
+	t.Helper()
+	var file *memFile
+	eventually(t, func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if len(f.files) > 0 {
+			file = f.files[len(f.files)-1]
+		}
+		return file != nil
+	})
+	return file
 }
 
 // running counts the shells that were opened and not closed.
@@ -244,11 +457,23 @@ func (noIncidents) Incident(context.Context, int64) (incidents.Incident, error) 
 }
 
 type env struct {
-	t    *testing.T
-	m    *Module
-	devs *fakeDevices
-	srv  *httptest.Server
+	t       *testing.T
+	m       *Module
+	devs    *fakeDevices
+	srv     *httptest.Server
+	cookies map[string]string // by username
 }
+
+// withoutWatcher keeps the module of the next newEnv from voiding windows on its own, for tests
+// that change the device while they look at something else.
+func withoutWatcher(t *testing.T) {
+	saved := checkEvery
+	checkEvery = time.Hour
+	t.Cleanup(func() { checkEvery = saved })
+}
+
+var fullScope = edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Upload: true, Download: true,
+	MaxFileBytes: 1 << 20, MaxWindowBytes: 4 << 20}
 
 func newEnv(t *testing.T, opts Options) *env {
 	t.Helper()
@@ -256,11 +481,12 @@ func newEnv(t *testing.T, opts Options) *env {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
 	if _, err := testPool.Exec(context.Background(),
-		`TRUNCATE terminal_sessions, action_requests, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
+		`TRUNCATE terminal_sessions, terminal_windows, terminal_transfers, action_requests, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	devs := &fakeDevices{online: true, scope: &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"}}
+	scope := fullScope
+	devs := &fakeDevices{online: true, scope: &scope}
 	queue := jobs.New(testPool, log)
 	acts := actions.New(testPool, queue, devs, noIncidents{}, log)
 	authService := auth.NewService(testPool)
@@ -272,7 +498,7 @@ func newEnv(t *testing.T, opts Options) *env {
 		defer cancel()
 		m.Stop(ctx)
 	})
-	return &env{t: t, m: m, devs: devs, srv: srv}
+	return &env{t: t, m: m, devs: devs, srv: srv, cookies: map[string]string{}}
 }
 
 func eventually(t *testing.T, ok func() bool) {
@@ -302,23 +528,39 @@ func (e *env) login(username, role string) string {
 	if status != http.StatusOK {
 		e.t.Fatalf("login %s: %d", username, status)
 	}
-	return header.Get("Set-Cookie")
+	e.cookies[username] = header.Get("Set-Cookie")
+	return e.cookies[username]
 }
 
-func (e *env) do(method, path, body, cookie string) (int, map[string]any, http.Header) {
+// send makes a request as a page of this server would, with extra headers on top.
+func (e *env) send(method, path string, body io.Reader, cookie string, header map[string]string) *http.Response {
 	e.t.Helper()
-	req, err := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
+	req, err := http.NewRequest(method, e.srv.URL+path, body)
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", e.srv.URL)
 	if cookie != "" {
 		req.Header.Set("Cookie", cookie)
+	}
+	for k, v := range header {
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	return resp
+}
+
+func (e *env) do(method, path, body, cookie string) (int, map[string]any, http.Header) {
+	e.t.Helper()
+	resp := e.send(method, path, strings.NewReader(body), cookie, nil)
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
 	var out map[string]any
@@ -338,30 +580,43 @@ func (e *env) expect(status int, method, path, body, cookie string) map[string]a
 // approved files a terminal request as requester and has approver approve it; it returns its id.
 func (e *env) approved(requester, approver string) int64 {
 	e.t.Helper()
-	id := e.requested(requester)
+	id := e.requested(requester, `"upload":true,"download":true`)
 	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, approver)
 	return id
 }
 
-func (e *env) requested(requester string) int64 {
+// requested files a terminal request of 30 minutes; extra are more fields of the body.
+func (e *env) requested(requester, extra string) int64 {
 	e.t.Helper()
-	created := e.expect(http.StatusCreated, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"排查磁盘","minutes":5}`, requester)
+	body := `{"device_id":3,"reason":"排查磁盘","minutes":30}`
+	if extra != "" {
+		body = strings.TrimSuffix(body, "}") + "," + extra + "}"
+	}
+	created := e.expect(http.StatusCreated, "POST", "/api/v1/terminal/requests", body, requester)
 	if created["action"] != "terminal.open" || created["status"] != "pending" {
 		e.t.Fatalf("request %v", created)
 	}
 	return int64(created["id"].(float64))
 }
 
-func (e *env) requestStatus(id int64) string {
+func (e *env) requestStatus(id int64) (status, code string) {
 	e.t.Helper()
-	var status string
-	if err := testPool.QueryRow(context.Background(), `SELECT status FROM action_requests WHERE id = $1`, id).Scan(&status); err != nil {
+	if err := testPool.QueryRow(context.Background(), `SELECT status, error_code FROM action_requests WHERE id = $1`, id).Scan(&status, &code); err != nil {
 		e.t.Fatal(err)
 	}
-	return status
+	return status, code
 }
 
-// dial opens the terminal WebSocket of a request, as a page of this server unless origin says otherwise.
+func (e *env) window(id int64) Window {
+	e.t.Helper()
+	w, err := getWindow(context.Background(), testPool, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return w
+}
+
+// dial opens a terminal WebSocket of a window, as a page of this server unless origin says otherwise.
 func (e *env) dial(cookie string, id int64, origin string) (*websocket.Conn, *http.Response, error) {
 	header := http.Header{"Cookie": {cookie}}
 	if origin != "" {
@@ -369,7 +624,7 @@ func (e *env) dial(cookie string, id int64, origin string) (*websocket.Conn, *ht
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+fmt.Sprintf("/api/v1/terminal/requests/%d/connect?cols=100&rows=30", id),
+	return websocket.Dial(ctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+fmt.Sprintf("/api/v1/terminal/windows/%d/connect?cols=100&rows=30", id),
 		&websocket.DialOptions{HTTPHeader: header})
 }
 
@@ -381,6 +636,17 @@ func (e *env) connect(cookie string, id int64) *websocket.Conn {
 	}
 	e.t.Cleanup(func() { _ = conn.CloseNow() })
 	return conn
+}
+
+// open connects and waits for the shell; it returns the connection and the session id.
+func (e *env) open(cookie string, id int64) (*websocket.Conn, int64) {
+	e.t.Helper()
+	conn := e.connect(cookie, id)
+	ready := readText(e.t, conn)
+	if ready["type"] != "ready" {
+		e.t.Fatalf("want ready, got %v", ready)
+	}
+	return conn, int64(ready["session_id"].(float64))
 }
 
 func readFrame(t *testing.T, conn *websocket.Conn) (websocket.MessageType, []byte) {
@@ -437,11 +703,11 @@ func drain(conn *websocket.Conn) {
 	}
 }
 
-func (e *env) expectRefused(cookie string, id int64, reason string) {
+func (e *env) expectRefused(cookie string, id int64, reason, detail string) {
 	e.t.Helper()
 	conn := e.connect(cookie, id)
-	if end := expectEnd(e.t, conn); end["reason"] != reason {
-		e.t.Fatalf("want %s, got %v", reason, end)
+	if end := expectEnd(e.t, conn); end["reason"] != reason || end["detail"] != detail {
+		e.t.Fatalf("want %s/%s, got %v", reason, detail, end)
 	}
 }
 
@@ -467,6 +733,15 @@ func (e *env) waitEnded(id int64) Session {
 	e.t.Helper()
 	eventually(e.t, func() bool { return e.session(id).Status == statusEnded })
 	return e.session(id)
+}
+
+func (e *env) count(sql string, args ...any) int {
+	e.t.Helper()
+	var n int
+	if err := testPool.QueryRow(context.Background(), sql, args...).Scan(&n); err != nil {
+		e.t.Fatal(err)
+	}
+	return n
 }
 
 type auditRow struct {
@@ -532,20 +807,16 @@ func shownOutput(t *testing.T, lines []string) string {
 	return out.String()
 }
 
-// ranSession opens a session as requester, has the shell print output and the browser disconnect,
-// and returns the ended session.
-func (e *env) ranSession(requester, approver, output string) Session {
+// ranSession runs one session in window id: the shell prints output and the browser disconnects.
+func (e *env) ranSession(cookie string, id int64, output string) Session {
 	e.t.Helper()
-	id := e.approved(requester, approver)
-	conn := e.connect(requester, id)
-	ready := readText(e.t, conn)
-	stream := e.devs.stream(e.t)
-	stream.feed(output)
+	conn, sessionID := e.open(cookie, id)
+	e.devs.stream(e.t).feed(output)
 	if typ, data := readFrame(e.t, conn); typ != websocket.MessageBinary || string(data) != output {
 		e.t.Fatalf("output frame %v %q", typ, data)
 	}
 	_ = conn.Close(websocket.StatusNormalClosure, "")
-	return e.waitEnded(int64(ready["session_id"].(float64)))
+	return e.waitEnded(sessionID)
 }
 
 func TestRequestRefusals(t *testing.T) {
@@ -564,7 +835,12 @@ func TestRequestRefusals(t *testing.T) {
 		{"viewer", viewer, ok, "auth.forbidden", on, http.StatusForbidden},
 		{"unknown device", alice, `{"device_id":99,"reason":"x"}`, "terminal.device_not_found", on, http.StatusBadRequest},
 		{"blank reason", alice, `{"device_id":3,"reason":" "}`, "actions.reason_required", on, http.StatusBadRequest},
-		{"too long", alice, `{"device_id":3,"reason":"x","minutes":500}`, "actions.invalid_params", on, http.StatusBadRequest},
+		{"a length not offered", alice, `{"device_id":3,"reason":"x","minutes":45}`, "actions.invalid_params", on, http.StatusBadRequest},
+		{"too long", alice, `{"device_id":3,"reason":"x","minutes":960}`, "actions.invalid_params", on, http.StatusBadRequest},
+		{"upload not allowed", alice, `{"device_id":3,"reason":"x","upload":true}`, "terminal.transfer_not_enabled", on, http.StatusBadRequest},
+		{"download not allowed", alice, `{"device_id":3,"reason":"x","download":true}`, "terminal.transfer_not_enabled", on, http.StatusBadRequest},
+		// The recording is the approver's choice; the request has no say in it.
+		{"asks not to be recorded", alice, `{"device_id":3,"reason":"x","record":false}`, "request.invalid_json", on, http.StatusBadRequest},
 		{"closed by its owner", alice, ok, "terminal.not_enabled_on_device", &edgeproto.TerminalScope{}, http.StatusBadRequest},
 		{"an Edge without terminals", alice, ok, "terminal.not_enabled_on_device", nil, http.StatusBadRequest},
 	} {
@@ -573,78 +849,100 @@ func TestRequestRefusals(t *testing.T) {
 			t.Fatalf("%s: %v", c.name, got)
 		}
 	}
+	// Another site cannot file one with the user's cookie.
+	resp := e.send("POST", "/api/v1/terminal/requests", strings.NewReader(ok), alice, map[string]string{"Origin": "http://evil.example"})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site request: %d", resp.StatusCode)
+	}
 
-	// The request records who the shell would be, for the approver to see and for the opening to check.
-	e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Privileged: true})
-	id := e.requested(alice)
+	// The request records who the shell would be, for the approver to see and for the window to check.
+	e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Privileged: true, Download: true})
+	id := e.requested(alice, `"download":true`)
 	var params map[string]string
 	if err := testPool.QueryRow(context.Background(), `SELECT params FROM action_requests WHERE id = $1`, id).Scan(&params); err != nil ||
-		params["user"] != "ops" || params["shell"] != "/bin/bash" || params["privileged"] != "true" || params["minutes"] != "5" {
+		params["user"] != "ops" || params["shell"] != "/bin/bash" || params["privileged"] != "true" || params["minutes"] != "30" ||
+		params["download"] != "true" || params["upload"] != "" {
 		t.Fatalf("params %v %v", params, err)
 	}
 	// The same gate as any request, and no execution job: the platform does not run a terminal.
 	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, alice); got["code"] != "actions.self_approval" {
 		t.Fatalf("%v", got)
 	}
+	if e.count(`SELECT count(*) FROM terminal_windows`) != 0 {
+		t.Fatal("a window before the approval")
+	}
 	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, bob)
-	var jobCount int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE kind = 'action_execute'`).Scan(&jobCount); err != nil || jobCount != 0 {
-		t.Fatalf("execute jobs %d %v", jobCount, err)
+	if n := e.count(`SELECT count(*) FROM jobs WHERE kind = 'action_execute'`); n != 0 {
+		t.Fatalf("execute jobs %d", n)
 	}
 }
 
-func TestConnectRefusalsDoNotSpendTheApproval(t *testing.T) {
+func TestApprovalStartsTheWindow(t *testing.T) {
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	carol := e.login("carol", "operator")
+	root := e.login("root", "admin")
+	before := time.Now()
 	id := e.approved(alice, bob)
-	on := &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"}
-	fill := func(n int) { // n active sessions on the device
-		for range n {
-			if _, err := testPool.Exec(context.Background(), `INSERT INTO terminal_sessions (request_id, device_id, username, user_id, cols, rows, max_seconds, status)
-				VALUES ((SELECT coalesce(max(request_id), 1000) + 1 FROM terminal_sessions), 3, 'x', 0, 80, 24, 60, 'active')`); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
 
-	traced := 0
-	for _, c := range []struct {
-		name, cookie, want string
-		setup              func()
-		trace              bool // the requester tried: it is left in the audit log
-	}{
-		{"another operator", carol, "terminal_not_requester", func() {}, false},
-		{"the approver", bob, "terminal_not_requester", func() {}, false},
-		{"device offline", alice, "device_offline", func() { e.devs.setOnline(false) }, true},
-		{"closed by its owner", alice, "not_enabled_on_device", func() { e.devs.setScope(&edgeproto.TerminalScope{}) }, true},
-		{"another login user", alice, "scope_changed", func() { e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "root", Shell: "/bin/bash"}) }, true},
-		{"another shell", alice, "scope_changed", func() { e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/zsh"}) }, true},
-		{"became privileged", alice, "scope_changed", func() {
-			e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Privileged: true})
-		}, true},
-		{"too many sessions", alice, "too_many_sessions", func() { fill(edgeproto.TermMaxSessions) }, true},
-	} {
-		e.devs.setOnline(true)
-		e.devs.setScope(on)
-		c.setup()
-		e.expectRefused(c.cookie, id, c.want)
-		if c.trace {
-			traced++
+	w := e.window(id)
+	if !w.active() || w.UserID != e.userID("alice") || w.ApprovedBy != "bob" || w.LoginUser != "ops" || !w.Upload || !w.Download || !w.Recorded {
+		t.Fatalf("window %+v", w)
+	}
+	if length := w.ExpiresAt.Sub(w.StartsAt); length != 30*time.Minute || w.StartsAt.Before(before.Add(-time.Second)) {
+		t.Fatalf("window from %v for %v", w.StartsAt, length)
+	}
+	path := fmt.Sprintf("/api/v1/terminal/windows/%d", id)
+	got := e.expect(http.StatusOK, "GET", path, ``, alice)
+	if got["status"] != "active" || got["can_use"] != true || got["can_end"] != true || got["max_file_bytes"] != float64(1<<20) ||
+		got["recorded"] != true || got["sessions"] == nil || got["transfers"] == nil {
+		t.Fatalf("requester's view %v", got)
+	}
+	if got := e.expect(http.StatusOK, "GET", path, ``, bob); got["can_use"] != false || got["can_end"] != false {
+		t.Fatalf("approver's view %v", got)
+	}
+	if got := e.expect(http.StatusOK, "GET", path, ``, root); got["can_use"] != false || got["can_end"] != true {
+		t.Fatalf("administrator's view %v", got)
+	}
+	for who, total := range map[string]float64{alice: 1, bob: 1, root: 1, carol: 0} {
+		if list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/windows?status=active", ``, who); list["total"] != total {
+			t.Fatalf("list %v", list)
 		}
 	}
-	if _, err := testPool.Exec(context.Background(), `DELETE FROM terminal_sessions`); err != nil {
-		t.Fatal(err)
+	if list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/windows?status=ended", ``, alice); list["total"] != float64(0) {
+		t.Fatalf("ended %v", list)
 	}
-	e.devs.setOnline(true)
-	e.devs.setScope(on)
-	if got := len(e.audit("terminal.open_failed")); got != traced {
-		t.Fatalf("%d refusals traced, want %d", got, traced)
+	e.expect(http.StatusBadRequest, "GET", "/api/v1/terminal/windows?status=other", ``, alice)
+
+	// Whoever has nothing to do with it cannot tell it exists.
+	for _, p := range []string{"", "/files", "/download?path=/etc/hosts"} {
+		if got := e.expect(http.StatusNotFound, "GET", path+p, ``, carol); got["code"] != "terminal.not_found" {
+			t.Fatalf("%s: %v", p, got)
+		}
 	}
-	if rows := e.audit("terminal.open_failed"); rows[0].actor != "alice" || rows[0].target != fmt.Sprintf("action_request:%d", id) || rows[0].detail["reason"] != "device_offline" {
-		t.Fatalf("trace %+v", rows[0])
+	e.expect(http.StatusNotFound, "POST", path+"/upload?path=/tmp/x", ``, carol)
+	e.expect(http.StatusNotFound, "POST", path+"/end", ``, carol)
+	e.expect(http.StatusNotFound, "GET", "/api/v1/terminal/windows/999", ``, root)
+	e.expectRefused(carol, id, "not_found", "")
+	e.expectRefused(carol, 999, "not_found", "")
+	// Nobody but the requester uses it, not the approver nor an administrator.
+	e.expectRefused(bob, id, "terminal_not_requester", "")
+	e.expectRefused(root, id, "terminal_not_requester", "")
+	if got := e.expect(http.StatusForbidden, "POST", path+"/end", ``, bob); got["code"] != "terminal.cannot_end" {
+		t.Fatalf("approver ends: %v", got)
 	}
+	// The sessions list is gone: sessions are read through their window.
+	e.expect(http.StatusNotFound, "GET", "/api/v1/terminal/sessions", ``, root)
+}
+
+func TestConnectRefusals(t *testing.T) {
+	withoutWatcher(t) // the refusals themselves are under test
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
 
 	// A page of another site, or none at all, cannot upgrade.
 	for name, origin := range map[string]string{"cross origin": "http://evil.example", "no origin": "", "null origin": "null"} {
@@ -658,16 +956,74 @@ func TestConnectRefusalsDoNotSpendTheApproval(t *testing.T) {
 			t.Fatalf("%s: %v", name, body)
 		}
 	}
-	// Nothing was spent, and a request nobody approved cannot be opened.
-	if status := e.requestStatus(id); status != "approved" {
-		t.Fatalf("status %s", status)
+
+	// Refusals of the device or the Edge leave the window as it was, and are traced.
+	failures := []struct {
+		setup          func()
+		reason, detail string
+	}{
+		{func() { e.devs.setOnline(false) }, "device_offline", ""},
+		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonDisabled}) }, "edge_refused", "terminal_disabled"},
+		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonSpawnFailed}) }, "edge_refused", "spawn_failed"},
+		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonWindowFull}) }, "window_full", ""},
+		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonTooMany}) }, "too_many_sessions", ""},
+		{func() { e.devs.setOpenErr(devices.ErrNotConnected) }, "device_offline", ""},
 	}
-	e.expectRefused(alice, e.requested(alice), "terminal_not_approved")
-	// Past its window it is refused too, and traced.
-	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET execute_by = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
-		t.Fatal(err)
+	for _, c := range failures {
+		e.devs.setOnline(true)
+		e.devs.setOpenErr(nil)
+		c.setup()
+		e.expectRefused(alice, id, c.reason, c.detail)
 	}
-	e.expectRefused(alice, id, "expired")
+	e.devs.setOnline(true)
+	e.devs.setOpenErr(nil)
+	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
+		t.Fatalf("after refusals: request %s, window %+v", status, e.window(id))
+	}
+	// Each attempt that reached the Edge had its row; a refusal ended it and freed the place.
+	sessions, _ := windowSessions(context.Background(), testPool, id)
+	if len(sessions) != len(failures)-1 {
+		t.Fatalf("%d rows", len(sessions))
+	}
+	for i, s := range sessions {
+		if s.Status != statusEnded || s.EndReason != failures[i+1].reason || s.EndDetail != failures[i+1].detail || s.EndedBy != "system" {
+			t.Fatalf("row %+v", s)
+		}
+	}
+	traces := e.audit("terminal.open_failed")
+	if len(traces) != len(failures) || traces[0].actor != "alice" || traces[0].target != fmt.Sprintf("terminal_window:%d", id) || traces[0].detail["reason"] != "device_offline" ||
+		traces[1].detail["session_id"] != float64(sessions[0].ID) || len(e.audit("terminal.end")) != 0 {
+		t.Fatalf("traces %+v", traces)
+	}
+	// After all that the window still opens.
+	conn, _ := e.open(alice, id)
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+
+	// A machine reconfigured since the approval needs a new one: the server's check and the Edge's
+	// both end the window.
+	for name, change := range map[string]func(){
+		"another shell": func() {
+			e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/zsh", Upload: true, Download: true})
+		},
+		"the Edge says so": func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonScopeChanged}) },
+	} {
+		scope := fullScope
+		e.devs.setScope(&scope)
+		e.devs.setOpenErr(nil)
+		id := e.approved(alice, bob)
+		change()
+		e.expectRefused(alice, id, "scope_changed", "")
+		if w := e.window(id); w.active() || w.EndReason != windowScopeChanged || w.EndedBy != "system" {
+			t.Fatalf("%s: window %+v", name, w)
+		}
+		if status, code := e.requestStatus(id); status != "cancelled" || code != windowScopeChanged {
+			t.Fatalf("%s: request %s %s", name, status, code)
+		}
+		e.devs.setOpenErr(nil)
+		e.expectRefused(alice, id, "window_not_active", "")
+	}
+	// A request nobody approved has no window.
+	e.expectRefused(alice, e.requested(alice, ""), "not_found", "")
 }
 
 func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
@@ -678,12 +1034,16 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 	conn := e.connect(alice, id)
 
 	ready := readText(t, conn)
-	if ready["type"] != "ready" || ready["login_user"] != "ops" || ready["shell"] != "/bin/bash" || ready["device_name"] != "edge-demo-01" ||
-		ready["idle_timeout_seconds"] != float64(600) || ready["expires_at"] == "" {
+	win, _ := ready["window"].(map[string]any)
+	if ready["type"] != "ready" || win["login_user"] != "ops" || win["shell"] != "/bin/bash" || win["device_name"] != "edge-demo-01" ||
+		win["id"] != float64(id) || win["active_sessions"] != float64(1) || win["can_use"] != true || ready["idle_timeout_seconds"] != float64(600) {
 		t.Fatalf("ready %v", ready)
 	}
 	sessionID := int64(ready["session_id"].(float64))
 	stream := e.devs.stream(t)
+	if open := e.devs.opens[0]; open.Window != fmt.Sprint(id) || open.RemainingSeconds < 29*60 || open.RemainingSeconds > 30*60 {
+		t.Fatalf("open %+v", open)
+	}
 	ctx := context.Background()
 
 	const keystrokes = "typed-by-hand hunter2\n"
@@ -705,11 +1065,11 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 	}
 	eventually(t, func() bool { return stream.ackedBytes() == len("hello world\r\n") })
 
-	// While it runs: not replayable, listed as active, not endable by an operator.
+	// While it runs: not replayable, active in its window, not endable by an operator.
 	e.expect(http.StatusConflict, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d/recording", sessionID), ``, alice)
 	got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", sessionID), ``, alice)
 	if got["status"] != "active" || got["can_replay"] != false || got["can_terminate"] != false || got["username"] != "alice" ||
-		got["approved_by"] != "bob" || got["login_user"] != "ops" {
+		got["approved_by"] != "bob" || got["login_user"] != "ops" || got["window_id"] != float64(id) || got["recorded"] != true {
 		t.Fatalf("session %v", got)
 	}
 
@@ -722,7 +1082,8 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 		t.Fatalf("approved by id %v", s.ApprovedByID)
 	}
 	eventually(t, func() bool { return stream.isClosed() })
-	if status := e.requestStatus(id); status != "succeeded" {
+	// Ending a session does not end its window.
+	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
 		t.Fatalf("request %s", status)
 	}
 
@@ -755,180 +1116,256 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 
 	opened, ended := e.audit("terminal.open"), e.audit("terminal.end")
 	if len(opened) != 1 || opened[0].actor != "alice" || opened[0].target != fmt.Sprintf("terminal_session:%d", sessionID) ||
-		opened[0].detail["approved_by"] != "bob" || opened[0].detail["device"] != "edge-demo-01" || opened[0].detail["login_user"] != "ops" {
+		opened[0].detail["approved_by"] != "bob" || opened[0].detail["device"] != "edge-demo-01" || opened[0].detail["window_id"] != float64(id) {
 		t.Fatalf("open audit %+v", opened)
 	}
-	if len(ended) != 1 || ended[0].actor != "alice" || ended[0].detail["reason"] != reasonClientClosed || ended[0].detail["request_id"] != float64(id) {
+	if len(ended) != 1 || ended[0].actor != "alice" || ended[0].detail["reason"] != reasonClientClosed || ended[0].detail["window_id"] != float64(id) {
 		t.Fatalf("end audit %+v", ended)
 	}
 
-	// One approval, one session.
-	e.expectRefused(alice, id, "terminal_not_approved")
-}
-
-// A shell that did not start spends nothing: the same approval opens once the machine is ready.
-func TestEdgeFailuresDoNotSpendTheApproval(t *testing.T) {
-	e := newEnv(t, Options{})
-	alice := e.login("alice", "operator")
-	bob := e.login("bob", "operator")
-	id := e.approved(alice, bob)
-
-	failures := []struct {
-		err            error
-		reason, detail string
-	}{
-		{&devices.TerminalClosed{Reason: edgeproto.TermReasonDisabled}, "edge_refused", "terminal_disabled"},
-		{&devices.TerminalClosed{Reason: edgeproto.TermReasonSpawnFailed}, "edge_refused", "spawn_failed"},
-		{&devices.TerminalClosed{Reason: edgeproto.TermReasonScopeChanged}, "scope_changed", ""},
-		{&devices.TerminalClosed{Reason: edgeproto.TermReasonTooMany}, "too_many_sessions", ""},
-		{devices.ErrNotConnected, "device_offline", ""},
-		{devices.ErrDisconnected, "edge_disconnected", ""},
-		{context.DeadlineExceeded, "edge_refused", "no_answer"},
-	}
-	for _, c := range failures {
-		e.devs.setOpenErr(c.err)
-		if end := expectEnd(t, e.connect(alice, id)); end["reason"] != c.reason || end["detail"] != c.detail {
-			t.Fatalf("%v: end %v", c.err, end)
-		}
-	}
-	var sessions int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM terminal_sessions`).Scan(&sessions); err != nil || sessions != 0 || e.requestStatus(id) != "approved" {
-		t.Fatalf("sessions %d (%v), request %s", sessions, err, e.requestStatus(id))
-	}
-	if got := len(e.audit("terminal.open_failed")); got != len(failures) {
-		t.Fatalf("%d refusals traced", got)
-	}
-
-	e.devs.setOpenErr(nil)
-	conn := e.connect(alice, id)
-	ready := readText(t, conn)
+	// The window opens again, as often as wanted.
 	code := 3
+	conn2, second := e.open(alice, id)
 	e.devs.stream(t).end(&devices.TerminalClosed{Reason: edgeproto.TermReasonExit, ExitCode: &code})
-	if end := expectEnd(t, conn); end["reason"] != "exit" || end["detail"] != "3" {
+	if end := expectEnd(t, conn2); end["reason"] != "exit" || end["detail"] != "3" {
 		t.Fatalf("end %v", end)
 	}
-	s := e.waitEnded(int64(ready["session_id"].(float64)))
-	if s.EndReason != "exit" || s.EndDetail != "3" || s.EndedBy != "alice" || e.requestStatus(id) != "succeeded" {
-		t.Fatalf("ended %+v", s)
+	if s := e.waitEnded(second); s.EndReason != "exit" || s.EndedBy != "alice" {
+		t.Fatalf("second %+v", s)
+	}
+	detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice)
+	if detail["session_count"] != float64(2) || len(detail["sessions"].([]any)) != 2 || detail["active_sessions"] != float64(0) {
+		t.Fatalf("window detail %v", detail)
 	}
 }
 
-// Two connections race for one approval: one shell is kept, the other is closed at once.
-func TestOnlyOneConnectionKeepsTheApproval(t *testing.T) {
+func TestSeveralSessionsInAWindow(t *testing.T) {
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	id := e.approved(alice, bob)
-	first, second := e.connect(alice, id), e.connect(alice, id)
-
-	results := make(chan map[string]any, 2)
-	for _, conn := range []*websocket.Conn{first, second} {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_, data, err := conn.Read(ctx)
-			var frame map[string]any
-			if err == nil {
-				_ = json.Unmarshal(data, &frame)
-			}
-			results <- frame
-		}()
+	conns := map[int64]*websocket.Conn{}
+	var ids []int64
+	for range edgeproto.TermMaxPerWindow {
+		conn, sid := e.open(alice, id)
+		conns[sid] = conn
+		ids = append(ids, sid)
 	}
-	a, b := <-results, <-results
-	if a["type"] == b["type"] {
-		t.Fatalf("both got %v and %v", a, b)
+	e.expectRefused(alice, id, "window_full", "")
+	// Closing one leaves the others running, and makes room.
+	_ = conns[ids[0]].Close(websocket.StatusNormalClosure, "")
+	e.waitEnded(ids[0])
+	for _, sid := range ids[1:] {
+		if e.session(sid).Status != statusActive {
+			t.Fatalf("session %d ended with another", sid)
+		}
 	}
-	if lost := map[bool]map[string]any{true: a, false: b}[a["type"] == "end"]; lost["reason"] != "terminal_not_approved" {
-		t.Fatalf("loser %v", lost)
+	e.open(alice, id)
+	if e.devs.running() != edgeproto.TermMaxPerWindow {
+		t.Fatalf("%d shells run", e.devs.running())
 	}
-	eventually(t, func() bool { return e.devs.running() == 1 })
-	var sessions int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM terminal_sessions`).Scan(&sessions); err != nil || sessions != 1 {
-		t.Fatalf("sessions %d %v", sessions, err)
+	// The device takes TermMaxSessions in all, over its windows.
+	other := e.approved(alice, bob)
+	for range edgeproto.TermMaxSessions - edgeproto.TermMaxPerWindow {
+		e.open(alice, other)
 	}
+	e.expectRefused(alice, other, "too_many_sessions", "")
 }
 
-func TestIdleTimeout(t *testing.T) {
+func TestIdleTimeoutEndsOnlyItsSession(t *testing.T) {
 	e := newEnv(t, Options{IdleTimeout: 300 * time.Millisecond})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
-	conn := e.connect(alice, e.approved(alice, bob))
-	ready := readText(t, conn)
-	if ready["idle_timeout_seconds"] != float64(0) { // rounds down; the test limit is below a second
-		t.Fatalf("ready %v", ready)
-	}
+	id := e.approved(alice, bob)
+	idle, idleID := e.open(alice, id)
+	busy, busyID := e.open(alice, id)
 	stream := e.devs.stream(t)
 	// Output does not count as activity; only keystrokes do.
 	stream.feed("tick\r\n")
-	if end := expectEnd(t, conn); end["reason"] != "idle_timeout" {
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-done:
+				return
+			case <-time.After(50 * time.Millisecond):
+				_ = busy.Write(context.Background(), websocket.MessageBinary, []byte("x"))
+			}
+		}
+	}()
+	if end := expectEnd(t, idle); end["reason"] != "idle_timeout" {
 		t.Fatalf("end %v", end)
 	}
-	s := e.waitEnded(int64(ready["session_id"].(float64)))
-	if s.EndReason != "idle_timeout" || s.EndedBy != "system" {
+	close(done)
+	if s := e.waitEnded(idleID); s.EndReason != "idle_timeout" || s.EndedBy != "system" {
 		t.Fatalf("ended %+v", s)
 	}
-	if !stream.isClosed() {
-		t.Fatal("the shell was not told to close")
+	if e.session(busyID).Status != statusActive || !e.window(id).active() {
+		t.Fatal("the idle session took the other one with it")
 	}
 }
 
-func TestSessionEndsWhenItsOwnerLosesAccess(t *testing.T) {
-	for name, change := range map[string]string{
-		"disabled": `UPDATE users SET disabled = TRUE WHERE username = 'alice'`,
-		"demoted":  `UPDATE users SET role = 'viewer' WHERE username = 'alice'`,
-		"deleted":  `DELETE FROM users WHERE username = 'alice'`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newEnv(t, Options{})
-			alice := e.login("alice", "operator")
-			bob := e.login("bob", "operator")
-			conn := e.connect(alice, e.approved(alice, bob))
-			ready := readText(t, conn)
-			if _, err := testPool.Exec(context.Background(), change); err != nil {
-				t.Fatal(err)
-			}
-			if end := expectEnd(t, conn); end["reason"] != "user_revoked" {
-				t.Fatalf("end %v", end)
-			}
-			if s := e.waitEnded(int64(ready["session_id"].(float64))); s.EndedBy != "system" {
-				t.Fatalf("ended %+v", s)
-			}
-		})
-	}
-}
-
-func TestAdministratorTerminates(t *testing.T) {
+func TestAdministratorTerminatesOneSession(t *testing.T) {
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	root := e.login("root", "admin")
-	conn := e.connect(alice, e.approved(alice, bob))
-	ready := readText(t, conn)
-	sessionID := int64(ready["session_id"].(float64))
+	id := e.approved(alice, bob)
+	conn, sessionID := e.open(alice, id)
+	_, otherID := e.open(alice, id)
 	path := fmt.Sprintf("/api/v1/terminal/sessions/%d/terminate", sessionID)
 
 	e.expect(http.StatusForbidden, "POST", path, ``, bob)
 	e.expect(http.StatusForbidden, "POST", path, ``, alice)
-	got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", sessionID), ``, root)
-	if got["can_terminate"] != true {
+	if got := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", sessionID), ``, root); got["can_terminate"] != true {
 		t.Fatalf("session %v", got)
 	}
-	got = e.expect(http.StatusOK, "POST", path, ``, root)
+	got := e.expect(http.StatusOK, "POST", path, ``, root)
 	if got["status"] != "ended" || got["end_reason"] != "terminated" || got["ended_by"] != "root" || got["can_terminate"] != false {
 		t.Fatalf("terminated %v", got)
 	}
 	if end := expectEnd(t, conn); end["reason"] != "terminated" {
 		t.Fatalf("end %v", end)
 	}
-	rows := e.audit("terminal.terminate")
-	if len(rows) != 1 || rows[0].actor != "root" || rows[0].detail["reason"] != "terminated" {
+	if rows := e.audit("terminal.terminate"); len(rows) != 1 || rows[0].actor != "root" || rows[0].detail["reason"] != "terminated" {
 		t.Fatalf("audit %+v", rows)
 	}
 	if len(e.audit("terminal.end")) != 0 {
 		t.Fatal("a terminated session is audited once, as terminate")
 	}
+	if e.session(otherID).Status != statusActive || !e.window(id).active() {
+		t.Fatal("terminating one session ended more")
+	}
 	e.expect(http.StatusConflict, "POST", path, ``, root)
 	e.expect(http.StatusNotFound, "POST", "/api/v1/terminal/sessions/9999/terminate", ``, root)
+}
+
+// A window that is voided takes its sessions and transfers with it, and closes its request.
+func TestEndingAWindowEndsEverythingInIt(t *testing.T) {
+	cases := []struct {
+		name, reason, by string
+		end              func(e *env, id int64)
+	}{
+		{"requester disabled", windowUserRevoked, "system", func(e *env, id int64) {
+			e.exec(`UPDATE users SET disabled = TRUE WHERE username = 'alice'`)
+		}},
+		{"requester demoted", windowUserRevoked, "system", func(e *env, id int64) {
+			e.exec(`UPDATE users SET role = 'viewer' WHERE username = 'alice'`)
+		}},
+		{"administrator", windowTerminated, "root", func(e *env, id int64) {
+			got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["root"])
+			if got["status"] != "ended" || got["end_reason"] != windowTerminated || got["active_sessions"] != float64(0) {
+				e.t.Fatalf("ended %v", got)
+			}
+		}},
+		{"requester", windowEndedByUser, "alice", func(e *env, id int64) {
+			e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["alice"])
+		}},
+		{"shell changed", windowScopeChanged, "system", func(e *env, id int64) {
+			scope := fullScope
+			scope.Shell = "/bin/zsh"
+			e.devs.setScope(&scope)
+		}},
+		{"download switched off", windowScopeChanged, "system", func(e *env, id int64) {
+			scope := fullScope
+			scope.Download = false
+			e.devs.setScope(&scope)
+		}},
+		{"device removed", windowDeviceRemoved, "system", func(e *env, id int64) {
+			e.devs.set(func(f *fakeDevices) { f.removed = true })
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEnv(t, Options{})
+			alice := e.login("alice", "operator")
+			bob := e.login("bob", "operator")
+			e.login("root", "admin")
+			id := e.approved(alice, bob)
+			conns := []*websocket.Conn{}
+			for range 2 {
+				conn, _ := e.open(alice, id)
+				conns = append(conns, conn)
+			}
+			e.devs.set(func(f *fakeDevices) { f.content, f.hold = bytes.Repeat([]byte("a"), 100<<10), true })
+			download := e.startDownload(alice, id, "/var/log/big.log")
+			e.devs.lastFile(t)
+
+			c.end(e, id)
+			for _, conn := range conns {
+				if end := expectEnd(t, conn); end["reason"] != reasonWindowEnded || end["detail"] != c.reason {
+					t.Fatalf("end %v", end)
+				}
+			}
+			if _, err := io.ReadAll(download.Body); err == nil {
+				t.Fatal("the download looked complete")
+			}
+			download.Body.Close()
+			eventually(t, func() bool { return e.count(`SELECT count(*) FROM terminal_transfers WHERE result = 'cancelled'`) == 1 })
+			eventually(t, func() bool { return e.count(`SELECT count(*) FROM terminal_sessions WHERE status = 'active'`) == 0 })
+			sessions, _ := windowSessions(context.Background(), testPool, id)
+			for _, s := range sessions {
+				if s.EndReason != reasonWindowEnded || s.EndDetail != c.reason || s.EndedBy != c.by {
+					t.Fatalf("session %+v", s)
+				}
+			}
+			if w := e.window(id); w.active() || w.EndReason != c.reason || w.EndedBy != c.by {
+				t.Fatalf("window %+v", w)
+			}
+			if status, code := e.requestStatus(id); status != "cancelled" || code != c.reason {
+				t.Fatalf("request %s %s", status, code)
+			}
+			if rows := e.audit("terminal.window.end"); len(rows) != 1 || rows[0].actor != c.by || rows[0].detail["reason"] != c.reason {
+				t.Fatalf("audit %+v", rows)
+			}
+			// Over is over.
+			e.expect(http.StatusConflict, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, e.cookies["root"])
+		})
+	}
+}
+
+func (e *env) exec(sql string, args ...any) {
+	e.t.Helper()
+	if _, err := testPool.Exec(context.Background(), sql, args...); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// When the time is up, everything in the window ends; the window is not written to.
+func TestWindowExpiry(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	e.exec(`UPDATE terminal_windows SET expires_at = now() + interval '3 seconds' WHERE request_id = $1`, id)
+	e.exec(`UPDATE action_requests SET execute_by = now() + interval '3 seconds' WHERE id = $1`, id)
+	conn, sessionID := e.open(alice, id)
+	e.devs.set(func(f *fakeDevices) { f.content, f.hold = bytes.Repeat([]byte("a"), 100<<10), true })
+	download := e.startDownload(alice, id, "/var/log/big.log")
+
+	if end := expectEnd(t, conn); end["reason"] != reasonWindowExpired {
+		t.Fatalf("end %v", end)
+	}
+	if s := e.waitEnded(sessionID); s.EndedBy != "system" {
+		t.Fatalf("session %+v", s)
+	}
+	if _, err := io.ReadAll(download.Body); err == nil {
+		t.Fatal("the download looked complete")
+	}
+	download.Body.Close()
+	eventually(t, func() bool { return len(e.transfers(id)) == 1 })
+	if tr := e.transfers(id)[0]; tr.Result != edgeproto.FileReasonExpired {
+		t.Fatalf("transfer %+v", tr)
+	}
+	w := e.window(id)
+	if w.active() || w.EndReason != reasonExpired {
+		t.Fatalf("window %+v", w)
+	}
+	if e.count(`SELECT count(*) FROM terminal_windows WHERE ended_at IS NOT NULL`) != 0 {
+		t.Fatal("an expired window was written to")
+	}
+	e.expectRefused(alice, id, "window_not_active", "")
+	e.expect(http.StatusConflict, "POST", fmt.Sprintf("/api/v1/terminal/windows/%d/end", id), ``, alice)
 }
 
 func TestRecordingAccessAndPurge(t *testing.T) {
@@ -938,7 +1375,7 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	carol := e.login("carol", "operator")
 	root := e.login("root", "admin")
 	viewer := e.login("vic", "viewer")
-	s := e.ranSession(alice, bob, "token=abc123\r\n")
+	s := e.ranSession(alice, e.approved(alice, bob), "token=abc123\r\n")
 	path := fmt.Sprintf("/api/v1/terminal/sessions/%d/recording", s.ID)
 
 	// Whoever has nothing to do with the session cannot tell it exists.
@@ -951,15 +1388,16 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	if len(e.audit("terminal.replay")) != 0 {
 		t.Fatal("a refused read must not be audited as a replay")
 	}
+	// A page of another site cannot read it with the user's cookie.
+	resp := e.send("GET", path, nil, bob, map[string]string{"Sec-Fetch-Site": "cross-site", "Origin": ""})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site read: %d", resp.StatusCode)
+	}
 
 	// The approver, the owner and an administrator may replay; each read is audited.
 	for _, who := range []string{bob, alice, root} {
-		req, _ := http.NewRequest("GET", e.srv.URL+path, nil)
-		req.Header.Set("Cookie", who)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
+		resp := e.send("GET", path, nil, who, nil)
 		raw, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/x-ndjson" || resp.Header.Get("Cache-Control") != "no-store" {
@@ -980,27 +1418,10 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 		replays[0].detail["username"] != "alice" || replays[0].detail["device"] != "edge-demo-01" {
 		t.Fatalf("replay audit %+v", replays)
 	}
-
-	// The list says who may replay what.
-	if list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, carol); list["total"] != float64(0) || len(list["items"].([]any)) != 0 {
-		t.Fatalf("carol sees %v", list)
-	}
-	list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, root)
-	if list["total"] != float64(1) {
-		t.Fatalf("admin sees %v", list)
-	}
 	// The approver is known by id: a rename keeps the right, a new account with the old name has none.
-	if _, err := testPool.Exec(context.Background(), `UPDATE users SET username = 'bobby' WHERE username = 'bob'`); err != nil {
-		t.Fatal(err)
-	}
+	e.exec(`UPDATE users SET username = 'bobby' WHERE username = 'bob'`)
 	e.expect(http.StatusOK, "GET", path, ``, bob)
 	e.expect(http.StatusNotFound, "GET", path, ``, e.login("bob", "operator"))
-	list = e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, bob)
-	if list["items"].([]any)[0].(map[string]any)["can_replay"] != true {
-		t.Fatalf("list %v", list)
-	}
-	e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions?status=active", ``, bob)
-	e.expect(http.StatusBadRequest, "GET", "/api/v1/terminal/sessions?status=other", ``, bob)
 
 	// Within the retention period nothing is purged; after it the recording is gone, the session stays.
 	if err := e.m.purge(context.Background()); err != nil {
@@ -1009,9 +1430,7 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	if len(e.recordingLines(s.ID)) == 0 {
 		t.Fatal("purged too early")
 	}
-	if _, err := testPool.Exec(context.Background(), `UPDATE terminal_sessions SET ended_at = now() - interval '91 days'`); err != nil {
-		t.Fatal(err)
-	}
+	e.exec(`UPDATE terminal_sessions SET ended_at = now() - interval '91 days'`)
 	if err := e.m.purge(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -1031,9 +1450,41 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	if err := e.m.purge(context.Background()); err != nil || len(e.audit("terminal.recording.purge")) != 1 {
 		t.Fatalf("purge again: %v", err)
 	}
-	detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", s.ID), ``, bob)
-	if detail["can_replay"] != false {
+	if detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", s.ID), ``, bob); detail["can_replay"] != false {
 		t.Fatalf("detail %v", detail)
+	}
+}
+
+// The approver may choose not to record a window: its sessions work as usual and keep nothing.
+func TestUnrecordedWindow(t *testing.T) {
+	e := newEnv(t, Options{RecordingMaxBytes: 10})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.requested(alice, "")
+	got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{"record":false}`, bob)
+	if got["record"] != false {
+		t.Fatalf("approved %v", got)
+	}
+	if rows := e.audit("action.approve"); len(rows) != 1 || rows[0].detail["record"] != false {
+		t.Fatalf("approve audit %+v", rows)
+	}
+	// Past the recording limit too: it applies only to what is recorded.
+	s := e.ranSession(alice, id, "secret output longer than ten bytes\r\n")
+	if s.EndReason != reasonClientClosed || s.RecordingBytes != 0 || s.Recorded || len(e.recordingLines(s.ID)) != 0 {
+		t.Fatalf("session %+v", s)
+	}
+	detail := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d", s.ID), ``, bob)
+	if detail["recorded"] != false || detail["can_replay"] != false {
+		t.Fatalf("detail %v", detail)
+	}
+	if got := e.expect(http.StatusConflict, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d/recording", s.ID), ``, bob); got["code"] != "terminal.not_recorded" {
+		t.Fatalf("%v", got)
+	}
+	if w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice); w["recorded"] != false {
+		t.Fatalf("window %v", w)
+	}
+	if len(e.audit("terminal.open")) != 1 || len(e.audit("terminal.end")) != 1 {
+		t.Fatal("an unrecorded session is audited all the same")
 	}
 }
 
@@ -1041,8 +1492,7 @@ func TestRecordingLimitEndsTheSession(t *testing.T) {
 	e := newEnv(t, Options{RecordingMaxBytes: 10})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
-	conn := e.connect(alice, e.approved(alice, bob))
-	ready := readText(t, conn)
+	conn, sessionID := e.open(alice, e.approved(alice, bob))
 	stream := e.devs.stream(t)
 	stream.feed("12345")
 	if typ, data := readFrame(t, conn); typ != websocket.MessageBinary || string(data) != "12345" {
@@ -1052,7 +1502,7 @@ func TestRecordingLimitEndsTheSession(t *testing.T) {
 	if end := expectEnd(t, conn); end["reason"] != "recording_limit" {
 		t.Fatalf("end %v", end)
 	}
-	s := e.waitEnded(int64(ready["session_id"].(float64)))
+	s := e.waitEnded(sessionID)
 	if s.EndedBy != "system" || s.RecordingBytes != 5 {
 		t.Fatalf("ended %+v", s)
 	}
@@ -1065,8 +1515,8 @@ func TestStopEndsSessions(t *testing.T) {
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
-	conn := e.connect(alice, e.approved(alice, bob))
-	ready := readText(t, conn)
+	id := e.approved(alice, bob)
+	conn, sessionID := e.open(alice, id)
 	stream := e.devs.stream(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -1081,49 +1531,40 @@ func TestStopEndsSessions(t *testing.T) {
 	}
 	drain(conn) // answers the close handshake, which Stop waits for
 	<-stopped
-	s := e.session(int64(ready["session_id"].(float64)))
+	s := e.session(sessionID)
 	if s.Status != statusEnded || s.EndReason != "server_stopped" || s.EndedBy != "system" || !stream.isClosed() {
 		t.Fatalf("ended %+v", s)
 	}
-	// A stopped module takes no new session, and does not spend the approval.
-	id := e.approved(alice, bob)
-	conn2, _, err := e.dial(alice, id, e.srv.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn2.CloseNow()
-	if end := expectEnd(t, conn2); end["reason"] != "server_stopped" {
-		t.Fatalf("end %v", end)
-	}
-	if status := e.requestStatus(id); status != "approved" {
+	// A stopped module takes no new session; the window stays.
+	e.expectRefused(alice, id, "server_stopped", "")
+	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
 		t.Fatalf("status %s", status)
 	}
 }
 
 func TestInterruptedSessions(t *testing.T) {
+	withoutWatcher(t) // it would reclaim the rows this test leaves behind on purpose
 	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
 	root := e.login("root", "admin")
-	ctx := context.Background()
-	insert := func(requestID int64) int64 {
-		var id int64
-		if err := testPool.QueryRow(ctx, `INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, cols, rows, max_seconds, status)
-			VALUES ($1, 3, 'edge-demo-01', 'alice', 1, 80, 24, 300, 'active') RETURNING id`, requestID).Scan(&id); err != nil {
+	id := e.approved(alice, bob)
+	insert := func() int64 {
+		var sid int64
+		if err := testPool.QueryRow(context.Background(), `INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, cols, rows, max_seconds, status)
+			VALUES ($1, 3, 'edge-demo-01', 'alice', $2, 80, 24, 300, 'active') RETURNING id`, id, e.userID("alice")).Scan(&sid); err != nil {
 			t.Fatal(err)
 		}
-		return id
+		return sid
 	}
-	left, orphan := insert(101), insert(102)
+	left, orphan := insert(), insert()
 
 	// An administrator can end a session no goroutine owns (a previous process left it).
 	got := e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/terminal/sessions/%d/terminate", orphan), ``, root)
 	if got["status"] != "ended" || got["end_reason"] != "terminated" || got["ended_by"] != "root" {
 		t.Fatalf("terminated %v", got)
 	}
-	if rows := e.audit("terminal.terminate"); len(rows) != 1 || rows[0].actor != "root" {
-		t.Fatalf("audit %+v", rows)
-	}
-
-	if err := e.m.MarkInterrupted(ctx); err != nil {
+	if err := e.m.MarkInterrupted(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if s := e.session(left); s.Status != statusEnded || s.EndReason != "server_stopped" || s.EndedBy != "system" {
@@ -1135,4 +1576,9 @@ func TestInterruptedSessions(t *testing.T) {
 	if rows := e.audit("terminal.end"); len(rows) != 1 || rows[0].actor != "system" || rows[0].detail["reason"] != "server_stopped" {
 		t.Fatalf("audit %+v", rows)
 	}
+	// The window is still there to be used.
+	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
+		t.Fatalf("request %s", status)
+	}
+	e.open(alice, id)
 }

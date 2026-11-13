@@ -1,9 +1,11 @@
 package actions
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"picus/internal/actioncatalog"
@@ -133,11 +135,23 @@ func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	var body struct {
 		Note string `json:"note"`
+		// Record and MaxTransfers: what the approver chooses for a terminal window; ignored otherwise.
+		Record       *bool           `json:"record"`
+		MaxTransfers json.RawMessage `json:"max_transfers"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	req, err := m.decide(r.Context(), id, user, approve, body.Note)
+	choice := &TerminalChoice{Record: body.Record}
+	if n := strings.TrimSpace(string(body.MaxTransfers)); n != "" && n != "null" {
+		v, err := strconv.Atoi(n) // a whole number, nothing else
+		if err != nil {
+			m.writeError(w, r, errInvalidMaxTransfers)
+			return
+		}
+		choice.MaxTransfers = &v
+	}
+	req, err := m.decide(r.Context(), id, user, approve, body.Note, choice)
 	if err != nil {
 		m.writeError(w, r, err)
 		return

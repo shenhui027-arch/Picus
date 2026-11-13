@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowDown, ArrowUpRight, Check, Pencil, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUpRight, Check, Info, Pencil, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
@@ -418,6 +418,12 @@ function Chat() {
           </button>
         </Tooltip>
       </div>
+      {detail.data?.conversation.role_cap === 'viewer' && (
+        <p className="m-0 mx-auto flex w-full max-w-[840px] items-center gap-1.5 px-7 pb-1.5 text-xs text-dim">
+          <Info size={13} aria-hidden className="shrink-0" />
+          {t('page.viewerCap')}
+        </p>
+      )}
       {sendError && (
         <p role="alert" className="ui-reveal m-0 mx-auto w-full max-w-[840px] px-7 pb-1 text-[13px] text-bad">
           {sendError}
