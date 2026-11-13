@@ -97,7 +97,7 @@ function Steps({ request }: { request: ActionRequest }) {
           <span className="flex items-center gap-1.5 text-[13px] font-medium">
             <span className="grid size-4 place-items-center"><StepIcon state={step.state} spinning={step.key === 'run' && request.status === 'running'} /></span>
             <span className="tabular-nums text-dim">{index + 1}</span>
-            {t(`${step.key}.title`)}
+            {t(step.key === 'run' && isTerminal(request) ? 'run.terminalTitle' : `${step.key}.title`)}
           </span>
           <Swap token={`${step.what}|${step.when}`} className="flex min-h-8 flex-col pl-[22px] text-xs leading-4">
             <span className="break-words text-muted">{step.what}</span>
@@ -202,21 +202,22 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const { t } = useTranslation('actions', { keyPrefix: 'approve' });
   const name = useActionName()(request.action);
   const approve = useApprove(request.id);
+  const terminal = isTerminal(request);
   const [note, setNote] = useState('');
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent size="lg" title={t('title', { name })} description={t('consequence', { device: request.device_name })}>
-        <StepsBlock steps={request.steps} />
+      <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by }) : t('consequence', { device: request.device_name })}>
+        {!terminal && <StepsBlock steps={request.steps} />}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
           <Button onClick={onClose}>{t('cancel')}</Button>
           <Button
             variant="primary" disabled={approve.isPending}
-            onClick={() => approve.mutate(note.trim(), { onSuccess: () => { toast({ title: t('done', { name }), tone: 'ok' }); onClose(); } })}
+            onClick={() => approve.mutate(note.trim(), { onSuccess: () => { toast({ title: terminal ? t('terminalDone') : t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
             {approve.isPending && <Spinner />}
-            {t('confirm')}
+            {t(terminal ? 'terminalConfirm' : 'confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -313,12 +314,12 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
       {request.can_decide ? (
         <>
           <Button variant="danger" onClick={() => open('reject')}>{t('reject')}</Button>
-          <Button variant="primary" onClick={() => open('approve')}>{t('approve')}</Button>
+          <Button variant="primary" onClick={() => open('approve')}>{t(terminal ? 'approveTerminal' : 'approve')}</Button>
         </>
       ) : blocked && (
         <>
           <span className="hidden text-xs text-dim sm:inline">{blocked}</span>
-          <Blocked reason={blocked}><Button variant="primary" disabled>{t('approve')}</Button></Blocked>
+          <Blocked reason={blocked}><Button variant="primary" disabled>{t(terminal ? 'approveTerminal' : 'approve')}</Button></Blocked>
         </>
       )}
     </>
@@ -394,7 +395,7 @@ function Body({ request }: { request: ActionRequest }) {
       )}
 
       <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
-        <Fact label={t('drawer.where')}>{t('drawer.whereText', { device: request.device_name })}</Fact>
+        <Fact label={t(terminal ? 'drawer.device' : 'drawer.where')}>{terminal ? request.device_name : t('drawer.whereText', { device: request.device_name })}</Fact>
         {terminal ? (
           <Fact label={t('drawer.duration')}>{t('drawer.minutes', { count: Number(request.params.minutes) || 0 })}</Fact>
         ) : (

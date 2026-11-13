@@ -142,7 +142,8 @@
       "title": "Approval"
     },
     "run": {
-      "title": "Run"
+      "title": "Run",
+      "terminalTitle": "Session"
     },
     "result": {
       "title": "Result"
@@ -203,7 +204,11 @@
     "note": "Note (optional)",
     "cancel": "Cancel",
     "confirm": "Approve and run",
-    "done": "Approved “{{name}}”; it is running"
+    "done": "Approved “{{name}}”; it is running",
+    "terminalTitle": "Approve this terminal session?",
+    "terminalConsequence": "Once approved, {{requester}} has 10 minutes to open a terminal on {{device}} and can run any command there. The session is recorded.",
+    "terminalConfirm": "Approve",
+    "terminalDone": "Approved; waiting for the requester to open it"
   },
   "reject": {
     "title": "Reject “{{name}}”",
@@ -238,7 +243,8 @@
       "running": "Session active",
       "succeeded": "Session ended",
       "failed": "Not opened"
-    }
+    },
+    "approveTerminal": "Approve"
   },
   "drawer": {
     "requestedBy": "Requested by {{name}}",
@@ -270,7 +276,8 @@
     "duration": "Duration",
     "minutes": "{{count}} min",
     "openBy": "Must be opened before this time, or it is void: ",
-    "openLeft": "{{time}} left"
+    "openLeft": "{{time}} left",
+    "device": "Device"
   },
   "errors": {
     "unknown_action": "There is no such action",

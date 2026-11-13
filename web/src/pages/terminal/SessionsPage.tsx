@@ -124,7 +124,7 @@ export function SessionsPage() {
               <Table className="min-w-[980px]">
                 <THead>
                   <Tr>
-                    <Th>{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
+                    <Th className="w-[30%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
                     <Th>{t('list.startedAt')}</Th><Th>{t('list.length')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
                   </Tr>
                 </THead>

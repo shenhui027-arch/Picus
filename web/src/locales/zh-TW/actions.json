@@ -141,7 +141,8 @@
       "title": "審批"
     },
     "run": {
-      "title": "執行"
+      "title": "執行",
+      "terminalTitle": "會話"
     },
     "result": {
       "title": "結果"
@@ -202,7 +203,11 @@
     "note": "備註（可選）",
     "cancel": "取消",
     "confirm": "批准並執行",
-    "done": "已批准「{{name}}」，開始執行"
+    "done": "已批准「{{name}}」，開始執行",
+    "terminalTitle": "批准這次遠端終端？",
+    "terminalConsequence": "批准後 {{requester}} 可在 10 分鐘內開啟 {{device}} 的終端並執行任意命令，全程錄製。",
+    "terminalConfirm": "批准",
+    "terminalDone": "已批准，等待申請人開啟"
   },
   "reject": {
     "title": "拒絕「{{name}}」",
@@ -237,7 +242,8 @@
       "running": "會話進行中",
       "succeeded": "會話已結束",
       "failed": "沒能開啟"
-    }
+    },
+    "approveTerminal": "批准"
   },
   "drawer": {
     "requestedBy": "{{name}} 申請",
@@ -269,7 +275,8 @@
     "duration": "時長",
     "minutes": "{{count}} 分鐘",
     "openBy": "須在此時之前開啟終端，否則作廢：",
-    "openLeft": "還剩 {{time}}"
+    "openLeft": "還剩 {{time}}",
+    "device": "裝置"
   },
   "errors": {
     "unknown_action": "沒有這個動作",
