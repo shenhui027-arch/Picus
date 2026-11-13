@@ -97,7 +97,7 @@ export function BindPanel() {
               <Monogram name={t(`platform.${item.platform}`)} size="sm" />
               <span className="min-w-0 flex-1 truncate text-[13px]">
                 <span className="font-medium">{t(`platform.${item.platform}`)}</span>
-                <span className="text-muted"> · {item.im_name}</span>
+                {item.im_name && <span className="text-muted"> · {item.im_name}</span>}
               </span>
               <span className="shrink-0 whitespace-nowrap text-xs text-dim" title={formatDateTime(item.created_at, timezone)}>{formatRecent(item.created_at, timezone)}</span>
               <Button size="sm" variant="ghost" onClick={() => { setSubject(item); setRemoving(item); }}>{t('bind.remove')}</Button>

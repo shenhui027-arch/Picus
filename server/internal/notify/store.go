@@ -274,6 +274,9 @@ func targetHint(address string) string {
 	if err != nil {
 		return ""
 	}
+	if u.Scheme == kindIMBot {
+		return address // a chat of the IM bot: nothing in it is a credential
+	}
 	hint := u.Scheme + "://" + u.Host
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")
 	switch {
