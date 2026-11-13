@@ -32,10 +32,13 @@ import "time"
 // Windows. An approval is a time window, not one shell: within it its requester opens and closes as
 // many terminals as they like, all as the same user. Every term.open (and file.open, see file.go)
 // names its window (Window, chosen by the server: the approval's id) and says how long the window
-// still lasts (RemainingSeconds). The Edge keeps its own clock per window, in memory, for as long as
-// the Edge process lives (a tunnel that reconnects does not reset it): the first open of a window
-// sets the deadline to now + min(RemainingSeconds, TermMaxWindow); every later open may only bring
-// it closer, never push it out. At the deadline the Edge kills every shell and transfer of the
+// still lasts (RemainingSeconds). The Edge keeps its own clock per window id, in memory, for as long
+// as the id stays in its table (a tunnel that reconnects does not reset it): the first open of a
+// window sets the deadline to now + min(RemainingSeconds, TermMaxWindow); every later open may only
+// bring it closer, never push it out. Ids are the server's: a window that is over and idle may be
+// dropped, and an id the Edge does not know starts afresh. The Edge cannot verify the approval, so
+// this does not hold back a compromised server that changes ids; the owner's scope (the switches,
+// the user, the size limits, TermMaxWindow per id) is the Edge's hard boundary. At the deadline the Edge kills every shell and transfer of the
 // window ("window_expired") and refuses new ones. A window holds at most TermMaxPerWindow shells,
 // an Edge at most TermMaxSessions in all and TermMaxWindows windows it keeps track of.
 //

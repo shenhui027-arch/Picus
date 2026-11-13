@@ -58,6 +58,15 @@ const (
 	// abortGrace is how long an aborted upload's helper gets to remove its temporary file
 	// before it is killed.
 	abortGrace = 2 * time.Second
+	// commitWait bounds the wait for a committed upload's final status.
+	commitWait = 5 * time.Second
+)
+
+// States of fileStream.commit.
+const (
+	commitOpen int32 = iota
+	commitGiven
+	commitWithdrawn
 )
 
 // helperReasons are the failures a helper may report; anything else counts as io_error.
@@ -284,10 +293,11 @@ func (m *fileStreams) open(env edgeproto.Envelope) {
 	}
 	s := &fileStream{
 		m: m, id: env.ID, op: req.Op, path: p, size: req.Size, overwrite: req.Overwrite, win: w,
-		input:   make(chan fileChunk, edgeproto.TermInputQueue),
-		failc:   make(chan string, 1),
-		acked:   make(chan struct{}, 1),
-		stopped: make(chan struct{}),
+		input:     make(chan fileChunk, edgeproto.TermInputQueue),
+		failc:     make(chan string, 1),
+		acked:     make(chan struct{}, 1),
+		stopped:   make(chan struct{}),
+		committed: make(chan struct{}),
 	}
 	if req.Op == edgeproto.FileOpUpload {
 		if !m.wins.reserve(w, req.Size, m.cfg.MaxWindowBytes) {
@@ -331,7 +341,12 @@ type fileStream struct {
 	acked   chan struct{}
 	stopped chan struct{} // closed when teardown starts
 
-	committed atomic.Bool // upload: the commit line went to the helper
+	// commit decides an upload's outcome exactly once: the feeder moves it to commitGiven before
+	// it writes the commit line, the stream to commitWithdrawn before it gives up. After
+	// commitGiven the helper may put the file in place whatever happens, so the stream waits for
+	// its final status instead of reporting a cancel, an expiry or a lost tunnel.
+	commit    atomic.Int32
+	committed chan struct{} // closed when commit becomes commitGiven
 
 	mu       sync.Mutex
 	unacked  int64 // download, list: bytes sent and not acknowledged
@@ -547,7 +562,7 @@ func (s *fileStream) work() (res fileResult) {
 			defer helpers.Done()
 			_, reason := readStatus(br)
 			if reason == "" {
-				if !s.committed.Load() {
+				if s.commit.Load() != commitGiven {
 					reason = edgeproto.FileReasonIO // "in place" before it was told to commit
 				} else {
 					reason = edgeproto.FileReasonDone
@@ -555,19 +570,46 @@ func (s *fileStream) work() (res fileResult) {
 			}
 			done <- fileResult{reason: reason}
 		}()
-		select {
-		case r := <-done:
+		finish := func(r fileResult) fileResult {
 			if r.reason == edgeproto.FileReasonDone {
 				// The feeder wrote the commit line, so it has hashed every byte.
 				r.bytes, r.sha = s.size, hex.EncodeToString(sum.Sum(nil))
 			}
 			return r
+		}
+		// After the commit line only the helper knows the outcome: wait for it, ignoring cancels,
+		// the window's end and the tunnel, and report what really happened.
+		awaitFinal := func() fileResult {
+			t := time.NewTimer(commitWait)
+			defer t.Stop()
+			select {
+			case r := <-done:
+				return finish(r)
+			case <-t.C:
+				// No final status in time: the helper is killed, and the file may or may not be in
+				// place. The server treats a failed result after EOF as uncertain.
+				m.log.Warn("committed upload gave no final status; the file may or may not be in place", "stream", s.id, "path", s.path)
+				return ended(edgeproto.FileReasonIO)
+			}
+		}
+		// giveUp ends the stream for reason r unless the commit was already given.
+		giveUp := func(r string) fileResult {
+			if s.commit.CompareAndSwap(commitOpen, commitWithdrawn) {
+				return ended(r)
+			}
+			return awaitFinal()
+		}
+		select {
+		case r := <-done:
+			return finish(r)
+		case <-s.committed:
+			return awaitFinal()
 		case r := <-s.failc:
-			return ended(r)
+			return giveUp(r)
 		case <-s.win.expired:
-			return ended(edgeproto.FileReasonExpired)
+			return giveUp(edgeproto.FileReasonExpired)
 		case <-m.ctx.Done():
-			return ended(edgeproto.TermReasonTunnelLost)
+			return giveUp(edgeproto.TermReasonTunnelLost)
 		}
 	}
 	select {
@@ -711,7 +753,10 @@ func (s *fileStream) feed(stdin io.WriteCloser, sum io.Writer) {
 			}
 			if c.eof {
 				sendAck()
-				s.committed.Store(true)
+				if !s.commit.CompareAndSwap(commitOpen, commitGiven) {
+					return // the stream gave up first; the helper is told to abort
+				}
+				close(s.committed)
 				if _, err := io.WriteString(stdin, helperCommit); err != nil {
 					return
 				}

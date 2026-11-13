@@ -229,15 +229,18 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 	}
 	defer unix.Close(dfd)
 	var st unix.Stat_t
+	keepMode := false // replacing a regular file: the new one gets its permission bits
 	switch err := unix.Fstatat(dfd, base, &st, unix.AT_SYMLINK_NOFOLLOW); {
 	case err == nil:
 		if !overwrite {
 			return edgeproto.FileReasonExists
 		}
 		// A symbolic link is replaced itself, never followed.
-		if t := st.Mode & unix.S_IFMT; t != unix.S_IFREG && t != unix.S_IFLNK {
+		t := st.Mode & unix.S_IFMT
+		if t != unix.S_IFREG && t != unix.S_IFLNK {
 			return edgeproto.FileReasonNotRegular
 		}
+		keepMode = t == unix.S_IFREG
 	case errors.Is(err, unix.ENOENT):
 	default:
 		return errReason(err)
@@ -255,6 +258,13 @@ func helperUpload(br *bufio.Reader, bw *bufio.Writer, p string, size int64, over
 			_ = unix.Unlinkat(dfd, tmp, 0)
 		}
 	}()
+	// A private file must not become world-readable by being replaced. Ownership is not kept: the
+	// new file belongs to the terminal user.
+	if keepMode {
+		if err := unix.Fchmod(fd, st.Mode&0o7777); err != nil {
+			return errReason(err)
+		}
+	}
 	writeHelperStatus(bw, helperStatus{})
 
 	buf := make([]byte, 64<<10)

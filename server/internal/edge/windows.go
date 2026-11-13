@@ -8,8 +8,13 @@ import (
 )
 
 // windowTable is the Edge's own clock and bookkeeping for terminal windows (edgeproto "Windows").
-// It belongs to the Agent, so it outlives a tunnel: a reconnecting server cannot push a deadline
-// out by opening the window again. It also holds the Edge-wide counts of shells and file streams.
+// It belongs to the Agent and outlives a tunnel, so the Edge enforces a window's deadline and
+// limits for as long as its id lives in this table. The id is chosen by the server: a window that
+// is over and has nothing running is pruned when the table fills, and that id, or any new one,
+// then starts with a fresh deadline. The Edge cannot verify the approval itself, so this does not
+// stop a compromised server that changes ids; the owner's scope (the switches, the user, the size
+// limits, TermMaxWindow per id) is the Edge's hard boundary. The table also holds the Edge-wide
+// counts of shells and file streams.
 type windowTable struct {
 	mu      sync.Mutex
 	windows map[string]*window

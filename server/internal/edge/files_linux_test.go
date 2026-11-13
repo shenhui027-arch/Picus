@@ -353,7 +353,7 @@ func TestFileUploadOverwrite(t *testing.T) {
 	}
 	must(os.WriteFile(dir+"/target", []byte("orig"), 0o644))
 	must(os.Symlink(dir+"/target", dir+"/link"))
-	must(os.WriteFile(dir+"/plain", []byte("old"), 0o644))
+	must(os.WriteFile(dir+"/plain", []byte("old"), 0o600))
 	must(os.Mkdir(dir+"/sub", 0o755))
 	must(unix.Mkfifo(dir+"/fifo", 0o644))
 	fileScript(t, fileTerminal(dir), realHelper().spawn, func(tt *termTunnel) {
@@ -375,6 +375,10 @@ func TestFileUploadOverwrite(t *testing.T) {
 	})
 	if got, _ := os.ReadFile(dir + "/plain"); string(got) != "new" {
 		t.Errorf("plain = %q", got)
+	}
+	// A private file stays private when replaced.
+	if info, err := os.Stat(dir + "/plain"); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("plain is now %v (%v)", info.Mode(), err)
 	}
 	// The link itself was replaced; what it pointed at is untouched.
 	if info, err := os.Lstat(dir + "/link"); err != nil || !info.Mode().IsRegular() {
@@ -700,4 +704,72 @@ func TestFileDownloadDoesNotStarve(t *testing.T) {
 			}
 			tt.send(edgeproto.TypeFileClose, "f1", edgeproto.FileClose{Reason: edgeproto.FileReasonCancelled})
 		})
+}
+
+// commitGate passes a helper's stdin through, but holds back the commit line until released, so a
+// test can act between the Edge's commit and the helper's answer.
+type commitGate struct {
+	in       io.Reader
+	reached  chan struct{}
+	release  chan struct{}
+	signaled bool
+}
+
+func (g *commitGate) Read(b []byte) (int, error) {
+	n, err := g.in.Read(b)
+	if !g.signaled && bytes.Contains(b[:n], []byte(helperCommit)) {
+		g.signaled = true
+		close(g.reached)
+		<-g.release
+	}
+	return n, err
+}
+
+// TestFileUploadCommittedIsReported: once the commit line went to the helper, a cancel, the end of
+// the window or anything else no longer decides the outcome; the helper's answer does.
+func TestFileUploadCommittedIsReported(t *testing.T) {
+	for _, interrupt := range []string{"cancel", "expiry"} {
+		t.Run(interrupt, func(t *testing.T) {
+			dir := t.TempDir()
+			gate := &commitGate{reached: make(chan struct{}), release: make(chan struct{})}
+			sp := &pipeSpawner{body: func(in io.Reader, out io.Writer, _ <-chan struct{}) {
+				gate.in = in
+				RunFileHelper(gate, out)
+			}}
+			data := []byte("committed bytes")
+			fileScript(t, fileTerminal(dir), sp.spawn, func(tt *termTunnel) {
+				o := fupload(dir+"/f", int64(len(data)), false)
+				o.RemainingSeconds = 1
+				tt.send(edgeproto.TypeFileOpen, "u1", o)
+				if env := tt.next(); env.Type != edgeproto.TypeFileOpened {
+					t.Fatalf("got %s %s", env.Type, env.Payload)
+				}
+				tt.send(edgeproto.TypeFileData, "u1", edgeproto.FileData{Data: data, EOF: true})
+				<-gate.reached
+				if interrupt == "cancel" {
+					tt.send(edgeproto.TypeFileClose, "u1", edgeproto.FileClose{Reason: edgeproto.FileReasonCancelled})
+					time.Sleep(200 * time.Millisecond)
+				} else {
+					time.Sleep(1300 * time.Millisecond)
+				}
+				close(gate.release)
+				for {
+					env := tt.next()
+					if env.Type == edgeproto.TypeFileAck {
+						continue
+					}
+					var closed edgeproto.FileClose
+					_ = json.Unmarshal(env.Payload, &closed)
+					if env.Type != edgeproto.TypeFileClose || closed.Reason != edgeproto.FileReasonDone ||
+						closed.Bytes != int64(len(data)) || closed.SHA256 != sha(data) {
+						t.Fatalf("got %s %s, want done", env.Type, env.Payload)
+					}
+					return
+				}
+			})
+			if got, err := os.ReadFile(dir + "/f"); err != nil || string(got) != string(data) {
+				t.Errorf("file = %q (%v)", got, err)
+			}
+		})
+	}
 }
