@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -245,6 +246,8 @@ func connectionReason(err error) string {
 		return fmt.Sprintf("%d 秒内没有响应", int(reloadTimeout.Seconds()))
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return "连接被拒绝"
+	case errors.As(err, new(*net.DNSError)):
+		return "域名解析失败"
 	}
 	return "连接失败"
 }

@@ -38,9 +38,10 @@ function initial(target: EditorTarget): RuleInput {
   return toInput(target.rule, { name: `${target.rule.name}Custom`, enabled: true });
 }
 
-/** `{job="node", instance="a"}` for a series; an empty set (an aggregate) reads as `{}`. */
+/** `up{job="node", instance="a"}` for a series, the metric name first as PromQL writes it; an aggregate without labels reads as `{}`. */
 function labelText(labels: Record<string, string>): string {
-  return `{${Object.entries(labels).map(([key, value]) => `${key}="${value}"`).join(', ')}}`;
+  const { __name__: metric = "", ...rest } = labels;
+  return `${metric}{${Object.entries(rest).map(([key, value]) => `${key}="${value}"`).join(", ")}}`;
 }
 
 /** Wraps a field that the server just refused: it shakes once per attempt. */
@@ -160,7 +161,7 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
                   <ul className="m-0 flex list-none flex-col gap-1 p-0">
                     {sample.map((item, index) => (
                       <li key={index} className="flex items-baseline gap-3 font-mono text-xs leading-5">
-                        <span className="min-w-0 flex-1 break-all text-muted">{labelText(item.labels)}</span>
+                        <span className="min-w-0 flex-1 break-words text-muted">{labelText(item.labels)}</span>
                         <span className="shrink-0 tabular-nums text-fg">{item.value === null ? '—' : formatNumber(item.value, { maximumFractionDigits: 4 })}</span>
                       </li>
                     ))}
