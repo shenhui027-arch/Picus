@@ -108,6 +108,8 @@
     "hostmetricsHint": "Host metrics collection is off by default. Enable it with deploy/compose.hostmetrics.yaml and data will appear here; metrics from managed hosts will come through the Edge agent.",
     "noPanels": "No metric panels yet",
     "noData": "No data in this period",
+    "queryTitle": "Query",
+    "queryClose": "Close query",
     "chartLabel_one": "{{title}}, {{count}} series",
     "chartLabel_other": "{{title}}, {{count}} series",
     "panels": {

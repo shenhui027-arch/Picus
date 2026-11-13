@@ -140,5 +140,20 @@
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",
     "terminal_not_approved": "这个申请还没有获批，或已经打开过"
+  },
+  "alertrules": {
+    "name_required": "请填写规则名称",
+    "name_invalid": "名称只能包含字母、数字、下划线和冒号，且不能以数字开头",
+    "name_taken": "已经有同名的规则",
+    "expr_required": "请填写表达式",
+    "expr_invalid": "表达式有误：{{detail}}",
+    "for_invalid": "请填写 90s、5m、1h 这样的时长，或留空",
+    "severity_invalid": "这个级别不在支持的范围内",
+    "label_invalid": "「{{name}}」不是合法的标签名",
+    "rule_invalid": "Prometheus 不接受这条规则：{{detail}}",
+    "not_found": "这条规则不存在或已被删除",
+    "readonly": "这里不能修改规则",
+    "write_failed": "规则没有写入成功：{{detail}}",
+    "reload_failed": "规则没有生效，已回到上一份：{{detail}}"
   }
 }

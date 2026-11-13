@@ -31,3 +31,14 @@ export const fetchHosts = (range: TimeRange) =>
   api<{ items: string[]; total: number }>(`/telemetry/metrics/label-values?${queryString(range, { label: 'host_name', match: 'system_cpu_time_seconds_total' })}`);
 
 export const fetchRange = (query: string, range: TimeRange) => api<RangeResult>(`/telemetry/metrics/query_range?${queryString(range, { query })}`);
+
+export interface InstantSample {
+  labels: Record<string, string>;
+  /** Unix milliseconds of the sample. */
+  time: number;
+  value: number | null;
+}
+
+/** A PromQL expression evaluated now; for an alert expression, every series returned is one that currently satisfies it. */
+export const fetchInstant = (query: string) =>
+  api<{ items: InstantSample[]; total: number; warnings: string[] }>(`/telemetry/metrics/query?${queryString(null, { query })}`);

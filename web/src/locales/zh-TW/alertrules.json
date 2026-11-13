@@ -1,0 +1,127 @@
+{
+  "title": "告警規則",
+  "create": "新建規則",
+  "retry": "重試",
+  "loading": "正在載入",
+  "loadError": "規則的執行狀態沒有讀到，下面只列出規則本身",
+  "forNow": "立即",
+  "evalError": "這條規則評估出錯",
+  "toggleFailed": "「{{name}}」沒有改成功",
+  "state": {
+    "firing": "觸發中",
+    "pending": "等待中",
+    "inactive": "未觸發",
+    "disabled": "已停用",
+    "unknown": "未知"
+  },
+  "health": {
+    "ok": "正常",
+    "err": "出錯",
+    "unknown": "未知"
+  },
+  "level": {
+    "default": "沒有 severity 標籤，預設歸為 {{level}}"
+  },
+  "source": {
+    "builtin": "內建",
+    "custom": "自定義",
+    "external": "外部"
+  },
+  "readonly": {
+    "label": "只讀",
+    "not_configured": "沒有配置規則目錄和過載地址，規則只能檢視",
+    "external_source": "Prometheus 資料來源指向外部例項，規則由它自己管理",
+    "default": "規則只能檢視"
+  },
+  "filters": {
+    "search": "搜尋名稱或表示式",
+    "state": "狀態",
+    "source": "來源",
+    "level": "級別",
+    "all": "全部",
+    "clear": "清除篩選",
+    "states": {
+      "all": "全部",
+      "firing": "觸發中",
+      "pending": "等待中",
+      "inactive": "未觸發",
+      "disabled": "已停用"
+    }
+  },
+  "columns": {
+    "state": "狀態",
+    "name": "名稱",
+    "expr": "表示式",
+    "for": "持續時間",
+    "level": "級別",
+    "source": "來源",
+    "actions": "操作"
+  },
+  "list": {
+    "failed": "告警規則沒有加載出來",
+    "empty": "還沒有告警規則",
+    "emptyFiltered": "沒有符合條件的規則"
+  },
+  "actions": {
+    "more": "「{{name}}」的更多操作",
+    "viewInMetrics": "在指標中檢視",
+    "copy": "複製為自定義",
+    "edit": "編輯",
+    "delete": "刪除",
+    "enable": "啟用",
+    "disable": "停用"
+  },
+  "delete": {
+    "title": "刪除「{{name}}」？",
+    "text": "規則將從 Prometheus 移除，已觸發的告警會恢復。",
+    "done": "已刪除「{{name}}」"
+  },
+  "detail": {
+    "enabled": "啟用",
+    "expr": "表示式",
+    "incidents": "關聯事件",
+    "evaluation": "評估",
+    "lastEvaluation": "上次評估",
+    "health": "狀態",
+    "labels": "標籤",
+    "annotations": "註解",
+    "location": "位置",
+    "group": "分組",
+    "file": "檔案",
+    "updated": "最近更新",
+    "pending_one": "{{count}} 條等待中",
+    "pending_other": "{{count}} 條等待中"
+  },
+  "editor": {
+    "title": {
+      "create": "新建規則",
+      "edit": "編輯規則",
+      "copy": "複製為自定義"
+    },
+    "name": "名稱",
+    "expr": "表示式",
+    "trial": "試算",
+    "trialCount_one": "當前有 {{count}} 條序列滿足條件",
+    "trialCount_other": "當前有 {{count}} 條序列滿足條件",
+    "trialMore_one": "另有 {{count}} 條未列出",
+    "trialMore_other": "另有 {{count}} 條未列出",
+    "for": "持續時間",
+    "forHint": "條件要連續滿足這麼久才觸發；「立即」表示一滿足就觸發",
+    "forNow": "立即",
+    "severity": "級別",
+    "severityHint": "決定告警轉成事件後的級別（P1 最高）",
+    "labels": "標籤",
+    "labelKey": "鍵",
+    "labelValue": "值",
+    "addLabel": "新增標籤",
+    "removeLabel": "刪除這個標籤",
+    "summary": "摘要",
+    "description": "描述",
+    "enabled": "啟用",
+    "required": "必填",
+    "cancel": "取消",
+    "save": "儲存",
+    "saved": "已儲存「{{name}}」",
+    "created": "已建立「{{name}}」"
+  }
+}
