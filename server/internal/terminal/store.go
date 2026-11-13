@@ -240,14 +240,19 @@ const transferCounts = `(t.result IN ('running', 'done', 'uncertain', 'corrupt')
 // is written as running in the transaction that reserves its place, under this lock, so two
 // reservations cannot both take the last place.
 func transferAllowance(ctx context.Context, tx pgx.Tx, id int64) (active bool, limit *int, used int, err error) {
-	err = tx.QueryRow(ctx, `SELECT `+windowActive+`, w.max_transfers,
-		(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND `+transferCounts+`)
-		FROM terminal_windows w WHERE w.request_id = $1 FOR UPDATE OF w`, id).Scan(&active, &limit, &used)
+	// Two statements: a statement's snapshot is taken before it waits for the lock, so a count in
+	// the locking statement would miss the row of the transaction it waited for. The second
+	// statement sees what was committed meanwhile.
+	err = tx.QueryRow(ctx, `SELECT `+windowActive+`, w.max_transfers FROM terminal_windows w WHERE w.request_id = $1 FOR UPDATE OF w`, id).
+		Scan(&active, &limit)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, 0, nil
 	}
 	if err != nil {
 		return false, nil, 0, fmt.Errorf("lock terminal window: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM terminal_transfers t WHERE t.request_id = $1 AND `+transferCounts, id).Scan(&used); err != nil {
+		return false, nil, 0, fmt.Errorf("count terminal transfers: %w", err)
 	}
 	return active, limit, used, nil
 }

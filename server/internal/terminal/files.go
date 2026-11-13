@@ -246,8 +246,10 @@ func (tr *transferRun) done() {
 // failure is the result of a transfer that went wrong with err.
 func (tr *transferRun) failure(err error) string {
 	if tr.ctx.Err() != nil {
-		cause := context.Cause(tr.ctx)
-		if errors.Is(cause, context.DeadlineExceeded) && !time.Now().Before(tr.win.ExpiresAt) {
+		// The window's expiry is the only deadline on the transfer's context. (Comparing the clock
+		// with expires_at instead can come out a little early: the deadline's timer runs on the
+		// monotonic clock, expires_at is wall time.)
+		if errors.Is(context.Cause(tr.ctx), context.DeadlineExceeded) {
 			return edgeproto.FileReasonExpired
 		}
 		return resultCancelled // the window ended, the server stops, or the client left

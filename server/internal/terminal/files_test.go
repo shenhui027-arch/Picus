@@ -111,8 +111,9 @@ func TestTransfersThatWork(t *testing.T) {
 		resp.Header.Get("Content-Disposition") != `attachment; filename="app one.log"` || resp.Header.Get("X-Picus-Transfer-Id") == "" {
 		t.Fatalf("headers %v", resp.Header)
 	}
-	// The row is written once the last byte is out.
-	eventually(t, func() bool { return len(e.transfers(id)) == 1 })
+	// The row is running from the start and finished once the last byte is out, just after the
+	// response is complete.
+	eventually(t, func() bool { list := e.transfers(id); return len(list) == 1 && list[0].Result != resultRunning })
 	down := e.lastTransfer(id)
 	if down.Result != resultDone || down.Bytes != int64(len(content)) || down.SHA256 != digest(content) || down.Direction != directionDownload ||
 		fmt.Sprint(down.ID) != resp.Header.Get("X-Picus-Transfer-Id") || down.Path != "/var/log/app one.log" {
