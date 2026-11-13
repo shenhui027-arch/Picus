@@ -37,6 +37,8 @@ export interface Run {
   started_at: string | null;
   finished_at: string | null;
   counts: Counts;
+  /** Why a failed run failed, e.g. "interrupted_by_upgrade"; empty when unknown. */
+  failure_code: string;
 }
 
 export interface Task {

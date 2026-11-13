@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,10 +45,12 @@ func (c credentials) values() []string {
 	return out
 }
 
-// scrub skips empty values and values shorter than 6 characters to leave ordinary words alone.
+// scrub prioritizes removing actual secrets over preserving ordinary words.
 func scrub(text string, secretValues []string) string {
-	for _, v := range secretValues {
-		if len(v) >= 6 {
+	values := slices.Clone(secretValues)
+	slices.SortFunc(values, func(a, b string) int { return len(b) - len(a) })
+	for _, v := range values {
+		if v != "" {
 			text = strings.ReplaceAll(text, v, "***")
 		}
 	}

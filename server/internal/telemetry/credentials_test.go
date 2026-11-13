@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"bytes"
+	"encoding/base64"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -77,5 +78,25 @@ func TestCredentialsEchoedByASourceNeverLeaveTheModule(t *testing.T) {
 	}
 	if strings.Contains(logged.String(), token) {
 		t.Errorf("the log holds the token: %s", logged.String())
+	}
+}
+
+// A short password is still a password: a source that echoes it back must not get it into the
+// answer or the log.
+func TestAShortPasswordEchoedByASourceIsRemoved(t *testing.T) {
+	const password = "abcde"
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte("invalid password: " + password))
+	}))
+	defer loki.Close()
+	var logged bytes.Buffer
+	m := newModule("", "", "")
+	m.log = slog.New(slog.NewTextHandler(&logged, nil))
+	m.UseSources(fixedSources{"Loki": {Name: "Loki", URL: loki.URL,
+		AuthHeader: "Basic " + base64.StdEncoding.EncodeToString([]byte("picus:"+password))}})
+	rec := call(m.logLabels, "/logs/labels")
+	if rec.Code != http.StatusBadGateway || strings.Contains(rec.Body.String(), password) || strings.Contains(logged.String(), password) {
+		t.Fatalf("%d %s; log: %s", rec.Code, rec.Body.String(), logged.String())
 	}
 }

@@ -49,7 +49,7 @@ var (
 )
 
 func TestMain(m *testing.M) {
-	if os.Getenv(stdioEnv) == "1" {
+	if os.Getenv(stdioEnv) == "child" {
 		runStdioServer()
 		return
 	}
@@ -609,7 +609,7 @@ func TestStdioServerRunsWithMinimalEnvironment(t *testing.T) {
 	t.Setenv("PICUS_TEST_PLATFORM_SECRET", "hunter2")
 	s := decode[serverJSON](t, on.expect(t, http.StatusCreated, "POST", "/api/v1/mcp/servers", map[string]any{
 		"name": "Local", "transport": "stdio", "command": os.Args[0],
-		"env": map[string]string{stdioEnv: "1", "PICUS_TEST_CONFIGURED": "yes"},
+		"env": map[string]string{stdioEnv: "child", "PICUS_TEST_CONFIGURED": "yes"},
 	}))
 	if c := decode[serverJSON](t, on.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)); c.Status != "connected" {
 		t.Fatalf("stdio connect: %+v", c)
@@ -620,7 +620,7 @@ func TestStdioServerRunsWithMinimalEnvironment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(envText.Content, "PICUS_TEST_CONFIGURED=yes") || strings.Contains(envText.Content, "hunter2") {
+	if !strings.Contains(envText.Content, "PICUS_TEST_CONFIGURED=***") || strings.Contains(envText.Content, "hunter2") {
 		t.Errorf("child environment: %s", envText.Content)
 	}
 	pidText, err := call(tools["mcp_local_pid"], `{}`)
