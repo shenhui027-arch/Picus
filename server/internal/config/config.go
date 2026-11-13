@@ -4,6 +4,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,6 +36,13 @@ type Config struct {
 	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
 	// it on is the same as letting administrators run any command in the platform's container.
 	MCPAllowStdio bool
+
+	// Remote terminal: a session ends after TerminalIdleTimeout without keystrokes, its recording
+	// keeps at most TerminalRecordingMaxMB of output and is deleted TerminalRecordingRetentionDays
+	// days after the session ended.
+	TerminalIdleTimeout            time.Duration
+	TerminalRecordingMaxMB         int
+	TerminalRecordingRetentionDays int
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -108,6 +116,24 @@ func Load() (Config, error) {
 			return cfg, fmt.Errorf("%s must be a non-negative duration such as 1m: %q", d.key, os.Getenv(d.key))
 		}
 		*d.into = value
+	}
+	idle, err := time.ParseDuration(env("PICUS_TERMINAL_IDLE_TIMEOUT", "10m"))
+	if err != nil || idle <= 0 {
+		return cfg, fmt.Errorf("PICUS_TERMINAL_IDLE_TIMEOUT must be a positive duration such as 10m: %q", os.Getenv("PICUS_TERMINAL_IDLE_TIMEOUT"))
+	}
+	cfg.TerminalIdleTimeout = idle
+	for _, n := range []struct {
+		key, fallback string
+		into          *int
+	}{
+		{"PICUS_TERMINAL_RECORDING_MAX_MB", "16", &cfg.TerminalRecordingMaxMB},
+		{"PICUS_TERMINAL_RECORDING_RETENTION_DAYS", "90", &cfg.TerminalRecordingRetentionDays},
+	} {
+		value, err := strconv.Atoi(env(n.key, n.fallback))
+		if err != nil || value < 1 {
+			return cfg, fmt.Errorf("%s must be a positive whole number: %q", n.key, os.Getenv(n.key))
+		}
+		*n.into = value
 	}
 	return cfg, nil
 }

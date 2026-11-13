@@ -7,8 +7,8 @@
 // requests ("kube.get", forwarded only to the --kube-api address). The wire format lives in
 // package edgeproto.
 //
-// It never listens on a port. It does not execute commands the server sends: a request only
-// selects one of the built-in methods and carries data, never a program or arguments. Read-only,
+// It never listens on a port. By default it does not execute commands the server sends: a request
+// only selects one of the built-in methods and carries data, never a program or arguments. Read-only,
 // the Edge starts two external programs with fixed arguments: lldpcli (what the LLDP daemon
 // already knows) and systemctl is-active (the service check of an inspection, using actionPath).
 //
@@ -17,7 +17,12 @@
 // --inspect-cert-targets. The default scope allows nothing. For "action.run", the Edge builds the
 // steps from its own fixed catalog in package actioncatalog and refuses anything outside its scope
 // or different from what a person approved on the platform.
-// Credentials and tokens are never logged.
+//
+// The one exception is the terminal, off unless the owner starts the Edge with --allow-terminal and
+// names the system user (--terminal-user) its shells run as: then a person whose terminal request
+// was approved on the platform gets an interactive shell on a pty, as that user and never as one
+// the server names (terminal.go). Without the switch every terminal is refused.
+// Credentials and tokens are never logged, and neither is anything typed into or printed by a terminal.
 package edge
 
 import (
@@ -76,10 +81,15 @@ type Agent struct {
 	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
 	// answers kube.get with edgeproto.KubeErrNotConfigured.
 	Kube *KubeProxy
+	// Terminal is the owner's terminal switch, checked by ResolveTerminal; the zero value refuses
+	// every terminal.
+	Terminal TerminalConfig
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with "unsupported method: <name>".
 	methods map[string]Method
+	// spawn starts a terminal's shell; nil selects the pty-backed startShell.
+	spawn spawnFunc
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
 
@@ -119,6 +129,9 @@ func (a *Agent) defaults() {
 			kube = &KubeProxy{}
 		}
 		a.methods[edgeproto.MethodKubeGet] = kube.Get
+	}
+	if a.spawn == nil {
+		a.spawn = startShell
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight
@@ -214,6 +227,10 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	reqCtx, stopReq := context.WithCancel(ctx)
 	defer stopReq()
 	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
+	// Terminals die with the tunnel: once reqCtx ends every shell is killed, and the session does
+	// not return (and reconnect) before they are.
+	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, t, a.Log)
+	defer func() { stopReq(); rq.terms.wait() }()
 	go func() {
 		err := a.readLoop(readCtx, t, rq)
 		stopReq()
@@ -252,6 +269,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		if a.Kube != nil {
 			facts.KubeAPI = a.Kube.APIURL
 		}
+		facts.Terminal = a.Terminal.scope()
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {
@@ -315,7 +333,12 @@ func (a *Agent) readLoop(ctx context.Context, t *tunnel, rq *requests) error {
 			a.Log.Warn("ignoring malformed frame", "error", err)
 			continue
 		}
-		if env.Type != edgeproto.TypeRequest {
+		switch env.Type {
+		case edgeproto.TypeRequest:
+		case edgeproto.TypeTermOpen, edgeproto.TypeTermData, edgeproto.TypeTermAck, edgeproto.TypeTermResize, edgeproto.TypeTermClose:
+			rq.terms.handle(env) // never blocks
+			continue
+		default:
 			continue
 		}
 		// Never run a request here: this loop must keep reading so the heartbeat's ping gets its
@@ -332,6 +355,7 @@ type requests struct {
 	t     *tunnel
 	ctx   context.Context // the tunnel's: ends when the tunnel does
 	slots chan struct{}
+	terms *terminals
 }
 
 // dispatch starts the handler for one request frame. It returns an error only when writing an

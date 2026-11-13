@@ -36,7 +36,8 @@
 // Request / response is how later milestones run read-only checks and approved commands on a host.
 // An Edge answers a method it does not know with an error response, so the server can tell an old
 // Edge from a failed call. The methods are "ping", the topology ones in topology.go, and
-// kube.get (kube.go), a read-only Kubernetes request.
+// kube.get (kube.go), a read-only Kubernetes request. Terminal sessions are streams of their own
+// frame types, not requests: see terminal.go.
 //
 // A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
 // a tunnel that has been silent that long.
@@ -114,6 +115,9 @@ type HostFacts struct {
 	// KubeAPI is the Kubernetes API address this Edge forwards read-only requests to (--kube-api);
 	// empty when it has none.
 	KubeAPI string `json:"kube_api,omitempty"`
+	// Terminal says whether the owner opened this machine to approved terminal sessions and as
+	// which user (terminal.go); nil from an Edge too old to have terminals.
+	Terminal *TerminalScope `json:"terminal,omitempty"`
 }
 
 type Disk struct {

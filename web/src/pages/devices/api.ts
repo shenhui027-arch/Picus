@@ -31,6 +31,8 @@ export interface DeviceFacts {
   interfaces: DeviceInterface[] | null;
   /** What the machine's owner lets the platform do there (Edge flags); missing from an Edge too old to report it. Lists may be null. */
   scope?: DeviceScope | null;
+  /** Whether the machine's owner opened remote terminals, and as which system user; missing from an Edge too old to report it. */
+  terminal?: { enabled: boolean; user: string; shell: string; /** The user is root or in a group that is as good as root. */ privileged?: boolean } | null;
 }
 
 export interface DeviceScope {
