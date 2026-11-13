@@ -107,12 +107,13 @@ type overviewRest struct {
 }
 
 type overviewUnmerged struct {
-	Service       string         `json:"service"`
-	Level         string         `json:"level"`
-	Count         int64          `json:"count"`
-	BaselineCount int64          `json:"baseline_count"`
-	Query         string         `json:"query"`
-	Sample        overviewSample `json:"sample"`
+	Service       string           `json:"service"`
+	Level         string           `json:"level"`
+	Count         int64            `json:"count"`
+	BaselineCount int64            `json:"baseline_count"`
+	Query         string           `json:"query"`
+	Sample        overviewSample   `json:"sample"`
+	Singles       []overviewSample `json:"singles"`
 }
 
 type overviewScan struct {
@@ -981,10 +982,15 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		})
 	}
 	for _, unmerged := range miner.Unmerged() {
+		singles := make([]overviewSample, 0, len(unmerged.Singles))
+		for _, sample := range unmerged.Singles {
+			singles = append(singles, overviewOutputSample(sample))
+		}
 		body.Unmerged = append(body.Unmerged, overviewUnmerged{
 			Service: unmerged.Service, Level: unmerged.Level,
 			Count: int64(math.Round(unmerged.Count[logpattern.Fault])), BaselineCount: int64(math.Round(unmerged.Count[logpattern.Baseline])),
 			Query: overviewTemplateQuery(selector, unmerged.Service, "", streamLevels[stream{unmerged.Service, unmerged.Level}]), Sample: overviewOutputSample(unmerged.Sample),
+			Singles: singles,
 		})
 	}
 	httpapi.WriteJSON(w, http.StatusOK, body)

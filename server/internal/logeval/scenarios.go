@@ -21,7 +21,12 @@ type scenarioWriter struct {
 var logZone = time.FixedZone("UTC+8", 8*60*60)
 
 func build(name string, end time.Time) Scenario {
-	seed := sha256.Sum256([]byte(name))
+	seedName := name
+	if name == "s18" {
+		// Identical surrounding logs isolate whether a one-off cause reaches the model.
+		seedName = "s15"
+	}
+	seed := sha256.Sum256([]byte(seedName))
 	g := scenarioWriter{
 		s: Scenario{Name: name, Start: end.Add(-30 * time.Minute), FaultAt: end.Add(-10 * time.Minute), End: end},
 		r: rand.New(rand.NewPCG(binary.LittleEndian.Uint64(seed[:8]), binary.LittleEndian.Uint64(seed[8:16]))),
@@ -53,7 +58,7 @@ func build(name string, end time.Time) Scenario {
 	case "s14":
 		services = g.structuredJSON()
 	case "s15":
-		services = g.noisyRoot()
+		services = g.noisyRoot(false)
 	case "s16":
 		g.s.Start, g.s.FaultAt = end.Add(-210*time.Minute), end.Add(-3*time.Hour)
 		g.s.End, g.s.Now = end.Add(-160*time.Minute), end
@@ -64,6 +69,8 @@ func build(name string, end time.Time) Scenario {
 		g.inventory(g.s.End)
 	case "s17":
 		services = g.exitCode()
+	case "s18":
+		services = g.noisyRoot(true)
 	default:
 		panic("logeval: unknown scenario " + name)
 	}
@@ -218,7 +225,7 @@ func (g *scenarioWriter) rare(services []string) {
 				lv = ""
 			}
 			switch g.s.Name {
-			case "s11", "s12", "s15":
+			case "s11", "s12", "s15", "s18":
 				text = stamp(t) + " " + strings.ToUpper(level) + " " + text
 			case "s13":
 				// Keep distractors in the access format without inventing severity labels.
@@ -866,9 +873,13 @@ func (g *scenarioWriter) structuredJSON() []string {
 	return services
 }
 
-func (g *scenarioWriter) noisyRoot() []string {
+func (g *scenarioWriter) noisyRoot(rootOnce bool) []string {
 	services := []string{"crash-collector", "uploader"}
 	g.meta("杂乱的 error 流里的新根因", "不可归并的 error 噪声一直存在，同流的新符号服务器故障仍需被发现", "uploader", "crash-collector", "symbol server unreachable", "symbol-unreachable")
+	if rootOnce {
+		g.s.Kind = "杂乱 error 流里只出现一次的根因"
+		g.s.RootOnce = true
+	}
 	g.s.Unmergeable = []string{"crash-collector"}
 	g.burst(40*30, g.s.Start, g.s.End, "crash-collector", "noise", "error", func(time.Time) string { return g.words(g.n(8, 16)) })
 	g.burst(800*30, g.s.Start, g.s.End, "crash-collector", "report-collected", "info", func(t time.Time) string {
@@ -877,9 +888,22 @@ func (g *scenarioWriter) noisyRoot() []string {
 	g.burst(200*30, g.s.Start, g.s.End, "uploader", "upload-ok", "info", func(t time.Time) string {
 		return fmt.Sprintf("%s report %d uploaded for %s", stamp(t), g.n(1, 999999), g.tenant())
 	})
-	g.burst(25, g.s.FaultAt, g.s.End, "crash-collector", "symbol-unreachable", "error", func(t time.Time) string {
+	rootLine := func(t time.Time) string {
 		return stamp(t) + " symbol server unreachable: dial tcp symbols.internal:443: i/o timeout"
-	})
+	}
+	// Draw both variants' root times so later symptoms and distractors stay identical.
+	var rootTimes [25]time.Time
+	for i := range rootTimes {
+		rootTimes[i] = g.at(g.s.FaultAt, g.s.End)
+	}
+	if rootOnce {
+		t := g.s.FaultAt.Add(20 * time.Second)
+		g.add(t, "crash-collector", "symbol-unreachable", "error", rootLine(t))
+	} else {
+		for _, t := range rootTimes {
+			g.add(t, "crash-collector", "symbol-unreachable", "error", rootLine(t))
+		}
+	}
 	g.burst(30*10, g.s.FaultAt, g.s.End, "uploader", "upload-rejected", "error", func(t time.Time) string {
 		return stamp(t) + " upload rejected: crash report could not be symbolicated"
 	})

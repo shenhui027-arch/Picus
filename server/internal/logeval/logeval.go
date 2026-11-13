@@ -27,7 +27,7 @@ type Line struct {
 
 // Scenario is one labelled fault.
 type Scenario struct {
-	Name string // "s1" … "s17"
+	Name string // "s1" … "s18"
 	Kind string // what it exercises, in Chinese, for the report
 	Note string
 
@@ -43,6 +43,7 @@ type Scenario struct {
 	RootService  string // where the root cause is logged
 	RootPattern  string // text only the root cause lines hold
 	RootTruth    string // the Truth of the root cause lines
+	RootOnce     bool   // the root cause line occurs exactly once, inside a stream that cannot be merged: it must reach the model as a single, not as a template
 
 	// Busy are earlier stretches known to be abnormal (earlier rounds of the same fault), which a
 	// baseline has to skip.
@@ -58,7 +59,7 @@ type Scenario struct {
 
 // Names lists the scenarios in order.
 func Names() []string {
-	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17"}
+	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17", "s18"}
 }
 
 // Build anchors a scenario to end; s16 keeps older logs for a delayed investigation.

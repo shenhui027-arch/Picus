@@ -25,6 +25,7 @@ type lineSignature struct {
 }
 
 type pendingLine struct {
+	// Keep the per-window Seen and Count with the raw line so baseline evidence survives filing.
 	template *Template
 	order    int
 }
@@ -41,6 +42,7 @@ type streamState struct {
 	sampleFault bool
 	registered  map[lineSignature]*Template
 	pending     map[lineSignature]pendingLine
+	excluded    map[lineSignature]bool
 	nextPending int
 }
 
@@ -79,8 +81,15 @@ func (m *Miner) add(e Entry) *Template {
 	}
 	stream.lines++
 	tokens := parse(e.Raw)
+	signature := signatureOf(tokens)
+	if e.Window == Baseline && (Severe(level) || level == LevelUnknown) {
+		// Preserve original baseline signatures even if merging later masks their words.
+		if stream.excluded == nil {
+			stream.excluded = make(map[lineSignature]bool)
+		}
+		stream.excluded[signature] = true
+	}
 	if stream.givenUp {
-		signature := signatureOf(tokens)
 		if kept := stream.registered[signature]; kept != nil && len(kept.Tokens) == len(tokens) {
 			joinTokens(kept, tokens)
 			updateTemplate(kept, e, weight)
@@ -254,6 +263,13 @@ func (m *Miner) fileSingleton(stream *streamState, signature lineSignature, line
 	for w := range line.Count {
 		stream.unmerged.Count[w] += line.Count[w]
 	}
+	// A freed pending slot must not turn a previously counted signature into a new single.
+	if Severe(line.Level) || line.Level == LevelUnknown {
+		if stream.excluded == nil {
+			stream.excluded = make(map[lineSignature]bool)
+		}
+		stream.excluded[signature] = true
+	}
 	stream.keepSample(line.Samples[0], line.Seen[Fault] > 0)
 	return nil
 }
@@ -314,11 +330,46 @@ func (m *Miner) unmerged() []Unmerged {
 		}
 		sort.Slice(pending, func(i, j int) bool { return pending[i].order < pending[j].order })
 		remaining := *stream
+		remaining.unmerged.Singles = nil
 		for _, line := range pending {
 			for w := range line.template.Count {
 				remaining.unmerged.Count[w] += line.template.Count[w]
 			}
 			remaining.keepSample(line.template.Samples[0], line.template.Seen[Fault] > 0)
+		}
+		if Severe(stream.unmerged.Level) || stream.unmerged.Level == LevelUnknown {
+			type candidate struct {
+				sample  Sample
+				suspect bool
+			}
+			var candidates []candidate
+			for signature, line := range stream.pending {
+				template := line.template
+				if template.Seen[Fault] != 1 || template.Count[Fault] != 1 ||
+					template.Seen[Baseline] != 0 || template.Count[Baseline] != 0 ||
+					stream.excluded[signature] {
+					continue
+				}
+				sample := template.Samples[0]
+				suspect := Suspect(sample.Raw)
+				if stream.unmerged.Level == LevelUnknown && !suspect {
+					continue
+				}
+				candidates = append(candidates, candidate{sample: sample, suspect: suspect})
+			}
+			sort.Slice(candidates, func(i, j int) bool {
+				a, b := candidates[i], candidates[j]
+				if a.suspect != b.suspect {
+					return a.suspect
+				}
+				if a.sample.NS != b.sample.NS {
+					return a.sample.NS < b.sample.NS
+				}
+				return a.sample.Raw < b.sample.Raw
+			})
+			for _, candidate := range candidates[:min(len(candidates), MaxSingles)] {
+				remaining.unmerged.Singles = append(remaining.unmerged.Singles, candidate.sample)
+			}
 		}
 		result = append(result, remaining.unmerged)
 	}

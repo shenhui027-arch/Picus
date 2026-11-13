@@ -386,6 +386,7 @@ func (t *toolset) logOverview() agent.Tool {
 		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
 			"何时用：想知道一个服务和它的依赖在故障前后报了什么、相比正常时变了什么，在读原文之前先用。"+
 			"如何读：estimated 为 true 时故障窗行数是估算、baseline_estimated 为 true 时基线行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
+			"unmerged 里的 singles 是不可归并的流在故障窗里只出现一次的原文，值得逐条看。"+
 			"下一步：用模板 id 调 log_samples 取原文；按关键字或 trace_id 精确查找用 query_logql。"+
 			"参数：service（扩展到它调用的服务及直接调用它的服务）、services（只看指定服务）或 selector 三选一；故障窗默认最近 30 分钟，最长 6 小时。baseline_start、baseline_end 可一起指定；默认从故障前取两倍时长的基线（10 分钟到 2 小时），跳过同范围服务之前的告警时段，最多回看 24 小时。",
 		logOverviewSchema, t.runLogOverview)
@@ -444,14 +445,21 @@ type logOverviewTemplate struct {
 	rawSample         string
 }
 
+type logOverviewSingle struct {
+	Time    string `json:"time"`
+	Line    string `json:"line"`
+	rawLine string
+}
+
 type logUnmerged struct {
-	Service       string `json:"service"`
-	Level         string `json:"level"`
-	Lines         int64  `json:"lines"`
-	BaselineLines int64  `json:"baseline_lines"`
-	LogQL         string `json:"logql"`
-	Sample        string `json:"sample,omitempty"`
-	Note          string `json:"note"`
+	Service       string              `json:"service"`
+	Level         string              `json:"level"`
+	Lines         int64               `json:"lines"`
+	BaselineLines int64               `json:"baseline_lines"`
+	LogQL         string              `json:"logql"`
+	Sample        string              `json:"sample,omitempty"`
+	Singles       []logOverviewSingle `json:"singles,omitempty"`
+	Note          string              `json:"note"`
 	rawSample     string
 }
 
@@ -553,12 +561,13 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			Lines     int64 `json:"lines"`
 		} `json:"rest"`
 		Unmerged []struct {
-			Service       string         `json:"service"`
-			Level         string         `json:"level"`
-			Count         int64          `json:"count"`
-			BaselineCount int64          `json:"baseline_count"`
-			Query         string         `json:"query"`
-			Sample        logRouteSample `json:"sample"`
+			Service       string           `json:"service"`
+			Level         string           `json:"level"`
+			Count         int64            `json:"count"`
+			BaselineCount int64            `json:"baseline_count"`
+			Query         string           `json:"query"`
+			Sample        logRouteSample   `json:"sample"`
+			Singles       []logRouteSample `json:"singles"`
 		} `json:"unmerged"`
 		Scan struct {
 			Queries                int         `json:"queries"`
@@ -640,12 +649,26 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		out.Templates = append(out.Templates, entry)
 	}
 	for _, item := range resp.Unmerged {
-		out.Unmerged = append(out.Unmerged, logUnmerged{
+		entry := logUnmerged{
 			Service: item.Service, Level: item.Level, Lines: item.Count, BaselineLines: item.BaselineCount,
 			LogQL: item.Query, Sample: clip(singleLine(item.Sample.Line), 240),
 			Note:      "这个服务这一级别的日志几乎每行都不一样，没有归并成模板，只有行数",
 			rawSample: singleLine(item.Sample.Line),
-		})
+		}
+		for _, sample := range item.Singles {
+			ns, err := strconv.ParseInt(sample.NS, 10, 64)
+			if err != nil {
+				return agent.ToolResult{}, fmt.Errorf("日志单次原文的时间无效：%w", err)
+			}
+			line := singleLine(sample.Line)
+			entry.Singles = append(entry.Singles, logOverviewSingle{
+				Time: t.formatTime(time.Unix(0, ns)), Line: clip(line, 240), rawLine: line,
+			})
+		}
+		if len(entry.Singles) > 0 {
+			entry.Note = "这个服务这一级别的日志几乎每行都不一样，没有归并成模板，只有行数；singles 是故障窗里只出现过一次、基线里没有的原文（最多 5 条，像报错的优先），只出现一次的严重日志可能就是原因。"
+		}
+		out.Unmerged = append(out.Unmerged, entry)
 	}
 	out.Scan.LokiQueries, out.Scan.LinesRead = resp.Scan.Queries, resp.Scan.LinesRead
 	out.Scan.WarnPlus, out.Scan.OtherLevels = "complete", "exact"
@@ -703,6 +726,13 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if !resp.Scan.SevereComplete {
 		summary += "；warn 及以上没有读全"
 	}
+	singles := 0
+	for _, item := range out.Unmerged {
+		singles += len(item.Singles)
+	}
+	if singles > 0 {
+		summary += fmt.Sprintf("；不可归并的流里有 %d 条只出现一次的原文", singles)
+	}
 	return result(out, summary)
 }
 
@@ -717,9 +747,20 @@ func (out *logOverviewOutput) fit() error {
 			return nil
 		}
 		switch stage {
-		case 0, 1:
+		case 0:
+			// Spend template places before shortening evidence that may hold a one-off cause.
+			for i := len(out.Templates) - 1; i >= 0; i-- {
+				if out.Templates[i].Change == "steady" {
+					out.Others.Templates++
+					out.Others.Lines += out.Templates[i].Count
+					out.Templates = append(out.Templates[:i], out.Templates[i+1:]...)
+					stage--
+					break
+				}
+			}
+		case 1, 2:
 			limit := 160
-			if stage == 1 {
+			if stage == 2 {
 				limit = 100
 			}
 			for i := range out.Templates {
@@ -728,17 +769,29 @@ func (out *logOverviewOutput) fit() error {
 			for i := range out.Unmerged {
 				out.Unmerged[i].Sample = clip(out.Unmerged[i].rawSample, limit)
 			}
-		case 2:
+		case 3:
 			for i := range out.Templates {
 				out.Templates[i].Template = clip(out.Templates[i].rawTemplate, 200)
 			}
-		case 3:
+		case 4:
 			if len(out.Unmerged) > 3 {
-				out.BlindSpots = append(out.BlindSpots, fmt.Sprintf("输出大小受限，未归并日志只列出前 3 项，省略了 %d 项。", len(out.Unmerged)-3))
-				out.Unmerged = out.Unmerged[:3]
+				// Whole-entry trimming must not discard singles while templates still have places.
+				kept := out.Unmerged[:3]
+				omitted := 0
+				for _, item := range out.Unmerged[3:] {
+					if len(item.Singles) > 0 {
+						kept = append(kept, item)
+					} else {
+						omitted++
+					}
+				}
+				out.Unmerged = kept
+				if omitted > 0 {
+					out.BlindSpots = append(out.BlindSpots, fmt.Sprintf("输出大小受限，未归并日志保留前 3 项和含 singles 的项，省略了 %d 项。", omitted))
+				}
 			}
-		case 4, 5, 6:
-			limit := 10 - (stage-4)*2
+		case 5, 6, 7:
+			limit := 10 - (stage-5)*2
 			if len(out.Templates) > limit {
 				for _, item := range out.Templates[limit:] {
 					out.Others.Templates++
@@ -746,7 +799,7 @@ func (out *logOverviewOutput) fit() error {
 				}
 				out.Templates = out.Templates[:limit]
 			}
-		case 7:
+		case 8:
 			omitted := false
 			for i := range out.Templates {
 				if out.Templates[i].Change == "steady" && out.Templates[i].LogQL != "" {
@@ -756,6 +809,13 @@ func (out *logOverviewOutput) fit() error {
 			}
 			if omitted {
 				out.BlindSpots = append(out.BlindSpots, "输出大小受限，steady 模板省略了 logql；仍可用模板 id 调 log_samples。")
+			}
+		case 9:
+			for i := range out.Unmerged {
+				for j := range out.Unmerged[i].Singles {
+					single := &out.Unmerged[i].Singles[j]
+					single.Line = clip(single.rawLine, 120)
+				}
 			}
 		default:
 			return userError("日志概览按规则缩减后仍超过 8000 字节，请缩小服务范围或简化 selector 后重试")

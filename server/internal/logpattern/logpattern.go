@@ -61,6 +61,7 @@ const (
 	// MaxSamples is how many raw lines a template keeps per window: the first seen, the latest,
 	// and one in between.
 	MaxSamples = 3
+	MaxSingles = 5
 	// HanPiece is the length in characters of the pieces a run of Chinese characters is cut into.
 	HanPiece = 2
 )
@@ -138,6 +139,12 @@ type Unmerged struct {
 	Level   string
 	Count   [2]float64
 	Sample  Sample // one raw line of the fault window, or of the baseline when it has none
+	// Singles are raw lines of the fault window that occurred once and whose signature never
+	// occurred in the baseline: in a stream that cannot be merged, a severe line seen once is
+	// often the cause. Only for streams of warn level and above, or of unknown level for lines
+	// that read like a problem; at most MaxSingles, lines that match SuspectPattern first, then
+	// the earliest.
+	Singles []Sample
 }
 
 // Miner groups entries into templates.

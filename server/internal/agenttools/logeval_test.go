@@ -247,7 +247,8 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 		}
 	}
 	for truth, lines := range rare {
-		if len(lines) >= evalLowFreq || truth == sc.StormTruth {
+		// A root cause seen once in an unmergeable stream is judged as a single line below, not as a template.
+		if len(lines) >= evalLowFreq || truth == sc.StormTruth || sc.RootOnce && truth == sc.RootTruth {
 			continue
 		}
 		row.rareSevere[1]++
@@ -302,7 +303,25 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	}
 
 	// The bar.
-	if row.rootRank == 0 || row.rootRank > evalTopN {
+	if sc.RootOnce {
+		// The root cause line occurs once in a stream that cannot be merged: it is no template, so
+		// it has to be among the single lines the overview shows the model for that stream.
+		seen := false
+		if list, ok := overview["unmerged"].([]any); ok {
+			for _, item := range list {
+				singles, _ := asMap(t, item)["singles"].([]any)
+				for _, single := range singles {
+					seen = seen || strings.Contains(fmt.Sprint(asMap(t, single)["line"]), sc.RootPattern)
+				}
+			}
+		}
+		row.rootChange = "单例"
+		if seen {
+			row.rootRank = -1
+		} else {
+			row.problems = append(row.problems, fmt.Sprintf("the root cause line (%q), seen once in an unmergeable stream, is not among the singles shown to the model", sc.RootPattern))
+		}
+	} else if row.rootRank == 0 || row.rootRank > evalTopN {
 		row.problems = append(row.problems, fmt.Sprintf("the root cause template (%q) is ranked %d, want within the first %d", sc.RootPattern, row.rootRank, evalTopN))
 	}
 	if row.overviewBytes > evalMaxBytes {
@@ -450,7 +469,9 @@ func evalReport(rows []evalRow, real bool) string {
 	passed, low := 0, [2]int{}
 	for _, r := range rows {
 		rank := "未进概览"
-		if r.rootRank > 0 {
+		if r.rootRank < 0 {
+			rank = "作为单例原文给出"
+		} else if r.rootRank > 0 {
 			rank = fmt.Sprintf("第 %d（%s）", r.rootRank, r.rootChange)
 		}
 		before := "—"
