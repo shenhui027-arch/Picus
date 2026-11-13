@@ -340,6 +340,7 @@
     "bad_ref": "Malformed reference",
     "unknown_ref": "The referenced step does not come before this one",
     "too_large": "The definition is too large",
+    "too_deep": "Nested too deeply",
     "bad_timeout_ai": "An AI analysis times out after 1 to 900 seconds"
   },
   "versions": {

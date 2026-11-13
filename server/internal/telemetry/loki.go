@@ -40,10 +40,7 @@ func (m *Module) getJSON(ctx context.Context, store config.Component, path strin
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
-	if store.AuthHeader != "" {
-		req.Header.Set("Authorization", store.AuthHeader)
-	}
-	resp, err := m.client.Do(req)
+	resp, err := m.httpClient(store, http.DefaultTransport).Do(req)
 	if err != nil {
 		return err
 	}

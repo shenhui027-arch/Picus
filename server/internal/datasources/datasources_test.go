@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
@@ -134,5 +135,41 @@ func TestSavedSettingsApplyAtOnceAndNeverLeakTheSecret(t *testing.T) {
 	var audits int
 	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action IN ('datasource.update', 'datasource.reset') AND target = 'Prometheus'`).Scan(&audits); err != nil || audits != 3 {
 		t.Fatalf("audit rows %d, err %v", audits, err)
+	}
+}
+
+// Once the save is committed the new setting is current, even if the database cannot be reached again.
+func TestCommittedSaveIsCurrentWithoutAnotherQuery(t *testing.T) {
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := testPool.Exec(ctx, `TRUNCATE datasources, audit_log`); err != nil {
+		t.Fatal(err)
+	}
+	poolConfig := testPool.Config()
+	acquired := 0
+	poolConfig.BeforeAcquire = func(context.Context, *pgx.Conn) bool {
+		if acquired++; acquired > 1 {
+			cancel() // the database is gone after the save's own transaction
+		}
+		return true
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	box, err := secrets.New(strings.Repeat("k", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(pool, box, config.Config{Components: []config.Component{{Name: "Loki", URL: "http://env-loki:3100"}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := s.save(ctx, auth.User{Username: "admin", Role: "admin"}, "loki", Draft{URL: "http://saved-loki:3100", AuthType: "none"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Source("Loki").URL; got != "http://saved-loki:3100" {
+		t.Fatalf("current after save: %s", got)
 	}
 }

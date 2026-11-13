@@ -43,7 +43,7 @@ const kubeSchema = `{
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "做什么。clusters：列出已接入的 Kubernetes 集群及连接状态；overview：集群概览（节点、Pod、工作负载的数量与健康、异常工作负载、重启最多的 Pod、最近的 Warning 事件）；list：列出一种资源，要给 resource；get：看一个对象的详情和最近事件，要给 resource 和 name；logs：读一个 Pod 的日志尾部，要给 namespace 和 name，需要 operator 及以上角色。"},
+    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "做什么。clusters：列出已接入的 Kubernetes 集群及连接状态；overview：集群概览（节点、Pod、工作负载的数量与健康、异常工作负载、重启最多的 Pod、最近的 Warning 事件），truncated 列出的资源已达读取上限，相关数量只是下限，健康汇总和异常列表是部分结果；list：列出一种资源，要给 resource；get：看一个对象的详情和最近事件，要给 resource 和 name；logs：读一个 Pod 的日志尾部，要给 namespace 和 name，需要 operator 及以上角色。"},
     "cluster": {"type": "string", "description": "集群名称（不区分大小写）或编号。只接入了一个集群时可以不填；不确定有哪些集群时先用 action=clusters。"},
     "resource": {"type": "string", "enum": ["nodes", "namespaces", "workloads", "pods", "services", "ingresses", "events", "node", "workload", "pod"], "description": "action=list 时用复数形式：nodes、namespaces、workloads、pods、services、ingresses、events；action=get 时用单数形式：node、workload、pod。"},
     "namespace": {"type": "string", "description": "命名空间。list 时只看这个命名空间（nodes、namespaces 不支持）；get workload / get pod 与 logs 时必填。"},
@@ -358,7 +358,7 @@ var (
 		"node":       join(kubeNodeFields, kubeNestedConds, under("taints", "key", "value", "effect"), kubeNestedPods, kubeNestedEvents),
 		"workload":   join(kubeWorkloadFields, []string{"strategy"}, kubeNestedConds, kubeNestedPods, kubeNestedEvents),
 		"pod":        kubePodDetailFields,
-		"overview": join([]string{"version", "nodes", "namespaces", "pods", "workloads", "cpu_cores", "memory_bytes", "warning_count", "missing"},
+		"overview": join([]string{"version", "nodes", "namespaces", "pods", "workloads", "cpu_cores", "memory_bytes", "warning_count", "missing", "truncated"},
 			under("unhealthy", kubeWorkloadFields...), under("restarting", kubePodFields...), under("warnings", kubeEventListFields...)),
 	}
 
@@ -462,7 +462,7 @@ func containerHasProblem(c map[string]any) bool {
 
 // kubeFit marshals out with every array named in caps cut to at most keep entries, and lets keep
 // shrink until the result fits maxKubeContent. A cut array says its full length in <name>_total and
-// the result says truncated. It reports whether anything was cut.
+// the result says truncated, preserving any resource names already there. It reports whether anything was cut.
 func kubeFit(out map[string]any, caps []string, keep, reserve int) (string, bool, error) {
 	full := map[string][]any{}
 	for _, key := range caps {
@@ -477,7 +477,7 @@ func kubeFit(out map[string]any, caps []string, keep, reserve int) (string, bool
 				out[key], out[key+"_total"], cut = l[:keep], len(l), true
 			}
 		}
-		if cut {
+		if cut && len(kubeList(out, "truncated")) == 0 {
 			out["truncated"] = true
 		}
 		content, err := marshal(out)
@@ -524,6 +524,10 @@ func (t *toolset) kubeOverview(ctx context.Context, user auth.User, c kubeCluste
 	problemContainers(body["restarting"])
 	out := t.pick(body, kubeFields["overview"]).(map[string]any)
 	out["cluster"] = c.Name
+	partial := len(kubeList(body, "truncated")) > 0
+	if partial {
+		out["note"] = "truncated 列出的资源超过单次读取上限，相关数量只是下限，健康汇总和异常列表是部分结果，不能据此断定没有异常。"
+	}
 	content, _, err := kubeFit(out, []string{"unhealthy", "restarting", "warnings"}, maxKubeOverviewRows, 0)
 	if err != nil {
 		return agent.ToolResult{}, err
@@ -531,6 +535,9 @@ func (t *toolset) kubeOverview(ctx context.Context, user auth.User, c kubeCluste
 	summary := "集群 " + c.Name + " 的概览"
 	if pods, ok := body["pods"].(map[string]any); ok {
 		summary += fmt.Sprintf("（Pod %d 个，%d 个异常）", kubeNum(pods, "total"), kubeNum(pods, "unhealthy"))
+	}
+	if partial {
+		summary += "，部分结果"
 	}
 	return agent.ToolResult{Content: content, Summary: summary}, nil
 }

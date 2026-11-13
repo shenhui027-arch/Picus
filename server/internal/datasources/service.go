@@ -22,6 +22,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/httpapi"
 	"picus/internal/secrets"
 )
 
@@ -69,7 +70,7 @@ type Service struct {
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, cfg config.Config, log *slog.Logger) *Service {
-	s := &Service{pool: pool, box: box, cfg: cfg, log: log, probeClient: &http.Client{}}
+	s := &Service{pool: pool, box: box, cfg: cfg, log: log, probeClient: &http.Client{CheckRedirect: httpapi.NoRedirect}}
 	list := s.build(nil)
 	s.current.Store(&list)
 	return s
@@ -91,8 +92,10 @@ func (s *Service) Source(name string) config.Component {
 // Components lists the five sources in a fixed order. The slice is a copy.
 func (s *Service) Components() []config.Component { return slices.Clone(*s.current.Load()) }
 
-func (s *Service) rows(ctx context.Context) (map[string]saved, error) {
-	rows, err := s.pool.Query(ctx, `SELECT kind, url, public_url, auth_type, username, secret, updated_at, updated_by FROM datasources`)
+func (s *Service) rows(ctx context.Context, q interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}) (map[string]saved, error) {
+	rows, err := q.Query(ctx, `SELECT kind, url, public_url, auth_type, username, secret, updated_at, updated_by FROM datasources`)
 	if err != nil {
 		return nil, fmt.Errorf("list datasources: %w", err)
 	}
@@ -110,11 +113,11 @@ func (s *Service) rows(ctx context.Context) (map[string]saved, error) {
 }
 
 func (s *Service) reload(ctx context.Context) error {
-	// Two saves finishing out of order must not leave the older rows current.
+	// Serialize startup reloads with saves and resets.
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
 
-	rows, err := s.rows(ctx)
+	rows, err := s.rows(ctx, s.pool)
 	if err != nil {
 		return err
 	}
@@ -196,6 +199,9 @@ func sameHost(first, second string) bool {
 
 // save stores the draft and makes it current. The caller has normalized the draft.
 func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draft) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
 	name, _ := nameOf(kind)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -237,14 +243,23 @@ func (s *Service) save(ctx context.Context, actor auth.User, kind string, d Draf
 	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.update", name, map[string]any{"url": d.URL, "auth_type": d.AuthType}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
+	rows, err := s.rows(ctx, tx)
+	if err != nil {
+		return err
+	}
+	list := s.build(rows)
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	return s.reload(ctx)
+	s.current.Store(&list)
+	return nil
 }
 
 // reset drops the saved setting so the environment default applies again.
 func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error {
+	s.reloadMu.Lock()
+	defer s.reloadMu.Unlock()
+
 	name, _ := nameOf(kind)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -258,10 +273,16 @@ func (s *Service) reset(ctx context.Context, actor auth.User, kind string) error
 	if err := auth.AuditDetailIn(ctx, tx, actor.Username, "datasource.reset", name, map[string]any{"url": redactURL(def.URL), "auth_type": "none"}); err != nil {
 		return fmt.Errorf("audit: %w", err)
 	}
+	rows, err := s.rows(ctx, tx)
+	if err != nil {
+		return err
+	}
+	list := s.build(rows)
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
-	return s.reload(ctx)
+	s.current.Store(&list)
+	return nil
 }
 
 // An address from the environment may carry user:password; it must not reach the page or the audit log.

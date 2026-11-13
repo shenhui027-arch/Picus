@@ -60,7 +60,7 @@ func (s *Service) view(kind string, rows map[string]saved) Source {
 }
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	rows, err := s.rows(r.Context())
+	rows, err := s.rows(r.Context(), s.pool)
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -166,7 +166,7 @@ func (s *Service) deleteSaved(w http.ResponseWriter, r *http.Request, actor auth
 func (s *Service) respond(w http.ResponseWriter, r *http.Request, kind string, err error) {
 	var rows map[string]saved
 	if err == nil {
-		rows, err = s.rows(r.Context())
+		rows, err = s.rows(r.Context(), s.pool)
 	}
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
@@ -191,7 +191,7 @@ func (s *Service) test(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	component.Name, component.URL = name, d.URL
 	secret := []byte(d.Secret)
 	if len(secret) == 0 && d.AuthType != "none" {
-		rows, err := s.rows(r.Context())
+		rows, err := s.rows(r.Context(), s.pool)
 		if err != nil {
 			httpapi.Fail(s.log, w, r, err)
 			return

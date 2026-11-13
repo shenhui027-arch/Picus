@@ -3,6 +3,7 @@ package workflows
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -65,6 +66,17 @@ func TestValidate(t *testing.T) {
 			}
 			t.Fatalf("no %q issue on step %q: %+v", tc.code, tc.step, Validate(d, testCatalog))
 		})
+	}
+}
+
+// A definition nested deeper than maxDefinitionDepth is refused before anything walks it.
+func TestValidateRefusesDeepNesting(t *testing.T) {
+	d := validDefinition()
+	args := strings.Repeat(`{"k":`, 9000) + `"v"` + strings.Repeat("}", 9000)
+	d.Steps[0].Config = json.RawMessage(`{"tool":"get_stat","args":` + args + `}`)
+	issues := Validate(d, testCatalog)
+	if len(issues) != 1 || issues[0].Code != "too_deep" {
+		t.Fatalf("issues: %+v", issues)
 	}
 }
 

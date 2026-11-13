@@ -139,6 +139,8 @@
     "cores": "核",
     "memory": "記憶體 {{value}}",
     "unreadable": "讀不到",
+    "partial": "只讀到一部分",
+    "partialList": "物件超過單次讀取上限，這裡只是一部分",
     "workloadHealth": "工作負載健康",
     "unhealthy": "不健康的工作負載",
     "noUnhealthy": "所有工作負載都健康",

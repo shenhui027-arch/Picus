@@ -133,7 +133,7 @@ func (f *fakeActions) ProposeFromWorkflow(_ context.Context, p actions.Proposal,
 func (f *fakeActions) Request(_ context.Context, id int64) (actions.Request, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return actions.Request{ID: id, Status: f.status, DecidedBy: "boss"}, nil
+	return actions.Request{ID: id, Status: f.status, DecidedBy: "boss", Output: "what the command printed"}, nil
 }
 
 func (f *fakeActions) set(status string) {
@@ -387,7 +387,13 @@ func TestProposeApproved(t *testing.T) {
 	e.acts.set(actions.StatusSucceeded)
 	e.tick()
 	e.start(run.ID, RunSucceeded)
-	expectStep(t, e.steps(run.ID), "p", StepSucceeded, "")
+	steps := e.steps(run.ID)
+	expectStep(t, steps, "p", StepSucceeded, "")
+	// Viewers can read run steps, so what the action printed must not be copied into them.
+	var out map[string]any
+	if err := json.Unmarshal(steps["p"].Output, &out); err != nil || out["decided_by"] != "boss" || out["output"] != nil {
+		t.Errorf("propose output: %s (%v)", steps["p"].Output, err)
+	}
 }
 
 func TestProposeRejected(t *testing.T) {

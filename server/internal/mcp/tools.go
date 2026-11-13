@@ -172,7 +172,7 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 			return agent.ToolResult{}, &agent.UserError{Message: "工具参数必须是 JSON 对象"}
 		}
 	}
-	res, err := m.callTool(ctx, serverID, &sdk.CallToolParams{Name: tool, Arguments: arguments})
+	res, secrets, err := m.callTool(ctx, serverID, &sdk.CallToolParams{Name: tool, Arguments: arguments})
 	if err != nil {
 		if ctx.Err() != nil {
 			return agent.ToolResult{}, ctx.Err()
@@ -182,11 +182,11 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 		case errors.As(err, &ce):
 			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」连不上：%s", server, ce.msg)}
 		case rpc != nil:
-			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」拒绝了这次调用：%s", server, scrub(rpc.Message, m.secretsOf(serverID)))}
+			return agent.ToolResult{}, &agent.UserError{Message: fmt.Sprintf("MCP 服务「%s」拒绝了这次调用：%s", server, scrub(rpc.Message, secrets))}
 		}
 		return agent.ToolResult{}, err
 	}
-	content := scrub(resultText(res), m.secretsOf(serverID))
+	content := scrub(resultText(res), secrets)
 	if res.IsError {
 		if content == "" {
 			content = "工具返回了错误，没有附带说明"
@@ -202,24 +202,26 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 }
 
 // callTool calls through the cached session; when the connection turns out dead it reconnects and tries once more.
-func (m *Module) callTool(ctx context.Context, serverID int64, params *sdk.CallToolParams) (*sdk.CallToolResult, error) {
+func (m *Module) callTool(ctx context.Context, serverID int64, params *sdk.CallToolParams) (*sdk.CallToolResult, []string, error) {
 	var lastErr error
+	var lastSecrets []string
 	for range 2 {
-		cs, err := m.session(ctx, serverID)
+		cs, secrets, err := m.session(ctx, serverID)
 		if err != nil {
-			return nil, err
+			return nil, secrets, err
 		}
 		res, err := cs.CallTool(ctx, params)
 		if err == nil {
-			return res, nil
+			return res, secrets, nil
 		}
 		if ctx.Err() != nil || serverAnswer(err) != nil {
-			return nil, err // the server answered, or we gave up: the session is fine
+			return nil, secrets, err // the server answered, or we gave up: the session is fine
 		}
 		m.drop(serverID, cs)
-		lastErr = &connError{describe(err, 0, "", m.secretsOf(serverID))}
+		lastErr = &connError{describe(err, 0, "", secrets)}
+		lastSecrets = secrets
 	}
-	return nil, lastErr
+	return nil, lastSecrets, lastErr
 }
 
 func resultText(res *sdk.CallToolResult) string {

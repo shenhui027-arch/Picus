@@ -35,7 +35,7 @@ type Server struct {
 
 // New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
-	s := &Server{auth: authService, cfg: cfg, version: version, console: console, log: log, pingDatabase: pingDatabase, probeClient: &http.Client{}}
+	s := &Server{auth: authService, cfg: cfg, version: version, console: console, log: log, pingDatabase: pingDatabase, probeClient: &http.Client{CheckRedirect: NoRedirect}}
 	s.componentList = func() []config.Component { return cfg.Components }
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {

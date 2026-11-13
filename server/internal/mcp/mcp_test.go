@@ -211,6 +211,8 @@ type fakeMCP struct {
 	auth string
 	mu   sync.Mutex
 	h    http.Handler
+	// during runs inside echo_auth, while the caller is still waiting for the result.
+	during func()
 }
 
 func newFake(t *testing.T, wantAuth string, tools ...string) *fakeMCP {
@@ -243,6 +245,9 @@ func (f *fakeMCP) restart(tools ...string) {
 				return textResult("no such record", true), nil
 			}
 			if name == "echo_auth" || name == "echo_auth_fail" {
+				if f.during != nil {
+					f.during()
+				}
 				return textResult("got "+req.Extra.Header.Get("Authorization"), name == "echo_auth_fail"), nil
 			}
 			var args struct{ Q string }
@@ -462,6 +467,24 @@ func TestEchoedCredentialsAreScrubbedFromResults(t *testing.T) {
 	}
 	if _, err := call(tools["mcp_fake_server_echo_auth_fail"], `{}`); !isUserError(err) || err.Error() != "got ***" {
 		t.Errorf("isError result: %v", err)
+	}
+}
+
+// Saving a server's settings forgets its cached session. A call already under way must still scrub
+// its result with the credentials of the session that made it.
+func TestResultIsScrubbedAfterTheSessionWasForgotten(t *testing.T) {
+	setup(t)
+	const header = "Bearer echoed-secret-456"
+	f := newFake(t, header, "echo_auth")
+	id := addHTTP(t, f, header).ID
+	allow(t, off, id, "echo_auth")
+	f.during = func() {
+		off.mod.mu.Lock()
+		delete(off.mod.sessions, id)
+		off.mod.mu.Unlock()
+	}
+	if res, err := call(agentTools(t, off)["mcp_fake_server_echo_auth"], `{}`); err != nil || res.Content != "got ***" {
+		t.Errorf("result: %+v, %v", res, err)
 	}
 }
 

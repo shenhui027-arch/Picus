@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -413,9 +414,9 @@ func (m *Module) drive(ctx context.Context, runID int64) {
 
 // outcome is what executing a step gave.
 type outcome struct {
-	status       string // StepSucceeded, StepFailed, StepUnknown; or StepRunning / StepWaitingApproval with wait set
-	output       any    // marshalled and shrunk to maxOutputBytes without losing top-level object keys
-	truncated    bool   // preserves a previously truncated output when settling a wait
+	status       string     // StepSucceeded, StepFailed, StepUnknown; or StepRunning / StepWaitingApproval with wait set
+	output       any        // marshalled and shrunk to maxOutputBytes without losing top-level object keys
+	cut          [][]string // preserves previous cut paths when settling a wait
 	reasonCode   string
 	reasonParams map[string]any
 	wait         *waitState
@@ -424,7 +425,8 @@ type outcome struct {
 
 // execute runs one step. It first marks the step running with its resolved input (the config with
 // references filled in from buildScope). An unresolved reference fails with unresolved_ref, or
-// truncated_ref if its source output was cut; a size limit fails with bad_input naming the field.
+// truncated_ref if the missing path was cut. Non-unary conditions also reject incomplete values.
+// A size limit fails with bad_input naming the field.
 // No executor is called for either failure. Otherwise the executor runs under a context that
 // ends after the step's timeout and returns the outcome. A deadline that passes inside a query or
 // an AI step fails it with reason timeout. The deadline of a waiting step is stored (deadline_at)
@@ -435,6 +437,11 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 		return failed("bad_input", map[string]any{"field": "config"})
 	}
 	sc := buildScope(run, steps)
+	if step.Type == StepCondition {
+		cfg, _ := config.(map[string]any)
+		op, _ := cfg["op"].(string)
+		sc.strict = op != OpEmpty && op != OpNotEmpty
+	}
 	resolved, err := resolveConfig(step, config, sc)
 	if err != nil {
 		if errors.Is(err, errTooLarge) {
@@ -518,13 +525,13 @@ func (m *Module) execute(ctx context.Context, run Run, def Definition, step Step
 }
 
 // buildScope makes the data references read: trigger (the run's payload), steps (id -> {status,
-// output} of every step that has ended), run {id}, workflow {id, name}, and the ids whose outputs
-// were truncated so a missing reference can explain why its data is unavailable.
+// output} of every step that has ended), run {id}, workflow {id, name}, and the cut paths used to
+// detect missing or incomplete referenced values.
 func buildScope(run Run, steps []RunStep) scope {
 	var trigger any
 	_ = decodeJSON(run.Trigger, &trigger)
 	ended := map[string]any{}
-	truncated := map[string]bool{}
+	cut := map[string][][]string{}
 	for _, step := range steps {
 		if !stepEnded(step.Status) {
 			continue
@@ -534,10 +541,10 @@ func buildScope(run Run, steps []RunStep) scope {
 			_ = decodeJSON(step.Output, &output)
 		}
 		ended[step.StepID] = map[string]any{"status": step.Status, "output": output}
-		truncated[step.StepID] = step.OutputTruncated
+		cut[step.StepID] = step.cut
 	}
 	return scope{roots: map[string]any{"trigger": trigger, "steps": ended,
-		"run": map[string]any{"id": run.ID}, "workflow": map[string]any{"id": run.WorkflowID, "name": run.WorkflowName}}, truncated: truncated}
+		"run": map[string]any{"id": run.ID}, "workflow": map[string]any{"id": run.WorkflowID, "name": run.WorkflowName}}, cut: cut}
 }
 
 // The executors. cfg is the step's config after references were filled in.
@@ -980,7 +987,8 @@ func (m *Module) settleWaiting(ctx context.Context) error {
 //	          -> status running (changed only if it was waiting_approval). succeeded -> succeeded;
 //	          failed -> failed action_failed; unknown -> unknown action_unknown; rejected / expired /
 //	          cancelled -> failed with that reason. Output in every case: {"request_id", "status",
-//	          "decided_by", "decision_note", "exit_code", "output" (cut to 4 KiB), "error_text"}.
+//	          "decided_by", "decision_note", "exit_code", "error_text"}. Raw action output is only
+//	          available through action request details with operator permissions.
 //	          A request that is gone: failed internal.
 //	delivery: all sent -> succeeded; all ended and any failed -> failed delivery_failed; not all
 //	          ended and the deadline passed -> unknown delivery_unknown. Output: {"deliveries":
@@ -991,7 +999,7 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 	}
 	callCtx, cancel := context.WithTimeout(ctx, saveTimeout)
 	defer cancel()
-	o := outcome{status: s.Status, output: s.Output, truncated: s.OutputTruncated, reasonCode: s.ReasonCode, reasonParams: s.ReasonParams, wait: s.wait}
+	o := outcome{status: s.Status, output: s.Output, cut: s.cut, reasonCode: s.ReasonCode, reasonParams: s.ReasonParams, wait: s.wait}
 	expired := s.deadline != nil && !time.Now().Before(*s.deadline)
 	switch s.wait.Kind {
 	case "sleep":
@@ -1013,7 +1021,7 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 			return false, fmt.Errorf("read workflow approval: %w", err)
 		}
 		o.output = map[string]any{"request_id": req.ID, "status": req.Status, "decided_by": req.DecidedBy,
-			"decision_note": req.DecisionNote, "exit_code": req.ExitCode, "output": cutText(req.Output, 4<<10), "error_text": req.ErrorText}
+			"decision_note": req.DecisionNote, "exit_code": req.ExitCode, "error_text": req.ErrorText}
 		switch req.Status {
 		case actions.StatusPending:
 			if expired {
@@ -1072,12 +1080,13 @@ func (m *Module) settle(ctx context.Context, tx pgx.Tx, runID int64, s RunStep) 
 		o = failed("internal", nil)
 	}
 	changed = o.status != s.Status
-	raw, truncated, err := encodeOutput(o.output)
+	raw, cut, err := encodeOutput(o.output)
 	if err != nil {
 		return false, fmt.Errorf("encode settled workflow output: %w", err)
 	}
-	truncated = truncated || o.truncated
-	if changed || string(raw) != string(s.Output) || truncated != s.OutputTruncated || o.reasonCode != s.ReasonCode {
+	cut = mergeCutPaths(cut, o.cut)
+	cutChanged := !slices.EqualFunc(cut, s.cut, func(a, b []string) bool { return slices.Equal(a, b) })
+	if changed || string(raw) != string(s.Output) || cutChanged || o.reasonCode != s.ReasonCode {
 		if err := saveStep(ctx, tx, runID, s.StepID, o, nil, 0); err != nil {
 			return false, err
 		}
