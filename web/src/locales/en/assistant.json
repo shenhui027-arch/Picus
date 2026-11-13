@@ -28,6 +28,7 @@
     "notFound": "This conversation was not found; it may have been deleted",
     "loadFailed": "Could not load the conversation: {{error}}",
     "retry": "Retry",
+    "viewerCap": "This conversation comes from a group chat and is answered with read-only access. Start a new conversation for higher access.",
     "earlier": "Load earlier messages",
     "earlierLoading": "Loading…",
     "earlierFailed": "Could not load: {{error}}",

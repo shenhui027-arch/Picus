@@ -124,6 +124,14 @@ func (m *Module) stop(w http.ResponseWriter, r *http.Request, user auth.User) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// capped returns user with the role lowered to the conversation's cap, if it has one.
+func capped(user auth.User, c Conversation) auth.User {
+	if c.RoleCap != "" && user.Can(c.RoleCap) {
+		user.Role = c.RoleCap
+	}
+	return user
+}
+
 // respond picks the model, stores the start of a reply through begin and streams the run that
 // produces it. Sending a message and retrying a reply differ only in begin.
 func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User, id int64, opts replyOptions,
@@ -148,11 +156,6 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		}
 		tools = kept
 	}
-	if m.proposals != nil && user.Can("operator") {
-		// Onto a copy: the toolbox may hand out its own slice.
-		tools = append(tools[:len(tools):len(tools)], m.proposals(id, user))
-	}
-
 	if !m.replies.acquire(user.ID) {
 		msg := "服务器正忙，同时进行的回复已达上限，请稍后再试"
 		m.replies.mu.Lock()
@@ -181,6 +184,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if m.failed(w, r, err) {
 		return
 	}
+	asker := capped(user, turn.conversation)
+	if m.proposals != nil && asker.Can("operator") {
+		// Onto a copy: the toolbox may hand out its own slice.
+		tools = append(tools[:len(tools):len(tools)], m.proposals(id, asker))
+	}
 	history, truncated, err := m.history(ctx, turn.prior, turn.content, model.ContextWindow)
 	if err != nil {
 		// The messages are stored already; do not leave the reply "streaming" forever.
@@ -203,7 +211,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	reply, err := m.run(ctx, user, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
 		instructions: strings.TrimSpace(instructions + "\n\n" + languages[opts.Language]), reasoning: opts.Reasoning,
 		onEvent: func(e agent.Event) { forward(stream, e) }})
 	if err != nil {

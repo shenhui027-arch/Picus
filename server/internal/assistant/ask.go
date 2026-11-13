@@ -20,6 +20,8 @@ var (
 type AskRequest struct {
 	// ConversationID continues a conversation of the user; 0 starts a new one.
 	ConversationID int64
+	// RoleCap ("" or "viewer") is stored on creation; continuation requires the same cap.
+	RoleCap string
 	// Content is the question as the person wrote it: stored, and shown in the console.
 	Content string
 	// Framed, when set, is what the model reads in place of Content: the same question marked as
@@ -43,6 +45,15 @@ type AskResult struct {
 // without the stream: the same model, the same read-only tools filtered by the role of user, the
 // same limits. The reply never gets propose_action: nothing is started from outside the console.
 func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskResult, error) {
+	if req.ConversationID != 0 {
+		c, err := conversation(ctx, m.pool, user.ID, req.ConversationID)
+		if err != nil {
+			return AskResult{}, err
+		}
+		if c.RoleCap != req.RoleCap {
+			return AskResult{}, ErrNotFound
+		}
+	}
 	language, ok := languages[req.Language]
 	if !ok {
 		language = languages["zh-CN"]
@@ -62,7 +73,7 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 
 	id := req.ConversationID
 	if id == 0 {
-		if id, err = m.newConversation(ctx, user); err != nil {
+		if id, err = m.newConversation(ctx, user, req.RoleCap); err != nil {
 			return AskResult{}, err
 		}
 	}
@@ -83,7 +94,7 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err
 	}
-	reply, err := m.run(ctx, user, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+	reply, err := m.run(ctx, capped(user, turn.conversation), turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
 		instructions: strings.TrimSpace(instructions + "\n\n" + language + "\n\n" + req.Instructions)})
 	if err != nil {
 		return AskResult{}, fmt.Errorf("store assistant reply: %w", err)
@@ -92,14 +103,14 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 }
 
 // newConversation creates an empty conversation of user and returns its id.
-func (m *Module) newConversation(ctx context.Context, user auth.User) (int64, error) {
+func (m *Module) newConversation(ctx context.Context, user auth.User, roleCap string) (int64, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
 	c, err := scanConversation(tx.QueryRow(ctx,
-		`INSERT INTO assistant_conversations (user_id) VALUES ($1) RETURNING `+conversationColumns, user.ID))
+		`INSERT INTO assistant_conversations (user_id, role_cap) VALUES ($1, $2) RETURNING `+conversationColumns, user.ID, roleCap))
 	if err != nil {
 		return 0, err
 	}

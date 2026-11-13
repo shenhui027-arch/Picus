@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -25,6 +26,48 @@ import (
 )
 
 const connBodyLimit = 1 << 20
+
+// cappedTransport fails a response body that runs past limit, for a caller that reads to the
+// end without a limit of its own. tripped records that it happened.
+type cappedTransport struct {
+	next    http.RoundTripper
+	limit   int64
+	tripped *atomic.Bool
+}
+
+func (t *cappedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	next := t.next
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	resp, err := next.RoundTrip(req)
+	if err != nil {
+		return resp, err
+	}
+	resp.Body = &cappedBody{ReadCloser: resp.Body, remaining: t.limit, tripped: t.tripped}
+	return resp, nil
+}
+
+type cappedBody struct {
+	io.ReadCloser
+	remaining int64
+	tripped   *atomic.Bool
+}
+
+func (b *cappedBody) Read(p []byte) (int, error) {
+	if int64(len(p)) > b.remaining+1 {
+		p = p[:b.remaining+1]
+	}
+	n, err := b.ReadCloser.Read(p)
+	if int64(n) > b.remaining {
+		n = int(b.remaining)
+		b.remaining = 0
+		b.tripped.Store(true)
+		return n, failure(reasonProtocol, "")
+	}
+	b.remaining -= int64(n)
+	return n, err
+}
 
 var connURLs = regexp.MustCompile(`(?i)(?:https?|wss?)://[^\s<>"']+`)
 
