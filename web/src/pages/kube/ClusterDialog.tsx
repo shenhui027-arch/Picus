@@ -5,7 +5,7 @@ import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Spi
 import { cx } from '../../ui/cx';
 import { FormError, useOpenCount } from '../settings/parts';
 import { useEdgeDevices, useSaveCluster, useTestDraft, type Cluster, type ClusterMode, type Draft, type TestResult } from './api';
-import { Dot, ReasonDetail, Segmented, useReasonText } from './parts';
+import { Dot, InsecureMarks, isPlainHTTP, ReasonDetail, Segmented, useReasonText } from './parts';
 
 type Auth = 'kubeconfig' | 'token';
 
@@ -77,6 +77,13 @@ function ClusterForm({ cluster, onDone }: { cluster: Cluster | null; onDone: () 
       },
     });
   };
+
+  // What the form would connect with: what is typed, or else what is saved and kept.
+  const pasted = kubeconfig.trim() !== '';
+  const keptSaved = !!cluster && cluster.mode === 'direct' && mode === 'direct' && keepsSecret;
+  const insecureTLS = mode === 'direct' && (pasted ? /insecure-skip-tls-verify:\s*true/.test(kubeconfig) : keptSaved && !cluster.tls_verify);
+  const insecureHTTP = mode === 'direct' && (auth === 'token' && apiURL.trim() !== '' ? isPlainHTTP(apiURL)
+    : pasted ? /server:\s*['"]?http:\/\//.test(kubeconfig) : keptSaved && isPlainHTTP(cluster.api_url));
 
   const canTest = mode === 'edge' ? deviceID > 0
     : auth === 'kubeconfig' ? kubeconfig.trim() !== '' || keepsSecret
@@ -153,6 +160,7 @@ function ClusterForm({ cluster, onDone }: { cluster: Cluster | null; onDone: () 
         )}
       </div>
 
+      {(insecureTLS || insecureHTTP) && <div className="ui-reveal"><InsecureMarks tls={insecureTLS} plain={insecureHTTP} /></div>}
       <TestOutcome pending={test.isPending} result={test.data} error={test.error} />
       <FormError message={save.error?.message} />
 
@@ -230,6 +238,7 @@ function EdgePicker({ value, onChange }: { value: number; onChange: (id: number)
                   {api
                     ? <span className="truncate font-mono text-xs text-muted">{api}</span>
                     : <span className="text-xs text-warn">{t('form.edgeNoApi')}</span>}
+                  {isPlainHTTP(api) && <span className="mt-0.5"><InsecureMarks tls={false} plain /></span>}
                 </span>
                 <span className="shrink-0 text-xs text-dim">{t(`form.edgeStatus.${device.status}`)}</span>
               </button>

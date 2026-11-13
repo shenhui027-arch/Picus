@@ -1,5 +1,5 @@
 import type { UseQueryResult } from '@tanstack/react-query';
-import { Check, ChevronRight, Copy, X } from 'lucide-react';
+import { Check, ChevronRight, Copy, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -68,8 +68,10 @@ export function useReasonText() {
 
 /** An error in words: a view's reason when it has one, otherwise the error's own (translated) message. */
 export function useErrorText() {
+  const { t } = useTranslation('errors');
   const reasonText = useReasonText();
   return (error: Error | null | undefined) => {
+    if (error instanceof ApiError && error.code === 'kube.invalid_query' && error.details?.param === 'namespace') return t('kube.invalid_namespace');
     const reason = reasonOf(error);
     return reason ? reasonText(reason) : error?.message ?? '';
   };
@@ -138,6 +140,34 @@ export function TruncatedNote() {
   return <p className="ui-reveal border-b border-panel-2 bg-warn-soft px-4 py-1.5 text-xs text-warn">{t('list.truncated')}</p>;
 }
 
+/** The kinds a workloads list could not read, each with its reason; same style as the truncated note. */
+function MissingNote({ missing }: { missing: Record<string, Reason> }) {
+  const { t } = useTranslation('kube');
+  const reasonText = useReasonText();
+  const items = Object.entries(missing).map(([kind, reason]) => `${kind}（${reasonText(reason)}）`).join('；');
+  return <p className="ui-reveal border-b border-panel-2 bg-warn-soft px-4 py-1.5 text-xs text-warn">{t('list.missing', { items })}</p>;
+}
+
+/** Warning marks for a connection that is not safe: certificate not verified, or plain http. */
+export function InsecureMarks({ tls, plain }: { tls: boolean; plain: boolean }) {
+  const { t } = useTranslation('kube');
+  const kinds = [tls && 'tls', plain && 'plain'].filter((kind): kind is 'tls' | 'plain' => !!kind);
+  if (kinds.length === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {kinds.map(kind => (
+        <Tooltip key={kind} content={t(`insecure.${kind}Tip`)}>
+          <span tabIndex={0} className="inline-flex rounded-sm outline-offset-2">
+            <Badge tone="warn"><span className="inline-flex items-center gap-1"><TriangleAlert size={11} aria-hidden />{t(`insecure.${kind}`)}</span></Badge>
+          </span>
+        </Tooltip>
+      ))}
+    </span>
+  );
+}
+
+export const isPlainHTTP = (address: string | null | undefined) => /^http:\/\//i.test((address ?? '').trim());
+
 /**
  * A paged list from a view query: skeleton while it first loads, the reason and a retry when it
  * fails, one sentence when it is empty, and the rows with the pager otherwise. A refetch keeps the
@@ -160,6 +190,7 @@ export function ListFrame<T>({ query, page, onPage, empty, label, children }: {
       {data && (
         <div className={cx('motion-base transition-opacity', query.isPlaceholderData && 'opacity-60')}>
           {data.truncated && <TruncatedNote />}
+          {data.missing && Object.keys(data.missing).length > 0 && <MissingNote missing={data.missing} />}
           {query.isError && <p role="alert" className="ui-reveal border-b border-panel-2 bg-bad-soft px-4 py-1.5 text-xs text-bad-text">{t('list.stale')}</p>}
           {(data.items ?? []).length === 0 ? (
             <p role="status" className="page-enter px-4 py-8 text-center text-[13px] text-muted">{empty}</p>

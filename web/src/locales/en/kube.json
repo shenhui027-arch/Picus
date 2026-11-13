@@ -29,6 +29,7 @@
   "list": {
     "truncated": "The cluster holds more objects than are read at once, so this list is incomplete",
     "stale": "Refresh failed; showing what was read last",
+    "missing": "Some kinds could not be read: {{items}}",
     "noMatch": "Nothing matches these filters"
   },
   "search": {
@@ -316,6 +317,13 @@
     "manifest": "Apply with kubectl apply -f",
     "copyManifest": "Copy manifest",
     "token": "Read the token",
-    "copyCommand": "Copy command"
+    "copyCommand": "Copy command",
+    "tokenTip": "Needs cluster-wide list permission; an account with namespace-only permissions will not work"
+  },
+  "insecure": {
+    "tls": "Certificate not verified",
+    "tlsTip": "The kubeconfig sets insecure-skip-tls-verify, so the cluster's certificate is not checked",
+    "plain": "Plain connection",
+    "plainTip": "The API address is http://; credentials and data are not encrypted"
   }
 }

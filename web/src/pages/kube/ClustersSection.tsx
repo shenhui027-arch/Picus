@@ -7,7 +7,7 @@ import { useTimezone } from '../incidents/time';
 import { TableSkeleton } from '../settings/parts';
 import { useClusters, useDeleteCluster, useTestCluster, type Cluster, type TestResult } from './api';
 import { ClusterDialog } from './ClusterDialog';
-import { Dot, useReasonText } from './parts';
+import { Dot, InsecureMarks, isPlainHTTP, useReasonText } from './parts';
 import { RbacDialog } from './RbacDialog';
 
 /** Settings → Kubernetes clusters: which clusters Picus reads, how it reaches each, and whether it can. */
@@ -146,11 +146,15 @@ function ClusterRow({ cluster, selected, onEdit, onRemove }: { cluster: Cluster;
               ? <span className="truncate">{cluster.device_name}</span>
               : <span className="text-bad-text">{t('settings.deviceGone')}</span>}
             {cluster.api_url && <span className="truncate font-mono text-xs text-dim" title={cluster.api_url}>{cluster.api_url}</span>}
+            <InsecureMarks tls={!cluster.tls_verify} plain={isPlainHTTP(cluster.api_url)} />
           </span>
         ) : (
-          cluster.api_url
-            ? <span className="block truncate font-mono text-xs text-code-fg" title={cluster.api_url}>{cluster.api_url}</span>
-            : <span className="text-dim">—</span>
+          <span className="flex min-w-0 flex-col items-start gap-0.5">
+            {cluster.api_url
+              ? <span className="block max-w-full truncate font-mono text-xs text-code-fg" title={cluster.api_url}>{cluster.api_url}</span>
+              : <span className="text-dim">—</span>}
+            <InsecureMarks tls={!cluster.tls_verify} plain={isPlainHTTP(cluster.api_url)} />
+          </span>
         )}
       </Td>
       <Td className="whitespace-nowrap font-mono text-xs text-muted">{cluster.version || <span className="font-sans text-dim">—</span>}</Td>

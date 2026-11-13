@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +28,8 @@ const (
 	// log text inside it. A result over the bound is cut item by item and says so.
 	maxKubeContent  = 24 << 10
 	maxKubeLogBytes = 16 << 10
-	// kubeListOverhead is reserved for the fields around the items of a list.
-	kubeListOverhead = 1 << 10
+	// kubeListReserve is left free for the fields a list gets after its items are fitted.
+	kubeListReserve = 1 << 10
 
 	maxKubeMessageRunes = 300
 	// maxKubeNested caps the pods and events inside one detail before the size check shrinks them further.
@@ -42,7 +43,7 @@ const kubeSchema = `{
   "additionalProperties": false,
   "required": ["action"],
   "properties": {
-    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "做什么。clusters：列出已接入的 Kubernetes 集群及连接状态；overview：集群概览（节点、Pod、工作负载的数量与健康、异常工作负载、重启最多的 Pod、最近的 Warning 事件）；list：列出一种资源，要给 resource；get：看一个对象的详情和最近事件，要给 resource 和 name；logs：读一个 Pod 的日志尾部，要给 namespace 和 name。"},
+    "action": {"type": "string", "enum": ["clusters", "overview", "list", "get", "logs"], "description": "做什么。clusters：列出已接入的 Kubernetes 集群及连接状态；overview：集群概览（节点、Pod、工作负载的数量与健康、异常工作负载、重启最多的 Pod、最近的 Warning 事件）；list：列出一种资源，要给 resource；get：看一个对象的详情和最近事件，要给 resource 和 name；logs：读一个 Pod 的日志尾部，要给 namespace 和 name，需要 operator 及以上角色。"},
     "cluster": {"type": "string", "description": "集群名称（不区分大小写）或编号。只接入了一个集群时可以不填；不确定有哪些集群时先用 action=clusters。"},
     "resource": {"type": "string", "enum": ["nodes", "namespaces", "workloads", "pods", "services", "ingresses", "events", "node", "workload", "pod"], "description": "action=list 时用复数形式：nodes、namespaces、workloads、pods、services、ingresses、events；action=get 时用单数形式：node、workload、pod。"},
     "namespace": {"type": "string", "description": "命名空间。list 时只看这个命名空间（nodes、namespaces 不支持）；get workload / get pod 与 logs 时必填。"},
@@ -64,7 +65,7 @@ func (t *toolset) queryKube() agent.Tool {
 	return tool("query_kube",
 		"查询已接入的 Kubernetes 集群（只读，不会改动集群）。"+
 			"action=clusters 列出集群和连接状态；overview 看集群概览；list 列出节点、命名空间、工作负载、Pod、Service、Ingress 或事件；"+
-			"get 看一个节点、工作负载或 Pod 的详情和最近事件；logs 读 Pod 日志的尾部（previous=true 读上一次运行的）。"+
+			"get 看一个节点、工作负载或 Pod 的详情和最近事件；logs 读 Pod 日志的尾部（previous=true 读上一次运行的，需要 operator 及以上角色，viewer 请改用 get pod）。"+
 			"何时用：Pod 反复重启、CrashLoopBackOff、OOMKilled、起不来、镜像拉取失败、节点异常、工作负载副本不足等 Kubernetes 层面的问题。"+
 			"Pod 的状态、重启次数、容器上次终止的原因与退出码都在 list pods 或 get pod 里；找有问题的 Pod 用 list pods health=unhealthy。"+
 			"注意：不返回 Secret 的内容，也不返回环境变量和注解；列表和日志有大小上限，超出时结果里 truncated 为 true，请用 namespace、q、筛选条件缩小范围。"+
@@ -107,6 +108,10 @@ func (t *toolset) runKube(ctx context.Context, user auth.User, raw json.RawMessa
 	if err := a.check(); err != nil {
 		return agent.ToolResult{}, err
 	}
+	// The log route asks for operator; say so here instead of sending a request it will refuse.
+	if a.Action == "logs" && !user.Can("operator") {
+		return agent.ToolResult{}, userError("查看 Pod 日志需要 operator 及以上角色；可以改用 get pod 看容器状态、最近终止原因和事件")
+	}
 	if a.Action == "clusters" {
 		return t.kubeClusters(ctx, user)
 	}
@@ -119,7 +124,7 @@ func (t *toolset) runKube(ctx context.Context, user auth.User, raw json.RawMessa
 	case "overview":
 		return t.kubeOverview(ctx, user, cluster, base)
 	case "list":
-		return t.kubeList(ctx, user, cluster, base, a)
+		return t.kubeListOf(ctx, user, cluster, base, a)
 	case "get":
 		return t.kubeGetOne(ctx, user, cluster, base, a)
 	default:
@@ -264,15 +269,10 @@ func kubeErrorText(message, code string, params map[string]any) string {
 	return prefix + "：" + strings.Join(parts, "，")
 }
 
+// kubeCluster is the part of a cluster the tool needs to find the one a call is about.
 type kubeCluster struct {
-	ID           int64          `json:"id"`
-	Name         string         `json:"name"`
-	Mode         string         `json:"mode"`
-	DeviceName   string         `json:"device_name"`
-	Status       string         `json:"status"`
-	StatusParams map[string]any `json:"status_params"`
-	Version      string         `json:"version"`
-	CheckedAt    *time.Time     `json:"checked_at"`
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func (t *toolset) kubeClusterList(ctx context.Context, user auth.User) ([]kubeCluster, error) {
@@ -283,45 +283,6 @@ func (t *toolset) kubeClusterList(ctx context.Context, user auth.User) ([]kubeCl
 		return nil, err
 	}
 	return resp.Items, nil
-}
-
-func (t *toolset) kubeClusters(ctx context.Context, user auth.User) (agent.ToolResult, error) {
-	clusters, err := t.kubeClusterList(ctx, user)
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	type row struct {
-		ID           int64          `json:"id"`
-		Name         string         `json:"name"`
-		Mode         string         `json:"mode"`
-		Device       string         `json:"device,omitempty"`
-		Status       string         `json:"status"`
-		StatusParams map[string]any `json:"status_params,omitempty"`
-		Version      string         `json:"version,omitempty"`
-		CheckedAt    string         `json:"checked_at,omitempty"`
-	}
-	out := struct {
-		Total    int    `json:"total"`
-		Clusters []row  `json:"clusters"`
-		Note     string `json:"note,omitempty"`
-	}{Total: len(clusters), Clusters: []row{}}
-	good := 0
-	for _, c := range clusters {
-		status := c.Status
-		switch status {
-		case "":
-			status = "untested"
-		case "ok":
-			good++
-		}
-		out.Clusters = append(out.Clusters, row{c.ID, c.Name, c.Mode, c.DeviceName, status, c.StatusParams, c.Version, t.formatTimePtr(c.CheckedAt)})
-	}
-	if len(clusters) == 0 {
-		out.Note = "还没有接入任何集群。"
-		return result(out, "没有接入任何 Kubernetes 集群")
-	}
-	out.Note = "status 是最近一次连接测试的结果：ok 正常，untested 还没测过，其余是失败的原因代码。"
-	return result(out, fmt.Sprintf("已接入 %d 个集群，%d 个连接正常", len(clusters), good))
 }
 
 // resolveKubeCluster finds the cluster a call is about. With no name it takes the only one there is.
@@ -350,682 +311,324 @@ func (t *toolset) resolveKubeCluster(ctx context.Context, user auth.User, ref st
 	return kubeCluster{}, userError("没有名为 %q 的集群，已接入的有：%s", ref, strings.Join(names, "、"))
 }
 
-// ---- views as the routes answer them (only the fields the tool reads) ----
+// ---- what the model gets of each answer ----
+//
+// The routes' answers are decoded as generic JSON and cut down to the fields below, so a field the
+// routes add later is not handed to the model until it is listed here. A dotted path reaches into
+// an object or, through an array, into each of its elements; a name that ends a path keeps the
+// whole value there.
 
-type kubePage[T any] struct {
-	Items     []T  `json:"items"`
-	Total     int  `json:"total"`
-	Truncated bool `json:"truncated"`
+func under(prefix string, paths ...string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = prefix + "." + p
+	}
+	return out
 }
 
-type kubeCondition struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason"`
-	Message string `json:"message"`
-}
+func join(lists ...[]string) []string { return slices.Concat(lists...) }
 
-type kubeTermination struct {
-	Reason     string     `json:"reason"`
-	ExitCode   int32      `json:"exit_code"`
-	Signal     int32      `json:"signal"`
-	Message    string     `json:"message"`
-	FinishedAt *time.Time `json:"finished_at"`
-}
+var (
+	kubeConditionFields = []string{"type", "status", "reason", "message"}
+	kubeEventFields     = []string{"type", "reason", "message", "object", "count", "last_seen"}
+	kubeNodeFields      = []string{"name", "status", "unschedulable", "roles", "version", "internal_ip", "cpu", "memory_bytes", "pod_count", "pressures"}
+	kubeWorkloadFields  = []string{"kind", "namespace", "name", "status", "desired", "ready", "images", "restarts", "schedule"}
+	// kubePodFields are for a pod in a list; a pod's own detail adds what follows.
+	kubePodFields = []string{"namespace", "name", "status", "health", "ready", "total", "restarts", "node", "owner",
+		"containers.name", "containers.init", "containers.ready", "containers.restarts", "containers.state", "containers.reason",
+		"containers.message", "containers.exit_code", "containers.last_termination.reason", "containers.last_termination.exit_code",
+		"containers.last_termination.signal", "containers.last_termination.message", "containers.last_termination.finished_at"}
+	kubePodDetailFields = join(kubePodFields, []string{"qos", "started_at", "containers.image", "containers.started_at"},
+		under("conditions", kubeConditionFields...), under("events", kubeEventFields...))
+	kubeEventListFields = join([]string{"namespace"}, kubeEventFields)
+	kubeNestedPods      = under("pods", kubePodFields...)
+	kubeNestedEvents    = under("events", kubeEventFields...)
+	kubeNestedConds     = under("conditions", kubeConditionFields...)
 
-type kubeContainer struct {
-	Name            string           `json:"name"`
-	Image           string           `json:"image"`
-	Init            bool             `json:"init"`
-	Ready           bool             `json:"ready"`
-	Restarts        int32            `json:"restarts"`
-	State           string           `json:"state"`
-	Reason          string           `json:"reason"`
-	Message         string           `json:"message"`
-	ExitCode        *int32           `json:"exit_code"`
-	StartedAt       *time.Time       `json:"started_at"`
-	LastTermination *kubeTermination `json:"last_termination"`
-}
+	// kubeFields is keyed by what the model asks for: a plural is a list, a singular a detail.
+	kubeFields = map[string][]string{
+		"clusters":   {"id", "name", "mode", "device_name", "status", "status_params", "version", "checked_at"},
+		"nodes":      kubeNodeFields,
+		"namespaces": {"name", "phase"},
+		"workloads":  kubeWorkloadFields,
+		"pods":       kubePodFields,
+		"services":   {"namespace", "name", "type", "cluster_ip", "external_ips", "ports", "pods_ready", "pods_total"},
+		"ingresses":  {"namespace", "name", "class", "rules", "addresses"},
+		"events":     kubeEventListFields,
+		"node":       join(kubeNodeFields, kubeNestedConds, under("taints", "key", "value", "effect"), kubeNestedPods, kubeNestedEvents),
+		"workload":   join(kubeWorkloadFields, []string{"strategy"}, kubeNestedConds, kubeNestedPods, kubeNestedEvents),
+		"pod":        kubePodDetailFields,
+		"overview": join([]string{"version", "nodes", "namespaces", "pods", "workloads", "cpu_cores", "memory_bytes", "warning_count", "missing"},
+			under("unhealthy", kubeWorkloadFields...), under("restarting", kubePodFields...), under("warnings", kubeEventListFields...)),
+	}
 
-type kubePod struct {
-	Namespace string `json:"namespace"`
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	Health    string `json:"health"`
-	Ready     int    `json:"ready"`
-	Total     int    `json:"total"`
-	Restarts  int32  `json:"restarts"`
-	Node      string `json:"node"`
-	Owner     *struct {
-		Kind string `json:"kind"`
-		Name string `json:"name"`
-	} `json:"owner"`
-	Containers []kubeContainer `json:"containers"`
-	QoS        string          `json:"qos"`
-	StartedAt  *time.Time      `json:"started_at"`
-}
+	// kubeBad says which items of a list the summary counts as abnormal.
+	kubeBad = map[string]func(map[string]any) bool{
+		"nodes": func(n map[string]any) bool {
+			return kubeStr(n, "status") != "ready" || len(kubeList(n, "pressures")) > 0
+		},
+		"namespaces": func(n map[string]any) bool { return kubeStr(n, "phase") != "Active" },
+		"workloads": func(w map[string]any) bool {
+			return slices.Contains([]string{"down", "degraded", "failed"}, kubeStr(w, "status"))
+		},
+		"pods":   func(p map[string]any) bool { return slices.Contains([]string{"warn", "error"}, kubeStr(p, "health")) },
+		"events": func(e map[string]any) bool { return kubeStr(e, "type") == "Warning" },
+	}
+)
 
-type kubeEvent struct {
-	Namespace string `json:"namespace"`
-	Type      string `json:"type"`
-	Reason    string `json:"reason"`
-	Message   string `json:"message"`
-	Object    struct {
-		Kind string `json:"kind"`
-		Name string `json:"name"`
-	} `json:"object"`
-	Count    int32      `json:"count"`
-	LastSeen *time.Time `json:"last_seen"`
-}
-
-type kubeNode struct {
-	Name          string   `json:"name"`
-	Status        string   `json:"status"`
-	Unschedulable bool     `json:"unschedulable"`
-	Roles         []string `json:"roles"`
-	Version       string   `json:"version"`
-	InternalIP    string   `json:"internal_ip"`
-	CPU           string   `json:"cpu"`
-	MemoryBytes   int64    `json:"memory_bytes"`
-	PodCount      *int     `json:"pod_count"`
-	Pressures     []string `json:"pressures"`
-}
-
-type kubeWorkload struct {
-	Kind      string   `json:"kind"`
-	Namespace string   `json:"namespace"`
-	Name      string   `json:"name"`
-	Status    string   `json:"status"`
-	Desired   int32    `json:"desired"`
-	Ready     int32    `json:"ready"`
-	Images    []string `json:"images"`
-	Restarts  *int32   `json:"restarts"`
-	Schedule  string   `json:"schedule"`
-}
-
-// ---- compact shapes handed to the model ----
-
-type kubeTerminationRow struct {
-	Reason     string `json:"reason"`
-	ExitCode   int32  `json:"exit_code"`
-	Signal     int32  `json:"signal,omitempty"`
-	Message    string `json:"message,omitempty"`
-	FinishedAt string `json:"finished_at,omitempty"`
-}
-
-type kubeContainerRow struct {
-	Name            string              `json:"name"`
-	Image           string              `json:"image,omitempty"`
-	Init            bool                `json:"init,omitempty"`
-	Ready           bool                `json:"ready"`
-	Restarts        int32               `json:"restarts"`
-	State           string              `json:"state,omitempty"`
-	Reason          string              `json:"reason,omitempty"`
-	Message         string              `json:"message,omitempty"`
-	ExitCode        *int32              `json:"exit_code,omitempty"`
-	StartedAt       string              `json:"started_at,omitempty"`
-	LastTermination *kubeTerminationRow `json:"last_termination,omitempty"`
-}
-
-type kubePodRow struct {
-	Namespace  string             `json:"namespace"`
-	Name       string             `json:"name"`
-	Status     string             `json:"status"`
-	Health     string             `json:"health"`
-	Ready      int                `json:"ready"`
-	Total      int                `json:"total"`
-	Restarts   int32              `json:"restarts"`
-	Node       string             `json:"node,omitempty"`
-	Owner      string             `json:"owner,omitempty"`
-	QoS        string             `json:"qos,omitempty"`
-	Containers []kubeContainerRow `json:"containers,omitempty"`
-}
-
-type kubeEventRow struct {
-	Type     string `json:"type"`
-	Reason   string `json:"reason"`
-	Message  string `json:"message"`
-	Object   string `json:"object"`
-	Count    int32  `json:"count"`
-	LastSeen string `json:"last_seen,omitempty"`
-}
-
-type kubeConditionRow struct {
-	Type    string `json:"type"`
-	Status  string `json:"status"`
-	Reason  string `json:"reason,omitempty"`
-	Message string `json:"message,omitempty"`
-}
+func kubeStr(m map[string]any, key string) string { s, _ := m[key].(string); return s }
+func kubeNum(m map[string]any, key string) int    { f, _ := m[key].(float64); return int(f) }
+func kubeList(m map[string]any, key string) []any { l, _ := m[key].([]any); return l }
 
 func kubeMessage(s string) string { return clip(singleLine(s), maxKubeMessageRunes) }
 
-// podRow boils a pod down. In a list only the containers that show a problem are kept (not ready,
-// restarted, waiting, ended badly); in a detail every container is, with its image and start time.
-func (t *toolset) podRow(p kubePod, detail bool) kubePodRow {
-	row := kubePodRow{
-		Namespace: p.Namespace, Name: p.Name, Status: p.Status, Health: p.Health,
-		Ready: p.Ready, Total: p.Total, Restarts: p.Restarts, Node: p.Node,
-	}
-	if p.Owner != nil {
-		row.Owner = p.Owner.Kind + "/" + p.Owner.Name
-	}
-	if detail {
-		row.QoS = p.QoS
-	}
-	for _, c := range p.Containers {
-		if !detail && !containerHasProblem(c) {
-			continue
+// pick copies the parts of v that paths name; null and empty strings are left out.
+func (t *toolset) pick(v any, paths []string) any {
+	switch x := v.(type) {
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = t.pick(e, paths)
 		}
-		cr := kubeContainerRow{
-			Name: c.Name, Init: c.Init, Ready: c.Ready, Restarts: c.Restarts, State: c.State,
-			Reason: c.Reason, Message: kubeMessage(c.Message), ExitCode: c.ExitCode,
+		return out
+	case map[string]any:
+		rests := map[string][]string{}
+		for _, p := range paths {
+			head, rest, _ := strings.Cut(p, ".")
+			rests[head] = append(rests[head], rest)
 		}
-		if detail {
-			cr.Image = c.Image
-			cr.StartedAt = t.formatTimePtr(c.StartedAt)
-		}
-		if lt := c.LastTermination; lt != nil {
-			cr.LastTermination = &kubeTerminationRow{lt.Reason, lt.ExitCode, lt.Signal, kubeMessage(lt.Message), t.formatTimePtr(lt.FinishedAt)}
-		}
-		row.Containers = append(row.Containers, cr)
-	}
-	return row
-}
-
-func containerHasProblem(c kubeContainer) bool {
-	switch {
-	case c.Restarts > 0, c.LastTermination != nil, c.State == "waiting":
-		return true
-	case c.State == "terminated":
-		return c.Reason != "Completed"
-	}
-	return !c.Ready && !c.Init
-}
-
-func (t *toolset) eventRow(e kubeEvent) kubeEventRow {
-	return kubeEventRow{
-		Type: e.Type, Reason: e.Reason, Message: kubeMessage(e.Message), Object: e.Object.Kind + "/" + e.Object.Name,
-		Count: e.Count, LastSeen: t.formatTimePtr(e.LastSeen),
-	}
-}
-
-func (t *toolset) eventRows(events []kubeEvent) []kubeEventRow {
-	rows := make([]kubeEventRow, 0, len(events))
-	for _, e := range events {
-		rows = append(rows, t.eventRow(e))
-	}
-	return rows
-}
-
-func conditionRows(conditions []kubeCondition) []kubeConditionRow {
-	rows := make([]kubeConditionRow, 0, len(conditions))
-	for _, c := range conditions {
-		rows = append(rows, kubeConditionRow{c.Type, c.Status, c.Reason, kubeMessage(c.Message)})
-	}
-	return rows
-}
-
-func (t *toolset) podRows(pods []kubePod, keep int) []kubePodRow {
-	rows := make([]kubePodRow, 0, min(len(pods), keep))
-	for i, p := range pods {
-		if i >= keep {
-			break
-		}
-		rows = append(rows, t.podRow(p, false))
-	}
-	return rows
-}
-
-func (w kubeWorkload) row() map[string]any {
-	row := map[string]any{
-		"kind": w.Kind, "namespace": w.Namespace, "name": w.Name, "status": w.Status,
-		"desired": w.Desired, "ready": w.Ready, "images": w.Images,
-	}
-	if w.Restarts != nil {
-		row["restarts"] = *w.Restarts
-	}
-	if w.Schedule != "" {
-		row["schedule"] = w.Schedule
-	}
-	return row
-}
-
-func (n kubeNode) row() map[string]any {
-	row := map[string]any{
-		"name": n.Name, "status": n.Status, "roles": n.Roles, "version": n.Version, "internal_ip": n.InternalIP,
-		"cpu": n.CPU, "memory_bytes": n.MemoryBytes, "pressures": n.Pressures,
-	}
-	if n.Unschedulable {
-		row["unschedulable"] = true
-	}
-	if n.PodCount != nil {
-		row["pod_count"] = *n.PodCount
-	}
-	return row
-}
-
-// ---- overview ----
-
-func (t *toolset) kubeOverview(ctx context.Context, user auth.User, c kubeCluster, base string) (agent.ToolResult, error) {
-	var ov struct {
-		Version    string `json:"version"`
-		Nodes      *struct{ Total, Healthy int }
-		Namespaces *int `json:"namespaces"`
-		Pods       *struct {
-			Total, Running, Pending, Failed, Succeeded, Unhealthy int
-		}
-		Workloads map[string]*struct{ Total, Healthy int } `json:"workloads"`
-		CPUCores  *float64                                 `json:"cpu_cores"`
-		MemoryB   *int64                                   `json:"memory_bytes"`
-		Unhealthy []kubeWorkload                           `json:"unhealthy"`
-		// Restarting are the pods with the most restarts or in an error state.
-		Restarting   []kubePod   `json:"restarting"`
-		Warnings     []kubeEvent `json:"warnings"`
-		WarningCount *int        `json:"warning_count"`
-		Missing      map[string]struct {
-			Code   string         `json:"code"`
-			Params map[string]any `json:"params"`
-		} `json:"missing"`
-	}
-	if err := t.kubeGetJSON(ctx, user, base+"/overview", nil, &ov); err != nil {
-		return agent.ToolResult{}, err
-	}
-	type tally struct {
-		Total   int `json:"total"`
-		Healthy int `json:"healthy"`
-	}
-	type podTally struct {
-		Total     int `json:"total"`
-		Running   int `json:"running"`
-		Pending   int `json:"pending"`
-		Failed    int `json:"failed"`
-		Succeeded int `json:"succeeded"`
-		Unhealthy int `json:"unhealthy"`
-	}
-	build := func(keep int) any {
-		out := struct {
-			Cluster      string                    `json:"cluster"`
-			Version      string                    `json:"version,omitempty"`
-			Nodes        *tally                    `json:"nodes,omitempty"`
-			Namespaces   *int                      `json:"namespaces,omitempty"`
-			Pods         *podTally                 `json:"pods,omitempty"`
-			Workloads    map[string]tally          `json:"workloads,omitempty"`
-			CPUCores     any                       `json:"cpu_cores,omitempty"`
-			MemoryBytes  *int64                    `json:"memory_bytes,omitempty"`
-			Unhealthy    []map[string]any          `json:"unhealthy_workloads"`
-			Restarting   []kubePodRow              `json:"restarting_pods"`
-			Warnings     []kubeEventRow            `json:"recent_warnings"`
-			WarningCount *int                      `json:"warning_count_last_hour,omitempty"`
-			Missing      map[string]map[string]any `json:"missing,omitempty"`
-			Truncated    bool                      `json:"truncated,omitempty"`
-		}{
-			Cluster: c.Name, Version: ov.Version, Namespaces: ov.Namespaces, MemoryBytes: ov.MemoryB,
-			WarningCount: ov.WarningCount, Unhealthy: []map[string]any{}, Warnings: []kubeEventRow{},
-		}
-		if ov.Nodes != nil {
-			out.Nodes = &tally{ov.Nodes.Total, ov.Nodes.Healthy}
-		}
-		if p := ov.Pods; p != nil {
-			out.Pods = &podTally{p.Total, p.Running, p.Pending, p.Failed, p.Succeeded, p.Unhealthy}
-		}
-		if len(ov.Workloads) > 0 {
-			out.Workloads = map[string]tally{}
-			for kind, w := range ov.Workloads {
-				if w != nil {
-					out.Workloads[kind] = tally{w.Total, w.Healthy}
-				}
-			}
-		}
-		if ov.CPUCores != nil {
-			out.CPUCores = numberPtr(ov.CPUCores)
-		}
-		for i, w := range ov.Unhealthy {
-			if i < keep {
-				out.Unhealthy = append(out.Unhealthy, w.row())
-			}
-		}
-		out.Restarting = t.podRows(ov.Restarting, keep)
-		events := ov.Warnings
-		if len(events) > keep {
-			events = events[:keep]
-		}
-		out.Warnings = t.eventRows(events)
-		out.Truncated = len(ov.Unhealthy) > keep || len(ov.Restarting) > keep || len(ov.Warnings) > keep
-		if len(ov.Missing) > 0 {
-			out.Missing = map[string]map[string]any{}
-			for resource, r := range ov.Missing {
-				m := map[string]any{"reason": r.Code}
-				if len(r.Params) > 0 {
-					m["params"] = r.Params
-				}
-				out.Missing[resource] = m
+		out := map[string]any{}
+		for key, rest := range rests {
+			value := x[key]
+			switch {
+			case value == nil || value == "":
+			case slices.Contains(rest, ""):
+				out[key] = t.leaf(key, value)
+			default:
+				out[key] = t.pick(value, rest)
 			}
 		}
 		return out
 	}
-	content, err := fitKube(maxKubeOverviewRows, build)
+	return v
+}
+
+// leaf words a kept value for the model: messages are cut short, timestamps are in the caller's zone.
+func (t *toolset) leaf(key string, value any) any {
+	s, ok := value.(string)
+	if !ok {
+		return value
+	}
+	if key == "message" {
+		return kubeMessage(s)
+	}
+	if strings.HasSuffix(key, "_at") || key == "last_seen" || key == "since" {
+		if at, err := time.Parse(time.RFC3339, s); err == nil {
+			return t.formatTime(at)
+		}
+	}
+	return value
+}
+
+// problemContainers keeps, in each pod of pods, only the containers that show a problem: not ready,
+// restarted, waiting, or ended badly. A pod's own detail is not passed through here.
+func problemContainers(pods any) {
+	list, _ := pods.([]any)
+	for _, p := range list {
+		pod, _ := p.(map[string]any)
+		var keep []any
+		for _, c := range kubeList(pod, "containers") {
+			if c, _ := c.(map[string]any); containerHasProblem(c) {
+				keep = append(keep, c)
+			}
+		}
+		if len(keep) == 0 {
+			delete(pod, "containers")
+		} else {
+			pod["containers"] = keep
+		}
+	}
+}
+
+func containerHasProblem(c map[string]any) bool {
+	switch {
+	case kubeNum(c, "restarts") > 0, c["last_termination"] != nil, kubeStr(c, "state") == "waiting":
+		return true
+	case kubeStr(c, "state") == "terminated":
+		return kubeStr(c, "reason") != "Completed"
+	}
+	return c["ready"] != true && c["init"] != true
+}
+
+// kubeFit marshals out with every array named in caps cut to at most keep entries, and lets keep
+// shrink until the result fits maxKubeContent. A cut array says its full length in <name>_total and
+// the result says truncated. It reports whether anything was cut.
+func kubeFit(out map[string]any, caps []string, keep, reserve int) (string, bool, error) {
+	full := map[string][]any{}
+	for _, key := range caps {
+		if l := kubeList(out, key); l != nil {
+			full[key] = l
+		}
+	}
+	for {
+		cut := false
+		for key, l := range full {
+			if len(l) > keep {
+				out[key], out[key+"_total"], cut = l[:keep], len(l), true
+			}
+		}
+		if cut {
+			out["truncated"] = true
+		}
+		content, err := marshal(out)
+		if err != nil || len(content) <= maxKubeContent-reserve || keep == 0 {
+			return content, cut, err
+		}
+		keep = keep * 3 / 4
+	}
+}
+
+// ---- clusters, overview, list, get ----
+
+func (t *toolset) kubeClusters(ctx context.Context, user auth.User) (agent.ToolResult, error) {
+	var body map[string]any
+	if err := t.kubeGetJSON(ctx, user, "/api/v1/kube/clusters", nil, &body); err != nil {
+		return agent.ToolResult{}, err
+	}
+	rows := t.pick(kubeList(body, "items"), kubeFields["clusters"]).([]any)
+	if len(rows) == 0 {
+		return result(map[string]any{"total": 0, "clusters": rows, "note": "还没有接入任何集群。"}, "没有接入任何 Kubernetes 集群")
+	}
+	good := 0
+	for _, r := range rows {
+		row := r.(map[string]any)
+		switch kubeStr(row, "status") {
+		case "":
+			row["status"] = "untested"
+		case "ok":
+			good++
+		}
+	}
+	out := map[string]any{
+		"total": len(rows), "clusters": rows,
+		"note": "status 是最近一次连接测试的结果：ok 正常，untested 还没测过，其余是失败的原因代码。",
+	}
+	return result(out, fmt.Sprintf("已接入 %d 个集群，%d 个连接正常", len(rows), good))
+}
+
+func (t *toolset) kubeOverview(ctx context.Context, user auth.User, c kubeCluster, base string) (agent.ToolResult, error) {
+	var body map[string]any
+	if err := t.kubeGetJSON(ctx, user, base+"/overview", nil, &body); err != nil {
+		return agent.ToolResult{}, err
+	}
+	problemContainers(body["restarting"])
+	out := t.pick(body, kubeFields["overview"]).(map[string]any)
+	out["cluster"] = c.Name
+	content, _, err := kubeFit(out, []string{"unhealthy", "restarting", "warnings"}, maxKubeOverviewRows, 0)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	summary := "集群 " + c.Name + " 的概览"
-	if ov.Pods != nil {
-		summary += fmt.Sprintf("（Pod %d 个，%d 个异常）", ov.Pods.Total, ov.Pods.Unhealthy)
+	if pods, ok := body["pods"].(map[string]any); ok {
+		summary += fmt.Sprintf("（Pod %d 个，%d 个异常）", kubeNum(pods, "total"), kubeNum(pods, "unhealthy"))
 	}
 	return agent.ToolResult{Content: content, Summary: summary}, nil
 }
 
-// fitKube marshals what build makes with at most keep nested entries and halves keep until the
-// result fits maxKubeContent. build marks its output truncated when it cut something.
-func fitKube(keep int, build func(keep int) any) (string, error) {
-	for {
-		content, err := marshal(build(keep))
-		if err != nil {
-			return "", err
-		}
-		if len(content) <= maxKubeContent || keep == 0 {
-			return content, nil
-		}
-		keep /= 2
-	}
-}
-
-// ---- list ----
-
-func (t *toolset) kubeList(ctx context.Context, user auth.User, c kubeCluster, base string, a kubeArgs) (agent.ToolResult, error) {
+func (t *toolset) kubeListOf(ctx context.Context, user auth.User, c kubeCluster, base string, a kubeArgs) (agent.ToolResult, error) {
 	limit := defaultKubeLimit
 	if a.Limit != nil {
 		limit = *a.Limit
 	}
 	q := url.Values{"limit": {strconv.Itoa(limit)}}
-	set := func(key, value string) {
+	for key, value := range map[string]string{"namespace": a.Namespace, "q": a.Q, "kind": a.Kind, "status": a.Status, "node": a.Node, "health": a.Health, "type": a.Type} {
 		if value != "" {
 			q.Set(key, value)
 		}
 	}
-	set("namespace", a.Namespace)
-	set("q", a.Q)
-	path := base + "/" + a.Resource
-	label := kubeListResources[a.Resource]
-	switch a.Resource {
-	case "nodes":
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, func(n kubeNode) any { return n.row() },
-			func(n kubeNode) bool { return n.Status != "ready" || len(n.Pressures) > 0 })
-	case "namespaces":
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, func(n kubeNamespace) any { return n },
-			func(n kubeNamespace) bool { return n.Phase != "Active" })
-	case "workloads":
-		set("kind", a.Kind)
-		set("status", a.Status)
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, func(w kubeWorkload) any { return w.row() },
-			func(w kubeWorkload) bool {
-				switch w.Status {
-				case "down", "degraded", "failed":
-					return true
-				}
-				return false
-			})
-	case "pods":
-		set("node", a.Node)
-		set("health", a.Health)
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, func(p kubePod) any { return t.podRow(p, false) },
-			func(p kubePod) bool { return p.Health == "warn" || p.Health == "error" })
-	case "services":
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, kubeServiceRow, nil)
-	case "ingresses":
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, kubeIngressRow, nil)
-	default: // events
-		set("type", a.Type)
-		return kubeListOf(ctx, t, user, c, a.Resource, label, path, q, func(e kubeEvent) any { return t.eventRow(e) },
-			func(e kubeEvent) bool { return e.Type == "Warning" })
-	}
-}
-
-type kubeNamespace struct {
-	Name  string `json:"name"`
-	Phase string `json:"phase"`
-}
-
-type kubeService struct {
-	Namespace   string   `json:"namespace"`
-	Name        string   `json:"name"`
-	Type        string   `json:"type"`
-	ClusterIP   string   `json:"cluster_ip"`
-	ExternalIPs []string `json:"external_ips"`
-	Ports       []struct {
-		Port       int32  `json:"port"`
-		TargetPort string `json:"target_port"`
-		NodePort   int32  `json:"node_port"`
-		Protocol   string `json:"protocol"`
-	} `json:"ports"`
-	PodsReady *int `json:"pods_ready"`
-	PodsTotal *int `json:"pods_total"`
-}
-
-func kubeServiceRow(s kubeService) any {
-	ports := make([]string, 0, len(s.Ports))
-	for _, p := range s.Ports {
-		text := fmt.Sprintf("%d->%s/%s", p.Port, p.TargetPort, p.Protocol)
-		if p.NodePort != 0 {
-			text += fmt.Sprintf("(node %d)", p.NodePort)
-		}
-		ports = append(ports, text)
-	}
-	row := map[string]any{"namespace": s.Namespace, "name": s.Name, "type": s.Type, "cluster_ip": s.ClusterIP, "ports": ports}
-	if len(s.ExternalIPs) > 0 {
-		row["external_ips"] = s.ExternalIPs
-	}
-	if s.PodsReady != nil && s.PodsTotal != nil {
-		row["pods_ready"], row["pods_total"] = *s.PodsReady, *s.PodsTotal
-	}
-	return row
-}
-
-type kubeIngress struct {
-	Namespace string   `json:"namespace"`
-	Name      string   `json:"name"`
-	Class     string   `json:"class"`
-	Addresses []string `json:"addresses"`
-	Rules     []struct {
-		Host    string `json:"host"`
-		Path    string `json:"path"`
-		Service string `json:"service"`
-		Port    string `json:"port"`
-	} `json:"rules"`
-}
-
-func kubeIngressRow(i kubeIngress) any {
-	rules := make([]string, 0, len(i.Rules))
-	for _, r := range i.Rules {
-		rules = append(rules, fmt.Sprintf("%s%s -> %s:%s", r.Host, r.Path, r.Service, r.Port))
-	}
-	return map[string]any{"namespace": i.Namespace, "name": i.Name, "class": i.Class, "rules": rules, "addresses": i.Addresses}
-}
-
-type kubeListOut struct {
-	Cluster   string            `json:"cluster"`
-	Resource  string            `json:"resource"`
-	Total     int               `json:"total"`
-	Returned  int               `json:"returned"`
-	Truncated bool              `json:"truncated"`
-	Note      string            `json:"note,omitempty"`
-	Items     []json.RawMessage `json:"items"`
-}
-
-// kubeListOf reads one list route and packs it: total and the route's truncated flag always, and
-// as many items as fit in maxKubeContent. bad marks the items counted as abnormal in the summary.
-func kubeListOf[T any](ctx context.Context, t *toolset, user auth.User, c kubeCluster, resource, label, path string,
-	q url.Values, convert func(T) any, bad func(T) bool) (agent.ToolResult, error) {
-	var page kubePage[T]
-	if err := t.kubeGetJSON(ctx, user, path, q, &page); err != nil {
+	var body map[string]any
+	if err := t.kubeGetJSON(ctx, user, base+"/"+a.Resource, q, &body); err != nil {
 		return agent.ToolResult{}, err
 	}
-	out := kubeListOut{Cluster: c.Name, Resource: resource, Total: page.Total, Truncated: page.Truncated, Items: []json.RawMessage{}}
-	size, abnormal, apiCut := kubeListOverhead, 0, page.Truncated
-	sizeCut := false
-	for _, item := range page.Items {
-		encoded, err := marshal(convert(item))
-		if err != nil {
-			return agent.ToolResult{}, err
-		}
-		if size+len(encoded)+1 > maxKubeContent {
-			sizeCut = true
-			break
-		}
-		size += len(encoded) + 1
-		out.Items = append(out.Items, json.RawMessage(encoded))
-		if bad != nil && bad(item) {
-			abnormal++
-		}
+	if a.Resource == "pods" {
+		problemContainers(body["items"])
 	}
-	out.Returned = len(out.Items)
+	apiTotal, apiCut := kubeNum(body, "total"), body["truncated"] == true
+	out := map[string]any{
+		"cluster": c.Name, "resource": a.Resource, "total": apiTotal, "truncated": apiCut,
+		"items": t.pick(kubeList(body, "items"), kubeFields[a.Resource]),
+	}
+	if missing := body["missing"]; missing != nil { // kinds the cluster could not list
+		out["missing"] = missing
+	}
+	fetched := len(kubeList(body, "items"))
+	_, sizeCut, err := kubeFit(out, []string{"items"}, fetched, kubeListReserve)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	items := kubeList(out, "items")
+	delete(out, "items_total")
+	out["returned"] = len(items)
 	var notes []string
 	if apiCut {
 		notes = append(notes, "集群里的对象多于平台一次读取的上限，total 只是下限")
 	}
 	if sizeCut {
-		out.Truncated = true
-		notes = append(notes, fmt.Sprintf("结果超过大小上限，只保留了前 %d 条（接口返回 %d 条，共 %d 条），请加 namespace、q 或筛选条件缩小范围", out.Returned, len(page.Items), page.Total))
-	} else if page.Total > len(page.Items) {
-		notes = append(notes, fmt.Sprintf("只返回了前 %d 条，共 %d 条，请加筛选条件缩小范围", len(page.Items), page.Total))
+		notes = append(notes, fmt.Sprintf("结果超过大小上限，只保留了前 %d 条（接口返回 %d 条，共 %d 条），请加 namespace、q 或筛选条件缩小范围", len(items), fetched, apiTotal))
+	} else if apiTotal > fetched {
+		notes = append(notes, fmt.Sprintf("只返回了前 %d 条，共 %d 条，请加筛选条件缩小范围", fetched, apiTotal))
 	}
-	out.Note = strings.Join(notes, "；")
-	summary := fmt.Sprintf("集群 %s 的 %s（%d 个）", c.Name, label, page.Total)
-	if bad != nil {
-		switch {
-		case out.Returned < page.Total:
-			summary = fmt.Sprintf("集群 %s 的 %s（共 %d 个，返回 %d 个，其中 %d 个异常）", c.Name, label, page.Total, out.Returned, abnormal)
-		default:
-			summary = fmt.Sprintf("集群 %s 的 %s（%d 个，%d 个异常）", c.Name, label, page.Total, abnormal)
+	if len(notes) > 0 {
+		out["note"] = strings.Join(notes, "；")
+	}
+	label := kubeListResources[a.Resource]
+	summary := fmt.Sprintf("集群 %s 的 %s（%d 个）", c.Name, label, apiTotal)
+	if bad := kubeBad[a.Resource]; bad != nil {
+		abnormal := 0
+		for _, item := range items {
+			if bad(item.(map[string]any)) {
+				abnormal++
+			}
+		}
+		summary = fmt.Sprintf("集群 %s 的 %s（%d 个，%d 个异常）", c.Name, label, apiTotal, abnormal)
+		if len(items) < apiTotal {
+			summary = fmt.Sprintf("集群 %s 的 %s（共 %d 个，返回 %d 个，其中 %d 个异常）", c.Name, label, apiTotal, len(items), abnormal)
 		}
 	}
-	return result(out, summary)
+	content, err := marshal(out)
+	return agent.ToolResult{Content: content, Summary: summary}, err
 }
-
-// ---- get ----
 
 func (t *toolset) kubeGetOne(ctx context.Context, user auth.User, c kubeCluster, base string, a kubeArgs) (agent.ToolResult, error) {
 	esc := url.PathEscape
+	path := base + "/pods/" + esc(a.Namespace) + "/" + esc(a.Name)
 	switch a.Resource {
 	case "node":
-		return t.kubeNodeDetail(ctx, user, c, base+"/nodes/"+esc(a.Name))
+		path = base + "/nodes/" + esc(a.Name)
 	case "workload":
-		return t.kubeWorkloadDetail(ctx, user, c, base+"/workloads/"+esc(a.Kind)+"/"+esc(a.Namespace)+"/"+esc(a.Name))
+		path = base + "/workloads/" + esc(a.Kind) + "/" + esc(a.Namespace) + "/" + esc(a.Name)
+	}
+	var body map[string]any
+	if err := t.kubeGetJSON(ctx, user, path, nil, &body); err != nil {
+		return agent.ToolResult{}, err
+	}
+	problemContainers(body["pods"])
+	out := t.pick(body, kubeFields[a.Resource]).(map[string]any)
+	out["cluster"] = c.Name
+	content, _, err := kubeFit(out, []string{"pods", "events"}, maxKubeNested, 0)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	name := kubeStr(body, "name")
+	var summary string
+	switch a.Resource {
+	case "node":
+		summary = fmt.Sprintf("集群 %s 的节点 %s：%s，上面 %d 个 Pod", c.Name, name, kubeStr(body, "status"), len(kubeList(body, "pods")))
+	case "workload":
+		summary = fmt.Sprintf("集群 %s 的 %s %s/%s：%s，就绪 %d/%d", c.Name, a.Kind, a.Namespace, name, kubeStr(body, "status"), kubeNum(body, "ready"), kubeNum(body, "desired"))
 	default:
-		return t.kubePodDetail(ctx, user, c, base+"/pods/"+esc(a.Namespace)+"/"+esc(a.Name))
+		summary = fmt.Sprintf("集群 %s 的 Pod %s/%s：%s，重启 %d 次", c.Name, a.Namespace, name, kubeStr(body, "status"), kubeNum(body, "restarts"))
 	}
-}
-
-func (t *toolset) kubePodDetail(ctx context.Context, user auth.User, c kubeCluster, path string) (agent.ToolResult, error) {
-	var d struct {
-		kubePod
-		Conditions []kubeCondition `json:"conditions"`
-		Events     []kubeEvent     `json:"events"`
-	}
-	if err := t.kubeGetJSON(ctx, user, path, nil, &d); err != nil {
-		return agent.ToolResult{}, err
-	}
-	content, err := fitKube(maxKubeNested, func(keep int) any {
-		events := d.Events
-		if len(events) > keep {
-			events = events[:keep]
-		}
-		return struct {
-			Cluster     string             `json:"cluster"`
-			Pod         kubePodRow         `json:"pod"`
-			Conditions  []kubeConditionRow `json:"conditions"`
-			EventsTotal int                `json:"events_total"`
-			Events      []kubeEventRow     `json:"events"`
-			Truncated   bool               `json:"truncated,omitempty"`
-		}{c.Name, t.podRow(d.kubePod, true), conditionRows(d.Conditions), len(d.Events), t.eventRows(events), len(events) < len(d.Events)}
-	})
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	summary := fmt.Sprintf("集群 %s 的 Pod %s/%s：%s，重启 %d 次", c.Name, d.Namespace, d.Name, d.Status, d.Restarts)
-	return agent.ToolResult{Content: content, Summary: summary}, nil
-}
-
-func (t *toolset) kubeNodeDetail(ctx context.Context, user auth.User, c kubeCluster, path string) (agent.ToolResult, error) {
-	var d struct {
-		kubeNode
-		Conditions []kubeCondition `json:"conditions"`
-		Taints     []struct {
-			Key    string `json:"key"`
-			Value  string `json:"value"`
-			Effect string `json:"effect"`
-		} `json:"taints"`
-		Pods   []kubePod   `json:"pods"`
-		Events []kubeEvent `json:"events"`
-	}
-	if err := t.kubeGetJSON(ctx, user, path, nil, &d); err != nil {
-		return agent.ToolResult{}, err
-	}
-	taints := make([]string, 0, len(d.Taints))
-	for _, tt := range d.Taints {
-		key := tt.Key
-		if tt.Value != "" {
-			key += "=" + tt.Value
-		}
-		taints = append(taints, key+":"+tt.Effect)
-	}
-	content, err := fitKube(maxKubeNested, func(keep int) any {
-		events := d.Events
-		if len(events) > keep {
-			events = events[:keep]
-		}
-		return struct {
-			Node        map[string]any     `json:"node"`
-			Cluster     string             `json:"cluster"`
-			Conditions  []kubeConditionRow `json:"conditions"`
-			Taints      []string           `json:"taints"`
-			PodsTotal   int                `json:"pods_total"`
-			Pods        []kubePodRow       `json:"pods"`
-			EventsTotal int                `json:"events_total"`
-			Events      []kubeEventRow     `json:"events"`
-			Truncated   bool               `json:"truncated,omitempty"`
-		}{d.kubeNode.row(), c.Name, conditionRows(d.Conditions), taints, len(d.Pods), t.podRows(d.Pods, keep),
-			len(d.Events), t.eventRows(events), len(events) < len(d.Events) || keep < len(d.Pods)}
-	})
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	summary := fmt.Sprintf("集群 %s 的节点 %s：%s，上面 %d 个 Pod", c.Name, d.Name, d.Status, len(d.Pods))
-	return agent.ToolResult{Content: content, Summary: summary}, nil
-}
-
-func (t *toolset) kubeWorkloadDetail(ctx context.Context, user auth.User, c kubeCluster, path string) (agent.ToolResult, error) {
-	var d struct {
-		kubeWorkload
-		Strategy   string          `json:"strategy"`
-		Conditions []kubeCondition `json:"conditions"`
-		Pods       []kubePod       `json:"pods"`
-		Events     []kubeEvent     `json:"events"`
-	}
-	if err := t.kubeGetJSON(ctx, user, path, nil, &d); err != nil {
-		return agent.ToolResult{}, err
-	}
-	content, err := fitKube(maxKubeNested, func(keep int) any {
-		events := d.Events
-		if len(events) > keep {
-			events = events[:keep]
-		}
-		return struct {
-			Cluster     string             `json:"cluster"`
-			Workload    map[string]any     `json:"workload"`
-			Strategy    string             `json:"strategy,omitempty"`
-			Conditions  []kubeConditionRow `json:"conditions"`
-			PodsTotal   int                `json:"pods_total"`
-			Pods        []kubePodRow       `json:"pods"`
-			EventsTotal int                `json:"events_total"`
-			Events      []kubeEventRow     `json:"events"`
-			Truncated   bool               `json:"truncated,omitempty"`
-		}{c.Name, d.kubeWorkload.row(), d.Strategy, conditionRows(d.Conditions), len(d.Pods), t.podRows(d.Pods, keep),
-			len(d.Events), t.eventRows(events), len(events) < len(d.Events) || keep < len(d.Pods)}
-	})
-	if err != nil {
-		return agent.ToolResult{}, err
-	}
-	summary := fmt.Sprintf("集群 %s 的 %s %s/%s：%s，就绪 %d/%d", c.Name, d.Kind, d.Namespace, d.Name, d.Status, d.Ready, d.Desired)
 	return agent.ToolResult{Content: content, Summary: summary}, nil
 }
 

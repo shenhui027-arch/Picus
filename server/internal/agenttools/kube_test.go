@@ -1,10 +1,14 @@
 package agenttools
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"picus/internal/auth"
 )
 
 const (
@@ -47,7 +51,7 @@ func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
 	}
 	first := asMap(t, asList(t, out["items"])[0])
 	last := asMap(t, asMap(t, asList(t, first["containers"])[0])["last_termination"])
-	if first["owner"] != "Deployment/cart" || last["reason"] != "OOMKilled" || last["exit_code"].(float64) != 137 {
+	if owner := asMap(t, first["owner"]); owner["kind"] != "Deployment" || owner["name"] != "cart" || last["reason"] != "OOMKilled" || last["exit_code"].(float64) != 137 {
 		t.Errorf("first pod = %v", first)
 	}
 	if healthy := asMap(t, asList(t, out["items"])[1]); healthy["containers"] != nil {
@@ -82,6 +86,17 @@ func TestKubeLongListIsCutAndSaysSo(t *testing.T) {
 	}
 }
 
+func TestKubeLogsAreRefusedForViewerWithoutAnyRequest(t *testing.T) {
+	f := newFake(map[string]reply{kubeClustersAPI: ok(oneCluster), kubeLogsAPI: ok(`{"container":"app","text":"hello
+"}`)})
+	_, err := run(t, f, nil, "query_kube", `{"action":"logs","namespace":"shop","name":"cart-1"}`)
+	wantUserError(t, err, "operator")
+	wantUserError(t, err, "get pod")
+	if calls := f.all(); len(calls) != 0 {
+		t.Errorf("a refused call still sent requests: %+v", calls)
+	}
+}
+
 func TestKubeLogsPassesPreviousAndKeepsTheTail(t *testing.T) {
 	var b strings.Builder
 	for i := 0; i < 1000; i++ {
@@ -89,7 +104,13 @@ func TestKubeLogsPassesPreviousAndKeepsTheTail(t *testing.T) {
 	}
 	body, _ := json.Marshal(map[string]any{"container": "app", "text": b.String(), "lines": 1000, "truncated": false})
 	f := newFake(map[string]reply{kubeClustersAPI: ok(oneCluster), kubeLogsAPI: ok(string(body))})
-	_, out := mustRun(t, f, "query_kube", `{"action":"logs","cluster":"prod","namespace":"shop","name":"cart-1","tail":500,"previous":true}`)
+	tool := toolNamed(t, Builtin(f.handler(), nil, func() time.Time { return testNow }), "query_kube")
+	res, err := tool.Run(context.Background(), auth.User{ID: 8, Username: "otto", Role: "operator"},
+		json.RawMessage(`{"action":"logs","cluster":"prod","namespace":"shop","name":"cart-1","tail":500,"previous":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := content(t, res)
 
 	logs := f.all()[1]
 	if logs.path != "/api/v1/kube/clusters/3/pods/shop/cart-1/logs" || logs.query.Get("previous") != "true" || logs.query.Get("tail") != "500" {

@@ -36,7 +36,7 @@
     "name_required": "請填寫名稱",
     "name_taken": "已有同名的叢集",
     "invalid_mode": "接入方式必須是平台直連或經 Edge",
-    "invalid_url": "API 地址需要是 https:// 開頭的完整地址",
+    "invalid_url": "API 地址需要是 https://（實驗環境可用 http://）開頭的完整地址",
     "secret_required": "請填寫 kubeconfig 或令牌",
     "secret_unreadable": "已儲存的憑據無法解密，請重新填寫",
     "too_long": "內容太長",
@@ -45,6 +45,8 @@
     "kubeconfig_exec": "不接受需要執行外部程式的 kubeconfig（exec / auth-provider）",
     "kubeconfig_file": "kubeconfig 引用了本地檔案，請改用內嵌的 *-data 欄位",
     "kubeconfig_proxy": "不接受帶 proxy-url 的 kubeconfig",
+    "kubeconfig_impersonation": "不接受帶身份模擬（as）的 kubeconfig",
+    "invalid_namespace": "沒有這個名稱空間",
     "kubeconfig_basic": "不接受使用者名稱密碼認證的 kubeconfig",
     "kubeconfig_no_auth": "kubeconfig 裡沒有令牌或客戶端證書",
     "device_required": "請選擇一台 Edge",
@@ -61,6 +63,8 @@
       "edge_not_configured": "Edge 啟動時沒有配置 --kube-api",
       "edge_busy": "Edge 正忙，請稍後重試",
       "edge_missing": "這台 Edge 已不存在",
+      "unavailable": "叢集 API 暫時不可用（{{status}}）",
+      "resource_unsupported": "這個叢集沒有 {{resource}} 這種資源",
       "too_large": "單次應答太大，超出隧道能承載的大小",
       "failed": "讀取失敗"
     }

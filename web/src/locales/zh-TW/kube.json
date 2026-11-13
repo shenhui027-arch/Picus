@@ -29,6 +29,7 @@
   "list": {
     "truncated": "集群裡的物件超過單次讀取上限，列表不完整",
     "stale": "重新整理失敗，顯示的是上一次讀到的內容",
+    "missing": "部分類型讀不到：{{items}}",
     "noMatch": "沒有符合條件的物件"
   },
   "search": {
@@ -312,6 +313,13 @@
     "manifest": "用 kubectl apply -f 應用",
     "copyManifest": "複製清單",
     "token": "取出令牌",
-    "copyCommand": "複製命令"
+    "copyCommand": "複製命令",
+    "tokenTip": "需要叢集級 list 許可權，只有名稱空間許可權的帳號不可用"
+  },
+  "insecure": {
+    "tls": "未校驗證書",
+    "tlsTip": "kubeconfig 設定了 insecure-skip-tls-verify，不會校驗叢集的證書",
+    "plain": "明文連線",
+    "plainTip": "API 地址是 http://，憑據和資料都不加密"
   }
 }

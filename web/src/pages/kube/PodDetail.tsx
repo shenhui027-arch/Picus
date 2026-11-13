@@ -1,8 +1,10 @@
 import * as TabsPrimitive from '@radix-ui/react-tabs';
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
+import { useMe } from '../../lib/session';
 import { Badge, IconButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
@@ -11,13 +13,17 @@ import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, Lab
 import { Owner } from './PodsTab';
 import { subjectOf, useDrawer } from './url';
 
-const podTabs = ['overview', 'containers', 'events', 'logs'] as const;
-type PodTab = (typeof podTabs)[number];
+type PodTab = 'overview' | 'containers' | 'events' | 'logs';
 
 export function PodView({ cluster, namespace, name }: { cluster: number; namespace: string; name: string }) {
   const { t } = useTranslation('kube');
   const pod = usePod(cluster, { namespace, name });
   const [tab, setTab] = useState<PodTab>('overview');
+  // The log route wants operator; a refusal anyway (a stale role) drops the tab instead of showing an error.
+  const role = useMe().data?.role;
+  const [denied, setDenied] = useState(false);
+  const canLogs = (role === 'admin' || role === 'operator') && !denied;
+  const podTabs: PodTab[] = canLogs ? ['overview', 'containers', 'events', 'logs'] : ['overview', 'containers', 'events'];
   if (pod.isPending) return <DetailSkeleton />;
   if (pod.isError && !pod.data) return <ViewError error={pod.error} onRetry={() => void pod.refetch()} />;
   const data = pod.data;
@@ -39,7 +45,7 @@ export function PodView({ cluster, namespace, name }: { cluster: number; namespa
         {containers.length === 0 ? <p className="text-[13px] text-dim">{t('detail.none')}</p> : containers.map(container => <ContainerCard key={`${container.init ? 'init-' : ''}${container.name}`} container={container} />)}
       </TabsPrimitive.Content>
       <TabsPrimitive.Content value="events" className="page-enter px-5 py-4"><PodEvents pod={data} /></TabsPrimitive.Content>
-      <TabsPrimitive.Content value="logs" className="page-enter flex min-h-0 flex-1 flex-col"><LogsView cluster={cluster} pod={data} /></TabsPrimitive.Content>
+      <TabsPrimitive.Content value="logs" className="page-enter flex min-h-0 flex-1 flex-col"><LogsView cluster={cluster} pod={data} onDenied={() => { setDenied(true); setTab('overview'); }} /></TabsPrimitive.Content>
     </Tabs>
   );
 }
@@ -135,7 +141,7 @@ function ContainerCard({ container }: { container: Container }) {
 
 const lineOptions = [100, 200, 500, 1000, 2000];
 
-function LogsView({ cluster, pod }: { cluster: number; pod: PodDetail }) {
+function LogsView({ cluster, pod, onDenied }: { cluster: number; pod: PodDetail; onDenied: () => void }) {
   const { t } = useTranslation('kube');
   const errorText = useErrorText();
   const containers = pod.containers ?? [];
@@ -146,6 +152,8 @@ function LogsView({ cluster, pod }: { cluster: number; pod: PodDetail }) {
   const logs = useLogs(cluster, { namespace: pod.namespace, name: pod.name }, { container, tail, previous }, true);
   const box = useRef<HTMLDivElement>(null);
   const text = logs.data?.text ?? '';
+  const forbidden = logs.error instanceof ApiError && logs.error.status === 403;
+  useEffect(() => { if (forbidden) onDenied(); }, [forbidden, onDenied]);
 
   // A new answer lands at its newest line.
   useLayoutEffect(() => {

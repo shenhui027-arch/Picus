@@ -54,6 +54,8 @@ export interface TestResult {
 
 export interface Page<T> {
   items: T[] | null;
+  /** Workloads only: the kinds that could not be listed, by kind, with why. The others are listed as usual. */
+  missing?: Record<string, Reason> | null;
   total: number;
   /** The cluster holds more objects than the platform reads at once: the list and its total are a lower bound. */
   truncated: boolean;

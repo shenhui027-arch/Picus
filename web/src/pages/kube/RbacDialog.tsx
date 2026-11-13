@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Dialog, DialogContent } from '../../ui';
+import { Dialog, DialogContent, InfoTip } from '../../ui';
 import { useRbacManifest } from './api';
 import { CopyButton } from './parts';
 
@@ -29,7 +29,10 @@ export function RbacDialog({ open, onOpenChange }: { open: boolean; onOpenChange
           </div>
         </div>
         <div className="flex flex-col gap-1.5">
-          <span className="text-[13px] font-medium">{t('rbac.token')}</span>
+          <div className="flex items-center gap-1">
+            <span className="text-[13px] font-medium">{t('rbac.token')}</span>
+            <InfoTip>{t('rbac.tokenTip')}</InfoTip>
+          </div>
           <div className="flex items-center gap-1 rounded-lg border border-line bg-code-bg py-1 pl-3 pr-1">
             <code className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono text-xs leading-7 text-code-fg">{tokenCommand}</code>
             <CopyButton text={tokenCommand} label={t('rbac.copyCommand')} />

@@ -412,6 +412,10 @@ func kubeFinding(content string) string {
 	}
 	items, ok := root["items"].([]any)
 	if !ok {
+		// A detail carries the pod's own fields at the top level.
+		if _, isPod := root["containers"]; isPod && root["name"] != nil {
+			return "Pod " + podLine(root)
+		}
 		return ""
 	}
 	total, _ := root["total"].(float64)

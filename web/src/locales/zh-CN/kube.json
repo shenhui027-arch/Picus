@@ -29,6 +29,7 @@
   "list": {
     "truncated": "集群里的对象超过单次读取上限，列表不完整",
     "stale": "刷新失败，显示的是上一次读到的内容",
+    "missing": "部分类型读不到：{{items}}",
     "noMatch": "没有符合条件的对象"
   },
   "search": {
@@ -312,6 +313,13 @@
     "manifest": "用 kubectl apply -f 应用",
     "copyManifest": "复制清单",
     "token": "取出令牌",
-    "copyCommand": "复制命令"
+    "copyCommand": "复制命令",
+    "tokenTip": "需要集群级 list 权限，只有命名空间权限的账号不可用"
+  },
+  "insecure": {
+    "tls": "未校验证书",
+    "tlsTip": "kubeconfig 设置了 insecure-skip-tls-verify，不会校验集群的证书",
+    "plain": "明文连接",
+    "plainTip": "API 地址是 http://，凭据和数据都不加密"
   }
 }
