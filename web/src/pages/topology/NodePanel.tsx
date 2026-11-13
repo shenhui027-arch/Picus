@@ -171,6 +171,8 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
           {detail.links.device_id !== undefined && <Link to={`/devices?id=${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
           {detail.links.service && <Link to="/services" className={linkButton}>{t('panel.serviceMonitor')}</Link>}
+          {detail.links.service && <Link to={`/logs?q=${encodeURIComponent(`{service_name=${JSON.stringify(detail.links.service)}}`)}`} className={linkButton}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={`/traces?service=${encodeURIComponent(detail.links.service)}`} className={linkButton}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>
