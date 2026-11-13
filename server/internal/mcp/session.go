@@ -95,30 +95,31 @@ func (m *Module) entryFor(id int64) (*entry, error) {
 	return e, nil
 }
 
-// session returns the cached session of a server, connecting when there is none.
-func (m *Module) session(ctx context.Context, id int64) (*sdk.ClientSession, error) {
+// session returns a session and its credential snapshot, connecting when there is none.
+func (m *Module) session(ctx context.Context, id int64) (*sdk.ClientSession, []string, error) {
 	e, err := m.entryFor(id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cs != nil {
-		return e.cs, nil
+		return e.cs, e.secrets, nil
 	}
 	cfg, err := m.loadConfig(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
+	secrets := cfg.Creds.values()
 	if cfg.Transport == "stdio" && !m.opts.AllowStdio {
-		return nil, &connError{stdioOffMessage}
+		return nil, secrets, &connError{stdioOffMessage}
 	}
 	cs, err := m.dial(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, secrets, err
 	}
-	e.cs, e.secrets = cs, cfg.Creds.values()
-	return cs, nil
+	e.cs, e.secrets = cs, secrets
+	return cs, secrets, nil
 }
 
 // drop forgets cs after it failed, unless a newer session already replaced it.
