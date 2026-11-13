@@ -148,6 +148,10 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		}
 		tools = kept
 	}
+	if m.proposals != nil && user.Can("operator") {
+		// Onto a copy: the toolbox may hand out its own slice.
+		tools = append(tools[:len(tools):len(tools)], m.proposals(id, user))
+	}
 
 	if !m.replies.acquire(user.ID) {
 		msg := "服务器正忙，同时进行的回复已达上限，请稍后再试"

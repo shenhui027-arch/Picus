@@ -1,0 +1,476 @@
+// Package actions is the approval gate for changes to managed hosts. Someone (a person or the AI)
+// proposes one action of package actioncatalog for one device; nothing runs until a second person
+// approves it. The approved request is run at most once through the device's Edge, and every step
+// is written to the audit log in the transaction that makes it.
+package actions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+)
+
+const (
+	// requestTTL is how long a request waits for a decision.
+	requestTTL = 24 * time.Hour
+	// executeWindow is how long an approved request may wait to start. Past it the approval is
+	// stale (the host may have changed), so the request expires instead of running.
+	executeWindow = 10 * time.Minute
+	maxReason     = 500 // characters
+	maxNote       = 500 // characters
+	// expireInterval is how often pending requests past their time are marked expired.
+	expireInterval = time.Minute
+
+	// The actor of what the platform does on its own, and of what the AI proposes on its own.
+	actorSystem = "system"
+	actorAI     = "ai"
+)
+
+// Where an AI proposal came from.
+const (
+	OriginConversation  = "conversation"
+	OriginInvestigation = "investigation"
+)
+
+// Devices is what this module needs of the devices module; *devices.Module satisfies it.
+type Devices interface {
+	Devices(ctx context.Context) ([]devices.Device, error)
+	Call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error)
+}
+
+// Incidents is what this module needs of the incidents module; *incidents.Service satisfies it.
+type Incidents interface {
+	Incident(ctx context.Context, id int64) (incidents.Incident, error)
+}
+
+// Module serves /api/v1/actions and /api/v1/approvals and runs approved requests.
+type Module struct {
+	pool  *pgxpool.Pool
+	queue *jobs.Queue
+	devs  Devices
+	incs  Incidents
+	log   *slog.Logger
+}
+
+func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
+	m := &Module{pool: pool, queue: queue, devs: devs, incs: incs, log: log}
+	jobs.AddWorker[executeArgs](queue, executeWorker{m: m})
+	jobs.AddWorker[expireArgs](queue, expireWorker{m: m})
+	queue.AddPeriodic(expireInterval, expireArgs{})
+	return m
+}
+
+// Error is a refusal the caller can act on: Code (without the "actions." prefix) is stable, Message
+// is the Chinese fallback text, Param names the parameter for "invalid_params", and Reason is the
+// code of the device's refusal for "not_allowed_on_device".
+type Error struct {
+	Status  int
+	Code    string
+	Message string
+	Param   string
+	Reason  string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+func refuse(status int, code, message string) *Error {
+	return &Error{Status: status, Code: code, Message: message}
+}
+
+var (
+	errNotFoundAPI  = refuse(http.StatusNotFound, "not_found", "审批单不存在")
+	errNotPending   = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
+	errExpired      = refuse(http.StatusConflict, "expired", "审批单已过期")
+	errSelfApproval = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求")
+	errNoteRequired = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
+	errNoteTooLong  = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
+	errCannotCancel = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
+)
+
+// Proposal is an action someone wants run. Proposing only files a pending request: nothing runs
+// until a person approves it.
+type Proposal struct {
+	Action     string
+	Params     map[string]string
+	DeviceID   int64
+	Reason     string
+	IncidentID int64 // 0 = none
+}
+
+// Origin says where an AI proposal came from and whom the AI was working for.
+type Origin struct {
+	Kind         string // OriginConversation or OriginInvestigation
+	ID           int64  // the conversation or the investigation report
+	OnBehalfOf   string // username, "" = nobody
+	OnBehalfOfID int64  // 0 = unknown
+}
+
+// requester is who a request is filed for.
+type requester struct {
+	name, displayName string
+	id                *int64
+}
+
+// ProposeFromAI files a pending request the AI suggests. A still-pending request for the same device, action and params is returned instead of a new one (existing = true).
+//
+// The requester is the person the AI worked for, so asking the AI to propose does not get around
+// "the requester may not approve"; without one it is "ai". A refusal is an *Error.
+func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req Request, existing bool, err error) {
+	if o.Kind != OriginConversation && o.Kind != OriginInvestigation {
+		return Request{}, false, fmt.Errorf("unknown proposal origin %q", o.Kind)
+	}
+	who := requester{name: actorAI}
+	if o.OnBehalfOf != "" {
+		who.name = o.OnBehalfOf
+	}
+	if o.OnBehalfOfID != 0 {
+		id := o.OnBehalfOfID
+		who.id = &id
+	}
+	return m.propose(ctx, p, who, "ai", &o)
+}
+
+// Catalog is the fixed list of actions that can be proposed.
+func (m *Module) Catalog() []actioncatalog.Action { return actioncatalog.List() }
+
+// propose validates p and files it as a pending request. source is "ai", or "" to choose between
+// "manual" and "incident". With an origin (the AI), an identical pending request is returned
+// instead of filing another (existing = true).
+func (m *Module) propose(ctx context.Context, p Proposal, who requester, source string, origin *Origin) (Request, bool, error) {
+	action, steps, err := stepsFor(p.Action, p.Params)
+	if err != nil {
+		return Request{}, false, err
+	}
+	reason := strings.TrimSpace(p.Reason)
+	if reason == "" {
+		return Request{}, false, refuse(http.StatusBadRequest, "reason_required", "请写明执行原因")
+	}
+	if utf8.RuneCountInString(reason) > maxReason {
+		return Request{}, false, refuse(http.StatusBadRequest, "reason_too_long", "原因最多 500 字")
+	}
+	device, found, err := m.device(ctx, p.DeviceID)
+	if err != nil {
+		return Request{}, false, err
+	}
+	if !found {
+		return Request{}, false, refuse(http.StatusBadRequest, "device_not_found", "设备不存在")
+	}
+	params := map[string]string{}
+	for k, v := range p.Params {
+		params[k] = v
+	}
+	// An Edge that reports what its owner allows is asked first, so a request that could never run
+	// does not wait for an approver. An older Edge reports nothing and refuses on its own.
+	if scope := device.Facts.Scope; scope != nil {
+		if code := scope.Check(action.ID, params); code != "" {
+			return Request{}, false, &Error{Status: http.StatusBadRequest, Code: "not_allowed_on_device",
+				Message: "这台设备不允许执行这个动作", Reason: code}
+		}
+	}
+	var incidentID *int64
+	if p.IncidentID != 0 {
+		if _, err := m.incs.Incident(ctx, p.IncidentID); errors.Is(err, incidents.ErrNotFound) {
+			return Request{}, false, refuse(http.StatusBadRequest, "incident_not_found", "事件不存在")
+		} else if err != nil {
+			return Request{}, false, fmt.Errorf("look up incident: %w", err)
+		}
+		incidentID = &p.IncidentID
+	}
+	if source == "" {
+		source = "manual"
+		if incidentID != nil {
+			source = "incident"
+		}
+	}
+	n := newRequest{
+		action: action.ID, risk: action.Risk, params: params, steps: steps, deviceID: device.ID,
+		deviceName: device.Name, reason: reason, source: source, incidentID: incidentID,
+		requestedBy: who.name, requestedByName: who.displayName, requestedByID: who.id,
+	}
+	if origin != nil {
+		n.originKind = origin.Kind
+		if origin.ID != 0 {
+			id := origin.ID
+			n.originID = &id
+		}
+	}
+	var req Request
+	var existing bool
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		if origin != nil {
+			// Two runs proposing the same thing at once must not both file it.
+			key := "action_requests:" + strconv.FormatInt(device.ID, 10) + ":" + action.ID
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, key); err != nil {
+				return fmt.Errorf("lock proposals: %w", err)
+			}
+			var err error
+			if req, existing, err = findPending(ctx, tx, device.ID, action.ID, params); err != nil || existing {
+				return err
+			}
+		}
+		var err error
+		if req, err = insertRequest(ctx, tx, n); err != nil {
+			return err
+		}
+		detail := auditDetail(req, map[string]any{"source": req.Source})
+		if req.OriginKind != "" {
+			detail["origin_kind"] = req.OriginKind
+			if req.OriginID != nil {
+				detail["origin_id"] = *req.OriginID
+			}
+		}
+		return auth.AuditDetailIn(ctx, tx, who.name, "action.request", target(req.ID), detail)
+	})
+	return req, existing, err
+}
+
+// stepsFor checks an action and its parameters and returns the steps they make.
+func stepsFor(id string, params map[string]string) (actioncatalog.Action, []actioncatalog.Step, error) {
+	action, ok := actioncatalog.Lookup(id)
+	if !ok {
+		return action, nil, refuse(http.StatusBadRequest, "unknown_action", "不支持的动作")
+	}
+	steps, err := actioncatalog.Steps(id, params)
+	var paramErr *actioncatalog.ParamError
+	if errors.As(err, &paramErr) {
+		return action, nil, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 " + paramErr.Param + " 不合法", Param: paramErr.Param}
+	}
+	return action, steps, err
+}
+
+func (m *Module) device(ctx context.Context, id int64) (devices.Device, bool, error) {
+	list, err := m.devs.Devices(ctx)
+	if err != nil {
+		return devices.Device{}, false, fmt.Errorf("list devices: %w", err)
+	}
+	for _, d := range list {
+		if d.ID == id {
+			return d, true, nil
+		}
+	}
+	return devices.Device{}, false, nil
+}
+
+func target(id int64) string { return "action_request:" + strconv.FormatInt(id, 10) }
+
+// auditDetail is what every audit row of a request says about it, plus extra.
+func auditDetail(r Request, extra map[string]any) map[string]any {
+	params := r.Params
+	if params == nil {
+		params = map[string]string{}
+	}
+	detail := map[string]any{"device": r.DeviceName, "device_id": r.DeviceID, "action": r.Action, "params": params}
+	for k, v := range extra {
+		detail[k] = v
+	}
+	return detail
+}
+
+// isOwn reports whether the request was filed by or for user: by id when it has one, by username
+// in any case. Either match counts, so neither a renamed account nor a missing id lets a person
+// approve their own request.
+func isOwn(r Request, user auth.User) bool {
+	return (r.RequestedByID != nil && *r.RequestedByID == user.ID) || r.RequestedBy == user.Username
+}
+
+// decide approves or rejects a pending request for user. Approving queues its execution in the
+// same transaction. A request found past its time is marked expired (and that committed) before
+// the refusal.
+func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Request, error) {
+	note = strings.TrimSpace(note)
+	if !approve && note == "" {
+		return Request{}, errNoteRequired
+	}
+	if utf8.RuneCountInString(note) > maxNote {
+		return Request{}, errNoteTooLong
+	}
+	var req Request
+	var refusal *Error
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var err error
+		req, err = getRequest(ctx, tx, id, true)
+		if errors.Is(err, errNotFound) {
+			refusal = errNotFoundAPI
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if req.Status != StatusPending {
+			refusal = errNotPending
+			return nil
+		}
+		var expired bool
+		if err := tx.QueryRow(ctx, `SELECT $1::timestamptz <= now()`, req.ExpiresAt).Scan(&expired); err != nil {
+			return fmt.Errorf("check expiry: %w", err)
+		}
+		if expired {
+			refusal = errExpired
+			if req, err = setStatus(ctx, tx, id, StatusExpired, ""); err != nil {
+				return err
+			}
+			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
+				auditDetail(req, map[string]any{"reason": "request_ttl"}))
+		}
+		if isOwn(req, user) {
+			refusal = errSelfApproval
+			return nil
+		}
+		status, auditAction := StatusRejected, "action.reject"
+		if approve {
+			status, auditAction = StatusApproved, "action.approve"
+		}
+		if req, err = setDecision(ctx, tx, id, status, user.Username, user.DisplayName, note); err != nil {
+			return err
+		}
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id),
+			auditDetail(req, map[string]any{"requested_by": req.RequestedBy})); err != nil {
+			return err
+		}
+		if approve {
+			return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
+		}
+		return nil
+	})
+	if err != nil {
+		return Request{}, err
+	}
+	if refusal != nil {
+		return Request{}, refusal
+	}
+	return req, nil
+}
+
+// mayCancel reports whether user may withdraw the request: its requester, the person who approved
+// it, or an admin.
+func mayCancel(r Request, user auth.User) bool {
+	return isOwn(r, user) || (r.DecidedBy != "" && r.DecidedBy == user.Username) || user.Can("admin")
+}
+
+// cancel withdraws a request that has not started: pending, or approved and not yet claimed by the
+// worker. The worker claims under the same row lock and only from approved, so a request withdrawn
+// here is never sent to the Edge.
+func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request, error) {
+	var req Request
+	var refusal *Error
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		cur, err := getRequest(ctx, tx, id, true)
+		switch {
+		case errors.Is(err, errNotFound):
+			refusal = errNotFoundAPI
+			return nil
+		case err != nil:
+			return err
+		case !mayCancel(cur, user):
+			refusal = errCannotCancel
+			return nil
+		}
+		req, err = scanRequest(tx.QueryRow(ctx,
+			`UPDATE action_requests SET status = 'cancelled' WHERE id = $1 AND status IN ('pending', 'approved')
+			 RETURNING `+selectColumns(true), id))
+		if errors.Is(err, errNotFound) {
+			refusal = errNotPending
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("cancel action request: %w", err)
+		}
+		return auth.AuditDetailIn(ctx, tx, user.Username, "action.cancel", target(id),
+			auditDetail(req, map[string]any{"requested_by": req.RequestedBy, "previous_status": cur.Status}))
+	})
+	if err != nil {
+		return Request{}, err
+	}
+	if refusal != nil {
+		return Request{}, refusal
+	}
+	return req, nil
+}
+
+// endedColumns are what auditDetail needs of a request ended in bulk.
+const endedColumns = `id, device_id, device_name, action, params, requested_by`
+
+func collectEnded(rows pgx.Rows) ([]Request, error) {
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) {
+		var r Request
+		err := row.Scan(&r.ID, &r.DeviceID, &r.DeviceName, &r.Action, &r.Params, &r.RequestedBy)
+		return r, err
+	})
+}
+
+// WithdrawRequestsOf cancels the pending requests of an account that is being disabled: what that
+// person asked for no longer has anyone standing behind it. Requests already approved are left to
+// run (a second person decided them) and requests already decided keep their record. It runs
+// inside the transaction that disables the account; register it with auth.Service.OnUserDisabled.
+func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx,
+		`UPDATE action_requests SET status = 'cancelled', decided_by = $2, decided_at = now(), error_code = 'requester_disabled'
+		 WHERE status = 'pending' AND requested_by = $1 RETURNING `+endedColumns, username, actor)
+	if err != nil {
+		return fmt.Errorf("withdraw action requests: %w", err)
+	}
+	ended, err := collectEnded(rows)
+	if err != nil {
+		return fmt.Errorf("withdraw action requests: %w", err)
+	}
+	for _, r := range ended {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID),
+			auditDetail(r, map[string]any{"reason": "requester_disabled", "requested_by": username})); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// expireDue marks every pending request past its time expired, auditing each.
+func (m *Module) expireDue(ctx context.Context) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx,
+			`UPDATE action_requests SET status = 'expired'
+			 WHERE id IN (SELECT id FROM action_requests WHERE status = 'pending' AND expires_at <= now() FOR UPDATE SKIP LOCKED)
+			 RETURNING `+endedColumns)
+		if err != nil {
+			return fmt.Errorf("expire action requests: %w", err)
+		}
+		ended, err := collectEnded(rows)
+		if err != nil {
+			return fmt.Errorf("expire action requests: %w", err)
+		}
+		for _, r := range ended {
+			if err := auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(r.ID),
+				auditDetail(r, map[string]any{"reason": "request_ttl"})); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// forUser fills in what user may do with the request, and hides the output from viewers: what a
+// command printed on a host can say more than the console otherwise shows them.
+func forUser(r Request, user auth.User, now time.Time) Request {
+	pending := r.Status == StatusPending && r.ExpiresAt.After(now)
+	r.CanDecide = pending && user.Can("operator") && !isOwn(r, user)
+	notStarted := r.Status == StatusPending || r.Status == StatusApproved
+	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
+	if !user.Can("operator") {
+		r.Output, r.OutputHidden = "", true
+	}
+	return r
+}

@@ -16,8 +16,17 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// ErrNotConnected means the device has no open tunnel right now.
+// ErrNotConnected means nothing was sent: the device has no open tunnel right now.
 var ErrNotConnected = errors.New("device is not connected")
+
+// ErrDisconnected means the request was written and the tunnel ended before the answer: whether
+// the Edge acted on it is unknown.
+var ErrDisconnected = errors.New("tunnel closed before the answer")
+
+// EdgeError is an error the Edge itself answered with: the request reached it and it refused or failed.
+type EdgeError struct{ Message string }
+
+func (e *EdgeError) Error() string { return e.Message }
 
 // tunnelDBTimeout bounds each database call made inside a tunnel.
 const tunnelDBTimeout = 10 * time.Second
@@ -210,7 +219,9 @@ func (h *hub) handle(ctx context.Context, sess *session, data []byte) error {
 	}
 }
 
-// call sends a request to the device's Edge and waits for its answer or for ctx to end.
+// call sends a request to the device's Edge and waits for its answer or for ctx to end. No tunnel ->
+// ErrNotConnected; the tunnel ended after the request was written -> ErrDisconnected; the Edge
+// answered with an error -> *EdgeError.
 func (h *hub) call(ctx context.Context, deviceID int64, method string, params any) (json.RawMessage, error) {
 	h.mu.Lock()
 	sess := h.sessions[deviceID]
@@ -247,10 +258,10 @@ func (h *hub) call(ctx context.Context, deviceID int64, method string, params an
 	select {
 	case response, ok := <-answer:
 		if !ok {
-			return nil, ErrNotConnected
+			return nil, ErrDisconnected
 		}
 		if response.Error != "" {
-			return nil, errors.New(response.Error)
+			return nil, &EdgeError{Message: response.Error}
 		}
 		return response.Result, nil
 	case <-ctx.Done():

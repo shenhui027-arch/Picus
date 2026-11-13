@@ -1,0 +1,206 @@
+{
+  "title": "巡检任务",
+  "create": "新建巡检",
+  "readOnly": "只读账号不能改动巡检",
+  "retry": "重试",
+  "runNow": "立即运行",
+  "runNamed": "立即运行「{{name}}」",
+  "runAgain": "再跑一次",
+  "started": "「{{name}}」已开始巡检",
+  "interval": {
+    "m15": "每 15 分钟",
+    "m60": "每小时",
+    "m360": "每 6 小时",
+    "m1440": "每天",
+    "m10080": "每周",
+    "days": "每 {{count}} 天",
+    "hours": "每 {{count}} 小时",
+    "minutes": "每 {{count}} 分钟"
+  },
+  "scope": {
+    "checks": "{{count}} 项检查",
+    "allDevices": "全部设备",
+    "devices": "{{count}} 台设备"
+  },
+  "list": {
+    "failed": "巡检任务没有加载出来",
+    "empty": "还没有巡检任务",
+    "task": "任务",
+    "interval": "周期",
+    "lastRun": "上次运行",
+    "result": "结果",
+    "nextRun": "下次运行",
+    "enabled": "启用",
+    "actions": "操作",
+    "disabled": "已停用",
+    "enable": "启用「{{name}}」",
+    "toggleFailed": "没能切换启用状态",
+    "edit": "编辑「{{name}}」"
+  },
+  "runStatus": {
+    "running": "巡检中",
+    "failed": "运行失败"
+  },
+  "counts": {
+    "fail": "{{count}} 项失败",
+    "warn": "{{count}} 项警告",
+    "nodata": "{{count}} 项无数据",
+    "pass": "{{count}} 项正常"
+  },
+  "status": {
+    "fail": "失败",
+    "warn": "警告",
+    "nodata": "无数据",
+    "pass": "正常"
+  },
+  "checks": {
+    "disk": {
+      "name": "磁盘使用率"
+    },
+    "memory": {
+      "name": "内存使用率"
+    },
+    "load": {
+      "name": "系统负载"
+    },
+    "service": {
+      "name": "服务状态"
+    },
+    "cert": {
+      "name": "证书有效期"
+    },
+    "time": {
+      "name": "时钟偏差"
+    }
+  },
+  "value": {
+    "inactive": "未运行",
+    "days": "剩 {{count}} 天",
+    "expired": "已过期 {{count}} 天",
+    "seconds": "{{value}} 秒",
+    "underSecond": "不到 1 秒"
+  },
+  "threshold": {
+    "warn": "警告 {{value}}",
+    "fail": "失败 {{value}}",
+    "days": "{{count}} 天",
+    "state": "不是 active 即失败"
+  },
+  "nodata": {
+    "offline": "设备离线",
+    "unread": "读不到",
+    "edge_error": "Edge 出错",
+    "bad_answer": "Edge 回答无法解析",
+    "unknown_check": "Edge 不认识这项检查",
+    "no_answer": "Edge 没有回答",
+    "no_readings": "没有读数"
+  },
+  "change": {
+    "new": "新问题",
+    "recovered": "已恢复",
+    "worse": "加重",
+    "better": "减轻",
+    "hint": "上一次：{{status}}"
+  },
+  "incident": {
+    "convert": "转为事件",
+    "link": "事件 #{{id}}",
+    "readOnly": "只读账号不能创建事件",
+    "title": "把这一项转为事件？",
+    "text": "会新建一个 {{severity}} 事件并通知值班；同一设备同一检查项已有未关闭的事件时，并入那个事件。",
+    "done": "已转为事件 #{{id}}"
+  },
+  "evidence": {
+    "target": "对象",
+    "value": "读数",
+    "status": "状态",
+    "detail": "说明",
+    "expiresAt": "{{time}} 到期",
+    "edgeClock": "Edge 时钟 {{time}}",
+    "load": "1 分钟负载 {{load}}，{{cores}} 核"
+  },
+  "summary": {
+    "running": "正在巡检…",
+    "failed": "这次巡检没有完成",
+    "empty": "没有可巡检的设备",
+    "problems": "{{problems}} 项需要处理，{{ok}} 项正常",
+    "allOk": "全部 {{count}} 项正常",
+    "nodata": "{{count}} 项没有数据",
+    "join": "，",
+    "manual": "{{name}} 手动运行",
+    "schedule": "定时运行",
+    "took": "用时 {{span}}"
+  },
+  "report": {
+    "failed": "报告没有加载出来",
+    "never": "还没有运行过",
+    "onlyProblems": "只看有问题的",
+    "noProblems": "这次没有需要处理的项",
+    "more": "+{{count}}"
+  },
+  "history": {
+    "failed": "历史运行没有加载出来",
+    "empty": "还没有运行记录",
+    "manual": "手动 · {{name}}",
+    "schedule": "定时"
+  },
+  "drawer": {
+    "views": "视图",
+    "report": "报告",
+    "history": "历史",
+    "past": "正在看 {{time}} 的运行，不是最新一次",
+    "latest": "回到最新",
+    "next": "下次 {{time}}",
+    "pastLoading": "正在看一次过去的运行"
+  },
+  "dialog": {
+    "createTitle": "新建巡检",
+    "editTitle": "编辑巡检",
+    "name": "名称",
+    "namePlaceholder": "每日晨检",
+    "required": "必填",
+    "checks": "检查项",
+    "pickCheck": "至少选一项检查",
+    "targets": {
+      "units": "要检查的服务",
+      "endpoints": "要检查的证书地址"
+    },
+    "targetsPlaceholder": {
+      "units": "nginx.service\nsshd.service",
+      "endpoints": "example.com:443"
+    },
+    "devices": "设备范围",
+    "someDevices": "指定设备",
+    "noDevices": "还没有接入设备",
+    "pickDevice": "至少选一台设备",
+    "offline": "离线",
+    "interval": "周期",
+    "enabled": "启用",
+    "create": "创建",
+    "save": "保存",
+    "cancel": "取消",
+    "delete": "删除",
+    "deleteTitle": "删除「{{name}}」？",
+    "deleteText": "任务和它的全部历史报告会一并删除，无法恢复。已转成的事件不受影响。",
+    "created": "已创建「{{name}}」",
+    "saved": "已保存「{{name}}」",
+    "deleted": "已删除「{{name}}」",
+    "certScope": "每台机器只会连接它自己允许的地址（Edge 的 --inspect-cert-targets，本机地址总是允许），其余显示为不允许。"
+  },
+  "errors": {
+    "invalid_name": "名称需要 1 到 80 个字",
+    "invalid_checks": "检查项 {{check}} 的设置不对",
+    "invalid_interval": "周期需要在 5 分钟到 30 天之间",
+    "device_not_found": "选中的设备有的已经不存在了",
+    "not_found": "这个巡检任务不存在",
+    "already_running": "这个任务正在运行，等它结束再试",
+    "not_convertible": "只有失败或警告的项可以转为事件"
+  },
+  "readingError": {
+    "target_not_allowed": "这台机器不允许连接这个地址",
+    "systemctl_unavailable": "这台机器没有 systemctl",
+    "invalid_target": "目标格式不对",
+    "unsupported_check": "这台机器的 Edge 不支持这项检查",
+    "no_time": "Edge 没有给出时间"
+  }
+}

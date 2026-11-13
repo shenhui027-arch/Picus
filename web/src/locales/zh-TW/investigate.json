@@ -130,7 +130,9 @@
     "useMcpHint": "外部工具由管理員接入，調查無人值守。",
     "perHour": "每小時最多自動調查",
     "perHourHint": "1 到 100。本小時的次數用完後，新事件不再自動調查。",
-    "usedThisHour": "本小時已用 {{used}} / {{max}}"
+    "usedThisHour": "本小時已用 {{used}} / {{max}}",
+    "allowPropose": "允許自動調查提出動作候選",
+    "allowProposeHint": "調查可以提出重啟服務、清理檔案等動作，但只會建立待審批單，不會執行；需要運維批准後才執行。"
   },
   "errors": {
     "report_not_found": "報告不存在",

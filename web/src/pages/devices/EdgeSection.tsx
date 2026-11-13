@@ -1,10 +1,67 @@
-import { useState } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, InfoTip, Panel, toast, WarningBanner } from '../../ui';
+import { Button, EmptyState, InfoTip, Input, Panel, Switch, toast, WarningBanner } from '../../ui';
+import { Expand } from '../mcp/parts';
 import { useCreateEnrollmentToken, useDevices } from './api';
 import { formatAt } from './format';
+
+/** What the machine's owner lets the platform do there; all off unless set here. Each becomes an install flag. */
+interface Grants { actions: boolean; units: string; cleanDirs: string; certTargets: string }
+
+/** A list typed with commas or spaces, as the comma-separated value the flag takes. */
+const asList = (text: string) => text.split(/[\s,，]+/).filter(Boolean).join(',');
+/** A value safe to paste into sh: plain characters as they are, anything else single-quoted. */
+const shellWord = (value: string) => (/^[\w@%+=:,./*-]+$/.test(value) && !value.includes('*') ? value : `'${value.replaceAll("'", `'\\''`)}'`);
+
+function grantFlags(grants: Grants): string {
+  const flags: string[] = [];
+  if (grants.actions) flags.push('--allow-actions');
+  const lists: [string, string][] = [['--action-units', grants.units], ['--action-clean-dirs', grants.cleanDirs], ['--inspect-cert-targets', grants.certTargets]];
+  for (const [flag, text] of lists) if (asList(text)) flags.push(`${flag} ${shellWord(asList(text))}`);
+  return flags.length ? ` ${flags.join(' ')}` : '';
+}
+
+/** The optional grants, folded away: by default an Edge only reads. */
+function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants: Grants) => void }) {
+  const { t } = useTranslation('devices', { keyPrefix: 'edge.grants' });
+  const [open, setOpen] = useState(false);
+  const panelID = useId();
+  const actionsID = useId();
+  const field = (key: 'units' | 'cleanDirs' | 'certTargets', placeholder: string) => (
+    <label className="flex flex-col gap-1 text-[13px]">
+      <span className="inline-flex items-center gap-1 font-medium">{t(`${key}`)}<InfoTip>{t(`${key}Hint`)}</InfoTip></span>
+      <Input value={grants[key]} onChange={event => onChange({ ...grants, [key]: event.target.value })} placeholder={placeholder} spellCheck={false} className="font-mono" />
+    </label>
+  );
+  return (
+    <div className="flex flex-col">
+      <button
+        type="button" aria-expanded={open} aria-controls={panelID} onClick={() => setOpen(!open)}
+        className="motion-fast inline-flex w-fit items-center gap-1 rounded-md text-[13px] font-medium text-muted transition-colors hover:text-fg"
+      >
+        <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+        {t('toggle')}
+      </button>
+      <Expand open={open} id={panelID}>
+        <div className="mt-2 flex flex-col gap-3 rounded-lg border border-line px-3 py-3">
+          <div className="flex items-center gap-2 text-[13px]">
+            <Switch id={actionsID} checked={grants.actions} onCheckedChange={actions => onChange({ ...grants, actions })} />
+            <label htmlFor={actionsID} className="font-medium">{t('actions')}</label>
+            <InfoTip>{t('actionsHint')}</InfoTip>
+          </div>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+            {field('units', 'nginx.service,app-*')}
+            {field('cleanDirs', '/var/log/app')}
+            {field('certTargets', 'example.com:443')}
+          </div>
+        </div>
+      </Expand>
+    </div>
+  );
+}
 
 /** Enrollment of new machines: the install command with a one-time token, and a count of what is already enrolled. */
 export function EdgeSection() {
@@ -15,12 +72,13 @@ export function EdgeSection() {
   const devices = useDevices();
   const create = useCreateEnrollmentToken();
   const [copyFailed, setCopyFailed] = useState(false);
+  const [grants, setGrants] = useState<Grants>({ actions: false, units: '', cleanDirs: '', certTargets: '' });
   const isAdmin = me.data?.role === 'admin';
   // The token lives in the mutation result only: never in the URL, storage or logs.
   const issued = create.data;
   const origin = window.location.origin;
   const insecure = window.location.protocol === 'http:';
-  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? t('edge.tokenPlaceholder')}${insecure ? ' --insecure' : ''}`;
+  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? t('edge.tokenPlaceholder')}${insecure ? ' --insecure' : ''}${grantFlags(grants)}`;
 
   const copyCommand = async () => {
     try {
@@ -44,6 +102,7 @@ export function EdgeSection() {
         <div className="flex flex-col gap-3 px-4 py-3.5">
           {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
           <pre tabIndex={0} aria-label={t('edge.commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
+          <GrantOptions grants={grants} onChange={setGrants} />
           {issued && (
             <p role="status" className="ui-reveal text-[13px] leading-5">{t('edge.tokenNote', { time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
           )}

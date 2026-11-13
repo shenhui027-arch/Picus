@@ -24,6 +24,7 @@ export { Spinner } from './Spinner';
 export { Switch } from './Switch';
 export { Table, TBody, Td, Th, THead, Tr } from './Table';
 export { Tabs, TabsContent, TabsList, TabsTrigger } from './Tabs';
+export { Ago, Swap } from './Time';
 export { toast, Toaster } from './Toast';
 export { Tooltip, TooltipProvider } from './Tooltip';
 

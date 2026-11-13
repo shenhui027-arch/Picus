@@ -26,17 +26,18 @@ type Settings struct {
 	MaxConcurrent int      `json:"max_concurrent"`
 	UseMCP        bool     `json:"use_mcp"`      // whether investigations get the external MCP tools
 	MaxPerHour    int      `json:"max_per_hour"` // automatic investigations started in any hour, at most
+	AllowPropose  bool     `json:"allow_propose"`
 	// UsedThisHour is read-only: reports of the last hour with trigger 'auto' and a status other than 'skipped'.
 	UsedThisHour int `json:"used_this_hour"`
 }
 
 func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 	var s Settings
-	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour,
+	err := db.QueryRow(ctx, `SELECT enabled, severities, max_concurrent, use_mcp, max_per_hour, allow_propose,
 		(SELECT count(*) FROM investigation_reports
 		  WHERE trigger = 'auto' AND status <> 'skipped' AND created_at > now() - interval '1 hour')
 		FROM investigation_settings WHERE id = 1`).
-		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.UsedThisHour)
+		Scan(&s.Enabled, &s.Severities, &s.MaxConcurrent, &s.UseMCP, &s.MaxPerHour, &s.AllowPropose, &s.UsedThisHour)
 	if err != nil {
 		return s, fmt.Errorf("read investigation settings: %w", err)
 	}

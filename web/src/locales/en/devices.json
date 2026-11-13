@@ -112,7 +112,18 @@
     "enrolledTitle": "Enrolled machines",
     "viewAll": "View all devices",
     "summary_one": "{{count}} device, {{online}} online",
-    "summary_other": "{{count}} devices, {{online}} online"
+    "summary_other": "{{count}} devices, {{online}} online",
+    "grants": {
+      "toggle": "Enable actions and certificate checks (optional)",
+      "actions": "Allow approved actions",
+      "actionsHint": "Off by default: the Edge only reads. When on, it runs only actions another operator approved on the platform, and only on the services and directories listed below.",
+      "units": "Restartable services",
+      "unitsHint": "Comma-separated; a trailing * is a wildcard (app-*). The install script lets polkit allow restarting only these.",
+      "cleanDirs": "Cleanable directories",
+      "cleanDirsHint": "Comma-separated. The install script gives the Edge write access to these, and only files under them can be cleaned.",
+      "certTargets": "Certificate check addresses",
+      "certTargetsHint": "host:port, comma-separated. Loopback is always allowed; anything not listed is never dialed."
+    }
   },
   "errors": {
     "not_found": "Device not found. It may have been removed",

@@ -274,6 +274,7 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 		MaxConcurrent int      `json:"max_concurrent"`
 		UseMCP        *bool    `json:"use_mcp"`
 		MaxPerHour    int      `json:"max_per_hour"`
+		AllowPropose  *bool    `json:"allow_propose"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
@@ -308,10 +309,17 @@ func (m *Module) putSettings(w http.ResponseWriter, r *http.Request, user auth.U
 			return err
 		}
 		defer tx.Rollback(r.Context()) //nolint:errcheck // a no-op after commit
+		if err := tx.QueryRow(r.Context(),
+			`SELECT allow_propose FROM investigation_settings WHERE id = 1 FOR UPDATE`).Scan(&settings.AllowPropose); err != nil {
+			return err
+		}
+		if body.AllowPropose != nil {
+			settings.AllowPropose = *body.AllowPropose
+		}
 		if _, err := tx.Exec(r.Context(),
 			`UPDATE investigation_settings SET enabled = $1, severities = $2, max_concurrent = $3,
-			 use_mcp = $4, max_per_hour = $5, updated_at = now() WHERE id = 1`,
-			settings.Enabled, settings.Severities, settings.MaxConcurrent, settings.UseMCP, settings.MaxPerHour); err != nil {
+			 use_mcp = $4, max_per_hour = $5, allow_propose = $6, updated_at = now() WHERE id = 1`,
+			settings.Enabled, settings.Severities, settings.MaxConcurrent, settings.UseMCP, settings.MaxPerHour, settings.AllowPropose); err != nil {
 			return err
 		}
 		if err := auth.AuditIn(r.Context(), tx, user.Username, "investigation.settings", "investigation_settings"); err != nil {

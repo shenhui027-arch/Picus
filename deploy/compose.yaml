@@ -168,7 +168,8 @@ services:
     restart: unless-stopped
     # The demo reaches the platform over the compose network in plain http, so it must say --insecure.
     # A real machine connects over https instead.
-    command: ["run", "--insecure"]
+    # Actions are on, but only cleaning below /tmp: no service restarts, and certificate checks only dial this machine.
+    command: ["run", "--insecure", "--allow-actions", "--action-clean-dirs", "/tmp"]
     environment:
       PICUS_EDGE_SERVER: http://picus:8080
       PICUS_EDGE_TOKEN: ${PICUS_EDGE_DEMO_TOKEN:-}

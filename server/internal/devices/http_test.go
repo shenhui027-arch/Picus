@@ -984,8 +984,8 @@ func TestCall(t *testing.T) {
 		_ = conn.CloseNow()
 		select {
 		case err := <-out:
-			if !errors.Is(err, devices.ErrNotConnected) {
-				t.Fatalf("err = %v, want ErrNotConnected", err)
+			if !errors.Is(err, devices.ErrDisconnected) {
+				t.Fatalf("err = %v, want ErrDisconnected", err)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("Call still waiting after the tunnel dropped")

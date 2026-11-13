@@ -1,0 +1,147 @@
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useSearchParams } from 'react-router';
+import { Ago, Button, EmptyState, Page, PageHeader, Pagination, Panel, Swap, Table, TBody, Td, Th, THead, Tooltip, Tr, Tabs, TabsList, TabsTrigger, useKept } from '../../ui';
+import { useTimezone } from '../incidents/time';
+import { SkeletonRows } from '../mcp/parts';
+import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } from './api';
+import { ApprovalDrawer } from './ApprovalDrawer';
+import { ProposeDialog } from './ProposeDialog';
+import { RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+
+const scopes: Scope[] = ['todo', 'mine', 'all'];
+
+function Row({ request, selected, onOpen }: { request: ActionRequest; selected: boolean; onOpen: () => void }) {
+  const name = useActionName();
+  const timezone = useTimezone();
+  const summary = useParamSummary()(request.params);
+  const requester = useRequester();
+  return (
+    <Tr
+      selected={selected} onClick={onOpen} tabIndex={0} aria-selected={selected}
+      onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }}
+      data-quiet-focus className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
+    >
+      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} /></Swap></Td>
+      <Td className="max-w-0">
+        <span className="block truncate font-medium text-fg">{name(request.action)}</span>
+        {summary && <span className="block truncate text-xs text-dim">{summary}</span>}
+      </Td>
+      <Td className="w-[18%] max-w-0 truncate text-muted">{request.device_name}</Td>
+      <Td className="w-[20%] whitespace-nowrap">
+        <span className="block text-fg">{requester(request)}</span>
+        <SourceTag request={request} />
+      </Td>
+      <Td className="w-[1%] whitespace-nowrap"><RiskBadge risk={request.risk} /></Td>
+      <Td className="w-[1%] whitespace-nowrap text-right"><Ago at={request.created_at} timezone={timezone} /></Td>
+    </Tr>
+  );
+}
+
+/** Approvals: actions waiting for a second person, and the record of what was decided and run. Scope, page and the open request live in the URL. */
+export function ApprovalsPage() {
+  const { t } = useTranslation('actions');
+  const canOperate = useCanOperate();
+  const [params, setParams] = useSearchParams();
+  const scope = scopes.find(value => value === params.get('scope')) ?? 'todo';
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const openID = Number(params.get('id')) || null;
+  const list = useApprovals(scope, page);
+  const detail = useApproval(openID);
+  const [proposing, setProposing] = useState<{ key: number; open: boolean } | null>(null);
+
+  const items = list.data?.items ?? [];
+  const open = detail.data ?? items.find(item => item.id === openID) ?? null;
+  const kept = useKept(open);
+
+  function update(changes: Record<string, string | null>) {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(changes)) {
+      if (value === null || (key === 'scope' && value === 'todo') || (key === 'page' && value === '1')) next.delete(key);
+      else next.set(key, value);
+    }
+    // Opening and closing a request does not add a history entry; switching scope or page does.
+    setParams(next, { replace: Object.keys(changes).join() === 'id' });
+  }
+
+  // A page past the end (rows moved to another scope while it was open) falls back to the last page.
+  const total = list.data?.total ?? 0;
+  const settled = !!list.data && !list.isPlaceholderData;
+  const last = Math.max(1, Math.ceil(total / pageSize));
+  useEffect(() => {
+    if (settled && page > last) {
+      const next = new URLSearchParams(params);
+      if (last === 1) next.delete('page');
+      else next.set('page', String(last));
+      setParams(next, { replace: true });
+    }
+  }, [settled, page, last, params, setParams]);
+
+  const propose = () => setProposing({ key: Date.now(), open: true });
+  const proposeButton = <Button variant="primary" disabled={!canOperate} onClick={propose}>{t('propose.open')}</Button>;
+  const todo = list.data?.todo_count ?? 0;
+
+  const empty = {
+    todo: { title: t('empty.todo'), action: <Button size="sm" onClick={() => update({ scope: 'all', page: null })}>{t('empty.showAll')}</Button> },
+    mine: { title: t('empty.mine'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
+    all: { title: t('empty.all'), action: canOperate ? <Button size="sm" onClick={propose}>{t('propose.open')}</Button> : undefined },
+  }[scope];
+
+  return (
+    <Page>
+      <PageHeader
+        title={t('title')}
+        actions={canOperate ? proposeButton : (
+          <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{proposeButton}</span></Tooltip>
+        )}
+      />
+
+      <Tabs value={scope} onValueChange={value => update({ scope: value, page: null })}>
+        <TabsList aria-label={t('scope.label')}>
+          {scopes.map(value => (
+            <TabsTrigger key={value} value={value}>
+              {t(`scope.${value}`)}
+              {value === 'todo' && todo > 0 && (
+                <Swap token={String(todo)}><span className="rounded-full bg-accent-soft px-1.5 text-xs font-semibold leading-[18px] tabular-nums text-accent-text">{todo}</span></Swap>
+              )}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+
+      <Panel className="overflow-hidden">
+        {list.isPending && <SkeletonRows rows={5} />}
+        {list.isError && !list.data && (
+          <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
+        )}
+        {list.data && items.length === 0 && <div className="page-enter"><EmptyState title={empty.title} action={empty.action} /></div>}
+        {items.length > 0 && (
+          <>
+            <div className={`motion-fast overflow-x-auto transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
+              <Table className="min-w-[760px]">
+                <THead>
+                  <Tr>
+                    <Th>{t('list.status')}</Th><Th>{t('list.action')}</Th><Th>{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.risk')}</Th>
+                    <Th className="text-right">{t('list.time')}</Th>
+                  </Tr>
+                </THead>
+                <TBody>
+                  {items.map(request => <Row key={request.id} request={request} selected={request.id === openID} onOpen={() => update({ id: String(request.id) })} />)}
+                </TBody>
+              </Table>
+            </div>
+            {total > pageSize && <Pagination page={page} pageSize={pageSize} total={total} onPage={next => update({ page: String(next) })} />}
+          </>
+        )}
+      </Panel>
+
+      <ApprovalDrawer open={!!openID && !!open} request={open ?? kept} onClose={() => update({ id: null })} />
+      {proposing && (
+        <ProposeDialog
+          key={proposing.key} open={proposing.open} onClose={() => setProposing({ ...proposing, open: false })}
+          onCreated={request => { setProposing({ ...proposing, open: false }); update({ id: String(request.id) }); }}
+        />
+      )}
+    </Page>
+  );
+}

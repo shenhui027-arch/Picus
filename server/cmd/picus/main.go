@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"picus/internal/accounts"
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/assistant"
@@ -22,6 +23,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/inspections"
 	"picus/internal/investigate"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
@@ -95,6 +97,8 @@ func run(log *slog.Logger) error {
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
+	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
+	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
@@ -112,7 +116,11 @@ func run(log *slog.Logger) error {
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
+	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
+	// propose_action is not here: each chat reply and each investigation builds its own (below), which
+	// records where its requests come from and caps how many it files. It is for the platform's own
+	// agent, not for outside MCP clients, so it is not in builtinTools either.
 	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
 	// Backfill what is known of models carried over from before providers.
@@ -125,6 +133,14 @@ func run(log *slog.Logger) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.Watch(incidentService)
+	assistantModule.SetActionProposals(func(conversationID int64, user auth.User) agent.Tool {
+		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}, agenttools.MaxActionProposals)
+	})
+	investigateModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
+		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
+			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
+	})
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -164,6 +180,8 @@ func run(log *slog.Logger) error {
 		topologyModule,
 		sources,
 		accounts.New(authService, log),
+		actionsModule,
+		inspectionsModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

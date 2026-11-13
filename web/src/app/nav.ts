@@ -57,7 +57,7 @@ export const navGroups: NavGroup[] = [
   {
     key: 'daily',
     items: [
-      { path: '/tasks', key: 'tasks', icon: CalendarCheck, milestone: 'M8' },
+      { path: '/inspections', key: 'tasks', icon: CalendarCheck, milestone: 'M8' },
       { path: '/approvals', key: 'approvals', icon: ShieldCheck, milestone: 'M8' },
     ],
   },

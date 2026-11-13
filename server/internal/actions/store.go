@@ -1,0 +1,262 @@
+package actions
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"picus/internal/actioncatalog"
+)
+
+// Request is an action request as the console shows it.
+type Request struct {
+	ID              int64                `json:"id"`
+	Action          string               `json:"action"`
+	Params          map[string]string    `json:"params"`
+	Steps           []actioncatalog.Step `json:"steps"`
+	Risk            string               `json:"risk"`
+	DeviceID        int64                `json:"device_id"`
+	DeviceName      string               `json:"device_name"`
+	Reason          string               `json:"reason"`
+	Source          string               `json:"source"`
+	IncidentID      *int64               `json:"incident_id"`
+	RequestedBy     string               `json:"requested_by"`
+	RequestedByName string               `json:"requested_by_name"`
+	// RequestedByID is the requester's user id when known; it only decides who counts as the requester.
+	RequestedByID *int64     `json:"-"`
+	OriginKind    string     `json:"origin_kind"` // "", "conversation" or "investigation"
+	OriginID      *int64     `json:"origin_id"`
+	Status        string     `json:"status"`
+	DecidedBy     string     `json:"decided_by"`
+	DecidedByName string     `json:"decided_by_name"`
+	DecidedAt     *time.Time `json:"decided_at"`
+	DecisionNote  string     `json:"decision_note"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	// ExecuteBy is set on approval: the run must start before it.
+	ExecuteBy       *time.Time `json:"execute_by"`
+	StartedAt       *time.Time `json:"started_at"`
+	FinishedAt      *time.Time `json:"finished_at"`
+	ExitCode        *int       `json:"exit_code"`
+	Output          string     `json:"output"`
+	OutputTruncated bool       `json:"output_truncated"`
+	// OutputHidden is true when the signed-in user may not read the output (below operator).
+	OutputHidden bool   `json:"output_hidden"`
+	ErrorCode    string `json:"error_code"`
+	ErrorText    string `json:"error_text"`
+	// What the signed-in user may do with it; false outside an HTTP response.
+	CanDecide bool `json:"can_decide"`
+	CanCancel bool `json:"can_cancel"`
+}
+
+// Request statuses.
+const (
+	StatusPending   = "pending"
+	StatusApproved  = "approved"
+	StatusRunning   = "running"
+	StatusSucceeded = "succeeded"
+	StatusFailed    = "failed"
+	// StatusUnknown is a run that may or may not have happened: the answer never came back.
+	StatusUnknown   = "unknown"
+	StatusRejected  = "rejected"
+	StatusExpired   = "expired"
+	StatusCancelled = "cancelled"
+)
+
+var errNotFound = errors.New("action request not found")
+
+// querier is what a pool and a transaction have in common.
+type querier interface {
+	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// columns lists a request's columns; %s is the output column, or an empty string in lists.
+const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
+	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, status, decided_by, decided_by_name,
+	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
+	output_truncated, error_code, error_text`
+
+func selectColumns(withOutput bool) string {
+	if withOutput {
+		return fmt.Sprintf(columns, "output")
+	}
+	return fmt.Sprintf(columns, "''")
+}
+
+func scanRequest(row pgx.Row) (Request, error) {
+	var r Request
+	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
+		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.Status,
+		&r.DecidedBy, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
+		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return r, errNotFound
+	}
+	if r.Params == nil {
+		r.Params = map[string]string{}
+	}
+	if r.Steps == nil {
+		r.Steps = []actioncatalog.Step{}
+	}
+	return r, err
+}
+
+// getRequest reads one request; lock takes its row lock for the rest of the transaction.
+func getRequest(ctx context.Context, db querier, id int64, lock bool) (Request, error) {
+	sql := `SELECT ` + selectColumns(true) + ` FROM action_requests WHERE id = $1`
+	if lock {
+		sql += ` FOR UPDATE`
+	}
+	r, err := scanRequest(db.QueryRow(ctx, sql, id))
+	if err != nil && !errors.Is(err, errNotFound) {
+		return r, fmt.Errorf("get action request: %w", err)
+	}
+	return r, err
+}
+
+type newRequest struct {
+	action, risk, deviceName, reason, source, requestedBy, requestedByName, originKind string
+	params                                                                             map[string]string
+	steps                                                                              []actioncatalog.Step
+	deviceID                                                                           int64
+	incidentID, requestedByID, originID                                                *int64
+}
+
+func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
+	r, err := scanRequest(db.QueryRow(ctx,
+		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
+		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, status, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', now() + make_interval(secs => $15))
+		 RETURNING `+selectColumns(true),
+		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
+		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, requestTTL.Seconds()))
+	if err != nil {
+		return r, fmt.Errorf("insert action request: %w", err)
+	}
+	return r, nil
+}
+
+// findPending returns a still-pending request for the same device, action and params.
+func findPending(ctx context.Context, db querier, deviceID int64, action string, params map[string]string) (Request, bool, error) {
+	r, err := scanRequest(db.QueryRow(ctx, `SELECT `+selectColumns(true)+` FROM action_requests
+		 WHERE status = 'pending' AND expires_at > now() AND device_id = $1 AND action = $2 AND params = $3::jsonb
+		 ORDER BY id LIMIT 1`, deviceID, action, params))
+	if errors.Is(err, errNotFound) {
+		return r, false, nil
+	}
+	if err != nil {
+		return r, false, fmt.Errorf("find pending action request: %w", err)
+	}
+	return r, true, nil
+}
+
+// setDecision moves a request to a decided status and records who decided. Approval also sets the
+// time the run must start by.
+func setDecision(ctx context.Context, db querier, id int64, status, by, byName, note string) (Request, error) {
+	r, err := scanRequest(db.QueryRow(ctx,
+		`UPDATE action_requests SET status = $2, decided_by = $3, decided_by_name = $4, decided_at = now(), decision_note = $5,
+		     execute_by = CASE WHEN $2 = 'approved' THEN now() + make_interval(secs => $6) END
+		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, executeWindow.Seconds()))
+	if err != nil {
+		return r, fmt.Errorf("decide action request: %w", err)
+	}
+	return r, nil
+}
+
+// setStatus moves a request to a status that ends it without a run, with the reason as error_code.
+func setStatus(ctx context.Context, db querier, id int64, status, reason string) (Request, error) {
+	r, err := scanRequest(db.QueryRow(ctx,
+		`UPDATE action_requests SET status = $2, error_code = $3 WHERE id = $1 RETURNING `+selectColumns(true), id, status, reason))
+	if err != nil {
+		return r, fmt.Errorf("set action request status: %w", err)
+	}
+	return r, nil
+}
+
+// outcome is how a run ended.
+type outcome struct {
+	status    string
+	exitCode  *int
+	output    string
+	truncated bool
+	errorCode string
+	errorText string
+}
+
+// finish records the outcome of a running request; false when it was no longer running.
+// The detail it returns is for the audit row: the run is the platform's doing, and the row says
+// for whom and on whose approval.
+func finish(ctx context.Context, db querier, id int64, o outcome) (bool, map[string]any, error) {
+	r, err := scanRequest(db.QueryRow(ctx,
+		`UPDATE action_requests SET status = $2, finished_at = now(), exit_code = $3, output = $4, output_truncated = $5,
+		     error_code = $6, error_text = $7
+		 WHERE id = $1 AND status = 'running'
+		 RETURNING `+selectColumns(false), id, o.status, o.exitCode, o.output, o.truncated, o.errorCode, o.errorText))
+	if errors.Is(err, errNotFound) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, fmt.Errorf("finish action request: %w", err)
+	}
+	detail := auditDetail(r, map[string]any{"status": o.status, "requested_by": r.RequestedBy, "approved_by": r.DecidedBy})
+	if o.errorCode != "" {
+		detail["reason"] = o.errorCode
+	}
+	if o.exitCode != nil {
+		detail["exit_code"] = *o.exitCode
+	}
+	return true, detail, nil
+}
+
+type listFilter struct {
+	scope         string // "todo", "mine" or "all"
+	username      string
+	userID        int64
+	canDecide     bool // the user may decide at all; todo is empty otherwise
+	limit, offset int
+}
+
+// own is the condition "the request is the user's own", with the username as $1 and the id as $2.
+// It is never NULL, so NOT own is safe on rows without an id.
+const own = `(requested_by = $1 OR coalesce(requested_by_id = $2, FALSE))`
+
+// where is the condition of a scope, with the username as $1 and the user id as $2. Both must
+// appear in every condition so their types are known.
+func (f listFilter) where(scope string) string {
+	switch scope {
+	case "todo":
+		if !f.canDecide {
+			return `FALSE AND $1::text IS NOT NULL AND $2::bigint IS NOT NULL`
+		}
+		return `status = 'pending' AND expires_at > now() AND NOT ` + own
+	case "mine":
+		return own
+	}
+	return `$1::text IS NOT NULL AND $2::bigint IS NOT NULL`
+}
+
+// listRequests returns a page of the scope without output, its total, and the size of todo.
+func listRequests(ctx context.Context, db querier, f listFilter) ([]Request, int, int, error) {
+	rows, err := db.Query(ctx, `SELECT `+selectColumns(false)+` FROM action_requests WHERE `+f.where(f.scope)+
+		` ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`, f.username, f.userID, f.limit, f.offset)
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("list action requests: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
+	if err != nil {
+		return nil, 0, 0, fmt.Errorf("list action requests: %w", err)
+	}
+	var total, todo int
+	if err := db.QueryRow(ctx, `SELECT
+		    (SELECT count(*) FROM action_requests WHERE `+f.where(f.scope)+`),
+		    (SELECT count(*) FROM action_requests WHERE `+f.where("todo")+`)`, f.username, f.userID).Scan(&total, &todo); err != nil {
+		return nil, 0, 0, fmt.Errorf("count action requests: %w", err)
+	}
+	return items, total, todo, nil
+}

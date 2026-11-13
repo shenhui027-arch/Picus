@@ -290,7 +290,7 @@ func (m *Module) callEdge(ctx context.Context, deviceID int64, method string, pa
 	raw, err := m.devices.Call(callCtx, deviceID, method, params)
 	switch {
 	case err == nil:
-	case errors.Is(err, devices.ErrNotConnected):
+	case errors.Is(err, devices.ErrNotConnected), errors.Is(err, devices.ErrDisconnected):
 		return fail("device_offline", "")
 	case err.Error() == "busy", errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return fail("edge_busy", err.Error())

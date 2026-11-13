@@ -13,7 +13,8 @@ export const DialogClose = Primitive.Close;
 const widths = { sm: 'max-w-[400px]', md: 'max-w-[480px]', lg: 'max-w-[640px]' };
 
 /** The modal: dimmed backdrop, title, optional description and a close button. Buttons go in a `DialogFooter`. */
-export function DialogContent({ title, description, size = 'md', children, ...props }: Omit<ComponentProps<typeof Primitive.Content>, 'title'> & { title: ReactNode; description?: ReactNode; size?: keyof typeof widths }) {
+/** `align="top"` pins the dialog near the top for a form that grows as it is filled, so it does not re-center and jump. */
+export function DialogContent({ title, description, size = 'md', align = 'center', children, ...props }: Omit<ComponentProps<typeof Primitive.Content>, 'title'> & { title: ReactNode; description?: ReactNode; size?: keyof typeof widths; align?: 'center' | 'top' }) {
   const { t } = useTranslation('ui');
   // Radix warns about a missing description unless the attribute is explicitly undefined.
   const describedBy = description ? {} : { 'aria-describedby': undefined };
@@ -30,7 +31,7 @@ export function DialogContent({ title, description, size = 'md', children, ...pr
           marked.focus({ preventScroll: true });
         }}
         {...props}
-        className={cx('ui-pop fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-4 shadow-2xl shadow-black/60', widths[size])}
+        className={cx('ui-pop fixed left-1/2 z-50 flex w-[calc(100vw-2rem)] -translate-x-1/2 flex-col', align === 'top' ? 'top-[8vh] max-h-[84vh]' : 'top-1/2 max-h-[calc(100vh-2rem)] -translate-y-1/2', ' gap-3 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-4 shadow-2xl shadow-black/60', widths[size])}
       >
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">

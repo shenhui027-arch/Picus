@@ -1,0 +1,275 @@
+{
+  "title": "审批",
+  "readOnly": "只读账号不能发起或审批动作",
+  "retry": "重试",
+  "scope": {
+    "label": "范围",
+    "todo": "待我审批",
+    "mine": "我发起的",
+    "all": "全部"
+  },
+  "empty": {
+    "todo": "没有等你审批的动作",
+    "mine": "你还没有发起过动作",
+    "all": "还没有审批记录",
+    "showAll": "查看全部"
+  },
+  "list": {
+    "failed": "审批列表没有加载出来",
+    "status": "状态",
+    "action": "动作",
+    "device": "设备",
+    "requester": "发起人",
+    "risk": "风险",
+    "time": "时间"
+  },
+  "status": {
+    "pending": "待审批",
+    "approved": "已批准",
+    "running": "执行中",
+    "succeeded": "已执行",
+    "failed": "执行失败",
+    "rejected": "已拒绝",
+    "expired": "已过期",
+    "cancelled": "已撤回",
+    "unknown": "结果未知"
+  },
+  "risk": {
+    "low": "低风险",
+    "medium": "中风险",
+    "high": "高风险"
+  },
+  "source": {
+    "manual": "人工",
+    "incident": "事件",
+    "ai": "AI 候选",
+    "onBehalf": "代 {{name}}",
+    "assistant": "AI 助手"
+  },
+  "catalog": {
+    "service": {
+      "restart": {
+        "name": "重启服务",
+        "impact": "服务短暂中断，正在处理的请求可能失败",
+        "undo": "无法撤销；服务起不来时查看执行输出与服务日志"
+      }
+    },
+    "files": {
+      "cleanup": {
+        "name": "清理旧文件",
+        "impact": "永久删除该目录及子目录下早于指定天数的普通文件，不进回收站；不删目录，不跟随符号链接",
+        "undo": "无法撤销；被删的文件只能从备份恢复"
+      }
+    },
+    "diag": {
+      "collect": {
+        "name": "收集诊断信息",
+        "impact": "只读取系统信息和进程列表（不采集命令行参数），不改动任何东西",
+        "undo": "无需撤销"
+      }
+    }
+  },
+  "params": {
+    "optional": "（可选）",
+    "unit": {
+      "label": "服务单元",
+      "placeholder": "nginx.service",
+      "hint": "systemd 单元名；没有后缀时自动补上 .service"
+    },
+    "dir": {
+      "label": "目录",
+      "placeholder": "/var/log/app",
+      "hint": "绝对路径，须在这台机器开放的清理目录之下"
+    },
+    "older_than_days": {
+      "label": "早于（天）",
+      "placeholder": "7",
+      "hint": "只删除最后修改时间早于这么多天的文件，1–3650",
+      "short": "{{value}} 天前"
+    },
+    "invalid": "这个值不合法",
+    "allowed": "这台机器允许："
+  },
+  "propose": {
+    "open": "发起动作",
+    "title": "发起动作",
+    "action": "动作",
+    "loading": "正在载入",
+    "pickAction": "选择动作",
+    "device": "设备",
+    "pickDevice": "选择设备",
+    "offline": "离线",
+    "reason": "理由",
+    "incident": "关联事件编号",
+    "optional": "（可选）",
+    "preview": "将要执行",
+    "consequence": "提交后不会立即执行，需另一位运维批准。",
+    "cancel": "取消",
+    "submit": "提交审批",
+    "required": "必填",
+    "done": "已提交审批",
+    "doneHint": "另一位运维批准后才会执行",
+    "scope": {
+      "actions_disabled": "这台机器未开放动作",
+      "no_units": "这台机器未开放重启服务",
+      "no_dirs": "这台机器未开放清理文件",
+      "unreported": "这台设备的 Edge 没有上报开放范围，是否允许由它执行时决定",
+      "closed": "未开放动作",
+      "refused": {
+        "actions_disabled": "这台机器未开放动作",
+        "unit_not_allowed": "这台机器不允许重启这个服务",
+        "dir_not_allowed": "这台机器不允许清理这个目录"
+      }
+    }
+  },
+  "steps": {
+    "request": {
+      "title": "申请"
+    },
+    "decide": {
+      "title": "审批"
+    },
+    "run": {
+      "title": "执行"
+    },
+    "result": {
+      "title": "结果"
+    },
+    "waiting": "等待批准",
+    "expired": "超时未审批",
+    "cancelled": "发起人已撤回",
+    "cancelledDisabled": "发起人账号已停用，申请作废",
+    "approvedBy": "{{name}} 批准",
+    "rejectedBy": "{{name}} 拒绝",
+    "queued": "排队等待执行",
+    "running": "执行中",
+    "skipped": "未执行",
+    "afterApproval": "批准后由 Edge 执行",
+    "pending": "等待结果",
+    "succeeded": "成功",
+    "failed": "失败",
+    "exitCode": "退出码 {{code}}",
+    "took": "用时 {{span}}",
+    "ran": "已执行",
+    "notSent": "没有发出",
+    "deadlinePassed": "超过执行截止时间，未开始",
+    "sent": "已发给设备",
+    "unknownResult": "结果未知"
+  },
+  "failure": {
+    "device_offline": "设备离线，请求没有发出，什么都没有执行。",
+    "timeout": "执行超时，已停止；部分命令可能已经生效。",
+    "edge_refused": "Edge 拒绝执行：{{reason}}",
+    "interrupted": "执行过程中平台中断，结果未知；为避免重复执行，没有重试。",
+    "exit_nonzero": "没有成功完成（退出码 {{code}}），原因见下方输出；出错之后的步骤没有执行。",
+    "unknown": "执行失败。",
+    "unknownTitle": "请求已发给设备但没有收到结果，可能已执行，请到机器上确认。",
+    "no_answer": "设备在回答之前断开或超时，平台没有收到执行结果。",
+    "execute_deadline": "批准后超过执行截止时间仍未能开始，已作废，没有执行。"
+  },
+  "output": {
+    "title": "执行输出",
+    "truncated": "已截断",
+    "truncatedMark": "… 输出过长，后面的部分没有保留",
+    "hidden": "只读账号不能查看执行输出"
+  },
+  "approve": {
+    "title": "批准并执行「{{name}}」？",
+    "consequence": "批准后会在 {{device}} 上执行下面的步骤（同一台机器上的动作逐个执行），开始执行后不能撤回。",
+    "note": "备注（可选）",
+    "cancel": "取消",
+    "confirm": "批准并执行",
+    "done": "已批准「{{name}}」，开始执行"
+  },
+  "reject": {
+    "title": "拒绝「{{name}}」",
+    "reason": "拒绝原因",
+    "reasonRequired": "请写明原因，发起人会看到",
+    "cancel": "取消",
+    "confirm": "拒绝",
+    "done": "已拒绝「{{name}}」"
+  },
+  "decide": {
+    "approve": "批准并执行",
+    "reject": "拒绝",
+    "cancel": "撤回",
+    "needsOther": "需要另一位运维批准",
+    "readOnly": "只读账号不能审批",
+    "cancelTitle": "撤回这个申请？",
+    "cancelText": "撤回后这个申请不会再执行，要执行需重新发起。",
+    "cancelled": "已撤回申请",
+    "after": {
+      "approved": "已批准，等待执行",
+      "running": "已批准，正在执行",
+      "succeeded": "执行完成",
+      "failed": "执行失败",
+      "rejected": "已拒绝",
+      "expired": "已过期",
+      "cancelled": "已撤回",
+      "unknown": "结果未知"
+    }
+  },
+  "drawer": {
+    "requestedBy": "{{name}} 申请",
+    "incident": "事件 #{{id}}",
+    "commands": "将要执行",
+    "where": "在哪执行",
+    "whereText": "{{device}}，经由其上的 Edge",
+    "impact": "会影响什么",
+    "undo": "怎么撤销",
+    "reason": "申请理由",
+    "aiReason": "AI 为什么建议这样做",
+    "aiCandidate": "AI 候选，需人确认",
+    "approveNote": "{{name}} 的备注：",
+    "rejectNote": "{{name}} 的拒绝原因：",
+    "progress": "进度",
+    "expires": "未审批将于此时过期：",
+    "onBehalf": "代 {{name}} 提出，该用户不能自己批准",
+    "executeBy": "须在此时之前开始执行，否则作废：",
+    "fromConversation": "来自 AI 对话",
+    "fromInvestigationOf": "来自事件 #{{id}} 的自动调查",
+    "fromInvestigation": "来自自动调查",
+    "queuedHint": "同一台机器上的动作逐个执行，前一个结束后才会开始。"
+  },
+  "errors": {
+    "unknown_action": "没有这个动作",
+    "invalid_params": "参数 {{param}} 的值不合法",
+    "device_not_found": "设备不存在或已被移除",
+    "incident_not_found": "没有这个编号的事件",
+    "reason_required": "请写明理由",
+    "not_found": "这个申请不存在",
+    "not_pending": "这个申请已经处理过了",
+    "expired": "这个申请已过期，需重新发起",
+    "self_approval": "不能批准自己发起的申请",
+    "note_required": "请写明拒绝原因",
+    "cannot_cancel": "只有发起人或管理员可以撤回",
+    "not_allowed_on_device": "这台机器的开放范围不允许这个动作"
+  },
+  "builtin": {
+    "cleanup": {
+      "base": "删除 {{dir}} 下修改时间早于 {{count}} 天前的普通文件",
+      "recursive": "递归子目录",
+      "topOnly": "不进入子目录",
+      "followLinks": "跟随符号链接",
+      "noFollowLinks": "不跟随符号链接",
+      "crossFs": "可跨文件系统",
+      "noCrossFs": "不跨文件系统",
+      "filesOnly": "不删除目录",
+      "join": "；"
+    },
+    "waitActive": "等待 {{unit}} 进入 active（最多 {{count}} 秒）",
+    "processes": "列出进程（PID、用户、CPU、内存、运行时长、进程名；不含命令行参数）"
+  },
+  "refused": {
+    "actions_disabled": "这台机器没有开放动作",
+    "unknown_action": "这台机器的 Edge 不认识这个动作，可能需要升级",
+    "invalid_params": "参数「{{param}}」不合法",
+    "catalog_mismatch": "Edge 算出的步骤与批准时看到的不一致，为安全起见没有执行（平台与 Edge 版本可能不一致）",
+    "unit_not_allowed": "这台机器不允许重启这个服务",
+    "dir_not_allowed": "这台机器不允许清理这个目录",
+    "private_tmp": "Edge 运行在独立的临时目录里，看不到真正的 /tmp，没有执行",
+    "unsupported_platform": "这台机器的系统不支持这个动作",
+    "busy": "这台机器上正有别的动作在执行",
+    "invalid_request": "Edge 认为请求不完整"
+  }
+}

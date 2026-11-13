@@ -1,0 +1,243 @@
+package edge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode/utf8"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/edgeproto"
+)
+
+const (
+	// actionPath is the only search path for an action's programs and the only PATH they see.
+	actionPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	// maxActionOutput caps the output kept for one run.
+	maxActionOutput = 64 << 10
+	// actionWaitDelay is how long a killed command's pipes stay open for children that inherited them.
+	actionWaitDelay = 2 * time.Second
+	// exitNotFound and exitCannotRun are the codes a shell gives for these failures.
+	exitNotFound  = 127
+	exitCannotRun = 126
+)
+
+// Executor answers action.run and inspect.run within the scope the machine's owner configured.
+type Executor struct {
+	Scope actioncatalog.Scope
+	Log   *slog.Logger
+
+	running atomic.Bool
+
+	// Test seams; nil or zero selects the production default.
+	now       func() time.Time
+	unitState func(ctx context.Context, unit string) (string, error)
+	pollEvery time.Duration
+}
+
+// RunAction validates the request against the local catalog and scope before running any step.
+func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p *edgeproto.ActionRunParams
+	if json.Unmarshal(raw, &p) != nil || p == nil {
+		return nil, errors.New("invalid_request")
+	}
+	if !e.Scope.Actions {
+		return nil, errors.New("actions_disabled")
+	}
+	action, ok := actioncatalog.Lookup(p.Action)
+	if !ok {
+		return nil, errors.New("unknown_action")
+	}
+	steps, err := actioncatalog.Steps(p.Action, p.Params)
+	if err != nil {
+		if errors.Is(err, actioncatalog.ErrUnknownAction) {
+			return nil, errors.New("unknown_action")
+		}
+		var pe *actioncatalog.ParamError
+		if errors.As(err, &pe) {
+			return nil, errors.New("invalid_params:" + pe.Param)
+		}
+		return nil, errors.New("invalid_request")
+	}
+	if reason := e.Scope.Check(p.Action, p.Params); reason != "" {
+		return nil, errors.New(reason)
+	}
+	if !reflect.DeepEqual(steps, p.Steps) {
+		// Never run something other than what was approved.
+		return nil, errors.New("catalog_mismatch")
+	}
+	for _, step := range steps {
+		if step.Builtin == actioncatalog.BuiltinCleanup {
+			if !cleanupSupported {
+				return nil, errors.New("unsupported_platform")
+			}
+			if inPrivateTmp(step.Args["dir"]) {
+				return nil, errors.New("private_tmp")
+			}
+		}
+	}
+	if !e.running.CompareAndSwap(false, true) {
+		return nil, errors.New("busy")
+	}
+	defer e.running.Store(false)
+
+	result := e.runSteps(ctx, steps, action.Timeout)
+	log := e.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("action run", "action", p.Action, "params", p.Params,
+		"exit_code", result.ExitCode, "timed_out", result.TimedOut, "duration_ms", result.DurationMS)
+	return result, nil
+}
+
+// runSteps runs the catalog's steps in order, stopping at the first failure, all within timeout.
+func (e *Executor) runSteps(ctx context.Context, steps []actioncatalog.Step, timeout time.Duration) edgeproto.ActionResult {
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	out := &cappedBuffer{limit: maxActionOutput}
+	var result edgeproto.ActionResult
+	for _, step := range steps {
+		if len(step.Exec) > 0 {
+			fmt.Fprintf(out, "$ %s\n", strings.Join(step.Exec, " "))
+		} else {
+			fmt.Fprintf(out, "$ %s", step.Builtin)
+			keys := make([]string, 0, len(step.Args))
+			for key := range step.Args {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				fmt.Fprintf(out, " %s=%s", key, step.Args[key])
+			}
+			fmt.Fprintln(out)
+		}
+		if ctx.Err() == nil {
+			if len(step.Exec) > 0 {
+				result.ExitCode, result.TimedOut = runOne(ctx, step.Exec, out)
+			} else {
+				switch step.Builtin {
+				case actioncatalog.BuiltinWaitActive:
+					result.ExitCode = e.waitActive(ctx, step.Args, out)
+				case actioncatalog.BuiltinProcesses:
+					result.ExitCode = listProcesses(ctx, out)
+				case actioncatalog.BuiltinCleanup:
+					root, _ := e.Scope.CleanRoot(step.Args["dir"])
+					days, _ := strconv.Atoi(step.Args["older_than_days"])
+					now := time.Now()
+					if e.now != nil {
+						now = e.now()
+					}
+					result.ExitCode = cleanupFiles(ctx, root, step.Args["dir"], time.Duration(days)*24*time.Hour, now, out)
+				default:
+					fmt.Fprintf(out, "unknown builtin: %s\n", step.Builtin)
+					result.ExitCode = exitCannotRun
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			result.ExitCode = -1
+			result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+		}
+		if result.TimedOut {
+			fmt.Fprintln(out, "timed out, killed")
+		}
+		if result.ExitCode != 0 || result.TimedOut {
+			break
+		}
+	}
+	result.Output, result.Truncated = out.result()
+	result.DurationMS = time.Since(started).Milliseconds()
+	return result
+}
+
+// runOne runs one argv without a shell and returns its exit code, or -1 when it was killed.
+func runOne(ctx context.Context, argv []string, out *cappedBuffer) (int, bool) {
+	program, err := lookProgram(argv[0])
+	if err != nil {
+		fmt.Fprintf(out, "program not found: %s\n", argv[0])
+		return exitNotFound, false
+	}
+	cmd := exec.CommandContext(ctx, program, argv[1:]...)
+	cmd.Args[0] = argv[0]
+	cmd.Env = []string{"PATH=" + actionPath, "LANG=C"}
+	cmd.Dir = "/"
+	cmd.Stdout, cmd.Stderr = out, out
+	cmd.WaitDelay = actionWaitDelay
+	killGroupOnCancel(cmd)
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
+	}
+	var exitErr *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, false
+	case errors.As(err, &exitErr):
+		return exitErr.ExitCode(), false
+	default:
+		fmt.Fprintf(out, "cannot run %s: %v\n", argv[0], err)
+		return exitCannotRun, false
+	}
+}
+
+// lookProgram finds name in actionPath only, whatever the Edge's own PATH is.
+func lookProgram(name string) (string, error) {
+	if strings.ContainsRune(name, '/') {
+		return "", exec.ErrNotFound
+	}
+	for _, dir := range filepath.SplitList(actionPath) {
+		if found, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return found, nil
+		}
+	}
+	return "", exec.ErrNotFound
+}
+
+// cappedBuffer keeps the first limit bytes written and drops the rest. Writes always succeed, so a
+// command producing more output is not killed by a broken pipe.
+type cappedBuffer struct {
+	mu        sync.Mutex
+	limit     int
+	buf       []byte
+	truncated bool
+}
+
+func (b *cappedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	room := b.limit - len(b.buf)
+	if len(p) > room {
+		b.buf = append(b.buf, p[:max(room, 0)]...)
+		b.truncated = true
+	} else {
+		b.buf = append(b.buf, p...)
+	}
+	return len(p), nil
+}
+
+// result is the kept output as valid UTF-8; a character cut at the cap is dropped.
+func (b *cappedBuffer) result() (string, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	kept := b.buf
+	for i := 0; b.truncated && i < utf8.UTFMax-1 && len(kept) > 0; i++ {
+		if r, size := utf8.DecodeLastRune(kept); r != utf8.RuneError || size != 1 {
+			break
+		}
+		kept = kept[:len(kept)-1]
+	}
+	return strings.ToValidUTF8(string(kept), "�"), b.truncated
+}

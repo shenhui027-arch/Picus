@@ -18,8 +18,9 @@ const (
 	walkDeadline  = 80 * time.Second
 )
 
-// DefaultMethods is the table of requests an Edge answers. Every method is read-only, and none
-// takes a program name or command line from the server.
+// DefaultMethods is the table of requests every Edge answers. Each method is read-only, and none
+// takes a program name or command line from the server. The Agent separately registers action.run
+// and inspect.run on an Executor carrying the machine owner's scope.
 func DefaultMethods() map[string]Method {
 	return map[string]Method{
 		edgeproto.MethodPing: func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil },

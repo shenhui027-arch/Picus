@@ -80,6 +80,7 @@
     "action": "修改密码"
   },
   "duration": {
+    "underSecond": "不到 1 秒",
     "underMinute": "不到 1 分钟",
     "seconds": "{{seconds}} 秒",
     "minutesSeconds": "{{minutes}} 分 {{seconds}} 秒",

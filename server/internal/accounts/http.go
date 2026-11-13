@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -25,6 +26,20 @@ const (
 )
 
 var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+// reservedNames are the actors the platform writes into records on its own (the audit log, action
+// requests): an account with one of these names would be mistaken for the platform, or could pass
+// as the requester of what the AI proposed.
+var reservedNames = []string{"ai", "system", "picus-investigator"}
+
+func reservedUsername(name string) bool {
+	for _, reserved := range reservedNames {
+		if strings.EqualFold(name, reserved) {
+			return true
+		}
+	}
+	return false
+}
 
 type Module struct {
 	auth *auth.Service
@@ -64,6 +79,10 @@ func (m *Module) createUser(w http.ResponseWriter, r *http.Request, actor auth.U
 	}
 	if len(body.Username) > maxUsernameBytes || !usernamePattern.MatchString(body.Username) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.invalid_username", "用户名只能包含字母、数字、点、下划线和连字符，且以字母或数字开头，最长 64 个字符")
+		return
+	}
+	if reservedUsername(body.Username) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "users.reserved_username", "这个用户名由系统保留，请换一个")
 		return
 	}
 	if !validRole(w, body.Role) || !validDisplayName(w, body.DisplayName) || !validPassword(w, body.Password) {

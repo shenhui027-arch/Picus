@@ -33,10 +33,12 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
   const [severities, setSeverities] = useState(new Set(saved.severities));
   const [concurrent, setConcurrent] = useState(String(saved.max_concurrent));
   const [useMcp, setUseMcp] = useState(saved.use_mcp);
+  const [allowPropose, setAllowPropose] = useState(saved.allow_propose ?? false);
   const [perHour, setPerHour] = useState(String(saved.max_per_hour));
   const [done, setDone] = useState(false);
   const enabledID = useId();
   const mcpID = useId();
+  const proposeID = useId();
   const perHourID = useId();
   const concurrentID = useId();
   const limit = Number(concurrent);
@@ -61,7 +63,7 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         event.preventDefault();
         setDone(false);
         save.mutate(
-          { enabled, severities: levels.filter(level => severities.has(level)), max_concurrent: limit, use_mcp: useMcp, max_per_hour: hourly },
+          { enabled, severities: levels.filter(level => severities.has(level)), max_concurrent: limit, use_mcp: useMcp, allow_propose: allowPropose, max_per_hour: hourly },
           { onSuccess: () => setDone(true) },
         );
       }}
@@ -133,6 +135,12 @@ function SettingsForm({ saved, admin }: { saved: InvestigationSettings; admin: b
         <Switch id={mcpID} checked={useMcp} disabled={!admin} onCheckedChange={next => { setDone(false); setUseMcp(next); }} />
         <label htmlFor={mcpID} className="font-medium">{t('useMcp')}</label>
         <InfoTip>{t('useMcpHint')}</InfoTip>
+      </div>
+
+      <div className="flex items-center gap-2.5 text-[13px]">
+        <Switch id={proposeID} checked={allowPropose} disabled={!admin} onCheckedChange={next => { setDone(false); setAllowPropose(next); }} />
+        <label htmlFor={proposeID} className="font-medium">{t('allowPropose')}</label>
+        <InfoTip>{t('allowProposeHint')}</InfoTip>
       </div>
 
       {admin && (

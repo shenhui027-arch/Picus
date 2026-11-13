@@ -8,7 +8,7 @@ import { useMe } from '../../lib/session';
 import { Button, EmptyState, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
-import { assigneeName, IncidentStatusPill, SeverityBadge } from './parts';
+import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
 
 const kindTone: Record<Exclude<TimelineEntry['kind'], 'system'>, Tone> = { alert: 'bad', human: 'neutral', ai: 'accent' };
@@ -128,7 +128,7 @@ export function IncidentDetailPage() {
       <header className="flex flex-wrap items-start gap-x-4 gap-y-2.5 border-b border-panel-2 px-7 py-4">
         <div className="flex min-w-0 flex-[1_1_420px] flex-col gap-1.5">
           <BackLink />
-          <h1 className="text-lg font-semibold leading-[26px]">{incident.title}</h1>
+          <h1 className="text-lg font-semibold leading-[26px]">{incidentTitle(incident, t)}</h1>
           <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
             <SeverityBadge severity={incident.severity} />
             <IncidentStatusPill status={incident.status} />

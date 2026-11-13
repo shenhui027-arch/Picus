@@ -1,0 +1,219 @@
+package actions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/jobs"
+)
+
+const (
+	// callTimeout outlasts the Edge's own 45s limit for an action, so the Edge reports a timeout
+	// first, and stays inside the job queue's one-minute attempt.
+	callTimeout = 50 * time.Second
+	// writeTimeout bounds recording the outcome; it runs even when the attempt's context has ended.
+	writeTimeout = 10 * time.Second
+	maxOutput    = 64 << 10 // bytes kept of a run's output
+	maxErrorText = 2000     // bytes kept of an Edge error
+
+	// Reasons (error_code) of an outcome.
+	reasonOffline         = "device_offline"
+	reasonEdgeRefused     = "edge_refused"
+	reasonTimeout         = "timeout"
+	reasonExitNonzero     = "exit_nonzero"
+	reasonNoAnswer        = "no_answer"
+	reasonInterrupted     = "interrupted"
+	reasonExecuteDeadline = "execute_deadline"
+)
+
+type executeArgs struct {
+	RequestID int64 `json:"request_id"`
+}
+
+func (executeArgs) Kind() string { return "action_execute" }
+
+// A failed attempt is retried only to record an outcome that could not be written; the retry
+// finds the request running and records the outcome as unknown without running it again.
+//
+// Actions on one device run one at a time: an attempt that finds the device busy leaves the
+// request approved and comes back after busyRetry, until the request's execute_by passes. The
+// attempts allowed cover that whole window.
+var executeOpts = &jobs.InsertOpts{MaxAttempts: int(executeWindow/busyRetry) + 10}
+
+const busyRetry = 3 * time.Second
+
+// errDeviceBusy means another action is running on the device; the request was not touched.
+var errDeviceBusy = errors.New("another action is running on the device")
+
+type executeWorker struct{ m *Module }
+
+func (w executeWorker) Work(ctx context.Context, job *jobs.Job[executeArgs]) error {
+	return w.m.execute(ctx, job.Args.RequestID)
+}
+
+// NextRetry brings a failed attempt back soon: it is either waiting for the device to be free or
+// for the database to take an outcome.
+func (executeWorker) NextRetry(*jobs.Job[executeArgs]) time.Time { return time.Now().Add(busyRetry) }
+
+type expireArgs struct{}
+
+func (expireArgs) Kind() string { return "action_expire" }
+
+type expireWorker struct{ m *Module }
+
+func (w expireWorker) Work(ctx context.Context, _ *jobs.Job[expireArgs]) error {
+	return w.m.expireDue(ctx)
+}
+
+// execute runs an approved request at most once. Jobs may repeat, so the run is claimed by moving
+// the request from approved to running; a repeat that finds it running cannot know whether the
+// steps ran, and records the outcome as unknown instead of running it again.
+func (m *Module) execute(ctx context.Context, id int64) error {
+	req, claimed, err := m.claim(ctx, id)
+	if err != nil || !claimed {
+		return err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
+	raw, callErr := m.devs.Call(callCtx, req.DeviceID, edgeproto.MethodActionRun,
+		edgeproto.ActionRunParams{Action: req.Action, Params: req.Params, Steps: req.Steps})
+	cancel()
+	o, unexpected := classify(raw, callErr)
+	if unexpected != nil {
+		// Only the code goes into the record; what went wrong is kept here for whoever investigates.
+		m.log.Warn("action run without an answer", "request", id, "error", unexpected)
+	}
+
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	return m.record(writeCtx, id, o)
+}
+
+// claim decides, under the request's row lock, what this attempt does. An approved request still
+// inside its window is moved to running and true is returned: the caller sends it to the Edge.
+// One past its window expires; one found running (left by an attempt that died) gets an unknown
+// outcome; anything else (withdrawn, finished) is left alone. Each change commits with its audit row.
+func (m *Module) claim(ctx context.Context, id int64) (Request, bool, error) {
+	var req Request
+	var claimed bool
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var err error
+		req, err = getRequest(ctx, tx, id, true)
+		if errors.Is(err, errNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		switch req.Status {
+		case StatusApproved:
+			var inTime bool
+			if err := tx.QueryRow(ctx, `SELECT coalesce($1::timestamptz > now(), FALSE)`, req.ExecuteBy).Scan(&inTime); err != nil {
+				return fmt.Errorf("check execute deadline: %w", err)
+			}
+			if !inTime { // also when execute_by is NULL
+				if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'expired', error_code = $2, finished_at = now() WHERE id = $1`,
+					id, reasonExecuteDeadline); err != nil {
+					return fmt.Errorf("expire action request: %w", err)
+				}
+				return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
+					auditDetail(req, map[string]any{"reason": reasonExecuteDeadline, "requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
+			}
+			// One action at a time per device. The lock makes "nothing is running there" and the
+			// claim one step, so two requests for a device cannot both pass the check.
+			// (Two statements: the second must see what was committed while the first waited.)
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.action.device', $1))`, req.DeviceID); err != nil {
+				return fmt.Errorf("lock device: %w", err)
+			}
+			var busy bool
+			if err := tx.QueryRow(ctx,
+				`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running')`, req.DeviceID).Scan(&busy); err != nil {
+				return fmt.Errorf("check device is free: %w", err)
+			}
+			if busy {
+				return errDeviceBusy
+			}
+			if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = $1`, id); err != nil {
+				return fmt.Errorf("claim action request: %w", err)
+			}
+			claimed = true
+			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.dispatch", target(id),
+				auditDetail(req, map[string]any{"requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
+		case StatusRunning:
+			return recordIn(ctx, tx, id, outcome{status: StatusUnknown, errorCode: reasonInterrupted})
+		}
+		return nil
+	})
+	return req, claimed, err
+}
+
+// record writes the outcome and its audit record together.
+func (m *Module) record(ctx context.Context, id int64, o outcome) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error { return recordIn(ctx, tx, id, o) })
+}
+
+func recordIn(ctx context.Context, tx pgx.Tx, id int64, o outcome) error {
+	written, detail, err := finish(ctx, tx, id, o)
+	if err != nil || !written {
+		return err
+	}
+	return auth.AuditDetailIn(ctx, tx, actorSystem, "action.result", target(id), detail)
+}
+
+// classify turns the Edge's answer into an outcome. A run is failed only when it is known not to
+// have happened or the Edge said how it ended; when the answer is missing it may have run, so the
+// outcome is unknown. unexpected is the error behind an unknown outcome, for the log.
+func classify(raw json.RawMessage, callErr error) (o outcome, unexpected error) {
+	var edgeErr *devices.EdgeError
+	switch {
+	case errors.Is(callErr, devices.ErrNotConnected):
+		return outcome{status: StatusFailed, errorCode: reasonOffline}, nil
+	case errors.As(callErr, &edgeErr):
+		return outcome{status: StatusFailed, errorCode: reasonEdgeRefused, errorText: clean(edgeErr.Message, maxErrorText)}, nil
+	case callErr != nil:
+		return outcome{status: StatusUnknown, errorCode: reasonNoAnswer}, callErr
+	}
+	var res edgeproto.ActionResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		return outcome{status: StatusUnknown, errorCode: reasonNoAnswer}, fmt.Errorf("parse the answer: %w", err)
+	}
+	o = outcome{exitCode: &res.ExitCode, output: clean(res.Output, maxOutput), truncated: res.Truncated}
+	if len(o.output) < len(res.Output) {
+		o.truncated = true
+	}
+	switch {
+	case res.TimedOut:
+		o.status, o.errorCode = StatusFailed, reasonTimeout
+	case res.ExitCode != 0:
+		o.status, o.errorCode = StatusFailed, reasonExitNonzero
+	default:
+		o.status = StatusSucceeded
+	}
+	return o, nil
+}
+
+// clean makes text storable: valid UTF-8 without NUL bytes, at most limit bytes, not splitting a character.
+func clean(s string, limit int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "�"), "\x00", "")
+	if len(s) <= limit {
+		return s
+	}
+	s = s[:limit]
+	// The input was valid, so a RuneError of width 1 at the end can only be a character cut short.
+	for i := 0; i < utf8.UTFMax-1 && len(s) > 0; i++ {
+		if r, size := utf8.DecodeLastRuneInString(s); r != utf8.RuneError || size != 1 {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+	return s
+}

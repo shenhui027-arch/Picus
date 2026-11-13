@@ -2,13 +2,20 @@
 //
 // It enrolls once with a one-time token, then keeps a WebSocket tunnel open to the server: it
 // reports host facts and a heartbeat with basic usage figures, and answers the requests the server
-// sends down the tunnel: "ping" and the read-only topology methods ("topology.observe",
-// "snmp.probe", "snmp.walk"). The wire format lives in package edgeproto.
+// sends down the tunnel: "ping", the read-only topology methods ("topology.observe",
+// "snmp.probe", "snmp.walk") and the read-only inspection ("inspect.run"). The wire format lives
+// in package edgeproto.
 //
-// It never listens on a port and never writes outside its state directory. It does not execute
-// commands the server sends: a request only selects one of the built-in read-only methods and
-// carries data, never a program or arguments. The one external program the Edge ever starts is
-// lldpcli (the lldpd client), with fixed arguments, to read what the LLDP daemon already knows.
+// It never listens on a port. It does not execute commands the server sends: a request only
+// selects one of the built-in methods and carries data, never a program or arguments. Read-only,
+// the Edge starts two external programs with fixed arguments: lldpcli (what the LLDP daemon
+// already knows) and systemctl is-active (the service check of an inspection, using actionPath).
+//
+// The machine's owner configures the scope of approved actions and certificate checks through
+// --allow-actions (the action master switch), --action-units, --action-clean-dirs and
+// --inspect-cert-targets. The default scope allows nothing. For "action.run", the Edge builds the
+// steps from its own fixed catalog in package actioncatalog and refuses anything outside its scope
+// or different from what a person approved on the platform.
 // Credentials and tokens are never logged.
 package edge
 
@@ -27,6 +34,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
 )
 
@@ -62,9 +70,11 @@ type Agent struct {
 	Credential string
 	Version    string
 	Log        *slog.Logger
+	// Scope is what the machine's owner lets the platform do here; the zero value allows nothing.
+	Scope actioncatalog.Scope
 
-	// methods answers the server's requests by method name. Nil means DefaultMethods(); a method
-	// that is not in the table is answered with "unsupported method: <name>".
+	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
+	// scoped Executor; an absent method is answered with "unsupported method: <name>".
 	methods map[string]Method
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
@@ -97,6 +107,9 @@ func (a *Agent) defaults() {
 	}
 	if a.methods == nil {
 		a.methods = DefaultMethods()
+		ex := &Executor{Scope: a.Scope, Log: a.Log}
+		a.methods[edgeproto.MethodActionRun] = ex.RunAction
+		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight
@@ -222,6 +235,8 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			a.Log.Warn("collecting host facts failed", "error", err)
 			return nil // retry on the next tick; the tunnel itself is fine
 		}
+		scope := a.Scope
+		facts.Scope = &scope
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {

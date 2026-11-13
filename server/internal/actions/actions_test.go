@@ -1,0 +1,638 @@
+package actions
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"golang.org/x/crypto/bcrypt"
+
+	"picus/internal/actioncatalog"
+	"picus/internal/auth"
+	"picus/internal/config"
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+	"picus/internal/httpapi"
+	"picus/internal/incidents"
+	"picus/internal/jobs"
+	"picus/internal/store"
+)
+
+var testPool *pgxpool.Pool
+
+func TestMain(m *testing.M) {
+	os.Exit(run(m))
+}
+
+// run gives this package its own database so packages can test in parallel.
+func run(m *testing.M) int {
+	base := os.Getenv("PICUS_TEST_DATABASE_URL")
+	if base == "" {
+		return m.Run() // tests skip themselves
+	}
+	ctx := context.Background()
+	admin, err := pgxpool.New(ctx, base)
+	if err != nil {
+		panic(err)
+	}
+	defer admin.Close()
+	const name = "picus_test_actions"
+	for _, statement := range []string{`DROP DATABASE IF EXISTS ` + name + ` WITH (FORCE)`, `CREATE DATABASE ` + name} {
+		if _, err := admin.Exec(ctx, statement); err != nil {
+			panic(err)
+		}
+	}
+	parsed, err := url.Parse(base)
+	if err != nil {
+		panic(err)
+	}
+	parsed.Path = "/" + name
+	testPool, err = store.Open(ctx, parsed.String())
+	if err != nil {
+		panic(err)
+	}
+	defer testPool.Close()
+	return m.Run()
+}
+
+// fakeDevices has one device, 3, which reports scope (nil = an older Edge), and answers every call with result or err.
+type fakeDevices struct {
+	mu     sync.Mutex
+	calls  []edgeproto.ActionRunParams
+	result edgeproto.ActionResult
+	err    error
+	scope  *actioncatalog.Scope
+}
+
+func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
+	return []devices.Device{{ID: 3, Name: "edge-demo-01", Status: "online", Facts: edgeproto.HostFacts{Scope: f.scope}}}, nil
+}
+
+func (f *fakeDevices) Call(_ context.Context, deviceID int64, method string, params any) (json.RawMessage, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if deviceID != 3 || method != edgeproto.MethodActionRun {
+		return nil, fmt.Errorf("unexpected call %d %s", deviceID, method)
+	}
+	f.calls = append(f.calls, params.(edgeproto.ActionRunParams))
+	if f.err != nil {
+		return nil, f.err
+	}
+	return json.Marshal(f.result)
+}
+
+func (f *fakeDevices) callCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+// fakeIncidents has one incident, 9.
+type fakeIncidents struct{}
+
+func (fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident, error) {
+	if id != 9 {
+		return incidents.Incident{}, incidents.ErrNotFound
+	}
+	return incidents.Incident{ID: 9}, nil
+}
+
+type testEnv struct {
+	t       *testing.T
+	module  *Module
+	devs    *fakeDevices
+	handler http.Handler
+}
+
+func newEnv(t *testing.T) *testEnv {
+	t.Helper()
+	if testPool == nil {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	if _, err := testPool.Exec(context.Background(),
+		`TRUNCATE action_requests, jobs, audit_log, sessions, users RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	devs := &fakeDevices{result: edgeproto.ActionResult{Output: "$ find /var/log/app\n/var/log/app/old.log\n"}}
+	module := New(testPool, jobs.New(testPool, log), devs, fakeIncidents{}, log)
+	authService := auth.NewService(testPool)
+	handler := httpapi.New(authService, config.Config{}, "test", fstest.MapFS{}, log, testPool.Ping, module)
+	return &testEnv{t: t, module: module, devs: devs, handler: handler}
+}
+
+// login creates a user with the role and returns the headers of its requests.
+func (e *testEnv) login(username, role string) map[string]string {
+	e.t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte("pw-"+username), bcrypt.MinCost)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	if _, err := testPool.Exec(context.Background(),
+		`INSERT INTO users (username, display_name, password_hash, role) VALUES ($1, $2, $3, $4)`,
+		username, "显示-"+username, string(hash), role); err != nil {
+		e.t.Fatal(err)
+	}
+	return e.signIn(username, "pw-"+username)
+}
+
+// signIn returns the headers of requests made as an existing user.
+func (e *testEnv) signIn(username, password string) map[string]string {
+	e.t.Helper()
+	rec := e.do("POST", "/api/v1/auth/login", fmt.Sprintf(`{"username":%q,"password":%q}`, username, password),
+		map[string]string{"Content-Type": "application/json"})
+	if rec.Code != http.StatusOK {
+		e.t.Fatalf("login %s: %d %s", username, rec.Code, rec.Body)
+	}
+	return map[string]string{"Cookie": rec.Header().Get("Set-Cookie"), "Content-Type": "application/json"}
+}
+
+func (e *testEnv) do(method, path, body string, header map[string]string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// expect makes the request, checks the status and decodes the body into a map.
+func (e *testEnv) expect(status int, method, path, body string, header map[string]string) map[string]any {
+	e.t.Helper()
+	rec := e.do(method, path, body, header)
+	if rec.Code != status {
+		e.t.Fatalf("%s %s: want %d, got %d %s", method, path, status, rec.Code, rec.Body)
+	}
+	var out map[string]any
+	if rec.Body.Len() > 0 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return out
+}
+
+const cleanupBody = `{"action":"files.cleanup","params":{"dir":"/var/log/app","older_than_days":"7"},"device_id":3,"reason":"磁盘快满了"}`
+
+func (e *testEnv) request(id int64) Request {
+	e.t.Helper()
+	r, err := getRequest(context.Background(), testPool, id, false)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return r
+}
+
+func (e *testEnv) audit() []string {
+	e.t.Helper()
+	rows, err := testPool.Query(context.Background(), `SELECT actor || ' ' || action || ' ' || target FROM audit_log WHERE action LIKE 'action.%' ORDER BY id`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (e *testEnv) userID(username string) int64 {
+	e.t.Helper()
+	var id int64
+	if err := testPool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = $1`, username).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
+// auditDetailOf returns the detail of the last audit row with the action.
+func (e *testEnv) auditDetailOf(action string) map[string]any {
+	e.t.Helper()
+	var detail map[string]any
+	if err := testPool.QueryRow(context.Background(),
+		`SELECT detail FROM audit_log WHERE action = $1 ORDER BY id DESC LIMIT 1`, action).Scan(&detail); err != nil {
+		e.t.Fatal(err)
+	}
+	return detail
+}
+
+var cleanupSteps = []actioncatalog.Step{{Builtin: actioncatalog.BuiltinCleanup, Args: map[string]string{
+	"dir": "/var/log/app", "older_than_days": "7",
+	"recursive": "true", "follow_links": "false", "cross_filesystems": "false", "removes": "files",
+}}}
+
+func TestApproveAndRunOnce(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	viewer := e.login("vic", "viewer")
+
+	e.expect(http.StatusForbidden, "POST", "/api/v1/actions/requests", cleanupBody, viewer)
+	created := e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	if created["status"] != "pending" || created["source"] != "manual" || created["requested_by"] != "alice" ||
+		created["device_name"] != "edge-demo-01" || created["can_decide"] != false || created["can_cancel"] != true ||
+		created["origin_kind"] != "" || created["execute_by"] != nil {
+		t.Fatalf("created %v", created)
+	}
+	if got := e.request(1).Steps; !reflect.DeepEqual(got, cleanupSteps) {
+		t.Fatalf("steps %+v", got)
+	}
+
+	todo := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", carol)
+	if todo["total"] != 1.0 || todo["todo_count"] != 1.0 || todo["items"].([]any)[0].(map[string]any)["can_decide"] != true {
+		t.Fatalf("carol's todo %v", todo)
+	}
+	if mine := e.expect(http.StatusOK, "GET", "/api/v1/approvals?scope=todo", "", alice); mine["total"] != 0.0 {
+		t.Fatalf("alice's todo %v", mine)
+	}
+
+	refused := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice)
+	if refused["code"] != "actions.self_approval" {
+		t.Fatalf("self approval: %v", refused)
+	}
+	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/approvals/1/reject", `{"note":"  "}`, carol); got["code"] != "actions.note_required" {
+		t.Fatalf("reject without note: %v", got)
+	}
+	approved := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{"note":"同意"}`, carol)
+	if approved["status"] != "approved" || approved["decided_by"] != "carol" || approved["decision_note"] != "同意" || approved["execute_by"] == nil {
+		t.Fatalf("approved %v", approved)
+	}
+	if got := e.expect(http.StatusConflict, "POST", "/api/v1/approvals/1/approve", `{}`, carol); got["code"] != "actions.not_pending" {
+		t.Fatalf("second approval: %v", got)
+	}
+	var queued int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE kind = 'action_execute'`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("queued %d jobs (%v)", queued, err)
+	}
+
+	// The job runs twice, as a repeated job would: the Edge is called once.
+	for range 2 {
+		if err := e.module.execute(context.Background(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := e.devs.callCount(); n != 1 {
+		t.Fatalf("edge called %d times", n)
+	}
+	if got := e.devs.calls[0]; got.Action != "files.cleanup" || got.Params["dir"] != "/var/log/app" || !reflect.DeepEqual(got.Steps, cleanupSteps) {
+		t.Fatalf("edge got %+v", got)
+	}
+	done := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", carol)
+	if done["status"] != "succeeded" || done["exit_code"] != 0.0 || !strings.Contains(done["output"].(string), "old.log") ||
+		done["output_hidden"] != false || done["finished_at"] == nil || done["started_at"] == nil {
+		t.Fatalf("after run %v", done)
+	}
+	// A viewer sees the outcome but not what the commands printed.
+	if hidden := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", viewer); hidden["status"] != "succeeded" ||
+		hidden["output"] != "" || hidden["output_hidden"] != true {
+		t.Fatalf("viewer's view %v", hidden)
+	}
+	wantAudit := []string{"alice action.request action_request:1", "carol action.approve action_request:1",
+		"system action.dispatch action_request:1", "system action.result action_request:1"}
+	if got := e.audit(); !reflect.DeepEqual(got, wantAudit) {
+		t.Fatalf("audit %q", got)
+	}
+	params := map[string]any{"dir": "/var/log/app", "older_than_days": "7"}
+	if got := e.auditDetailOf("action.approve"); got["device"] != "edge-demo-01" || got["device_id"] != 3.0 ||
+		got["action"] != "files.cleanup" || !reflect.DeepEqual(got["params"], params) || got["requested_by"] != "alice" {
+		t.Fatalf("approve detail %v", got)
+	}
+	if got := e.auditDetailOf("action.result"); got["device_id"] != 3.0 || !reflect.DeepEqual(got["params"], params) ||
+		got["status"] != "succeeded" || got["exit_code"] != 0.0 || got["requested_by"] != "alice" || got["approved_by"] != "carol" {
+		t.Fatalf("result detail %v", got)
+	}
+}
+
+func TestRunOutcomes(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		result  edgeproto.ActionResult
+		err     error
+		running bool // an earlier attempt claimed the request and died
+		status  string
+		code    string
+		text    string
+	}{
+		{name: "offline", err: devices.ErrNotConnected, status: StatusFailed, code: "device_offline"},
+		{name: "edge refuses", err: &devices.EdgeError{Message: "unit_not_allowed"}, status: StatusFailed, code: "edge_refused", text: "unit_not_allowed"},
+		{name: "run times out", result: edgeproto.ActionResult{ExitCode: -1, TimedOut: true}, status: StatusFailed, code: "timeout"},
+		{name: "non-zero exit", result: edgeproto.ActionResult{ExitCode: 5, Output: "boom"}, status: StatusFailed, code: "exit_nonzero"},
+		// The request may have reached the Edge: these must not read as failed.
+		{name: "tunnel closes before the answer", err: devices.ErrDisconnected, status: StatusUnknown, code: "no_answer"},
+		{name: "call times out", err: context.DeadlineExceeded, status: StatusUnknown, code: "no_answer"},
+		{name: "repeat of a dead run", running: true, status: StatusUnknown, code: "interrupted"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEnv(t)
+			alice := e.login("alice", "operator")
+			carol := e.login("carol", "operator")
+			e.devs.result, e.devs.err = tt.result, tt.err
+			e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+			e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+			if tt.running {
+				if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = 1`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := e.module.execute(context.Background(), 1); err != nil {
+				t.Fatal(err)
+			}
+			if n, want := e.devs.callCount(), map[bool]int{false: 1, true: 0}[tt.running]; n != want {
+				t.Fatalf("edge called %d times", n)
+			}
+			r := e.request(1)
+			if r.Status != tt.status || r.ErrorCode != tt.code || r.ErrorText != tt.text || r.FinishedAt == nil {
+				t.Fatalf("got %+v", r)
+			}
+			if got := e.audit(); got[len(got)-1] != "system action.result action_request:1" {
+				t.Fatalf("audit %q", got)
+			}
+		})
+	}
+}
+
+func TestApprovalPastItsWindowDoesNotRun(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+	// The queue was down for longer than the window.
+	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET execute_by = now() - interval '1 second' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.execute(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.devs.callCount(); n != 0 {
+		t.Fatalf("edge called %d times", n)
+	}
+	if r := e.request(1); r.Status != StatusExpired || r.ErrorCode != "execute_deadline" || r.StartedAt != nil {
+		t.Fatalf("got %+v", r)
+	}
+	if got := e.audit(); got[len(got)-1] != "system action.expire action_request:1" {
+		t.Fatalf("audit %q", got)
+	}
+}
+
+func TestWithdrawingAnApprovedRequest(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol)
+
+	// Withdrawn by the approver before the worker gets to it: the Edge is never called.
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/cancel", ``, carol); got["status"] != "cancelled" || got["can_cancel"] != false {
+		t.Fatalf("cancel approved: %v", got)
+	}
+	if err := e.module.execute(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.devs.callCount(); n != 0 || e.request(1).Status != StatusCancelled {
+		t.Fatalf("edge called %d times, request %+v", n, e.request(1))
+	}
+	// Once the worker has claimed it, it is too late.
+	if err := e.module.execute(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.expect(http.StatusConflict, "POST", "/api/v1/approvals/2/cancel", ``, alice); got["code"] != "actions.not_pending" {
+		t.Fatalf("cancel after the run: %v", got)
+	}
+	if n := e.devs.callCount(); n != 1 || e.request(2).Status != StatusSucceeded {
+		t.Fatalf("edge called %d times, request %+v", n, e.request(2))
+	}
+	if got := e.auditDetailOf("action.cancel"); got["previous_status"] != "approved" || got["requested_by"] != "alice" {
+		t.Fatalf("cancel detail %v", got)
+	}
+}
+
+func TestExpiry(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET expires_at = now() - interval '1 minute' WHERE id IN (1, 2)`); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.expect(http.StatusConflict, "POST", "/api/v1/approvals/1/approve", `{}`, carol); got["code"] != "actions.expired" {
+		t.Fatalf("approve expired: %v", got)
+	}
+	if err := e.module.expireDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64]string{1: StatusExpired, 2: StatusExpired, 3: StatusPending} {
+		if got := e.request(id).Status; got != want {
+			t.Errorf("request %d: %s, want %s", id, got, want)
+		}
+	}
+	got := e.audit()
+	if !reflect.DeepEqual(got[3:], []string{"system action.expire action_request:1", "system action.expire action_request:2"}) {
+		t.Fatalf("audit %q", got)
+	}
+}
+
+func TestRejectAndCancel(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	admin := e.login("root", "admin")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	rejected := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/reject", `{"note":"先看日志"}`, carol)
+	if rejected["status"] != "rejected" || rejected["decision_note"] != "先看日志" {
+		t.Fatalf("rejected %v", rejected)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/2/cancel", ``, carol); got["code"] != "actions.cannot_cancel" {
+		t.Fatalf("cancel by another operator: %v", got)
+	}
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/cancel", ``, admin); got["status"] != "cancelled" {
+		t.Fatalf("cancel by admin: %v", got)
+	}
+	if got := e.audit(); got[2] != "carol action.reject action_request:1" || got[3] != "root action.cancel action_request:2" {
+		t.Fatalf("audit %q", got)
+	}
+}
+
+func TestProposalValidation(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	for _, tt := range []struct{ body, code, param string }{
+		{`{"action":"shell.exec","params":{},"device_id":3,"reason":"x"}`, "actions.unknown_action", ""},
+		{`{"action":"files.cleanup","params":{"dir":"/var/log/../../etc","older_than_days":"7"},"device_id":3,"reason":"x"}`, "actions.invalid_params", "dir"},
+		{`{"action":"service.restart","params":{"unit":"a;b"},"device_id":3,"reason":"x"}`, "actions.invalid_params", "unit"},
+		{`{"action":"diag.collect","params":{},"device_id":4,"reason":"x"}`, "actions.device_not_found", ""},
+		{`{"action":"diag.collect","params":{},"device_id":3,"reason":"  "}`, "actions.reason_required", ""},
+		{`{"action":"diag.collect","params":{},"device_id":3,"reason":"x","incident_id":8}`, "actions.incident_not_found", ""},
+	} {
+		got := e.expect(http.StatusBadRequest, "POST", "/api/v1/actions/requests", tt.body, alice)
+		if got["code"] != tt.code || (tt.param != "" && got["params"].(map[string]any)["param"] != tt.param) {
+			t.Errorf("%s: %v", tt.body, got)
+		}
+	}
+	// A device that reports what its owner allows refuses up front; one that reports nothing is left to the Edge.
+	e.devs.scope = &actioncatalog.Scope{Actions: true, CleanDirs: []string{"/tmp/app-cache"}}
+	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/actions/requests", cleanupBody, alice); got["code"] != "actions.not_allowed_on_device" ||
+		got["params"].(map[string]any)["reason"] != "dir_not_allowed" {
+		t.Fatalf("outside the scope: %v", got)
+	}
+	e.devs.scope = nil
+	linked := e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests",
+		`{"action":"diag.collect","params":{},"device_id":3,"reason":"x","incident_id":9}`, alice)
+	if linked["source"] != "incident" || linked["incident_id"] != 9.0 {
+		t.Fatalf("linked %v", linked)
+	}
+	preview := e.expect(http.StatusOK, "POST", "/api/v1/actions/preview", `{"action":"service.restart","params":{"unit":"nginx"}}`, alice)
+	if steps := preview["steps"].([]any); len(steps) != 2 || fmt.Sprint(steps[0].(map[string]any)["exec"]) != "[systemctl restart -- nginx.service]" ||
+		steps[1].(map[string]any)["builtin"] != actioncatalog.BuiltinWaitActive {
+		t.Fatalf("preview %v", preview)
+	}
+	catalog := e.expect(http.StatusOK, "GET", "/api/v1/actions/catalog", "", alice)
+	if first := catalog["items"].([]any)[0].(map[string]any); first["id"] != "service.restart" || first["timeout_seconds"] != 45.0 {
+		t.Fatalf("catalog %v", catalog)
+	}
+}
+
+func TestAIProposals(t *testing.T) {
+	e := newEnv(t)
+	e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	aliceID := e.userID("alice")
+	ctx := context.Background()
+	diag := Proposal{Action: "diag.collect", DeviceID: 3, Reason: "AI 建议采集"}
+
+	// For a person, known by id; the name on the request is not what decides.
+	first, existing, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: OriginConversation, ID: 41, OnBehalfOf: "alice-old-name", OnBehalfOfID: aliceID})
+	if err != nil || existing || first.Source != "ai" || first.RequestedBy != "alice-old-name" || first.RequestedByName != "" ||
+		first.OriginKind != OriginConversation || first.OriginID == nil || *first.OriginID != 41 || first.Status != StatusPending {
+		t.Fatalf("first %+v %v %v", first, existing, err)
+	}
+	// The same proposal again, from anywhere, gives back the one still waiting.
+	again, existing, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: OriginInvestigation, ID: 7})
+	if err != nil || !existing || again.ID != first.ID {
+		t.Fatalf("again %+v %v %v", again, existing, err)
+	}
+	// Different parameters are a different request; nobody behind it makes the requester "ai".
+	other, existing, err := e.module.ProposeFromAI(ctx, Proposal{Action: "files.cleanup", DeviceID: 3, Reason: "磁盘",
+		Params: map[string]string{"dir": "/var/log/app", "older_than_days": "7"}}, Origin{Kind: OriginInvestigation, ID: 7})
+	if err != nil || existing || other.ID == first.ID || other.RequestedBy != "ai" || other.RequestedByID != nil {
+		t.Fatalf("other %+v %v %v", other, existing, err)
+	}
+	if _, _, err := e.module.ProposeFromAI(ctx, diag, Origin{Kind: "chat"}); err == nil {
+		t.Fatal("unknown origin accepted")
+	}
+	if got := e.audit(); len(got) != 2 {
+		t.Fatalf("audit %q", got)
+	}
+	if got := e.auditDetailOf("action.request"); got["origin_kind"] != OriginInvestigation || got["origin_id"] != 7.0 || got["source"] != "ai" {
+		t.Fatalf("request detail %v", got)
+	}
+
+	// alice may not approve what the AI filed for her, although the name on it is not hers.
+	if _, err := testPool.Exec(ctx, `UPDATE users SET username = 'alice-new' WHERE id = $1`, aliceID); err != nil {
+		t.Fatal(err)
+	}
+	aliceNew := e.signIn("alice-new", "pw-alice")
+	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, aliceNew); got["code"] != "actions.self_approval" {
+		t.Fatalf("self approval by id: %v", got)
+	}
+	shown := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", carol)
+	if shown["origin_kind"] != "conversation" || shown["origin_id"] != 41.0 || shown["requested_by_name"] != "" || shown["can_decide"] != true {
+		t.Fatalf("shown %v", shown)
+	}
+
+	// An investigation someone started is filed for them by name only (no id): they still may not approve it.
+	started, _, err := e.module.ProposeFromAI(ctx, Proposal{Action: "service.restart", DeviceID: 3, Reason: "调查建议",
+		Params: map[string]string{"unit": "nginx"}}, Origin{Kind: OriginInvestigation, ID: 9, OnBehalfOf: "carol"})
+	if err != nil || started.RequestedBy != "carol" || started.RequestedByID != nil {
+		t.Fatalf("started %+v %v", started, err)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", started.ID), `{}`, carol); got["code"] != "actions.self_approval" {
+		t.Fatalf("self approval by name: %v", got)
+	}
+}
+
+func TestDisablingTheRequesterWithdrawsOnlyWhatIsStillPending(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 1: approved before alice goes
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 2: still pending
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, carol) // 3: someone else's
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+
+	err := pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
+		return WithdrawRequestsOf(context.Background(), tx, "root", "alice")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.request(1); got.Status != StatusApproved {
+		t.Fatalf("approved request: %+v", got)
+	}
+	if got := e.request(2); got.Status != StatusCancelled || got.DecidedBy != "root" || got.ErrorCode != "requester_disabled" {
+		t.Fatalf("pending request of the disabled account: %+v", got)
+	}
+	if got := e.request(3); got.Status != StatusPending {
+		t.Fatalf("another person's request: %+v", got)
+	}
+	audit := e.audit()
+	if last := audit[len(audit)-1]; last != "root action.cancel action_request:2" {
+		t.Fatalf("audit %q", audit)
+	}
+}
+
+func TestOneActionAtATimePerDevice(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol)
+	// Request 1 is on the device right now.
+	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	// Request 2 waits: it is left approved for a later attempt and nothing is sent.
+	if err := e.module.execute(context.Background(), 2); !errors.Is(err, errDeviceBusy) {
+		t.Fatalf("while the device is busy: %v", err)
+	}
+	if n := e.devs.callCount(); n != 0 || e.request(2).Status != StatusApproved {
+		t.Fatalf("edge called %d times, request %+v", n, e.request(2))
+	}
+	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET status = 'succeeded' WHERE id = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.module.execute(context.Background(), 2); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.devs.callCount(); n != 1 || e.request(2).Status != StatusSucceeded {
+		t.Fatalf("once the device is free: edge called %d times, request %+v", n, e.request(2))
+	}
+}

@@ -99,5 +99,20 @@
     "already_resolved": "事件已經是已恢復狀態",
     "closed_cannot_resolve": "事件已關閉，不能標記為已恢復",
     "already_closed": "事件已經關閉"
+  },
+  "inspection": {
+    "title": "巡檢發現：{{device}} {{check}}{{status}}",
+    "checks": {
+      "disk": "磁碟使用率",
+      "memory": "記憶體使用率",
+      "load": "系統負載",
+      "service": "服務狀態",
+      "cert": "證書有效期",
+      "time": "時鐘偏差"
+    },
+    "status": {
+      "fail": "未通過",
+      "warn": "告警"
+    }
   }
 }
