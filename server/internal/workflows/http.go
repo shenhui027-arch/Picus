@@ -23,15 +23,18 @@ import (
 //	GET    /api/v1/workflows                          {"items": [Workflow], "total"}
 //	POST   /api/v1/workflows                          {name, description, definition} -> 201 Workflow (with definition)
 //	GET    /api/v1/workflows/catalog                  {"tools": [{name, description, schema}], "actions": [actioncatalog.Action], "channels": [notify.ChannelRef]}
+//	GET    /api/v1/workflows/templates                ?lang=zh-CN|zh-TW|en -> {"items": [Template], "total"}
 //	GET    /api/v1/workflows/{id}                     Workflow with definition
-//	PUT    /api/v1/workflows/{id}                     {name, description, definition} -> Workflow; a changed definition makes a new version
+//	PUT    /api/v1/workflows/{id}                     {name, description, definition, keep_enabled?} -> Workflow; behavior changes make a new version
 //	DELETE /api/v1/workflows/{id}                     204
-//	POST   /api/v1/workflows/{id}/enabled             {enabled} -> Workflow
+//	POST   /api/v1/workflows/{id}/enabled             {enabled, version} -> Workflow
 //	GET    /api/v1/workflows/{id}/versions            {"items": [Version], "total"} newest first
 //	GET    /api/v1/workflows/{id}/versions/{version}  Version with definition
 //	GET    /api/v1/workflows/{id}/runs                ?limit (default 20, max 100) &offset -> {"items": [Run], "total"} newest first
 //	POST   /api/v1/workflows/{id}/runs                {inputs: {name: value}, incident_id} -> 201 Run
 //	GET    /api/v1/workflows/{id}/runs/{run}          Run with definition and steps
+//	POST   /api/v1/workflows/{id}/runs/{run}/cancel   Run (operator)
+//	GET    /api/v1/workflow-runs/{run}                Run without definition or steps
 //
 // Error codes (httpapi.WriteErrorCode / WriteErrorParams):
 //
@@ -40,13 +43,16 @@ import (
 //	workflows.invalid (400, params {"issues": [Issue]}),
 //	workflows.enabled_needs_admin (403: an operator saving a workflow whose trigger is on),
 //	workflows.manual_trigger (400: enabling a workflow whose trigger is manual),
-//	workflows.concurrency_limit (409), workflows.input_required (400, params {"name"}),
-//	workflows.incident_not_found (400), workflows.builtin_delete (400: built-in examples stay)
+//	workflows.version_conflict (409), workflows.confirm_enabled_required (409),
+//	workflows.run_not_cancellable (409), workflows.concurrency_limit (409),
+//	workflows.input_required (400, params {"name"}), workflows.input_too_long (400, params {"name"}),
+//	workflows.incident_not_found (400)
 func (m *Module) Register(r *httpapi.Router) {
 	const base = "/api/v1/workflows"
 	r.Handle("GET "+base, "viewer", m.listHTTP)
 	r.Handle("POST "+base, "operator", m.createHTTP)
 	r.Handle("GET "+base+"/catalog", "viewer", m.catalogHTTP)
+	r.Handle("GET "+base+"/templates", "viewer", m.templatesHTTP)
 	r.Handle("GET "+base+"/{id}", "viewer", m.getHTTP)
 	r.Handle("PUT "+base+"/{id}", "operator", m.updateHTTP)
 	r.Handle("DELETE "+base+"/{id}", "admin", m.removeHTTP)
@@ -56,15 +62,16 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET "+base+"/{id}/runs", "viewer", m.runsHTTP)
 	r.Handle("POST "+base+"/{id}/runs", "operator", m.runHTTP)
 	r.Handle("GET "+base+"/{id}/runs/{run}", "viewer", m.runDetailHTTP)
+	r.Handle("POST "+base+"/{id}/runs/{run}/cancel", "operator", m.cancelRunHTTP)
+	r.Handle("GET /api/v1/workflow-runs/{run}", "viewer", m.runLookupHTTP)
 }
 
-// save creates (id 0) or updates a workflow in one transaction: validates the definition against
-// the catalog, writes the workflow row and — on create or when the definition differs from the
-// current version (compared as normalized JSON) — a new version row, and the audit row
-// ("workflow.create" / "workflow.update", target "workflow:<id>", detail name and version).
-// When the trigger type or interval changes on an enabled workflow, next_run_at is set again
-// (schedule: now + interval; others: NULL).
-func (m *Module) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition) (Workflow, error) {
+// save validates against today's catalog and creates or updates a workflow with its audit row.
+// Behavior changes create a version with the saver's identity; position-only changes update the
+// current definition in place. Saving an enabled workflow requires admin. Changing its behavior
+// also requires keepEnabled: true confirms the new version as the saver, false disables it and
+// records workflow.disable. A changed schedule is reset to now + interval when kept enabled.
+func (m *Module) save(ctx context.Context, user auth.User, id int64, name, description string, def Definition, keepEnabled *bool) (Workflow, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Workflow{}, apiError(http.StatusBadRequest, "name_required", "请填写工作流名称")
@@ -99,31 +106,56 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 			if cur.Enabled && !user.Can("admin") {
 				return apiError(http.StatusForbidden, "enabled_needs_admin", "已启用的工作流需要管理员保存")
 			}
-			if cur.Enabled && def.Trigger.Type == TriggerManual {
-				return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
-			}
-			previous, err := normalizedDefinition(*cur.Definition)
+			previous, err := behaviorDefinition(*cur.Definition)
 			if err != nil {
 				return fmt.Errorf("encode current workflow definition: %w", err)
 			}
-			changed = string(previous) != string(raw)
+			behavior, err := behaviorDefinition(def)
+			if err != nil {
+				return fmt.Errorf("encode workflow behavior: %w", err)
+			}
+			changed = string(previous) != string(behavior)
 			version, action = cur.Version, "workflow.update"
+			enabled := cur.Enabled
 			if changed {
 				version++
+				if cur.Enabled {
+					if keepEnabled == nil {
+						return apiError(http.StatusConflict, "confirm_enabled_required", "请选择新版本是否继续启用自动触发")
+					}
+					enabled = *keepEnabled
+				}
 			}
-			resetSchedule := cur.Enabled && (cur.Trigger.Type != def.Trigger.Type || cur.Trigger.IntervalMinutes != def.Trigger.IntervalMinutes)
+			if enabled && def.Trigger.Type == TriggerManual {
+				return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
+			}
+			resetSchedule := enabled && (cur.Trigger.Type != def.Trigger.Type || cur.Trigger.IntervalMinutes != def.Trigger.IntervalMinutes)
+			confirmed := cur.Enabled && changed && enabled
 			_, err = tx.Exec(ctx, `UPDATE workflows SET name = $2, description = $3, version = $4,
 				trigger_type = $5, updated_by = $6, updated_at = now(),
-				next_run_at = CASE WHEN $7 THEN CASE WHEN $5 = 'schedule' THEN now() + make_interval(mins => $8) END ELSE next_run_at END
-				WHERE id = $1`, id, name, description, version, def.Trigger.Type, user.Username, resetSchedule, def.Trigger.IntervalMinutes)
+				enabled = $9, enabled_by = CASE WHEN $10 THEN $6 ELSE enabled_by END,
+				enabled_by_id = CASE WHEN $10 THEN $11::bigint ELSE enabled_by_id END,
+				next_run_at = CASE WHEN NOT $9 THEN NULL WHEN $7 THEN CASE WHEN $5 = 'schedule' THEN now() + make_interval(mins => $8) END ELSE next_run_at END
+				WHERE id = $1`, id, name, description, version, def.Trigger.Type, user.Username,
+				resetSchedule, def.Trigger.IntervalMinutes, enabled, confirmed, userID(user.ID))
 			if err != nil {
 				return fmt.Errorf("update workflow: %w", err)
 			}
+			if cur.Enabled && !enabled {
+				if err := auth.AuditDetailIn(ctx, tx, user.Username, "workflow.disable", workflowTarget(id),
+					map[string]any{"name": name, "version": version}); err != nil {
+					return err
+				}
+			}
 		}
 		if changed {
-			if _, err := tx.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, definition, created_by) VALUES ($1, $2, $3, $4)`,
-				id, version, raw, user.Username); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO workflow_versions (workflow_id, version, definition, created_by, created_by_id) VALUES ($1, $2, $3, $4, $5)`,
+				id, version, raw, user.Username, userID(user.ID)); err != nil {
 				return fmt.Errorf("save workflow version: %w", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE workflow_versions SET definition = $3 WHERE workflow_id = $1 AND version = $2`, id, version, raw); err != nil {
+				return fmt.Errorf("save workflow positions: %w", err)
 			}
 		}
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, action, workflowTarget(id), map[string]any{"name": name, "version": version}); err != nil {
@@ -136,16 +168,33 @@ func (m *Module) save(ctx context.Context, user auth.User, id int64, name, descr
 }
 
 // setEnabled turns the trigger on or off, recording who did (enabled_by, enabled_by_id) and, for a
-// schedule, next_run_at = now + interval. Audit "workflow.enable" / "workflow.disable".
-func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabled bool) (Workflow, error) {
+// schedule, next_run_at = now + interval. Enabling requires the version the admin reviewed and a
+// definition valid against today's catalog. Audit "workflow.enable" / "workflow.disable".
+func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabled bool, version int) (Workflow, error) {
 	if !user.Can("admin") {
 		return Workflow{}, apiError(http.StatusForbidden, "enabled_needs_admin", "自动触发需要管理员设置")
+	}
+	var cat Catalog
+	if enabled {
+		var err error
+		cat, err = m.catalog(ctx)
+		if err != nil {
+			return Workflow{}, err
+		}
 	}
 	var result Workflow
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		cur, err := getWorkflow(ctx, tx, id, true)
 		if err != nil {
 			return err
+		}
+		if enabled {
+			if version != cur.Version {
+				return apiError(http.StatusConflict, "version_conflict", "工作流版本已变化，请重新查看后启用")
+			}
+			if issues := Validate(*cur.Definition, cat); len(issues) > 0 {
+				return definitionIssues(issues)
+			}
 		}
 		if enabled && cur.Trigger.Type == TriggerManual {
 			return apiError(http.StatusBadRequest, "manual_trigger", "手动触发的工作流不能启用自动触发")
@@ -169,27 +218,55 @@ func (m *Module) setEnabled(ctx context.Context, user auth.User, id int64, enabl
 	return result, err
 }
 
-// remove deletes a workflow with its versions and runs. Audit "workflow.delete".
+// remove cancels unfinished runs and withdraws their pending requests before deleting the
+// workflow, versions and runs in the same transaction. Drivers are cancelled after commit.
+// Audit "workflow.run.cancel" for each cancelled run and "workflow.delete" for the workflow.
 func (m *Module) remove(ctx context.Context, user auth.User, id int64) error {
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	m.proposalMu.Lock()
+	defer m.proposalMu.Unlock()
+	var runIDs []int64
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		cur, err := getWorkflow(ctx, tx, id, true)
 		if err != nil {
 			return err
 		}
-		if cur.Builtin {
-			return apiError(http.StatusBadRequest, "builtin_delete", "内置示例不能删除")
+		rows, err := tx.Query(ctx, `SELECT id FROM workflow_runs WHERE workflow_id = $1
+			AND status IN ('queued', 'running', 'waiting') ORDER BY id FOR UPDATE`, id)
+		if err != nil {
+			return fmt.Errorf("list workflow runs to cancel: %w", err)
+		}
+		runIDs, err = pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil {
+			return fmt.Errorf("list workflow runs to cancel: %w", err)
+		}
+		for _, runID := range runIDs {
+			if err := m.cancelRun(ctx, tx, runID, user.Username, "workflow_deleted"); err != nil {
+				return err
+			}
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM workflows WHERE id = $1`, id); err != nil {
 			return fmt.Errorf("delete workflow: %w", err)
 		}
 		return auth.AuditDetailIn(ctx, tx, user.Username, "workflow.delete", workflowTarget(id), map[string]any{"name": cur.Name, "version": cur.Version})
 	})
+	if err == nil {
+		for _, runID := range runIDs {
+			m.cancelDriver(runID)
+		}
+	}
+	return err
 }
 
 // runManually starts a run of the current version for user: every input the trigger names must be
-// given (input_required); incident_id, when not 0, is read and put in the payload so references to
+// given (input_required), and each supplied value is at most maxInputBytes (input_too_long);
+// incident_id, when not 0, is read and put in the payload so references to
 // trigger.incident resolve (incident_not_found). Proposals are filed on behalf of user.
 func (m *Module) runManually(ctx context.Context, user auth.User, id int64, inputs map[string]string, incidentID int64) (Run, error) {
+	for _, name := range sortedNames(inputs) {
+		if len(inputs[name]) > maxInputBytes {
+			return Run{}, &requestError{status: http.StatusBadRequest, code: "input_too_long", text: "输入内容过长", params: map[string]any{"name": name}}
+		}
+	}
 	var result Run
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		w, err := getWorkflow(ctx, tx, id, true)
@@ -267,6 +344,16 @@ func normalizedDefinition(def Definition) ([]byte, error) {
 		return nil, err
 	}
 	return json.Marshal(value)
+}
+
+// behaviorDefinition ignores canvas positions without changing the caller's definition.
+func behaviorDefinition(def Definition) ([]byte, error) {
+	def.Trigger.Position = Position{}
+	def.Steps = append([]Step(nil), def.Steps...)
+	for i := range def.Steps {
+		def.Steps[i].Position = Position{}
+	}
+	return normalizedDefinition(def)
 }
 
 func userID(id int64) *int64 {

@@ -12,12 +12,10 @@
     "version": "Version",
     "lastRun": "Last run",
     "actions": "Actions",
-    "builtin": "Example",
     "steps_one": "{{count}} step",
     "steps_other": "{{count}} steps",
     "enable": "Enable “{{name}}”",
     "adminOnly": "Only admins can enable or disable",
-    "builtinDelete": "Built-in examples cannot be deleted",
     "delete": "Delete “{{name}}”",
     "deleted": "Deleted “{{name}}”",
     "deleteFailed": "Could not delete",
@@ -42,7 +40,8 @@
     "succeeded": "Succeeded",
     "failed": "Failed",
     "interrupted": "Interrupted",
-    "skipped": "Skipped"
+    "skipped": "Skipped",
+    "cancelled": "Cancelled"
   },
   "stepStatus": {
     "pending": "Pending",
@@ -127,7 +126,8 @@
     "skill": "Skill · {{skill}}",
     "noPrompt": "No prompt yet",
     "wait": "Wait {{duration}}",
-    "noAction": "No action chosen"
+    "noAction": "No action chosen",
+    "noChannel": "No channel chosen"
   },
   "unit": {
     "hours_one": "{{count}} hour",
@@ -159,10 +159,12 @@
   },
   "notify": {
     "channel": "Channel",
-    "allChannels": "All enabled channels",
     "title": "Title",
     "text": "Message",
-    "disabled": "Disabled"
+    "disabled": "Disabled",
+    "pickChannel": "Choose a channel",
+    "noChannels": "No notification channels yet",
+    "setUp": "Set one up"
   },
   "propose": {
     "action": "Action",
@@ -222,7 +224,9 @@
     "discardText": "Your changes will not be kept after you leave.",
     "discard": "Discard",
     "notFound": "This workflow does not exist or was deleted",
-    "loadFailed": "The workflow did not load"
+    "loadFailed": "The workflow did not load",
+    "savedDisabled": "Saved as v{{version}}; the trigger is off",
+    "saveBeforeEnable": "Save your changes before enabling"
   },
   "canvas": {
     "label": "Workflow canvas",
@@ -253,7 +257,15 @@
     "versionFailed": "The version this run used did not load",
     "back": "Back to the workflow",
     "number": "Run #{{id}}",
-    "edit": "Edit"
+    "edit": "Edit",
+    "tooLong": "Too long; at most {{max}} bytes",
+    "cancel": "Cancel run",
+    "cancelTitle": "Cancel run #{{id}}?",
+    "cancelText": "Steps that have not finished will not run; requests it filed that still await approval are withdrawn. Actions already carried out are not rolled back.",
+    "cancelConfirm": "Cancel run",
+    "cancelled": "Cancelled run #{{id}}",
+    "cancelFailed": "Could not cancel the run",
+    "openVersion": "Open the version this run used"
   },
   "detail": {
     "copy": "Copy {{what}}",
@@ -291,14 +303,16 @@
     "no_channel": "No notification channel is available",
     "delivery_failed": "The notification was not delivered",
     "delivery_unknown": "It is unknown whether the notification was delivered",
-    "proposal_refused": "The action could not be filed: {{message}}",
+    "proposal_refused": "The action could not be filed: {{detail}}",
     "rejected": "The approval was rejected",
     "expired": "Nobody decided in time; the request expired",
-    "cancelled": "The request was withdrawn",
+    "cancelled": "Cancelled",
     "approval_timeout": "Waiting for approval and execution timed out",
     "action_failed": "The action failed",
     "action_unknown": "The outcome of the action is unknown",
-    "internal": "Internal platform error"
+    "internal": "Internal platform error",
+    "truncated_ref": "The value of {{ref}} was truncated and not used",
+    "unknownRefusal": "the approval gate refused it"
   },
   "issue": {
     "bad_trigger": "The trigger is incomplete",
@@ -325,7 +339,8 @@
     "unreachable": "Not connected to the trigger; it would never run",
     "bad_ref": "Malformed reference",
     "unknown_ref": "The referenced step does not come before this one",
-    "too_large": "The definition is too large"
+    "too_large": "The definition is too large",
+    "bad_timeout_ai": "An AI analysis times out after 1 to 900 seconds"
   },
   "versions": {
     "label": "Version history",
@@ -334,5 +349,24 @@
     "back": "Back to the draft",
     "failed": "This version did not load",
     "restored": "Loaded v{{version}} into the draft; save to apply it"
+  },
+  "templates": {
+    "blank": "Blank workflow",
+    "fromExample": "Start from an example"
+  },
+  "confirm": {
+    "on": "on {{device}}",
+    "added": "New",
+    "changed": "Changed",
+    "removed": "Removed",
+    "rewired": "The connections between steps changed",
+    "enableTitle": "Enable “{{name}}”?",
+    "enableText": "Once enabled it runs unattended as defined below, sending notifications and filing action requests on your name; actions still need approval.",
+    "conflict": "Someone just saved a newer version; the definition below is now the latest. Please look again.",
+    "enable": "Enable v{{version}}",
+    "saveTitle": "Save as v{{version}}?",
+    "saveText": "This workflow is enabled. After saving, it either keeps running the new definition on your name, or its trigger is turned off.",
+    "saveDisable": "Save and turn the trigger off",
+    "saveKeep": "Save as v{{version}} and keep enabled"
   }
 }

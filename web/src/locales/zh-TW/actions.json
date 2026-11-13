@@ -155,7 +155,9 @@
     "notSent": "沒有發出",
     "deadlinePassed": "超過執行截止時間，未開始",
     "sent": "已發給裝置",
-    "unknownResult": "結果未知"
+    "unknownResult": "結果未知",
+    "cancelledRun": "工作流執行已取消，隨之撤回",
+    "cancelledDeleted": "工作流已刪除，隨之撤回"
   },
   "failure": {
     "device_offline": "裝置離線，請求沒有發出，什麼都沒有執行。",
@@ -231,7 +233,11 @@
     "fromInvestigationOf": "來自事件 #{{id}} 的自動調查",
     "fromInvestigation": "來自自動調查",
     "queuedHint": "同一台機器上的動作逐個執行，前一個結束後才會開始。",
-    "fromWorkflowRun": "來自工作流執行 #{{id}}"
+    "fromWorkflowRun": "工作流「{{name}}」的執行 #{{id}}",
+    "fromWorkflowRunPlain": "來自工作流執行 #{{id}}",
+    "workflowVersion": "定義 v{{version}}",
+    "workflowAuthor": "定義作者 {{name}}",
+    "workflowReason": "理由文字由工作流的定義生成，不是某個人當場寫的"
   },
   "errors": {
     "unknown_action": "沒有這個動作",

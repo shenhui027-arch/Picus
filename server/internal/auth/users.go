@@ -42,6 +42,12 @@ func (s *Service) OnUserDisabled(hook func(ctx context.Context, tx pgx.Tx, actor
 	s.onDisable = append(s.onDisable, hook)
 }
 
+// OnAdminRevoked registers a hook inside the transaction that demotes or disables an active
+// administrator. Register at startup, before serving.
+func (s *Service) OnAdminRevoked(hook func(ctx context.Context, tx pgx.Tx, actor, username string) error) {
+	s.onAdminRevoked = append(s.onAdminRevoked, hook)
+}
+
 const userRowSelect = `SELECT u.id, u.username, u.display_name, u.role, u.initial_password, u.disabled, u.created_at,
 	(SELECT count(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > now())
 	FROM users u`
@@ -140,7 +146,9 @@ func lockTarget(ctx context.Context, tx pgx.Tx, id int64) (target UserRow, other
 	return target, otherAdmins, err
 }
 
-// UpdateUser applies the given fields. Disabling an account also ends its sessions.
+// UpdateUser applies the given fields. Disabling an account also ends its sessions and runs the
+// disable hooks. Demoting or disabling an active administrator runs the admin revocation hooks.
+// All changes and hook effects commit together.
 func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change UserChange) (UserRow, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -178,6 +186,13 @@ func (s *Service) UpdateUser(ctx context.Context, actor User, id int64, change U
 			return UserRow{}, fmt.Errorf("end sessions: %w", err)
 		}
 		for _, hook := range s.onDisable {
+			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
+				return UserRow{}, err
+			}
+		}
+	}
+	if wasActiveAdmin && (next.Role != "admin" || next.Disabled) {
+		for _, hook := range s.onAdminRevoked {
 			if err := hook(ctx, tx, actor.Username, target.Username); err != nil {
 				return UserRow{}, err
 			}

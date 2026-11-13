@@ -12,11 +12,9 @@
     "version": "版本",
     "lastRun": "最近运行",
     "actions": "操作",
-    "builtin": "内置示例",
     "steps": "{{count}} 个步骤",
     "enable": "启用「{{name}}」",
     "adminOnly": "只有管理员可以启用或停用",
-    "builtinDelete": "内置示例不能删除",
     "delete": "删除「{{name}}」",
     "deleted": "已删除「{{name}}」",
     "deleteFailed": "删除失败",
@@ -41,7 +39,8 @@
     "succeeded": "成功",
     "failed": "失败",
     "interrupted": "已中断",
-    "skipped": "已跳过"
+    "skipped": "已跳过",
+    "cancelled": "已取消"
   },
   "stepStatus": {
     "pending": "等待",
@@ -126,7 +125,8 @@
     "skill": "技能 · {{skill}}",
     "noPrompt": "未填写提示词",
     "wait": "等待 {{duration}}",
-    "noAction": "未选择动作"
+    "noAction": "未选择动作",
+    "noChannel": "未选择渠道"
   },
   "unit": {
     "hours": "{{count}} 小时",
@@ -155,10 +155,12 @@
   },
   "notify": {
     "channel": "渠道",
-    "allChannels": "全部已启用渠道",
     "title": "标题",
     "text": "正文",
-    "disabled": "已停用"
+    "disabled": "已停用",
+    "pickChannel": "选择渠道",
+    "noChannels": "还没有通知渠道",
+    "setUp": "去设置"
   },
   "propose": {
     "action": "动作",
@@ -216,7 +218,9 @@
     "discardText": "离开后这次的改动不会保留。",
     "discard": "放弃改动",
     "notFound": "这个工作流不存在或已被删除",
-    "loadFailed": "工作流没有加载出来"
+    "loadFailed": "工作流没有加载出来",
+    "savedDisabled": "已保存为 v{{version}}，触发器已停用",
+    "saveBeforeEnable": "先保存改动再启用"
   },
   "canvas": {
     "label": "工作流画布",
@@ -246,7 +250,15 @@
     "versionFailed": "这次运行所用的版本没有加载出来",
     "back": "返回工作流",
     "number": "运行 #{{id}}",
-    "edit": "编辑"
+    "edit": "编辑",
+    "tooLong": "太长了，最多 {{max}} 字节（一个汉字占 3 个字节）",
+    "cancel": "取消运行",
+    "cancelTitle": "取消运行 #{{id}}？",
+    "cancelText": "还没跑完的步骤不再运行；它发起的、还在等审批的申请会被撤回。已经执行的动作不会回滚。",
+    "cancelConfirm": "取消运行",
+    "cancelled": "已取消运行 #{{id}}",
+    "cancelFailed": "没能取消运行",
+    "openVersion": "查看这次运行所用的版本"
   },
   "detail": {
     "copy": "复制{{what}}",
@@ -284,14 +296,16 @@
     "no_channel": "没有可用的通知渠道",
     "delivery_failed": "通知没有送达",
     "delivery_unknown": "通知是否送达未知",
-    "proposal_refused": "动作没能提交：{{message}}",
+    "proposal_refused": "动作没能提交：{{detail}}",
     "rejected": "审批被拒绝",
     "expired": "审批超时未处理，已过期",
-    "cancelled": "申请已撤回",
+    "cancelled": "已取消",
     "approval_timeout": "等审批与执行超时",
     "action_failed": "动作执行失败",
     "action_unknown": "动作执行结果未知",
-    "internal": "平台内部错误"
+    "internal": "平台内部错误",
+    "truncated_ref": "引用 {{ref}} 的值被截断，没有使用",
+    "unknownRefusal": "审批门拒绝了这个申请"
   },
   "issue": {
     "bad_trigger": "触发器设置不完整",
@@ -318,7 +332,8 @@
     "unreachable": "没有连到触发器，永远不会运行",
     "bad_ref": "引用写法不对",
     "unknown_ref": "引用的步骤不在它前面",
-    "too_large": "定义太大"
+    "too_large": "定义太大",
+    "bad_timeout_ai": "AI 分析的超时须在 1 到 900 秒之间"
   },
   "versions": {
     "label": "版本历史",
@@ -327,5 +342,24 @@
     "back": "回到草稿",
     "failed": "这个版本没有加载出来",
     "restored": "已将 v{{version}} 载入草稿，保存后生效"
+  },
+  "templates": {
+    "blank": "空白工作流",
+    "fromExample": "从示例开始"
+  },
+  "confirm": {
+    "on": "在 {{device}} 上",
+    "added": "新增",
+    "changed": "修改",
+    "removed": "删除",
+    "rewired": "步骤之间的连线有变化",
+    "enableTitle": "启用「{{name}}」？",
+    "enableText": "启用后它会按下面的定义无人值守地运行，以你的名义发起通知和动作申请；动作仍需审批。",
+    "conflict": "刚有人保存了新版本，下面已换成最新的定义，请再看一遍。",
+    "enable": "启用 v{{version}}",
+    "saveTitle": "保存为 v{{version}}？",
+    "saveText": "这个工作流正在启用中。保存后要么以你的名义继续运行新定义，要么停用触发器。",
+    "saveDisable": "保存并停用触发器",
+    "saveKeep": "保存为 v{{version}} 并继续启用"
   }
 }

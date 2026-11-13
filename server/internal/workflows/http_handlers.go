@@ -108,11 +108,12 @@ func (m *Module) saveHTTP(w http.ResponseWriter, r *http.Request, user auth.User
 		Name        string     `json:"name"`
 		Description string     `json:"description"`
 		Definition  Definition `json:"definition"`
+		KeepEnabled *bool      `json:"keep_enabled"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	item, err := m.save(r.Context(), user, id, body.Name, body.Description, body.Definition)
+	item, err := m.save(r.Context(), user, id, body.Name, body.Description, body.Definition, body.KeepEnabled)
 	if err != nil {
 		m.writeError(w, r, err)
 		return
@@ -131,11 +132,12 @@ func (m *Module) enabledHTTP(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	var body struct {
 		Enabled bool `json:"enabled"`
+		Version int  `json:"version"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	item, err := m.setEnabled(r.Context(), user, id, body.Enabled)
+	item, err := m.setEnabled(r.Context(), user, id, body.Enabled, body.Version)
 	if err != nil {
 		m.writeError(w, r, err)
 		return
@@ -253,6 +255,42 @@ func (m *Module) runDetailHTTP(w http.ResponseWriter, r *http.Request, _ auth.Us
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) runLookupHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	runID, ok := m.pathID(w, r, "run")
+	if !ok {
+		return
+	}
+	item, err := getRun(r.Context(), m.pool, 0, runID)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) cancelRunHTTP(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := m.pathID(w, r, "id")
+	if !ok {
+		return
+	}
+	runID, err := strconv.ParseInt(r.PathValue("run"), 10, 64)
+	if err != nil || runID <= 0 {
+		m.writeError(w, r, apiError(http.StatusConflict, "run_not_cancellable", "运行不存在或已经结束，不能取消"))
+		return
+	}
+	item, err := m.cancelRequestedRun(r.Context(), id, runID, user.Username)
+	if err != nil {
+		m.writeError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, item)
+}
+
+func (m *Module) templatesHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	items := templates(r.URL.Query().Get("lang"))
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
 
 func (m *Module) catalogHTTP(w http.ResponseWriter, r *http.Request, _ auth.User) {

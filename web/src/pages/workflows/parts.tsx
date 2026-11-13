@@ -1,5 +1,6 @@
 import { Bell, Check, CircleDashed, CircleHelp, Clock, Hand, Hourglass, LoaderCircle, Search, ShieldAlert, ShieldCheck, Siren, SkipForward, Sparkles, Split, X, type LucideIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { Badge, type Tone } from '../../ui';
 import { useActionName } from '../actions/parts';
@@ -41,7 +42,7 @@ export function TypeMark({ type, trigger, size = 'md' }: { type: StepType | 'tri
   );
 }
 
-const runTones: Record<RunStatus, Tone> = { queued: 'neutral', running: 'info', waiting: 'warn', succeeded: 'ok', failed: 'bad', interrupted: 'warn', skipped: 'neutral' };
+const runTones: Record<RunStatus, Tone> = { queued: 'neutral', running: 'info', waiting: 'warn', succeeded: 'ok', failed: 'bad', interrupted: 'warn', skipped: 'neutral', cancelled: 'neutral' };
 
 export function RunStatusBadge({ status }: { status: RunStatus }) {
   const { t } = useTranslation('workflows');
@@ -60,8 +61,18 @@ export function StepStatusBadge({ status }: { status: StepStatus }) {
 
 /** A run's or a step's reason in words; an unknown code shows as itself. */
 export function useReason(): (code: string, params: Record<string, unknown> | null | undefined) => string {
-  const { t } = useTranslation('workflows');
-  return (code, params) => (code ? t(`reason.${code}`, { ...params, defaultValue: code }) : '');
+  // The actions namespace holds the words for a refused proposal.
+  const { t } = useTranslation(['workflows', 'actions']);
+  return (code, params) => {
+    if (!code) return '';
+    // The approval gate refused the proposal: its own error code says why, in the actions module's words.
+    if (code === 'proposal_refused') {
+      const refusal = String(params?.code ?? '');
+      const detail = refusal ? errorText(`actions.${refusal}`, params, refusal) : '';
+      return t('reason.proposal_refused', { detail: detail || t('reason.unknownRefusal') });
+    }
+    return t(`reason.${code}`, { ...params, defaultValue: code });
+  };
 }
 
 export function useIssueText(): (issue: Issue) => string {
@@ -114,7 +125,7 @@ export function useStepSummary(catalog: Catalog | undefined): (step: Step) => st
       }
       case 'ai': return step.config.skill ? t('summary.skill', { skill: step.config.skill }) : plainRefs(step.config.prompt.split('\n')[0]) || t('summary.noPrompt');
       case 'notify': {
-        const channel = step.config.channel_id ? catalog?.channels.find(item => item.id === step.config.channel_id)?.name ?? `#${step.config.channel_id}` : t('notify.allChannels');
+        const channel = step.config.channel_id ? catalog?.channels.find(item => item.id === step.config.channel_id)?.name ?? `#${step.config.channel_id}` : t('summary.noChannel');
         return step.config.title ? `${channel} · ${plainRefs(step.config.title)}` : channel;
       }
       case 'propose': return step.config.action ? actionName(step.config.action) : t('summary.noAction');

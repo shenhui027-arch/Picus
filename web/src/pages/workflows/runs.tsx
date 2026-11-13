@@ -8,7 +8,12 @@ import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { runActive, useRuns, type Run, type Trigger } from './api';
 import { Row } from './fields';
-import { RunStatusBadge, triggerIcons, useElapsed } from './parts';
+import { limits } from './model';
+
+const encoder = new TextEncoder();
+/** Length as the server counts it: bytes of UTF-8 (a Chinese character is three). */
+const bytes = (text: string) => encoder.encode(text).length;
+import { RunStatusBadge, triggerIcons, useElapsed, useReason } from './parts';
 
 /** How a run started: by hand (and by whom), by an incident, or on schedule. */
 export function TriggerTag({ run }: { run: Pick<Run, 'trigger_kind' | 'triggered_by'> }) {
@@ -25,14 +30,15 @@ export function TriggerTag({ run }: { run: Pick<Run, 'trigger_kind' | 'triggered
 }
 
 /** The runs of one workflow, newest first; a row opens that run on the canvas. */
-export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflowID: number | null; open: boolean; currentRun?: number; onClose: () => void }) {
+export function RunsDrawer({ workflowID, open, currentRun, onClose, onNavigate }: { workflowID: number | null; open: boolean; currentRun?: number; onClose: () => void; onNavigate?: (to: string) => void }) {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
   const timezone = useTimezone();
   const elapsed = useElapsed();
+  const reason = useReason();
   const runs = useRuns(workflowID, open);
   const items = runs.data?.items ?? [];
-  const go = (run: Run) => { onClose(); navigate(`/workflows/${run.workflow_id}/runs/${run.id}`); };
+  const go = (run: Run) => { onClose(); (onNavigate ?? navigate)(`/workflows/${run.workflow_id}/runs/${run.id}`); };
   return (
     <Drawer open={open} onClose={onClose} title={t('runs.title')} width="w-[min(680px,100vw)]" meta={runs.data && runs.data.total > 0 ? <span className="text-xs text-dim">{t('runs.total', { count: runs.data.total })}</span> : undefined}>
       {runs.isPending && <SkeletonRows rows={5} />}
@@ -54,6 +60,10 @@ export function RunsDrawer({ workflowID, open, currentRun, onClose }: { workflow
               >
                 <Td className="w-[1%] whitespace-nowrap">
                   <span className="inline-flex items-center gap-2"><Swap token={run.status}><RunStatusBadge status={run.status} /></Swap><span className="text-xs tabular-nums text-dim">#{run.id}</span></span>
+                  {/* A run that did not go ahead says why: the concurrency limit, a cancellation. */}
+                  {(run.status === 'skipped' || run.status === 'cancelled') && run.reason_code && run.reason_code !== 'cancelled' && (
+                    <span className="mt-0.5 block max-w-[220px] truncate text-xs text-dim">{reason(run.reason_code, run.reason_params)}</span>
+                  )}
                 </Td>
                 <Td><TriggerTag run={run} /></Td>
                 <Td className="whitespace-nowrap"><Ago at={run.created_at} timezone={timezone} /></Td>
@@ -87,12 +97,14 @@ export function RunDialog({ open, inputs, incident, dirty, pending, error, onClo
   const [tried, setTried] = useState(false);
   const apiError = error instanceof ApiError ? error : null;
   const missingByServer = apiError?.code === 'workflows.input_required' ? String(apiError.details?.name ?? '') : '';
+  const longByServer = apiError?.code === 'workflows.input_too_long' ? String(apiError.details?.name ?? '') : '';
+  const tooLong = (name: string) => bytes(values[name] ?? '') > limits.inputBytes;
   const badIncident = apiError?.code === 'workflows.incident_not_found';
-  const other = error && !missingByServer && !badIncident ? (error as Error).message : '';
+  const other = error && !missingByServer && !longByServer && !badIncident ? (error as Error).message : '';
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (inputs.some(name => !values[name]?.trim())) return;
+    if (inputs.some(name => !values[name]?.trim() || tooLong(name))) return;
     const id = Number(incidentID.replace(/^#/, ''));
     onRun({ inputs: Object.fromEntries(inputs.map(name => [name, values[name].trim()])), ...(id > 0 ? { incident_id: id } : {}) });
   };
@@ -101,7 +113,7 @@ export function RunDialog({ open, inputs, incident, dirty, pending, error, onClo
       <DialogContent size="sm" title={t('run.title')}>
         <form id="workflow-run" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
           {inputs.map((name, index) => (
-            <Row key={name} label={<span className="font-mono text-xs">{name}</span>} error={(tried && !values[name]?.trim()) || missingByServer === name ? t('issue.required') : undefined}>
+            <Row key={name} label={<span className="font-mono text-xs">{name}</span>} error={(tried && !values[name]?.trim()) || missingByServer === name ? t('issue.required') : tooLong(name) || longByServer === name ? t('run.tooLong', { max: limits.inputBytes }) : undefined}>
               {control => <Input {...control} data-autofocus={index === 0 || undefined} value={values[name] ?? ''} onChange={event => setValues({ ...values, [name]: event.target.value })} />}
             </Row>
           ))}

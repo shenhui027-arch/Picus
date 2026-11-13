@@ -24,7 +24,7 @@ func validDefinition() Definition {
 		Steps: []Step{
 			{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "get_stat", Args: map[string]any{}})},
 			{ID: "c", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.n }}", Op: OpGt, Right: "3"})},
-			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{Title: "t", Text: "n={{ steps.q.output.data.n }}"})},
+			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "n={{ steps.q.output.data.n }}"})},
 		},
 		Edges: []Edge{
 			{From: TriggerNode, To: "q"},
@@ -49,10 +49,10 @@ func TestValidate(t *testing.T) {
 			d.Steps[0].Config = cfg(QueryConfig{Tool: "get_stat", Args: map[string]any{"x": "{{ steps.n.output.text }}"}})
 		}, "unknown_ref", "q"},
 		{"reference to a missing step", func(d *Definition) {
-			d.Steps[2].Config = cfg(NotifyConfig{Title: "t", Text: "{{ steps.nope.output.x }}"})
+			d.Steps[2].Config = cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "{{ steps.nope.output.x }}"})
 		}, "unknown_ref", "n"},
 		{"branch missing on an edge out of a condition", func(d *Definition) { d.Edges[2].Branch = "" }, "branch_required", "n"},
-		{"required field empty", func(d *Definition) { d.Steps[2].Config = cfg(NotifyConfig{Title: "", Text: "x"}) }, "required", "n"},
+		{"required field empty", func(d *Definition) { d.Steps[2].Config = cfg(NotifyConfig{ChannelID: 1, Title: "", Text: "x"}) }, "required", "n"},
 		{"unknown tool", func(d *Definition) { d.Steps[0].Config = cfg(QueryConfig{Tool: "missing"}) }, "unknown_tool", "q"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -69,11 +69,11 @@ func TestValidate(t *testing.T) {
 }
 
 func TestResolveReferences(t *testing.T) {
-	sc := scope{
+	sc := scope{roots: map[string]any{
 		"trigger": map[string]any{"count": json.Number("5"), "name": "web-01", "list": []any{"a", "b"}},
-	}
+	}}
 	// A string that is exactly one reference keeps the type of the value.
-	got, err := resolveString("{{ trigger.count }}", sc)
+	got, err := resolveString("{{ trigger.count }}", sc, maxFieldBytes, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,17 +81,17 @@ func TestResolveReferences(t *testing.T) {
 		t.Fatalf("single reference lost its type: %#v", got)
 	}
 	// Inside text the value is joined as text.
-	got, err = resolveString("host {{trigger.name}} has {{ trigger.count }} items", sc)
+	got, err = resolveString("host {{trigger.name}} has {{ trigger.count }} items", sc, maxFieldBytes, nil)
 	if err != nil || got != "host web-01 has 5 items" {
 		t.Fatalf("embedded reference: %#v %v", got, err)
 	}
 	// Indexing a list.
-	if got, err = resolveString("{{ trigger.list.1 }}", sc); err != nil || got != "b" {
+	if got, err = resolveString("{{ trigger.list.1 }}", sc, maxFieldBytes, nil); err != nil || got != "b" {
 		t.Fatalf("list index: %#v %v", got, err)
 	}
 	// Missing data is an error, never an empty string.
 	for _, s := range []string{"{{ trigger.missing }}", "x {{ trigger.name.deeper }}", "{{ trigger.list.2 }}", "{{ trigger.list.x }}"} {
-		if _, err := resolveString(s, sc); !errors.Is(err, errUnresolved) {
+		if _, err := resolveString(s, sc, maxFieldBytes, nil); !errors.Is(err, errUnresolved) {
 			t.Errorf("%q: err = %v, want errUnresolved", s, err)
 		}
 	}

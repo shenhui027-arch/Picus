@@ -14,7 +14,10 @@ export const NODE_W = 216;
 export const GAP_X = 300;
 export const GAP_Y = 120;
 
-export const limits = { name: 80, steps: 40, inputs: 10, intervalMin: 5, intervalMax: 10080, waitMax: 86400, concurrentMax: 5, dedupeMax: 1440 } as const;
+export const limits = { name: 80, steps: 40, inputs: 10, inputBytes: 4096, intervalMin: 5, intervalMax: 10080, waitMax: 86400, aiTimeoutMax: 900, concurrentMax: 5, dedupeMax: 1440 } as const;
+
+/** The longest a step of this type may be given: an AI step is capped lower than the rest. */
+export const timeoutMax = (type: StepType) => (type === 'ai' ? limits.aiTimeoutMax : limits.waitMax);
 export const inputName = /^[A-Za-z0-9_]+$/;
 export const stepIdPattern = /^[a-z0-9_-]{1,40}$/;
 
@@ -203,7 +206,7 @@ export function localIssues(def: Definition, catalog: Catalog | undefined): Issu
   for (const step of def.steps) {
     const required = (value: unknown, field: string) => { if (blank(value)) add(step.id, 'required', field); };
     if (blank(step.name)) add(step.id, 'required', 'name');
-    if (step.timeout_seconds !== undefined && (step.timeout_seconds < 0 || step.timeout_seconds > limits.waitMax)) add(step.id, 'bad_timeout', 'timeout_seconds');
+    if (step.timeout_seconds !== undefined && (step.timeout_seconds < 0 || step.timeout_seconds > timeoutMax(step.type))) add(step.id, 'bad_timeout', 'timeout_seconds');
     switch (step.type) {
       case 'query': {
         required(step.config.tool, 'tool');
@@ -219,6 +222,7 @@ export function localIssues(def: Definition, catalog: Catalog | undefined): Issu
         required(step.config.prompt, 'prompt');
         break;
       case 'notify':
+        if (!step.config.channel_id) add(step.id, 'required', 'channel_id');
         required(step.config.title, 'title');
         required(step.config.text, 'text');
         break;
@@ -253,4 +257,49 @@ export const refText = (path: string) => `{{ ${path} }}`;
 /** "{{ steps.logs.output.summary }}" reads as "logs.summary" on a card. */
 export function plainRefs(text: string): string {
   return text.replace(/\{\{\s*([^}]*?)\s*\}\}/g, (_, path: string) => `‹${path.replace(/^steps\.([^.]+)\.output\./, '$1.').replace(/^trigger\./, '')}›`);
+}
+
+// ——— Comparing definitions ———
+
+const withoutPosition = <T extends { position?: Position }>(item: T) => { const { position: _position, ...rest } = item; return rest; };
+
+/** A definition as text without where its cards sit: two definitions with the same text are the same version. */
+export function contentOf(def: Definition): string {
+  return JSON.stringify({ ...def, trigger: withoutPosition(def.trigger), steps: def.steps.map(withoutPosition) });
+}
+
+/** A definition as the canvas would save it, so one from the server compares equal to the same one from the editor. */
+export const normalized = (def: Definition) => {
+  const flow = toFlow(def);
+  return fromFlow(flow.nodes, flow.edges, { max_concurrent: def.max_concurrent, dedupe_minutes: def.dedupe_minutes });
+};
+
+export interface DefinitionDiff {
+  added: Set<string>;
+  removed: Step[];
+  changed: Set<string>;
+  trigger: boolean;
+  edges: boolean;
+}
+
+/** What a new definition changes against the one that runs now: steps added, removed and changed, and the trigger or wiring. */
+export function diffDefinitions(before: Definition, after: Definition): DefinitionDiff {
+  const old = new Map(before.steps.map(step => [step.id, JSON.stringify(withoutPosition(step))]));
+  const ids = new Set(after.steps.map(step => step.id));
+  const added = new Set<string>();
+  const changed = new Set<string>();
+  for (const step of after.steps) {
+    const was = old.get(step.id);
+    if (was === undefined) added.add(step.id);
+    else if (was !== JSON.stringify(withoutPosition(step))) changed.add(step.id);
+  }
+  const edgeKey = (def: Definition) => JSON.stringify(def.edges.map(edgeId).sort());
+  const triggerKey = (def: Definition) => JSON.stringify([withoutPosition(def.trigger), def.max_concurrent, def.dedupe_minutes]);
+  return {
+    added,
+    changed,
+    removed: before.steps.filter(step => !ids.has(step.id)),
+    trigger: triggerKey(before) !== triggerKey(after),
+    edges: edgeKey(before) !== edgeKey(after),
+  };
 }

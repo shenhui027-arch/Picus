@@ -38,6 +38,9 @@
     "concurrency_limit": "Too many runs at once; wait for earlier runs to finish",
     "input_required": "Fill in the input {{name}}",
     "incident_not_found": "No incident has this number",
-    "builtin_delete": "Built-in examples cannot be deleted"
+    "version_conflict": "A newer version of this workflow was just saved; review the latest definition before enabling",
+    "confirm_enabled_required": "This workflow is enabled; confirm whether it stays enabled before saving a new definition",
+    "run_not_cancellable": "This run has already ended and cannot be cancelled",
+    "input_too_long": "Input {{name}} is too long; at most 4096 bytes"
   }
 }

@@ -38,6 +38,9 @@
     "concurrency_limit": "同時執行的數量已達上限，請等前面的執行結束",
     "input_required": "請填寫輸入引數 {{name}}",
     "incident_not_found": "沒有這個編號的事件",
-    "builtin_delete": "內建示例不能刪除"
+    "version_conflict": "這個工作流剛儲存了新版本，請確認最新的定義後再啟用",
+    "confirm_enabled_required": "這個工作流已啟用，儲存新定義前需要確認是否繼續啟用",
+    "run_not_cancellable": "這次執行已經結束，不能取消",
+    "input_too_long": "輸入引數 {{name}} 太長，最多 4096 位元組"
   }
 }

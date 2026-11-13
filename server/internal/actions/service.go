@@ -1,6 +1,7 @@
 // Package actions is the approval gate for changes to managed hosts. Someone (a person or the AI)
-// proposes one action of package actioncatalog for one device; nothing runs until a second person
-// approves it. The approved request is run at most once through the device's Edge, and every step
+// proposes one action of package actioncatalog for one device; nothing runs until a person other
+// than the requester and the originating workflow version's author approves it. The approved
+// request is run at most once through the device's Edge, and every step
 // is written to the audit log in the transaction that makes it.
 package actions
 
@@ -40,7 +41,7 @@ const (
 	// The actor of what the platform does on its own, and of what the AI proposes on its own.
 	actorSystem   = "system"
 	actorAI       = "ai"
-	actorWorkflow = "workflow"
+	actorWorkflow = "picus-workflow"
 )
 
 // Where an automated proposal came from.
@@ -99,7 +100,7 @@ var (
 	errNotFoundAPI  = refuse(http.StatusNotFound, "not_found", "审批单不存在")
 	errNotPending   = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
 	errExpired      = refuse(http.StatusConflict, "expired", "审批单已过期")
-	errSelfApproval = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求")
+	errSelfApproval = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求或自己编写的工作流提出的请求")
 	errNoteRequired = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
 	errNoteTooLong  = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
 	errCannotCancel = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
@@ -115,12 +116,15 @@ type Proposal struct {
 	IncidentID int64 // 0 = none
 }
 
-// Origin says where an AI or workflow proposal came from and whom it was working for.
+// Origin says where an AI or workflow proposal came from and whom it was working for. Author
+// identifies the workflow version's author; only ProposeFromWorkflow stores it.
 type Origin struct {
 	Kind         string // OriginConversation, OriginInvestigation or OriginWorkflow
 	ID           int64  // the conversation, investigation report or workflow run
 	OnBehalfOf   string // username, "" = nobody
 	OnBehalfOfID int64  // 0 = unknown
+	Author       string // username, "" = unknown
+	AuthorID     int64  // 0 = unknown
 }
 
 // requester is who a request is filed for.
@@ -149,7 +153,8 @@ func (m *Module) ProposeFromAI(ctx context.Context, p Proposal, o Origin) (req R
 }
 
 // ProposeFromWorkflow files a candidate for approval on behalf of the run's requester.
-// An identical pending request is returned instead of creating another one.
+// An identical pending request is reused only for the same requester and version author. Neither
+// person may decide it; authors do not gain permission to cancel it.
 func (m *Module) ProposeFromWorkflow(ctx context.Context, p Proposal, o Origin) (Request, bool, error) {
 	if o.Kind != OriginWorkflow {
 		return Request{}, false, fmt.Errorf("unknown workflow proposal origin %q", o.Kind)
@@ -178,7 +183,7 @@ func (m *Module) Catalog() []actioncatalog.Action { return actioncatalog.List() 
 
 // propose validates p and files it as a pending request. source is "ai", "workflow", or "" to choose between
 // "manual" and "incident". With an automated origin, an identical pending request is returned
-// instead of filing another (existing = true).
+// instead of filing another (existing = true). Workflow reuse also preserves the requester and author.
 func (m *Module) propose(ctx context.Context, p Proposal, who requester, source string, origin *Origin) (Request, bool, error) {
 	action, steps, err := stepsFor(p.Action, p.Params)
 	if err != nil {
@@ -236,6 +241,13 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 			id := origin.ID
 			n.originID = &id
 		}
+		if source == "workflow" {
+			n.originAuthor = origin.Author
+			if origin.AuthorID != 0 {
+				id := origin.AuthorID
+				n.originAuthorID = &id
+			}
+		}
 	}
 	var req Request
 	var existing bool
@@ -247,7 +259,7 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 				return fmt.Errorf("lock proposals: %w", err)
 			}
 			var err error
-			if req, existing, err = findPending(ctx, tx, device.ID, action.ID, params); err != nil || existing {
+			if req, existing, err = findPending(ctx, tx, n); err != nil || existing {
 				return err
 			}
 		}
@@ -262,7 +274,13 @@ func (m *Module) propose(ctx context.Context, p Proposal, who requester, source 
 				detail["origin_id"] = *req.OriginID
 			}
 		}
-		return auth.AuditDetailIn(ctx, tx, who.name, "action.request", target(req.ID), detail)
+		actor := who.name
+		if source == "workflow" {
+			actor = actorWorkflow
+			detail["requested_by"] = req.RequestedBy
+			detail["origin_author"] = req.OriginAuthor
+		}
+		return auth.AuditDetailIn(ctx, tx, actor, "action.request", target(req.ID), detail)
 	})
 	return req, existing, err
 }
@@ -309,11 +327,12 @@ func auditDetail(r Request, extra map[string]any) map[string]any {
 	return detail
 }
 
-// isOwn reports whether the request was filed by or for user: by id when it has one, by username
-// in any case. Either match counts, so neither a renamed account nor a missing id lets a person
-// approve their own request.
+// isOwn reports whether user is the requester or the workflow version's author. Either an id
+// match or a username match bars a decision, including after an account is renamed.
 func isOwn(r Request, user auth.User) bool {
-	return (r.RequestedByID != nil && *r.RequestedByID == user.ID) || r.RequestedBy == user.Username
+	return (r.RequestedByID != nil && *r.RequestedByID == user.ID) || r.RequestedBy == user.Username ||
+		(user.ID != 0 && r.OriginAuthorID != nil && *r.OriginAuthorID == user.ID) ||
+		(r.OriginAuthor != "" && r.OriginAuthor == user.Username)
 }
 
 // decide approves or rejects a pending request for user. Approving queues its execution in the
@@ -387,7 +406,8 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 // mayCancel reports whether user may withdraw the request: its requester, the person who approved
 // it, or an admin.
 func mayCancel(r Request, user auth.User) bool {
-	return isOwn(r, user) || (r.DecidedBy != "" && r.DecidedBy == user.Username) || user.Can("admin")
+	return (r.RequestedByID != nil && *r.RequestedByID == user.ID) || r.RequestedBy == user.Username ||
+		(r.DecidedBy != "" && r.DecidedBy == user.Username) || user.Can("admin")
 }
 
 // cancel withdraws a request that has not started: pending, or approved and not yet claimed by the
@@ -459,6 +479,29 @@ func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) 
 	for _, r := range ended {
 		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID),
 			auditDetail(r, map[string]any{"reason": "requester_disabled", "requested_by": username})); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// WithdrawByOrigin cancels pending requests filed by this origin inside the transaction that
+// ends its work. Approved requests retain the decision made by a second person.
+func WithdrawByOrigin(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error {
+	rows, err := tx.Query(ctx, `UPDATE action_requests SET status = 'cancelled', decided_by = $3,
+		decided_at = now(), error_code = $4 WHERE status = 'pending' AND origin_kind = $1 AND origin_id = $2
+		RETURNING `+endedColumns, originKind, originID, actor, reason)
+	if err != nil {
+		return fmt.Errorf("withdraw origin action requests: %w", err)
+	}
+	ended, err := collectEnded(rows)
+	if err != nil {
+		return fmt.Errorf("withdraw origin action requests: %w", err)
+	}
+	for _, r := range ended {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(r.ID), auditDetail(r, map[string]any{
+			"reason": reason, "requested_by": r.RequestedBy, "origin_kind": originKind, "origin_id": originID,
+		})); err != nil {
 			return err
 		}
 	}

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -27,7 +26,7 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// listWorkflows returns every workflow, built-in examples first then by name, each with the
+// listWorkflows returns every workflow by name, each with the
 // trigger and step count of its current version and its latest run.
 func listWorkflows(ctx context.Context, db querier) ([]Workflow, error) {
 	items, err := readWorkflows(ctx, db, "", nil)
@@ -84,8 +83,8 @@ func listVersions(ctx context.Context, db querier, workflowID int64) ([]Version,
 func getVersion(ctx context.Context, db querier, workflowID int64, version int) (Version, error) {
 	var v Version
 	var raw []byte
-	err := db.QueryRow(ctx, `SELECT version, created_by, created_at, definition FROM workflow_versions WHERE workflow_id = $1 AND version = $2`,
-		workflowID, version).Scan(&v.Version, &v.CreatedBy, &v.CreatedAt, &raw)
+	err := db.QueryRow(ctx, `SELECT version, created_by, created_by_id, created_at, definition FROM workflow_versions WHERE workflow_id = $1 AND version = $2`,
+		workflowID, version).Scan(&v.Version, &v.CreatedBy, &v.createdByID, &v.CreatedAt, &raw)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, errVersionNotFound
 	}
@@ -183,14 +182,14 @@ func claimRun(ctx context.Context, db querier, runID int64) (ok bool, err error)
 		if !ok {
 			return nil
 		}
-		return nil
+		return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.start", runTarget(runID), nil)
 	})
 	return ok && err == nil, err
 }
 
 // saveStep writes what became of a step: status, output (and whether it was cut), reason, wait and
 // deadline; started_at is set when it leaves pending and finished_at when the status is final.
-// input is written only when not nil.
+// input is written only when not nil, through the same size cap as output.
 func saveStep(ctx context.Context, db querier, runID int64, stepID string, o outcome, input any, deadlineSeconds int) error {
 	output, truncated, err := encodeOutput(o.output)
 	if err != nil {
@@ -198,7 +197,7 @@ func saveStep(ctx context.Context, db querier, runID int64, stepID string, o out
 	}
 	var rawInput, rawWait []byte
 	if input != nil {
-		if rawInput, err = json.Marshal(input); err != nil {
+		if rawInput, _, err = encodeOutput(input); err != nil {
 			return fmt.Errorf("encode workflow input: %w", err)
 		}
 	}
@@ -212,22 +211,25 @@ func saveStep(ctx context.Context, db querier, runID int64, stepID string, o out
 		params = map[string]any{}
 	}
 	return inTransaction(ctx, db, func(tx pgx.Tx) error {
+		if err := lockRunning(ctx, tx, runID, true); err != nil {
+			return err
+		}
 		tag, err := tx.Exec(ctx, `UPDATE workflow_run_steps s SET status = $3,
 			input = CASE WHEN $4::jsonb IS NULL THEN input ELSE $4 END,
 			output = $5, output_truncated = $6, reason_code = $7, reason_params = $8, wait = $9,
 			deadline_at = CASE WHEN $10::int > 0 THEN COALESCE(deadline_at, now() + make_interval(secs => $10)) ELSE deadline_at END,
 			started_at = CASE WHEN $3 = 'pending' THEN started_at ELSE COALESCE(started_at, now()) END,
 			finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END
-			WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')
-			AND EXISTS (SELECT 1 FROM workflow_runs r WHERE r.id = s.run_id AND r.status IN ('running', 'waiting'))`,
-			runID, stepID, o.status, rawInput, output, truncated, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status))
+			WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')`,
+			runID, stepID, o.status, rawInput, output, truncated || o.truncated, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status))
 		if err != nil {
 			return fmt.Errorf("save workflow step: %w", err)
 		}
 		if tag.RowsAffected() == 0 {
 			return errRunNotFound
 		}
-		return nil
+		return auth.AuditDetailIn(ctx, tx, workflowUser.Username, "workflow.step", runTarget(runID),
+			map[string]any{"step": stepID, "status": o.status, "reason_code": o.reasonCode})
 	})
 }
 
@@ -251,7 +253,7 @@ func finishRun(ctx context.Context, db querier, runID int64, status, reasonCode 
 	})
 }
 
-const workflowSelect = `SELECT w.id, w.name, w.description, w.builtin_key <> '', w.enabled, w.enabled_by,
+const workflowSelect = `SELECT w.id, w.name, w.description, w.enabled, w.enabled_by,
 	w.enabled_by_id, w.version, w.next_run_at, w.created_by, w.updated_by, w.created_at, w.updated_at,
 	v.definition, last.id, last.status, last.created_at FROM workflows w
 	JOIN workflow_versions v ON v.workflow_id = w.id AND v.version = w.version
@@ -263,7 +265,7 @@ func scanWorkflow(row pgx.Row) (Workflow, error) {
 	var lastID *int64
 	var lastStatus *string
 	var lastAt *time.Time
-	if err := row.Scan(&w.ID, &w.Name, &w.Description, &w.Builtin, &w.Enabled, &w.EnabledBy, &w.enabledByID,
+	if err := row.Scan(&w.ID, &w.Name, &w.Description, &w.Enabled, &w.EnabledBy, &w.enabledByID,
 		&w.Version, &w.NextRunAt, &w.CreatedBy, &w.UpdatedBy, &w.CreatedAt, &w.UpdatedAt,
 		&raw, &lastID, &lastStatus, &lastAt); err != nil {
 		return w, err
@@ -280,7 +282,7 @@ func scanWorkflow(row pgx.Row) (Workflow, error) {
 }
 
 func readWorkflows(ctx context.Context, db querier, where string, args []any) ([]Workflow, error) {
-	rows, err := db.Query(ctx, workflowSelect+where+` ORDER BY (w.builtin_key <> '') DESC, w.name, w.id`, args...)
+	rows, err := db.Query(ctx, workflowSelect+where+` ORDER BY w.name, w.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list workflows: %w", err)
 	}
@@ -306,12 +308,12 @@ func workflowExists(ctx context.Context, db querier, id int64) error {
 }
 
 const runColumns = `r.id, r.workflow_id, w.name, r.version, r.trigger_kind, r.trigger, r.status,
-	r.reason_code, r.reason_params, r.triggered_by, r.created_at, r.started_at, r.finished_at, r.on_behalf_of, r.on_behalf_of_id`
+	r.reason_code, r.reason_params, r.triggered_by, r.created_at, r.started_at, r.finished_at, r.on_behalf_of, r.on_behalf_of_id, r.author, r.author_id`
 
 func scanRun(row pgx.Row) (Run, error) {
 	var r Run
 	err := row.Scan(&r.ID, &r.WorkflowID, &r.WorkflowName, &r.Version, &r.TriggerKind, &r.Trigger, &r.Status,
-		&r.ReasonCode, &r.ReasonParams, &r.TriggeredBy, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.onBehalfOf, &r.onBehalfOfID)
+		&r.ReasonCode, &r.ReasonParams, &r.TriggeredBy, &r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.onBehalfOf, &r.onBehalfOfID, &r.author, &r.authorID)
 	if r.ReasonParams == nil {
 		r.ReasonParams = map[string]any{}
 	}
@@ -337,26 +339,3 @@ func stepEnded(status string) bool {
 
 func runTarget(id int64) string      { return fmt.Sprintf("workflow_run:%d", id) }
 func workflowTarget(id int64) string { return fmt.Sprintf("workflow:%d", id) }
-
-func encodeOutput(value any) ([]byte, bool, error) {
-	if value == nil {
-		return nil, false, nil
-	}
-	raw, err := json.Marshal(value)
-	if err != nil || len(raw) <= maxOutputBytes {
-		return raw, false, err
-	}
-	raw, err = json.Marshal(cutText(string(raw), maxOutputBytes))
-	return raw, true, err
-}
-
-func cutText(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	end := limit
-	for end > 0 && !utf8.RuneStart(s[end]) {
-		end--
-	}
-	return s[:end]
-}

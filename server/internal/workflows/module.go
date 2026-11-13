@@ -43,7 +43,7 @@ type Actions interface {
 // Notifier is the part of notify.Service used by the notify step.
 type Notifier interface {
 	Channels(ctx context.Context) ([]notify.ChannelRef, error)
-	SendTo(ctx context.Context, tx pgx.Tx, channelID int64, title, text string) ([]int64, error)
+	SendTo(ctx context.Context, tx pgx.Tx, out notify.Outgoing) ([]int64, error)
 	Deliveries(ctx context.Context, ids []int64) ([]notify.DeliveryState, error)
 }
 
@@ -60,6 +60,7 @@ type Deps struct {
 	Models    Models
 	Runner    Runner
 	Actions   Actions
+	Withdraw  func(ctx context.Context, tx pgx.Tx, actor, originKind string, originID int64, reason string) error
 	Notifier  Notifier
 	Incidents Incidents
 	PublicURL string // for the link in notifications; may be empty
@@ -74,6 +75,7 @@ const (
 	RunFailed      = "failed"
 	RunInterrupted = "interrupted"
 	RunSkipped     = "skipped"
+	RunCancelled   = "cancelled"
 )
 
 // Step statuses.
@@ -89,21 +91,23 @@ const (
 
 // Reason codes of runs and steps (the console translates "workflows.reason.<code>" with reason_params):
 //
-//	runs:  concurrency_limit, interrupted, step_failed {step}, step_unknown {step}
+//	runs:  concurrency_limit, interrupted, cancelled, step_failed {step}, step_unknown {step}
 //	steps: upstream (skipped: nothing that leads here ran), branch (skipped: the condition went the
-//	       other way), run_ended (skipped: the run was interrupted first), interrupted, timeout,
-//	       unresolved_ref {ref}, bad_input {field}, tool_error {message}, output_unreadable,
+//	       other way), run_ended (skipped: the run ended first), interrupted, timeout,
+//	       unresolved_ref {ref}, truncated_ref {ref}, bad_input {field}, tool_error {message}, output_unreadable,
 //	       no_model, model_error {message}, agent_stopped {reason}, skill_unavailable {skill},
 //	       no_channel, delivery_failed, delivery_unknown,
-//	       proposal_refused {code, message}, rejected, expired, cancelled, approval_timeout,
+//	       proposal_refused {code, param?, reason?}, rejected, expired, cancelled, approval_timeout,
 //	       action_failed, action_unknown, internal
+//
+// tool_error.message and model_error.message are data supplied by the tool or model provider,
+// not server prose. Other reason parameters carry codes or identify fields, references and steps.
 
 // Workflow is a workflow as the console lists it.
 type Workflow struct {
 	ID          int64      `json:"id"`
 	Name        string     `json:"name"`
 	Description string     `json:"description"`
-	Builtin     bool       `json:"builtin"`
 	Enabled     bool       `json:"enabled"`
 	EnabledBy   string     `json:"enabled_by"`
 	Version     int        `json:"version"`
@@ -130,10 +134,11 @@ type RunBrief struct {
 
 // Version is one saved version, without its definition in lists.
 type Version struct {
-	Version    int         `json:"version"`
-	CreatedBy  string      `json:"created_by"`
-	CreatedAt  time.Time   `json:"created_at"`
-	Definition *Definition `json:"definition,omitempty"`
+	Version     int         `json:"version"`
+	CreatedBy   string      `json:"created_by"`
+	CreatedAt   time.Time   `json:"created_at"`
+	Definition  *Definition `json:"definition,omitempty"`
+	createdByID *int64
 }
 
 // Run is one run. Trigger is what started it (see triggerPayload).
@@ -157,6 +162,8 @@ type Run struct {
 
 	onBehalfOf   string
 	onBehalfOfID *int64
+	author       string
+	authorID     *int64
 }
 
 // RunStep is the record of one step of a run: what it was given and what it produced.
@@ -165,7 +172,7 @@ type RunStep struct {
 	Type            string          `json:"type"`
 	Name            string          `json:"name"`
 	Status          string          `json:"status"`
-	Input           json.RawMessage `json:"input"`  // null until the step starts
+	Input           json.RawMessage `json:"input"`  // null until the step starts; capped like output
 	Output          json.RawMessage `json:"output"` // null until it produces something
 	OutputTruncated bool            `json:"output_truncated"`
 	ReasonCode      string          `json:"reason_code"`
@@ -203,11 +210,15 @@ type Module struct {
 	booted time.Time
 
 	// Runs are driven under ctx, outside the job that started them; Stop cancels it and waits.
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
-	slots  chan struct{} // one token per run being driven, at most maxDriving
-	mu     sync.Mutex    // serializes admission with Stop and WaitGroup.Wait
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	slots   chan struct{}                // one token per run being driven, at most maxDriving
+	mu      sync.Mutex                   // serializes admission with Stop and WaitGroup.Wait
+	drivers map[int64]context.CancelFunc // protected by mu; one context per driven run
+	// Proposals open their own transactions. Do not hold a pool connection while waiting for
+	// one; this lock serializes filing with cancellation, deletion and interruption instead.
+	proposalMu sync.RWMutex
 }
 
 // New registers the jobs (advance, tick) and the periodic tick, and hooks incident changes, so it
@@ -218,7 +229,7 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, deps Deps, log *slog.Logger) *Mo
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	m := &Module{pool: pool, queue: queue, deps: deps, log: log, booted: time.Now(),
-		ctx: ctx, cancel: cancel, slots: make(chan struct{}, maxDriving)}
+		ctx: ctx, cancel: cancel, slots: make(chan struct{}, maxDriving), drivers: map[int64]context.CancelFunc{}}
 	jobs.AddWorker[advanceArgs](queue, advanceWorker{m: m})
 	jobs.AddWorker[tickArgs](queue, tickWorker{m: m})
 	queue.AddPeriodic(tickInterval, tickArgs{})
@@ -228,7 +239,7 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, deps Deps, log *slog.Logger) *Mo
 	return m
 }
 
-// Stop ends the runs being driven: each is recorded as interrupted (interruptRun).
+// Stop ends the runs being driven: each still running is recorded as interrupted (interruptRun).
 func (m *Module) Stop(ctx context.Context) {
 	m.mu.Lock()
 	m.cancel()
@@ -241,6 +252,15 @@ func (m *Module) Stop(ctx context.Context) {
 	select {
 	case <-done:
 	case <-ctx.Done():
+	}
+}
+
+// cancelDriver is called only after a run cancellation or workflow deletion commits.
+func (m *Module) cancelDriver(runID int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if cancel := m.drivers[runID]; cancel != nil {
+		cancel()
 	}
 }
 

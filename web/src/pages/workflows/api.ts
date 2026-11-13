@@ -68,14 +68,13 @@ export interface Definition {
   dedupe_minutes?: number;
 }
 
-export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'interrupted' | 'skipped';
+export type RunStatus = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'interrupted' | 'skipped' | 'cancelled';
 export type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped' | 'waiting_approval' | 'unknown';
 
 export interface Workflow {
   id: number;
   name: string;
   description: string;
-  builtin: boolean;
   enabled: boolean;
   enabled_by: string;
   version: number;
@@ -143,7 +142,16 @@ export interface Issue { step: string; field?: string; code: string }
 
 export interface Version { version: number; created_by: string; created_at: string; definition?: Definition }
 
-export interface WorkflowInput { name: string; description: string; definition: Definition }
+export interface WorkflowInput {
+  name: string;
+  description: string;
+  definition: Definition;
+  /** Saving a changed definition of an enabled workflow: keep it enabled (on the saver's name) or turn the trigger off. */
+  keep_enabled?: boolean;
+}
+
+/** A built-in example to start a new workflow from, in the interface language. */
+export interface Template { key: string; name: string; description: string; definition: Definition }
 
 /** The run has not ended: poll it. */
 export const runActive = (status: RunStatus | undefined) => status === 'queued' || status === 'running' || status === 'waiting';
@@ -165,6 +173,26 @@ export function useWorkflow(id: number | null) {
     queryFn: () => api<Workflow>(`/workflows/${id}`),
     enabled: id !== null,
     retry: false,
+  });
+}
+
+/** The examples a new workflow can start from, in the language the console is showing. */
+export function useTemplates(lang: string) {
+  return useQuery({
+    queryKey: ['workflows', 'templates', lang],
+    queryFn: () => api<{ items: Template[]; total: number }>(`/workflows/templates?lang=${encodeURIComponent(lang)}`),
+    staleTime: Infinity,
+  });
+}
+
+/** A run found by its id alone (without steps), for following a link from elsewhere (an approval). */
+export function useWorkflowRun(runID: number | null) {
+  return useQuery({
+    queryKey: ['workflows', 'run-ref', runID],
+    queryFn: () => api<Run>(`/workflow-runs/${runID}`),
+    enabled: runID !== null,
+    retry: false,
+    staleTime: 60_000,
   });
 }
 
@@ -219,15 +247,19 @@ function useWorkflowMutation<Input, Output>(request: (input: Input) => Promise<O
 export const useCreateWorkflow = () => useWorkflowMutation((input: WorkflowInput) => api<Workflow>('/workflows', { method: 'POST', body: input }));
 export const useSaveWorkflow = (id: number | null) => useWorkflowMutation((input: WorkflowInput) => api<Workflow>(`/workflows/${id}`, { method: 'PUT', body: input }));
 export const useDeleteWorkflow = () => useWorkflowMutation((id: number) => api<void>(`/workflows/${id}`, { method: 'DELETE' }));
+export const useCancelRun = (id: number) => useWorkflowMutation((runID: number) => api<Run>(`/workflows/${id}/runs/${runID}/cancel`, { method: 'POST', body: {} }));
 export const useStartRun = (id: number | null) =>
   useWorkflowMutation((input: { inputs: Record<string, string>; incident_id?: number }) => api<Run>(`/workflows/${id}/runs`, { method: 'POST', body: input }));
 
-/** Turns a trigger on or off. The switch moves at once; a failure puts it back. */
+/**
+ * Turns a trigger on or off. Turning it on names the version that was shown to the person, so a
+ * newer save cannot slip in unseen (409 version_conflict). The switch moves at once; a failure puts it back.
+ */
 export function useSetEnabled() {
   const client = useQueryClient();
   type List = { items: Workflow[]; total: number };
   return useMutation({
-    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => api<Workflow>(`/workflows/${id}/enabled`, { method: 'POST', body: { enabled } }),
+    mutationFn: ({ id, enabled, version }: { id: number; enabled: boolean; version: number }) => api<Workflow>(`/workflows/${id}/enabled`, { method: 'POST', body: { enabled, version } }),
     onMutate: async ({ id, enabled }) => {
       await client.cancelQueries({ queryKey: listKey });
       const before = client.getQueryData<List>(listKey);

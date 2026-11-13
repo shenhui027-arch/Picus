@@ -3,7 +3,8 @@
 // condition, asks the agent for an analysis (a candidate, never a conclusion), sends a notification,
 // waits, or files an action request and waits for the people who approve it. There is no script
 // step, no free HTTP request and no loop; a workflow cannot change a managed host except through
-// the approval gate of package actions.
+// the approval gate of package actions. This engine supports a single process only: concurrency
+// slots, run cancellation functions and drivers live in memory.
 package workflows
 
 import (
@@ -136,7 +137,7 @@ type AIConfig struct {
 	Skill  string `json:"skill,omitempty"`
 }
 
-// NotifyConfig sends Title and Text to one channel; ChannelID 0 means every enabled channel.
+// NotifyConfig sends Title and Text to one known channel; ChannelID must be positive.
 type NotifyConfig struct {
 	ChannelID int64  `json:"channel_id"`
 	Title     string `json:"title"`
@@ -181,10 +182,10 @@ type Catalog struct {
 // Checked: the trigger (type, events, severities, interval range, input names); 1..maxSteps steps
 // with unique valid ids, known types, a config that decodes strictly into the struct of its type
 // with its required fields (query: tool known; condition: left and a known op, right unless the op
-// is unary; ai: prompt; notify: title, text, channel 0 or known; propose: action in
+// is unary; ai: prompt; notify: title, text, positive known channel; propose: action in
 // actioncatalog, every params value non-empty and named by the action (references are allowed, so
 // values are not range-checked here), device_id a positive number or a single reference, reason;
-// wait: seconds in range); timeout_seconds 0 or 1..maxWaitSeconds; edges between existing nodes,
+// wait: seconds in range); timeout_seconds 0 or 1..maxWaitSeconds (ai at most 900); edges between existing nodes,
 // none into the trigger, no duplicates, no self edge; branch "true"/"false" exactly on edges that
 // leave a condition; no cycle; every step reachable from the trigger; every reference well formed
 // (parseRefs) and, when it names a step, naming one that is an ancestor of the step holding it;
@@ -253,7 +254,7 @@ func Validate(def Definition, cat Catalog) []Issue {
 			add(s.ID, "id", "duplicate_id")
 		}
 		byID[s.ID] = s
-		if s.TimeoutSeconds < 0 || s.TimeoutSeconds > maxWaitSeconds {
+		if s.TimeoutSeconds < 0 || s.TimeoutSeconds > maxWaitSeconds || (s.Type == StepAI && s.TimeoutSeconds > 900) {
 			add(s.ID, "timeout_seconds", "bad_timeout")
 		}
 		var cfg any
@@ -302,7 +303,9 @@ func Validate(def Definition, cat Catalog) []Issue {
 		case *NotifyConfig:
 			required("title", c.Title)
 			required("text", c.Text)
-			if c.ChannelID != 0 && !cat.Channels[c.ChannelID] {
+			if c.ChannelID == 0 {
+				add(s.ID, "channel_id", "required")
+			} else if c.ChannelID < 0 || !cat.Channels[c.ChannelID] {
 				add(s.ID, "channel_id", "unknown_channel")
 			}
 		case *ProposeConfig:

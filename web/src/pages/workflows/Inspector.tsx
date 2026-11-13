@@ -1,4 +1,5 @@
-import { ChevronRight, Trash2, X } from 'lucide-react';
+import { ArrowUpRight, ChevronRight, Trash2, X } from 'lucide-react';
+import { Link } from 'react-router';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Badge, IconButton, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Textarea, TagInput, ToggleChips } from '../../ui';
@@ -10,7 +11,7 @@ import { Expand } from '../mcp/parts';
 import { useSkills } from '../skills/api';
 import type { Catalog, ConditionOp, Issue, Schema, Step, StepOf, Trigger, TriggerType } from './api';
 import { RefInput, Row, Section, type Control } from './fields';
-import { defaultTimeout, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
+import { defaultTimeout, timeoutMax, events, inputName, issueFor, limits, ops, severities, unary, type WfNode } from './model';
 import { triggerIcons, TypeMark, typeText, useIssueText, useSeconds } from './parts';
 
 type Errors = (field: string) => string | undefined;
@@ -215,11 +216,16 @@ function NotifyForm({ step, catalog, onChange, error, disabled }: { step: StepOf
   return (
     <>
       <Row label={t('notify.channel')} error={error('channel_id')}>
-        {control => (
-          <Select value={String(step.config.channel_id)} disabled={disabled} onValueChange={id => set({ channel_id: Number(id) })}>
-            <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+        {control => catalog && catalog.channels.length === 0 ? (
+          // Nothing to send to yet: the way to set one up, instead of an empty list.
+          <p className="m-0 flex flex-wrap items-center gap-x-2 rounded-lg border border-dashed border-line-strong px-2.5 py-1.5 text-[13px] text-muted">
+            {t('notify.noChannels')}
+            <Link to="/settings/channels" className="motion-fast inline-flex items-center gap-0.5 text-accent-fg transition-colors hover:text-accent-text">{t('notify.setUp')}<ArrowUpRight size={13} aria-hidden /></Link>
+          </p>
+        ) : (
+          <Select value={step.config.channel_id ? String(step.config.channel_id) : ''} disabled={disabled} onValueChange={id => set({ channel_id: Number(id) })}>
+            <SelectTrigger {...control}><SelectValue placeholder={catalog ? t('notify.pickChannel') : t('loading')} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="0">{t('notify.allChannels')}</SelectItem>
               {catalog?.channels.map(channel => (
                 <SelectItem key={channel.id} value={String(channel.id)}>
                   <span className="inline-flex items-center gap-2">{channel.name}<span className="text-xs text-dim">{channel.kind}</span>{!channel.enabled && <Badge>{t('notify.disabled')}</Badge>}</span>
@@ -552,10 +558,10 @@ export function Inspector({ node, catalog, issues, readOnly, limitsValue, onLimi
           {form}
           {node.type === 'step' && (
             <Section title={t('form.more')}>
-              <Row label={t('form.timeout')} optional error={error('timeout_seconds')}>
+              <Row label={t('form.timeout')} optional error={error('timeout_seconds') && (node.data.step.type === 'ai' ? t('issue.bad_timeout_ai') : error('timeout_seconds'))}>
                 {control => (
                   <Input
-                    {...control} type="number" inputMode="numeric" min={1} max={limits.waitMax} className="w-32 tabular-nums"
+                    {...control} type="number" inputMode="numeric" min={1} max={timeoutMax(node.data.step.type)} className="w-32 tabular-nums"
                     placeholder={String(defaultTimeout(node.data.step))} value={node.data.step.timeout_seconds ?? ''}
                     onChange={event => onStep({ ...node.data.step, timeout_seconds: numberOrUndefined(event.target.value) } as Step)}
                   />

@@ -65,6 +65,7 @@ func run(m *testing.M) int {
 type fakeNotifier struct {
 	mu     sync.Mutex
 	sent   []string // titles
+	outs   []notify.Outgoing
 	status map[int64]string
 	next   int64
 }
@@ -73,11 +74,12 @@ func (f *fakeNotifier) Channels(context.Context) ([]notify.ChannelRef, error) {
 	return []notify.ChannelRef{{ID: 1, Name: "ops", Kind: "webhook", Enabled: true}}, nil
 }
 
-func (f *fakeNotifier) SendTo(_ context.Context, _ pgx.Tx, _ int64, title, _ string) ([]int64, error) {
+func (f *fakeNotifier) SendTo(_ context.Context, _ pgx.Tx, out notify.Outgoing) ([]int64, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.next++
-	f.sent = append(f.sent, title)
+	f.sent = append(f.sent, out.Title)
+	f.outs = append(f.outs, out)
 	if f.status == nil {
 		f.status = map[int64]string{}
 	}
@@ -140,11 +142,34 @@ func (f *fakeActions) set(status string) {
 	f.mu.Unlock()
 }
 
+// withdrawal is one call of Deps.Withdraw.
+type withdrawal struct {
+	actor, kind, reason string
+	id                  int64
+}
+
 type env struct {
 	t        *testing.T
 	m        *Module
 	notifier *fakeNotifier
 	acts     *fakeActions
+	log      *slog.Logger
+
+	mu        sync.Mutex
+	withdrawn []withdrawal
+}
+
+func (e *env) recordWithdraw(_ context.Context, _ pgx.Tx, actor, kind string, id int64, reason string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.withdrawn = append(e.withdrawn, withdrawal{actor: actor, kind: kind, id: id, reason: reason})
+	return nil
+}
+
+func (e *env) withdrawals() []withdrawal {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return append([]withdrawal(nil), e.withdrawn...)
 }
 
 var (
@@ -156,18 +181,30 @@ var (
 // module's own start and tick, so nothing runs behind their back.
 func newEnv(t *testing.T) *env {
 	t.Helper()
+	return newEnvWith(t, nil)
+}
+
+// newEnvWith is newEnv with the chance to replace parts of the dependencies before the module is
+// built. Withdraw records its calls in e.withdrawn.
+func newEnvWith(t *testing.T, mutate func(e *env, d *Deps)) *env {
+	t.Helper()
 	if testPool == nil {
 		t.Skip("PICUS_TEST_DATABASE_URL is not set")
 	}
-	if _, err := testPool.Exec(context.Background(), `TRUNCATE workflows, jobs, audit_log RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := testPool.Exec(context.Background(),
+		`TRUNCATE workflows, jobs, audit_log, action_requests, sessions, users RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	e := &env{t: t, notifier: &fakeNotifier{}, acts: &fakeActions{}}
+	e := &env{t: t, notifier: &fakeNotifier{}, acts: &fakeActions{}, log: log}
 	tool := agent.Tool{Name: "get_stat", MinRole: "viewer", Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 		return agent.ToolResult{Content: `{"n":5}`, Summary: "n is 5"}, nil
 	}}
-	e.m = New(testPool, jobs.New(testPool, log), Deps{Tools: []agent.Tool{tool}, Actions: e.acts, Notifier: e.notifier}, log)
+	deps := Deps{Tools: []agent.Tool{tool}, Actions: e.acts, Notifier: e.notifier, Withdraw: e.recordWithdraw}
+	if mutate != nil {
+		mutate(e, &deps)
+	}
+	e.m = New(testPool, jobs.New(testPool, log), deps, log)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -178,7 +215,7 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) create(def Definition) Workflow {
 	e.t.Helper()
-	w, err := e.m.save(context.Background(), adminUser, 0, "wf", "", def)
+	w, err := e.m.save(context.Background(), adminUser, 0, "wf", "", def, nil)
 	if err != nil {
 		e.t.Fatalf("save: %v", err)
 	}
@@ -372,7 +409,7 @@ func TestMarkInterrupted(t *testing.T) {
 	w := e.create(Definition{
 		Trigger: Trigger{Type: TriggerManual},
 		Steps: []Step{
-			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{Title: "t", Text: "x"})},
+			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "x"})},
 			{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "get_stat"})},
 		},
 		Edges: []Edge{{From: TriggerNode, To: "n"}, {From: "n", To: "q"}},
@@ -472,22 +509,22 @@ func TestOperatorCannotSaveEnabledWorkflow(t *testing.T) {
 	w := e.create(def)
 
 	// An operator may save it while it is off, but may not turn it on.
-	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def); err != nil {
+	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def, nil); err != nil {
 		t.Fatalf("operator saving a disabled workflow: %v", err)
 	}
 	var refusal *requestError
-	if _, err := e.m.setEnabled(ctx, operatorUser, w.ID, true); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
+	if _, err := e.m.setEnabled(ctx, operatorUser, w.ID, true, w.Version); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
 		t.Fatalf("operator enabling: %v", err)
 	}
-	if _, err := e.m.setEnabled(ctx, adminUser, w.ID, true); err != nil {
+	if _, err := e.m.setEnabled(ctx, adminUser, w.ID, true, w.Version); err != nil {
 		t.Fatal(err)
 	}
 
 	// Once enabled, only an admin may save it.
-	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
+	if _, err := e.m.save(ctx, operatorUser, w.ID, "wf", "", def, nil); !errors.As(err, &refusal) || refusal.code != "enabled_needs_admin" {
 		t.Fatalf("operator saving an enabled workflow: %v", err)
 	}
-	if _, err := e.m.save(ctx, adminUser, w.ID, "wf", "", def); err != nil {
+	if _, err := e.m.save(ctx, adminUser, w.ID, "wf", "", def, nil); err != nil {
 		t.Fatalf("admin saving an enabled workflow: %v", err)
 	}
 }

@@ -21,13 +21,19 @@ import (
 //	run      — id
 //	workflow — id, name
 //
-// A string that is exactly one reference takes the referenced value with its type (a number stays
-// a number). Inside a longer string each reference is replaced by the value as text: strings as
-// they are, numbers and booleans in their JSON form, lists and objects as compact JSON.
+// By default, a string that is exactly one reference takes the referenced value with its type (a
+// number stays a number). Inside a longer string each reference becomes text: strings as they
+// are, numbers and booleans in their JSON form, lists and objects as compact JSON. Notify title
+// and text always render references as neutralized text; AI prompts wrap them as data instead.
 
 // errUnresolved is returned (wrapped, with the path) when a reference names something that is not
 // there: missing data is reported, never replaced by an empty string.
 var errUnresolved = errors.New("reference cannot be resolved")
+
+var (
+	errTooLarge     = errors.New("expanded field is too large")
+	errTruncatedRef = errors.New("reference is missing from truncated output")
+)
 
 // ref is one reference found in a string.
 type ref struct {
@@ -63,16 +69,27 @@ func parseRefs(s string) (refs []ref, ok bool) {
 	}
 }
 
-// scope is the data references read from: the roots above as decoded JSON (map[string]any).
-type scope map[string]any
+// scope holds decoded roots and the step ids whose stored output lost data during shrinking.
+type scope struct {
+	roots     map[string]any
+	truncated map[string]bool
+}
 
-// resolveString fills in the references of s.
-func resolveString(s string, sc scope) (any, error) {
+// resolveOption transforms only referenced values, leaving the author's literal text intact.
+// A nil option preserves the type of a whole-value reference.
+type resolveOption func(path, text string, budget int) (string, error)
+
+// resolveString fills references within a byte budget, checking before every write. Whole-value
+// references retain their type without an option; non-scalar values are checked by marshalled size.
+func resolveString(s string, sc scope, budget int, option resolveOption) (any, error) {
 	refs, ok := parseRefs(s)
 	if !ok {
 		return nil, fmt.Errorf("%w: malformed reference", errUnresolved)
 	}
 	if len(refs) == 0 {
+		if len(s) > budget {
+			return nil, errTooLarge
+		}
 		return s, nil
 	}
 	var out strings.Builder
@@ -80,33 +97,49 @@ func resolveString(s string, sc scope) (any, error) {
 	for _, r := range refs {
 		start := strings.Index(remaining, "{{")
 		end := start + 2 + strings.Index(remaining[start+2:], "}}") + 2
+		if err := writePiece(&out, remaining[:start], budget); err != nil {
+			return nil, err
+		}
 		value, err := lookup(sc, r.Path)
 		if err != nil {
 			return nil, err
 		}
-		if start == 0 && end == len(s) && remaining == s && len(refs) == 1 {
+		text := valueText(value)
+		if option == nil && start == 0 && end == len(s) && remaining == s && len(refs) == 1 {
+			if len(text) > budget {
+				return nil, errTooLarge
+			}
 			return value, nil
 		}
-		out.WriteString(remaining[:start])
-		out.WriteString(valueText(value))
+		if option != nil {
+			text, err = option(strings.Join(r.Path, "."), text, budget-out.Len())
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := writePiece(&out, text, budget); err != nil {
+			return nil, err
+		}
 		remaining = remaining[end:]
 	}
-	out.WriteString(remaining)
+	if err := writePiece(&out, remaining, budget); err != nil {
+		return nil, err
+	}
 	return out.String(), nil
 }
 
 // resolveValue fills in the references in every string of a decoded JSON value (maps, lists and
-// strings, at any depth) and returns the new value.
-func resolveValue(v any, sc scope) (any, error) {
+// strings, at any depth). The budget is per string field, and errors carry the nested field path.
+func resolveValue(v any, sc scope, budget int, option resolveOption) (any, error) {
 	switch value := v.(type) {
 	case string:
-		return resolveString(value, sc)
+		return resolveString(value, sc, budget, option)
 	case map[string]any:
 		out := make(map[string]any, len(value))
-		for key, child := range value {
-			resolved, err := resolveValue(child, sc)
+		for _, key := range sortedNames(value) {
+			resolved, err := resolveValue(value[key], sc, budget, option)
 			if err != nil {
-				return nil, err
+				return nil, &fieldError{field: key, err: err}
 			}
 			out[key] = resolved
 		}
@@ -114,9 +147,9 @@ func resolveValue(v any, sc scope) (any, error) {
 	case []any:
 		out := make([]any, len(value))
 		for i, child := range value {
-			resolved, err := resolveValue(child, sc)
+			resolved, err := resolveValue(child, sc, budget, option)
 			if err != nil {
-				return nil, err
+				return nil, &fieldError{field: strconv.Itoa(i), err: err}
 			}
 			out[i] = resolved
 		}
@@ -128,23 +161,27 @@ func resolveValue(v any, sc scope) (any, error) {
 
 // lookup walks path through sc.
 func lookup(sc scope, path []string) (any, error) {
-	var current any = map[string]any(sc)
+	missing := func() error {
+		truncated := len(path) >= 3 && path[0] == "steps" && path[2] == "output" && sc.truncated[path[1]]
+		return &unresolvedReference{path: strings.Join(path, "."), truncated: truncated}
+	}
+	var current any = sc.roots
 	for _, part := range path {
 		switch value := current.(type) {
 		case map[string]any:
 			child, exists := value[part]
 			if !exists {
-				return nil, &unresolvedReference{path: strings.Join(path, ".")}
+				return nil, missing()
 			}
 			current = child
 		case []any:
 			index, err := strconv.Atoi(part)
 			if err != nil || index < 0 || index >= len(value) {
-				return nil, &unresolvedReference{path: strings.Join(path, ".")}
+				return nil, missing()
 			}
 			current = value[index]
 		default:
-			return nil, &unresolvedReference{path: strings.Join(path, ".")}
+			return nil, missing()
 		}
 	}
 	return current, nil
@@ -152,10 +189,72 @@ func lookup(sc scope, path []string) (any, error) {
 
 var pathSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-type unresolvedReference struct{ path string }
+type unresolvedReference struct {
+	path      string
+	truncated bool
+}
 
 func (e *unresolvedReference) Error() string { return "reference cannot be resolved: " + e.path }
-func (e *unresolvedReference) Unwrap() error { return errUnresolved }
+func (e *unresolvedReference) Unwrap() error {
+	if e.truncated {
+		return errTruncatedRef
+	}
+	return errUnresolved
+}
+
+type fieldError struct {
+	field string
+	err   error
+}
+
+func (e *fieldError) Error() string { return e.field + ": " + e.err.Error() }
+func (e *fieldError) Unwrap() error { return e.err }
+
+func writePiece(out *strings.Builder, piece string, budget int) error {
+	if len(piece) > budget-out.Len() {
+		return errTooLarge
+	}
+	out.WriteString(piece)
+	return nil
+}
+
+var (
+	mentionTags = regexp.MustCompile(`(?is)</?at\b[^>]*>`)
+	dataEnd     = regexp.MustCompile(`(?i)</data\s*>?`)
+)
+
+// notifyReference neutralizes markup from data without touching the literal authored message.
+func notifyReference(_ string, text string, budget int) (string, error) {
+	text = mentionTags.ReplaceAllString(text, "")
+	var out strings.Builder
+	for _, r := range text {
+		piece := string(r)
+		if r == '<' {
+			piece = "＜"
+		} else if r == '>' {
+			piece = "＞"
+		}
+		if err := writePiece(&out, piece, budget); err != nil {
+			return "", err
+		}
+	}
+	return out.String(), nil
+}
+
+// promptReference wraps referenced material as data. Repeat removal so adjoining fragments
+// cannot form a new closing delimiter after an earlier delimiter has been removed.
+func promptReference(path, text string, budget int) (string, error) {
+	for dataEnd.MatchString(text) {
+		text = dataEnd.ReplaceAllString(text, "")
+	}
+	var out strings.Builder
+	for _, piece := range []string{`<data ref="`, path, `">`, text, "</data>"} {
+		if err := writePiece(&out, piece, budget); err != nil {
+			return "", err
+		}
+	}
+	return out.String(), nil
+}
 
 func valueText(v any) string {
 	if s, ok := v.(string); ok {

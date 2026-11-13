@@ -37,26 +37,31 @@ func stepTimeout(step Step) int {
 	return seconds
 }
 
-// A unary condition may ask whether a missing single reference is empty.
+// resolveConfig caps each expanded string and applies reference-only escaping to notification
+// title/text and data wrappers to an AI prompt (with its smaller budget). A unary condition may
+// ask whether a missing single reference is empty, but missing truncated output is always an error.
 func resolveConfig(step Step, value any, sc scope) (any, error) {
-	if step.Type != StepCondition {
-		return resolveValue(value, sc)
-	}
 	cfg, ok := value.(map[string]any)
 	if !ok {
-		return resolveValue(value, sc)
+		return resolveValue(value, sc, maxFieldBytes, nil)
 	}
 	op, _ := cfg["op"].(string)
-	if op != OpEmpty && op != OpNotEmpty {
-		return resolveValue(value, sc)
-	}
+	unary := step.Type == StepCondition && (op == OpEmpty || op == OpNotEmpty)
 	out := make(map[string]any, len(cfg))
-	for key, child := range cfg {
-		resolved, err := resolveValue(child, sc)
+	for _, key := range sortedNames(cfg) {
+		child := cfg[key]
+		budget := maxFieldBytes
+		var option resolveOption
+		if step.Type == StepNotify && (key == "title" || key == "text") {
+			option = notifyReference
+		} else if step.Type == StepAI && key == "prompt" {
+			budget, option = maxPromptBytes, promptReference
+		}
+		resolved, err := resolveValue(child, sc, budget, option)
 		if err != nil {
 			text, isString := child.(string)
-			if key != "left" || !isString || !singleReference(text) || !errors.Is(err, errUnresolved) {
-				return nil, err
+			if !unary || key != "left" || !isString || !singleReference(text) || !errors.Is(err, errUnresolved) {
+				return nil, &fieldError{field: key, err: err}
 			}
 			resolved = nil
 		}

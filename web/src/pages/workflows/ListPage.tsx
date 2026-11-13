@@ -8,9 +8,11 @@ import { useCanOperate } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { useDeleteWorkflow, useSetEnabled, useWorkflows, type Workflow } from './api';
+import { EnableDialog } from './confirm';
 import { RunStatusBadge, triggerIcons, useTriggerSummary } from './parts';
+import { NewWorkflowMenu, TemplateCards } from './templates';
 
-function Row({ workflow, isAdmin, onOpen, onDelete, rowProps }: { workflow: Workflow; isAdmin: boolean; onOpen: () => void; onDelete: () => void; rowProps: { className?: string; onAnimationEnd?: () => void } }) {
+function Row({ workflow, isAdmin, onOpen, onDelete, onEnable, rowProps }: { workflow: Workflow; isAdmin: boolean; onOpen: () => void; onDelete: () => void; onEnable: () => void; rowProps: { className?: string; onAnimationEnd?: () => void } }) {
   const { t } = useTranslation('workflows');
   const timezone = useTimezone();
   const summary = useTriggerSummary();
@@ -22,10 +24,11 @@ function Row({ workflow, isAdmin, onOpen, onDelete, rowProps }: { workflow: Work
   const enable = (
     <Switch
       checked={workflow.enabled} disabled={!isAdmin} aria-label={t('list.enable', { name: workflow.name })} onClick={stop}
-      onCheckedChange={enabled => toggle.mutate({ id: workflow.id, enabled }, {
-        onSuccess: () => toast({ title: t(enabled ? 'list.enabledToast' : 'list.disabledToast', { name: workflow.name }), tone: 'ok' }),
+      // Turning on runs it unattended: that goes through the confirmation that shows what will run. Turning off is immediate.
+      onCheckedChange={enabled => (enabled ? onEnable() : toggle.mutate({ id: workflow.id, enabled, version: workflow.version }, {
+        onSuccess: () => toast({ title: t('list.disabledToast', { name: workflow.name }), tone: 'ok' }),
         onError: error => toast({ title: t('list.toggleFailed'), description: error.message, tone: 'bad' }),
-      })}
+      }))}
     />
   );
   return (
@@ -35,10 +38,7 @@ function Row({ workflow, isAdmin, onOpen, onDelete, rowProps }: { workflow: Work
       data-quiet-focus className={`motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)] ${rowProps.className ?? ""}`}
     >
       <Td className="max-w-[360px]">
-        <span className="flex items-center gap-2">
-          <span className="truncate font-medium text-fg">{workflow.name}</span>
-          {workflow.builtin && <Badge tone="accent">{t('list.builtin')}</Badge>}
-        </span>
+        <span className="block truncate font-medium text-fg">{workflow.name}</span>
         <span className="block truncate text-xs text-dim">{workflow.description || t('list.steps', { count: workflow.step_count })}</span>
       </Td>
       <Td className="max-w-[280px]">
@@ -63,11 +63,7 @@ function Row({ workflow, isAdmin, onOpen, onDelete, rowProps }: { workflow: Work
       </Td>
       <Td className="w-[1%] whitespace-nowrap">
         <span className="flex justify-end" onClick={stop} onKeyDown={stop}>
-          {isAdmin && (
-            workflow.builtin
-              ? <IconButton label={t('list.builtinDelete')} disabled><Trash2 size={15} aria-hidden /></IconButton>
-              : <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" onClick={onDelete}><Trash2 size={15} aria-hidden /></IconButton>
-          )}
+          {isAdmin && <IconButton label={t('list.delete', { name: workflow.name })} tone="danger" onClick={onDelete}><Trash2 size={15} aria-hidden /></IconButton>}
         </span>
       </Td>
     </Tr>
@@ -86,8 +82,7 @@ export function ListPage() {
   const [deleting, setDeleting] = useState<Workflow | null>(null);
   const items = (list.data?.items ?? []).filter(item => !leaving.isHidden(item.id));
 
-  const create = () => navigate('/workflows/new');
-  const createButton = <Button variant="primary" onClick={create}>{t('create')}</Button>;
+  const [enabling, setEnabling] = useState<{ id: number; open: boolean } | null>(null);
   const confirmDelete = () => {
     const target = deleting;
     if (!target) return;
@@ -102,7 +97,7 @@ export function ListPage() {
     <Page>
       <PageHeader
         title={t('title')}
-        actions={canOperate ? createButton : undefined}
+        actions={canOperate ? <NewWorkflowMenu /> : undefined}
       />
       <Panel className="overflow-hidden">
         {list.isPending && <SkeletonRows rows={4} />}
@@ -110,7 +105,10 @@ export function ListPage() {
           <EmptyState tone="bad" title={t('list.failed')} action={<Button size="sm" onClick={() => void list.refetch()}>{t('retry')}</Button>}>{list.error.message}</EmptyState>
         )}
         {list.data && items.length === 0 && (
-          <div className="page-enter"><EmptyState title={t('list.empty')} action={canOperate ? <Button size="sm" onClick={create}>{t('create')}</Button> : undefined} /></div>
+          <div className="page-enter">
+            <EmptyState title={t('list.empty')} />
+            {canOperate && <TemplateCards />}
+          </div>
         )}
         {items.length > 0 && (
           <div className="overflow-x-auto">
@@ -126,6 +124,7 @@ export function ListPage() {
                   <Row
                     key={workflow.id} workflow={workflow} isAdmin={isAdmin} rowProps={leaving.rowProps(workflow.id)}
                     onOpen={() => navigate(`/workflows/${workflow.id}`)} onDelete={() => setDeleting(workflow)}
+                    onEnable={() => setEnabling({ id: workflow.id, open: true })}
                   />
                 ))}
               </TBody>
@@ -133,6 +132,7 @@ export function ListPage() {
           </div>
         )}
       </Panel>
+      {enabling && <EnableDialog workflowID={enabling.id} open={enabling.open} onClose={() => setEnabling({ ...enabling, open: false })} />}
       <ConfirmDialog
         open={!!deleting} onOpenChange={open => { if (!open) setDeleting(null); }}
         title={t('list.deleteTitle', { name: deleting?.name ?? '' })} confirm={t('list.deleteConfirm')} onConfirm={confirmDelete}

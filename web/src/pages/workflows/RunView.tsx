@@ -1,15 +1,16 @@
 import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/react';
-import { ArrowLeft, ArrowUpRight, History, Pencil, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
 import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatClock } from '../../lib/format';
-import { Badge, Button, EmptyState, IconButton, Spinner, Swap, useKept } from '../../ui';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
+import { useCanOperate } from '../actions/parts';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { CopyButton } from '../mcp/parts';
-import { runActive, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep } from './api';
+import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep } from './api';
 import { Canvas } from './Canvas';
 import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
 import { RunStatusBadge, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
@@ -115,7 +116,7 @@ function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep 
             {step?.reason_code && (
               <p className={cx(
                 'ui-reveal m-0 rounded-lg border px-3 py-2 text-[13px] leading-5',
-                step.status === 'failed' ? 'border-bad-line bg-bad-soft text-bad-text' : step.status === 'skipped' ? 'border-line bg-panel-2 text-muted' : 'border-warn/40 bg-warn-soft text-warn',
+                step.status === 'failed' && step.reason_code !== 'cancelled' ? 'border-bad-line bg-bad-soft text-bad-text' : step.reason_code === 'cancelled' || step.status === 'skipped' ? 'border-line bg-panel-2 text-muted' : 'border-warn/40 bg-warn-soft text-warn',
               )}>
                 {reason(step.reason_code, step.reason_params)}
               </p>
@@ -176,7 +177,12 @@ function RunCanvas({ run, definition, notice }: { run: Run; definition: Definiti
   const selected = nodes.filter(node => node.selected);
   const open = selected.length === 1 ? selected[0] : null;
   const kept = useKept(open);
-  const close = () => setNodes(current => current.map(node => (node.selected ? { ...node, selected: false } : node)));
+  const close = () => {
+    const id = open?.id;
+    setNodes(current => current.map(node => (node.selected ? { ...node, selected: false } : node)));
+    // Focus goes back to the card the detail was about.
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
+  };
   return (
     <div className="relative min-h-0 flex-1 overflow-hidden">
       <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
@@ -206,6 +212,9 @@ export function RunPage() {
   const elapsed = useElapsed();
   const timezone = useTimezone();
   const [runsOpen, setRunsOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = useCancelRun(workflowID);
+  const canOperate = useCanOperate();
   const data = run.data;
   const definition = data?.definition ?? version.data?.definition;
 
@@ -234,7 +243,7 @@ export function RunPage() {
         <h1 className="m-0 truncate text-base font-semibold">{r.workflow_name}</h1>
         <span className="text-[13px] tabular-nums text-dim">{t('run.number', { id: r.id })}</span>
         <Swap token={r.status}><RunStatusBadge status={r.status} /></Swap>
-        <Badge>v{r.version}</Badge>
+        <Tooltip content={t('run.openVersion')}><Link to={`/workflows/${workflowID}?version=${r.version}`} className="motion-fast rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-muted transition-colors hover:bg-line-strong hover:text-fg">v{r.version}</Link></Tooltip>
         <span className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
           <TriggerTag run={r} />
           <span className="tabular-nums">{formatClock(r.created_at, timezone, true)}</span>
@@ -246,6 +255,9 @@ export function RunPage() {
           )}
         </span>
         <span className="ml-auto flex items-center gap-2">
+          {canOperate && runActive(r.status) && (
+            <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(true)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
+          )}
           <Button onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
           <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
         </span>
@@ -255,7 +267,8 @@ export function RunPage() {
           <Fragment key={`${r.id}-${r.version}`}>
             <RunCanvas
               run={r} definition={definition}
-              notice={r.reason_code ? (
+              // A cancelled run's reason would only repeat its status.
+              notice={r.reason_code && r.reason_code !== 'cancelled' ? (
                 // Floats over the canvas, so the graph does not jump when a run ends with a reason.
                 <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
                   {reason(r.reason_code, r.reason_params)}
@@ -270,6 +283,15 @@ export function RunPage() {
         <div className="grid flex-1 place-items-center"><Spinner size={18} /></div>
       )}
       <RunsDrawer workflowID={workflowID} open={runsOpen} currentRun={r.id} onClose={() => setRunsOpen(false)} />
+      <ConfirmDialog
+        open={cancelling} onOpenChange={setCancelling} title={t('run.cancelTitle', { id: r.id })} confirm={t('run.cancelConfirm')} pending={cancel.isPending}
+        onConfirm={() => cancel.mutate(r.id, {
+          onSuccess: () => { setCancelling(false); toast({ title: t('run.cancelled', { id: r.id }), tone: 'ok' }); },
+          onError: error => { setCancelling(false); toast({ title: t('run.cancelFailed'), description: error.message, tone: 'bad' }); void run.refetch(); },
+        })}
+      >
+        {t('run.cancelText')}
+      </ConfirmDialog>
     </div>
   );
 }

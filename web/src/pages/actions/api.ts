@@ -50,6 +50,8 @@ export interface ActionRequest {
   /** Where an automatic request came from: a conversation or an automatic investigation (AI), or a workflow run (`origin_id` is the run); '' for a person. */
   origin_kind: '' | 'conversation' | 'investigation' | 'workflow';
   origin_id: number | null;
+  /** For a workflow's request: who wrote the definition that filed it (a username; may be empty). */
+  origin_author?: string;
   status: RequestStatus;
   decided_by: string;
   decided_by_name: string;

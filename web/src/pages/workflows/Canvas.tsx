@@ -4,7 +4,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/base.css';
 import { Maximize, Minus, Plus, X } from 'lucide-react';
-import { createContext, memo, useContext, useEffect, useRef, type DragEvent, type ReactNode } from 'react';
+import { createContext, memo, useContext, useEffect, useMemo, useRef, type DragEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from '../../ui';
 import { motionMs, viewMotion } from '../topology/motion';
@@ -29,7 +29,8 @@ interface CanvasState {
   onDeleteEdge?: (id: string) => void;
 }
 
-const CanvasContext = createContext<CanvasState>({ mode: 'view', catalog: undefined, issues: new Map() });
+const noIssues = new Map<string, number>();
+const CanvasContext = createContext<CanvasState>({ mode: 'view', catalog: undefined, issues: noIssues });
 
 function IssueMark({ count }: { count: number }) {
   const { t } = useTranslation('workflows');
@@ -214,7 +215,8 @@ export function Canvas({ mode, nodes, edges, catalog, issues, runSteps, walked, 
   const flow = useReactFlow<WfNode, WfEdge>();
   const box = useRef<HTMLDivElement>(null);
   const edit = mode === 'edit';
-  const state: CanvasState = { mode, catalog, issues: issues ?? new Map(), runSteps, walked, onDeleteEdge };
+  // One value for as long as its parts hold still, so dragging a card re-renders that card and not every other one.
+  const state = useMemo<CanvasState>(() => ({ mode, catalog, issues: issues ?? noIssues, runSteps, walked, onDeleteEdge }), [mode, catalog, issues, runSteps, walked, onDeleteEdge]);
   const fit = (duration: number) => fitGraph(flow, box.current, panelOpen ? PANEL_COVER : 0, duration);
 
   // The first fit waits until every card has been measured and the canvas has its size.
