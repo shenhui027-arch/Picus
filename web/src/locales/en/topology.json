@@ -263,6 +263,8 @@
     "noRelations": "No relations found yet",
     "deviceDetail": "Device details",
     "serviceMonitor": "Service metrics",
+    "serviceLogs": "Logs",
+    "serviceTraces": "Traces",
     "delete": "Delete node",
     "deleteTitle": "Delete {{name}}?",
     "deleteConfirm": "All its relations are deleted too. A discovered node comes back on the next scan if it is still seen.",

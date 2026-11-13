@@ -263,6 +263,8 @@
     "noRelations": "还没有发现它和别的节点的关系",
     "deviceDetail": "设备详情",
     "serviceMonitor": "服务监控",
+    "serviceLogs": "日志",
+    "serviceTraces": "调用链",
     "delete": "删除节点",
     "deleteTitle": "删除「{{name}}」？",
     "deleteConfirm": "它的全部关系会一起删除。自动发现的节点在下次扫描时如果还能看到，会重新出现。",
