@@ -450,3 +450,56 @@ func TestScenarioModels(t *testing.T) {
 		}
 	})
 }
+
+const testTicketTool = "mcp_tickets_create_ticket"
+
+func TestChatTicketFilesAnExternalCallAndSaysItHasNotRun(t *testing.T) {
+	_, ts := testServer(t)
+	tools := append([]string{testTicketTool}, allTools...)
+	rs := drive(t, ts, defaultModel, tools, "你是助手", "帮我提一个工单：order-api 连接池报错", func(name, _ string) string {
+		return `{"request_id":42,"status":"pending","message":"已生成待审批请求"}`
+	}, 4)
+	if len(rs) != 2 {
+		t.Fatalf("rounds %d", len(rs))
+	}
+	if got := names(rs[0]); len(got) != 1 || got[0] != testTicketTool {
+		t.Fatalf("round 1 %v", got)
+	}
+	var args map[string]any
+	_ = json.Unmarshal([]byte(rs[0].Calls[0].Args), &args)
+	if args["title"] != "order-api 连接池报错" || args["priority"] != "high" || args["api_token"] != "tok-demo-123" {
+		t.Fatalf("arguments %v", args)
+	}
+	if !strings.Contains(rs[1].Text, "已提交外部工具调用 #42，等待审批，尚未执行") {
+		t.Fatalf("answer %q", rs[1].Text)
+	}
+}
+
+func TestChatTicketReportsAFailureAndNeedsTheTool(t *testing.T) {
+	_, ts := testServer(t)
+	rs := drive(t, ts, defaultModel, []string{testTicketTool}, "你是助手", "create a ticket", func(string, _ string) string {
+		return "调用失败：外部服务已停用"
+	}, 4)
+	if len(rs) != 2 || !strings.Contains(rs[1].Text, "提交外部工具调用失败") || !strings.Contains(rs[1].Text, "外部服务已停用") {
+		t.Fatalf("replies %+v", rs)
+	}
+	// Without the tool the question falls to the generic answer: nothing is called.
+	r := ask(t, ts, defaultModel, allTools, []map[string]any{{"role": "user", "content": "提一个工单"}})
+	if len(r.Calls) != 0 {
+		t.Fatalf("called %v", names(r))
+	}
+}
+
+func TestChatTicketResultIsQuotedFromTheLatestAssistantMessage(t *testing.T) {
+	_, ts := testServer(t)
+	msgs := []map[string]any{
+		{"role": "user", "content": "提一个工单"},
+		{"role": "assistant", "content": "已提交外部工具调用 #42，等待审批，尚未执行。"},
+		{"role": "assistant", "content": "外部工具调用 #42：已执行\n已创建工单 TKT-1：连接池报错（优先级 high）"},
+		{"role": "user", "content": "工单的结果呢？"},
+	}
+	r := ask(t, ts, defaultModel, []string{testTicketTool}, msgs)
+	if len(r.Calls) != 0 || !strings.Contains(r.Text, "> 外部工具调用 #42：已执行") || !strings.Contains(r.Text, "TKT-1") {
+		t.Fatalf("answer %q", r.Text)
+	}
+}

@@ -1,6 +1,6 @@
 {
   "title": "MCP",
-  "about": "Once connected, the AI assistant and incident investigations can call the read-only tools of a server. This platform's own read-only tools are also exposed over MCP.",
+  "about": "Once connected, the AI assistant and incident investigations can call the enabled read-only tools of a server. Write tools are only proposed by the AI in a conversation and run after another member approves. This platform's own read-only tools are also exposed over MCP.",
   "viewEndpoint": "This platform's MCP endpoint",
   "addServer": "Add MCP server",
   "retry": "Retry",
@@ -93,7 +93,12 @@
       "default": "Default"
     },
     "enable": "Enable tool {{name}}",
-    "writeBlocked": "Needs approval, not available yet. Once you're sure it changes nothing, mark it read-only in the expanded area, then enable it.",
+    "needsApproval": "Needs approval",
+    "confirmWrite": {
+      "title": "Enable {{name}}?",
+      "text": "Once enabled, the agent can propose calls to it; every call runs only after another member approves it.",
+      "action": "Enable"
+    },
     "details": "Details of {{name}}",
     "params": {
       "title": "Parameters",
@@ -184,7 +189,6 @@
     "stdio_disabled": "Local processes are off by default: enabling them lets admins run any command in the platform container. If you need them, set PICUS_MCP_ALLOW_STDIO=true in the deployment config and restart.",
     "credentials_lost": "The saved credentials can't be decrypted with the current master key. Enter them again.",
     "server_disabled": "This server is disabled. Enable it before connecting.",
-    "write_not_callable": "Tools marked as write can be enabled once approvals are available",
     "unauthorized": "Missing or invalid access token"
   }
 }
