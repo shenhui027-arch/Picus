@@ -3,15 +3,17 @@
 package edge
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/user"
 	"regexp"
-	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -90,7 +92,8 @@ func TestRealShell(t *testing.T) {
 			return nil
 		}
 		tt.send(edgeproto.TypeTermData, "t1", edgeproto.TermData{Data: []byte("echo h''i\n")})
-		readUntil(regexp.MustCompile(`\nhi\r?\n`))
+		// The line typed reads h''i, so only the command's output can match (a prompt may come first).
+		readUntil(regexp.MustCompile(`hi\r?\n`))
 
 		// The shell's environment is the fixed one, and it holds no descriptor of the Edge's
 		// (the test server's sockets live in this process).
@@ -169,45 +172,97 @@ func TestRealShellWindow(t *testing.T) {
 	})
 }
 
-// TestDropInheritableCaps checks that a thread that held ambient capabilities has none after the
-// drop, so a shell forked from it cannot keep them across exec.
-func TestDropInheritableCaps(t *testing.T) {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		runtime.LockOSThread() // never unlocked: this thread's capabilities are changed
-		hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
-		var data [2]unix.CapUserData
-		if err := unix.Capget(&hdr, &data[0]); err != nil {
-			t.Error(err)
-			return
+// capsOf returns the Cap* lines of a /proc/<pid>/status text, by name.
+func capsOf(status string) map[string]uint64 {
+	out := map[string]uint64{}
+	for _, line := range strings.Split(status, "\n") {
+		name, v, ok := strings.Cut(line, ":")
+		if !ok || !strings.HasPrefix(name, "Cap") {
+			continue
 		}
-		if data[0].Permitted&(1<<unix.CAP_CHOWN) == 0 {
-			t.Log("no CAP_CHOWN to raise; checking the drop only")
-		} else {
-			data[0].Inheritable |= 1 << unix.CAP_CHOWN
-			if err := unix.Capset(&hdr, &data[0]); err == nil {
-				_ = unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_RAISE, unix.CAP_CHOWN, 0, 0)
-			}
+		if n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64); err == nil {
+			out[name] = n
 		}
-		if err := dropInheritableCaps(); err != nil {
-			t.Error(err)
-			return
+	}
+	return out
+}
+
+// childCaps runs cat on its own status through runOne, the action executor's path.
+func childCaps(t *testing.T) map[string]uint64 {
+	t.Helper()
+	out := &cappedBuffer{limit: 1 << 16}
+	if code, _ := runOne(context.Background(), []string{"cat", "/proc/self/status"}, out); code != 0 {
+		t.Fatalf("cat exited %d", code)
+	}
+	text, _ := out.result()
+	caps := capsOf(text)
+	if len(caps) < 4 {
+		t.Fatalf("no capability lines in %q", text)
+	}
+	return caps
+}
+
+// TestClearInheritableCaps gives the whole process an ambient capability, shows a program started
+// through runOne inherits it, then clears and shows that neither any thread of the Edge nor such
+// a program keeps any. Run unprivileged (setpriv with ambient CAP_SETUID and friends, like the
+// systemd unit), the program's permitted and effective sets must be empty too.
+func TestClearInheritableCaps(t *testing.T) {
+	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	var data [2]unix.CapUserData
+	if err := unix.Capget(&hdr, &data[0]); err != nil {
+		t.Fatal(err)
+	}
+	bit := -1
+	for i := range 32 {
+		if data[0].Permitted&(1<<i) != 0 {
+			bit = i
+			break
 		}
-		status, err := os.ReadFile("/proc/thread-self/status")
+	}
+	if bit >= 0 {
+		data[0].Inheritable |= 1 << bit
+		_, _, e1 := syscall.AllThreadsSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0)
+		_, _, e2 := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_RAISE, uintptr(bit))
+		if e1 == syscall.ENOTSUP {
+			t.Skip("process-wide capability changes need a build without cgo")
+		}
+		if e1 != 0 || e2 != 0 {
+			t.Fatalf("raise capability %d: %v %v", bit, e1, e2)
+		}
+		if caps := childCaps(t); caps["CapAmb"]&(1<<bit) == 0 {
+			t.Fatalf("raised ambient capability %d did not reach the child: %x", bit, caps)
+		}
+	} else {
+		t.Log("no permitted capability to raise; checking the cleared state only")
+	}
+
+	if err := ClearInheritableCaps(); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := os.ReadDir("/proc/self/task")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, task := range tasks {
+		status, err := os.ReadFile("/proc/self/task/" + task.Name() + "/status")
 		if err != nil {
-			t.Error(err)
-			return
+			continue // the thread exited
 		}
-		for _, line := range strings.Split(string(status), "\n") {
-			for _, key := range []string{"CapInh:", "CapAmb:"} {
-				if v, ok := strings.CutPrefix(line, key); ok && strings.Trim(strings.TrimSpace(v), "0") != "" {
-					t.Errorf("%s %s after the drop", key, strings.TrimSpace(v))
-				}
-			}
+		if caps := capsOf(string(status)); caps["CapInh"] != 0 || caps["CapAmb"] != 0 {
+			t.Errorf("thread %s keeps CapInh %x CapAmb %x", task.Name(), caps["CapInh"], caps["CapAmb"])
 		}
-	}()
-	<-done
+	}
+	caps := childCaps(t)
+	want := []string{"CapInh", "CapAmb"}
+	if os.Geteuid() != 0 {
+		want = append(want, "CapPrm", "CapEff")
+	}
+	for _, name := range want {
+		if caps[name] != 0 {
+			t.Errorf("a program started by the Edge holds %s %016x", name, caps[name])
+		}
+	}
+	t.Logf("euid %d, child capabilities after the clear: %v", os.Geteuid(), caps)
 }
 
 // TestRealShellAsAnotherUser runs a shell as nobody. Run as root it covers the setuid path; run

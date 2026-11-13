@@ -1,7 +1,6 @@
 package terminal
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -202,12 +201,25 @@ func (f *fakeDevices) OpenTerminal(_ context.Context, deviceID int64, open edgep
 	if f.openErr != nil {
 		return nil, edgeproto.TermOpened{}, f.openErr
 	}
-	if deviceID != 3 || open.MaxSeconds != 300 || open.Cols != 100 || open.Rows != 30 {
+	if deviceID != 3 || open.MaxSeconds != 300 || open.Cols != 100 || open.Rows != 30 || open.User != "ops" || open.Shell != "/bin/bash" {
 		return nil, edgeproto.TermOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
 	s := newMemStream()
 	f.streams = append(f.streams, s)
 	return s, edgeproto.TermOpened{User: "ops", Shell: "/bin/bash"}, nil
+}
+
+// running counts the shells that were opened and not closed.
+func (f *fakeDevices) running() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, s := range f.streams {
+		if !s.isClosed() {
+			n++
+		}
+	}
+	return n
 }
 
 func (f *fakeDevices) stream(t *testing.T) *memStream {
@@ -433,6 +445,15 @@ func (e *env) expectRefused(cookie string, id int64, reason string) {
 	}
 }
 
+func (e *env) userID(username string) int64 {
+	e.t.Helper()
+	var id int64
+	if err := testPool.QueryRow(context.Background(), `SELECT id FROM users WHERE username = $1`, username).Scan(&id); err != nil {
+		e.t.Fatal(err)
+	}
+	return id
+}
+
 func (e *env) session(id int64) Session {
 	e.t.Helper()
 	s, err := getSession(context.Background(), testPool, id)
@@ -453,10 +474,10 @@ type auditRow struct {
 	detail                map[string]any
 }
 
-func (e *env) audit(prefix string) []auditRow {
+func (e *env) audit(action string) []auditRow {
 	e.t.Helper()
 	rows, err := testPool.Query(context.Background(),
-		`SELECT actor, action, target, detail FROM audit_log WHERE action LIKE $1 ORDER BY id`, prefix+"%")
+		`SELECT actor, action, target, detail FROM audit_log WHERE action = $1 ORDER BY id`, action)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -532,38 +553,40 @@ func TestRequestRefusals(t *testing.T) {
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	viewer := e.login("vic", "viewer")
+	on := &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"}
+	const ok = `{"device_id":3,"reason":"x"}`
 
-	e.expect(http.StatusForbidden, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x"}`, viewer)
-	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/terminal/requests", `{"device_id":99,"reason":"x"}`, alice); got["code"] != "terminal.device_not_found" {
-		t.Fatalf("%v", got)
-	}
-	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":" "}`, alice); got["code"] != "actions.reason_required" {
-		t.Fatalf("%v", got)
-	}
-	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x","minutes":500}`, alice); got["code"] != "actions.invalid_params" {
-		t.Fatalf("%v", got)
-	}
-	e.devs.setScope(&edgeproto.TerminalScope{Enabled: false})
-	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x"}`, alice); got["code"] != "terminal.not_enabled_on_device" {
-		t.Fatalf("%v", got)
-	}
-	e.devs.setScope(nil) // an Edge that does not know terminals
-	if got := e.expect(http.StatusBadRequest, "POST", "/api/v1/terminal/requests", `{"device_id":3,"reason":"x"}`, alice); got["code"] != "terminal.not_enabled_on_device" {
-		t.Fatalf("%v", got)
+	for _, c := range []struct {
+		name, cookie, body, code string
+		scope                    *edgeproto.TerminalScope
+		status                   int
+	}{
+		{"viewer", viewer, ok, "auth.forbidden", on, http.StatusForbidden},
+		{"unknown device", alice, `{"device_id":99,"reason":"x"}`, "terminal.device_not_found", on, http.StatusBadRequest},
+		{"blank reason", alice, `{"device_id":3,"reason":" "}`, "actions.reason_required", on, http.StatusBadRequest},
+		{"too long", alice, `{"device_id":3,"reason":"x","minutes":500}`, "actions.invalid_params", on, http.StatusBadRequest},
+		{"closed by its owner", alice, ok, "terminal.not_enabled_on_device", &edgeproto.TerminalScope{}, http.StatusBadRequest},
+		{"an Edge without terminals", alice, ok, "terminal.not_enabled_on_device", nil, http.StatusBadRequest},
+	} {
+		e.devs.setScope(c.scope)
+		if got := e.expect(c.status, "POST", "/api/v1/terminal/requests", c.body, c.cookie); got["code"] != c.code {
+			t.Fatalf("%s: %v", c.name, got)
+		}
 	}
 
-	e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"})
+	// The request records who the shell would be, for the approver to see and for the opening to check.
+	e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Privileged: true})
 	id := e.requested(alice)
+	var params map[string]string
+	if err := testPool.QueryRow(context.Background(), `SELECT params FROM action_requests WHERE id = $1`, id).Scan(&params); err != nil ||
+		params["user"] != "ops" || params["shell"] != "/bin/bash" || params["privileged"] != "true" || params["minutes"] != "5" {
+		t.Fatalf("params %v %v", params, err)
+	}
+	// The same gate as any request, and no execution job: the platform does not run a terminal.
 	if got := e.expect(http.StatusForbidden, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, alice); got["code"] != "actions.self_approval" {
 		t.Fatalf("%v", got)
 	}
-	// Nobody has approved it: it cannot be opened.
-	e.expectRefused(alice, id, "terminal_not_approved")
 	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{}`, bob)
-	if status := e.requestStatus(id); status != "approved" {
-		t.Fatalf("status %s", status)
-	}
-	// An approved terminal is not run by the platform: no execution job exists.
 	var jobCount int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE kind = 'action_execute'`).Scan(&jobCount); err != nil || jobCount != 0 {
 		t.Fatalf("execute jobs %d %v", jobCount, err)
@@ -576,12 +599,54 @@ func TestConnectRefusalsDoNotSpendTheApproval(t *testing.T) {
 	bob := e.login("bob", "operator")
 	carol := e.login("carol", "operator")
 	id := e.approved(alice, bob)
+	on := &edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"}
+	fill := func(n int) { // n active sessions on the device
+		for range n {
+			if _, err := testPool.Exec(context.Background(), `INSERT INTO terminal_sessions (request_id, device_id, username, user_id, cols, rows, max_seconds, status)
+				VALUES ((SELECT coalesce(max(request_id), 1000) + 1 FROM terminal_sessions), 3, 'x', 0, 80, 24, 60, 'active')`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 
-	// Another operator, and even the approver, cannot open alice's terminal.
-	e.expectRefused(carol, id, "terminal_not_requester")
-	e.expectRefused(bob, id, "terminal_not_requester")
+	traced := 0
+	for _, c := range []struct {
+		name, cookie, want string
+		setup              func()
+		trace              bool // the requester tried: it is left in the audit log
+	}{
+		{"another operator", carol, "terminal_not_requester", func() {}, false},
+		{"the approver", bob, "terminal_not_requester", func() {}, false},
+		{"device offline", alice, "device_offline", func() { e.devs.setOnline(false) }, true},
+		{"closed by its owner", alice, "not_enabled_on_device", func() { e.devs.setScope(&edgeproto.TerminalScope{}) }, true},
+		{"another login user", alice, "scope_changed", func() { e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "root", Shell: "/bin/bash"}) }, true},
+		{"another shell", alice, "scope_changed", func() { e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/zsh"}) }, true},
+		{"became privileged", alice, "scope_changed", func() {
+			e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash", Privileged: true})
+		}, true},
+		{"too many sessions", alice, "too_many_sessions", func() { fill(edgeproto.TermMaxSessions) }, true},
+	} {
+		e.devs.setOnline(true)
+		e.devs.setScope(on)
+		c.setup()
+		e.expectRefused(c.cookie, id, c.want)
+		if c.trace {
+			traced++
+		}
+	}
+	if _, err := testPool.Exec(context.Background(), `DELETE FROM terminal_sessions`); err != nil {
+		t.Fatal(err)
+	}
+	e.devs.setOnline(true)
+	e.devs.setScope(on)
+	if got := len(e.audit("terminal.open_failed")); got != traced {
+		t.Fatalf("%d refusals traced, want %d", got, traced)
+	}
+	if rows := e.audit("terminal.open_failed"); rows[0].actor != "alice" || rows[0].target != fmt.Sprintf("action_request:%d", id) || rows[0].detail["reason"] != "device_offline" {
+		t.Fatalf("trace %+v", rows[0])
+	}
 
-	// A page of another site, or no page at all, cannot upgrade; nothing is spent.
+	// A page of another site, or none at all, cannot upgrade.
 	for name, origin := range map[string]string{"cross origin": "http://evil.example", "no origin": "", "null origin": "null"} {
 		_, resp, err := e.dial(alice, id, origin)
 		if err == nil || resp == nil || resp.StatusCode != http.StatusForbidden {
@@ -593,22 +658,16 @@ func TestConnectRefusalsDoNotSpendTheApproval(t *testing.T) {
 			t.Fatalf("%s: %v", name, body)
 		}
 	}
-
-	// The device is offline, or its owner closed the terminal: the shell cannot start, the approval stays.
-	e.devs.setOnline(false)
-	e.expectRefused(alice, id, "device_offline")
-	e.devs.setOnline(true)
-	e.devs.setScope(&edgeproto.TerminalScope{Enabled: false})
-	e.expectRefused(alice, id, "not_enabled_on_device")
-	e.devs.setScope(&edgeproto.TerminalScope{Enabled: true, User: "ops", Shell: "/bin/bash"})
-
+	// Nothing was spent, and a request nobody approved cannot be opened.
 	if status := e.requestStatus(id); status != "approved" {
 		t.Fatalf("status %s", status)
 	}
-	var sessions int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM terminal_sessions`).Scan(&sessions); err != nil || sessions != 0 {
-		t.Fatalf("sessions %d %v", sessions, err)
+	e.expectRefused(alice, e.requested(alice), "terminal_not_approved")
+	// Past its window it is refused too, and traced.
+	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET execute_by = now() - interval '1 minute' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
 	}
+	e.expectRefused(alice, id, "expired")
 }
 
 func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
@@ -659,6 +718,9 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 	if s.EndReason != reasonClientClosed || s.EndedBy != "alice" || s.RecordingBytes != int64(len("hello world\r\n")) || s.Cols != 100 || s.Rows != 30 {
 		t.Fatalf("ended %+v", s)
 	}
+	if s.ApprovedByID == nil || *s.ApprovedByID != e.userID("bob") {
+		t.Fatalf("approved by id %v", s.ApprovedByID)
+	}
 	eventually(t, func() bool { return stream.isClosed() })
 	if status := e.requestStatus(id); status != "succeeded" {
 		t.Fatalf("request %s", status)
@@ -704,12 +766,40 @@ func TestSessionKeepsOutputAndNeverInput(t *testing.T) {
 	e.expectRefused(alice, id, "terminal_not_approved")
 }
 
-func TestShellExitAndEdgeRefusal(t *testing.T) {
+// A shell that did not start spends nothing: the same approval opens once the machine is ready.
+func TestEdgeFailuresDoNotSpendTheApproval(t *testing.T) {
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
-
 	id := e.approved(alice, bob)
+
+	failures := []struct {
+		err            error
+		reason, detail string
+	}{
+		{&devices.TerminalClosed{Reason: edgeproto.TermReasonDisabled}, "edge_refused", "terminal_disabled"},
+		{&devices.TerminalClosed{Reason: edgeproto.TermReasonSpawnFailed}, "edge_refused", "spawn_failed"},
+		{&devices.TerminalClosed{Reason: edgeproto.TermReasonScopeChanged}, "scope_changed", ""},
+		{&devices.TerminalClosed{Reason: edgeproto.TermReasonTooMany}, "too_many_sessions", ""},
+		{devices.ErrNotConnected, "device_offline", ""},
+		{devices.ErrDisconnected, "edge_disconnected", ""},
+		{context.DeadlineExceeded, "edge_refused", "no_answer"},
+	}
+	for _, c := range failures {
+		e.devs.setOpenErr(c.err)
+		if end := expectEnd(t, e.connect(alice, id)); end["reason"] != c.reason || end["detail"] != c.detail {
+			t.Fatalf("%v: end %v", c.err, end)
+		}
+	}
+	var sessions int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM terminal_sessions`).Scan(&sessions); err != nil || sessions != 0 || e.requestStatus(id) != "approved" {
+		t.Fatalf("sessions %d (%v), request %s", sessions, err, e.requestStatus(id))
+	}
+	if got := len(e.audit("terminal.open_failed")); got != len(failures) {
+		t.Fatalf("%d refusals traced", got)
+	}
+
+	e.devs.setOpenErr(nil)
 	conn := e.connect(alice, id)
 	ready := readText(t, conn)
 	code := 3
@@ -721,34 +811,40 @@ func TestShellExitAndEdgeRefusal(t *testing.T) {
 	if s.EndReason != "exit" || s.EndDetail != "3" || s.EndedBy != "alice" || e.requestStatus(id) != "succeeded" {
 		t.Fatalf("ended %+v", s)
 	}
+}
 
-	// The Edge refuses: the shell never started, the approval is gone all the same.
-	e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonDisabled})
-	id = e.approved(alice, bob)
-	conn = e.connect(alice, id)
-	if end := expectEnd(t, conn); end["reason"] != "edge_refused" || end["detail"] != "terminal_disabled" {
-		t.Fatalf("end %v", end)
-	}
-	if status := e.requestStatus(id); status != "failed" {
-		t.Fatalf("request %s", status)
-	}
-	var reason, endedBy string
-	if err := testPool.QueryRow(context.Background(), `SELECT end_reason, ended_by FROM terminal_sessions WHERE request_id = $1`, id).Scan(&reason, &endedBy); err != nil ||
-		reason != "edge_refused" || endedBy != "system" {
-		t.Fatalf("session %s %s %v", reason, endedBy, err)
-	}
-	e.devs.setOpenErr(nil)
-	e.expectRefused(alice, id, "terminal_not_approved")
+// Two connections race for one approval: one shell is kept, the other is closed at once.
+func TestOnlyOneConnectionKeepsTheApproval(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	first, second := e.connect(alice, id), e.connect(alice, id)
 
-	e.devs.setOpenErr(devices.ErrNotConnected)
-	id = e.approved(alice, bob)
-	if end := expectEnd(t, e.connect(alice, id)); end["reason"] != "device_offline" {
-		t.Fatalf("end %v", end)
+	results := make(chan map[string]any, 2)
+	for _, conn := range []*websocket.Conn{first, second} {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, data, err := conn.Read(ctx)
+			var frame map[string]any
+			if err == nil {
+				_ = json.Unmarshal(data, &frame)
+			}
+			results <- frame
+		}()
 	}
-	e.devs.setOpenErr(context.DeadlineExceeded)
-	id = e.approved(alice, bob)
-	if end := expectEnd(t, e.connect(alice, id)); end["reason"] != "edge_refused" || end["detail"] != "no_answer" {
-		t.Fatalf("end %v", end)
+	a, b := <-results, <-results
+	if a["type"] == b["type"] {
+		t.Fatalf("both got %v and %v", a, b)
+	}
+	if lost := map[bool]map[string]any{true: a, false: b}[a["type"] == "end"]; lost["reason"] != "terminal_not_approved" {
+		t.Fatalf("loser %v", lost)
+	}
+	eventually(t, func() bool { return e.devs.running() == 1 })
+	var sessions int
+	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM terminal_sessions`).Scan(&sessions); err != nil || sessions != 1 {
+		t.Fatalf("sessions %d %v", sessions, err)
 	}
 }
 
@@ -845,9 +941,12 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	s := e.ranSession(alice, bob, "token=abc123\r\n")
 	path := fmt.Sprintf("/api/v1/terminal/sessions/%d/recording", s.ID)
 
+	// Whoever has nothing to do with the session cannot tell it exists.
 	e.expect(http.StatusForbidden, "GET", path, ``, viewer)
-	if got := e.expect(http.StatusForbidden, "GET", path, ``, carol); got["code"] != "terminal.recording_forbidden" {
-		t.Fatalf("%v", got)
+	for _, p := range []string{"", "/recording"} {
+		if got := e.expect(http.StatusNotFound, "GET", fmt.Sprintf("/api/v1/terminal/sessions/%d%s", s.ID, p), ``, carol); got["code"] != "terminal.not_found" {
+			t.Fatalf("%v", got)
+		}
 	}
 	if len(e.audit("terminal.replay")) != 0 {
 		t.Fatal("a refused read must not be audited as a replay")
@@ -883,11 +982,19 @@ func TestRecordingAccessAndPurge(t *testing.T) {
 	}
 
 	// The list says who may replay what.
-	list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions?status=ended", ``, carol)
-	items := list["items"].([]any)
-	if list["total"] != float64(1) || len(items) != 1 || items[0].(map[string]any)["can_replay"] != false {
-		t.Fatalf("list %v", list)
+	if list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, carol); list["total"] != float64(0) || len(list["items"].([]any)) != 0 {
+		t.Fatalf("carol sees %v", list)
 	}
+	list := e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, root)
+	if list["total"] != float64(1) {
+		t.Fatalf("admin sees %v", list)
+	}
+	// The approver is known by id: a rename keeps the right, a new account with the old name has none.
+	if _, err := testPool.Exec(context.Background(), `UPDATE users SET username = 'bobby' WHERE username = 'bob'`); err != nil {
+		t.Fatal(err)
+	}
+	e.expect(http.StatusOK, "GET", path, ``, bob)
+	e.expect(http.StatusNotFound, "GET", path, ``, e.login("bob", "operator"))
 	list = e.expect(http.StatusOK, "GET", "/api/v1/terminal/sessions", ``, bob)
 	if list["items"].([]any)[0].(map[string]any)["can_replay"] != true {
 		t.Fatalf("list %v", list)
@@ -1027,20 +1134,5 @@ func TestInterruptedSessions(t *testing.T) {
 	}
 	if rows := e.audit("terminal.end"); len(rows) != 1 || rows[0].actor != "system" || rows[0].detail["reason"] != "server_stopped" {
 		t.Fatalf("audit %+v", rows)
-	}
-}
-
-func TestSameOrigin(t *testing.T) {
-	for origin, want := range map[string]bool{
-		"": false, "null": false, "http://example.com": false, "http://panel.example.com": true, "https://PANEL.example.com": true,
-		"http://panel.example.com:8080": false, "http://panel.example.com.evil.net": false,
-	} {
-		r := httptest.NewRequest("GET", "http://panel.example.com/x", bytes.NewReader(nil))
-		if origin != "" {
-			r.Header.Set("Origin", origin)
-		}
-		if got := sameOrigin(r); got != want {
-			t.Errorf("origin %q: got %v", origin, got)
-		}
 	}
 }

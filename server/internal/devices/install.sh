@@ -2,10 +2,13 @@
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
 #   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root]]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
-# --allow-terminal lets approved people open an interactive shell here, as --terminal-user (never root
-# unless --terminal-allow-root). The shell inherits the unit's sandbox: system directories stay
-# read-only, sudo and su cannot raise privileges (NoNewPrivileges), and only that user's home is
-# writable. That is the least this machine grants; loosening it is the owner's edit to the unit.
+# --allow-terminal lets people approved on the platform open an interactive shell here, as
+# --terminal-user (never root, or a member of a group that amounts to root, unless
+# --terminal-allow-root). The Edge cannot verify the approval itself: whoever controls the server can
+# open such a shell. The Edge then holds CAP_SETUID, CAP_SETGID and CAP_KILL; programs it starts do
+# not. The shell inherits the unit's sandbox: system directories stay read-only, only that user's
+# home is writable, sudo and su cannot raise privileges (NoNewPrivileges), while the user's own
+# rights and groups apply as usual. Loosening it is the owner's edit to the unit.
 # The Edge only dials out to the server; nothing on this machine starts listening.
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
@@ -180,6 +183,21 @@ if [ -n "$ALLOW_TERMINAL" ]; then
     echo "终端用户 $TERMINAL_USER 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root。" >&2
     exit 2
   fi
+  # Groups whose members can take the host over count as root (the Edge's list is the same).
+  gid=$(printf '%s\n' "$entry" | cut -d: -f4)
+  privileged=$(awk -F: -v u="$TERMINAL_USER" -v g="$gid" '
+    BEGIN { split("docker lxd incus-admin disk sudo wheel libvirt", l, " "); for (i in l) priv[l[i]] = 1 }
+    {
+      member = ($3 == g)
+      n = split($4, m, ",")
+      for (i = 1; i <= n; i++) if (m[i] == u) member = 1
+      if (member && ($3 == 0 || ($1 in priv))) out = out (out == "" ? "" : ",") $1
+    }
+    END { if (g == 0 && out == "") out = "gid 0"; print out }' /etc/group)
+  if [ -n "$privileged" ] && [ -z "$TERMINAL_ROOT" ]; then
+    echo "终端用户 $TERMINAL_USER 属于等同 root 的组（$privileged）；确要这样运行终端，需同时指定 --terminal-allow-root。" >&2
+    exit 2
+  fi
   TERMINAL_HOME=$(printf '%s\n' "$entry" | cut -d: -f6)
   shell=${TERMINAL_SHELL:-$(printf '%s\n' "$entry" | cut -d: -f7)}
   if ! printf '%s\n' "$shell" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/+-]+$' || ! grep -qxF -- "$shell" /etc/shells 2>/dev/null; then
@@ -326,6 +344,7 @@ if [ -n "$ACTION_CLEAN_DIRS" ]; then
   done
 fi
 
+LIMITS=""
 TERMINAL_NOTE=""
 if [ -n "$ALLOW_TERMINAL" ]; then
   EXEC_ARGS="$EXEC_ARGS --allow-terminal --terminal-user \"$TERMINAL_USER\""
@@ -337,18 +356,26 @@ if [ -n "$ALLOW_TERMINAL" ]; then
     "" | /) ;;
     *) RW_PATHS="$RW_PATHS -$TERMINAL_HOME" ;;
   esac
-  if [ "$TERMINAL_USER" != "$USER_NAME" ]; then
-    # Starting the shell as another user takes CAP_SETUID and CAP_SETGID; killing what it leaves
-    # behind takes CAP_KILL. The Edge clears its ambient and inheritable capabilities on the
-    # thread that starts the shell, so the shell itself holds none of them.
-    CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
-    CAPS_COMMENT="${CAPS_COMMENT}# The terminal: CAP_SETUID and CAP_SETGID start the shell as $TERMINAL_USER, CAP_KILL ends what it leaves behind.
+  # Starting the shell as another user takes CAP_SETUID and CAP_SETGID; killing what it leaves
+  # behind takes CAP_KILL. The Edge clears its ambient and inheritable capabilities at startup, so
+  # no program it starts (a shell, systemctl, lldpcli) holds any of them.
+  CAPS="${CAPS:+$CAPS }CAP_SETUID CAP_SETGID CAP_KILL"
+  CAPS_COMMENT="${CAPS_COMMENT}# The terminal: CAP_SETUID and CAP_SETGID start the shell as $TERMINAL_USER, CAP_KILL ends what it leaves behind.
 "
-  fi
+  # The shells live in this unit's cgroup: these caps hold for the whole service (the Edge itself
+  # needs a few dozen tasks and tens of MB), so a fork bomb or a runaway program in a terminal hits
+  # them instead of taking the host down.
+  LIMITS="# Bounds for everything the terminal starts, which runs inside this service.
+TasksMax=512
+MemoryMax=1G
+"
   # PrivateDevices=yes still provides /dev/ptmx and /dev/pts, which is all a terminal needs.
   TERMINAL_NOTE="终端已开启：平台上经人审批后，可以在这台机器上以 $TERMINAL_USER 打开交互 shell，执行任意命令。
-它继承 picus-edge 服务的沙箱（最小授权）：系统目录只读，sudo、su 不能提权，只有 $TERMINAL_USER 的 home 可写。
-要放宽，由这台机器的主人自己修改 /etc/systemd/system/picus-edge.service。"
+- 审批在平台上进行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以 $TERMINAL_USER 开 shell。
+- picus-edge 进程本身因此持有 CAP_SETUID、CAP_SETGID、CAP_KILL（它启动的程序都不持有）。
+- shell 继承 picus-edge 服务的沙箱：系统目录只读，只有 $TERMINAL_USER 的 home 可写；NoNewPrivileges 使 sudo、su 无法提权，
+  但 $TERMINAL_USER 自身的权限和所属的组照常生效。整个服务最多 512 个进程、1G 内存。
+要放宽或关闭，由这台机器的主人修改 /etc/systemd/system/picus-edge.service 或重新运行安装脚本。"
 fi
 
 cat > /etc/systemd/system/picus-edge.service <<EOF
@@ -378,7 +405,7 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
+${LIMITS}${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
 AmbientCapabilities=$CAPS
 # AF_NETLINK is how the network interfaces are listed.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

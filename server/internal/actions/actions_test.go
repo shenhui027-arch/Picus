@@ -702,7 +702,7 @@ func TestApprovedTerminalIsOpenedOnceNotRun(t *testing.T) {
 		t.Fatalf("unknown request: %v", err)
 	}
 	if err := pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
-		return FinishTerminal(context.Background(), tx, 1, "")
+		return FinishTerminal(context.Background(), tx, 1)
 	}); err != nil {
 		t.Fatal(err)
 	}

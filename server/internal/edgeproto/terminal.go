@@ -65,11 +65,12 @@ const (
 	TermReasonProtocol      = "protocol"       // a frame broke the rules above
 	TermReasonTunnelLost    = "tunnel_lost"    // never on the wire: what the Edge logs
 
-	TermReasonDisabled    = "terminal_disabled"
-	TermReasonUnsupported = "unsupported_platform"
-	TermReasonTooMany     = "too_many_sessions"
-	TermReasonBadRequest  = "invalid_request"
-	TermReasonSpawnFailed = "spawn_failed"
+	TermReasonDisabled     = "terminal_disabled"
+	TermReasonUnsupported  = "unsupported_platform"
+	TermReasonTooMany      = "too_many_sessions"
+	TermReasonBadRequest   = "invalid_request"
+	TermReasonSpawnFailed  = "spawn_failed"
+	TermReasonScopeChanged = "scope_changed"
 )
 
 // TerminalScope is what the machine's owner allows: reported in HostFacts, enforced by the Edge.
@@ -77,12 +78,20 @@ type TerminalScope struct {
 	Enabled bool   `json:"enabled"`
 	User    string `json:"user"`  // the system user every shell runs as
 	Shell   string `json:"shell"` // absolute path of the shell
+	// Privileged: the user is root, or in a group that amounts to root on the host (docker, lxd,
+	// disk, gid 0 ...). The owner had to say --terminal-allow-root for the Edge to start this way.
+	Privileged bool `json:"privileged,omitempty"`
 }
 
 type TermOpen struct {
 	Cols       int `json:"cols"`
 	Rows       int `json:"rows"`
 	MaxSeconds int `json:"max_seconds"` // the Edge ends the shell after this long
+	// User and Shell are what the approver saw. The Edge never uses them to start anything: it
+	// compares them with its own configuration and refuses ("scope_changed") when they differ, so
+	// a machine reconfigured between the approval and the opening needs a new approval.
+	User  string `json:"user"`
+	Shell string `json:"shell"`
 }
 
 type TermOpened struct {

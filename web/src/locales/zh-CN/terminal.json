@@ -27,7 +27,8 @@
     "all": "还没有终端会话",
     "active": "没有进行中的会话",
     "ended": "没有已结束的会话",
-    "devices": "去设备页申请终端"
+    "devices": "去设备页申请终端",
+    "mine": "没有与你相关的终端会话"
   },
   "terminate": {
     "title": "强制结束 {{device}} 上的会话？",
@@ -54,7 +55,11 @@
     "terminal_not_approved": "申请未获批准",
     "expired": "申请已过期",
     "not_found": "找不到申请",
-    "connection_lost": "连接中断"
+    "connection_lost": "连接中断",
+    "internal": "内部错误",
+    "scope_changed": "设备设置已变",
+    "too_many_sessions": "会话数已满",
+    "spawn_failed": "shell 没能启动"
   },
   "endText": {
     "exit": "shell 已退出，会话结束。",
@@ -75,7 +80,11 @@
     "terminal_not_approved": "这个申请没有获批，或已经打开过。",
     "expired": "这个申请已过期，需要重新申请。",
     "not_found": "没有找到这个申请。",
-    "connection_lost": "与服务器的连接中断，会话已结束。"
+    "connection_lost": "与服务器的连接中断，会话已结束。",
+    "internal": "平台内部出错，会话已结束。",
+    "scope_changed": "这台机器的终端设置在申请之后变了，没有打开，也没有消耗这次审批。",
+    "too_many_sessions": "这台机器上的终端会话已达上限，没有消耗这次审批。",
+    "spawn_failed": "shell 没能启动，没有消耗这次审批。"
   },
   "detail": {
     "exit": "退出码 {{code}}",
@@ -93,7 +102,6 @@
     "open": "申请终端",
     "notEnabled": "这台机器未开放终端",
     "title": "申请 {{name}} 的终端",
-    "loginAs": "将以系统用户 {{user}} 登录。需另一位运维批准，全程录制。",
     "reason": "理由",
     "required": "必填",
     "duration": "时长",
@@ -103,7 +111,8 @@
     "done": "已提交终端申请",
     "doneText": "申请已提交，另一位运维批准后即可打开终端。",
     "close": "关闭",
-    "toApprovals": "前往审批"
+    "toApprovals": "前往审批",
+    "note": "需另一位运维批准，全程录制。"
   },
   "open": {
     "title": "远程终端",
@@ -136,7 +145,9 @@
     "left": "剩余 {{time}}",
     "disconnect": "断开",
     "confirmTitle": "断开终端？",
-    "confirmText": "断开即结束会话，运行中的命令会被终止，也不能重新连接；需要再次申请。"
+    "confirmText": "断开即结束会话，运行中的命令会被终止，也不能重新连接；需要再次申请。",
+    "idle": "空闲 {{time}}",
+    "idleHint": "只有键盘输入算活动，输出不算；空闲到时会话自动结束"
   },
   "ended": {
     "label": "会话已结束",
@@ -160,5 +171,9 @@
       "length": "时长",
       "endedBy": "结束"
     }
+  },
+  "who": {
+    "loginAs": "以 {{user}} 登录",
+    "privileged": "以 root 或等同 root 的身份登录，拥有这台机器的完整控制权"
   }
 }

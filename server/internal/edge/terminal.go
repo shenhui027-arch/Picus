@@ -28,13 +28,18 @@ type TerminalConfig struct {
 	uid, gid uint32
 	groups   []uint32 // supplementary groups, from /etc/group
 	home     string
+	// privileged: root, or a member of a group that amounts to root (privilegedGroups).
+	privileged bool
 }
+
+// Privileged reports whether shells run as root or as a member of a group that amounts to root.
+func (c TerminalConfig) Privileged() bool { return c.privileged }
 
 func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
-	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell}
+	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged}
 }
 
 // ResolveTerminal checks the terminal flags at startup; an error means the Edge must not start.
@@ -85,9 +90,19 @@ func listedShell(shells, shell string) bool {
 	return false
 }
 
-// supplementaryGroups lists the groups of /etc/group that name user as a member, plus gid.
-func supplementaryGroups(group, user string, gid uint32) []uint32 {
-	out := []uint32{gid}
+// privilegedGroups amount to root on the host: their members can take it over (a container
+// runtime's socket, raw disks, sudo). gid 0 counts too, whatever it is called.
+var privilegedGroups = map[string]bool{
+	"docker": true, "lxd": true, "incus-admin": true, "disk": true, "sudo": true, "wheel": true, "libvirt": true,
+}
+
+// userGroups lists gid and the groups of /etc/group that name user as a member, and the names of
+// those among them that amount to root.
+func userGroups(group, user string, gid uint32) (gids []uint32, privileged []string) {
+	gids = []uint32{gid}
+	if gid == 0 {
+		privileged = append(privileged, "gid 0")
+	}
 	sc := bufio.NewScanner(strings.NewReader(group))
 	for sc.Scan() {
 		f := strings.Split(sc.Text(), ":")
@@ -95,17 +110,24 @@ func supplementaryGroups(group, user string, gid uint32) []uint32 {
 			continue
 		}
 		id, err := strconv.ParseUint(f[2], 10, 32)
-		if err != nil || uint32(id) == gid {
+		if err != nil {
 			continue
 		}
-		for _, member := range strings.Split(f[3], ",") {
-			if member == user {
-				out = append(out, uint32(id))
-				break
+		member := uint32(id) == gid
+		if !member {
+			for _, m := range strings.Split(f[3], ",") {
+				if m == user {
+					member = true
+					gids = append(gids, uint32(id))
+					break
+				}
 			}
 		}
+		if member && (privilegedGroups[f[0]] || (id == 0 && gid != 0)) {
+			privileged = append(privileged, f[0])
+		}
 	}
-	return out
+	return gids, privileged
 }
 
 // resolveTerminalScope is the part of ResolveTerminal that only needs file contents.
@@ -123,6 +145,10 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 	if entry.uid == 0 && !allowRoot {
 		return TerminalConfig{}, fmt.Errorf("用户 %s 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root", user)
 	}
+	gids, privilegedIn := userGroups(group, user, entry.gid)
+	if len(privilegedIn) > 0 && !allowRoot {
+		return TerminalConfig{}, fmt.Errorf("用户 %s 属于等同 root 的组（%s）；确要这样运行终端，需同时指定 --terminal-allow-root", user, strings.Join(privilegedIn, "、"))
+	}
 	if shell == "" {
 		shell = entry.shell
 	}
@@ -134,7 +160,8 @@ func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, gr
 	}
 	return TerminalConfig{
 		Enabled: true, User: user, Shell: shell, AllowRoot: allowRoot,
-		uid: entry.uid, gid: entry.gid, groups: supplementaryGroups(group, user, entry.gid), home: entry.home,
+		uid: entry.uid, gid: entry.gid, groups: gids, home: entry.home,
+		privileged: entry.uid == 0 || len(privilegedIn) > 0,
 	}, nil
 }
 
@@ -191,7 +218,7 @@ type spawnFunc func(cfg TerminalConfig, cols, rows int) (shellProcess, error)
 const outputDrain = 250 * time.Millisecond
 
 // terminals runs the terminal sessions of one tunnel. Everything it is handed comes from the read
-// loop, which it never blocks: shells start, and refusals are written, on other goroutines.
+// loop, which it never blocks: shells start on their own goroutines, refusals are written by one.
 type terminals struct {
 	cfg   TerminalConfig
 	spawn spawnFunc
@@ -199,14 +226,43 @@ type terminals struct {
 	log   *slog.Logger
 	ctx   context.Context // the tunnel's; when it ends every session is killed
 
+	refusals chan refusal // written by one goroutine, so a flood of opens costs no goroutines
+
 	mu       sync.Mutex
 	sessions map[string]*termSession
 	closed   bool // set by wait; no session starts afterwards
 	wg       sync.WaitGroup
 }
 
+type refusal struct{ id, reason string }
+
+// refusalQueue bounds the refusals waiting to be written; past it they are dropped, and the
+// server gives up on its own after edgeproto.TermOpenTimeout.
+const refusalQueue = 16
+
+func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, t *tunnel, log *slog.Logger) *terminals {
+	m := &terminals{cfg: cfg, spawn: spawn, t: t, log: log, ctx: ctx,
+		refusals: make(chan refusal, refusalQueue), sessions: map[string]*termSession{}}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		for {
+			select {
+			case r := <-m.refusals:
+				_ = m.t.write(m.ctx, edgeproto.TypeTermClose, r.id, edgeproto.TermClose{Reason: r.reason})
+			case <-m.ctx.Done():
+				return
+			}
+		}
+	}()
+	return m
+}
+
 func (m *terminals) refuse(id, reason string) {
-	go func() { _ = m.t.write(m.ctx, edgeproto.TypeTermClose, id, edgeproto.TermClose{Reason: reason}) }()
+	select {
+	case m.refusals <- refusal{id, reason}:
+	default:
+	}
 }
 
 func (m *terminals) get(id string) *termSession {
@@ -271,6 +327,12 @@ func (m *terminals) open(env edgeproto.Envelope) {
 	var req edgeproto.TermOpen
 	if env.ID == "" || json.Unmarshal(env.Payload, &req) != nil || req.MaxSeconds <= 0 {
 		m.refuse(env.ID, edgeproto.TermReasonBadRequest)
+		return
+	}
+	// What the approver saw must still be what this Edge runs. Both empty: a server too old to
+	// send them.
+	if (req.User != "" || req.Shell != "") && (req.User != m.cfg.User || req.Shell != m.cfg.Shell) {
+		m.refuse(env.ID, edgeproto.TermReasonScopeChanged)
 		return
 	}
 	maxDuration := min(time.Duration(req.MaxSeconds)*time.Second, edgeproto.TermMaxDuration)

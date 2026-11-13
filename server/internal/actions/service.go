@@ -382,7 +382,7 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		if approve {
 			status, auditAction = StatusApproved, "action.approve"
 		}
-		if req, err = setDecision(ctx, tx, id, status, user.Username, user.DisplayName, note); err != nil {
+		if req, err = setDecision(ctx, tx, id, status, user.Username, user.ID, user.DisplayName, note); err != nil {
 			return err
 		}
 		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id),

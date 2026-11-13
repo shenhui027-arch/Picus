@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router';
 import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import type { Device } from '../devices/api';
 import { durations, useRequestTerminal } from './api';
+import { TerminalWho } from './parts';
 
 function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'request' });
@@ -37,7 +38,8 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
   }
   return (
     <form onSubmit={submit} noValidate className="flex flex-col gap-3.5">
-      <p className="m-0 text-[13px] leading-5 text-muted">{t('loginAs', { user: device.facts.terminal?.user ?? '' })}</p>
+      <TerminalWho user={device.facts.terminal?.user} shell={device.facts.terminal?.shell} privileged={device.facts.terminal?.privileged} />
+      <p className="m-0 text-[13px] leading-5 text-muted">{t('note')}</p>
       <Field label={t('reason')} error={tried && !reason.trim() ? t('required') : undefined}>
         {control => <Textarea {...control} data-autofocus rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />}
       </Field>

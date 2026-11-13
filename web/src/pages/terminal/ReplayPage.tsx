@@ -252,7 +252,7 @@ export function ReplayPage() {
       {recording.isError && (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState
-            tone={forbidden === 'terminal.recording_purged' || forbidden === 'terminal.session_active' || forbidden === 'terminal.recording_forbidden' ? 'neutral' : 'bad'}
+            tone={forbidden === 'terminal.recording_purged' || forbidden === 'terminal.session_active' || forbidden === 'terminal.recording_forbidden' || forbidden === 'terminal.not_found' ? 'neutral' : 'bad'}
             title={recording.error.message}
             action={<Button size="sm" onClick={() => (forbidden ? navigate('/terminal') : void recording.refetch())}>{forbidden ? t('replay.back') : t('retry')}</Button>}
           />

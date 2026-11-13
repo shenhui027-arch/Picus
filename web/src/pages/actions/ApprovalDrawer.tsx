@@ -7,6 +7,7 @@ import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Fie
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { clockText, useNow } from '../terminal/clock';
+import { TerminalWho } from '../terminal/parts';
 import { useWorkflowRun } from '../workflows/api';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
 import { isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
@@ -208,6 +209,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by }) : t('consequence', { device: request.device_name })}>
         {!terminal && <StepsBlock steps={request.steps} />}
+        {terminal && <TerminalWho user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />}
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
@@ -385,6 +387,7 @@ function Body({ request }: { request: ActionRequest }) {
           <div className="min-w-0">
             <p className="m-0 text-[13px] font-semibold leading-5">{t('drawer.terminalTitle', { minutes: Number(request.params.minutes) || 0 })}</p>
             <p className="m-0 mt-0.5 text-[13px] leading-5 text-muted">{t('catalog.terminal.open.impact')}</p>
+            <TerminalWho className="mt-2" user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />
           </div>
         </div>
       ) : (

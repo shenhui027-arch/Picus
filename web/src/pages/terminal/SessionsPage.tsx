@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formatDuration, formatRecent } from '../../lib/format';
 import { Button, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
+import { useMe } from '../../lib/session';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useSessions, useTerminate, type SessionFilter, type TerminalSession } from './api';
@@ -72,6 +73,8 @@ export function SessionsPage() {
   const filter = filters.find(value => value === params.get('filter')) ?? 'all';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const list = useSessions(filter, page);
+  // Everyone but an admin sees only the sessions they asked for or approved.
+  const admin = useMe().data?.role === 'admin';
   const terminate = useTerminate();
   const [target, setTarget] = useState<{ session: TerminalSession; open: boolean } | null>(null);
 
@@ -115,7 +118,7 @@ export function SessionsPage() {
         )}
         {list.data && items.length === 0 && (
           <div className="page-enter">
-            <EmptyState title={t(`empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className="motion-fast text-[13px] text-accent-fg transition-colors hover:text-accent-text">{t('empty.devices')}</Link> : undefined} />
+            <EmptyState title={t(filter === 'all' && !admin ? 'empty.mine' : `empty.${filter}`)} action={filter === 'all' ? <Link to="/devices" className="motion-fast text-[13px] text-accent-fg transition-colors hover:text-accent-text">{t('empty.devices')}</Link> : undefined} />
           </div>
         )}
         {items.length > 0 && (

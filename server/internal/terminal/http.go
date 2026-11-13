@@ -51,7 +51,8 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 			return
 		}
 		req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
-			DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason})
+			DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason,
+			LoginUser: dev.Facts.Terminal.User, Shell: dev.Facts.Terminal.Shell, Privileged: dev.Facts.Terminal.Privileged})
 		if err != nil {
 			m.writeActionsError(w, r, err)
 			return
@@ -121,7 +122,12 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	pageSize = min(pageSize, 100)
-	items, total, err := listSessions(r.Context(), m.pool, status, pageSize, (page-1)*pageSize)
+	// Whoever is not an administrator sees only the sessions they asked for or approved.
+	var only int64
+	if !user.Can("admin") {
+		only = user.ID
+	}
+	items, total, err := listSessions(r.Context(), m.pool, status, only, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -133,24 +139,22 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 }
 
 func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
-	s, ok := m.sessionOf(w, r)
+	s, ok := m.sessionOf(w, r, user)
 	if !ok {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
 }
 
-// recording serves the replay of an ended session to its owner, its approver and administrators.
+// recording serves the replay of an ended session. Only those who may see the session reach this
+// far (sessionOf), and they are exactly those who may replay it.
 // The read is audited before anything is sent.
 func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.User) {
-	s, ok := m.sessionOf(w, r)
+	s, ok := m.sessionOf(w, r, user)
 	if !ok {
 		return
 	}
 	switch {
-	case !mayReplay(s, user):
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.recording_forbidden", "没有权限查看这个会话的录制")
-		return
 	case s.RecordingPurgedAt != nil:
 		httpapi.WriteErrorCode(w, http.StatusGone, "terminal.recording_purged", "这个会话的录制已按保留期限清理")
 		return
@@ -178,7 +182,7 @@ func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.Use
 // terminate ends a running session. A session of this process ends through its own goroutine,
 // which stores the end; one left active by a previous process has nobody to do it, so it is ended here.
 func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.User) {
-	s, ok := m.sessionOf(w, r)
+	s, ok := m.sessionOf(w, r, user)
 	if !ok {
 		return
 	}
@@ -199,7 +203,7 @@ func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.Use
 	} else {
 		err := pgx.BeginFunc(r.Context(), m.pool, func(tx pgx.Tx) error {
 			e := ended{reason: reasonTerminated, by: user.Username, recordingBytes: s.RecordingBytes}
-			return finishIn(r.Context(), tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e, "")
+			return finishIn(r.Context(), tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e)
 		})
 		if err != nil {
 			httpapi.Fail(m.log, w, r, err)
@@ -214,13 +218,17 @@ func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.Use
 	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
 }
 
-// sessionOf reads the session the path names, or answers 404.
-func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request) (Session, bool) {
+// sessionOf reads the session the path names, or answers 404. A session the user may not see
+// answers the same 404 as one that does not exist.
+func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request, user auth.User) (Session, bool) {
 	id, ok := pathID(w, r, "terminal.not_found", "会话不存在")
 	if !ok {
 		return Session{}, false
 	}
 	s, err := getSession(r.Context(), m.pool, id)
+	if err == nil && !mayReplay(s, user) {
+		err = errNoSession
+	}
 	if errors.Is(err, errNoSession) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "terminal.not_found", "会话不存在")
 		return Session{}, false
@@ -232,9 +240,10 @@ func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request) (Session, boo
 	return s, true
 }
 
-// mayReplay: administrators, the person who ran the session and the person who approved it.
+// mayReplay: administrators, the person who ran the session and the person who approved it, by id.
+// It is also who may see the session at all.
 func mayReplay(s Session, user auth.User) bool {
-	return user.Can("admin") || s.UserID == user.ID || (s.ApprovedBy != "" && s.ApprovedBy == user.Username)
+	return user.Can("admin") || s.UserID == user.ID || (s.ApprovedByID != nil && *s.ApprovedByID == user.ID)
 }
 
 // forUser fills in what user may do with the session.

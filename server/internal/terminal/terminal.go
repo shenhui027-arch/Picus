@@ -172,7 +172,7 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 		}
 		for _, s := range list {
 			e := ended{reason: reasonServerStopped, by: actorSystem, recordingBytes: s.RecordingBytes}
-			if err := finishIn(ctx, tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e, ""); err != nil {
+			if err := finishIn(ctx, tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e); err != nil {
 				return err
 			}
 		}

@@ -27,7 +27,8 @@
     "all": "還沒有終端會話",
     "active": "沒有進行中的會話",
     "ended": "沒有已結束的會話",
-    "devices": "去裝置頁申請終端"
+    "devices": "去裝置頁申請終端",
+    "mine": "沒有與你相關的終端會話"
   },
   "terminate": {
     "title": "強制結束 {{device}} 上的會話？",
@@ -54,7 +55,11 @@
     "terminal_not_approved": "申請未獲批准",
     "expired": "申請已過期",
     "not_found": "找不到申請",
-    "connection_lost": "連線中斷"
+    "connection_lost": "連線中斷",
+    "internal": "內部錯誤",
+    "scope_changed": "裝置設定已變",
+    "too_many_sessions": "會話數已滿",
+    "spawn_failed": "shell 沒能啟動"
   },
   "endText": {
     "exit": "shell 已退出，會話結束。",
@@ -75,7 +80,11 @@
     "terminal_not_approved": "這個申請沒有獲批，或已經開啟過。",
     "expired": "這個申請已過期，需要重新申請。",
     "not_found": "沒有找到這個申請。",
-    "connection_lost": "與伺服器的連線中斷，會話已結束。"
+    "connection_lost": "與伺服器的連線中斷，會話已結束。",
+    "internal": "平台內部出錯，會話已結束。",
+    "scope_changed": "這台機器的終端設定在申請之後變了，沒有開啟，也沒有消耗這次審批。",
+    "too_many_sessions": "這台機器上的終端會話已達上限，沒有消耗這次審批。",
+    "spawn_failed": "shell 沒能啟動，沒有消耗這次審批。"
   },
   "detail": {
     "exit": "退出碼 {{code}}",
@@ -93,7 +102,6 @@
     "open": "申請終端",
     "notEnabled": "這台機器未開放終端",
     "title": "申請 {{name}} 的終端",
-    "loginAs": "將以系統使用者 {{user}} 登入。需另一位運維批准，全程錄製。",
     "reason": "理由",
     "required": "必填",
     "duration": "時長",
@@ -103,7 +111,8 @@
     "done": "已提交終端申請",
     "doneText": "申請已提交，另一位運維批准後即可開啟終端。",
     "close": "關閉",
-    "toApprovals": "前往審批"
+    "toApprovals": "前往審批",
+    "note": "需另一位運維批准，全程錄製。"
   },
   "open": {
     "title": "遠端終端",
@@ -136,7 +145,9 @@
     "left": "剩餘 {{time}}",
     "disconnect": "斷開",
     "confirmTitle": "斷開終端？",
-    "confirmText": "斷開即結束會話，執行中的命令會被終止，也不能重新連線；需要再次申請。"
+    "confirmText": "斷開即結束會話，執行中的命令會被終止，也不能重新連線；需要再次申請。",
+    "idle": "空閒 {{time}}",
+    "idleHint": "只有鍵盤輸入算活動，輸出不算；空閒到時會話自動結束"
   },
   "ended": {
     "label": "會話已結束",
@@ -160,5 +171,9 @@
       "length": "時長",
       "endedBy": "結束"
     }
+  },
+  "who": {
+    "loginAs": "以 {{user}} 登入",
+    "privileged": "以 root 或等同 root 的身份登入，擁有這台機器的完整控制權"
   }
 }

@@ -3,11 +3,11 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams } from 'react-router';
 import { formatClock } from '../../lib/format';
-import { Button, ConfirmDialog, IconButton } from '../../ui';
+import { Button, ConfirmDialog, IconButton, Tooltip } from '../../ui';
 import { useApproval } from '../actions/api';
 import { useTimezone } from '../incidents/time';
 import { connectUrl } from './api';
-import { useEndDetail } from './parts';
+import { TerminalWho, useEndDetail } from './parts';
 import { clockText, useNow } from './clock';
 import { useXterm } from './xterm';
 
@@ -62,6 +62,7 @@ function ConfirmCard({ requestID, onConnect, pending }: { requestID: number; onC
           <TriangleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-warn" />
           <span>{t('open.consequence')}</span>
         </p>
+        <TerminalWho user={data.params.user} shell={data.params.shell} privileged={data.params.privileged === 'true'} />
         <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
           <dt className="text-muted">{t('open.device')}</dt><dd className="m-0 break-all font-mono text-xs leading-5">{data.device_name}</dd>
           <dt className="text-muted">{t('open.duration')}</dt><dd className="m-0">{t('open.minutes', { count: Number(data.params.minutes) || 0 })}</dd>
@@ -128,6 +129,8 @@ export function OpenPage() {
   const socket = useRef<WebSocket | null>(null);
   const phaseRef = useRef<Phase>('confirm');
   const closing = useRef(false);
+  // Only keys count as activity to the server, so only keys reset the idle clock; output does not.
+  const lastKey = useRef(Date.now());
   const now = useNow(1000);
 
   function go(next: Phase) {
@@ -160,6 +163,7 @@ export function OpenPage() {
         const message = JSON.parse(event.data) as { type: string } & Partial<Ready> & Partial<Ending>;
         if (message.type === 'ready') {
           setReady(message as Ready);
+          lastKey.current = Date.now();
           go('live');
           handle.term.current?.focus();
         } else if (message.type === 'end') {
@@ -184,7 +188,7 @@ export function OpenPage() {
     };
     let timer = 0;
     const subscriptions = [
-      term.onData(data => send(encoder.encode(data))),
+      term.onData(data => { lastKey.current = Date.now(); send(encoder.encode(data)); }),
       term.onBinary(data => send(Uint8Array.from(data, char => char.charCodeAt(0)))),
       term.onResize(() => {
         window.clearTimeout(timer);
@@ -211,6 +215,7 @@ export function OpenPage() {
 
   const live = phase === 'live';
   const remaining = ready ? Date.parse(ready.expires_at) - now : 0;
+  const idleLeft = ready ? Math.max(0, ready.idle_timeout_seconds * 1000 - (now - lastKey.current)) : 0;
   const request = useApproval(requestID).data;
   const device = ready?.device_name ?? request?.device_name ?? '';
 
@@ -228,6 +233,11 @@ export function OpenPage() {
           <span role="timer" aria-label={t('bar.remaining')} className={`motion-base text-xs tabular-nums transition-colors ${remaining <= warnAt ? 'font-semibold text-warn' : 'text-muted'}`}>
             {t('bar.left', { time: clockText(remaining) })}
           </span>
+        )}
+        {live && ready && (
+          <Tooltip content={t('bar.idleHint')}>
+            <span tabIndex={0} className={`motion-base text-xs tabular-nums transition-colors ${idleLeft <= warnAt ? 'font-semibold text-warn' : 'text-dim'}`}>{t('bar.idle', { time: clockText(idleLeft) })}</span>
+          </Tooltip>
         )}
         {(live || phase === 'connecting') && (
           <Button size="sm" variant="danger" disabled={!live} onClick={() => setLeaving(true)}><Unplug size={13} aria-hidden />{t('bar.disconnect')}</Button>

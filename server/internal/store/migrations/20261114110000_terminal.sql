@@ -16,6 +16,7 @@ CREATE TABLE terminal_sessions (
     user_id             BIGINT NOT NULL,
     user_display_name   TEXT NOT NULL DEFAULT '',
     approved_by         TEXT NOT NULL DEFAULT '',
+    approved_by_id      BIGINT,
     reason              TEXT NOT NULL DEFAULT '',
     login_user          TEXT NOT NULL DEFAULT '',
     shell               TEXT NOT NULL DEFAULT '',
@@ -45,6 +46,11 @@ CREATE TABLE terminal_recording_chunks (
     PRIMARY KEY (session_id, seq)
 );
 
+-- Who decided a request, by id: a terminal recording is shown to its approver, and a name can be
+-- given to another account later. NULL on rows decided before this column existed.
+ALTER TABLE action_requests ADD COLUMN decided_by_id BIGINT;
+
 -- +goose Down
+ALTER TABLE action_requests DROP COLUMN decided_by_id;
 DROP TABLE terminal_recording_chunks;
 DROP TABLE terminal_sessions;

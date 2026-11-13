@@ -20,6 +20,7 @@ type Session struct {
 	UserID          int64  `json:"-"` // who owns the session; the name can change, the id cannot
 	UserDisplayName string `json:"user_display_name"`
 	ApprovedBy      string `json:"approved_by"`
+	ApprovedByID    *int64 `json:"-"`
 	Reason          string `json:"reason"`
 	LoginUser       string `json:"login_user"`
 	Shell           string `json:"shell"`
@@ -54,13 +55,13 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const sessionColumns = `id, request_id, device_id, device_name, username, user_id, user_display_name, approved_by, reason,
+const sessionColumns = `id, request_id, device_id, device_name, username, user_id, user_display_name, approved_by, approved_by_id, reason,
 	login_user, shell, cols, rows, max_seconds, status, started_at, ended_at, end_reason, end_detail, ended_by,
 	recording_bytes, recording_purged_at`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var s Session
-	err := row.Scan(&s.ID, &s.RequestID, &s.DeviceID, &s.DeviceName, &s.Username, &s.UserID, &s.UserDisplayName, &s.ApprovedBy,
+	err := row.Scan(&s.ID, &s.RequestID, &s.DeviceID, &s.DeviceName, &s.Username, &s.UserID, &s.UserDisplayName, &s.ApprovedBy, &s.ApprovedByID,
 		&s.Reason, &s.LoginUser, &s.Shell, &s.Cols, &s.Rows, &s.MaxSeconds, &s.Status, &s.StartedAt, &s.EndedAt, &s.EndReason,
 		&s.EndDetail, &s.EndedBy, &s.RecordingBytes, &s.RecordingPurgedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -78,10 +79,10 @@ func getSession(ctx context.Context, db querier, id int64) (Session, error) {
 }
 
 // listSessions returns a page of sessions, newest first, and how many there are in all; status ""
-// means every status.
-func listSessions(ctx context.Context, db querier, status string, limit, offset int) ([]Session, int, error) {
-	rows, err := db.Query(ctx, `SELECT `+sessionColumns+` FROM terminal_sessions WHERE ($1 = '' OR status = $1)
-		ORDER BY started_at DESC, id DESC LIMIT $2 OFFSET $3`, status, limit, offset)
+// means every status. A non-zero userID limits it to sessions that user ran or approved.
+func listSessions(ctx context.Context, db querier, status string, userID int64, limit, offset int) ([]Session, int, error) {
+	rows, err := db.Query(ctx, `SELECT `+sessionColumns+` FROM terminal_sessions WHERE ($1 = '' OR status = $1) AND ($4::bigint = 0 OR user_id = $4 OR approved_by_id = $4)
+		ORDER BY started_at DESC, id DESC LIMIT $2 OFFSET $3`, status, limit, offset, userID)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list terminal sessions: %w", err)
 	}
@@ -90,7 +91,7 @@ func listSessions(ctx context.Context, db querier, status string, limit, offset 
 		return nil, 0, fmt.Errorf("list terminal sessions: %w", err)
 	}
 	var total int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE ($1 = '' OR status = $1)`, status).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE ($1 = '' OR status = $1) AND ($2::bigint = 0 OR user_id = $2 OR approved_by_id = $2)`, status, userID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count terminal sessions: %w", err)
 	}
 	return items, total, nil
@@ -100,14 +101,15 @@ type newSession struct {
 	requestID, deviceID, userID, maxSeconds int64
 	deviceName, username, displayName       string
 	approvedBy, reason, loginUser, shell    string
+	approvedByID                            *int64
 	cols, rows                              int
 }
 
 func insertSession(ctx context.Context, db querier, n newSession) (id int64, startedAt time.Time, err error) {
 	err = db.QueryRow(ctx, `INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, user_display_name,
-		approved_by, reason, login_user, shell, cols, rows, max_seconds, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'active') RETURNING id, started_at`,
-		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.reason, n.loginUser, n.shell,
+		approved_by, approved_by_id, reason, login_user, shell, cols, rows, max_seconds, status)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'active') RETURNING id, started_at`,
+		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason, n.loginUser, n.shell,
 		n.cols, n.rows, n.maxSeconds).Scan(&id, &startedAt)
 	if err != nil {
 		return 0, time.Time{}, fmt.Errorf("insert terminal session: %w", err)

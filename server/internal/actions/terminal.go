@@ -21,8 +21,8 @@ import (
 // actioncatalog: the catalog is what the AI, workflows and the Edge's action.run know, so none of
 // them can propose, file or run a terminal. Only RequestTerminal files one, for a signed-in person.
 //
-// Its life: pending -> approved (the requester has executeWindow to open it) -> running (opened;
-// ClaimTerminal) -> succeeded or failed (FinishTerminal). Approved and not opened in time expires.
+// Its life: pending -> approved (the requester has executeWindow to open it) -> running (the shell runs;
+// ClaimTerminal) -> succeeded (FinishTerminal). Approved and not opened in time expires.
 const ActionTerminal = "terminal.open"
 
 // Bounds of a terminal session's length, in minutes.
@@ -37,6 +37,12 @@ type TerminalProposal struct {
 	DeviceID   int64
 	DeviceName string
 	Minutes    int // 0 = TerminalDefaultMinutes
+	// LoginUser, Shell and Privileged are what the device reports now. They are stored with the
+	// request (params user, shell, privileged) so the approver sees what is being approved, and the
+	// session is refused if the machine says something else when it is opened.
+	LoginUser  string
+	Shell      string
+	Privileged bool
 	Reason     string
 }
 
@@ -57,9 +63,13 @@ func (m *Module) RequestTerminal(ctx context.Context, user auth.User, p Terminal
 	if minutes < 1 || minutes > TerminalMaxMinutes {
 		return Request{}, &Error{Status: http.StatusBadRequest, Code: "invalid_params", Message: "参数 minutes 不合法", Param: "minutes"}
 	}
+	params := map[string]string{"minutes": strconv.Itoa(minutes), "user": p.LoginUser, "shell": p.Shell}
+	if p.Privileged {
+		params["privileged"] = "true"
+	}
 	id := user.ID
 	n := newRequest{
-		action: ActionTerminal, risk: actioncatalog.RiskHigh, params: map[string]string{"minutes": strconv.Itoa(minutes)},
+		action: ActionTerminal, risk: actioncatalog.RiskHigh, params: params,
 		steps: []actioncatalog.Step{}, deviceID: p.DeviceID, deviceName: p.DeviceName, reason: reason, source: "manual",
 		requestedBy: user.Username, requestedByName: user.DisplayName, requestedByID: &id,
 	}
@@ -113,16 +123,12 @@ func ClaimTerminal(ctx context.Context, tx pgx.Tx, id int64, user auth.User) (Re
 	return req, nil
 }
 
-// FinishTerminal records, inside tx, that the session of a claimed terminal request is over:
-// failed with reason when the shell never started, succeeded otherwise. The session's own record
-// and audit row are the caller's.
-func FinishTerminal(ctx context.Context, tx pgx.Tx, id int64, failedReason string) error {
-	status := StatusSucceeded
-	if failedReason != "" {
-		status = StatusFailed
-	}
-	_, err := tx.Exec(ctx, `UPDATE action_requests SET status = $2, error_code = $3, finished_at = now()
-		WHERE id = $1 AND action = $4 AND status = 'running'`, id, status, failedReason, ActionTerminal)
+// FinishTerminal records, inside tx, that the session of a claimed terminal request is over. The
+// request is claimed only once the shell runs, so it always ends as succeeded. The session's own
+// record and audit row are the caller's.
+func FinishTerminal(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'succeeded', finished_at = now()
+		WHERE id = $1 AND action = $2 AND status = 'running'`, id, ActionTerminal)
 	if err != nil {
 		return fmt.Errorf("finish terminal request: %w", err)
 	}

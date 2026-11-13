@@ -27,7 +27,8 @@
     "all": "No terminal sessions yet",
     "active": "No active sessions",
     "ended": "No ended sessions",
-    "devices": "Request a terminal from Devices"
+    "devices": "Request a terminal from Devices",
+    "mine": "No terminal sessions involve you"
   },
   "terminate": {
     "title": "End the session on {{device}}?",
@@ -54,7 +55,11 @@
     "terminal_not_approved": "Not approved",
     "expired": "Request expired",
     "not_found": "Request not found",
-    "connection_lost": "Connection lost"
+    "connection_lost": "Connection lost",
+    "internal": "Internal error",
+    "scope_changed": "Device settings changed",
+    "too_many_sessions": "Session limit reached",
+    "spawn_failed": "Shell did not start"
   },
   "endText": {
     "exit": "The shell exited and the session ended.",
@@ -75,7 +80,11 @@
     "terminal_not_approved": "This request was not approved, or has already been opened.",
     "expired": "This request has expired. Request a new one.",
     "not_found": "This request was not found.",
-    "connection_lost": "The connection to the server was lost and the session ended."
+    "connection_lost": "The connection to the server was lost and the session ended.",
+    "internal": "Something went wrong inside Picus and the session ended.",
+    "scope_changed": "The machine's terminal settings changed after the request, so nothing was opened and the approval was not used up.",
+    "too_many_sessions": "This machine has reached its limit of terminal sessions. The approval was not used up.",
+    "spawn_failed": "The shell could not be started. The approval was not used up."
   },
   "detail": {
     "exit": "Exit code {{code}}",
@@ -93,7 +102,6 @@
     "open": "Request terminal",
     "notEnabled": "This machine has not enabled terminals",
     "title": "Request a terminal on {{name}}",
-    "loginAs": "You will log in as system user {{user}}. Another operator must approve, and everything is recorded.",
     "reason": "Reason",
     "required": "Required",
     "duration": "Duration",
@@ -103,7 +111,8 @@
     "done": "Terminal request submitted",
     "doneText": "Request submitted. You can open the terminal once another operator approves it.",
     "close": "Close",
-    "toApprovals": "Go to Approvals"
+    "toApprovals": "Go to Approvals",
+    "note": "Another operator must approve, and everything is recorded."
   },
   "open": {
     "title": "Remote terminal",
@@ -136,7 +145,9 @@
     "left": "{{time}} left",
     "disconnect": "Disconnect",
     "confirmTitle": "Disconnect the terminal?",
-    "confirmText": "Disconnecting ends the session and stops running commands. It cannot be rejoined; request again to reconnect."
+    "confirmText": "Disconnecting ends the session and stops running commands. It cannot be rejoined; request again to reconnect.",
+    "idle": "idle {{time}}",
+    "idleHint": "Only keyboard input counts as activity, not output; the session ends when the idle time runs out"
   },
   "ended": {
     "label": "Session ended",
@@ -160,5 +171,9 @@
       "length": "Duration",
       "endedBy": "Ended"
     }
+  },
+  "who": {
+    "loginAs": "Logs in as {{user}}",
+    "privileged": "Logs in as root or the equivalent, with full control of this machine"
   }
 }

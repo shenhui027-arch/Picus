@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/creack/pty"
 	"golang.org/x/sys/unix"
@@ -66,36 +67,18 @@ func resolveTerminalHost(user, shell string, allowRoot bool) (TerminalConfig, er
 	return cfg, nil
 }
 
-// startShell starts cfg's login shell on a new pty.
-func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
-	type result struct {
-		p   *ptyShell
-		err error
-	}
-	ch := make(chan result, 1)
-	go func() {
-		// Capabilities are per thread: the shell is forked from this one after it dropped what the
-		// shell must not inherit. The thread is never unlocked, so it is discarded with this
-		// goroutine and the rest of the Edge keeps its capabilities.
-		runtime.LockOSThread()
-		p, err := spawnShell(cfg, cols, rows)
-		ch <- result{p, err}
-	}()
-	r := <-ch
-	if r.err != nil {
-		return nil, r.err
-	}
-	return r.p, nil
-}
-
-// dropInheritableCaps empties the calling thread's ambient and inheritable capability sets. The
-// Edge's unit grants its capabilities as ambient ones, which, unlike the permitted set, survive an
-// exec by a non-root user: without this a shell started from a unit with CAP_SETUID could become
-// root.
-func dropInheritableCaps() error {
-	// EINVAL: a kernel older than 4.3 has no ambient set.
-	if err := unix.Prctl(unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0, 0, 0); err != nil && !errors.Is(err, unix.EINVAL) {
-		return fmt.Errorf("clear ambient capabilities: %w", err)
+// ClearInheritableCaps empties the ambient and inheritable capability sets of every thread of the
+// Edge, keeping the permitted and effective ones. The unit grants the Edge's capabilities as
+// ambient ones, and those, unlike the permitted set, survive an exec by a non-root user: left in
+// place, every program the Edge starts (systemctl, lldpcli, a terminal's shell) would hold
+// CAP_SETUID and could make itself root. main calls this once at startup, before anything runs.
+//
+// It needs the whole-process syscall Go only offers without cgo; the Edge is built with
+// CGO_ENABLED=0, and a cgo build fails here (ENOTSUP) rather than start with the leak.
+func ClearInheritableCaps() error {
+	// EINVAL: a kernel older than 4.3 has no ambient set, so there is nothing to clear.
+	if _, _, errno := syscall.AllThreadsSyscall(syscall.SYS_PRCTL, unix.PR_CAP_AMBIENT, unix.PR_CAP_AMBIENT_CLEAR_ALL, 0); errno != 0 && errno != syscall.EINVAL {
+		return fmt.Errorf("clear ambient capabilities: %w", errno)
 	}
 	hdr := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var data [2]unix.CapUserData
@@ -103,10 +86,54 @@ func dropInheritableCaps() error {
 		return fmt.Errorf("read capabilities: %w", err)
 	}
 	data[0].Inheritable, data[1].Inheritable = 0, 0
-	if err := unix.Capset(&hdr, &data[0]); err != nil {
-		return fmt.Errorf("clear inheritable capabilities: %w", err)
+	// Every thread has the same sets (none is ever changed alone), so one capget serves them all.
+	_, _, errno := syscall.AllThreadsSyscall(syscall.SYS_CAPSET, uintptr(unsafe.Pointer(&hdr)), uintptr(unsafe.Pointer(&data[0])), 0)
+	runtime.KeepAlive(&hdr)
+	runtime.KeepAlive(&data)
+	if errno != 0 {
+		return fmt.Errorf("clear inheritable capabilities: %w", errno)
 	}
 	return nil
+}
+
+// inheritableCapsClear reports whether the calling thread has empty ambient and inheritable sets.
+func inheritableCapsClear() (bool, error) {
+	status, err := os.ReadFile("/proc/thread-self/status")
+	if err != nil {
+		return false, err
+	}
+	seen := 0
+	for _, line := range strings.Split(string(status), "\n") {
+		for _, key := range []string{"CapInh:", "CapAmb:"} {
+			if v, ok := strings.CutPrefix(line, key); ok {
+				seen++
+				if strings.Trim(strings.TrimSpace(v), "0") != "" {
+					return false, nil
+				}
+			}
+		}
+	}
+	return seen == 2, nil
+}
+
+// startShell starts cfg's login shell on a new pty. It refuses to while the Edge still has
+// capabilities a shell would inherit, should ClearInheritableCaps not have run.
+func startShell(cfg TerminalConfig, cols, rows int) (shellProcess, error) {
+	// The check and the fork happen on the same thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	clear, err := inheritableCapsClear()
+	if err != nil {
+		return nil, fmt.Errorf("read capabilities: %w", err)
+	}
+	if !clear {
+		return nil, errors.New("the Edge still holds ambient or inheritable capabilities; ClearInheritableCaps has not run")
+	}
+	p, err := spawnShell(cfg, cols, rows)
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 // openPty opens a pty pair. The master is made non-blocking and handed to Go's poller, so closing
@@ -175,10 +202,6 @@ func spawnShell(cfg TerminalConfig, cols, rows int) (*ptyShell, error) {
 	}
 	if uint32(os.Geteuid()) != cfg.uid {
 		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: cfg.uid, Gid: cfg.gid, Groups: cfg.groups}
-	}
-	if err := dropInheritableCaps(); err != nil {
-		master.Close()
-		return nil, err
 	}
 	if err := cmd.Start(); err != nil {
 		master.Close()

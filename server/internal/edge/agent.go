@@ -229,7 +229,7 @@ func (a *Agent) session(ctx context.Context, wsURL string) error {
 	rq := &requests{agent: a, t: t, ctx: reqCtx, slots: make(chan struct{}, a.maxInFlight)}
 	// Terminals die with the tunnel: once reqCtx ends every shell is killed, and the session does
 	// not return (and reconnect) before they are.
-	rq.terms = &terminals{cfg: a.Terminal, spawn: a.spawn, t: t, log: a.Log, ctx: reqCtx, sessions: map[string]*termSession{}}
+	rq.terms = newTerminals(reqCtx, a.Terminal, a.spawn, t, a.Log)
 	defer func() { stopReq(); rq.terms.wait() }()
 	go func() {
 		err := a.readLoop(readCtx, t, rq)

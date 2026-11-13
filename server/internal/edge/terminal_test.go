@@ -4,9 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +28,9 @@ daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin
 alice:x:1000:1000:Alice:/home/alice:/bin/bash
 bob:x:1001:1001::/home/bob:/bin/false
 broken:x:abc:1002::/home/broken:/bin/sh
+carol:x:1003:1003::/home/carol:/bin/sh
+dave:x:1004:0::/home/dave:/bin/sh
+erin:x:1005:10::/home/erin:/bin/sh
 `
 
 const testShells = `# /etc/shells: valid login shells
@@ -34,8 +41,11 @@ const testShells = `# /etc/shells: valid login shells
 
 const testGroup = `root:x:0:
 alice:x:1000:
-sudo:x:27:bob,alice
-docker:x:999:alice
+audio:x:29:bob,alice
+video:x:44:alice
+docker:x:999:carol
+wheel:x:10:
+sudo:x:27:
 staff:x:50:alicex
 `
 
@@ -47,14 +57,25 @@ func TestResolveTerminalScope(t *testing.T) {
 	if !cfg.Enabled || cfg.User != "alice" || cfg.Shell != "/bin/bash" || cfg.uid != 1000 || cfg.gid != 1000 || cfg.home != "/home/alice" {
 		t.Errorf("cfg = %+v", cfg)
 	}
-	if got := cfg.groups; len(got) != 3 || got[0] != 1000 || got[1] != 27 || got[2] != 999 {
-		t.Errorf("groups = %v, want [1000 27 999] (staff lists alicex, not alice)", got)
+	if got := cfg.groups; len(got) != 3 || got[0] != 1000 || got[1] != 29 || got[2] != 44 {
+		t.Errorf("groups = %v, want [1000 29 44] (staff lists alicex, not alice)", got)
+	}
+	if cfg.privileged || cfg.scope().Privileged {
+		t.Error("alice reported privileged")
 	}
 	if cfg, err := resolveTerminalScope("alice", "/bin/sh", false, testPasswd, testShells, testGroup); err != nil || cfg.Shell != "/bin/sh" {
 		t.Errorf("explicit shell: %+v, %v", cfg, err)
 	}
-	if cfg, err := resolveTerminalScope("root", "", true, testPasswd, testShells, testGroup); err != nil || cfg.uid != 0 {
-		t.Errorf("root with allow-root: %+v, %v", cfg, err)
+	// Root, and members of groups that amount to root, need --terminal-allow-root and are
+	// reported as privileged.
+	for _, user := range []string{"root", "carol", "dave", "erin"} {
+		if _, err := resolveTerminalScope(user, "", false, testPasswd, testShells, testGroup); err == nil {
+			t.Errorf("%s accepted without allow-root", user)
+		}
+		cfg, err := resolveTerminalScope(user, "", true, testPasswd, testShells, testGroup)
+		if err != nil || !cfg.scope().Privileged {
+			t.Errorf("%s with allow-root: %+v, %v", user, cfg, err)
+		}
 	}
 
 	for name, c := range map[string]struct {
@@ -556,6 +577,65 @@ func TestTerminalDiesWithTheTunnel(t *testing.T) {
 		case <-sp.shell(0).terminated:
 		case <-time.After(5 * time.Second):
 			t.Fatal("shell outlived its tunnel")
+		}
+	})
+}
+
+// TestMain clears the inherited capabilities first, as the Edge's main does: startShell refuses
+// to run otherwise. A cgo build (-race) cannot do that process-wide; the real-shell tests then
+// fail if the test runs with ambient or inheritable capabilities.
+func TestMain(m *testing.M) {
+	if err := ClearInheritableCaps(); err != nil {
+		fmt.Fprintln(os.Stderr, "ClearInheritableCaps:", err)
+	}
+	os.Exit(m.Run())
+}
+
+func TestTerminalScopeMustMatch(t *testing.T) {
+	sp := &fakeSpawner{}
+	termScript(t, testTerminal, sp.spawn, func(tt *termTunnel) {
+		for id, o := range map[string]edgeproto.TermOpen{
+			"other user":  {Cols: 80, Rows: 24, MaxSeconds: 60, User: "bob", Shell: "/bin/sh"},
+			"other shell": {Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice", Shell: "/bin/bash"},
+			"user only":   {Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice"},
+			"shell only":  {Cols: 80, Rows: 24, MaxSeconds: 60, Shell: "/bin/sh"},
+		} {
+			tt.send(edgeproto.TypeTermOpen, id, o)
+			tt.expectClose(id, edgeproto.TermReasonScopeChanged)
+		}
+		if len(sp.shells) != 0 {
+			t.Fatal("a shell was started for a scope that changed")
+		}
+		tt.send(edgeproto.TypeTermOpen, "same", edgeproto.TermOpen{Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice", Shell: "/bin/sh"})
+		tt.expectOpened("same")
+		tt.send(edgeproto.TypeTermOpen, "old server", open(80, 24, 60))
+		tt.expectOpened("old server")
+	})
+}
+
+func TestTerminalRefusalFlood(t *testing.T) {
+	const n = 500
+	termScript(t, TerminalConfig{}, (&fakeSpawner{}).spawn, func(tt *termTunnel) {
+		before := runtime.NumGoroutine()
+		for i := range n {
+			tt.send(edgeproto.TypeTermOpen, "t"+strconv.Itoa(i), open(80, 24, 60))
+		}
+		if grown := runtime.NumGoroutine() - before; grown > 20 {
+			t.Errorf("%d goroutines more while refusing %d opens", grown, n)
+		}
+		// Some refusals may be dropped; every one sent is a correct one.
+		got := 0
+		for !tt.quiet(300 * time.Millisecond) {
+			env := tt.next()
+			var closed edgeproto.TermClose
+			_ = json.Unmarshal(env.Payload, &closed)
+			if env.Type != edgeproto.TypeTermClose || closed.Reason != edgeproto.TermReasonDisabled {
+				t.Fatalf("got %s %s", env.Type, env.Payload)
+			}
+			got++
+		}
+		if got == 0 || got > n {
+			t.Fatalf("%d refusals for %d opens", got, n)
 		}
 	})
 }

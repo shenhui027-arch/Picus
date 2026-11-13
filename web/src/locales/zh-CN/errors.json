@@ -93,7 +93,8 @@
     "not_active": "这个会话已经结束",
     "recording_forbidden": "只有申请人、审批人和管理员可以查看这段录制",
     "recording_purged": "这段录制已超过保留期，被清理了",
-    "session_active": "会话还在进行中，结束后才能回放"
+    "session_active": "会话还在进行中，结束后才能回放",
+    "not_found": "这个会话不存在，或与你无关"
   },
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",
