@@ -77,7 +77,7 @@ const (
 	FileReasonProtocol  = "protocol"
 	FileReasonExpired   = TermReasonWindowExpired
 
-	FileReasonDisabled         = TermReasonDisabled // no terminal on this Edge at all
+	FileReasonDisabled         = TermReasonDisabled  // no terminal on this Edge at all
 	FileReasonTransferDisabled = "transfer_disabled" // the owner did not allow this direction
 	FileReasonScopeChanged     = TermReasonScopeChanged
 	FileReasonUnsupported      = TermReasonUnsupported

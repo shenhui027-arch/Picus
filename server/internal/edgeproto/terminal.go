@@ -53,14 +53,14 @@ const (
 )
 
 const (
-	TermMaxChunk    = 16 << 10
-	TermWindow      = 256 << 10
-	TermInputQueue  = 256
+	TermMaxChunk     = 16 << 10
+	TermWindow       = 256 << 10
+	TermInputQueue   = 256
 	TermMaxSessions  = 8 // shells on one Edge, all windows together
 	TermMaxPerWindow = 6 // shells of one window at once
 	TermMaxWindows   = 32
 	TermMaxWindow    = 8 * time.Hour
-	TermOpenTimeout = 10 * time.Second
+	TermOpenTimeout  = 10 * time.Second
 	// Bounds of a window size; anything outside is clamped by the Edge.
 	TermMinCols, TermMaxCols = 20, 500
 	TermMinRows, TermMaxRows = 5, 200
