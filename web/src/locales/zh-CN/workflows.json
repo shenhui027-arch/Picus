@@ -333,6 +333,7 @@
     "bad_ref": "引用写法不对",
     "unknown_ref": "引用的步骤不在它前面",
     "too_large": "定义太大",
+    "too_deep": "嵌套层数太多",
     "bad_timeout_ai": "AI 分析的超时须在 1 到 900 秒之间"
   },
   "versions": {

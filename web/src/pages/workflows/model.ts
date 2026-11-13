@@ -39,7 +39,7 @@ export const outputFields: Record<StepType, string[]> = {
   condition: ['result', 'left', 'right'],
   ai: ['text', 'candidate', 'model', 'agent_run_id', 'tool_calls', 'status', 'stop_reason'],
   notify: ['deliveries'],
-  propose: ['request_id', 'existing', 'status', 'decided_by', 'decision_note', 'exit_code', 'output', 'error_text'],
+  propose: ['request_id', 'existing', 'status', 'decided_by', 'decision_note', 'exit_code', 'error_text'],
   wait: ['seconds'],
 };
 

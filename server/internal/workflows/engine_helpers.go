@@ -39,7 +39,7 @@ func stepTimeout(step Step) int {
 
 // resolveConfig caps each expanded string and applies reference-only escaping to notification
 // title/text and data wrappers to an AI prompt (with its smaller budget). A unary condition may
-// ask whether a missing single reference is empty, but missing truncated output is always an error.
+// ask whether a missing single reference is empty, but a missing path under a cut is always an error.
 func resolveConfig(step Step, value any, sc scope) (any, error) {
 	cfg, ok := value.(map[string]any)
 	if !ok {

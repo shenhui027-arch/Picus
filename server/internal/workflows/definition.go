@@ -14,6 +14,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"picus/internal/actioncatalog"
@@ -43,6 +44,7 @@ const TriggerNode = "trigger"
 const (
 	maxSteps           = 40
 	maxDefinitionBytes = 256 << 10
+	maxDefinitionDepth = 32
 	minInterval        = 5         // minutes
 	maxInterval        = 7 * 1440  // minutes
 	maxWaitSeconds     = 24 * 3600 // a wait step, and the longest any step may take
@@ -164,7 +166,7 @@ type WaitConfig struct {
 //	bad_trigger, bad_interval, bad_input_name, no_steps, too_many_steps, bad_id, duplicate_id,
 //	unknown_type, bad_config, required, unknown_tool, unknown_action, bad_param, unknown_channel,
 //	bad_op, bad_timeout, bad_seconds, bad_edge, branch_required, branch_unexpected, cycle,
-//	unreachable, bad_ref, unknown_ref, too_large
+//	unreachable, bad_ref, unknown_ref, too_large, too_deep
 type Issue struct {
 	Step  string `json:"step"`
 	Field string `json:"field,omitempty"`
@@ -179,7 +181,7 @@ type Catalog struct {
 
 // Validate checks a definition and returns everything wrong with it; nil means it can be saved.
 //
-// Checked: the trigger (type, events, severities, interval range, input names); 1..maxSteps steps
+// Checked: JSON size and depth; the trigger (type, events, severities, interval range, input names); 1..maxSteps steps
 // with unique valid ids, known types, a config that decodes strictly into the struct of its type
 // with its required fields (query: tool known; condition: left and a known op, right unless the op
 // is unary; ai: prompt; notify: title, text, positive known channel; propose: action in
@@ -196,8 +198,14 @@ func Validate(def Definition, cat Catalog) []Issue {
 	raw, err := json.Marshal(def)
 	if err != nil {
 		add("", "", "bad_config")
+		return issues
 	} else if len(raw) > maxDefinitionBytes {
 		add("", "", "too_large")
+		return issues
+	}
+	if jsonDepth(raw) > maxDefinitionDepth {
+		add("", "", "too_deep")
+		return issues
 	}
 	t := def.Trigger
 	switch t.Type {
@@ -412,15 +420,15 @@ func Validate(def Definition, cat Catalog) []Issue {
 		if decodeJSON(s.Config, &cfg) != nil {
 			continue
 		}
-		walkStrings(cfg, "", func(field, text string) {
+		walkStrings(cfg, nil, func(path []string, text string) {
 			refs, ok := parseRefs(text)
 			if !ok {
-				add(s.ID, field, "bad_ref")
+				add(s.ID, strings.Join(path, "."), "bad_ref")
 				return
 			}
 			for _, r := range refs {
 				if !knownReference(r.Path, before[s.ID]) {
-					add(s.ID, field, "unknown_ref")
+					add(s.ID, strings.Join(path, "."), "unknown_ref")
 				}
 			}
 		})
@@ -526,21 +534,46 @@ func sortedNames[V any](values map[string]V) []string {
 	return names
 }
 
-func walkStrings(v any, field string, visit func(string, string)) {
+// jsonDepth scans valid JSON without decoding it.
+func jsonDepth(raw []byte) int {
+	depth, maximum := 0, 0
+	inString, escaped := false, false
+	for _, b := range raw {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case b == '\\':
+				escaped = true
+			case b == '"':
+				inString = false
+			}
+			continue
+		}
+		switch b {
+		case '"':
+			inString = true
+		case '{', '[':
+			depth++
+			maximum = max(maximum, depth)
+		case '}', ']':
+			depth--
+		}
+	}
+	return maximum
+}
+
+func walkStrings(v any, path []string, visit func(path []string, text string)) {
 	switch value := v.(type) {
 	case string:
-		visit(field, value)
+		visit(path, value)
 	case map[string]any:
 		for _, key := range sortedNames(value) {
-			name := key
-			if field != "" {
-				name = field + "." + key
-			}
-			walkStrings(value[key], name, visit)
+			walkStrings(value[key], append(path, key), visit)
 		}
 	case []any:
 		for i, child := range value {
-			walkStrings(child, fmt.Sprintf("%s.%d", field, i), visit)
+			walkStrings(child, append(path, strconv.Itoa(i)), visit)
 		}
 	}
 }
