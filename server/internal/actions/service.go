@@ -180,6 +180,31 @@ func (m *Module) Request(ctx context.Context, id int64) (Request, error) {
 	return getRequest(ctx, m.pool, id, false)
 }
 
+// Pending lists the requests waiting for a decision, oldest first, without output.
+func (m *Module) Pending(ctx context.Context) ([]Request, error) {
+	rows, err := m.pool.Query(ctx, `SELECT `+selectColumns(false)+` FROM action_requests
+		WHERE status = 'pending' AND expires_at > now() ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list pending action requests: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) { return scanRequest(row) })
+}
+
+// MayDecide reports whether user could approve or reject r: at least an operator, and neither its
+// requester nor the author of the workflow version that proposed it.
+func MayDecide(r Request, user auth.User) bool {
+	return user.Can("operator") && !isOwn(r, user)
+}
+
+// Decide approves or rejects a request for a person who is not at the console (the IM bot). It is
+// the console's own path, with every check it makes; a refusal is an *Error.
+func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Request, error) {
+	if !user.Can("operator") {
+		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
+	}
+	return m.decide(ctx, id, user, approve, note)
+}
+
 // Catalog is the fixed list of actions that can be proposed.
 func (m *Module) Catalog() []actioncatalog.Action { return actioncatalog.List() }
 

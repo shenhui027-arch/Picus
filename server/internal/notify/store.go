@@ -173,13 +173,17 @@ func (s *Service) updateChannel(ctx context.Context, id int64, in channelInput, 
 		return err
 	}
 	defer tx.Rollback(ctx)
+	var kind string
 	var sealed []byte
-	err = tx.QueryRow(ctx, `SELECT credentials FROM notify_channels WHERE id = $1 FOR UPDATE`, id).Scan(&sealed)
+	err = tx.QueryRow(ctx, `SELECT kind, credentials FROM notify_channels WHERE id = $1 FOR UPDATE`, id).Scan(&kind, &sealed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
 		return err
+	}
+	if in.URL != "" && !targetFits(kind, in.URL) {
+		return errTargetInvalid
 	}
 	c, err := s.openCredentials(sealed)
 	switch {
@@ -273,6 +277,9 @@ func targetHint(address string) string {
 	u, err := url.Parse(address)
 	if err != nil {
 		return ""
+	}
+	if u.Scheme == kindIMBot {
+		return address // a chat of the IM bot: nothing in it is a credential
 	}
 	hint := u.Scheme + "://" + u.Host
 	segments := strings.Split(strings.Trim(u.Path, "/"), "/")

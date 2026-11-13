@@ -1,0 +1,518 @@
+package imbot
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/actions"
+	"picus/internal/incidents"
+)
+
+func (m *Module) incidentCard(inc incidents.Incident, lang string) (c card, state string, final bool) {
+	c.Title = plain("[" + inc.Severity + "] " + inc.Title)
+	c.Tone = map[string]string{"P1": "red", "P2": "orange", "P3": "yellow", "P4": "blue"}[inc.Severity]
+	if c.Tone == "" {
+		c.Tone = "blue"
+	}
+	switch inc.Status {
+	case incidents.StatusResolved:
+		c.Tone = "green"
+	case incidents.StatusClosed:
+		c.Tone = "grey"
+	}
+	c.Fields = []field{{text(lang, "card.incident.status"), cardValue(lang, "card.incident.status.", inc.Status)}}
+	if inc.Service != "" {
+		c.Fields = append(c.Fields, field{text(lang, "card.incident.service"), plain(inc.Service)})
+	}
+	c.Fields = append(c.Fields,
+		field{text(lang, "card.incident.started"), m.formatTime(inc.StartedAt)},
+		field{text(lang, "card.incident.alerts"), strconv.Itoa(inc.AlertCount)})
+	if inc.Assignee != "" {
+		name := inc.AssigneeName
+		if name == "" {
+			name = inc.Assignee
+		}
+		c.Fields = append(c.Fields, field{text(lang, "card.incident.assignee"), plain(name)})
+	}
+	c.Text = cut(plain(inc.Description), 300)
+	if m.deps.PublicURL != "" {
+		c.Link = fmt.Sprintf("%s/incidents/%d", m.deps.PublicURL, inc.ID)
+	}
+	c.LinkTo = text(lang, "card.incident.view")
+	token := fmt.Sprintf("incident:%d:", inc.ID)
+	switch inc.Status {
+	case incidents.StatusFiring:
+		c.Buttons = []button{
+			{Label: text(lang, "card.incident.btn_acknowledge"), Token: token + "acknowledge", Style: "primary"},
+			{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve"},
+		}
+	case incidents.StatusAcknowledged:
+		c.Buttons = []button{{Label: text(lang, "card.incident.btn_resolve"), Token: token + "resolve", Style: "primary"}}
+	}
+	return c, inc.Status + "|" + inc.Assignee, inc.Status == incidents.StatusClosed
+}
+
+func (m *Module) approvalCard(req actions.Request, lang string) (c card, state string, final bool) {
+	c.Title = text(lang, "card.approval.title", req.ID)
+	c.Tone = "grey"
+	switch req.Status {
+	case actions.StatusPending:
+		c.Tone = "orange"
+	case actions.StatusApproved, actions.StatusRunning, actions.StatusSucceeded:
+		c.Tone = "green"
+	case actions.StatusRejected, actions.StatusFailed, actions.StatusUnknown:
+		c.Tone = "red"
+	}
+	keys := make([]string, 0, len(req.Params))
+	for key := range req.Params {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	params := make([]string, 0, len(keys))
+	for _, key := range keys {
+		params = append(params, plain(key)+" = "+plain(req.Params[key]))
+	}
+	parameters := "—"
+	if len(params) > 0 {
+		parameters = strings.Join(params, "\n")
+	}
+	device := req.DeviceName
+	if device == "" {
+		device = fmt.Sprintf("#%d", req.DeviceID)
+	}
+	source := cardValue(lang, "card.approval.source.", req.Source)
+	if req.OriginKind != "" {
+		source += " · " + cardValue(lang, "card.approval.origin.", req.OriginKind)
+		if req.OriginID != nil {
+			source += fmt.Sprintf(" #%d", *req.OriginID)
+		}
+	}
+	requester := req.RequestedByName
+	if requester == "" {
+		requester = req.RequestedBy
+	}
+	c.Fields = []field{
+		{text(lang, "card.approval.action"), cardValue(lang, "card.approval.action.", req.Action)},
+		{text(lang, "card.approval.device"), plain(device)},
+		{text(lang, "card.approval.params"), parameters},
+		{text(lang, "card.approval.reason"), plain(req.Reason)},
+		{text(lang, "card.approval.source"), plain(source)},
+		{text(lang, "card.approval.requested_by"), plain(requester)},
+		{text(lang, "card.approval.risk"), cardValue(lang, "card.approval.risk.", req.Risk)},
+	}
+	if req.Status == actions.StatusPending {
+		c.Fields = append(c.Fields, field{text(lang, "card.approval.expires"), m.formatTime(req.ExpiresAt)})
+		token := fmt.Sprintf("approval:%d:", req.ID)
+		c.Buttons = []button{
+			{Label: text(lang, "card.approval.btn_approve"), Token: token + "approve", Style: "primary"},
+			{Label: text(lang, "card.approval.btn_reject"), Token: token + "reject", Style: "danger"},
+		}
+	} else {
+		c.Footer = cardValue(lang, "card.approval.status.", req.Status)
+		if req.DecidedBy != "" {
+			name := req.DecidedByName
+			if name == "" {
+				name = req.DecidedBy
+			}
+			c.Footer += " · " + text(lang, "card.approval.decided_by", plain(name), plain(req.DecisionNote))
+		}
+	}
+	if m.deps.PublicURL != "" {
+		c.Link = fmt.Sprintf("%s/approvals?id=%d", m.deps.PublicURL, req.ID)
+	}
+	c.LinkTo = text(lang, "card.approval.view")
+	return c, req.Status, req.Status != actions.StatusPending
+}
+
+type trackedCard struct {
+	ID                         int64
+	Kind                       string
+	RefID                      int64
+	Platform, ChatID, IMUserID string
+	MessageRef, Aux, State     string
+	Final                      bool
+	CreatedAt                  time.Time
+}
+
+func insertCard(ctx context.Context, db rowQuerier, item trackedCard) error {
+	var id int64
+	return db.QueryRow(ctx, `INSERT INTO imbot_cards
+		(kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+		item.Kind, item.RefID, item.Platform, item.ChatID, item.IMUserID, item.MessageRef, item.Aux, item.State, item.Final).Scan(&id)
+}
+
+func (m *Module) sendCard(ctx context.Context, conn connector, to target, c card) (string, string, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	ref, aux, err := conn.sendCard(ctx, to, c)
+	if err == nil && ref == "" {
+		err = failure(reasonProtocol, "")
+	}
+	return ref, aux, err
+}
+
+func (m *Module) updateCard(ctx context.Context, conn connector, ref, aux string, c card) error {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return conn.updateCard(ctx, ref, aux, c)
+}
+
+func deliveryError(err error) error {
+	code, detail := reasonOf(err)
+	return failure(code, detail)
+}
+
+// Deliver implements notify.Bot. Successful updates reuse the message already in that target.
+func (m *Module) Deliver(ctx context.Context, platform, chat string, incidentID int64, title, body string) error {
+	conn, cfg, enabled := m.connectorOf(platform)
+	if !enabled {
+		return errors.New("IM 机器人平台未启用")
+	}
+	var targets []target
+	if chat == "@bound" {
+		bindings, err := m.validBindings(ctx, platform)
+		if err != nil {
+			m.logUnexpected("load IM notification recipients", err)
+			return errors.New("无法读取 IM 绑定用户")
+		}
+		for _, b := range bindings {
+			targets = append(targets, target{User: b.IMUserID})
+		}
+		if len(targets) == 0 {
+			return errors.New("该平台没有可用的 IM 绑定用户")
+		}
+	} else {
+		targets = []target{{Chat: chat}}
+	}
+	var c card
+	var state string
+	var final bool
+	if incidentID != 0 {
+		inc, err := m.deps.Incidents.Incident(ctx, incidentID)
+		if err != nil {
+			m.logUnexpected("read IM notification incident", err)
+			return errors.New("无法读取 IM 通知的事件")
+		}
+		c, state, final = m.incidentCard(inc, cfg.Language)
+	}
+	var lastErr error
+	for _, to := range targets {
+		var err error
+		if incidentID == 0 {
+			err = m.sendText(ctx, platform, to, plain(title)+"\n\n"+plain(body))
+		} else {
+			err = m.deliverIncident(ctx, conn, platform, to, incidentID, c, state, final)
+		}
+		if err != nil {
+			lastErr = deliveryError(err)
+		}
+	}
+	return lastErr
+}
+
+func (m *Module) deliverIncident(ctx context.Context, conn connector, platform string, to target, id int64, c card, state string, final bool) error {
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
+	var oldID int64
+	var ref, aux string
+	err := m.pool.QueryRow(ctx, `SELECT id, message_ref, aux FROM imbot_cards
+		WHERE kind = 'incident' AND ref_id = $1 AND platform = $2 AND chat_id = $3 AND im_user_id = $4 AND NOT final
+		ORDER BY id DESC LIMIT 1`, id, platform, to.Chat, to.User).Scan(&oldID, &ref, &aux)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		m.logUnexpected("find existing incident card", err)
+		return errors.New("读取 IM 卡片失败")
+	}
+	if err == nil {
+		if err := m.updateCard(ctx, conn, ref, aux, c); err == nil {
+			_, err = m.pool.Exec(ctx, `UPDATE imbot_cards SET state = $2, final = $3, tried_at = now() WHERE id = $1`, oldID, state, final)
+			if err != nil {
+				m.logUnexpected("record incident card update", err)
+				return errors.New("记录 IM 卡片失败")
+			}
+			return nil
+		} else {
+			m.logPlatform("update incident card before redelivery", platform, err)
+		}
+	}
+	ref, aux, err = m.sendCard(ctx, conn, to, c)
+	if err != nil {
+		return err
+	}
+	tx, err := m.pool.Begin(ctx)
+	if err != nil {
+		m.logUnexpected("begin recording incident card", err)
+		return errors.New("记录 IM 卡片失败")
+	}
+	defer tx.Rollback(ctx)
+	item := trackedCard{Kind: "incident", RefID: id, Platform: platform, ChatID: to.Chat, IMUserID: to.User,
+		MessageRef: ref, Aux: aux, State: state, Final: final}
+	err = insertCard(ctx, tx, item)
+	if err == nil && oldID != 0 {
+		// Once replaced, a failed old message must not be revived by the reconciliation loop.
+		_, err = tx.Exec(ctx, `UPDATE imbot_cards SET final = true, tried_at = now() WHERE id = $1`, oldID)
+	}
+	if err == nil {
+		err = tx.Commit(ctx)
+	}
+	if err != nil {
+		m.logUnexpected("record incident card delivery", err)
+		return errors.New("记录 IM 卡片失败")
+	}
+	return nil
+}
+
+func (m *Module) syncLoop() {
+	every := m.syncEvery
+	if every <= 0 {
+		every = syncInterval
+	}
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	cleanup := time.NewTicker(10 * time.Minute)
+	defer cleanup.Stop()
+	for {
+		select {
+		case <-m.ctx.Done():
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
+			err := m.syncOnce(ctx)
+			cancel()
+			if err != nil && m.ctx.Err() == nil {
+				m.logUnexpected("synchronize IM cards", err)
+			}
+		case <-cleanup.C:
+			ctx, cancel := context.WithTimeout(m.ctx, 30*time.Second)
+			m.cleanup(ctx)
+			cancel()
+		}
+	}
+}
+
+func (m *Module) cleanup(ctx context.Context) {
+	for _, query := range []string{
+		`DELETE FROM imbot_events WHERE seen_at < now() - interval '24 hours'`,
+		`DELETE FROM imbot_bind_codes WHERE expires_at <= now()`,
+	} {
+		if _, err := m.pool.Exec(ctx, query); err != nil {
+			m.logUnexpected("clean expired IM records", err)
+		}
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, until := range m.cooldowns {
+		if !until.After(now) {
+			delete(m.cooldowns, key)
+		}
+	}
+}
+
+func (m *Module) syncOnce(ctx context.Context) error {
+	lastErr := m.pushApprovals(ctx)
+	if err := m.syncCards(ctx); err != nil {
+		lastErr = err
+	}
+	return lastErr
+}
+
+func (m *Module) pushApprovals(ctx context.Context) error {
+	requests, err := m.deps.Approvals.Pending(ctx)
+	if err != nil || len(requests) == 0 {
+		return err
+	}
+	bindings, err := m.validBindings(ctx, "")
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	for _, req := range requests {
+		if req.Action == actions.ActionTerminal {
+			continue
+		}
+		for _, b := range bindings {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !actions.MayDecide(req, b.user) || !req.ExpiresAt.After(time.Now()) {
+				continue
+			}
+			if err := m.pushApproval(ctx, req, b); err != nil {
+				lastErr = err
+			}
+		}
+	}
+	return lastErr
+}
+
+func (m *Module) pushApproval(ctx context.Context, req actions.Request, b boundUser) error {
+	key := fmt.Sprintf("%d:%s:%s", req.ID, b.Platform, b.IMUserID)
+	m.mu.Lock()
+	until := m.cooldowns[key]
+	if !until.After(time.Now()) {
+		delete(m.cooldowns, key)
+	}
+	m.mu.Unlock()
+	if until.After(time.Now()) {
+		return nil
+	}
+	conn, cfg, enabled := m.connectorOf(b.Platform)
+	if !enabled {
+		return nil
+	}
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
+	uuid, err := connUUID()
+	if err != nil {
+		return err
+	}
+	placeholder := "pending:" + uuid
+	var id int64
+	err = m.pool.QueryRow(ctx, `INSERT INTO imbot_cards (kind, ref_id, platform, im_user_id, message_ref, state)
+		VALUES ('approval', $1, $2, $3, $4, 'pending') ON CONFLICT DO NOTHING RETURNING id`,
+		req.ID, b.Platform, b.IMUserID, placeholder).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c, state, final := m.approvalCard(req, cfg.Language)
+	ref, aux, err := m.sendCard(ctx, conn, target{User: b.IMUserID}, c)
+	// The platform call may exhaust ctx; still finish recording or removing its reservation.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callTimeout)
+	defer cancel()
+	if err == nil {
+		// Keep the reservation on a recording failure so an already delivered card is not sent twice.
+		_, err = m.pool.Exec(recordCtx, `UPDATE imbot_cards SET message_ref = $2, aux = $3, state = $4,
+			final = final OR $5, tried_at = now() WHERE id = $1 AND message_ref = $6`, id, ref, aux, state, final, placeholder)
+	} else {
+		m.logPlatform("push approval card", b.Platform, err)
+		if _, cleanupErr := m.pool.Exec(recordCtx, `DELETE FROM imbot_cards WHERE id = $1 AND message_ref = $2`, id, placeholder); cleanupErr != nil {
+			m.logUnexpected("remove failed approval card reservation", cleanupErr)
+		}
+	}
+	if err != nil {
+		m.mu.Lock()
+		m.cooldowns[key] = time.Now().Add(time.Minute)
+		m.mu.Unlock()
+	}
+	return err
+}
+
+func (m *Module) syncCards(ctx context.Context) error {
+	active := []string{}
+	for _, platform := range platforms {
+		if _, _, enabled := m.connectorOf(platform); enabled {
+			active = append(active, platform)
+		}
+	}
+	if len(active) == 0 {
+		return nil
+	}
+	// Filter disabled platforms before the limit, or their old cards could starve active ones.
+	rows, err := m.pool.Query(ctx, `SELECT id FROM imbot_cards WHERE NOT final
+		AND message_ref NOT LIKE 'pending:%' AND platform = ANY($1::text[]) AND tried_at < now() - interval '4 seconds'
+		ORDER BY tried_at, id LIMIT 200`, active)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	for _, id := range ids {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := m.syncCard(ctx, id); err != nil {
+			lastErr = err
+		}
+	}
+	return lastErr
+}
+
+func (m *Module) syncCard(ctx context.Context, id int64) error {
+	m.cardsMu.Lock()
+	defer m.cardsMu.Unlock()
+	var item trackedCard
+	err := m.pool.QueryRow(ctx, `SELECT id, kind, ref_id, platform, chat_id, im_user_id, message_ref, aux, state, final, created_at
+		FROM imbot_cards WHERE id = $1 AND NOT final AND message_ref NOT LIKE 'pending:%'`, id).
+		Scan(&item.ID, &item.Kind, &item.RefID, &item.Platform, &item.ChatID, &item.IMUserID,
+			&item.MessageRef, &item.Aux, &item.State, &item.Final, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	conn, cfg, enabled := m.connectorOf(item.Platform)
+	if !enabled {
+		return nil
+	}
+	if item.CreatedAt.Before(time.Now().Add(-7 * 24 * time.Hour)) {
+		return m.recordCardState(ctx, item.ID, item.State, true)
+	}
+	var c card
+	var state string
+	var final bool
+	switch item.Kind {
+	case "incident":
+		inc, err := m.deps.Incidents.Incident(ctx, item.RefID)
+		if errors.Is(err, incidents.ErrNotFound) {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
+		if err != nil {
+			return m.cardAttemptFailed(ctx, item.ID, err)
+		}
+		c, state, final = m.incidentCard(inc, cfg.Language)
+	case "approval":
+		req, err := m.deps.Approvals.Request(ctx, item.RefID)
+		if errors.Is(err, actions.ErrNotFound) {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
+		if err != nil {
+			return m.cardAttemptFailed(ctx, item.ID, err)
+		}
+		if req.Action == actions.ActionTerminal {
+			return m.recordCardState(ctx, item.ID, item.State, true)
+		}
+		c, state, final = m.approvalCard(req, cfg.Language)
+	default:
+		return m.recordCardState(ctx, item.ID, item.State, true)
+	}
+	if state != item.State {
+		if err := m.updateCard(ctx, conn, item.MessageRef, item.Aux, c); err != nil {
+			m.logPlatform("synchronize IM card", item.Platform, err)
+			// A platform that refuses the update (the message is gone, a one-time code is spent)
+			// will refuse it again: the card stays as it is. Anything else is tried again.
+			if code, _ := reasonOf(err); code == reasonRejected {
+				return m.recordCardState(ctx, item.ID, item.State, true)
+			}
+			_, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET tried_at = now() WHERE id = $1 AND NOT final`, item.ID)
+			return err
+		}
+	}
+	return m.recordCardState(ctx, item.ID, state, final)
+}
+
+func (m *Module) recordCardState(ctx context.Context, id int64, state string, final bool) error {
+	_, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET state = $2, final = $3, tried_at = now() WHERE id = $1 AND NOT final`, id, state, final)
+	return err
+}
+
+func (m *Module) cardAttemptFailed(ctx context.Context, id int64, cause error) error {
+	if _, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET tried_at = now() WHERE id = $1 AND NOT final`, id); err != nil {
+		return err
+	}
+	return cause
+}

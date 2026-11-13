@@ -8,7 +8,8 @@
     "role": "Role",
     "status": "Status",
     "created": "Created",
-    "actions": "Actions"
+    "actions": "Actions",
+    "im": "IM"
   },
   "you": "You",
   "more": "More actions",
@@ -35,7 +36,8 @@
     "edit": "Edit",
     "resetPassword": "Reset password",
     "disable": "Disable",
-    "enable": "Enable"
+    "enable": "Enable",
+    "unbindIm": "Remove {{platform}} binding"
   },
   "form": {
     "username": "Username",
@@ -89,5 +91,11 @@
     "last_admin": "At least one active admin must remain",
     "invalid_display_name": "The display name can't contain control characters",
     "reserved_username": "This username is reserved by the system; choose another"
+  },
+  "unbindIm": {
+    "title": "Remove the {{platform}} binding of {{user}}?",
+    "body": "This IM account will no longer be able to act as this user through the bot.",
+    "confirm": "Remove binding",
+    "done": "Binding removed"
   }
 }

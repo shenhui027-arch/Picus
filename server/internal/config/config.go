@@ -36,6 +36,9 @@ type Config struct {
 	// MCPAllowStdio lets administrators add MCP servers that run as a process. Off unless set: turning
 	// it on is the same as letting administrators run any command in the platform's container.
 	MCPAllowStdio bool
+	// IMBotAllowHTTP lets the IM bot call a platform API address over plain http. Only for checking
+	// against the local fake platforms: the application secret travels to that address.
+	IMBotAllowHTTP bool
 
 	// Remote terminal: a session ends after TerminalIdleTimeout without keystrokes, its recording
 	// keeps at most TerminalRecordingMaxMB of output and is deleted TerminalRecordingRetentionDays
@@ -88,6 +91,7 @@ func Load() (Config, error) {
 		SecretKey:         os.Getenv("PICUS_SECRET_KEY"),
 		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
 		MCPAllowStdio:     os.Getenv("PICUS_MCP_ALLOW_STDIO") == "true",
+		IMBotAllowHTTP:    os.Getenv("PICUS_IMBOT_ALLOW_HTTP") == "true",
 		Components: []Component{
 			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
 			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},

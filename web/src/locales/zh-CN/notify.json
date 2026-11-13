@@ -4,7 +4,8 @@
     "dingtalk": "钉钉",
     "feishu": "飞书",
     "wecom": "企业微信",
-    "webhook": "通用 Webhook"
+    "webhook": "通用 Webhook",
+    "imbot": "IM 机器人"
   },
   "event": {
     "created": "创建",
@@ -70,7 +71,13 @@
     "enabled": "启用",
     "save": "保存",
     "saving": "正在保存",
-    "cancel": "取消"
+    "cancel": "取消",
+    "imbotPlatform": "平台",
+    "imbotChat": "会话",
+    "imbotBound": "所有已绑定的人（私聊）",
+    "imbotKeep": "留空表示不改（当前：{{target}}）",
+    "imbotNoPlatform": "还没有启用的 IM 平台，请先在「IM 机器人」里启用",
+    "imbotNoChats": "把机器人拉进群并 @ 它一次后，群会出现在这里"
   },
   "deliveries": {
     "title": "最近发送",
@@ -92,7 +99,8 @@
   },
   "errors": {
     "not_found": "记录不存在",
-    "kind_invalid": "渠道类型必须是 dingtalk、feishu、wecom 或 webhook",
+    "kind_invalid": "渠道类型必须是 dingtalk、feishu、wecom、webhook 或 IM 机器人",
+    "target_invalid": "这类渠道的地址不对：IM 机器人渠道要选择机器人会话，其它渠道要填 http 或 https 地址",
     "url_required": "请填写 Webhook 地址",
     "url_invalid": "Webhook 地址必须是 http 或 https 的完整地址",
     "name_invalid": "渠道名称不能为空，且不能太长",
@@ -100,5 +108,9 @@
     "credentials_lost": "这个渠道的凭据用当前主密钥解不开，请重新填写地址",
     "not_failed": "只有发送失败的记录可以重发",
     "page_invalid": "分页参数不合法"
+  },
+  "target": {
+    "group": "群",
+    "bound": "所有已绑定的人"
   }
 }

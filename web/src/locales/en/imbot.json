@@ -1,0 +1,95 @@
+{
+  "title": "IM bots",
+  "listLabel": "IM platforms",
+  "platform": {
+    "feishu": "Feishu",
+    "dingtalk": "DingTalk",
+    "wecom": "WeCom"
+  },
+  "state": {
+    "disabled": "Off",
+    "connecting": "Connecting",
+    "connected": "Connected",
+    "listening": "Listening",
+    "error": "Error"
+  },
+  "reason": {
+    "auth_failed": "The platform rejected the app credentials",
+    "unreachable": "Cannot reach the platform",
+    "rejected": "The platform returned an error",
+    "protocol": "The platform answered in an unexpected format",
+    "credentials_lost": "The saved credentials cannot be decrypted",
+    "incomplete": "The configuration is incomplete",
+    "no_stream": "This platform has no long connection. Use HTTP callback."
+  },
+  "loading": "Loading IM bots",
+  "failed": "Could not load IM bots",
+  "retry": "Retry",
+  "empty": "No IM platform available",
+  "enabled": "Enabled",
+  "credentialsLost": "The saved credentials cannot be decrypted with the current master key. Enter the secrets again and save.",
+  "secretKept": "Saved. Leave empty to keep.",
+  "secretRetype": "Enter it again",
+  "scopeTip": "In group chats, questions run with a read-only role and the answer is visible to everyone in the group. In private chats the asker's own role applies.",
+  "baseUrlTip": "Must be https. If the API address or app ID changes, the secrets must be entered again.",
+  "appChangeTitle": "Change the {{platform}} app ID?",
+  "appChangeBody": "Saving removes every IM binding and known group on this platform, and everyone will need to bind again.",
+  "field": {
+    "mode": "Connection",
+    "callbackUrl": "Callback URL",
+    "base_url": "API address",
+    "language": "Bot language",
+    "feishu": {
+      "app_id": "App ID",
+      "app_secret": "App Secret",
+      "verify_token": "Verification Token",
+      "encrypt_key": "Encrypt Key"
+    },
+    "dingtalk": {
+      "app_id": "AppKey (Client ID)",
+      "app_secret": "AppSecret",
+      "robot_code": "RobotCode",
+      "card_template_id": "Card template ID"
+    },
+    "wecom": {
+      "app_id": "CorpID",
+      "agent_id": "AgentId",
+      "app_secret": "Secret",
+      "verify_token": "Token",
+      "encrypt_key": "EncodingAESKey"
+    }
+  },
+  "mode": {
+    "stream": "Long connection",
+    "callback": "HTTP callback"
+  },
+  "robotCodePlaceholder": "Defaults to the AppKey",
+  "cardTemplateTip": "Without a template, cards are sent as text and buttons cannot be clicked in IM",
+  "wecomTip": "WeCom custom apps have no long connection. HTTP callback is the only mode, and WeCom must be able to reach this address.",
+  "needsPublicUrl": "Set PICUS_PUBLIC_URL first to get a callback address",
+  "languageTip": "The language the bot replies in",
+  "advanced": "Advanced",
+  "copy": "Copy",
+  "copyFailed": "Copy failed. Select it and copy manually.",
+  "test": "Test connection",
+  "testOk": "Connection OK",
+  "save": "Save",
+  "saved": "Saved",
+  "bind": {
+    "title": "Bind IM",
+    "loading": "Loading bindings",
+    "failed": "Could not load bindings",
+    "empty": "Message the bot privately in IM with \"bind\" to get a code.",
+    "code": "Binding code",
+    "codePlaceholder": "8-character code",
+    "lookup": "Look up",
+    "effect": "Once bound, actions this IM account takes in IM count as yours",
+    "confirm": "Confirm binding",
+    "cancel": "Cancel",
+    "done": "Bound",
+    "remove": "Remove",
+    "removed": "Binding removed",
+    "removeTitle": "Remove the binding of {{platform}} · {{name}}?",
+    "removeBody": "This IM account will no longer be able to act as you through the bot."
+  }
+}

@@ -8,7 +8,8 @@
     "role": "角色",
     "status": "状态",
     "created": "创建时间",
-    "actions": "操作"
+    "actions": "操作",
+    "im": "IM"
   },
   "you": "你",
   "more": "更多操作",
@@ -35,7 +36,8 @@
     "edit": "编辑",
     "resetPassword": "重置密码",
     "disable": "停用",
-    "enable": "启用"
+    "enable": "启用",
+    "unbindIm": "解除 {{platform}} 绑定"
   },
   "form": {
     "username": "用户名",
@@ -89,5 +91,11 @@
     "last_admin": "至少要保留一个启用的管理员",
     "invalid_display_name": "显示名不能包含控制字符",
     "reserved_username": "这个用户名是系统保留的，请换一个"
+  },
+  "unbindIm": {
+    "title": "解除 {{user}} 的 {{platform}} 绑定？",
+    "body": "解除后，这个 IM 账号不能再用机器人执行该用户的操作。",
+    "confirm": "解除绑定",
+    "done": "已解除绑定"
   }
 }

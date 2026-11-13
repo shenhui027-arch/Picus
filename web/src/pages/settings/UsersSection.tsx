@@ -7,6 +7,7 @@ import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, IconButton,
   Monogram, Panel, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useArrivals, type Tone,
 } from '../../ui';
+import { useBindings, useUnbind, type Binding } from '../imbot/api';
 import { useUpdateUser, useUsers, type Role, type UserRow } from './api';
 import { nameOf, TableSkeleton } from './parts';
 import { PasswordDialog, UserDialog } from './UserDialogs';
@@ -17,8 +18,12 @@ type Pending = { kind: 'edit' | 'password' | 'disable'; user: UserRow } | { kind
 
 /** Settings → users and roles: who can sign in and what each of them may do. */
 export function UsersSection() {
-  const { t } = useTranslation('users');
+  const { t } = useTranslation(['users', 'imbot']);
   const users = useUsers();
+  const bindings = useBindings();
+  const unbind = useUnbind();
+  const [unbinding, setUnbinding] = useState<Binding | null>(null);
+  const [unbound, setUnbound] = useState<Binding | null>(null);
   const me = useMe();
   const update = useUpdateUser();
   const isNew = useArrivals(users.data?.items.map(user => user.id));
@@ -53,6 +58,7 @@ export function UsersSection() {
               <Tr>
                 <Th>{t('columns.user')}</Th>
                 <Th className="w-[14%]">{t('columns.role')}</Th>
+                <Th className="w-[14%]">{t('columns.im')}</Th>
                 <Th className="w-[26%]">{t('columns.status')}</Th>
                 <Th className="w-[14%]">{t('columns.created')}</Th>
                 <Th className="w-12"><span className="sr-only">{t('columns.actions')}</span></Th>
@@ -65,6 +71,8 @@ export function UsersSection() {
                   user={user}
                   self={user.id === me.data?.id}
                   arriving={isNew(user.id)}
+                  bindings={bindings.data?.items.filter(binding => binding.user_id === user.id) ?? []}
+                  onUnbind={binding => { setUnbound(binding); setUnbinding(binding); }}
                   onAction={kind => (kind === 'enable' ? setDisabled(user, false) : open({ kind, user }))}
                 />
               ))}
@@ -90,17 +98,32 @@ export function UsersSection() {
       >
         {t('disable.body')}
       </ConfirmDialog>
+      <ConfirmDialog
+        open={unbinding !== null}
+        onOpenChange={next => { if (!next) setUnbinding(null); }}
+        title={unbound ? t('unbindIm.title', { platform: t(`imbot:platform.${unbound.platform}`), user: unbound.username }) : ''}
+        confirm={t('unbindIm.confirm')}
+        pending={unbind.isPending}
+        onConfirm={() => unbinding && unbind.mutate(unbinding.id, {
+          onSuccess: () => { setUnbinding(null); toast({ title: t('unbindIm.done'), tone: 'ok' }); },
+          onError: error => toast({ title: error.message, tone: 'bad' }),
+        })}
+      >
+        {t('unbindIm.body')}
+      </ConfirmDialog>
     </div>
   );
 }
 
-function UserRowView({ user, self, arriving, onAction }: {
+function UserRowView({ user, self, arriving, bindings, onUnbind, onAction }: {
   user: UserRow;
   self: boolean;
   arriving: boolean;
+  bindings: Binding[];
+  onUnbind: (binding: Binding) => void;
   onAction: (kind: 'edit' | 'password' | 'disable' | 'enable') => void;
 }) {
-  const { t } = useTranslation('users');
+  const { t } = useTranslation(['users', 'imbot']);
   const timezone = useSystemInfo().data?.site.timezone;
   // A disabled account fades back; the menu stays at full strength so it still reads as the way back.
   const faded = `motion-base transition-opacity ${user.disabled ? 'opacity-50' : ''}`;
@@ -120,6 +143,16 @@ function UserRowView({ user, self, arriving, onAction }: {
         </div>
       </Td>
       <Td className={faded}><Badge tone={roleTone[user.role]}>{t(`roles.${user.role}.name`)}</Badge></Td>
+      <Td className={faded}>
+        <span className="flex flex-wrap items-center gap-1">
+          {bindings.map(binding => (
+            <Tooltip key={binding.id} content={binding.im_name}>
+              <span tabIndex={0} className="inline-flex"><Badge>{t(`imbot:platform.${binding.platform}`)}</Badge></span>
+            </Tooltip>
+          ))}
+          {bindings.length === 0 && <span className="text-dim">—</span>}
+        </span>
+      </Td>
       <Td className={faded}>
         <span className="flex flex-wrap items-center gap-1.5">
           <StatusPill tone={user.disabled ? 'neutral' : 'ok'}>{user.disabled ? t('status.disabled') : t('status.active')}</StatusPill>
@@ -156,6 +189,9 @@ function UserRowView({ user, self, arriving, onAction }: {
             <SelfLocked self={self}>
               <DropdownMenuItem disabled={self} onSelect={() => onAction(user.disabled ? 'enable' : 'disable')}>{user.disabled ? t('menu.enable') : t('menu.disable')}</DropdownMenuItem>
             </SelfLocked>
+            {bindings.map(binding => (
+              <DropdownMenuItem key={binding.id} onSelect={() => onUnbind(binding)}>{t('menu.unbindIm', { platform: t(`imbot:platform.${binding.platform}`) })}</DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
       </Td>

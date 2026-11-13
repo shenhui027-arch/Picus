@@ -2,6 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { languages, type Language } from '../../i18n';
 import { useMe } from '../../lib/session';
 import { InfoTip, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, toast } from '../../ui';
+import { BindPanel } from '../imbot/BindPanel';
 import { PasswordForm } from './PasswordForm';
 
 /** The signed-in user's own settings: who they are, the interface language, and the password. */
@@ -31,6 +32,7 @@ export function AccountSection() {
           </Select>
         </div>
       </Panel>
+      <BindPanel />
       {/* What else the change does is said on demand, not as a standing paragraph. */}
       <Panel title={t('password.title')} actions={<InfoTip side="left">{t('password.effect')}</InfoTip>}>
         <div className="px-4 py-3.5">
