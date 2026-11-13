@@ -133,11 +133,13 @@ func (m *Module) decideHTTP(w http.ResponseWriter, r *http.Request, user auth.Us
 	}
 	var body struct {
 		Note string `json:"note"`
+		// Record: whether an approved terminal window is recorded (default yes); ignored otherwise.
+		Record *bool `json:"record"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	req, err := m.decide(r.Context(), id, user, approve, body.Note)
+	req, err := m.decide(r.Context(), id, user, approve, body.Note, body.Record)
 	if err != nil {
 		m.writeError(w, r, err)
 		return

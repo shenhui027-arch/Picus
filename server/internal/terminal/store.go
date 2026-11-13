@@ -10,10 +10,50 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
+// Window is a terminal window as the console shows it: one approved terminal request, id being the
+// request's id.
+type Window struct {
+	ID              int64  `json:"id"`
+	DeviceID        int64  `json:"device_id"`
+	DeviceName      string `json:"device_name"`
+	Username        string `json:"username"`
+	UserID          int64  `json:"-"` // the requester; the name can change, the id cannot
+	UserDisplayName string `json:"user_display_name"`
+	ApprovedBy      string `json:"approved_by"`
+	ApprovedByID    *int64 `json:"-"`
+	Reason          string `json:"reason"`
+	LoginUser       string `json:"login_user"`
+	Shell           string `json:"shell"`
+	Privileged      bool   `json:"privileged"`
+	Upload          bool   `json:"upload"`
+	Download        bool   `json:"download"`
+	Recorded        bool   `json:"recorded"`
+	// The device's current limits of file transfer, in bytes; 0 = unknown. Filled in per response.
+	MaxFileBytes   int64 `json:"max_file_bytes"`
+	MaxWindowBytes int64 `json:"max_window_bytes"`
+
+	TransferredBytes int64      `json:"transferred_bytes"`
+	StartsAt         time.Time  `json:"starts_at"`
+	ExpiresAt        time.Time  `json:"expires_at"`
+	EndedAt          *time.Time `json:"ended_at"`
+	EndReason        string     `json:"end_reason"`
+	EndedBy          string     `json:"ended_by"`
+	Status           string     `json:"status"` // "active" or "ended"
+	SessionCount     int        `json:"session_count"`
+	ActiveSessions   int        `json:"active_sessions"`
+	TransferCount    int        `json:"transfer_count"`
+	// What the signed-in user may do with it; false outside an HTTP response.
+	CanUse bool `json:"can_use"`
+	CanEnd bool `json:"can_end"`
+}
+
+func (w Window) active() bool { return w.Status == statusActive }
+
 // Session is a terminal session as the console shows it.
 type Session struct {
 	ID              int64  `json:"id"`
 	RequestID       int64  `json:"request_id"`
+	WindowID        int64  `json:"window_id"` // the same as RequestID
 	DeviceID        int64  `json:"device_id"`
 	DeviceName      string `json:"device_name"`
 	Username        string `json:"username"`
@@ -26,8 +66,10 @@ type Session struct {
 	Shell           string `json:"shell"`
 	Cols            int    `json:"cols"`
 	Rows            int    `json:"rows"`
-	MaxSeconds      int    `json:"max_seconds"`
-	Status          string `json:"status"` // "active" or "ended"
+	// MaxSeconds is how much of its window was left when the session opened.
+	MaxSeconds int    `json:"max_seconds"`
+	Status     string `json:"status"` // "active" or "ended"
+	Recorded   bool   `json:"recorded"`
 	// The window size above is the opening one; later sizes are events in the recording.
 	StartedAt         time.Time  `json:"started_at"`
 	EndedAt           *time.Time `json:"ended_at"`
@@ -41,12 +83,33 @@ type Session struct {
 	CanTerminate bool `json:"can_terminate"`
 }
 
+// Transfer is one file transfer of a window.
+type Transfer struct {
+	ID         int64     `json:"id"`
+	WindowID   int64     `json:"window_id"`
+	DeviceID   int64     `json:"-"`
+	DeviceName string    `json:"-"`
+	Username   string    `json:"-"`
+	UserID     int64     `json:"-"`
+	Direction  string    `json:"direction"` // "upload" or "download"
+	Path       string    `json:"path"`
+	Bytes      int64     `json:"bytes"`
+	SHA256     string    `json:"sha256"`
+	Result     string    `json:"result"` // "done", "cancelled" or the code of the refusal or failure
+	Overwrite  bool      `json:"overwrite"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
+}
+
 const (
 	statusActive = "active"
 	statusEnded  = "ended"
 )
 
-var errNoSession = errors.New("terminal session not found")
+var (
+	errNoSession = errors.New("terminal session not found")
+	errNoWindow  = errors.New("terminal window not found")
+)
 
 // querier is what a pool and a transaction have in common.
 type querier interface {
@@ -55,46 +118,164 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-const sessionColumns = `id, request_id, device_id, device_name, username, user_id, user_display_name, approved_by, approved_by_id, reason,
-	login_user, shell, cols, rows, max_seconds, status, started_at, ended_at, end_reason, end_detail, ended_by,
-	recording_bytes, recording_purged_at`
+// windowActive is the condition of an active window, on terminal_windows aliased w.
+const windowActive = `(w.ended_at IS NULL AND w.expires_at > now())`
+
+const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.user_id, w.user_display_name, w.approved_by, w.approved_by_id,
+	w.reason, w.login_user, w.shell, w.privileged, w.allow_upload, w.allow_download, w.recorded, w.starts_at, w.expires_at, w.ended_at,
+	w.end_reason, w.ended_by, ` + windowActive + `,
+	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id),
+	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status = 'active'),
+	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id),
+	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id)`
+
+func scanWindow(row pgx.Row) (Window, error) {
+	var w Window
+	var active bool
+	err := row.Scan(&w.ID, &w.DeviceID, &w.DeviceName, &w.Username, &w.UserID, &w.UserDisplayName, &w.ApprovedBy, &w.ApprovedByID,
+		&w.Reason, &w.LoginUser, &w.Shell, &w.Privileged, &w.Upload, &w.Download, &w.Recorded, &w.StartsAt, &w.ExpiresAt, &w.EndedAt,
+		&w.EndReason, &w.EndedBy, &active, &w.SessionCount, &w.ActiveSessions, &w.TransferCount, &w.TransferredBytes)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return w, errNoWindow
+	}
+	w.Status = statusEnded
+	switch {
+	case active:
+		w.Status = statusActive
+	case w.EndedAt == nil:
+		// The time ran out: that is its end.
+		ended := w.ExpiresAt
+		w.EndedAt, w.EndReason, w.EndedBy = &ended, reasonExpired, actorSystem
+	}
+	return w, err
+}
+
+func getWindow(ctx context.Context, db querier, id int64) (Window, error) {
+	w, err := scanWindow(db.QueryRow(ctx, `SELECT `+windowColumns+` FROM terminal_windows w WHERE w.request_id = $1`, id))
+	if err != nil && !errors.Is(err, errNoWindow) {
+		return w, fmt.Errorf("get terminal window: %w", err)
+	}
+	return w, err
+}
+
+// listWindows returns a page of windows, newest first, and how many there are in all; status ""
+// means both. A non-zero userID limits it to windows that user asked for or approved.
+func listWindows(ctx context.Context, db querier, status string, userID int64, limit, offset int) ([]Window, int, error) {
+	where := `($1 = '' OR ($1 = 'active') = ` + windowActive + `) AND ($2::bigint = 0 OR w.user_id = $2 OR w.approved_by_id = $2)`
+	rows, err := db.Query(ctx, `SELECT `+windowColumns+` FROM terminal_windows w WHERE `+where+`
+		ORDER BY w.starts_at DESC, w.request_id DESC LIMIT $3 OFFSET $4`, status, userID, limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list terminal windows: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Window, error) { return scanWindow(row) })
+	if err != nil {
+		return nil, 0, fmt.Errorf("list terminal windows: %w", err)
+	}
+	var total int
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM terminal_windows w WHERE `+where, status, userID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("count terminal windows: %w", err)
+	}
+	return items, total, nil
+}
+
+// activeWindows lists every active window, for the watcher.
+func activeWindows(ctx context.Context, db querier) ([]Window, error) {
+	rows, err := db.Query(ctx, `SELECT `+windowColumns+` FROM terminal_windows w WHERE `+windowActive+` ORDER BY w.request_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list active terminal windows: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Window, error) { return scanWindow(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list active terminal windows: %w", err)
+	}
+	return list, nil
+}
+
+type newWindow struct {
+	requestID, deviceID, userID                   int64
+	deviceName, username, displayName, approvedBy string
+	reason, loginUser, shell                      string
+	approvedByID                                  *int64
+	privileged, upload, download, recorded        bool
+	startsAt, expiresAt                           time.Time
+}
+
+func insertWindow(ctx context.Context, db querier, n newWindow) error {
+	_, err := db.Exec(ctx, `INSERT INTO terminal_windows (request_id, device_id, device_name, username, user_id, user_display_name,
+		approved_by, approved_by_id, reason, login_user, shell, privileged, allow_upload, allow_download, recorded, starts_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason,
+		n.loginUser, n.shell, n.privileged, n.upload, n.download, n.recorded, n.startsAt, n.expiresAt)
+	if err != nil {
+		return fmt.Errorf("insert terminal window: %w", err)
+	}
+	return nil
+}
+
+// endWindow marks an active window ended; false when it was not active.
+func endWindow(ctx context.Context, db querier, id int64, reason, by string) (bool, error) {
+	tag, err := db.Exec(ctx, `UPDATE terminal_windows w SET ended_at = now(), end_reason = $2, ended_by = $3
+		WHERE w.request_id = $1 AND `+windowActive, id, reason, by)
+	if err != nil {
+		return false, fmt.Errorf("end terminal window: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// lockActiveWindow holds an active window for the rest of tx, so it cannot be ended meanwhile;
+// false when it is not active.
+func lockActiveWindow(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {
+	var found bool
+	err := tx.QueryRow(ctx, `SELECT TRUE FROM terminal_windows w WHERE w.request_id = $1 AND `+windowActive+` FOR SHARE`, id).Scan(&found)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock terminal window: %w", err)
+	}
+	return true, nil
+}
+
+const sessionColumns = `s.id, s.request_id, s.device_id, s.device_name, s.username, s.user_id, s.user_display_name, s.approved_by, s.approved_by_id, s.reason,
+	s.login_user, s.shell, s.cols, s.rows, s.max_seconds, s.status, coalesce(w.recorded, TRUE), s.started_at, s.ended_at, s.end_reason, s.end_detail, s.ended_by,
+	s.recording_bytes, s.recording_purged_at`
+
+const sessionFrom = ` FROM terminal_sessions s LEFT JOIN terminal_windows w ON w.request_id = s.request_id`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var s Session
 	err := row.Scan(&s.ID, &s.RequestID, &s.DeviceID, &s.DeviceName, &s.Username, &s.UserID, &s.UserDisplayName, &s.ApprovedBy, &s.ApprovedByID,
-		&s.Reason, &s.LoginUser, &s.Shell, &s.Cols, &s.Rows, &s.MaxSeconds, &s.Status, &s.StartedAt, &s.EndedAt, &s.EndReason,
+		&s.Reason, &s.LoginUser, &s.Shell, &s.Cols, &s.Rows, &s.MaxSeconds, &s.Status, &s.Recorded, &s.StartedAt, &s.EndedAt, &s.EndReason,
 		&s.EndDetail, &s.EndedBy, &s.RecordingBytes, &s.RecordingPurgedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return s, errNoSession
 	}
+	s.WindowID = s.RequestID
 	return s, err
 }
 
+func collectSessions(rows pgx.Rows, err error) ([]Session, error) {
+	if err != nil {
+		return nil, fmt.Errorf("list terminal sessions: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) { return scanSession(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list terminal sessions: %w", err)
+	}
+	return list, nil
+}
+
 func getSession(ctx context.Context, db querier, id int64) (Session, error) {
-	s, err := scanSession(db.QueryRow(ctx, `SELECT `+sessionColumns+` FROM terminal_sessions WHERE id = $1`, id))
+	s, err := scanSession(db.QueryRow(ctx, `SELECT `+sessionColumns+sessionFrom+` WHERE s.id = $1`, id))
 	if err != nil && !errors.Is(err, errNoSession) {
 		return s, fmt.Errorf("get terminal session: %w", err)
 	}
 	return s, err
 }
 
-// listSessions returns a page of sessions, newest first, and how many there are in all; status ""
-// means every status. A non-zero userID limits it to sessions that user ran or approved.
-func listSessions(ctx context.Context, db querier, status string, userID int64, limit, offset int) ([]Session, int, error) {
-	rows, err := db.Query(ctx, `SELECT `+sessionColumns+` FROM terminal_sessions WHERE ($1 = '' OR status = $1) AND ($4::bigint = 0 OR user_id = $4 OR approved_by_id = $4)
-		ORDER BY started_at DESC, id DESC LIMIT $2 OFFSET $3`, status, limit, offset, userID)
-	if err != nil {
-		return nil, 0, fmt.Errorf("list terminal sessions: %w", err)
-	}
-	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Session, error) { return scanSession(row) })
-	if err != nil {
-		return nil, 0, fmt.Errorf("list terminal sessions: %w", err)
-	}
-	var total int
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE ($1 = '' OR status = $1) AND ($2::bigint = 0 OR user_id = $2 OR approved_by_id = $2)`, status, userID).Scan(&total); err != nil {
-		return nil, 0, fmt.Errorf("count terminal sessions: %w", err)
-	}
-	return items, total, nil
+func windowSessions(ctx context.Context, db querier, windowID int64) ([]Session, error) {
+	rows, err := db.Query(ctx, `SELECT `+sessionColumns+sessionFrom+` WHERE s.request_id = $1 ORDER BY s.id`, windowID)
+	return collectSessions(rows, err)
 }
 
 type newSession struct {
@@ -149,4 +330,54 @@ func appendChunk(ctx context.Context, db querier, sessionID int64, seq int, data
 		return fmt.Errorf("store recording chunk: %w", err)
 	}
 	return nil
+}
+
+const transferColumns = `id, request_id, device_id, device_name, username, user_id, direction, path, bytes, sha256, result, overwrite, started_at, ended_at`
+
+func scanTransfer(row pgx.Row) (Transfer, error) {
+	var t Transfer
+	err := row.Scan(&t.ID, &t.WindowID, &t.DeviceID, &t.DeviceName, &t.Username, &t.UserID, &t.Direction, &t.Path, &t.Bytes, &t.SHA256,
+		&t.Result, &t.Overwrite, &t.StartedAt, &t.EndedAt)
+	return t, err
+}
+
+func windowTransfers(ctx context.Context, db querier, windowID int64) ([]Transfer, error) {
+	rows, err := db.Query(ctx, `SELECT `+transferColumns+` FROM terminal_transfers WHERE request_id = $1 ORDER BY id`, windowID)
+	if err != nil {
+		return nil, fmt.Errorf("list terminal transfers: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Transfer, error) { return scanTransfer(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list terminal transfers: %w", err)
+	}
+	return list, nil
+}
+
+// transferredBytes is what the transfers of a window have moved so far.
+func transferredBytes(ctx context.Context, db querier, windowID int64) (int64, error) {
+	var n int64
+	if err := db.QueryRow(ctx, `SELECT coalesce(sum(bytes), 0) FROM terminal_transfers WHERE request_id = $1`, windowID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("sum terminal transfers: %w", err)
+	}
+	return n, nil
+}
+
+// nextTransferID reserves the id of a transfer whose row is written when it ends.
+func nextTransferID(ctx context.Context, db querier) (int64, error) {
+	var id int64
+	if err := db.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('terminal_transfers', 'id'))`).Scan(&id); err != nil {
+		return 0, fmt.Errorf("reserve transfer id: %w", err)
+	}
+	return id, nil
+}
+
+func insertTransfer(ctx context.Context, db querier, t Transfer) (Transfer, error) {
+	out, err := scanTransfer(db.QueryRow(ctx, `INSERT INTO terminal_transfers (id, request_id, device_id, device_name, username, user_id,
+		direction, path, bytes, sha256, result, overwrite, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+		RETURNING `+transferColumns, t.ID, t.WindowID, t.DeviceID, t.DeviceName, t.Username, t.UserID, t.Direction, t.Path, t.Bytes,
+		t.SHA256, t.Result, t.Overwrite, t.StartedAt))
+	if err != nil {
+		return out, fmt.Errorf("insert terminal transfer: %w", err)
+	}
+	return out, nil
 }

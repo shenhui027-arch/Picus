@@ -16,6 +16,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -642,113 +643,166 @@ func (e *testEnv) terminalRequest(username string) Request {
 	e.t.Helper()
 	req, err := e.module.RequestTerminal(context.Background(),
 		auth.User{ID: e.userID(username), Username: username, DisplayName: "显示-" + username, Role: "operator"},
-		TerminalProposal{DeviceID: 3, DeviceName: "edge-demo-01", Minutes: 5, Reason: "排查磁盘"})
+		TerminalProposal{DeviceID: 3, DeviceName: "edge-demo-01", Minutes: 30, Reason: "排查磁盘", Download: true})
 	if err != nil {
 		e.t.Fatal(err)
 	}
 	return req
 }
 
-// claimTerminal runs ClaimTerminal in its own transaction.
-func (e *testEnv) claimTerminal(id int64, user auth.User) error {
-	e.t.Helper()
-	return pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
-		_, err := ClaimTerminal(context.Background(), tx, id, user)
-		return err
-	})
+// windows records what the terminal hook was called with.
+type windows struct {
+	mu    sync.Mutex
+	calls []Request
+	recs  []bool
+	fail  error
 }
 
-func TestApprovedTerminalIsOpenedOnceNotRun(t *testing.T) {
+func (w *windows) hook(_ context.Context, _ pgx.Tx, req Request, record bool) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.fail != nil {
+		return w.fail
+	}
+	w.calls, w.recs = append(w.calls, req), append(w.recs, record)
+	return nil
+}
+
+func TestApprovingATerminalStartsItsWindow(t *testing.T) {
 	e := newEnv(t)
 	alice := e.login("alice", "operator")
 	carol := e.login("carol", "operator")
+	var hooked windows
+	e.module.OnTerminalApproved(hooked.hook)
+	ctx := context.Background()
 	aliceUser := auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"}
-	carolUser := auth.User{ID: e.userID("carol"), Username: "carol", Role: "operator"}
 
+	if _, err := e.module.RequestTerminal(ctx, aliceUser, TerminalProposal{DeviceID: 3, Minutes: 45, Reason: "x"}); err == nil {
+		t.Fatal("a length that is not offered was accepted")
+	}
 	req := e.terminalRequest("alice")
-	if req.Action != ActionTerminal || req.Status != StatusPending || TerminalMinutes(req) != 5 || len(req.Steps) != 0 {
+	if req.Action != ActionTerminal || req.Status != StatusPending || TerminalMinutes(req) != 30 || req.Params["download"] != "true" ||
+		req.Params["upload"] != "" || len(req.Steps) != 0 || req.Record != nil {
 		t.Fatalf("request %+v", req)
 	}
-	// The same gate as any request: the requester cannot approve.
-	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice)
-	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
-
+	// The same gate as any request: the requester cannot approve, nor choose the recording.
+	e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, alice)
+	// A failing hook fails the approval.
+	hooked.fail = errors.New("no window")
+	if rec := e.do("POST", "/api/v1/approvals/1/approve", `{}`, carol); rec.Code != http.StatusInternalServerError || e.request(1).Status != StatusPending {
+		t.Fatalf("approval despite the hook: %d %+v", rec.Code, e.request(1))
+	}
+	hooked.fail = nil
+	got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{"record":false}`, carol)
+	if got["record"] != false || got["status"] != "approved" {
+		t.Fatalf("approved %v", got)
+	}
+	approved := e.request(1)
+	if length := approved.ExecuteBy.Sub(*approved.DecidedAt); length != 30*time.Minute {
+		t.Fatalf("window of %v", length)
+	}
+	if len(hooked.calls) != 1 || hooked.calls[0].ID != 1 || hooked.recs[0] != false || hooked.calls[0].DecidedBy != "carol" {
+		t.Fatalf("hook %+v %v", hooked.calls, hooked.recs)
+	}
+	if detail := e.auditDetailOf("action.approve"); detail["record"] != false {
+		t.Fatalf("approve audit %v", detail)
+	}
 	var queued int
-	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE kind = 'action_execute'`).Scan(&queued); err != nil || queued != 0 {
+	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'action_execute'`).Scan(&queued); err != nil || queued != 0 {
 		t.Fatalf("queued %d jobs (%v)", queued, err)
 	}
-	if got := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", alice); got["can_open"] != true {
+	if got := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", alice); got["can_open"] != true || got["can_cancel"] != false {
 		t.Fatalf("requester's view %v", got)
 	}
 	if got := e.expect(http.StatusOK, "GET", "/api/v1/approvals/1", "", carol); got["can_open"] != false {
 		t.Fatalf("approver's view %v", got)
 	}
+	// An open window is ended through the terminal module, not withdrawn here.
+	e.expect(http.StatusConflict, "POST", "/api/v1/approvals/1/cancel", `{}`, alice)
 
 	var refusal *Error
-	if err := e.claimTerminal(1, carolUser); !errors.As(err, &refusal) || refusal.Code != "terminal_not_requester" {
-		t.Fatalf("approver claimed: %v", err)
+	if _, err := e.module.TerminalWindow(ctx, 1, auth.User{ID: e.userID("carol"), Username: "carol"}); !errors.As(err, &refusal) || refusal.Code != "terminal_not_requester" {
+		t.Fatalf("approver uses the window: %v", err)
 	}
-	if err := e.claimTerminal(1, aliceUser); err != nil {
+	if _, err := e.module.TerminalWindow(ctx, 1, aliceUser); err != nil {
 		t.Fatal(err)
 	}
-	if got := e.request(1); got.Status != StatusRunning || got.StartedAt == nil {
-		t.Fatalf("after claim %+v", got)
-	}
-	// One approval, one session.
-	if err := e.claimTerminal(1, aliceUser); !errors.As(err, &refusal) || refusal.Code != "terminal_not_approved" {
-		t.Fatalf("second claim: %v", err)
-	}
-	if err := e.claimTerminal(99, aliceUser); !errors.As(err, &refusal) || refusal.Code != "not_found" {
+	if _, err := e.module.TerminalWindow(ctx, 99, aliceUser); !errors.As(err, &refusal) || refusal.Code != "not_found" {
 		t.Fatalf("unknown request: %v", err)
 	}
-	if err := pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
-		return FinishTerminal(context.Background(), tx, 1)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if got := e.request(1); got.Status != StatusSucceeded || got.FinishedAt == nil {
-		t.Fatalf("after finish %+v", got)
+	// Recording is on unless the approver turns it off.
+	e.terminalRequest("alice")
+	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol); got["record"] != true || hooked.recs[1] != true {
+		t.Fatalf("default recording %v %v", got, hooked.recs)
 	}
 	if n := e.devs.callCount(); n != 0 {
 		t.Fatalf("the Edge was asked to run %d actions", n)
 	}
 }
 
-func TestApprovedTerminalNotOpenedInTimeExpires(t *testing.T) {
+func TestTerminalWindowEnds(t *testing.T) {
 	e := newEnv(t)
 	e.login("alice", "operator")
 	carol := e.login("carol", "operator")
-	e.terminalRequest("alice")
+	var hooked windows
+	e.module.OnTerminalApproved(hooked.hook)
+	ctx := context.Background()
+	aliceUser := auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"}
+	for range 2 {
+		e.terminalRequest("alice")
+	}
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
-	if _, err := testPool.Exec(context.Background(), `UPDATE action_requests SET execute_by = now() - interval '1 minute'`); err != nil {
-		t.Fatal(err)
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol)
+
+	// Ended early: closed with the reason, once.
+	for range 2 {
+		if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error { return EndTerminalWindow(ctx, tx, 1, "terminated", "root") }); err != nil {
+			t.Fatal(err)
+		}
 	}
-	// Past its window it cannot be opened, even before the sweep has run.
+	if got := e.request(1); got.Status != StatusCancelled || got.ErrorCode != "terminated" || got.FinishedAt == nil {
+		t.Fatalf("ended %+v", got)
+	}
 	var refusal *Error
-	if err := e.claimTerminal(1, auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"}); !errors.As(err, &refusal) || refusal.Code != "expired" {
-		t.Fatalf("claim past the window: %v", err)
+	if _, err := e.module.TerminalWindow(ctx, 1, aliceUser); !errors.As(err, &refusal) || refusal.Code != "window_not_active" {
+		t.Fatalf("ended window used: %v", err)
 	}
-	if err := e.module.expireDue(context.Background()); err != nil {
+	// Its time up: the window was had in full.
+	if _, err := testPool.Exec(ctx, `UPDATE action_requests SET execute_by = now() - interval '1 minute' WHERE id = 2`); err != nil {
 		t.Fatal(err)
 	}
-	got := e.request(1)
-	if got.Status != StatusExpired || got.ErrorCode != reasonExecuteDeadline || got.FinishedAt == nil {
+	if _, err := e.module.TerminalWindow(ctx, 2, aliceUser); !errors.As(err, &refusal) || refusal.Code != "window_not_active" {
+		t.Fatalf("elapsed window used: %v", err)
+	}
+	if err := e.module.expireDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.request(2); got.Status != StatusSucceeded || got.ErrorCode != reasonWindowElapsed || got.FinishedAt == nil {
 		t.Fatalf("after sweep %+v", got)
 	}
-	if audit := e.audit(); audit[len(audit)-1] != "system action.expire action_request:1" {
+	audit := e.audit()
+	if audit[len(audit)-1] != "system action.result action_request:2" || audit[len(audit)-2] != "root action.cancel action_request:1" {
 		t.Fatalf("audit %q", audit)
+	}
+	// Disabling the requester leaves the window to the terminal module.
+	e.terminalRequest("alice")
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/3/approve", `{}`, carol)
+	if err := pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error { return WithdrawRequestsOf(ctx, tx, "root", "alice") }); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.request(3); got.Status != StatusApproved {
+		t.Fatalf("withdrawn window %+v", got)
 	}
 }
 
-func TestRunningTerminalDoesNotBlockOtherActions(t *testing.T) {
+func TestOpenTerminalDoesNotBlockOtherActions(t *testing.T) {
 	e := newEnv(t)
 	alice := e.login("alice", "operator")
 	carol := e.login("carol", "operator")
+	var hooked windows
+	e.module.OnTerminalApproved(hooked.hook)
 	e.terminalRequest("alice")
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
-	if err := e.claimTerminal(1, auth.User{ID: e.userID("alice"), Username: "alice", Role: "operator"}); err != nil {
-		t.Fatal(err)
-	}
 
 	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice)
 	e.expect(http.StatusOK, "POST", "/api/v1/approvals/2/approve", `{}`, carol)
@@ -758,7 +812,7 @@ func TestRunningTerminalDoesNotBlockOtherActions(t *testing.T) {
 	if got := e.request(2); got.Status != StatusSucceeded {
 		t.Fatalf("the cleanup was held back by the terminal: %+v", got)
 	}
-	if got := e.request(1); got.Status != StatusRunning {
+	if got := e.request(1); got.Status != StatusApproved {
 		t.Fatalf("terminal %+v", got)
 	}
 }

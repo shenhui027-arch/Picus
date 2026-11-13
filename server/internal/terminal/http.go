@@ -16,23 +16,59 @@ import (
 	"picus/internal/httpapi"
 )
 
-const terminateWait = 5 * time.Second // how long an administrator's request waits for the session to end
+const terminateWait = 5 * time.Second // how long an ending request waits for the sessions to end
 
 func (m *Module) Register(r *httpapi.Router) {
-	r.Handle("POST /api/v1/terminal/requests", "operator", m.request)
-	r.Handle("GET /api/v1/terminal/requests/{id}/connect", "operator", m.connect)
-	r.Handle("GET /api/v1/terminal/sessions", "operator", m.list)
-	r.Handle("GET /api/v1/terminal/sessions/{id}", "operator", m.detail)
-	r.Handle("GET /api/v1/terminal/sessions/{id}/recording", "operator", m.recording)
-	r.Handle("POST /api/v1/terminal/sessions/{id}/terminate", "admin", m.terminate)
+	handle := func(pattern, role string, originRequired bool, h func(http.ResponseWriter, *http.Request, auth.User)) {
+		r.Handle(pattern, role, sameOrigin(originRequired, h))
+	}
+	handle("POST /api/v1/terminal/requests", "operator", true, m.request)
+	handle("GET /api/v1/terminal/windows", "operator", false, m.listWindowsHTTP)
+	handle("GET /api/v1/terminal/windows/{id}", "operator", false, m.windowDetailHTTP)
+	handle("POST /api/v1/terminal/windows/{id}/end", "operator", true, m.endWindowHTTP)
+	handle("GET /api/v1/terminal/windows/{id}/connect", "operator", true, m.connect)
+	handle("GET /api/v1/terminal/windows/{id}/files", "operator", false, m.files)
+	handle("GET /api/v1/terminal/windows/{id}/download", "operator", false, m.download)
+	handle("POST /api/v1/terminal/windows/{id}/upload", "operator", true, m.upload)
+	handle("GET /api/v1/terminal/sessions/{id}", "operator", false, m.detail)
+	handle("GET /api/v1/terminal/sessions/{id}/recording", "operator", false, m.recording)
+	handle("POST /api/v1/terminal/sessions/{id}/terminate", "admin", true, m.terminate)
 }
 
-// request files a request for a terminal on a device whose owner opened it to terminals.
+// sameOrigin lets through only requests a page of this server could have made. The cookie travels
+// with a request from any page the user visits, so a page of another site must not be able to open
+// a shell, move a file or read what a terminal printed with it. A present Origin must name the host
+// the request was sent to (and must be present when required: the WebSocket and every POST); a
+// present Sec-Fetch-Site must say same-origin.
+func sameOrigin(required bool, next func(http.ResponseWriter, *http.Request, auth.User)) func(http.ResponseWriter, *http.Request, auth.User) {
+	return func(w http.ResponseWriter, r *http.Request, user auth.User) {
+		ok := true
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			ok = err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+		} else if required {
+			ok = false
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" {
+			ok = false
+		}
+		if !ok {
+			httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.origin_rejected", "请求来源不被允许")
+			return
+		}
+		next(w, r, user)
+	}
+}
+
+// request files a request for a terminal window on a device whose owner opened it to terminals,
+// and to file transfer in the directions asked for.
 func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
 		DeviceID int64  `json:"device_id"`
 		Reason   string `json:"reason"`
 		Minutes  int    `json:"minutes"`
+		Upload   bool   `json:"upload"`
+		Download bool   `json:"download"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
@@ -42,38 +78,36 @@ func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	for _, dev := range list {
-		if dev.ID != body.DeviceID {
-			continue
-		}
-		if dev.Facts.Terminal == nil || !dev.Facts.Terminal.Enabled {
-			httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.not_enabled_on_device", "这台机器未开放终端")
-			return
-		}
-		req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
-			DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason,
-			LoginUser: dev.Facts.Terminal.User, Shell: dev.Facts.Terminal.Shell, Privileged: dev.Facts.Terminal.Privileged})
-		if err != nil {
-			m.writeActionsError(w, r, err)
-			return
-		}
-		httpapi.WriteJSON(w, http.StatusCreated, req)
+	dev, found := findDevice(list, body.DeviceID)
+	if !found {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.device_not_found", "设备不存在")
 		return
 	}
-	httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.device_not_found", "设备不存在")
+	scope := dev.Facts.Terminal
+	if scope == nil || !scope.Enabled {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.not_enabled_on_device", "这台机器未开放终端")
+		return
+	}
+	if (body.Upload && !scope.Upload) || (body.Download && !scope.Download) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.transfer_not_enabled", "这台机器未开放这个方向的文件传输")
+		return
+	}
+	req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
+		DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason,
+		LoginUser: scope.User, Shell: scope.Shell, Privileged: scope.Privileged, Upload: body.Upload, Download: body.Download})
+	if err != nil {
+		m.writeActionsError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, req)
 }
 
-// connect upgrades to the WebSocket of a session. Everything after the upgrade is told to the
-// browser as frames (session.go); only what is wrong with the request itself is a JSON error.
+// connect upgrades to the WebSocket of a new session in a window. Everything after the upgrade is
+// told to the browser as frames (session.go); only what is wrong with the request itself is a JSON
+// error.
 func (m *Module) connect(w http.ResponseWriter, r *http.Request, user auth.User) {
-	id, ok := pathID(w, r, "terminal.not_found", "审批单不存在")
+	id, ok := pathID(w, r)
 	if !ok {
-		return
-	}
-	// The cookie travels with a request from any page the user visits, so a page of another site
-	// must not be able to open a shell with it.
-	if !sameOrigin(r) {
-		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.origin_rejected", "请求来源不被允许")
 		return
 	}
 	cols, rows := 80, 24
@@ -86,56 +120,11 @@ func (m *Module) connect(w http.ResponseWriter, r *http.Request, user auth.User)
 	cols, rows = clampSize(cols, rows)
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
-		m.log.Warn("terminal upgrade failed", "request", id, "error", err)
+		m.log.Warn("terminal upgrade failed", "window", id, "error", err)
 		return
 	}
 	conn.SetReadLimit(readLimit)
 	m.serve(r.Context(), conn, user, id, cols, rows)
-}
-
-// sameOrigin reports whether the request comes from a page of this server: the Origin header must be
-// there and name the host the request was sent to.
-func sameOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return false
-	}
-	u, err := url.Parse(origin)
-	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
-}
-
-func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
-	query := r.URL.Query()
-	status := query.Get("status")
-	if status != "" && status != statusActive && status != statusEnded {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.status_invalid", "status 取值不正确")
-		return
-	}
-	page, ok := positiveInt(query.Get("page"), 1)
-	if !ok {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_invalid", "page 必须是正整数")
-		return
-	}
-	pageSize, ok := positiveInt(query.Get("page_size"), 20)
-	if !ok {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_size_invalid", "page_size 必须是正整数")
-		return
-	}
-	pageSize = min(pageSize, 100)
-	// Whoever is not an administrator sees only the sessions they asked for or approved.
-	var only int64
-	if !user.Can("admin") {
-		only = user.ID
-	}
-	items, total, err := listSessions(r.Context(), m.pool, status, only, pageSize, (page-1)*pageSize)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	for i := range items {
-		items[i] = forUser(items[i], user)
-	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
 func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -143,7 +132,7 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	if !ok {
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
+	httpapi.WriteJSON(w, http.StatusOK, sessionForUser(s, user))
 }
 
 // recording serves the replay of an ended session. Only those who may see the session reach this
@@ -155,6 +144,9 @@ func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.Use
 		return
 	}
 	switch {
+	case !s.Recorded:
+		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.not_recorded", "审批人选择不录制这个窗口的会话")
+		return
 	case s.RecordingPurgedAt != nil:
 		httpapi.WriteErrorCode(w, http.StatusGone, "terminal.recording_purged", "这个会话的录制已按保留期限清理")
 		return
@@ -179,8 +171,9 @@ func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.Use
 	}
 }
 
-// terminate ends a running session. A session of this process ends through its own goroutine,
-// which stores the end; one left active by a previous process has nobody to do it, so it is ended here.
+// terminate ends one running session; its window goes on. A session of this process ends through
+// its own goroutine, which stores the end; one left active by a previous process has nobody to do
+// it, so it is ended here.
 func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.User) {
 	s, ok := m.sessionOf(w, r, user)
 	if !ok {
@@ -190,7 +183,7 @@ func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.Use
 		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.not_active", "会话已经结束")
 		return
 	}
-	if l := m.liveOf(s.ID); l != nil {
+	if l := m.liveSessionOf(s.ID); l != nil {
 		select {
 		case l.terminate <- user.Username:
 		default: // already told
@@ -215,13 +208,13 @@ func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.Use
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
+	httpapi.WriteJSON(w, http.StatusOK, sessionForUser(s, user))
 }
 
 // sessionOf reads the session the path names, or answers 404. A session the user may not see
 // answers the same 404 as one that does not exist.
 func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request, user auth.User) (Session, bool) {
-	id, ok := pathID(w, r, "terminal.not_found", "会话不存在")
+	id, ok := pathID(w, r)
 	if !ok {
 		return Session{}, false
 	}
@@ -230,7 +223,7 @@ func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request, user auth.Use
 		err = errNoSession
 	}
 	if errors.Is(err, errNoSession) {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "terminal.not_found", "会话不存在")
+		writeNotFound(w)
 		return Session{}, false
 	}
 	if err != nil {
@@ -246,9 +239,9 @@ func mayReplay(s Session, user auth.User) bool {
 	return user.Can("admin") || s.UserID == user.ID || (s.ApprovedByID != nil && *s.ApprovedByID == user.ID)
 }
 
-// forUser fills in what user may do with the session.
-func forUser(s Session, user auth.User) Session {
-	s.CanReplay = s.Status == statusEnded && s.RecordingPurgedAt == nil && mayReplay(s, user)
+// sessionForUser fills in what user may do with the session.
+func sessionForUser(s Session, user auth.User) Session {
+	s.CanReplay = s.Recorded && s.Status == statusEnded && s.RecordingPurgedAt == nil && mayReplay(s, user)
 	s.CanTerminate = s.Status == statusActive && user.Can("admin")
 	return s
 }
@@ -268,10 +261,14 @@ func (m *Module) writeActionsError(w http.ResponseWriter, r *http.Request, err e
 	}
 }
 
-func pathID(w http.ResponseWriter, r *http.Request, code, message string) (int64, bool) {
+func writeNotFound(w http.ResponseWriter) {
+	httpapi.WriteErrorCode(w, http.StatusNotFound, "terminal.not_found", "不存在")
+}
+
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, code, message)
+		writeNotFound(w)
 		return 0, false
 	}
 	return id, true

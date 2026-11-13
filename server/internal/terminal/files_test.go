@@ -1,0 +1,396 @@
+package terminal
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/pressly/goose/v3"
+
+	"picus/internal/devices"
+	"picus/internal/edgeproto"
+)
+
+// startDownload asks for a download and returns once the headers are in.
+func (e *env) startDownload(cookie string, id int64, path string) *http.Response {
+	e.t.Helper()
+	resp := e.send("GET", fmt.Sprintf("/api/v1/terminal/windows/%d/download?path=%s", id, path), nil, cookie, nil)
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		e.t.Fatalf("download: %d %s", resp.StatusCode, raw)
+	}
+	return resp
+}
+
+// upload sends body as an upload and returns the status and the answer.
+func (e *env) upload(cookie string, id int64, path string, body io.Reader, size int64, header map[string]string) (int, map[string]any) {
+	e.t.Helper()
+	req, err := http.NewRequest("POST", e.srv.URL+fmt.Sprintf("/api/v1/terminal/windows/%d/upload?path=%s", id, path), body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req.ContentLength = size
+	req.Header.Set("Cookie", cookie)
+	req.Header.Set("Origin", e.srv.URL)
+	for k, v := range header {
+		if v == "" {
+			req.Header.Del(k)
+		} else {
+			req.Header.Set(k, v)
+		}
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, nil
+	}
+	defer resp.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	return resp.StatusCode, out
+}
+
+func (e *env) transfers(id int64) []Transfer {
+	e.t.Helper()
+	list, err := windowTransfers(context.Background(), testPool, id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return list
+}
+
+func (e *env) lastTransfer(id int64) Transfer {
+	e.t.Helper()
+	list := e.transfers(id)
+	if len(list) == 0 {
+		e.t.Fatal("no transfer recorded")
+	}
+	return list[len(list)-1]
+}
+
+func digest(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestTransfersThatWork(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	content := make([]byte, 3*edgeproto.FileMaxChunk+123)
+	_, _ = rand.Read(content)
+	e.devs.set(func(f *fakeDevices) {
+		f.content = content
+		f.listing = []edgeproto.FileEntry{{Name: "app.log", Kind: "file", Size: 10, Mode: "-rw-r--r--"}, {Name: "conf", Kind: "dir"}}
+	})
+
+	listing := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", id), ``, alice)
+	if listing["path"] != "/home/ops" || len(listing["entries"].([]any)) != 2 || listing["truncated"] != false {
+		t.Fatalf("listing %v", listing)
+	}
+
+	resp := e.startDownload(alice, id, "/var/log/app%20one.log")
+	got, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("downloaded %d bytes, %v", len(got), err)
+	}
+	if resp.Header.Get("Content-Type") != "application/octet-stream" || resp.Header.Get("Cache-Control") != "no-store" ||
+		resp.Header.Get("Content-Disposition") != `attachment; filename="app one.log"` || resp.Header.Get("X-Picus-Transfer-Id") == "" {
+		t.Fatalf("headers %v", resp.Header)
+	}
+	// The row is written once the last byte is out.
+	eventually(t, func() bool { return len(e.transfers(id)) == 1 })
+	down := e.lastTransfer(id)
+	if down.Result != resultDone || down.Bytes != int64(len(content)) || down.SHA256 != digest(content) || down.Direction != directionDownload ||
+		fmt.Sprint(down.ID) != resp.Header.Get("X-Picus-Transfer-Id") || down.Path != "/var/log/app one.log" {
+		t.Fatalf("download %+v", down)
+	}
+
+	upload := bytes.Repeat([]byte("upload-"), 10000)
+	status, answer := e.upload(alice, id, "/tmp/new.bin", bytes.NewReader(upload), int64(len(upload)), map[string]string{"Content-Type": "application/octet-stream"})
+	if status != http.StatusCreated || answer["result"] != resultDone || answer["sha256"] != digest(upload) || answer["bytes"] != float64(len(upload)) {
+		t.Fatalf("upload %d %v", status, answer)
+	}
+	file := e.devs.lastFile(t)
+	if !bytes.Equal(file.received(), upload) || file.open.Size != int64(len(upload)) || file.open.Overwrite {
+		t.Fatalf("the Edge got %d bytes, %+v", len(file.received()), file.open)
+	}
+	e.upload(alice, id, "/tmp/new.bin", bytes.NewReader(upload), int64(len(upload)), map[string]string{})
+	_ = e.devs.lastFile(t)
+
+	rows := e.audit("terminal.transfer")
+	if len(rows) != 3 || rows[0].actor != "alice" || rows[0].detail["direction"] != "download" || rows[0].detail["sha256"] != digest(content) ||
+		rows[0].detail["result"] != "done" || rows[1].detail["bytes"] != float64(len(upload)) {
+		t.Fatalf("audit %+v", rows)
+	}
+	w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", id), ``, alice)
+	if w["transfer_count"] != float64(3) || w["transferred_bytes"] != float64(len(content)+2*len(upload)) || len(w["transfers"].([]any)) != 3 {
+		t.Fatalf("window %v", w)
+	}
+	// Listing is not a transfer.
+	if n := e.count(`SELECT count(*) FROM terminal_transfers`); n != 3 {
+		t.Fatalf("%d transfers", n)
+	}
+}
+
+func TestTransferRefusals(t *testing.T) {
+	withoutWatcher(t) // a direction switched off would end the window before the refusal is seen
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	root := e.login("root", "admin")
+	id := e.approved(alice, bob)
+	small := []byte("hello")
+	e.devs.set(func(f *fakeDevices) { f.content = small })
+	path := fmt.Sprintf("/api/v1/terminal/windows/%d", id)
+
+	// Only the requester, from a page of this server.
+	for _, who := range []string{bob, root} {
+		if got := e.expect(http.StatusForbidden, "GET", path+"/download?path=/etc/hosts", ``, who); got["code"] != "terminal.not_requester" {
+			t.Fatalf("%v", got)
+		}
+		if status, got := e.upload(who, id, "/tmp/x", bytes.NewReader(small), 5, nil); status != http.StatusForbidden || got["code"] != "terminal.not_requester" {
+			t.Fatalf("%d %v", status, got)
+		}
+	}
+	if status, got := e.upload(alice, id, "/tmp/x", bytes.NewReader(small), 5, map[string]string{"Origin": ""}); status != http.StatusForbidden || got["code"] != "terminal.origin_rejected" {
+		t.Fatalf("upload without origin: %d %v", status, got)
+	}
+	resp := e.send("GET", path+"/download?path=/etc/hosts", nil, alice, map[string]string{"Origin": "", "Sec-Fetch-Site": "cross-site"})
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-site download: %d", resp.StatusCode)
+	}
+	// Malformed requests are refused and not recorded.
+	e.expect(http.StatusBadRequest, "GET", path+"/download?path=etc/hosts", ``, alice)
+	e.expect(http.StatusBadRequest, "GET", path+"/download?path=/etc/../hosts", ``, alice)
+	if n := e.count(`SELECT count(*) FROM terminal_transfers`); n != 0 {
+		t.Fatalf("%d recorded", n)
+	}
+
+	expectRefusal := func(name string, status int, code, result string, try func() (int, map[string]any)) {
+		t.Helper()
+		before := len(e.transfers(id))
+		got, answer := try()
+		if got != status || answer["code"] != code {
+			t.Fatalf("%s: %d %v", name, got, answer)
+		}
+		list := e.transfers(id)
+		if len(list) != before+1 || list[len(list)-1].Result != result {
+			t.Fatalf("%s: recorded %+v", name, list)
+		}
+	}
+	download := func(p string) func() (int, map[string]any) {
+		return func() (int, map[string]any) {
+			status, out, _ := e.do("GET", path+"/download?path="+p, ``, alice)
+			return status, out
+		}
+	}
+	uploadOf := func(size int64) func() (int, map[string]any) {
+		return func() (int, map[string]any) {
+			return e.upload(alice, id, "/tmp/x", bytes.NewReader(make([]byte, size)), size, nil)
+		}
+	}
+
+	// The device's limits: one file, and the window in all.
+	expectRefusal("upload over the file limit", http.StatusRequestEntityTooLarge, "terminal.transfer_too_large", "too_large", uploadOf(fullScope.MaxFileBytes+1))
+	e.devs.set(func(f *fakeDevices) { f.content = make([]byte, fullScope.MaxFileBytes+1) })
+	expectRefusal("download over the file limit", http.StatusRequestEntityTooLarge, "terminal.transfer_too_large", "too_large", download("/big"))
+	e.devs.set(func(f *fakeDevices) { f.content = small })
+	e.exec(`INSERT INTO terminal_transfers (request_id, device_id, username, user_id, direction, path, bytes, result, started_at)
+		VALUES ($1, 3, 'alice', $2, 'download', '/earlier', $3, 'done', now())`, id, e.userID("alice"), fullScope.MaxWindowBytes-3)
+	expectRefusal("over the window's quota", http.StatusRequestEntityTooLarge, "terminal.transfer_window_quota", "window_quota", uploadOf(5))
+	e.exec(`DELETE FROM terminal_transfers WHERE path = '/earlier'`)
+
+	// Refusals of the Edge are recorded with its code, before the body is sent.
+	e.devs.set(func(f *fakeDevices) { f.fileErr = &devices.FileClosed{Reason: edgeproto.FileReasonExists} })
+	expectRefusal("exists", http.StatusConflict, "terminal.transfer_exists", "exists", uploadOf(5))
+	e.devs.set(func(f *fakeDevices) { f.fileErr = &devices.FileClosed{Reason: edgeproto.FileReasonPermission} })
+	expectRefusal("permission", http.StatusForbidden, "terminal.transfer_permission_denied", "permission_denied", download("/etc/shadow"))
+	e.devs.set(func(f *fakeDevices) { f.fileErr = devices.ErrNotConnected })
+	expectRefusal("offline", http.StatusBadGateway, "terminal.transfer_device_offline", "device_offline", download("/etc/hosts"))
+	e.devs.set(func(f *fakeDevices) { f.fileErr = nil })
+
+	// The bytes or their digest differ from the Edge's: the transfer is corrupt, and a download is broken off.
+	e.devs.set(func(f *fakeDevices) { f.badSum = true })
+	expectRefusal("corrupt upload", http.StatusBadGateway, "terminal.transfer_corrupt", "corrupt", uploadOf(5))
+	resp = e.startDownload(alice, id, "/etc/hosts")
+	if _, err := io.ReadAll(resp.Body); err == nil {
+		t.Fatal("a corrupt download looked complete")
+	}
+	resp.Body.Close()
+	eventually(t, func() bool { return e.lastTransfer(id).Result == resultCorrupt })
+	e.devs.set(func(f *fakeDevices) { f.badSum = false })
+
+	// Two at a time per window.
+	e.devs.set(func(f *fakeDevices) { f.content, f.hold = bytes.Repeat([]byte("a"), 100<<10), true })
+	first, second := e.startDownload(alice, id, "/a"), e.startDownload(alice, id, "/b")
+	expectRefusal("a third", http.StatusTooManyRequests, "terminal.transfer_too_many", "too_many_transfers", download("/c"))
+	// A client that goes away cancels its transfer.
+	first.Body.Close()
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE result = 'cancelled' AND path = '/a'`) == 1
+	})
+	second.Body.Close()
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE result = 'cancelled' AND path = '/b'`) == 1
+	})
+	e.devs.set(func(f *fakeDevices) { f.hold = false })
+	pr, pw := io.Pipe()
+	go func() {
+		_, _ = pw.Write(make([]byte, 1000))
+		time.Sleep(100 * time.Millisecond)
+		_ = pw.CloseWithError(fmt.Errorf("the browser went away"))
+	}()
+	e.upload(alice, id, "/tmp/partial", pr, 5000, nil)
+	eventually(t, func() bool {
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE result = 'cancelled' AND path = '/tmp/partial'`) == 1
+	})
+
+	// A direction the device no longer allows, and one the window was not approved for.
+	scope := fullScope
+	scope.Download = false
+	e.devs.setScope(&scope)
+	expectRefusal("switched off", http.StatusForbidden, "terminal.transfer_disabled", "transfer_disabled", download("/etc/hosts"))
+	e.devs.setScope(&fullScope)
+	onlyDown := e.requested(alice, `"download":true`)
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", onlyDown), `{}`, bob)
+	if status, got := e.upload(alice, onlyDown, "/tmp/x", bytes.NewReader(small), 5, nil); status != http.StatusForbidden || got["code"] != "terminal.transfer_not_approved" {
+		t.Fatalf("not approved: %d %v", status, got)
+	}
+	if e.lastTransfer(onlyDown).Result != resultNotApproved {
+		t.Fatalf("not recorded: %+v", e.transfers(onlyDown))
+	}
+	noFiles := e.requested(alice, "")
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", noFiles), `{}`, bob)
+	e.expect(http.StatusForbidden, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", noFiles), ``, alice)
+
+	// Every recorded transfer is audited as it was recorded.
+	if n, audited := e.count(`SELECT count(*) FROM terminal_transfers`), len(e.audit("terminal.transfer")); n != audited {
+		t.Fatalf("%d transfers, %d audited", n, audited)
+	}
+}
+
+// The migration carries one-session terminals over: a window per session, and one per approved
+// request that was never opened.
+func TestMigrationBackfill(t *testing.T) {
+	if testBase == "" {
+		t.Skip("PICUS_TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	dbURL, err := freshDatabase(ctx, "picus_test_terminal_migrate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("pgx", dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, os.DirFS("../store/migrations"), goose.WithAllowOutofOrder(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before, windows = 20261114110000, 20261115100000
+	if _, err := provider.UpTo(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	request := func(status string, decidedAgo string) int64 {
+		var id int64
+		if err := pool.QueryRow(ctx, `INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source,
+			requested_by, requested_by_id, status, decided_by, decided_by_id, decided_at, expires_at, execute_by)
+			VALUES ('terminal.open', '{"minutes":"30","user":"ops","shell":"/bin/bash","privileged":"true"}', '[]', 'high', 3, 'edge', 'why', 'manual',
+			'alice', 7, $1, 'bob', 8, now() - $2::interval, now() + interval '1 day', now()) RETURNING id`, status, decidedAgo).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	session := func(requestID int64, status string) {
+		exec(`INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, approved_by, approved_by_id, login_user, shell,
+			cols, rows, max_seconds, status, started_at, ended_at, end_reason, ended_by)
+			VALUES ($1, 3, 'edge', 'alice', 7, 'bob', 8, 'ops', '/bin/bash', 80, 24, 1800, $2, now() - interval '5 minutes',
+			CASE WHEN $2 = 'ended' THEN now() END, CASE WHEN $2 = 'ended' THEN 'exit' ELSE '' END, CASE WHEN $2 = 'ended' THEN 'alice' ELSE '' END)`,
+			requestID, status)
+	}
+	done := request("succeeded", "1 hour")
+	session(done, "ended")
+	running := request("running", "10 minutes")
+	session(running, "active")
+	unopened := request("approved", "2 minutes")
+	request("pending", "0 seconds")
+
+	if _, err := provider.UpTo(ctx, windows); err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		ended      bool
+		reason     string
+		privileged bool
+		length     time.Duration
+		status     string
+		executeBy  bool
+	}
+	read := func(id int64) row {
+		t.Helper()
+		var r row
+		var seconds float64
+		if err := pool.QueryRow(ctx, `SELECT w.ended_at IS NOT NULL, w.end_reason, w.privileged, extract(epoch FROM w.expires_at - w.starts_at),
+			r.status, r.execute_by = w.expires_at FROM terminal_windows w JOIN action_requests r ON r.id = w.request_id WHERE w.request_id = $1`, id).
+			Scan(&r.ended, &r.reason, &r.privileged, &seconds, &r.status, &r.executeBy); err != nil {
+			t.Fatalf("window of %d: %v", id, err)
+		}
+		r.length = time.Duration(seconds) * time.Second
+		return r
+	}
+	if r := read(done); !r.ended || r.reason != "exit" || r.status != "succeeded" || !r.privileged {
+		t.Fatalf("ended session %+v", r)
+	}
+	if r := read(running); r.ended || r.status != "approved" || !r.executeBy || r.length != 30*time.Minute {
+		t.Fatalf("running session %+v", r)
+	}
+	if r := read(unopened); r.ended || r.status != "approved" || !r.executeBy || r.length != 30*time.Minute {
+		t.Fatalf("unopened %+v", r)
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_windows`).Scan(&count); err != nil || count != 3 {
+		t.Fatalf("%d windows %v", count, err)
+	}
+	// A window takes more than one session now.
+	session(running, "ended")
+
+	// Down undoes what it can: the running one runs again, and the tables are gone.
+	if _, err := provider.DownTo(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM action_requests WHERE id = $1`, running).Scan(&status); err != nil || status != "running" {
+		t.Fatalf("after down %s %v", status, err)
+	}
+	if _, err := provider.UpTo(ctx, windows); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
