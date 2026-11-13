@@ -202,7 +202,7 @@ export function SessionsPage() {
         {items.length > 0 && (
           <>
             <div className={`motion-fast overflow-x-auto transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
-              <Table className="min-w-[1180px]">
+              <Table className="min-w-[1040px]">
                 <THead>
                   <Tr>
                     <Th className="w-9"><span className="sr-only">{t('list.expand')}</span></Th>
