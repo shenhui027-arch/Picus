@@ -13,15 +13,17 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// This file turns API objects into the views of views.go. Everything here is pure: no client, no
-// clock. The field comments in views.go say what each view field means.
+// This file turns API objects into what the cache keeps: the views of views.go plus the few facts
+// the details and the ownership links need (the *Item types). An API object is converted as soon
+// as its page is read and then dropped, so the cache never holds environment variables, volumes,
+// annotations or managed fields. Everything here is pure: no client, no clock.
 
 const (
 	maxContainerMessage = 500
 	maxEventMessage     = 1000
 )
 
-// cut shortens s to at most n characters.
+// truncateText shortens s to at most n characters.
 func truncateText(s string, n int) string {
 	if len(s) <= n {
 		return s
@@ -41,6 +43,13 @@ func timePtr(t metav1.Time) *time.Time {
 	return &v
 }
 
+func derefTime(t *metav1.Time) metav1.Time {
+	if t == nil {
+		return metav1.Time{}
+	}
+	return *t
+}
+
 func copyLabels(m map[string]string) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
@@ -56,15 +65,40 @@ func selectorLabels(s *metav1.LabelSelector) map[string]string {
 	return copyLabels(s.MatchLabels)
 }
 
+// condition builds one Condition; the API's condition types differ per resource but share these fields.
+func condition(typ, status, reason, message string, since metav1.Time) Condition {
+	return Condition{Type: typ, Status: status, Reason: reason, Message: truncateText(message, maxContainerMessage), Since: timePtr(since)}
+}
+
+// controllerOf returns the controller owner reference as kind and name; nil when there is none.
+func controllerOf(refs []metav1.OwnerReference) *OwnerRef {
+	for i := range refs {
+		if refs[i].Controller != nil && *refs[i].Controller {
+			return &OwnerRef{Kind: refs[i].Kind, Name: refs[i].Name}
+		}
+	}
+	return nil
+}
+
 func namespaceView(n *corev1.Namespace) Namespace {
 	return Namespace{Name: n.Name, Phase: string(n.Status.Phase), CreatedAt: n.CreationTimestamp.Time}
 }
 
-// nodeView builds a Node without PodCount. Status follows the Ready condition ("True" -> "ready",
-// "False" -> "not_ready", otherwise "unknown"). Roles come from the labels
-// node-role.kubernetes.io/<role>, sorted. Hostname is the address of type Hostname, falling back
-// to the label kubernetes.io/hostname, then the name.
-func nodeView(n *corev1.Node) Node {
+// nodeItem is a cached node: its view (without PodCount) and what the detail and the totals need.
+type nodeItem struct {
+	view        Node
+	internalIPs []string
+	cpuCores    float64
+	conditions  []Condition
+	taints      []Taint
+	labels      map[string]string
+}
+
+// nodeItemOf builds a nodeItem. Status follows the Ready condition ("True" -> "ready", "False" ->
+// "not_ready", otherwise "unknown"). Roles come from the labels node-role.kubernetes.io/<role>,
+// sorted. Hostname is the address of type Hostname, falling back to the label
+// kubernetes.io/hostname, then the name.
+func nodeItemOf(n *corev1.Node) nodeItem {
 	status := "unknown"
 	for _, c := range n.Status.Conditions {
 		if c.Type == corev1.NodeReady {
@@ -84,14 +118,12 @@ func nodeView(n *corev1.Node) Node {
 	}
 	sort.Strings(roles)
 
-	var internalIP, hostname string
-	ips := []string{}
+	var hostname string
+	ips, internal := []string{}, []string{}
 	for _, a := range n.Status.Addresses {
 		switch a.Type {
 		case corev1.NodeInternalIP:
-			if internalIP == "" {
-				internalIP = a.Address
-			}
+			internal = append(internal, a.Address)
 			ips = append(ips, a.Address)
 		case corev1.NodeExternalIP:
 			ips = append(ips, a.Address)
@@ -107,6 +139,10 @@ func nodeView(n *corev1.Node) Node {
 	if hostname == "" {
 		hostname = n.Name
 	}
+	internalIP := ""
+	if len(internal) > 0 {
+		internalIP = internal[0]
+	}
 
 	pressures := []string{}
 	for _, t := range []corev1.NodeConditionType{corev1.NodeMemoryPressure, corev1.NodeDiskPressure, corev1.NodePIDPressure, corev1.NodeNetworkUnavailable} {
@@ -116,47 +152,55 @@ func nodeView(n *corev1.Node) Node {
 			}
 		}
 	}
+	conditions := make([]Condition, 0, len(n.Status.Conditions))
+	for _, c := range n.Status.Conditions {
+		conditions = append(conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+	}
+	taints := make([]Taint, 0, len(n.Spec.Taints))
+	for _, t := range n.Spec.Taints {
+		taints = append(taints, Taint{Key: t.Key, Value: t.Value, Effect: string(t.Effect)})
+	}
 
 	info := n.Status.NodeInfo
 	cpu := n.Status.Capacity[corev1.ResourceCPU]
 	memory := n.Status.Capacity[corev1.ResourceMemory]
 	pods := n.Status.Capacity[corev1.ResourcePods]
-	return Node{
-		Name:          n.Name,
-		Status:        status,
-		Unschedulable: n.Spec.Unschedulable,
-		Roles:         roles,
-		Version:       info.KubeletVersion,
-		InternalIP:    internalIP,
-		Hostname:      hostname,
-		IPs:           ips,
-		OSImage:       info.OSImage,
-		Kernel:        info.KernelVersion,
-		Runtime:       info.ContainerRuntimeVersion,
-		Arch:          info.Architecture,
-		CPU:           cpu.String(),
-		MemoryBytes:   memory.Value(),
-		PodCapacity:   pods.Value(),
-		Pressures:     pressures,
-		CreatedAt:     n.CreationTimestamp.Time,
+	return nodeItem{
+		view: Node{
+			Name:          n.Name,
+			Status:        status,
+			Unschedulable: n.Spec.Unschedulable,
+			Roles:         roles,
+			Version:       info.KubeletVersion,
+			InternalIP:    internalIP,
+			Hostname:      hostname,
+			IPs:           ips,
+			OSImage:       info.OSImage,
+			Kernel:        info.KernelVersion,
+			Runtime:       info.ContainerRuntimeVersion,
+			Arch:          info.Architecture,
+			CPU:           cpu.String(),
+			MemoryBytes:   memory.Value(),
+			PodCapacity:   pods.Value(),
+			Pressures:     pressures,
+			CreatedAt:     n.CreationTimestamp.Time,
+		},
+		internalIPs: internal,
+		cpuCores:    cpu.AsApproximateFloat64(),
+		conditions:  conditions,
+		taints:      taints,
+		labels:      copyLabels(n.Labels),
 	}
 }
 
-func nodeConditions(n *corev1.Node) []Condition {
-	out := make([]Condition, 0, len(n.Status.Conditions))
-	for _, c := range n.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
-	}
-	return out
+// ownerItem is a cached ReplicaSet: only what links a pod to its Deployment.
+type ownerItem struct {
+	namespace, name string
+	controller      *OwnerRef
 }
 
-func nodeTaints(n *corev1.Node) []Taint {
-	out := make([]Taint, 0, len(n.Spec.Taints))
-	for _, t := range n.Spec.Taints {
-		out = append(out, Taint{Key: t.Key, Value: t.Value, Effect: string(t.Effect)})
-	}
-	return out
+func replicaSetItemOf(rs *appsv1.ReplicaSet) ownerItem {
+	return ownerItem{namespace: rs.Namespace, name: rs.Name, controller: controllerOf(rs.OwnerReferences)}
 }
 
 // owners resolves a pod's owning workload: a ReplicaSet owned by a Deployment leads to the
@@ -167,41 +211,30 @@ type owners struct {
 	jobs        map[string]OwnerRef // "<namespace>/<job>" -> its CronJob
 }
 
-func controllerOf(refs []metav1.OwnerReference) *metav1.OwnerReference {
-	for i := range refs {
-		if refs[i].Controller != nil && *refs[i].Controller {
-			return &refs[i]
-		}
-	}
-	return nil
-}
-
-func ownersOf(replicaSets []appsv1.ReplicaSet, jobs []batchv1.Job) owners {
+func ownersOf(replicaSets []ownerItem, jobs []workloadItem) owners {
 	o := owners{replicaSets: map[string]OwnerRef{}, jobs: map[string]OwnerRef{}}
-	for i := range replicaSets {
-		rs := &replicaSets[i]
-		if ref := controllerOf(rs.OwnerReferences); ref != nil && ref.Kind == KindDeployment {
-			o.replicaSets[rs.Namespace+"/"+rs.Name] = OwnerRef{Kind: KindDeployment, Name: ref.Name}
+	for _, rs := range replicaSets {
+		if rs.controller != nil && rs.controller.Kind == KindDeployment {
+			o.replicaSets[rs.namespace+"/"+rs.name] = *rs.controller
 		}
 	}
 	for i := range jobs {
 		j := &jobs[i]
-		if ref := controllerOf(j.OwnerReferences); ref != nil && ref.Kind == KindCronJob {
-			o.jobs[j.Namespace+"/"+j.Name] = OwnerRef{Kind: KindCronJob, Name: ref.Name}
+		if j.controller != nil && j.controller.Kind == KindCronJob {
+			o.jobs[j.view.Namespace+"/"+j.view.Name] = *j.controller
 		}
 	}
 	return o
 }
 
-// of returns the workload the pod belongs to, from its controller owner reference; nil when it has
-// none (a static or bare pod).
-func (o owners) of(p *corev1.Pod) *OwnerRef {
-	ref := controllerOf(p.OwnerReferences)
-	if ref == nil || ref.Kind == "Node" {
+// of returns the workload a pod of namespace with the given controller belongs to; nil when it
+// has none (a bare pod, or a static pod whose controller is its Node).
+func (o owners) of(namespace string, controller *OwnerRef) *OwnerRef {
+	if controller == nil || controller.Kind == "Node" {
 		return nil
 	}
-	key := p.Namespace + "/" + ref.Name
-	switch ref.Kind {
+	key := namespace + "/" + controller.Name
+	switch controller.Kind {
 	case "ReplicaSet":
 		if d, ok := o.replicaSets[key]; ok {
 			return &d
@@ -211,115 +244,30 @@ func (o owners) of(p *corev1.Pod) *OwnerRef {
 			return &c
 		}
 	}
-	return &OwnerRef{Kind: ref.Kind, Name: ref.Name}
+	ref := *controller
+	return &ref
 }
 
-// podStatus is the STATUS column of kubectl get pods.
-func podStatus(p *corev1.Pod) string {
-	reason := string(p.Status.Phase)
-	if p.Status.Reason != "" {
-		reason = p.Status.Reason
-	}
-
-	sidecars := map[string]bool{}
-	for _, c := range p.Spec.InitContainers {
-		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			sidecars[c.Name] = true
-		}
-	}
-	initializing := false
-	for i := range p.Status.InitContainerStatuses {
-		cs := &p.Status.InitContainerStatuses[i]
-		switch {
-		case cs.State.Terminated != nil && cs.State.Terminated.ExitCode == 0:
-			continue
-		case sidecars[cs.Name] && cs.State.Running != nil:
-			continue
-		case cs.State.Terminated != nil:
-			t := cs.State.Terminated
-			switch {
-			case t.Reason != "":
-				reason = "Init:" + t.Reason
-			case t.Signal != 0:
-				reason = fmt.Sprintf("Init:Signal:%d", t.Signal)
-			default:
-				reason = fmt.Sprintf("Init:ExitCode:%d", t.ExitCode)
-			}
-			initializing = true
-		case cs.State.Waiting != nil && cs.State.Waiting.Reason != "" && cs.State.Waiting.Reason != "PodInitializing":
-			reason = "Init:" + cs.State.Waiting.Reason
-			initializing = true
-		default:
-			reason = fmt.Sprintf("Init:%d/%d", i, len(p.Spec.InitContainers))
-			initializing = true
-		}
-		break
-	}
-
-	if !initializing {
-		hasRunning := false
-		for i := len(p.Status.ContainerStatuses) - 1; i >= 0; i-- {
-			cs := &p.Status.ContainerStatuses[i]
-			switch {
-			case cs.State.Waiting != nil && cs.State.Waiting.Reason != "":
-				reason = cs.State.Waiting.Reason
-			case cs.State.Terminated != nil && cs.State.Terminated.Reason != "":
-				reason = cs.State.Terminated.Reason
-			case cs.State.Terminated != nil && cs.State.Terminated.Signal != 0:
-				reason = fmt.Sprintf("Signal:%d", cs.State.Terminated.Signal)
-			case cs.State.Terminated != nil:
-				reason = fmt.Sprintf("ExitCode:%d", cs.State.Terminated.ExitCode)
-			case cs.Ready && cs.State.Running != nil:
-				hasRunning = true
-			}
-		}
-		if reason == "Completed" && hasRunning {
-			reason = "NotReady"
-			for _, c := range p.Status.Conditions {
-				if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
-					reason = "Running"
-				}
-			}
-		}
-		if reason == "Succeeded" {
-			reason = "Completed"
-		}
-	}
-
-	terminal := p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
-	if p.DeletionTimestamp != nil && !terminal {
-		if p.Status.Reason == "NodeLost" {
-			return "Unknown"
-		}
-		return "Terminating"
-	}
-	return reason
+// podItem is a cached pod: its view with Owner unset (ownership depends on the replicaset and job
+// lists, resolved when the view is served) and the facts the details, services and ownership need.
+type podItem struct {
+	view       Pod
+	controller *OwnerRef
+	labels     map[string]string
+	conditions []Condition
+	ready      bool // the Ready condition is True
 }
 
-// errorStatus reports whether a status word names a failing pod or container.
-func errorStatus(status string) bool {
-	status = strings.TrimPrefix(status, "Init:")
-	switch status {
-	case "CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName", "ErrImageNeverPull",
-		"CreateContainerConfigError", "CreateContainerError", "RunContainerError", "ImageInspectError",
-		"RegistryUnavailable", "OOMKilled", "Error", "ContainerCannotRun", "DeadlineExceeded", "Evicted", "StartError":
-		return true
-	}
-	return strings.HasPrefix(status, "ExitCode:") || strings.HasPrefix(status, "Signal:")
+// withOwner returns the view with Owner resolved through o.
+func (it *podItem) withOwner(o owners) Pod {
+	v := it.view
+	v.Owner = o.of(v.Namespace, it.controller)
+	return v
 }
 
-func podHealth(p *corev1.Pod, status string, ready, total int) string {
-	switch {
-	case status == "Terminating" || status == "Unknown":
-		return "warn"
-	case p.Status.Phase == corev1.PodSucceeded || status == "Completed":
-		return "done"
-	case p.Status.Phase == corev1.PodFailed || errorStatus(status):
-		return "error"
-	case status == "Running" && ready == total:
-		return "ok"
-	}
-	return "warn"
+// terminal reports whether the pod has ended (succeeded or failed).
+func (it *podItem) terminal() bool {
+	return it.view.Phase == string(corev1.PodSucceeded) || it.view.Phase == string(corev1.PodFailed)
 }
 
 func containerView(name, image string, init bool, st *corev1.ContainerStatus) Container {
@@ -353,14 +301,12 @@ func containerView(name, image string, init bool, st *corev1.ContainerStatus) Co
 	return c
 }
 
-// podView builds a Pod. Status is computed the way kubectl prints its STATUS column (terminating
-// when a deletion timestamp is set; "Init:<done>/<total>" or an init container's waiting /
-// terminated reason while initializing; otherwise the reason of a waiting or terminated container
-// when there is one, "Completed" for a succeeded pod, else the phase or status.reason). Health: see
-// Pod. Containers lists init containers first (Init: true) and takes State, Reason, Message,
-// ExitCode, StartedAt and LastTermination from the container statuses; messages are cut to 500
-// characters. Environment variables, volumes and anything naming a Secret are not copied.
-func podView(p *corev1.Pod, o owners) Pod {
+// podItemOf builds a podItem from a pod and the Status cell the API server computed for it in the
+// Table answer ("" when the answer had none). Containers lists init containers first (Init: true)
+// and takes State, Reason, Message, ExitCode, StartedAt and LastTermination from the container
+// statuses; messages are cut to 500 characters. Environment variables, volumes and anything naming
+// a Secret are not copied.
+func podItemOf(p *corev1.Pod, status string) podItem {
 	statuses := map[string]*corev1.ContainerStatus{}
 	for i := range p.Status.InitContainerStatuses {
 		statuses["init/"+p.Status.InitContainerStatuses[i].Name] = &p.Status.InitContainerStatuses[i]
@@ -382,51 +328,84 @@ func podView(p *corev1.Pod, o owners) Pod {
 		restarts += v.Restarts
 		containers = append(containers, v)
 	}
-	total := len(p.Spec.Containers)
-	status := podStatus(p)
-	return Pod{
+	view := Pod{
 		Namespace:  p.Namespace,
 		Name:       p.Name,
 		Phase:      string(p.Status.Phase),
 		Status:     status,
-		Health:     podHealth(p, status, ready, total),
 		Ready:      ready,
-		Total:      total,
+		Total:      len(p.Spec.Containers),
 		Restarts:   restarts,
 		Node:       p.Spec.NodeName,
 		PodIP:      p.Status.PodIP,
 		HostIP:     p.Status.HostIP,
-		Owner:      o.of(p),
 		Containers: containers,
 		QoS:        string(p.Status.QOSClass),
 		CreatedAt:  p.CreationTimestamp.Time,
 		StartedAt:  timePtr(derefTime(p.Status.StartTime)),
 	}
-}
+	view.Health = podHealth(&view, p.DeletionTimestamp != nil)
 
-func derefTime(t *metav1.Time) metav1.Time {
-	if t == nil {
-		return metav1.Time{}
-	}
-	return *t
-}
-
-func podConditions(p *corev1.Pod) []Condition {
-	out := make([]Condition, 0, len(p.Status.Conditions))
+	it := podItem{view: view, controller: controllerOf(p.OwnerReferences), labels: copyLabels(p.Labels),
+		conditions: make([]Condition, 0, len(p.Status.Conditions))}
 	for _, c := range p.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
+		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+		if c.Type == corev1.PodReady && c.Status == corev1.ConditionTrue {
+			it.ready = true
+		}
 	}
-	return out
+	return it
 }
 
-// podRestarts sums the restarts of a pod's containers, init containers not counted.
-func podRestarts(p *corev1.Pod) int32 {
-	var n int32
-	for i := range p.Status.ContainerStatuses {
-		n += p.Status.ContainerStatuses[i].RestartCount
+// podHealth buckets a pod by the rules on Pod, from its phase, whether it is being deleted, its
+// ready containers and its containers' states. It never reads the Status text.
+func podHealth(v *Pod, deleting bool) string {
+	switch {
+	case v.Phase == string(corev1.PodSucceeded):
+		return "done"
+	case v.Phase == string(corev1.PodFailed):
+		return "error"
+	case deleting:
+		return "warn"
 	}
-	return n
+	for _, c := range v.Containers {
+		if containerFailing(c) {
+			return "error"
+		}
+	}
+	if v.Phase == string(corev1.PodRunning) && v.Total > 0 && v.Ready == v.Total {
+		return "ok"
+	}
+	return "warn"
+}
+
+// containerFailing: the container waits for a reason other than being created, or ended with a
+// non-zero exit code.
+func containerFailing(c Container) bool {
+	switch c.State {
+	case "waiting":
+		return c.Reason != "" && c.Reason != "ContainerCreating" && c.Reason != "PodInitializing"
+	case "terminated":
+		return c.ExitCode != nil && *c.ExitCode != 0
+	}
+	return false
+}
+
+// tableStatus returns the cell of the column named "Status" in cells, given the table's column
+// definitions; "" when there is no such column or the cell is not a string.
+func tableStatus(columns []metav1.TableColumnDefinition, cells []any) string {
+	for i, col := range columns {
+		if col.Name != "Status" {
+			continue
+		}
+		if i < len(cells) {
+			if s, ok := cells[i].(string); ok {
+				return s
+			}
+		}
+		return ""
+	}
+	return ""
 }
 
 // podStats sums what the pod lists say of each workload: pod names, restarts, pods per node.
@@ -438,25 +417,25 @@ type podStats struct {
 
 // statsByOwner groups pods by owning workload, keyed "<Kind>/<namespace>/<name>"; orphans counts
 // the pods without one.
-func statsByOwner(pods []corev1.Pod, o owners) (byOwner map[string]*podStats, orphans int) {
+func statsByOwner(pods []podItem, o owners) (byOwner map[string]*podStats, orphans int) {
 	byOwner = map[string]*podStats{}
 	for i := range pods {
 		p := &pods[i]
-		ref := o.of(p)
+		ref := o.of(p.view.Namespace, p.controller)
 		if ref == nil {
 			orphans++
 			continue
 		}
-		key := workloadKey(ref.Kind, p.Namespace, ref.Name)
+		key := workloadKey(ref.Kind, p.view.Namespace, ref.Name)
 		s := byOwner[key]
 		if s == nil {
 			s = &podStats{nodes: map[string]int{}}
 			byOwner[key] = s
 		}
-		s.pods = append(s.pods, p.Name)
-		s.restarts += podRestarts(p)
-		if p.Spec.NodeName != "" {
-			s.nodes[p.Spec.NodeName]++
+		s.pods = append(s.pods, p.view.Name)
+		s.restarts += p.view.Restarts
+		if p.view.Node != "" {
+			s.nodes[p.view.Node]++
 		}
 	}
 	return byOwner, orphans
@@ -464,9 +443,20 @@ func statsByOwner(pods []corev1.Pod, o owners) (byOwner map[string]*podStats, or
 
 func workloadKey(kind, namespace, name string) string { return kind + "/" + namespace + "/" + name }
 
-// The workload views. Desired is spec.replicas (default 1) for a Deployment or StatefulSet and
+// workloadItem is a cached workload: its view (Restarts unset) and what its detail and the
+// ownership links need. controller is set for a Job a CronJob owns.
+type workloadItem struct {
+	view       Workload
+	selector   map[string]string
+	labels     map[string]string
+	strategy   string
+	conditions []Condition
+	controller *OwnerRef
+}
+
+// The workload items. Desired is spec.replicas (default 1) for a Deployment or StatefulSet and
 // status.desiredNumberScheduled for a DaemonSet; Images are the pod template's container images,
-// in order, without duplicates. restarts is the figure from statsByOwner, nil when pods were not listed.
+// in order, without duplicates.
 
 func imagesOf(containers []corev1.Container) []string {
 	out := make([]string, 0, len(containers))
@@ -487,28 +477,52 @@ func replicasOf(r *int32) int32 {
 	return *r
 }
 
-func deploymentView(d *appsv1.Deployment, restarts *int32) Workload {
+func deploymentItemOf(d *appsv1.Deployment) workloadItem {
 	desired := replicasOf(d.Spec.Replicas)
-	return Workload{Kind: KindDeployment, Namespace: d.Namespace, Name: d.Name,
-		Status: workloadStatus(desired, d.Status.ReadyReplicas), Desired: desired, Ready: d.Status.ReadyReplicas,
-		Updated: d.Status.UpdatedReplicas, Available: d.Status.AvailableReplicas,
-		Images: imagesOf(d.Spec.Template.Spec.Containers), Restarts: restarts, CreatedAt: d.CreationTimestamp.Time}
+	it := workloadItem{
+		view: Workload{Kind: KindDeployment, Namespace: d.Namespace, Name: d.Name,
+			Status: workloadStatus(desired, d.Status.ReadyReplicas), Desired: desired, Ready: d.Status.ReadyReplicas,
+			Updated: d.Status.UpdatedReplicas, Available: d.Status.AvailableReplicas,
+			Images: imagesOf(d.Spec.Template.Spec.Containers), CreatedAt: d.CreationTimestamp.Time},
+		selector: selectorLabels(d.Spec.Selector), labels: copyLabels(d.Labels), strategy: string(d.Spec.Strategy.Type),
+		conditions: make([]Condition, 0, len(d.Status.Conditions)),
+	}
+	for _, c := range d.Status.Conditions {
+		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+	}
+	return it
 }
 
-func statefulSetView(s *appsv1.StatefulSet, restarts *int32) Workload {
+func statefulSetItemOf(s *appsv1.StatefulSet) workloadItem {
 	desired := replicasOf(s.Spec.Replicas)
-	return Workload{Kind: KindStatefulSet, Namespace: s.Namespace, Name: s.Name,
-		Status: workloadStatus(desired, s.Status.ReadyReplicas), Desired: desired, Ready: s.Status.ReadyReplicas,
-		Updated: s.Status.UpdatedReplicas, Available: s.Status.AvailableReplicas,
-		Images: imagesOf(s.Spec.Template.Spec.Containers), Restarts: restarts, CreatedAt: s.CreationTimestamp.Time}
+	it := workloadItem{
+		view: Workload{Kind: KindStatefulSet, Namespace: s.Namespace, Name: s.Name,
+			Status: workloadStatus(desired, s.Status.ReadyReplicas), Desired: desired, Ready: s.Status.ReadyReplicas,
+			Updated: s.Status.UpdatedReplicas, Available: s.Status.AvailableReplicas,
+			Images: imagesOf(s.Spec.Template.Spec.Containers), CreatedAt: s.CreationTimestamp.Time},
+		selector: selectorLabels(s.Spec.Selector), labels: copyLabels(s.Labels), strategy: string(s.Spec.UpdateStrategy.Type),
+		conditions: make([]Condition, 0, len(s.Status.Conditions)),
+	}
+	for _, c := range s.Status.Conditions {
+		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+	}
+	return it
 }
 
-func daemonSetView(d *appsv1.DaemonSet, restarts *int32) Workload {
+func daemonSetItemOf(d *appsv1.DaemonSet) workloadItem {
 	desired := d.Status.DesiredNumberScheduled
-	return Workload{Kind: KindDaemonSet, Namespace: d.Namespace, Name: d.Name,
-		Status: workloadStatus(desired, d.Status.NumberReady), Desired: desired, Ready: d.Status.NumberReady,
-		Updated: d.Status.UpdatedNumberScheduled, Available: d.Status.NumberAvailable,
-		Images: imagesOf(d.Spec.Template.Spec.Containers), Restarts: restarts, CreatedAt: d.CreationTimestamp.Time}
+	it := workloadItem{
+		view: Workload{Kind: KindDaemonSet, Namespace: d.Namespace, Name: d.Name,
+			Status: workloadStatus(desired, d.Status.NumberReady), Desired: desired, Ready: d.Status.NumberReady,
+			Updated: d.Status.UpdatedNumberScheduled, Available: d.Status.NumberAvailable,
+			Images: imagesOf(d.Spec.Template.Spec.Containers), CreatedAt: d.CreationTimestamp.Time},
+		selector: selectorLabels(d.Spec.Selector), labels: copyLabels(d.Labels), strategy: string(d.Spec.UpdateStrategy.Type),
+		conditions: make([]Condition, 0, len(d.Status.Conditions)),
+	}
+	for _, c := range d.Status.Conditions {
+		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+	}
+	return it
 }
 
 func jobCondition(j *batchv1.Job, t batchv1.JobConditionType) *batchv1.JobCondition {
@@ -520,10 +534,10 @@ func jobCondition(j *batchv1.Job, t batchv1.JobConditionType) *batchv1.JobCondit
 	return nil
 }
 
-// jobView: Desired is spec.completions (default 1), Ready is status.succeeded. Status: "failed"
+// jobItemOf: Desired is spec.completions (default 1), Ready is status.succeeded. Status: "failed"
 // when the Failed condition is true, "complete" when Complete is, "suspended" when spec.suspend,
 // "running" when status.active > 0, else "pending".
-func jobView(j *batchv1.Job, restarts *int32) Workload {
+func jobItemOf(j *batchv1.Job) workloadItem {
 	desired := int32(1)
 	if j.Spec.Completions != nil {
 		desired = *j.Spec.Completions
@@ -542,16 +556,21 @@ func jobView(j *batchv1.Job, restarts *int32) Workload {
 	}
 	w := Workload{Kind: KindJob, Namespace: j.Namespace, Name: j.Name, Status: status,
 		Desired: desired, Ready: j.Status.Succeeded, Images: imagesOf(j.Spec.Template.Spec.Containers),
-		Restarts: restarts, Succeeded: j.Status.Succeeded, Failed: j.Status.Failed, Active: j.Status.Active,
+		Succeeded: j.Status.Succeeded, Failed: j.Status.Failed, Active: j.Status.Active,
 		StartedAt: timePtr(derefTime(j.Status.StartTime)), FinishedAt: timePtr(derefTime(j.Status.CompletionTime)),
 		CreatedAt: j.CreationTimestamp.Time}
 	if w.FinishedAt == nil && failed != nil {
 		w.FinishedAt = timePtr(failed.LastTransitionTime)
 	}
-	return w
+	it := workloadItem{view: w, selector: selectorLabels(j.Spec.Selector), labels: copyLabels(j.Labels),
+		conditions: make([]Condition, 0, len(j.Status.Conditions)), controller: controllerOf(j.OwnerReferences)}
+	for _, c := range j.Status.Conditions {
+		it.conditions = append(it.conditions, condition(string(c.Type), string(c.Status), c.Reason, c.Message, c.LastTransitionTime))
+	}
+	return it
 }
 
-func cronJobView(c *batchv1.CronJob) Workload {
+func cronJobItemOf(c *batchv1.CronJob) workloadItem {
 	status := "scheduled"
 	switch {
 	case c.Spec.Suspend != nil && *c.Spec.Suspend:
@@ -559,10 +578,13 @@ func cronJobView(c *batchv1.CronJob) Workload {
 	case len(c.Status.Active) > 0:
 		status = "running"
 	}
-	return Workload{Kind: KindCronJob, Namespace: c.Namespace, Name: c.Name, Status: status,
-		Images: imagesOf(c.Spec.JobTemplate.Spec.Template.Spec.Containers), Active: int32(len(c.Status.Active)),
-		Schedule: c.Spec.Schedule, LastSchedule: timePtr(derefTime(c.Status.LastScheduleTime)),
-		CreatedAt: c.CreationTimestamp.Time}
+	return workloadItem{
+		view: Workload{Kind: KindCronJob, Namespace: c.Namespace, Name: c.Name, Status: status,
+			Images: imagesOf(c.Spec.JobTemplate.Spec.Template.Spec.Containers), Active: int32(len(c.Status.Active)),
+			Schedule: c.Spec.Schedule, LastSchedule: timePtr(derefTime(c.Status.LastScheduleTime)),
+			CreatedAt: c.CreationTimestamp.Time},
+		selector: map[string]string{}, labels: copyLabels(c.Labels), conditions: []Condition{},
+	}
 }
 
 // workloadStatus is the status of a Deployment, StatefulSet or DaemonSet (see Workload).
@@ -583,45 +605,9 @@ func unhealthyStatus(status string) bool {
 	return status == "down" || status == "degraded" || status == "failed"
 }
 
-func deploymentConditions(d *appsv1.Deployment) []Condition {
-	out := make([]Condition, 0, len(d.Status.Conditions))
-	for _, c := range d.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
-	}
-	return out
-}
-
-func statefulSetConditions(s *appsv1.StatefulSet) []Condition {
-	out := make([]Condition, 0, len(s.Status.Conditions))
-	for _, c := range s.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
-	}
-	return out
-}
-
-func daemonSetConditions(d *appsv1.DaemonSet) []Condition {
-	out := make([]Condition, 0, len(d.Status.Conditions))
-	for _, c := range d.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
-	}
-	return out
-}
-
-func jobConditions(j *batchv1.Job) []Condition {
-	out := make([]Condition, 0, len(j.Status.Conditions))
-	for _, c := range j.Status.Conditions {
-		out = append(out, Condition{Type: string(c.Type), Status: string(c.Status), Reason: c.Reason,
-			Message: truncateText(c.Message, maxContainerMessage), Since: timePtr(c.LastTransitionTime)})
-	}
-	return out
-}
-
-func loadBalancerAddresses(s corev1.LoadBalancerStatus) []string {
+func loadBalancerAddresses(ingress []corev1.LoadBalancerIngress) []string {
 	out := []string{}
-	for _, i := range s.Ingress {
+	for _, i := range ingress {
 		switch {
 		case i.IP != "":
 			out = append(out, i.IP)
@@ -632,22 +618,9 @@ func loadBalancerAddresses(s corev1.LoadBalancerStatus) []string {
 	return out
 }
 
-func ingressAddresses(i *networkingv1.Ingress) []string {
-	out := []string{}
-	for _, l := range i.Status.LoadBalancer.Ingress {
-		switch {
-		case l.IP != "":
-			out = append(out, l.IP)
-		case l.Hostname != "":
-			out = append(out, l.Hostname)
-		}
-	}
-	return out
-}
-
 // serviceView builds a Service without the pod counts.
 func serviceView(s *corev1.Service) Service {
-	external := loadBalancerAddresses(s.Status.LoadBalancer)
+	external := loadBalancerAddresses(s.Status.LoadBalancer.Ingress)
 	external = append(external, s.Spec.ExternalIPs...)
 	ports := make([]ServicePort, 0, len(s.Spec.Ports))
 	for _, p := range s.Spec.Ports {
@@ -727,8 +700,17 @@ func ingressView(i *networkingv1.Ingress) Ingress {
 			}
 		}
 	}
+	addresses := []string{}
+	for _, l := range i.Status.LoadBalancer.Ingress {
+		switch {
+		case l.IP != "":
+			addresses = append(addresses, l.IP)
+		case l.Hostname != "":
+			addresses = append(addresses, l.Hostname)
+		}
+	}
 	return Ingress{Namespace: i.Namespace, Name: i.Name, Class: class, Hosts: hosts, Rules: rules, TLSHosts: tlsHosts,
-		Addresses: ingressAddresses(i), CreatedAt: i.CreationTimestamp.Time}
+		Addresses: addresses, CreatedAt: i.CreationTimestamp.Time}
 }
 
 // eventView builds an Event. LastSeen is lastTimestamp, falling back to eventTime, then
@@ -789,17 +771,15 @@ func sortEvents(events []Event) {
 
 // eventsOf picks the events about one object (kind and name; for a workload also the events about
 // its pods, given by name in podNames), newest first, at most limit.
-func eventsOf(events []corev1.Event, kind, name string, podNames []string, limit int) []Event {
+func eventsOf(events []Event, kind, name string, podNames []string, limit int) []Event {
 	pods := make(map[string]bool, len(podNames))
 	for _, n := range podNames {
 		pods[n] = true
 	}
 	out := []Event{}
-	for i := range events {
-		e := &events[i]
-		obj := e.InvolvedObject
-		if (obj.Kind == kind && obj.Name == name) || (obj.Kind == "Pod" && pods[obj.Name]) {
-			out = append(out, eventView(e))
+	for _, e := range events {
+		if (e.Object.Kind == kind && e.Object.Name == name) || (e.Object.Kind == "Pod" && pods[e.Object.Name]) {
+			out = append(out, e)
 		}
 	}
 	sortEvents(out)

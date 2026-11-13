@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"sort"
 	"strings"
+	"time"
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -20,11 +23,13 @@ import (
 // Edge's KubeGetResult becomes the response (status, Content-Type, body; gunzip when Gzip is set).
 // The request's host is ignored: the Edge decides where the API server is.
 //
-// A request edgeproto.KubeReadable refuses is not sent (*Reason "failed"). Failures map to *Reason:
+// A request edgeproto.KubeReadable or KubeAcceptable refuses is not sent (*Reason "failed"). A
+// "busy" Edge is asked once more after edgeBusyRetry (within the request's context). Failures map
+// to *Reason:
 //
 //	devices.ErrNotConnected, devices.ErrDisconnected    -> edge_offline
 //	*devices.EdgeError "unsupported method: ..."        -> edge_outdated
-//	*devices.EdgeError "busy"                           -> edge_busy
+//	*devices.EdgeError "busy" (twice)                   -> edge_busy
 //	*devices.EdgeError edgeproto.KubeErrNotConfigured   -> edge_not_configured
 //	*devices.EdgeError edgeproto.KubeErrTooLarge        -> too_large
 //	*devices.EdgeError edgeproto.KubeErrUnreachable...  -> unreachable{detail: text after ": "}
@@ -44,11 +49,21 @@ func (t edgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet {
 		return nil, errWrite
 	}
-	if !edgeproto.KubeReadable(req.URL.Path, req.URL.Query()) {
-		return nil, newReason("failed", map[string]any{"detail": "request not allowed: " + req.URL.Path})
+	accept := req.Header.Get("Accept")
+	if !edgeproto.KubeReadable(req.URL.Path, req.URL.Query()) || !edgeproto.KubeAcceptable(accept) {
+		return nil, newReason("failed", map[string]any{"detail": "request not allowed: " + req.URL.Path + " (query " + strings.Join(queryKeys(req.URL.Query()), ",") + "; accept " + accept + ")"})
 	}
-	params := edgeproto.KubeGetParams{Path: req.URL.Path, Query: req.URL.RawQuery, Accept: req.Header.Get("Accept")}
+	params := edgeproto.KubeGetParams{Path: req.URL.Path, Query: req.URL.RawQuery, Accept: accept}
 	raw, err := t.devices.Call(req.Context(), t.deviceID, edgeproto.MethodKubeGet, params)
+	if isBusy(err) {
+		// The Edge is at its maximum for a moment (inspections, actions); ask once more.
+		select {
+		case <-time.After(edgeBusyRetry):
+			raw, err = t.devices.Call(req.Context(), t.deviceID, edgeproto.MethodKubeGet, params)
+		case <-req.Context().Done():
+			return nil, req.Context().Err()
+		}
+	}
 	if err != nil {
 		return nil, t.reason(req.Context(), err)
 	}
@@ -85,6 +100,12 @@ func (t edgeTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		ContentLength: int64(len(body)),
 		Request:       req,
 	}, nil
+}
+
+// isBusy reports whether err is the Edge saying it is serving its maximum of requests.
+func isBusy(err error) bool {
+	var edgeErr *devices.EdgeError
+	return errors.As(err, &edgeErr) && edgeErr.Message == "busy"
 }
 
 // reason maps a failed devices.Call to a *Reason; a context error is returned as is.
@@ -127,4 +148,14 @@ func (t edgeTransport) reason(ctx context.Context, err error) error {
 		return newReason("failed", map[string]any{"detail": cut(msg)})
 	}
 	return newReason("failed", map[string]any{"detail": cut(err.Error())})
+}
+
+// queryKeys lists the keys of a query, sorted; values (continue tokens) are left out.
+func queryKeys(q url.Values) []string {
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

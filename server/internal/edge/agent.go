@@ -136,6 +136,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.Insecure {
 		a.Log.Warn("使用 --insecure：设备凭据在明文连接上传输，仅限可信内网")
 	}
+	if a.Kube != nil && strings.HasPrefix(a.Kube.APIURL, "http://") {
+		a.Log.Warn("--kube-api 是 http:// 地址：Kubernetes 令牌和集群数据在明文连接上传输，仅限可信内网")
+	}
 	CollectMetrics(ctx) // baseline: the first heartbeat should not be the average since boot
 
 	backoff := a.MinBackoff

@@ -27,16 +27,49 @@ import (
 // that this module cannot change a cluster.
 var errWrite = errors.New("kube: only GET requests are allowed")
 
-// readOnly is the transport every cluster client is built on: it passes GET requests to next and
-// refuses every other method without sending it.
-type readOnly struct{ next http.RoundTripper }
+// errOtherHost is what readOnly answers a request for another host with: the credentials of a
+// cluster go to its own address only.
+var errOtherHost = errors.New("kube: request for another host refused")
+
+// readOnly is the transport every cluster client is built on: it passes GET requests for host to
+// next and refuses every other method, and every other host, without sending anything. client-go
+// applies WrapTransport innermost (transport.HTTPWrappersForConfig), so readOnly sees the request
+// after the bearer token was added and is the last check before the wire.
+type readOnly struct {
+	host string // canonicalHost of the cluster's address
+	next http.RoundTripper
+}
 
 func (t readOnly) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet {
 		return nil, errWrite
 	}
+	if req.URL == nil || canonicalHost(req.URL) != t.host {
+		return nil, errOtherHost
+	}
 	return t.next.RoundTrip(req)
 }
+
+// canonicalHost is u's host in lower case with its port, the scheme's default when it has none:
+// "k8s.example:443" for https://K8s.example.
+func canonicalHost(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// noRedirect is the CheckRedirect of every cluster's http.Client: a 3xx is returned as it is (and
+// client-go turns it into an error). client-go v0.33 sets no CheckRedirect of its own
+// (rest.HTTPClientFor builds a plain http.Client), so net/http would follow up to ten redirects,
+// and the bearer RoundTripper (transport.bearerAuthRoundTripper) puts Authorization back on every
+// request, the redirected one to another host included, after net/http stripped it. readOnly's host
+// check would stop such a request too; this keeps it from being made at all.
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // credentials is what a direct cluster's client authenticates with. It is stored sealed
 // (sealPurpose) as JSON; it is never logged and never returned by an API.
@@ -60,9 +93,10 @@ func newReason(code string, params map[string]any) *Reason {
 // own disk is refused with a *Reason: an exec plugin or auth-provider ("kubeconfig_exec"), a
 // reference to a file (certificate-authority, client-certificate, client-key, tokenFile:
 // "kubeconfig_file"), a proxy-url ("kubeconfig_proxy"), username/password basic auth
-// ("kubeconfig_basic"). Other failures: "kubeconfig_invalid" (not parseable, or the context,
-// cluster or user it names is missing), "kubeconfig_no_auth" (neither token nor client
-// certificate). The server address goes through cleanAPIURL.
+// ("kubeconfig_basic"), impersonation (as, as-uid, as-groups, as-user-extra:
+// "kubeconfig_impersonation"; the platform would read as somebody else). Other failures:
+// "kubeconfig_invalid" (not parseable, or the context, cluster or user it names is missing),
+// "kubeconfig_no_auth" (neither token nor client certificate). The server address goes through cleanAPIURL.
 //
 // Use k8s.io/client-go/tools/clientcmd (clientcmd.Load) to parse, and inspect the api.Config
 // yourself; do not build a rest.Config from it with clientcmd, which would honour exec plugins.
@@ -94,6 +128,8 @@ func parseKubeconfig(raw, contextName string) (apiURL string, creds credentials,
 		return "", credentials{}, newReason("kubeconfig_proxy", nil)
 	case user.Username != "" || user.Password != "":
 		return "", credentials{}, newReason("kubeconfig_basic", nil)
+	case user.Impersonate != "" || user.ImpersonateUID != "" || len(user.ImpersonateGroups) > 0 || len(user.ImpersonateUserExtra) > 0:
+		return "", credentials{}, newReason("kubeconfig_impersonation", nil)
 	}
 	apiURL, err = cleanAPIURL(cluster.Server)
 	if err != nil {
@@ -134,17 +170,37 @@ type clients struct {
 	mu sync.Mutex
 	// byID caches by cluster id; an entry whose updatedAt differs from the row's is replaced.
 	byID map[int64]*clusterClient
+
+	slotsMu sync.Mutex
+	// edgeSlots bounds the requests in flight through one Edge, by device id: every cluster behind
+	// that Edge (and every draft tested through it) shares the same edgeParallel slots.
+	edgeSlots map[int64]chan struct{}
 }
 
 // clusterClient is the way to one cluster.
 type clusterClient struct {
 	row row
 	set kubernetes.Interface
-	// slots bounds the requests in flight: edgeParallel for an edge cluster, nil (unbounded) for a direct one.
+	// slots bounds the requests in flight: the Edge's shared slots for an edge cluster, nil
+	// (unbounded) for a direct one.
 	slots chan struct{}
 }
 
-func newClients(m *Module) *clients { return &clients{m: m, byID: map[int64]*clusterClient{}} }
+func newClients(m *Module) *clients {
+	return &clients{m: m, byID: map[int64]*clusterClient{}, edgeSlots: map[int64]chan struct{}{}}
+}
+
+// slotsOf returns the slots of the Edge on deviceID, made on first use.
+func (c *clients) slotsOf(deviceID int64) chan struct{} {
+	c.slotsMu.Lock()
+	defer c.slotsMu.Unlock()
+	slots := c.edgeSlots[deviceID]
+	if slots == nil {
+		slots = make(chan struct{}, edgeParallel)
+		c.edgeSlots[deviceID] = slots
+	}
+	return slots
+}
 
 // forget drops the cached client of a cluster (after an update or delete).
 func (c *clients) forget(id int64) {
@@ -199,9 +255,11 @@ func (m *Module) openCredentials(sealed []byte) (credentials, error) {
 //   - direct: rest.Config{Host: r.APIURL, BearerToken, TLSClientConfig from creds (CAData,
 //     CertData, KeyData, Insecure), Timeout: requestTimeout, WrapTransport: readOnly}; QPS 20, Burst 40.
 //   - edge: rest.Config{Host: "http://edge.invalid", Transport: readOnly{edgeTransport{...}}}
-//     and slots of edgeParallel.
+//     and the Edge's shared slots (clients.slotsOf).
 //
-// The content type stays JSON (the Edge allowlist and gzip are built for it).
+// Either way readOnly only lets GETs to the configured host through, and the http.Client never
+// follows a redirect (noRedirect). The content type stays JSON (the Edge allowlist and gzip are
+// built for it).
 func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 	cfg := &rest.Config{
 		QPS:     20,
@@ -216,6 +274,10 @@ func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 	switch r.Mode {
 	case "direct":
 		cfg.Host = r.APIURL
+		host, err := hostOf(r.APIURL)
+		if err != nil {
+			return nil, err
+		}
 		cfg.BearerToken = creds.Token
 		cfg.TLSClientConfig = rest.TLSClientConfig{
 			Insecure: creds.Insecure,
@@ -226,24 +288,42 @@ func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 			// client-go refuses roots together with insecure; insecure needs none.
 			cfg.TLSClientConfig.CAData = creds.CA
 		}
-		cfg.WrapTransport = func(next http.RoundTripper) http.RoundTripper { return readOnly{next: next} }
+		cfg.WrapTransport = func(next http.RoundTripper) http.RoundTripper { return readOnly{host: host, next: next} }
 	case "edge":
 		if r.DeviceID == nil {
 			return nil, newReason("failed", map[string]any{"detail": "no device"})
 		}
 		cfg.Host = "http://edge.invalid"
-		cfg.Transport = readOnly{next: edgeTransport{devices: m.devices, deviceID: *r.DeviceID}}
-		out.slots = make(chan struct{}, edgeParallel)
+		host, _ := hostOf(cfg.Host)
+		cfg.Transport = readOnly{host: host, next: edgeTransport{devices: m.devices, deviceID: *r.DeviceID}}
+		out.slots = m.clients.slotsOf(*r.DeviceID)
 	default:
 		return nil, newReason("failed", map[string]any{"detail": "unknown mode"})
 	}
-	set, err := kubernetes.NewForConfig(cfg)
+	// What kubernetes.NewForConfig does, with the redirect policy set on the shared http.Client.
+	cfg.UserAgent = rest.DefaultKubernetesUserAgent()
+	httpClient, err := rest.HTTPClientFor(cfg)
 	if err != nil {
 		// The text can name the address but never the credentials.
 		return nil, newReason("failed", map[string]any{"detail": cut(err.Error())})
 	}
+	client := *httpClient // never change http.DefaultClient, which HTTPClientFor may return
+	client.CheckRedirect = noRedirect
+	set, err := kubernetes.NewForConfigAndClient(cfg, &client)
+	if err != nil {
+		return nil, newReason("failed", map[string]any{"detail": cut(err.Error())})
+	}
 	out.set = set
 	return out, nil
+}
+
+// hostOf is canonicalHost of an address; one without a host is "invalid_url".
+func hostOf(apiURL string) (string, error) {
+	u, err := url.Parse(apiURL)
+	if err != nil || u.Host == "" {
+		return "", newReason("invalid_url", nil)
+	}
+	return canonicalHost(u), nil
 }
 
 // do runs fn with one of the client's slots (when it has any) under requestTimeout.
@@ -283,8 +363,13 @@ func cut(s string) string {
 //   - x509 / tls errors (errors.As for x509.UnknownAuthorityError, x509.HostnameError,
 //     x509.CertificateInvalidError, *tls.CertificateVerificationError) -> tls{detail};
 //   - net errors, context.DeadlineExceeded, url.Error wrapping a dial failure -> unreachable{detail};
-//   - an apierrors.StatusError with any other code, or a body that is not a Kubernetes answer ->
-//     not_kubernetes{status};
+//   - an apierrors.StatusError with a 5xx or 429 -> unavailable{status};
+//   - a 404 while listing resource with no object name in the status details (the cluster does not
+//     serve the resource, such as batch/v1 cronjobs on an old version) -> resource_unsupported{resource};
+//     a 404 for a named object (a pod that is gone) -> failed{detail}; a 404 with resource "" (GET
+//     /version) falls through to not_kubernetes;
+//   - an apierrors.StatusError with any other code (other 4xx, a 3xx that was not followed), or a
+//     body that is not a Kubernetes answer -> not_kubernetes{status};
 //   - anything else -> failed{detail}.
 //
 // detail is the error text cut to 300 characters. It must not contain credentials: client-go
@@ -323,7 +408,17 @@ func reasonOf(err error, resource string) *Reason {
 
 	var status *apierrors.StatusError
 	if errors.As(err, &status) {
-		return newReason("not_kubernetes", map[string]any{"status": int(status.ErrStatus.Code)})
+		code := int(status.ErrStatus.Code)
+		switch {
+		case code >= 500 || code == http.StatusTooManyRequests:
+			return newReason("unavailable", map[string]any{"status": code})
+		case code == http.StatusNotFound && resource != "":
+			if d := status.ErrStatus.Details; d != nil && d.Name != "" {
+				return newReason("failed", map[string]any{"detail": cut(status.ErrStatus.Message)})
+			}
+			return newReason("resource_unsupported", map[string]any{"resource": resource})
+		}
+		return newReason("not_kubernetes", map[string]any{"status": code})
 	}
 	var syntax *json.SyntaxError
 	var typeErr *json.UnmarshalTypeError

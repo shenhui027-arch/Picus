@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"golang.org/x/sync/errgroup"
-	appsv1 "k8s.io/api/apps/v1"
-	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 
@@ -23,7 +21,7 @@ import (
 //
 //	kube.not_found          404  没有这个集群
 //	kube.invalid_id         400  集群编号不对
-//	kube.invalid_query      400  查询参数不对              (limit, offset, tail, kind, ...)
+//	kube.invalid_query      400  查询参数不对              (limit, offset, tail, kind, namespace, ...)
 //	kube.object_not_found   404  集群里没有这个对象
 //	kube.unavailable        502  集群暂时读不到            params: {"reason": <Reason.Code>, ...Reason.Params}
 //	kube.log_unavailable    409  读不到这个容器的日志      params: {"detail": the API's message}
@@ -35,6 +33,12 @@ import (
 // substring of the name), limit (1..maxPageSize, default defaultPageSize), offset (>= 0), and
 // answers a Page: {"items", "total" (after filtering), "truncated", "fetched_at"}. Sorting is fixed
 // per resource and said below. Each handler works under viewTimeout.
+//
+// A namespace, given as a query or a path parameter, must be one of the cluster's (cached)
+// namespace list; anything else is kube.invalid_query {"param": "namespace"} and never reaches the
+// API server. When the namespace list cannot be read, the route answers kube.unavailable.
+//
+// The views are open to viewers; the pod log (podLogs) is registered for operators and above.
 
 const maxDetailEvents = 30
 
@@ -91,6 +95,33 @@ func (m *Module) begin(w http.ResponseWriter, r *http.Request) (ctx context.Cont
 		cancel()
 	}
 	return ctx, cancel, c, ok
+}
+
+// beginIn is begin for a request scoped to namespace ("" is every namespace): it also checks that
+// the namespace is one of the cluster's, so a made-up name never turns into a list request.
+func (m *Module) beginIn(w http.ResponseWriter, r *http.Request, namespace string) (ctx context.Context, cancel context.CancelFunc, c *clusterClient, ok bool) {
+	ctx, cancel, c, ok = m.begin(w, r)
+	if !ok || namespace == "" {
+		return ctx, cancel, c, ok
+	}
+	l, err := m.listNamespaces(ctx, c)
+	if err != nil {
+		m.unavailable(w, r, err)
+		cancel()
+		return ctx, cancel, nil, false
+	}
+	// Past maxObjects the list is incomplete and cannot rule a name out.
+	if l.truncated {
+		return ctx, cancel, c, true
+	}
+	for _, n := range l.items {
+		if n.Name == namespace {
+			return ctx, cancel, c, true
+		}
+	}
+	badQuery(w, "namespace")
+	cancel()
+	return ctx, cancel, nil, false
 }
 
 // unavailable writes err: a *Reason as kube.unavailable (502), anything else through httpapi.Fail.
@@ -194,19 +225,19 @@ func fetch[T any](g *errgroup.Group, f func() (listing[T], error)) *result[T] {
 // podData is the pod list of a scope with what is needed to resolve ownership; each part has its
 // own error because pods are still shown when replicasets or jobs cannot be listed.
 type podData struct {
-	pods    listing[corev1.Pod]
+	pods    listing[podItem]
 	podsErr error
-	rs      listing[appsv1.ReplicaSet]
+	rs      listing[ownerItem]
 	rsErr   error
-	jobs    listing[batchv1.Job]
+	jobs    listing[workloadItem]
 	jobsErr error
 }
 
 func (m *Module) loadPods(ctx context.Context, c *clusterClient, namespace string) podData {
 	var g errgroup.Group
-	pods := fetch(&g, func() (listing[corev1.Pod], error) { return m.listPods(ctx, c, namespace) })
-	rs := fetch(&g, func() (listing[appsv1.ReplicaSet], error) { return m.listReplicaSets(ctx, c, namespace) })
-	jobs := fetch(&g, func() (listing[batchv1.Job], error) { return m.listJobs(ctx, c, namespace) })
+	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, namespace) })
+	rs := fetch(&g, func() (listing[ownerItem], error) { return m.listReplicaSets(ctx, c, namespace) })
+	jobs := fetch(&g, func() (listing[workloadItem], error) { return m.listJobs(ctx, c, namespace) })
 	_ = g.Wait()
 	return podData{pods: pods.l, podsErr: pods.err, rs: rs.l, rsErr: rs.err, jobs: jobs.l, jobsErr: jobs.err}
 }
@@ -256,10 +287,10 @@ func (x restartIndex) of(kind, namespace, name string) *int32 {
 	return &n
 }
 
-func podViews(pods []corev1.Pod, o owners) []Pod {
+func podViews(pods []podItem, o owners) []Pod {
 	out := make([]Pod, 0, len(pods))
 	for i := range pods {
-		out = append(out, podView(&pods[i], o))
+		out = append(out, pods[i].withOwner(o))
 	}
 	return out
 }
@@ -322,63 +353,29 @@ func sortWorkloads(items []Workload) {
 	})
 }
 
-// listKind lists the workloads of one kind as views, without restarts.
-func (m *Module) listKind(ctx context.Context, c *clusterClient, kind, namespace string) (items []Workload, truncated bool, at time.Time, err error) {
+// listKind lists the workloads of one kind as cached items.
+func (m *Module) listKind(ctx context.Context, c *clusterClient, kind, namespace string) (listing[workloadItem], error) {
 	switch kind {
 	case KindDeployment:
-		l, err := m.listDeployments(ctx, c, namespace)
-		if err != nil {
-			return nil, false, time.Time{}, err
-		}
-		for i := range l.items {
-			items = append(items, deploymentView(&l.items[i], nil))
-		}
-		return items, l.truncated, l.at, nil
+		return m.listDeployments(ctx, c, namespace)
 	case KindStatefulSet:
-		l, err := m.listStatefulSets(ctx, c, namespace)
-		if err != nil {
-			return nil, false, time.Time{}, err
-		}
-		for i := range l.items {
-			items = append(items, statefulSetView(&l.items[i], nil))
-		}
-		return items, l.truncated, l.at, nil
+		return m.listStatefulSets(ctx, c, namespace)
 	case KindDaemonSet:
-		l, err := m.listDaemonSets(ctx, c, namespace)
-		if err != nil {
-			return nil, false, time.Time{}, err
-		}
-		for i := range l.items {
-			items = append(items, daemonSetView(&l.items[i], nil))
-		}
-		return items, l.truncated, l.at, nil
+		return m.listDaemonSets(ctx, c, namespace)
 	case KindJob:
-		l, err := m.listJobs(ctx, c, namespace)
-		if err != nil {
-			return nil, false, time.Time{}, err
-		}
-		for i := range l.items {
-			items = append(items, jobView(&l.items[i], nil))
-		}
-		return items, l.truncated, l.at, nil
+		return m.listJobs(ctx, c, namespace)
 	case KindCronJob:
-		l, err := m.listCronJobs(ctx, c, namespace)
-		if err != nil {
-			return nil, false, time.Time{}, err
-		}
-		for i := range l.items {
-			items = append(items, cronJobView(&l.items[i]))
-		}
-		return items, l.truncated, l.at, nil
+		return m.listCronJobs(ctx, c, namespace)
 	}
-	return nil, false, time.Time{}, &Reason{Code: "failed", Params: map[string]any{"detail": "unknown kind " + kind}}
+	return listing[workloadItem]{}, &Reason{Code: "failed", Params: map[string]any{"detail": "unknown kind " + kind}}
 }
 
 // overview: GET .../overview -> Overview. It lists nodes, namespaces, pods, the five workload
 // kinds, replicasets (for ownership) and events side by side (errgroup, not failing fast). A
-// resource that cannot be listed leaves its section nil and is named in Missing; when the very
-// first failure is a connection problem (any Reason but "forbidden") for every resource, the route
-// answers kube.unavailable instead of an empty overview. Version comes from the cluster's last test.
+// resource that cannot be listed (forbidden, resource_unsupported, or any other Reason) leaves its
+// section nil and is named in Missing; when every resource failed and some failure is a connection
+// problem (not forbidden or resource_unsupported), the route answers kube.unavailable instead of
+// an empty overview. Version comes from the cluster's last test.
 func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx, cancel, c, ok := m.begin(w, r)
 	if !ok {
@@ -387,18 +384,15 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	defer cancel()
 
 	var g errgroup.Group
-	nodes := fetch(&g, func() (listing[corev1.Node], error) { return m.listNodes(ctx, c) })
-	namespaces := fetch(&g, func() (listing[corev1.Namespace], error) { return m.listNamespaces(ctx, c) })
-	pods := fetch(&g, func() (listing[corev1.Pod], error) { return m.listPods(ctx, c, "") })
-	rs := fetch(&g, func() (listing[appsv1.ReplicaSet], error) { return m.listReplicaSets(ctx, c, "") })
-	jobs := fetch(&g, func() (listing[batchv1.Job], error) { return m.listJobs(ctx, c, "") })
-	events := fetch(&g, func() (listing[corev1.Event], error) { return m.listEvents(ctx, c, "") })
-	kinds := make([]*result[Workload], len(allKinds))
+	nodes := fetch(&g, func() (listing[nodeItem], error) { return m.listNodes(ctx, c) })
+	namespaces := fetch(&g, func() (listing[Namespace], error) { return m.listNamespaces(ctx, c) })
+	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, "") })
+	rs := fetch(&g, func() (listing[ownerItem], error) { return m.listReplicaSets(ctx, c, "") })
+	jobs := fetch(&g, func() (listing[workloadItem], error) { return m.listJobs(ctx, c, "") })
+	events := fetch(&g, func() (listing[Event], error) { return m.listEvents(ctx, c, "") })
+	kinds := make([]*result[workloadItem], len(allKinds))
 	for i, kind := range allKinds {
-		kinds[i] = fetch(&g, func() (listing[Workload], error) {
-			items, truncated, at, err := m.listKind(ctx, c, kind, "")
-			return listing[Workload]{items: items, truncated: truncated, at: at}, err
-		})
+		kinds[i] = fetch(&g, func() (listing[workloadItem], error) { return m.listKind(ctx, c, kind, "") })
 	}
 	_ = g.Wait()
 
@@ -414,7 +408,7 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			all = false
 			break
 		}
-		if reason := reasonOf(err, ""); first == nil && reason.Code != "forbidden" {
+		if reason := reasonOf(err, ""); first == nil && reason.Code != "forbidden" && reason.Code != "resource_unsupported" {
 			first = reason
 		}
 	}
@@ -437,13 +431,11 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		for i := range nodes.l.items {
 			n := &nodes.l.items[i]
 			tally.Total++
-			if nodeView(n).Status == "ready" {
+			if n.view.Status == "ready" {
 				tally.Healthy++
 			}
-			q := n.Status.Capacity[corev1.ResourceCPU]
-			cpu += q.AsApproximateFloat64()
-			mem := n.Status.Capacity[corev1.ResourceMemory]
-			memory += mem.Value()
+			cpu += n.cpuCores
+			memory += n.view.MemoryBytes
 		}
 		ov.Nodes, ov.CPUCores, ov.MemoryBytes = tally, &cpu, &memory
 	}
@@ -465,8 +457,9 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		oldest = older(oldest, pods.l.at)
 		views := podViews(pods.l.items, d.owners())
 		tally := &PodTally{Total: len(views)}
-		for i := range pods.l.items {
-			switch pods.l.items[i].Status.Phase {
+		restarting := []Pod{}
+		for _, p := range views {
+			switch corev1.PodPhase(p.Phase) {
 			case corev1.PodRunning:
 				tally.Running++
 			case corev1.PodPending:
@@ -476,9 +469,6 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			case corev1.PodSucceeded:
 				tally.Succeeded++
 			}
-		}
-		restarting := []Pod{}
-		for _, p := range views {
 			if p.Health == "error" || p.Health == "warn" {
 				tally.Unhealthy++
 			}
@@ -514,10 +504,10 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		oldest = older(oldest, k.l.at)
 		tally := &Tally{Total: len(k.l.items)}
 		for j := range k.l.items {
-			wl := &k.l.items[j]
+			wl := k.l.items[j].view
 			wl.Restarts = idx.of(wl.Kind, wl.Namespace, wl.Name)
 			if unhealthyStatus(wl.Status) {
-				unhealthy = append(unhealthy, *wl)
+				unhealthy = append(unhealthy, wl)
 			} else {
 				tally.Healthy++
 			}
@@ -534,11 +524,10 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		cutoff := time.Now().Add(-time.Hour)
 		warnings := []Event{}
 		recent := 0
-		for i := range events.l.items {
-			if events.l.items[i].Type != corev1.EventTypeWarning {
+		for _, e := range events.l.items {
+			if e.Type != corev1.EventTypeWarning {
 				continue
 			}
-			e := eventView(&events.l.items[i])
 			warnings = append(warnings, e)
 			if e.LastSeen != nil && e.LastSeen.After(cutoff) {
 				recent++
@@ -573,8 +562,8 @@ func (m *Module) namespaces(w http.ResponseWriter, r *http.Request, _ auth.User)
 		return
 	}
 	items := []Namespace{}
-	for i := range l.items {
-		if v := namespaceView(&l.items[i]); p.matches(v.Name) {
+	for _, v := range l.items {
+		if p.matches(v.Name) {
 			items = append(items, v)
 		}
 	}
@@ -583,14 +572,14 @@ func (m *Module) namespaces(w http.ResponseWriter, r *http.Request, _ auth.User)
 }
 
 // podCountsByNode counts the pods that still occupy a slot (not succeeded or failed) per node.
-func podCountsByNode(pods []corev1.Pod) map[string]int {
+func podCountsByNode(pods []podItem) map[string]int {
 	counts := map[string]int{}
 	for i := range pods {
 		p := &pods[i]
-		if p.Spec.NodeName == "" || p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
+		if p.view.Node == "" || p.terminal() {
 			continue
 		}
-		counts[p.Spec.NodeName]++
+		counts[p.view.Node]++
 	}
 	return counts
 }
@@ -608,8 +597,8 @@ func (m *Module) nodes(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	defer cancel()
 	var g errgroup.Group
-	nodes := fetch(&g, func() (listing[corev1.Node], error) { return m.listNodes(ctx, c) })
-	pods := fetch(&g, func() (listing[corev1.Pod], error) { return m.listPods(ctx, c, "") })
+	nodes := fetch(&g, func() (listing[nodeItem], error) { return m.listNodes(ctx, c) })
+	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, "") })
 	_ = g.Wait()
 	if nodes.err != nil {
 		m.unavailable(w, r, nodes.err)
@@ -623,7 +612,7 @@ func (m *Module) nodes(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	items := []Node{}
 	for i := range nodes.l.items {
-		v := nodeView(&nodes.l.items[i])
+		v := nodes.l.items[i].view
 		if !p.matches(v.Name) {
 			continue
 		}
@@ -661,8 +650,8 @@ func (m *Module) node(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	defer cancel()
 	name := r.PathValue("name")
 	var g errgroup.Group
-	nodes := fetch(&g, func() (listing[corev1.Node], error) { return m.listNodes(ctx, c) })
-	events := fetch(&g, func() (listing[corev1.Event], error) { return m.listEvents(ctx, c, "") })
+	nodes := fetch(&g, func() (listing[nodeItem], error) { return m.listNodes(ctx, c) })
+	events := fetch(&g, func() (listing[Event], error) { return m.listEvents(ctx, c, "") })
 	var d podData
 	g.Go(func() error {
 		d = m.loadPods(ctx, c, "")
@@ -673,9 +662,9 @@ func (m *Module) node(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.unavailable(w, r, nodes.err)
 		return
 	}
-	var node *corev1.Node
+	var node *nodeItem
 	for i := range nodes.l.items {
-		if nodes.l.items[i].Name == name {
+		if nodes.l.items[i].view.Name == name {
 			node = &nodes.l.items[i]
 			break
 		}
@@ -688,14 +677,14 @@ func (m *Module) node(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		m.unavailable(w, r, d.podsErr)
 		return
 	}
-	detail := NodeDetail{Node: nodeView(node), Conditions: nodeConditions(node), Taints: nodeTaints(node),
-		Labels: copyLabels(node.Labels), Pods: []Pod{}, Events: []Event{}}
+	detail := NodeDetail{Node: node.view, Conditions: node.conditions, Taints: node.taints,
+		Labels: node.labels, Pods: []Pod{}, Events: []Event{}}
 	count := podCountsByNode(d.pods.items)[name]
 	detail.PodCount = &count
 	o := d.owners()
 	for i := range d.pods.items {
-		if d.pods.items[i].Spec.NodeName == name {
-			detail.Pods = append(detail.Pods, podView(&d.pods.items[i], o))
+		if d.pods.items[i].view.Node == name {
+			detail.Pods = append(detail.Pods, d.pods.items[i].withOwner(o))
 		}
 	}
 	sortPods(detail.Pods)
@@ -706,8 +695,9 @@ func (m *Module) node(w http.ResponseWriter, r *http.Request, _ auth.User) {
 }
 
 // workloadViews lists the workloads of the kinds asked for (nil: all five) in namespace, with
-// restarts from the pods when they can be listed. A kind that cannot be listed fails the call.
-func (m *Module) workloadViews(ctx context.Context, c *clusterClient, namespace string, kinds []string) (items []Workload, truncated bool, at time.Time, err error) {
+// restarts from the pods when they can be listed. A kind that cannot be listed is left out and
+// named in missing (kind -> why).
+func (m *Module) workloadViews(ctx context.Context, c *clusterClient, namespace string, kinds []string) (items []Workload, truncated bool, at time.Time, missing map[string]Reason) {
 	if kinds == nil {
 		kinds = allKinds
 	}
@@ -717,24 +707,23 @@ func (m *Module) workloadViews(ctx context.Context, c *clusterClient, namespace 
 		d = m.loadPods(ctx, c, namespace)
 		return nil
 	})
-	results := make([]*result[Workload], len(kinds))
+	results := make([]*result[workloadItem], len(kinds))
 	for i, kind := range kinds {
-		results[i] = fetch(&g, func() (listing[Workload], error) {
-			got, truncated, at, err := m.listKind(ctx, c, kind, namespace)
-			return listing[Workload]{items: got, truncated: truncated, at: at}, err
-		})
+		results[i] = fetch(&g, func() (listing[workloadItem], error) { return m.listKind(ctx, c, kind, namespace) })
 	}
 	_ = g.Wait()
 	idx := d.index()
 	items = []Workload{}
-	for _, res := range results {
+	missing = map[string]Reason{}
+	for i, res := range results {
 		if res.err != nil {
-			return nil, false, time.Time{}, res.err
+			missing[kinds[i]] = *reasonOf(res.err, kindResource[kinds[i]])
+			continue
 		}
 		for j := range res.l.items {
-			wl := &res.l.items[j]
+			wl := res.l.items[j].view
 			wl.Restarts = idx.of(wl.Kind, wl.Namespace, wl.Name)
-			items = append(items, *wl)
+			items = append(items, wl)
 		}
 		truncated = truncated || res.l.truncated
 		at = older(at, res.l.at)
@@ -742,12 +731,14 @@ func (m *Module) workloadViews(ctx context.Context, c *clusterClient, namespace 
 	if d.podsErr == nil {
 		at = older(at, d.pods.at)
 	}
-	return items, truncated, at, nil
+	return items, truncated, at, missing
 }
 
-// workloads: GET .../workloads?kind=Deployment&status=unhealthy -> Page[Workload]. kind is one of
+// workloads: GET .../workloads?kind=Deployment&status=unhealthy -> WorkloadPage. kind is one of
 // the five (optional); status "unhealthy" keeps down, degraded and failed. Sorted unhealthy first
-// (failed, down, degraded), then by namespace and name.
+// (failed, down, degraded), then by namespace and name. A kind that cannot be listed is named in
+// Missing and the others are still returned; only when the kind asked for, or every kind, fails
+// does the route answer kube.unavailable.
 func (m *Module) workloads(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	p, ok := readPage(w, r)
 	if !ok {
@@ -771,14 +762,19 @@ func (m *Module) workloads(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		badQuery(w, "status")
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	ctx, cancel, c, ok := m.beginIn(w, r, p.namespace)
 	if !ok {
 		return
 	}
 	defer cancel()
-	all, truncated, at, err := m.workloadViews(ctx, c, p.namespace, kinds)
-	if err != nil {
-		m.unavailable(w, r, err)
+	all, truncated, at, missing := m.workloadViews(ctx, c, p.namespace, kinds)
+	asked := kinds
+	if asked == nil {
+		asked = allKinds
+	}
+	if len(missing) == len(asked) {
+		reason := missing[asked[0]]
+		writeUnavailable(w, &reason)
 		return
 	}
 	items := []Workload{}
@@ -788,7 +784,11 @@ func (m *Module) workloads(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		}
 	}
 	sortWorkloads(items)
-	httpapi.WriteJSON(w, http.StatusOK, paginate(items, p, truncated, at))
+	page := WorkloadPage{Page: paginate(items, p, truncated, at)}
+	if len(missing) > 0 {
+		page.Missing = missing
+	}
+	httpapi.WriteJSON(w, http.StatusOK, page)
 }
 
 // workload: GET .../workloads/{kind}/{namespace}/{name} -> WorkloadDetail, cut from the lists of
@@ -800,12 +800,12 @@ func (m *Module) workload(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		notFound(w)
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	namespace, name := r.PathValue("namespace"), r.PathValue("name")
+	ctx, cancel, c, ok := m.beginIn(w, r, namespace)
 	if !ok {
 		return
 	}
 	defer cancel()
-	namespace, name := r.PathValue("namespace"), r.PathValue("name")
 
 	var g errgroup.Group
 	var d podData
@@ -813,81 +813,26 @@ func (m *Module) workload(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		d = m.loadPods(ctx, c, namespace)
 		return nil
 	})
-	events := fetch(&g, func() (listing[corev1.Event], error) { return m.listEvents(ctx, c, namespace) })
-
-	var det WorkloadDetail
-	found := false
-	var listErr error
-	switch kind {
-	case KindDeployment:
-		var l listing[appsv1.Deployment]
-		if l, listErr = m.listDeployments(ctx, c, namespace); listErr == nil {
-			for i := range l.items {
-				if x := &l.items[i]; x.Name == name {
-					det = WorkloadDetail{Workload: deploymentView(x, nil), Selector: selectorLabels(x.Spec.Selector), Labels: copyLabels(x.Labels),
-						Strategy: string(x.Spec.Strategy.Type), Conditions: deploymentConditions(x)}
-					found = true
-					break
-				}
-			}
-		}
-	case KindStatefulSet:
-		var l listing[appsv1.StatefulSet]
-		if l, listErr = m.listStatefulSets(ctx, c, namespace); listErr == nil {
-			for i := range l.items {
-				if x := &l.items[i]; x.Name == name {
-					det = WorkloadDetail{Workload: statefulSetView(x, nil), Selector: selectorLabels(x.Spec.Selector), Labels: copyLabels(x.Labels),
-						Strategy: string(x.Spec.UpdateStrategy.Type), Conditions: statefulSetConditions(x)}
-					found = true
-					break
-				}
-			}
-		}
-	case KindDaemonSet:
-		var l listing[appsv1.DaemonSet]
-		if l, listErr = m.listDaemonSets(ctx, c, namespace); listErr == nil {
-			for i := range l.items {
-				if x := &l.items[i]; x.Name == name {
-					det = WorkloadDetail{Workload: daemonSetView(x, nil), Selector: selectorLabels(x.Spec.Selector), Labels: copyLabels(x.Labels),
-						Strategy: string(x.Spec.UpdateStrategy.Type), Conditions: daemonSetConditions(x)}
-					found = true
-					break
-				}
-			}
-		}
-	case KindJob:
-		var l listing[batchv1.Job]
-		if l, listErr = m.listJobs(ctx, c, namespace); listErr == nil {
-			for i := range l.items {
-				if x := &l.items[i]; x.Name == name {
-					det = WorkloadDetail{Workload: jobView(x, nil), Selector: selectorLabels(x.Spec.Selector), Labels: copyLabels(x.Labels),
-						Conditions: jobConditions(x)}
-					found = true
-					break
-				}
-			}
-		}
-	case KindCronJob:
-		var l listing[batchv1.CronJob]
-		if l, listErr = m.listCronJobs(ctx, c, namespace); listErr == nil {
-			for i := range l.items {
-				if x := &l.items[i]; x.Name == name {
-					det = WorkloadDetail{Workload: cronJobView(x), Selector: map[string]string{}, Labels: copyLabels(x.Labels), Conditions: []Condition{}}
-					found = true
-					break
-				}
-			}
-		}
-	}
+	events := fetch(&g, func() (listing[Event], error) { return m.listEvents(ctx, c, namespace) })
+	l, listErr := m.listKind(ctx, c, kind, namespace)
 	_ = g.Wait()
 	if listErr != nil {
 		m.unavailable(w, r, listErr)
 		return
 	}
-	if !found {
+	var found *workloadItem
+	for i := range l.items {
+		if l.items[i].view.Name == name {
+			found = &l.items[i]
+			break
+		}
+	}
+	if found == nil {
 		notFound(w)
 		return
 	}
+	det := WorkloadDetail{Workload: found.view, Selector: found.selector, Labels: found.labels,
+		Strategy: found.strategy, Conditions: found.conditions}
 	// The pods of a Deployment or CronJob are found through its replicasets or jobs.
 	switch {
 	case d.podsErr != nil:
@@ -910,10 +855,10 @@ func (m *Module) workload(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	var restarts int32
 	for i := range d.pods.items {
 		p := &d.pods.items[i]
-		if ref := match.of(p); ref != nil && ref.Kind == kind && ref.Name == name {
-			det.Pods = append(det.Pods, podView(p, view))
-			podNames = append(podNames, p.Name)
-			restarts += podRestarts(p)
+		if ref := match.of(p.view.Namespace, p.controller); ref != nil && ref.Kind == kind && ref.Name == name {
+			det.Pods = append(det.Pods, p.withOwner(view))
+			podNames = append(podNames, p.view.Name)
+			restarts += p.view.Restarts
 		}
 	}
 	sortPods(det.Pods)
@@ -944,7 +889,7 @@ func (m *Module) pods(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		badQuery(w, "health")
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	ctx, cancel, c, ok := m.beginIn(w, r, p.namespace)
 	if !ok {
 		return
 	}
@@ -974,19 +919,19 @@ func (m *Module) pods(w http.ResponseWriter, r *http.Request, _ auth.User) {
 // pod: GET .../pods/{namespace}/{name} -> PodDetail, cut from the namespace's pod list, with the
 // events about it (at most 30).
 func (m *Module) pod(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	ctx, cancel, c, ok := m.begin(w, r)
+	namespace, name := r.PathValue("namespace"), r.PathValue("name")
+	ctx, cancel, c, ok := m.beginIn(w, r, namespace)
 	if !ok {
 		return
 	}
 	defer cancel()
-	namespace, name := r.PathValue("namespace"), r.PathValue("name")
 	var g errgroup.Group
 	var d podData
 	g.Go(func() error {
 		d = m.loadPods(ctx, c, namespace)
 		return nil
 	})
-	events := fetch(&g, func() (listing[corev1.Event], error) { return m.listEvents(ctx, c, namespace) })
+	events := fetch(&g, func() (listing[Event], error) { return m.listEvents(ctx, c, namespace) })
 	_ = g.Wait()
 	if d.podsErr != nil {
 		m.unavailable(w, r, d.podsErr)
@@ -994,10 +939,10 @@ func (m *Module) pod(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	for i := range d.pods.items {
 		p := &d.pods.items[i]
-		if p.Name != name {
+		if p.view.Name != name {
 			continue
 		}
-		detail := PodDetail{Pod: podView(p, d.owners()), Labels: copyLabels(p.Labels), Conditions: podConditions(p), Events: []Event{}}
+		detail := PodDetail{Pod: p.withOwner(d.owners()), Labels: p.labels, Conditions: p.conditions, Events: []Event{}}
 		if events.err == nil {
 			detail.Events = eventsOf(events.l.items, "Pod", name, nil, maxDetailEvents)
 		}
@@ -1007,7 +952,8 @@ func (m *Module) pod(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	notFound(w)
 }
 
-// podLogs: GET .../pods/{namespace}/{name}/logs?container=&tail=&previous= -> Logs. tail is
+// podLogs: GET .../pods/{namespace}/{name}/logs?container=&tail=&previous= -> Logs. The route is
+// registered for operators and above; nothing here depends on the caller's role. tail is
 // 1..maxLogLines (default defaultLogLines); previous=true reads the container's previous run.
 // container may be omitted when the pod has one container (the pod list says so); otherwise
 // kube.invalid_query. The log is read with CoreV1().Pods(ns).GetLogs(name, &PodLogOptions{
@@ -1035,12 +981,12 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		previous = b
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	namespace, name := r.PathValue("namespace"), r.PathValue("name")
+	ctx, cancel, c, ok := m.beginIn(w, r, namespace)
 	if !ok {
 		return
 	}
 	defer cancel()
-	namespace, name := r.PathValue("namespace"), r.PathValue("name")
 
 	container := query.Get("container")
 	if container == "" {
@@ -1049,9 +995,9 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			m.unavailable(w, r, err)
 			return
 		}
-		var pod *corev1.Pod
+		var pod *podItem
 		for i := range l.items {
-			if l.items[i].Name == name {
+			if l.items[i].view.Name == name {
 				pod = &l.items[i]
 				break
 			}
@@ -1060,12 +1006,18 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			notFound(w)
 			return
 		}
-		if len(pod.Spec.Containers) != 1 {
+		var names []string
+		for _, ct := range pod.view.Containers {
+			if !ct.Init {
+				names = append(names, ct.Name)
+			}
+		}
+		if len(names) != 1 {
 			httpapi.WriteErrorParams(w, http.StatusBadRequest, "kube.invalid_query", "这个 Pod 有多个容器，请指定容器",
 				map[string]any{"param": "container"})
 			return
 		}
-		container = pod.Spec.Containers[0].Name
+		container = names[0]
 	}
 
 	limit := int64(maxLogBytes)
@@ -1100,19 +1052,6 @@ func (m *Module) podLogs(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, Logs{Container: container, Text: text, Lines: lines, Truncated: len(raw) >= maxLogBytes})
 }
 
-func isTerminal(p *corev1.Pod) bool {
-	return p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed
-}
-
-func podIsReady(p *corev1.Pod) bool {
-	for _, c := range p.Status.Conditions {
-		if c.Type == corev1.PodReady {
-			return c.Status == corev1.ConditionTrue
-		}
-	}
-	return false
-}
-
 // services: GET .../services -> Page[Service], by namespace and name, with pod counts when the
 // pods can be listed.
 func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -1120,22 +1059,22 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if !ok {
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	ctx, cancel, c, ok := m.beginIn(w, r, p.namespace)
 	if !ok {
 		return
 	}
 	defer cancel()
 	var g errgroup.Group
-	services := fetch(&g, func() (listing[corev1.Service], error) { return m.listServices(ctx, c, p.namespace) })
-	pods := fetch(&g, func() (listing[corev1.Pod], error) { return m.listPods(ctx, c, p.namespace) })
+	services := fetch(&g, func() (listing[Service], error) { return m.listServices(ctx, c, p.namespace) })
+	pods := fetch(&g, func() (listing[podItem], error) { return m.listPods(ctx, c, p.namespace) })
 	_ = g.Wait()
 	if services.err != nil {
 		m.unavailable(w, r, services.err)
 		return
 	}
 	items := []Service{}
-	for i := range services.l.items {
-		if v := serviceView(&services.l.items[i]); p.matches(v.Name) {
+	for _, v := range services.l.items {
+		if p.matches(v.Name) {
 			items = append(items, v)
 		}
 	}
@@ -1148,11 +1087,11 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	page := paginate(items, p, services.l.truncated, services.l.at)
 	if pods.err == nil {
 		page.FetchedAt = older(page.FetchedAt, pods.l.at)
-		byNamespace := map[string][]*corev1.Pod{}
+		byNamespace := map[string][]*podItem{}
 		for i := range pods.l.items {
 			pod := &pods.l.items[i]
-			if !isTerminal(pod) {
-				byNamespace[pod.Namespace] = append(byNamespace[pod.Namespace], pod)
+			if !pod.terminal() {
+				byNamespace[pod.view.Namespace] = append(byNamespace[pod.view.Namespace], pod)
 			}
 		}
 		for i := range page.Items {
@@ -1162,9 +1101,9 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			}
 			total, ready := 0, 0
 			for _, pod := range byNamespace[s.Namespace] {
-				if selects(s.Selector, pod.Labels) {
+				if selects(s.Selector, pod.labels) {
 					total++
-					if podIsReady(pod) {
+					if pod.ready {
 						ready++
 					}
 				}
@@ -1181,7 +1120,7 @@ func (m *Module) ingresses(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	if !ok {
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	ctx, cancel, c, ok := m.beginIn(w, r, p.namespace)
 	if !ok {
 		return
 	}
@@ -1192,8 +1131,8 @@ func (m *Module) ingresses(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	items := []Ingress{}
-	for i := range l.items {
-		if v := ingressView(&l.items[i]); p.matches(v.Name) {
+	for _, v := range l.items {
+		if p.matches(v.Name) {
 			items = append(items, v)
 		}
 	}
@@ -1220,7 +1159,7 @@ func (m *Module) events(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		badQuery(w, "type")
 		return
 	}
-	ctx, cancel, c, ok := m.begin(w, r)
+	ctx, cancel, c, ok := m.beginIn(w, r, p.namespace)
 	if !ok {
 		return
 	}
@@ -1231,15 +1170,14 @@ func (m *Module) events(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 	items := []Event{}
-	for i := range l.items {
-		e := &l.items[i]
+	for _, e := range l.items {
 		switch {
 		case typ != "" && e.Type != typ:
-		case kind != "" && !strings.EqualFold(e.InvolvedObject.Kind, kind):
-		case name != "" && e.InvolvedObject.Name != name:
-		case p.q != "" && !strings.Contains(strings.ToLower(e.Reason+"\n"+e.Message+"\n"+e.InvolvedObject.Name), p.q):
+		case kind != "" && !strings.EqualFold(e.Object.Kind, kind):
+		case name != "" && e.Object.Name != name:
+		case p.q != "" && !strings.Contains(strings.ToLower(e.Reason+"\n"+e.Message+"\n"+e.Object.Name), p.q):
 		default:
-			items = append(items, eventView(e))
+			items = append(items, e)
 		}
 	}
 	sortEvents(items)

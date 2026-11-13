@@ -21,7 +21,7 @@ import (
 //	kube.name_required        400  请填写名称                (empty, or longer than maxNameLength)
 //	kube.name_taken           409  已有同名的集群
 //	kube.invalid_mode         400  接入方式必须是 direct 或 edge
-//	kube.invalid_url          400  API 地址需要是 https:// 开头的完整地址
+//	kube.invalid_url          400  API 地址需要是 https://（实验环境可用 http://）开头的完整地址
 //	kube.secret_required      400  请填写 kubeconfig 或令牌
 //	kube.secret_unreadable    400  已保存的凭据无法解密，请重新填写
 //	kube.too_long             400  内容太长                   (kubeconfig, token or CA over its limit)
@@ -31,6 +31,7 @@ import (
 //	kube.kubeconfig_file      400  kubeconfig 引用了本地文件，请改用内嵌的 *-data 字段
 //	kube.kubeconfig_proxy     400  不接受带 proxy-url 的 kubeconfig
 //	kube.kubeconfig_basic     400  不接受用户名密码认证的 kubeconfig
+//	kube.kubeconfig_impersonation 400  不接受带身份模拟（as）的 kubeconfig
 //	kube.kubeconfig_no_auth   400  kubeconfig 里没有令牌或客户端证书
 //	kube.device_required      400  请选择一台 Edge
 //	kube.device_missing       400  这台 Edge 不存在
@@ -39,7 +40,7 @@ import (
 
 // settingsMessages are the fallback texts of the 400 codes above that a *Reason can carry.
 var settingsMessages = map[string]string{
-	"invalid_url":        "API 地址需要是 https:// 开头的完整地址",
+	"invalid_url":        "API 地址需要是 https://（实验环境可用 http://）开头的完整地址",
 	"secret_unreadable":  "已保存的凭据无法解密，请重新填写",
 	"kubeconfig_invalid": "kubeconfig 无法解析，或缺少它引用的集群、用户",
 	"kubeconfig_exec":    "不接受需要执行外部程序的 kubeconfig（exec / auth-provider）",
@@ -47,6 +48,8 @@ var settingsMessages = map[string]string{
 	"kubeconfig_proxy":   "不接受带 proxy-url 的 kubeconfig",
 	"kubeconfig_basic":   "不接受用户名密码认证的 kubeconfig",
 	"kubeconfig_no_auth": "kubeconfig 里没有令牌或客户端证书",
+
+	"kubeconfig_impersonation": "不接受带身份模拟（as）的 kubeconfig",
 }
 
 // writeSettingsError answers err: a *Reason with a code of this file as a 400, anything else through httpapi.Fail.
@@ -432,7 +435,11 @@ func (m *Module) rbacManifest(w http.ResponseWriter, _ *http.Request, _ auth.Use
 // rbacYAML is the least a cluster has to grant: a ServiceAccount, a ClusterRole that may get and list
 // exactly what the console shows (no secrets, no configmaps, no write verbs, no
 // pods/exec), the binding, and a long-lived token Secret for the account.
-const rbacYAML = `apiVersion: v1
+const rbacYAML = `# Picus 只读接入所需的最小权限。
+# 只有 get / list，不含 secrets、configmaps，也不含任何写权限（create / update / patch / delete / exec）。
+# 需要集群级的 list（ClusterRole + ClusterRoleBinding）；只有命名空间权限的账号无法使用。
+# pods/log 只用于查看 Pod 日志，不需要时可以删掉。
+apiVersion: v1
 kind: Namespace
 metadata:
   name: picus

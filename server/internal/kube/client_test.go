@@ -1,11 +1,16 @@
 package kube
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 type countingTransport struct{ calls int }
@@ -17,7 +22,7 @@ func (c *countingTransport) RoundTrip(req *http.Request) (*http.Response, error)
 
 func TestReadOnlyRefusesAnythingButGet(t *testing.T) {
 	next := &countingTransport{}
-	rt := readOnly{next: next}
+	rt := readOnly{host: "k8s.example:6443", next: next}
 	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "CONNECT"} {
 		req, _ := http.NewRequest(method, "https://k8s.example:6443/api/v1/namespaces/default/pods", nil)
 		if _, err := rt.RoundTrip(req); !errors.Is(err, errWrite) {
@@ -27,9 +32,54 @@ func TestReadOnlyRefusesAnythingButGet(t *testing.T) {
 	if next.calls != 0 {
 		t.Fatalf("%d refused requests reached the transport", next.calls)
 	}
-	req, _ := http.NewRequest(http.MethodGet, "https://k8s.example:6443/api/v1/pods", nil)
+	req, _ := http.NewRequest(http.MethodGet, "https://K8s.example:6443/api/v1/pods", nil)
 	if _, err := rt.RoundTrip(req); err != nil || next.calls != 1 {
 		t.Fatalf("GET: err = %v, calls = %d", err, next.calls)
+	}
+	for _, other := range []string{"https://k8s.example/api/v1/pods", "https://evil.example:6443/api/v1/pods"} {
+		req, _ := http.NewRequest(http.MethodGet, other, nil)
+		if _, err := rt.RoundTrip(req); !errors.Is(err, errOtherHost) {
+			t.Errorf("%s: err = %v, want errOtherHost", other, err)
+		}
+	}
+	if next.calls != 1 {
+		t.Fatalf("a request for another host reached the transport")
+	}
+}
+
+// A direct cluster's client must not follow a redirect: client-go's bearer RoundTripper would put
+// the token on the request to wherever the redirect points.
+func TestDirectClientDoesNotFollowRedirects(t *testing.T) {
+	var elsewhere atomic.Int32
+	var leaked atomic.Value
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+		leaked.Store(r.Header.Get("Authorization"))
+	}))
+	defer other.Close()
+	var sawToken atomic.Bool
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sawToken.Store(r.Header.Get("Authorization") == "Bearer test-token")
+		http.Redirect(w, r, other.URL+r.URL.RequestURI(), http.StatusFound)
+	}))
+	defer api.Close()
+
+	c, err := (&Module{}).build(row{Mode: "direct", APIURL: api.URL}, credentials{Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.set.CoreV1().Pods("").List(context.Background(), metav1.ListOptions{Limit: 1})
+	if err == nil {
+		t.Fatal("a redirect was taken for an answer")
+	}
+	if !sawToken.Load() {
+		t.Fatal("the API server did not get the token")
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Fatalf("the redirect was followed %d times (Authorization %q)", n, leaked.Load())
+	}
+	if got := reasonOf(err, resPods); got.Code != "not_kubernetes" {
+		t.Fatalf("reason %+v", got)
 	}
 }
 
@@ -98,6 +148,8 @@ func TestParseKubeconfigRefusesWhatWouldRunOrRead(t *testing.T) {
 		{"token file", "", "    tokenFile: /var/run/token", "kubeconfig_file"},
 		{"proxy", "    proxy-url: http://proxy.internal:3128", "    token: t", "kubeconfig_proxy"},
 		{"basic", "", "    username: admin\n    password: secret", "kubeconfig_basic"},
+		{"impersonation", "", "    token: t\n    as: system:admin", "kubeconfig_impersonation"},
+		{"impersonated groups", "", "    token: t\n    as-groups: [system:masters]", "kubeconfig_impersonation"},
 		{"no auth", "", "    {}", "kubeconfig_no_auth"},
 	}
 	for _, c := range cases {

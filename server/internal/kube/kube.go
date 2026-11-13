@@ -1,5 +1,6 @@
 // Package kube reads Kubernetes clusters: an administrator registers a cluster in the settings,
-// everybody sees its nodes, workloads, pods, services, ingresses and events, and reads a pod's log.
+// everybody sees its nodes, workloads, pods, services, ingresses and events, and an operator (or
+// admin) reads a pod's log, which may hold whatever the application printed, secrets included.
 //
 // The module only ever reads. It issues GET requests and nothing else: every client is built on
 // readOnly (client.go), a transport that refuses any other method before it leaves the process, so
@@ -42,7 +43,12 @@ const (
 	requestTimeout = 20 * time.Second // one request to an API server
 	viewTimeout    = 45 * time.Second // everything one console request needs
 	testTimeout    = 15 * time.Second
-	edgeParallel   = 3 // requests in flight through one Edge; it serves eight at once for everybody
+	// edgeParallel is the requests in flight through one Edge, shared by all its clusters
+	// (clients.slotsOf). The Edge serves eight at once for everything; the rest is left to
+	// inspections and actions.
+	edgeParallel = 2
+	// edgeBusyRetry is how long edgeTransport waits before asking a busy Edge once more.
+	edgeBusyRetry = 300 * time.Millisecond
 
 	defaultPageSize = 100
 	maxPageSize     = 500
@@ -101,7 +107,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/kube/clusters/{id}/workloads/{kind}/{namespace}/{name}", "viewer", m.workload)
 	r.Handle("GET /api/v1/kube/clusters/{id}/pods", "viewer", m.pods)
 	r.Handle("GET /api/v1/kube/clusters/{id}/pods/{namespace}/{name}", "viewer", m.pod)
-	r.Handle("GET /api/v1/kube/clusters/{id}/pods/{namespace}/{name}/logs", "viewer", m.podLogs)
+	// A log is for operators: applications often print connection strings and passwords to stdout.
+	r.Handle("GET /api/v1/kube/clusters/{id}/pods/{namespace}/{name}/logs", "operator", m.podLogs)
 	r.Handle("GET /api/v1/kube/clusters/{id}/services", "viewer", m.services)
 	r.Handle("GET /api/v1/kube/clusters/{id}/ingresses", "viewer", m.ingresses)
 	r.Handle("GET /api/v1/kube/clusters/{id}/events", "viewer", m.events)

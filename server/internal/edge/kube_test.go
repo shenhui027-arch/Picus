@@ -82,6 +82,8 @@ func TestKubeProxyRefusesWithoutSending(t *testing.T) {
 		{Path: "/api/v1/namespaces/default/pods/api-0/log", Query: "follow=true"},
 		{Path: "/api/v1/namespaces/x/../../secrets"},
 		{Path: "api/v1/pods"},
+		{Path: "/api/v1/pods", Query: "limit=250&allowWatchBookmarks=true"},
+		{Path: "/api/v1/pods", Accept: "application/vnd.kubernetes.protobuf"},
 	} {
 		_, err := kubeGet(t, k, p)
 		if err == nil || err.Error() != edgeproto.KubeErrNotAllowed {
@@ -90,6 +92,61 @@ func TestKubeProxyRefusesWithoutSending(t *testing.T) {
 	}
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("%d refused requests reached the API server", n)
+	}
+}
+
+// A pod spec as an API server writes it: env and envFrom in every kind of container.
+const podWithEnv = `{"metadata":{"name":"api-0","managedFields":[{"manager":"kubectl"}]},
+ "spec":{"containers":[{"name":"app","image":"app:1","env":[{"name":"DB_PASSWORD","value":"test-password"}],"envFrom":[{"secretRef":{"name":"db-creds"}}]}],
+  "initContainers":[{"name":"init","env":[{"name":"INIT_TOKEN","value":"init-value"}]}],
+  "ephemeralContainers":[{"name":"debug","env":[{"name":"DEBUG_KEY","value":"debug-value"}]}]},
+ "status":{"phase":"Running"}}`
+
+func TestKubeProxyRemovesEnvironment(t *testing.T) {
+	answers := map[string]string{
+		"/api/v1/pods": `{"kind":"PodList","metadata":{"continue":"next"},"items":[` + podWithEnv + `]}`,
+		"/api/v1/namespaces/default/pods": `{"kind":"Table","apiVersion":"meta.k8s.io/v1","metadata":{"continue":"next"},
+			"columnDefinitions":[{"name":"Name","type":"string"},{"name":"Status","type":"string"}],
+			"rows":[{"cells":["api-0","CrashLoopBackOff"],"object":` + podWithEnv + `}]}`,
+		"/apis/batch/v1/cronjobs": `{"kind":"CronJobList","items":[{"metadata":{"name":"nightly"},"spec":{"jobTemplate":{"spec":{"template":{"spec":
+			{"containers":[{"name":"job","env":[{"name":"DB_PASSWORD","value":"test-password"}]}]}}}}}}]}`,
+	}
+	srv, caFile, tokenFile := kubeServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(answers[r.URL.Path]))
+	})
+	k, err := NewKubeProxy(srv.URL, tokenFile, caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path := range answers {
+		p := edgeproto.KubeGetParams{Path: path, Query: "limit=250"}
+		if strings.Contains(answers[path], "Table") {
+			p.Query, p.Accept = "limit=250&includeObject=Object", edgeproto.KubeAcceptTable
+		}
+		res, err := kubeGet(t, k, p)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		body := string(res.Body)
+		for _, leaked := range []string{"DB_PASSWORD", "test-password", "db-creds", "INIT_TOKEN", "init-value", "DEBUG_KEY", "debug-value", "managedFields"} {
+			if strings.Contains(body, leaked) {
+				t.Errorf("%s: answer still holds %q: %s", path, leaked, body)
+			}
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(res.Body, &parsed); err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if strings.Contains(path, "pods") && !strings.Contains(body, `"continue":"next"`) {
+			t.Errorf("%s: list metadata lost: %s", path, body)
+		}
+		if strings.Contains(answers[path], "Table") && !strings.Contains(body, `"cells":["api-0","CrashLoopBackOff"]`) {
+			t.Errorf("%s: cells changed: %s", path, body)
+		}
+		if strings.Contains(path, "pods") && !strings.Contains(body, `"image":"app:1"`) {
+			t.Errorf("%s: more than the environment was removed: %s", path, body)
+		}
 	}
 }
 

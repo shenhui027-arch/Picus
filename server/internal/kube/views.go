@@ -14,7 +14,10 @@ import "time"
 //	tls                detail            the certificate was not accepted
 //	unauthorized                         401: the credentials were refused
 //	forbidden          resource          403: the account may not list this resource
-//	not_kubernetes     status            the address answered, but not like a Kubernetes API
+//	unavailable        status            5xx or 429: the API server is overloaded or failing
+//	resource_unsupported resource        404 on a list: this cluster does not serve the resource
+//	not_kubernetes     status            the address answered, but not like a Kubernetes API (other
+//	                                     4xx, a redirect, a body that does not parse)
 //	secret_unreadable                    the saved credentials cannot be opened
 //	edge_offline                         the Edge has no tunnel right now
 //	edge_outdated                        the Edge does not know kube.get
@@ -82,6 +85,13 @@ type Page[T any] struct {
 	Total     int       `json:"total"`
 	Truncated bool      `json:"truncated"`
 	FetchedAt time.Time `json:"fetched_at"`
+}
+
+// WorkloadPage is the workloads list: a Page plus the kinds that could not be listed (kind -> why;
+// absent when every kind was listed). The other kinds are still in Items.
+type WorkloadPage struct {
+	Page[Workload]
+	Missing map[string]Reason `json:"missing,omitempty"`
 }
 
 type Namespace struct {
@@ -219,11 +229,20 @@ type Container struct {
 	LastTermination *Termination `json:"last_termination,omitempty"`
 }
 
-// Pod is one pod. Status is the one word kubectl would print: "Running", "Pending", "Completed",
-// "CrashLoopBackOff", "ImagePullBackOff", "OOMKilled", "Error", "Terminating", "Init:1/2", ...
-// Health buckets it for colour: "ok" (running and all containers ready), "done" (completed),
-// "warn" (pending, not ready, terminating), "error" (failed or a container is crashing or cannot
-// pull its image).
+// Pod is one pod. Status is the status column the API server computes for its table view (the
+// pod list is asked for as a meta.k8s.io/v1 Table), the same text kubectl get pods shows:
+// "Running", "CrashLoopBackOff", "Init:1/2", ...; "" when the answer carried no such column.
+//
+// Health is Picus's own bucket for colour, from phase, deletion, readiness and container states
+// (never from Status), first rule that applies:
+//
+//	done   phase Succeeded
+//	error  phase Failed
+//	warn   being deleted (deletionTimestamp set)
+//	error  a container (init included) waits for a reason other than ContainerCreating /
+//	       PodInitializing, or ended with a non-zero exit code
+//	ok     phase Running and every container ready
+//	warn   anything else (pending, not ready, unknown)
 type Pod struct {
 	Namespace  string      `json:"namespace"`
 	Name       string      `json:"name"`
@@ -373,8 +392,10 @@ type InventoryNode struct {
 	Name     string
 	Hostname string
 	IPs      []string
-	Ready    bool
-	Version  string
+	// InternalIPs are only the addresses of type InternalIP.
+	InternalIPs []string
+	Ready       bool
+	Version     string
 }
 
 type InventoryWorkload struct {
