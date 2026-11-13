@@ -89,6 +89,7 @@
   "imbot": {
     "platform_unknown": "This IM platform is not supported",
     "mode_invalid": "Invalid connection mode; WeCom supports HTTP callback only",
+    "stream_official_only": "The long connection only goes to the official Feishu address; use HTTP callback with a custom API address",
     "language_invalid": "Bot language must be Simplified Chinese, Traditional Chinese or English",
     "base_url_invalid": "The API address must be a full https address",
     "secret_required": "The API address or app ID changed. Enter the secrets again.",

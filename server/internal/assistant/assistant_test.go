@@ -1111,3 +1111,33 @@ func TestReasoningAndLanguageReachTheModel(t *testing.T) {
 		t.Fatalf("reasoning %q, system:\n%s", req.Reasoning, req.System)
 	}
 }
+
+// A conversation that began in a group chat is answered with viewer access wherever it goes on:
+// what an operator reads into it in the console would be read back to the group.
+func TestAGroupConversationKeepsItsRoleCapInTheConsole(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Text("群里的回答"), llmtest.Text("控制台的回答"))
+	testModels.set(model)
+	ctx := context.Background()
+	olivia := auth.User{Username: "olivia", Role: "operator"}
+	if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = 'olivia'`).Scan(&olivia.ID); err != nil {
+		t.Fatal(err)
+	}
+	asked, err := testModule.Ask(ctx, olivia, AskRequest{Content: "群里问", RoleCap: "viewer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat(t, "olivia", asked.ConversationID, "控制台续聊", nil)
+	for i, request := range model.Requests() {
+		if contains(toolNames(request), "operator_only") {
+			t.Fatalf("request %d was offered an operator tool", i)
+		}
+	}
+	if conv, _ := detail(t, "olivia", asked.ConversationID); conv.RoleCap != "viewer" {
+		t.Fatalf("role cap shown to the console = %q", conv.RoleCap)
+	}
+	// A question without the cap does not go on in the capped conversation, nor the other way round.
+	if _, err := testModule.Ask(ctx, olivia, AskRequest{ConversationID: asked.ConversationID, Content: "私聊问"}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("an uncapped question continued the group conversation: %v", err)
+	}
+}

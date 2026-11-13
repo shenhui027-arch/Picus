@@ -43,6 +43,7 @@ type Conversation struct {
 	ID        int64     `json:"id"`
 	Title     string    `json:"title"`
 	ModelID   *int64    `json:"model_id"`
+	RoleCap   string    `json:"role_cap"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -61,12 +62,12 @@ type Message struct {
 	Steps     *[]agent.Step `json:"steps,omitempty"`
 }
 
-const conversationColumns = `id, title, model_id, created_at, updated_at`
+const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
 const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
-	err := row.Scan(&c.ID, &c.Title, &c.ModelID, &c.CreatedAt, &c.UpdatedAt)
+	err := row.Scan(&c.ID, &c.Title, &c.ModelID, &c.RoleCap, &c.CreatedAt, &c.UpdatedAt)
 	return c, err
 }
 

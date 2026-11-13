@@ -189,7 +189,7 @@ function PlatformDetail({ platform }: { platform: Platform }) {
 
       <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-x-4 gap-y-3 px-5 py-4 max-sm:grid-cols-1 max-sm:gap-y-1.5">
         {chooseMode && (
-          <Row label={t('field.mode')}>
+          <Row label={t('field.mode')} tip={id === 'feishu' ? t('streamOfficialTip') : undefined}>
             {fid => (
               <ToggleChips
                 single
