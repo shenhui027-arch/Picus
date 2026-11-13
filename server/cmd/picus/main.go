@@ -12,12 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	"picus/internal/accounts"
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/datasources"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -87,6 +89,11 @@ func run(log *slog.Logger) error {
 	notifyService.Watch(incidentService)
 	notifyService.CheckCredentials(ctx)
 	telemetryModule := telemetry.New(cfg, log)
+	sources := datasources.New(pool, secretBox, cfg, log)
+	if err := sources.Load(ctx); err != nil {
+		return err
+	}
+	telemetryModule.UseSources(sources)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
@@ -108,6 +115,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	authService.OnUserDisabled(mcp.RevokeTokensOf)
+	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action only files a request for a person to approve. It is for the platform's own
 	// agent, not for outside MCP clients, so it is added here and not to builtinTools.
@@ -160,6 +169,8 @@ func run(log *slog.Logger) error {
 		mcpModule,
 		investigateModule,
 		topologyModule,
+		sources,
+		accounts.New(authService, log),
 		actionsModule,
 		inspectionsModule,
 	}

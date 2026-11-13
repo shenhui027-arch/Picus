@@ -22,7 +22,7 @@ const (
 
 // Module serves /api/v1/telemetry/….
 type Module struct {
-	cfg     config.Config
+	source  func(name string) config.Component // where each store is; replaced by UseSources
 	log     *slog.Logger
 	client  *http.Client // Loki and Tempo; Prometheus has its own client
 	timeout time.Duration
@@ -30,8 +30,12 @@ type Module struct {
 	now     func() time.Time
 }
 
+// UseSources makes the module follow the data source settings instead of the environment, so an
+// address saved in the console is used by the next request.
+func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.source = r.Source }
+
 func New(cfg config.Config, log *slog.Logger) *Module {
-	return &Module{cfg: cfg, log: log, client: &http.Client{}, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
+	return &Module{source: cfg.Component, log: log, client: &http.Client{}, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
 }
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -59,7 +63,7 @@ func (m *Module) Register(r *httpapi.Router) {
 }
 
 func (m *Module) config(w http.ResponseWriter, _ *http.Request, _ auth.User) {
-	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"grafana_url": m.cfg.GrafanaPublicURL})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]string{"grafana_url": m.source("Grafana").PublicURL})
 }
 
 // list is the {"items": [...], "total": n} envelope.

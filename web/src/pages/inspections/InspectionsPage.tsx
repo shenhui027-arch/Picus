@@ -1,12 +1,12 @@
-import { LoaderCircle, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { Ago, Badge, Button, EmptyState, Page, PageHeader, Panel, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
+import { Ago, Badge, Button, EmptyState, IconButton, Page, PageHeader, Panel, Spinner, Switch, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
-import { IconButton, SkeletonRows } from '../mcp/parts';
+import { SkeletonRows } from '../mcp/parts';
 import { active, useRunTask, useTasks, useToggleTask, type Task } from './api';
 import { CountBar, RunButton, useIntervalLabel } from './parts';
 import { ReportDrawer } from './ReportDrawer';
@@ -20,7 +20,7 @@ function LastResult({ task }: { task: Task }) {
   return (
     <Swap token={token}>
       {active(run) ? (
-        <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><LoaderCircle size={13} aria-hidden className="animate-spin" />{t('runStatus.running')}</span>
+        <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><Spinner size={13} />{t('runStatus.running')}</span>
       ) : run.status === 'failed' ? <Badge tone="bad">{t('runStatus.failed')}</Badge> : <CountBar counts={run.counts} />}
     </Swap>
   );

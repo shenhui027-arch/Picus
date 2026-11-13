@@ -1,0 +1,32 @@
+{
+  "title": "Audit log",
+  "loading": "Loading the audit log",
+  "failed": "Couldn't load the audit log",
+  "retry": "Retry",
+  "empty": "No audit entries yet",
+  "emptyFiltered": "No entries match",
+  "clear": "Clear filters",
+  "filter": {
+    "actor": "Actor",
+    "action": "Action",
+    "range": "Time range"
+  },
+  "range": {
+    "1h": "Last hour",
+    "24h": "Last 24 hours",
+    "7d": "Last 7 days",
+    "30d": "Last 30 days",
+    "all": "All time"
+  },
+  "columns": {
+    "at": "Time",
+    "actor": "Actor",
+    "action": "Action",
+    "target": "Target",
+    "source": "Source address"
+  },
+  "detail": "Details",
+  "errors": {
+    "invalid_time": "Invalid time range"
+  }
+}

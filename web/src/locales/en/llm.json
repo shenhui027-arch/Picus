@@ -114,7 +114,6 @@
     "modelTitle": "Delete model “{{name}}”?",
     "modelBody": "It is a default model now; that default will be unset.",
     "confirm": "Delete",
-    "cancel": "Cancel",
     "deleted": "Deleted “{{name}}”"
   },
   "viewer": {

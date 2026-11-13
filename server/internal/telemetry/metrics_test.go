@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"picus/internal/config"
 )
 
 // fakePrometheus answers every query with the given JSON body and records the last query.
@@ -142,7 +144,7 @@ func TestUnavailableStoresAreReportedNotHidden(t *testing.T) {
 		wantError(t, call(newModule(prom.URL, "", "").metricQuery, "/?query=up"), 502, "Prometheus 返回 500：storage is broken")
 	})
 	t.Run("not configured", func(t *testing.T) {
-		wantError(t, call(newModule("", "", "").metricQuery, "/?query=up"), 503, "没有配置 Prometheus 的地址（PICUS_PROMETHEUS_URL）")
+		wantError(t, call(newModule("", "", "").metricQuery, "/?query=up"), 503, "没有配置 Prometheus 的地址，请到「设置 → 数据源」填写")
 	})
 	t.Run("too slow", func(t *testing.T) {
 		release := make(chan struct{})
@@ -162,7 +164,9 @@ func TestUnavailableStoresAreReportedNotHidden(t *testing.T) {
 
 func TestPanelsAndConfig(t *testing.T) {
 	m := newModule("", "", "")
-	m.cfg.GrafanaPublicURL = "http://127.0.0.1:5321"
+	m.source = func(name string) config.Component {
+		return config.Component{Name: name, PublicURL: "http://127.0.0.1:5321"}
+	}
 	if got := decode(t, call(m.config, "/"))["grafana_url"]; got != "http://127.0.0.1:5321" {
 		t.Errorf("grafana_url = %v", got)
 	}

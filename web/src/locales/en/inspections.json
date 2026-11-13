@@ -112,7 +112,6 @@
     "readOnly": "Read-only accounts cannot open incidents",
     "title": "Open an incident for this?",
     "text": "A {{severity}} incident is opened and on-call is notified. If this check on this device already has an open incident, it is added to that one.",
-    "cancel": "Cancel",
     "done": "Opened incident #{{id}}"
   },
   "evidence": {

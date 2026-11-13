@@ -20,6 +20,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/bcrypt"
@@ -778,5 +779,34 @@ func TestRolesAndValidation(t *testing.T) {
 	off.expect(t, http.StatusCreated, "POST", "/api/v1/mcp/servers", valid)
 	if code, _ := off.api(t, "admin", "POST", "/api/v1/mcp/servers", valid); code != http.StatusConflict {
 		t.Errorf("duplicate name: %d", code)
+	}
+}
+
+func TestDisablingAUserRevokesTheTokensTheyCreated(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	var id int64
+	if err := testPool.QueryRow(ctx, `INSERT INTO users (username, password_hash, role) VALUES ('leaver', 'x', 'operator') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	defer testPool.Exec(ctx, `DELETE FROM users WHERE id = $1`, id)
+	for name, creator := range map[string]string{"theirs": "leaver", "kept": "admin"} {
+		if _, err := testPool.Exec(ctx, `INSERT INTO mcp_tokens (name, token_hash, created_by) VALUES ($1::text, sha256(convert_to($1::text, 'UTF8')), $2)`, name, creator); err != nil {
+			t.Fatal(err)
+		}
+	}
+	authService := auth.NewService(testPool)
+	authService.OnUserDisabled(RevokeTokensOf)
+	disabled := true
+	if _, err := authService.UpdateUser(ctx, auth.User{Username: "admin", Role: "admin"}, id, auth.UserChange{Disabled: &disabled}); err != nil {
+		t.Fatal(err)
+	}
+	var left []string
+	rows, err := testPool.Query(ctx, `SELECT name FROM mcp_tokens ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if left, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || len(left) != 1 || left[0] != "kept" {
+		t.Fatalf("tokens left after disabling their creator: %v, err %v", left, err)
 	}
 }

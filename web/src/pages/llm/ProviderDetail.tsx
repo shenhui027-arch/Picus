@@ -5,14 +5,13 @@ import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Switch, toast, Tooltip,
+  Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useLeaving,
 } from '../../ui';
 import {
   formatTokens, providerInput, reasonText, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
   type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
-import { ConfirmDialog, ProviderMark, Spinner, useArrivals, useLeaving } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
@@ -42,7 +41,7 @@ function Header({ provider, defaults, onDeleted }: { provider: Provider; default
 
   return (
     <div className="flex items-center gap-3 border-b border-panel-2 px-5 py-3.5">
-      <ProviderMark name={provider.name} size="lg" muted={!enabled} />
+      <Monogram name={provider.name} size="lg" muted={!enabled} />
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <NameField key={`${provider.name}-${nameKey}`} value={provider.name} onSave={name => save({ name })} />
         <span className="@max-xl:hidden"><Badge>{t(`kind.${provider.kind}`)}</Badge></span>

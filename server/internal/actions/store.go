@@ -157,15 +157,30 @@ type outcome struct {
 }
 
 // finish records the outcome of a running request; false when it was no longer running.
-func finish(ctx context.Context, db querier, id int64, o outcome) (bool, error) {
-	tag, err := db.Exec(ctx,
+// The detail it returns is for the audit row: the run is the platform's doing, and the row says
+// for whom and on whose approval.
+func finish(ctx context.Context, db querier, id int64, o outcome) (bool, map[string]any, error) {
+	var action, device, requestedBy, decidedBy string
+	err := db.QueryRow(ctx,
 		`UPDATE action_requests SET status = $2, finished_at = now(), exit_code = $3, output = $4, output_truncated = $5,
 		     error_code = $6, error_text = $7
-		 WHERE id = $1 AND status = 'running'`, id, o.status, o.exitCode, o.output, o.truncated, o.errorCode, o.errorText)
-	if err != nil {
-		return false, fmt.Errorf("finish action request: %w", err)
+		 WHERE id = $1 AND status = 'running'
+		 RETURNING action, device_name, requested_by, decided_by`, id, o.status, o.exitCode, o.output, o.truncated, o.errorCode, o.errorText,
+	).Scan(&action, &device, &requestedBy, &decidedBy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil, nil
 	}
-	return tag.RowsAffected() == 1, nil
+	if err != nil {
+		return false, nil, fmt.Errorf("finish action request: %w", err)
+	}
+	detail := map[string]any{"action": action, "device": device, "requested_by": requestedBy, "approved_by": decidedBy}
+	if o.errorCode != "" {
+		detail["reason"] = o.errorCode
+	}
+	if o.exitCode != nil {
+		detail["exit_code"] = *o.exitCode
+	}
+	return true, detail, nil
 }
 
 type listFilter struct {

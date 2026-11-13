@@ -3,10 +3,9 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatClock, formatDateTime } from '../../lib/format';
-import { Button, Dialog, DialogContent, DialogFooter, Drawer, Field, Swap, Textarea, toast, Tooltip } from '../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
-import { Confirm } from '../mcp/parts';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
 import { CommandBlock, RiskBadge, SectionTitle, SourceTag, StatusBadge, useActionName, useCanOperate } from './parts';
 
@@ -34,7 +33,7 @@ function useSteps(request: ActionRequest): Step[] {
       state: status === 'pending' ? 'now' : status === 'rejected' ? 'bad' : stopped(status) ? 'stop' : 'done',
       what: status === 'pending' ? t('waiting')
         : status === 'expired' ? t('expired')
-          : status === 'cancelled' ? t('cancelled')
+          : status === 'cancelled' ? t(request.error_code === 'requester_disabled' ? 'cancelledDisabled' : 'cancelled')
             : t(status === 'rejected' ? 'rejectedBy' : 'approvedBy', { name: decider }),
       when: status === 'pending' || status === 'cancelled' ? '' : status === 'expired' ? at(request.expires_at) : at(request.decided_at),
     },
@@ -167,7 +166,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
             variant="primary" disabled={approve.isPending}
             onClick={() => approve.mutate(note.trim(), { onSuccess: () => { toast({ title: t('done', { name }), tone: 'ok' }); onClose(); } })}
           >
-            {approve.isPending && <LoaderCircle size={14} aria-hidden className="animate-spin" />}
+            {approve.isPending && <Spinner />}
             {t('confirm')}
           </Button>
         </DialogFooter>
@@ -218,11 +217,13 @@ function Decisions({ request, dialog, onClose }: { request: ActionRequest; dialo
     <>
       <ApproveDialog key={`a${dialog.key}`} request={request} open={dialog.open && dialog.which === 'approve'} onClose={onClose} />
       <RejectDialog key={`r${dialog.key}`} request={request} open={dialog.open && dialog.which === 'reject'} onClose={onClose} />
-      <Confirm
-        open={dialog.open && dialog.which === 'cancel'} danger title={t('cancelTitle')} text={t('cancelText')} confirmLabel={t('cancel')} cancelLabel={t('keep')}
-        pending={cancel.isPending} error={cancel.isError ? cancel.error.message : undefined} onClose={onClose}
-        onConfirm={() => cancel.mutate(undefined, { onSuccess: () => { toast({ title: t('cancelled') }); onClose(); } })}
-      />
+      <ConfirmDialog
+        open={dialog.open && dialog.which === 'cancel'} onOpenChange={next => { if (!next) onClose(); }} title={t('cancelTitle')} confirm={t('cancel')}
+        pending={cancel.isPending}
+        onConfirm={() => cancel.mutate(undefined, { onSuccess: () => { toast({ title: t('cancelled') }); onClose(); }, onError: error => toast({ title: error.message, tone: 'bad' }) })}
+      >
+        {t('cancelText')}
+      </ConfirmDialog>
     </>
   );
 }

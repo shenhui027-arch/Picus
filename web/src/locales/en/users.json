@@ -1,0 +1,92 @@
+{
+  "title": "Users",
+  "loading": "Loading users",
+  "failed": "Couldn't load users",
+  "retry": "Retry",
+  "columns": {
+    "user": "User",
+    "role": "Role",
+    "status": "Status",
+    "created": "Created",
+    "actions": "Actions"
+  },
+  "you": "You",
+  "more": "More actions",
+  "selfLocked": "You can't change your own role, disable, reset or delete yourself; change your password under Account",
+  "roles": {
+    "viewer": {
+      "name": "Viewer"
+    },
+    "operator": {
+      "name": "Operator"
+    },
+    "admin": {
+      "name": "Admin"
+    }
+  },
+  "status": {
+    "active": "Active",
+    "disabled": "Disabled",
+    "initialPassword": "Initial password",
+    "initialPasswordTip": "Still on the initial password; asked to change it at next sign-in",
+    "sessions": "Active sessions: {{count}}"
+  },
+  "menu": {
+    "edit": "Edit",
+    "resetPassword": "Reset password",
+    "disable": "Disable",
+    "enable": "Enable"
+  },
+  "form": {
+    "username": "Username",
+    "displayName": "Display name",
+    "role": "Role",
+    "roleTip": "Viewer: read only. Operator: day-to-day work such as taking and handling incidents. Admin: also changes platform settings and manages users.",
+    "initialPassword": "Initial password",
+    "newPassword": "New password",
+    "cancel": "Cancel",
+    "save": "Save"
+  },
+  "password": {
+    "show": "Show password",
+    "hide": "Hide password",
+    "copy": "Copy password",
+    "copied": "Password copied",
+    "copyFailed": "Couldn't copy; select and copy it by hand",
+    "generate": "Generate",
+    "generateTip": "Generate a random password",
+    "title": "Reset password for {{name}}",
+    "body": "All of this user's sessions end at once, and they must change the password at next sign-in.",
+    "submit": "Reset password",
+    "done": "Password reset for {{name}}"
+  },
+  "create": {
+    "action": "New user",
+    "title": "New user",
+    "submit": "Create",
+    "done": "Created {{name}}"
+  },
+  "edit": {
+    "title": "Edit {{name}}",
+    "done": "Saved {{name}}"
+  },
+  "disable": {
+    "title": "Disable {{name}}?",
+    "body": "Signs them out of every session at once and revokes the MCP access tokens they created; they can't sign in while disabled. You can enable them again later, but the tokens have to be created anew.",
+    "confirm": "Disable",
+    "done": "Disabled {{name}}"
+  },
+  "enable": {
+    "done": "Enabled {{name}}"
+  },
+  "errors": {
+    "not_found": "No such user",
+    "username_taken": "That username is taken",
+    "invalid_username": "Use letters, digits and . _ -, starting with a letter or digit, up to 64 characters",
+    "invalid_role": "Invalid role",
+    "display_name_too_long": "Display name can be at most 64 characters",
+    "self_forbidden": "You can't do this to your own account",
+    "last_admin": "At least one active admin must remain",
+    "invalid_display_name": "The display name can't contain control characters"
+  }
+}

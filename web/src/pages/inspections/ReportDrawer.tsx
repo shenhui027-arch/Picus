@@ -3,10 +3,10 @@ import { useId, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatRecent } from '../../lib/format';
-import { Badge, Button, Drawer, EmptyState, Pagination, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, toast, Tooltip, Tr, type Tone } from '../../ui';
+import { Badge, Button, ConfirmDialog, Drawer, EmptyState, Pagination, Switch, Swap, Table, TBody, Td, Th, THead, Tabs, TabsContent, TabsList, TabsTrigger, Spinner, toast, Tooltip, Tr, type Tone } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
-import { Confirm, Expand, SkeletonRows } from '../mcp/parts';
+import { Expand, SkeletonRows } from '../mcp/parts';
 import { active, runsPageSize, useConvert, useRun, useRuns, type CheckStatus, type Result, type Run, type Task } from './api';
 import { CountBar, formatReading, RunButton, statusRank, StatusDot, thresholdText, useCheckName, useIntervalLabel, useReadingNote } from './parts';
 
@@ -56,11 +56,16 @@ function ConvertButton({ result, canOperate }: { result: Result; canOperate: boo
   return (
     <>
       {canOperate ? button : <Tooltip content={t('readOnly')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{button}</span></Tooltip>}
-      <Confirm
-        open={confirming} title={t('title')} text={t('text', { severity: result.status === 'fail' ? 'P2' : 'P3' })} confirmLabel={t('convert')} cancelLabel={t('cancel')}
-        pending={convert.isPending} error={convert.isError ? convert.error.message : undefined} onClose={() => setConfirming(false)}
-        onConfirm={() => convert.mutate(undefined, { onSuccess: ({ incident_id }) => { setConfirming(false); toast({ title: t('done', { id: incident_id }), tone: 'ok' }); } })}
-      />
+      <ConfirmDialog
+        open={confirming} onOpenChange={setConfirming} title={t('title')} confirm={t('convert')} tone="primary"
+        pending={convert.isPending}
+        onConfirm={() => convert.mutate(undefined, {
+          onSuccess: ({ incident_id }) => { setConfirming(false); toast({ title: t('done', { id: incident_id }), tone: 'ok' }); },
+          onError: error => toast({ title: error.message, tone: 'bad' }),
+        })}
+      >
+        {t('text', { severity: result.status === 'fail' ? 'P2' : 'P3' })}
+      </ConfirmDialog>
     </>
   );
 }
@@ -249,7 +254,7 @@ function History({ task, selected, onPick }: { task: Task; selected: number | nu
                 <span className="w-32 shrink-0 truncate text-xs text-dim">{run.trigger === 'manual' ? t('history.manual', { name: run.triggered_by }) : t('history.schedule')}</span>
                 <span className="min-w-0 flex-1">
                   {run.status === 'done' ? <CountBar counts={run.counts} />
-                    : active(run) ? <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><LoaderCircle size={13} aria-hidden className="animate-spin" />{t('runStatus.running')}</span>
+                    : active(run) ? <span className="inline-flex items-center gap-1.5 text-xs text-accent-fg"><Spinner size={13} />{t('runStatus.running')}</span>
                       : <Badge tone="bad">{t('runStatus.failed')}</Badge>}
                 </span>
                 <span className="shrink-0 text-xs tabular-nums text-dim">{run.started_at && run.finished_at ? formatSpan(Date.parse(run.finished_at) - Date.parse(run.started_at)) : ''}</span>

@@ -2,7 +2,7 @@ import { LoaderCircle, ShieldAlert } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, toast } from '../../ui';
+import { Badge, Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea, toast } from '../../ui';
 import { useDevices } from '../devices/api';
 import { useCatalog, useCreateRequest, usePreview, type ActionParam, type ActionRequest } from './api';
 import { CommandBlock, RiskBadge, SectionTitle, useActionName } from './parts';
@@ -167,7 +167,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           </p>
           <Button onClick={onClose}>{t('cancel')}</Button>
           <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending}>
-            {create.isPending && <LoaderCircle size={14} aria-hidden className="animate-spin" />}
+            {create.isPending && <Spinner />}
             {t('submit')}
           </Button>
         </div>

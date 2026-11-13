@@ -171,7 +171,8 @@ func (m *Module) propose(ctx context.Context, p Proposal, by, byName, source str
 		if err != nil {
 			return err
 		}
-		return auth.AuditIn(ctx, tx, by, "action.request", target(req.ID))
+		return auth.AuditDetailIn(ctx, tx, by, "action.request", target(req.ID),
+			map[string]any{"action": req.Action, "device": req.DeviceName, "source": req.Source})
 	})
 	return req, err
 }
@@ -254,7 +255,8 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 		if req, err = setDecision(ctx, tx, id, status, user.Username, user.DisplayName, note); err != nil {
 			return err
 		}
-		if err := auth.AuditIn(ctx, tx, user.Username, auditAction, target(id)); err != nil {
+		if err := auth.AuditDetailIn(ctx, tx, user.Username, auditAction, target(id),
+			map[string]any{"action": req.Action, "device": req.DeviceName, "requested_by": req.RequestedBy}); err != nil {
 			return err
 		}
 		if approve {
@@ -303,6 +305,30 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 		return Request{}, refusal
 	}
 	return req, nil
+}
+
+// WithdrawRequestsOf cancels the pending requests of an account that is being disabled: what that
+// person asked for no longer has anyone standing behind it. Requests already approved are left to
+// run (a second person decided them) and requests already decided keep their record. It runs
+// inside the transaction that disables the account; register it with auth.Service.OnUserDisabled.
+func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx,
+		`UPDATE action_requests SET status = 'cancelled', decided_by = $2, decided_at = now(), error_code = 'requester_disabled'
+		 WHERE status = 'pending' AND requested_by = $1 RETURNING id`, username, actor)
+	if err != nil {
+		return fmt.Errorf("withdraw action requests: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return fmt.Errorf("withdraw action requests: %w", err)
+	}
+	for _, id := range ids {
+		if err := auth.AuditDetailIn(ctx, tx, actor, "action.cancel", target(id),
+			map[string]any{"reason": "requester_disabled", "requested_by": username}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // expireDue marks every pending request past its time expired, auditing each.

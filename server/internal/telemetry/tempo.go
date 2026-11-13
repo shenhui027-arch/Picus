@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/httpapi"
 )
 
@@ -37,7 +38,7 @@ func unixSeconds(tr timeRange) (string, string) {
 
 func (m *Module) traceServices(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	tr, err := m.parseRange(r)
-	var base string
+	var base config.Component
 	if err == nil {
 		base, err = m.baseURL(tempoSource)
 	}
@@ -106,7 +107,7 @@ func (m *Module) traceSearch(w http.ResponseWriter, r *http.Request, _ auth.User
 	q := r.URL.Query()
 	tr, err := m.parseRange(r)
 	var limit, minDuration int
-	var base string
+	var base config.Component
 	if err == nil {
 		limit, err = parseLimit(r, defaultTraceLimit, maxTraceLimit)
 	}
@@ -188,7 +189,7 @@ func searchSlices(tr timeRange) []timeRange {
 }
 
 // searchTraces runs one Tempo search over tr and returns the summaries that pass the status filter.
-func (m *Module) searchTraces(ctx context.Context, base, query, status string, tr timeRange, limit int) ([]traceSummary, error) {
+func (m *Module) searchTraces(ctx context.Context, base config.Component, query, status string, tr timeRange, limit int) ([]traceSummary, error) {
 	start, end := unixSeconds(tr)
 	var resp struct {
 		Traces []struct {
@@ -364,7 +365,7 @@ var errTraceNotFound = errors.New("trace not found")
 
 func (m *Module) traceByID(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	id := r.PathValue("id")
-	var base string
+	var base config.Component
 	var err error
 	if !traceIDPattern.MatchString(id) {
 		err = badRequest("telemetry.invalid_trace_id", "Trace ID 格式不对")

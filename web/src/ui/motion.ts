@@ -1,0 +1,38 @@
+import { useRef, useState } from 'react';
+
+/**
+ * Ids that showed up after the list first rendered: those rows animate in, the ones that were
+ * there from the start do not (no entrance animation on a whole list). Pass `undefined` while the
+ * list is still loading, so the rows it loads with count as there from the start.
+ */
+export function useArrivals(ids: number[] | undefined) {
+  const seen = useRef<Set<number> | null>(null);
+  if (seen.current === null && ids) seen.current = new Set(ids);
+  return (id: number) => !!seen.current && !seen.current.has(id);
+}
+
+/**
+ * Rows that are leaving: `leave(id, then)` plays `ui-leave` on the row, and once it ends the row is
+ * hidden and `then` runs (the request that removes it). `restore` shows it again if that failed.
+ */
+export function useLeaving() {
+  const [leaving, setLeaving] = useState<Map<number, () => void>>(new Map());
+  const [hidden, setHidden] = useState<Set<number>>(new Set());
+  return {
+    leave: (id: number, then: () => void) => setLeaving(current => new Map(current).set(id, then)),
+    restore: (id: number) => setHidden(current => { const next = new Set(current); next.delete(id); return next; }),
+    isHidden: (id: number) => hidden.has(id),
+    rowProps: (id: number) =>
+      leaving.has(id)
+        ? {
+            className: 'ui-leave',
+            onAnimationEnd: () => {
+              const then = leaving.get(id);
+              setLeaving(current => { const next = new Map(current); next.delete(id); return next; });
+              setHidden(current => new Set(current).add(id));
+              then?.();
+            },
+          }
+        : {},
+  };
+}

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
@@ -416,5 +417,35 @@ func TestProposalValidation(t *testing.T) {
 	catalog := e.expect(http.StatusOK, "GET", "/api/v1/actions/catalog", "", alice)
 	if first := catalog["items"].([]any)[0].(map[string]any); first["id"] != "service.restart" || first["timeout_seconds"] != 45.0 {
 		t.Fatalf("catalog %v", catalog)
+	}
+}
+
+func TestDisablingTheRequesterWithdrawsOnlyWhatIsStillPending(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 1: approved before alice goes
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, alice) // 2: still pending
+	e.expect(http.StatusCreated, "POST", "/api/v1/actions/requests", cleanupBody, carol) // 3: someone else's
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+
+	err := pgx.BeginFunc(context.Background(), testPool, func(tx pgx.Tx) error {
+		return WithdrawRequestsOf(context.Background(), tx, "root", "alice")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := e.request(1); got.Status != StatusApproved {
+		t.Fatalf("approved request: %+v", got)
+	}
+	if got := e.request(2); got.Status != StatusCancelled || got.DecidedBy != "root" || got.ErrorCode != "requester_disabled" {
+		t.Fatalf("pending request of the disabled account: %+v", got)
+	}
+	if got := e.request(3); got.Status != StatusPending {
+		t.Fatalf("another person's request: %+v", got)
+	}
+	audit := e.audit()
+	if last := audit[len(audit)-1]; last != "root action.cancel action_request:2" {
+		t.Fatalf("audit %q", audit)
 	}
 }

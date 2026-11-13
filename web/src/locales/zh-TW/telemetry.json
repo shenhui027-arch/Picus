@@ -200,10 +200,10 @@
     }
   },
   "errors": {
-    "prometheus_not_configured": "沒有配置 Prometheus 的地址（PICUS_PROMETHEUS_URL）",
-    "loki_not_configured": "沒有配置 Loki 的地址（PICUS_LOKI_URL）",
-    "tempo_not_configured": "沒有配置 Tempo 的地址（PICUS_TEMPO_URL）",
-    "prometheus_url_invalid": "Prometheus 的地址不合法（PICUS_PROMETHEUS_URL）",
+    "prometheus_not_configured": "沒有配置 Prometheus 的地址，請到「設定 → 資料來源」填寫",
+    "loki_not_configured": "沒有配置 Loki 的地址，請到「設定 → 資料來源」填寫",
+    "tempo_not_configured": "沒有配置 Tempo 的地址，請到「設定 → 資料來源」填寫",
+    "prometheus_url_invalid": "Prometheus 的地址不合法，請到「設定 → 資料來源」修改",
     "response_too_large": "結果太大，請縮小時間範圍或加篩選條件",
     "query_timeout": "{{source}} 沒有在限定時間內返回結果，可以縮短時間範圍後重試",
     "source_unreachable": "連不上 {{source}}：$t(telemetry:errors.connection.{{reason}})",

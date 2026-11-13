@@ -210,10 +210,6 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 	}
 	token := tokenPrefix + hex.EncodeToString(random)
 	hash := sha256.Sum256([]byte(token))
-	creator := user.DisplayName
-	if creator == "" {
-		creator = user.Username
-	}
 	tx, err := m.pool.Begin(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -224,7 +220,7 @@ func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.U
 	var createdAt time.Time
 	err = tx.QueryRow(r.Context(),
 		`INSERT INTO mcp_tokens (name, token_hash, created_by) VALUES ($1, $2, $3) RETURNING id, created_at`,
-		name, hash[:], creator).Scan(&id, &createdAt)
+		name, hash[:], user.Username).Scan(&id, &createdAt)
 	if err = nameTaken(err); errors.Is(err, errNameTaken) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.name_taken", "已有同名的访问令牌")
 		return
@@ -269,4 +265,22 @@ func (m *Module) deleteToken(w http.ResponseWriter, r *http.Request, user auth.U
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// RevokeTokensOf deletes the access tokens username created, inside tx, and audits each one.
+func RevokeTokensOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
+	rows, err := tx.Query(ctx, `DELETE FROM mcp_tokens WHERE created_by = $1 RETURNING id`, username)
+	if err != nil {
+		return err
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := auth.AuditIn(ctx, tx, actor, "mcp.token.delete", fmt.Sprintf("mcp_token:%d", id)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

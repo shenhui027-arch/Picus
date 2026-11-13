@@ -1,0 +1,142 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { Check, Pencil, PlugZap, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { formatRecent } from '../../lib/format';
+import { useComponents, useSystemInfo, type ComponentStatus } from '../../lib/session';
+import {
+  Badge, Button, EmptyState, IconButton, Panel, Spinner, StatusPill, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, type Tone,
+} from '../../ui';
+import { savedDraft, useSources, useTestSource, type Source } from './api';
+import { SourceDrawer } from './SourceDrawer';
+import { probeText, TableSkeleton } from './parts';
+
+const statusTone: Record<ComponentStatus['status'], Tone> = { ok: 'ok', down: 'bad', not_configured: 'neutral' };
+
+/** Settings → data sources: where the five observability components are, how to sign in to them, and whether they answer. */
+export function DataSourcesSection() {
+  const { t } = useTranslation(['datasources', 'home']);
+  const sources = useSources();
+  const components = useComponents();
+  const [editing, setEditing] = useState<Source | null>(null);
+  const byName = new Map(components.data?.map(component => [component.name, component]));
+
+  return (
+    <div className="flex max-w-[1120px] flex-col gap-4">
+      <Panel title={t('title')} className="overflow-x-auto">
+        {sources.isPending && <TableSkeleton rows={5} label={t('loading')} />}
+        {sources.isError && (
+          <EmptyState tone="bad" title={t('failed')} action={<Button size="sm" onClick={() => void sources.refetch()}>{t('retry')}</Button>}>{sources.error.message}</EmptyState>
+        )}
+        {sources.data && (
+          <Table className="page-enter min-w-[760px]">
+            <THead>
+              <Tr>
+                <Th className="w-[24%]">{t('columns.name')}</Th>
+                <Th>{t('columns.url')}</Th>
+                <Th className="w-[12%]">{t('columns.auth')}</Th>
+                <Th className="w-[20%]">{t('columns.status')}</Th>
+                <Th className="w-20"><span className="sr-only">{t('columns.actions')}</span></Th>
+              </Tr>
+            </THead>
+            <TBody>
+              {sources.data.items.map(source => (
+                <SourceRow
+                  key={source.kind}
+                  source={source}
+                  status={byName.get(source.name)}
+                  statusLoading={components.isPending}
+                  selected={editing?.kind === source.kind}
+                  onEdit={() => setEditing(source)}
+                />
+              ))}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+      <SourceDrawer source={editing && (sources.data?.items.find(item => item.kind === editing.kind) ?? editing)} onClose={() => setEditing(null)} />
+    </div>
+  );
+}
+
+function SourceRow({ source, status, statusLoading, selected, onEdit }: { source: Source; status?: ComponentStatus; statusLoading: boolean; selected: boolean; onEdit: () => void }) {
+  const { t } = useTranslation(['datasources', 'home']);
+  const system = useSystemInfo();
+  const client = useQueryClient();
+  const test = useTestSource();
+  // The icon shows the outcome for a moment after a test, then goes back to the plug.
+  const [outcome, setOutcome] = useState<'ok' | 'bad' | null>(null);
+  useEffect(() => {
+    if (!outcome) return;
+    const timer = setTimeout(() => setOutcome(null), 1600);
+    return () => clearTimeout(timer);
+  }, [outcome]);
+
+  const run = () =>
+    test.mutate({ kind: source.kind, ...savedDraft(source) }, {
+      onSuccess: result => {
+        setOutcome(result.status === 'ok' ? 'ok' : 'bad');
+        toast(result.status === 'ok'
+          ? { title: t('test.ok', { name: source.name }), description: probeText(t, result), tone: 'ok' }
+          : { title: t('test.failed', { name: source.name }), description: probeText(t, result), tone: 'bad' });
+        void client.invalidateQueries({ queryKey: ['system-components'] });
+      },
+      onError: error => { setOutcome('bad'); toast({ title: t('test.failed', { name: source.name }), description: error.message, tone: 'bad' }); },
+    });
+
+  const updated = source.origin === 'saved' && source.updated_at
+    ? t('origin.savedBy', { who: source.updated_by || '—', when: formatRecent(source.updated_at, system.data?.site.timezone) })
+    : t('origin.defaultTip');
+
+  return (
+    <Tr selected={selected} className="group">
+      <Td>
+        <div className="flex items-center gap-2">
+          <span className="font-semibold">{source.name}</span>
+          <Tooltip content={updated}>
+            <span tabIndex={0} className="inline-flex">
+              <Badge tone={source.origin === 'saved' ? 'accent' : 'neutral'}>{t(`origin.${source.origin}`)}</Badge>
+            </span>
+          </Tooltip>
+          {source.secret_unreadable && (
+            <Tooltip content={t('secretUnreadableTip')}>
+              <span tabIndex={0} className="inline-flex"><Badge tone="warn">{t('secretUnreadable')}</Badge></span>
+            </Tooltip>
+          )}
+        </div>
+        <span className="text-xs text-dim">{t(`home:components.role.${source.name}`, { defaultValue: '' })}</span>
+      </Td>
+      <Td className="max-w-0">
+        {source.url
+          ? <span className="block truncate font-mono text-xs text-code-fg" title={source.url}>{source.url}</span>
+          : <span className="text-dim">{t('notConfigured')}</span>}
+      </Td>
+      <Td className="text-muted">{t(`auth.${source.auth_type}`)}</Td>
+      <Td><LiveStatus status={status} loading={statusLoading} /></Td>
+      <Td>
+        <div className="flex items-center justify-end gap-0.5">
+          <IconButton label={source.url ? t('test.run') : t('test.needsUrl')} disabled={test.isPending || !source.url} onClick={run}>
+            <span key={test.isPending ? 'busy' : outcome ?? 'idle'} className="ui-swap grid place-items-center">
+              {test.isPending ? <Spinner /> : outcome === 'ok' ? <Check size={15} aria-hidden className="text-ok" /> : outcome === 'bad' ? <X size={15} aria-hidden className="text-bad" /> : <PlugZap size={15} aria-hidden />}
+            </span>
+          </IconButton>
+          <IconButton label={t('edit')} onClick={onEdit}><Pencil size={14} aria-hidden /></IconButton>
+        </div>
+      </Td>
+    </Tr>
+  );
+}
+
+/** The pill from the 15-second status poll. A refetch keeps the last answer on screen, so the cell never blinks. */
+function LiveStatus({ status, loading }: { status?: ComponentStatus; loading: boolean }) {
+  const { t } = useTranslation(['datasources', 'home']);
+  if (!status) return loading ? <span aria-hidden className="ui-skeleton inline-block h-5 w-14 rounded" /> : <span className="text-dim">—</span>;
+  const ms = status.status === 'ok' && status.code === 'ready' ? status.value ?? 0 : undefined;
+  const pill = <StatusPill tone={statusTone[status.status]}>{t(`status.${status.status}`)}</StatusPill>;
+  return (
+    <span key={status.status} className="ui-swap inline-flex items-center gap-2">
+      {status.status === 'down' ? <Tooltip content={probeText(t, status)}><span tabIndex={0} className="inline-flex">{pill}</span></Tooltip> : pill}
+      {ms !== undefined && <span className="text-xs tabular-nums text-dim">{t('status.ms', { ms })}</span>}
+    </span>
+  );
+}

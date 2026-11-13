@@ -97,18 +97,19 @@ func (m *Module) interruptIfRunning(ctx context.Context, id int64) error {
 		if err != nil {
 			return fmt.Errorf("check action request: %w", err)
 		}
-		if _, err := finish(ctx, tx, id, outcome{status: StatusFailed, errorCode: errInterrupted,
-			errorText: "执行过程中断，结果未知，未重新执行"}); err != nil {
+		_, detail, err := finish(ctx, tx, id, outcome{status: StatusFailed, errorCode: errInterrupted,
+			errorText: "执行过程中断，结果未知，未重新执行"})
+		if err != nil {
 			return err
 		}
-		return auth.AuditIn(ctx, tx, actorSystem, "action.fail", target(id))
+		return auth.AuditDetailIn(ctx, tx, actorSystem, "action.fail", target(id), detail)
 	})
 }
 
 // record writes the outcome and its audit record together.
 func (m *Module) record(ctx context.Context, id int64, o outcome) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		written, err := finish(ctx, tx, id, o)
+		written, detail, err := finish(ctx, tx, id, o)
 		if err != nil || !written {
 			return err
 		}
@@ -116,7 +117,7 @@ func (m *Module) record(ctx context.Context, id int64, o outcome) error {
 		if o.status == StatusSucceeded {
 			auditAction = "action.succeed"
 		}
-		return auth.AuditIn(ctx, tx, actorSystem, auditAction, target(id))
+		return auth.AuditDetailIn(ctx, tx, actorSystem, auditAction, target(id), detail)
 	})
 }
 

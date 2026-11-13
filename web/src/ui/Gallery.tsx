@@ -1,7 +1,7 @@
 import { MoreHorizontal, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
-  Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
+  Badge, Button, Dialog, IconButton, Monogram, Spinner, DialogClose, DialogContent, DialogFooter, DialogTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Field, FilterBox, Input, Page, PageHeader, Pagination,
   Panel, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch, Table, TBody, Td, Th, THead,
   Tabs, TabsContent, TabsList, TabsTrigger, toast, Toaster, Tooltip, TooltipProvider, Tr, WarningBanner, type Tone,
@@ -146,6 +146,10 @@ export function Gallery() {
           {tones.map(tone => <Badge key={tone} tone={tone}>{tone}</Badge>)}
           <StatusPill tone="ok">在线</StatusPill>
           <FilterBox label="时间"><span>最近 1 小时</span></FilterBox>
+          <IconButton label="设置"><Settings size={15} aria-hidden /></IconButton>
+          <IconButton label="删除" tone="danger"><Settings size={15} aria-hidden /></IconButton>
+          <Spinner />
+          <Monogram name="Picus" /><Monogram name="admin" round /><Monogram name="Ollama" size="lg" />
         </Section>
 
         <Panel title="Table + Pagination" actions={<Button size="sm">导出</Button>}>

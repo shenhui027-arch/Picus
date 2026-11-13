@@ -200,10 +200,10 @@
     }
   },
   "errors": {
-    "prometheus_not_configured": "Prometheus isn't configured (PICUS_PROMETHEUS_URL)",
-    "loki_not_configured": "Loki isn't configured (PICUS_LOKI_URL)",
-    "tempo_not_configured": "Tempo isn't configured (PICUS_TEMPO_URL)",
-    "prometheus_url_invalid": "The Prometheus URL isn't valid (PICUS_PROMETHEUS_URL)",
+    "prometheus_not_configured": "Prometheus isn't configured; set it under Settings → Data sources",
+    "loki_not_configured": "Loki isn't configured; set it under Settings → Data sources",
+    "tempo_not_configured": "Tempo isn't configured; set it under Settings → Data sources",
+    "prometheus_url_invalid": "The Prometheus URL isn't valid; fix it under Settings → Data sources",
     "response_too_large": "The result is too large. Narrow the time range or add filters.",
     "query_timeout": "{{source}} didn't answer in time. Try a shorter time range.",
     "source_unreachable": "Can't reach {{source}}: $t(telemetry:errors.connection.{{reason}})",

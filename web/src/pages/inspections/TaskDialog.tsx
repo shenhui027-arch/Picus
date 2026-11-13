@@ -1,10 +1,10 @@
-import { Check as CheckIcon, LoaderCircle } from 'lucide-react';
+import { Check as CheckIcon } from 'lucide-react';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
+import { Badge, Button, ConfirmDialog, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Tabs, TabsList, TabsTrigger, Textarea, toast } from '../../ui';
 import { useDevices } from '../devices/api';
-import { Confirm, Expand } from '../mcp/parts';
+import { Expand } from '../mcp/parts';
 import { useChecks, useCreateTask, useDeleteTask, useUpdateTask, type Check, type Task, type TaskInput } from './api';
 import { intervals, thresholdText, useCheckName, useIntervalLabel } from './parts';
 
@@ -189,18 +189,21 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
           <span className="flex-1" />
           <Button onClick={onClose}>{t('dialog.cancel')}</Button>
           <Button type="submit" form={formID} variant="primary" disabled={mutation.isPending}>
-            {mutation.isPending && <LoaderCircle size={14} aria-hidden className="animate-spin" />}
+            {mutation.isPending && <Spinner />}
             {t(task ? 'dialog.save' : 'dialog.create')}
           </Button>
         </div>
         {task && (
-          <Confirm
-            open={deleting} danger title={t('dialog.deleteTitle', { name: task.name })} text={t('dialog.deleteText')} confirmLabel={t('dialog.delete')} cancelLabel={t('dialog.cancel')}
-            pending={remove.isPending} error={remove.isError ? remove.error.message : undefined} onClose={() => setDeleting(false)}
+          <ConfirmDialog
+            open={deleting} onOpenChange={setDeleting} title={t('dialog.deleteTitle', { name: task.name })} confirm={t('dialog.delete')}
+            pending={remove.isPending}
             onConfirm={() => remove.mutate(undefined, {
               onSuccess: () => { toast({ title: t('dialog.deleted', { name: task.name }) }); setDeleting(false); onDeleted(); onClose(); },
+              onError: error => toast({ title: error.message, tone: 'bad' }),
             })}
-          />
+          >
+            {t('dialog.deleteText')}
+          </ConfirmDialog>
         )}
       </DialogContent>
     </Dialog>

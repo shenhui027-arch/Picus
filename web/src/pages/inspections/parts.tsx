@@ -2,9 +2,8 @@ import type { TFunction } from 'i18next';
 import { LoaderCircle, Play } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { formatClock, formatDateTime, formatNumber } from '../../lib/format';
-import { Tooltip } from '../../ui';
+import { IconButton, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { IconButton } from '../mcp/parts';
 import type { CheckStatus, Counts, Reading, Unit } from './api';
 
 /** The schedule presets, in minutes. */
