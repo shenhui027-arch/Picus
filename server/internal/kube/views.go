@@ -24,7 +24,7 @@ import "time"
 //	edge_not_configured                  the Edge was started without --kube-api
 //	edge_busy                            the Edge is working on its maximum of requests
 //	edge_missing                         the device no longer exists
-//	too_large                            one answer was larger than the tunnel carries
+//	too_large                            one answer exceeded the response body limit
 //	failed             detail            anything else
 type Reason struct {
 	Code   string         `json:"code"`
@@ -352,7 +352,11 @@ type Overview struct {
 	Warnings     []Event           `json:"warnings"`
 	WarningCount *int              `json:"warning_count"`
 	Missing      map[string]Reason `json:"missing,omitempty"` // resource -> why it could not be listed
-	FetchedAt    time.Time         `json:"fetched_at"`
+	// Truncated names the resources whose list was cut at maxObjects (sorted). Every count taken
+	// from such a resource is a lower bound, and the health tallies and the Unhealthy, Restarting
+	// and Warnings lists built from it are partial.
+	Truncated []string  `json:"truncated,omitempty"`
+	FetchedAt time.Time `json:"fetched_at"`
 }
 
 type PodTally struct {
