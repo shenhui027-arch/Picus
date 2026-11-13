@@ -42,7 +42,7 @@ services:
 
   # Business data, full-text and vector search, job queue and topology all live in this one database.
   postgres:
-    image: pgvector/pgvector:pg17
+    image: ${PICUS_REGISTRY:-}pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
       POSTGRES_USER: picus
@@ -57,7 +57,7 @@ services:
       retries: 20
 
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: ${PICUS_REGISTRY:-}prom/prometheus:v3.5.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -70,7 +70,7 @@ services:
       - prometheus-data:/prometheus
 
   alertmanager:
-    image: prom/alertmanager:v0.28.0
+    image: ${PICUS_REGISTRY:-}prom/alertmanager:v0.28.0
     restart: unless-stopped
     # Alertmanager reads the token it sends to picus from a file, not from its environment, so the
     # file is written first. It stays out of alertmanager.yml, and changing the token recreates the container.
@@ -89,7 +89,7 @@ services:
       - alertmanager-data:/alertmanager
 
   loki:
-    image: grafana/loki:3.4.2
+    image: ${PICUS_REGISTRY:-}grafana/loki:3.4.2
     restart: unless-stopped
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
@@ -97,14 +97,14 @@ services:
 
   # Tempo runs as an unprivileged user that cannot write to a fresh named volume.
   tempo-init:
-    image: alpine:3.21
+    image: ${PICUS_REGISTRY:-}alpine:3.21
     user: root
     command: chown -R 10001:10001 /var/tempo
     volumes:
       - tempo-data:/var/tempo
 
   tempo:
-    image: grafana/tempo:2.7.1
+    image: ${PICUS_REGISTRY:-}grafana/tempo:2.7.1
     restart: unless-stopped
     command: -config.file=/etc/tempo/tempo.yaml
     volumes:
@@ -116,7 +116,7 @@ services:
 
   # The one entry point for telemetry: OTLP in, then metrics to Prometheus, logs to Loki, traces to Tempo.
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.158.0
+    image: ${PICUS_REGISTRY:-}otel/opentelemetry-collector-contrib:0.158.0
     restart: unless-stopped
     command: --config=/etc/otelcol/config.yaml
     volumes:
@@ -127,7 +127,7 @@ services:
     depends_on: [prometheus, loki, tempo]
 
   grafana:
-    image: grafana/grafana-oss:11.0.0
+    image: ${PICUS_REGISTRY:-}grafana/grafana-oss:11.0.0
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?在 deploy/.env 里设置 GRAFANA_ADMIN_PASSWORD}

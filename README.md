@@ -3,6 +3,14 @@
 基于运维的智能管理平台：集成 Prometheus / Loki / Tempo / Grafana，监控服务与设备，自动识别网络拓扑，
 告警来了由 AI 自动调查并给出根因；内置知识库和离线文档检索。
 
+部署到服务器：用发布包里的 `install.sh` 一条命令安装，步骤见 [docs/部署.md](docs/部署.md)。
+
+```bash
+sudo sh install.sh install
+```
+
+从源码起（开发）：
+
 ```bash
 cp deploy/.env.example deploy/.env      # 填两个密码
 docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build

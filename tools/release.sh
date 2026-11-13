@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Builds a release package under dist/: the platform image, install.sh, the compose files and config.
+# With --bundle it also saves every image the package needs into one file, for offline installs.
+# Usage: tools/release.sh <version> [--bundle]
+set -euo pipefail
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+
+usage() { echo "用法：tools/release.sh <版本号，如 1.2.0> [--bundle]" >&2; exit 2; }
+V=${1:-}
+[ -n "$V" ] || usage
+shift
+BUNDLE=""
+for arg in "$@"; do
+  case $arg in --bundle) BUNDLE=1 ;; *) echo "未知参数：$arg" >&2; usage ;; esac
+done
+# A fixed version only: install.sh pins exactly this tag and upgrade compares it.
+[[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]] || { echo "版本号格式不正确（不能用 latest）：$V" >&2; exit 2; }
+
+case $(docker info --format '{{.Architecture}}') in
+  x86_64 | amd64) ARCH=amd64 ;;
+  aarch64 | arm64) ARCH=arm64 ;;
+  *) echo "不支持的构建机架构：$(docker info --format '{{.Architecture}}')" >&2; exit 1 ;;
+esac
+
+docker build -f deploy/Dockerfile --build-arg VERSION="$V" ${GOPROXY:+--build-arg GOPROXY="$GOPROXY"} -t "picus/picus:$V" .
+
+NAME=picus-$V-linux-$ARCH
+OUT=dist/$NAME
+rm -rf "$OUT" "$OUT.tar.gz"
+mkdir -p "$OUT/images"
+cp deploy/install.sh deploy/compose.yaml deploy/compose.release.yaml deploy/compose.external-observability.yaml \
+  deploy/compose.datadir.yaml "$OUT/"
+chmod 755 "$OUT/install.sh"
+cp -R deploy/config "$OUT/config"
+rm -rf "$OUT/config/rules/tests"
+echo "$V" > "$OUT/VERSION"
+docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
+tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
+echo "发布包：dist/$NAME.tar.gz"
+
+if [ -n "$BUNDLE" ]; then
+  sh "$OUT/install.sh" bundle --output "dist/picus-$V-images-$ARCH.tar.gz"
+fi

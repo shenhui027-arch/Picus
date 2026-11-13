@@ -1,0 +1,45 @@
+# Layered over compose.yaml by install.sh --data-dir: each volume lives in a directory under
+# PICUS_DATA_ROOT, which install.sh creates beforehand.
+volumes:
+  picus-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/picus
+  postgres-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/postgres
+  prometheus-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/prometheus
+  alertmanager-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/alertmanager
+  loki-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/loki
+  tempo-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/tempo
+  grafana-data:
+    driver: local
+    driver_opts:
+      type: none
+      o: bind
+      device: ${PICUS_DATA_ROOT:?在 .env 里设置 PICUS_DATA_ROOT}/grafana
