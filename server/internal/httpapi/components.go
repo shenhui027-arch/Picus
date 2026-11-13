@@ -88,7 +88,8 @@ func Probe(ctx context.Context, client *http.Client, component config.Component)
 		status.Status, status.Detail, status.Code, status.Value = "down", fmt.Sprintf("返回 %d，可能还在启动", response.StatusCode), "bad_status", int64(response.StatusCode)
 		return status
 	}
-	status.Value = time.Since(started).Milliseconds()
+	// At least 1: a zero is left out of the JSON, and the console would show no number.
+	status.Value = max(time.Since(started).Milliseconds(), 1)
 	status.Status, status.Detail, status.Code = "ok", fmt.Sprintf("响应 %d 毫秒", status.Value), "ready"
 	return status
 }
