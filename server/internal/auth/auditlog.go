@@ -22,6 +22,7 @@ type AuditEntry struct {
 // AuditFilter narrows the log. Actor and Action match as prefixes; a zero From or To is unbounded.
 type AuditFilter struct {
 	Actor, Action string
+	Actions       []string // Exact matches keep callers' allowlists separate from prefix searches.
 	From, To      time.Time
 	Limit, Offset int
 }
@@ -44,6 +45,9 @@ func (s *Service) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEntry, in
 	}
 	if f.Action != "" {
 		add(`action LIKE $%d`, likeEscaper.Replace(f.Action)+"%")
+	}
+	if len(f.Actions) > 0 {
+		add(`action = ANY($%d)`, f.Actions)
 	}
 	if !f.From.IsZero() {
 		add(`at >= $%d`, f.From)

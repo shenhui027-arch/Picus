@@ -21,6 +21,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
+	"picus/internal/home"
 	"picus/internal/httpapi"
 	"picus/internal/imbot"
 	"picus/internal/incidents"
@@ -199,6 +200,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	homeModule := home.New(home.Deps{
+		Devices: devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
+		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
+		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
+	}, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		telemetryModule,
@@ -220,6 +226,7 @@ func run(log *slog.Logger) error {
 		kubeModule,
 		imbotModule,
 		terminalModule,
+		homeModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

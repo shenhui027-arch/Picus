@@ -53,6 +53,7 @@
       "dependencies": "Dependencies"
     },
     "noMatch": "No matching services",
+    "onlyAbnormal": "Abnormal only · {{count}}",
     "rate": "{{value}} req/s",
     "notConnected": "Not connected",
     "scrape": "Scraped by Prometheus",
