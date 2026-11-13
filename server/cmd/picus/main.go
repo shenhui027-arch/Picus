@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/assistant"
@@ -20,6 +21,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/inspections"
 	"picus/internal/investigate"
 	"picus/internal/jobs"
 	"picus/internal/knowledge"
@@ -88,6 +90,8 @@ func run(log *slog.Logger) error {
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
+	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
+	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
@@ -105,7 +109,9 @@ func run(log *slog.Logger) error {
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
-	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
+	// propose_action only files a request for a person to approve. It is for the platform's own
+	// agent, not for outside MCP clients, so it is added here and not to builtinTools.
+	toolbox := agent.Toolbox{agent.Static(append(builtinTools[:len(builtinTools):len(builtinTools)], agenttools.ProposeAction(actionsModule))), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
 	// Backfill what is known of models carried over from before providers.
 	if err := llmService.Backfill(ctx); err != nil {
@@ -154,6 +160,8 @@ func run(log *slog.Logger) error {
 		mcpModule,
 		investigateModule,
 		topologyModule,
+		actionsModule,
+		inspectionsModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

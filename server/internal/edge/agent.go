@@ -2,13 +2,18 @@
 //
 // It enrolls once with a one-time token, then keeps a WebSocket tunnel open to the server: it
 // reports host facts and a heartbeat with basic usage figures, and answers the requests the server
-// sends down the tunnel: "ping" and the read-only topology methods ("topology.observe",
-// "snmp.probe", "snmp.walk"). The wire format lives in package edgeproto.
+// sends down the tunnel: "ping", the read-only topology methods ("topology.observe",
+// "snmp.probe", "snmp.walk") and the read-only inspection ("inspect.run"). The wire format lives
+// in package edgeproto.
 //
-// It never listens on a port and never writes outside its state directory. It does not execute
-// commands the server sends: a request only selects one of the built-in read-only methods and
-// carries data, never a program or arguments. The one external program the Edge ever starts is
-// lldpcli (the lldpd client), with fixed arguments, to read what the LLDP daemon already knows.
+// It never listens on a port. It does not execute commands the server sends: a request only
+// selects one of the built-in methods and carries data, never a program or arguments. Read-only,
+// the Edge starts two external programs with fixed arguments: lldpcli (what the LLDP daemon
+// already knows) and systemctl is-active (the service check of an inspection).
+//
+// Started with --allow-actions, and only then, it also answers "action.run": one action of the
+// fixed catalog in package actioncatalog, which a person approved on the platform. The Edge builds
+// the commands from its own copy of the catalog and refuses anything else.
 // Credentials and tokens are never logged.
 package edge
 
@@ -62,6 +67,9 @@ type Agent struct {
 	Credential string
 	Version    string
 	Log        *slog.Logger
+	// AllowActions lets this Edge run the actions of the fixed catalog (package actioncatalog) that
+	// the platform sends after a person approved them. Off by default: the machine's owner opts in.
+	AllowActions bool
 
 	// methods answers the server's requests by method name. Nil means DefaultMethods(); a method
 	// that is not in the table is answered with "unsupported method: <name>".
@@ -97,6 +105,9 @@ func (a *Agent) defaults() {
 	}
 	if a.methods == nil {
 		a.methods = DefaultMethods()
+		if a.AllowActions {
+			a.methods[edgeproto.MethodActionRun] = RunAction
+		}
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight

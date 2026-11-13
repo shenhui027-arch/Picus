@@ -10,9 +10,10 @@ export function formatWindow(start: string | null, end: string | null, timezone:
   return `${formatClock(start, timezone, crossesDay)} → ${formatClock(end, timezone, crossesDay)}`;
 }
 
-/** "48 s", "1 min 48 s", "1 h 5 min": how long a run took, in the language the user picked. */
+/** "<1 s", "48 s", "1 min 48 s", "1 h 5 min": how long a run took, in the language the user picked. */
 export function formatSpan(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
+  if (ms < 1000) return i18n.t('duration.underSecond');
+  const seconds = Math.round(ms / 1000);
   if (seconds < 60) return i18n.t('duration.seconds', { seconds });
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return i18n.t('duration.minutesSeconds', { minutes, seconds: seconds % 60 });

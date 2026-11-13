@@ -34,6 +34,7 @@ export function Drawer({ open, onClose, title, meta, actions, footer, width = 'w
         <Primitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/55" />
         <Primitive.Content
           aria-describedby={undefined}
+          data-quiet-focus
           onOpenAutoFocus={event => {
             const panel = event.currentTarget as HTMLElement;
             event.preventDefault();

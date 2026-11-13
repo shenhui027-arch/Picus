@@ -80,6 +80,7 @@
     "action": "Change password"
   },
   "duration": {
+    "underSecond": "<1 s",
     "underMinute": "Under a minute",
     "seconds": "{{seconds}} s",
     "minutesSeconds": "{{minutes}} min {{seconds}} s",

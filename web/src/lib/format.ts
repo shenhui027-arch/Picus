@@ -21,7 +21,7 @@ const agoUnits: [Intl.RelativeTimeFormatUnit, number][] = [['day', 86_400], ['ho
 export function formatAgo(value: string | number | Date, now: string | number | Date = Date.now()): string {
   const seconds = Math.max(0, Math.floor((new Date(now).getTime() - new Date(value).getTime()) / 1000));
   const [unit, size] = agoUnits.find(([, size]) => seconds >= size) ?? agoUnits[3];
-  return new Intl.RelativeTimeFormat(i18n.language, { numeric: 'always', style: 'short' }).format(-Math.floor(seconds / size), unit);
+  return new Intl.RelativeTimeFormat(i18n.language, { numeric: 'auto', style: 'short' }).format(-Math.floor(seconds / size), unit);
 }
 
 export function formatNumber(value: number, options?: Intl.NumberFormatOptions): string {

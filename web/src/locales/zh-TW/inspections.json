@@ -1,0 +1,195 @@
+{
+  "title": "巡檢任務",
+  "create": "新建巡檢",
+  "readOnly": "只讀帳號不能改動巡檢",
+  "retry": "重試",
+  "runNow": "立即執行",
+  "runNamed": "立即執行「{{name}}」",
+  "runAgain": "再跑一次",
+  "started": "「{{name}}」已開始巡檢",
+  "interval": {
+    "m15": "每 15 分鐘",
+    "m60": "每小時",
+    "m360": "每 6 小時",
+    "m1440": "每天",
+    "m10080": "每週",
+    "days": "每 {{count}} 天",
+    "hours": "每 {{count}} 小時",
+    "minutes": "每 {{count}} 分鐘"
+  },
+  "scope": {
+    "checks": "{{count}} 項檢查",
+    "allDevices": "全部裝置",
+    "devices": "{{count}} 台裝置"
+  },
+  "list": {
+    "failed": "巡檢任務沒有加載出來",
+    "empty": "還沒有巡檢任務",
+    "task": "任務",
+    "interval": "週期",
+    "lastRun": "上次執行",
+    "result": "結果",
+    "nextRun": "下次執行",
+    "enabled": "啟用",
+    "actions": "操作",
+    "disabled": "已停用",
+    "enable": "啟用「{{name}}」",
+    "toggleFailed": "沒能切換啟用狀態",
+    "edit": "編輯「{{name}}」"
+  },
+  "runStatus": {
+    "running": "巡檢中",
+    "failed": "執行失敗"
+  },
+  "counts": {
+    "fail": "{{count}} 項失敗",
+    "warn": "{{count}} 項警告",
+    "nodata": "{{count}} 項無資料",
+    "pass": "{{count}} 項正常"
+  },
+  "status": {
+    "fail": "失敗",
+    "warn": "警告",
+    "nodata": "無資料",
+    "pass": "正常"
+  },
+  "checks": {
+    "disk": {
+      "name": "磁碟使用率"
+    },
+    "memory": {
+      "name": "記憶體使用率"
+    },
+    "load": {
+      "name": "系統負載"
+    },
+    "service": {
+      "name": "服務狀態"
+    },
+    "cert": {
+      "name": "證書有效期"
+    },
+    "time": {
+      "name": "時鐘偏差"
+    }
+  },
+  "value": {
+    "inactive": "未執行",
+    "days": "剩 {{count}} 天",
+    "expired": "已過期 {{count}} 天",
+    "seconds": "{{value}} 秒",
+    "underSecond": "不到 1 秒"
+  },
+  "threshold": {
+    "warn": "警告 {{value}}",
+    "fail": "失敗 {{value}}",
+    "days": "{{count}} 天",
+    "state": "不是 active 即失敗"
+  },
+  "nodata": {
+    "offline": "裝置離線",
+    "edge": "Edge 出錯",
+    "unread": "讀不到"
+  },
+  "change": {
+    "new": "新問題",
+    "recovered": "已恢復",
+    "worse": "加重",
+    "better": "減輕",
+    "hint": "上一次：{{status}}"
+  },
+  "incident": {
+    "convert": "轉為事件",
+    "link": "事件 #{{id}}",
+    "readOnly": "只讀帳號不能建立事件",
+    "title": "把這一項轉為事件？",
+    "text": "會新建一個 {{severity}} 事件並通知值班；同一裝置同一檢查項已有未關閉的事件時，併入那個事件。",
+    "cancel": "取消",
+    "done": "已轉為事件 #{{id}}"
+  },
+  "evidence": {
+    "target": "物件",
+    "value": "讀數",
+    "status": "狀態",
+    "detail": "說明",
+    "expiresAt": "{{time}} 到期",
+    "edgeClock": "Edge 時鐘 {{time}}",
+    "load": "1 分鐘負載 {{load}}，{{cores}} 核"
+  },
+  "summary": {
+    "running": "正在巡檢…",
+    "failed": "這次巡檢沒有完成",
+    "empty": "沒有可巡檢的裝置",
+    "problems": "{{problems}} 項需要處理，{{ok}} 項正常",
+    "allOk": "全部 {{count}} 項正常",
+    "nodata": "{{count}} 項沒有資料",
+    "join": "，",
+    "manual": "{{name}} 手動執行",
+    "schedule": "定時執行",
+    "took": "用時 {{span}}"
+  },
+  "report": {
+    "failed": "報告沒有加載出來",
+    "never": "還沒有執行過",
+    "onlyProblems": "只看有問題的",
+    "noProblems": "這次沒有需要處理的項",
+    "more": "+{{count}}"
+  },
+  "history": {
+    "failed": "歷史執行沒有加載出來",
+    "empty": "還沒有執行記錄",
+    "manual": "手動 · {{name}}",
+    "schedule": "定時"
+  },
+  "drawer": {
+    "views": "檢視",
+    "report": "報告",
+    "history": "歷史",
+    "past": "正在看 {{time}} 的執行，不是最新一次",
+    "latest": "回到最新",
+    "next": "下次 {{time}}",
+    "pastLoading": "正在看一次過去的執行"
+  },
+  "dialog": {
+    "createTitle": "新建巡檢",
+    "editTitle": "編輯巡檢",
+    "name": "名稱",
+    "namePlaceholder": "每日晨檢",
+    "required": "必填",
+    "checks": "檢查項",
+    "pickCheck": "至少選一項檢查",
+    "targets": {
+      "units": "要檢查的服務",
+      "endpoints": "要檢查的證書地址"
+    },
+    "targetsPlaceholder": {
+      "units": "nginx.service\nsshd.service",
+      "endpoints": "example.com:443"
+    },
+    "devices": "裝置範圍",
+    "someDevices": "指定裝置",
+    "noDevices": "還沒有接入裝置",
+    "pickDevice": "至少選一台裝置",
+    "offline": "離線",
+    "interval": "週期",
+    "enabled": "啟用",
+    "create": "建立",
+    "save": "儲存",
+    "cancel": "取消",
+    "delete": "刪除",
+    "deleteTitle": "刪除「{{name}}」？",
+    "deleteText": "任務和它的全部歷史報告會一併刪除，無法恢復。已轉成的事件不受影響。",
+    "created": "已建立「{{name}}」",
+    "saved": "已儲存「{{name}}」",
+    "deleted": "已刪除「{{name}}」"
+  },
+  "errors": {
+    "invalid_name": "名稱需要 1 到 80 個字",
+    "invalid_checks": "檢查項 {{check}} 的設定不對",
+    "invalid_interval": "週期需要在 5 分鐘到 30 天之間",
+    "device_not_found": "選中的裝置有的已經不存在了",
+    "not_found": "這個巡檢任務不存在",
+    "already_running": "這個任務正在執行，等它結束再試",
+    "not_convertible": "只有失敗或警告的項可以轉為事件"
+  }
+}

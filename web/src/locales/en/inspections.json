@@ -1,0 +1,204 @@
+{
+  "title": "Inspections",
+  "create": "New inspection",
+  "readOnly": "Read-only accounts cannot change inspections",
+  "retry": "Retry",
+  "runNow": "Run now",
+  "runNamed": "Run “{{name}}” now",
+  "runAgain": "Run again",
+  "started": "“{{name}}” is running",
+  "interval": {
+    "m15": "Every 15 minutes",
+    "m60": "Hourly",
+    "m360": "Every 6 hours",
+    "m1440": "Daily",
+    "m10080": "Weekly",
+    "days_one": "Every day",
+    "days_other": "Every {{count}} days",
+    "hours_one": "Every hour",
+    "hours_other": "Every {{count}} hours",
+    "minutes_one": "Every minute",
+    "minutes_other": "Every {{count}} minutes"
+  },
+  "scope": {
+    "checks_one": "{{count}} check",
+    "checks_other": "{{count}} checks",
+    "allDevices": "All devices",
+    "devices_one": "{{count}} device",
+    "devices_other": "{{count}} devices"
+  },
+  "list": {
+    "failed": "The inspections could not be loaded",
+    "empty": "No inspections yet",
+    "task": "Task",
+    "interval": "Schedule",
+    "lastRun": "Last run",
+    "result": "Result",
+    "nextRun": "Next run",
+    "enabled": "Enabled",
+    "actions": "Actions",
+    "disabled": "Disabled",
+    "enable": "Enable “{{name}}”",
+    "toggleFailed": "Could not switch it",
+    "edit": "Edit “{{name}}”"
+  },
+  "runStatus": {
+    "running": "Running",
+    "failed": "Run failed"
+  },
+  "counts": {
+    "fail": "{{count}} failed",
+    "warn": "{{count}} warning",
+    "nodata": "{{count}} no data",
+    "pass": "{{count}} passed"
+  },
+  "status": {
+    "fail": "Failed",
+    "warn": "Warning",
+    "nodata": "No data",
+    "pass": "Passed"
+  },
+  "checks": {
+    "disk": {
+      "name": "Disk usage"
+    },
+    "memory": {
+      "name": "Memory usage"
+    },
+    "load": {
+      "name": "System load"
+    },
+    "service": {
+      "name": "Service state"
+    },
+    "cert": {
+      "name": "Certificate expiry"
+    },
+    "time": {
+      "name": "Clock skew"
+    }
+  },
+  "value": {
+    "inactive": "Not running",
+    "days_one": "{{count}} day left",
+    "days_other": "{{count}} days left",
+    "expired_one": "Expired {{count}} day ago",
+    "expired_other": "Expired {{count}} days ago",
+    "seconds": "{{value}} s",
+    "underSecond": "<1 s"
+  },
+  "threshold": {
+    "warn": "Warning {{value}}",
+    "fail": "Failed {{value}}",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "state": "Anything other than active fails"
+  },
+  "nodata": {
+    "offline": "Device offline",
+    "edge": "Edge error",
+    "unread": "Could not read"
+  },
+  "change": {
+    "new": "New",
+    "recovered": "Recovered",
+    "worse": "Worse",
+    "better": "Better",
+    "hint": "Last time: {{status}}"
+  },
+  "incident": {
+    "convert": "Open incident",
+    "link": "Incident #{{id}}",
+    "readOnly": "Read-only accounts cannot open incidents",
+    "title": "Open an incident for this?",
+    "text": "A {{severity}} incident is opened and on-call is notified. If this check on this device already has an open incident, it is added to that one.",
+    "cancel": "Cancel",
+    "done": "Opened incident #{{id}}"
+  },
+  "evidence": {
+    "target": "Target",
+    "value": "Reading",
+    "status": "Status",
+    "detail": "Detail",
+    "expiresAt": "Expires {{time}}",
+    "edgeClock": "Edge clock {{time}}",
+    "load": "1-min load {{load}} on {{cores}} cores"
+  },
+  "summary": {
+    "running": "Inspecting…",
+    "failed": "This run did not finish",
+    "empty": "There were no devices to inspect",
+    "problems": "{{problems}} to look at, {{ok}} fine",
+    "allOk_one": "{{count}} check, fine",
+    "allOk_other": "All {{count}} checks fine",
+    "nodata": "{{count}} without data",
+    "join": ", ",
+    "manual": "Run by {{name}}",
+    "schedule": "Scheduled",
+    "took": "Took {{span}}"
+  },
+  "report": {
+    "failed": "The report could not be loaded",
+    "never": "It has not run yet",
+    "onlyProblems": "Only problems",
+    "noProblems": "Nothing needs attention this time",
+    "more": "+{{count}}"
+  },
+  "history": {
+    "failed": "The past runs could not be loaded",
+    "empty": "No runs yet",
+    "manual": "Manual · {{name}}",
+    "schedule": "Scheduled"
+  },
+  "drawer": {
+    "views": "Views",
+    "report": "Report",
+    "history": "History",
+    "past": "Viewing the run of {{time}}, not the latest",
+    "latest": "Back to latest",
+    "next": "Next {{time}}",
+    "pastLoading": "Viewing a past run"
+  },
+  "dialog": {
+    "createTitle": "New inspection",
+    "editTitle": "Edit inspection",
+    "name": "Name",
+    "namePlaceholder": "Morning check",
+    "required": "Required",
+    "checks": "Checks",
+    "pickCheck": "Pick at least one check",
+    "targets": {
+      "units": "Services to check",
+      "endpoints": "Certificate addresses to check"
+    },
+    "targetsPlaceholder": {
+      "units": "nginx.service\nsshd.service",
+      "endpoints": "example.com:443"
+    },
+    "devices": "Devices",
+    "someDevices": "Selected devices",
+    "noDevices": "No devices are connected yet",
+    "pickDevice": "Pick at least one device",
+    "offline": "Offline",
+    "interval": "Schedule",
+    "enabled": "Enabled",
+    "create": "Create",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "deleteTitle": "Delete “{{name}}”?",
+    "deleteText": "The task and all of its past reports are deleted for good. Incidents opened from it stay.",
+    "created": "Created “{{name}}”",
+    "saved": "Saved “{{name}}”",
+    "deleted": "Deleted “{{name}}”"
+  },
+  "errors": {
+    "invalid_name": "The name needs 1 to 80 characters",
+    "invalid_checks": "The settings of check {{check}} are not valid",
+    "invalid_interval": "The schedule must be between 5 minutes and 30 days",
+    "device_not_found": "Some of the selected devices no longer exist",
+    "not_found": "This inspection does not exist",
+    "already_running": "This task is already running; try again when it finishes",
+    "not_convertible": "Only failed or warning checks can become incidents"
+  }
+}

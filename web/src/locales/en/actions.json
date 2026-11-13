@@ -1,0 +1,219 @@
+{
+  "title": "Approvals",
+  "readOnly": "Read-only accounts cannot request or approve actions",
+  "retry": "Retry",
+  "scope": {
+    "label": "Scope",
+    "todo": "Waiting for me",
+    "mine": "Requested by me",
+    "all": "All"
+  },
+  "empty": {
+    "todo": "Nothing is waiting for your approval",
+    "mine": "You have not requested any actions yet",
+    "all": "No approvals yet",
+    "showAll": "Show all"
+  },
+  "list": {
+    "failed": "The approvals could not be loaded",
+    "status": "Status",
+    "action": "Action",
+    "device": "Device",
+    "requester": "Requested by",
+    "risk": "Risk",
+    "time": "Time"
+  },
+  "status": {
+    "pending": "Pending",
+    "approved": "Approved",
+    "running": "Running",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "rejected": "Rejected",
+    "expired": "Expired",
+    "cancelled": "Withdrawn"
+  },
+  "risk": {
+    "low": "Low risk",
+    "medium": "Medium risk",
+    "high": "High risk"
+  },
+  "source": {
+    "manual": "Manual",
+    "incident": "Incident",
+    "ai": "AI candidate",
+    "onBehalf": "for {{name}}"
+  },
+  "catalog": {
+    "service": {
+      "restart": {
+        "name": "Restart service",
+        "impact": "The service stops briefly; requests in flight may fail",
+        "undo": "Cannot be undone; if the service does not come back, check the output and its logs"
+      }
+    },
+    "files": {
+      "cleanup": {
+        "name": "Clean up old files",
+        "impact": "Permanently deletes files older than the given age in that directory, with no trash",
+        "undo": "Cannot be undone; deleted files can only come back from a backup"
+      }
+    },
+    "diag": {
+      "collect": {
+        "name": "Collect diagnostics",
+        "impact": "Only reads system information; changes nothing",
+        "undo": "Nothing to undo"
+      }
+    }
+  },
+  "params": {
+    "optional": " (optional)",
+    "unit": {
+      "label": "Service unit",
+      "placeholder": "nginx.service",
+      "hint": "A systemd unit name; .service is added when there is no suffix"
+    },
+    "dir": {
+      "label": "Directory",
+      "placeholder": "/var/log/app",
+      "hint": "An absolute path under /tmp, /var/tmp, /var/log or /var/cache"
+    },
+    "older_than_days": {
+      "label": "Older than (days)",
+      "placeholder": "7",
+      "hint": "Only files last modified more than this many days ago are deleted, 1–3650",
+      "short_one": "older than {{count}} day",
+      "short_other": "older than {{count}} days"
+    },
+    "invalid": "This value is not valid"
+  },
+  "propose": {
+    "open": "Request action",
+    "title": "Request an action",
+    "action": "Action",
+    "loading": "Loading",
+    "pickAction": "Choose an action",
+    "device": "Device",
+    "pickDevice": "Choose a device",
+    "offline": "Offline",
+    "reason": "Reason",
+    "incident": "Related incident number",
+    "optional": "(optional)",
+    "preview": "Commands that will run",
+    "consequence": "Nothing runs when you submit: another operator has to approve it first.",
+    "cancel": "Cancel",
+    "submit": "Submit for approval",
+    "required": "Required",
+    "done": "Submitted for approval",
+    "doneHint": "It runs once another operator approves it"
+  },
+  "steps": {
+    "request": {
+      "title": "Request"
+    },
+    "decide": {
+      "title": "Approval"
+    },
+    "run": {
+      "title": "Run"
+    },
+    "result": {
+      "title": "Result"
+    },
+    "waiting": "Waiting for approval",
+    "expired": "Not decided in time",
+    "cancelled": "Withdrawn by the requester",
+    "approvedBy": "Approved by {{name}}",
+    "rejectedBy": "Rejected by {{name}}",
+    "queued": "Waiting for the Edge",
+    "running": "Running",
+    "skipped": "Not run",
+    "afterApproval": "The Edge runs it once approved",
+    "pending": "Waiting for the result",
+    "succeeded": "Succeeded",
+    "failed": "Failed",
+    "exitCode": "Exit code {{code}}",
+    "took": "Took {{span}}",
+    "ran": "Ran",
+    "notSent": "Not sent"
+  },
+  "failure": {
+    "device_offline": "The device was offline; nothing was sent.",
+    "timeout": "The run timed out and was stopped; some commands may already have taken effect.",
+    "edge_refused": "The Edge refused to run it: {{text}}",
+    "interrupted": "The run was interrupted and its result is unknown; it was not retried, so nothing runs twice.",
+    "exit_nonzero": "A command ended with exit code {{code}}; the commands after it did not run.",
+    "unknown": "The run failed."
+  },
+  "output": {
+    "title": "Output",
+    "truncated": "Truncated",
+    "truncatedMark": "… the output was too long; the rest was not kept"
+  },
+  "approve": {
+    "title": "Approve and run “{{name}}”?",
+    "consequence": "The commands below start on {{device}} as soon as you approve. Once started, it cannot be withdrawn.",
+    "note": "Note (optional)",
+    "cancel": "Cancel",
+    "confirm": "Approve and run",
+    "done": "Approved “{{name}}”; it is running"
+  },
+  "reject": {
+    "title": "Reject “{{name}}”",
+    "reason": "Reason",
+    "reasonRequired": "Say why; the requester will see it",
+    "cancel": "Cancel",
+    "confirm": "Reject",
+    "done": "Rejected “{{name}}”"
+  },
+  "decide": {
+    "approve": "Approve and run",
+    "reject": "Reject",
+    "cancel": "Withdraw",
+    "keep": "Keep it",
+    "needsOther": "Another operator has to approve this",
+    "readOnly": "Read-only accounts cannot approve",
+    "cancelTitle": "Withdraw this request?",
+    "cancelText": "A withdrawn request never runs; to run it, request it again.",
+    "cancelled": "Request withdrawn",
+    "after": {
+      "approved": "Approved; waiting for the Edge",
+      "running": "Approved; running",
+      "succeeded": "Finished",
+      "failed": "Failed",
+      "rejected": "Rejected",
+      "expired": "Expired",
+      "cancelled": "Withdrawn"
+    }
+  },
+  "drawer": {
+    "requestedBy": "Requested by {{name}}",
+    "incident": "Incident #{{id}}",
+    "commands": "Commands that will run",
+    "where": "Where it runs",
+    "whereText": "{{device}}, through its Edge",
+    "impact": "What it affects",
+    "undo": "How to undo it",
+    "reason": "Reason",
+    "aiReason": "Why the AI suggests this",
+    "aiCandidate": "AI candidate — needs a person to confirm",
+    "approveNote": "Note from {{name}}: ",
+    "rejectNote": "Rejected by {{name}}: ",
+    "progress": "Progress",
+    "expires": "Expires if not decided by"
+  },
+  "errors": {
+    "unknown_action": "There is no such action",
+    "invalid_params": "The value of {{param}} is not valid",
+    "device_not_found": "The device does not exist or was removed",
+    "incident_not_found": "There is no incident with that number",
+    "reason_required": "Give a reason",
+    "not_found": "This request does not exist",
+    "not_pending": "This request has already been handled",
+    "expired": "This request has expired; request it again",
+    "self_approval": "You cannot approve your own request",
+    "note_required": "Give a reason for rejecting",
+    "cannot_cancel": "Only the requester or an admin can withdraw it"
+  }
+}
