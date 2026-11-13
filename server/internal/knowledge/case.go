@@ -1,0 +1,54 @@
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
+)
+
+// CaseInput is a confirmed postmortem written out as a Markdown document.
+type CaseInput struct {
+	IncidentID      int64
+	Title, Markdown string
+}
+
+func casePath(incidentID int64) string { return fmt.Sprintf("cases/incident-%d.md", incidentID) }
+
+// SaveCase stores (or replaces) the case of an incident: type "case", path "cases/incident-<id>.md", source "事件复盘".
+func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Document, error) {
+	select {
+	case m.importSlots <- struct{}{}:
+		defer func() { <-m.importSlots }()
+	case <-ctx.Done():
+		return Document{}, ctx.Err()
+	}
+	doc, err := m.prepare(ctx, casePath(in.IncidentID), []byte(in.Markdown), importDefaults{docType: "case", source: "事件复盘"}, user.Username)
+	if err != nil {
+		return Document{}, fmt.Errorf("prepare case: %w", err)
+	}
+	doc.title = truncateRunes(in.Title, maxTitleRunes)
+	doc.incidentID = &in.IncidentID
+	stored, _, err := m.store.save(ctx, doc)
+	if err != nil {
+		return Document{}, err
+	}
+	return m.present(stored), nil
+}
+
+// CaseOf returns the case document saved from an incident, if it still exists.
+func (m *Module) CaseOf(ctx context.Context, incidentID int64) (Document, bool, error) {
+	var d Document
+	err := m.store.pool.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.incident_id = $1 AND d.doc_type = 'case'`,
+		incidentID).Scan(documentFields(&d)...)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Document{}, false, nil
+	}
+	if err != nil {
+		return Document{}, false, fmt.Errorf("load case: %w", err)
+	}
+	return m.present(d), true, nil
+}

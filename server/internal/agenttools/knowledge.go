@@ -34,7 +34,7 @@ func (t *toolset) searchKnowledge() agent.Tool {
 		"在知识库（SOP、Runbook、历史案例、产品手册）里按关键词检索。每篇匹配的文档返回标题、类型、来源路径、更新时间、命中的章节标题和最相关的一段摘录，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤。"+
 			"参数：query 必填（关键词，空格分隔）；type 可选；limit 默认 5，上限 10。"+
-			"这是关键词匹配：没有命中只说明文档里没有这些词，不代表知识库里没有相关内容，可以换近义词或更短的词再试。引用时请写明文档标题。",
+			"这是关键词匹配：没有命中只说明文档里没有这些词，不代表知识库里没有相关内容，可以换近义词或更短的词再试。引用时请写明文档标题。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
 }
 
@@ -66,6 +66,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				Path        string    `json:"path"`
 				UpdatedAt   time.Time `json:"updated_at"`
 				NeedsReview bool      `json:"needs_review"`
+				IncidentID  *int64    `json:"incident_id"`
 			} `json:"document"`
 			Chunk struct {
 				Heading string `json:"heading"`
@@ -90,6 +91,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Source      string `json:"source,omitempty"`
 		UpdatedAt   string `json:"updated_at"`
 		NeedsReview bool   `json:"needs_review,omitempty"`
+		IncidentID  *int64 `json:"incident_id,omitempty"`
 		Heading     string `json:"heading,omitempty"`
 		Snippet     string `json:"snippet"`
 		MoreHits    int    `json:"more_hits_in_document,omitempty"`
@@ -108,7 +110,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		d := item.Document
 		out.Hits = append(out.Hits, hit{
 			DocumentID: d.ID, Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source, UpdatedAt: t.formatTime(d.UpdatedAt),
-			NeedsReview: d.NeedsReview, Heading: item.Chunk.Heading, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
+			NeedsReview: d.NeedsReview, IncidentID: d.IncidentID, Heading: item.Chunk.Heading, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
 		})
 	}
 	if len(resp.Items) == 0 {

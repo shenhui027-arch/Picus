@@ -1,12 +1,15 @@
 import { ChevronLeft } from 'lucide-react';
-import { useState, type ReactElement } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
+import { Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
+import { usePostmortemView } from '../postmortem/api';
+import { PostmortemBadge } from '../postmortem/parts';
+import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
@@ -145,7 +148,7 @@ export function IncidentDetailPage() {
         <Actions incident={incident} />
       </header>
 
-      <div className="flex flex-col gap-4 px-7 pb-7 pt-5">
+      <Sections incident={incident}>
         <ReportPanel incidentId={incident.id} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
@@ -172,7 +175,43 @@ export function IncidentDetailPage() {
             </dl>
           </Panel>
         </div>
-      </div>
+      </Sections>
     </div>
+  );
+}
+
+const postmortemTab = 'postmortem';
+
+/**
+ * The page body. Once the incident is over (or already has a postmortem) it splits into the
+ * overview and the postmortem, with `?tab=postmortem` opening the second directly. The postmortem
+ * stays mounted while hidden, so unsaved edits survive a look back at the overview.
+ */
+function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
+  const { t } = useTranslation('postmortem');
+  const [params, setParams] = useSearchParams();
+  const view = usePostmortemView(incident.id);
+  const status = view.data?.postmortem?.status;
+  const available = incident.status === 'resolved' || incident.status === 'closed' || !!status;
+  const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
+
+  if (!available) return <div className="flex flex-col gap-4 px-7 pb-7 pt-5">{children}</div>;
+  const select = (value: string) => {
+    const next = new URLSearchParams(params);
+    if (value === postmortemTab) next.set('tab', value);
+    else next.delete('tab');
+    setParams(next, { replace: true });
+  };
+  return (
+    <Tabs value={tab} onValueChange={select} className="px-7 pb-7 pt-2">
+      <TabsList>
+        <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
+        <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="overview" className="page-enter flex flex-col gap-4">{children}</TabsContent>
+      <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
+        <PostmortemPanel incidentId={incident.id} />
+      </TabsContent>
+    </Tabs>
   );
 }

@@ -140,5 +140,19 @@
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",
     "terminal_not_approved": "这个申请还没有获批，或已经打开过"
+  },
+  "postmortem": {
+    "not_found": "这份复盘不存在",
+    "incident_not_found": "没有这个编号的事件",
+    "incident_open": "事件恢复或关闭后才能复盘",
+    "exists": "这个事件已经有复盘了",
+    "invalid": "复盘内容有不合规的地方，请检查长度和条目数",
+    "ai_needs_confirm": "已确认的复盘不能保留待确认的 AI 内容",
+    "root_cause_required": "请先填写根因",
+    "already_confirmed": "这份复盘已经确认过了",
+    "confirmed_no_draft": "已确认的复盘不能再让 AI 起草",
+    "model_not_configured": "没有配置可用的模型，无法起草",
+    "draft_failed": "AI 起草失败，请稍后再试",
+    "not_confirmed": "复盘确认后才能存为案例"
   }
 }

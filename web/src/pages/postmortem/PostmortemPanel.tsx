@@ -1,0 +1,329 @@
+import { BookOpen, Sparkles } from 'lucide-react';
+import { useRef, useState, type ReactElement } from 'react';
+import { Trans, useTranslation } from 'react-i18next';
+import { Link, useNavigate } from 'react-router';
+import { formatDateTime } from '../../lib/format';
+import { useHoldLinks } from '../../lib/leave';
+import { useMe } from '../../lib/session';
+import { Badge, Button, ConfirmDialog, EmptyState, Panel, Spinner, TagInput, Tooltip } from '../../ui';
+import { useTimezone } from '../incidents/time';
+import {
+  editableOf, useCreatePostmortem, usePostmortemStep, usePostmortemView, useSavePostmortem,
+  type AiField, type Editable, type Postmortem, type PostmortemView,
+} from './api';
+import { ActionItemsEditor, AiMark, Disposal, ImpactFacts, LongText, PostmortemBadge, ReadText, Section, TimelineEditor, type Keyed } from './parts';
+
+/** A disabled button shows no tooltip of its own, so the reason hangs on a focusable wrapper. */
+function WithReason({ reason, children }: { reason: string | null; children: ReactElement }) {
+  if (!reason) return children;
+  return <Tooltip content={reason}><span tabIndex={0} className="inline-flex [&>button]:pointer-events-none">{children}</span></Tooltip>;
+}
+
+let lastKey = 0;
+const newKey = () => ++lastKey;
+
+/** The form keeps a key on every list row so rows can animate in and out; the server never sees it. */
+interface Form extends Omit<Editable, 'timeline' | 'action_items'> {
+  timeline: Keyed<Editable['timeline'][number]>[];
+  action_items: Keyed<Editable['action_items'][number]>[];
+}
+
+const byTime = (a: { at: string }, b: { at: string }) => new Date(a.at).getTime() - new Date(b.at).getTime();
+
+function toForm(postmortem: Postmortem): Form {
+  const editable = editableOf(postmortem);
+  return {
+    ...editable,
+    timeline: editable.timeline.map(item => ({ ...item, key: newKey() })),
+    action_items: editable.action_items.map(item => ({ ...item, key: newKey() })),
+  };
+}
+
+/** What a save sends: rows without their keys, the timeline in order, follow-ups with no text left out. */
+function toEditable(form: Form | Editable): Editable {
+  return {
+    summary: form.summary,
+    services: form.services,
+    timeline: [...form.timeline].sort(byTime).map(({ at, text }) => ({ at, text })),
+    root_cause: form.root_cause,
+    lessons: form.lessons,
+    action_items: form.action_items.filter(item => item.text.trim()).map(({ text, owner, status }) => ({ text: text.trim(), owner: owner.trim(), status })),
+    ai_fields: [...form.ai_fields].sort(),
+  };
+}
+
+const sameAs = (form: Form, postmortem: Postmortem) => JSON.stringify(toEditable(form)) === JSON.stringify(toEditable(editableOf(postmortem)));
+
+const aiFieldNames: AiField[] = ['summary', 'root_cause', 'lessons'];
+
+function PostmortemEditor({ view, incidentId }: { view: PostmortemView; incidentId: number }) {
+  const { t } = useTranslation('postmortem');
+  const role = useMe().data?.role;
+  const canEdit = role === 'admin' || role === 'operator';
+  const timezone = useTimezone();
+  const navigate = useNavigate();
+  const postmortem = view.postmortem as Postmortem;
+  const confirmed = postmortem.status === 'confirmed';
+
+  const [form, setForm] = useState(() => toForm(postmortem));
+  const [syncedAt, setSyncedAt] = useState(postmortem.updated_at);
+  // Each AI-filled field gets a new revision, so its new text eases in rather than snapping.
+  const [revisions, setRevisions] = useState<Record<AiField, number>>({ summary: 0, root_cause: 0, lessons: 0 });
+  const fresh = useRef(new Set<number>()).current;
+  const dirty = !sameAs(form, postmortem);
+
+  // A change made elsewhere (another tab, another person) is taken in while there is nothing unsaved here.
+  if (postmortem.updated_at !== syncedAt) {
+    setSyncedAt(postmortem.updated_at);
+    if (!dirty) setForm(toForm(postmortem));
+  }
+
+  const save = useSavePostmortem(incidentId);
+  const confirm = usePostmortemStep(incidentId, 'confirm');
+  const draft = usePostmortemStep(incidentId, 'draft');
+  const saveCase = usePostmortemStep(incidentId, 'case');
+  const busy = save.isPending || confirm.isPending || draft.isPending || saveCase.isPending;
+  const failed = [save, confirm, draft, saveCase].find(mutation => mutation.isError)?.error ?? null;
+
+  const [asking, setAsking] = useState<'draft' | 'confirm' | 'import' | null>(null);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  useHoldLinks(dirty && canEdit, setLeaving);
+
+  const adopt = (next: PostmortemView) => {
+    if (!next.postmortem) return;
+    setSyncedAt(next.postmortem.updated_at);
+    setForm(toForm(next.postmortem));
+  };
+  const reset = () => [save, confirm, draft, saveCase].forEach(mutation => mutation.reset());
+
+  /** Saves pending edits first, so a step never acts on an older version than the one on screen. */
+  const flush = async () => {
+    if (!dirty) return true;
+    try {
+      adopt(await save.mutateAsync({ id: postmortem.id, body: toEditable(form) }));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const runStep = async (step: typeof confirm, after?: (view: PostmortemView) => void) => {
+    reset();
+    if (!(await flush())) return;
+    step.mutate(postmortem.id, { onSuccess: next => { adopt(next); after?.(next); } });
+  };
+
+  const setText = (field: AiField, value: string) =>
+    setForm(current => ({ ...current, [field]: value, ai_fields: current.ai_fields.filter(name => name !== field) }));
+  const bump = (fields: AiField[]) => setRevisions(current => ({ ...current, ...Object.fromEntries(fields.map(field => [field, current[field] + 1])) }));
+
+  const startDraft = () => {
+    setAsking(null);
+    void runStep(draft, next => bump(next.postmortem?.ai_fields ?? []));
+  };
+  const importConclusion = () => {
+    setAsking(null);
+    if (!view.investigation) return;
+    const rootCause = view.investigation.root_cause;
+    setForm(current => ({ ...current, root_cause: rootCause, ai_fields: [...new Set<AiField>([...current.ai_fields, 'root_cause'])] }));
+    bump(['root_cause']);
+  };
+
+  const aiOn = (field: AiField) => !confirmed && form.ai_fields.includes(field);
+  const hasText = aiFieldNames.some(field => form[field].trim() !== '');
+  const blankLine = form.timeline.some(item => !item.text.trim());
+  const rootCauseMissing = !form.root_cause.trim();
+  const saveReason = blankLine ? t('reason.blankLine') : confirmed && rootCauseMissing ? t('reason.rootCause') : null;
+  const confirmReason = rootCauseMissing ? t('reason.rootCause') : saveReason;
+  const draftReason = !view.ai.model_configured ? t('reason.noModel') : saveReason;
+  const investigation = view.investigation;
+  const canImport = canEdit && !confirmed && !!investigation?.root_cause && investigation.root_cause !== form.root_cause;
+
+  const textField = (field: AiField, label: string, max: number, extra?: ReactElement | false) => (
+    <Section title={label} extra={<>{aiOn(field) && <AiMark />}{extra}</>}>
+      <div key={revisions[field]} className={revisions[field] ? 'ui-swap' : undefined}>
+        {canEdit ? <LongText label={label} value={form[field]} maxLength={max} onChange={value => setText(field, value)} /> : <ReadText text={form[field]} />}
+      </div>
+    </Section>
+  );
+
+  // One solid button: Save while there are edits, otherwise Confirm on a draft.
+  const primary = dirty ? 'save' : confirmed ? null : 'confirm';
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <PostmortemBadge status={postmortem.status} />
+        {confirmed && postmortem.confirmed_at ? (
+          <span className="text-[13px] text-muted">
+            <Trans t={t} i18nKey="confirmedBy" values={{ name: postmortem.confirmed_by_name || t('someone'), when: formatDateTime(postmortem.confirmed_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) }} components={{ name: <span className="text-fg" /> }} />
+          </span>
+        ) : (
+          <span className="text-[13px] text-muted">{t('updatedBy', { name: postmortem.updated_by_name || postmortem.created_by_name || t('someone'), when: formatDateTime(postmortem.updated_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</span>
+        )}
+        {dirty && canEdit && <span className="ui-reveal inline-flex items-center gap-1.5 text-xs text-warn"><span aria-hidden className="size-1.5 rounded-full bg-warn" />{t('unsaved')}</span>}
+        {view.case && (
+          <span className="ui-reveal inline-flex items-center gap-2 text-[13px]">
+            <Link to={`/knowledge/documents/${view.case.document_id}`} className="motion-fast inline-flex items-center gap-1.5 font-medium text-accent-fg transition-colors hover:underline">
+              <BookOpen size={14} aria-hidden />{t('case.link')}
+            </Link>
+            {view.case.stale && <Badge tone="warn">{t('case.stale')}</Badge>}
+          </span>
+        )}
+        {canEdit && (
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {!confirmed && (
+              <WithReason reason={draftReason}>
+                <Button disabled={busy || !!draftReason} onClick={() => (hasText ? setAsking('draft') : startDraft())}>
+                  {draft.isPending ? <Spinner /> : <Sparkles size={14} aria-hidden />}
+                  {draft.isPending ? t('draft.running') : t('draft.button')}
+                </Button>
+              </WithReason>
+            )}
+            {confirmed && (!view.case || view.case.stale) && (
+              <WithReason reason={saveReason}>
+                <Button disabled={busy || !!saveReason} onClick={() => void runStep(saveCase)}>
+                  {saveCase.isPending ? <Spinner /> : <BookOpen size={14} aria-hidden />}
+                  {view.case ? t('case.update') : t('case.save')}
+                </Button>
+              </WithReason>
+            )}
+            {!confirmed && (
+              <WithReason reason={confirmReason}>
+                <Button variant={primary === 'confirm' ? 'primary' : 'secondary'} disabled={busy || !!confirmReason} onClick={() => (form.ai_fields.length > 0 ? setAsking('confirm') : void runStep(confirm))}>
+                  {confirm.isPending && <Spinner />}{t('confirm.button')}
+                </Button>
+              </WithReason>
+            )}
+            {dirty && (
+              <WithReason reason={saveReason}>
+                <Button
+                  variant="primary" className="ui-reveal" disabled={busy || !!saveReason}
+                  onClick={() => { reset(); save.mutate({ id: postmortem.id, body: toEditable(form) }, { onSuccess: adopt }); }}
+                >
+                  {save.isPending && <Spinner />}{t('save')}
+                </Button>
+              </WithReason>
+            )}
+          </div>
+        )}
+        {failed && <p role="alert" className="ui-reveal m-0 basis-full text-[13px] text-bad">{failed.message}</p>}
+      </div>
+
+      <div className="flex flex-wrap items-start gap-4">
+        <div inert={draft.isPending} className={`min-w-0 flex-[999_1_560px] motion-base transition-opacity ${draft.isPending ? 'opacity-60' : ''}`}>
+          <Panel>
+            {textField('summary', t('fields.summary'), 2000)}
+            <Section title={t('fields.timeline')}>
+              <TimelineEditor
+                items={form.timeline} editable={canEdit} timezone={timezone} fresh={fresh} newKey={newKey}
+                onChange={update => setForm(current => ({ ...current, timeline: update(current.timeline) }))}
+              />
+            </Section>
+            {textField('root_cause', t('fields.rootCause'), 4000, canImport && (
+              <Button
+                variant="ghost" size="sm" className="ml-auto" disabled={busy}
+                onClick={() => (form.root_cause.trim() ? setAsking('import') : importConclusion())}
+              >
+                <Sparkles size={13} aria-hidden />{t('import.button')}
+              </Button>
+            ))}
+            <Section title={t('fields.actionItems')}>
+              <ActionItemsEditor
+                items={form.action_items} editable={canEdit} fresh={fresh} newKey={newKey}
+                onChange={update => setForm(current => ({ ...current, action_items: update(current.action_items) }))}
+              />
+            </Section>
+            {textField('lessons', t('fields.lessons'), 4000)}
+          </Panel>
+        </div>
+
+        <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-4">
+          <Panel title={t('fields.impact')}>
+            <div className="flex flex-col gap-3 px-4 py-3">
+              {canEdit ? (
+                <TagInput
+                  aria-label={t('impact.services')} placeholder={t('impact.addService')} value={form.services} max={30} mono
+                  accept={word => word.length <= 100} onChange={services => setForm(current => ({ ...current, services }))}
+                />
+              ) : form.services.length > 0 ? (
+                <div className="flex flex-wrap gap-1">{form.services.map(name => <span key={name} className="rounded-md bg-panel-2 px-2 font-mono text-xs leading-6">{name}</span>)}</div>
+              ) : (
+                <p className="m-0 text-[13px] text-dim">{t('impact.noServices')}</p>
+              )}
+              <ImpactFacts impact={view.impact} timezone={timezone} />
+            </div>
+          </Panel>
+          <Panel title={t('fields.disposal')}>
+            <div className="px-4 py-2.5"><Disposal disposal={view.disposal} timezone={timezone} /></div>
+          </Panel>
+        </div>
+      </div>
+
+      <ConfirmDialog
+        open={asking === 'draft'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
+        title={t('draft.overwriteTitle')} confirm={t('draft.overwrite')} onConfirm={startDraft}
+      >
+        {t('draft.overwriteText')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={asking === 'import'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
+        title={t('import.replaceTitle')} confirm={t('import.replace')} onConfirm={importConclusion}
+      >
+        {t('import.replaceText')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={asking === 'confirm'} onOpenChange={open => { if (!open) setAsking(null); }} tone="primary"
+        title={t('confirm.aiTitle')} confirm={t('confirm.button')} onConfirm={() => { setAsking(null); void runStep(confirm); }}
+      >
+        {t('confirm.aiText')}
+      </ConfirmDialog>
+      <ConfirmDialog
+        open={leaving !== null} onOpenChange={open => { if (!open) setLeaving(null); }} title={t('discard.title')} confirm={t('discard.confirm')}
+        onConfirm={() => { const to = leaving; setLeaving(null); setForm(toForm(postmortem)); if (to) navigate(to); }}
+      >
+        {t('discard.text')}
+      </ConfirmDialog>
+    </div>
+  );
+}
+
+/** The incident's postmortem: started from here once the incident is over, then written, confirmed and kept as a case. */
+export function PostmortemPanel({ incidentId }: { incidentId: number }) {
+  const { t } = useTranslation('postmortem');
+  const role = useMe().data?.role;
+  const canEdit = role === 'admin' || role === 'operator';
+  const view = usePostmortemView(incidentId);
+  const create = useCreatePostmortem(incidentId);
+
+  if (view.isPending) {
+    return (
+      <div role="status" aria-label={t('loading')} className="flex flex-wrap items-start gap-4">
+        <div className="flex min-w-0 flex-[999_1_560px] flex-col gap-3 rounded-[10px] border border-line bg-panel px-5 py-4">
+          <div className="ui-skeleton h-4 w-24 rounded" />
+          <div className="ui-skeleton h-16 rounded-lg" />
+          <div className="ui-skeleton h-4 w-24 rounded" />
+          <div className="ui-skeleton h-24 rounded-lg" />
+        </div>
+        <div className="ui-skeleton h-40 min-w-0 flex-[1_1_300px] rounded-[10px]" />
+      </div>
+    );
+  }
+  if (view.isError) {
+    return <Panel><EmptyState tone="bad" title={t('failed')} action={<Button onClick={() => void view.refetch()}>{t('retry')}</Button>}>{view.error.message}</EmptyState></Panel>;
+  }
+  if (!view.data.postmortem) {
+    return (
+      <Panel className="page-enter">
+        <EmptyState
+          title={view.data.eligible ? t('empty.title') : t('empty.notOver')}
+          action={view.data.eligible && canEdit ? (
+            <Button variant="primary" disabled={create.isPending} onClick={() => create.mutate()}>{create.isPending && <Spinner />}{t('empty.start')}</Button>
+          ) : undefined}
+        >
+          {create.isError ? <span role="alert" className="text-bad">{create.error.message}</span> : undefined}
+        </EmptyState>
+      </Panel>
+    );
+  }
+  return <div className="page-enter"><PostmortemEditor key={view.data.postmortem.id} view={view.data} incidentId={incidentId} /></div>;
+}

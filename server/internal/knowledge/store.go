@@ -34,20 +34,23 @@ type Document struct {
 	ImportedAt  time.Time `json:"imported_at"`
 	ImportedBy  string    `json:"imported_by"`
 	NeedsReview bool      `json:"needs_review"`
+	// IncidentID is the incident a case was written from; nil for every other document.
+	IncidentID *int64 `json:"incident_id"`
 }
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
-	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by`
+	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
-		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy}
+		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID}
 }
 
 // newDocument is a parsed upload ready to be stored.
 type newDocument struct {
 	title, docType, format, source, owner, path, body, sha256, importedBy string
 	original                                                              []byte
+	incidentID                                                            *int64
 	updatedAt                                                             time.Time
 	chunks                                                                []chunk
 }
@@ -65,15 +68,16 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	var replaced bool
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
-		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format, source = EXCLUDED.source,
 			owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
-			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by
+			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
+			incident_id = EXCLUDED.incident_id
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
-		doc.sha256, doc.updatedAt, doc.importedBy,
+		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID,
 	).Scan(&id, &replaced)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)

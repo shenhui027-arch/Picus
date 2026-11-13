@@ -1,0 +1,100 @@
+{
+  "tabs": {
+    "overview": "概况",
+    "postmortem": "复盘"
+  },
+  "status": {
+    "draft": "草稿",
+    "confirmed": "已确认"
+  },
+  "mark": {
+    "draft": "复盘草稿",
+    "confirmed": "已复盘"
+  },
+  "loading": "正在载入复盘",
+  "failed": "复盘读取失败",
+  "retry": "重试",
+  "empty": {
+    "title": "这个事件还没有复盘",
+    "notOver": "事件恢复或关闭后才能复盘",
+    "start": "开始复盘"
+  },
+  "someone": "某位用户",
+  "confirmedBy": "<name>{{name}}</name> 于 {{when}} 确认",
+  "updatedBy": "{{name}} 更新于 {{when}}",
+  "unsaved": "未保存",
+  "save": "保存",
+  "aiMark": "来自 AI · 待确认",
+  "fields": {
+    "summary": "摘要",
+    "impact": "影响",
+    "timeline": "时间线",
+    "rootCause": "根因",
+    "disposal": "处置",
+    "actionItems": "后续改进",
+    "lessons": "经验"
+  },
+  "impact": {
+    "services": "受影响的服务",
+    "addService": "添加受影响的服务",
+    "noServices": "没有记录受影响的服务",
+    "started": "开始",
+    "ended": "结束",
+    "duration": "持续"
+  },
+  "timeline": {
+    "empty": "时间线没有记录",
+    "textOf": "{{time}} 的记录",
+    "remove": "删除这条记录",
+    "newTime": "新记录的时间",
+    "newText": "补充一条记录",
+    "add": "添加"
+  },
+  "items": {
+    "empty": "没有后续改进",
+    "text": "改进事项",
+    "owner": "负责人",
+    "markDone": "标记为完成",
+    "reopen": "标记为未完成",
+    "remove": "删除这项改进",
+    "add": "添加改进"
+  },
+  "disposal": {
+    "empty": "这次事件没有审批单或工作流运行",
+    "run": "运行 #{{id}}"
+  },
+  "import": {
+    "button": "带入调查结论",
+    "replaceTitle": "用调查结论替换根因？",
+    "replaceText": "现在填写的根因会被调查报告的结论替换。",
+    "replace": "替换"
+  },
+  "draft": {
+    "button": "AI 起草",
+    "running": "正在起草",
+    "overwriteTitle": "让 AI 重新起草？",
+    "overwriteText": "摘要、根因和经验里现有的内容会被 AI 起草的内容覆盖。",
+    "overwrite": "覆盖并起草"
+  },
+  "confirm": {
+    "button": "确认复盘",
+    "aiTitle": "确认 AI 起草的内容？",
+    "aiText": "标着「来自 AI · 待确认」的内容会随复盘一起作为你确认的结论。"
+  },
+  "case": {
+    "save": "存为案例",
+    "update": "更新案例",
+    "link": "知识库案例",
+    "stale": "复盘已改动，案例未更新"
+  },
+  "reason": {
+    "rootCause": "先填写根因",
+    "blankLine": "时间线里有空白的记录",
+    "noModel": "没有配置可用的模型，无法起草"
+  },
+  "discard": {
+    "title": "放弃未保存的改动？",
+    "text": "离开后这次的改动不会保留。",
+    "confirm": "放弃改动"
+  }
+}

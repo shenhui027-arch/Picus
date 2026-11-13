@@ -33,6 +33,7 @@
   "list": {
     "title": "知识库",
     "toSearch": "去文档检索",
+    "incident": "事件 #{{id}}",
     "stats": {
       "documents": "文档",
       "addedThisWeek": "本周新增 {{count, number}}",
@@ -78,7 +79,8 @@
     "openFull": "打开全文",
     "delete": "删除",
     "owner": "维护人 {{owner}}",
-    "importedBy": "由 {{user}} 于 {{time}} 导入"
+    "importedBy": "由 {{user}} 于 {{time}} 导入",
+    "fromIncident": "事件 #{{id}} 的复盘"
   },
   "updatedOn": "{{date}}更新",
   "retry": "重试",

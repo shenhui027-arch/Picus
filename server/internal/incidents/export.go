@@ -80,3 +80,8 @@ func ConflictCode(err error) (string, bool) {
 	}
 	return "", false
 }
+
+// Timeline returns the incident's history, newest first.
+func (s *Service) Timeline(ctx context.Context, id int64) ([]TimelineEntry, error) {
+	return listTimeline(ctx, s.pool, id)
+}

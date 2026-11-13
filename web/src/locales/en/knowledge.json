@@ -33,6 +33,7 @@
   "list": {
     "title": "Knowledge base",
     "toSearch": "Go to doc search",
+    "incident": "Incident #{{id}}",
     "stats": {
       "documents": "Documents",
       "addedThisWeek": "{{count, number}} added this week",
@@ -78,7 +79,8 @@
     "openFull": "Open full text",
     "delete": "Delete",
     "owner": "Owner {{owner}}",
-    "importedBy": "Imported by {{user}} on {{time}}"
+    "importedBy": "Imported by {{user}} on {{time}}",
+    "fromIncident": "Postmortem of incident #{{id}}"
   },
   "updatedOn": "Updated {{date}}",
   "retry": "Retry",

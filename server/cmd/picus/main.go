@@ -32,6 +32,7 @@ import (
 	"picus/internal/llm"
 	"picus/internal/mcp"
 	"picus/internal/notify"
+	"picus/internal/postmortem"
 	"picus/internal/secrets"
 	"picus/internal/skills"
 	"picus/internal/store"
@@ -165,6 +166,8 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		workflowsModule.Stop(stopCtx)
 	}()
+	postmortemModule := postmortem.New(pool, postmortem.Deps{Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule, Workflows: workflowsModule,
+		Topology: topologyModule, Knowledge: knowledgeModule, Models: llmService, Location: siteZone}, log)
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -220,6 +223,7 @@ func run(log *slog.Logger) error {
 		kubeModule,
 		imbotModule,
 		terminalModule,
+		postmortemModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running
