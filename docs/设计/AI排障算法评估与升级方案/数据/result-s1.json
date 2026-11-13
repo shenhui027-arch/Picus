@@ -1,0 +1,215 @@
+{
+ "truth": {
+  "scenario": "s1",
+  "kind": "错误率升高",
+  "start": 1794560580,
+  "fault_at": 1794561000,
+  "end": 1794561180,
+  "root_service": "order-api",
+  "root_pattern": "连接池已满",
+  "alert_service": "checkout-web",
+  "note": "演示负载：order-api 数据库连接池耗尽，checkout-web 的 502 是表现。基线取故障前 7 分钟（更早有上一轮故障）"
+ },
+ "current": {
+  "calls": [
+   {
+    "label": "告警服务的错误日志（默认 50 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"checkout-web\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 50,
+    "matching_in_window": 482,
+    "returned": 50,
+    "seen_after_cut": 50,
+    "raw_bytes": 8576,
+    "model_bytes": 8670,
+    "cut": false,
+    "tokens": 2890,
+    "templates": 4,
+    "dup_share": 0.92,
+    "root_cause_seen": false
+   },
+   {
+    "label": "告警服务的错误与警告（加到 200 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"checkout-web\"} | detected_level=~\"error|warn|fatal|critical\"",
+    "limit": 200,
+    "matching_in_window": 484,
+    "returned": 200,
+    "seen_after_cut": 97,
+    "raw_bytes": 33392,
+    "model_bytes": 16709,
+    "cut": true,
+    "tokens": 5569,
+    "templates": 5,
+    "dup_share": 0.948,
+    "root_cause_seen": false
+   },
+   {
+    "label": "告警服务的全部日志（100 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"checkout-web\"}",
+    "limit": 100,
+    "matching_in_window": 3221,
+    "returned": 100,
+    "seen_after_cut": 100,
+    "raw_bytes": 15500,
+    "model_bytes": 15594,
+    "cut": false,
+    "tokens": 5198,
+    "templates": 6,
+    "dup_share": 0.94,
+    "root_cause_seen": false
+   },
+   {
+    "label": "依赖 order-api 的错误日志（100 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"order-api\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 482,
+    "returned": 100,
+    "seen_after_cut": 100,
+    "raw_bytes": 16202,
+    "model_bytes": 16296,
+    "cut": false,
+    "tokens": 5432,
+    "templates": 5,
+    "dup_share": 0.95,
+    "root_cause_seen": true
+   },
+   {
+    "label": "依赖 cart-api 的错误日志（100 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"cart-api\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 0,
+    "returned": 0,
+    "seen_after_cut": 0,
+    "raw_bytes": 271,
+    "model_bytes": 365,
+    "cut": false,
+    "tokens": 121,
+    "templates": 0,
+    "dup_share": null,
+    "root_cause_seen": false
+   },
+   {
+    "label": "依赖 payment-api 的错误日志（100 行）",
+    "query": "{deployment_environment=\"demo\",service_name=\"payment-api\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 24,
+    "returned": 24,
+    "seen_after_cut": 24,
+    "raw_bytes": 4148,
+    "model_bytes": 4242,
+    "cut": false,
+    "tokens": 1414,
+    "templates": 2,
+    "dup_share": 0.917,
+    "root_cause_seen": false
+   }
+  ],
+  "log_calls": 6,
+  "lines_seen": 371,
+  "model_bytes": 61876,
+  "tokens": 20624,
+  "templates": 13,
+  "dup_share": 0.965,
+  "scope_lines_in_window": 12996,
+  "coverage": 0.02855,
+  "root_cause_seen": true,
+  "root_cause_first_call": 4
+ },
+ "prototype": {
+  "calls": 2,
+  "loki_queries": 16,
+  "lines_scanned": 2068,
+  "elapsed_s": 0.51,
+  "templates_total": 26,
+  "overview_bytes": 3660,
+  "drilldown_bytes": 386,
+  "tokens": 1348,
+  "root_cause_rank": 2,
+  "root_cause_kind": "new",
+  "top": [
+   {
+    "rank": 1,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "checkout-web",
+    "fault": 223,
+    "base": 0,
+    "template": "上游 order-api 返回 <N>: 数据库连接池耗尽"
+   },
+   {
+    "rank": 2,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "order-api",
+    "fault": 223,
+    "base": 0,
+    "template": "连接池已满，等待 <N> 秒后超时"
+   },
+   {
+    "rank": 3,
+    "kind": "surge",
+    "ratio": 31.6,
+    "level": "error",
+    "service": "checkout-web",
+    "fault": 142,
+    "base": 4,
+    "template": "POST /checkout <N> <N>"
+   },
+   {
+    "rank": 4,
+    "kind": "surge",
+    "ratio": 31.6,
+    "level": "error",
+    "service": "order-api",
+    "fault": 142,
+    "base": 4,
+    "template": "POST /api/orders <N> <N>"
+   },
+   {
+    "rank": 5,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "order-api",
+    "fault": 96,
+    "base": 0,
+    "template": "GET <*> <N> <N>"
+   },
+   {
+    "rank": 6,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "checkout-web",
+    "fault": 94,
+    "base": 0,
+    "template": "GET /checkout <N> <N>"
+   },
+   {
+    "rank": 7,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "checkout-web",
+    "fault": 7,
+    "base": 0,
+    "template": "上游 order-api 返回 <N>: Lock wait timeout exceeded; try restarting transaction"
+   },
+   {
+    "rank": 8,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "order-api",
+    "fault": 7,
+    "base": 0,
+    "template": "查询订单失败: Lock wait timeout exceeded; try restarting transaction"
+   }
+  ]
+ },
+ "reduction": {
+  "tokens": 0.935,
+  "calls": "6 -> 2"
+ }
+}

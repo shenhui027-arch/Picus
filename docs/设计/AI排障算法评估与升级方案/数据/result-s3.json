@@ -1,0 +1,218 @@
+{
+ "truth": {
+  "scenario": "s3",
+  "start": 1794559284.1640975,
+  "fault_at": 1794560484.1640975,
+  "end": 1794561084.1640975,
+  "rate_per_min": 2000,
+  "root_service": "user-svc",
+  "root_pattern": "connection refused",
+  "kind": "依赖故障",
+  "alert_service": "gateway",
+  "note": "user-svc 连不上 redis，order-svc 与 gateway 的错误是扩散",
+  "lines": 62500,
+  "bytes": 13403563
+ },
+ "current": {
+  "calls": [
+   {
+    "label": "告警服务的错误日志（默认 50 行）",
+    "query": "{scenario=\"s3\",service_name=\"gateway\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 50,
+    "matching_in_window": 1200,
+    "returned": 50,
+    "seen_after_cut": 50,
+    "raw_bytes": 13020,
+    "model_bytes": 13114,
+    "cut": false,
+    "tokens": 4371,
+    "templates": 1,
+    "dup_share": 0.98,
+    "root_cause_seen": false
+   },
+   {
+    "label": "告警服务的错误与警告（加到 200 行）",
+    "query": "{scenario=\"s3\",service_name=\"gateway\"} | detected_level=~\"error|warn|fatal|critical\"",
+    "limit": 200,
+    "matching_in_window": 1200,
+    "returned": 200,
+    "seen_after_cut": 63,
+    "raw_bytes": 51277,
+    "model_bytes": 16709,
+    "cut": true,
+    "tokens": 5569,
+    "templates": 1,
+    "dup_share": 0.984,
+    "root_cause_seen": false
+   },
+   {
+    "label": "告警服务的全部日志（100 行）",
+    "query": "{scenario=\"s3\",service_name=\"gateway\"}",
+    "limit": 100,
+    "matching_in_window": 22249,
+    "returned": 100,
+    "seen_after_cut": 66,
+    "raw_bytes": 24918,
+    "model_bytes": 16709,
+    "cut": true,
+    "tokens": 5569,
+    "templates": 2,
+    "dup_share": 0.97,
+    "root_cause_seen": false
+   },
+   {
+    "label": "依赖 order-svc 的错误日志（100 行）",
+    "query": "{scenario=\"s3\",service_name=\"order-svc\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 580,
+    "returned": 100,
+    "seen_after_cut": 67,
+    "raw_bytes": 24263,
+    "model_bytes": 16709,
+    "cut": true,
+    "tokens": 5569,
+    "templates": 2,
+    "dup_share": 0.97,
+    "root_cause_seen": false
+   },
+   {
+    "label": "依赖 user-svc 的错误日志（100 行）",
+    "query": "{scenario=\"s3\",service_name=\"user-svc\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 800,
+    "returned": 100,
+    "seen_after_cut": 44,
+    "raw_bytes": 36933,
+    "model_bytes": 16709,
+    "cut": true,
+    "tokens": 5569,
+    "templates": 1,
+    "dup_share": 0.977,
+    "root_cause_seen": true
+   },
+   {
+    "label": "依赖 pay-svc 的错误日志（100 行）",
+    "query": "{scenario=\"s3\",service_name=\"pay-svc\"} | detected_level=~\"error|fatal|critical\"",
+    "limit": 100,
+    "matching_in_window": 39,
+    "returned": 39,
+    "seen_after_cut": 39,
+    "raw_bytes": 11028,
+    "model_bytes": 11122,
+    "cut": false,
+    "tokens": 3707,
+    "templates": 1,
+    "dup_share": 0.974,
+    "root_cause_seen": false
+   }
+  ],
+  "log_calls": 6,
+  "lines_seen": 329,
+  "model_bytes": 91072,
+  "tokens": 30354,
+  "templates": 6,
+  "dup_share": 0.982,
+  "scope_lines_in_window": 62500,
+  "coverage": 0.00526,
+  "root_cause_seen": true,
+  "root_cause_first_call": 5
+ },
+ "prototype": {
+  "calls": 2,
+  "loki_queries": 36,
+  "lines_scanned": 7774,
+  "elapsed_s": 0.78,
+  "templates_total": 20,
+  "overview_bytes": 6123,
+  "drilldown_bytes": 1841,
+  "tokens": 2654,
+  "root_cause_rank": 2,
+  "root_cause_kind": "new",
+  "top": [
+   {
+    "rank": 1,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "gateway",
+    "fault": 1200,
+    "base": 0,
+    "template": "<IP> - - [<TS>] \"GET /api/users/<N>/profile HTTP/<N>\" <N> <N> \"-\" \"okhttp/<N>.3\" rt=<N> uct=<N> urt=<N> upstream=<IP>"
+   },
+   {
+    "rank": 2,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "user-svc",
+    "fault": 800,
+    "base": 0,
+    "template": "redis command failed error=dial tcp <IP>: connect: connection refused {cmd,error,logger,trace_id,uid}"
+   },
+   {
+    "rank": 3,
+    "kind": "new",
+    "ratio": null,
+    "level": "error",
+    "service": "order-svc",
+    "fault": 500,
+    "base": 0,
+    "template": "<TS> ERROR [http-nio-<N>-exec-<N>] c.e.order.client.UserClient - 调用 user-svc 失败 userId=<N> status=<N> body=service unavailable"
+   },
+   {
+    "rank": 4,
+    "kind": "steady",
+    "ratio": 0.8,
+    "level": "error",
+    "service": "order-svc",
+    "fault": 29,
+    "base": 51,
+    "template": "<TS> ERROR [http-nio-<N>-exec-<N>] c.e.order.dao.OrderDao - Deadlock found when trying to get lock; try restarting transaction orderId=<N>"
+   },
+   {
+    "rank": 5,
+    "kind": "steady",
+    "ratio": 1.0,
+    "level": "error",
+    "service": "pay-svc",
+    "fault": 16,
+    "base": 23,
+    "template": "ts=<TS> level=error caller=notify.go:<N> msg=\"callback failed\" order=<N> err=\"merchant endpoint returned <N>\" attempts=<N> trace_id=<HEX>"
+   },
+   {
+    "rank": 6,
+    "kind": "steady",
+    "ratio": 1.0,
+    "level": "warn",
+    "service": "order-svc",
+    "fault": 145,
+    "base": 207,
+    "template": "<TS> WARN [http-nio-<N>-exec-<N>] c.e.order.OrderService - 库存不足，下单被拒绝 sku=SKU-<N> userId=<N>"
+   },
+   {
+    "rank": 7,
+    "kind": "steady",
+    "ratio": 1.1,
+    "level": "warn",
+    "service": "pay-svc",
+    "fault": 74,
+    "base": 103,
+    "template": "ts=<TS> level=warn caller=charge.go:<N> msg=\"charge declined\" order=<N> reason=insufficient_funds trace_id=<HEX>"
+   },
+   {
+    "rank": 8,
+    "kind": "steady",
+    "ratio": 0.9,
+    "level": "warn",
+    "service": "user-svc",
+    "fault": 48,
+    "base": 78,
+    "template": "user not found {logger,trace_id,uid}"
+   }
+  ]
+ },
+ "reduction": {
+  "tokens": 0.913,
+  "calls": "6 -> 2"
+ }
+}
