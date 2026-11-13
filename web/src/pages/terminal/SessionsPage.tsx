@@ -41,8 +41,8 @@ function SessionLine({ session, onTerminate }: { session: TerminalSession; onTer
   const end = session.ended_at ? Date.parse(session.ended_at) : now;
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5">
-      <span className="w-[4.5rem] shrink-0 tabular-nums text-muted">{formatClock(session.started_at, timezone)}</span>
-      <span className="w-20 shrink-0 tabular-nums text-muted">{formatDuration(end - Date.parse(session.started_at))}</span>
+      <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">{formatClock(session.started_at, timezone)}</span>
+      <span className="min-w-[6.5rem] shrink-0 whitespace-nowrap tabular-nums text-muted">{formatDuration(end - Date.parse(session.started_at))}</span>
       <span className="min-w-0 flex-1">
         {active ? (
           <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><LiveDot />{t('status.active')}</span>
@@ -71,19 +71,19 @@ function Detail({ id, onTerminate }: { id: number; onTerminate: (session: Termin
   }
   const { sessions, transfers } = detail.data;
   return (
-    <div className="ui-reveal grid gap-x-8 gap-y-4 px-4 py-3 lg:grid-cols-2">
+    <div className="ui-reveal @container"><div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 px-4 py-3 @[1000px]:grid-cols-2">
       <section className="flex min-w-0 flex-col gap-1">
-        <h3 className="m-0 text-xs font-medium text-muted">{t('detail.terminals')}</h3>
-        {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('detail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
+        <h3 className="m-0 text-xs font-medium text-muted">{t('windowDetail.terminals')}</h3>
+        {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
       </section>
       <section className="flex min-w-0 flex-col gap-1">
         <h3 className="m-0 flex items-baseline gap-2 text-xs font-medium text-muted">
-          {t('detail.transfers')}
+          {t('windowDetail.transfers')}
           {detail.data.max_transfers ? <span className="font-normal tabular-nums text-dim">{t('list.used', { used: detail.data.transfers_used, max: detail.data.max_transfers })}</span> : null}
         </h3>
-        {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('detail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
+        {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('windowDetail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
       </section>
-    </div>
+    </div></div>
   );
 }
 
@@ -119,7 +119,8 @@ function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; n
         {active && <Remaining window={window} now={now} />}
       </Td>
       <Td className="whitespace-nowrap text-xs text-muted">
-        {t('list.counts', { terminals: window.session_count, live: window.active_sessions, transfers: window.transfer_count })}
+        <span className="block">{t('list.terminalsCount', { count: window.session_count, live: window.active_sessions })}</span>
+        <span className="block">{t('list.transfersCount', { count: window.transfer_count })}</span>
         {window.max_transfers ? <span className="block text-dim">{t('list.used', { used: window.transfers_used, max: window.max_transfers })}</span> : null}
       </Td>
       <Td className="whitespace-nowrap">

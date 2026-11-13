@@ -20,7 +20,10 @@
     "scope": "File transfer",
     "time": "Time",
     "countsHead": "Terminals / transfers",
-    "counts": "{{terminals}} terminals ({{live}} live) · {{transfers}} transfers",
+    "terminalsCount_one": "{{count}} terminal ({{live}} live)",
+    "terminalsCount_other": "{{count}} terminals ({{live}} live)",
+    "transfersCount_one": "{{count}} transfer",
+    "transfersCount_other": "{{count}} transfers",
     "left": "{{time}} left",
     "used": "Transfers {{used}} / {{max}} used",
     "startedAt": "Started",
@@ -34,7 +37,7 @@
     "replay": "Replay",
     "terminate": "End session"
   },
-  "detail": {
+  "windowDetail": {
     "terminals": "Terminals",
     "noTerminals": "No terminal opened yet",
     "transfers": "File transfers",

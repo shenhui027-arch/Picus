@@ -20,7 +20,8 @@
     "scope": "檔案傳輸",
     "time": "時間",
     "countsHead": "終端 / 傳輸",
-    "counts": "{{terminals}} 個終端（{{live}} 線上）· {{transfers}} 次傳輸",
+    "terminalsCount_other": "{{count}} 個終端（{{live}} 線上）",
+    "transfersCount_other": "{{count}} 次傳輸",
     "left": "還剩 {{time}}",
     "used": "傳輸 已用 {{used}} / {{max}}",
     "startedAt": "開始時間",
@@ -34,9 +35,11 @@
     "replay": "回放",
     "terminate": "強制結束"
   },
-  "detail": {
-    "exit": "退出碼 {{code}}",
-    "terminatedBy": "由 {{name}} 結束"
+  "windowDetail": {
+    "terminals": "終端",
+    "noTerminals": "還沒有開啟過終端",
+    "transfers": "檔案傳輸",
+    "noTransfers": "沒有檔案傳輸"
   },
   "empty": {
     "all": "還沒有終端時間窗",
@@ -164,6 +167,10 @@
     "scope_changed": "這台機器的終端設定在申請之後變了，沒有開啟，也沒有消耗這次審批。",
     "too_many_sessions": "這台機器上的終端會話已達上限，沒有消耗這次審批。",
     "spawn_failed": "shell 沒能啟動，沒有消耗這次審批。"
+  },
+  "detail": {
+    "exit": "退出碼 {{code}}",
+    "terminatedBy": "由 {{name}} 結束"
   },
   "refused": {
     "terminal_disabled": "這台機器沒有開放終端",

@@ -145,7 +145,7 @@ export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; t
         </span>
       )}
       <Badge tone={resultTones[transfer.result] ?? 'bad'}>{t(`result.${transfer.result}`, { defaultValue: transfer.result })}</Badge>
-      {time && <span className="w-12 shrink-0 text-right tabular-nums text-dim">{time}</span>}
+      {time && <span className="shrink-0 whitespace-nowrap text-right tabular-nums text-dim">{time}</span>}
     </div>
   );
 }

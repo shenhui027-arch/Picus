@@ -35,7 +35,7 @@ export interface PaneHooks {
   /** The line written into the scrollback when a new shell starts in a pane that had one. */
   separator(): string;
   /** A shell ended, or an attempt was refused, for this reason. */
-  onEnded(reason: string): void;
+  onEnded(reason: string, detail: string): void;
   /** Whether Enter on an ended pane may start a new shell. */
   mayReconnect(reason: string): boolean;
 }
@@ -250,7 +250,7 @@ export class TerminalPane {
     if (this.disposed || this.state.phase === 'ended') return;
     this.term.options.cursorBlink = false;
     this.set({ phase: 'ended', ending: { reason, detail } });
-    this.hooks.onEnded(reason);
+    this.hooks.onEnded(reason, detail);
   }
 
   /** A new shell in this pane after the last one ended (not a reattach: the old shell is gone). */

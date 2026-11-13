@@ -20,7 +20,8 @@
     "scope": "文件传输",
     "time": "时间",
     "countsHead": "终端 / 传输",
-    "counts": "{{terminals}} 个终端（{{live}} 在线）· {{transfers}} 次传输",
+    "terminalsCount_other": "{{count}} 个终端（{{live}} 在线）",
+    "transfersCount_other": "{{count}} 次传输",
     "left": "还剩 {{time}}",
     "used": "传输 已用 {{used}} / {{max}}",
     "startedAt": "开始时间",
@@ -34,7 +35,7 @@
     "replay": "回放",
     "terminate": "强制结束"
   },
-  "detail": {
+  "windowDetail": {
     "terminals": "终端",
     "noTerminals": "还没有打开过终端",
     "transfers": "文件传输",

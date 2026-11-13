@@ -69,7 +69,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const [, bump] = useReducer((count: number) => count + 1, 0);
   const [expired, setExpired] = useState(() => Date.parse(win.expires_at) <= Date.now());
   // A shell was ended because the window is over (voided, expired on the Edge): the reason, before the window detail says so.
-  const [gone, setGone] = useState<string | null>(null);
+  const [gone, setGone] = useState<{ reason: string; detail: string } | null>(null);
   const [finding, setFinding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
@@ -93,7 +93,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const scheme = schemeById(settings.scheme);
 
   // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
-  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string) => {}, mayReconnect: (_reason: string): boolean => false });
+  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string, _detail: string) => {}, mayReconnect: (_reason: string): boolean => false });
   const hooks = useMemo<PaneHooks>(() => ({
     windowId: win.id,
     onCommand: command => live.current.run(command),
@@ -101,7 +101,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onFocus: pane => live.current.onFocus(pane),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
-    onEnded: reason => live.current.onEnded(reason),
+    onEnded: (reason, detail) => live.current.onEnded(reason, detail),
     mayReconnect: reason => live.current.mayReconnect(reason),
   }), [win.id, t]);
 
@@ -188,7 +188,9 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   useEffect(() => {
     if (!over) return;
     const ended = win.status !== 'active';
-    registry.current.forEach(item => item.endLocally(ended ? 'window_ended' : gone ?? 'window_expired', ended ? win.end_reason : ''));
+    // Every pane ends with the same title and reason line as the one the server told first.
+    const reason = gone ?? (ended ? { reason: 'window_ended', detail: win.end_reason } : { reason: 'window_expired', detail: '' });
+    registry.current.forEach(item => item.endLocally(reason.reason, reason.detail));
     setFinding(false);
     if (!ended) void client.invalidateQueries({ queryKey: windowKey(win.id) });
   }, [over, gone, win.status, win.end_reason, win.id, client]);
@@ -380,8 +382,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
       if (window) client.setQueryData<WindowDetail>(windowKey(win.id), current => (current ? { ...current, ...window } : current));
       void client.invalidateQueries({ queryKey: windowKey(win.id) });
     },
-    onEnded: reason => {
-      if (windowGoneReasons.has(reason)) setGone(current => current ?? reason);
+    onEnded: (reason, detail) => {
+      if (windowGoneReasons.has(reason)) setGone(current => current ?? { reason, detail });
       void client.invalidateQueries({ queryKey: windowKey(win.id) });
     },
     mayReconnect: reason => !over && !windowOverReasons.has(reason),

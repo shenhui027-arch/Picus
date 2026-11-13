@@ -68,11 +68,11 @@ export function SettingsPanel({ settings, update, reset }: { settings: TerminalS
                 className={cx('motion-fast relative flex h-11 flex-col justify-between rounded-md border p-1.5 text-left transition-[border-color,transform] active:scale-[0.97]', on ? 'border-accent-fg' : 'border-line-strong hover:border-dim')}
                 style={{ background: scheme.theme.background, color: scheme.theme.foreground }}
               >
-                <span className="truncate font-mono text-[10px] leading-3">{t(`schemes.${scheme.id}`)}</span>
+                <span className="min-w-0 truncate text-[10px] font-medium leading-3">{t(`schemes.${scheme.id}`)}</span>
                 <span aria-hidden className="flex gap-0.5">
                   {colors.map((color, index) => <span key={index} className="size-1.5 rounded-full" style={{ background: color }} />)}
                 </span>
-                {on && <Check size={11} aria-hidden className="absolute right-1 top-1" />}
+                {on && <Check size={11} aria-hidden className="absolute bottom-1 right-1" />}
               </button>
             );
           })}
