@@ -1,0 +1,105 @@
+package agenttools
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+)
+
+const (
+	kubeClustersAPI = "GET /api/v1/kube/clusters"
+	kubePodsAPI     = "GET /api/v1/kube/clusters/{id}/pods"
+	kubeLogsAPI     = "GET /api/v1/kube/clusters/{id}/pods/{namespace}/{name}/logs"
+)
+
+const oneCluster = `{"items":[{"id":3,"name":"Prod","mode":"direct","status":"ok","version":"v1.33.1","checked_at":null}],"total":1}`
+
+func TestKubeSingleClusterIsResolvedAndListPodsPassesParameters(t *testing.T) {
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		kubePodsAPI: ok(`{"items":[
+			{"namespace":"shop","name":"cart-1","status":"CrashLoopBackOff","health":"error","ready":0,"total":1,"restarts":7,"node":"n1",
+			 "owner":{"kind":"Deployment","name":"cart"},
+			 "containers":[{"name":"app","ready":false,"restarts":7,"state":"waiting","reason":"CrashLoopBackOff",
+			   "last_termination":{"reason":"OOMKilled","exit_code":137}}]},
+			{"namespace":"shop","name":"web-1","status":"Running","health":"ok","ready":1,"total":1,"restarts":0,"node":"n1",
+			 "containers":[{"name":"web","ready":true,"restarts":0,"state":"running"}]}],
+			"total":2,"truncated":false}`),
+	})
+	res, out := mustRun(t, f, "query_kube", `{"action":"list","resource":"pods","namespace":"shop","health":"unhealthy","node":"n1","q":"cart","limit":10}`)
+
+	calls := f.all()
+	if len(calls) != 2 || calls[0].path != "/api/v1/kube/clusters" {
+		t.Fatalf("calls = %+v", calls)
+	}
+	pods := calls[1]
+	if pods.path != "/api/v1/kube/clusters/3/pods" {
+		t.Errorf("path = %s", pods.path)
+	}
+	for key, want := range map[string]string{"namespace": "shop", "health": "unhealthy", "node": "n1", "q": "cart", "limit": "10"} {
+		if got := pods.query.Get(key); got != want {
+			t.Errorf("query %s = %q, want %q", key, got, want)
+		}
+	}
+	if out["total"].(float64) != 2 || out["truncated"].(bool) || out["cluster"] != "Prod" {
+		t.Errorf("content = %v", out)
+	}
+	first := asMap(t, asList(t, out["items"])[0])
+	last := asMap(t, asMap(t, asList(t, first["containers"])[0])["last_termination"])
+	if first["owner"] != "Deployment/cart" || last["reason"] != "OOMKilled" || last["exit_code"].(float64) != 137 {
+		t.Errorf("first pod = %v", first)
+	}
+	if healthy := asMap(t, asList(t, out["items"])[1]); healthy["containers"] != nil {
+		t.Errorf("a healthy pod keeps its containers: %v", healthy)
+	}
+	if want := "集群 Prod 的 Pod（2 个，1 个异常）"; res.Summary != want {
+		t.Errorf("summary = %q, want %q", res.Summary, want)
+	}
+}
+
+func TestKubeLongListIsCutAndSaysSo(t *testing.T) {
+	var items []string
+	for i := 0; i < 100; i++ {
+		items = append(items, fmt.Sprintf(`{"namespace":"ns","name":"pod-%03d","status":"CrashLoopBackOff","health":"error","ready":0,"total":1,"restarts":%d,
+			"containers":[{"name":"app","ready":false,"restarts":3,"state":"waiting","reason":"CrashLoopBackOff","message":%q}]}`,
+			i, i, strings.Repeat("x", 280)))
+	}
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		kubePodsAPI:     ok(`{"items":[` + strings.Join(items, ",") + `],"total":250,"truncated":true}`),
+	})
+	res, out := mustRun(t, f, "query_kube", `{"action":"list","resource":"pods","limit":100}`)
+	if len(res.Content) > maxKubeContent {
+		t.Errorf("content is %d bytes, over the %d limit", len(res.Content), maxKubeContent)
+	}
+	returned := int(out["returned"].(float64))
+	if !out["truncated"].(bool) || out["total"].(float64) != 250 || returned >= 100 || returned != len(asList(t, out["items"])) {
+		t.Errorf("returned %d, truncated %v, total %v", returned, out["truncated"], out["total"])
+	}
+	if note, _ := out["note"].(string); !strings.Contains(note, "大小上限") {
+		t.Errorf("note = %q", note)
+	}
+}
+
+func TestKubeLogsPassesPreviousAndKeepsTheTail(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 1000; i++ {
+		fmt.Fprintf(&b, "line %04d %s\n", i, strings.Repeat("y", 50))
+	}
+	body, _ := json.Marshal(map[string]any{"container": "app", "text": b.String(), "lines": 1000, "truncated": false})
+	f := newFake(map[string]reply{kubeClustersAPI: ok(oneCluster), kubeLogsAPI: ok(string(body))})
+	_, out := mustRun(t, f, "query_kube", `{"action":"logs","cluster":"prod","namespace":"shop","name":"cart-1","tail":500,"previous":true}`)
+
+	logs := f.all()[1]
+	if logs.path != "/api/v1/kube/clusters/3/pods/shop/cart-1/logs" || logs.query.Get("previous") != "true" || logs.query.Get("tail") != "500" {
+		t.Errorf("logs call = %s %v", logs.path, logs.query)
+	}
+	text := out["text"].(string)
+	if len(text) > maxKubeLogBytes || !strings.HasSuffix(text, "line 0999 "+strings.Repeat("y", 50)+"\n") || strings.HasPrefix(text, "line 0000") {
+		t.Errorf("text is %d bytes, starts %q", len(text), text[:20])
+	}
+	if !out["truncated"].(bool) || !out["previous"].(bool) {
+		t.Errorf("content = truncated %v, previous %v", out["truncated"], out["previous"])
+	}
+}

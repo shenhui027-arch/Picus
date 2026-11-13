@@ -412,6 +412,7 @@ func TestBuiltinFilesAreValid(t *testing.T) {
 	real := map[string]bool{
 		"query_promql": true, "query_logql": true, "query_traces": true, "get_trace": true, "get_service_overview": true,
 		"query_devices": true, "query_incidents": true, "search_knowledge": true, "get_topology": true,
+		"query_kube": true,
 	}
 	for _, in := range items {
 		for _, tool := range in.Tools {

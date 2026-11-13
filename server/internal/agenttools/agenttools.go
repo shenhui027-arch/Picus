@@ -50,6 +50,7 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 		t.queryIncidents(),
 		t.searchKnowledge(),
 		t.getTopology(),
+		t.queryKube(),
 	}
 }
 

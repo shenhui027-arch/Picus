@@ -280,6 +280,37 @@ func TestChatServiceFlowThreeRounds(t *testing.T) {
 	}
 }
 
+func TestChatKubePodFlowListsThenLooksAtTheFirstPod(t *testing.T) {
+	_, ts := testServer(t)
+	tools := append([]string{toolKube}, allTools...)
+	rs := drive(t, ts, defaultModel, tools, "你是助手", "shop 命名空间的 Pod 一直重启，帮我看看", func(name, args string) string {
+		if name != toolKube {
+			return "[E9] {}"
+		}
+		if strings.Contains(args, `"list"`) {
+			return `[E1] {"total":2,"items":[{"namespace":"shop","name":"cart-7d9","status":"CrashLoopBackOff","restarts":7},{"namespace":"shop","name":"web-1","status":"Running","restarts":0}]}`
+		}
+		return `[E2] {"pod":{"namespace":"shop","name":"cart-7d9","status":"CrashLoopBackOff","restarts":7,"containers":[{"name":"app","last_termination":{"reason":"OOMKilled","exit_code":137}}]}}`
+	}, 5)
+	if len(rs) != 3 {
+		t.Fatalf("rounds %d", len(rs))
+	}
+	var list, get map[string]any
+	_ = json.Unmarshal([]byte(rs[0].Calls[0].Args), &list)
+	_ = json.Unmarshal([]byte(rs[1].Calls[0].Args), &get)
+	if rs[0].Calls[0].Name != toolKube || list["action"] != "list" || list["resource"] != "pods" || list["health"] != "unhealthy" {
+		t.Fatalf("round 1 %v", rs[0].Calls)
+	}
+	if get["action"] != "get" || get["namespace"] != "shop" || get["name"] != "cart-7d9" {
+		t.Fatalf("round 2 %v", get)
+	}
+	for _, want := range []string{"（E1）", "（E2）", "shop/cart-7d9", "OOMKilled", "137", "按规则生成"} {
+		if !strings.Contains(rs[2].Text, want) {
+			t.Errorf("final answer lacks %q:\n%s", want, rs[2].Text)
+		}
+	}
+}
+
 type report struct {
 	Conclusion  string `json:"conclusion"`
 	RootCause   string `json:"root_cause"`
