@@ -368,8 +368,10 @@ func TestLargeValuesBranchAndShrinkKeepsShape(t *testing.T) {
 		Trigger: Trigger{Type: TriggerManual},
 		Steps: []Step{queryData("big"),
 			{ID: "c", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.log }}", Op: OpNotEmpty})},
-			{ID: "bad", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.rows.15 }}", Op: OpEq, Right: "x"})}},
-		Edges: []Edge{{From: TriggerNode, To: "q"}, {From: "q", To: "c"}, {From: "q", To: "bad"}},
+			{ID: "bad", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.rows.15 }}", Op: OpEq, Right: "x"})},
+			{ID: "cut", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.rows }}", Op: OpContains, Right: "x"})},
+			{ID: "whole", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.summary }}", Op: OpNe, Right: "x"})}},
+		Edges: []Edge{{From: TriggerNode, To: "q"}, {From: "q", To: "c"}, {From: "q", To: "bad"}, {From: "q", To: "cut"}, {From: "q", To: "whole"}},
 	})
 	run = e.runManually(big)
 	e.start(run.ID, RunFailed)
@@ -389,6 +391,9 @@ func TestLargeValuesBranchAndShrinkKeepsShape(t *testing.T) {
 	}
 	expectStep(t, steps, "c", StepSucceeded, "")
 	expectStep(t, steps, "bad", StepFailed, "truncated_ref")
+	// A list that lost its tail cannot answer "contains"; a field that was not cut still can.
+	expectStep(t, steps, "cut", StepFailed, "truncated_ref")
+	expectStep(t, steps, "whole", StepSucceeded, "")
 	if steps["bad"].ReasonParams["ref"] != "steps.q.output.data.rows.15" {
 		t.Errorf("reason params %v", steps["bad"].ReasonParams)
 	}
