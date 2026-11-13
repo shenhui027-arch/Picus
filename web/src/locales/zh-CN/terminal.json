@@ -55,6 +55,7 @@
   },
   "window": {
     "expired": "已到期",
+    "ended": "已结束",
     "end": {
       "user_revoked": "权限被收回",
       "terminated": "被管理员结束",

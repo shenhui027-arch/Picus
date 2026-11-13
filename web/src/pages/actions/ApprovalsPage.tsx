@@ -7,7 +7,8 @@ import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
-import { riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { TerminalSummary } from '../terminal/parts';
+import { isTerminal, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'mine', 'all'];
 
@@ -25,7 +26,9 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} action={request.action} errorCode={request.error_code} /></Swap></Td>
       <Td className="max-w-0">
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
-        {summary && <span className="block truncate text-xs text-dim">{summary}</span>}
+        {isTerminal(request)
+          ? <span className="block truncate text-xs text-dim"><TerminalSummary params={request.params} /></span>
+          : summary && <span className="block truncate text-xs text-dim">{summary}</span>}
       </Td>
       <Td className="w-[18%] max-w-0 truncate text-muted">{request.device_name}</Td>
       <Td className="w-[20%] whitespace-nowrap">

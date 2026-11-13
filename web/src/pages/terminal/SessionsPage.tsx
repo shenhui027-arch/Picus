@@ -93,14 +93,18 @@ function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; n
   const navigate = useNavigate();
   const active = window.status === 'active';
   return (
-    <Tr className="h-[58px]" selected={open}>
+    <Tr
+      className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]" selected={open}
+      onClick={onToggle} tabIndex={0} aria-expanded={open} data-quiet-focus
+      onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); onToggle(); } }}
+    >
       <Td className="w-9 pr-0">
-        <button
-          type="button" aria-expanded={open} aria-label={t(open ? 'list.collapse' : 'list.expand')} onClick={onToggle}
-          className="motion-fast grid size-6 place-items-center rounded text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+        <span
+          aria-hidden
+          className="motion-fast grid size-6 place-items-center rounded text-muted"
         >
           <ChevronRight size={14} aria-hidden className={`motion-fast transition-transform ${open ? 'rotate-90' : ''}`} />
-        </button>
+        </span>
       </Td>
       <Td className="max-w-0">
         <span className="block truncate font-mono text-xs font-medium text-fg">{window.device_name}</span>
@@ -126,7 +130,7 @@ function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; n
         )}
       </Td>
       <Td className="whitespace-nowrap text-right">
-        <span className="inline-flex items-center justify-end gap-1.5">
+        <span className="inline-flex items-center justify-end gap-1.5" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
           {window.can_use && <Button size="sm" variant="primary" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
           {window.can_end && <Button size="sm" variant="danger" onClick={onEnd}><Power size={13} aria-hidden />{t('list.end')}</Button>}
         </span>

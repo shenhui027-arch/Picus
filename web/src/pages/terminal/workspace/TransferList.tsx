@@ -46,7 +46,7 @@ function Item({ item, queue, sha }: { item: TransferItem; queue: TransferQueue; 
       {item.state === 'done' && sha && (
         <div className="flex min-w-0 items-center gap-1 text-[11px] text-dim">
           <span className="shrink-0">SHA-256</span>
-          <span className="min-w-0 flex-1 truncate font-mono" title={sha}>{sha}</span>
+          <span className="min-w-0 flex-1 truncate font-mono" title={sha}>{sha.length > 20 ? `${sha.slice(0, 12)}…${sha.slice(-6)}` : sha}</span>
           <BarButton
             label={t('transfers.copySha')}
             className="size-5"

@@ -1,5 +1,6 @@
 import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { formatDuration } from '../../lib/format';
 import { Badge, Tooltip, type Tone } from '../../ui';
 import { formatBytes } from '../devices/format';
 import { CopyButton } from '../mcp/parts';
@@ -41,7 +42,7 @@ export function useEndDetail(): (session: Ended) => string {
     if (reason === 'exit') return detail ? t('detail.exit', { code: detail }) : '';
     if (reason === 'terminated') return by ? t('detail.terminatedBy', { name: by }) : '';
     // A window ended early carries the window's own reason as the detail.
-    if (reason === 'window_ended') return detail ? t(`window.end.${detail}`, { defaultValue: detail }) : '';
+    if (reason === 'window_ended') return detail ? (windowEndCodes.includes(detail) ? t(`window.end.${detail}`) : t('window.ended')) : '';
     // A detail is a code (a refusal) or a number, never the server's own wording; a code nobody translated shows as it came.
     return detail ? t(`refused.${detail}`, { defaultValue: detail }) : '';
   };
@@ -50,8 +51,26 @@ export function useEndDetail(): (session: Ended) => string {
 /** How a window ended: by the clock, or early for a reason (a code the console translates). */
 export function WindowEndBadge({ reason }: { reason: string }) {
   const { t } = useTranslation('terminal');
-  if (!reason) return <Badge>{t('window.expired')}</Badge>;
-  return <Badge tone={endTones[reason] ?? 'warn'}>{t(`window.end.${reason}`, { defaultValue: reason })}</Badge>;
+  if (!reason || reason === 'expired') return <Badge>{t('window.expired')}</Badge>;
+  // A reason this console does not know reads as a plain ending, never as a raw code.
+  if (!windowEndCodes.includes(reason)) return <Badge>{t('window.ended')}</Badge>;
+  return <Badge tone={endTones[reason] ?? 'warn'}>{t(`window.end.${reason}`)}</Badge>;
+}
+
+const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
+
+/** What a terminal request says about itself on one line: `ops · /bin/sh · 2 小时`, with quiet marks for file directions asked. */
+export function TerminalSummary({ params }: { params: Record<string, string> }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
+  const minutes = Number(params.minutes);
+  const parts = [params.user, params.shell, minutes > 0 ? formatDuration(minutes * 60_000) : ''].filter(Boolean);
+  return (
+    <span className="inline-flex max-w-full items-center gap-1.5">
+      <span className="truncate">{parts.join(' · ')}</span>
+      {params.upload === 'true' && <ArrowUpFromLine size={11} aria-label={t('upload')} className="shrink-0" />}
+      {params.download === 'true' && <ArrowDownToLine size={11} aria-label={t('download')} className="shrink-0" />}
+    </span>
+  );
 }
 
 /** Which directions of file transfer a window has (or a device offers), as quiet badges; nothing when neither. */
@@ -74,7 +93,7 @@ export function TerminalAsk({ params, className = '' }: { params: Record<string,
   const download = params.download === 'true';
   return (
     <div className={`flex flex-wrap items-center gap-1.5 text-[13px] ${className}`}>
-      <Badge tone="accent">{t('minutes', { count: minutes })}</Badge>
+      <Badge tone="accent">{formatDuration(minutes * 60_000)}</Badge>
       <ScopeBadges upload={upload} download={download} />
       {!upload && !download && <span className="text-xs text-dim">{t('noTransfer')}</span>}
     </div>
@@ -108,13 +127,19 @@ const resultTones: Record<string, Tone> = { done: 'ok', cancelled: 'neutral' };
 export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; time?: string }) {
   const { t } = useTranslation('terminal', { keyPrefix: 'transfer' });
   const Icon = transfer.direction === 'upload' ? ArrowUpFromLine : ArrowDownToLine;
+  // The file name in full; a very long one is cut in the middle so its ending (the extension) stays.
+  const name = transfer.path.replace(/\/+$/, '').split(/[\\/]/).pop() || transfer.path;
+  const cut = name.length > 28 ? name.length - 10 : name.length;
   return (
-    <div className="flex min-w-0 items-center gap-2 text-[13px] leading-5">
+    <div tabIndex={0} className="group flex min-w-0 items-center gap-2 rounded text-[13px] leading-5 outline-offset-2">
       <Tooltip content={t(transfer.direction)}><span className="inline-flex shrink-0 text-muted"><Icon size={14} aria-label={t(transfer.direction)} /></span></Tooltip>
-      <Tooltip content={transfer.path}><span tabIndex={0} dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs"><bdi>{transfer.path}</bdi></span></Tooltip>
+      <span title={transfer.path} className="flex min-w-0 flex-1 font-mono text-xs">
+        <span className="truncate">{name.slice(0, cut)}</span>
+        <span className="shrink-0">{name.slice(cut)}</span>
+      </span>
       <span className="shrink-0 tabular-nums text-muted">{transfer.bytes > 0 ? formatBytes(transfer.bytes) : '—'}</span>
       {transfer.sha256 && (
-        <span className="inline-flex shrink-0 items-center gap-0.5">
+        <span className="hidden shrink-0 items-center gap-0.5 group-focus-within:inline-flex group-hover:inline-flex">
           <Tooltip content={transfer.sha256}><span tabIndex={0} className="font-mono text-xs text-dim">{transfer.sha256.slice(0, 8)}</span></Tooltip>
           <CopyButton text={transfer.sha256} label={t('copyHash')} showText={false} />
         </span>

@@ -2,6 +2,7 @@ import { CircleCheck, TerminalSquare } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { formatDuration } from '../../lib/format';
 import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import type { Device } from '../devices/api';
 import { defaultMinutes, durations, useRequestTerminal } from './api';
@@ -52,7 +53,7 @@ function Form({ device, onClose }: { device: Device; onClose: () => void }) {
       <div className="flex flex-col gap-1">
         <span id="terminal-minutes" className="text-[13px] font-medium">{t('duration')}</span>
         <ToggleChips
-          single aria-labelledby="terminal-minutes" value={[String(minutes)]} options={durations.map(value => ({ value: String(value), label: value < 60 ? t('minutes', { count: value }) : t('hours', { count: value / 60 }) }))}
+          single aria-labelledby="terminal-minutes" value={[String(minutes)]} options={durations.map(value => ({ value: String(value), label: formatDuration(value * 60_000) }))}
           onChange={([next]) => setMinutes(Number(next))}
         />
       </div>

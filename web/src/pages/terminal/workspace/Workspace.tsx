@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useReducer, useRef, useState, type CSSProper
 import { useTranslation } from 'react-i18next';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Switch, toast } from '../../../ui';
 import { cx } from '../../../ui/cx';
+import { windowOverReasons } from './bits';
 import { maxShells, useEndWindow, windowKey, type TerminalWindow, type WindowDetail } from './api';
 import { conflictHandler, FilesPanel } from './FilesPanel';
 import { FindBar } from './FindBar';
@@ -19,6 +20,9 @@ import { TabView } from './TabView';
 import { TopBar } from './TopBar';
 import { schemeById } from './themes';
 import { TransferQueue } from './transfers';
+
+/** End reasons that mean the whole window is over, not just one shell. */
+const windowGoneReasons = new Set(['window_expired', 'window_ended', 'window_not_active']);
 
 interface State { tabs: Tab[]; active: string }
 
@@ -64,6 +68,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   });
   const [, bump] = useReducer((count: number) => count + 1, 0);
   const [expired, setExpired] = useState(() => Date.parse(win.expires_at) <= Date.now());
+  // A shell was ended because the window is over (voided, expired on the Edge): the reason, before the window detail says so.
+  const [gone, setGone] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [closeAsk, setCloseAsk] = useState<CloseAsk | null>(null);
@@ -77,16 +83,17 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
-  const over = win.status !== 'active' || expired;
+  const over = win.status !== 'active' || expired || gone !== null;
   const activeTab = state.tabs.find(tab => tab.id === state.active);
   const allPanes = state.tabs.flatMap(tab => paneIds(tab.layout));
-  const shells = allPanes.filter(id => isRunning(registry.current.get(id))).length;
+  // Shells in other browser tabs count against the window's limit too; the server's count includes them.
+  const shells = over ? 0 : Math.max(allPanes.filter(id => isRunning(registry.current.get(id))).length, win.active_sessions ?? 0);
   const canOpen = !over && shells < maxShells;
   const filesAllowed = win.upload || win.download;
   const scheme = schemeById(settings.scheme);
 
   // Everything a pane calls back into is read through this ref, so the panes never hold a stale closure.
-  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true) });
+  const live = useRef({ run: (_command: Command) => {}, onReady: (_window: TerminalWindow | undefined) => {}, onFocus: (_pane: TerminalPane) => {}, confirmPaste: (_text: string) => Promise.resolve(true), onEnded: (_reason: string) => {}, mayReconnect: (_reason: string): boolean => false });
   const hooks = useMemo<PaneHooks>(() => ({
     windowId: win.id,
     onCommand: command => live.current.run(command),
@@ -94,6 +101,8 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     onFocus: pane => live.current.onFocus(pane),
     confirmPaste: text => live.current.confirmPaste(text),
     separator: () => t('pane.separator'),
+    onEnded: reason => live.current.onEnded(reason),
+    mayReconnect: reason => live.current.mayReconnect(reason),
   }), [win.id, t]);
 
   const pane = (id: string) => {
@@ -179,10 +188,10 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
   useEffect(() => {
     if (!over) return;
     const ended = win.status !== 'active';
-    registry.current.forEach(item => item.endLocally(ended ? 'window_ended' : 'window_expired', ended ? win.end_reason : ''));
+    registry.current.forEach(item => item.endLocally(ended ? 'window_ended' : gone ?? 'window_expired', ended ? win.end_reason : ''));
     setFinding(false);
     if (!ended) void client.invalidateQueries({ queryKey: windowKey(win.id) });
-  }, [over, win.status, win.end_reason, win.id, client]);
+  }, [over, gone, win.status, win.end_reason, win.id, client]);
 
   // Closing the browser tab ends the shells; the browser's own prompt is the only brake there is.
   useEffect(() => {
@@ -369,7 +378,13 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     run,
     onReady: window => {
       if (window) client.setQueryData<WindowDetail>(windowKey(win.id), current => (current ? { ...current, ...window } : current));
+      void client.invalidateQueries({ queryKey: windowKey(win.id) });
     },
+    onEnded: reason => {
+      if (windowGoneReasons.has(reason)) setGone(current => current ?? reason);
+      void client.invalidateQueries({ queryKey: windowKey(win.id) });
+    },
+    mayReconnect: reason => !over && !windowOverReasons.has(reason),
     onFocus: item => {
       const tab = state.tabs.find(entry => paneIds(entry.layout).includes(item.id));
       if (tab && (tab.focused !== item.id || tab.id !== state.active)) {

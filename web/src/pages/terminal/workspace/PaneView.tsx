@@ -114,8 +114,9 @@ export function PaneView({ pane, box, index, multiple, focused, maximized, hidde
                   <Link to="/terminal" className="motion-fast inline-flex h-7 items-center rounded-lg border border-line-strong px-2.5 text-[13px] font-medium transition-colors hover:bg-panel-2">{t('state.back')}</Link>
                 )}
                 {canReconnect && (
-                  <Button size="sm" variant="primary" autoFocus onClick={() => pane.reconnect()}>
-                    <RotateCcw size={13} aria-hidden />{t('pane.reconnect')}
+                  // Not focused on its own: keys typed into the ended pane must not press it. Enter in the pane does.
+                  <Button size="sm" variant="primary" tabIndex={-1} aria-keyshortcuts="Enter" onMouseDown={event => event.preventDefault()} onClick={() => pane.reconnect()}>
+                    <RotateCcw size={13} aria-hidden />{t('pane.reconnect')}<span aria-hidden className="text-[11px] opacity-60">↵</span>
                   </Button>
                 )}
               </div>

@@ -55,6 +55,7 @@
   },
   "window": {
     "expired": "Expired",
+    "ended": "Ended",
     "end": {
       "user_revoked": "Access revoked",
       "terminated": "Ended by admin",

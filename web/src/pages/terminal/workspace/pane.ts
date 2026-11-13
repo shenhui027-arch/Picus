@@ -34,6 +34,10 @@ export interface PaneHooks {
   confirmPaste(text: string): Promise<boolean>;
   /** The line written into the scrollback when a new shell starts in a pane that had one. */
   separator(): string;
+  /** A shell ended, or an attempt was refused, for this reason. */
+  onEnded(reason: string): void;
+  /** Whether Enter on an ended pane may start a new shell. */
+  mayReconnect(reason: string): boolean;
 }
 
 const encoder = new TextEncoder();
@@ -67,7 +71,7 @@ export class TerminalPane {
   private settings: TerminalSettings;
   /** The pane's tab is not the one on screen: output marks it. */
   background = false;
-  /** How many shells this pane has started; the second and later get a separator line first. */
+  /** How many shells of this pane came up; the second and later get a separator line first. */
   private shells = 0;
 
   constructor(readonly id: string, private readonly hooks: PaneHooks, settings: TerminalSettings) {
@@ -208,8 +212,6 @@ export class TerminalPane {
   private connect() {
     if (this.disposed || this.socket) return;
     this.fitNow();
-    if (this.shells > 0) this.term.write(`\r\n\x1b[2m${this.hooks.separator()}\x1b[0m\r\n`);
-    this.shells += 1;
     this.closing = false;
     this.set({ phase: 'connecting', ending: null, sessionId: null });
     const ws = new WebSocket(connectUrl(this.hooks.windowId, this.term.cols, this.term.rows));
@@ -224,6 +226,9 @@ export class TerminalPane {
       }
       const frame = parseFrame(event.data);
       if (frame?.type === 'ready') {
+        // Only a shell that actually started gets the separator; a refused attempt leaves no trace.
+        if (this.shells > 0) this.term.write(`\r\n\x1b[2m${this.hooks.separator()}\x1b[0m\r\n`);
+        this.shells += 1;
         this.term.options.cursorBlink = this.settings.cursorBlink;
         this.set({ phase: 'live', sessionId: frame.session_id, idleTimeout: frame.idle_timeout_seconds || 0, lastKey: Date.now() });
         this.hooks.onReady(frame.window);
@@ -245,6 +250,7 @@ export class TerminalPane {
     if (this.disposed || this.state.phase === 'ended') return;
     this.term.options.cursorBlink = false;
     this.set({ phase: 'ended', ending: { reason, detail } });
+    this.hooks.onEnded(reason);
   }
 
   /** A new shell in this pane after the last one ended (not a reattach: the old shell is gone). */
@@ -293,6 +299,14 @@ export class TerminalPane {
     }
     const key = event.key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
+    // An ended pane takes no input; Enter alone starts a new shell where that is still possible.
+    if (this.state.phase === 'ended' && !(mod && key === 'c')) {
+      if (event.type === 'keydown' && event.key === 'Enter' && !mod && !event.altKey && !event.shiftKey && this.hooks.mayReconnect(this.state.ending?.reason ?? '')) {
+        event.preventDefault();
+        this.reconnect();
+      }
+      return false;
+    }
     // Ctrl+C copies only while something is selected; otherwise it is the interrupt.
     if (mod && key === 'c' && (event.shiftKey || this.term.hasSelection())) {
       if (event.type === 'keydown' && this.term.hasSelection()) {

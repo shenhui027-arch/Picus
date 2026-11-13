@@ -179,8 +179,8 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
         )}
       </div>
 
-      <div className="grid h-7 shrink-0 grid-cols-[minmax(0,1fr)_72px_88px] items-center gap-2 border-b border-panel-2 px-3 text-[11px] text-dim">
-        <span>{t('files.name')}</span><span className="text-right">{t('files.size')}</span><span className="text-right">{t('files.modified')}</span>
+      <div className="flex h-7 shrink-0 items-center gap-2 border-b border-panel-2 px-3 text-[11px] text-dim">
+        <span className="min-w-0 flex-1">{t('files.name')}</span><span className="w-14 shrink-0 text-right">{t('files.size')}</span><span className="w-[76px] shrink-0 text-right">{t('files.modified')}</span>
       </div>
 
       <div className="relative min-h-0 flex-1">
@@ -239,28 +239,28 @@ export function FilesPanel({ window: win, queue, onClose, onRefreshWindow }: { w
                   onClick={() => setCursor(index)}
                   onDoubleClick={() => open(entry)}
                   className={cx(
-                    'group grid h-7 cursor-default select-none grid-cols-[minmax(0,1fr)_72px_88px] items-center gap-2 px-3 text-xs',
+                    'group flex h-7 cursor-default select-none items-center gap-2 px-3 text-xs',
                     index === cursor ? 'bg-selected' : 'hover:bg-panel-2/60',
                     entry.kind === 'other' || (entry.kind === 'link' && !entry.link_kind) ? 'text-dim' : 'text-fg',
                   )}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="relative flex min-w-0 flex-1 items-center gap-2">
                     <EntryIcon entry={entry} />
-                    <span className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{entry.name}</span>
+                    <span title={entry.name} className={cx('min-w-0 flex-1 truncate font-mono', entry.kind === 'link' && 'italic')}>{entry.name}</span>
                     {canDownload && (
                       <button
                         type="button"
                         tabIndex={-1}
                         aria-label={t('files.download', { name: entry.name })}
                         onClick={event => { event.stopPropagation(); download(entry); }}
-                        className="motion-fast grid size-5 shrink-0 place-items-center rounded text-dim opacity-0 transition-opacity hover:bg-panel-2 hover:text-fg group-hover:opacity-100 group-aria-selected:opacity-100"
+                        className="motion-fast absolute right-0 grid size-5 place-items-center rounded bg-panel-2 text-muted opacity-0 transition-opacity hover:text-fg group-hover:opacity-100 group-aria-selected:opacity-100"
                       >
                         <Download size={12} aria-hidden />
                       </button>
                     )}
                   </span>
-                  <span className="text-right tabular-nums text-dim">{dir ? '' : formatBytes(entry.size)}</span>
-                  <span className="truncate text-right tabular-nums text-dim">{entry.mtime ? formatRecent(entry.mtime * 1000, timezone) : ''}</span>
+                  <span className="w-14 shrink-0 text-right text-[11px] tabular-nums text-dim">{dir ? '' : formatBytes(entry.size)}</span>
+                  <span className="w-[76px] shrink-0 truncate text-right text-[11px] tabular-nums text-dim">{entry.mtime ? formatRecent(entry.mtime * 1000, timezone) : ''}</span>
                 </div>
               );
             })}

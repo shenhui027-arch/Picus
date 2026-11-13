@@ -2,7 +2,7 @@ import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, PlugZap, Siren, Te
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router';
-import { formatAgo, formatClock, formatDateTime } from '../../lib/format';
+import { formatAgo, formatClock, formatDateTime, formatDuration } from '../../lib/format';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Switch, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
@@ -218,7 +218,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const limitBad = limited && !(Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, minutes: Number(request.params.minutes) || 60 }) : t('consequence', { device: request.device_name })}>
+      <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, duration: formatDuration((Number(request.params.minutes) || 60) * 60_000) }) : t('consequence', { device: request.device_name })}>
         {!terminal && <StepsBlock steps={request.steps} />}
         {terminal && <TerminalWho user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />}
         {terminal && <TerminalAsk params={request.params} />}
@@ -416,7 +416,7 @@ function Body({ request }: { request: ActionRequest }) {
         <div role="note" className="flex gap-2.5 rounded-lg border border-warn/40 bg-warn-soft px-3.5 py-3">
           <TerminalSquare size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />
           <div className="min-w-0">
-            <p className="m-0 text-[13px] font-semibold leading-5">{t('drawer.terminalTitle', { minutes: Number(request.params.minutes) || 0 })}</p>
+            <p className="m-0 text-[13px] font-semibold leading-5">{t('drawer.terminalTitle', { duration: formatDuration((Number(request.params.minutes) || 0) * 60_000) })}</p>
             <p className="m-0 mt-0.5 text-[13px] leading-5 text-muted">{t('catalog.terminal.open.impact')}</p>
             <TerminalWho className="mt-2" user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />
             <TerminalAsk className="mt-2" params={request.params} />
@@ -433,7 +433,7 @@ function Body({ request }: { request: ActionRequest }) {
         <Fact label={t(terminal ? 'drawer.device' : 'drawer.where')}>{terminal ? request.device_name : t('drawer.whereText', { device: request.device_name })}</Fact>
         {terminal ? (
           <>
-            <Fact label={t('drawer.duration')}>{t('drawer.minutes', { count: Number(request.params.minutes) || 0 })}</Fact>
+            <Fact label={t('drawer.duration')}>{formatDuration((Number(request.params.minutes) || 0) * 60_000)}</Fact>
             {request.record !== undefined && request.status !== 'pending' && request.status !== 'rejected' && (
               <Fact label={t('drawer.recording')}>{t(request.record ? 'drawer.recorded' : 'drawer.notRecorded')}</Fact>
             )}

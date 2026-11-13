@@ -53,6 +53,7 @@
   },
   "window": {
     "expired": "已到期",
+    "ended": "已結束",
     "end": {
       "user_revoked": "許可權被收回",
       "terminated": "被管理員結束",
