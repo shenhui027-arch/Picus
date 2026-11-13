@@ -19,6 +19,14 @@ import (
 	"picus/internal/llm"
 )
 
+type runIDKey struct{}
+
+// RunID returns the id of the run a tool is being called in; ok is false outside a run.
+func RunID(ctx context.Context) (id int64, ok bool) {
+	id, ok = ctx.Value(runIDKey{}).(int64)
+	return id, ok
+}
+
 // Tool is something the model may call. Every tool in this milestone only reads.
 type Tool struct {
 	Name        string          // [a-zA-Z0-9_-], at most 64 characters, unique within a run

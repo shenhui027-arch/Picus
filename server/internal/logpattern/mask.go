@@ -2,6 +2,7 @@ package logpattern
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 	"unicode"
@@ -19,12 +20,19 @@ func parse(raw string) []Token {
 		text = stripLogfmt(text)
 	}
 	start, verb := sqlStart(text)
+	var tokens []Token
 	if start >= 0 {
-		text = text[:start] + verb
-	}
-	tokens := tokenize(text, false)
-	if start >= 0 {
+		end := sqlEnd(text, start)
+		tokens = tokenize(text[:start]+verb, false)
 		tokens = append(tokens, Token{Text: Wildcard, Wild: true})
+		tail := tokenize(text[end:], false)
+		if len(tail) > 0 {
+			// The separator belongs to the suffix, including its original attachment to SQL.
+			tail[0].Glue = end > 0 && !spaceAt(text, end)
+		}
+		tokens = append(tokens, tail...)
+	} else {
+		tokens = tokenize(text, false)
 	}
 	tokens = collapseWildcards(tokens)
 	if len(tokens) > MaxTokens {
@@ -44,27 +52,51 @@ func jsonMessage(text string) (string, bool) {
 	if json.Unmarshal([]byte(text), &object) != nil {
 		return "", false
 	}
-	firstString := func(keys ...string) string {
-		for _, key := range keys {
-			if value, ok := object[key].(string); ok && value != "" {
-				return value
-			}
+	message := jsonString(object, "msg", "message", "@m", "@mt", "short_message", "log", "body", "event")
+	problem := ""
+	for _, key := range [...]string{"error", "err", "exception", "error.message"} {
+		value := jsonValue(object, key)
+		if text, ok := value.(string); ok {
+			problem = text
+		} else if nested, ok := value.(map[string]any); ok && key != "error.message" {
+			problem = jsonString(nested, "message", "msg")
 		}
-		return ""
+		if problem != "" {
+			break
+		}
 	}
-	message := firstString("msg", "message", "log", "body", "event")
-	if problem := firstString("error", "err", "exception"); problem != "" {
+	if problem != "" {
 		message += " error=" + problem
 	}
-	if message == "" {
-		keys := make([]string, 0, len(object))
-		for key := range object {
-			keys = append(keys, key)
+	return message, message != ""
+}
+
+func jsonString(object map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if value, ok := jsonValue(object, key).(string); ok && value != "" {
+			return value
 		}
-		sort.Strings(keys)
-		message = "{" + strings.Join(keys, ",") + "}"
 	}
-	return message, true
+	return ""
+}
+
+func jsonValue(object map[string]any, key string) any {
+	if value, ok := object[key]; ok {
+		return value
+	}
+	// Prefer the exact spelling, then the lexically first spelling, so conflicting case
+	// variants cannot make a template depend on Go's map iteration order.
+	var matches []string
+	for name := range object {
+		if strings.EqualFold(name, key) {
+			matches = append(matches, name)
+		}
+	}
+	sort.Strings(matches)
+	if len(matches) > 0 {
+		return object[matches[0]]
+	}
+	return nil
 }
 
 func stripLogfmt(text string) string {
@@ -210,9 +242,26 @@ func sqlKeyword(text string, start int, word string) (int, bool) {
 	return end, end < len(text) && strings.EqualFold(text[start:end], word) && spaceAt(text, end)
 }
 
+var sqlTailWords = regexp.MustCompile(`(?i)\b(select|from|where|set|values|into|join|and|or|order|group|limit|in)\b`)
+
+func sqlEnd(text string, start int) int {
+	for i := start + 1; i < len(text); i++ {
+		for _, separator := range [...]string{": ", "; ", " - ", " | ", "] ", ") "} {
+			if strings.HasPrefix(text[i:], separator) {
+				tail := text[i+len(separator):]
+				if !strings.Contains(tail, "=") && !sqlTailWords.MatchString(tail) {
+					return i
+				}
+			}
+		}
+	}
+	return len(text)
+}
+
 func tokenize(text string, template bool) []Token {
 	tokens := make([]Token, 0, MaxTokens)
 	spaced := true
+	httpSeen, httpStatusSeen := false, false
 	for i := 0; i < len(text); {
 		r, size := utf8.DecodeRuneInString(text[i:])
 		if unicode.IsSpace(r) {
@@ -251,12 +300,66 @@ func tokenize(text string, template bool) []Token {
 		}
 		word := text[start:i]
 		wild := !template && variableWord(word)
+		if !template {
+			switch word {
+			case "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS":
+				httpSeen = true
+				httpStatusSeen = false
+			case "HTTP":
+				if strings.HasPrefix(text[start:], "HTTP/") {
+					httpSeen = true
+					httpStatusSeen = false
+				}
+			}
+			if len(word) <= 3 && decimalWord(word) {
+				httpStatus := len(word) == 3 && word[0] >= '1' && word[0] <= '5'
+				switch {
+				// An exit code is not an HTTP status even when it falls in its range: 137 must stay 137.
+				case numericKey(text[:start], "exit_code", "exitcode", "errno", "rc", "signal",
+					"exit code", "exited with code", "exit status", "with code"):
+					wild = false
+				// The status of an access line stands alone after the request; a number glued into
+				// the path (/items/204) is an id, not a status.
+				case httpStatus && (httpSeen && !httpStatusSeen && !glue || numericKey(text[:start],
+					"status", "status_code", "statuscode", "http_status", "code", "返回", "状态码")):
+					word, wild = word[:1]+"xx", false
+					if httpSeen {
+						httpStatusSeen = true
+					}
+				case numericKey(text[:start], "code"):
+					wild = false
+				}
+			}
+		}
 		if wild {
 			word = Wildcard
 		}
 		tokens = append(tokens, Token{Text: word, Wild: wild, Glue: glue})
 	}
 	return tokens
+}
+
+func numericKey(prefix string, keys ...string) bool {
+	prefix = strings.TrimRightFunc(prefix, func(r rune) bool {
+		return unicode.IsSpace(r) || r == '=' || r == ':' || r == '"' || r == '\''
+	})
+	// Whitespace within a phrase is immaterial, but punctuation inside it is not.
+	prefix = strings.Join(strings.Fields(prefix), " ")
+	for _, key := range keys {
+		start := len(prefix) - len(key)
+		if start < 0 || !strings.EqualFold(prefix[start:], key) {
+			continue
+		}
+		first, _ := utf8.DecodeRuneInString(key)
+		if start == 0 || unicode.Is(unicode.Han, first) {
+			return true
+		}
+		before, _ := utf8.DecodeLastRuneInString(prefix[:start])
+		if !unicode.IsLetter(before) && !unicode.IsDigit(before) && before != '_' {
+			return true
+		}
+	}
+	return false
 }
 
 func delimiter(r rune) bool {
@@ -306,7 +409,18 @@ func collapseWildcards(tokens []Token) []Token {
 func content(token Token) bool {
 	if !token.Wild {
 		for _, r := range token.Text {
-			if unicode.IsLetter(r) || unicode.Is(unicode.Han, r) {
+			if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Han, r) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func numericConstant(token Token) bool {
+	if !token.Wild {
+		for _, r := range token.Text {
+			if unicode.IsDigit(r) {
 				return true
 			}
 		}
@@ -366,11 +480,22 @@ func normalizeLevel(level string) string {
 }
 
 func inferLevel(raw string) string {
-	if len(raw) > 160 {
-		raw = raw[:160]
-	}
 	if i := strings.IndexAny(raw, "\r\n"); i >= 0 {
 		raw = raw[:i]
+	}
+	text := strings.TrimSpace(raw)
+	if strings.HasPrefix(text, "{") {
+		var object map[string]any
+		if json.Unmarshal([]byte(text), &object) == nil {
+			for _, key := range [...]string{"level", "lvl", "severity", "@l", "loglevel", "log.level"} {
+				if level := normalizeLevel(jsonString(object, key)); level != LevelUnknown {
+					return level
+				}
+			}
+		}
+	}
+	if len(raw) > 160 {
+		raw = raw[:160]
 	}
 	for i := 0; i < len(raw); i++ {
 		if i > 0 {
@@ -379,7 +504,7 @@ func inferLevel(raw string) string {
 				continue
 			}
 		}
-		for _, key := range [...]string{"level", "lvl", "severity"} {
+		for _, key := range [...]string{"level", "lvl", "severity", "@l", "loglevel", "log.level"} {
 			j := i
 			quoted := raw[j] == '"'
 			if quoted {
@@ -464,6 +589,9 @@ func continuation(raw string) bool {
 		next, _ := utf8.DecodeRuneInString(text)
 		return !unicode.IsDigit(next)
 	}
+	if javaThrowable(text) {
+		return true
+	}
 	if strings.HasPrefix(text, "Caused by:") || text == "Traceback (most recent call last):" {
 		return true
 	}
@@ -486,6 +614,25 @@ func decimalWord(word string) bool {
 	}
 	for _, r := range word {
 		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// javaThrowable reports whether a line starts with a qualified exception class, the way a stack
+// trace printed after a log line begins ("java.sql.SQLException: …"): it belongs to that line.
+func javaThrowable(text string) bool {
+	end := strings.IndexAny(text, ": 	")
+	if end < 0 {
+		end = len(text)
+	}
+	class := text[:end]
+	if !strings.Contains(class, ".") || !(strings.HasSuffix(class, "Exception") || strings.HasSuffix(class, "Error")) {
+		return false
+	}
+	for _, r := range class {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '.' && r != '_' && r != '$' {
 			return false
 		}
 	}

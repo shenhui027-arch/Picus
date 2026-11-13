@@ -7,16 +7,27 @@
 // The method follows the published idea of Drain (bucket by token count, merge by similarity)
 // with the rules the evaluation in docs/设计/AI排障算法评估与升级方案.md §4.2 calls for:
 //   - similarity counts constant words only, and lines of different levels never merge;
-//   - a word holding a digit is a wildcard, and neighbouring wildcards are one;
+//   - variable words are masked, while status classes and short codes remain evidence;
 //   - the bucket does not depend on the first word when that word is a variable;
 //   - JSON lines contribute their message and error fields, logfmt lines lose their time, level
 //     and trace keys;
 //   - Chinese text, which has no spaces, is cut by character class and then into fixed pieces;
 //   - only the first line of a multi-line entry makes the template; the sample keeps all of it;
-//   - a (service, level) whose lines nearly all differ is declared not mergeable and only counted.
+//   - a (service, level) whose lines nearly all differ falls back to recurring signatures.
 package logpattern
 
-import "time"
+import (
+	"regexp"
+	"time"
+)
+
+// SuspectPattern keeps level-less problem text available to both Go and Loki filters.
+const SuspectPattern = `(?i)error|fail|exception|panic|fatal|warn|refused|timed out|timeout|denied|unavailable|unable to|cannot|失败|错误|异常|超时|拒绝|无法|不可用|告警|警告|HTTP/\d(\.\d)?" 5\d\d|status(_code)?["=: ]+5\d\d|exit(ed)?( with)? (code|status) [1-9]`
+
+var suspectPattern = regexp.MustCompile(SuspectPattern)
+
+// Suspect reports whether raw matches SuspectPattern.
+func Suspect(raw string) bool { return suspectPattern.MatchString(raw) }
 
 // Windows of a comparison. They index Template.Count and friends.
 const (
@@ -87,6 +98,7 @@ type Template struct {
 	Tokens  []Token
 	Level   string // one of the Level constants
 	Service string
+	Suspect bool // the level is unknown but the first line seen matched SuspectPattern
 	// Count is the weighted number of lines per window; Seen the lines actually handed in;
 	// Estimated says the count of that window includes a weight other than 1.
 	Count     [2]float64
@@ -108,6 +120,9 @@ func (t *Template) ID() string { return templateID(t) }
 // Text is Display(t.Tokens).
 func (t *Template) Text() string { return Display(t.Tokens) }
 
+// SevereLike includes level-less problem text so missing metadata cannot hide a cause.
+func (t *Template) SevereLike() bool { return Severe(t.Level) || t.Suspect }
+
 // Anchor is a piece of text that every line of the template holds and few other lines do, fit for
 // a Loki line filter (|= "…"): the longest run of neighbouring constant tokens, displayed, that
 //   - is at least 6 bytes long and holds a letter or a Chinese character,
@@ -117,7 +132,7 @@ func (t *Template) Text() string { return Display(t.Tokens) }
 // "" when there is none.
 func (t *Template) Anchor() string { return templateAnchor(t) }
 
-// Unmerged is a (service, level) the miner gave up merging: only its line counts are known.
+// Unmerged counts the lines of a given-up stream that still have no recurring template.
 type Unmerged struct {
 	Service string
 	Level   string
@@ -132,10 +147,10 @@ type Miner struct{ state minerState }
 func NewMiner() *Miner { return newMiner() }
 
 // Add puts one entry into its template and returns it, or nil when the (service, level) of the
-// entry is not mergeable (the entry is then only counted, see Unmerged).
+// entry is still a singleton or only counted in a given-up stream (see Unmerged).
 func (m *Miner) Add(e Entry) *Template { return m.add(e) }
 
-// Templates returns every template, in the order they were first seen.
+// Templates returns every template in first-seen order; a promotion enters at promotion time.
 func (m *Miner) Templates() []*Template { return m.templates() }
 
 // Unmerged returns the (service, level) pairs that were given up, in the order that happened.
@@ -149,6 +164,9 @@ const (
 	ChangeSteady = "steady" // nothing worth a line
 )
 
+// ChangeUnseen cannot claim novelty because the baseline of its class was not fully read.
+const ChangeUnseen = "unseen"
+
 // Ranked is a template with its verdict.
 type Ranked struct {
 	*Template
@@ -160,10 +178,25 @@ type Ranked struct {
 	Score float64
 }
 
-// Rank judges every template against the baseline and returns them ordered by Score, highest
-// first (ties: the earlier FirstNS first). seconds is the length of each window. Templates with
+// Rank judges every template against a fully read baseline, prioritizing severe new or surging
+// patterns, then other changes, then steady patterns. Within each tier Score is highest first
+// (ties: the earlier FirstNS first). seconds is the length of each window. Templates with
 // no line in either window are left out. See compare.go for the rules.
-func Rank(templates []*Template, seconds [2]float64) []Ranked { return rank(templates, seconds) }
+func Rank(templates []*Template, seconds [2]float64) []Ranked {
+	return RankWith(templates, seconds, RankOptions{})
+}
+
+// RankOptions tells Rank what it cannot know from the templates.
+type RankOptions struct {
+	// BaselineUnread prevents claiming novelty when a class was sampled or not fully read:
+	// index 0 is not SevereLike, index 1 is SevereLike.
+	BaselineUnread [2]bool
+}
+
+// RankWith accounts for unread baseline lines so absence is not mistaken for novelty.
+func RankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ranked {
+	return rankWith(templates, seconds, opts)
+}
 
 // Span is a stretch of time.
 type Span struct{ Start, End time.Time }
@@ -190,8 +223,9 @@ func Severe(level string) bool {
 
 // InferLevel reads the level a line states about itself when the store reports none: a level word
 // in capitals among the first 160 bytes (ERROR, WARN, WARNING, FATAL, PANIC, CRITICAL, INFO, DEBUG,
-// TRACE), "[error]"-style brackets in any case, a level=… or "level":"…" field, or an "E" / "W" /
-// "I" glog-style prefix is not guessed. It returns LevelUnknown when the line says nothing.
+// TRACE), "[error]"-style brackets in any case, or a level=… field. JSON level fields (including
+// Serilog @l) are read across the first physical line so field placement cannot hide the level.
+// An "E" / "W" / "I" glog-style prefix is not guessed. It returns LevelUnknown otherwise.
 func InferLevel(raw string) string { return inferLevel(raw) }
 
 // Parse turns a raw line into tokens: see mask.go for the rules.

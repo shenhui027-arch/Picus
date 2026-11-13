@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"picus/internal/llm"
 )
@@ -126,5 +127,37 @@ func TestPrefetchPutsEvidenceInTheFirstMessage(t *testing.T) {
 	got := steps(t, e, res.RunID)
 	if got[0].Kind != StepTool || got[0].Ref != "E1" || got[0].Name != "log_overview" || got[0].Status != StepOK {
 		t.Fatalf("prefetch step %+v", got[0])
+	}
+}
+
+// A result that is one long line (compact JSON with no array to page over) used to be readable
+// only up to its first cut: read_result has to reach all of it.
+func TestOneLongLineIsPagedByBytes(t *testing.T) {
+	full := `{"report":"` + strings.Repeat("磁盘使用率正常。", 2000) + `末尾的结论：需要扩容"}`
+	text, shown, total, mode := head(full, 6000)
+	if mode != "bytes" || shown == 0 || shown >= total || !utf8.ValidString(text) || !strings.HasPrefix(full, text) {
+		t.Fatalf("head: mode %s, %d of %d chunks, valid %v", mode, shown, total, utf8.ValidString(text))
+	}
+	var rebuilt strings.Builder
+	for offset := 0; ; {
+		content, _ := page(full, "E1", offset, "", readResultBytes)
+		var body struct {
+			Mode       string   `json:"mode"`
+			Total      int      `json:"total"`
+			Returned   int      `json:"returned"`
+			NextOffset *int     `json:"next_offset"`
+			Items      []string `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(content), &body); err != nil || body.Mode != "bytes" || body.Returned == 0 || len(content) > readResultBytes {
+			t.Fatalf("page at %d: %v %+v (%d bytes)", offset, err, body.Mode, len(content))
+		}
+		rebuilt.WriteString(strings.Join(body.Items, ""))
+		if body.NextOffset == nil {
+			break
+		}
+		offset = *body.NextOffset
+	}
+	if rebuilt.String() != full {
+		t.Fatalf("the pages do not add up to the result: %d bytes of %d", rebuilt.Len(), len(full))
 	}
 }

@@ -574,19 +574,20 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 			}
 			r.full[step.Ref], step.FullResult = full, full
 			budget := r.limits.MaxResultBytes // the note below comes on top, as the old cut notice did
-			text, shown, total, isJSON := head(content, budget)
+			text, shown, total, mode := head(content, budget)
 			var note string
 			if shown == 0 {
 				text, _ = truncate(content, budget)
 				note = fmt.Sprintf("\n\n[结果未给全] 原始结果 %s，这里只给了前 %s。需要其余的，调用 read_result（ref=\"%s\"，offset=0，加 contains 按关键字筛选）；也可以缩小查询范围后重查。",
 					formatBytes(len(content)), formatBytes(len(text)), step.Ref)
 			} else {
-				unit := "行"
-				if isJSON {
-					unit = "条"
+				unit := resultUnit(mode)
+				suffix := ""
+				if mode == "items" {
+					suffix = "，其余字段完整"
 				}
-				note = fmt.Sprintf("\n\n[结果未给全] 这次结果共 %d %s（%s），这里给了前 %d %s，其余字段完整。需要其余的，调用 read_result（ref=\"%s\"，offset=%d），可加 contains 按关键字筛选；也可以缩小查询范围后重查。",
-					total, unit, formatBytes(len(content)), shown, unit, step.Ref, shown)
+				note = fmt.Sprintf("\n\n[结果未给全] 这次结果共 %d %s（%s），这里给了前 %d %s%s。需要其余的，调用 read_result（ref=\"%s\"，offset=%d），可加 contains 按关键字筛选；也可以缩小查询范围后重查。",
+					total, unit, formatBytes(len(content)), shown, unit, suffix, step.Ref, shown)
 			}
 			if cut {
 				note += "（原始结果超过 2 MB，只保存了前 2 MB。）"
@@ -638,7 +639,7 @@ func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool)
 				done <- answer{err: panicError{v}}
 			}
 		}()
-		res, err := tool.Run(tctx, r.req.User, args)
+		res, err := tool.Run(context.WithValue(tctx, runIDKey{}, r.id), r.req.User, args)
 		done <- answer{res, err}
 	}()
 	select {

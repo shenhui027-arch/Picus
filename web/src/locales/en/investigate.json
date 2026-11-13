@@ -151,7 +151,8 @@
       "new": "New",
       "surge": "Surge",
       "gone": "Gone",
-      "steady": "Steady"
+      "steady": "Steady",
+      "unseen": "Baseline incomplete"
     },
     "warnPlus": {
       "complete": "Warn+ fully read",

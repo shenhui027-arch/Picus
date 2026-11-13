@@ -16,7 +16,7 @@ import (
 type Line struct {
 	NS      int64
 	Service string
-	Level   string // "" when the line carries no level at all
+	Level   string // "" when no level label is supplied, even if the text carries a level
 	Text    string
 	// Truth names the template the generator wrote this line from, e.g. "order-svc/deadlock".
 	// A continuation line of a multi-line entry has the Truth of its first line.
@@ -27,13 +27,17 @@ type Line struct {
 
 // Scenario is one labelled fault.
 type Scenario struct {
-	Name string // "s1" … "s10"
+	Name string // "s1" … "s17"
 	Kind string // what it exercises, in Chinese, for the report
 	Note string
 
 	Start   time.Time // first line
 	FaultAt time.Time // when the fault begins
 	End     time.Time // last line
+
+	// Zero defaults let ongoing faults reuse End without inventing a recovery time.
+	ResolvedAt time.Time // zero when the fault is still on at End
+	Now        time.Time // zero means the investigation runs at End
 
 	AlertService string // the service the alert names
 	RootService  string // where the root cause is logged
@@ -54,8 +58,9 @@ type Scenario struct {
 
 // Names lists the scenarios in order.
 func Names() []string {
-	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10"}
+	return []string{"s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "s12", "s13", "s14", "s15", "s16", "s17"}
 }
 
-// Build generates one scenario whose last line is at end. The same name and end give the same lines.
+// Build anchors a scenario to end; s16 keeps older logs for a delayed investigation.
+// The same name and end give the same lines.
 func Build(name string, end time.Time) Scenario { return build(name, end) }

@@ -13,8 +13,9 @@ import (
 )
 
 type scenarioWriter struct {
-	s Scenario
-	r *rand.Rand
+	s        Scenario
+	r        *rand.Rand
+	previous map[string]int64
 }
 
 var logZone = time.FixedZone("UTC+8", 8*60*60)
@@ -43,21 +44,47 @@ func build(name string, end time.Time) Scenario {
 		services = g.firstVariable()
 	case "s10":
 		services = g.noise()
+	case "s11":
+		services = g.sharedPhrase()
+	case "s12":
+		services = g.longTailInfo()
+	case "s13":
+		services = g.accessOnly()
+	case "s14":
+		services = g.structuredJSON()
+	case "s15":
+		services = g.noisyRoot()
+	case "s16":
+		g.s.Start, g.s.FaultAt = end.Add(-210*time.Minute), end.Add(-3*time.Hour)
+		g.s.End, g.s.Now = end.Add(-160*time.Minute), end
+		g.s.ResolvedAt = g.s.FaultAt.Add(15 * time.Minute)
+		services = g.pythonScenario()
+		// Pin the historical span while leaving healthy traffic after recovery.
+		g.gateway(g.s.Start)
+		g.inventory(g.s.End)
+	case "s17":
+		services = g.exitCode()
 	default:
 		panic("logeval: unknown scenario " + name)
 	}
-	g.rare(services)
-	// Stable ties preserve physical stack order, and stream timestamps must increase strictly.
+	// s12 includes shared rare lines in its exact total rather than adding to its budget.
+	if name != "s12" {
+		g.rare(services)
+	}
+	// Stable ties preserve physical stack order; s9 deliberately exercises equal timestamps.
 	sort.SliceStable(g.s.Lines, func(i, j int) bool { return g.s.Lines[i].NS < g.s.Lines[j].NS })
 	last := make(map[string]int64)
 	for i := range g.s.Lines {
 		line := &g.s.Lines[i]
-		if ns, ok := last[line.Service]; ok && line.NS <= ns {
+		if ns, ok := last[line.Service]; ok && line.NS <= ns && name != "s9" {
 			line.NS = ns + 1
 		}
 		last[line.Service] = line.NS
 	}
 	sort.SliceStable(g.s.Lines, func(i, j int) bool { return g.s.Lines[i].NS < g.s.Lines[j].NS })
+	if name == "s16" {
+		g.s.End = time.Unix(0, g.s.Lines[len(g.s.Lines)-1].NS).In(end.Location())
+	}
 	return g.s
 }
 
@@ -65,12 +92,38 @@ func (g *scenarioWriter) n(lo, hi int) int { return lo + g.r.IntN(hi-lo+1) }
 
 func (g *scenarioWriter) pick(values ...string) string { return values[g.r.IntN(len(values))] }
 
+func (g *scenarioWriter) host() string {
+	return g.pick("web-alpha", "web-bravo", "web-charlie", "web-delta", "web-echo", "web-foxtrot", "web-golf", "web-hotel", "web-india", "web-juliet", "web-kilo", "web-lima")
+}
+
+func (g *scenarioWriter) tenant() string {
+	return g.pick("acme", "globex", "initech", "umbrella", "hooli", "soylent", "stark", "wayne", "wonka", "oscorp", "aperture", "massive")
+}
+
 func (g *scenarioWriter) at(from, to time.Time) time.Time {
 	return from.Add(time.Duration(g.r.Int64N(int64(to.Sub(from)))))
 }
 
 func (g *scenarioWriter) add(t time.Time, service, short, level, text string) {
-	g.s.Lines = append(g.s.Lines, Line{NS: t.UnixNano(), Service: service, Level: level, Text: text, Truth: service + "/" + short})
+	// Only baseline kinds gain word variables, leaving root evidence and Truth identities intact.
+	switch g.s.Name + ":" + service + "/" + short {
+	case "s2:pay-svc/charge", "s3:pay-svc/charge", "s16:pay-svc/charge", "s5:cart-svc/cart-loaded", "s8:report-svc/report-done", "s9:item-svc/loaded":
+		text += " tenant=" + g.tenant()
+	case "s2:inventory-svc/reserved", "s3:inventory-svc/reserved", "s16:inventory-svc/reserved", "s5:db-proxy/pool-status", "s8:db-audit/statement-ok", "s9:auth-svc/verified":
+		text += " host=" + g.host()
+	}
+	ns := t.UnixNano()
+	if g.s.Name == "s9" && level == "info" {
+		if g.previous == nil {
+			g.previous = make(map[string]int64)
+		}
+		if previous, ok := g.previous[service]; ok && g.r.IntN(100) == 0 {
+			// Baseline pairs share a stream timestamp without duplicating their messages.
+			ns = previous
+		}
+		g.previous[service] = ns
+	}
+	g.s.Lines = append(g.s.Lines, Line{NS: ns, Service: service, Level: level, Text: text, Truth: service + "/" + short})
 }
 
 func (g *scenarioWriter) burst(count int, from, to time.Time, service, short, level string, text func(time.Time) string) {
@@ -161,8 +214,20 @@ func (g *scenarioWriter) rare(services []string) {
 				}
 			}
 			lv := level
-			if g.s.Name == "s7" {
+			if g.s.Name == "s7" || g.s.Name == "s13" || g.s.Name == "s14" {
 				lv = ""
+			}
+			switch g.s.Name {
+			case "s11", "s12", "s15":
+				text = stamp(t) + " " + strings.ToUpper(level) + " " + text
+			case "s13":
+				// Keep distractors in the access format without inventing severity labels.
+				text = fmt.Sprintf("%s - - [%s] \"GET /static/health.js HTTP/1.1\" 200 %d \"-\" \"%s\" rt=0.001", g.ip(), accessStamp(t), g.n(120, 9000), text)
+			case "s14":
+				text = g.serilog(t, level, text, text, 0)
+			case "s17":
+				lv = "info"
+				text = stamp(t) + " " + text
 			}
 			g.add(t, service, fmt.Sprintf("rare-%d", k+1), lv, text)
 		}
@@ -178,7 +243,7 @@ const payStack = "\n\tat com.example.order.client.PayClient.charge(PayClient.jav
 
 func (g *scenarioWriter) pythonScenario() []string {
 	services := []string{"gateway", "order-svc", "user-svc", "pay-svc", "inventory-svc"}
-	for i := 0; i < 2000*30; i++ {
+	for i := 0; i < 2000*int(g.s.End.Sub(g.s.Start)/time.Minute); i++ {
 		t := g.at(g.s.Start, g.s.End)
 		x := g.r.IntN(100)
 		switch {
@@ -195,6 +260,9 @@ func (g *scenarioWriter) pythonScenario() []string {
 		}
 	}
 	f, e := g.s.FaultAt, g.s.End
+	if !g.s.ResolvedAt.IsZero() {
+		e = g.s.ResolvedAt
+	}
 	switch g.s.Name {
 	case "s2":
 		g.meta("延迟升高", "pay-svc 调用银行网关变慢，order-svc 与 gateway 超时是下游表现", "gateway", "pay-svc", "bank-gw response slow", "bank-slow")
@@ -207,15 +275,19 @@ func (g *scenarioWriter) pythonScenario() []string {
 		g.burst(600, f.Add(25*time.Second), e, "gateway", "upstream-timeout", "error", func(t time.Time) string {
 			return fmt.Sprintf("%s [error] 31#31: *%d upstream timed out (110: Connection timed out) while reading response header from upstream, client: %s, server: api.example.com, request: \"POST /api/pay HTTP/1.1\", upstream: \"http://%s:8080/api/pay\"", goStamp(t), g.n(10000, 99999), g.ip(), g.ip())
 		})
-	case "s3":
+	case "s3", "s16":
 		g.meta("依赖故障", "user-svc 连不上 redis，order-svc 与 gateway 的错误是扩散", "gateway", "user-svc", "connection refused", "redis-down")
-		g.burst(800, f, e, "user-svc", "redis-down", "error", func(t time.Time) string {
+		minutes := int(e.Sub(f) / time.Minute)
+		if g.s.Name == "s16" {
+			g.s.Kind, g.s.Note = "延迟调查", "依赖故障已经恢复，调查时间比日志结束晚两个多小时"
+		}
+		g.burst(80*minutes, f, e, "user-svc", "redis-down", "error", func(t time.Time) string {
 			return jsonText(map[string]any{"ts": stamp(t), "level": "error", "logger": "user.cache", "msg": "redis command failed", "error": "dial tcp 10.0.3.7:6379: connect: connection refused", "cmd": g.pick("GET", "SETEX"), "uid": g.n(1, 50000), "trace_id": g.hex(32)})
 		})
-		g.burst(500, f.Add(5*time.Second), e, "order-svc", "user-unavailable", "error", func(t time.Time) string {
+		g.burst(50*minutes, f.Add(5*time.Second), e, "order-svc", "user-unavailable", "error", func(t time.Time) string {
 			return fmt.Sprintf("%s ERROR [http-nio-8080-exec-%d] c.e.order.client.UserClient - 调用 user-svc 失败 userId=%d status=503 body=service unavailable", javaStamp(t), g.n(1, 40), g.n(1, 50000))
 		})
-		g.burst(1200, f.Add(5*time.Second), e, "gateway", "profile-502", "error", func(t time.Time) string {
+		g.burst(120*minutes, f.Add(5*time.Second), e, "gateway", "profile-502", "error", func(t time.Time) string {
 			return fmt.Sprintf("%s - - [%s] \"GET /api/users/%d/profile HTTP/1.1\" 502 166 \"-\" \"okhttp/4.9.3\" rt=0.012 uct=0.001 urt=0.011 upstream=%s:8080", g.ip(), accessStamp(t), g.n(1, 50000), g.ip())
 		})
 	case "s4":
@@ -634,6 +706,207 @@ func (g *scenarioWriter) noise() []string {
 	})
 	g.burst(500, g.s.FaultAt, g.s.End, "checkout", "payment-declined", "error", func(t time.Time) string {
 		return fmt.Sprintf("ts=%s level=error caller=pay.go:131 msg=\"payment declined by upstream\" err=\"tls handshake error\" order=%d", stamp(t), g.n(100000, 999999))
+	})
+	return services
+}
+
+func (g *scenarioWriter) sharedPhrase() []string {
+	services := []string{"ledger-client", "ledger-store", "api"}
+	g.meta("跨服务同短语", "重试风暴与另一服务的稀少根因共享短语，磁盘配额耗尽才是起因", "api", "ledger-store", "disk quota exceeded", "quota-exceeded")
+	g.s.StormTruth = "ledger-client/ledger-retry"
+	for i := 0; i < 1200*30; i++ {
+		t := g.at(g.s.Start, g.s.End)
+		switch i % 3 {
+		case 0:
+			g.add(t, "ledger-client", "request-ok", "info", fmt.Sprintf("%s INFO ledger request %d completed for %s", stamp(t), g.n(1, 999999), g.tenant()))
+		case 1:
+			g.add(t, "ledger-store", "commit-ok", "info", fmt.Sprintf("%s INFO committed transaction %d on %s", stamp(t), g.n(1, 999999), g.host()))
+		case 2:
+			g.add(t, "api", "request-ok", "info", fmt.Sprintf("%s INFO request %d served in %dms", stamp(t), g.n(1, 999999), g.n(1, 80)))
+		}
+	}
+	g.burst(60000, g.s.FaultAt, g.s.End, "ledger-client", "ledger-retry", "warn", func(t time.Time) string {
+		return fmt.Sprintf("%s WARN upstream ledger unavailable, retrying request %d", stamp(t), g.n(1, 999999))
+	})
+	for _, offset := range []time.Duration{-15 * time.Second, 2 * time.Second, 30 * time.Second} {
+		t := g.s.FaultAt.Add(offset)
+		g.add(t, "ledger-store", "quota-exceeded", "error", stamp(t)+" ERROR upstream ledger unavailable, retrying request aborted: disk quota exceeded on volume ledger-0")
+	}
+	g.burst(100*10, g.s.FaultAt, g.s.End, "api", "ledger-timeout", "error", func(t time.Time) string {
+		return fmt.Sprintf("%s ERROR request failed: ledger timeout after %dms", stamp(t), g.n(2000, 9000))
+	})
+	return services
+}
+
+func (g *scenarioWriter) longTailInfo() []string {
+	services := []string{"batch-worker"}
+	g.meta("长尾 info", "大量新 info 模板掩盖只出现一次的许可证预警", "batch-worker", "batch-worker", "license check failed", "license-failed")
+	g.rare(services)
+	stages := []string{
+		"ingest", "dedupe", "enrich", "validate", "normalize", "parse", "decode", "encode",
+		"filter", "sort", "merge", "split", "group", "aggregate", "join", "index",
+		"archive", "compress", "encrypt", "decrypt", "sign", "verify", "route", "dispatch",
+		"collect", "sample", "classify", "score", "rank", "match", "resolve", "reconcile",
+		"balance", "partition", "shuffle", "checkpoint", "export", "publish", "notify", "finalize",
+	}
+	for i, stage := range stages {
+		count := g.n(30, 400)
+		if i == 0 {
+			count = 30
+		} else if i == len(stages)-1 {
+			count = 400
+		}
+		g.burst(count, g.s.FaultAt, g.s.End, "batch-worker", "stage-"+stage, "info", func(t time.Time) string {
+			return fmt.Sprintf("%s INFO stage %s finished: %s items processed for %s", stamp(t), stage, g.pick("several", "many", "all", "some", "numerous", "remaining"), g.tenant())
+		})
+	}
+	t := g.s.FaultAt.Add(-5 * time.Second)
+	g.add(t, "batch-worker", "license-failed", "warn", stamp(t)+" WARN license check failed: grace period started, processing will stop when it ends")
+	ordinary := []string{
+		"job %d accepted for %s", "job %d queued for %s", "job %d started for %s",
+		"batch %d loaded for %s", "batch %d scanned for %s", "batch %d transformed for %s",
+		"chunk %d read for %s", "chunk %d written for %s", "chunk %d flushed for %s",
+		"job %d completed for %s", "checkpoint %d saved for %s", "lease %d renewed for %s",
+	}
+	// Include roots, tails and distractors in the budget so volume comparisons stay exact.
+	count := 300000 - len(g.s.Lines)
+	for i := 0; i < count; i++ {
+		t := g.at(g.s.Start, g.s.End)
+		kind := i % len(ordinary)
+		text := fmt.Sprintf(ordinary[kind], g.n(1, 999999), g.tenant())
+		g.add(t, "batch-worker", fmt.Sprintf("ordinary-%d", kind), "info", stamp(t)+" INFO "+text)
+	}
+	return services
+}
+
+func (g *scenarioWriter) accessOnly() []string {
+	services := []string{"edge-proxy"}
+	g.meta("无级别 access 日志", "支付接口原有少量 500 在故障期骤增，所有行均没有级别标签", "edge-proxy", "edge-proxy", `/api/pay HTTP/1.1" 500`, "access-pay-5xx")
+	for minute := 0; minute < 30; minute++ {
+		from := g.s.Start.Add(time.Duration(minute) * time.Minute)
+		failures := 2
+		if !from.Before(g.s.FaultAt) {
+			failures = 300
+		}
+		for i := 0; i < 3000; i++ {
+			t := from.Add(time.Duration(i) * time.Minute / 3000)
+			kind, path, method, status := "pay", "/api/pay", "POST", 200
+			if i < 1000 {
+				if i < failures {
+					status = 500
+				}
+			} else {
+				method = "GET"
+				switch i % 3 {
+				case 0:
+					kind, path = "orders", fmt.Sprintf("/api/orders/%d", g.n(1, 999999))
+				case 1:
+					kind, path = "items", fmt.Sprintf("/api/items/%d", g.n(1, 999999))
+				case 2:
+					kind, path = "static", "/static/"+g.pick("app", "cart", "vendor", "checkout", "catalog", "runtime")+".js"
+				}
+				if i < 1044 {
+					status = 304
+				} else if i < 1088 {
+					status = 404
+				}
+			}
+			short := fmt.Sprintf("access-%s-%dxx", kind, status/100)
+			text := fmt.Sprintf("%s - - [%s] \"%s %s HTTP/1.1\" %d %d \"-\" \"%s\" rt=%.3f", g.ip(), accessStamp(t), method, path, status, g.n(120, 9000), g.pick("Mozilla/5.0", "curl/8.0", "okhttp/4.9.3"), float64(g.n(1, 900))/1000)
+			g.add(t, "edge-proxy", short, "", text)
+		}
+	}
+	return services
+}
+
+func (g *scenarioWriter) serilog(t time.Time, level, template, message string, orderID int) string {
+	fields := map[string]any{"@t": stamp(t), "@mt": template, "@m": message, "SourceContext": "Shop.Orders"}
+	// Serilog omits Information, so consumers must not depend on an explicit level field.
+	if level != "info" {
+		fields["@l"] = map[string]string{"warn": "Warning", "error": "Error"}[level]
+	}
+	if orderID != 0 {
+		fields["OrderId"] = orderID
+	}
+	return jsonText(fields)
+}
+
+func (g *scenarioWriter) microsoft(t time.Time, level, message string) string {
+	return jsonText(map[string]any{"Timestamp": stamp(t), "Level": level, "Message": message, "Properties": map[string]any{"RequestId": g.hex(32)}})
+}
+
+func (g *scenarioWriter) structuredJSON() []string {
+	services := []string{"shop-web", "shop-orders"}
+	g.meta("Serilog 风格 JSON", "级别仅存在于 JSON 内，支付供应商不可达导致结账错误扩散", "shop-web", "shop-orders", "payment provider unreachable", "provider-unreachable")
+	for i := 0; i < 1000*30; i++ {
+		t := g.at(g.s.Start, g.s.End)
+		id, tenant := g.n(10000, 99999), g.tenant()
+		switch i % 6 {
+		case 0:
+			g.add(t, "shop-orders", "created", "", g.serilog(t, "info", "Order {OrderId} created for {Customer}", fmt.Sprintf("Order %d created for %s", id, tenant), id))
+		case 1:
+			g.add(t, "shop-orders", "dispatched", "", g.serilog(t, "info", "Order {OrderId} dispatched via {Carrier}", fmt.Sprintf("Order %d dispatched via %s", id, g.pick("swift", "parcel", "express", "courier")), id))
+		case 2:
+			g.add(t, "shop-orders", "cache-hit", "", g.serilog(t, "info", "Order {OrderId} cache hit on {Host}", fmt.Sprintf("Order %d cache hit on %s", id, g.host()), id))
+		case 3:
+			g.add(t, "shop-web", "request", "", g.microsoft(t, "Information", fmt.Sprintf("Request finished GET /cart 200 in %dms", g.n(1, 90))))
+		case 4:
+			g.add(t, "shop-web", "cart-loaded", "", g.microsoft(t, "Information", fmt.Sprintf("Cart %d loaded for %s", id, tenant)))
+		case 5:
+			g.add(t, "shop-web", "session-refreshed", "", g.microsoft(t, "Information", fmt.Sprintf("Session refreshed for %s on %s", tenant, g.host())))
+		}
+	}
+	g.burst(6*10, g.s.FaultAt, g.s.End, "shop-orders", "provider-unreachable", "", func(t time.Time) string {
+		id := g.n(10000, 99999)
+		return g.serilog(t, "error", "Order {OrderId} failed: {Reason}", fmt.Sprintf("Order %d failed: payment provider unreachable", id), id)
+	})
+	g.burst(60*10, g.s.FaultAt, g.s.End, "shop-web", "checkout-failed", "", func(t time.Time) string {
+		return g.microsoft(t, "Error", fmt.Sprintf("Checkout failed for cart %d: upstream shop-orders returned 502", g.n(10000, 99999)))
+	})
+	return services
+}
+
+func (g *scenarioWriter) noisyRoot() []string {
+	services := []string{"crash-collector", "uploader"}
+	g.meta("杂乱的 error 流里的新根因", "不可归并的 error 噪声一直存在，同流的新符号服务器故障仍需被发现", "uploader", "crash-collector", "symbol server unreachable", "symbol-unreachable")
+	g.s.Unmergeable = []string{"crash-collector"}
+	g.burst(40*30, g.s.Start, g.s.End, "crash-collector", "noise", "error", func(time.Time) string { return g.words(g.n(8, 16)) })
+	g.burst(800*30, g.s.Start, g.s.End, "crash-collector", "report-collected", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s report %d collected from %s", stamp(t), g.n(1, 999999), g.host())
+	})
+	g.burst(200*30, g.s.Start, g.s.End, "uploader", "upload-ok", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s report %d uploaded for %s", stamp(t), g.n(1, 999999), g.tenant())
+	})
+	g.burst(25, g.s.FaultAt, g.s.End, "crash-collector", "symbol-unreachable", "error", func(t time.Time) string {
+		return stamp(t) + " symbol server unreachable: dial tcp symbols.internal:443: i/o timeout"
+	})
+	g.burst(30*10, g.s.FaultAt, g.s.End, "uploader", "upload-rejected", "error", func(t time.Time) string {
+		return stamp(t) + " upload rejected: crash report could not be symbolicated"
+	})
+	return services
+}
+
+func (g *scenarioWriter) worker() string {
+	return g.pick("ingest", "export", "notify", "archive", "cleanup", "refresh", "index", "dispatch", "collect", "reconcile", "schedule", "monitor")
+}
+
+func (g *scenarioWriter) exitCode() []string {
+	services := []string{"supervisor"}
+	g.meta("退出码", "所有日志均为 info，少量退出码 137 与正常退出码 0 必须区分", "supervisor", "supervisor", "exited with code 137", "exit-137")
+	g.burst(200*30, g.s.Start, g.s.End, "supervisor", "exit-ok", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s worker %s exited with code 0", stamp(t), g.worker())
+	})
+	g.burst(200*30, g.s.Start, g.s.End, "supervisor", "started", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s worker %s started pid %d", stamp(t), g.worker(), g.n(100, 99999))
+	})
+	g.burst(100*30, g.s.Start, g.s.End, "supervisor", "heartbeat", "info", func(t time.Time) string {
+		return stamp(t) + " heartbeat ok"
+	})
+	g.burst(6, g.s.FaultAt, g.s.End, "supervisor", "exit-137", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s worker %s exited with code 137", stamp(t), g.worker())
+	})
+	g.burst(10*10, g.s.FaultAt, g.s.End, "supervisor", "restarting", "info", func(t time.Time) string {
+		return fmt.Sprintf("%s worker %s restarting in %ds", stamp(t), g.worker(), g.n(1, 30))
 	})
 	return services
 }

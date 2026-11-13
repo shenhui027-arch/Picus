@@ -5,11 +5,11 @@ import (
 	"sort"
 )
 
-func rank(templates []*Template, seconds [2]float64) []Ranked {
+func rankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ranked {
 	var fault, baseline [2]float64
 	for _, template := range templates {
 		if template.Count[Baseline] > 0 {
-			class := levelClass(template.Level)
+			class := templateClass(template)
 			fault[class] += template.Count[Fault]
 			baseline[class] += template.Count[Baseline]
 		}
@@ -22,19 +22,28 @@ func rank(templates []*Template, seconds [2]float64) []Ranked {
 		}
 		item := Ranked{Template: template}
 		novelty, n := 0.0, f
+		if template.Estimated[Fault] {
+			n = float64(template.Seen[Fault])
+		}
 		switch {
 		case b == 0:
 			item.Change, novelty = ChangeNew, 4
+			if opts.BaselineUnread[templateClass(template)] {
+				item.Change, novelty = ChangeUnseen, 1.5
+			}
 		case f == 0:
-			if b < 10 || template.Estimated[Baseline] {
+			if b < 10 {
 				continue
 			}
 			item.Change, novelty, n = ChangeGone, 1.5, b
+			if template.Estimated[Baseline] {
+				n = float64(template.Seen[Baseline])
+			}
 		default:
 			if seconds[Fault] > 0 && seconds[Baseline] > 0 {
 				item.RateRatio = (f / seconds[Fault]) / (b / seconds[Baseline])
 			}
-			class := levelClass(template.Level)
+			class := templateClass(template)
 			restF, restB := fault[class]-f, baseline[class]-b
 			odds, z := 0.0, 0.0
 			if restF < 1 && restB < 1 {
@@ -60,10 +69,13 @@ func rank(templates []*Template, seconds [2]float64) []Ranked {
 				item.Change, novelty = ChangeSteady, 0.2
 			}
 		}
-		item.Score = levelWeight(template.Level) * novelty * (1 + math.Log10(1+n))
+		item.Score = levelWeight(template) * novelty * (1 + math.Log10(1+n))
 		result = append(result, item)
 	}
 	sort.SliceStable(result, func(i, j int) bool {
+		if a, b := rankTier(result[i]), rankTier(result[j]); a != b {
+			return a < b
+		}
 		if result[i].Score != result[j].Score {
 			return result[i].Score > result[j].Score
 		}
@@ -75,15 +87,28 @@ func rank(templates []*Template, seconds [2]float64) []Ranked {
 	return result
 }
 
-func levelClass(level string) int {
-	if Severe(level) {
+func rankTier(item Ranked) int {
+	if item.SevereLike() && (item.Change == ChangeNew || item.Change == ChangeSurge) {
+		return 0
+	}
+	if item.Change == ChangeSteady {
+		return 2
+	}
+	return 1
+}
+
+func templateClass(template *Template) int {
+	if template.SevereLike() {
 		return 1
 	}
 	return 0
 }
 
-func levelWeight(level string) float64 {
-	switch level {
+func levelWeight(template *Template) float64 {
+	if template.Level == LevelUnknown && template.Suspect {
+		return 2
+	}
+	switch template.Level {
 	case LevelFatal:
 		return 4
 	case LevelError:

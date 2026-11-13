@@ -22,6 +22,16 @@ func TestParseMasksVariablesPerFormat(t *testing.T) {
 			"<*> ERROR [<*>] c.e.PayClient - 调用 pay-svc 失败 orderId=<*>: java.net.SocketTimeoutException: Read timed out"},
 		{"sql is one variable", "slow query (1532ms): SELECT o.id, o.user_id FROM orders o WHERE o.status IN (1, 2, 3) ORDER BY o.id",
 			"slow query (<*>): SELECT <*>"},
+		{"the statement is the variable, the reason after it stays", "write failed: UPDATE inventory SET qty = qty - 3 WHERE sku = 'SKU-00412' AND warehouse_id IN (1, 4, 9): Lock wait timeout exceeded; try restarting transaction",
+			"write failed: UPDATE <*>: Lock wait timeout exceeded; try restarting transaction"},
+		{"serilog message", `{"@t":"2026-11-13T10:00:00Z","@mt":"Order {OrderId} failed: {Reason}","@m":"Order 81234 failed: payment provider unreachable","@l":"Error","OrderId":81234}`,
+			"Order <*> failed: payment provider unreachable"},
+		{"json without a message is masked as a line, not reduced to its keys", `{"Level":"Information","Elapsed":12,"Path":"/cart"}`,
+			`{"Level":"Information","Elapsed":<*>,"Path":"/cart"}`},
+		{"http status keeps its class", `10.1.2.3 - - [13/Nov/2026:10:00:00 +0800] "POST /api/pay HTTP/1.1" 502 166 "-" "curl/8.0"`,
+			`<*> - - [<*>/Nov/<*>] "POST /api/pay HTTP/<*>" 5xx <*> "-" "curl/<*>"`},
+		{"a number in the path is an id, not a status", "GET /api/items/204 200 12ms", "GET /api/items/<*> 2xx <*>"},
+		{"exit code stays", "worker ingest exited with code 137", "worker ingest exited with code 137"},
 		{"empty", "   ", "<empty>"},
 	}
 	for _, c := range cases {
@@ -66,7 +76,7 @@ func TestMinerMergesLinesThatDifferOnlyInVariables(t *testing.T) {
 	want := []string{
 		`error reserve failed sku=<*> err="no available connection"`,
 		`warn reserve failed sku=<*> err="no available connection"`,
-		"info <*> GET /<*>/items <*>",
+		"info <*> GET /<*>/items 2xx <*>",
 		"warn cert for api.example.com expires in <*> days",
 		"error cert for api.example.com renewal failed: acme rate limited",
 	}
@@ -230,13 +240,103 @@ func TestInferLevelAndContinuation(t *testing.T) {
 		"\tat com.example.order.OrderService.create(OrderService.java:142)": true,
 		"Caused by: java.net.ConnectException: Connection refused":          true,
 		"\t... 42 more": true,
-		"  File \"/app/worker.py\", line 88, in run":                                           true,
-		"2026-11-13 17:02:30.725 ERROR [x] c.e.A - failed":                                     false,
-		"java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available": false,
+		"  File \"/app/worker.py\", line 88, in run":       true,
+		"2026-11-13 17:02:30.725 ERROR [x] c.e.A - failed": false,
+		// A qualified exception class at the start of a line is the stack of the line before it.
+		"java.sql.SQLTransientConnectionException: HikariPool-1 - Connection is not available": true,
+		"kafka: connect to broker kafka-2:9092 failed: EOF":                                    false,
 	}
 	for raw, want := range continued {
 		if got := Continuation(raw); got != want {
 			t.Errorf("Continuation(%q) = %v, want %v", raw, got, want)
 		}
+	}
+}
+
+func TestStatusAndExitCodesKeepLinesApart(t *testing.T) {
+	m := mine(
+		Entry{Raw: "GET /api/pay 200 12ms", Service: "gw", Window: Fault},
+		Entry{Raw: "GET /api/pay 200 9ms", Service: "gw", Window: Fault},
+		Entry{Raw: "GET /api/pay 500 3ms", Service: "gw", Window: Fault},
+		Entry{Raw: "worker ingest exited with code 0", Service: "sup", Level: "info", Window: Fault},
+		Entry{Raw: "worker dedupe exited with code 0", Service: "sup", Level: "info", Window: Fault},
+		Entry{Raw: "worker ingest exited with code 137", Service: "sup", Level: "info", Window: Fault},
+	)
+	want := []string{
+		"unknown GET /api/pay 2xx <*>", "unknown GET /api/pay 5xx <*>",
+		"info worker <*> exited with code 0", "info worker ingest exited with code 137",
+	}
+	if got := texts(m); !reflect.DeepEqual(got, want) {
+		t.Fatalf("templates: got %q, want %q", got, want)
+	}
+	// A line with no level that reads like a problem is treated as warn and above.
+	tpls := m.Templates()
+	if tpls[0].SevereLike() || !Suspect(`"GET /x HTTP/1.1" 502 1`) || !Suspect("worker exited with code 137") || Suspect("worker exited with code 0") {
+		t.Fatalf("suspect: %v", tpls[0].SevereLike())
+	}
+}
+
+func TestUnmergeableStreamKeepsWhatRecurs(t *testing.T) {
+	m := NewMiner()
+	noise := func(i int) string {
+		// Six pseudo-words that never repeat from one line to the next.
+		w := func(k int) string {
+			v, out := i*7919+k*104729+1, ""
+			for j := 0; j < 5; j++ {
+				out += string(rune('a' + v%26))
+				v /= 26
+			}
+			return out
+		}
+		return strings.Join([]string{w(1), w(2), w(3), w(4), w(5), w(6)}, " ")
+	}
+	const root = "symbol server unreachable: dial tcp symbols.internal:443: i/o timeout"
+	n := 0
+	for i := 0; i < 600; i++ {
+		n++
+		m.Add(Entry{NS: int64(n), Raw: noise(i), Level: "error", Service: "crash", Window: Baseline})
+	}
+	for i := 600; i < 900; i++ {
+		n++
+		m.Add(Entry{NS: int64(n), Raw: noise(i), Level: "error", Service: "crash", Window: Fault})
+		if i%60 == 0 { // the root cause: five lines, far apart, inside a stream that was given up long ago
+			n++
+			m.Add(Entry{NS: int64(n), Raw: root, Level: "error", Service: "crash", Window: Fault})
+		}
+	}
+	var kept []string
+	for _, tpl := range m.Templates() {
+		kept = append(kept, fmt.Sprintf("%s x%v", tpl.Text(), tpl.Count[Fault]))
+	}
+	if !reflect.DeepEqual(kept, []string{"symbol server unreachable: dial tcp symbols.internal:<*>: i/o timeout x5"}) {
+		t.Fatalf("kept %d templates: %q", len(kept), kept)
+	}
+	un := m.Unmerged()
+	if len(un) != 1 || un[0].Count[Baseline] != 600 || un[0].Count[Fault] != 300 {
+		t.Fatalf("unmerged: %+v", un)
+	}
+}
+
+func TestRankDoesNotCallNewWhatTheBaselineCouldNotShow(t *testing.T) {
+	tpl := func(level, text string, base, fault float64, estimated bool) *Template {
+		return &Template{Tokens: Parse(text), Level: level, Service: "svc", Count: [2]float64{base, fault},
+			Seen: [2]int{int(base), int(fault / 100)}, Estimated: [2]bool{false, estimated}, FirstNS: 1}
+	}
+	templates := []*Template{
+		tpl("info", "stage ingest finished", 0, 4000, true), // a long tail of info, counts blown up by the sample weight
+		tpl("info", "stage dedupe finished", 0, 3000, true),
+		tpl("warn", "license check failed", 0, 1, false), // one line, the cause
+		tpl("info", "request ok", 9000, 9000, true),
+	}
+	// The baseline of the low levels was sampled: an info template missing from it is "unseen", and
+	// the single new warning comes first whatever the line counts say.
+	ranked := RankWith(templates, [2]float64{1200, 600}, RankOptions{BaselineUnread: [2]bool{true, false}})
+	got := []string{}
+	for _, r := range ranked {
+		got = append(got, r.Change+" "+r.Text())
+	}
+	want := []string{"new license check failed", "unseen stage ingest finished", "unseen stage dedupe finished", "steady request ok"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ranked: got %q, want %q", got, want)
 	}
 }

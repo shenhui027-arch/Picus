@@ -87,7 +87,6 @@ type evalRow struct {
 	beforeRootSeen   bool
 	afterBytes       int
 	stackAsTemplates int
-	rareUnmerged     int // rare warn-and-above truth templates inside a stream that was not merged
 	problems         []string
 }
 
@@ -139,7 +138,16 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	}
 	tm := telemetry.New(config.Config{Components: []config.Component{{Name: "Loki", URL: lokiURL}}}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	api := httpapi.ReadOnly(tm, evalIncidents{service: sc.AlertService, busy: sc.Busy})
-	tools := Builtin(api, nil, func() time.Time { return sc.End })
+	// The investigation's clock and window: it may run long after the incident, and looks at the
+	// incident's own time (see investigate.openingWindow), not at "now".
+	now, faultEnd := sc.End, sc.End
+	if !sc.Now.IsZero() {
+		now = sc.Now
+	}
+	if !sc.ResolvedAt.IsZero() {
+		faultEnd = sc.ResolvedAt
+	}
+	tools := Builtin(api, nil, func() time.Time { return now })
 	call := func(name string, args map[string]any) (string, map[string]any) {
 		raw, _ := json.Marshal(args)
 		res, err := toolNamed(t, tools, name).Run(context.Background(), viewer, raw)
@@ -155,7 +163,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 
 	// The overview, asked the way the investigation asks it: from two minutes before the fault until now.
 	faultStart := sc.FaultAt.Add(-2 * time.Minute)
-	args := map[string]any{"start": faultStart.Format(time.RFC3339), "end": sc.End.Format(time.RFC3339)}
+	args := map[string]any{"start": faultStart.Format(time.RFC3339), "end": faultEnd.Format(time.RFC3339)}
 	if selector == "" {
 		args["services"] = services
 	} else {
@@ -165,7 +173,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 			for _, b := range sc.Busy {
 				busy = append(busy, logpattern.Span{Start: b[0], End: b[1]})
 			}
-			clean, _ := logpattern.PlanBaseline(faultStart, 2*sc.End.Sub(faultStart), busy, 24*time.Hour)
+			clean, _ := logpattern.PlanBaseline(faultStart, 2*faultEnd.Sub(faultStart), busy, 24*time.Hour)
 			args["baseline_start"], args["baseline_end"] = clean[len(clean)-1].Start.Format(time.RFC3339), clean[len(clean)-1].End.Format(time.RFC3339)
 		}
 	}
@@ -199,7 +207,7 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 		e, _ := time.Parse(time.RFC3339, fmt.Sprint(asMap(t, w)["end"]))
 		spans = append(spans, fmt.Sprintf("%d-%d", s.Unix(), e.Unix()))
 	}
-	q := url.Values{"query": {fmt.Sprint(scope["selector"])}, "start": {fmt.Sprint(faultStart.Unix())}, "end": {fmt.Sprint(sc.End.Unix())}, "baseline": {strings.Join(spans, ",")}}
+	q := url.Values{"query": {fmt.Sprint(scope["selector"])}, "start": {fmt.Sprint(faultStart.Unix())}, "end": {fmt.Sprint(faultEnd.Unix())}, "baseline": {strings.Join(spans, ",")}}
 	rec := httptest.NewRecorder()
 	req, _ := http.NewRequestWithContext(httpapi.WithUser(context.Background(), viewer), http.MethodGet, "/api/v1/telemetry/logs/overview?"+q.Encode(), nil)
 	api.ServeHTTP(rec, req)
@@ -227,17 +235,12 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	entries := evalEntries(sc)
 	rare := map[string][]evalEntry{} // truth -> its fault-window entries, severe only
 	for _, e := range entries {
-		if e.ns >= faultStart.UnixNano() && logpattern.Severe(logpattern.NormalizeLevel(e.level)) {
+		if e.ns >= faultStart.UnixNano() && e.ns < faultEnd.UnixNano() && logpattern.Severe(logpattern.NormalizeLevel(e.level)) {
 			rare[e.truth] = append(rare[e.truth], e)
 		}
 	}
 	for truth, lines := range rare {
 		if len(lines) >= evalLowFreq || truth == sc.StormTruth {
-			continue
-		}
-		// A stream that was given up is only counted: its rare templates are a stated loss, reported apart.
-		if slices.Contains(row.unmerged, lines[0].service+"/"+logpattern.NormalizeLevel(lines[0].level)) {
-			row.rareUnmerged++
 			continue
 		}
 		row.rareSevere[1]++
@@ -257,8 +260,35 @@ func evalScenario(t *testing.T, sc logeval.Scenario, realLoki string) evalRow {
 	}
 	row.afterBytes = len(content) + 120
 	if rootID != "" {
-		samples, _ := call("log_samples", map[string]any{"id": rootID})
+		samples, out := call("log_samples", map[string]any{"id": rootID})
 		row.afterBytes += len(samples) + 120
+		if row.rootRank > 0 {
+			// Evidence must lead back to the raw lines: the samples of the root cause template are
+			// there, and its LogQL, run as the logs page would run it, finds lines.
+			var raw strings.Builder
+			for _, l := range asList(t, out["lines"]) {
+				raw.WriteString(fmt.Sprint(asMap(t, l)["line"]) + "\n")
+			}
+			if !strings.Contains(raw.String(), sc.RootPattern) {
+				row.problems = append(row.problems, "log_samples of the root cause template does not show a root cause line")
+			}
+			_, lines := call("query_logql", map[string]any{"query": out["logql"], "limit": 5,
+				"start": faultStart.Format(time.RFC3339), "end": faultEnd.Format(time.RFC3339)})
+			if lines["returned"] == float64(0) {
+				row.problems = append(row.problems, fmt.Sprintf("the LogQL of the root cause template finds nothing: %v", out["logql"]))
+			}
+		}
+	}
+	if sc.Name == "s5" {
+		// A stack trace delivered line by line: the sample of the entry shows the whole of it.
+		for _, item := range listed {
+			if tpl := asMap(t, item); tpl["service"] == "order-svc" && tpl["level"] == "error" {
+				if stack, _ := call("log_samples", map[string]any{"id": tpl["id"], "limit": 1}); !strings.Contains(stack, "Caused by:") {
+					row.problems = append(row.problems, "the sample of a stack trace does not show its Caused by line")
+				}
+				break
+			}
+		}
 	}
 	if selector == "" {
 		row.beforeBytes, row.beforeRootSeen = evalBefore(t, tools, sc, services, faultStart)
@@ -430,9 +460,6 @@ func evalReport(rows []evalRow, real bool) string {
 		unmerged := "—"
 		if len(r.unmerged) > 0 {
 			unmerged = strings.Join(r.unmerged, "、")
-			if r.rareUnmerged > 0 {
-				unmerged += fmt.Sprintf("（其中 %d 个稀有 warn+ 模板只计了数）", r.rareUnmerged)
-			}
 		}
 		fmt.Fprintf(&b, "| %s %s | %d | %s | %d | %d / %d | %d / %d / %d | %d/%d | %d/%d | %s | %s | %d | %s |\n",
 			r.name, r.kind, r.lines, rank, r.overviewBytes, r.lokiQueries, r.linesRead, r.templates, r.mined, r.truth,

@@ -47,6 +47,9 @@ func (l *Loki) lineLabels(line Line) map[string]string {
 	}
 	if line.Level != "" {
 		labels["detected_level"] = line.Level
+	} else {
+		// Unknown must override extra labels so unclassified lines remain queryable.
+		labels["detected_level"] = "unknown"
 	}
 	return labels
 }
@@ -444,12 +447,32 @@ func (l *Loki) logs(q parsedQuery, start, end int64, limit int, forward bool) []
 	hi := sort.Search(len(l.lines), func(i int) bool { return l.lines[i].NS >= end })
 	streams := make(map[string]*logStream)
 	selected := 0
-	for offset := 0; offset < hi-lo && selected < limit; offset++ {
-		i := hi - 1 - offset
+	// Reverse timestamp groups, not individual lines, to retain ingestion order at ties.
+	i, groupStart, groupEnd := lo, lo, lo
+	if !forward {
+		groupEnd = hi
+		i = hi
+	}
+	for selected < limit {
 		if forward {
-			i = lo + offset
+			if i >= hi {
+				break
+			}
+		} else if i == groupEnd {
+			if groupEnd == lo {
+				break
+			}
+			i = groupEnd - 1
+			for i > lo && l.lines[i-1].NS == l.lines[groupEnd-1].NS {
+				i--
+			}
+			groupStart = i
 		}
 		line := l.lines[i]
+		i++
+		if !forward && i == groupEnd {
+			i, groupEnd = groupStart, groupStart
+		}
 		labels := l.lineLabels(line)
 		if !q.matches(line, labels) {
 			continue

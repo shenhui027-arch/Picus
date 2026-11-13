@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,6 @@ const (
 	// like a problem, which is treated as severe so a rare error is not lost in a sample.
 	severeLevels = "error|warn|warning|fatal|critical"
 	lowLevels    = "info|debug|trace"
-	suspectWords = "(?i)error|fail|exception|panic|fatal|warn|refused|timed out|timeout|denied|unavailable|unable to|cannot|失败|错误|异常|超时|拒绝|无法|不可用|告警|警告"
 
 	overviewTimeout      = 25 * time.Second
 	overviewConcurrency  = 4
@@ -116,19 +116,22 @@ type overviewUnmerged struct {
 }
 
 type overviewScan struct {
-	Queries        int              `json:"queries"`
-	LinesRead      int              `json:"lines_read"`
-	SevereComplete bool             `json:"severe_complete"`
-	OtherSampled   bool             `json:"other_sampled"`
-	Peeled         []overviewPeeled `json:"peeled"`
-	LimitsHit      []string         `json:"limits_hit"`
-	Failed         []overviewFailed `json:"failed"`
+	Queries                int              `json:"queries"`
+	LinesRead              int              `json:"lines_read"`
+	SevereComplete         bool             `json:"severe_complete"`
+	OtherSampled           bool             `json:"other_sampled"`
+	BaselineSevereComplete bool             `json:"baseline_severe_complete"`
+	BaselineOtherSampled   bool             `json:"baseline_other_sampled"`
+	Peeled                 []overviewPeeled `json:"peeled"`
+	LimitsHit              []string         `json:"limits_hit"`
+	Failed                 []overviewFailed `json:"failed"`
 }
 
 type overviewPeeled struct {
-	Window string `json:"window"`
-	Anchor string `json:"anchor"`
-	Lines  int64  `json:"lines"`
+	Window  string `json:"window"`
+	Service string `json:"service"`
+	Anchor  string `json:"anchor"`
+	Lines   int64  `json:"lines"`
 }
 
 type overviewFailed struct {
@@ -300,9 +303,20 @@ func readLokiLines(ctx context.Context, m *Module, query string, tr timeRange, l
 }
 
 func streamKey(labels map[string]string) string {
-	// JSON sorts map keys and escapes separators, so distinct streams cannot share a key.
-	key, _ := json.Marshal(labels)
+	stream := make(map[string]string, len(labels))
+	for key, value := range labels {
+		if !logLevelLabel(key) {
+			stream[key] = value
+		}
+	}
+	// Level labels may change between a problem and its continuation lines; JSON keeps
+	// the remaining labels unambiguous even when their values contain separators.
+	key, _ := json.Marshal(stream)
 	return string(key)
+}
+
+func logLevelLabel(key string) bool {
+	return key == levelLabel || key == "level" || key == "severity_text"
 }
 
 func mergeLokiLines(lines []lokiLine) []lokiLine {
@@ -498,8 +512,8 @@ func overviewClasses() []overviewClass {
 	return []overviewClass{
 		{" | " + levelLabel + "=~" + strconv.Quote(severeLevels), true},
 		{" | " + levelLabel + "=~" + strconv.Quote(lowLevels), false},
-		{" |~ " + strconv.Quote(suspectWords) + " | " + levelLabel + "!~" + strconv.Quote(known), true},
-		{" !~ " + strconv.Quote(suspectWords) + " | " + levelLabel + "!~" + strconv.Quote(known), false},
+		{" |~ " + strconv.Quote(logpattern.SuspectPattern) + " | " + levelLabel + "!~" + strconv.Quote(known), true},
+		{" !~ " + strconv.Quote(logpattern.SuspectPattern) + " | " + levelLabel + "!~" + strconv.Quote(known), false},
 	}
 }
 
@@ -547,11 +561,12 @@ func overviewSampleSlices(ctx context.Context, m *Module, b *lokiBudget, job ove
 		if !span.start.Before(span.end) {
 			continue
 		}
-		page, _, err := b.fetch(ctx, m, job.query, span, limit, i%2 == 0)
+		page, allowed, err := b.fetch(ctx, m, job.query, span, limit, i%2 == 0)
 		if err != nil {
 			complete = false
 			continue
 		}
+		complete = complete && allowed == limit
 		physical += len(page)
 		lines = append(lines, mergeLokiLines(page)...)
 	}
@@ -643,29 +658,31 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		}
 		return a.ID() < c.ID()
 	})
-	anchors := make([]string, 0, maxPeeled)
+	anchors := make(map[string][]string)
+	anchorCount := 0
 	covered := make([]bool, len(sample))
 	coveredCount := 0
 	for _, template := range templates {
-		if len(anchors) >= maxPeeled || float64(coveredCount) >= peelCoverage*float64(len(sample)) {
+		if anchorCount >= maxPeeled || float64(coveredCount) >= peelCoverage*float64(len(sample)) {
 			break
 		}
 		anchor := template.Anchor()
-		if anchor == "" || float64(template.Seen[job.window]) < 0.05*float64(len(sample)) {
+		if template.Service == "" || anchor == "" || float64(template.Seen[job.window]) < 0.05*float64(len(sample)) {
 			continue
 		}
 		newLines := 0
 		for i, line := range sample {
-			if !covered[i] && strings.Contains(line.line, anchor) {
+			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
 				newLines++
 			}
 		}
 		if newLines == 0 {
 			continue
 		}
-		anchors = append(anchors, anchor)
+		anchors[template.Service] = append(anchors[template.Service], anchor)
+		anchorCount++
 		for i, line := range sample {
-			if !covered[i] && strings.Contains(line.line, anchor) {
+			if !covered[i] && line.labels[serviceLabel] == template.Service && strings.Contains(line.line, anchor) {
 				covered[i] = true
 				coveredCount++
 			}
@@ -676,82 +693,107 @@ func fetchOverviewClass(ctx context.Context, m *Module, b *lokiBudget, selector 
 		result.complete = false
 		return result
 	}
-	restQuery := overviewFilters(selector, job.query, anchors, "")
-	restCount, err := b.count(ctx, m, restQuery, job.span)
-	if err != nil {
-		result.complete = false
-	} else if restCount > 0 && restCount <= fullFetchCap {
-		lines, all, err := b.all(ctx, m, restQuery, job.span, fullFetchCap)
-		result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
-		result.complete = result.complete && all && err == nil
-	} else if restCount > fullFetchCap {
-		result.entries = append(result.entries, overviewEdges(ctx, m, b, restQuery, job)...)
-		result.complete = false
+	services := make([]string, 0, len(anchors))
+	for service := range anchors {
+		services = append(services, service)
+	}
+	sort.Strings(services)
+	servicePatterns := make([]string, 0, len(services))
+	restQueries := make([]string, 0, len(services)+1)
+	for _, service := range services {
+		narrowed := overviewServiceSelector(selector, service)
+		classQuery := narrowed + job.class.pipeline
+		restQueries = append(restQueries, overviewFilters(narrowed, classQuery, anchors[service], ""))
+		servicePatterns = append(servicePatterns, regexp.QuoteMeta(service))
+	}
+	// Other services must keep every phrase, including phrases that flood a peeled service.
+	otherSelector := overviewSelectorMatcher(selector, serviceLabel+"!~"+strconv.Quote(strings.Join(servicePatterns, "|")))
+	restQueries = append(restQueries, otherSelector+job.class.pipeline)
+	for _, restQuery := range restQueries {
+		restCount, err := b.count(ctx, m, restQuery, job.span)
+		if err != nil {
+			result.complete = false
+		} else if restCount > 0 && restCount <= fullFetchCap {
+			lines, all, err := b.all(ctx, m, restQuery, job.span, fullFetchCap)
+			result.entries = append(result.entries, overviewEntries(lines, job.window, 1)...)
+			result.complete = result.complete && all && err == nil
+		} else if restCount > fullFetchCap {
+			result.entries = append(result.entries, overviewEdges(ctx, m, b, restQuery, job)...)
+			result.complete = false
+		}
 	}
 	window := "baseline"
 	if job.window == logpattern.Fault {
 		window = "fault"
 	}
 	assigned := make([]bool, len(sample))
-	for i, anchor := range anchors {
-		matched := make([]lokiLine, 0)
-		for j, line := range sample {
-			if !assigned[j] && strings.Contains(line.line, anchor) {
-				matched = append(matched, line)
-				assigned[j] = true
+	for _, service := range services {
+		narrowed := overviewServiceSelector(selector, service)
+		for i, anchor := range anchors[service] {
+			matched := make([]lokiLine, 0)
+			for j, line := range sample {
+				if !assigned[j] && line.labels[serviceLabel] == service && strings.Contains(line.line, anchor) {
+					matched = append(matched, line)
+					assigned[j] = true
+				}
 			}
-		}
-		// Earlier anchors are excluded so overlapping text cannot count the same flood twice.
-		query := overviewFilters(selector, job.query, anchors[:i], anchor)
-		count, err := b.count(ctx, m, query, job.span)
-		weight := float64(job.count) / float64(len(sample))
-		if err != nil {
-			result.complete = false
-		} else {
-			result.peeled = append(result.peeled, overviewPeeled{window, anchor, count})
-			if count == 0 {
-				continue
+			// Earlier anchors of this service are excluded so overlapping floods count once.
+			query := overviewFilters(narrowed, narrowed+job.class.pipeline, anchors[service][:i], anchor)
+			count, err := b.count(ctx, m, query, job.span)
+			// Only an exact count can make the unread flood complete; a probe estimate cannot.
+			weight := float64(job.count) / float64(len(sample))
+			if err != nil {
+				result.complete = false
+			} else {
+				result.peeled = append(result.peeled, overviewPeeled{Window: window, Service: service, Anchor: anchor, Lines: count})
+				if count == 0 {
+					continue
+				}
+				weight = float64(count) / float64(len(matched))
 			}
-			weight = float64(count) / float64(len(matched))
+			result.entries = append(result.entries, overviewEntries(matched, job.window, weight)...)
 		}
-		result.entries = append(result.entries, overviewEntries(matched, job.window, weight)...)
 	}
 	return result
 }
 
-func overviewLevelFilter(level string) string {
-	var alternatives string
-	switch level {
-	case logpattern.LevelFatal:
-		alternatives = "fatal|critical"
-	case logpattern.LevelError:
-		alternatives = "error"
-	case logpattern.LevelWarn:
-		alternatives = "warn|warning"
-	case logpattern.LevelInfo, logpattern.LevelDebug, logpattern.LevelTrace:
-		alternatives = level
-	}
-	if alternatives == "" {
+func overviewLevelFilter(levels map[string]bool) string {
+	if len(levels) == 0 {
 		return ""
 	}
-	return " | " + levelLabel + "=~" + strconv.Quote(alternatives)
+	alternatives := make([]string, 0, len(levels))
+	for level := range levels {
+		// An inferred template level cannot select lines whose store label was unknown.
+		if logpattern.NormalizeLevel(level) == logpattern.LevelUnknown {
+			return ""
+		}
+		alternatives = append(alternatives, level)
+	}
+	sort.Strings(alternatives)
+	return " | " + levelLabel + "=~" + strconv.Quote(strings.Join(alternatives, "|"))
 }
 
-func overviewTemplateQuery(selector, service, level, anchor string, storeLevel bool) string {
+func overviewSelectorMatcher(selector, matcher string) string {
+	inside := strings.TrimSpace(selector[1 : len(selector)-1])
+	if inside != "" {
+		inside += ", "
+	}
+	return "{" + inside + matcher + "}"
+}
+
+func overviewServiceSelector(selector, service string) string {
+	return overviewSelectorMatcher(selector, serviceLabel+"="+strconv.Quote(service))
+}
+
+func overviewTemplateQuery(selector, service, anchor string, levels map[string]bool) string {
 	query := selector
 	if service != "" {
-		inside := strings.TrimSpace(selector[1 : len(selector)-1])
-		if inside != "" {
-			inside += ", "
-		}
-		query = "{" + inside + serviceLabel + "=" + strconv.Quote(service) + "}"
+		query = overviewServiceSelector(selector, service)
 	}
 	if anchor != "" {
 		query += " |= " + strconv.Quote(anchor)
 	}
-	if storeLevel {
-		query += overviewLevelFilter(level)
-	}
+	query += overviewLevelFilter(levels)
 	return query
 }
 
@@ -833,31 +875,41 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		return
 	}
 	fetched := make([]overviewFetch, len(jobs))
-	// Warn and above first: if the budget runs out, it must run out on the samples of the lower
-	// levels, not on the lines a root cause is most likely among.
-	for _, severe := range []bool{true, false} {
-		var reads errgroup.Group
-		for i, job := range jobs {
-			if job.class.severe != severe {
-				continue
+	// Finish the fault window before baseline reads can spend the remaining budget.
+	for _, window := range []int{logpattern.Fault, logpattern.Baseline} {
+		for _, severe := range []bool{true, false} {
+			var reads errgroup.Group
+			for i, job := range jobs {
+				if job.window != window || job.class.severe != severe {
+					continue
+				}
+				reads.Go(func() error {
+					fetched[i] = fetchOverviewClass(ctx, m, b, selector, job)
+					return nil
+				})
 			}
-			reads.Go(func() error {
-				fetched[i] = fetchOverviewClass(ctx, m, b, selector, job)
-				return nil
-			})
+			_ = reads.Wait()
 		}
-		_ = reads.Wait()
 	}
 	entries := make([]logpattern.Entry, 0)
 	peeled := make([]overviewPeeled, 0)
 	severeComplete, otherSampled := true, false
+	baselineSevereComplete, baselineOtherSampled := true, false
 	for i, result := range fetched {
 		entries = append(entries, result.entries...)
 		peeled = append(peeled, result.peeled...)
-		if jobs[i].class.severe && !result.complete {
-			severeComplete = false
+		if jobs[i].class.severe {
+			severeComplete = severeComplete && result.complete
+			if jobs[i].window == logpattern.Baseline {
+				baselineSevereComplete = baselineSevereComplete && result.complete
+			}
+		} else {
+			sampled := result.sampled || !result.complete
+			otherSampled = otherSampled || sampled
+			if jobs[i].window == logpattern.Baseline {
+				baselineOtherSampled = baselineOtherSampled || sampled
+			}
 		}
-		otherSampled = otherSampled || result.sampled
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
 		a, c := entries[i], entries[j]
@@ -873,13 +925,39 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		return a.Raw < c.Raw
 	})
 	miner := logpattern.NewMiner()
-	storeLevel := make(map[*logpattern.Template]bool)
+	templateLevels := make(map[*logpattern.Template]map[string]bool)
+	type stream struct{ service, level string }
+	streamLevels := make(map[stream]map[string]bool)
 	for _, entry := range entries {
-		if template := miner.Add(entry); template != nil && entry.Level != "" {
-			storeLevel[template] = true
+		template := miner.Add(entry)
+		level := logpattern.NormalizeLevel(entry.Level)
+		if level == logpattern.LevelUnknown {
+			level = logpattern.InferLevel(entry.Raw)
 		}
+		if template != nil {
+			level = template.Level
+			if templateLevels[template] == nil {
+				templateLevels[template] = make(map[string]bool)
+			}
+			templateLevels[template][entry.Level] = true
+		}
+		// A stream can be abandoned after earlier entries already created templates.
+		key := stream{entry.Service, level}
+		if streamLevels[key] == nil {
+			streamLevels[key] = make(map[string]bool)
+		}
+		streamLevels[key][entry.Level] = true
 	}
-	ranked := logpattern.Rank(miner.Templates(), [2]float64{baselineSeconds, fault.end.Sub(fault.start).Seconds()})
+	body.Scan = b.scan(ctx)
+	body.Scan.SevereComplete = severeComplete
+	body.Scan.OtherSampled = otherSampled
+	body.Scan.BaselineSevereComplete = baselineSevereComplete
+	body.Scan.BaselineOtherSampled = baselineOtherSampled
+	body.Scan.Peeled = peeled
+	seconds := [2]float64{baselineSeconds, fault.end.Sub(fault.start).Seconds()}
+	ranked := logpattern.RankWith(miner.Templates(), seconds, logpattern.RankOptions{
+		BaselineUnread: [2]bool{body.Scan.BaselineOtherSampled, !body.Scan.BaselineSevereComplete},
+	})
 	for i, rankedTemplate := range ranked {
 		template := rankedTemplate.Template
 		count := int64(math.Round(template.Count[logpattern.Fault]))
@@ -898,7 +976,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 			Estimated: template.Estimated[logpattern.Fault], BaselineEstimated: template.Estimated[logpattern.Baseline],
 			RateRatio: math.Round(rankedTemplate.RateRatio*10) / 10,
 			FirstNS:   strconv.FormatInt(template.FirstNS, 10), LastNS: strconv.FormatInt(template.LastNS, 10),
-			Query:   overviewTemplateQuery(selector, template.Service, template.Level, template.Anchor(), storeLevel[template]),
+			Query:   overviewTemplateQuery(selector, template.Service, template.Anchor(), templateLevels[template]),
 			Samples: samples,
 		})
 	}
@@ -906,12 +984,8 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		body.Unmerged = append(body.Unmerged, overviewUnmerged{
 			Service: unmerged.Service, Level: unmerged.Level,
 			Count: int64(math.Round(unmerged.Count[logpattern.Fault])), BaselineCount: int64(math.Round(unmerged.Count[logpattern.Baseline])),
-			Query: overviewTemplateQuery(selector, unmerged.Service, unmerged.Level, "", true), Sample: overviewOutputSample(unmerged.Sample),
+			Query: overviewTemplateQuery(selector, unmerged.Service, "", streamLevels[stream{unmerged.Service, unmerged.Level}]), Sample: overviewOutputSample(unmerged.Sample),
 		})
 	}
-	body.Scan = b.scan(ctx)
-	body.Scan.SevereComplete = severeComplete && len(body.Scan.LimitsHit) == 0
-	body.Scan.OtherSampled = otherSampled
-	body.Scan.Peeled = peeled
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }

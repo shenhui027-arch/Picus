@@ -16,6 +16,7 @@ interface Template {
   count?: number;
   baseline_count?: number;
   estimated?: boolean;
+  baseline_estimated?: boolean;
   template?: string;
   sample?: string;
   logql?: string;
@@ -86,10 +87,10 @@ function OpenLink({ href }: { href: string | null }) {
   );
 }
 
-const changeTone: Record<string, Tone> = { new: 'bad', surge: 'warn', gone: 'info', steady: 'neutral' };
+const changeTone: Record<string, Tone> = { new: 'bad', surge: 'warn', gone: 'info', steady: 'neutral', unseen: 'warn' };
 
-function Row({ id, change, level, service, lines, baseline, estimated, text, href }: {
-  id?: string; change?: string; level?: string; service?: string; lines?: number; baseline?: number; estimated?: boolean; text?: string; href: string | null;
+function Row({ id, change, level, service, lines, baseline, estimated, baselineEstimated, text, href }: {
+  id?: string; change?: string; level?: string; service?: string; lines?: number; baseline?: number; estimated?: boolean; baselineEstimated?: boolean; text?: string; href: string | null;
 }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'logEvidence' });
   return (
@@ -100,7 +101,7 @@ function Row({ id, change, level, service, lines, baseline, estimated, text, hre
       {service && <span className="shrink-0 font-mono text-muted">{service}</span>}
       {lines !== undefined && (
         <span className="shrink-0 tabular-nums text-muted">
-          {t('lines', { count: lines, mark: estimated ? '≈' : '', baseline: baseline ?? 0 })}
+          {t('lines', { count: lines, mark: estimated ? '≈' : '', baseline: baseline === undefined ? '—' : `${baselineEstimated ? '≈' : ''}${baseline}` })}
         </span>
       )}
       <span className="min-w-0 flex-1 break-all font-mono text-code-fg">{text}</span>
@@ -131,7 +132,7 @@ function Overview({ data }: { data: OverviewData }) {
           {templates.map((item, index) => (
             <Row
               key={item.id ?? index} id={item.id} change={item.change} level={item.level} service={item.service} lines={item.count}
-              baseline={item.baseline_count} estimated={item.estimated} text={item.template ?? item.sample} href={logsHref(item.logql, fault)}
+              baseline={item.baseline_count} estimated={item.estimated} baselineEstimated={item.baseline_estimated} text={item.template ?? item.sample} href={logsHref(item.logql, fault)}
             />
           ))}
           {unmerged.map((item, index) => (

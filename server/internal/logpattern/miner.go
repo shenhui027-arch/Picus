@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 type streamKey struct {
@@ -18,6 +19,18 @@ type bucketKey struct {
 	first  string
 }
 
+type lineSignature struct {
+	length int
+	first  [3]string
+}
+
+type pendingLine struct {
+	template *Template
+	order    int
+}
+
+const maxPendingSignatures = 20000
+
 type streamState struct {
 	lines       int
 	templates   int
@@ -26,6 +39,9 @@ type streamState struct {
 	unmerged    Unmerged
 	sampleSet   bool
 	sampleFault bool
+	registered  map[lineSignature]*Template
+	pending     map[lineSignature]pendingLine
+	nextPending int
 }
 
 type minerState struct {
@@ -62,12 +78,18 @@ func (m *Miner) add(e Entry) *Template {
 		m.state.streams[key] = stream
 	}
 	stream.lines++
-	if stream.givenUp {
-		stream.unmerged.Count[e.Window] += weight
-		stream.keepSample(Sample{NS: e.NS, Raw: e.Raw}, e.Window == Fault)
-		return nil
-	}
 	tokens := parse(e.Raw)
+	if stream.givenUp {
+		signature := signatureOf(tokens)
+		if kept := stream.registered[signature]; kept != nil && len(kept.Tokens) == len(tokens) {
+			joinTokens(kept, tokens)
+			updateTemplate(kept, e, weight)
+			return kept
+		}
+		line := newTemplate(e, level, tokens)
+		updateTemplate(line, e, weight)
+		return m.fileSingleton(stream, signature, line)
+	}
 	bucket := bucketKey{streamKey: key, length: len(tokens)}
 	lineContent := 0
 	for _, token := range tokens {
@@ -82,13 +104,24 @@ func (m *Miner) add(e Entry) *Template {
 	bestSimilarity := -1.0
 	for _, candidate := range m.state.buckets[bucket] {
 		equal, templateContent := 0, 0
+		codesAgree := true
 		for i, token := range candidate.Tokens {
+			// A status or short code is evidence, even when a long shared prefix would
+			// otherwise meet the similarity threshold without it.
+			if (numericConstant(token) || numericConstant(tokens[i])) &&
+				(token.Wild != tokens[i].Wild || token.Text != tokens[i].Text) {
+				codesAgree = false
+				break
+			}
 			if content(token) {
 				templateContent++
 				if content(tokens[i]) && token.Text == tokens[i].Text {
 					equal++
 				}
 			}
+		}
+		if !codesAgree {
+			continue
 		}
 		denominator := max(lineContent, templateContent, 1)
 		similarity := float64(equal) / float64(denominator)
@@ -97,18 +130,9 @@ func (m *Miner) add(e Entry) *Template {
 		}
 	}
 	if best != nil && bestSimilarity >= SimilarityThreshold {
-		for i := range best.Tokens {
-			if best.Tokens[i].Text != tokens[i].Text {
-				best.Tokens[i].Text = Wildcard
-				best.Tokens[i].Wild = true
-			}
-		}
+		joinTokens(best, tokens)
 	} else {
-		best = &Template{
-			Tokens:  append([]Token(nil), tokens...),
-			Service: e.Service,
-			Level:   level,
-		}
+		best = newTemplate(e, level, tokens)
 		if _, exists := m.state.buckets[bucket]; !exists {
 			stream.buckets = append(stream.buckets, bucket)
 		}
@@ -120,29 +144,118 @@ func (m *Miner) add(e Entry) *Template {
 	if stream.templates > MaxTemplatesPerStream ||
 		stream.lines >= UnmergeableMinLines && float64(stream.templates) > UnmergeableShare*float64(stream.lines) {
 		stream.givenUp = true
+		stream.registered = make(map[lineSignature]*Template)
+		stream.pending = make(map[lineSignature]pendingLine)
 		m.state.givenUp = append(m.state.givenUp, stream)
 		kept := m.state.ordered[:0]
+		var singletons []*Template
+		var current *Template
 		for _, template := range m.state.ordered {
 			if template.Service != key.service || template.Level != key.level {
 				kept = append(kept, template)
 				continue
 			}
-			for w := range template.Count {
-				stream.unmerged.Count[w] += template.Count[w]
-			}
-			if len(template.Samples) > 0 {
-				stream.keepSample(template.Samples[0], template.Seen[Fault] > 0)
+			if template.Seen[Baseline]+template.Seen[Fault] >= 2 {
+				kept = append(kept, template)
+				signature := signatureOf(template.Tokens)
+				if stream.registered[signature] == nil {
+					stream.registered[signature] = template
+				}
+				if template == best {
+					current = template
+				}
+			} else {
+				singletons = append(singletons, template)
 			}
 		}
 		clear(m.state.ordered[len(kept):])
 		m.state.ordered = kept
+		for _, singleton := range singletons {
+			promoted := m.fileSingleton(stream, signatureOf(singleton.Tokens), singleton)
+			if singleton == best {
+				current = promoted
+			}
+		}
 		for _, bucket := range stream.buckets {
 			delete(m.state.buckets, bucket)
 		}
 		stream.buckets = nil
-		return nil
+		return current
 	}
 	return best
+}
+
+func newTemplate(e Entry, level string, tokens []Token) *Template {
+	first := e.Raw
+	if i := strings.IndexAny(first, "\r\n"); i >= 0 {
+		first = first[:i]
+	}
+	return &Template{
+		Tokens:  append([]Token(nil), tokens...),
+		Service: e.Service,
+		Level:   level,
+		Suspect: level == LevelUnknown && Suspect(first),
+	}
+}
+
+func signatureOf(tokens []Token) lineSignature {
+	signature := lineSignature{length: len(tokens)}
+	n := 0
+	for _, token := range tokens {
+		if content(token) {
+			signature.first[n] = token.Text
+			n++
+			if n == len(signature.first) {
+				break
+			}
+		}
+	}
+	return signature
+}
+
+func joinTokens(template *Template, tokens []Token) {
+	for i := range template.Tokens {
+		if template.Tokens[i].Text != tokens[i].Text {
+			template.Tokens[i].Text = Wildcard
+			template.Tokens[i].Wild = true
+		}
+	}
+}
+
+func (m *Miner) fileSingleton(stream *streamState, signature lineSignature, line *Template) *Template {
+	if pending, ok := stream.pending[signature]; ok {
+		delete(stream.pending, signature)
+		// Allocate at promotion so an earlier Add result for a removed singleton stays
+		// unchanged while the recurring template gets its own position and storage.
+		promoted := new(Template)
+		*promoted = *pending.template
+		promoted.Tokens = append([]Token(nil), pending.template.Tokens...)
+		promoted.Samples = append([]Sample(nil), pending.template.Samples...)
+		joinTokens(promoted, line.Tokens)
+		// Replaying the singleton preserves the pending line's first-seen classification and
+		// the usual fault-window preference for timestamps and samples.
+		window := Baseline
+		if line.Seen[Fault] > 0 {
+			window = Fault
+		}
+		sample := line.Samples[0]
+		updateTemplate(promoted, Entry{NS: sample.NS, Raw: sample.Raw, Window: window}, line.Count[window])
+		if stream.registered[signature] == nil {
+			stream.registered[signature] = promoted
+		}
+		m.state.ordered = append(m.state.ordered, promoted)
+		return promoted
+	}
+	if len(stream.pending) < maxPendingSignatures {
+		stream.pending[signature] = pendingLine{template: line, order: stream.nextPending}
+		stream.nextPending++
+		return nil
+	}
+	for w := range line.Count {
+		stream.unmerged.Count[w] += line.Count[w]
+	}
+	stream.keepSample(line.Samples[0], line.Seen[Fault] > 0)
+	return nil
 }
 
 func updateTemplate(template *Template, e Entry, weight float64) {
@@ -194,7 +307,20 @@ func (m *Miner) unmerged() []Unmerged {
 	}
 	result := make([]Unmerged, 0, len(m.state.givenUp))
 	for _, stream := range m.state.givenUp {
-		result = append(result, stream.unmerged)
+		// Filing order makes floating-point sums and sample selection independent of map order.
+		pending := make([]pendingLine, 0, len(stream.pending))
+		for _, line := range stream.pending {
+			pending = append(pending, line)
+		}
+		sort.Slice(pending, func(i, j int) bool { return pending[i].order < pending[j].order })
+		remaining := *stream
+		for _, line := range pending {
+			for w := range line.template.Count {
+				remaining.unmerged.Count[w] += line.template.Count[w]
+			}
+			remaining.keepSample(line.template.Samples[0], line.template.Seen[Fault] > 0)
+		}
+		result = append(result, remaining.unmerged)
 	}
 	return result
 }
@@ -224,7 +350,7 @@ func templateAnchor(t *Template) string {
 				run.WriteByte(' ')
 			}
 			run.WriteString(token.Text)
-			hasContent = hasContent || content(token)
+			hasContent = hasContent || strings.IndexFunc(token.Text, unicode.IsLetter) >= 0
 			if run.Len() < 6 || run.Len() <= len(best) || !hasContent {
 				continue
 			}

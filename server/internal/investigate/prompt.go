@@ -17,7 +17,7 @@ import (
 const promptInvestigation = `本次任务：调查一个告警事件，找出这次事件最可能的根因，并给出依据。事件的信息在用户消息里。
 
 怎么查：
-0. 用户消息后面如果附有系统预先取好的日志概览（log_overview 的结果），先读它，不要再重复查一遍：它把告警服务和它上下游在故障时间窗里的日志归并成了模板，并与故障前的基线对比，列出新出现和突增的。读的时候注意三点：排在前面的常常是症状（行数多），原因可能排在后面、只有几行；记录了错误的服务不等于根因，要看是谁先出的问题、谁依赖谁；blind_spots 和 scan 写的是这份概览没看到的部分，没看到不等于没有。
+0. 用户消息后面如果附有系统预先取好的日志概览（log_overview 的结果），先读它：它是起点，不是结论，证据不足时继续用工具查。它把告警服务和它上下游在故障时间窗里的日志归并成了模板，并与故障前的基线对比，列出新出现和突增的。读的时候注意三点：排在前面的常常是症状（行数多），原因可能排在后面、只有几行；记录了错误的服务不等于根因，要看是谁先出的问题、谁依赖谁；blind_spots 和 scan 写的是这份概览没看到的部分，没看到不等于没有。
 1. 先确认现象：用指标查清告警说的问题是否存在、从什么时候开始、影响多大。
 2. 再找原因：对可疑的日志模板用 log_samples 取原文（样本里的 trace_id 可以交给 get_trace 看调用链）；只有按关键字或 trace_id 精确查找时才用 query_logql。再看调用链、同期的其他事件、上下游依赖和拓扑；知识库里如果有同类问题的处理经验，也查一下。
 3. 时间窗以事件的开始时间为中心，向前多看一段（问题往往在告警之前就开始了）。你写出的时间一律用 RFC3339 并带时区，如 2026-11-13T10:05:00+08:00。
@@ -87,28 +87,24 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 const (
 	overviewTool = "log_overview"
 	// The fault window of the opening overview starts a little before the incident (the first
-	// sign in the logs often comes before the metric crosses its threshold) and is never longer
-	// than overviewMaxWindow, however long the incident has been open.
+	// sign in the logs often comes before the metric crosses its threshold) and ends when the
+	// incident recovered, or overviewMaxWindow after it began, whichever is first. It is anchored
+	// to the incident, not to the moment the investigation runs: an incident looked into hours
+	// later must still get the logs of its own time.
 	overviewLead      = 2 * time.Minute
 	overviewMaxWindow = time.Hour
 )
 
 // opening is what the system looks up itself before the model is first asked: a log overview of
-// the incident's service and its dependencies, from shortly before the incident began until now.
+// the incident's service and its dependencies, over the time of the incident.
 // The model then starts from templates and counts instead of spending its first turns finding
 // out what there is. Nothing is prefetched when the run has no log overview tool.
 func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
 	if !slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == overviewTool }) {
 		return nil
 	}
-	start := inc.StartedAt.Add(-overviewLead)
-	if earliest := now.Add(-overviewMaxWindow); start.Before(earliest) {
-		start = earliest
-	}
-	if !start.Before(now) {
-		start = now.Add(-overviewMaxWindow)
-	}
-	args := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": now.In(loc).Format(time.RFC3339)}
+	start, end := openingWindow(inc, now)
+	args := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
 	if inc.Service != "" {
 		args["service"] = inc.Service
 	} else {
@@ -117,6 +113,25 @@ func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *tim
 	}
 	raw, _ := json.Marshal(args)
 	return []agent.Prefetch{{Name: overviewTool, Arguments: raw}}
+}
+
+// openingWindow is the fault window of the opening overview: from overviewLead before the incident
+// began to its recovery, at most overviewMaxWindow after it began, and never past now (an incident
+// still firing is looked at up to the present).
+func openingWindow(inc incidents.Incident, now time.Time) (start, end time.Time) {
+	start = inc.StartedAt.Add(-overviewLead)
+	end = inc.StartedAt.Add(overviewMaxWindow)
+	if inc.ResolvedAt != nil && inc.ResolvedAt.Before(end) {
+		end = *inc.ResolvedAt
+	}
+	if now.Before(end) {
+		end = now
+	}
+	// An incident that recovered within seconds, or a clock that disagrees, must not give an empty window.
+	if least := inc.StartedAt.Add(time.Minute); end.Before(least) {
+		end = least
+	}
+	return start, end
 }
 
 func clip(s string, limit int) string {

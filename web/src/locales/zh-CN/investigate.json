@@ -149,7 +149,8 @@
       "new": "新出现",
       "surge": "突增",
       "gone": "消失",
-      "steady": "无明显变化"
+      "steady": "无明显变化",
+      "unseen": "基线未读全"
     },
     "warnPlus": {
       "complete": "警告及以上已读全",

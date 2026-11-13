@@ -9,7 +9,10 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
@@ -29,14 +32,15 @@ type logSampleItem struct {
 }
 
 type logSamplesBody struct {
-	Items   []logSampleItem `json:"items"`
-	Total   int             `json:"total"`
-	Query   string          `json:"query"`
-	Start   int64           `json:"start"`
-	End     int64           `json:"end"`
-	Read    int             `json:"read"`
-	Dropped int             `json:"dropped"`
-	More    bool            `json:"more"`
+	Items     []logSampleItem `json:"items"`
+	Total     int             `json:"total"`
+	Query     string          `json:"query"`
+	Start     int64           `json:"start"`
+	End       int64           `json:"end"`
+	Read      int             `json:"read"`
+	Dropped   int             `json:"dropped"`
+	Continued int             `json:"continued"`
+	More      bool            `json:"more"`
 }
 
 func sampleTraceID(line lokiLine) string {
@@ -58,6 +62,93 @@ func truncateLogLine(text string, limit int) string {
 	}
 	// The marker belongs to the limit too, so clients can rely on a strict rune bound.
 	return string(runes[:limit-1]) + "…"
+}
+
+func logSampleSelector(query string) string {
+	query = strings.TrimSpace(query)
+	if !strings.HasPrefix(query, "{") {
+		return ""
+	}
+	quoted, escaped := false, false
+	for i := 1; i < len(query); i++ {
+		switch {
+		case escaped:
+			escaped = false
+		case quoted && query[i] == '\\':
+			escaped = true
+		case query[i] == '"':
+			quoted = !quoted
+		case !quoted && query[i] == '}':
+			return query[:i+1]
+		}
+	}
+	return ""
+}
+
+func logSampleStreamMatches(head, line lokiLine) bool {
+	// Extra labels on frames cannot split a stream that the head already identifies.
+	for key, value := range head.labels {
+		if logLevelLabel(key) {
+			continue
+		}
+		if actual, ok := line.labels[key]; !ok || actual != value {
+			return false
+		}
+	}
+	return true
+}
+
+func logSampleContinuations(ctx context.Context, m *Module, query string, heads []lokiLine) int {
+	selector := logSampleSelector(query)
+	if selector == "" {
+		return 0
+	}
+	attached := make([]bool, min(5, len(heads)))
+	var reads errgroup.Group
+	reads.SetLimit(4)
+	for i := range attached {
+		if strings.Contains(heads[i].line, "\n") {
+			continue
+		}
+		reads.Go(func() error {
+			head := heads[i]
+			streamSelector := selector
+			if service := head.labels[serviceLabel]; service != "" {
+				streamSelector = overviewServiceSelector(selector, service)
+			}
+			start := time.Unix(0, head.ns)
+			lines, err := readLokiLines(ctx, m, streamSelector, timeRange{start, start.Add(2 * time.Second)}, 80, true)
+			if err != nil {
+				return nil
+			}
+			seenHead := false
+			for _, line := range lines {
+				if line.ns < head.ns || !logSampleStreamMatches(head, line) {
+					continue
+				}
+				if !seenHead && line.ns == head.ns {
+					if line.line == head.line {
+						seenHead = true
+					}
+					continue
+				}
+				if !logpattern.Continuation(line.line) {
+					break
+				}
+				heads[i].line += "\n" + line.line
+				attached[i] = true
+			}
+			return nil
+		})
+	}
+	_ = reads.Wait()
+	continued := 0
+	for _, ok := range attached {
+		if ok {
+			continued++
+		}
+	}
+	return continued
 }
 
 func (m *Module) logPeakSpan(ctx context.Context, query string, tr timeRange) (timeRange, error) {
@@ -146,6 +237,11 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 		}
 	}
 	readLimit := min(1000, max(40, limit*8))
+	if r.URL.Query().Get("template") != "" {
+		// The query of a template can select many lines of its neighbours (they share the anchor);
+		// read as far as one request goes so the template's own lines are found among them.
+		readLimit = 1000
+	}
 	physical, err := readLokiLines(ctx, m, query, tr, readLimit, order != "latest")
 	if err != nil {
 		m.fail(w, r, lokiSource, err)
@@ -161,6 +257,7 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 	if templateText != "" {
 		template = logpattern.ParseTemplate(templateText)
 	}
+	selected := make([]lokiLine, 0, limit)
 	for n := range lines {
 		i := n
 		if order == "latest" {
@@ -172,10 +269,14 @@ func (m *Module) logSamples(w http.ResponseWriter, r *http.Request, _ auth.User)
 			body.Dropped += physicalCounts[i]
 			continue
 		}
-		if len(body.Items) >= limit {
+		if len(selected) >= limit {
 			body.More = true
 			continue
 		}
+		selected = append(selected, line)
+	}
+	body.Continued = logSampleContinuations(ctx, m, query, selected)
+	for _, line := range selected {
 		body.Items = append(body.Items, logSampleItem{
 			NS: strconv.FormatInt(line.ns, 10), Time: nsToMs(line.ns), Line: truncateLogLine(line.line, 4000),
 			Level: logLevel(line.labels), Service: line.labels[serviceLabel], TraceID: sampleTraceID(line), Labels: line.labels,

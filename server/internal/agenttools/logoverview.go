@@ -383,9 +383,9 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 
 func (t *toolset) logOverview() agent.Tool {
 	return tool("log_overview",
-		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
+		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
 			"何时用：想知道一个服务和它的依赖在故障前后报了什么、相比正常时变了什么，在读原文之前先用。"+
-			"如何读：estimated 为 true 时行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
+			"如何读：estimated 为 true 时故障窗行数是估算、baseline_estimated 为 true 时基线行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
 			"下一步：用模板 id 调 log_samples 取原文；按关键字或 trace_id 精确查找用 query_logql。"+
 			"参数：service（扩展到它调用的服务及直接调用它的服务）、services（只看指定服务）或 selector 三选一；故障窗默认最近 30 分钟，最长 6 小时。baseline_start、baseline_end 可一起指定；默认从故障前取两倍时长的基线（10 分钟到 2 小时），跳过同范围服务之前的告警时段，最多回看 24 小时。",
 		logOverviewSchema, t.runLogOverview)
@@ -419,26 +419,29 @@ type logClassCounts struct {
 }
 
 type logPeeled struct {
-	Window string `json:"window"`
-	Anchor string `json:"anchor"`
-	Lines  int64  `json:"lines"`
+	Window  string `json:"window"`
+	Service string `json:"service"`
+	Anchor  string `json:"anchor"`
+	Lines   int64  `json:"lines"`
 }
 
 type logOverviewTemplate struct {
-	ID            string   `json:"id"`
-	Change        string   `json:"change"`
-	Level         string   `json:"level"`
-	Service       string   `json:"service"`
-	Count         int64    `json:"count"`
-	BaselineCount int64    `json:"baseline_count"`
-	Estimated     bool     `json:"estimated,omitempty"`
-	RateRatio     *float64 `json:"rate_ratio,omitempty"`
-	FirstSeen     string   `json:"first_seen,omitempty"`
-	Template      string   `json:"template"`
-	Sample        string   `json:"sample,omitempty"`
-	LogQL         string   `json:"logql,omitempty"`
-	rawTemplate   string
-	rawSample     string
+	ID            string `json:"id"`
+	Change        string `json:"change"`
+	Level         string `json:"level"`
+	Service       string `json:"service"`
+	Count         int64  `json:"count"`
+	BaselineCount int64  `json:"baseline_count"`
+	Estimated     bool   `json:"estimated,omitempty"`
+	// BaselineEstimated says baseline_count comes from a sample.
+	BaselineEstimated bool     `json:"baseline_estimated,omitempty"`
+	RateRatio         *float64 `json:"rate_ratio,omitempty"`
+	FirstSeen         string   `json:"first_seen,omitempty"`
+	Template          string   `json:"template"`
+	Sample            string   `json:"sample,omitempty"`
+	LogQL             string   `json:"logql,omitempty"`
+	rawTemplate       string
+	rawSample         string
 }
 
 type logUnmerged struct {
@@ -469,13 +472,15 @@ type logOverviewOutput struct {
 	} `json:"others"`
 	Unmerged []logUnmerged `json:"unmerged,omitempty"`
 	Scan     struct {
-		LokiQueries   int         `json:"loki_queries"`
-		LinesRead     int         `json:"lines_read"`
-		WarnPlus      string      `json:"warn_plus"`
-		OtherLevels   string      `json:"other_levels"`
-		Peeled        []logPeeled `json:"peeled,omitempty"`
-		LimitsHit     []string    `json:"limits_hit,omitempty"`
-		FailedQueries int         `json:"failed_queries"`
+		LokiQueries         int         `json:"loki_queries"`
+		LinesRead           int         `json:"lines_read"`
+		WarnPlus            string      `json:"warn_plus"`
+		OtherLevels         string      `json:"other_levels"`
+		BaselineWarnPlus    string      `json:"baseline_warn_plus"`
+		BaselineOtherLevels string      `json:"baseline_other_levels"`
+		Peeled              []logPeeled `json:"peeled,omitempty"`
+		LimitsHit           []string    `json:"limits_hit,omitempty"`
+		FailedQueries       int         `json:"failed_queries"`
 	} `json:"scan"`
 	BlindSpots []string `json:"blind_spots"`
 	Next       string   `json:"next"`
@@ -556,13 +561,15 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 			Sample        logRouteSample `json:"sample"`
 		} `json:"unmerged"`
 		Scan struct {
-			Queries        int         `json:"queries"`
-			LinesRead      int         `json:"lines_read"`
-			SevereComplete bool        `json:"severe_complete"`
-			OtherSampled   bool        `json:"other_sampled"`
-			Peeled         []logPeeled `json:"peeled"`
-			LimitsHit      []string    `json:"limits_hit"`
-			Failed         []struct {
+			Queries                int         `json:"queries"`
+			LinesRead              int         `json:"lines_read"`
+			SevereComplete         bool        `json:"severe_complete"`
+			OtherSampled           bool        `json:"other_sampled"`
+			BaselineSevereComplete bool        `json:"baseline_severe_complete"`
+			BaselineOtherSampled   bool        `json:"baseline_other_sampled"`
+			Peeled                 []logPeeled `json:"peeled"`
+			LimitsHit              []string    `json:"limits_hit"`
+			Failed                 []struct {
 				Query string `json:"query"`
 				Error string `json:"error"`
 			} `json:"failed"`
@@ -583,6 +590,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	out.Others.Note = "其余模板与基线相比没有明显变化，或排在后面；需要时按服务缩小范围再看"
 	selected := make(map[int]bool)
 	var selectionOrder []int
+	// The route owns change priority, so preserve its order when selecting evidence.
 	for i, item := range resp.Templates {
 		if item.Change != "steady" && len(selected) < 12 {
 			selected[i] = true
@@ -597,11 +605,15 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	changes := make(map[string]int)
 	stamp := t.now()
+	runID, inRun := agent.RunID(ctx)
+	if !inRun {
+		runID = 0
+	}
 	for i, item := range resp.Templates {
 		if item.Change != "steady" {
 			changes[item.Change]++
 		}
-		t.templates.put(item.ID, templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
+		t.templates.put(templateKey{runID: runID, id: item.ID}, templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
 		if !selected[i] {
 			out.Others.Templates++
 			out.Others.Lines += item.Count
@@ -611,7 +623,7 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		item := resp.Templates[i]
 		entry := logOverviewTemplate{
 			ID: item.ID, Change: item.Change, Level: item.Level, Service: item.Service,
-			Count: item.Count, BaselineCount: item.BaselineCount, Estimated: item.Estimated || item.BaselineEstimated,
+			Count: item.Count, BaselineCount: item.BaselineCount, Estimated: item.Estimated, BaselineEstimated: item.BaselineEstimated,
 			Template: clip(item.Template, 300), LogQL: item.Query, rawTemplate: item.Template,
 		}
 		if ns, err := strconv.ParseInt(item.FirstNS, 10, 64); err == nil {
@@ -637,12 +649,15 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	}
 	out.Scan.LokiQueries, out.Scan.LinesRead = resp.Scan.Queries, resp.Scan.LinesRead
 	out.Scan.WarnPlus, out.Scan.OtherLevels = "complete", "exact"
+	out.Scan.BaselineWarnPlus, out.Scan.BaselineOtherLevels = "complete", "exact"
 	out.Scan.Peeled, out.Scan.LimitsHit = resp.Scan.Peeled, resp.Scan.LimitsHit
 	out.Scan.FailedQueries = len(resp.Scan.Failed)
 	out.BlindSpots = append(out.BlindSpots, "只看了日志；指标、调用链、变更记录没有包含在这份概览里。")
 	if resp.Scan.OtherSampled {
 		out.Scan.OtherLevels = "sampled_estimate"
-		out.BlindSpots = append(out.BlindSpots, "info 及以下级别是抽样估算，行数少的 info 模板可能没有采到。")
+	}
+	if resp.Scan.BaselineOtherSampled {
+		out.Scan.BaselineOtherLevels = "sampled_estimate"
 	}
 	if !resp.Scan.SevereComplete {
 		out.Scan.WarnPlus = "incomplete"
@@ -667,8 +682,15 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		}
 		out.BlindSpots = append(out.BlindSpots, "warn 及以上的日志没有读全（"+strings.Join(reasons, "、")+"），可能有模板没有列出。")
 	}
+	if !resp.Scan.BaselineSevereComplete {
+		out.Scan.BaselineWarnPlus = "incomplete"
+		out.BlindSpots = append(out.BlindSpots, "基线里 warn 及以上的日志没有读全，所以「新出现」的判断不可靠：标成 unseen 的模板只能说明基线里没读到，不能说明它以前没有。")
+	}
+	if resp.Scan.OtherSampled || resp.Scan.BaselineOtherSampled {
+		out.BlindSpots = append(out.BlindSpots, "info 及以下级别是抽样估算（故障窗或基线），行数少的模板可能没有采到；这类模板在基线里没采到时标成 unseen 而不是 new。")
+	}
 	if len(resp.Scan.Peeled) > 0 {
-		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先用行过滤排除、再由 Loki 单独计数的，见 scan.peeled。")
+		out.BlindSpots = append(out.BlindSpots, "刷屏的模板是先在它所在的服务里用行过滤排除、再由 Loki 单独计数的（见 scan.peeled）；同一个服务里含有同一短语的其他日志也会被一起排除，可以用 query_logql 按该短语查。")
 	}
 	if resp.Lines.Fault.Severe == 0 && resp.Lines.Fault.Other == 0 {
 		out.BlindSpots = append(out.BlindSpots, "故障时间窗里这个范围没有任何日志：可能是选择器不对、日志没有采集，或服务已经不再输出日志——这里无法区分。")
@@ -676,8 +698,8 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	n := changes["new"] + changes["surge"] + changes["gone"]
-	summary := fmt.Sprintf("%d 个模板有变化（新出现 %d，突增 %d，消失 %d），故障窗共 %d 行", n, changes["new"], changes["surge"], changes["gone"], resp.Lines.Fault.Severe+resp.Lines.Fault.Other)
+	n := changes["new"] + changes["surge"] + changes["gone"] + changes["unseen"]
+	summary := fmt.Sprintf("%d 个模板有变化（新出现 %d，突增 %d，消失 %d，基线未读全 %d），故障窗共 %d 行", n, changes["new"], changes["surge"], changes["gone"], changes["unseen"], resp.Lines.Fault.Severe+resp.Lines.Fault.Other)
 	if !resp.Scan.SevereComplete {
 		summary += "；warn 及以上没有读全"
 	}
@@ -749,49 +771,55 @@ type templateEntry struct {
 	inserted time.Time
 }
 
+// A template ID can recur in concurrent runs with different evidence windows.
+type templateKey struct {
+	runID int64
+	id    string
+}
+
 type cachedTemplate struct {
-	id string
+	key templateKey
 	templateEntry
 }
 
 type templateCache struct {
 	mu    sync.Mutex
-	items map[string]*list.Element
+	items map[templateKey]*list.Element
 	order *list.List
 }
 
 func newTemplateCache() *templateCache {
-	return &templateCache{items: make(map[string]*list.Element), order: list.New()}
+	return &templateCache{items: make(map[templateKey]*list.Element), order: list.New()}
 }
 
-func (c *templateCache) put(id string, entry templateEntry) {
+func (c *templateCache) put(key templateKey, entry templateEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry.baseline = append([]logpattern.Span{}, entry.baseline...)
-	if old, ok := c.items[id]; ok {
+	if old, ok := c.items[key]; ok {
 		c.order.Remove(old)
 	}
-	c.items[id] = c.order.PushBack(cachedTemplate{id, entry})
+	c.items[key] = c.order.PushBack(cachedTemplate{key, entry})
 	for len(c.items) > 5000 {
 		old := c.order.Front()
-		delete(c.items, old.Value.(cachedTemplate).id)
+		delete(c.items, old.Value.(cachedTemplate).key)
 		c.order.Remove(old)
 	}
 }
 
-func (c *templateCache) get(id string, now time.Time) (templateEntry, bool) {
+func (c *templateCache) get(key templateKey, now time.Time) (templateEntry, bool) {
 	if c == nil {
 		return templateEntry{}, false
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	element, ok := c.items[id]
+	element, ok := c.items[key]
 	if !ok {
 		return templateEntry{}, false
 	}
 	entry := element.Value.(cachedTemplate).templateEntry
 	if now.Sub(entry.inserted) > 6*time.Hour {
-		delete(c.items, id)
+		delete(c.items, key)
 		c.order.Remove(element)
 		return templateEntry{}, false
 	}
@@ -828,7 +856,11 @@ func (t *toolset) runLogSamples(ctx context.Context, user auth.User, raw json.Ra
 	if !logTemplateID.MatchString(a.ID) {
 		return agent.ToolResult{}, userError("id 必须是 log_overview 返回的模板 id，格式为 T-xxxxxx（6 位小写十六进制）")
 	}
-	entry, ok := t.templates.get(a.ID, t.now())
+	runID, inRun := agent.RunID(ctx)
+	if !inRun {
+		runID = 0
+	}
+	entry, ok := t.templates.get(templateKey{runID: runID, id: a.ID}, t.now())
 	if !ok {
 		return agent.ToolResult{}, userError("没有找到模板 %s：模板 id 来自本次运行里 log_overview 的结果，请先调用 log_overview，再用它返回的 id", a.ID)
 	}
