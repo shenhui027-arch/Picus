@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, WarningBanner } from '../../ui';
 import { pageSize, useIncidents, useIngestStatus } from './api';
-import { assigneeName, IncidentStatusPill, incidentDuration, SeverityBadge } from './parts';
+import { assigneeName, IncidentStatusPill, incidentDuration, incidentTitle, SeverityBadge } from './parts';
 
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
 const severities = ['P1', 'P2', 'P3', 'P4'];
@@ -101,7 +101,7 @@ export function IncidentListPage() {
                   <Tr key={incident.id} className="motion-fast relative transition-colors hover:bg-panel-2">
                     <Td><SeverityBadge severity={incident.severity} /></Td>
                     <Td>
-                      <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incident.title}</Link>
+                      <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(incident, t)}</Link>
                       <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, t('list.alerts', { count: incident.alert_count })].filter(Boolean).join(' · ')}</span>
                     </Td>
                     <Td><IncidentStatusPill status={incident.status} /></Td>

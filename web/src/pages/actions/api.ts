@@ -3,9 +3,17 @@ import { api } from '../../lib/api';
 
 export type Risk = 'low' | 'medium' | 'high';
 export type ParamKind = 'unit' | 'path' | 'int';
-export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'rejected' | 'expired' | 'cancelled';
+/** `unknown`: the request reached the device but no answer came back, so it may or may not have run. */
+export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'rejected' | 'expired' | 'cancelled';
 export type Source = 'manual' | 'incident' | 'ai';
 export type Scope = 'todo' | 'mine' | 'all';
+
+/** One thing an action does on the host: a program run without a shell (`exec`), or an operation the Edge implements itself (`builtin` with `args`). */
+export interface Step {
+  exec?: string[];
+  builtin?: string;
+  args?: Record<string, string>;
+}
 
 export interface ActionParam {
   name: string;
@@ -28,8 +36,8 @@ export interface ActionRequest {
   id: number;
   action: string;
   params: Record<string, string>;
-  /** The exact argv lists that will run, frozen when the request was filed. */
-  commands: string[][];
+  /** Exactly what will be done, frozen when the request was filed. */
+  steps: Step[];
   risk: Risk;
   device_id: number;
   device_name: string;
@@ -37,7 +45,11 @@ export interface ActionRequest {
   source: Source;
   incident_id: number | null;
   requested_by: string;
+  /** Empty for the AI, whose name the console translates. */
   requested_by_name: string;
+  /** Where an AI request came from: a conversation or an automatic investigation; '' for a person. */
+  origin_kind: '' | 'conversation' | 'investigation';
+  origin_id: number | null;
   status: RequestStatus;
   decided_by: string;
   decided_by_name: string;
@@ -45,13 +57,17 @@ export interface ActionRequest {
   decision_note: string;
   created_at: string;
   expires_at: string;
+  /** Once approved: the run has to start before this, or the request expires. */
+  execute_by: string | null;
   started_at: string | null;
   finished_at: string | null;
   exit_code: number | null;
-  /** Empty in list responses. */
+  /** Empty in list responses, and for viewers (then `output_hidden`). */
   output: string;
+  output_hidden?: boolean;
   output_truncated: boolean;
-  error_code: '' | 'device_offline' | 'timeout' | 'edge_refused' | 'exit_nonzero' | 'interrupted' | (string & {});
+  error_code: '' | 'device_offline' | 'timeout' | 'edge_refused' | 'exit_nonzero' | 'no_answer' | 'interrupted' | 'execute_deadline' | (string & {});
+  /** Only what the Edge sent: for `edge_refused` a code such as "unit_not_allowed" or "invalid_params:dir". */
   error_text: string;
   can_decide: boolean;
   can_cancel: boolean;
@@ -104,11 +120,11 @@ export function useApproval(id: number | null) {
   });
 }
 
-/** The commands an action would run with these parameters; the server validates them the same way it will on submit. */
+/** What an action would do with these parameters; the server validates them the same way it will on submit. */
 export function usePreview(input: { action: string; params: Record<string, string> } | null) {
   return useQuery({
     queryKey: ['actions', 'preview', input],
-    queryFn: () => api<{ commands: string[][] }>('/actions/preview', { method: 'POST', body: input }),
+    queryFn: () => api<{ steps: Step[] }>('/actions/preview', { method: 'POST', body: input }),
     enabled: input !== null,
     retry: false,
     placeholderData: keepPreviousData,

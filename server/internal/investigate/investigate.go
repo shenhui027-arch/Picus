@@ -43,23 +43,24 @@ type Runner interface {
 	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
 }
 
-// investigator is who an investigation acts for: a viewer, so its tools can only read.
+// investigator is who an investigation acts for: a viewer; each tool enforces its own permissions.
 var investigator = auth.User{Username: "picus-investigator", DisplayName: "事件调查员", Role: "viewer"}
 
 const saveTimeout = 10 * time.Second
 
 // Module serves /api/v1/investigations and runs the investigations.
 type Module struct {
-	pool    *pgxpool.Pool
-	models  Models
-	runner  Runner
-	toolbox agent.Toolbox
-	api     http.Handler
-	queue   *jobs.Queue
-	log     *slog.Logger
-	limits  agent.Limits
-	loc     *time.Location
-	booted  time.Time
+	pool      *pgxpool.Pool
+	models    Models
+	runner    Runner
+	toolbox   agent.Toolbox
+	api       http.Handler
+	queue     *jobs.Queue
+	log       *slog.Logger
+	limits    agent.Limits
+	loc       *time.Location
+	booted    time.Time
+	proposals func(reportID int64, requestedBy string) agent.Tool
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
@@ -97,6 +98,11 @@ func (m *Module) Stop(ctx context.Context) {
 // SetLocation sets the time zone in which the incident's times are written for the model (the
 // site's time zone). Call it before the queue starts.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// SetActionProposals sets the proposal tool builder. Call it before the queue starts.
+func (m *Module) SetActionProposals(build func(reportID int64, requestedBy string) agent.Tool) {
+	m.proposals = build
+}
 
 // Watch starts an investigation, when the settings allow it, for every new incident. Call it
 // before the queue starts.
@@ -348,6 +354,15 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		tools = slices.DeleteFunc(tools, func(tool agent.Tool) bool {
 			return strings.HasPrefix(tool.Source, "mcp:")
 		})
+	}
+	if settings.AllowPropose && m.proposals != nil {
+		report, err := getReport(ctx, m.pool, reportID)
+		if err != nil {
+			m.log.Error("read investigation report for proposals", "report", reportID, "error", err)
+			fail("internal", "服务器内部错误")
+			return
+		}
+		tools = append(tools, m.proposals(reportID, report.RequestedBy))
 	}
 	for _, p := range problems {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)

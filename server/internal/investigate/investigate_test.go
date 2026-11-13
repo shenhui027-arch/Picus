@@ -159,7 +159,7 @@ func setup(t *testing.T, model llm.Client) {
 	ctx := context.Background()
 	for _, sql := range []string{
 		`TRUNCATE investigation_reports`,
-		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2, use_mcp = FALSE, max_per_hour = 10`,
+		`UPDATE investigation_settings SET enabled = TRUE, severities = '{P1,P2}', max_concurrent = 2, use_mcp = FALSE, max_per_hour = 10, allow_propose = FALSE`,
 	} {
 		if _, err := testPool.Exec(ctx, sql); err != nil {
 			t.Fatal(err)
@@ -168,6 +168,7 @@ func setup(t *testing.T, model llm.Client) {
 	testModels.set(model)
 	testModule.limits = agent.DefaultLimits(agent.KindInvestigation)
 	testModule.toolbox = agent.Toolbox{fakeTools}
+	testModule.proposals = nil
 }
 
 // putSettings saves the settings as an administrator; the fields not given keep the defaults of setup.
@@ -688,6 +689,36 @@ func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
 	settled(t, fire(t, "critical"))
 	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
 		t.Fatal("external MCP tools must be offered only when use_mcp is on")
+	}
+}
+
+func TestInvestigationOffersActionProposalsOnlyWhenAllowed(t *testing.T) {
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	var built []string
+	testModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
+		built = append(built, fmt.Sprintf("%d/%s", reportID, requestedBy))
+		return agent.Tool{Name: "propose_action", Description: "提议", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+			Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+				return agent.ToolResult{}, nil
+			}}
+	})
+	offered := func(req llm.Request) bool {
+		return slices.ContainsFunc(req.Tools, func(s llm.ToolSpec) bool { return s.Name == "propose_action" })
+	}
+	first := settled(t, fire(t, "critical"))
+	putSettings(t, map[string]any{"allow_propose": true})
+	second := settled(t, fire(t, "critical"))
+	if reqs := model.Requests(); offered(reqs[0]) || !offered(reqs[1]) {
+		t.Fatal("propose_action must be offered only when allow_propose is on")
+	}
+	if len(built) != 1 || built[0] != fmt.Sprintf("%d/", second.ID) || first.ID == second.ID {
+		t.Fatalf("built = %v", built)
+	}
+	// A request that leaves allow_propose out keeps the saved value.
+	putSettings(t, nil)
+	if _, body := api(t, "viewer", "GET", "/api/v1/investigations/settings", nil); !decode[Settings](t, body).AllowPropose {
+		t.Fatal("allow_propose was reset by a request that did not mention it")
 	}
 }
 

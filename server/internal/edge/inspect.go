@@ -9,18 +9,19 @@ import (
 	"math"
 	"net"
 	"os/exec"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/shirou/gopsutil/v4/cpu"
 	"github.com/shirou/gopsutil/v4/disk"
 	"github.com/shirou/gopsutil/v4/load"
 	"github.com/shirou/gopsutil/v4/mem"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
 )
 
@@ -30,20 +31,33 @@ const (
 	maxErrorText    = 200
 )
 
-var unitPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$`)
-
 // RunInspection measures the checks the server asks for. It only reads: no check takes a program or
 // a command line from the server, and a figure it cannot read is reported as missing, never as 0.
-func RunInspection(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p edgeproto.InspectParams
-	if err := decodeParams(raw, &p); err != nil {
-		return nil, err
+func (e *Executor) RunInspection(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p *edgeproto.InspectParams
+	if json.Unmarshal(raw, &p) != nil || p == nil || len(p.Checks) > edgeproto.MaxChecks {
+		return nil, errors.New("invalid_request")
+	}
+	seen := make(map[string]bool, len(p.Checks))
+	needsReadings := false
+	for _, check := range p.Checks {
+		if seen[check.ID] || len(check.Targets) > edgeproto.MaxCheckTargets {
+			return nil, errors.New("invalid_request")
+		}
+		seen[check.ID] = true
+		needsReadings = needsReadings || check.ID != edgeproto.CheckTime
+	}
+	result := edgeproto.InspectResult{At: time.Now().UTC(), Checks: make([]edgeproto.CheckReadings, len(p.Checks))}
+	if !needsReadings {
+		for i, check := range p.Checks {
+			result.Checks[i] = edgeproto.CheckReadings{ID: check.ID, Readings: []edgeproto.Reading{}}
+		}
+		return result, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, inspectDeadline)
 	defer cancel()
 
-	result := edgeproto.InspectResult{At: time.Now().UTC(), Checks: make([]edgeproto.CheckReadings, len(p.Checks))}
-	each(len(p.Checks), func(i int) { result.Checks[i] = runCheck(ctx, p.Checks[i]) })
+	each(len(p.Checks), func(i int) { result.Checks[i] = e.runCheck(ctx, p.Checks[i]) })
 	return result, nil
 }
 
@@ -60,7 +74,7 @@ func each(n int, fn func(i int)) {
 	wg.Wait()
 }
 
-func runCheck(ctx context.Context, req edgeproto.CheckRequest) edgeproto.CheckReadings {
+func (e *Executor) runCheck(ctx context.Context, req edgeproto.CheckRequest) edgeproto.CheckReadings {
 	out := edgeproto.CheckReadings{ID: req.ID, Readings: []edgeproto.Reading{}}
 	switch req.ID {
 	case edgeproto.CheckDisk:
@@ -70,20 +84,20 @@ func runCheck(ctx context.Context, req edgeproto.CheckRequest) edgeproto.CheckRe
 	case edgeproto.CheckLoad:
 		out.Readings = []edgeproto.Reading{loadReading(ctx)}
 	case edgeproto.CheckService, edgeproto.CheckCert:
-		if len(req.Targets) == 0 || len(req.Targets) > edgeproto.MaxCheckTargets {
-			out.Error = fmt.Sprintf("need 1 to %d targets", edgeproto.MaxCheckTargets)
+		if len(req.Targets) == 0 {
+			out.Error = edgeproto.ReadingInvalidTarget
 			return out
 		}
 		out.Readings = make([]edgeproto.Reading, len(req.Targets))
 		probe := serviceReading
 		if req.ID == edgeproto.CheckCert {
-			probe = certReading
+			probe = e.certReading
 		}
 		each(len(req.Targets), func(i int) { out.Readings[i] = probe(ctx, req.Targets[i]) })
 	case edgeproto.CheckTime:
 		// No readings: the server measures the offset from the result's At.
 	default:
-		out.Error = "unsupported check"
+		out.Error = edgeproto.ReadingUnsupportedCheck
 	}
 	return out
 }
@@ -149,38 +163,16 @@ func loadReading(ctx context.Context) edgeproto.Reading {
 	return edgeproto.Reading{Value: &ratio, Text: fmt.Sprintf("load1 %.2f / %d cores", avg.Load1, cores)}
 }
 
-// normalizeUnit validates a systemd unit name and adds the ".service" suffix when it has none.
-func normalizeUnit(s string) (string, bool) {
-	if !unitPattern.MatchString(s) {
-		return "", false
-	}
-	if !strings.HasSuffix(s, ".service") {
-		s += ".service"
-	}
-	return s, true
-}
-
 func serviceReading(ctx context.Context, target string) edgeproto.Reading {
-	unit, ok := normalizeUnit(target)
+	unit, ok := actioncatalog.ServiceUnit(target)
 	if !ok {
-		return edgeproto.Reading{Target: short(target), Error: "invalid unit name"}
+		return edgeproto.Reading{Target: short(target), Error: edgeproto.ReadingInvalidTarget}
 	}
-	path, err := exec.LookPath("systemctl")
+	state, err := readUnitState(ctx, unit)
+	if errors.Is(err, exec.ErrNotFound) {
+		return edgeproto.Reading{Target: unit, Error: edgeproto.ReadingSystemctlUnavailable}
+	}
 	if err != nil {
-		return edgeproto.Reading{Target: unit, Error: "systemctl not available"}
-	}
-	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, path, "is-active", "--", unit)
-	cmd.Env = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C"}
-	cmd.WaitDelay = time.Second
-	// is-active exits non-zero for every state but "active", so only the output says whether it answered.
-	out, err := cmd.Output()
-	state := strings.TrimSpace(string(out))
-	if state == "" {
-		if err == nil {
-			err = errors.New("no output")
-		}
 		return missing(unit, err)
 	}
 	value := 0.0
@@ -190,10 +182,16 @@ func serviceReading(ctx context.Context, target string) edgeproto.Reading {
 	return edgeproto.Reading{Target: unit, Value: &value, Text: short(state)}
 }
 
-func certReading(ctx context.Context, target string) edgeproto.Reading {
+func (e *Executor) certReading(ctx context.Context, target string) edgeproto.Reading {
+	if strings.ContainsFunc(target, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+		return edgeproto.Reading{Target: short(target), Error: edgeproto.ReadingInvalidTarget}
+	}
 	host, port, err := net.SplitHostPort(target)
 	if n, convErr := strconv.Atoi(port); err != nil || host == "" || convErr != nil || n < 1 || n > 65535 {
-		return edgeproto.Reading{Target: short(target), Error: "invalid endpoint, want host:port"}
+		return edgeproto.Reading{Target: short(target), Error: edgeproto.ReadingInvalidTarget}
+	}
+	if !e.Scope.AllowsCertTarget(target) {
+		return edgeproto.Reading{Target: target, Error: edgeproto.ReadingTargetNotAllowed}
 	}
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -203,7 +201,7 @@ func certReading(ctx context.Context, target string) edgeproto.Reading {
 	}
 	conn, err := (&tls.Dialer{Config: cfg}).DialContext(ctx, "tcp", target)
 	if err != nil {
-		return missing(target, err)
+		return missing(target, err) // the dialer's own text: that is data
 	}
 	defer conn.Close()
 	certs := conn.(*tls.Conn).ConnectionState().PeerCertificates

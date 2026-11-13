@@ -87,6 +87,7 @@
     "display_name_too_long": "显示名最长 64 个字符",
     "self_forbidden": "不能对自己做这个操作",
     "last_admin": "至少要保留一个启用的管理员",
-    "invalid_display_name": "显示名不能包含控制字符"
+    "invalid_display_name": "显示名不能包含控制字符",
+    "reserved_username": "这个用户名是系统保留的，请换一个"
   }
 }

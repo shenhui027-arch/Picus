@@ -1,15 +1,15 @@
-import { Bot, Check, LoaderCircle, Siren, X } from 'lucide-react';
+import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, Siren, TriangleAlert, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatClock, formatDateTime } from '../../lib/format';
-import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
+import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
-import { CommandBlock, RiskBadge, SectionTitle, SourceTag, StatusBadge, useActionName, useCanOperate } from './parts';
+import { onBehalfOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
 
-type StepState = 'done' | 'now' | 'bad' | 'stop' | 'todo';
+type StepState = 'done' | 'now' | 'bad' | 'warn' | 'stop' | 'todo';
 /** A step says what happened on one line and when (or how long) on the next. */
 interface Step { key: string; state: StepState; what: string; when: string }
 
@@ -21,32 +21,38 @@ function useSteps(request: ActionRequest): Step[] {
   const timezone = useTimezone();
   const at = (value: string | null) => (value ? formatClock(value, timezone) : '');
   const { status } = request;
-  const ran = status === 'succeeded' || status === 'failed';
+  const ran = status === 'succeeded' || status === 'failed' || status === 'unknown';
+  // Approved, but the run could not start before its deadline: the approval stands, the run never happened.
+  const missedDeadline = status === 'expired' && request.error_code === 'execute_deadline';
+  const requester = useRequester();
   const span = request.started_at && request.finished_at ? t('took', { span: formatSpan(Date.parse(request.finished_at) - Date.parse(request.started_at)) }) : '';
   const neverStarted = status === 'failed' && !request.started_at;
   const decider = request.decided_by_name || request.decided_by;
 
   return [
-    { key: 'request', state: 'done', what: request.requested_by_name || request.requested_by, when: at(request.created_at) },
+    { key: 'request', state: 'done', what: requester(request), when: at(request.created_at) },
     {
       key: 'decide',
-      state: status === 'pending' ? 'now' : status === 'rejected' ? 'bad' : stopped(status) ? 'stop' : 'done',
+      state: status === 'pending' ? 'now' : status === 'rejected' ? 'bad' : stopped(status) && !missedDeadline ? 'stop' : 'done',
       what: status === 'pending' ? t('waiting')
+        : missedDeadline ? t('approvedBy', { name: decider })
         : status === 'expired' ? t('expired')
           : status === 'cancelled' ? t(request.error_code === 'requester_disabled' ? 'cancelledDisabled' : 'cancelled')
             : t(status === 'rejected' ? 'rejectedBy' : 'approvedBy', { name: decider }),
-      when: status === 'pending' || status === 'cancelled' ? '' : status === 'expired' ? at(request.expires_at) : at(request.decided_at),
+      when: status === 'pending' || status === 'cancelled' ? '' : status === 'expired' && !missedDeadline ? at(request.expires_at) : at(request.decided_at),
     },
     {
       key: 'run',
-      state: stopped(status) ? 'stop' : inFlight(status) ? 'now' : ran ? (neverStarted ? 'bad' : 'done') : 'todo',
-      what: status === 'approved' ? t('queued') : status === 'running' ? t('running') : ran ? (neverStarted ? t('notSent') : t('ran')) : stopped(status) ? t('skipped') : t('afterApproval'),
-      when: at(request.started_at),
+      state: missedDeadline ? 'bad' : stopped(status) ? 'stop' : inFlight(status) ? 'now' : status === 'unknown' ? 'warn' : ran ? (neverStarted ? 'bad' : 'done') : 'todo',
+      what: missedDeadline ? t('deadlinePassed') : status === 'approved' ? t('queued') : status === 'running' ? t('running') : status === 'unknown' ? t('sent')
+        : ran ? (neverStarted ? t('notSent') : t('ran')) : stopped(status) ? t('skipped') : t('afterApproval'),
+      when: missedDeadline ? at(request.execute_by) : at(request.started_at),
     },
     {
       key: 'result',
-      state: status === 'succeeded' ? 'done' : status === 'failed' ? 'bad' : stopped(status) ? 'stop' : 'todo',
+      state: status === 'succeeded' ? 'done' : status === 'failed' ? 'bad' : status === 'unknown' ? 'warn' : stopped(status) ? 'stop' : 'todo',
       what: status === 'succeeded' ? t('succeeded')
+        : status === 'unknown' ? t('unknownResult')
         : status === 'failed' ? (request.exit_code !== null && request.error_code === 'exit_nonzero' ? t('exitCode', { code: request.exit_code }) : t('failed'))
           : inFlight(status) ? t('pending') : '',
       when: span,
@@ -58,6 +64,7 @@ const stepStyles: Record<StepState, string> = {
   done: 'border-ok-line',
   now: 'border-accent bg-selected',
   bad: 'border-bad-line bg-bad-soft',
+  warn: 'border-warn/40 bg-warn-soft',
   stop: 'border-line opacity-60',
   todo: 'border-line',
 };
@@ -66,6 +73,7 @@ function StepIcon({ state, spinning }: { state: StepState; spinning: boolean }) 
   if (spinning) return <LoaderCircle size={13} aria-hidden className="animate-spin text-accent-fg" />;
   if (state === 'done') return <Check size={13} aria-hidden className="text-ok" />;
   if (state === 'bad') return <X size={13} aria-hidden className="text-bad" />;
+  if (state === 'warn') return <CircleHelp size={13} aria-hidden className="text-warn" />;
   return <span aria-hidden className={`size-1.5 rounded-full ${state === 'now' ? 'bg-accent-fg' : 'bg-line-strong'}`} />;
 }
 
@@ -103,36 +111,68 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-/** Why a run failed, in one sentence; an Edge refusal carries the Edge's own words. */
-function useFailure(request: ActionRequest): string {
+/** Why the Edge refused, from the code it answered with; a code nobody translated shows as it came. */
+function useRefusal(): (code: string) => string {
+  const { t } = useTranslation('actions', { keyPrefix: 'refused' });
+  const { t: tp } = useTranslation('actions', { keyPrefix: 'params' });
+  return code => {
+    const [key, param] = code.split(':');
+    if (key === 'invalid_params' && param) return t('invalid_params', { param: tp(`${param}.label`, { defaultValue: param }) });
+    return t(key, { defaultValue: code || '—' });
+  };
+}
+
+interface Outcome { tone: 'bad' | 'warn' | 'neutral'; title?: string; text: string }
+
+/** How a run ended when it did not simply succeed: failed (and why), result unknown, or never started in time. */
+function useOutcome(request: ActionRequest): Outcome | null {
   const { t } = useTranslation('actions', { keyPrefix: 'failure' });
-  if (request.status !== 'failed') return '';
+  const refusal = useRefusal();
+  if (request.status === 'unknown') {
+    return { tone: 'warn', title: t('unknownTitle'), text: t(request.error_code === 'interrupted' ? 'interrupted' : 'no_answer') };
+  }
+  if (request.status === 'expired' && request.error_code === 'execute_deadline') return { tone: 'neutral', text: t('execute_deadline') };
+  if (request.status !== 'failed') return null;
   switch (request.error_code) {
-    case 'device_offline': return t('device_offline');
-    case 'timeout': return t('timeout');
-    case 'edge_refused': return t('edge_refused', { text: request.error_text || '—' });
-    case 'interrupted': return t('interrupted');
-    case 'exit_nonzero': return t('exit_nonzero', { code: request.exit_code ?? '?' });
-    default: return request.error_text || t('unknown');
+    case 'device_offline': return { tone: 'bad', text: t('device_offline') };
+    case 'timeout': return { tone: 'bad', text: t('timeout') };
+    case 'edge_refused': return { tone: 'bad', text: t('edge_refused', { reason: refusal(request.error_text) }) };
+    case 'exit_nonzero': return { tone: 'bad', text: t('exit_nonzero', { code: request.exit_code ?? '?' }) };
+    default: return { tone: 'bad', text: request.error_text || t('unknown') };
   }
 }
+
+const outcomeStyles = {
+  bad: 'border-bad-line bg-bad-soft text-bad-text',
+  warn: 'border-warn/40 bg-warn-soft text-fg',
+  neutral: 'border-line bg-panel-2/50 text-muted',
+};
 
 /** The run's output as a terminal shows it; it follows the end while the request is still running. */
 function Output({ request }: { request: ActionRequest }) {
   const { t } = useTranslation('actions', { keyPrefix: 'output' });
   const box = useRef<HTMLPreElement>(null);
-  const failure = useFailure(request);
+  const outcome = useOutcome(request);
   useEffect(() => {
     const element = box.current;
     if (element && inFlight(request.status)) element.scrollTop = element.scrollHeight;
   }, [request.output, request.status]);
 
-  if (!request.started_at && !failure) return null;
+  if (!request.started_at && !outcome) return null;
   return (
     <section className="ui-reveal">
       <SectionTitle aside={request.output_truncated && <span className="text-xs text-warn">{t('truncated')}</span>}>{t('title')}</SectionTitle>
-      {failure && <p role="alert" className="mb-2 rounded-lg border border-bad-line bg-bad-soft px-3 py-2 text-[13px] leading-5 text-bad-text">{failure}</p>}
-      {(request.output || request.status === 'running') && (
+      {outcome && (
+        <div role="alert" className={`mb-2 flex gap-2 rounded-lg border px-3 py-2 text-[13px] leading-5 ${outcomeStyles[outcome.tone]}`}>
+          {outcome.tone === 'warn' && <TriangleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
+          <div className="min-w-0">
+            {outcome.title && <p className="m-0 font-semibold">{outcome.title}</p>}
+            <p className={`m-0 ${outcome.title ? 'text-muted' : ''}`}>{outcome.text}</p>
+          </div>
+        </div>
+      )}
+      {request.output_hidden && request.started_at && <p className="m-0 rounded-lg border border-dashed border-line px-3 py-2 text-[13px] text-dim">{t('hidden')}</p>}
+      {!request.output_hidden && (request.output || request.status === 'running') && (
         <pre
           ref={box} tabIndex={0} aria-label={t('title')}
           className="m-0 max-h-[360px] overflow-auto rounded-lg border border-line bg-code-bg px-3.5 py-3 font-mono text-xs leading-5 whitespace-pre text-code-fg"
@@ -157,7 +197,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent size="lg" title={t('title', { name })} description={t('consequence', { device: request.device_name })}>
-        <CommandBlock commands={request.commands} />
+        <StepsBlock steps={request.steps} />
         <Field label={t('note')}>{control => <Textarea {...control} rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)} />}</Field>
         {approve.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{approve.error.message}</p>}
         <DialogFooter>
@@ -230,6 +270,7 @@ function Decisions({ request, dialog, onClose }: { request: ActionRequest; dialo
 
 function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: Decision) => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'decide' });
+  const { t: td } = useTranslation('actions', { keyPrefix: 'drawer' });
   const canOperate = useCanOperate();
   const open = onOpen;
   // The requester cannot approve their own request; viewers cannot decide at all.
@@ -238,12 +279,18 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   // Once decided, the bar stays and says where the request went, so the drawer does not jump while it runs.
   if (request.status !== 'pending') {
     return (
-      <Swap token={request.status} className="flex h-[34px] flex-1 items-center gap-2 text-[13px]">
-        {inFlight(request.status) ? <LoaderCircle size={14} aria-hidden className="animate-spin text-accent-fg" />
-          : request.status === 'succeeded' ? <Check size={14} aria-hidden className="text-ok" />
-            : <X size={14} aria-hidden className={request.status === 'failed' ? 'text-bad' : 'text-dim'} />}
-        <span className="text-muted">{t(`after.${request.status}`)}</span>
-      </Swap>
+      <>
+        <Swap token={request.status} className="flex h-[34px] flex-1 items-center gap-2 text-[13px]">
+          {inFlight(request.status) ? <LoaderCircle size={14} aria-hidden className="animate-spin text-accent-fg" />
+            : request.status === 'succeeded' ? <Check size={14} aria-hidden className="text-ok" />
+              : request.status === 'unknown' ? <CircleHelp size={14} aria-hidden className="text-warn" />
+                : <X size={14} aria-hidden className={request.status === 'failed' ? 'text-bad' : 'text-dim'} />}
+          <span className="text-muted">{t(`after.${request.status}`)}</span>
+          {request.status === 'approved' && <InfoTip>{td('queuedHint')}</InfoTip>}
+        </Swap>
+        {/* Approved but not started yet: it can still be withdrawn. */}
+        {request.status === 'approved' && request.can_cancel && <Button variant="ghost" onClick={() => open('cancel')}>{t('cancel')}</Button>}
+      </>
     );
   }
 
@@ -266,15 +313,35 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   );
 }
 
+/** Where an AI candidate came from: the conversation it was raised in, or the automatic investigation (through its incident). */
+function AiOrigin({ request }: { request: ActionRequest }) {
+  const { t } = useTranslation('actions', { keyPrefix: 'drawer' });
+  const link = 'motion-fast inline-flex items-center gap-1 text-accent-fg transition-colors hover:text-accent-text';
+  if (request.origin_kind === 'conversation' && request.origin_id !== null) {
+    return <p className="m-0 mt-2 text-xs"><Link to={`/assistant/${request.origin_id}`} className={link}><MessageSquare size={13} aria-hidden />{t('fromConversation')}</Link></p>;
+  }
+  if (request.origin_kind === 'investigation') {
+    return (
+      <p className="m-0 mt-2 text-xs text-muted">
+        {request.incident_id !== null
+          ? <Link to={`/incidents/${request.incident_id}`} className={link}><Siren size={13} aria-hidden />{t('fromInvestigationOf', { id: request.incident_id })}</Link>
+          : t('fromInvestigation')}
+      </p>
+    );
+  }
+  return null;
+}
+
 function Body({ request }: { request: ActionRequest }) {
   const { t } = useTranslation('actions');
   const timezone = useTimezone();
   const ai = request.source === 'ai';
+  const behalf = onBehalfOf(request);
   return (
     <div key={request.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
       <section>
         <SectionTitle>{t('drawer.commands')}</SectionTitle>
-        <CommandBlock commands={request.commands} />
+        <StepsBlock steps={request.steps} />
       </section>
 
       <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
@@ -291,6 +358,8 @@ function Body({ request }: { request: ActionRequest }) {
               <span className="ml-auto text-xs font-medium text-accent-text">{t('drawer.aiCandidate')}</span>
             </h3>
             <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>
+            <AiOrigin request={request} />
+            {behalf && <p className="m-0 mt-1 text-xs text-muted">{t('drawer.onBehalf', { name: behalf })}</p>}
           </div>
         ) : (
           <>
@@ -313,6 +382,14 @@ function Body({ request }: { request: ActionRequest }) {
 
       <Output request={request} />
 
+      {request.status === 'approved' && request.execute_by && (
+        <p className="m-0 text-xs text-dim">
+          {t('drawer.executeBy')}{' '}
+          <Tooltip content={formatDateTime(request.execute_by, timezone)}>
+            <time tabIndex={0} dateTime={request.execute_by} className="tabular-nums text-muted">{formatClock(request.execute_by, timezone, true)}</time>
+          </Tooltip>
+        </p>
+      )}
       {request.status === 'pending' && (
         <p className="m-0 text-xs text-dim">
           {t('drawer.expires')}{' '}
@@ -330,11 +407,13 @@ export function ApprovalDrawer({ open, request, onClose }: { open: boolean; requ
   const { t } = useTranslation('actions');
   const name = useActionName();
   const timezone = useTimezone();
+  const requester = useRequester();
   const [dialog, setDialog] = useState<{ which: Decision; key: number; open: boolean; id: number } | null>(null);
   const shown = dialog && request && dialog.id === request.id ? dialog : null;
   // The footer belongs to a request that was pending while it was open here; it stays after the decision (see Footer).
   const [footerFor, setFooterFor] = useState<number | null>(null);
-  if (request?.status === 'pending' && footerFor !== request.id) setFooterFor(request.id);
+  const decidable = request?.status === 'pending' || (request?.status === 'approved' && request.can_cancel);
+  if (request && decidable && footerFor !== request.id) setFooterFor(request.id);
   const withFooter = !!request && footerFor === request.id;
   return (
     <Drawer
@@ -348,7 +427,7 @@ export function ApprovalDrawer({ open, request, onClose }: { open: boolean; requ
             <SourceTag request={request} />
           </span>
           <span className="flex flex-wrap items-center gap-x-1.5 text-[13px] text-muted">
-            <span>{t('drawer.requestedBy', { name: request.requested_by_name || request.requested_by })}</span>
+            <span>{t('drawer.requestedBy', { name: requester(request) })}</span>
             <span aria-hidden className="text-dim">·</span>
             <Tooltip content={formatDateTime(request.created_at, timezone)}><time tabIndex={0} dateTime={request.created_at}>{formatAgo(request.created_at)}</time></Tooltip>
             {request.incident_id !== null && (

@@ -11,6 +11,7 @@ import { FormError, nameOf, useOpenCount } from './parts';
 /** Which field an error code belongs to; the rest go under the form. */
 const fieldOf: Record<string, 'username' | 'display_name' | 'role' | 'password'> = {
   'users.username_taken': 'username',
+  'users.reserved_username': 'username',
   'users.invalid_username': 'username',
   'users.display_name_too_long': 'display_name',
   'users.invalid_role': 'role',

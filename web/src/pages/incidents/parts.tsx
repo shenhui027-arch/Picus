@@ -1,3 +1,4 @@
+import type { TFunction } from 'i18next';
 import { useTranslation } from 'react-i18next';
 import { StatusPill, type Tone } from '../../ui';
 import type { Incident, IncidentStatus, Severity } from './api';
@@ -14,6 +15,21 @@ export function IncidentStatusPill({ status }: { status: IncidentStatus }) {
 export function SeverityBadge({ severity }: { severity: Severity }) {
   if (severity !== 'P1') return <StatusPill tone={severityTone[severity]}>{severity}</StatusPill>;
   return <span className="inline-block shrink-0 rounded bg-crit px-1.5 text-xs font-semibold leading-5 text-white">P1</span>;
+}
+
+/**
+ * The incident's title as shown. One an inspection raised carries its facts in labels (the stored title is
+ * plain data), so it reads in the user's language; any other incident shows its own title.
+ * `t` is the incidents namespace.
+ */
+export function incidentTitle(incident: Pick<Incident, 'title' | 'labels'>, t: TFunction): string {
+  const labels = incident.labels ?? {};
+  if (labels.source !== 'inspection' || !labels.inspection_device || !labels.inspection_check) return incident.title;
+  return t('inspection.title', {
+    device: labels.inspection_device,
+    check: t(`inspection.checks.${labels.inspection_check}`, { defaultValue: labels.inspection_check }),
+    status: t(`inspection.status.${labels.inspection_status}`, { defaultValue: labels.inspection_status ?? '' }),
+  });
 }
 
 /** From the start to the recovery, the close, or now while it is still going. */

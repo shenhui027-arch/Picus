@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
 )
@@ -38,8 +39,10 @@ type Module struct {
 	models  Models
 	runner  Runner
 	toolbox agent.Toolbox
-	log     *slog.Logger
-	replies replies // replies being generated, for the concurrency limits and to stop them
+	// proposals builds the propose_action tool of one reply; nil leaves it out.
+	proposals func(conversationID int64, user auth.User) agent.Tool
+	log       *slog.Logger
+	replies   replies // replies being generated, for the concurrency limits and to stop them
 
 	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
 	pingEvery time.Duration
@@ -58,6 +61,13 @@ func (m *Module) Stop(ctx context.Context) {
 
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, log *slog.Logger) *Module {
 	return &Module{pool: pool, models: models, runner: runner, toolbox: toolbox, log: log, pingEvery: 15 * time.Second}
+}
+
+// SetActionProposals gives the replies to operators a propose_action tool built for the conversation
+// and the person. It is not in the shared toolbox: each reply gets its own, which carries where its
+// requests come from and counts them.
+func (m *Module) SetActionProposals(build func(conversationID int64, user auth.User) agent.Tool) {
+	m.proposals = build
 }
 
 // Register adds the routes; everything is open to every signed-in user and scoped to their own data.

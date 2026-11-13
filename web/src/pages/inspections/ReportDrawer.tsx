@@ -8,7 +8,7 @@ import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
 import { Expand, SkeletonRows } from '../mcp/parts';
 import { active, runsPageSize, useConvert, useRun, useRuns, type CheckStatus, type Result, type Run, type Task } from './api';
-import { CountBar, formatReading, RunButton, statusRank, StatusDot, thresholdText, useCheckName, useIntervalLabel, useReadingNote } from './parts';
+import { CountBar, formatReading, RunButton, statusRank, StatusDot, thresholdText, useCheckName, useIntervalLabel, useReadingError, useReadingNote } from './parts';
 
 const needsAction = (status: CheckStatus) => status === 'fail' || status === 'warn';
 
@@ -33,8 +33,9 @@ function primaryReading(result: Result) {
 /** Why a check has no data, in a word or two; the Edge's own words on hover. */
 function NoData({ result }: { result: Result }) {
   const { t } = useTranslation('inspections', { keyPrefix: 'nodata' });
-  const detail = result.error_text || result.readings.find(reading => reading.error)?.error || '';
-  const label = result.error_code === 'device_offline' ? t('offline') : result.error_code === 'edge_error' ? t('edge') : t('unread');
+  const readingError = useReadingError();
+  const detail = result.error_text || readingError(result.readings.find(reading => reading.error)?.error ?? '');
+  const label = result.error_code === 'device_offline' ? t('offline') : result.error_code ? t(result.error_code, { defaultValue: t('unread') }) : t('unread');
   const text = <span className="text-dim">{label}</span>;
   return detail ? <Tooltip content={detail}><span tabIndex={0} className="cursor-help rounded-sm underline decoration-line-strong decoration-dotted underline-offset-4">{text}</span></Tooltip> : text;
 }
@@ -73,6 +74,7 @@ function ConvertButton({ result, canOperate }: { result: Result; canOperate: boo
 function Evidence({ result }: { result: Result }) {
   const { t } = useTranslation('inspections');
   const note = useReadingNote();
+  const readingError = useReadingError();
   return (
     <div className="flex flex-col gap-2 pb-3 pl-9 pr-4 pt-0.5">
       <p className="m-0 text-xs text-dim">{thresholdText(t, result.unit, result.warn, result.fail)}</p>
@@ -89,7 +91,7 @@ function Evidence({ result }: { result: Result }) {
                   <Td className="whitespace-nowrap font-mono text-fg">{reading.target || '—'}</Td>
                   <Td className="whitespace-nowrap tabular-nums">{reading.value === null && result.unit !== 'state' ? <span className="text-dim">—</span> : formatReading(t, result.unit, reading)}</Td>
                   <Td className="whitespace-nowrap"><span className="inline-flex items-center gap-1.5"><StatusDot status={reading.status} />{t(`status.${reading.status}`)}</span></Td>
-                  <Td className="min-w-[160px] break-words text-muted">{reading.error ? <span className="font-mono text-bad-text">{reading.error}</span> : note(result.check_id, reading.text)}</Td>
+                  <Td className="min-w-[160px] break-words text-muted">{reading.error ? <span className="text-bad-text">{readingError(reading.error)}</span> : note(result.check_id, reading.text)}</Td>
                 </Tr>
               ))}
             </TBody>

@@ -112,7 +112,18 @@
     "enrolledTitle": "已接入的机器",
     "viewAll": "查看全部设备",
     "summary_one": "共 {{count}} 台，在线 {{online}} 台",
-    "summary_other": "共 {{count}} 台，在线 {{online}} 台"
+    "summary_other": "共 {{count}} 台，在线 {{online}} 台",
+    "grants": {
+      "toggle": "开启动作与证书巡检（可选）",
+      "actions": "允许执行经审批的动作",
+      "actionsHint": "默认不开，Edge 只读。开了也只执行在平台上经另一位运维批准的动作，且只限下面列出的服务和目录。",
+      "units": "可重启的服务",
+      "unitsHint": "逗号分隔，末尾 * 为通配（如 app-*）。安装脚本会用 polkit 只放行这些服务的重启。",
+      "cleanDirs": "可清理的目录",
+      "cleanDirsHint": "逗号分隔。安装脚本会给 Edge 这些目录的读写权限，只能清理它们之下的文件。",
+      "certTargets": "证书巡检可连接的地址",
+      "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。"
+    }
   },
   "errors": {
     "not_found": "设备不存在，可能已被移除",

@@ -29,6 +29,19 @@ export interface DeviceFacts {
   boot_time: string;
   disks: DeviceDisk[] | null;
   interfaces: DeviceInterface[] | null;
+  /** What the machine's owner lets the platform do there (Edge flags); missing from an Edge too old to report it. Lists may be null. */
+  scope?: DeviceScope | null;
+}
+
+export interface DeviceScope {
+  /** --allow-actions: the master switch for actions. */
+  actions: boolean;
+  /** Restartable systemd units; a trailing "*" is a wildcard. */
+  units: string[] | null;
+  /** Directories files may be cleaned under. */
+  clean_dirs: string[] | null;
+  /** host:port the certificate check may connect to (loopback always). */
+  cert_targets: string[] | null;
 }
 
 /** A percentage is null when the Edge could not read that item; it is never filled in with 0. */

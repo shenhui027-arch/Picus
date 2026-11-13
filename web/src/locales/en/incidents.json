@@ -99,5 +99,20 @@
     "already_resolved": "The incident is already resolved",
     "closed_cannot_resolve": "The incident is closed and can't be resolved",
     "already_closed": "The incident is already closed"
+  },
+  "inspection": {
+    "title": "Inspection: {{device}} {{check}} {{status}}",
+    "checks": {
+      "disk": "disk usage",
+      "memory": "memory usage",
+      "load": "system load",
+      "service": "service state",
+      "cert": "certificate expiry",
+      "time": "clock skew"
+    },
+    "status": {
+      "fail": "failed",
+      "warn": "warning"
+    }
   }
 }

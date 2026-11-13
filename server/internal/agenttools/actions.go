@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"picus/internal/actioncatalog"
 	"picus/internal/actions"
@@ -13,16 +14,23 @@ import (
 	"picus/internal/auth"
 )
 
+// MaxActionProposals is how many requests one run (one conversation turn, one investigation) may file.
+const MaxActionProposals = 3
+
 // ActionProposer files action requests for approval; *actions.Module satisfies it.
 type ActionProposer interface {
 	Catalog() []actioncatalog.Action
-	ProposeFromAI(ctx context.Context, p actions.Proposal) (actions.Request, error)
+	ProposeFromAI(ctx context.Context, p actions.Proposal, o actions.Origin) (actions.Request, bool, error)
 }
 
 // ProposeAction is the one tool that is not a read: it files a request for a person to approve.
 // It runs nothing itself, so it is the only way the model can ask for a change to a managed host.
 // It is kept out of Builtin because those tools are also served to outside MCP clients.
-func ProposeAction(proposer ActionProposer) agent.Tool {
+//
+// Build one per run: origin says which conversation or investigation the requests come from and
+// for whom, and the tool stops filing after max requests, so a model in a loop cannot fill the
+// approvers' queue.
+func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agent.Tool {
 	var ids []string
 	var lines []string
 	for _, a := range proposer.Catalog() {
@@ -56,12 +64,15 @@ func ProposeAction(proposer ActionProposer) agent.Tool {
     "incident_id": {"type": "integer", "description": "与之相关的事件 ID，没有就不填。"}
   }
 }`
+	var mu sync.Mutex
+	filed := 0
 	return agent.Tool{
 		Name: "propose_action",
 		Description: "提出一个处置动作的候选，交给人审批。这个工具只创建一张待审批单，不会执行任何东西：只有另一位有权限的人在审批页批准后，动作才经设备上的 Edge 执行。" +
 			"只能从固定的动作目录里选，不能执行任意命令。目录：" + strings.Join(lines, "；") + "。" +
-			"unit 是 systemd 服务名；path 只能是 /tmp、/var/tmp、/var/log、/var/cache 之下的目录。" +
-			"何时用：证据已经指向明确的处置办法，而且它在目录里。提出之后要告诉用户：这只是候选，等待审批，尚未执行。不要为同一件事重复提出。",
+			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +
+			fmt.Sprintf("何时用：证据已经指向明确的处置办法，而且它在目录里。每次最多提出 %d 个；同样的候选已在等待审批时会返回那一张，不要重复提出。", max) +
+			"提出之后要告诉用户：这只是候选，等待审批，尚未执行。",
 		Schema:  json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin",
 		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -75,26 +86,45 @@ func ProposeAction(proposer ActionProposer) agent.Tool {
 			if err := decodeArgs(raw, &a); err != nil {
 				return agent.ToolResult{}, err
 			}
-			p := actions.Proposal{Action: a.Action, Params: a.Params, DeviceID: a.DeviceID, Reason: a.Reason, IncidentID: a.IncidentID}
-			// A signed-in person has an ID; an automatic investigation runs as a synthetic user without one.
-			if user.ID != 0 {
-				if !user.Can("operator") {
-					return agent.ToolResult{}, userError("当前用户没有发起动作的权限（需要 operator 以上）")
-				}
-				p.OnBehalfOf = user.Username
+			// In a conversation the run's user is the person the request is for, and must be allowed
+			// to start actions. An investigation runs as the synthetic viewer "picus-investigator";
+			// whether it may propose is the allow_propose setting, so its role is not looked at.
+			if origin.Kind == actions.OriginConversation && !user.Can("operator") {
+				return agent.ToolResult{}, userError("当前用户没有发起动作的权限（需要 operator 以上）")
 			}
-			req, err := proposer.ProposeFromAI(ctx, p)
+			// Held for the whole call, so parallel calls cannot together pass the limit.
+			mu.Lock()
+			defer mu.Unlock()
+			if filed >= max {
+				return agent.ToolResult{}, userError("这次最多提出 %d 个动作候选，已经用完；请把已提出的候选告诉用户", max)
+			}
+			p := actions.Proposal{Action: a.Action, Params: a.Params, DeviceID: a.DeviceID, Reason: a.Reason, IncidentID: a.IncidentID}
+			req, existing, err := proposer.ProposeFromAI(ctx, p, origin)
 			var refusal *actions.Error
 			if errors.As(err, &refusal) {
-				return agent.ToolResult{}, &agent.UserError{Message: refusal.Message}
+				msg := refusal.Message + "（actions." + refusal.Code
+				if refusal.Param != "" {
+					msg += "，参数 " + refusal.Param
+				}
+				if refusal.Reason != "" {
+					msg += "，原因 " + refusal.Reason
+				}
+				return agent.ToolResult{}, &agent.UserError{Message: msg + "）"}
 			}
 			if err != nil {
 				return agent.ToolResult{}, err
 			}
+			filed++
+			note := "已创建待审批单，尚未执行；需要另一位 operator 在审批页批准。"
+			summary := fmt.Sprintf("已提出动作候选 #%d，等待审批", req.ID)
+			if existing {
+				note = "同样的候选已经在等待审批，没有再建新的；它尚未执行。"
+				summary = fmt.Sprintf("动作候选 #%d 已在等待审批", req.ID)
+			}
 			return result(map[string]any{
-				"request_id": req.ID, "status": req.Status, "device": req.DeviceName, "commands": req.Commands,
-				"expires_at": req.ExpiresAt, "note": "已创建待审批单，尚未执行；需要另一位 operator 在审批页批准。",
-			}, fmt.Sprintf("已提出动作候选 #%d，等待审批", req.ID))
+				"request_id": req.ID, "status": req.Status, "device": req.DeviceName, "steps": req.Steps,
+				"expires_at": req.ExpiresAt, "existing": existing, "note": note,
+			}, summary)
 		},
 	}
 }

@@ -9,11 +9,13 @@
 // It never listens on a port. It does not execute commands the server sends: a request only
 // selects one of the built-in methods and carries data, never a program or arguments. Read-only,
 // the Edge starts two external programs with fixed arguments: lldpcli (what the LLDP daemon
-// already knows) and systemctl is-active (the service check of an inspection).
+// already knows) and systemctl is-active (the service check of an inspection, using actionPath).
 //
-// Started with --allow-actions, and only then, it also answers "action.run": one action of the
-// fixed catalog in package actioncatalog, which a person approved on the platform. The Edge builds
-// the commands from its own copy of the catalog and refuses anything else.
+// The machine's owner configures the scope of approved actions and certificate checks through
+// --allow-actions (the action master switch), --action-units, --action-clean-dirs and
+// --inspect-cert-targets. The default scope allows nothing. For "action.run", the Edge builds the
+// steps from its own fixed catalog in package actioncatalog and refuses anything outside its scope
+// or different from what a person approved on the platform.
 // Credentials and tokens are never logged.
 package edge
 
@@ -32,6 +34,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
 )
 
@@ -67,12 +70,11 @@ type Agent struct {
 	Credential string
 	Version    string
 	Log        *slog.Logger
-	// AllowActions lets this Edge run the actions of the fixed catalog (package actioncatalog) that
-	// the platform sends after a person approved them. Off by default: the machine's owner opts in.
-	AllowActions bool
+	// Scope is what the machine's owner lets the platform do here; the zero value allows nothing.
+	Scope actioncatalog.Scope
 
-	// methods answers the server's requests by method name. Nil means DefaultMethods(); a method
-	// that is not in the table is answered with "unsupported method: <name>".
+	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
+	// scoped Executor; an absent method is answered with "unsupported method: <name>".
 	methods map[string]Method
 	// maxInFlight caps the requests handled at once; default 8.
 	maxInFlight int
@@ -105,9 +107,9 @@ func (a *Agent) defaults() {
 	}
 	if a.methods == nil {
 		a.methods = DefaultMethods()
-		if a.AllowActions {
-			a.methods[edgeproto.MethodActionRun] = RunAction
-		}
+		ex := &Executor{Scope: a.Scope, Log: a.Log}
+		a.methods[edgeproto.MethodActionRun] = ex.RunAction
+		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight
@@ -233,6 +235,8 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			a.Log.Warn("collecting host facts failed", "error", err)
 			return nil // retry on the next tick; the tunnel itself is fine
 		}
+		scope := a.Scope
+		facts.Scope = &scope
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {

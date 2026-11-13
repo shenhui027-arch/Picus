@@ -28,17 +28,34 @@ type Counts struct {
 	NoData int `json:"nodata"`
 }
 
-func (c *Counts) add(status string) {
-	switch status {
-	case StatusPass:
-		c.Pass++
-	case StatusWarn:
-		c.Warn++
-	case StatusFail:
-		c.Fail++
-	default:
-		c.NoData++
+func countResults(ctx context.Context, q db, runID int64) (Counts, error) {
+	var counts Counts
+	rows, err := q.Query(ctx, `SELECT status, count(*) FROM inspection_results WHERE run_id = $1 GROUP BY status`, runID)
+	if err != nil {
+		return counts, fmt.Errorf("count results: %w", err)
 	}
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return counts, fmt.Errorf("count results: %w", err)
+		}
+		switch status {
+		case StatusPass:
+			counts.Pass = count
+		case StatusWarn:
+			counts.Warn = count
+		case StatusFail:
+			counts.Fail = count
+		case StatusNoData:
+			counts.NoData = count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return counts, fmt.Errorf("count results: %w", err)
+	}
+	return counts, nil
 }
 
 type Run struct {

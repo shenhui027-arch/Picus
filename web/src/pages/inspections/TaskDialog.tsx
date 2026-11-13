@@ -118,7 +118,9 @@ export function TaskDialog({ open, task, onClose, onDeleted }: { open: boolean; 
               <Expand key={check.id} open={picked.has(check.id)}>
                 <div className="pt-1">
                   <Field
-                    label={t(`dialog.targets.${check.targets}`, { name: checkName(check.id) })}
+                    label={check.targets === 'endpoints'
+                      ? <span className="inline-flex items-center gap-0.5">{t('dialog.targets.endpoints')}<InfoTip>{t('dialog.certScope')}</InfoTip></span>
+                      : t(`dialog.targets.${check.targets}`, { name: checkName(check.id) })}
                     error={(tried && missing.targets.includes(check.id) ? t('dialog.required') : undefined) ?? (badCheck === check.id ? serverError?.message : undefined)}
                   >
                     {control => (

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>]
+# Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
 # The Edge only dials out to the server; nothing on this machine starts listening.
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
@@ -11,18 +12,98 @@ set -eu
 SERVER=""
 TOKEN=""
 INSECURE=""
+ALLOW_ACTIONS=""
+ACTION_UNITS=""
+ACTION_CLEAN_DIRS=""
+INSPECT_CERT_TARGETS=""
+UNITS_GIVEN=""
+DIRS_GIVEN=""
+CERTS_GIVEN=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --server) [ $# -ge 2 ] || { echo "--server 需要一个参数" >&2; exit 2; }; SERVER="$2"; shift 2 ;;
     --token) [ $# -ge 2 ] || { echo "--token 需要一个参数" >&2; exit 2; }; TOKEN="$2"; shift 2 ;;
     --insecure) INSECURE=1; shift ;;
+    --allow-actions) ALLOW_ACTIONS=1; shift ;;
+    --action-units) [ $# -ge 2 ] || { echo "--action-units 需要一个参数" >&2; exit 2; }; ACTION_UNITS="$2"; UNITS_GIVEN=1; shift 2 ;;
+    --action-clean-dirs) [ $# -ge 2 ] || { echo "--action-clean-dirs 需要一个参数" >&2; exit 2; }; ACTION_CLEAN_DIRS="$2"; DIRS_GIVEN=1; shift 2 ;;
+    --inspect-cert-targets) [ $# -ge 2 ] || { echo "--inspect-cert-targets 需要一个参数" >&2; exit 2; }; INSPECT_CERT_TARGETS="$2"; CERTS_GIVEN=1; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$SERVER" ] || [ -z "$TOKEN" ]; then
-  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure]" >&2
+  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>]" >&2
   exit 2
 fi
+if [ -z "$ALLOW_ACTIONS" ] && { [ -n "$UNITS_GIVEN" ] || [ -n "$DIRS_GIVEN" ]; }; then
+  echo "--action-units 和 --action-clean-dirs 需要同时指定 --allow-actions。" >&2
+  exit 2
+fi
+
+# Validate before writing anything into systemd configuration or polkit JavaScript.
+normalize_list() (
+  list=$1
+  kind=$2
+  normalized=""
+  while [ -n "$list" ]; do
+    item=${list%%,*}
+    case "$list" in
+      *,*) list=${list#*,} ;;
+      *) list="" ;;
+    esac
+    case "$item" in
+      *'
+'*) echo "清单项不能包含换行符。" >&2; exit 2 ;;
+    esac
+    item=$(printf '%s\n' "$item" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+    [ -n "$item" ] || continue
+    case "$kind" in
+      unit)
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[A-Za-z0-9][A-Za-z0-9@_.:-]*\*?$'; then
+          echo "服务单元格式不正确：$item" >&2
+          exit 2
+        fi
+        lower=$(printf '%s' "$item" | LC_ALL=C tr '[:upper:]' '[:lower:]')
+        base=${lower%\*}
+        case "$base" in
+          systemd-* | dbus* | getty@* | picus-edge* | emergency | emergency.service | rescue | rescue.service)
+            echo "不允许重启这个服务单元：$item" >&2
+            exit 2
+            ;;
+        esac
+        ;;
+      dir)
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]+$'; then
+          echo "清理目录格式不正确：$item" >&2
+          exit 2
+        fi
+        case "$item" in
+          / | *//* | */./* | */../* | */ | */. | */..)
+            echo "清理目录必须是规范的绝对路径，不能是根目录：$item" >&2
+            exit 2
+            ;;
+        esac
+        if [ ! -d "$item" ]; then
+          echo "清理目录不存在或不是目录：$item" >&2
+          exit 2
+        fi
+        ;;
+      cert)
+        # Put ] first and - last in the POSIX character class so both are literals.
+        if ! printf '%s\n' "$item" | LC_ALL=C grep -Eq '^[][A-Za-z0-9._:-]+:[0-9]+$'; then
+          echo "证书目标格式不正确，应为 host:port：$item" >&2
+          exit 2
+        fi
+        ;;
+    esac
+    normalized=${normalized:+$normalized,}$item
+  done
+  printf '%s\n' "$normalized"
+)
+ACTION_UNITS=$(normalize_list "$ACTION_UNITS" unit)
+ACTION_CLEAN_DIRS=$(normalize_list "$ACTION_CLEAN_DIRS" dir)
+INSPECT_CERT_TARGETS=$(normalize_list "$INSPECT_CERT_TARGETS" cert)
+
 SERVER=${SERVER%/}
 case "$SERVER" in
   https://*) ;;
@@ -44,6 +125,14 @@ if ! command -v systemctl >/dev/null 2>&1; then
 fi
 if ! command -v useradd >/dev/null 2>&1; then
   echo "找不到 useradd，无法创建专用用户 picus-edge。请先安装 shadow-utils（或 passwd）软件包。" >&2
+  exit 1
+fi
+if [ -n "$ACTION_UNITS" ] && [ ! -d /etc/polkit-1 ] && ! command -v pkaction >/dev/null 2>&1; then
+  echo "restart 需要 polkit 授权，没有 polkit 无法以非 root 重启服务。请先安装 polkit。" >&2
+  exit 1
+fi
+if [ -n "$ACTION_CLEAN_DIRS" ] && ! command -v setfacl >/dev/null 2>&1; then
+  echo "清理目录需要 setfacl 授权，请先安装 acl 软件包。" >&2
   exit 1
 fi
 
@@ -111,6 +200,72 @@ else
   unset PICUS_EDGE_TOKEN
 fi
 
+EXEC_ARGS=""
+RW_PATHS="$STATE"
+PRIVATE_TMP=yes
+CAPS=""
+CAPS_COMMENT=""
+[ -z "$ALLOW_ACTIONS" ] || EXEC_ARGS="$EXEC_ARGS --allow-actions"
+[ -z "$UNITS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-units \"$ACTION_UNITS\""
+[ -z "$DIRS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --action-clean-dirs \"$ACTION_CLEAN_DIRS\""
+[ -z "$CERTS_GIVEN" ] || EXEC_ARGS="$EXEC_ARGS --inspect-cert-targets \"$INSPECT_CERT_TARGETS\""
+
+if [ -n "$ACTION_UNITS" ]; then
+  install -d -m 0755 /etc/polkit-1/rules.d
+  {
+    cat <<'EOF'
+// Written by the picus-edge installer: lets the picus-edge user restart only the units below.
+polkit.addRule(function(action, subject) {
+  if (action.id !== "org.freedesktop.systemd1.manage-units" ||
+      subject.user !== "picus-edge" || action.lookup("verb") !== "restart") {
+    return;
+  }
+  var unit = action.lookup("unit");
+  if (typeof unit !== "string") {
+    return;
+  }
+  // Never these, whatever a wildcard below matches (the Edge refuses them too).
+  var low = unit.toLowerCase();
+  if (/^(systemd-|dbus|getty@|picus-edge)/.test(low) || low === "emergency.service" || low === "rescue.service") {
+    return;
+  }
+EOF
+    printf '%s\n' "$ACTION_UNITS" | tr ',' '\n' | while IFS= read -r unit; do
+      case "$unit" in
+        *\*) printf '  if (unit.indexOf("%s") === 0) return polkit.Result.YES;\n' "${unit%\*}" ;;
+        *)
+          case "$unit" in *.service) ;; *) unit=$unit.service ;; esac
+          printf '  if (unit === "%s") return polkit.Result.YES;\n' "$unit"
+          ;;
+      esac
+    done
+    printf '});\n'
+  } > "$TMP"
+  install -m 0644 "$TMP" /etc/polkit-1/rules.d/50-picus-edge.rules
+else
+  rm -f /etc/polkit-1/rules.d/50-picus-edge.rules
+fi
+
+if [ -n "$ACTION_CLEAN_DIRS" ]; then
+  PRIVATE_TMP=no
+  remaining=$ACTION_CLEAN_DIRS
+  while [ -n "$remaining" ]; do
+    dir=${remaining%%,*}
+    case "$remaining" in
+      *,*) remaining=${remaining#*,} ;;
+      *) remaining="" ;;
+    esac
+    setfacl -R -m "u:$USER_NAME:rwX" "$dir"
+    find "$dir" -type d -exec setfacl -d -m "u:$USER_NAME:rwX" {} +
+    RW_PATHS="$RW_PATHS $dir"
+    if [ -k "$dir" ]; then
+      CAPS=CAP_FOWNER
+      CAPS_COMMENT="# Removing other users' files from sticky directories requires CAP_FOWNER.
+"
+    fi
+  done
+fi
+
 cat > /etc/systemd/system/picus-edge.service <<EOF
 [Unit]
 Description=Picus Edge
@@ -120,17 +275,17 @@ Wants=network-online.target
 [Service]
 User=$USER_NAME
 Group=$USER_NAME
-ExecStart=$BIN run --state-dir $STATE
+ExecStart=$BIN run --state-dir $STATE$EXEC_ARGS
 Restart=always
 RestartSec=5
 # Exit status 3 means the platform no longer knows this machine; restarting would not help.
 RestartPreventExitStatus=3
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=$STATE
+ReadWritePaths=$RW_PATHS
 # read-only, not yes: yes replaces /home with an empty directory, so a separate /home partition's usage could not be read.
 ProtectHome=read-only
-PrivateTmp=yes
+PrivateTmp=$PRIVATE_TMP
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -138,8 +293,8 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-CapabilityBoundingSet=
-AmbientCapabilities=
+${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
+AmbientCapabilities=$CAPS
 # AF_NETLINK is how the network interfaces are listed.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 

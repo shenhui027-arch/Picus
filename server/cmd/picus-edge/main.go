@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edge"
 )
 
@@ -54,8 +55,20 @@ func run(args []string) int {
 	stateDir := fs.String("state-dir", envOr("PICUS_EDGE_STATE_DIR", "/var/lib/picus-edge"), "保存凭据的目录（环境变量 PICUS_EDGE_STATE_DIR）")
 	insecure := fs.Bool("insecure", os.Getenv("PICUS_EDGE_INSECURE") == "true", "允许明文 http:// 平台地址，凭据会明文传输，仅限可信内网（环境变量 PICUS_EDGE_INSECURE=true）")
 	allowActions := fs.Bool("allow-actions", os.Getenv("PICUS_EDGE_ALLOW_ACTIONS") == "true", "允许执行平台上经人审批的动作（只限内置目录里的动作，不接受任意命令）；默认不允许，只做只读采集（环境变量 PICUS_EDGE_ALLOW_ACTIONS=true）")
+	units := fs.String("action-units", os.Getenv("PICUS_EDGE_ACTION_UNITS"), "允许重启的服务单元，逗号分隔，可在结尾用 * 通配；默认空（环境变量 PICUS_EDGE_ACTION_UNITS）")
+	dirs := fs.String("action-clean-dirs", os.Getenv("PICUS_EDGE_ACTION_CLEAN_DIRS"), "允许清理的目录，逗号分隔；默认空（环境变量 PICUS_EDGE_ACTION_CLEAN_DIRS）")
+	certs := fs.String("inspect-cert-targets", os.Getenv("PICUS_EDGE_INSPECT_CERT_TARGETS"), "允许检查证书的 host:port，逗号分隔；默认空（环境变量 PICUS_EDGE_INSPECT_CERT_TARGETS）")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
+	}
+	var scope actioncatalog.Scope
+	if cmd == "run" {
+		var err error
+		scope, err = actioncatalog.ParseScope(*allowActions, *units, *dirs, *certs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
 	}
 
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -117,8 +130,8 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, AllowActions: *allowActions}
-	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID)
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope}
+	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope)
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
 		log.Error(err.Error())

@@ -88,8 +88,12 @@
   },
   "nodata": {
     "offline": "设备离线",
-    "edge": "Edge 出错",
-    "unread": "读不到"
+    "unread": "读不到",
+    "edge_error": "Edge 出错",
+    "bad_answer": "Edge 回答无法解析",
+    "unknown_check": "Edge 不认识这项检查",
+    "no_answer": "Edge 没有回答",
+    "no_readings": "没有读数"
   },
   "change": {
     "new": "新问题",
@@ -180,7 +184,8 @@
     "deleteText": "任务和它的全部历史报告会一并删除，无法恢复。已转成的事件不受影响。",
     "created": "已创建「{{name}}」",
     "saved": "已保存「{{name}}」",
-    "deleted": "已删除「{{name}}」"
+    "deleted": "已删除「{{name}}」",
+    "certScope": "每台机器只会连接它自己允许的地址（Edge 的 --inspect-cert-targets，本机地址总是允许），其余显示为不允许。"
   },
   "errors": {
     "invalid_name": "名称需要 1 到 80 个字",
@@ -190,5 +195,12 @@
     "not_found": "这个巡检任务不存在",
     "already_running": "这个任务正在运行，等它结束再试",
     "not_convertible": "只有失败或警告的项可以转为事件"
+  },
+  "readingError": {
+    "target_not_allowed": "这台机器不允许连接这个地址",
+    "systemctl_unavailable": "这台机器没有 systemctl",
+    "invalid_target": "目标格式不对",
+    "unsupported_check": "这台机器的 Edge 不支持这项检查",
+    "no_time": "Edge 没有给出时间"
   }
 }

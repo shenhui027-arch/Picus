@@ -78,6 +78,7 @@ type fakeDevices struct {
 	mu     sync.Mutex
 	list   []devices.Device
 	answer func(deviceID int64) (any, error)
+	asked  [][]string // the check ids of every call, in order
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
@@ -86,11 +87,16 @@ func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
 	return append([]devices.Device(nil), f.list...), nil
 }
 
-func (f *fakeDevices) Call(_ context.Context, id int64, method string, _ any) (json.RawMessage, error) {
+func (f *fakeDevices) Call(_ context.Context, id int64, method string, params any) (json.RawMessage, error) {
 	if method != edgeproto.MethodInspectRun {
 		return nil, fmt.Errorf("unexpected method %q", method)
 	}
 	f.mu.Lock()
+	var ids []string
+	for _, c := range params.(edgeproto.InspectParams).Checks {
+		ids = append(ids, c.ID)
+	}
+	f.asked = append(f.asked, ids)
 	answer := f.answer
 	f.mu.Unlock()
 	res, err := answer(id)
@@ -557,9 +563,10 @@ func TestFailedResultBecomesOneIncident(t *testing.T) {
 		t.Fatalf("Open called %d times", len(e.incs.calls))
 	}
 	in := e.incs.calls[0]
-	if in.GroupKey != fmt.Sprintf("inspection:%d:1:disk", task.ID) || in.Severity != "P2" || in.Title != "巡检发现：web-01 磁盘异常" ||
-		in.Labels["source"] != "inspection" || in.Labels["device"] != "web-01" || in.Labels["check"] != "disk" ||
-		!strings.Contains(in.Description, "93") || in.TimelineText == "" {
+	if in.GroupKey != fmt.Sprintf("inspection:%d:1:disk", task.ID) || in.Severity != "P2" || in.Title != "inspection: web-01 disk fail" ||
+		in.Labels["source"] != "inspection" || in.Labels["inspection_task"] != "晨检" || in.Labels["inspection_device"] != "web-01" ||
+		in.Labels["inspection_check"] != "disk" || in.Labels["inspection_status"] != "fail" ||
+		in.Description != "/ value=93 status=fail" || in.TimelineText != "inspection task \"晨检\": web-01 disk fail" {
 		t.Fatalf("NewIncident = %+v", in)
 	}
 	if got := e.detail(first.Run.ID).Results[0]; got.IncidentID == nil || *got.IncidentID != out.IncidentID {
@@ -587,5 +594,72 @@ func TestFailedResultBecomesOneIncident(t *testing.T) {
 	e.call("POST", path(nextFailed.ID), nil, http.StatusOK, &again)
 	if again.IncidentID != out.IncidentID || len(e.incs.calls) != 2 {
 		t.Fatalf("next run: incident %d (want %d), %d Open calls", again.IncidentID, out.IncidentID, len(e.incs.calls))
+	}
+}
+
+func TestOneDevicesFailureKeepsTheOthersResults(t *testing.T) {
+	// A NUL byte in the name makes the database refuse that device's rows.
+	e := newEnv(t, device(1, "good", "online"), device(2, "bad\x00name", "online"))
+	e.devs.setAnswer(func(int64) (any, error) { return edgeAnswer(10), nil })
+	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}, {"id": "memory"}}})
+	var run Run
+	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
+	if err := e.mod.execute(context.Background(), run.ID); err == nil {
+		t.Fatal("a device whose results could not be stored must fail the run")
+	}
+	d := e.detail(run.ID)
+	if d.Run.Status == StatusDone || len(d.Results) != 2 || d.Results[0].DeviceName != "good" {
+		t.Fatalf("status %s, results %+v", d.Run.Status, d.Results)
+	}
+}
+
+func TestClockSkewIsMeasuredByACallOfItsOwn(t *testing.T) {
+	e := newEnv(t, device(1, "web-01", "online"))
+	e.devs.setAnswer(func(int64) (any, error) { return edgeAnswer(10), nil })
+	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}, {"id": "time"}, {"id": "memory"}}})
+	var run Run
+	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
+	if err := e.mod.execute(context.Background(), run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(e.devs.asked); got != "[[time] [disk memory]]" {
+		t.Fatalf("calls = %s", got)
+	}
+	if d := e.detail(run.ID); d.Results[2].CheckID != "time" || d.Results[2].Status != StatusPass || len(d.Results) != 3 {
+		t.Fatalf("results = %+v", d.Results)
+	}
+}
+
+func TestTickDeletesOldFinishedRunsInBatches(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}}})
+	for i := 0; i < deleteBatch+1; i++ {
+		if _, err := e.pool.Exec(ctx, `INSERT INTO inspection_runs (task_id, trigger, status, finished_at) VALUES ($1, 'manual', 'done', now() - interval '91 days')`, task.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var keep int64
+	if err := e.pool.QueryRow(ctx, `INSERT INTO inspection_runs (task_id, trigger, status, finished_at) VALUES ($1, 'manual', 'done', now() - interval '89 days') RETURNING id`, task.ID).Scan(&keep); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `INSERT INTO inspection_results (run_id, device_id, check_id, status) VALUES ($1, 1, 'disk', 'pass')`, keep-1); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n int) {
+		if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM inspection_runs`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := e.mod.tick(ctx); err != nil || count() != 2 { // one batch gone: one old run and the recent one stay
+		t.Fatalf("after the first tick: %d runs, %v", count(), err)
+	}
+	if err := e.mod.tick(ctx); err != nil || count() != 1 {
+		t.Fatalf("after the second tick: %d runs, %v", count(), err)
+	}
+	var results int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM inspection_results`).Scan(&results); err != nil || results != 0 {
+		t.Fatalf("results of deleted runs remain: %d %v", results, err)
 	}
 }

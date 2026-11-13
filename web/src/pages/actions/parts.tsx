@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
 import { Badge, type Tone } from '../../ui';
-import type { ActionRequest, RequestStatus, Risk, Source } from './api';
+import type { ActionRequest, RequestStatus, Risk, Source, Step } from './api';
 
 /** Operators and admins may file and decide requests; viewers only read. */
 export function useCanOperate(): boolean {
@@ -17,6 +17,7 @@ const statusTones: Record<RequestStatus, Tone> = {
   running: 'info',
   succeeded: 'ok',
   failed: 'bad',
+  unknown: 'warn',
   rejected: 'neutral',
   expired: 'neutral',
   cancelled: 'neutral',
@@ -51,6 +52,12 @@ export function SourceTag({ request }: { request: Pick<ActionRequest, 'source' |
   );
 }
 
+/** Who filed the request, as shown: the AI has no stored name and is called the AI assistant in the user's language. */
+export function useRequester(): (request: Pick<ActionRequest, 'source' | 'requested_by' | 'requested_by_name'>) => string {
+  const { t } = useTranslation('actions');
+  return request => (request.source === 'ai' ? t('source.assistant') : request.requested_by_name || request.requested_by);
+}
+
 /** The person an AI request was raised for (the AI files it under its own name); '' when there is none. */
 export function onBehalfOf(request: Pick<ActionRequest, 'source' | 'requested_by'>): string {
   return request.source === 'ai' && request.requested_by && request.requested_by !== 'ai' ? request.requested_by : '';
@@ -75,14 +82,50 @@ export function useParamSummary(): (params: Record<string, string> | null | unde
     .join(' · ');
 }
 
-/** The commands, one per line, in the console's code style. */
-export function CommandBlock({ commands, className = '' }: { commands: string[][]; className?: string }) {
+/**
+ * A built-in step in one exact sentence. Its args are the behavior the Edge will apply (recursion, links, file
+ * systems, what is removed), so each clause follows the arg rather than being assumed.
+ */
+export function useBuiltinText(): (step: Step) => string {
+  const { t } = useTranslation('actions', { keyPrefix: 'builtin' });
+  return ({ builtin = '', args = {} }) => {
+    switch (builtin) {
+      case 'files.cleanup':
+        return [
+          t('cleanup.base', { dir: args.dir, count: Number(args.older_than_days) }),
+          t(args.recursive === 'true' ? 'cleanup.recursive' : 'cleanup.topOnly'),
+          t(args.follow_links === 'true' ? 'cleanup.followLinks' : 'cleanup.noFollowLinks'),
+          t(args.cross_filesystems === 'true' ? 'cleanup.crossFs' : 'cleanup.noCrossFs'),
+          ...(args.removes === 'files' ? [t('cleanup.filesOnly')] : []),
+        ].join(t('cleanup.join'));
+      case 'service.wait_active':
+        return t('waitActive', { unit: args.unit, count: Number(args.timeout_seconds) });
+      case 'diag.processes':
+        return t('processes');
+      default:
+        return [builtin, ...Object.entries(args).map(([key, value]) => `${key}=${value}`)].join(' ');
+    }
+  };
+}
+
+/** What an action will do, step by step: programs as command lines, built-in operations as sentences. */
+export function StepsBlock({ steps, className = '' }: { steps: Step[]; className?: string }) {
+  const builtinText = useBuiltinText();
   return (
-    <pre className={`m-0 overflow-x-auto rounded-lg border border-line bg-code-bg px-3.5 py-3 font-mono text-xs leading-5 text-code-fg ${className}`}>
-      {commands.map((argv, index) => (
-        <div key={index} className="whitespace-pre"><span aria-hidden className="select-none text-dim">$ </span>{commandLine(argv)}</div>
+    <ol className={`m-0 flex list-none flex-col gap-1 overflow-x-auto rounded-lg border border-line bg-code-bg px-3.5 py-3 text-xs leading-5 text-code-fg ${className}`}>
+      {steps.map((step, index) => (
+        <li key={index} className="flex min-w-0 gap-2">
+          {step.exec ? (
+            <span className="whitespace-pre font-mono"><span aria-hidden className="select-none text-dim">$ </span>{commandLine(step.exec)}</span>
+          ) : (
+            <>
+              <span aria-hidden className="select-none font-mono text-accent-fg">›</span>
+              <span className="min-w-0 break-words">{builtinText(step)}</span>
+            </>
+          )}
+        </li>
       ))}
-    </pre>
+    </ol>
   );
 }
 

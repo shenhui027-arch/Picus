@@ -73,6 +73,8 @@ export interface InvestigationSettings {
   max_concurrent: number;
   /** Whether an unattended investigation may call the external MCP tools an admin connected. */
   use_mcp: boolean;
+  /** Whether an investigation may file action candidates (pending approval requests; nothing runs until a person approves). Off by default. */
+  allow_propose: boolean;
   /** At most this many automatic investigations start per hour (1 to 100). */
   max_per_hour: number;
   /** Read-only: automatic investigations already counted against the limit this hour. */

@@ -30,6 +30,7 @@ CREATE TABLE inspection_runs (
     finished_at  TIMESTAMPTZ
 );
 CREATE INDEX inspection_runs_task ON inspection_runs (task_id, id DESC);
+CREATE INDEX inspection_runs_finished ON inspection_runs (finished_at) WHERE finished_at IS NOT NULL;
 -- At most one unfinished run per task, whoever starts it.
 CREATE UNIQUE INDEX inspection_runs_one_unfinished ON inspection_runs (task_id) WHERE status IN ('queued', 'running');
 

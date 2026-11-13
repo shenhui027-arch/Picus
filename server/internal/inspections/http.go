@@ -370,45 +370,41 @@ func (m *Module) openIncident(w http.ResponseWriter, r *http.Request, user auth.
 	}
 }
 
-var statusText = map[string]string{StatusPass: "正常", StatusWarn: "警告", StatusFail: "失败", StatusNoData: "无数据"}
-
 // newIncident words the incident for a failed or warning result. The group key makes repeated findings
 // for one device and check land on one incident for as long as it is open.
 func newIncident(taskID int64, taskName string, res Result) incidents.NewIncident {
-	check, _ := lookup(res.CheckID)
-	name := firstNonEmpty(check.name, res.CheckID)
 	severity := "P3"
 	if res.Status == StatusFail {
 		severity = "P2"
 	}
 	var lines []string
 	for _, rd := range res.Readings {
-		line := firstNonEmpty(rd.Target, "整体") + "："
+		target := rd.Target
+		if target == "" {
+			target = "-"
+		}
+		value := "-"
 		if rd.Value != nil {
-			line += strconv.FormatFloat(*rd.Value, 'f', -1, 64) + " " + check.Unit
-		} else {
-			line += "读不到数据（" + firstNonEmpty(rd.Error, "未知原因") + "）"
+			value = strconv.FormatFloat(*rd.Value, 'f', -1, 64)
 		}
-		if rd.Text != "" {
-			line += "，" + rd.Text
+		line := fmt.Sprintf("%s value=%s status=%s", target, value, rd.Status)
+		if rd.Error != "" {
+			line += " error=" + rd.Error
 		}
-		lines = append(lines, line+"，"+statusText[rd.Status])
+		lines = append(lines, line)
 	}
 	return incidents.NewIncident{
-		GroupKey:     fmt.Sprintf("inspection:%d:%d:%s", taskID, res.DeviceID, res.CheckID),
-		Title:        fmt.Sprintf("巡检发现：%s %s异常", res.DeviceName, name),
-		Description:  strings.Join(lines, "\n"),
-		Severity:     severity,
-		Labels:       map[string]string{"source": "inspection", "device": res.DeviceName, "check": res.CheckID},
-		TimelineText: fmt.Sprintf("巡检任务「%s」发现 %s 的%s%s", taskName, res.DeviceName, name, statusText[res.Status]),
+		GroupKey:    fmt.Sprintf("inspection:%d:%d:%s", taskID, res.DeviceID, res.CheckID),
+		Title:       fmt.Sprintf("inspection: %s %s %s", res.DeviceName, res.CheckID, res.Status),
+		Description: strings.Join(lines, "\n"),
+		Severity:    severity,
+		Labels: map[string]string{
+			"source":            "inspection",
+			"inspection_task":   taskName,
+			"inspection_device": res.DeviceName,
+			"inspection_check":  res.CheckID,
+			"inspection_status": res.Status,
+		},
+		TimelineText: fmt.Sprintf("inspection task \"%s\": %s %s %s", taskName, res.DeviceName, res.CheckID, res.Status),
 	}
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }

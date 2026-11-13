@@ -99,5 +99,20 @@
     "already_resolved": "事件已经是已恢复状态",
     "closed_cannot_resolve": "事件已关闭，不能标记为已恢复",
     "already_closed": "事件已经关闭"
+  },
+  "inspection": {
+    "title": "巡检发现：{{device}} {{check}}{{status}}",
+    "checks": {
+      "disk": "磁盘使用率",
+      "memory": "内存使用率",
+      "load": "系统负载",
+      "service": "服务状态",
+      "cert": "证书有效期",
+      "time": "时钟偏差"
+    },
+    "status": {
+      "fail": "未通过",
+      "warn": "告警"
+    }
   }
 }

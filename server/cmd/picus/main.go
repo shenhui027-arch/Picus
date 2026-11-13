@@ -118,9 +118,10 @@ func run(log *slog.Logger) error {
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
-	// propose_action only files a request for a person to approve. It is for the platform's own
-	// agent, not for outside MCP clients, so it is added here and not to builtinTools.
-	toolbox := agent.Toolbox{agent.Static(append(builtinTools[:len(builtinTools):len(builtinTools)], agenttools.ProposeAction(actionsModule))), skillsModule, mcpModule}
+	// propose_action is not here: each chat reply and each investigation builds its own (below), which
+	// records where its requests come from and caps how many it files. It is for the platform's own
+	// agent, not for outside MCP clients, so it is not in builtinTools either.
+	toolbox := agent.Toolbox{agent.Static(builtinTools), skillsModule, mcpModule}
 	llmService := llm.New(pool, authService, secretBox, log)
 	// Backfill what is known of models carried over from before providers.
 	if err := llmService.Backfill(ctx); err != nil {
@@ -132,6 +133,14 @@ func run(log *slog.Logger) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.Watch(incidentService)
+	assistantModule.SetActionProposals(func(conversationID int64, user auth.User) agent.Tool {
+		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}, agenttools.MaxActionProposals)
+	})
+	investigateModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
+		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
+			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
+	})
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err

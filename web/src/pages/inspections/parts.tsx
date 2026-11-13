@@ -107,6 +107,12 @@ export function useReadingNote(): (checkID: string, text: string) => string {
   };
 }
 
+/** A reading's error: the Edge's codes in words; anything else (a dial error, say) is data and shows as it came. */
+export function useReadingError(): (error: string) => string {
+  const { t } = useTranslation('inspections', { keyPrefix: 'readingError' });
+  return error => t(error, { defaultValue: error });
+}
+
 export function useCheckName(): (id: string) => string {
   const { t } = useTranslation('inspections');
   return id => t(`checks.${id}.name`, { defaultValue: id });

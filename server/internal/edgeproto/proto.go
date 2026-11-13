@@ -46,6 +46,8 @@ package edgeproto
 import (
 	"encoding/json"
 	"time"
+
+	"picus/internal/actioncatalog"
 )
 
 const (
@@ -106,6 +108,8 @@ type HostFacts struct {
 	BootTime        time.Time   `json:"boot_time"`
 	Disks           []Disk      `json:"disks"`
 	Interfaces      []Interface `json:"interfaces"`
+	// Scope is what the machine's owner lets the platform do here; nil from an Edge that does not report it.
+	Scope *actioncatalog.Scope `json:"scope,omitempty"`
 }
 
 type Disk struct {

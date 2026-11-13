@@ -21,15 +21,17 @@ import (
 )
 
 const (
-	tickInterval   = 30 * time.Second
-	maxConcurrent  = 8                // devices inspected at once in one run
-	callTimeout    = 20 * time.Second // one device's whole answer
-	runAttempts    = 2
-	maxDueTasks    = 50
-	staleRunAfter  = time.Hour // a run still unfinished after this has lost its job
-	maxErrorText   = 300
-	statusOnline   = "online"
-	recordDeadline = 5 * time.Second
+	tickInterval       = 30 * time.Second
+	maxConcurrent      = 8                // devices inspected at once in one run
+	callTimeout        = 35 * time.Second // each inspect.run call
+	runAttempts        = 2
+	maxDueTasks        = 50
+	staleRunAfter      = time.Hour // a run still unfinished after this has lost its job
+	retainFinishedRuns = 90        // days
+	deleteBatch        = 100
+	maxErrorText       = 300
+	statusOnline       = "online"
+	recordDeadline     = 5 * time.Second
 )
 
 // Devices is what the module needs of the device module.
@@ -119,6 +121,13 @@ func (m *Module) tick(ctx context.Context) error {
 			staleRunAfter.Seconds()); err != nil {
 			return fmt.Errorf("fail stale runs: %w", err)
 		}
+		if _, err := tx.Exec(ctx,
+			`DELETE FROM inspection_runs WHERE id IN (
+			 SELECT id FROM inspection_runs
+			  WHERE finished_at IS NOT NULL AND finished_at < now() - make_interval(days => $1)
+			  ORDER BY finished_at LIMIT $2)`, retainFinishedRuns, deleteBatch); err != nil {
+			return fmt.Errorf("delete expired runs: %w", err)
+		}
 		rows, err := tx.Query(ctx,
 			`SELECT id, interval_minutes FROM inspection_tasks WHERE enabled AND next_run_at <= now()
 			  ORDER BY next_run_at LIMIT $1 FOR UPDATE SKIP LOCKED`, maxDueTasks)
@@ -189,40 +198,50 @@ func (m *Module) execute(ctx context.Context, runID int64) error {
 		return len(deviceIDs) > 0 && !slices.Contains(deviceIDs, d.ID)
 	})
 
-	outs := make([][]outcome, len(targets))
+	saveErrors := make([]error, len(targets))
 	var group errgroup.Group
 	group.SetLimit(maxConcurrent)
 	for i, d := range targets {
 		group.Go(func() error {
-			outs[i] = m.inspectDevice(ctx, d, checks)
+			outs := m.inspectDevice(ctx, d, checks)
+			err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `DELETE FROM inspection_results WHERE run_id = $1 AND device_id = $2`, runID, d.ID); err != nil {
+					return fmt.Errorf("clear device results: %w", err)
+				}
+				batch := &pgx.Batch{}
+				for _, o := range outs {
+					readings, err := json.Marshal(o.Readings)
+					if err != nil {
+						return err
+					}
+					batch.Queue(`INSERT INTO inspection_results (run_id, device_id, device_name, check_id, status, readings, error_code, error_text)
+					             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+						runID, d.ID, d.Name, o.CheckID, o.Status, readings, o.ErrorCode, o.ErrorText)
+				}
+				if err := tx.SendBatch(ctx, batch).Close(); err != nil {
+					return fmt.Errorf("save device results: %w", err)
+				}
+				return nil
+			})
+			if err != nil {
+				m.log.Warn("save inspection device results", "run", runID, "device", d.ID, "error", err)
+				saveErrors[i] = fmt.Errorf("save results for device %d: %w", d.ID, err)
+			}
 			return nil
 		})
 	}
 	_ = group.Wait()
 	if err := ctx.Err(); err != nil {
-		return err // shutting down: the answers are not trustworthy, and the job is retried
+		return err // committed device results are kept when the job is retried
+	}
+	if err := errors.Join(saveErrors...); err != nil {
+		return err
 	}
 
 	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `DELETE FROM inspection_results WHERE run_id = $1`, runID); err != nil {
-			return fmt.Errorf("clear results: %w", err)
-		}
-		var counts Counts
-		batch := &pgx.Batch{}
-		for i, d := range targets {
-			for _, o := range outs[i] {
-				readings, err := json.Marshal(o.Readings)
-				if err != nil {
-					return err
-				}
-				counts.add(o.Status)
-				batch.Queue(`INSERT INTO inspection_results (run_id, device_id, device_name, check_id, status, readings, error_code, error_text)
-				             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-					runID, d.ID, d.Name, o.CheckID, o.Status, readings, o.ErrorCode, o.ErrorText)
-			}
-		}
-		if err := tx.SendBatch(ctx, batch).Close(); err != nil {
-			return fmt.Errorf("save results: %w", err)
+		counts, err := countResults(ctx, tx, runID)
+		if err != nil {
+			return err
 		}
 		tag, err := tx.Exec(ctx,
 			`UPDATE inspection_runs SET status = 'done', finished_at = now(),
@@ -247,6 +266,40 @@ func (m *Module) inspectDevice(ctx context.Context, d devices.Device, checks []T
 	if d.Status != statusOnline {
 		return noData(checks, codeDeviceOffline, "")
 	}
+	remaining := make([]TaskCheck, 0, len(checks))
+	hasTime := false
+	for _, c := range checks {
+		if c.ID == edgeproto.CheckTime {
+			hasTime = true
+		} else {
+			remaining = append(remaining, c)
+		}
+	}
+	byID := make(map[string]outcome, len(checks))
+	if hasTime {
+		o := m.ask(ctx, d, []TaskCheck{{ID: edgeproto.CheckTime}})[0]
+		if o.ErrorCode == codeDeviceOffline {
+			return noData(checks, codeDeviceOffline, "")
+		}
+		byID[o.CheckID] = o
+	}
+	if len(remaining) > 0 {
+		for _, o := range m.ask(ctx, d, remaining) {
+			if o.ErrorCode == codeDeviceOffline {
+				return noData(checks, codeDeviceOffline, "")
+			}
+			byID[o.CheckID] = o
+		}
+	}
+	out := make([]outcome, len(checks))
+	for i, c := range checks {
+		out[i] = byID[c.ID]
+	}
+	return out
+}
+
+// ask makes one bounded call and classifies it using only that call's clock interval.
+func (m *Module) ask(ctx context.Context, d devices.Device, checks []TaskCheck) []outcome {
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 	sent := time.Now()
@@ -260,13 +313,12 @@ func (m *Module) inspectDevice(ctx context.Context, d devices.Device, checks []T
 	}
 	var res edgeproto.InspectResult
 	if err := json.Unmarshal(raw, &res); err != nil {
-		return noData(checks, codeEdgeError, "the Edge's answer could not be read")
+		return noData(checks, codeBadAnswer, "")
 	}
 	return classify(checks, res, sent, received)
 }
 
 func short(s string) string {
-	s = strings.TrimSpace(s)
 	if len(s) > maxErrorText {
 		s = strings.ToValidUTF8(s[:maxErrorText], "")
 	}

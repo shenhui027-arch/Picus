@@ -87,6 +87,7 @@
     "display_name_too_long": "Display name can be at most 64 characters",
     "self_forbidden": "You can't do this to your own account",
     "last_admin": "At least one active admin must remain",
-    "invalid_display_name": "The display name can't contain control characters"
+    "invalid_display_name": "The display name can't contain control characters",
+    "reserved_username": "This username is reserved by the system; choose another"
   }
 }

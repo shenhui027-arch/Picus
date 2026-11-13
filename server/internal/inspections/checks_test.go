@@ -56,7 +56,7 @@ func TestClassifyMergesReadingsAndNeverPassesMissingData(t *testing.T) {
 		{"fail beats warn and nodata", read("disk", nil, ptr(85), ptr(95)), StatusFail, ""},
 		{"warn beats nodata", read("disk", nil, ptr(85)), StatusWarn, ""},
 		{"nodata beats pass", read("disk", ptr(10), nil), StatusNoData, ""},
-		{"no readings is nodata", read("disk"), StatusNoData, codeEdgeError},
+		{"no readings is nodata", read("disk"), StatusNoData, codeNoReadings},
 		{"check error is nodata", edgeproto.CheckReadings{ID: "disk", Error: "boom"}, StatusNoData, codeEdgeError},
 	} {
 		got := classify([]TaskCheck{{ID: "disk"}}, edgeproto.InspectResult{At: now, Checks: []edgeproto.CheckReadings{tc.answer}}, now, now)
@@ -67,7 +67,7 @@ func TestClassifyMergesReadingsAndNeverPassesMissingData(t *testing.T) {
 
 	// A check the Edge left out of its answer is missing data too.
 	got := classify([]TaskCheck{{ID: "memory"}}, edgeproto.InspectResult{At: now}, now, now)
-	if got[0].Status != StatusNoData || got[0].ErrorCode != codeEdgeError {
+	if got[0].Status != StatusNoData || got[0].ErrorCode != codeNoAnswer {
 		t.Errorf("unanswered check: %+v", got[0])
 	}
 }

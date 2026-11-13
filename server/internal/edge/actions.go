@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -29,45 +33,128 @@ const (
 	exitCannotRun = 126
 )
 
-// RunAction answers action.run. The server is not trusted here: the action and its parameters are
-// checked against this Edge's own catalog, and only the commands the catalog builds are run.
-func RunAction(ctx context.Context, raw json.RawMessage) (any, error) {
-	var p edgeproto.ActionRunParams
-	if err := decodeParams(raw, &p); err != nil {
-		return nil, err
+// Executor answers action.run and inspect.run within the scope the machine's owner configured.
+type Executor struct {
+	Scope actioncatalog.Scope
+	Log   *slog.Logger
+
+	running atomic.Bool
+
+	// Test seams; nil or zero selects the production default.
+	now       func() time.Time
+	unitState func(ctx context.Context, unit string) (string, error)
+	pollEvery time.Duration
+}
+
+// RunAction validates the request against the local catalog and scope before running any step.
+func (e *Executor) RunAction(ctx context.Context, raw json.RawMessage) (any, error) {
+	var p *edgeproto.ActionRunParams
+	if json.Unmarshal(raw, &p) != nil || p == nil {
+		return nil, errors.New("invalid_request")
+	}
+	if !e.Scope.Actions {
+		return nil, errors.New("actions_disabled")
 	}
 	action, ok := actioncatalog.Lookup(p.Action)
 	if !ok {
-		return nil, errors.New("不支持的动作")
+		return nil, errors.New("unknown_action")
 	}
-	commands, err := actioncatalog.Commands(p.Action, p.Params)
+	steps, err := actioncatalog.Steps(p.Action, p.Params)
 	if err != nil {
+		if errors.Is(err, actioncatalog.ErrUnknownAction) {
+			return nil, errors.New("unknown_action")
+		}
 		var pe *actioncatalog.ParamError
 		if errors.As(err, &pe) {
-			return nil, fmt.Errorf("参数 %s 不合法：%s", pe.Param, pe.Reason)
+			return nil, errors.New("invalid_params:" + pe.Param)
 		}
-		return nil, err
+		return nil, errors.New("invalid_request")
 	}
-	if !reflect.DeepEqual(commands, p.Commands) {
+	if reason := e.Scope.Check(p.Action, p.Params); reason != "" {
+		return nil, errors.New(reason)
+	}
+	if !reflect.DeepEqual(steps, p.Steps) {
 		// Never run something other than what was approved.
-		return nil, errors.New("这台 Edge 的动作目录与平台不一致（版本不同），未执行")
+		return nil, errors.New("catalog_mismatch")
 	}
-	return runCommands(ctx, commands, action.Timeout), nil
+	for _, step := range steps {
+		if step.Builtin == actioncatalog.BuiltinCleanup {
+			if !cleanupSupported {
+				return nil, errors.New("unsupported_platform")
+			}
+			if inPrivateTmp(step.Args["dir"]) {
+				return nil, errors.New("private_tmp")
+			}
+		}
+	}
+	if !e.running.CompareAndSwap(false, true) {
+		return nil, errors.New("busy")
+	}
+	defer e.running.Store(false)
+
+	result := e.runSteps(ctx, steps, action.Timeout)
+	log := e.Log
+	if log == nil {
+		log = slog.Default()
+	}
+	log.Info("action run", "action", p.Action, "params", p.Params,
+		"exit_code", result.ExitCode, "timed_out", result.TimedOut, "duration_ms", result.DurationMS)
+	return result, nil
 }
 
-// runCommands runs the argv lists one after another, stopping at the first that fails, all within
-// timeout.
-func runCommands(ctx context.Context, commands [][]string, timeout time.Duration) edgeproto.ActionResult {
+// runSteps runs the catalog's steps in order, stopping at the first failure, all within timeout.
+func (e *Executor) runSteps(ctx context.Context, steps []actioncatalog.Step, timeout time.Duration) edgeproto.ActionResult {
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	out := &cappedBuffer{limit: maxActionOutput}
 	var result edgeproto.ActionResult
-	for _, argv := range commands {
-		fmt.Fprintf(out, "$ %s\n", strings.Join(argv, " "))
-		code, timedOut := runOne(ctx, argv, out)
-		result.ExitCode, result.TimedOut = code, timedOut
-		if code != 0 || timedOut {
+	for _, step := range steps {
+		if len(step.Exec) > 0 {
+			fmt.Fprintf(out, "$ %s\n", strings.Join(step.Exec, " "))
+		} else {
+			fmt.Fprintf(out, "$ %s", step.Builtin)
+			keys := make([]string, 0, len(step.Args))
+			for key := range step.Args {
+				keys = append(keys, key)
+			}
+			sort.Strings(keys)
+			for _, key := range keys {
+				fmt.Fprintf(out, " %s=%s", key, step.Args[key])
+			}
+			fmt.Fprintln(out)
+		}
+		if ctx.Err() == nil {
+			if len(step.Exec) > 0 {
+				result.ExitCode, result.TimedOut = runOne(ctx, step.Exec, out)
+			} else {
+				switch step.Builtin {
+				case actioncatalog.BuiltinWaitActive:
+					result.ExitCode = e.waitActive(ctx, step.Args, out)
+				case actioncatalog.BuiltinProcesses:
+					result.ExitCode = listProcesses(ctx, out)
+				case actioncatalog.BuiltinCleanup:
+					root, _ := e.Scope.CleanRoot(step.Args["dir"])
+					days, _ := strconv.Atoi(step.Args["older_than_days"])
+					now := time.Now()
+					if e.now != nil {
+						now = e.now()
+					}
+					result.ExitCode = cleanupFiles(ctx, root, step.Args["dir"], time.Duration(days)*24*time.Hour, now, out)
+				default:
+					fmt.Fprintf(out, "unknown builtin: %s\n", step.Builtin)
+					result.ExitCode = exitCannotRun
+				}
+			}
+		}
+		if ctx.Err() != nil {
+			result.ExitCode = -1
+			result.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
+		}
+		if result.TimedOut {
+			fmt.Fprintln(out, "timed out, killed")
+		}
+		if result.ExitCode != 0 || result.TimedOut {
 			break
 		}
 	}
@@ -80,7 +167,7 @@ func runCommands(ctx context.Context, commands [][]string, timeout time.Duration
 func runOne(ctx context.Context, argv []string, out *cappedBuffer) (int, bool) {
 	program, err := lookProgram(argv[0])
 	if err != nil {
-		fmt.Fprintf(out, "找不到可执行文件 %s\n", argv[0])
+		fmt.Fprintf(out, "program not found: %s\n", argv[0])
 		return exitNotFound, false
 	}
 	cmd := exec.CommandContext(ctx, program, argv[1:]...)
@@ -89,13 +176,10 @@ func runOne(ctx context.Context, argv []string, out *cappedBuffer) (int, bool) {
 	cmd.Dir = "/"
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = actionWaitDelay
+	killGroupOnCancel(cmd)
 	err = cmd.Run()
 	if ctx.Err() != nil {
-		timedOut := errors.Is(ctx.Err(), context.DeadlineExceeded)
-		if timedOut {
-			fmt.Fprintf(out, "超时，已终止\n")
-		}
-		return -1, timedOut
+		return -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
 	}
 	var exitErr *exec.ExitError
 	switch {
@@ -104,7 +188,7 @@ func runOne(ctx context.Context, argv []string, out *cappedBuffer) (int, bool) {
 	case errors.As(err, &exitErr):
 		return exitErr.ExitCode(), false
 	default:
-		fmt.Fprintf(out, "无法运行 %s：%v\n", argv[0], err)
+		fmt.Fprintf(out, "cannot run %s: %v\n", argv[0], err)
 		return exitCannotRun, false
 	}
 }

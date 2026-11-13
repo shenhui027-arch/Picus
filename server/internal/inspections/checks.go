@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"math"
 	"net"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
 )
 
@@ -40,7 +40,14 @@ func rank(status string) int {
 const (
 	codeDeviceOffline = "device_offline"
 	codeEdgeError     = "edge_error"
+	codeBadAnswer     = "bad_answer"
+	codeUnknownCheck  = "unknown_check"
+	codeNoAnswer      = "no_answer"
+	codeNoReadings    = "no_readings"
+	codeNoTime        = "no_time"
 )
+
+const maxChecks = 10
 
 type direction int
 
@@ -58,20 +65,19 @@ type Check struct {
 	Fail    *float64 `json:"fail"`
 	Targets string   `json:"targets"` // "none", "units" or "endpoints"
 
-	name string // for people, in incident titles
-	dir  direction
+	dir direction
 }
 
 func num(v float64) *float64 { return &v }
 
 // Checks is the catalog in display order.
 var Checks = []Check{
-	{ID: edgeproto.CheckDisk, Unit: "percent", Warn: num(80), Fail: num(90), Targets: "none", name: "磁盘", dir: higherWorse},
-	{ID: edgeproto.CheckMemory, Unit: "percent", Warn: num(85), Fail: num(95), Targets: "none", name: "内存", dir: higherWorse},
-	{ID: edgeproto.CheckLoad, Unit: "ratio", Warn: num(1), Fail: num(2), Targets: "none", name: "负载", dir: higherWorse},
-	{ID: edgeproto.CheckService, Unit: "state", Targets: "units", name: "服务", dir: stateOnly},
-	{ID: edgeproto.CheckCert, Unit: "days", Warn: num(30), Fail: num(7), Targets: "endpoints", name: "证书", dir: lowerWorse},
-	{ID: edgeproto.CheckTime, Unit: "seconds", Warn: num(2), Fail: num(10), Targets: "none", name: "时间同步", dir: higherWorse},
+	{ID: edgeproto.CheckDisk, Unit: "percent", Warn: num(80), Fail: num(90), Targets: "none", dir: higherWorse},
+	{ID: edgeproto.CheckMemory, Unit: "percent", Warn: num(85), Fail: num(95), Targets: "none", dir: higherWorse},
+	{ID: edgeproto.CheckLoad, Unit: "ratio", Warn: num(1), Fail: num(2), Targets: "none", dir: higherWorse},
+	{ID: edgeproto.CheckService, Unit: "state", Targets: "units", dir: stateOnly},
+	{ID: edgeproto.CheckCert, Unit: "days", Warn: num(30), Fail: num(7), Targets: "endpoints", dir: lowerWorse},
+	{ID: edgeproto.CheckTime, Unit: "seconds", Warn: num(2), Fail: num(10), Targets: "none", dir: higherWorse},
 }
 
 func lookup(id string) (Check, bool) {
@@ -166,11 +172,11 @@ func classify(checks []TaskCheck, res edgeproto.InspectResult, sent, received ti
 		o := outcome{CheckID: tc.ID, Status: StatusNoData, Readings: []Reading{}}
 		switch {
 		case !known:
-			o.ErrorCode, o.ErrorText = codeEdgeError, "unknown check"
+			o.ErrorCode = codeUnknownCheck
 		case def.ID == edgeproto.CheckTime:
 			o.Readings = []Reading{timeReading(def, res.At, sent, received)}
 		case !answered:
-			o.ErrorCode, o.ErrorText = codeEdgeError, "the Edge did not answer this check"
+			o.ErrorCode = codeNoAnswer
 		case cr.Error != "":
 			o.ErrorCode, o.ErrorText = codeEdgeError, cr.Error
 		default:
@@ -179,7 +185,7 @@ func classify(checks []TaskCheck, res edgeproto.InspectResult, sent, received ti
 			}
 		}
 		if len(o.Readings) == 0 && o.ErrorCode == "" {
-			o.ErrorCode, o.ErrorText = codeEdgeError, "the Edge returned no readings"
+			o.ErrorCode = codeNoReadings
 		}
 		for j, r := range o.Readings {
 			if j == 0 || rank(r.Status) > rank(o.Status) {
@@ -196,7 +202,7 @@ func classify(checks []TaskCheck, res edgeproto.InspectResult, sent, received ti
 // time inside that span is no skew at all; outside it, the skew is the distance to the span.
 func timeReading(def Check, at, sent, received time.Time) Reading {
 	if at.IsZero() {
-		return Reading{Status: StatusNoData, Error: "the Edge sent no time"}
+		return Reading{Status: StatusNoData, Error: codeNoTime}
 	}
 	var off time.Duration
 	if at.Before(sent) {
@@ -206,19 +212,6 @@ func timeReading(def Check, at, sent, received time.Time) Reading {
 	}
 	skew := math.Round(off.Seconds()*1000) / 1000
 	return Reading{Value: &skew, Text: "edge clock " + at.UTC().Format(time.RFC3339), Status: def.status(&skew)}
-}
-
-var unitPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9@_.:-]{0,127}$`)
-
-// normalizeUnit validates a systemd unit name and adds the ".service" suffix when it has none.
-func normalizeUnit(s string) (string, bool) {
-	if !unitPattern.MatchString(s) {
-		return "", false
-	}
-	if !strings.HasSuffix(s, ".service") {
-		s += ".service"
-	}
-	return s, true
 }
 
 func normalizeEndpoint(s string) (string, bool) {
@@ -237,7 +230,7 @@ func (e checkError) Error() string { return fmt.Sprintf("invalid check %q", e.ch
 // validateChecks checks a task's checks against the catalog and returns them in normalized form:
 // unit names with their suffix, duplicate targets dropped.
 func validateChecks(in []TaskCheck) ([]TaskCheck, error) {
-	if len(in) == 0 {
+	if len(in) == 0 || len(in) > maxChecks {
 		return nil, checkError{}
 	}
 	seen := map[string]bool{}
@@ -262,7 +255,7 @@ func validateChecks(in []TaskCheck) ([]TaskCheck, error) {
 			for _, raw := range c.Targets {
 				t, ok := strings.TrimSpace(raw), false
 				if def.Targets == "units" {
-					t, ok = normalizeUnit(t)
+					t, ok = actioncatalog.ServiceUnit(t)
 				} else {
 					t, ok = normalizeEndpoint(t)
 				}

@@ -88,8 +88,12 @@
   },
   "nodata": {
     "offline": "裝置離線",
-    "edge": "Edge 出錯",
-    "unread": "讀不到"
+    "unread": "讀不到",
+    "edge_error": "Edge 出錯",
+    "bad_answer": "Edge 回答無法解析",
+    "unknown_check": "Edge 不認識這項檢查",
+    "no_answer": "Edge 沒有回答",
+    "no_readings": "沒有讀數"
   },
   "change": {
     "new": "新問題",
@@ -180,7 +184,8 @@
     "deleteText": "任務和它的全部歷史報告會一併刪除，無法恢復。已轉成的事件不受影響。",
     "created": "已建立「{{name}}」",
     "saved": "已儲存「{{name}}」",
-    "deleted": "已刪除「{{name}}」"
+    "deleted": "已刪除「{{name}}」",
+    "certScope": "每台機器只會連線它自己允許的地址（Edge 的 --inspect-cert-targets，本機地址總是允許），其餘顯示為不允許。"
   },
   "errors": {
     "invalid_name": "名稱需要 1 到 80 個字",
@@ -190,5 +195,12 @@
     "not_found": "這個巡檢任務不存在",
     "already_running": "這個任務正在執行，等它結束再試",
     "not_convertible": "只有失敗或警告的項可以轉為事件"
+  },
+  "readingError": {
+    "target_not_allowed": "這台機器不允許連線這個地址",
+    "systemctl_unavailable": "這台機器沒有 systemctl",
+    "invalid_target": "目標格式不對",
+    "unsupported_check": "這台機器的 Edge 不支援這項檢查",
+    "no_time": "Edge 沒有給出時間"
   }
 }

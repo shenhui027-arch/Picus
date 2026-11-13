@@ -96,8 +96,12 @@
   },
   "nodata": {
     "offline": "Device offline",
-    "edge": "Edge error",
-    "unread": "Could not read"
+    "unread": "Could not read",
+    "edge_error": "Edge error",
+    "bad_answer": "Unreadable Edge answer",
+    "unknown_check": "Check unknown to the Edge",
+    "no_answer": "No answer from the Edge",
+    "no_readings": "No readings"
   },
   "change": {
     "new": "New",
@@ -189,7 +193,8 @@
     "deleteText": "The task and all of its past reports are deleted for good. Incidents opened from it stay.",
     "created": "Created “{{name}}”",
     "saved": "Saved “{{name}}”",
-    "deleted": "Deleted “{{name}}”"
+    "deleted": "Deleted “{{name}}”",
+    "certScope": "Each machine connects only to the addresses it allows (the Edge's --inspect-cert-targets; its own loopback always), and shows the rest as not allowed."
   },
   "errors": {
     "invalid_name": "The name needs 1 to 80 characters",
@@ -199,5 +204,12 @@
     "not_found": "This inspection does not exist",
     "already_running": "This task is already running; try again when it finishes",
     "not_convertible": "Only failed or warning checks can become incidents"
+  },
+  "readingError": {
+    "target_not_allowed": "This machine does not allow connecting to this address",
+    "systemctl_unavailable": "systemctl is not available on this machine",
+    "invalid_target": "The target is not in a valid form",
+    "unsupported_check": "The Edge on this machine does not support this check",
+    "no_time": "The Edge gave no time"
   }
 }

@@ -7,7 +7,7 @@ import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
-import { RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary } from './parts';
+import { RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'mine', 'all'];
 
@@ -15,6 +15,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
   const name = useActionName();
   const timezone = useTimezone();
   const summary = useParamSummary()(request.params);
+  const requester = useRequester();
   return (
     <Tr
       selected={selected} onClick={onOpen} tabIndex={0} aria-selected={selected}
@@ -28,7 +29,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       </Td>
       <Td className="w-[18%] max-w-0 truncate text-muted">{request.device_name}</Td>
       <Td className="w-[20%] whitespace-nowrap">
-        <span className="block text-fg">{request.requested_by_name || request.requested_by}</span>
+        <span className="block text-fg">{requester(request)}</span>
         <SourceTag request={request} />
       </Td>
       <Td className="w-[1%] whitespace-nowrap"><RiskBadge risk={request.risk} /></Td>

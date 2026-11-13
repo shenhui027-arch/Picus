@@ -3,9 +3,9 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Badge, Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea, toast } from '../../ui';
-import { useDevices } from '../devices/api';
+import { useDevices, type DeviceScope } from '../devices/api';
 import { useCatalog, useCreateRequest, usePreview, type ActionParam, type ActionRequest } from './api';
-import { CommandBlock, RiskBadge, SectionTitle, useActionName } from './parts';
+import { RiskBadge, SectionTitle, StepsBlock, useActionName } from './parts';
 
 /** The value after the user stopped typing for a moment. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -22,7 +22,24 @@ function badParam(error: unknown): string | undefined {
   return error instanceof ApiError && error.code === 'actions.invalid_params' && typeof error.details?.param === 'string' ? error.details.param : undefined;
 }
 
-function ParamField({ param, value, error, onChange }: { param: ActionParam; value: string; error?: string; onChange: (value: string) => void }) {
+/** The device's allowed values for a parameter, offered as suggestions; null when the device does not limit it this way. */
+function allowedFor(param: ActionParam, scope: DeviceScope | null | undefined): string[] | null {
+  if (!scope) return null;
+  if (param.kind === 'unit') return scope.units ?? [];
+  if (param.kind === 'path') return scope.clean_dirs ?? [];
+  return null;
+}
+
+/** What a scope refuses outright for this action, before anything is typed; '' when nothing. */
+function scopeRefusal(actionID: string | undefined, scope: DeviceScope | null | undefined): '' | 'actions_disabled' | 'no_units' | 'no_dirs' {
+  if (!scope || !actionID) return '';
+  if (!scope.actions) return 'actions_disabled';
+  if (actionID === 'service.restart' && !scope.units?.length) return 'no_units';
+  if (actionID === 'files.cleanup' && !scope.clean_dirs?.length) return 'no_dirs';
+  return '';
+}
+
+function ParamField({ param, value, error, allowed, onChange }: { param: ActionParam; value: string; error?: string; allowed: string[] | null; onChange: (value: string) => void }) {
   const { t } = useTranslation('actions', { keyPrefix: 'params' });
   const label = (
     <span className="inline-flex items-center gap-0.5">
@@ -32,16 +49,31 @@ function ParamField({ param, value, error, onChange }: { param: ActionParam; val
     </span>
   );
   return (
-    <Field label={label} error={error}>
-      {control => (
-        <Input
-          {...control} value={value} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false}
-          className={param.kind === 'int' ? 'w-32 tabular-nums' : 'font-mono'}
-          {...(param.kind === 'int' ? { type: 'number', inputMode: 'numeric', min: param.min, max: param.max } : {})}
-          placeholder={t(`${param.name}.placeholder`, { defaultValue: '' })}
-        />
+    <div className="flex flex-col gap-1.5">
+      <Field label={label} error={error}>
+        {control => (
+          <Input
+            {...control} value={value} onChange={event => onChange(event.target.value)} autoComplete="off" spellCheck={false}
+            className={param.kind === 'int' ? 'w-32 tabular-nums' : 'font-mono'}
+            {...(param.kind === 'int' ? { type: 'number', inputMode: 'numeric', min: param.min, max: param.max } : {})}
+            placeholder={t(`${param.name}.placeholder`, { defaultValue: '' })}
+          />
+        )}
+      </Field>
+      {allowed && allowed.length > 0 && (
+        <div className="ui-reveal flex flex-wrap items-center gap-1.5" aria-label={t('allowed')}>
+          <span className="text-xs text-dim">{t('allowed')}</span>
+          {allowed.map(entry => (
+            <button
+              key={entry} type="button" onClick={() => onChange(entry.replace(/\*$/, ''))}
+              className={`motion-fast rounded-md border px-1.5 font-mono text-[11px] leading-5 transition-colors ${value === entry.replace(/\*$/, '') ? 'border-accent bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-line-strong hover:text-fg'}`}
+            >
+              {entry}
+            </button>
+          ))}
+        </div>
       )}
-    </Field>
+    </div>
   );
 }
 
@@ -71,16 +103,22 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
   const previewBad = badParam(preview.error);
   const submitBad = badParam(create.error);
   const fieldError = (param: string) =>
-    ((previewBad === param || submitBad === param) && invalidText(param)) || (tried && action?.params.find(p => p.name === param)?.required && !params?.[param] ? t('required') : undefined) || undefined;
+    ((previewBad === param || submitBad === param) && invalidText(param)) || (notAllowedParam === param && t(`scope.refused.${notAllowed}`)) || (tried && action?.params.find(p => p.name === param)?.required && !params?.[param] ? t('required') : undefined) || undefined;
 
   // A value the server refused is explained by what the field accepts, not by the parameter's internal name.
   const invalidText = (param: string) => tp(`${param}.hint`, { defaultValue: '' }) || tp('invalid');
   const missing = { action: !action, device: !deviceID, reason: !reason.trim() };
+  const device = devices.data?.items.find(item => String(item.id) === deviceID);
+  const scope = device?.facts.scope;
+  const refusal = scopeRefusal(action?.id, scope);
+  // The server checks the device's scope too; its refusal points at the field it is about.
+  const notAllowed = create.error instanceof ApiError && create.error.code === 'actions.not_allowed_on_device' ? String(create.error.details?.reason ?? '') : '';
+  const notAllowedParam = notAllowed === 'unit_not_allowed' ? 'unit' : notAllowed === 'dir_not_allowed' ? 'dir' : '';
 
   function submit(event: FormEvent) {
     event.preventDefault();
     setTried(true);
-    if (!action || !complete || missing.device || missing.reason) return;
+    if (!action || !complete || missing.device || missing.reason || refusal) return;
     const incidentID = Number(incident.replace(/^#/, ''));
     create.mutate(
       { action: action.id, params: params ?? {}, device_id: Number(deviceID), reason: reason.trim(), ...(incidentID > 0 ? { incident_id: incidentID } : {}) },
@@ -93,15 +131,40 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
     );
   }
 
-  const otherError = create.isError && !submitBad ? create.error.message : '';
+  const otherError = create.isError && !submitBad && !notAllowedParam
+    ? (notAllowed ? t(`scope.refused.${notAllowed}`, { defaultValue: create.error.message }) : create.error.message) : '';
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
       <DialogContent size="lg" align="top" title={t('title')}>
         <form id="propose-action" onSubmit={submit} noValidate className="flex flex-col gap-3.5">
+          <Field
+            label={t('device')}
+            error={tried && missing.device ? t('required') : devices.isError ? devices.error.message : refusal ? t(`scope.${refusal}`) : undefined}
+            hint={device && !scope ? t('scope.unreported') : undefined}
+          >
+            {control => (
+              <Select value={deviceID} onValueChange={id => { create.reset(); setDeviceID(id); }}>
+                <SelectTrigger {...control} data-autofocus><SelectValue placeholder={devices.isPending ? t('loading') : t('pickDevice')} /></SelectTrigger>
+                <SelectContent>
+                  {devices.data?.items.map(device => (
+                    <SelectItem key={device.id} value={String(device.id)}>
+                      <span className="inline-flex items-center gap-2">
+                        {device.name}
+                        {device.primary_ip && <span className="font-mono text-xs text-dim">{device.primary_ip}</span>}
+                        {device.status === 'offline' && <Badge>{t('offline')}</Badge>}
+                        {device.facts.scope && !device.facts.scope.actions && <Badge tone="warn">{t('scope.closed')}</Badge>}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </Field>
+
           <Field label={t('action')} error={tried && missing.action ? t('required') : undefined}>
             {control => (
               <Select value={actionID} onValueChange={id => { setActionID(id); setValues({}); }}>
-                <SelectTrigger {...control} data-autofocus><SelectValue placeholder={catalog.isPending ? t('loading') : t('pickAction')} /></SelectTrigger>
+                <SelectTrigger {...control}><SelectValue placeholder={catalog.isPending ? t('loading') : t('pickAction')} /></SelectTrigger>
                 <SelectContent>
                   {catalog.data?.items.map(item => (
                     <SelectItem key={item.id} value={item.id}>
@@ -117,29 +180,10 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           {action && action.params.length > 0 && (
             <div key={action.id} className="ui-reveal grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
               {action.params.map(param => (
-                <ParamField key={param.name} param={param} value={values[param.name] ?? ''} error={fieldError(param.name)} onChange={value => setValues({ ...values, [param.name]: value })} />
+                <ParamField key={param.name} param={param} value={values[param.name] ?? ''} error={fieldError(param.name)} allowed={allowedFor(param, scope)} onChange={value => { create.reset(); setValues({ ...values, [param.name]: value }); }} />
               ))}
             </div>
           )}
-
-          <Field label={t('device')} error={tried && missing.device ? t('required') : devices.isError ? devices.error.message : undefined}>
-            {control => (
-              <Select value={deviceID} onValueChange={setDeviceID}>
-                <SelectTrigger {...control}><SelectValue placeholder={devices.isPending ? t('loading') : t('pickDevice')} /></SelectTrigger>
-                <SelectContent>
-                  {devices.data?.items.map(device => (
-                    <SelectItem key={device.id} value={String(device.id)}>
-                      <span className="inline-flex items-center gap-2">
-                        {device.name}
-                        {device.primary_ip && <span className="font-mono text-xs text-dim">{device.primary_ip}</span>}
-                        {device.status === 'offline' && <Badge>{t('offline')}</Badge>}
-                      </span>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </Field>
 
           <Field label={t('reason')} error={tried && missing.reason ? t('required') : undefined}>
             {control => <Textarea {...control} rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />}
@@ -152,7 +196,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
           <section aria-live="polite">
             <SectionTitle aside={preview.isFetching && <LoaderCircle size={13} aria-hidden className="animate-spin text-dim" />}>{t('preview')}</SectionTitle>
             {preview.data && previewInput && !preview.isError ? (
-              <CommandBlock commands={preview.data.commands} className={`motion-fast transition-opacity ${preview.isPlaceholderData ? 'opacity-60' : ''}`} />
+              <StepsBlock steps={preview.data.steps} className={`motion-fast transition-opacity ${preview.isPlaceholderData ? 'opacity-60' : ''}`} />
             ) : (
               <div className="rounded-lg border border-dashed border-line px-3.5 py-3 font-mono text-xs leading-5 text-dim">
                 {preview.isError && !previewBad ? <span className="text-bad">{preview.error.message}</span> : '—'}
@@ -166,7 +210,7 @@ export function ProposeDialog({ open, onClose, onCreated }: { open: boolean; onC
             <ShieldAlert size={14} aria-hidden className="shrink-0 text-warn" />{t('consequence')}
           </p>
           <Button onClick={onClose}>{t('cancel')}</Button>
-          <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending}>
+          <Button type="submit" form="propose-action" variant="primary" disabled={create.isPending || !!refusal}>
             {create.isPending && <Spinner />}
             {t('submit')}
           </Button>

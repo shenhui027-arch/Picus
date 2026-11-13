@@ -38,12 +38,12 @@ func (m *Module) preview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	_, commands, err := commandsFor(body.Action, body.Params)
+	_, steps, err := stepsFor(body.Action, body.Params)
 	if err != nil {
 		m.writeError(w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"commands": commands})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"steps": steps})
 }
 
 func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -65,7 +65,8 @@ func (m *Module) create(w http.ResponseWriter, r *http.Request, user auth.User) 
 		}
 		p.IncidentID = *body.IncidentID
 	}
-	req, err := m.propose(r.Context(), p, user.Username, user.DisplayName, "")
+	id := user.ID
+	req, _, err := m.propose(r.Context(), p, requester{name: user.Username, displayName: user.DisplayName, id: &id}, "", nil)
 	if err != nil {
 		m.writeError(w, r, err)
 		return
@@ -95,7 +96,7 @@ func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
 	}
 	pageSize = min(pageSize, 100)
 	items, total, todo, err := listRequests(r.Context(), m.pool, listFilter{
-		scope: scope, username: user.Username, canDecide: user.Can("operator"), limit: pageSize, offset: (page - 1) * pageSize,
+		scope: scope, username: user.Username, userID: user.ID, canDecide: user.Can("operator"), limit: pageSize, offset: (page - 1) * pageSize,
 	})
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -165,6 +166,8 @@ func (m *Module) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		httpapi.Fail(m.log, w, r, err)
 	case e.Param != "":
 		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"param": e.Param})
+	case e.Reason != "":
+		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"reason": e.Reason})
 	default:
 		httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
 	}

@@ -87,6 +87,7 @@
     "display_name_too_long": "顯示名最長 64 個字元",
     "self_forbidden": "不能對自己做這個操作",
     "last_admin": "至少要保留一個啟用的管理員",
-    "invalid_display_name": "顯示名不能包含控制字元"
+    "invalid_display_name": "顯示名不能包含控制字元",
+    "reserved_username": "這個使用者名稱是系統保留的，請換一個"
   }
 }

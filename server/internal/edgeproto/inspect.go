@@ -21,8 +21,22 @@ const (
 	CheckTime    = "time"
 )
 
-// MaxCheckTargets is how many targets (units, endpoints) one check may name.
-const MaxCheckTargets = 20
+// MaxChecks is how many checks one request may name, each at most once; MaxCheckTargets is how many
+// targets (units, endpoints) one check may name. A request over either limit is refused as a whole
+// with the error "invalid_request".
+const (
+	MaxChecks       = 10
+	MaxCheckTargets = 20
+)
+
+// Codes a Reading's Error (or a CheckReadings' Error) carries when the Edge itself refused or could
+// not run something. A failure on the network keeps the dialer's own text: that is data.
+const (
+	ReadingSystemctlUnavailable = "systemctl_unavailable"
+	ReadingTargetNotAllowed     = "target_not_allowed"
+	ReadingInvalidTarget        = "invalid_target"
+	ReadingUnsupportedCheck     = "unsupported_check"
+)
 
 type CheckRequest struct {
 	ID      string   `json:"id"`
