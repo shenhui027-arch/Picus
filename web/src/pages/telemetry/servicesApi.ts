@@ -33,8 +33,21 @@ export interface ServiceSummary {
   /** Error ratio (0-1) for this identity as [unix ms, ratio]; empty when not traced. */
   trend: [number, number][];
   dependencies: ServiceDependency[];
-  /** Only meaningful when source is scrape. */
-  liveness: 'up' | 'down' | '';
+  /** Only for services without traces; `unknown` when neither a scrape nor an Edge can say. */
+  liveness: 'up' | 'partial' | 'down' | 'unknown' | '';
+  /** The evidence behind liveness; empty for traced services. */
+  checks: LivenessCheck[];
+}
+
+export interface LivenessCheck {
+  kind: 'scrape' | 'port' | 'process';
+  state: 'ok' | 'fail' | 'unknown';
+  instance?: string;
+  host?: string;
+  port?: number;
+  process?: string;
+  /** Why the state is unknown, as a code. */
+  reason?: 'host_unmanaged' | 'edge_stale' | 'listeners_missing' | 'edge_unavailable' | 'no_matching_process';
 }
 
 export interface ServicesResult {

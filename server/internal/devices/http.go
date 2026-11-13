@@ -52,6 +52,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.HandlePublic("POST /api/v1/devices/enroll", m.enroll)
 	r.HandlePublic("GET /api/v1/devices/tunnel", m.tunnel)
 	r.HandlePublic("GET /api/v1/devices/edge/install.sh", m.installScript)
+	r.HandlePublic("GET /api/v1/devices/edge/daemonset.yaml", m.daemonSet)
 	r.HandlePublic("GET /api/v1/devices/edge/download/{arch}", m.download)
 }
 
@@ -112,13 +113,43 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// A token that enrolls several machines is a key anyone holding it can use until it expires, so
+// its uses and lifetime are capped.
+const (
+	maxTokenUses = 1000
+	maxTokenTTL  = 720 * time.Hour
+)
+
 func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.User) {
-	token, expiresAt, err := m.store.createToken(r.Context(), user.Username, TokenTTL)
+	var body struct {
+		Uses     *int `json:"uses"`
+		TTLHours *int `json:"ttl_hours"`
+	}
+	// The body is optional: a call without one makes the classic single-use token.
+	if r.Body != nil && r.Body != http.NoBody && !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	uses, ttl := 1, TokenTTL
+	if body.Uses != nil {
+		uses = *body.Uses
+		if uses < 1 || uses > maxTokenUses {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.token_uses_invalid", "可用次数必须在 1 到 1000 之间")
+			return
+		}
+	}
+	if body.TTLHours != nil {
+		ttl = time.Duration(*body.TTLHours) * time.Hour
+		if ttl < time.Hour || ttl > maxTokenTTL || (uses == 1 && ttl > TokenTTL) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.token_ttl_invalid", "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时")
+			return
+		}
+	}
+	token, expiresAt, err := m.store.createToken(r.Context(), user.Username, ttl, uses)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt})
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt, "uses": uses})
 }
 
 func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {

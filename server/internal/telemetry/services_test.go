@@ -1,7 +1,9 @@
 package telemetry
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -192,8 +194,9 @@ func promFixture(opts promOptions) http.Handler {
 			default:
 				body = matrix("shop-web", `[1790003540,"4"]`, `[1790003600,"0"]`, `[1790003660,"8"]`)
 			}
-		case q == "max by (job) (up)":
-			body = vector(sample(1, "job", "node"), sample(0, "job", "legacy"), sample(1, "job", "shop-web"))
+		case q == "max by (job, instance) (up)":
+			body = vector(sample(1, "job", "node", "instance", "host-a:9100"), sample(0, "job", "legacy", "instance", "HOST-B:9200"),
+				sample(1, "job", "shop-web", "instance", "host-a:8080"))
 		case !opts.traceMetrics:
 			body = vector()
 		case strings.HasPrefix(q, "max by (service, service_namespace, deployment_environment) (timestamp("):
@@ -258,20 +261,28 @@ func lokiFixture(demoStatus int, demoBody string) *httptest.Server {
 const demoLabelValues = `{"status":"success","data":["demo-worker","shop-web"]}`
 
 type serviceResult struct {
-	Name         string        `json:"name"`
-	Namespace    string        `json:"namespace"`
-	Environment  *string       `json:"environment"`
-	Source       string        `json:"source"`
-	Status       string        `json:"status"`
-	Reason       string        `json:"reason"`
-	RPS          *float64      `json:"rps"`
-	ErrorRate    *float64      `json:"error_rate"`
-	P99          *float64      `json:"p99_seconds"`
-	Instances    *int          `json:"instances"`
-	Trend        [][2]*float64 `json:"trend"`
-	Dependencies []dependency  `json:"dependencies"`
-	Liveness     string        `json:"liveness"`
+	Name         string          `json:"name"`
+	Namespace    string          `json:"namespace"`
+	Environment  *string         `json:"environment"`
+	Source       string          `json:"source"`
+	Status       string          `json:"status"`
+	Reason       string          `json:"reason"`
+	RPS          *float64        `json:"rps"`
+	ErrorRate    *float64        `json:"error_rate"`
+	P99          *float64        `json:"p99_seconds"`
+	Instances    *int            `json:"instances"`
+	Trend        [][2]*float64   `json:"trend"`
+	Dependencies []dependency    `json:"dependencies"`
+	Liveness     string          `json:"liveness"`
+	Checks       []livenessCheck `json:"checks"`
 }
+
+type fakeSockets struct {
+	hosts []HostSockets
+	err   error
+}
+
+func (f fakeSockets) HostSockets(context.Context) ([]HostSockets, error) { return f.hosts, f.err }
 
 type servicesResponse struct {
 	Items    []serviceResult `json:"items"`
@@ -374,7 +385,7 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	if node.Liveness != "up" || node.Reason != "只有存活检查：存活" {
 		t.Errorf("node = %+v", node)
 	}
-	if logs.Source != "logs" || logs.Reason != "只有日志，未接入调用链" || logs.Liveness != "" {
+	if logs.Source != "logs" || logs.Reason != "只有日志，未接入调用链" || logs.Liveness != "unknown" {
 		t.Errorf("cron-runner = %+v", logs)
 	}
 	if _, listed := byName["unknown_service"]; listed {
@@ -391,6 +402,66 @@ func TestServicesCombineMetricsLivenessAndLogs(t *testing.T) {
 	}
 	if demo.Source != "logs" {
 		t.Errorf("demo-worker = %+v", demo)
+	}
+}
+
+// Liveness of services without traces follows the scrape result and what the Edges see listening;
+// whatever cannot be judged is unknown, never up.
+func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
+	prom := httptest.NewServer(promFixture(fresh))
+	defer prom.Close()
+	loki := lokiFixture(200, demoLabelValues)
+	defer loki.Close()
+	hostA := HostSockets{DeviceID: 1, Host: "host-a", Names: []string{"host-a"}, Fresh: true,
+		Listeners: []Socket{{"tcp", 80, "nginx"}, {"tcp", 8080, "java"}, {"tcp", 7000, "Cron-Runner"}}}
+	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", 9200, "legacy-exporter"}}}
+
+	run := func(s Sockets) map[string]serviceResult {
+		m := newModule(prom.URL, loki.URL, "")
+		if s != nil {
+			m.SetSockets(s)
+		}
+		return getServices(t, m).byName()
+	}
+	check := func(item serviceResult, liveness string, want ...livenessCheck) {
+		t.Helper()
+		if item.Liveness != liveness || fmt.Sprint(item.Checks) != fmt.Sprint(want) {
+			t.Errorf("%s = %s %v, want %s %v", item.Name, item.Liveness, item.Checks, liveness, want)
+		}
+	}
+
+	// The process listens but the metrics endpoint does not answer: partial, not down. The scrape
+	// of "node" works, so it is up even though host-a's port 9100 has no listener.
+	got := run(fakeSockets{hosts: []HostSockets{hostA, hostB}})
+	check(got["legacy"], "partial",
+		livenessCheck{Kind: "scrape", State: "fail", Instance: "HOST-B:9200"},
+		livenessCheck{Kind: "port", State: "ok", Instance: "HOST-B:9200", Host: "host-b", Port: 9200, Process: "legacy-exporter"})
+	check(got["node"], "up",
+		livenessCheck{Kind: "port", State: "fail", Instance: "host-a:9100", Host: "host-a", Port: 9100},
+		livenessCheck{Kind: "scrape", State: "ok", Instance: "host-a:9100"})
+	// A process of the service's name is listening: up, case-insensitively.
+	check(got["cron-runner"], "up", livenessCheck{Kind: "process", State: "ok", Host: "host-a", Port: 7000, Process: "Cron-Runner"})
+	// Edges list only listening processes, so no match says nothing about a service that does not listen.
+	check(got["demo-worker"], "unknown", livenessCheck{Kind: "process", State: "unknown", Reason: "no_matching_process"})
+
+	// A stale report cannot show the process is gone, and a missing listener list cannot show it either.
+	hostB.Fresh = false
+	hostA.Listeners = nil
+	got = run(fakeSockets{hosts: []HostSockets{hostA, hostB}})
+	check(got["legacy"], "down",
+		livenessCheck{Kind: "scrape", State: "fail", Instance: "HOST-B:9200"},
+		livenessCheck{Kind: "port", State: "unknown", Instance: "HOST-B:9200", Host: "host-b", Port: 9200, Reason: "edge_stale"})
+	if node := got["node"]; node.Liveness != "up" || node.Checks[0].Reason != "listeners_missing" {
+		t.Errorf("node = %+v", node)
+	}
+
+	// No Edge source, or one that fails, leaves the checks unknown without failing the list.
+	for _, s := range []Sockets{nil, fakeSockets{err: errors.New("db down")}} {
+		got = run(s)
+		check(got["legacy"], "down",
+			livenessCheck{Kind: "scrape", State: "fail", Instance: "HOST-B:9200"},
+			livenessCheck{Kind: "port", State: "unknown", Instance: "HOST-B:9200", Port: 9200, Reason: "edge_unavailable"})
+		check(got["cron-runner"], "unknown", livenessCheck{Kind: "process", State: "unknown", Reason: "edge_unavailable"})
 	}
 }
 

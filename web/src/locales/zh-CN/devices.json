@@ -1,6 +1,47 @@
 {
   "title": "全部设备",
   "enroll": "接入新机器",
+  "containers": {
+    "title": "容器",
+    "loading": "正在读取容器",
+    "loadFailed": "容器列表读取失败：{{reason}}",
+    "dropped_one": "容器太多，另有 {{count}} 个没有列出",
+    "dropped_other": "容器太多，另有 {{count}} 个没有列出",
+    "stale": "数据已过期",
+    "observedAt": "最后上报于 {{time}}",
+    "notEnabled": "这台机器没有开启容器采集",
+    "failed": "容器读取失败：{{reason}}",
+    "unknown": "还没有收到这台机器的容器信息",
+    "none": "没有容器",
+    "dash": "—",
+    "more": "+{{count}}",
+    "columns": {
+      "name": "名称",
+      "image": "镜像",
+      "state": "状态",
+      "started": "启动时间",
+      "ports": "端口"
+    },
+    "state": {
+      "running": "运行中",
+      "created": "已创建",
+      "exited": "已退出",
+      "paused": "已暂停",
+      "restarting": "重启中",
+      "dead": "已失效",
+      "unknown": "状态未知"
+    },
+    "reason": {
+      "runtime_not_found": "没找到容器运行时",
+      "command_failed": "命令执行失败",
+      "read_failed": "读取失败",
+      "parse_failed": "解析失败",
+      "unsupported_os": "操作系统不支持",
+      "unknown": "原因未知"
+    },
+    "showAll": "显示全部 {{count}} 个",
+    "showLess": "收起"
+  },
   "tabs": {
     "label": "设备类型",
     "hosts": "主机"
@@ -123,6 +164,20 @@
       "cleanDirsHint": "逗号分隔。安装脚本会给 Edge 这些目录的读写权限，只能清理它们之下的文件。",
       "certTargets": "证书巡检可连接的地址",
       "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。"
+    },
+    "kube": {
+      "image": "Edge 镜像",
+      "nodes": "节点数上限",
+      "socket": "容器运行时套接字",
+      "socketHint": "填了才采集容器，也就等于让 Edge 能访问该运行时。",
+      "commandLabel": "Kubernetes 安装命令",
+      "generate": "生成令牌",
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。"
+    },
+    "methods": {
+      "label": "接入方式",
+      "host": "主机",
+      "kubernetes": "Kubernetes"
     }
   },
   "errors": {
@@ -134,6 +189,12 @@
     "arch_unsupported": "只提供 amd64 和 arm64 两种 Linux 架构的 Edge",
     "edge_binary_missing": "这个安装包没有附带该架构的 Edge",
     "body_not_json": "请求体必须是 JSON",
-    "body_invalid": "请求体不是合法的 JSON"
+    "body_invalid": "请求体不是合法的 JSON",
+    "token_uses_invalid": "可用次数必须在 1 到 1000 之间",
+    "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
+    "daemonset_server_invalid": "平台地址不合法",
+    "daemonset_image_invalid": "镜像引用不合法",
+    "daemonset_namespace_invalid": "命名空间名不合法",
+    "daemonset_socket_invalid": "套接字路径不合法"
   }
 }

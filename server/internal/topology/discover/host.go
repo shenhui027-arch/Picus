@@ -18,16 +18,18 @@ func splitReason(s string) (code, detail string) {
 }
 
 // FromHost derives what one Edge saw of its own network: middleware it recognizes among the
-// listening processes, the machines it holds connections with, and its LLDP neighbors.
-// Its ARP table supplies MAC identities for connection peers.
+// listening processes, the machines it holds connections with, its LLDP neighbors and its
+// containers. Its ARP table supplies MAC identities for connection peers; services, the traced
+// services and the host.name they report, tie services to the containers they run in.
 //
 // Peers that are this machine itself, or that sit behind one of its container or VM bridges
 // (172.17.0.0/16 behind docker0 is the same on every Docker host), are left out: they are not
 // other machines, and their addresses would tie unrelated hosts together.
-func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
+func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []ServiceHost) Observation {
 	b := newBuilder(SourceEdge, host.Name)
 	const selfRef = "self"
 	self := b.node(ManagedHostNode(selfRef, host))
+	hostContainers(b, self, seen, services)
 
 	own := map[netip.Addr]bool{}
 	var bridged []netip.Prefix
@@ -128,6 +130,9 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 
 	for _, k := range sortedKeys(seen.Missing) {
 		reason, detail := splitReason(seen.Missing[k])
+		if reason == edgeproto.MissingNotEnabled {
+			continue // the owner's choice, not a fault
+		}
 		b.note("section_missing", map[string]any{"section": k, "reason": reason, "detail": detail})
 	}
 	for _, k := range sortedKeys(seen.Truncated) {

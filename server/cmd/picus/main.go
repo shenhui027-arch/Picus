@@ -103,6 +103,7 @@ func run(log *slog.Logger) error {
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 	topologyModule.UseKube(kubeModule)
+	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.

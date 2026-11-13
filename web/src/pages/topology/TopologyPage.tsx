@@ -41,7 +41,7 @@ function FilterSwitch({ label, checked, onChange, title }: { label: string; chec
 
 /**
  * The topology page. Every filter lives in the URL so a reload or a shared link shows the same view:
- * ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?incident=<id> (with
+ * ?app=<application id>, ?type=<chip>, ?unmanaged=only, ?interfaces=1, ?containers=1, ?incident=<id> (with
  * ?scope=all to look past it), ?collapsed=<layer,layer> and ?node=<selected node id>.
  */
 export function TopologyPage() {
@@ -55,6 +55,7 @@ export function TopologyPage() {
   const type = (typeChips.find(chip => chip.key === params.get('type'))?.key ?? null) as TypeChip | null;
   const onlyUnmanaged = params.get('unmanaged') === 'only';
   const interfaces = params.get('interfaces') === '1';
+  const containers = params.get('containers') === '1';
   const incident = positiveInt(params.get('incident'));
   const incidentScope = incident !== undefined && params.get('scope') !== 'all';
   const selectedId = positiveInt(params.get('node')) ?? null;
@@ -100,7 +101,8 @@ export function TopologyPage() {
     app,
     incident: incidentScope ? incident : undefined,
     interfaces,
-  }), [type, app, incidentScope, incident, interfaces]);
+    containers,
+  }), [type, app, incidentScope, incident, interfaces, containers]);
   const graph = useGraph(query);
   const impact = useImpact(selectedId);
   const data = graph.data;
@@ -160,7 +162,7 @@ export function TopologyPage() {
   const [creating, setCreating] = useState(false);
   // Across every layer: an unmanaged machine may be a host or a network device (an LLDP neighbor).
   const showUnmanaged = () => update(next => { next.delete('type'); next.set('unmanaged', 'only'); });
-  const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
+  const clearFilters = () => update(next => { for (const key of ['app', 'type', 'unmanaged', 'interfaces', 'containers']) next.delete(key); if (incident !== undefined) next.set('scope', 'all'); });
 
   const discoveryLine = data && (
     <span className="whitespace-nowrap text-[13px] text-muted">
@@ -220,6 +222,7 @@ export function TopologyPage() {
                 title={data?.incident ? t('filter.incidentTitle', { id: data.incident.id, title: data.incident.title }) : undefined}
               />
             )}
+            <FilterSwitch label={t('filter.containers')} checked={containers} onChange={checked => setParam('containers', checked ? '1' : null)} />
             <FilterSwitch label={t('filter.interfaces')} checked={interfaces} onChange={checked => setParam('interfaces', checked ? '1' : null)} />
           </span>
         </div>

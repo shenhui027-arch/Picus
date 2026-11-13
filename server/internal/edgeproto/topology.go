@@ -26,13 +26,23 @@ const (
 	MissingCommandFailed = "command_failed"
 	MissingReadFailed    = "read_failed"
 	MissingParseFailed   = "parse_failed"
+	// Containers only: the owner has not turned container collection on (--collect-containers),
+	// or it is on and no container runtime socket was found on this machine.
+	MissingNotEnabled      = "not_enabled"
+	MissingRuntimeNotFound = "runtime_not_found"
 )
 
 // Caps on what one answer carries.
 const (
-	MaxListeners         = 1000
-	MaxConnections       = 2000
-	MaxARPEntries        = 4000
+	MaxListeners       = 1000
+	MaxConnections     = 2000
+	MaxARPEntries      = 4000
+	MaxContainers      = 500 // running ones are kept first
+	MaxContainerPorts  = 16  // per container
+	MaxContainerString = 255 // bytes of a container's name, image, pod and namespace
+	// MaxContainersBytes bounds the encoded containers section, so the whole answer fits one frame
+	// next to the other sections; entries are dropped from the end until it does.
+	MaxContainersBytes   = 256 << 10
 	MaxProbeAddresses    = 1024 // addresses one snmp.probe call expands to (a /22)
 	MaxSNMPInterfaces    = 1024
 	MaxSNMPAddresses     = 1024
@@ -54,7 +64,10 @@ type HostObservation struct {
 	Connections []Connection   `json:"connections"`
 	ARP         []ARPEntry     `json:"arp"`
 	LLDP        []LLDPNeighbor `json:"lldp"`
-	// Missing maps a section ("listeners", "connections", "arp", "lldp") to why it is absent: a
+	// Containers are the containers of this machine's container runtime, read-only. The section is
+	// nil, with Missing["containers"] saying why, unless the owner turned collection on.
+	Containers []Container `json:"containers"`
+	// Missing maps a section ("listeners", "connections", "arp", "lldp", "containers") to why it is absent: a
 	// Missing* code, or "<code>: <original error text>" for the codes that carry one.
 	Missing map[string]string `json:"missing,omitempty"`
 	// Truncated maps a section to how many entries were dropped by its cap.
@@ -82,6 +95,34 @@ type Connection struct {
 	PID        int32  `json:"pid"`
 	Process    string `json:"process"`
 	Count      int    `json:"count"` // how many connections were folded into this entry
+}
+
+// Container is one container as its runtime lists it. Nothing here is derived: a field the
+// runtime does not tell is left empty or nil, never guessed.
+type Container struct {
+	ID      string `json:"id"`      // the runtime's full container id
+	Name    string `json:"name"`    // without Docker's leading slash
+	Image   string `json:"image"`   // as the runtime names it: a reference, or a digest when it has no tag
+	Runtime string `json:"runtime"` // "docker", "podman", "containerd", "cri-o", or what the runtime calls itself
+	// State is one of "running", "created", "exited", "paused", "restarting", "dead", "unknown".
+	State string `json:"state"`
+	// StartedAt is when the container last started; nil when it never did or the runtime did not say.
+	StartedAt *time.Time `json:"started_at"`
+	// Ports are the published ports. nil when the runtime does not expose them (CRI); empty when
+	// it does and there are none.
+	Ports []ContainerPort `json:"ports"`
+	// Pod and Namespace name the Kubernetes pod the container belongs to; empty outside Kubernetes.
+	Pod       string `json:"pod,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+}
+
+// ContainerPort maps a port of the host to a port of the container. HostPort is 0 for a port the
+// container exposes without publishing it.
+type ContainerPort struct {
+	Protocol      string `json:"protocol"` // "tcp", "udp" or "sctp"
+	HostIP        string `json:"host_ip,omitempty"`
+	HostPort      uint16 `json:"host_port"`
+	ContainerPort uint16 `json:"container_port"`
 }
 
 // ARPEntry is one resolved neighbor from the kernel's neighbor table.

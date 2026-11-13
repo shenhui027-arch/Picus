@@ -144,7 +144,7 @@ type Note struct {
 // Well-known Attrs keys. Sources use these names so the console can show them uniformly.
 const (
 	AttrSubtype     = "subtype"     // "mysql", "redis", "kafka", "switch", "router", "firewall", ...
-	AttrNamespace   = "namespace"   // service.namespace of a service
+	AttrNamespace   = "namespace"   // service.namespace of a service; the Kubernetes namespace of a container
 	AttrEnvironment = "environment" // deployment.environment of a service
 	AttrDeviceID    = "device_id"   // id in package devices, on a host running an Edge
 	AttrIPs         = "ips"         // []string
@@ -158,4 +158,15 @@ const (
 	AttrKubeNamespace  = "kube_namespace"  // the Kubernetes namespace of a workload
 	AttrKubeReady      = "kube_ready"      // bool: the Kubernetes node's Ready condition, on a host
 	AttrWorkloadStatus = "workload_status" // healthy, degraded, down, idle; Job and CronJob states (see package kube)
+
+	// On a host running an Edge: {"state": Containers*, then "count" and "dropped" when collected,
+	// "reason" and "detail" otherwise}.
+	AttrContainers = "containers"
+	// On a container, as its runtime reports them.
+	AttrImage          = "image"
+	AttrContainerState = "state"      // running, created, exited, paused, restarting, dead, unknown
+	AttrRuntime        = "runtime"    // docker, podman, containerd, cri-o, ...
+	AttrStartedAt      = "started_at" // RFC 3339; absent when the container never started or the runtime did not say
+	AttrPorts          = "ports"      // published ports; absent when the runtime does not expose them
+	AttrPod            = "pod"        // the Kubernetes pod, "" outside Kubernetes
 )

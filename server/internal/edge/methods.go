@@ -26,7 +26,7 @@ func DefaultMethods() map[string]Method {
 		edgeproto.MethodPing: func(context.Context, json.RawMessage) (any, error) { return struct{}{}, nil },
 		// topology.observe takes no params at all: what to look at is not the server's choice.
 		edgeproto.MethodTopologyObserve: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			return CollectTopology(ctx), nil
+			return CollectTopology(ctx, ContainerConfig{}), nil
 		},
 		edgeproto.MethodSNMPProbe: snmpProbe,
 		edgeproto.MethodSNMPWalk:  snmpWalk,

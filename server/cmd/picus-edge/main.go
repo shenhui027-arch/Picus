@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"syscall"
 
@@ -88,6 +89,8 @@ func run(args []string) int {
 	terminalRoot := fs.Bool("terminal-allow-root", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_ROOT") == "true", "允许 --terminal-user 是 root（uid 0）或等同 root 的组的成员（gid 0、docker、lxd、incus-admin、disk、sudo、wheel、libvirt）；默认拒绝（环境变量 PICUS_EDGE_TERMINAL_ALLOW_ROOT=true）")
 	allowUpload := fs.Bool("terminal-allow-upload", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_UPLOAD") == "true", "允许在终端审批的时间窗内向这台机器上传文件，需要 --allow-terminal。文件以终端用户的身份写入，能写哪里由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_UPLOAD=true）")
 	allowDownload := fs.Bool("terminal-allow-download", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD") == "true", "允许在终端审批的时间窗内从这台机器下载文件，需要 --allow-terminal。文件以终端用户的身份读取，能读哪些由该用户的权限决定。开了终端不等于允许传文件：默认不允许（环境变量 PICUS_EDGE_TERMINAL_ALLOW_DOWNLOAD=true）")
+	collectContainers := fs.Bool("collect-containers", os.Getenv("PICUS_EDGE_COLLECT_CONTAINERS") == "true", "只读列出这台机器上的容器：名称、镜像、状态、启动时间、端口映射、所属 Pod；不启停容器，不读日志和环境变量。需要 Edge 能连容器运行时的本地套接字，而能连这个套接字的进程在多数运行时上等同于拥有该运行时的全部权限。默认不采集（环境变量 PICUS_EDGE_COLLECT_CONTAINERS=true）")
+	containerSocket := fs.String("container-socket", os.Getenv("PICUS_EDGE_CONTAINER_SOCKET"), "容器运行时套接字的绝对路径，需要 --collect-containers；默认依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置（环境变量 PICUS_EDGE_CONTAINER_SOCKET）")
 	maxFileDefault, ok1 := envInt("PICUS_EDGE_TERMINAL_MAX_FILE_MB", edgeproto.FileDefaultMaxFile>>20)
 	maxWindowDefault, ok2 := envInt("PICUS_EDGE_TERMINAL_MAX_WINDOW_MB", edgeproto.FileDefaultMaxAll>>20)
 	maxFileMB := fs.Int64("terminal-max-file-mb", maxFileDefault, "上传或下载的单个文件最大多少 MB（环境变量 PICUS_EDGE_TERMINAL_MAX_FILE_MB）")
@@ -101,6 +104,10 @@ func run(args []string) int {
 	}
 	if *maxFileMB <= 0 || *maxFileMB > maxMB || *maxWindowMB <= 0 || *maxWindowMB > maxMB {
 		fmt.Fprintf(os.Stderr, "--terminal-max-file-mb 和 --terminal-max-window-mb 必须在 1 到 %d 之间\n", maxMB)
+		return exitUsage
+	}
+	if *containerSocket != "" && (!*collectContainers || !filepath.IsAbs(*containerSocket)) {
+		fmt.Fprintln(os.Stderr, "--container-socket 必须是绝对路径，并且要同时给出 --collect-containers")
 		return exitUsage
 	}
 	var scope actioncatalog.Scope
@@ -188,8 +195,9 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal}
-	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL,
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal,
+		Containers: edge.ContainerConfig{Enabled: *collectContainers, Socket: *containerSocket}}
+	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL, "collect_containers", *collectContainers,
 		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged(),
 		"terminal_upload", terminal.AllowUpload, "terminal_download", terminal.AllowDownload,
 		"terminal_max_file_bytes", terminal.MaxFileBytes, "terminal_max_window_bytes", terminal.MaxWindowBytes)

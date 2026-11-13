@@ -1,6 +1,47 @@
 {
   "title": "Devices",
   "enroll": "Add a machine",
+  "containers": {
+    "title": "Containers",
+    "loading": "Loading containers",
+    "loadFailed": "Could not load containers: {{reason}}",
+    "dropped_one": "Too many containers; {{count}} more not listed",
+    "dropped_other": "Too many containers; {{count}} more not listed",
+    "stale": "Outdated",
+    "observedAt": "Last reported {{time}}",
+    "notEnabled": "Container collection is off on this machine",
+    "failed": "Could not read containers: {{reason}}",
+    "unknown": "No container data from this machine yet",
+    "none": "No containers",
+    "dash": "—",
+    "more": "+{{count}}",
+    "columns": {
+      "name": "Name",
+      "image": "Image",
+      "state": "State",
+      "started": "Started",
+      "ports": "Ports"
+    },
+    "state": {
+      "running": "Running",
+      "created": "Created",
+      "exited": "Exited",
+      "paused": "Paused",
+      "restarting": "Restarting",
+      "dead": "Dead",
+      "unknown": "Unknown"
+    },
+    "reason": {
+      "runtime_not_found": "no container runtime found",
+      "command_failed": "command failed",
+      "read_failed": "read failed",
+      "parse_failed": "parse failed",
+      "unsupported_os": "unsupported OS",
+      "unknown": "unknown reason"
+    },
+    "showAll": "Show all {{count}}",
+    "showLess": "Show fewer"
+  },
   "tabs": {
     "label": "Device types",
     "hosts": "Hosts"
@@ -123,6 +164,20 @@
       "cleanDirsHint": "Comma-separated. The install script gives the Edge write access to these, and only files under them can be cleaned.",
       "certTargets": "Certificate check addresses",
       "certTargetsHint": "host:port, comma-separated. Loopback is always allowed; anything not listed is never dialed."
+    },
+    "kube": {
+      "image": "Edge image",
+      "nodes": "Max nodes",
+      "socket": "Container runtime socket",
+      "socketHint": "Containers are collected only when this is set, which also gives the Edge access to that runtime.",
+      "commandLabel": "Kubernetes install command",
+      "generate": "Generate token",
+      "tokenNote": "The token works {{count}} times and is valid until {{time}}. It won't be shown again after you leave this page."
+    },
+    "methods": {
+      "label": "Install method",
+      "host": "Host",
+      "kubernetes": "Kubernetes"
     }
   },
   "errors": {
@@ -134,6 +189,12 @@
     "arch_unsupported": "Edge is only available for Linux amd64 and arm64",
     "edge_binary_missing": "This package doesn't include Edge for that architecture",
     "body_not_json": "The request body must be JSON",
-    "body_invalid": "The request body isn't valid JSON"
+    "body_invalid": "The request body isn't valid JSON",
+    "token_uses_invalid": "Uses must be between 1 and 1000",
+    "token_ttl_invalid": "Lifetime must be 1 to 720 hours, and a one-time token at most 1 hour",
+    "daemonset_server_invalid": "Invalid platform address",
+    "daemonset_image_invalid": "Invalid image reference",
+    "daemonset_namespace_invalid": "Invalid namespace name",
+    "daemonset_socket_invalid": "Invalid socket path"
   }
 }

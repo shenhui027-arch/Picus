@@ -57,8 +57,37 @@
     "notConnected": "未接入",
     "scrape": "Prometheus 抓取",
     "logsOnly": "只有日誌",
-    "scrapeOk": "抓取正常",
-    "scrapeFailed": "抓取失敗",
+    "liveness": {
+      "up": "存活",
+      "partial": "部分異常",
+      "down": "無響應",
+      "unknown": "未知",
+      "evidence": "判斷依據",
+      "check": {
+        "scrape": {
+          "ok": "抓取 {{instance}} 正常",
+          "fail": "抓取 {{instance}} 失敗",
+          "unknown": "抓取 {{instance}} 無結果"
+        },
+        "port": {
+          "ok": "埠 {{port}} 在聽",
+          "fail": "埠 {{port}} 沒有在聽",
+          "unknown": "埠 {{port}} 無法判斷"
+        },
+        "process": {
+          "ok": "監聽埠 {{port}}",
+          "fail": "沒有程序在聽",
+          "unknown": "無法判斷程序"
+        }
+      },
+      "reason": {
+        "host_unmanaged": "沒有裝 Edge 的主機對得上這個地址",
+        "edge_stale": "這台主機的 Edge 報告太舊",
+        "listeners_missing": "Edge 沒讀到監聽埠",
+        "edge_unavailable": "讀不到 Edge 的資料",
+        "no_matching_process": "沒有監聽埠的程序叫這個名字"
+      }
+    },
     "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
     "sparkline": {
       "empty": "沒有趨勢資料",
@@ -86,6 +115,8 @@
       "metrics_stale": "呼叫鏈指標缺失或已停止更新",
       "liveness_down": "只有存活檢查：抓取失敗",
       "liveness_up": "只有存活檢查：存活",
+      "liveness_partial": "只有存活檢查：部分異常",
+      "liveness_process_up": "只有日誌，程序在監聽埠",
       "logs_only": "只有日誌，未接入呼叫鏈"
     },
     "warnings": {

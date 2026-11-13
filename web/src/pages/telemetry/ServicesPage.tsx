@@ -6,9 +6,9 @@ import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, Popover, PopoverContent, PopoverTrigger, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { formatDuration, formatPercent, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
-import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
+import { fetchServices, type LivenessCheck, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 
 const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
 const refreshIntervalSeconds = 30;
@@ -85,6 +85,37 @@ function Dependencies({ service }: { service: ServiceSummary }) {
         {listed.length > maxListedDependencies && <span className="text-dim">{t('services.dependencies.more', { count: listed.length - maxListedDependencies })}</span>}
       </span>
     </Tooltip>
+  );
+}
+
+const livenessTones: Record<NonNullable<ServiceSummary['liveness']>, Tone> = { up: 'ok', partial: 'warn', down: 'bad', unknown: 'neutral', '': 'neutral' };
+const checkClasses: Record<LivenessCheck['state'], string> = { ok: 'text-muted', fail: 'text-bad', unknown: 'text-dim' };
+
+/** Liveness of a service without traces; the popover lists what it was judged from. */
+function Liveness({ service }: { service: ServiceSummary }) {
+  const { t } = useTranslation('telemetry');
+  const checkText = (check: LivenessCheck) =>
+    [
+      t(`services.liveness.check.${check.kind}.${check.state}`, { instance: check.instance, port: check.port }),
+      check.process,
+      check.host,
+      check.reason && t(`services.liveness.reason.${check.reason}`),
+    ].filter(Boolean).join(' · ');
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={t('services.liveness.evidence')} className="motion-fast rounded transition-opacity hover:opacity-80">
+          <StatusPill tone={livenessTones[service.liveness]}>{t(`services.liveness.${service.liveness || 'unknown'}`)}</StatusPill>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent className="w-80">
+        <ul className="flex flex-col gap-1.5">
+          {service.checks.map((check, index) => (
+            <li key={index} className={`break-words leading-5 ${checkClasses[check.state]}`}>{checkText(check)}</li>
+          ))}
+        </ul>
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -261,8 +292,8 @@ export function ServicesPage() {
                     <Metric value={service.p99_seconds} service={service}>{service.p99_seconds === null ? '' : formatDuration(service.p99_seconds * 1000)}</Metric>
                     <Td><Sparkline service={service} /></Td>
                     <Td>
-                      {service.source === 'scrape' ? (
-                        <span className={service.liveness === 'down' ? 'text-bad' : 'text-muted'}>{service.liveness === 'down' ? t('services.scrapeFailed') : t('services.scrapeOk')}</span>
+                      {service.liveness ? (
+                        <Liveness service={service} />
                       ) : service.instances === null ? (
                         <Tooltip content={t('services.instancesHint')}><span className="text-dim">—</span></Tooltip>
                       ) : (
