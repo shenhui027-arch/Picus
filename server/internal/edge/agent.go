@@ -3,8 +3,9 @@
 // It enrolls once with a one-time token, then keeps a WebSocket tunnel open to the server: it
 // reports host facts and a heartbeat with basic usage figures, and answers the requests the server
 // sends down the tunnel: "ping", the read-only topology methods ("topology.observe",
-// "snmp.probe", "snmp.walk") and the read-only inspection ("inspect.run"). The wire format lives
-// in package edgeproto.
+// "snmp.probe", "snmp.walk"), the read-only inspection ("inspect.run") and read-only Kubernetes
+// requests ("kube.get", forwarded only to the --kube-api address). The wire format lives in
+// package edgeproto.
 //
 // It never listens on a port. It does not execute commands the server sends: a request only
 // selects one of the built-in methods and carries data, never a program or arguments. Read-only,
@@ -72,6 +73,9 @@ type Agent struct {
 	Log        *slog.Logger
 	// Scope is what the machine's owner lets the platform do here; the zero value allows nothing.
 	Scope actioncatalog.Scope
+	// Kube forwards read-only requests to the Kubernetes API the owner configured (--kube-api); nil
+	// answers kube.get with edgeproto.KubeErrNotConfigured.
+	Kube *KubeProxy
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with "unsupported method: <name>".
@@ -110,6 +114,11 @@ func (a *Agent) defaults() {
 		ex := &Executor{Scope: a.Scope, Log: a.Log}
 		a.methods[edgeproto.MethodActionRun] = ex.RunAction
 		a.methods[edgeproto.MethodInspectRun] = ex.RunInspection
+		kube := a.Kube
+		if kube == nil {
+			kube = &KubeProxy{}
+		}
+		a.methods[edgeproto.MethodKubeGet] = kube.Get
 	}
 	if a.maxInFlight <= 0 {
 		a.maxInFlight = defaultMaxInFlight
@@ -237,6 +246,9 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 		}
 		scope := a.Scope
 		facts.Scope = &scope
+		if a.Kube != nil {
+			facts.KubeAPI = a.Kube.APIURL
+		}
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {

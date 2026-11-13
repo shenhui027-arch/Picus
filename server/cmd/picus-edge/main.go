@@ -58,14 +58,22 @@ func run(args []string) int {
 	units := fs.String("action-units", os.Getenv("PICUS_EDGE_ACTION_UNITS"), "允许重启的服务单元，逗号分隔，可在结尾用 * 通配；默认空（环境变量 PICUS_EDGE_ACTION_UNITS）")
 	dirs := fs.String("action-clean-dirs", os.Getenv("PICUS_EDGE_ACTION_CLEAN_DIRS"), "允许清理的目录，逗号分隔；默认空（环境变量 PICUS_EDGE_ACTION_CLEAN_DIRS）")
 	certs := fs.String("inspect-cert-targets", os.Getenv("PICUS_EDGE_INSPECT_CERT_TARGETS"), "允许检查证书的 host:port，逗号分隔；默认空（环境变量 PICUS_EDGE_INSPECT_CERT_TARGETS）")
+	kubeAPI := fs.String("kube-api", os.Getenv("PICUS_EDGE_KUBE_API"), "代平台只读访问的 Kubernetes API 地址，如 https://10.0.0.1:6443；Edge 只把固定清单里的只读 GET 请求转发到这一个地址；默认空，不转发（环境变量 PICUS_EDGE_KUBE_API）")
+	kubeToken := fs.String("kube-token-file", envOr("PICUS_EDGE_KUBE_TOKEN_FILE", edge.DefaultKubeTokenFile), "访问 Kubernetes API 用的令牌文件，每次请求时读取；文件不存在则不带令牌（环境变量 PICUS_EDGE_KUBE_TOKEN_FILE）")
+	kubeCA := fs.String("kube-ca-file", envOr("PICUS_EDGE_KUBE_CA_FILE", edge.DefaultKubeCAFile), "校验 Kubernetes API 证书的 CA 文件（PEM）；文件不存在则用系统根证书，证书校验从不关闭（环境变量 PICUS_EDGE_KUBE_CA_FILE）")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	var scope actioncatalog.Scope
+	var kube *edge.KubeProxy
 	if cmd == "run" {
 		var err error
 		scope, err = actioncatalog.ParseScope(*allowActions, *units, *dirs, *certs)
 		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
+		if kube, err = edge.NewKubeProxy(*kubeAPI, *kubeToken, *kubeCA); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
 		}
@@ -130,8 +138,8 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope}
-	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope)
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube}
+	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL)
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
 		log.Error(err.Error())

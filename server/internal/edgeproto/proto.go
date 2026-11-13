@@ -35,7 +35,8 @@
 //
 // Request / response is how later milestones run read-only checks and approved commands on a host.
 // An Edge answers a method it does not know with an error response, so the server can tell an old
-// Edge from a failed call. The methods are "ping" and the topology ones in topology.go.
+// Edge from a failed call. The methods are "ping", the topology ones in topology.go, and
+// kube.get (kube.go), a read-only Kubernetes request.
 //
 // A device whose last frame is older than OfflineAfter is shown as offline; the server also closes
 // a tunnel that has been silent that long.
@@ -110,6 +111,9 @@ type HostFacts struct {
 	Interfaces      []Interface `json:"interfaces"`
 	// Scope is what the machine's owner lets the platform do here; nil from an Edge that does not report it.
 	Scope *actioncatalog.Scope `json:"scope,omitempty"`
+	// KubeAPI is the Kubernetes API address this Edge forwards read-only requests to (--kube-api);
+	// empty when it has none.
+	KubeAPI string `json:"kube_api,omitempty"`
 }
 
 type Disk struct {
