@@ -45,6 +45,8 @@ import "time"
 // bytes sent; Truncated for a list cut at FileListMax). An upload ends with the Edge's file.close
 // "done" after the EOF frame, once the file is in place. The server cancels with file.close
 // "cancelled"; the Edge then removes what it wrote and answers nothing.
+// After EOF, if the Edge never learns the file helper's final status, it ends with "uncertain":
+// the file may or may not be in place.
 const (
 	TypeFileOpen   = "file.open"
 	TypeFileOpened = "file.opened"
@@ -76,6 +78,7 @@ const (
 	FileReasonCancelled = "cancelled" // the server asked for it
 	FileReasonProtocol  = "protocol"
 	FileReasonExpired   = TermReasonWindowExpired
+	FileReasonUncertain = "uncertain" // upload: committed, but the helper's final status never came; the file may or may not be in place
 
 	FileReasonDisabled         = TermReasonDisabled  // no terminal on this Edge at all
 	FileReasonTransferDisabled = "transfer_disabled" // the owner did not allow this direction
