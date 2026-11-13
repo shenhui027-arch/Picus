@@ -211,7 +211,11 @@ func (f *memFile) Read(ctx context.Context) ([]byte, error) {
 	}
 }
 
-func (f *memFile) Ack(context.Context, int) error { return nil }
+// Ack fails like the real stream does once the Edge has sent everything and closed: the bytes already
+// queued are still to be read, so an acknowledgement that finds the stream over must not end a transfer.
+func (f *memFile) Ack(context.Context, int) error {
+	return &devices.FileClosed{Reason: edgeproto.FileReasonDone}
+}
 
 func (f *memFile) Write(ctx context.Context, data []byte) error {
 	f.mu.Lock()

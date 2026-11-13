@@ -447,9 +447,9 @@ func (s *session) fromStream(ctx context.Context, msg outMsg) (ended, bool) {
 	if err := s.send(websocket.MessageBinary, msg.data); err != nil {
 		return ended{reason: reasonClientClosed}, true
 	}
-	if err := s.stream.Ack(ctx, len(msg.data)); err != nil {
-		return s.streamEnd(ctx, err), true
-	}
+	// An acknowledgement fails once the Edge closed the stream (the shell exited); the output it sent
+	// before that is still queued, and the next Read says how the stream ended.
+	_ = s.stream.Ack(ctx, len(msg.data))
 	if s.rec.full() {
 		if err := s.rec.flush(ctx); err != nil {
 			s.m.log.Error("store terminal recording", "session", s.id, "error", err)

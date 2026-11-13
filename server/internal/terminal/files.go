@@ -456,9 +456,9 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 			if err := rc.Flush(); err != nil {
 				abort(resultCancelled)
 			}
-			if err := stream.Ack(tr.ctx, len(last)); err != nil {
-				abort(tr.failure(err))
-			}
+			// An acknowledgement fails once the Edge has sent everything and closed the stream; what
+			// it sent is still queued, and the next Read says how the stream really ended.
+			_ = stream.Ack(tr.ctx, len(last))
 		}
 		last = data
 	}
@@ -584,10 +584,7 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 			return
 		}
 		raw.Write(data)
-		if err := stream.Ack(ctx, len(data)); err != nil {
-			writeTransferError(w, tr.failure(err))
-			return
-		}
+		_ = stream.Ack(ctx, len(data)) // fails once the Edge closed; the next Read says how it ended
 	}
 	entries := []edgeproto.FileEntry{}
 	scanner := bufio.NewScanner(&raw)
