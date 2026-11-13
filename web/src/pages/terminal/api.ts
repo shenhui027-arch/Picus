@@ -23,7 +23,8 @@ export interface TerminalSession {
   cols: number;
   rows: number;
   max_seconds: number;
-  status: 'active' | 'ended';
+  /** `opening`: its place is taken and the Edge is starting the shell. */
+  status: 'opening' | 'active' | 'ended';
   started_at: string;
   ended_at: string | null;
   /** The code the console translates; `detail` carries the exit code or the Edge's refusal code. */

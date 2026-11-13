@@ -254,7 +254,7 @@ function WindowSide({ windowId, current }: { windowId: number; current: number }
                   ? <Link to={`/terminal/sessions/${session.id}`} className="motion-fast text-accent-fg transition-colors hover:text-accent-text">{t('terminal', { n: index })}</Link>
                   : <span className="text-muted">{t('terminal', { n: index })}</span>}
               </span>
-              {!session.recorded ? <NotRecorded /> : session.status === 'active' && <span className="text-xs text-ok">{t('live')}</span>}
+              {!session.recorded ? <NotRecorded /> : session.status !== 'ended' && <span className="text-xs text-ok">{t('live')}</span>}
             </div>
           ) : transfer && (
             <div className="flex min-h-8 min-w-0 flex-1 items-center px-2">

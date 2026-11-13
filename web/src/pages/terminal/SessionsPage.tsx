@@ -35,9 +35,9 @@ function SessionLine({ session, onTerminate }: { session: TerminalSession; onTer
   const { t } = useTranslation('terminal');
   const timezone = useTimezone();
   const navigate = useNavigate();
-  const now = useNow(session.status === 'active' ? 1000 : 3_600_000);
+  const now = useNow(session.status !== 'ended' ? 1000 : 3_600_000);
   const detail = useEndDetail()(session);
-  const active = session.status === 'active';
+  const active = session.status !== 'ended';
   const end = session.ended_at ? Date.parse(session.ended_at) : now;
   return (
     <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5">
