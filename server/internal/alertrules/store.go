@@ -58,6 +58,18 @@ func listRules(ctx context.Context, q db, enabledOnly bool) ([]Stored, error) {
 	return out, rows.Err()
 }
 
+func getRule(ctx context.Context, q db, id int64) (Stored, error) {
+	return scan(q.QueryRow(ctx, `SELECT `+columns+` FROM alert_rules WHERE id = $1`, id))
+}
+
+func countRules(ctx context.Context, q db) (int, error) {
+	var count int
+	if err := q.QueryRow(ctx, `SELECT count(*) FROM alert_rules`).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count alert rules: %w", err)
+	}
+	return count, nil
+}
+
 func insertRule(ctx context.Context, q db, r Stored, actor string) (Stored, error) {
 	return scan(q.QueryRow(ctx, `INSERT INTO alert_rules (name, expr, for_duration, severity, labels, summary, description, enabled, created_by, updated_by)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9) RETURNING `+columns,

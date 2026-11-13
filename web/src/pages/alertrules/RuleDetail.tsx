@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Ago, Badge, Button, Drawer, Switch } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import type { Rule } from './api';
+import { isUnsaved, type Rule } from './api';
 import { LevelLabel, SourceLabel, StatePill } from './parts';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -31,10 +31,11 @@ function Pairs({ pairs }: { pairs: Record<string, string> }) {
 }
 
 /** One rule in full: the facts the table has no room for, and the actions that fit the rule's source. */
-export function RuleDetail({ open, rule, canWrite, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
+export function RuleDetail({ open, rule, canWrite, readonlyReason, toggling, onClose, onEdit, onCopy, onToggle, onDelete }: {
   open: boolean;
   rule: Rule | null;
   canWrite: boolean;
+  readonlyReason: string;
   /** The value being saved while a switch is in flight; undefined when idle. */
   toggling: boolean | undefined;
   onClose: () => void;
@@ -46,7 +47,8 @@ export function RuleDetail({ open, rule, canWrite, toggling, onClose, onEdit, on
   const { t } = useTranslation('alertrules');
   const timezone = useTimezone();
   const switchID = useId();
-  const custom = rule?.source === 'custom';
+  // A rule the database does not know has no id: it can only be looked at.
+  const custom = rule?.source === 'custom' && !isUnsaved(rule);
 
   return (
     <Drawer
@@ -55,9 +57,9 @@ export function RuleDetail({ open, rule, canWrite, toggling, onClose, onEdit, on
       title={rule?.name ?? ''}
       meta={rule && (
         <div className="flex flex-wrap items-center gap-2">
-          <StatePill rule={rule} />
+          <StatePill rule={rule} readonlyReason={readonlyReason} />
           <LevelLabel rule={rule} />
-          <SourceLabel source={rule.source} />
+          <SourceLabel rule={rule} />
           {rule.state !== 'firing' && rule.pending_count > 0 && <Badge tone="warn">{t('detail.pending', { count: rule.pending_count })}</Badge>}
         </div>
       )}

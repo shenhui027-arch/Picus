@@ -22,6 +22,14 @@
   "level": {
     "default": "没有 severity 标签，默认归为 {{level}}"
   },
+  "stateHint": {
+    "external": "数据源指向外部实例，无法确认这条规则是否仍在平台自带的 Prometheus 里生效",
+    "unloaded": "已保存，但 Prometheus 尚未加载"
+  },
+  "unsaved": {
+    "label": "未入库",
+    "hint": "这条规则在规则文件里，但没有保存记录。下一次保存任意规则或平台重启时，会按已保存的规则重写规则文件。"
+  },
   "source": {
     "builtin": "内置",
     "custom": "自定义",
@@ -118,6 +126,7 @@
     "summary": "摘要",
     "description": "描述",
     "enabled": "启用",
+    "copyNotice": "内置规则「{{name}}」仍会照常触发，保存后两条规则会同时告警；名称不能与内置规则相同。",
     "required": "必填",
     "cancel": "取消",
     "save": "保存",

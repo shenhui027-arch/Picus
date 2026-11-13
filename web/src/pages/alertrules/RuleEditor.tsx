@@ -1,5 +1,5 @@
 import { useMutation } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
+import { Info, Plus, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
@@ -30,6 +30,10 @@ const fieldOf: Record<string, 'name' | 'expr' | 'for' | 'severity' | 'labels'> =
   'alertrules.for_invalid': 'for',
   'alertrules.severity_invalid': 'severity',
   'alertrules.label_invalid': 'labels',
+  'alertrules.name_conflict': 'name',
+  'alertrules.expr_too_long': 'expr',
+  'alertrules.too_many_labels': 'labels',
+  'alertrules.label_value_too_long': 'labels',
 };
 
 function initial(target: EditorTarget): RuleInput {
@@ -129,6 +133,12 @@ export function RuleEditor({ open, target, severities, onClose }: { open: boolea
       }
     >
       <form id={formID} onSubmit={submit} noValidate className="flex flex-col gap-4 px-5 py-4">
+        {target.mode === 'copy' && (
+          <p className="m-0 flex items-start gap-2 rounded-lg bg-panel-2 px-3 py-2 text-[13px] leading-5 text-muted">
+            <Info size={14} aria-hidden className="mt-[3px] shrink-0 text-dim" />
+            <span>{t('editor.copyNotice', { name: target.rule.name })}</span>
+          </p>
+        )}
         <Refusable error={field === 'name' || (tried && missing.name)} attempt={attempt}>
           <Field label={t('editor.name')} error={(tried && missing.name ? t('editor.required') : undefined) ?? errorFor('name')}>
             {control => <Input {...control} data-autofocus autoFocus className="font-mono" value={name} spellCheck={false} onChange={event => { setName(event.target.value); touch(); }} />}

@@ -28,6 +28,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/telemetry"
 )
 
 const reloadTimeout = 15 * time.Second
@@ -77,6 +78,24 @@ func (s *Service) mode() (bool, string) {
 	return true, ""
 }
 
+func (s *Service) nameInUse(ctx context.Context, name string) error {
+	groups, err := s.rules.AlertRules(ctx)
+	if err != nil {
+		return err
+	}
+	for _, g := range groups {
+		if filepath.Base(g.File) == fileName {
+			continue
+		}
+		for _, raw := range g.Rules {
+			if ar, ok := raw.(v1.AlertingRule); ok && ar.Name == name {
+				return refuse(http.StatusConflict, "name_conflict", "已有一条同名的内置规则；同名规则的告警会被归并到同一个事件，请换一个名称", nil)
+			}
+		}
+	}
+	return nil
+}
+
 // apply runs change and the audit in one transaction, then publishes the new rule file. The
 // transaction commits only once Prometheus has taken the file; otherwise the file is put back.
 func (s *Service) apply(ctx context.Context, change func(tx pgx.Tx) error) error {
@@ -113,19 +132,24 @@ func (s *Service) apply(ctx context.Context, change func(tx pgx.Tx) error) error
 	if err := writeAtomic(path, content); err != nil {
 		return writeFailed(err)
 	}
-	if err := s.reload(ctx); err != nil {
-		s.restore(ctx, path, previous, existed)
-		return err
+	err = s.reload(ctx)
+	if err == nil {
+		err = s.confirmLoaded(ctx, len(enabled))
+	}
+	if err != nil {
+		return s.restore(ctx, path, previous, existed, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		s.restore(ctx, path, previous, existed)
-		return err
+		return s.restore(ctx, path, previous, existed, err)
 	}
 	return nil
 }
 
 // restore puts the previous file back (or removes the new one) and asks Prometheus to load it again.
-func (s *Service) restore(ctx context.Context, path string, previous []byte, existed bool) {
+// It returns cause, the failure that made the restore necessary, unless the restore itself fell
+// short: then the administrator is told which half did, because what Prometheus runs may no
+// longer be what is saved.
+func (s *Service) restore(ctx context.Context, path string, previous []byte, existed bool, cause error) error {
 	var err error
 	if existed {
 		err = writeAtomic(path, previous)
@@ -134,11 +158,19 @@ func (s *Service) restore(ctx context.Context, path string, previous []byte, exi
 	}
 	if err != nil {
 		s.log.Error("restore alert rule file", "path", path, "error", err)
-		return
+		return restoreFailed(cause, "restore_failed", "没能把规则文件恢复成上一份，它与已保存的规则不一致")
 	}
 	if err := s.reload(context.WithoutCancel(ctx)); err != nil {
 		s.log.Warn("reload Prometheus after restoring the alert rule file", "error", err)
+		return restoreFailed(cause, "restore_reload_failed", "规则文件已回到上一份，但 Prometheus 没有重新加载；在下次重载之前，它加载的规则可能与已保存的不一致")
 	}
+	return cause
+}
+
+// restoreFailed reports a change that was not saved and could not be fully undone.
+func restoreFailed(cause error, code, text string) error {
+	detail := truncate(cause.Error(), 300)
+	return refuse(http.StatusInternalServerError, code, "规则没有保存（"+detail+"）。"+text, map[string]any{"detail": detail})
 }
 
 // Sync writes the rule file from the database when it differs from what is on disk, at startup.
@@ -232,6 +264,32 @@ func (s *Service) reload(ctx context.Context) error {
 		detail = resp.Status
 	}
 	return reloadFailed(detail)
+}
+
+func (s *Service) confirmLoaded(ctx context.Context, want int) error {
+	groups, err := s.rules.AlertRules(ctx)
+	if err != nil {
+		detail := "读不到已加载的规则"
+		if failure, ok := telemetry.FailureOf(err); ok && failure.Message != "" {
+			detail = failure.Message
+		}
+		return reloadFailed(detail)
+	}
+	got := 0
+	for _, g := range groups {
+		if filepath.Base(g.File) != fileName {
+			continue
+		}
+		for _, raw := range g.Rules {
+			if _, ok := raw.(v1.AlertingRule); ok {
+				got++
+			}
+		}
+	}
+	if got != want {
+		return refuse(http.StatusBadGateway, "not_loaded", fmt.Sprintf("Prometheus 重载成功，但没有加载平台写入的规则文件（应有 %d 条，实际 %d 条）；请检查它的 rule_files 是否包含规则目录", want, got), map[string]any{"expected": want, "loaded": got})
+	}
+	return nil
 }
 
 func reloadFailed(detail string) error {

@@ -9,7 +9,7 @@ import {
   Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, toast, ToggleChips, Tooltip, Tr, useKept, WarningBanner,
 } from '../../ui';
 import { SkeletonRows } from '../mcp/parts';
-import { useDeleteRule, useAlertRules, useToggleRule, type Rule, type RuleSource } from './api';
+import { isUnsaved, useDeleteRule, useAlertRules, useToggleRule, type Rule, type RuleSource } from './api';
 import { EvalError, ExprTip, LevelLabel, SourceLabel, StatePill } from './parts';
 import { RuleDetail } from './RuleDetail';
 import { RuleEditor, type EditorTarget } from './RuleEditor';
@@ -35,7 +35,7 @@ function RowMenu({ rule, canWrite, onView, onEdit, onCopy, onToggle, onDelete }:
       <DropdownMenuContent onClick={stop} onKeyDown={stop}>
         <DropdownMenuItem onSelect={onView}><LineChart size={14} aria-hidden />{t('actions.viewInMetrics')}</DropdownMenuItem>
         {canWrite && rule.source === 'builtin' && <DropdownMenuItem onSelect={onCopy}><Copy size={14} aria-hidden />{t('actions.copy')}</DropdownMenuItem>}
-        {canWrite && rule.source === 'custom' && (
+        {canWrite && rule.source === 'custom' && !isUnsaved(rule) && (
           <>
             <DropdownMenuItem onSelect={onEdit}><Pencil size={14} aria-hidden />{t('actions.edit')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={onToggle}><Power size={14} aria-hidden />{rule.enabled ? t('actions.disable') : t('actions.enable')}</DropdownMenuItem>
@@ -96,17 +96,18 @@ export function AlertRulesPage() {
     setParams(next, { replace: true });
   };
   const edit = (target: EditorTarget) => {
+    if (target.mode === 'edit' && target.rule.id === null) return;
     setOpen(null);
     setEditing({ target, key: Date.now(), open: true });
   };
   const view = (rule: Rule) => void navigate(`/metrics?query=${encodeURIComponent(rule.expr)}`);
-  const setEnabled = (rule: Rule, enabled: boolean) => toggle.mutate({ rule, enabled }, {
+  const setEnabled = (rule: Rule, enabled: boolean) => rule.id !== null && toggle.mutate({ rule, enabled }, {
     onError: error => toast({ title: t('toggleFailed', { name: rule.name }), description: error.message, tone: 'bad' }),
   });
   const confirmDelete = () => {
-    if (!deleting) return;
+    if (!deleting || deleting.id === null) return;
     const rule = deleting;
-    remove.mutate(rule.id ?? 0, {
+    remove.mutate(deleting.id, {
       onSuccess: () => {
         toast({ title: t('delete.done', { name: rule.name }) });
         setDeleting(null);
@@ -206,7 +207,7 @@ export function AlertRulesPage() {
                       onKeyDown={event => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); select(); } }}
                       data-quiet-focus className="motion-fast transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
                     >
-                      <Td className="whitespace-nowrap"><StatePill rule={rule} /></Td>
+                      <Td className="whitespace-nowrap"><StatePill rule={rule} readonlyReason={data?.readonly_reason} /></Td>
                       <Td className="max-w-[260px]">
                         <span className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-fg">{rule.name}</span>
@@ -219,7 +220,7 @@ export function AlertRulesPage() {
                       </Td>
                       <Td className="whitespace-nowrap text-muted">{rule.for || t('forNow')}</Td>
                       <Td className="whitespace-nowrap"><LevelLabel rule={rule} /></Td>
-                      <Td className="whitespace-nowrap"><SourceLabel source={rule.source} /></Td>
+                      <Td className="whitespace-nowrap"><SourceLabel rule={rule} /></Td>
                       <Td className="whitespace-nowrap" onClick={stop}>
                         <RowMenu
                           rule={rule} canWrite={canWrite} onView={() => view(rule)} onEdit={() => edit({ mode: 'edit', rule })} onCopy={() => edit({ mode: 'copy', rule })}
@@ -236,7 +237,7 @@ export function AlertRulesPage() {
       </Panel>
 
       <RuleDetail
-        open={!!open} rule={open ?? kept} canWrite={canWrite} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
+        open={!!open} rule={open ?? kept} canWrite={canWrite} readonlyReason={data?.readonly_reason ?? ''} toggling={togglingValue(open ?? kept)} onClose={() => setOpen(null)}
         onEdit={rule => edit({ mode: 'edit', rule })} onCopy={rule => edit({ mode: 'copy', rule })} onToggle={setEnabled} onDelete={setDeleting}
       />
       {editing && (

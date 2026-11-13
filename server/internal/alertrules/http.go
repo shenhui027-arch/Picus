@@ -64,13 +64,10 @@ type loadError struct {
 func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	ctx := r.Context()
 	editable, reason := s.mode()
-	var stored []Stored
-	if editable {
-		var err error
-		if stored, err = listRules(ctx, s.pool, false); err != nil {
-			httpapi.Fail(s.log, w, r, err)
-			return
-		}
+	stored, err := listRules(ctx, s.pool, false)
+	if err != nil {
+		httpapi.Fail(s.log, w, r, err)
+		return
 	}
 	firing, err := s.incidents.OpenByAlertName(ctx)
 	if err != nil {
@@ -87,7 +84,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		failed = &loadError{Code: f.Code, Message: f.Message, Params: f.Params}
 	}
-	items := merge(groups, stored, editable, firing)
+	items := merge(groups, stored, reason, firing)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items), "editable": editable, "readonly_reason": reason,
 		"severities": severities, "load_error": failed,
@@ -95,7 +92,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.User) {
 }
 
 // merge lists Prometheus' alerting rules, then the custom rules it has not loaded.
-func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[string][]incidents.IncidentRef) []Rule {
+func merge(groups []v1.RuleGroup, stored []Stored, reason string, firing map[string][]incidents.IncidentRef) []Rule {
 	byName := map[string]Stored{}
 	for _, r := range stored {
 		byName[r.Name] = r
@@ -103,7 +100,7 @@ func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[str
 	loaded := map[string]bool{}
 	items := []Rule{}
 	for _, g := range groups {
-		custom := editable && filepath.Base(g.File) == fileName
+		custom := reason != "external_source" && filepath.Base(g.File) == fileName
 		for i, raw := range g.Rules {
 			ar, ok := raw.(v1.AlertingRule)
 			if !ok {
@@ -114,7 +111,7 @@ func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[str
 				Severity: string(ar.Labels["severity"]), Labels: map[string]string{}, Annotations: map[string]string{},
 				Group: g.Name, File: g.File, Enabled: true, State: ar.State, Health: string(ar.Health), LastError: ar.LastError,
 			}
-			if !editable {
+			if reason == "external_source" {
 				item.Source = "external"
 			}
 			if d := model.Duration(time.Duration(ar.Duration * float64(time.Second))); d > 0 {
@@ -144,7 +141,7 @@ func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[str
 				item.Source, item.Key = "custom", "custom:"+ar.Name
 				loaded[ar.Name] = true
 				if row, ok := byName[ar.Name]; ok {
-					item.ID, item.UpdatedAt, item.UpdatedBy = &row.ID, &row.UpdatedAt, row.UpdatedBy
+					fillStored(&item, row)
 				}
 			}
 			items = append(items, item)
@@ -155,18 +152,12 @@ func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[str
 			continue
 		}
 		item := Rule{
-			Key: "custom:" + row.Name, ID: &row.ID, Source: "custom", Name: row.Name, Expr: row.Expr, For: row.For,
-			Severity: row.Severity, Labels: row.Labels, Annotations: map[string]string{}, Group: groupName,
-			Enabled: row.Enabled, State: "unknown", Health: "unknown", UpdatedAt: &row.UpdatedAt, UpdatedBy: row.UpdatedBy,
+			Key: "custom:" + row.Name, Source: "custom", Name: row.Name, Group: groupName,
+			State: "unknown", Health: "unknown",
 		}
+		fillStored(&item, row)
 		if !row.Enabled {
 			item.State = "disabled"
-		}
-		if row.Summary != "" {
-			item.Annotations["summary"] = row.Summary
-		}
-		if row.Description != "" {
-			item.Annotations["description"] = row.Description
 		}
 		items = append(items, item)
 	}
@@ -199,6 +190,20 @@ func merge(groups []v1.RuleGroup, stored []Stored, editable bool, firing map[str
 	return items
 }
 
+// Prometheus rewrites expressions, so the database supplies the custom rule's content.
+func fillStored(item *Rule, row Stored) {
+	item.Expr, item.For, item.Severity = row.Expr, row.For, row.Severity
+	item.Labels, item.Enabled = row.Labels, row.Enabled
+	item.ID, item.UpdatedAt, item.UpdatedBy = &row.ID, &row.UpdatedAt, row.UpdatedBy
+	item.Annotations = map[string]string{}
+	if row.Summary != "" {
+		item.Annotations["summary"] = row.Summary
+	}
+	if row.Description != "" {
+		item.Annotations["description"] = row.Description
+	}
+}
+
 func (s *Service) create(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var in Input
 	if !httpapi.ReadJSON(w, r, &in) {
@@ -209,8 +214,19 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, user auth.User)
 		s.fail(w, r, err)
 		return
 	}
+	if err := s.nameInUse(r.Context(), rule.Name); err != nil {
+		s.fail(w, r, err)
+		return
+	}
 	var saved Stored
 	err = s.apply(r.Context(), func(tx pgx.Tx) error {
+		count, err := countRules(r.Context(), tx)
+		if err != nil {
+			return err
+		}
+		if count >= maxRules {
+			return refuse(http.StatusConflict, "too_many_rules", "自定义规则最多 500 条", map[string]any{"max": maxRules})
+		}
 		if saved, err = insertRule(r.Context(), tx, rule, user.Username); err != nil {
 			return err
 		}
@@ -232,6 +248,17 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, user auth.User)
 	if err != nil {
 		s.fail(w, r, err)
 		return
+	}
+	previous, err := getRule(r.Context(), s.pool, id)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if rule.Name != previous.Name {
+		if err := s.nameInUse(r.Context(), rule.Name); err != nil {
+			s.fail(w, r, err)
+			return
+		}
 	}
 	var saved Stored
 	err = s.apply(r.Context(), func(tx pgx.Tx) error {
@@ -272,11 +299,16 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, status int, sav
 
 func (s *Service) fail(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *apiError
+	failure, upstream := telemetry.FailureOf(err)
 	switch {
 	case errors.As(err, &refusal) && refusal.params != nil:
 		httpapi.WriteErrorParams(w, refusal.status, refusal.code, refusal.message, refusal.params)
 	case refusal != nil:
 		httpapi.WriteErrorCode(w, refusal.status, refusal.code, refusal.message)
+	case upstream && failure.Params != nil:
+		httpapi.WriteErrorParams(w, failure.Status, failure.Code, failure.Message, failure.Params)
+	case upstream:
+		httpapi.WriteErrorCode(w, failure.Status, failure.Code, failure.Message)
 	case errors.Is(err, context.Canceled) && r.Context().Err() != nil:
 	default:
 		httpapi.Fail(s.log, w, r, err)

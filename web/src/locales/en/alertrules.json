@@ -22,6 +22,14 @@
   "level": {
     "default": "No severity label; defaults to {{level}}"
   },
+  "stateHint": {
+    "external": "The data source points to an external instance, so it cannot be confirmed whether this rule is still active in the platform's own Prometheus",
+    "unloaded": "Saved, but Prometheus has not loaded it yet"
+  },
+  "unsaved": {
+    "label": "Not saved",
+    "hint": "This rule is in the rules file but has no saved record. The next time any rule is saved, or the platform restarts, the file is rewritten from the saved rules."
+  },
   "source": {
     "builtin": "Built-in",
     "custom": "Custom",
@@ -118,6 +126,7 @@
     "summary": "Summary",
     "description": "Description",
     "enabled": "Enabled",
+    "copyNotice": "The built-in rule \"{{name}}\" keeps firing as usual, so after saving both rules alert at the same time. The name must differ from the built-in rule's.",
     "required": "Required",
     "cancel": "Cancel",
     "save": "Save",

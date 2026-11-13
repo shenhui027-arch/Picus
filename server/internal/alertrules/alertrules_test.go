@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/prometheus/model/rulefmt"
 
 	"picus/internal/auth"
@@ -98,6 +99,74 @@ func TestValidRuleRendersToAFilePrometheusLoadsAndBadExprIsRefused(t *testing.T)
 	if !errors.As(err, &refusal) || refusal.code != "alertrules.expr_invalid" || refusal.params["detail"] == "" {
 		t.Fatalf("bad expression: %v", err)
 	}
+	_, err = validate(Input{Name: "Long", Expr: "up == 0", Severity: "info", Summary: strings.Repeat("x", maxSummaryBytes+1)})
+	if !errors.As(err, &refusal) || refusal.code != "alertrules.annotation_too_long" {
+		t.Fatalf("over-long summary: %v", err)
+	}
+}
+
+// Prometheus rewrites what it loads, so a custom rule must read as it was saved; and what a rule
+// is called (built-in, custom, external) follows why the rules are read only.
+func TestListedCustomRulesReadAsSaved(t *testing.T) {
+	stored := []Stored{
+		{ID: 7, Name: "Slow", Expr: "sum(rate(x[90s])) by (job) > 1 # p99", For: "5m", Severity: "error", Labels: map[string]string{"team": "ops"}, Summary: "慢", Enabled: true},
+		{ID: 8, Name: "Off", Expr: "up == 0", Severity: "info", Labels: map[string]string{}},
+	}
+	groups := []v1.RuleGroup{
+		{Name: "picus-host", File: "/etc/prometheus/rules/host.yml", Rules: v1.Rules{v1.AlertingRule{Name: "HostDown", Query: "up == 0", State: "inactive"}}},
+		{Name: groupName, File: "/etc/prometheus/rules-custom/" + fileName, Rules: v1.Rules{
+			v1.AlertingRule{Name: "Slow", Query: "sum by (job) (rate(x[1m30s])) > 1", State: "firing", Health: "ok"},
+			v1.AlertingRule{Name: "Stray", Query: "vector(1)", State: "inactive"},
+		}},
+	}
+	byName := func(items []Rule) map[string]Rule {
+		out := map[string]Rule{}
+		for _, item := range items {
+			out[item.Name] = item
+		}
+		return out
+	}
+
+	got := byName(merge(groups, stored, "not_configured", nil))
+	slow := got["Slow"]
+	if slow.Expr != stored[0].Expr || slow.For != "5m" || slow.Annotations["summary"] != "慢" || slow.Labels["team"] != "ops" ||
+		slow.ID == nil || *slow.ID != 7 || slow.State != "firing" || slow.Source != "custom" {
+		t.Fatalf("loaded custom rule: %+v", slow)
+	}
+	if got["HostDown"].Source != "builtin" || got["Stray"].ID != nil || got["Stray"].Source != "custom" || got["Off"].State != "disabled" {
+		t.Fatalf("not configured: %+v", got)
+	}
+
+	// With the data source elsewhere, the saved rules are still listed; whether the bundled
+	// Prometheus goes on evaluating the enabled one cannot be told from here.
+	got = byName(merge(groups[:1], stored, "external_source", nil))
+	if got["HostDown"].Source != "external" || got["Slow"].State != "unknown" || got["Slow"].Source != "custom" || got["Off"].State != "disabled" {
+		t.Fatalf("external source: %+v", got)
+	}
+}
+
+// loadedRules stands in for the rules API of Prometheus: one built-in rule, plus whatever the rule
+// file in dir holds, unless ignoreFile says its rule_files do not cover that directory.
+type loadedRules struct {
+	dir        string
+	ignoreFile bool
+}
+
+func (l *loadedRules) AlertRules(context.Context) ([]v1.RuleGroup, error) {
+	groups := []v1.RuleGroup{{Name: "picus-host", File: "/etc/prometheus/rules/host.yml", Rules: v1.Rules{v1.AlertingRule{Name: "HostDown"}}}}
+	content, err := os.ReadFile(filepath.Join(l.dir, fileName))
+	if err != nil || l.ignoreFile {
+		return groups, nil
+	}
+	parsed, _ := rulefmt.Parse(content, false)
+	for _, g := range parsed.Groups {
+		group := v1.RuleGroup{Name: g.Name, File: "/etc/prometheus/rules-custom/" + fileName}
+		for _, r := range g.Rules {
+			group.Rules = append(group.Rules, v1.AlertingRule{Name: r.Alert, Query: r.Expr})
+		}
+		groups = append(groups, group)
+	}
+	return groups, nil
 }
 
 type fixedSource string
@@ -114,15 +183,16 @@ func TestFailedReloadPutsTheFileBackAndSavesNothing(t *testing.T) {
 	if _, err := testPool.Exec(ctx, `TRUNCATE alert_rules, audit_log`); err != nil {
 		t.Fatal(err)
 	}
-	var fail atomic.Bool
+	var failures atomic.Int32 // how many of the next reloads Prometheus refuses
 	prometheus := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if fail.Load() {
+		if failures.Add(-1) >= 0 {
 			http.Error(w, "failed to reload config: bad rule file", http.StatusInternalServerError)
 		}
 	}))
 	defer prometheus.Close()
 	dir := t.TempDir()
-	s := New(testPool, nil, nil, config.Config{RulesDir: dir, PrometheusReloadURL: prometheus.URL + "/-/reload"},
+	loaded := &loadedRules{dir: dir}
+	s := New(testPool, loaded, nil, config.Config{RulesDir: dir, PrometheusReloadURL: prometheus.URL + "/-/reload"},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	s.UseSources(fixedSource(prometheus.URL))
 	create := func(body string) *httptest.ResponseRecorder {
@@ -142,7 +212,7 @@ func TestFailedReloadPutsTheFileBackAndSavesNothing(t *testing.T) {
 		t.Fatalf("file after create: %v\n%s", err, before)
 	}
 
-	fail.Store(true)
+	failures.Store(1) // the reload of the new file fails; the one after putting the old file back works
 	rec := create(`{"name":"Other","expr":"up == 0","severity":"critical"}`)
 	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "alertrules.reload_failed") {
 		t.Fatalf("create with failing reload: %d %s", rec.Code, rec.Body.String())
@@ -153,5 +223,22 @@ func TestFailedReloadPutsTheFileBackAndSavesNothing(t *testing.T) {
 	var count int
 	if err := testPool.QueryRow(ctx, `SELECT count(*) FROM alert_rules WHERE name = 'Other'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("rows named Other: %d %v", count, err)
+	}
+
+	// A reload that succeeds without loading the file (rule_files does not cover the directory) fails the save too.
+	failures.Store(0)
+	loaded.ignoreFile = true
+	rec = create(`{"name":"Other","expr":"up == 0","severity":"critical"}`)
+	if rec.Code != http.StatusBadGateway || !strings.Contains(rec.Body.String(), "alertrules.not_loaded") {
+		t.Fatalf("create when the file is not loaded: %d %s", rec.Code, rec.Body.String())
+	}
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Fatalf("file not restored:\n%s", after)
+	}
+	loaded.ignoreFile = false
+
+	// Alerts of two rules with one name would merge into one incident.
+	if rec := create(`{"name":"HostDown","expr":"up == 0","severity":"critical"}`); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "alertrules.name_conflict") {
+		t.Fatalf("create with the name of a built-in rule: %d %s", rec.Code, rec.Body.String())
 	}
 }

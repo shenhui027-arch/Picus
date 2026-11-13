@@ -3,15 +3,19 @@ import { useTranslation } from 'react-i18next';
 import { Badge, StatusPill, Tooltip, type Tone } from '../../ui';
 import { SeverityBadge } from '../incidents/parts';
 import type { Severity } from '../incidents/api';
-import type { Rule, RuleState } from './api';
+import { isUnsaved, type Rule, type RuleState } from './api';
 
 const stateTone: Record<RuleState, Tone> = { firing: 'bad', pending: 'warn', inactive: 'ok', disabled: 'neutral', unknown: 'info' };
 
 /** Where a rule is now. A firing rule says how many alerts it has; a state that could not be read says so rather than passing for "not firing". */
-export function StatePill({ rule }: { rule: Pick<Rule, 'state' | 'firing_count'> }) {
+export function StatePill({ rule, readonlyReason }: { rule: Pick<Rule, 'state' | 'firing_count' | 'source'>; readonlyReason?: string }) {
   const { t } = useTranslation('alertrules');
   const label = t(`state.${rule.state}`);
-  return <StatusPill tone={stateTone[rule.state]}>{rule.state === 'firing' && rule.firing_count > 0 ? `${label} · ${rule.firing_count}` : label}</StatusPill>;
+  const pill = <StatusPill tone={stateTone[rule.state]}>{rule.state === 'firing' && rule.firing_count > 0 ? `${label} · ${rule.firing_count}` : label}</StatusPill>;
+  if (rule.state !== 'unknown' || rule.source !== 'custom') return pill;
+  // A saved rule that is not loaded yet, or one whose state cannot be known because the data source is another instance.
+  const hint = t(readonlyReason === 'external_source' ? 'stateHint.external' : 'stateHint.unloaded');
+  return <Tooltip content={hint}><span tabIndex={0} className="inline-flex rounded-sm">{pill}</span></Tooltip>;
 }
 
 /** The incident level with the severity label it came from; a rule without the label gets the level by default, and says so on hover. */
@@ -28,9 +32,16 @@ export function LevelLabel({ rule }: { rule: Pick<Rule, 'severity' | 'incident_s
   );
 }
 
-export function SourceLabel({ source }: { source: Rule['source'] }) {
+export function SourceLabel({ rule }: { rule: Pick<Rule, 'source' | 'id'> }) {
   const { t } = useTranslation('alertrules');
-  return <Badge tone={source === 'custom' ? 'accent' : 'neutral'}>{t(`source.${source}`)}</Badge>;
+  const badge = <Badge tone={rule.source === 'custom' ? 'accent' : 'neutral'}>{t(`source.${rule.source}`)}</Badge>;
+  if (!isUnsaved(rule)) return badge;
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      {badge}
+      <Tooltip content={t('unsaved.hint')}><span tabIndex={0} className="inline-flex rounded-sm"><Badge tone="warn">{t('unsaved.label')}</Badge></span></Tooltip>
+    </span>
+  );
 }
 
 /** A warning mark for a rule Prometheus failed to evaluate; the error is on hover. */

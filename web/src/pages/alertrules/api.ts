@@ -34,6 +34,11 @@ export interface Rule {
   updated_by: string;
 }
 
+/** A custom rule Prometheus has but the database does not: it has no id to edit, switch or delete by. */
+export function isUnsaved(rule: Pick<Rule, 'source' | 'id'>): boolean {
+  return rule.source === 'custom' && rule.id === null;
+}
+
 export interface SeverityLevel {
   value: string;
   incident_severity: string;

@@ -32,6 +32,13 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 两项都配了、并且「设置 → 数据源」里 Prometheus 的地址与重载地址是同一个主机时，规则才可编辑。没配齐，或者数据源改指向你自己的
 Prometheus，规则就只读：控制台照常列出那边加载的规则和状态，但不写文件、不重载；要在自己的 Prometheus 上加规则，请在它那边管理。
 
+用自己的 `prometheus.yml` 时，`rule_files` 里要包含 `/etc/prometheus/rules-custom/*.yml`；没有的话 picus 在保存时会发现规则没被加载，
+拒绝保存并说明原因。
+
+**`--web.enable-lifecycle` 的暴露面：** 这个参数同时打开了 `POST /-/reload` 和 `POST /-/quit`，Prometheus 本身不对它们做认证。
+一键栈里 Prometheus 的端口不映射到宿主机，只有 compose 网络里的容器够得着——也就是说，这个网络里的任何一个容器都能让 Prometheus
+重载或退出（退出后会被 `restart: unless-stopped` 拉起）。不要把 Prometheus 的 9090 端口映射出去；要把它暴露给别的网络时，请在前面加带认证的反向代理。
+
 ## 被管机器上开启动作
 
 Edge 默认只读：不重启服务、不删文件，证书检查只拨本机回环地址。平台上经人审批的动作能做到哪一步，由机器的主人在 Edge 上决定，

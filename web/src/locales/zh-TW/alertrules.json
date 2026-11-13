@@ -22,6 +22,14 @@
   "level": {
     "default": "沒有 severity 標籤，預設歸為 {{level}}"
   },
+  "stateHint": {
+    "external": "資料來源指向外部例項，無法確認這條規則是否仍在平台自帶的 Prometheus 裡生效",
+    "unloaded": "已儲存，但 Prometheus 尚未載入"
+  },
+  "unsaved": {
+    "label": "未入庫",
+    "hint": "這條規則在規則檔案裡，但沒有儲存記錄。下一次儲存任意規則或平台重啟時，會按已儲存的規則重寫規則檔案。"
+  },
   "source": {
     "builtin": "內建",
     "custom": "自定義",
@@ -118,6 +126,7 @@
     "summary": "摘要",
     "description": "描述",
     "enabled": "啟用",
+    "copyNotice": "內建規則「{{name}}」仍會照常觸發，儲存後兩條規則會同時告警；名稱不能與內建規則相同。",
     "required": "必填",
     "cancel": "取消",
     "save": "儲存",

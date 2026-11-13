@@ -26,6 +26,15 @@ const (
 	fileName  = groupName + ".yml"
 )
 
+const (
+	maxExprBytes        = 8 << 10
+	maxLabels           = 32
+	maxLabelValueBytes  = 1 << 10
+	maxSummaryBytes     = 1 << 10
+	maxDescriptionBytes = 4 << 10
+	maxRules            = 500
+)
+
 // Input is the body of a create or update.
 type Input struct {
 	Name        string            `json:"name"`
@@ -87,6 +96,8 @@ func validate(in Input) (Stored, error) {
 		return out, invalid("name_invalid", "规则名称只能包含字母、数字和下划线，不能以数字开头，最长 128 个字符")
 	case out.Expr == "":
 		return out, invalid("expr_required", "请填写表达式")
+	case len(out.Expr) > maxExprBytes:
+		return out, refuse(http.StatusBadRequest, "expr_too_long", fmt.Sprintf("表达式不能超过 %d 字节", maxExprBytes), map[string]any{"max": maxExprBytes})
 	}
 	if _, err := parser.ParseExpr(out.Expr); err != nil {
 		detail := truncate(err.Error(), 300)
@@ -104,12 +115,24 @@ func validate(in Input) (Stored, error) {
 	if incidentSeverity(out.Severity) == "" {
 		return out, invalid("severity_invalid", "级别只能是 critical、error、warning、info 之一")
 	}
+	if len(in.Labels) > maxLabels {
+		return out, refuse(http.StatusBadRequest, "too_many_labels", fmt.Sprintf("标签不能超过 %d 个", maxLabels), map[string]any{"max": maxLabels})
+	}
 	for name, value := range in.Labels {
 		name = strings.TrimSpace(name)
 		if !model.LabelName(name).IsValidLegacy() || name == "alertname" || name == "severity" || strings.HasPrefix(name, "__") {
 			return out, refuse(http.StatusBadRequest, "label_invalid", fmt.Sprintf("标签名 %q 不可用", name), map[string]any{"name": name})
 		}
+		if len(value) > maxLabelValueBytes {
+			return out, refuse(http.StatusBadRequest, "label_value_too_long", fmt.Sprintf("标签 %q 的值不能超过 %d 字节", name, maxLabelValueBytes), map[string]any{"max": maxLabelValueBytes, "name": name})
+		}
 		out.Labels[name] = value
+	}
+	if len(out.Summary) > maxSummaryBytes {
+		return out, refuse(http.StatusBadRequest, "annotation_too_long", fmt.Sprintf("摘要不能超过 %d 字节", maxSummaryBytes), map[string]any{"max": maxSummaryBytes, "field": "summary"})
+	}
+	if len(out.Description) > maxDescriptionBytes {
+		return out, refuse(http.StatusBadRequest, "annotation_too_long", fmt.Sprintf("描述不能超过 %d 字节", maxDescriptionBytes), map[string]any{"max": maxDescriptionBytes, "field": "description"})
 	}
 	return out, nil
 }
