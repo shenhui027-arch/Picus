@@ -25,6 +25,9 @@ type ComponentStatus struct {
 
 const componentTimeout = 2 * time.Second
 
+// NoRedirect keeps requests at the configured address.
+func NoRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
 // ComponentSource is implemented by a module that owns the list of components to probe, such as the
 // data source settings; without one the list comes from the environment configuration.
 type ComponentSource interface {

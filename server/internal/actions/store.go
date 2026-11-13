@@ -27,18 +27,20 @@ type Request struct {
 	RequestedBy     string               `json:"requested_by"`
 	RequestedByName string               `json:"requested_by_name"`
 	// RequestedByID is the requester's user id when known; it only decides who counts as the requester.
-	RequestedByID  *int64     `json:"-"`
-	OriginKind     string     `json:"origin_kind"` // "", "conversation", "investigation" or "workflow"
-	OriginID       *int64     `json:"origin_id"`
-	OriginAuthor   string     `json:"origin_author"`
-	OriginAuthorID *int64     `json:"-"`
-	Status         string     `json:"status"`
-	DecidedBy      string     `json:"decided_by"`
-	DecidedByName  string     `json:"decided_by_name"`
-	DecidedAt      *time.Time `json:"decided_at"`
-	DecisionNote   string     `json:"decision_note"`
-	CreatedAt      time.Time  `json:"created_at"`
-	ExpiresAt      time.Time  `json:"expires_at"`
+	RequestedByID  *int64 `json:"-"`
+	OriginKind     string `json:"origin_kind"` // "", "conversation", "investigation" or "workflow"
+	OriginID       *int64 `json:"origin_id"`
+	OriginAuthor   string `json:"origin_author"`
+	OriginAuthorID *int64 `json:"-"`
+	Status         string `json:"status"`
+	DecidedBy      string `json:"decided_by"`
+	// DecidedByID is the decider's user id; nil on requests decided before it was recorded.
+	DecidedByID   *int64     `json:"-"`
+	DecidedByName string     `json:"decided_by_name"`
+	DecidedAt     *time.Time `json:"decided_at"`
+	DecisionNote  string     `json:"decision_note"`
+	CreatedAt     time.Time  `json:"created_at"`
+	ExpiresAt     time.Time  `json:"expires_at"`
 	// ExecuteBy is set on approval: the run must start before it.
 	ExecuteBy       *time.Time `json:"execute_by"`
 	StartedAt       *time.Time `json:"started_at"`
@@ -53,6 +55,8 @@ type Request struct {
 	// What the signed-in user may do with it; false outside an HTTP response.
 	CanDecide bool `json:"can_decide"`
 	CanCancel bool `json:"can_cancel"`
+	// CanOpen: an approved terminal request the user asked for and may still open.
+	CanOpen bool `json:"can_open"`
 }
 
 // Request statuses.
@@ -80,7 +84,7 @@ type querier interface {
 
 // columns lists a request's columns; %s is the output column, or an empty string in lists.
 const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
-	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_name,
+	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_id, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
 	output_truncated, error_code, error_text`
 
@@ -95,7 +99,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 	var r Request
 	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
-		&r.DecidedBy, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
+		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
 		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
@@ -164,11 +168,11 @@ func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, 
 
 // setDecision moves a request to a decided status and records who decided. Approval also sets the
 // time the run must start by.
-func setDecision(ctx context.Context, db querier, id int64, status, by, byName, note string) (Request, error) {
+func setDecision(ctx context.Context, db querier, id int64, status, by string, byID int64, byName, note string) (Request, error) {
 	r, err := scanRequest(db.QueryRow(ctx,
-		`UPDATE action_requests SET status = $2, decided_by = $3, decided_by_name = $4, decided_at = now(), decision_note = $5,
+		`UPDATE action_requests SET status = $2, decided_by = $3, decided_by_id = $7, decided_by_name = $4, decided_at = now(), decision_note = $5,
 		     execute_by = CASE WHEN $2 = 'approved' THEN now() + make_interval(secs => $6) END
-		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, executeWindow.Seconds()))
+		 WHERE id = $1 RETURNING `+selectColumns(true), id, status, by, byName, note, executeWindow.Seconds(), byID))
 	if err != nil {
 		return r, fmt.Errorf("decide action request: %w", err)
 	}

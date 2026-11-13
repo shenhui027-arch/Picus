@@ -1,0 +1,179 @@
+{
+  "title": "遠端終端",
+  "retry": "重試",
+  "filter": {
+    "label": "狀態",
+    "all": "全部",
+    "active": "進行中",
+    "ended": "已結束"
+  },
+  "status": {
+    "active": "進行中"
+  },
+  "list": {
+    "failed": "會話列表沒有加載出來",
+    "device": "裝置",
+    "requester": "申請人",
+    "approver": "審批人",
+    "loginUser": "登入使用者",
+    "startedAt": "開始時間",
+    "length": "時長",
+    "status": "狀態",
+    "actions": "操作",
+    "replay": "回放",
+    "terminate": "強制結束"
+  },
+  "empty": {
+    "all": "還沒有終端會話",
+    "active": "沒有進行中的會話",
+    "ended": "沒有已結束的會話",
+    "devices": "去裝置頁申請終端",
+    "mine": "沒有與你相關的終端會話"
+  },
+  "terminate": {
+    "title": "強制結束 {{device}} 上的會話？",
+    "text": "{{user}} 的終端會立即斷開，正在執行的命令隨之終止，無法恢復。",
+    "confirm": "強制結束",
+    "done": "會話已結束"
+  },
+  "end": {
+    "exit": "已退出",
+    "client_closed": "已斷開",
+    "idle_timeout": "空閒超時",
+    "max_duration": "到達時長上限",
+    "user_revoked": "許可權被收回",
+    "terminated": "被強制結束",
+    "edge_disconnected": "裝置連線中斷",
+    "edge_refused": "裝置拒絕",
+    "edge_closed": "裝置關閉會話",
+    "recording_limit": "錄製超出上限",
+    "recording_failed": "錄製失敗",
+    "server_stopped": "平台停止服務",
+    "device_offline": "裝置離線",
+    "not_enabled_on_device": "機器未開放終端",
+    "terminal_not_requester": "不是申請人",
+    "terminal_not_approved": "申請未獲批准",
+    "expired": "申請已過期",
+    "not_found": "找不到申請",
+    "connection_lost": "連線中斷",
+    "internal": "內部錯誤",
+    "scope_changed": "裝置設定已變",
+    "too_many_sessions": "會話數已滿",
+    "spawn_failed": "shell 沒能啟動"
+  },
+  "endText": {
+    "exit": "shell 已退出，會話結束。",
+    "client_closed": "你已斷開連線，會話結束。",
+    "idle_timeout": "長時間沒有輸入，會話已自動結束。",
+    "max_duration": "到達申請的時長上限，會話已結束。",
+    "user_revoked": "申請人的帳號被停用或許可權被收回，會話已結束。",
+    "terminated": "管理員強制結束了這個會話。",
+    "edge_disconnected": "裝置的 Edge 斷開了連線，會話已結束。",
+    "edge_refused": "裝置拒絕開啟終端。",
+    "edge_closed": "裝置關閉了會話。",
+    "recording_limit": "錄製達到大小上限，會話已結束。",
+    "recording_failed": "錄製寫入失敗，會話已結束。",
+    "server_stopped": "平台停止服務，會話已結束。",
+    "device_offline": "裝置離線，沒有消耗這次審批。",
+    "not_enabled_on_device": "這台機器未開放終端，沒有消耗這次審批。",
+    "terminal_not_requester": "只有申請人本人能開啟這個終端。",
+    "terminal_not_approved": "這個申請沒有獲批，或已經開啟過。",
+    "expired": "這個申請已過期，需要重新申請。",
+    "not_found": "沒有找到這個申請。",
+    "connection_lost": "與伺服器的連線中斷，會話已結束。",
+    "internal": "平台內部出錯，會話已結束。",
+    "scope_changed": "這台機器的終端設定在申請之後變了，沒有開啟，也沒有消耗這次審批。",
+    "too_many_sessions": "這台機器上的終端會話已達上限，沒有消耗這次審批。",
+    "spawn_failed": "shell 沒能啟動，沒有消耗這次審批。"
+  },
+  "detail": {
+    "exit": "退出碼 {{code}}",
+    "terminatedBy": "由 {{name}} 結束"
+  },
+  "refused": {
+    "terminal_disabled": "這台機器沒有開放終端",
+    "too_many_sessions": "這台機器上的終端會話已達上限",
+    "unsupported_platform": "這台機器的系統不支援終端",
+    "spawn_failed": "shell 沒能啟動",
+    "invalid_request": "Edge 認為請求不完整",
+    "no_answer": "裝置沒有應答"
+  },
+  "request": {
+    "open": "申請終端",
+    "notEnabled": "這台機器未開放終端",
+    "title": "申請 {{name}} 的終端",
+    "reason": "理由",
+    "required": "必填",
+    "duration": "時長",
+    "minutes": "{{count}} 分鐘",
+    "cancel": "取消",
+    "submit": "提交申請",
+    "done": "已提交終端申請",
+    "doneText": "申請已提交，另一位運維批准後即可開啟終端。",
+    "close": "關閉",
+    "toApprovals": "前往審批",
+    "note": "需另一位運維批准，全程錄製。"
+  },
+  "open": {
+    "title": "遠端終端",
+    "loading": "正在載入",
+    "toApprovals": "返回審批",
+    "notTerminal": "這不是一個終端申請",
+    "unavailable": {
+      "pending": "這個申請還在等待審批",
+      "running": "這個申請的終端已經開啟過",
+      "succeeded": "這個申請的終端已經用過，需要重新申請",
+      "failed": "這個申請的終端已經用過，需要重新申請",
+      "rejected": "這個申請被拒絕了",
+      "expired": "這個申請已過期，需要重新申請",
+      "cancelled": "這個申請已撤回",
+      "other": "這個申請現在不能開啟終端"
+    },
+    "consequence": "連線會用掉這次審批，斷開後不能重連；全程錄製。",
+    "device": "裝置",
+    "duration": "時長",
+    "minutes": "{{count}} 分鐘",
+    "deadline": "須在",
+    "left": "還剩 {{time}}",
+    "connect": "連線"
+  },
+  "bar": {
+    "back": "返回會話列表",
+    "pending": "未連線",
+    "loginAs": "以 {{user}} 登入",
+    "remaining": "會話剩餘時間",
+    "left": "剩餘 {{time}}",
+    "disconnect": "斷開",
+    "confirmTitle": "斷開終端？",
+    "confirmText": "斷開即結束會話，執行中的命令會被終止，也不能重新連線；需要再次申請。",
+    "idle": "空閒 {{time}}",
+    "idleHint": "只有鍵盤輸入算活動，輸出不算；空閒到時會話自動結束"
+  },
+  "ended": {
+    "label": "會話已結束",
+    "back": "返回列表",
+    "replay": "查看回放"
+  },
+  "replay": {
+    "title": "會話回放",
+    "back": "返回會話列表",
+    "loading": "正在載入錄製",
+    "play": "播放",
+    "pause": "暫停",
+    "again": "重新播放",
+    "position": "播放位置",
+    "speed": "倍速",
+    "meta": {
+      "requester": "申請人",
+      "approver": "審批人",
+      "loginUser": "登入使用者",
+      "startedAt": "開始",
+      "length": "時長",
+      "endedBy": "結束"
+    }
+  },
+  "who": {
+    "loginAs": "以 {{user}} 登入",
+    "privileged": "以 root 或等同 root 的身份登入，擁有這台機器的完整控制權"
+  }
+}

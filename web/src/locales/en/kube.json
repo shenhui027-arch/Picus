@@ -141,6 +141,8 @@
     "cores": "cores",
     "memory": "Memory {{value}}",
     "unreadable": "Not readable",
+    "partial": "Partial",
+    "partialList": "More objects than one read allows; this is only part of them",
     "workloadHealth": "Workload health",
     "unhealthy": "Unhealthy workloads",
     "noUnhealthy": "Every workload is healthy",

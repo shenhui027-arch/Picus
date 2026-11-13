@@ -32,7 +32,7 @@ var errUnresolved = errors.New("reference cannot be resolved")
 
 var (
 	errTooLarge     = errors.New("expanded field is too large")
-	errTruncatedRef = errors.New("reference is missing from truncated output")
+	errTruncatedRef = errors.New("reference depends on truncated output")
 )
 
 // ref is one reference found in a string.
@@ -69,10 +69,11 @@ func parseRefs(s string) (refs []ref, ok bool) {
 	}
 }
 
-// scope holds decoded roots and the step ids whose stored output lost data during shrinking.
+// scope holds decoded roots and cut paths. Strict references require a complete value.
 type scope struct {
-	roots     map[string]any
-	truncated map[string]bool
+	roots  map[string]any
+	cut    map[string][][]string
+	strict bool
 }
 
 // resolveOption transforms only referenced values, leaving the author's literal text intact.
@@ -161,8 +162,19 @@ func resolveValue(v any, sc scope, budget int, option resolveOption) (any, error
 
 // lookup walks path through sc.
 func lookup(sc scope, path []string) (any, error) {
+	var rest []string
+	var cuts [][]string
+	if len(path) >= 3 && path[0] == "steps" && path[2] == "output" {
+		rest, cuts = path[3:], sc.cut[path[1]]
+	}
 	missing := func() error {
-		truncated := len(path) >= 3 && path[0] == "steps" && path[2] == "output" && sc.truncated[path[1]]
+		truncated := false
+		for _, cut := range cuts {
+			if hasPrefix(rest, cut) {
+				truncated = true
+				break
+			}
+		}
 		return &unresolvedReference{path: strings.Join(path, "."), truncated: truncated}
 	}
 	var current any = sc.roots
@@ -184,7 +196,26 @@ func lookup(sc scope, path []string) (any, error) {
 			return nil, missing()
 		}
 	}
+	if sc.strict {
+		for _, cut := range cuts {
+			if len(cut) == 0 || hasPrefix(cut, rest) {
+				return nil, &unresolvedReference{path: strings.Join(path, "."), truncated: true}
+			}
+		}
+	}
 	return current, nil
+}
+
+func hasPrefix(path, prefix []string) bool {
+	if len(prefix) > len(path) {
+		return false
+	}
+	for i, part := range prefix {
+		if path[i] != part {
+			return false
+		}
+	}
+	return true
 }
 
 var pathSegmentPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)

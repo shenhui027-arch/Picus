@@ -40,6 +40,9 @@
       "kube": {
         "label": "Kubernetes"
       },
+      "terminal": {
+        "label": "Terminal"
+      },
       "topology": {
         "label": "Topology"
       },

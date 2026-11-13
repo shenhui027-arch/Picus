@@ -23,12 +23,19 @@ const statusTones: Record<RequestStatus, Tone> = {
   cancelled: 'neutral',
 };
 
-export function StatusBadge({ status }: { status: RequestStatus }) {
+/** A terminal request has no steps to run: the session itself is what happens, so its states read as the session's. */
+export const isTerminal = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'terminal.open';
+
+export function StatusBadge({ status, action }: { status: RequestStatus; action?: string }) {
   const { t } = useTranslation('actions');
-  return <Badge tone={statusTones[status]}>{t(`status.${status}`)}</Badge>;
+  const label = t(`status.${status}`);
+  return <Badge tone={statusTones[status]}>{action === 'terminal.open' ? t(`statusTerminal.${status}`, { defaultValue: label }) : label}</Badge>;
 }
 
 const riskTones: Record<Risk, Tone> = { low: 'neutral', medium: 'warn', high: 'bad' };
+
+/** The risk of a request as shown: a shell that can run anything is always high. */
+export const riskOf = (request: Pick<ActionRequest, 'action' | 'risk'>): Risk => (isTerminal(request) ? 'high' : request.risk);
 
 export function RiskBadge({ risk }: { risk: Risk }) {
   const { t } = useTranslation('actions');

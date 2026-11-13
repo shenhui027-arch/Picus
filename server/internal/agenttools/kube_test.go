@@ -124,3 +124,37 @@ func TestKubeLogsPassesPreviousAndKeepsTheTail(t *testing.T) {
 		t.Errorf("content = truncated %v, previous %v", out["truncated"], out["previous"])
 	}
 }
+
+// A list cut at the read limit makes the overview's counts lower bounds; the model must be told so.
+func TestKubeOverviewSaysWhenItIsPartial(t *testing.T) {
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		"GET /api/v1/kube/clusters/{id}/overview": ok(`{"version":"v1.33.1","pods":{"total":5000,"running":5000,"unhealthy":0},
+			"workloads":{},"unhealthy":[],"restarting":[],"warnings":[],"truncated":["pods"],"fetched_at":"2026-11-13T00:00:00Z"}`),
+	})
+	res, out := mustRun(t, f, "query_kube", `{"action":"overview"}`)
+	if got := asList(t, out["truncated"]); len(got) != 1 || got[0] != "pods" {
+		t.Errorf("truncated = %v", out["truncated"])
+	}
+	if note, _ := out["note"].(string); !strings.Contains(note, "下限") || !strings.HasSuffix(res.Summary, "部分结果") {
+		t.Errorf("note %q, summary %q", note, res.Summary)
+	}
+}
+
+// What could not be read is unknown: the lists built from it stay null and the model is told so.
+func TestKubeOverviewKeepsUnreadablePartsUnknown(t *testing.T) {
+	f := newFake(map[string]reply{
+		kubeClustersAPI: ok(oneCluster),
+		"GET /api/v1/kube/clusters/{id}/overview": ok(`{"version":"v1.33.1","nodes":{"total":3,"healthy":3},"pods":null,"workloads":{},
+			"unhealthy":null,"restarting":null,"warnings":[],"warning_count":0,
+			"missing":{"deployments":{"code":"forbidden","params":{"resource":"deployments"}},"pods":{"code":"forbidden","params":{"resource":"pods"}}},
+			"fetched_at":"2026-11-13T00:00:00Z"}`),
+	})
+	_, out := mustRun(t, f, "query_kube", `{"action":"overview"}`)
+	if out["unhealthy"] != nil || out["restarting"] != nil || out["pods"] != nil || len(asList(t, out["warnings"])) != 0 {
+		t.Errorf("content = %v", out)
+	}
+	if note, _ := out["note"].(string); !strings.Contains(note, "读不到") || asMap(t, out["missing"])["pods"] == nil {
+		t.Errorf("note %q, missing %v", note, out["missing"])
+	}
+}

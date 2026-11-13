@@ -66,7 +66,7 @@ export function AppShell({ user }: { user: User }) {
           {navGroups.map(group => (
             <div key={group.key ?? 'top'} className="flex flex-col gap-px">
               {group.key && <span className="px-2 pb-1 pt-3 text-[13px] font-semibold">{t(`nav.groups.${group.key}`)}</span>}
-              {group.items.map(item => <NavEntry key={item.path} item={item} />)}
+              {group.items.filter(item => !item.operatorOnly || user.role !== 'viewer').map(item => <NavEntry key={item.path} item={item} />)}
             </div>
           ))}
         </div>

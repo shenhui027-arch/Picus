@@ -4,8 +4,12 @@
 package telemetry
 
 import (
+	"encoding/base64"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"picus/internal/auth"
@@ -24,7 +28,6 @@ const (
 type Module struct {
 	source  func(name string) config.Component // where each store is; replaced by UseSources
 	log     *slog.Logger
-	client  *http.Client // Loki and Tempo; Prometheus has its own client
 	timeout time.Duration
 	maxBody int64 // largest upstream response accepted, in bytes
 	now     func() time.Time
@@ -35,7 +38,64 @@ type Module struct {
 func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.source = r.Source }
 
 func New(cfg config.Config, log *slog.Logger) *Module {
-	return &Module{source: cfg.Component, log: log, client: &http.Client{}, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
+	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}
+}
+
+// sourceTransport is the one way requests reach a data source: scoped credentials and scrubbed errors.
+type sourceTransport struct {
+	host   string // host[:port] of the configured address; nothing else gets the credentials
+	header string // Authorization value, may be empty
+	next   http.RoundTripper
+}
+
+func (t *sourceTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.header != "" && req.URL.Host == t.host {
+		req = req.Clone(req.Context())
+		req.Header.Set("Authorization", t.header)
+	}
+	resp, err := t.next.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode/100 != 2 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
+		resp.Body.Close()
+		text := redactAuth(string(body), t.header)
+		resp.Body = io.NopCloser(strings.NewReader(text))
+		resp.ContentLength = int64(len(text))
+	}
+	return resp, nil
+}
+
+func redactAuth(text, header string) string {
+	values := []string{header}
+	if scheme, credential, ok := strings.Cut(header, " "); ok {
+		credential = strings.TrimSpace(credential)
+		values = append(values, credential)
+		if strings.EqualFold(scheme, "Basic") {
+			if decoded, err := base64.StdEncoding.DecodeString(credential); err == nil {
+				plain := string(decoded)
+				values = append(values, plain)
+				if _, password, ok := strings.Cut(plain, ":"); ok {
+					values = append(values, password)
+				}
+			}
+		}
+	}
+	for _, value := range values {
+		if len(value) >= 6 {
+			text = strings.ReplaceAll(text, value, "***")
+		}
+	}
+	return text
+}
+
+func (m *Module) httpClient(store config.Component, next http.RoundTripper) *http.Client {
+	host := ""
+	if base, err := url.Parse(store.URL); err == nil {
+		host = base.Host
+	}
+	return &http.Client{Transport: &sourceTransport{host: host, header: store.AuthHeader, next: next}, CheckRedirect: httpapi.NoRedirect}
 }
 
 func (m *Module) Register(r *httpapi.Router) {

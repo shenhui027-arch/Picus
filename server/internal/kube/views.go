@@ -24,7 +24,7 @@ import "time"
 //	edge_not_configured                  the Edge was started without --kube-api
 //	edge_busy                            the Edge is working on its maximum of requests
 //	edge_missing                         the device no longer exists
-//	too_large                            one answer was larger than the tunnel carries
+//	too_large                            one answer exceeded the response body limit
 //	failed             detail            anything else
 type Reason struct {
 	Code   string         `json:"code"`
@@ -344,6 +344,9 @@ type Overview struct {
 	Workloads   map[string]*Tally `json:"workloads"` // by kind; a kind that could not be listed is absent
 	CPUCores    *float64          `json:"cpu_cores"` // capacity of all nodes
 	MemoryBytes *int64            `json:"memory_bytes"`
+	// Unhealthy, Restarting and Warnings are nil, not empty, when what they are built from could not
+	// be listed (every workload kind, pods, events): unknown is not the same as none.
+	//
 	// Unhealthy lists the workloads that are down, degraded or failed, worst first, at most 10.
 	Unhealthy []Workload `json:"unhealthy"`
 	// Restarting lists the pods with the most restarts (restarts > 0) or in an error state, at most 10.
@@ -352,7 +355,11 @@ type Overview struct {
 	Warnings     []Event           `json:"warnings"`
 	WarningCount *int              `json:"warning_count"`
 	Missing      map[string]Reason `json:"missing,omitempty"` // resource -> why it could not be listed
-	FetchedAt    time.Time         `json:"fetched_at"`
+	// Truncated names the resources whose list was cut at maxObjects (sorted). Every count taken
+	// from such a resource is a lower bound, and the health tallies and the Unhealthy, Restarting
+	// and Warnings lists built from it are partial.
+	Truncated []string  `json:"truncated,omitempty"`
+	FetchedAt time.Time `json:"fetched_at"`
 }
 
 type PodTally struct {

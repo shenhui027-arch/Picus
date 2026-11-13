@@ -1,6 +1,6 @@
 import {
   Activity, BellRing, BookOpen, Boxes, CalendarCheck, FileSearch, GitBranch, Home, LineChart, ListTree, Network, Plug,
-  ScrollText, Settings, ShieldCheck, ShipWheel, Sparkles, Wrench, type LucideIcon,
+  ScrollText, Settings, ShieldCheck, ShipWheel, Sparkles, SquareTerminal, Wrench, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -10,6 +10,8 @@ export interface NavItem {
   icon: LucideIcon;
   /** The milestone that builds this page; absent once the page exists. */
   milestone?: string;
+  /** Hidden from read-only accounts, who cannot do anything there. */
+  operatorOnly?: boolean;
 }
 
 export interface NavGroup {
@@ -36,6 +38,7 @@ export const navGroups: NavGroup[] = [
     items: [
       { path: '/devices', key: 'devices', icon: Boxes },
       { path: '/kube', key: 'kube', icon: ShipWheel },
+      { path: '/terminal', key: 'terminal', icon: SquareTerminal, operatorOnly: true },
       { path: '/topology', key: 'topology', icon: Network, milestone: 'M4' },
     ],
   },

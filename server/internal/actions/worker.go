@@ -136,7 +136,8 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, bool, error) {
 			}
 			var busy bool
 			if err := tx.QueryRow(ctx,
-				`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running')`, req.DeviceID).Scan(&busy); err != nil {
+				// An open terminal is 'running' for as long as its session lasts; it does not hold the device.
+				`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running' AND action <> $2)`, req.DeviceID, ActionTerminal).Scan(&busy); err != nil {
 				return fmt.Errorf("check device is free: %w", err)
 			}
 			if busy {

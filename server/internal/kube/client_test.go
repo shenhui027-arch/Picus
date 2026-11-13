@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -10,7 +11,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"picus/internal/edgeproto"
 )
 
 type countingTransport struct{ calls int }
@@ -80,6 +84,37 @@ func TestDirectClientDoesNotFollowRedirects(t *testing.T) {
 	}
 	if got := reasonOf(err, resPods); got.Code != "not_kubernetes" {
 		t.Fatalf("reason %+v", got)
+	}
+}
+
+// A direct cluster's answer is cut off at the same size the Edge tunnel carries, whatever it is for.
+func TestDirectAnswerOverTheBodyLimitIsTooLarge(t *testing.T) {
+	chunk := bytes.Repeat([]byte("x"), 1<<20)
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"kind":"PodList","apiVersion":"v1","items":[],"padding":"`))
+		for i := 0; i <= edgeproto.KubeMaxBody>>20; i++ {
+			if _, err := w.Write(chunk); err != nil {
+				return // the client hung up at the limit
+			}
+		}
+		_, _ = w.Write([]byte(`"}`))
+	}))
+	defer api.Close()
+
+	c, err := (&Module{}).build(row{Mode: "direct", APIURL: api.URL}, credentials{Token: "test-token"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := c.set.CoreV1().Pods("").List(ctx, metav1.ListOptions{Limit: 1}); reasonOf(err, resPods).Code != "too_large" {
+		t.Errorf("list: %v", err)
+	}
+	if _, err := c.set.CoreV1().Pods("ns").GetLogs("p", &corev1.PodLogOptions{}).Do(ctx).Raw(); reasonOf(err, resPods).Code != "too_large" {
+		t.Errorf("logs: %v", err)
+	}
+	if _, err := c.set.Discovery().ServerVersion(); reasonOf(err, "").Code != "too_large" {
+		t.Errorf("version: %v", err)
 	}
 }
 

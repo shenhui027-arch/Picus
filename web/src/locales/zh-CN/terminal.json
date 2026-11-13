@@ -1,0 +1,179 @@
+{
+  "title": "远程终端",
+  "retry": "重试",
+  "filter": {
+    "label": "状态",
+    "all": "全部",
+    "active": "进行中",
+    "ended": "已结束"
+  },
+  "status": {
+    "active": "进行中"
+  },
+  "list": {
+    "failed": "会话列表没有加载出来",
+    "device": "设备",
+    "requester": "申请人",
+    "approver": "审批人",
+    "loginUser": "登录用户",
+    "startedAt": "开始时间",
+    "length": "时长",
+    "status": "状态",
+    "actions": "操作",
+    "replay": "回放",
+    "terminate": "强制结束"
+  },
+  "empty": {
+    "all": "还没有终端会话",
+    "active": "没有进行中的会话",
+    "ended": "没有已结束的会话",
+    "devices": "去设备页申请终端",
+    "mine": "没有与你相关的终端会话"
+  },
+  "terminate": {
+    "title": "强制结束 {{device}} 上的会话？",
+    "text": "{{user}} 的终端会立即断开，正在运行的命令随之终止，无法恢复。",
+    "confirm": "强制结束",
+    "done": "会话已结束"
+  },
+  "end": {
+    "exit": "已退出",
+    "client_closed": "已断开",
+    "idle_timeout": "空闲超时",
+    "max_duration": "到达时长上限",
+    "user_revoked": "权限被收回",
+    "terminated": "被强制结束",
+    "edge_disconnected": "设备连接中断",
+    "edge_refused": "设备拒绝",
+    "edge_closed": "设备关闭会话",
+    "recording_limit": "录制超出上限",
+    "recording_failed": "录制失败",
+    "server_stopped": "平台停止服务",
+    "device_offline": "设备离线",
+    "not_enabled_on_device": "机器未开放终端",
+    "terminal_not_requester": "不是申请人",
+    "terminal_not_approved": "申请未获批准",
+    "expired": "申请已过期",
+    "not_found": "找不到申请",
+    "connection_lost": "连接中断",
+    "internal": "内部错误",
+    "scope_changed": "设备设置已变",
+    "too_many_sessions": "会话数已满",
+    "spawn_failed": "shell 没能启动"
+  },
+  "endText": {
+    "exit": "shell 已退出，会话结束。",
+    "client_closed": "你已断开连接，会话结束。",
+    "idle_timeout": "长时间没有输入，会话已自动结束。",
+    "max_duration": "到达申请的时长上限，会话已结束。",
+    "user_revoked": "申请人的账号被停用或权限被收回，会话已结束。",
+    "terminated": "管理员强制结束了这个会话。",
+    "edge_disconnected": "设备的 Edge 断开了连接，会话已结束。",
+    "edge_refused": "设备拒绝打开终端。",
+    "edge_closed": "设备关闭了会话。",
+    "recording_limit": "录制达到大小上限，会话已结束。",
+    "recording_failed": "录制写入失败，会话已结束。",
+    "server_stopped": "平台停止服务，会话已结束。",
+    "device_offline": "设备离线，没有消耗这次审批。",
+    "not_enabled_on_device": "这台机器未开放终端，没有消耗这次审批。",
+    "terminal_not_requester": "只有申请人本人能打开这个终端。",
+    "terminal_not_approved": "这个申请没有获批，或已经打开过。",
+    "expired": "这个申请已过期，需要重新申请。",
+    "not_found": "没有找到这个申请。",
+    "connection_lost": "与服务器的连接中断，会话已结束。",
+    "internal": "平台内部出错，会话已结束。",
+    "scope_changed": "这台机器的终端设置在申请之后变了，没有打开，也没有消耗这次审批。",
+    "too_many_sessions": "这台机器上的终端会话已达上限，没有消耗这次审批。",
+    "spawn_failed": "shell 没能启动，没有消耗这次审批。"
+  },
+  "detail": {
+    "exit": "退出码 {{code}}",
+    "terminatedBy": "由 {{name}} 结束"
+  },
+  "refused": {
+    "terminal_disabled": "这台机器没有开放终端",
+    "too_many_sessions": "这台机器上的终端会话已达上限",
+    "unsupported_platform": "这台机器的系统不支持终端",
+    "spawn_failed": "shell 没能启动",
+    "invalid_request": "Edge 认为请求不完整",
+    "no_answer": "设备没有应答"
+  },
+  "request": {
+    "open": "申请终端",
+    "notEnabled": "这台机器未开放终端",
+    "title": "申请 {{name}} 的终端",
+    "reason": "理由",
+    "required": "必填",
+    "duration": "时长",
+    "minutes": "{{count}} 分钟",
+    "cancel": "取消",
+    "submit": "提交申请",
+    "done": "已提交终端申请",
+    "doneText": "申请已提交，另一位运维批准后即可打开终端。",
+    "close": "关闭",
+    "toApprovals": "前往审批",
+    "note": "需另一位运维批准，全程录制。"
+  },
+  "open": {
+    "title": "远程终端",
+    "loading": "正在载入",
+    "toApprovals": "返回审批",
+    "notTerminal": "这不是一个终端申请",
+    "unavailable": {
+      "pending": "这个申请还在等待审批",
+      "running": "这个申请的终端已经打开过",
+      "succeeded": "这个申请的终端已经用过，需要重新申请",
+      "failed": "这个申请的终端已经用过，需要重新申请",
+      "rejected": "这个申请被拒绝了",
+      "expired": "这个申请已过期，需要重新申请",
+      "cancelled": "这个申请已撤回",
+      "other": "这个申请现在不能打开终端"
+    },
+    "consequence": "连接会用掉这次审批，断开后不能重连；全程录制。",
+    "device": "设备",
+    "duration": "时长",
+    "minutes": "{{count}} 分钟",
+    "deadline": "须在",
+    "left": "还剩 {{time}}",
+    "connect": "连接"
+  },
+  "bar": {
+    "back": "返回会话列表",
+    "pending": "未连接",
+    "loginAs": "以 {{user}} 登录",
+    "remaining": "会话剩余时间",
+    "left": "剩余 {{time}}",
+    "disconnect": "断开",
+    "confirmTitle": "断开终端？",
+    "confirmText": "断开即结束会话，运行中的命令会被终止，也不能重新连接；需要再次申请。",
+    "idle": "空闲 {{time}}",
+    "idleHint": "只有键盘输入算活动，输出不算；空闲到时会话自动结束"
+  },
+  "ended": {
+    "label": "会话已结束",
+    "back": "返回列表",
+    "replay": "查看回放"
+  },
+  "replay": {
+    "title": "会话回放",
+    "back": "返回会话列表",
+    "loading": "正在载入录制",
+    "play": "播放",
+    "pause": "暂停",
+    "again": "重新播放",
+    "position": "播放位置",
+    "speed": "倍速",
+    "meta": {
+      "requester": "申请人",
+      "approver": "审批人",
+      "loginUser": "登录用户",
+      "startedAt": "开始",
+      "length": "时长",
+      "endedBy": "结束"
+    }
+  },
+  "who": {
+    "loginAs": "以 {{user}} 登录",
+    "privileged": "以 root 或等同 root 的身份登录，拥有这台机器的完整控制权"
+  }
+}

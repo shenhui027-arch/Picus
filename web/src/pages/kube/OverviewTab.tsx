@@ -47,6 +47,9 @@ function useMissing(data: Overview) {
   };
 }
 
+/** Whether any of the resources was cut at the read limit: its counts are lower bounds and its lists partial. */
+const cutOf = (data: Overview, ...resources: string[]) => resources.some(resource => data.truncated?.includes(resource));
+
 function Missing({ text }: { text: string }) {
   return <p className="flex items-start gap-1.5 text-xs leading-5 text-muted"><Dot tone="warn" className="mt-1.5" />{text}</p>;
 }
@@ -75,40 +78,44 @@ function Stats({ data }: { data: Overview }) {
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   const { nodes, pods } = data;
+  const nodesCut = cutOf(data, 'nodes');
+  const podsCut = cutOf(data, 'pods');
+  const partial = <span className="inline-flex items-center gap-1.5 text-warn"><Dot tone="warn" />{t('overview.partial')}</span>;
   return (
     <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
       <Card
         label={t('overview.nodes')}
         sub={nodes && (nodes.healthy < nodes.total
           ? <span className="inline-flex items-center gap-1.5 text-bad"><Dot tone="bad" />{t('overview.nodesNotReady', { count: nodes.total - nodes.healthy })}</span>
-          : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.allReady')}</span>)}
+          : nodesCut ? partial : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.allReady')}</span>)}
       >
-        {nodes ? <Figure value={`${formatNumber(nodes.healthy)}/${formatNumber(nodes.total)}`} /> : <Missing text={missing('nodes')} />}
+        {nodes ? <Figure value={`${formatNumber(nodes.healthy)}/${formatNumber(nodes.total)}${nodesCut ? '+' : ''}`} /> : <Missing text={missing('nodes')} />}
       </Card>
       <Card label={t('overview.namespaces')}>
-        {data.namespaces !== null ? <Figure value={formatNumber(data.namespaces)} /> : <Missing text={missing('namespaces')} />}
+        {data.namespaces !== null ? <Figure value={`${formatNumber(data.namespaces)}${cutOf(data, 'namespaces') ? '+' : ''}`} /> : <Missing text={missing('namespaces')} />}
       </Card>
       <Card
         label={t('overview.pods')}
         sub={pods && (pods.unhealthy > 0
           ? <span className="inline-flex items-center gap-1.5 text-warn"><Dot tone="warn" />{t('overview.podsUnhealthy', { count: pods.unhealthy })}</span>
-          : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.podsFine')}</span>)}
+          : podsCut ? partial : <span className="inline-flex items-center gap-1.5"><Dot tone="ok" />{t('overview.podsFine')}</span>)}
       >
-        {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
+        {pods ? <Figure value={`${formatNumber(pods.running)}/${formatNumber(pods.total)}${podsCut ? '+' : ''}`} unit={t('overview.running')} /> : <Missing text={missing('pods')} />}
       </Card>
       <Card
         label={t('overview.capacity')}
-        sub={data.memory_bytes !== null && t('overview.memory', { value: formatBytes(data.memory_bytes) })}
+        sub={data.memory_bytes !== null && t('overview.memory', { value: `${formatBytes(data.memory_bytes)}${nodesCut ? '+' : ''}` })}
       >
         {data.cpu_cores !== null
-          ? <Figure value={formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })} unit={t('overview.cores')} />
+          ? <Figure value={`${formatNumber(data.cpu_cores, { maximumFractionDigits: 1 })}${nodesCut ? '+' : ''}`} unit={t('overview.cores')} />
           : <Missing text={missing('nodes')} />}
       </Card>
     </div>
   );
 }
 
-function Panel({ title, count, action, children }: { title: string; count?: number | null; action?: ReactNode; children: ReactNode }) {
+function Panel({ title, count, action, partial, children }: { title: string; count?: number | null; action?: ReactNode; partial?: boolean; children: ReactNode }) {
+  const { t } = useTranslation('kube');
   return (
     <section className="flex min-w-0 flex-col rounded-[10px] border border-line bg-panel">
       <div className="flex items-center gap-2 border-b border-panel-2 px-4 py-2.5">
@@ -117,6 +124,7 @@ function Panel({ title, count, action, children }: { title: string; count?: numb
         {action && <div className="ml-auto">{action}</div>}
       </div>
       {children}
+      {partial && <div className="border-t border-panel-2 px-4 py-2"><Missing text={t('overview.partialList')} /></div>}
     </section>
   );
 }
@@ -125,7 +133,7 @@ function WorkloadHealth({ cluster, data }: { cluster: number; data: Overview }) 
   const { t } = useTranslation('kube');
   const missing = useMissing(data);
   return (
-    <Panel title={t('overview.workloadHealth')}>
+    <Panel title={t('overview.workloadHealth')} partial={cutOf(data, ...Object.values(kindResource))}>
       <ul className="flex flex-col py-1">
         {workloadKinds.map(kind => {
           const tally = data.workloads?.[kind];
@@ -144,7 +152,7 @@ function WorkloadHealth({ cluster, data }: { cluster: number; data: Overview }) 
                         style={{ transform: `scaleX(${tally.total > 0 ? tally.healthy / tally.total : 0})` }}
                       />
                     </span>
-                    <span className="w-16 text-right"><Ratio ready={tally.healthy} total={tally.total} /></span>
+                    <span className="w-16 text-right"><Ratio ready={tally.healthy} total={tally.total} />{cutOf(data, kindResource[kind]) && <span className="text-warn">+</span>}</span>
                   </>
                 ) : (
                   <span className="flex-1"><Missing text={missing(kindResource[kind])} /></span>
@@ -182,10 +190,11 @@ function UnhealthyWorkloads({ data }: { data: Overview }) {
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.unhealthy;
+  const partial = cutOf(data, ...Object.values(kindResource));
   return (
-    <Panel title={t('overview.unhealthy')} count={list?.length}>
+    <Panel title={t('overview.unhealthy')} count={list?.length} partial={partial}>
       {list === null ? <div className="px-4 py-4"><Missing text={missing(...Object.values(kindResource))} /></div>
-        : list.length === 0 ? <Quiet>{t('overview.noUnhealthy')}</Quiet>
+        : list.length === 0 ? !partial && <Quiet>{t('overview.noUnhealthy')}</Quiet>
         : (
           <Rows>
             {list.map(item => (
@@ -207,10 +216,11 @@ function RestartingPods({ data }: { data: Overview }) {
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.restarting;
+  const partial = cutOf(data, 'pods');
   return (
-    <Panel title={t('overview.restarting')} count={list?.length}>
+    <Panel title={t('overview.restarting')} count={list?.length} partial={partial}>
       {list === null ? <div className="px-4 py-4"><Missing text={missing('pods')} /></div>
-        : list.length === 0 ? <Quiet>{t('overview.noRestarting')}</Quiet>
+        : list.length === 0 ? !partial && <Quiet>{t('overview.noRestarting')}</Quiet>
         : (
           <Rows>
             {list.map(pod => (
@@ -232,14 +242,16 @@ function Warnings({ cluster, data }: { cluster: number; data: Overview }) {
   const missing = useMissing(data);
   const drawer = useDrawer();
   const list = data.warnings;
+  const partial = cutOf(data, 'events');
   return (
     <Panel
+      partial={partial}
       title={t('overview.warnings')}
       count={data.warning_count}
       action={<Link to={`/kube/${cluster}/events?type=Warning`} className="motion-fast text-xs text-accent-fg transition-colors hover:text-accent-text">{t('overview.allEvents')}</Link>}
     >
       {list === null ? <div className="px-4 py-4"><Missing text={missing('events')} /></div>
-        : list.length === 0 ? <Quiet>{t('overview.noWarnings')}</Quiet>
+        : list.length === 0 ? !partial && <Quiet>{t('overview.noWarnings')}</Quiet>
         : (
           <Rows>
             {list.map((event, index) => {

@@ -68,6 +68,13 @@
         "impact": "只读取系统信息和进程列表（不采集命令行参数），不改动任何东西",
         "undo": "无需撤销"
       }
+    },
+    "terminal": {
+      "open": {
+        "name": "远程终端",
+        "impact": "登录后可执行任意命令，全程录制",
+        "undo": "已执行的命令无法撤销；会话与录制可在「远程终端」页查看"
+      }
     }
   },
   "params": {
@@ -89,7 +96,10 @@
       "short": "{{value}} 天前"
     },
     "invalid": "这个值不合法",
-    "allowed": "这台机器允许："
+    "allowed": "这台机器允许：",
+    "minutes": {
+      "short": "{{value}} 分钟"
+    }
   },
   "propose": {
     "open": "发起动作",
@@ -131,7 +141,8 @@
       "title": "审批"
     },
     "run": {
-      "title": "执行"
+      "title": "执行",
+      "terminalTitle": "会话"
     },
     "result": {
       "title": "结果"
@@ -157,7 +168,16 @@
     "sent": "已发给设备",
     "unknownResult": "结果未知",
     "cancelledRun": "工作流运行已取消，随之撤回",
-    "cancelledDeleted": "工作流已删除，随之撤回"
+    "cancelledDeleted": "工作流已删除，随之撤回",
+    "terminal": {
+      "queued": "等待申请人打开",
+      "running": "会话进行中",
+      "notOpened": "没有打开",
+      "ran": "会话已结束",
+      "skipped": "未打开",
+      "afterApproval": "批准后由申请人打开",
+      "ended": "已结束"
+    }
   },
   "failure": {
     "device_offline": "设备离线，请求没有发出，什么都没有执行。",
@@ -174,7 +194,8 @@
     "title": "执行输出",
     "truncated": "已截断",
     "truncatedMark": "… 输出过长，后面的部分没有保留",
-    "hidden": "只读账号不能查看执行输出"
+    "hidden": "只读账号不能查看执行输出",
+    "terminalTitle": "会话"
   },
   "approve": {
     "title": "批准并执行「{{name}}」？",
@@ -182,7 +203,11 @@
     "note": "备注（可选）",
     "cancel": "取消",
     "confirm": "批准并执行",
-    "done": "已批准「{{name}}」，开始执行"
+    "done": "已批准「{{name}}」，开始执行",
+    "terminalTitle": "批准这次远程终端？",
+    "terminalConsequence": "批准后 {{requester}} 可在 10 分钟内打开 {{device}} 的终端并执行任意命令，全程录制。",
+    "terminalConfirm": "批准",
+    "terminalDone": "已批准，等待申请人打开"
   },
   "reject": {
     "title": "拒绝「{{name}}」",
@@ -210,7 +235,15 @@
       "expired": "已过期",
       "cancelled": "已撤回",
       "unknown": "结果未知"
-    }
+    },
+    "openTerminal": "打开终端",
+    "afterTerminal": {
+      "approved": "已批准，等待申请人打开",
+      "running": "会话进行中",
+      "succeeded": "会话已结束",
+      "failed": "没能打开"
+    },
+    "approveTerminal": "批准"
   },
   "drawer": {
     "requestedBy": "{{name}} 申请",
@@ -237,7 +270,13 @@
     "fromWorkflowRunPlain": "来自工作流运行 #{{id}}",
     "workflowVersion": "定义 v{{version}}",
     "workflowAuthor": "定义作者 {{name}}",
-    "workflowReason": "理由文字由工作流的定义生成，不是某个人当场写的"
+    "workflowReason": "理由文字由工作流的定义生成，不是某个人当场写的",
+    "terminalTitle": "远程终端 · {{minutes}} 分钟",
+    "duration": "时长",
+    "minutes": "{{count}} 分钟",
+    "openBy": "须在此时之前打开终端，否则作废：",
+    "openLeft": "还剩 {{time}}",
+    "device": "设备"
   },
   "errors": {
     "unknown_action": "没有这个动作",
@@ -278,6 +317,15 @@
     "private_tmp": "Edge 运行在独立的临时目录里，看不到真正的 /tmp，没有执行",
     "unsupported_platform": "这台机器的系统不支持这个动作",
     "busy": "这台机器上正有别的动作在执行",
-    "invalid_request": "Edge 认为请求不完整"
+    "invalid_request": "Edge 认为请求不完整",
+    "terminal_disabled": "这台机器没有开放终端",
+    "too_many_sessions": "这台机器上的终端会话已达上限",
+    "spawn_failed": "shell 没能启动"
+  },
+  "statusTerminal": {
+    "approved": "待打开",
+    "running": "会话进行中",
+    "succeeded": "已结束",
+    "failed": "没能打开"
   }
 }

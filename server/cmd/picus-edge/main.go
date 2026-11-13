@@ -61,11 +61,16 @@ func run(args []string) int {
 	kubeAPI := fs.String("kube-api", os.Getenv("PICUS_EDGE_KUBE_API"), "代平台只读访问的 Kubernetes API 地址，如 https://10.0.0.1:6443（http:// 只限可信内网）；Edge 只把固定清单里的只读 GET 请求转发到这一个地址，转发前删掉 Pod 和工作负载里的环境变量；默认空，不转发（环境变量 PICUS_EDGE_KUBE_API）")
 	kubeToken := fs.String("kube-token-file", envOr("PICUS_EDGE_KUBE_TOKEN_FILE", edge.DefaultKubeTokenFile), "访问 Kubernetes API 用的令牌文件，每次请求时读取，令牌只留在本机、不发给平台；对应账号建议只授予控制台「只读 RBAC 清单」里的权限；文件不存在则不带令牌（环境变量 PICUS_EDGE_KUBE_TOKEN_FILE）")
 	kubeCA := fs.String("kube-ca-file", envOr("PICUS_EDGE_KUBE_CA_FILE", edge.DefaultKubeCAFile), "校验 Kubernetes API 证书的 CA 文件（PEM），只在本机使用；文件不存在则用系统根证书，证书校验从不关闭（环境变量 PICUS_EDGE_KUBE_CA_FILE）")
+	allowTerminal := fs.Bool("allow-terminal", os.Getenv("PICUS_EDGE_ALLOW_TERMINAL") == "true", "允许平台上经人审批的交互终端：以 --terminal-user 指定的系统用户在这台机器上起 shell，可执行任意命令。审批由平台执行，Edge 无法核实：平台服务器一旦被攻破，就能在这台机器上以该用户开 shell。开启后 Edge 进程本身持有 CAP_SETUID、CAP_SETGID、CAP_KILL（起 shell 前交出，shell 不持有）。默认不允许（环境变量 PICUS_EDGE_ALLOW_TERMINAL=true）")
+	terminalUser := fs.String("terminal-user", os.Getenv("PICUS_EDGE_TERMINAL_USER"), "终端里的 shell 以哪个系统用户运行，需要 --allow-terminal（环境变量 PICUS_EDGE_TERMINAL_USER）")
+	terminalShell := fs.String("terminal-shell", os.Getenv("PICUS_EDGE_TERMINAL_SHELL"), "终端用的 shell，必须列在 /etc/shells 里；默认取该用户在 /etc/passwd 里的登录 shell（环境变量 PICUS_EDGE_TERMINAL_SHELL）")
+	terminalRoot := fs.Bool("terminal-allow-root", os.Getenv("PICUS_EDGE_TERMINAL_ALLOW_ROOT") == "true", "允许 --terminal-user 是 root（uid 0）或等同 root 的组的成员（gid 0、docker、lxd、incus-admin、disk、sudo、wheel、libvirt）；默认拒绝（环境变量 PICUS_EDGE_TERMINAL_ALLOW_ROOT=true）")
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	var scope actioncatalog.Scope
 	var kube *edge.KubeProxy
+	var terminal edge.TerminalConfig
 	if cmd == "run" {
 		var err error
 		scope, err = actioncatalog.ParseScope(*allowActions, *units, *dirs, *certs)
@@ -76,6 +81,15 @@ func run(args []string) int {
 		if kube, err = edge.NewKubeProxy(*kubeAPI, *kubeToken, *kubeCA); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			return exitUsage
+		}
+		if terminal, err = edge.ResolveTerminal(*allowTerminal, *terminalUser, *terminalShell, *terminalRoot); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return exitUsage
+		}
+		// Before anything is started: no child of the Edge may inherit its capabilities.
+		if err := edge.ClearInheritableCaps(); err != nil {
+			fmt.Fprintln(os.Stderr, "清除可继承的能力失败：", err)
+			return exitFailure
 		}
 	}
 
@@ -138,8 +152,9 @@ func run(args []string) int {
 		return exitUsage
 	}
 
-	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube}
-	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL)
+	agent := &edge.Agent{Server: cred.Server, Insecure: cred.Insecure, Credential: cred.Credential, Version: version, Log: log, Scope: scope, Kube: kube, Terminal: terminal}
+	log.Info("picus-edge starting", "version", version, "server", cred.Server, "device_id", cred.DeviceID, "scope", scope, "kube_api", kube.APIURL,
+		"terminal", terminal.Enabled, "terminal_user", terminal.User, "terminal_shell", terminal.Shell, "terminal_privileged", terminal.Privileged())
 	switch err := agent.Run(ctx); {
 	case errors.Is(err, edge.ErrRevoked):
 		log.Error(err.Error())

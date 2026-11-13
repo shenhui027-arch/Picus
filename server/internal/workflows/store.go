@@ -136,7 +136,7 @@ func getRun(ctx context.Context, db querier, workflowID, runID int64) (Run, erro
 
 // runSteps returns the steps of a run in definition order (seq).
 func runSteps(ctx context.Context, db querier, runID int64) ([]RunStep, error) {
-	rows, err := db.Query(ctx, `SELECT step_id, type, name, status, input, output, output_truncated,
+	rows, err := db.Query(ctx, `SELECT step_id, type, name, status, input, output, output_cut,
 		reason_code, reason_params, started_at, finished_at, wait, deadline_at FROM workflow_run_steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list workflow run steps: %w", err)
@@ -144,11 +144,12 @@ func runSteps(ctx context.Context, db querier, runID int64) ([]RunStep, error) {
 	items, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (RunStep, error) {
 		var s RunStep
 		var wait []byte
-		err := row.Scan(&s.StepID, &s.Type, &s.Name, &s.Status, &s.Input, &s.Output, &s.OutputTruncated,
+		err := row.Scan(&s.StepID, &s.Type, &s.Name, &s.Status, &s.Input, &s.Output, &s.cut,
 			&s.ReasonCode, &s.ReasonParams, &s.StartedAt, &s.FinishedAt, &wait, &s.deadline)
 		if err != nil {
 			return s, err
 		}
+		s.OutputTruncated = len(s.cut) > 0
 		if s.ReasonParams == nil {
 			s.ReasonParams = map[string]any{}
 		}
@@ -187,14 +188,15 @@ func claimRun(ctx context.Context, db querier, runID int64) (ok bool, err error)
 	return ok && err == nil, err
 }
 
-// saveStep writes what became of a step: status, output (and whether it was cut), reason, wait and
+// saveStep writes what became of a step: status, output and cut paths, reason, wait and
 // deadline; started_at is set when it leaves pending and finished_at when the status is final.
 // input is written only when not nil, through the same size cap as output.
 func saveStep(ctx context.Context, db querier, runID int64, stepID string, o outcome, input any, deadlineSeconds int) error {
-	output, truncated, err := encodeOutput(o.output)
+	output, cut, err := encodeOutput(o.output)
 	if err != nil {
 		return fmt.Errorf("encode workflow output: %w", err)
 	}
+	cut = mergeCutPaths(cut, o.cut)
 	var rawInput, rawWait []byte
 	if input != nil {
 		if rawInput, _, err = encodeOutput(input); err != nil {
@@ -216,12 +218,12 @@ func saveStep(ctx context.Context, db querier, runID int64, stepID string, o out
 		}
 		tag, err := tx.Exec(ctx, `UPDATE workflow_run_steps s SET status = $3,
 			input = CASE WHEN $4::jsonb IS NULL THEN input ELSE $4 END,
-			output = $5, output_truncated = $6, reason_code = $7, reason_params = $8, wait = $9,
+			output = $5, output_cut = $6, reason_code = $7, reason_params = $8, wait = $9,
 			deadline_at = CASE WHEN $10::int > 0 THEN COALESCE(deadline_at, now() + make_interval(secs => $10)) ELSE deadline_at END,
 			started_at = CASE WHEN $3 = 'pending' THEN started_at ELSE COALESCE(started_at, now()) END,
 			finished_at = CASE WHEN $11 THEN COALESCE(finished_at, now()) END
 			WHERE run_id = $1 AND step_id = $2 AND s.status IN ('pending', 'running', 'waiting_approval')`,
-			runID, stepID, o.status, rawInput, output, truncated || o.truncated, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status))
+			runID, stepID, o.status, rawInput, output, cut, o.reasonCode, params, rawWait, deadlineSeconds, stepEnded(o.status))
 		if err != nil {
 			return fmt.Errorf("save workflow step: %w", err)
 		}

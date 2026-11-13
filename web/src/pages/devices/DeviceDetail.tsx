@@ -2,6 +2,8 @@ import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
 import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast } from '../../ui';
+import { useCanOperate } from '../actions/parts';
+import { RequestTerminal } from '../terminal/RequestDialog';
 import { useRemoveDevice, type Device } from './api';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics, DeviceStatus } from './status';
@@ -80,6 +82,7 @@ function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved: () => 
 export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { device: Device; now: string; timezone: string | undefined; isAdmin: boolean; onRemoved: () => void }) {
   const { t } = useTranslation('devices');
   const { facts } = device;
+  const canOperate = useCanOperate();
   const metrics = currentMetrics(device);
   const at = (iso: string) => formatAt(iso, timezone);
   const missing = t('values.missing');
@@ -105,6 +108,8 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
         </div>
         <DeviceStatus device={device} />
       </div>
+
+      {canOperate && <div><RequestTerminal device={device} /></div>}
 
       <Section title={t('detail.usage')}>
         {metrics ? (

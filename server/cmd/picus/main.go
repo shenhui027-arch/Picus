@@ -36,6 +36,7 @@ import (
 	"picus/internal/skills"
 	"picus/internal/store"
 	"picus/internal/telemetry"
+	"picus/internal/terminal"
 	"picus/internal/topology"
 	"picus/internal/web"
 	"picus/internal/workflows"
@@ -104,6 +105,10 @@ func run(log *slog.Logger) error {
 	topologyModule.UseKube(kubeModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
+	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
+	terminalModule := terminal.New(pool, queue, actionsModule, devicesModule, authService, terminal.Options{
+		IdleTimeout: cfg.TerminalIdleTimeout, RecordingMaxBytes: int64(cfg.TerminalRecordingMaxMB) << 20,
+		RecordingRetention: time.Duration(cfg.TerminalRecordingRetentionDays) * 24 * time.Hour}, log)
 
 	// The agent reads through the modules' own GET routes, in process, so its tools share their
 	// validation, limits and error messages. get_topology calls the topology module
@@ -167,6 +172,9 @@ func run(log *slog.Logger) error {
 	if err := assistantModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
+	if err := terminalModule.MarkInterrupted(ctx); err != nil {
+		return err
+	}
 
 	// Not ctx: a signal must not cancel jobs in flight. queue.Stop below lets them finish first.
 	if err := queue.Start(context.WithoutCancel(ctx)); err != nil {
@@ -211,6 +219,7 @@ func run(log *slog.Logger) error {
 		workflowsModule,
 		kubeModule,
 		imbotModule,
+		terminalModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

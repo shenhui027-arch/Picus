@@ -53,7 +53,8 @@ type session struct {
 
 	mu      sync.Mutex
 	pending map[string]chan edgeproto.Response
-	ended   bool // set by failPending; no request may be registered afterwards
+	streams map[string]*termStream // open terminals, by stream id
+	ended   bool                   // set by failPending; no request or stream may be registered afterwards
 }
 
 func newHub(s *store, log *slog.Logger) *hub {
@@ -213,6 +214,11 @@ func (h *hub) handle(ctx context.Context, sess *session, data []byte) error {
 		}
 		sess.deliver(envelope.ID, response)
 		return h.store.touch(ctx, sess.deviceID)
+	case edgeproto.TypeTermOpened, edgeproto.TypeTermData, edgeproto.TypeTermClose:
+		// No database write: terminal output can be many frames a second, and the heartbeat
+		// already keeps the device marked alive.
+		sess.handleTerm(envelope)
+		return nil
 	default:
 		// An Edge newer than this server may send types it does not know yet; they still prove it is alive.
 		return h.store.touch(ctx, sess.deviceID)
@@ -298,13 +304,17 @@ func (s *session) deliver(id string, response edgeproto.Response) {
 	}
 }
 
-// failPending wakes every caller still waiting on this tunnel.
+// failPending wakes every caller still waiting on this tunnel and ends its terminal streams.
 func (s *session) failPending() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.ended = true
 	for id, answer := range s.pending {
 		close(answer)
 		delete(s.pending, id)
+	}
+	streams := s.takeStreamsLocked()
+	s.mu.Unlock()
+	for _, st := range streams {
+		st.end(ErrDisconnected, false)
 	}
 }

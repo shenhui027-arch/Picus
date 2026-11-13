@@ -172,9 +172,9 @@ type RunStep struct {
 	Type            string          `json:"type"`
 	Name            string          `json:"name"`
 	Status          string          `json:"status"`
-	Input           json.RawMessage `json:"input"`  // null until the step starts; capped like output
-	Output          json.RawMessage `json:"output"` // null until it produces something
-	OutputTruncated bool            `json:"output_truncated"`
+	Input           json.RawMessage `json:"input"`            // null until the step starts; capped like output
+	Output          json.RawMessage `json:"output"`           // null until it produces something
+	OutputTruncated bool            `json:"output_truncated"` // any output path lost data
 	ReasonCode      string          `json:"reason_code"`
 	ReasonParams    map[string]any  `json:"reason_params"`
 	StartedAt       *time.Time      `json:"started_at"`
@@ -182,6 +182,7 @@ type RunStep struct {
 
 	wait     *waitState
 	deadline *time.Time
+	cut      [][]string // paths relative to output; an empty path marks the whole output
 }
 
 // waitState is what a started step waits for; the tick settles it (engine.go).

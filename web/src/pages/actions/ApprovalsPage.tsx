@@ -7,7 +7,7 @@ import { SkeletonRows } from '../mcp/parts';
 import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } from './api';
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
-import { RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'mine', 'all'];
 
@@ -22,7 +22,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }}
       data-quiet-focus className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
     >
-      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} /></Swap></Td>
+      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} action={request.action} /></Swap></Td>
       <Td className="max-w-0">
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
         {summary && <span className="block truncate text-xs text-dim">{summary}</span>}
@@ -32,7 +32,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
         <span className="block text-fg">{requester(request)}</span>
         <SourceTag request={request} />
       </Td>
-      <Td className="w-[1%] whitespace-nowrap"><RiskBadge risk={request.risk} /></Td>
+      <Td className="w-[1%] whitespace-nowrap"><RiskBadge risk={riskOf(request)} /></Td>
       <Td className="w-[1%] whitespace-nowrap text-right"><Ago at={request.created_at} timezone={timezone} /></Td>
     </Tr>
   );

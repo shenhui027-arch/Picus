@@ -103,14 +103,14 @@ func (m *Module) fetchTools(ctx context.Context, cs *sdk.ClientSession) ([]remot
 // is, is stored together with its audit row.
 func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 	m.closeServer(id)
-	cs, err := m.session(ctx, id)
+	cs, secrets, err := m.session(ctx, id)
 	var tools []remoteTool
 	if err == nil {
 		listCtx, cancel := context.WithTimeout(ctx, 2*connectTimeout)
 		tools, err = m.fetchTools(listCtx, cs)
 		cancel()
 		if err != nil {
-			err = &connError{describe(err, 0, "", m.secretsOf(id))}
+			err = &connError{describe(err, 0, "", secrets)}
 			m.drop(id, cs)
 		}
 	}
@@ -149,19 +149,6 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 		return txErr
 	}
 	return tx.Commit(ctx)
-}
-
-// secretsOf gives the secrets of a cached session, for scrubbing error text.
-func (m *Module) secretsOf(id int64) []string {
-	m.mu.Lock()
-	e := m.sessions[id]
-	m.mu.Unlock()
-	if e == nil {
-		return nil
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.secrets
 }
 
 // syncTools makes the stored tools match the server's list. The kind and enabled flag an
