@@ -72,7 +72,7 @@ type Session struct {
 	Rows            int    `json:"rows"`
 	// MaxSeconds is how much of its window was left when the session opened.
 	MaxSeconds int    `json:"max_seconds"`
-	Status     string `json:"status"` // "active" or "ended"
+	Status     string `json:"status"` // "opening", "active" or "ended"
 	Recorded   bool   `json:"recorded"`
 	// The window size above is the opening one; later sizes are events in the recording.
 	StartedAt         time.Time  `json:"started_at"`
@@ -106,8 +106,9 @@ type Transfer struct {
 }
 
 const (
-	statusActive = "active"
-	statusEnded  = "ended"
+	statusOpening = "opening" // the row is reserved; the Edge is being asked for the shell
+	statusActive  = "active"
+	statusEnded   = "ended"
 )
 
 var (
@@ -129,7 +130,7 @@ const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.u
 	w.reason, w.login_user, w.shell, w.privileged, w.allow_upload, w.allow_download, w.recorded, w.max_transfers, w.starts_at, w.expires_at, w.ended_at,
 	w.end_reason, w.ended_by, ` + windowActive + `,
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id),
-	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status = 'active'),
+	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status IN ('opening', 'active')),
 	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id),
 	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id),
 	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND t.result = 'done')`
@@ -243,20 +244,6 @@ func transferAllowance(ctx context.Context, tx pgx.Tx, id int64) (active bool, l
 	return active, limit, done, nil
 }
 
-// lockActiveWindow holds an active window for the rest of tx, so it cannot be ended meanwhile;
-// false when it is not active.
-func lockActiveWindow(ctx context.Context, tx pgx.Tx, id int64) (bool, error) {
-	var found bool
-	err := tx.QueryRow(ctx, `SELECT TRUE FROM terminal_windows w WHERE w.request_id = $1 AND `+windowActive+` FOR SHARE`, id).Scan(&found)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("lock terminal window: %w", err)
-	}
-	return true, nil
-}
-
 const sessionColumns = `s.id, s.request_id, s.device_id, s.device_name, s.username, s.user_id, s.user_display_name, s.approved_by, s.approved_by_id, s.reason,
 	s.login_user, s.shell, s.cols, s.rows, s.max_seconds, s.status, coalesce(w.recorded, TRUE), s.started_at, s.ended_at, s.end_reason, s.end_detail, s.ended_by,
 	s.recording_bytes, s.recording_purged_at`
@@ -307,10 +294,11 @@ type newSession struct {
 	cols, rows                              int
 }
 
+// insertSession reserves a session's row, as opening.
 func insertSession(ctx context.Context, db querier, n newSession) (id int64, startedAt time.Time, err error) {
 	err = db.QueryRow(ctx, `INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, user_display_name,
 		approved_by, approved_by_id, reason, login_user, shell, cols, rows, max_seconds, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'active') RETURNING id, started_at`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'opening') RETURNING id, started_at`,
 		n.requestID, n.deviceID, n.deviceName, n.username, n.userID, n.displayName, n.approvedBy, n.approvedByID, n.reason, n.loginUser, n.shell,
 		n.cols, n.rows, n.maxSeconds).Scan(&id, &startedAt)
 	if err != nil {
@@ -327,12 +315,33 @@ type ended struct {
 	loginUser, shell string
 }
 
-// endSession marks an active session ended. ok is false when it was not active (someone ended it
-// first); duration is how long it ran, in seconds.
+// activateSession marks an opening session active, with the user and shell the Edge reported; false
+// when it was not opening any more.
+func activateSession(ctx context.Context, db querier, id int64, loginUser, shell string) (bool, error) {
+	tag, err := db.Exec(ctx, `UPDATE terminal_sessions SET status = 'active', login_user = coalesce(nullif($2, ''), login_user),
+		shell = coalesce(nullif($3, ''), shell) WHERE id = $1 AND status = 'opening'`, id, loginUser, shell)
+	if err != nil {
+		return false, fmt.Errorf("activate terminal session: %w", err)
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// sessionCounts are the opening and active sessions of a window and of its device.
+func sessionCounts(ctx context.Context, db querier, windowID, deviceID int64) (inWindow, onDevice int, err error) {
+	err = db.QueryRow(ctx, `SELECT count(*) FILTER (WHERE request_id = $1), count(*) FROM terminal_sessions
+		WHERE device_id = $2 AND status IN ('opening', 'active')`, windowID, deviceID).Scan(&inWindow, &onDevice)
+	if err != nil {
+		return 0, 0, fmt.Errorf("count terminal sessions: %w", err)
+	}
+	return inWindow, onDevice, nil
+}
+
+// endSession marks an opening or active session ended. ok is false when it was neither (someone
+// ended it first); duration is how long it lasted, in seconds.
 func endSession(ctx context.Context, db querier, id int64, e ended) (duration int64, ok bool, err error) {
 	err = db.QueryRow(ctx, `UPDATE terminal_sessions SET status = 'ended', ended_at = now(), end_reason = $2, end_detail = $3,
 		ended_by = $4, recording_bytes = $5, login_user = coalesce(nullif($6, ''), login_user), shell = coalesce(nullif($7, ''), shell)
-		WHERE id = $1 AND status = 'active' RETURNING extract(epoch FROM ended_at - started_at)::bigint`,
+		WHERE id = $1 AND status IN ('opening', 'active') RETURNING extract(epoch FROM ended_at - started_at)::bigint`,
 		id, e.reason, e.detail, e.by, e.recordingBytes, e.loginUser, e.shell).Scan(&duration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, false, nil

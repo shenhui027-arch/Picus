@@ -98,8 +98,7 @@ type Module struct {
 // liveWindow is what runs in one window in this process. It exists while anything does.
 type liveWindow struct {
 	id, deviceID int64
-	opening      int // sessions between their checks and their row
-	sessions     map[int64]*liveSession
+	sessions     map[int64]*liveSession // opening and running
 	transfers    map[*liveTransfer]struct{}
 	ended        chan struct{} // closed when the window is ended early
 	reason, by   string        // why and by whom; set before ended is closed
@@ -194,57 +193,29 @@ func (m *Module) windowLocked(id, deviceID int64) *liveWindow {
 
 // dropIfIdleLocked forgets a window nothing runs in any more. m.mu is held.
 func (m *Module) dropIfIdleLocked(lw *liveWindow) {
-	if lw.opening == 0 && len(lw.sessions) == 0 && len(lw.transfers) == 0 && m.windows[lw.id] == lw {
+	if len(lw.sessions) == 0 && len(lw.transfers) == 0 && m.windows[lw.id] == lw {
 		delete(m.windows, lw.id)
 	}
 }
 
-// reserveSession takes a place for a session that is about to open in w, or says why there is
-// none: the window's and the device's limits count the sessions of this process.
-func (m *Module) reserveSession(w Window) (*liveWindow, string) {
+// registerSession makes a session whose row is being reserved reachable: by the window's end, by
+// Stop and by an administrator. The caller holds the window's row lock, and the database counts
+// the limits; this only refuses once the module stops or the window was ended.
+func (m *Module) registerSession(w Window, id int64) (*liveWindow, *liveSession, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped {
-		return nil, reasonServerStopped
+		return nil, nil, reasonServerStopped
 	}
 	lw := m.windowLocked(w.ID, w.DeviceID)
-	switch {
-	case lw.isEnded():
-		return nil, reasonWindowNotActive
-	case lw.opening+len(lw.sessions) >= edgeproto.TermMaxPerWindow:
-		return nil, reasonWindowFull
-	}
-	onDevice := 0
-	for _, other := range m.windows {
-		if other.deviceID == w.DeviceID {
-			onDevice += other.opening + len(other.sessions)
-		}
-	}
-	if onDevice >= edgeproto.TermMaxSessions {
+	if lw.isEnded() {
 		m.dropIfIdleLocked(lw)
-		return nil, reasonTooMany
+		return nil, nil, reasonWindowNotActive
 	}
-	lw.opening++
-	return lw, ""
-}
-
-// sessionOpened turns a reserved place into the running session id.
-func (m *Module) sessionOpened(lw *liveWindow, id int64) *liveSession {
 	ls := &liveSession{terminate: make(chan string, 1), done: make(chan struct{})}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	lw.opening--
 	lw.sessions[id] = ls
 	m.sessions[id] = ls
-	return ls
-}
-
-// releaseReservation gives back a place no session took.
-func (m *Module) releaseReservation(lw *liveWindow) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	lw.opening--
-	m.dropIfIdleLocked(lw)
+	return lw, ls, ""
 }
 
 // sessionGone releases whoever waits for the session; calling it twice is harmless.
@@ -331,11 +302,11 @@ func (m *Module) signalEnded(id int64, reason, by string) []chan struct{} {
 	return waits
 }
 
-// MarkInterrupted ends the sessions a previous run of the server left active: their shells died
-// with the tunnels, so there is nothing to resume. Their windows stay open for new sessions.
+// MarkInterrupted ends the sessions a previous run of the server left opening or active: their
+// shells died with the tunnels, so there is nothing to resume. Their windows stay open for new sessions.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+sessionFrom+` WHERE s.status = 'active' ORDER BY s.id FOR UPDATE OF s`)
+		rows, err := tx.Query(ctx, `SELECT `+sessionColumns+sessionFrom+` WHERE s.status IN ('opening', 'active') ORDER BY s.id FOR UPDATE OF s`)
 		list, err := collectSessions(rows, err)
 		if err != nil {
 			return fmt.Errorf("list interrupted terminal sessions: %w", err)

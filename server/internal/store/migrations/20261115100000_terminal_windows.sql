@@ -35,6 +35,9 @@ CREATE INDEX terminal_windows_starts ON terminal_windows (starts_at DESC, reques
 CREATE INDEX terminal_windows_open ON terminal_windows (expires_at) WHERE ended_at IS NULL;
 
 -- A window holds many sessions now.
+-- A session's row is reserved, as opening, before the Edge is asked for its shell.
+ALTER TABLE terminal_sessions DROP CONSTRAINT terminal_sessions_status_check;
+ALTER TABLE terminal_sessions ADD CONSTRAINT terminal_sessions_status_check CHECK (status IN ('opening', 'active', 'ended'));
 -- (Down may have left the index in place of the constraint.)
 ALTER TABLE terminal_sessions DROP CONSTRAINT IF EXISTS terminal_sessions_request_id_key;
 CREATE INDEX IF NOT EXISTS terminal_sessions_request ON terminal_sessions (request_id, id);
@@ -101,6 +104,10 @@ FROM terminal_windows w WHERE w.request_id = r.id AND r.action = 'terminal.open'
 -- constraint comes back only where it holds.
 UPDATE action_requests r SET status = 'running'
 FROM terminal_sessions s WHERE s.request_id = r.id AND s.status = 'active' AND r.action = 'terminal.open' AND r.status = 'approved';
+UPDATE terminal_sessions SET status = 'ended', ended_at = now(), end_reason = 'server_stopped', ended_by = 'system'
+WHERE status = 'opening';
+ALTER TABLE terminal_sessions DROP CONSTRAINT terminal_sessions_status_check;
+ALTER TABLE terminal_sessions ADD CONSTRAINT terminal_sessions_status_check CHECK (status IN ('active', 'ended'));
 ALTER TABLE action_requests DROP COLUMN terminal_max_transfers;
 ALTER TABLE action_requests DROP COLUMN terminal_record;
 DROP TABLE terminal_transfers;

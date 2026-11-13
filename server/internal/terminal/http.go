@@ -150,7 +150,7 @@ func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.Use
 	case s.RecordingPurgedAt != nil:
 		httpapi.WriteErrorCode(w, http.StatusGone, "terminal.recording_purged", "这个会话的录制已按保留期限清理")
 		return
-	case s.Status == statusActive:
+	case s.Status != statusEnded:
 		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.session_active", "会话还在进行，结束后才能回放")
 		return
 	}
@@ -179,7 +179,7 @@ func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.Use
 	if !ok {
 		return
 	}
-	if s.Status != statusActive {
+	if s.Status == statusEnded {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.not_active", "会话已经结束")
 		return
 	}
@@ -242,7 +242,7 @@ func mayReplay(s Session, user auth.User) bool {
 // sessionForUser fills in what user may do with the session.
 func sessionForUser(s Session, user auth.User) Session {
 	s.CanReplay = s.Recorded && s.Status == statusEnded && s.RecordingPurgedAt == nil && mayReplay(s, user)
-	s.CanTerminate = s.Status == statusActive && user.Can("admin")
+	s.CanTerminate = s.Status != statusEnded && user.Can("admin")
 	return s
 }
 

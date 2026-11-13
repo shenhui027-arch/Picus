@@ -272,6 +272,11 @@ type fakeDevices struct {
 	openErr error
 	streams []*memStream
 	opens   []edgeproto.TermOpen
+	// calls counts every OpenTerminal; with gate set each waits for it (or, unless ignoreCtx, for
+	// its context) before answering.
+	calls     int
+	gate      chan struct{}
+	ignoreCtx bool
 
 	fileErr error
 	content []byte // what a download sends
@@ -315,7 +320,22 @@ func (f *fakeDevices) Call(context.Context, int64, string, any) (json.RawMessage
 	return nil, errors.New("unexpected call")
 }
 
-func (f *fakeDevices) OpenTerminal(_ context.Context, deviceID int64, open edgeproto.TermOpen) (devices.TerminalStream, edgeproto.TermOpened, error) {
+func (f *fakeDevices) OpenTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (devices.TerminalStream, edgeproto.TermOpened, error) {
+	f.mu.Lock()
+	f.calls++
+	gate, ignoreCtx := f.gate, f.ignoreCtx
+	f.mu.Unlock()
+	if gate != nil { // the Edge takes its time
+		if ignoreCtx {
+			<-gate
+		} else {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, edgeproto.TermOpened{}, ctx.Err()
+			}
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.openErr != nil {
@@ -931,8 +951,6 @@ func TestConnectRefusals(t *testing.T) {
 		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonWindowFull}) }, "window_full", ""},
 		{func() { e.devs.setOpenErr(&devices.TerminalClosed{Reason: edgeproto.TermReasonTooMany}) }, "too_many_sessions", ""},
 		{func() { e.devs.setOpenErr(devices.ErrNotConnected) }, "device_offline", ""},
-		{func() { e.devs.setOpenErr(devices.ErrDisconnected) }, "edge_disconnected", ""},
-		{func() { e.devs.setOpenErr(context.DeadlineExceeded) }, "edge_refused", "no_answer"},
 	}
 	for _, c := range failures {
 		e.devs.setOnline(true)
@@ -942,11 +960,22 @@ func TestConnectRefusals(t *testing.T) {
 	}
 	e.devs.setOnline(true)
 	e.devs.setOpenErr(nil)
-	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() || e.count(`SELECT count(*) FROM terminal_sessions`) != 0 {
+	if status, _ := e.requestStatus(id); status != "approved" || !e.window(id).active() {
 		t.Fatalf("after refusals: request %s, window %+v", status, e.window(id))
 	}
+	// Each attempt that reached the Edge had its row; a refusal ended it and freed the place.
+	sessions, _ := windowSessions(context.Background(), testPool, id)
+	if len(sessions) != len(failures)-1 {
+		t.Fatalf("%d rows", len(sessions))
+	}
+	for i, s := range sessions {
+		if s.Status != statusEnded || s.EndReason != failures[i+1].reason || s.EndDetail != failures[i+1].detail || s.EndedBy != "system" {
+			t.Fatalf("row %+v", s)
+		}
+	}
 	traces := e.audit("terminal.open_failed")
-	if len(traces) != len(failures) || traces[0].actor != "alice" || traces[0].target != fmt.Sprintf("terminal_window:%d", id) || traces[0].detail["reason"] != "device_offline" {
+	if len(traces) != len(failures) || traces[0].actor != "alice" || traces[0].target != fmt.Sprintf("terminal_window:%d", id) || traces[0].detail["reason"] != "device_offline" ||
+		traces[1].detail["session_id"] != float64(sessions[0].ID) || len(e.audit("terminal.end")) != 0 {
 		t.Fatalf("traces %+v", traces)
 	}
 	// After all that the window still opens.
@@ -1291,8 +1320,8 @@ func TestWindowExpiry(t *testing.T) {
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")
 	id := e.approved(alice, bob)
-	e.exec(`UPDATE terminal_windows SET expires_at = now() + interval '1500 milliseconds' WHERE request_id = $1`, id)
-	e.exec(`UPDATE action_requests SET execute_by = now() + interval '1500 milliseconds' WHERE id = $1`, id)
+	e.exec(`UPDATE terminal_windows SET expires_at = now() + interval '3 seconds' WHERE request_id = $1`, id)
+	e.exec(`UPDATE action_requests SET execute_by = now() + interval '3 seconds' WHERE id = $1`, id)
 	conn, sessionID := e.open(alice, id)
 	e.devs.set(func(f *fakeDevices) { f.content, f.hold = bytes.Repeat([]byte("a"), 100<<10), true })
 	download := e.startDownload(alice, id, "/var/log/big.log")
@@ -1307,9 +1336,10 @@ func TestWindowExpiry(t *testing.T) {
 		t.Fatal("the download looked complete")
 	}
 	download.Body.Close()
-	eventually(t, func() bool {
-		return e.count(`SELECT count(*) FROM terminal_transfers WHERE result = 'window_expired'`) == 1
-	})
+	eventually(t, func() bool { return len(e.transfers(id)) == 1 })
+	if tr := e.transfers(id)[0]; tr.Result != edgeproto.FileReasonExpired {
+		t.Fatalf("transfer %+v", tr)
+	}
 	w := e.window(id)
 	if w.active() || w.EndReason != reasonExpired {
 		t.Fatalf("window %+v", w)

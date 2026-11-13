@@ -381,8 +381,9 @@ func TestMigrationBackfill(t *testing.T) {
 		WHERE w.max_transfers IS NULL AND r.terminal_max_transfers IS NULL AND w.recorded AND r.terminal_record`).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("%d windows %v", count, err)
 	}
-	// A window takes more than one session now.
+	// A window takes more than one session now, and a session can be opening.
 	session(running, "ended")
+	session(done, "opening")
 
 	// Down undoes what it can: the running one runs again, and the tables are gone.
 	if _, err := provider.DownTo(ctx, before); err != nil {
@@ -391,6 +392,9 @@ func TestMigrationBackfill(t *testing.T) {
 	var status string
 	if err := pool.QueryRow(ctx, `SELECT status FROM action_requests WHERE id = $1`, running).Scan(&status); err != nil || status != "running" {
 		t.Fatalf("after down %s %v", status, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE request_id = $1 AND status = 'ended' AND end_reason = 'server_stopped'`, done).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("opening row after down: %d %v", count, err)
 	}
 	if _, err := provider.UpTo(ctx, windows); err != nil {
 		t.Fatalf("up again: %v", err)
