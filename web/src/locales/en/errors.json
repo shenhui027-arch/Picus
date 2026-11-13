@@ -82,7 +82,7 @@
       "edge_missing": "This Edge no longer exists",
       "unavailable": "The cluster API is temporarily unavailable ({{status}})",
       "resource_unsupported": "This cluster has no {{resource}} resource",
-      "too_large": "One answer was larger than the tunnel can carry",
+      "too_large": "One answer was larger than the read limit",
       "failed": "Reading failed"
     }
   }

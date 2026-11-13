@@ -82,7 +82,7 @@
       "edge_missing": "这台 Edge 已不存在",
       "unavailable": "集群 API 暂时不可用（{{status}}）",
       "resource_unsupported": "这个集群没有 {{resource}} 这种资源",
-      "too_large": "单次应答太大，超出隧道能承载的大小",
+      "too_large": "单次应答太大，超出读取上限",
       "failed": "读取失败"
     }
   }

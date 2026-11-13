@@ -344,6 +344,9 @@ type Overview struct {
 	Workloads   map[string]*Tally `json:"workloads"` // by kind; a kind that could not be listed is absent
 	CPUCores    *float64          `json:"cpu_cores"` // capacity of all nodes
 	MemoryBytes *int64            `json:"memory_bytes"`
+	// Unhealthy, Restarting and Warnings are nil, not empty, when what they are built from could not
+	// be listed (every workload kind, pods, events): unknown is not the same as none.
+	//
 	// Unhealthy lists the workloads that are down, degraded or failed, worst first, at most 10.
 	Unhealthy []Workload `json:"unhealthy"`
 	// Restarting lists the pods with the most restarts (restarts > 0) or in an error state, at most 10.

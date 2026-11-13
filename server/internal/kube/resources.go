@@ -418,8 +418,7 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		return
 	}
 
-	ov := Overview{Version: c.row.Version, Workloads: map[string]*Tally{}, Missing: map[string]Reason{},
-		Unhealthy: []Workload{}, Restarting: []Pod{}, Warnings: []Event{}}
+	ov := Overview{Version: c.row.Version, Workloads: map[string]*Tally{}, Missing: map[string]Reason{}}
 	var oldest time.Time
 	miss := func(resource string, err error) { ov.Missing[resource] = *reasonOf(err, resource) }
 	for resource, truncated := range map[string]bool{
@@ -530,8 +529,11 @@ func (m *Module) overview(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		}
 		ov.Workloads[kind] = tally
 	}
-	sortWorkloads(unhealthy)
-	ov.Unhealthy = unhealthy[:min(len(unhealthy), 10)]
+	// With no kind listed, an empty list would claim that nothing is unhealthy.
+	if len(ov.Workloads) > 0 {
+		sortWorkloads(unhealthy)
+		ov.Unhealthy = unhealthy[:min(len(unhealthy), 10)]
+	}
 
 	if events.err != nil {
 		miss(resEvents, events.err)
