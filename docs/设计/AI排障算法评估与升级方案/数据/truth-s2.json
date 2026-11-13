@@ -1,0 +1,14 @@
+{
+ "scenario": "s2",
+ "start": 1794559276.8607833,
+ "fault_at": 1794560476.8607833,
+ "end": 1794561076.8607833,
+ "rate_per_min": 2000,
+ "root_service": "pay-svc",
+ "root_pattern": "bank-gw response slow",
+ "kind": "延迟升高",
+ "alert_service": "gateway",
+ "note": "pay-svc 调用银行网关变慢，order-svc 与 gateway 超时是下游表现",
+ "lines": 61350,
+ "bytes": 13365760
+}
