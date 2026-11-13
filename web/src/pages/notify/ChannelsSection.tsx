@@ -2,6 +2,7 @@ import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { boundChat, imbotUrl, useChats, usePlatforms, type PlatformId } from '../imbot/api';
 import { formatTime, useTimezone } from '../incidents/time';
 import {
   Button, EmptyState, Field, InfoTip, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch,
@@ -12,11 +13,63 @@ import {
   type Channel, type ChannelKind, type DeliveryStatus,
 } from './api';
 
-const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook'];
+const kinds: ChannelKind[] = ['dingtalk', 'feishu', 'wecom', 'webhook', 'imbot'];
 const statusTone: Record<DeliveryStatus, Tone> = { pending: 'neutral', retrying: 'warn', sent: 'ok', failed: 'bad' };
 
-/** WeCom has no secret; the other kinds each name it differently. */
-const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom'> => kind !== 'wecom';
+/** WeCom and the IM bot have no secret; the other kinds each name it differently. */
+const hasSecret = (kind: ChannelKind): kind is Exclude<ChannelKind, 'wecom' | 'imbot'> => kind !== 'wecom' && kind !== 'imbot';
+
+/** An IM bot channel's stored address (imbot://feishu/…) in words, like "飞书 · 群"; null for any other address. */
+function useImbotTarget() {
+  const { t } = useTranslation(['notify', 'imbot']);
+  return (target: string): string | null => {
+    const match = /^imbot:\/\/([a-z]+)\/(.*)$/.exec(target);
+    if (!match) return null;
+    let chat = match[2];
+    try { chat = decodeURIComponent(chat); } catch { /* masked tail: keep as is */ }
+    return `${t(`imbot:platform.${match[1]}`, { defaultValue: match[1] })} · ${chat === boundChat ? t('notify:target.bound') : t('notify:target.group')}`;
+  };
+}
+
+/** The two selects that stand in for the address of an IM bot channel: which platform, and which group (or everyone bound). */
+function ImbotTarget({ platform, chat, onPlatform, onChat, keep }: {
+  platform: PlatformId | '';
+  chat: string;
+  onPlatform: (platform: PlatformId) => void;
+  onChat: (chat: string) => void;
+  /** The current address of the channel being edited, in words: empty selects leave it as it is. */
+  keep?: string;
+}) {
+  const { t } = useTranslation(['notify', 'imbot']);
+  const platforms = usePlatforms();
+  const chats = useChats();
+  const enabled = platforms.data?.items.filter(item => item.enabled) ?? [];
+  const groups = chats.data?.items.filter(item => item.platform === platform) ?? [];
+  const keepNote = keep ? t('notify:form.imbotKeep', { target: keep }) : undefined;
+  return (
+    <>
+      <Field label={<span className="inline-flex items-center gap-1">{t('notify:form.imbotPlatform')}{platforms.data && enabled.length === 0 && <InfoTip>{t('notify:form.imbotNoPlatform')}</InfoTip>}</span>}>
+        {control => (
+          <Select value={platform} onValueChange={value => onPlatform(value as PlatformId)} disabled={enabled.length === 0}>
+            <SelectTrigger {...control}><SelectValue placeholder={keepNote} /></SelectTrigger>
+            <SelectContent>{enabled.map(item => <SelectItem key={item.platform} value={item.platform}>{t(`imbot:platform.${item.platform}`)}</SelectItem>)}</SelectContent>
+          </Select>
+        )}
+      </Field>
+      <Field label={<span className="inline-flex items-center gap-1">{t('notify:form.imbotChat')}{chats.data && platform && platform !== 'wecom' && groups.length === 0 && <InfoTip>{t('notify:form.imbotNoChats')}</InfoTip>}</span>}>
+        {control => (
+          <Select value={chat} onValueChange={onChat} disabled={!platform}>
+            <SelectTrigger {...control}><SelectValue placeholder={platform ? undefined : keepNote} /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value={boundChat}>{t('notify:form.imbotBound')}</SelectItem>
+              {groups.map(item => <SelectItem key={item.chat_id} value={item.chat_id}>{item.name || item.chat_id}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        )}
+      </Field>
+    </>
+  );
+}
 
 const td = 'align-top';
 const skeleton = (label: string) => (
@@ -34,7 +87,9 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   const enabledId = useId();
   const [name, setName] = useState(channel?.name ?? '');
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? 'dingtalk');
-  const [url, setUrl] = useState('');
+  const [plainUrl, setUrl] = useState('');
+  const [botPlatform, setBotPlatform] = useState<PlatformId | ''>('');
+  const [botChat, setBotChat] = useState('');
   const [secret, setSecret] = useState('');
   const [clearSecret, setClearSecret] = useState(false);
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
@@ -42,9 +97,14 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
   // Undecryptable credentials cannot be kept, so the address (and secret) must be entered again.
   const broken = channel?.credentials_ok === false;
   const keepsSecret = !!channel?.has_secret && !broken;
+  const botUrl = botPlatform && botChat ? imbotUrl(botPlatform, botChat) : '';
+  // An existing IM bot channel keeps its address unless both selects are set; half a choice is not one.
+  const botIncomplete = kind === 'imbot' && (!channel || broken ? !botUrl : !!botPlatform !== !!botChat);
+  const readable = useImbotTarget();
 
   function submit(event: FormEvent) {
     event.preventDefault();
+    const url = kind === 'imbot' ? botUrl : plainUrl;
     const sentSecret = secretKind && !clearSecret ? secret : '';
     if (channel) update.mutate({ name, url, secret: sentSecret, clear_secret: clearSecret, enabled }, { onSuccess: onDone });
     else create.mutate({ name, kind, url, secret: sentSecret, enabled }, { onSuccess: onDone });
@@ -62,16 +122,23 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
             </Select>
           )}
         </Field>
-        <div className="sm:col-span-2">
-          <Field label={<span className="inline-flex items-center gap-1">{t('form.url')}<InfoTip>{t('form.urlHint')}</InfoTip></span>}>
-            {control => (
-              <Input
-                {...control} type="text" required={!channel || broken} autoComplete="off" value={url} onChange={event => setUrl(event.target.value)}
-                placeholder={channel && !broken ? t('form.urlKeep', { target: channel.target }) : 'https://'} className="font-mono text-xs"
-              />
-            )}
-          </Field>
-        </div>
+        {kind === 'imbot' ? (
+          <ImbotTarget
+            platform={botPlatform} chat={botChat} keep={channel && !broken ? readable(channel.target) ?? channel.target : undefined}
+            onPlatform={value => { setBotPlatform(value); setBotChat(''); }} onChat={setBotChat}
+          />
+        ) : (
+          <div className="sm:col-span-2">
+            <Field label={<span className="inline-flex items-center gap-1">{t('form.url')}<InfoTip>{t('form.urlHint')}</InfoTip></span>}>
+              {control => (
+                <Input
+                  {...control} type="text" required={!channel || broken} autoComplete="off" value={plainUrl} onChange={event => setUrl(event.target.value)}
+                  placeholder={channel && !broken ? t('form.urlKeep', { target: channel.target }) : 'https://'} className="font-mono text-xs"
+                />
+              )}
+            </Field>
+          </div>
+        )}
         {secretKind && (
           <div className="sm:col-span-2">
             <Field label={t(`form.secret.${secretKind}`)}>
@@ -95,7 +162,7 @@ function ChannelForm({ channel, onDone }: { channel?: Channel; onDone: () => voi
         </div>
         {mutation.isError && <p role="alert" className="text-[13px] text-bad sm:col-span-2">{mutation.error.message}</p>}
         <div className="flex gap-2 sm:col-span-2">
-          <Button type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? t('form.saving') : t('form.save')}</Button>
+          <Button type="submit" variant="primary" disabled={mutation.isPending || botIncomplete}>{mutation.isPending ? t('form.saving') : t('form.save')}</Button>
           <Button onClick={onDone}>{t('form.cancel')}</Button>
         </div>
       </form>
@@ -109,6 +176,7 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
   const test = useTestChannel(channel.id);
   const remove = useDeleteChannel(channel.id);
   const [confirming, setConfirming] = useState(false);
+  const imbotText = useImbotTarget()(channel.target);
   const last = channel.last_delivery;
   const sendTest = (
     <Button size="sm" disabled={test.isPending || !channel.credentials_ok} onClick={() => test.mutate(undefined, { onSuccess: delivery => delivery.status === 'sent' && toast({ title: t('channels.testSent'), tone: 'ok' }) })}>
@@ -120,7 +188,7 @@ function ChannelRow({ channel, onEdit }: { channel: Channel; onEdit: () => void 
     <Tr>
       <Td className={`${td} whitespace-nowrap font-semibold`}>{channel.name}</Td>
       <Td className={`${td} whitespace-nowrap`}>{t(`kind.${channel.kind}`)}</Td>
-      <Td className={`${td} break-all font-mono text-xs leading-5 text-fg`}>{channel.target}</Td>
+      <Td className={imbotText ? `${td} text-[13px]` : `${td} break-all font-mono text-xs leading-5 text-fg`}>{imbotText ?? channel.target}</Td>
       <Td className={td}>
         {channel.credentials_ok ? (
           <StatusPill tone={channel.enabled ? 'ok' : 'neutral'}>{channel.enabled ? t('channels.enabled') : t('channels.disabled')}</StatusPill>

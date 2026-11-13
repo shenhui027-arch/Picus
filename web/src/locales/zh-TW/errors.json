@@ -85,5 +85,20 @@
       "too_large": "單次應答太大，超出隧道能承載的大小",
       "failed": "讀取失敗"
     }
+  },
+  "imbot": {
+    "platform_unknown": "不支援這個 IM 平台",
+    "mode_invalid": "接入方式不正確；企業微信只支援 HTTP 回撥",
+    "language_invalid": "機器人語言只能是簡體中文、繁體中文或 English",
+    "base_url_invalid": "介面地址必須是 http 或 https 的完整地址",
+    "field_too_long": "有欄位太長，最多 512 個字元",
+    "incomplete": "啟用前請填完必填項",
+    "credentials_lost": "已儲存的憑據用當前主金鑰解不開，請重新填寫金鑰",
+    "code_invalid": "繫結碼不存在或已過期，請在 IM 裡重新獲取",
+    "too_many_tries": "嘗試次數過多，請稍後再試",
+    "im_already_bound": "這個 IM 帳號已經綁定了別的使用者",
+    "user_already_bound": "你在這個平台上已有繫結，請先解除再繫結",
+    "binding_not_found": "這條繫結不存在或已被解除",
+    "forbidden": "沒有許可權執行這個操作"
   }
 }

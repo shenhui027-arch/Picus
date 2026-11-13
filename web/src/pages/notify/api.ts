@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 
-export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook';
+export type ChannelKind = 'dingtalk' | 'feishu' | 'wecom' | 'webhook' | 'imbot';
 export type DeliveryStatus = 'pending' | 'retrying' | 'sent' | 'failed';
 export type DeliveryEvent = 'created' | 'reopened' | 'resolved' | 'test';
 
@@ -10,7 +10,7 @@ export interface Channel {
   name: string;
   kind: ChannelKind;
   enabled: boolean;
-  /** The address with its token masked; the real one is never sent back. */
+  /** The address with its token masked; the real one is never sent back. An IM bot channel reads imbot://<platform>/<chat>. */
   target: string;
   has_secret: boolean;
   /** False when the stored credentials cannot be decrypted with the current PICUS_SECRET_KEY. */

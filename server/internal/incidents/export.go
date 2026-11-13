@@ -2,10 +2,13 @@ package incidents
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"picus/internal/auth"
 )
 
 // ErrNotFound is returned by Incident for an id no incident has.
@@ -55,4 +58,25 @@ func (s *Service) Open(ctx context.Context, tx pgx.Tx, in NewIncident) (Incident
 		return Incident{}, err
 	}
 	return inc, s.emit(ctx, tx, []Change{{Kind: ChangeCreated, Incident: inc}})
+}
+
+// Act runs "acknowledge" or "resolve" on an incident for a person who is not at the console (the
+// IM bot). It is the console's own path: the same checks, timeline entry and audit row, and an
+// acknowledge never takes an incident over from someone else. The caller has checked that user
+// may operate incidents. A refusal the person can act on carries a code, see ConflictCode.
+func (s *Service) Act(ctx context.Context, id int64, action string, user auth.User) error {
+	if action != "acknowledge" && action != "resolve" {
+		return fmt.Errorf("unknown action %q", action)
+	}
+	return s.act(ctx, id, action, user, "", false)
+}
+
+// ConflictCode returns the code of a refusal from Act (without the "incidents." prefix), such as
+// "assigned_to_other" or "already_resolved".
+func ConflictCode(err error) (string, bool) {
+	var conflict conflictError
+	if errors.As(err, &conflict) {
+		return conflict.code, true
+	}
+	return "", false
 }

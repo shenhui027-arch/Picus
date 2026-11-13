@@ -85,5 +85,20 @@
       "too_large": "单次应答太大，超出隧道能承载的大小",
       "failed": "读取失败"
     }
+  },
+  "imbot": {
+    "platform_unknown": "不支持这个 IM 平台",
+    "mode_invalid": "接入方式不正确；企业微信只支持 HTTP 回调",
+    "language_invalid": "机器人语言只能是简体中文、繁體中文或 English",
+    "base_url_invalid": "接口地址必须是 http 或 https 的完整地址",
+    "field_too_long": "有字段太长，最多 512 个字符",
+    "incomplete": "启用前请填完必填项",
+    "credentials_lost": "已保存的凭据用当前主密钥解不开，请重新填写密钥",
+    "code_invalid": "绑定码不存在或已过期，请在 IM 里重新获取",
+    "too_many_tries": "尝试次数过多，请稍后再试",
+    "im_already_bound": "这个 IM 账号已经绑定了别的用户",
+    "user_already_bound": "你在这个平台上已有绑定，请先解除再绑定",
+    "binding_not_found": "这条绑定不存在或已被解除",
+    "forbidden": "没有权限执行这个操作"
   }
 }

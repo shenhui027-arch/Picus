@@ -22,6 +22,7 @@ import (
 	"picus/internal/datasources"
 	"picus/internal/devices"
 	"picus/internal/httpapi"
+	"picus/internal/imbot"
 	"picus/internal/incidents"
 	"picus/internal/inspections"
 	"picus/internal/investigate"
@@ -122,6 +123,7 @@ func run(log *slog.Logger) error {
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	authService.OnAdminRevoked(workflows.DisableEnabledBy)
+	authService.OnUserDisabled(imbot.DisableBindingsOf)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own
@@ -135,6 +137,12 @@ func run(log *slog.Logger) error {
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
+	// identity is bound to. It is built before the queue starts, because notify sends through it.
+	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,
+		Assistant: assistantModule, PublicURL: cfg.PublicURL}, log)
+	imbotModule.SetLocation(siteZone)
+	notifyService.UseBot(imbotModule)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.Watch(incidentService)
@@ -179,6 +187,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	if err := imbotModule.Start(ctx); err != nil {
+		return err
+	}
+
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		telemetryModule,
@@ -198,6 +210,7 @@ func run(log *slog.Logger) error {
 		inspectionsModule,
 		workflowsModule,
 		kubeModule,
+		imbotModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

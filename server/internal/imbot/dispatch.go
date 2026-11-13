@@ -1,0 +1,290 @@
+package imbot
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/actions"
+	"picus/internal/auth"
+	"picus/internal/incidents"
+)
+
+var leadingMentions = regexp.MustCompile(`^(@\S+\s+)+`)
+
+type pending struct {
+	RequestID int64
+	Expires   time.Time
+}
+
+func (m *Module) fresh(ctx context.Context, platform, eventID string, at time.Time) bool {
+	now := time.Now()
+	if eventID == "" || at.Before(now.Add(-replayWindow)) || at.After(now.Add(replayWindow)) {
+		return false
+	}
+	tag, err := m.pool.Exec(ctx, `INSERT INTO imbot_events (platform, event_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, platform, eventID)
+	if err != nil {
+		m.logUnexpected("record IM event", err)
+		return false
+	}
+	return tag.RowsAffected() == 1
+}
+
+func (m *Module) seen(ctx context.Context, platform, chatID, name string) {
+	if chatID == "" {
+		return
+	}
+	_, err := m.pool.Exec(ctx, `INSERT INTO imbot_chats (platform, chat_id, name) VALUES ($1, $2, $3)
+		ON CONFLICT (platform, chat_id) DO UPDATE SET name = COALESCE(NULLIF(EXCLUDED.name, ''), imbot_chats.name), seen_at = now()`, platform, chatID, name)
+	if err != nil {
+		m.logUnexpected("record IM chat", err)
+	}
+}
+
+func (m *Module) language(platform string) string {
+	_, cfg, ok := m.connectorOf(platform)
+	if !ok || cfg.Language == "" {
+		return "zh-CN"
+	}
+	return cfg.Language
+}
+
+func (m *Module) sendText(ctx context.Context, platform string, to target, value string) error {
+	conn, _, ok := m.connectorOf(platform)
+	if !ok {
+		return failure(reasonIncomplete, "")
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return conn.sendText(ctx, to, plain(value))
+}
+
+func (m *Module) reply(ctx context.Context, platform string, to target, value string) {
+	if err := m.sendText(ctx, platform, to, value); err != nil {
+		m.logPlatform("send IM reply", platform, err)
+	}
+}
+
+func (m *Module) message(in inMessage) {
+	m.mu.Lock()
+	if m.stopping {
+		m.mu.Unlock()
+		return
+	}
+	m.work.Add(1)
+	m.mu.Unlock()
+	go func() {
+		defer m.work.Done()
+		ctx, cancel := context.WithTimeout(m.ctx, 6*time.Minute)
+		defer cancel()
+		m.handleMessage(ctx, in)
+	}()
+}
+
+func (m *Module) handleMessage(ctx context.Context, in inMessage) {
+	if in.Group {
+		m.seen(ctx, in.Platform, in.ChatID, in.ChatName)
+		if !in.Mentioned {
+			return
+		}
+	}
+	to := target{User: in.UserID}
+	if in.Group {
+		to = target{Chat: in.ChatID}
+	}
+	lang := m.language(in.Platform)
+	in.Text = strings.TrimSpace(in.Text)
+	if in.Group {
+		// Some platforms leave the "@bot" that addressed us at the start of the text.
+		in.Text = strings.TrimSpace(leadingMentions.ReplaceAllString(in.Text, ""))
+	}
+	command := strings.ToLower(in.Text)
+	b, user, bound, err := m.bindingOf(ctx, in.Platform, in.UserID)
+	if err != nil {
+		m.logUnexpected("look up IM identity", err)
+		m.reply(ctx, in.Platform, to, text(lang, "failed"))
+		return
+	}
+	switch command {
+	case "绑定", "綁定", "bind":
+		if in.Group {
+			m.reply(ctx, in.Platform, to, text(lang, "bind_private"))
+			return
+		}
+		if bound {
+			m.reply(ctx, in.Platform, to, text(lang, "already_bound", user.Username))
+			return
+		}
+		// Platforms that do not name the sender are shown by their id, so the person confirming in
+		// the console always sees whom they are binding.
+		name := in.UserName
+		if name == "" {
+			name = in.UserID
+		}
+		code, err := m.newBindCode(ctx, in.Platform, in.UserID, name)
+		if err != nil {
+			m.logUnexpected("create IM binding code", err)
+			m.reply(ctx, in.Platform, to, text(lang, "failed"))
+			return
+		}
+		value := text(lang, "bind_code", code, int(bindCodeTTL/time.Minute))
+		if m.deps.PublicURL != "" {
+			value += "\n" + text(lang, "bind_link", m.deps.PublicURL+"/settings/account?bind="+code)
+		}
+		m.reply(ctx, in.Platform, to, value)
+		return
+	}
+	if !bound {
+		m.reply(ctx, in.Platform, to, text(lang, "bind_guide"))
+		return
+	}
+	switch command {
+	case "帮助", "幫助", "help":
+		m.reply(ctx, in.Platform, to, text(lang, "help"))
+		return
+	}
+	if !in.Group {
+		key := in.Platform + ":" + in.UserID
+		m.mu.Lock()
+		p, waiting := m.pending[key]
+		if waiting && !p.Expires.After(time.Now()) {
+			delete(m.pending, key)
+			waiting = false
+		}
+		if waiting && (command == "取消" || command == "cancel") {
+			delete(m.pending, key)
+		}
+		m.mu.Unlock()
+		if waiting {
+			if command == "取消" || command == "cancel" {
+				m.reply(ctx, in.Platform, to, text(lang, "reject_cancelled"))
+				return
+			}
+			toast, c := m.decide(ctx, in.Platform, b, user, p.RequestID, false, in.Text)
+			// Only a reason that was too long leaves the bot waiting for another one; any other
+			// refusal is final, and the next message is a question again.
+			if c != nil || toast != text(lang, "refuse.note_too_long") {
+				m.mu.Lock()
+				if m.pending[key] == p {
+					delete(m.pending, key)
+				}
+				m.mu.Unlock()
+			}
+			m.reply(ctx, in.Platform, to, toast)
+			return
+		}
+	}
+	m.ask(ctx, in, b, user, to, lang)
+}
+
+func (m *Module) action(ctx context.Context, in inAction) actionResult {
+	lang := m.language(in.Platform)
+	missing := actionResult{Toast: text(lang, "not_found")}
+	parts := strings.Split(in.Token, ":")
+	if len(parts) != 3 {
+		return missing
+	}
+	kind, action := parts[0], parts[2]
+	if kind == "incident" {
+		if action != "acknowledge" && action != "resolve" {
+			return missing
+		}
+	} else if kind == "approval" {
+		if action != "approve" && action != "reject" {
+			return missing
+		}
+	} else {
+		return missing
+	}
+	id, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || id <= 0 {
+		return missing
+	}
+	b, user, bound, err := m.bindingOf(ctx, in.Platform, in.UserID)
+	if err != nil {
+		m.logUnexpected("look up IM action identity", err)
+		return actionResult{Toast: text(lang, "failed")}
+	}
+	if !bound {
+		return actionResult{Toast: text(lang, "not_bound_action")}
+	}
+	if !user.Can("operator") {
+		return actionResult{Toast: text(lang, "no_permission")}
+	}
+	ctx = auth.WithSource(ctx, "im:"+in.Platform+":"+in.UserID)
+	if kind == "approval" {
+		if action == "approve" {
+			toast, c := m.decide(ctx, in.Platform, b, user, id, true, "")
+			return actionResult{Toast: toast, Card: c}
+		}
+		m.mu.Lock()
+		m.pending[in.Platform+":"+in.UserID] = pending{RequestID: id, Expires: time.Now().Add(5 * time.Minute)}
+		m.mu.Unlock()
+		toast := text(lang, "reject_ask_reason", id)
+		m.reply(ctx, in.Platform, target{User: in.UserID}, toast)
+		return actionResult{Toast: toast}
+	}
+	err = m.deps.Incidents.Act(ctx, id, action, user)
+	if errors.Is(err, incidents.ErrNotFound) {
+		return missing
+	}
+	toast := text(lang, "done_acknowledged")
+	if action == "resolve" {
+		toast = text(lang, "done_resolved")
+	}
+	if err != nil {
+		if code, conflict := incidents.ConflictCode(err); conflict {
+			if _, known := messages["conflict."+code]; known {
+				toast = text(lang, "conflict."+code)
+			} else {
+				toast = text(lang, "failed")
+			}
+		} else {
+			m.logUnexpected("act on incident from IM", err)
+			return actionResult{Toast: text(lang, "failed")}
+		}
+	}
+	inc, readErr := m.deps.Incidents.Incident(ctx, id)
+	if readErr != nil {
+		m.logUnexpected("read incident after IM action", readErr)
+		return actionResult{Toast: toast}
+	}
+	c, state, final := m.incidentCard(inc, lang)
+	if err == nil && in.MessageRef != "" {
+		if _, err := m.pool.Exec(ctx, `UPDATE imbot_cards SET state = $3, final = $4, tried_at = now()
+			WHERE platform = $1 AND message_ref = $2 AND kind = 'incident' AND ref_id = $5 AND NOT final`,
+			in.Platform, in.MessageRef, state, final, id); err != nil {
+			m.logUnexpected("record incident card action", err)
+		}
+	}
+	return actionResult{Toast: toast, Card: &c}
+}
+
+func (m *Module) decide(ctx context.Context, platform string, b binding, user auth.User, requestID int64, approve bool, note string) (string, *card) {
+	lang := m.language(platform)
+	ctx = auth.WithSource(ctx, "im:"+platform+":"+b.IMUserID)
+	req, err := m.deps.Approvals.Decide(ctx, requestID, user, approve, note)
+	if err != nil {
+		var refusal *actions.Error
+		if errors.As(err, &refusal) {
+			key := "refuse." + refusal.Code
+			if _, ok := messages[key]; ok {
+				return text(lang, key), nil
+			}
+			return plain(refusal.Message), nil
+		}
+		if errors.Is(err, actions.ErrNotFound) {
+			return text(lang, "refuse.not_found"), nil
+		}
+		m.logUnexpected("decide approval from IM", err)
+		return text(lang, "failed"), nil
+	}
+	c, _, _ := m.approvalCard(req, lang)
+	if approve {
+		return text(lang, "done_approved"), &c
+	}
+	return text(lang, "done_rejected"), &c
+}

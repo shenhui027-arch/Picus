@@ -1,0 +1,91 @@
+{
+  "title": "IM 机器人",
+  "listLabel": "IM 平台",
+  "platform": {
+    "feishu": "飞书",
+    "dingtalk": "钉钉",
+    "wecom": "企业微信"
+  },
+  "state": {
+    "disabled": "未启用",
+    "connecting": "连接中",
+    "connected": "已连接",
+    "listening": "监听中",
+    "error": "出错"
+  },
+  "reason": {
+    "auth_failed": "平台拒绝了应用凭据",
+    "unreachable": "连不上平台",
+    "rejected": "平台返回了错误",
+    "protocol": "平台的应答格式不对",
+    "credentials_lost": "已保存的凭据解不开",
+    "incomplete": "配置没有填完整",
+    "no_stream": "这个平台没有长连接，请改用 HTTP 回调"
+  },
+  "loading": "正在读取 IM 机器人",
+  "failed": "IM 机器人读取失败",
+  "retry": "重试",
+  "empty": "没有可用的 IM 平台",
+  "enabled": "启用",
+  "credentialsLost": "已保存的凭据用当前主密钥解不开，请重新填写密钥后保存",
+  "secretKept": "已保存，留空则保留",
+  "field": {
+    "mode": "接入方式",
+    "callbackUrl": "回调地址",
+    "base_url": "接口地址",
+    "language": "机器人语言",
+    "feishu": {
+      "app_id": "App ID",
+      "app_secret": "App Secret",
+      "verify_token": "Verification Token",
+      "encrypt_key": "Encrypt Key"
+    },
+    "dingtalk": {
+      "app_id": "AppKey（Client ID）",
+      "app_secret": "AppSecret",
+      "robot_code": "RobotCode",
+      "card_template_id": "卡片模板 ID"
+    },
+    "wecom": {
+      "app_id": "CorpID",
+      "agent_id": "AgentId",
+      "app_secret": "Secret",
+      "verify_token": "Token",
+      "encrypt_key": "EncodingAESKey"
+    }
+  },
+  "mode": {
+    "stream": "长连接",
+    "dingtalkStream": "Stream",
+    "callback": "HTTP 回调"
+  },
+  "robotCodePlaceholder": "默认同 AppKey",
+  "cardTemplateTip": "没有模板时，卡片以文本发出，不能在 IM 里点按钮",
+  "wecomTip": "企业微信自建应用没有长连接，只能用 HTTP 回调，平台需要能访问到这个地址",
+  "needsPublicUrl": "要先设置环境变量 PICUS_PUBLIC_URL，才能生成回调地址",
+  "languageTip": "机器人在 IM 里回复所用的语言",
+  "advanced": "高级",
+  "copy": "复制",
+  "copyFailed": "复制失败，请手动选中复制",
+  "test": "测试连接",
+  "testOk": "连接正常",
+  "save": "保存",
+  "saved": "已保存",
+  "bind": {
+    "title": "绑定 IM",
+    "loading": "正在读取绑定",
+    "failed": "绑定读取失败",
+    "empty": "在 IM 里私聊机器人发送「绑定」，获取绑定码。",
+    "code": "绑定码",
+    "codePlaceholder": "8 位绑定码",
+    "lookup": "查找",
+    "effect": "绑定后，这个 IM 账号在 IM 里的操作等同于你本人",
+    "confirm": "确认绑定",
+    "cancel": "取消",
+    "done": "已绑定",
+    "remove": "解除",
+    "removed": "已解除绑定",
+    "removeTitle": "解除 {{platform}} · {{name}} 的绑定？",
+    "removeBody": "解除后，这个 IM 账号不能再用机器人执行你的操作。"
+  }
+}

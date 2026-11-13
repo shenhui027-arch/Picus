@@ -21,6 +21,9 @@ const (
 	kindFeishu   = "feishu"
 	kindWeCom    = "wecom"
 	kindWebhook  = "webhook"
+	// kindIMBot is a chat of the IM bot: the address is "imbot://<platform>/<chat id>" and the
+	// message goes out through the bot as a card people can act on.
+	kindIMBot = "imbot"
 
 	sendTimeout     = 10 * time.Second
 	maxResponseSize = 64 << 10

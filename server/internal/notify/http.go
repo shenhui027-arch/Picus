@@ -18,7 +18,7 @@ const (
 	maxURLLength  = 2048
 )
 
-var kinds = map[string]bool{kindDingTalk: true, kindFeishu: true, kindWeCom: true, kindWebhook: true}
+var kinds = map[string]bool{kindDingTalk: true, kindFeishu: true, kindWeCom: true, kindWebhook: true, kindIMBot: true}
 
 // Register adds the admin-only channel and delivery routes.
 func (s *Service) Register(r *httpapi.Router) {
@@ -55,11 +55,15 @@ func (s *Service) createChannelHandler(w http.ResponseWriter, r *http.Request, u
 		return
 	}
 	if !kinds[body.Kind] {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.kind_invalid", "渠道类型必须是 dingtalk、feishu、wecom 或 webhook")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.kind_invalid", "渠道类型必须是 dingtalk、feishu、wecom、webhook 或 imbot")
 		return
 	}
 	if body.URL == "" {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_required", "请填写 Webhook 地址")
+		return
+	}
+	if (body.Kind == kindIMBot) != strings.HasPrefix(body.URL, kindIMBot+"://") {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_invalid", "Webhook 地址必须是 http 或 https 的完整地址")
 		return
 	}
 	if !validInput(w, body) {
@@ -148,7 +152,7 @@ func validInput(w http.ResponseWriter, body channelRequest) bool {
 	}
 	if body.URL != "" {
 		u, err := url.Parse(body.URL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(body.URL) > maxURLLength {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https" && u.Scheme != kindIMBot) || u.Host == "" || len(body.URL) > maxURLLength {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "notify.url_invalid", "Webhook 地址必须是 http 或 https 的完整地址")
 			return false
 		}
