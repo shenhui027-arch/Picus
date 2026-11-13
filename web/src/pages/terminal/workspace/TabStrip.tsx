@@ -21,13 +21,13 @@ interface Drag {
 
 export interface TabMarks { activity: boolean; ended: boolean }
 
-function RenameField({ initial, onDone }: { initial: string; onDone: (value: string | null) => void }) {
+function RenameField({ initial, onDone }: { initial: string; onDone: (value: string | null, byKey: boolean) => void }) {
   const { t } = useTranslation('terminalWorkspace');
   const done = useRef(false);
-  const finish = (value: string | null) => {
+  const finish = (value: string | null, byKey = false) => {
     if (done.current) return;
     done.current = true;
-    onDone(value);
+    onDone(value, byKey);
   };
   return (
     <input
@@ -39,8 +39,8 @@ function RenameField({ initial, onDone }: { initial: string; onDone: (value: str
       onPointerDown={event => event.stopPropagation()}
       onKeyDown={event => {
         event.stopPropagation();
-        if (event.key === 'Enter') finish(event.currentTarget.value);
-        if (event.key === 'Escape') finish(null);
+        if (event.key === 'Enter') finish(event.currentTarget.value, true);
+        if (event.key === 'Escape') finish(null, true);
       }}
       onBlur={event => finish(event.currentTarget.value)}
       className="h-5 min-w-0 flex-1 rounded border border-accent-fg bg-bg px-1 text-xs text-fg outline-none"
@@ -68,6 +68,7 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
   const refs = useRef(new Map<string, HTMLDivElement>());
   const [drag, setDrag] = useState<Drag | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const renameAfterMenu = useRef<string | null>(null);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
 
   function offset(index: number): number {
@@ -169,7 +170,7 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
                 ) : null}
               </span>
               {editing === tab.id ? (
-                <RenameField initial={name} onDone={value => { setEditing(null); if (value !== null) onRename(tab.id, value.trim() || null); }} />
+                <RenameField initial={name} onDone={(value, byKey) => { setEditing(null); if (value !== null) onRename(tab.id, value.trim() || null); if (byKey) onMenuClosed(); }} />
               ) : (
                 <span className="min-w-0 flex-1 truncate">{name}</span>
               )}
@@ -199,10 +200,17 @@ export function TabStrip({ tabs, active, title, marks, canOpen, onActivate, onCl
         <DropdownMenuTrigger asChild>
           <span aria-hidden style={{ position: 'fixed', left: menu?.x ?? 0, top: menu?.y ?? 0, width: 0, height: 0 }} />
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-48" onCloseAutoFocus={event => { event.preventDefault(); if (!editing) onMenuClosed(); }}>
+        <DropdownMenuContent align="start" className="w-48" onCloseAutoFocus={event => {
+          event.preventDefault();
+          // Rename opens once the menu is gone, so its focus handling cannot take the field's focus away.
+          const rename = renameAfterMenu.current;
+          renameAfterMenu.current = null;
+          if (rename) setEditing(rename);
+          else onMenuClosed();
+        }}>
           {menuTab && (
             <>
-              <DropdownMenuItem onSelect={() => setEditing(menuTab.id)}>{t('tabs.rename')}</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { renameAfterMenu.current = menuTab.id; }}>{t('tabs.rename')}</DropdownMenuItem>
               <DropdownMenuItem disabled={!canOpen} onSelect={() => onDuplicate(menuTab.id)}>{t('tabs.duplicate')}</DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => onClose(menuTab.id)}>{t('tabs.closeTab')}</DropdownMenuItem>

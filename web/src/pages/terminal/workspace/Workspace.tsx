@@ -137,6 +137,13 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     };
   }, [queue]);
 
+  /** Puts the keyboard in a pane's terminal, unless the person is typing in a field of the workspace (a tab being renamed, the find bar). */
+  function focusTerminal(id: string) {
+    const active = document.activeElement;
+    if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) && !active.closest('.xterm')) return;
+    registry.current.get(id)?.focus();
+  }
+
   function requestFocus(id: string | undefined) {
     focusRequest.current = id ?? null;
   }
@@ -144,11 +151,11 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     if (!focusRequest.current) return;
     const id = focusRequest.current;
     focusRequest.current = null;
-    requestAnimationFrame(() => registry.current.get(id)?.focus());
+    requestAnimationFrame(() => focusTerminal(id));
   });
   const focusActive = () => {
     const id = activeTab?.focused;
-    if (id) requestAnimationFrame(() => registry.current.get(id)?.focus());
+    if (id) requestAnimationFrame(() => focusTerminal(id));
   };
   // After a dialog has finished closing (it hands focus back to whatever had it, which may be gone by then).
   const latest = useRef(state);
@@ -158,7 +165,7 @@ export function Workspace({ window: win, fetchedAt }: { window: WindowDetail; fe
     window.setTimeout(() => {
       const { tabs, active } = latest.current;
       const id = tabs.find(tab => tab.id === active)?.focused;
-      if (id) registry.current.get(id)?.focus();
+      if (id) focusTerminal(id);
     }, wait);
   };
 
