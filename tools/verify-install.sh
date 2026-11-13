@@ -100,11 +100,11 @@ test "$(psql_a 'select n from verify_marker' | tr -d '\r')" = 42
 
 say "A: upgrade to the next version, then go back the way a failed upgrade is told to"
 in_a "sh $PKG_NEXT/install.sh upgrade --yes"
-in_a "$CTL status" | grep -q "版本：$NEXT"
+in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
 BEFORE_UPGRADE=$(in_a "ls -d /opt/picus/backups/picus-backup-*" | tr -d '\r' | tail -1)
 in_a "sh /opt/picus/previous/install.sh upgrade --dir /opt/picus --yes"
 in_a "$CTL restore $BEFORE_UPGRADE --yes"
-in_a "$CTL status" | grep -q "版本：$VERSION"
+in_a "$CTL status" | grep "版本：$VERSION" >/dev/null
 test "$(psql_a 'select n from verify_marker' | tr -d '\r')" = 42
 
 say "A: stop, start, logs"
