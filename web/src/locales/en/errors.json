@@ -86,6 +86,24 @@
       "failed": "Reading failed"
     }
   },
+  "imbot": {
+    "platform_unknown": "This IM platform is not supported",
+    "mode_invalid": "Invalid connection mode; WeCom supports HTTP callback only",
+    "language_invalid": "Bot language must be Simplified Chinese, Traditional Chinese or English",
+    "base_url_invalid": "The API address must be a full https address",
+    "secret_required": "The API address or app ID changed. Enter the secrets again.",
+    "callback_refused": "The callback was refused",
+    "failed": "The operation failed. Try again later.",
+    "field_too_long": "A field is too long (512 characters at most)",
+    "incomplete": "Fill in the required fields before enabling",
+    "credentials_lost": "The saved credentials cannot be decrypted with the current master key. Enter the secrets again.",
+    "code_invalid": "This code does not exist or has expired. Ask the bot for a new one.",
+    "too_many_tries": "Too many attempts. Try again later.",
+    "im_already_bound": "This IM account is already bound to another user",
+    "user_already_bound": "You already have a binding on this platform. Remove it first.",
+    "binding_not_found": "This binding does not exist or was already removed",
+    "forbidden": "You don't have permission to do this"
+  },
   "terminal": {
     "device_not_found": "The device does not exist or was removed",
     "not_enabled_on_device": "This machine has not enabled terminals",

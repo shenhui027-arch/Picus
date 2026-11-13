@@ -12,7 +12,8 @@
     "edge": "Edge 代理",
     "channels": "通知渠道",
     "discovery": "网络发现",
-    "kubernetes": "Kubernetes 集群"
+    "kubernetes": "Kubernetes 集群",
+    "imbot": "IM 机器人"
   },
   "about": {
     "title": "关于这套平台",

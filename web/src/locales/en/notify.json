@@ -4,7 +4,8 @@
     "dingtalk": "DingTalk",
     "feishu": "Feishu",
     "wecom": "WeCom",
-    "webhook": "Generic webhook"
+    "webhook": "Generic webhook",
+    "imbot": "IM bot"
   },
   "event": {
     "created": "Created",
@@ -70,7 +71,13 @@
     "enabled": "Enabled",
     "save": "Save",
     "saving": "Saving",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "imbotPlatform": "Platform",
+    "imbotChat": "Chat",
+    "imbotBound": "Everyone bound (direct message)",
+    "imbotKeep": "Leave empty to keep (now: {{target}})",
+    "imbotNoPlatform": "No IM platform is enabled yet. Enable one under IM bots first.",
+    "imbotNoChats": "Add the bot to a group and @ it once; the group will show up here"
   },
   "deliveries": {
     "title": "Recent deliveries",
@@ -92,7 +99,8 @@
   },
   "errors": {
     "not_found": "Record not found",
-    "kind_invalid": "Channel type must be dingtalk, feishu, wecom or webhook",
+    "kind_invalid": "Channel type must be dingtalk, feishu, wecom, webhook or IM bot",
+    "target_invalid": "This address does not fit the channel type: an IM bot channel needs a bot conversation, other channels need an http or https address",
     "url_required": "Enter a webhook URL",
     "url_invalid": "The webhook URL must be a complete http or https address",
     "name_invalid": "Channel name is required and can't be too long",
@@ -100,5 +108,9 @@
     "credentials_lost": "This channel's credentials can't be decrypted with the current secret key. Enter the URL again",
     "not_failed": "Only failed deliveries can be resent",
     "page_invalid": "Invalid pagination parameters"
+  },
+  "target": {
+    "group": "group",
+    "bound": "everyone bound"
   }
 }

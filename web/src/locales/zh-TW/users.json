@@ -8,7 +8,8 @@
     "role": "角色",
     "status": "狀態",
     "created": "建立時間",
-    "actions": "操作"
+    "actions": "操作",
+    "im": "IM"
   },
   "you": "你",
   "more": "更多操作",
@@ -35,7 +36,8 @@
     "edit": "編輯",
     "resetPassword": "重置密碼",
     "disable": "停用",
-    "enable": "啟用"
+    "enable": "啟用",
+    "unbindIm": "解除 {{platform}} 繫結"
   },
   "form": {
     "username": "使用者名稱",
@@ -89,5 +91,11 @@
     "last_admin": "至少要保留一個啟用的管理員",
     "invalid_display_name": "顯示名不能包含控制字元",
     "reserved_username": "這個使用者名稱是系統保留的，請換一個"
+  },
+  "unbindIm": {
+    "title": "解除 {{user}} 的 {{platform}} 繫結？",
+    "body": "解除後，這個 IM 帳號不能再用機器人執行該使用者的操作。",
+    "confirm": "解除繫結",
+    "done": "已解除繫結"
   }
 }

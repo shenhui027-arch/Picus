@@ -12,7 +12,8 @@
     "edge": "Edge 代理",
     "channels": "通知管道",
     "discovery": "網路發現",
-    "kubernetes": "Kubernetes 叢集"
+    "kubernetes": "Kubernetes 叢集",
+    "imbot": "IM 機器人"
   },
   "about": {
     "title": "關於這套平台",

@@ -12,7 +12,8 @@
     "edge": "Edge agents",
     "channels": "Notification channels",
     "discovery": "Network discovery",
-    "kubernetes": "Kubernetes clusters"
+    "kubernetes": "Kubernetes clusters",
+    "imbot": "IM bots"
   },
   "about": {
     "title": "About this platform",

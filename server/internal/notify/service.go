@@ -36,6 +36,9 @@ var (
 	errNotFound  = errors.New("not found")
 	errNameTaken = errors.New("channel name taken")
 	errNotFailed = errors.New("delivery is not failed")
+	// errTargetInvalid means the address is not of the channel's kind: only a channel of the IM
+	// bot may name a chat of the bot, and it may name nothing else.
+	errTargetInvalid = errors.New("address does not fit the channel kind")
 
 	// errCredentialsLost means the stored credentials cannot be opened with the current master key.
 	errCredentialsLost = errors.New("stored credentials cannot be opened")
@@ -49,6 +52,7 @@ type Service struct {
 	log    *slog.Logger
 	loc    *time.Location
 	client *http.Client
+	bot    Bot // nil until UseBot
 
 	// retryAt overrides the queue's default backoff; tests use it to avoid waiting.
 	retryAt func(attempt int) time.Time
@@ -216,6 +220,9 @@ func (s *Service) dispatch(ctx context.Context, kind string, sealed, message []b
 	var msg Message
 	if err := json.Unmarshal(message, &msg); err != nil {
 		return errors.New("消息内容已损坏")
+	}
+	if kind == kindIMBot {
+		return s.viaBot(ctx, c.URL, msg)
 	}
 	return send(ctx, s.client, kind, c, msg)
 }
