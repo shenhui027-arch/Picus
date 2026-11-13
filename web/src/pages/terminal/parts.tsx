@@ -1,6 +1,9 @@
-import { ShieldAlert } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ShieldAlert } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Badge, type Tone } from '../../ui';
+import { Badge, Tooltip, type Tone } from '../../ui';
+import { formatBytes } from '../devices/format';
+import { CopyButton } from '../mcp/parts';
+import type { TerminalTransfer } from './api';
 
 const endTones: Record<string, Tone> = {
   exit: 'neutral',
@@ -8,6 +11,10 @@ const endTones: Record<string, Tone> = {
   idle_timeout: 'neutral',
   max_duration: 'neutral',
   expired: 'neutral',
+  window_expired: 'neutral',
+  window_ended: 'neutral',
+  ended_by_user: 'neutral',
+  device_removed: 'warn',
   terminated: 'warn',
   user_revoked: 'warn',
   device_offline: 'warn',
@@ -33,9 +40,89 @@ export function useEndDetail(): (session: Ended) => string {
   return ({ end_reason: reason, end_detail: detail, ended_by: by }) => {
     if (reason === 'exit') return detail ? t('detail.exit', { code: detail }) : '';
     if (reason === 'terminated') return by ? t('detail.terminatedBy', { name: by }) : '';
+    // A window ended early carries the window's own reason as the detail.
+    if (reason === 'window_ended') return detail ? t(`window.end.${detail}`, { defaultValue: detail }) : '';
     // A detail is a code (a refusal) or a number, never the server's own wording; a code nobody translated shows as it came.
     return detail ? t(`refused.${detail}`, { defaultValue: detail }) : '';
   };
+}
+
+/** How a window ended: by the clock, or early for a reason (a code the console translates). */
+export function WindowEndBadge({ reason }: { reason: string }) {
+  const { t } = useTranslation('terminal');
+  if (!reason) return <Badge>{t('window.expired')}</Badge>;
+  return <Badge tone={endTones[reason] ?? 'warn'}>{t(`window.end.${reason}`, { defaultValue: reason })}</Badge>;
+}
+
+/** Which directions of file transfer a window has (or a device offers), as quiet badges; nothing when neither. */
+export function ScopeBadges({ upload, download }: { upload?: boolean; download?: boolean }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
+  if (!upload && !download) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {upload && <Badge><span className="inline-flex items-center gap-1"><ArrowUpFromLine size={11} aria-hidden />{t('upload')}</span></Badge>}
+      {download && <Badge><span className="inline-flex items-center gap-1"><ArrowDownToLine size={11} aria-hidden />{t('download')}</span></Badge>}
+    </span>
+  );
+}
+
+/** What a terminal request asks for, from its params (all strings): the length and the file directions. */
+export function TerminalAsk({ params, className = '' }: { params: Record<string, string>; className?: string }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
+  const minutes = Number(params.minutes) || 60;
+  const upload = params.upload === 'true';
+  const download = params.download === 'true';
+  return (
+    <div className={`flex flex-wrap items-center gap-1.5 text-[13px] ${className}`}>
+      <Badge tone="accent">{t('minutes', { count: minutes })}</Badge>
+      <ScopeBadges upload={upload} download={download} />
+      {!upload && !download && <span className="text-xs text-dim">{t('noTransfer')}</span>}
+    </div>
+  );
+}
+
+/** The device's terminal scope on its detail: which transfer directions are open and the limits it reported. */
+export function DeviceTerminalScope({ terminal }: { terminal: { enabled: boolean; upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number } | null | undefined }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
+  if (!terminal?.enabled) return null;
+  const { upload, download, max_file_bytes: file, max_window_bytes: total } = terminal;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+      <Badge tone="accent">{t('terminal')}</Badge>
+      {upload || download ? <ScopeBadges upload={upload} download={download} /> : <span className="text-dim">{t('noTransfer')}</span>}
+      {(upload || download) && !!file && <span className="tabular-nums">{t('maxFile', { size: formatBytes(file) })}</span>}
+      {(upload || download) && !!total && <span className="tabular-nums">{t('maxWindow', { size: formatBytes(total) })}</span>}
+    </div>
+  );
+}
+
+/** A quiet "not recorded" mark, where a replay link would otherwise be. */
+export function NotRecorded() {
+  const { t } = useTranslation('terminal');
+  return <span className="whitespace-nowrap text-xs text-dim">{t('recording.off')}</span>;
+}
+
+const resultTones: Record<string, Tone> = { done: 'ok', cancelled: 'neutral' };
+
+/** One transfer as a line: direction, path, size, a short SHA-256 that copies whole, result. Never the file itself. */
+export function TransferLine({ transfer, time }: { transfer: TerminalTransfer; time?: string }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'transfer' });
+  const Icon = transfer.direction === 'upload' ? ArrowUpFromLine : ArrowDownToLine;
+  return (
+    <div className="flex min-w-0 items-center gap-2 text-[13px] leading-5">
+      <Tooltip content={t(transfer.direction)}><span className="inline-flex shrink-0 text-muted"><Icon size={14} aria-label={t(transfer.direction)} /></span></Tooltip>
+      <Tooltip content={transfer.path}><span tabIndex={0} dir="rtl" className="min-w-0 flex-1 truncate text-left font-mono text-xs"><bdi>{transfer.path}</bdi></span></Tooltip>
+      <span className="shrink-0 tabular-nums text-muted">{transfer.bytes > 0 ? formatBytes(transfer.bytes) : '—'}</span>
+      {transfer.sha256 && (
+        <span className="inline-flex shrink-0 items-center gap-0.5">
+          <Tooltip content={transfer.sha256}><span tabIndex={0} className="font-mono text-xs text-dim">{transfer.sha256.slice(0, 8)}</span></Tooltip>
+          <CopyButton text={transfer.sha256} label={t('copyHash')} showText={false} />
+        </span>
+      )}
+      <Badge tone={resultTones[transfer.result] ?? 'bad'}>{t(`result.${transfer.result}`, { defaultValue: transfer.result })}</Badge>
+      {time && <span className="w-12 shrink-0 text-right tabular-nums text-dim">{time}</span>}
+    </div>
+  );
 }
 
 /** Who the shell will run as, so a person approving or opening it sees that; running as root (or as good as) is a warning of its own. */

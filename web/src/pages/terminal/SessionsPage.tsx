@@ -1,19 +1,20 @@
-import { History, OctagonX } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ChevronRight, History, OctagonX, Power, SquareArrowOutUpRight } from 'lucide-react';
+import { Fragment, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import { formatDuration, formatRecent } from '../../lib/format';
+import { formatClock, formatDuration, formatRecent } from '../../lib/format';
 import { Button, ConfirmDialog, EmptyState, Page, PageHeader, Pagination, Panel, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, Tabs, TabsList, TabsTrigger } from '../../ui';
 import { useMe } from '../../lib/session';
+import { formatBytes } from '../devices/format';
 import { useTimezone } from '../incidents/time';
 import { SkeletonRows } from '../mcp/parts';
-import { pageSize, useSessions, useTerminate, type SessionFilter, type TerminalSession } from './api';
-import { EndReasonBadge, useEndDetail } from './parts';
-import { useNow } from './clock';
+import { pageSize, useEndWindow, useTerminate, useWindow, useWindows, windowEnd, type TerminalSession, type TerminalWindow, type WindowFilter } from './api';
+import { clockText, useNow } from './clock';
+import { EndReasonBadge, NotRecorded, ScopeBadges, TransferLine, useEndDetail, WindowEndBadge } from './parts';
 
-const filters: SessionFilter[] = ['all', 'active', 'ended'];
+const filters: WindowFilter[] = ['all', 'active', 'ended'];
 
-/** A pulsing dot for a session that is running right now. */
+/** A pulsing dot for a window that is running right now. */
 function LiveDot() {
   return (
     <span aria-hidden className="relative inline-flex size-2">
@@ -23,59 +24,127 @@ function LiveDot() {
   );
 }
 
-function Length({ session }: { session: TerminalSession }) {
-  const now = useNow(session.status === 'active' ? 1000 : 3_600_000);
-  const end = session.ended_at ? Date.parse(session.ended_at) : now;
-  return <>{formatDuration(end - Date.parse(session.started_at))}</>;
+/** The time left in an active window, counting down; amber in the last five minutes. */
+function Remaining({ window, now }: { window: TerminalWindow; now: number }) {
+  const { t } = useTranslation('terminal');
+  const left = Date.parse(window.expires_at) - now;
+  return <span className={`block text-xs tabular-nums ${left < 300_000 ? 'text-warn' : 'text-dim'}`}>{t('list.left', { time: clockText(left) })}</span>;
 }
 
-function Row({ session, onTerminate }: { session: TerminalSession; onTerminate: () => void }) {
+function SessionLine({ session, onTerminate }: { session: TerminalSession; onTerminate: () => void }) {
   const { t } = useTranslation('terminal');
   const timezone = useTimezone();
   const navigate = useNavigate();
+  const now = useNow(session.status === 'active' ? 1000 : 3_600_000);
   const detail = useEndDetail()(session);
   const active = session.status === 'active';
+  const end = session.ended_at ? Date.parse(session.ended_at) : now;
   return (
-    <Tr className="h-[58px]">
-      <Td className="max-w-0">
-        <span className="block truncate font-mono text-xs font-medium text-fg">{session.device_name}</span>
-        <Tooltip content={session.reason}><span tabIndex={0} className="block truncate text-xs text-dim">{session.reason}</span></Tooltip>
+    <div className="flex min-h-8 flex-wrap items-center gap-x-4 gap-y-1 text-[13px] leading-5">
+      <span className="w-[4.5rem] shrink-0 tabular-nums text-muted">{formatClock(session.started_at, timezone)}</span>
+      <span className="w-20 shrink-0 tabular-nums text-muted">{formatDuration(end - Date.parse(session.started_at))}</span>
+      <span className="min-w-0 flex-1">
+        {active ? (
+          <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><LiveDot />{t('status.active')}</span>
+        ) : (
+          <span className="inline-flex flex-wrap items-center gap-1.5"><EndReasonBadge reason={session.end_reason} />{detail && <span className="text-xs text-dim">{detail}</span>}</span>
+        )}
+      </span>
+      {session.recording_bytes > 0 && <span className="tabular-nums text-xs text-dim">{formatBytes(session.recording_bytes)}</span>}
+      <span className="inline-flex shrink-0 items-center justify-end gap-1.5">
+        {!session.recorded && !active && <NotRecorded />}
+        {session.can_replay && <Button size="sm" onClick={() => navigate(`/terminal/sessions/${session.id}`)}><History size={13} aria-hidden />{t('list.replay')}</Button>}
+        {session.can_terminate && <Button size="sm" variant="danger" onClick={onTerminate}><OctagonX size={13} aria-hidden />{t('list.terminate')}</Button>}
+      </span>
+    </div>
+  );
+}
+
+/** One window opened up: its terminals and the files that went through it. */
+function Detail({ id, onTerminate }: { id: number; onTerminate: (session: TerminalSession) => void }) {
+  const { t } = useTranslation('terminal');
+  const timezone = useTimezone();
+  const detail = useWindow(id);
+  if (detail.isPending) return <div className="px-4 py-3"><SkeletonRows rows={2} /></div>;
+  if (detail.isError) {
+    return <EmptyState tone="bad" title={t('list.detailFailed')} action={<Button size="sm" onClick={() => void detail.refetch()}>{t('retry')}</Button>}>{detail.error.message}</EmptyState>;
+  }
+  const { sessions, transfers } = detail.data;
+  return (
+    <div className="ui-reveal grid gap-x-8 gap-y-4 px-4 py-3 lg:grid-cols-2">
+      <section className="flex min-w-0 flex-col gap-1">
+        <h3 className="m-0 text-xs font-medium text-muted">{t('detail.terminals')}</h3>
+        {sessions.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('detail.noTerminals')}</p> : sessions.map(session => <SessionLine key={session.id} session={session} onTerminate={() => onTerminate(session)} />)}
+      </section>
+      <section className="flex min-w-0 flex-col gap-1">
+        <h3 className="m-0 text-xs font-medium text-muted">{t('detail.transfers')}</h3>
+        {transfers.length === 0 ? <p className="m-0 text-[13px] text-dim">{t('detail.noTransfers')}</p> : transfers.map(transfer => <TransferLine key={transfer.id} transfer={transfer} time={formatClock(transfer.started_at, timezone)} />)}
+      </section>
+    </div>
+  );
+}
+
+function Row({ window, now, open, onToggle, onEnd }: { window: TerminalWindow; now: number; open: boolean; onToggle: () => void; onEnd: () => void }) {
+  const { t } = useTranslation('terminal');
+  const timezone = useTimezone();
+  const navigate = useNavigate();
+  const active = window.status === 'active';
+  return (
+    <Tr className="h-[58px]" selected={open}>
+      <Td className="w-9 pr-0">
+        <button
+          type="button" aria-expanded={open} aria-label={t(open ? 'list.collapse' : 'list.expand')} onClick={onToggle}
+          className="motion-fast grid size-6 place-items-center rounded text-muted transition-colors hover:bg-panel-2 hover:text-fg"
+        >
+          <ChevronRight size={14} aria-hidden className={`motion-fast transition-transform ${open ? 'rotate-90' : ''}`} />
+        </button>
       </Td>
-      <Td className="whitespace-nowrap text-fg">{session.user_display_name || session.username}</Td>
-      <Td className="whitespace-nowrap text-muted">{session.approved_by || '—'}</Td>
-      <Td className="whitespace-nowrap font-mono text-xs text-muted">{session.login_user || '—'}</Td>
-      <Td className="whitespace-nowrap text-muted">{formatRecent(session.started_at, timezone)}</Td>
-      <Td className="whitespace-nowrap text-muted"><Length session={session} /></Td>
+      <Td className="max-w-0">
+        <span className="block truncate font-mono text-xs font-medium text-fg">{window.device_name}</span>
+        <Tooltip content={window.reason}><span tabIndex={0} className="block truncate text-xs text-dim">{window.reason}</span></Tooltip>
+      </Td>
+      <Td className="whitespace-nowrap text-fg">{window.user_display_name || window.username}</Td>
+      <Td className="whitespace-nowrap text-muted">{window.approved_by || '—'}</Td>
+      <Td className="whitespace-nowrap font-mono text-xs text-muted">{window.login_user || '—'}</Td>
+      <Td className="whitespace-nowrap"><ScopeBadges upload={window.upload} download={window.download} />{!window.upload && !window.download && <span className="text-dim">—</span>}</Td>
+      <Td className="whitespace-nowrap text-muted">
+        <span className="block">{formatRecent(window.starts_at, timezone)} – {formatRecent(windowEnd(window), timezone)}</span>
+        {active && <Remaining window={window} now={now} />}
+      </Td>
+      <Td className="whitespace-nowrap text-xs text-muted">
+        {t('list.counts', { terminals: window.session_count, live: window.active_sessions, transfers: window.transfer_count })}
+      </Td>
       <Td className="whitespace-nowrap">
         {active ? (
           <span className="inline-flex items-center gap-2 text-[13px] font-medium text-ok"><LiveDot />{t('status.active')}</span>
         ) : (
-          <>
-            <EndReasonBadge reason={session.end_reason} />
-            {detail && <span className="mt-0.5 block text-xs text-dim">{detail}</span>}
-          </>
+          <WindowEndBadge reason={window.end_reason} />
         )}
       </Td>
       <Td className="whitespace-nowrap text-right">
         <span className="inline-flex items-center justify-end gap-1.5">
-          {session.can_replay && <Button size="sm" onClick={() => navigate(`/terminal/sessions/${session.id}`)}><History size={13} aria-hidden />{t('list.replay')}</Button>}
-          {session.can_terminate && <Button size="sm" variant="danger" onClick={onTerminate}><OctagonX size={13} aria-hidden />{t('list.terminate')}</Button>}
+          {window.can_use && <Button size="sm" variant="primary" onClick={() => navigate(`/terminal/w/${window.id}`)}><SquareArrowOutUpRight size={13} aria-hidden />{t('list.open')}</Button>}
+          {window.can_end && <Button size="sm" variant="danger" onClick={onEnd}><Power size={13} aria-hidden />{t('list.end')}</Button>}
         </span>
       </Td>
     </Tr>
   );
 }
 
-/** Terminal sessions, newest first: running ones with a live mark, finished ones with how they ended. Filter and page live in the URL. */
+/** Terminal windows, newest first: running ones with the time left, finished ones with how they ended. Filter and page live in the URL. */
 export function SessionsPage() {
   const { t } = useTranslation('terminal');
   const [params, setParams] = useSearchParams();
   const filter = filters.find(value => value === params.get('filter')) ?? 'all';
   const page = Math.max(1, Number(params.get('page')) || 1);
-  const list = useSessions(filter, page);
-  // Everyone but an admin sees only the sessions they asked for or approved.
+  const list = useWindows(filter, page);
+  // Everyone but an admin sees only the windows they asked for or approved.
   const admin = useMe().data?.role === 'admin';
+  const now = useNow(1000);
+  const endWindow = useEndWindow();
   const terminate = useTerminate();
+  const [opened, setOpened] = useState<number | null>(null);
+  const [ending, setEnding] = useState<{ window: TerminalWindow; open: boolean } | null>(null);
   const [target, setTarget] = useState<{ session: TerminalSession; open: boolean } | null>(null);
 
   function update(changes: Record<string, string | null>) {
@@ -87,7 +156,7 @@ export function SessionsPage() {
     setParams(next);
   }
 
-  // A page past the end (sessions moved to the other filter) falls back to the last page.
+  // A page past the end (windows moved to the other filter) falls back to the last page.
   const items = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
   const settled = !!list.data && !list.isPlaceholderData;
@@ -105,7 +174,7 @@ export function SessionsPage() {
     <Page>
       <PageHeader title={t('title')} />
 
-      <Tabs value={filter} onValueChange={value => update({ filter: value, page: null })}>
+      <Tabs value={filter} onValueChange={value => { setOpened(null); update({ filter: value, page: null }); }}>
         <TabsList aria-label={t('filter.label')}>
           {filters.map(value => <TabsTrigger key={value} value={value}>{t(`filter.${value}`)}</TabsTrigger>)}
         </TabsList>
@@ -124,15 +193,23 @@ export function SessionsPage() {
         {items.length > 0 && (
           <>
             <div className={`motion-fast overflow-x-auto transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
-              <Table className="min-w-[980px]">
+              <Table className="min-w-[1180px]">
                 <THead>
                   <Tr>
-                    <Th className="w-[30%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
-                    <Th>{t('list.startedAt')}</Th><Th>{t('list.length')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
+                    <Th className="w-9"><span className="sr-only">{t('list.expand')}</span></Th>
+                    <Th className="w-[22%]">{t('list.device')}</Th><Th>{t('list.requester')}</Th><Th>{t('list.approver')}</Th><Th>{t('list.loginUser')}</Th>
+                    <Th>{t('list.scope')}</Th><Th>{t('list.time')}</Th><Th>{t('list.countsHead')}</Th><Th>{t('list.status')}</Th><Th><span className="sr-only">{t('list.actions')}</span></Th>
                   </Tr>
                 </THead>
                 <TBody>
-                  {items.map(session => <Row key={session.id} session={session} onTerminate={() => setTarget({ session, open: true })} />)}
+                  {items.map(window => (
+                    <Fragment key={window.id}>
+                      <Row window={window} now={now} open={opened === window.id} onToggle={() => setOpened(opened === window.id ? null : window.id)} onEnd={() => setEnding({ window, open: true })} />
+                      {opened === window.id && (
+                        <tr className="border-t border-panel-2 bg-panel-2/40"><td colSpan={10} className="p-0"><Detail id={window.id} onTerminate={session => setTarget({ session, open: true })} /></td></tr>
+                      )}
+                    </Fragment>
+                  ))}
                 </TBody>
               </Table>
             </div>
@@ -140,6 +217,19 @@ export function SessionsPage() {
           </>
         )}
       </Panel>
+
+      {ending && (
+        <ConfirmDialog
+          open={ending.open} onOpenChange={next => { if (!next) setEnding({ ...ending, open: false }); }}
+          title={t('endWindow.title', { device: ending.window.device_name })} confirm={t('endWindow.confirm')} pending={endWindow.isPending}
+          onConfirm={() => endWindow.mutate(ending.window.id, {
+            onSuccess: () => { toast({ title: t('endWindow.done') }); setEnding({ ...ending, open: false }); },
+            onError: error => { toast({ title: error.message, tone: 'bad' }); setEnding({ ...ending, open: false }); },
+          })}
+        >
+          {t('endWindow.text', { user: ending.window.user_display_name || ending.window.username })}
+        </ConfirmDialog>
+      )}
 
       {target && (
         <ConfirmDialog

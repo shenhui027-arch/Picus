@@ -11,24 +11,96 @@
     "active": "Active"
   },
   "list": {
-    "failed": "The session list did not load",
+    "failed": "The window list did not load",
+    "detailFailed": "The details did not load",
     "device": "Device",
     "requester": "Requested by",
     "approver": "Approved by",
     "loginUser": "Login user",
+    "scope": "File transfer",
+    "time": "Time",
+    "countsHead": "Terminals / transfers",
+    "counts": "{{terminals}} terminals ({{live}} live) · {{transfers}} transfers",
+    "left": "{{time}} left",
     "startedAt": "Started",
     "length": "Duration",
     "status": "Status",
     "actions": "Actions",
+    "expand": "Expand",
+    "collapse": "Collapse",
+    "open": "Open",
+    "end": "End",
     "replay": "Replay",
     "terminate": "End session"
   },
+  "detail": {
+    "terminals": "Terminals",
+    "noTerminals": "No terminal opened yet",
+    "transfers": "File transfers",
+    "noTransfers": "No file transfers"
+  },
   "empty": {
-    "all": "No terminal sessions yet",
-    "active": "No active sessions",
-    "ended": "No ended sessions",
+    "all": "No terminal windows yet",
+    "active": "No active windows",
+    "ended": "No ended windows",
     "devices": "Request a terminal from Devices",
-    "mine": "No terminal sessions involve you"
+    "mine": "No terminal windows involve you"
+  },
+  "endWindow": {
+    "title": "End the window on {{device}}?",
+    "text": "All of {{user}}'s terminals and file transfers in this window disconnect immediately. A new request is needed afterwards.",
+    "confirm": "End window",
+    "done": "Window ended"
+  },
+  "window": {
+    "expired": "Expired",
+    "end": {
+      "user_revoked": "Access revoked",
+      "terminated": "Ended by admin",
+      "ended_by_user": "Ended by requester",
+      "device_removed": "Device removed",
+      "scope_changed": "Device settings changed"
+    }
+  },
+  "scope": {
+    "upload": "Upload",
+    "download": "Download",
+    "terminal": "Terminal",
+    "noTransfer": "No file transfer",
+    "maxFile": "File ≤ {{size}}",
+    "maxWindow": "Window ≤ {{size}}",
+    "minutes": "{{count}} min"
+  },
+  "recording": {
+    "off": "Not recorded"
+  },
+  "transfer": {
+    "upload": "Upload",
+    "download": "Download",
+    "copyHash": "Copy SHA-256",
+    "result": {
+      "done": "Done",
+      "cancelled": "Cancelled",
+      "corrupt": "Checksum mismatch",
+      "transfer_disabled": "Transfer not enabled",
+      "scope_changed": "Device settings changed",
+      "window_expired": "Window expired",
+      "too_many_transfers": "Too many transfers",
+      "invalid_path": "Invalid path",
+      "not_found": "File not found",
+      "permission_denied": "Permission denied",
+      "not_regular": "Not a regular file",
+      "exists": "File exists",
+      "too_large": "File too large",
+      "window_quota": "Window quota exceeded",
+      "no_space": "No space left",
+      "size_mismatch": "Size mismatch",
+      "io_error": "Read or write error",
+      "protocol": "Unexpected device reply",
+      "terminal_disabled": "Terminal not enabled",
+      "unsupported_platform": "Unsupported system",
+      "invalid_request": "Incomplete request"
+    }
   },
   "terminate": {
     "title": "End the session on {{device}}?",
@@ -59,9 +131,15 @@
     "internal": "Internal error",
     "scope_changed": "Device settings changed",
     "too_many_sessions": "Session limit reached",
-    "spawn_failed": "Shell did not start"
+    "spawn_failed": "Shell did not start",
+    "window_expired": "Window expired",
+    "window_ended": "Window ended",
+    "ended_by_user": "Ended by requester",
+    "device_removed": "Device removed"
   },
   "endText": {
+    "window_expired": "The window expired and the session ended.",
+    "window_ended": "The window ended early and the session ended.",
     "exit": "The shell exited and the session ended.",
     "client_closed": "You disconnected and the session ended.",
     "idle_timeout": "There was no input for a while, so the session ended.",
@@ -106,13 +184,16 @@
     "required": "Required",
     "duration": "Duration",
     "minutes": "{{count}} min",
+    "hours": "{{count}} h",
+    "upload": "Upload",
+    "download": "Download",
     "cancel": "Cancel",
     "submit": "Submit request",
     "done": "Terminal request submitted",
-    "doneText": "Request submitted. You can open the terminal once another operator approves it.",
+    "doneText": "Request submitted. The window starts when another operator approves it.",
     "close": "Close",
     "toApprovals": "Go to Approvals",
-    "note": "Another operator must approve, and everything is recorded."
+    "note": "Another operator must approve; the window starts then."
   },
   "open": {
     "title": "Remote terminal",
@@ -163,6 +244,15 @@
     "again": "Play again",
     "position": "Playback position",
     "speed": "Speed",
+    "side": {
+      "title": "Same window",
+      "show": "Show window",
+      "hide": "Hide window",
+      "loading": "Loading",
+      "terminal": "Terminal {{n}}",
+      "current": "Terminal {{n}} (this one)",
+      "live": "Live"
+    },
     "meta": {
       "requester": "Requested by",
       "approver": "Approved by",

@@ -22,7 +22,7 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen(); } }}
       data-quiet-focus className="motion-fast h-[58px] transition-colors focus-visible:bg-panel-2 focus-visible:shadow-[inset_0_0_0_1.5px_var(--color-accent-fg)]"
     >
-      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} action={request.action} /></Swap></Td>
+      <Td className="w-[1%] whitespace-nowrap"><Swap token={request.status}><StatusBadge status={request.status} action={request.action} errorCode={request.error_code} /></Swap></Td>
       <Td className="max-w-0">
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
         {summary && <span className="block truncate text-xs text-dim">{summary}</span>}

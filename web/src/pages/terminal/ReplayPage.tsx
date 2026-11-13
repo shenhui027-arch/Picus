@@ -1,13 +1,13 @@
-import { ArrowLeft, LoaderCircle, Pause, Play, RotateCcw } from 'lucide-react';
+import { ArrowLeft, LoaderCircle, PanelRight, Pause, Play, RotateCcw, TerminalSquare } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { formatClock, formatDuration } from '../../lib/format';
 import { Button, EmptyState, IconButton, ToggleChips } from '../../ui';
 import { ApiError } from '../../lib/api';
 import { useTimezone } from '../incidents/time';
-import { useRecording, useSession, type Recording, type RecordingEvent, type TerminalSession } from './api';
-import { EndReasonBadge, useEndDetail } from './parts';
+import { useRecording, useSession, useWindow, type Recording, type RecordingEvent, type TerminalSession, type TerminalTransfer } from './api';
+import { EndReasonBadge, NotRecorded, TransferLine, useEndDetail } from './parts';
 import { clockText } from './clock';
 import { useXterm } from './xterm';
 
@@ -228,6 +228,45 @@ function Meta({ session }: { session: TerminalSession }) {
   );
 }
 
+/** The window's terminals and file transfers in the order they happened; the terminal being watched is marked. */
+function WindowSide({ windowId, current }: { windowId: number; current: number }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'replay.side' });
+  const timezone = useTimezone();
+  const detail = useWindow(windowId);
+  if (detail.isPending) return <p role="status" className="m-0 flex items-center gap-2 text-[13px] text-muted"><LoaderCircle size={14} aria-hidden className="animate-spin" />{t('loading')}</p>;
+  if (detail.isError) return <p role="alert" className="m-0 text-[13px] text-bad">{detail.error.message}</p>;
+  const { sessions, transfers } = detail.data;
+  type Entry = { at: number; key: string; session?: TerminalSession; index?: number; transfer?: TerminalTransfer };
+  const entries: Entry[] = [
+    ...sessions.map((session, index): Entry => ({ at: Date.parse(session.started_at), key: `s${session.id}`, session, index: index + 1 })),
+    ...transfers.map((transfer): Entry => ({ at: Date.parse(transfer.started_at), key: `t${transfer.id}`, transfer })),
+  ].sort((a, b) => a.at - b.at);
+  return (
+    <ol className="m-0 flex list-none flex-col gap-1 p-0">
+      {entries.map(({ key, at, session, index, transfer }) => (
+        <li key={key} className="flex min-w-0 items-center gap-2 text-[13px] leading-5">
+          {session ? (
+            <div className={`flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md px-2 ${session.id === current ? 'bg-selected' : ''}`}>
+              <TerminalSquare size={14} aria-hidden className="shrink-0 text-muted" />
+              <span className="shrink-0 tabular-nums text-muted">{formatClock(at, timezone)}</span>
+              <span className="min-w-0 flex-1 truncate">
+                {session.id === current ? <span className="font-medium">{t('current', { n: index })}</span> : session.can_replay
+                  ? <Link to={`/terminal/sessions/${session.id}`} className="motion-fast text-accent-fg transition-colors hover:text-accent-text">{t('terminal', { n: index })}</Link>
+                  : <span className="text-muted">{t('terminal', { n: index })}</span>}
+              </span>
+              {!session.recorded ? <NotRecorded /> : session.status === 'active' && <span className="text-xs text-ok">{t('live')}</span>}
+            </div>
+          ) : transfer && (
+            <div className="flex min-h-8 min-w-0 flex-1 items-center px-2">
+              <TransferLine transfer={transfer} time={formatClock(at, timezone)} />
+            </div>
+          )}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
 /** One finished session, played back: the terminal as it was, with a bar to drag through it. */
 export function ReplayPage() {
   const { t } = useTranslation('terminal');
@@ -235,30 +274,52 @@ export function ReplayPage() {
   const navigate = useNavigate();
   const session = useSession(id);
   const recording = useRecording(id);
+  const [side, setSide] = useState(true);
   const forbidden = recording.error instanceof ApiError ? recording.error.code : undefined;
+  const windowId = session.data?.window_id ?? 0;
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 px-7 py-5">
       <header className="flex flex-col gap-2">
         <div className="flex items-center gap-2">
           <IconButton label={t('replay.back')} onClick={() => navigate('/terminal')} className="-ml-1.5"><ArrowLeft size={16} aria-hidden /></IconButton>
-          <h1 className="min-w-0 truncate text-xl font-semibold leading-7">{session.data ? <span className="font-mono">{session.data.device_name}</span> : t('replay.title')}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-xl font-semibold leading-7">{session.data ? <span className="font-mono">{session.data.device_name}</span> : t('replay.title')}</h1>
+          {windowId > 0 && (
+            <IconButton label={t(side ? 'replay.side.hide' : 'replay.side.show')} onClick={() => setSide(!side)} className={side ? 'text-fg' : ''}>
+              <PanelRight size={16} aria-hidden />
+            </IconButton>
+          )}
         </div>
         {session.data && <div className="page-enter pl-[26px]"><Meta session={session.data} /></div>}
       </header>
 
+      <div className="flex min-h-0 flex-1 gap-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
       {recording.isPending && (
         <p role="status" className="flex items-center gap-2 text-[13px] text-muted"><LoaderCircle size={14} aria-hidden className="animate-spin" />{t('replay.loading')}</p>
       )}
       {recording.isError && (
         <div className="rounded-[10px] border border-line bg-panel">
           <EmptyState
-            tone={forbidden === 'terminal.recording_purged' || forbidden === 'terminal.session_active' || forbidden === 'terminal.recording_forbidden' || forbidden === 'terminal.not_found' ? 'neutral' : 'bad'}
+            tone={forbidden === 'terminal.recording_purged' || forbidden === 'terminal.not_recorded' ||forbidden === 'terminal.session_active' || forbidden === 'terminal.recording_forbidden' || forbidden === 'terminal.not_found' ? 'neutral' : 'bad'}
             title={recording.error.message}
             action={<Button size="sm" onClick={() => (forbidden ? navigate('/terminal') : void recording.refetch())}>{forbidden ? t('replay.back') : t('retry')}</Button>}
           />
         </div>
       )}
       {recording.data && <div className="page-enter flex min-h-0 flex-1 flex-col"><Player recording={recording.data} /></div>}
+      </div>
+      {windowId > 0 && (
+        <aside
+          aria-label={t('replay.side.title')} inert={!side}
+          className={`motion-base shrink-0 overflow-hidden transition-[width,opacity] ${side ? 'w-[320px] opacity-100' : 'w-0 opacity-0'}`}
+        >
+          <div className="h-full w-[320px] overflow-y-auto rounded-[10px] border border-line bg-panel p-3">
+            <h2 className="m-0 mb-2 text-xs font-medium text-muted">{t('replay.side.title')}</h2>
+            <WindowSide windowId={windowId} current={id} />
+          </div>
+        </aside>
+      )}
+      </div>
     </div>
   );
 }

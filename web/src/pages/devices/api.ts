@@ -32,7 +32,10 @@ export interface DeviceFacts {
   /** What the machine's owner lets the platform do there (Edge flags); missing from an Edge too old to report it. Lists may be null. */
   scope?: DeviceScope | null;
   /** Whether the machine's owner opened remote terminals, and as which system user; missing from an Edge too old to report it. */
-  terminal?: { enabled: boolean; user: string; shell: string; /** The user is root or in a group that is as good as root. */ privileged?: boolean } | null;
+  terminal?: { enabled: boolean; user: string; shell: string; /** The user is root or in a group that is as good as root. */ privileged?: boolean;
+    /** Which directions of file transfer the owner opened, and the limits (0 or missing = not reported). */
+    upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number;
+  } | null;
 }
 
 export interface DeviceScope {
