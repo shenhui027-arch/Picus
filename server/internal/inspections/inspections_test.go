@@ -727,3 +727,51 @@ func TestSlowDevicesEachGetTheirOwnAttempt(t *testing.T) {
 		t.Fatalf("run %+v with %d results", d.Run, len(d.Results))
 	}
 }
+
+// A task edited while its run is going does not change what the rest of that run measures.
+func TestARunMeasuresEveryDeviceWithTheChecksItWasPlannedWith(t *testing.T) {
+	e := newEnv(t, device(1, "first", "online"), device(2, "second", "online"))
+	e.devs.setAnswer(func(int64) (any, error) { return edgeAnswer(10), nil })
+	body := map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}, {"id": "memory"}}}
+	task := e.createTask(body)
+	var run Run
+	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &run)
+	ctx := context.Background()
+	if err := e.mod.plan(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	body["checks"] = []map[string]any{{"id": "disk"}}
+	e.call("PUT", fmt.Sprintf("/api/v1/inspections/tasks/%d", task.ID), body, http.StatusOK, &task)
+	if err := e.run(ctx, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := e.detail(run.ID)
+	results := byDeviceAndCheck(d)
+	if d.Run.Status != StatusDone || len(d.Results) != 4 || results["second/memory"].Status != StatusPass {
+		t.Fatalf("status %s, results %+v", d.Run.Status, d.Results)
+	}
+}
+
+// A run left running by a version that planned no snapshot has nothing to continue it: the tick
+// ends it with the reason, and the task can be run again at once.
+func TestARunningRunWithoutASnapshotIsEndedAndTheTaskRunsAgain(t *testing.T) {
+	e := newEnv(t, device(1, "web-01", "online"))
+	task := e.createTask(map[string]any{"name": "晨检", "interval_minutes": 60, "enabled": false, "checks": []map[string]any{{"id": "disk"}}})
+	ctx := context.Background()
+	var old int64
+	if err := e.pool.QueryRow(ctx, `INSERT INTO inspection_runs (task_id, trigger, status, started_at)
+		VALUES ($1, 'schedule', 'running', now()) RETURNING id`, task.ID).Scan(&old); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mod.tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.detail(old).Run; got.Status != "failed" || got.FailureCode != "interrupted_by_upgrade" {
+		t.Fatalf("the old run is %s with reason %q", got.Status, got.FailureCode)
+	}
+	var again Run
+	e.call("POST", fmt.Sprintf("/api/v1/inspections/tasks/%d/run", task.ID), nil, http.StatusAccepted, &again)
+	if again.ID == old {
+		t.Fatal("no new run was started")
+	}
+}

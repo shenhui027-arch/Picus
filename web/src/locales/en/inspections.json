@@ -130,6 +130,9 @@
   "summary": {
     "running": "Inspecting…",
     "failed": "This run did not finish",
+    "failure": {
+      "interrupted_by_upgrade": "This run was interrupted by an upgrade. Run it again."
+    },
     "empty": "There were no devices to inspect",
     "problems": "{{problems}} to look at, {{ok}} fine",
     "allOk_one": "{{count}} check, fine",
