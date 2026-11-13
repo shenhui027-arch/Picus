@@ -18,15 +18,15 @@ type runArgs struct {
 
 func (runArgs) Kind() string { return "investigation_run" }
 
-// A job is tried once: whatever happens to an investigation is written on its report, and a
-// person starts a new one. Waiting for a free slot is done by queueing again, not by retrying.
-var insertOpts = &jobs.InsertOpts{MaxAttempts: 1}
+// The queue retries database failures while starting; full slots, reports no longer queued and
+// ended incidents are not errors. Waiting for a slot is done by queueing again. Running outcomes
+// are written on the report. Retrying is safe: only one job can claim a report.
+var insertOpts = &jobs.InsertOpts{MaxAttempts: 3}
 
 type worker struct{ m *Module }
 
 func (w worker) Work(ctx context.Context, job *jobs.Job[runArgs]) error {
-	w.m.start(ctx, job.Args.ReportID)
-	return nil
+	return w.m.start(ctx, job.Args.ReportID)
 }
 
 func enqueueTx(ctx context.Context, queue *jobs.Queue, tx pgx.Tx, reportID int64) error {

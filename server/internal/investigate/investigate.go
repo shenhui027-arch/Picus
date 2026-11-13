@@ -104,6 +104,8 @@ func (m *Module) Watch(incidentService *incidents.Service) {
 	incidentService.OnChange(m.onChange)
 }
 
+const autoLock = 0x70_69_63_75_73_69_6e_76 // "picusinv": serializes automatic investigation admission.
+
 // onChange runs inside the transaction that opened the incident: it only writes a row and queues a job.
 func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Change) error {
 	if change.Kind != incidents.ChangeCreated {
@@ -120,15 +122,24 @@ func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chang
 		n.reasonCode, n.reason = "disabled", "自动调查已整体关闭，所以没有自动调查。需要时可以点「发起调查」"
 	case !slices.Contains(settings.Severities, inc.Severity):
 		n.reasonCode, n.reason = "severity_off", fmt.Sprintf("%s 级别的事件没有开启自动调查，所以没有自动调查。需要时可以点「发起调查」", inc.Severity)
-	case settings.UsedThisHour >= settings.MaxPerHour:
-		n.reasonCode, n.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
 	default:
 		ok, err := m.models.HasDefault(ctx, tx, llm.PurposeInvestigation)
 		if err != nil {
 			return err
 		}
 		if ok {
-			n.status = StatusQueued
+			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(autoLock)); err != nil {
+				return err
+			}
+			settings, err = loadSettings(ctx, tx)
+			if err != nil {
+				return err
+			}
+			if settings.UsedThisHour >= settings.MaxPerHour {
+				n.reasonCode, n.reason = "storm", fmt.Sprintf("最近一小时自动调查已达 %d 次上限，所以没有自动调查。需要时可以点「发起调查」", settings.MaxPerHour)
+			} else {
+				n.status = StatusQueued
+			}
 		} else {
 			n.reasonCode, n.reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
 		}
@@ -196,37 +207,43 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 // start carries out the job of one report: it claims the report and sets its investigation going.
 // A job that finds every slot taken leaves its report queued and ends: when a running
 // investigation ends it queues the oldest waiting report again.
-func (m *Module) start(ctx context.Context, reportID int64) {
-	if !m.acquire(ctx) {
-		return
+// Startup database failures are returned to the queue for retry.
+func (m *Module) start(ctx context.Context, reportID int64) error {
+	ok, err := m.acquire(ctx)
+	if err != nil || !ok {
+		return err
 	}
 	report, err := getReport(ctx, m.pool, reportID)
 	if err != nil {
-		m.log.Error("read investigation report", "report", reportID, "error", err)
 		m.release()
-		return
+		return err
 	}
 	if report.Trigger == "auto" {
-		detail, status, _ := m.readIncident(ctx, investigator, report.IncidentID)
+		detail, status, err := m.readIncident(ctx, investigator, report.IncidentID)
+		if err == nil && status >= http.StatusInternalServerError {
+			err = fmt.Errorf("read incident %d: HTTP %d", report.IncidentID, status)
+		}
+		if err != nil {
+			m.release()
+			return err
+		}
 		if status == http.StatusOK && (detail.Incident.Status == incidents.StatusResolved || detail.Incident.Status == incidents.StatusClosed) {
 			if _, err := m.pool.Exec(ctx,
 				`UPDATE investigation_reports SET status = 'skipped', reason_code = 'incident_over',
 				 reason = '事件已恢复或已关闭，没有调查。需要时可以点「重新分析」', finished_at = now()
 				 WHERE id = $1 AND status = 'queued'`, reportID); err != nil {
-				m.log.Error("skip investigation of ended incident", "report", reportID, "error", err)
+				m.release()
+				return err
 			}
 			m.release()
 			m.queueNext(ctx)
-			return
+			return nil
 		}
 	}
 	incidentID, ok, err := claim(ctx, m.pool, reportID)
 	if err != nil || !ok {
-		if err != nil {
-			m.log.Error("claim investigation", "report", reportID, "error", err)
-		}
 		m.release()
-		return
+		return err
 	}
 	m.queueNext(ctx)
 	m.wg.Add(1)
@@ -238,21 +255,21 @@ func (m *Module) start(ctx context.Context, reportID int64) {
 			m.queueNext(m.ctx)
 		}
 	}()
+	return nil
 }
 
-func (m *Module) acquire(ctx context.Context) bool {
+func (m *Module) acquire(ctx context.Context) (bool, error) {
 	settings, err := loadSettings(ctx, m.pool)
 	if err != nil {
-		m.log.Error("read investigation settings", "error", err)
-		return false
+		return false, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.running >= settings.MaxConcurrent {
-		return false
+		return false, nil
 	}
 	m.running++
-	return true
+	return true, nil
 }
 
 func (m *Module) release() {
@@ -373,8 +390,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	cancel()
 	if err != nil {
 		m.log.Error("read investigation steps", "run", res.RunID, "error", err)
+		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
+	} else {
+		f.outcome = settle(res, steps)
 	}
-	f.outcome = settle(res, steps)
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
 	}

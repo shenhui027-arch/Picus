@@ -186,7 +186,7 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 		}
 		return agent.ToolResult{}, err
 	}
-	content := resultText(res)
+	content := scrub(resultText(res), m.secretsOf(serverID))
 	if res.IsError {
 		if content == "" {
 			content = "工具返回了错误，没有附带说明"
