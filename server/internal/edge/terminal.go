@@ -24,6 +24,10 @@ type TerminalConfig struct {
 	User      string
 	Shell     string
 	AllowRoot bool
+	// File transfer, each direction a separate switch of the owner; both need Enabled.
+	AllowUpload, AllowDownload bool
+	MaxFileBytes               int64 // one file
+	MaxWindowBytes             int64 // all transfers of one window
 
 	uid, gid uint32
 	groups   []uint32 // supplementary groups, from /etc/group
@@ -39,18 +43,39 @@ func (c TerminalConfig) scope() *edgeproto.TerminalScope {
 	if !c.Enabled {
 		return &edgeproto.TerminalScope{}
 	}
-	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged}
+	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell, Privileged: c.privileged,
+		Upload: c.AllowUpload, Download: c.AllowDownload, MaxFileBytes: c.MaxFileBytes, MaxWindowBytes: c.MaxWindowBytes}
+}
+
+// TransferOptions are the owner's file transfer switches (--terminal-allow-upload and friends).
+type TransferOptions struct {
+	Upload, Download             bool
+	MaxFileBytes, MaxWindowBytes int64
+}
+
+// DefaultTransferOptions allows no transfer, with the default limits.
+func DefaultTransferOptions() TransferOptions {
+	return TransferOptions{MaxFileBytes: edgeproto.FileDefaultMaxFile, MaxWindowBytes: edgeproto.FileDefaultMaxAll}
 }
 
 // ResolveTerminal checks the terminal flags at startup; an error means the Edge must not start.
-func ResolveTerminal(enabled bool, user, shell string, allowRoot bool) (TerminalConfig, error) {
+func ResolveTerminal(enabled bool, user, shell string, allowRoot bool, files TransferOptions) (TerminalConfig, error) {
+	if files.MaxFileBytes <= 0 || files.MaxWindowBytes <= 0 {
+		return TerminalConfig{}, errors.New("--terminal-max-file-mb 和 --terminal-max-window-mb 必须是正数")
+	}
 	if !enabled {
-		if user != "" || shell != "" || allowRoot {
-			return TerminalConfig{}, errors.New("--terminal-user、--terminal-shell 和 --terminal-allow-root 需要同时指定 --allow-terminal")
+		if user != "" || shell != "" || allowRoot || files.Upload || files.Download {
+			return TerminalConfig{}, errors.New("--terminal-user、--terminal-shell、--terminal-allow-root、--terminal-allow-upload 和 --terminal-allow-download 需要同时指定 --allow-terminal")
 		}
 		return TerminalConfig{}, nil
 	}
-	return resolveTerminalHost(user, shell, allowRoot)
+	cfg, err := resolveTerminalHost(user, shell, allowRoot)
+	if err != nil {
+		return TerminalConfig{}, err
+	}
+	cfg.AllowUpload, cfg.AllowDownload = files.Upload, files.Download
+	cfg.MaxFileBytes, cfg.MaxWindowBytes = files.MaxFileBytes, files.MaxWindowBytes
+	return cfg, nil
 }
 
 // passwdEntry is one line of /etc/passwd.
@@ -222,11 +247,12 @@ const outputDrain = 250 * time.Millisecond
 type terminals struct {
 	cfg   TerminalConfig
 	spawn spawnFunc
+	wins  *windowTable
 	t     *tunnel
 	log   *slog.Logger
 	ctx   context.Context // the tunnel's; when it ends every session is killed
 
-	refusals chan refusal // written by one goroutine, so a flood of opens costs no goroutines
+	refusals *refuser
 
 	mu       sync.Mutex
 	sessions map[string]*termSession
@@ -234,35 +260,52 @@ type terminals struct {
 	wg       sync.WaitGroup
 }
 
-type refusal struct{ id, reason string }
+type refusal struct {
+	typ, id string
+	payload any
+}
 
 // refusalQueue bounds the refusals waiting to be written; past it they are dropped, and the
-// server gives up on its own after edgeproto.TermOpenTimeout.
+// server gives up on its own after edgeproto.TermOpenTimeout (FileOpenTimeout).
 const refusalQueue = 16
 
-func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, t *tunnel, log *slog.Logger) *terminals {
-	m := &terminals{cfg: cfg, spawn: spawn, t: t, log: log, ctx: ctx,
-		refusals: make(chan refusal, refusalQueue), sessions: map[string]*termSession{}}
-	m.wg.Add(1)
+// refuser writes refusals from one goroutine, so a flood of opens costs no goroutines.
+type refuser struct {
+	q chan refusal
+}
+
+func newRefuser(ctx context.Context, t *tunnel, wg *sync.WaitGroup) *refuser {
+	r := &refuser{q: make(chan refusal, refusalQueue)}
+	wg.Add(1)
 	go func() {
-		defer m.wg.Done()
+		defer wg.Done()
 		for {
 			select {
-			case r := <-m.refusals:
-				_ = m.t.write(m.ctx, edgeproto.TypeTermClose, r.id, edgeproto.TermClose{Reason: r.reason})
-			case <-m.ctx.Done():
+			case f := <-r.q:
+				_ = t.write(ctx, f.typ, f.id, f.payload)
+			case <-ctx.Done():
 				return
 			}
 		}
 	}()
+	return r
+}
+
+func (r *refuser) refuse(typ, id string, payload any) {
+	select {
+	case r.q <- refusal{typ, id, payload}:
+	default:
+	}
+}
+
+func newTerminals(ctx context.Context, cfg TerminalConfig, spawn spawnFunc, wins *windowTable, t *tunnel, log *slog.Logger) *terminals {
+	m := &terminals{cfg: cfg, spawn: spawn, wins: wins, t: t, log: log, ctx: ctx, sessions: map[string]*termSession{}}
+	m.refusals = newRefuser(ctx, t, &m.wg)
 	return m
 }
 
 func (m *terminals) refuse(id, reason string) {
-	select {
-	case m.refusals <- refusal{id, reason}:
-	default:
-	}
+	m.refusals.refuse(edgeproto.TypeTermClose, id, edgeproto.TermClose{Reason: reason})
 }
 
 func (m *terminals) get(id string) *termSession {
@@ -325,17 +368,16 @@ func (m *terminals) open(env edgeproto.Envelope) {
 		return
 	}
 	var req edgeproto.TermOpen
-	if env.ID == "" || json.Unmarshal(env.Payload, &req) != nil || req.MaxSeconds <= 0 {
+	if env.ID == "" || json.Unmarshal(env.Payload, &req) != nil || req.Window == "" || req.RemainingSeconds <= 0 ||
+		req.User == "" || req.Shell == "" {
 		m.refuse(env.ID, edgeproto.TermReasonBadRequest)
 		return
 	}
-	// What the approver saw must still be what this Edge runs. Both empty: a server too old to
-	// send them.
-	if (req.User != "" || req.Shell != "") && (req.User != m.cfg.User || req.Shell != m.cfg.Shell) {
+	// What the approver saw must still be what this Edge runs.
+	if req.User != m.cfg.User || req.Shell != m.cfg.Shell {
 		m.refuse(env.ID, edgeproto.TermReasonScopeChanged)
 		return
 	}
-	maxDuration := min(time.Duration(req.MaxSeconds)*time.Second, edgeproto.TermMaxDuration)
 	cols, rows := clampSize(req.Cols, req.Rows)
 
 	m.mu.Lock()
@@ -351,13 +393,14 @@ func (m *terminals) open(env edgeproto.Envelope) {
 		existing.fail(edgeproto.TermReasonBadRequest)
 		return
 	}
-	if len(m.sessions) >= edgeproto.TermMaxSessions {
+	w, reason := m.wins.acquire(req.Window, req.RemainingSeconds, slotShell)
+	if w == nil {
 		m.mu.Unlock()
-		m.refuse(env.ID, edgeproto.TermReasonTooMany)
+		m.refuse(env.ID, reason)
 		return
 	}
 	s := &termSession{
-		m: m, id: env.ID, cols: cols, rows: rows, maxDuration: maxDuration,
+		m: m, id: env.ID, cols: cols, rows: rows, win: w,
 		input:   make(chan []byte, edgeproto.TermInputQueue),
 		failc:   make(chan string, 1),
 		acked:   make(chan struct{}, 1),
@@ -380,13 +423,13 @@ func (m *terminals) wait() {
 // termSession is one shell. Its run goroutine owns the lifecycle; the read loop only queues input,
 // counts acks and reports failures through failc, whose first value decides how it ends.
 type termSession struct {
-	m           *terminals
-	id          string
-	maxDuration time.Duration
-	input       chan []byte
-	failc       chan string
-	acked       chan struct{} // wakes a pump waiting for the window; capacity 1
-	stopped     chan struct{} // closed when teardown starts
+	m       *terminals
+	id      string
+	win     *window
+	input   chan []byte
+	failc   chan string
+	acked   chan struct{} // wakes a pump waiting for the window; capacity 1
+	stopped chan struct{} // closed when teardown starts
 
 	mu         sync.Mutex
 	proc       shellProcess // nil until the shell runs
@@ -442,6 +485,7 @@ func (s *termSession) run() {
 		m.mu.Lock()
 		delete(m.sessions, s.id)
 		m.mu.Unlock()
+		m.wins.release(s.win, slotShell)
 		m.wg.Done()
 	}()
 	s.mu.Lock()
@@ -461,15 +505,13 @@ func (s *termSession) run() {
 	}
 	s.mu.Unlock()
 	started := time.Now()
-	m.log.Info("terminal session started", "stream", s.id, "user", m.cfg.User, "shell", m.cfg.Shell)
+	m.log.Info("terminal session started", "stream", s.id, "window", s.win.id, "user", m.cfg.User, "shell", m.cfg.Shell)
 	s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: m.cfg.User, Shell: m.cfg.Shell})
 
 	pumped := make(chan struct{})
 	go func() { defer close(pumped); s.pump(proc) }()
 	go s.feed(proc)
 
-	timer := time.NewTimer(s.maxDuration)
-	defer timer.Stop()
 	var reason string
 	select {
 	case <-proc.Exited():
@@ -478,8 +520,8 @@ func (s *termSession) run() {
 		case <-pumped:
 		case <-time.After(outputDrain):
 		}
-	case <-timer.C:
-		reason = edgeproto.TermReasonMaxDuration
+	case <-s.win.expired:
+		reason = edgeproto.TermReasonWindowExpired
 	case reason = <-s.failc:
 	case <-m.ctx.Done():
 		reason = edgeproto.TermReasonTunnelLost
@@ -503,7 +545,7 @@ func (s *termSession) run() {
 	if closeFrame != nil && m.ctx.Err() == nil {
 		_ = m.t.write(m.ctx, edgeproto.TypeTermClose, s.id, closeFrame)
 	}
-	args := []any{"stream", s.id, "user", m.cfg.User, "shell", m.cfg.Shell, "duration", time.Since(started).Round(time.Second).String(), "reason", reason}
+	args := []any{"stream", s.id, "window", s.win.id, "user", m.cfg.User, "shell", m.cfg.Shell, "duration", time.Since(started).Round(time.Second).String(), "reason", reason}
 	if reason == edgeproto.TermReasonExit {
 		args = append(args, "exit_code", code)
 	}

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"time"
@@ -17,14 +19,14 @@ import (
 	"picus/internal/edgeproto"
 )
 
-// Why a session ended (terminal_sessions.end_reason, and "reason" of the end frame). Refusals before a
-// session exists use the codes of actions.Error, plus device_offline and not_enabled_on_device.
+// Why a session ended (terminal_sessions.end_reason, and "reason" of the end frame), and why the
+// browser got no session at all.
 const (
 	reasonExit             = "exit"
 	reasonClientClosed     = "client_closed"
 	reasonIdleTimeout      = "idle_timeout"
-	reasonMaxDuration      = "max_duration"
-	reasonUserRevoked      = "user_revoked"
+	reasonWindowExpired    = "window_expired"
+	reasonWindowEnded      = "window_ended" // the window was ended early; the detail says why
 	reasonTerminated       = "terminated"
 	reasonEdgeClosed       = "edge_closed"
 	reasonEdgeDisconnected = "edge_disconnected"
@@ -32,11 +34,16 @@ const (
 	reasonRecordingLimit   = "recording_limit"
 	reasonRecordingFailed  = "recording_failed"
 	reasonServerStopped    = "server_stopped"
-	reasonDeviceOffline    = "device_offline"
-	reasonNotEnabled       = "not_enabled_on_device"
-	reasonScopeChanged     = "scope_changed"
-	reasonTooMany          = "too_many_sessions"
 	reasonInternal         = "internal"
+
+	reasonNotFound        = "not_found"
+	reasonNotRequester    = "terminal_not_requester"
+	reasonWindowNotActive = "window_not_active"
+	reasonDeviceOffline   = "device_offline"
+	reasonNotEnabled      = "not_enabled_on_device"
+	reasonScopeChanged    = "scope_changed"
+	reasonWindowFull      = "window_full"
+	reasonTooMany         = "too_many_sessions"
 
 	actorSystem = "system"
 )
@@ -44,28 +51,26 @@ const (
 const (
 	readLimit    = 64 << 10 // largest frame the browser may send
 	writeTimeout = 10 * time.Second
-	checkTimeout = 5 * time.Second
 )
 
-// session is one terminal, from the spent approval to the stored end. Its connection handler's
+// session is one terminal, from the Edge's shell to the stored end. Its connection handler's
 // goroutine runs everything; two helper goroutines only read (the browser's frames, the shell's
 // output) and hand what they read over, so the handler is the only writer to the stream.
 type session struct {
 	m    *Module
 	conn *websocket.Conn
 	user auth.User
+	win  Window
 
-	id, reqID  int64
-	deviceID   int64
-	deviceName string
+	id         int64
 	startedAt  time.Time
-	maxSeconds int
 	loginUser  string
 	shell      string
 	cols, rows int
 
-	lv     *liveSession
-	rec    *recorder
+	lw     *liveWindow
+	ls     *liveSession
+	rec    *recorder // nil when the window is not recorded
 	stream devices.TerminalStream
 }
 
@@ -81,13 +86,13 @@ type outMsg struct {
 }
 
 // serve runs one connection: it refuses it with an end frame or runs a session to its end.
-func (m *Module) serve(ctx context.Context, conn *websocket.Conn, user auth.User, reqID int64, cols, rows int) {
+func (m *Module) serve(ctx context.Context, conn *websocket.Conn, user auth.User, windowID int64, cols, rows int) {
 	if !m.enter() {
 		deny(conn, reasonServerStopped, "")
 		return
 	}
 	defer m.wg.Done()
-	s := m.start(ctx, conn, user, reqID, cols, rows)
+	s := m.start(ctx, conn, user, windowID, cols, rows)
 	if s == nil {
 		return
 	}
@@ -96,165 +101,335 @@ func (m *Module) serve(ctx context.Context, conn *websocket.Conn, user auth.User
 	}
 }
 
-// start checks what can be checked without spending the approval, gets the Edge to start the
-// shell, and only then spends the approval and stores the session: an approval is gone only when a
-// shell really ran. It answers a refusal itself and returns nil.
-func (m *Module) start(ctx context.Context, conn *websocket.Conn, user auth.User, reqID int64, cols, rows int) *session {
-	req, err := m.acts.Request(ctx, reqID)
+// start checks the window and reserves the session's row, asks the Edge for the shell, and returns
+// the running session. It answers a refusal or an end itself and returns nil.
+//
+// The order is what keeps a shell from running unaccounted for: the row (status opening) commits
+// before term.open is sent, under the window's row lock, which ending a window takes too. So a
+// window ended first refuses the reservation, and a reservation made first is seen by the end,
+// which cancels the opening; every term.open that leaves the server has a row, and is ended
+// through it whatever the Edge answers.
+func (m *Module) start(ctx context.Context, conn *websocket.Conn, user auth.User, windowID int64, cols, rows int) *session {
+	win, err := getWindow(ctx, m.pool, windowID)
 	switch {
-	case errors.Is(err, actions.ErrNotFound) || (err == nil && req.Action != actions.ActionTerminal):
-		deny(conn, "not_found", "")
+	case errors.Is(err, errNoWindow) || (err == nil && !mayView(win, user)):
+		deny(conn, reasonNotFound, "")
 		return nil
 	case err != nil:
-		m.log.Error("read terminal request", "request", reqID, "error", err)
+		m.log.Error("read terminal window", "window", windowID, "error", err)
 		deny(conn, reasonInternal, "")
 		return nil
-	// Not the claim's own checks (those decide), but they keep a stranger from learning which
-	// machines are online.
-	case req.RequestedByID == nil || *req.RequestedByID != user.ID:
-		deny(conn, "terminal_not_requester", "")
+	case win.UserID != user.ID:
+		deny(conn, reasonNotRequester, "")
 		return nil
-	case req.Status != actions.StatusApproved:
-		deny(conn, "terminal_not_approved", "")
+	case !win.active():
+		deny(conn, reasonWindowNotActive, "")
 		return nil
 	}
-	// From here on the caller asked for this approved request. A refusal leaves the approval
-	// usable (until its time is up) and is traced in the audit log.
+	// From here on the requester asked for an active window. A refusal is traced in the audit log.
 	refuse := func(reason, detail string) *session {
-		m.traceRefusal(ctx, user, reqID, reason, detail)
+		m.traceRefusal(ctx, user, windowID, reason, map[string]any{"detail": detail})
 		deny(conn, reason, detail)
 		return nil
 	}
-	if req.ExecuteBy == nil || !req.ExecuteBy.After(time.Now()) {
-		return refuse("expired", "")
-	}
-	list, err := m.devs.Devices(ctx)
+	s := &session{m: m, conn: conn, user: user, win: win, loginUser: win.LoginUser, shell: win.Shell, cols: cols, rows: rows}
+	why, err := m.reserve(ctx, s)
 	if err != nil {
-		m.log.Error("list devices for terminal", "request", reqID, "error", err)
+		m.log.Error("reserve terminal session", "window", windowID, "error", err)
 		return refuse(reasonInternal, "")
 	}
-	var dev devices.Device
-	found := false
-	for _, d := range list {
-		if d.ID == req.DeviceID {
-			dev, found = d, true
-			break
+	if why != "" {
+		if why == reasonScopeChanged || why == reasonNotEnabled {
+			// What the approver saw is what runs: a machine reconfigured since needs a new approval.
+			m.voidQuietly(ctx, windowID, windowScopeChanged)
 		}
+		return refuse(why, "")
 	}
-	if !found || dev.Status != "online" {
-		return refuse(reasonDeviceOffline, "")
+	if win.Recorded {
+		s.rec = newRecorder(m.pool, s.id, m.opts.RecordingMaxBytes, cols, rows)
 	}
-	scope := dev.Facts.Terminal
-	if scope == nil || !scope.Enabled {
-		return refuse(reasonNotEnabled, "")
+	if !s.open(ctx) {
+		return nil
 	}
-	// What the approver saw is what runs: a machine reconfigured since needs a new approval.
-	if scope.User != req.Params["user"] || scope.Shell != req.Params["shell"] || scope.Privileged != (req.Params["privileged"] == "true") {
-		return refuse(reasonScopeChanged, "")
-	}
-	var active int
-	if err := m.pool.QueryRow(ctx, `SELECT count(*) FROM terminal_sessions WHERE device_id = $1 AND status = 'active'`, req.DeviceID).Scan(&active); err != nil {
-		m.log.Error("count terminal sessions", "request", reqID, "error", err)
-		return refuse(reasonInternal, "")
-	}
-	if active >= edgeproto.TermMaxSessions {
-		return refuse(reasonTooMany, "")
-	}
+	return s
+}
 
-	minutes := actions.TerminalMinutes(req)
-	if minutes < 1 {
-		minutes = actions.TerminalDefaultMinutes
+// reserve checks, under the window's row lock and the device's lock, that the window may take one
+// more session now, and stores its row as opening and registers it. "" when it did, else the
+// refusal; nothing is stored then.
+func (m *Module) reserve(ctx context.Context, s *session) (string, error) {
+	// What other modules know is read first, outside the transaction.
+	users, err := m.users.Users(ctx)
+	if err != nil {
+		return "", err
 	}
-	s := &session{m: m, conn: conn, user: user, reqID: reqID, deviceID: req.DeviceID, deviceName: req.DeviceName,
-		maxSeconds: minutes * 60, loginUser: scope.User, shell: scope.Shell, cols: cols, rows: rows}
+	devs, err := m.devs.Devices(ctx)
+	if err != nil {
+		return "", err
+	}
+	// The request is approved and in time; an end after this look is caught by the window's row,
+	// which the transaction locks (and which uses no other connection while it holds the lock).
+	usable := true
+	if _, err := m.acts.TerminalWindow(ctx, s.win.ID, s.user); err != nil {
+		var refusal *actions.Error
+		if !errors.As(err, &refusal) {
+			return "", err
+		}
+		usable = false
+	}
+	win, why := s.win, ""
+	err = pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		active, _, _, err := transferAllowance(ctx, tx, win.ID) // takes the row lock
+		if err != nil {
+			return err
+		}
+		if !active {
+			why = reasonWindowNotActive
+			return nil
+		}
+		// Two windows of one device must not both take its last place.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.terminal.device', $1))`, win.DeviceID); err != nil {
+			return fmt.Errorf("lock device: %w", err)
+		}
+		if !usable {
+			why = reasonWindowNotActive
+			return nil
+		}
+		if !userMayUse(users, s.user.ID) {
+			why = reasonWindowNotActive // the watcher ends the window
+			return nil
+		}
+		dev, found := findDevice(devs, win.DeviceID)
+		if !found || dev.Status != "online" {
+			why = reasonDeviceOffline
+			return nil
+		}
+		if why = scopeProblem(win, dev.Facts.Terminal); why != "" {
+			return nil
+		}
+		remaining := int(math.Ceil(time.Until(win.ExpiresAt).Seconds()))
+		if remaining <= 0 {
+			why = reasonWindowNotActive
+			return nil
+		}
+		inWindow, onDevice, err := sessionCounts(ctx, tx, win.ID, win.DeviceID)
+		if err != nil {
+			return err
+		}
+		switch {
+		case inWindow >= edgeproto.TermMaxPerWindow:
+			why = reasonWindowFull
+			return nil
+		case onDevice >= edgeproto.TermMaxSessions:
+			why = reasonTooMany
+			return nil
+		}
+		if s.id, s.startedAt, err = insertSession(ctx, tx, newSession{
+			requestID: win.ID, deviceID: win.DeviceID, userID: s.user.ID, maxSeconds: int64(remaining),
+			deviceName: win.DeviceName, username: s.user.Username, displayName: s.user.DisplayName,
+			approvedBy: win.ApprovedBy, approvedByID: win.ApprovedByID, reason: win.Reason,
+			loginUser: win.LoginUser, shell: win.Shell, cols: s.cols, rows: s.rows,
+		}); err != nil {
+			return err
+		}
+		s.lw, s.ls, why = m.registerSession(win, s.id)
+		if why != "" {
+			return errRefused // rolls the row back
+		}
+		return nil
+	})
+	if errors.Is(err, errRefused) {
+		return why, nil
+	}
+	if err != nil && s.ls != nil {
+		m.sessionGone(s.lw, s.id)
+		s.lw, s.ls = nil, nil
+	}
+	return why, err
+}
 
+var errRefused = errors.New("refused")
+
+// open asks the Edge for the shell of a reserved session. True when it runs; otherwise the session
+// was ended and the browser told.
+func (s *session) open(ctx context.Context) bool {
+	m := s.m
+	// A window that ended, ran out or a server that stops before term.open goes out takes the
+	// session with it, unsent.
+	if e, over := s.overBeforeShell(); over {
+		s.finish(ctx, e)
+		return false
+	}
 	openCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	opening := make(chan struct{})
-	go func() { // a stopping server does not wait out the Edge's answer
+	go func() { // nor does it wait out the Edge's answer
 		select {
 		case <-m.stop:
+			cancel()
+		case <-s.lw.ended:
 			cancel()
 		case <-opening:
 		}
 	}()
-	stream, opened, err := m.devs.OpenTerminal(openCtx, req.DeviceID, edgeproto.TermOpen{
-		Cols: cols, Rows: rows, MaxSeconds: s.maxSeconds, User: req.Params["user"], Shell: req.Params["shell"]})
+	stream, started, err := m.devs.OpenTerminal(openCtx, s.win.DeviceID, edgeproto.TermOpen{
+		Cols: s.cols, Rows: s.rows, Window: strconv.FormatInt(s.win.ID, 10),
+		RemainingSeconds: max(int(math.Ceil(time.Until(s.win.ExpiresAt).Seconds())), 1),
+		User:             s.win.LoginUser, Shell: s.win.Shell})
 	close(opening)
-	if err != nil {
-		e := m.openFailure(s, err)
-		return refuse(e.reason, e.detail)
+
+	var closed *devices.TerminalClosed
+	switch {
+	case err == nil:
+	case errors.As(err, &closed) || errors.Is(err, devices.ErrNotConnected):
+		// The Edge said no, or the frame never left: no shell started, the place is free again.
+		s.refused(ctx, m.refusal(closed))
+		return false
+	default:
+		// A shell may have started; the devices module told the Edge to close it where it could.
+		s.finish(ctx, s.uncertain(err))
+		return false
 	}
 	s.stream = stream
-	if opened.User != "" {
-		s.loginUser = opened.User
+	if e, over := s.overBeforeShell(); over { // the end came while the Edge answered
+		stream.Close()
+		s.finish(ctx, e)
+		return false
 	}
-	if opened.Shell != "" {
-		s.shell = opened.Shell
+	if started.User != "" {
+		s.loginUser = started.User
 	}
-
-	// The claim and the session row commit together. The session is registered before the commit,
-	// so an administrator who can see the row can also reach the goroutine that owns it.
-	claimCtx, cancelClaim := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
-	defer cancelClaim()
-	err = pgx.BeginFunc(claimCtx, m.pool, func(tx pgx.Tx) error {
-		claimed, err := actions.ClaimTerminal(claimCtx, tx, reqID, user)
-		if err != nil {
+	if started.Shell != "" {
+		s.shell = started.Shell
+	}
+	writeCtx, cancelWrite := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancelWrite()
+	activated := false
+	err = pgx.BeginFunc(writeCtx, m.pool, func(tx pgx.Tx) error {
+		var err error
+		if activated, err = activateSession(writeCtx, tx, s.id, s.loginUser, s.shell); err != nil || !activated {
 			return err
 		}
-		s.id, s.startedAt, err = insertSession(claimCtx, tx, newSession{
-			requestID: reqID, deviceID: claimed.DeviceID, userID: user.ID, maxSeconds: int64(s.maxSeconds),
-			deviceName: claimed.DeviceName, username: user.Username, displayName: user.DisplayName,
-			approvedBy: claimed.DecidedBy, approvedByID: claimed.DecidedByID, reason: claimed.Reason,
-			loginUser: s.loginUser, shell: s.shell, cols: cols, rows: rows,
-		})
-		if err != nil {
-			return err
-		}
-		s.lv = m.register(s.id)
-		return auth.AuditDetailIn(claimCtx, tx, user.Username, "terminal.open", target(s.id), map[string]any{
-			"device": claimed.DeviceName, "device_id": claimed.DeviceID, "request_id": reqID, "approved_by": claimed.DecidedBy,
-			"login_user": s.loginUser, "max_minutes": minutes,
+		return auth.AuditDetailIn(writeCtx, tx, s.user.Username, "terminal.open", target(s.id), map[string]any{
+			"device": s.win.DeviceName, "device_id": s.win.DeviceID, "window_id": s.win.ID, "approved_by": s.win.ApprovedBy,
+			"login_user": s.loginUser, "recorded": s.win.Recorded,
 		})
 	})
-	if err != nil {
-		// Someone else spent the approval first (or the database failed): the shell is not wanted.
+	if err != nil || !activated {
+		if err != nil {
+			m.log.Error("store opened terminal session", "session", s.id, "error", err)
+		}
 		stream.Close()
-		if s.lv != nil {
-			m.unregister(s.id)
-		}
-		var refusal *actions.Error
-		if errors.As(err, &refusal) {
-			deny(conn, refusal.Code, "")
-			return nil
-		}
-		m.log.Error("open terminal session", "request", reqID, "error", err)
-		deny(conn, reasonInternal, "")
-		return nil
+		s.finish(ctx, ended{reason: reasonInternal})
+		return false
 	}
-	s.rec = newRecorder(m.pool, s.id, m.opts.RecordingMaxBytes, cols, rows)
-	return s
+	return true
 }
 
-// traceRefusal leaves a mark that a person tried to open an approved terminal and why it did not
-// work; no session exists for it.
-func (m *Module) traceRefusal(ctx context.Context, user auth.User, reqID int64, reason, detail string) {
+// overBeforeShell says whether the session must end before its shell runs, and how.
+func (s *session) overBeforeShell() (ended, bool) {
+	select {
+	case <-s.lw.ended:
+		return ended{reason: reasonWindowEnded, detail: s.lw.reason, by: s.lw.by}, true
+	case <-s.m.stop:
+		return ended{reason: reasonServerStopped}, true
+	default:
+	}
+	if !time.Now().Before(s.win.ExpiresAt) {
+		return ended{reason: reasonWindowExpired}, true
+	}
+	return ended{}, false
+}
+
+// refusal names an Edge's refusal (closed nil: no tunnel) with the codes the browser has words
+// for; the others are edge_refused with the Edge's code as the detail.
+func (m *Module) refusal(closed *devices.TerminalClosed) ended {
+	if closed == nil {
+		return ended{reason: reasonDeviceOffline}
+	}
+	switch closed.Reason {
+	case edgeproto.TermReasonScopeChanged:
+		return ended{reason: reasonScopeChanged}
+	case edgeproto.TermReasonTooMany:
+		return ended{reason: reasonTooMany}
+	case edgeproto.TermReasonWindowFull:
+		return ended{reason: reasonWindowFull}
+	case edgeproto.TermReasonWindowExpired:
+		return ended{reason: reasonWindowNotActive}
+	}
+	return ended{reason: reasonEdgeRefused, detail: closed.Reason}
+}
+
+// uncertain names an opening that ended without the Edge's answer.
+func (s *session) uncertain(err error) ended {
+	switch {
+	case errors.Is(err, context.Canceled):
+		if e, over := s.overBeforeShell(); over {
+			return e
+		}
+		return ended{reason: reasonServerStopped}
+	case errors.Is(err, context.DeadlineExceeded):
+		return ended{reason: reasonEdgeRefused, detail: "no_answer"}
+	case errors.Is(err, devices.ErrDisconnected):
+		return ended{reason: reasonEdgeDisconnected}
+	}
+	s.m.log.Warn("open terminal on device", "device", s.win.DeviceID, "error", err)
+	return ended{reason: reasonEdgeRefused, detail: "error"}
+}
+
+// refused ends a reserved session the Edge refused: its row ends with the refusal, traced as an
+// opening that failed rather than a session that ended. An Edge that says the scope changed ends
+// the window too.
+func (s *session) refused(ctx context.Context, e ended) {
+	m := s.m
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
+	defer cancel()
+	e.by = actorSystem
+	err := pgx.BeginFunc(writeCtx, m.pool, func(tx pgx.Tx) error {
+		if _, _, err := endSession(writeCtx, tx, s.id, e); err != nil {
+			return err
+		}
+		return auth.AuditDetailIn(writeCtx, tx, s.user.Username, "terminal.open_failed", windowTarget(s.win.ID),
+			refusalDetail(e.reason, map[string]any{"detail": e.detail, "session_id": s.id}))
+	})
+	if err != nil {
+		m.log.Error("store refused terminal session", "session", s.id, "error", err)
+	}
+	m.sessionGone(s.lw, s.id)
+	if e.reason == reasonScopeChanged {
+		m.voidQuietly(ctx, s.win.ID, windowScopeChanged)
+	}
+	deny(s.conn, e.reason, e.detail)
+}
+
+// traceRefusal leaves a mark that a person tried to open a terminal in their window and why it did
+// not work.
+func (m *Module) traceRefusal(ctx context.Context, user auth.User, windowID int64, reason string, extra map[string]any) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
 	defer cancel()
+	if err := auth.AuditDetailIn(ctx, m.pool, user.Username, "terminal.open_failed", windowTarget(windowID), refusalDetail(reason, extra)); err != nil {
+		m.log.Error("audit terminal refusal", "window", windowID, "error", err)
+	}
+}
+
+func refusalDetail(reason string, extra map[string]any) map[string]any {
 	info := map[string]any{"reason": reason}
-	if detail != "" {
-		info["detail"] = detail
+	for k, v := range extra {
+		if v != "" {
+			info[k] = v
+		}
 	}
-	if err := auth.AuditDetailIn(ctx, m.pool, user.Username, "terminal.open_failed", "action_request:"+strconv.FormatInt(reqID, 10), info); err != nil {
-		m.log.Error("audit terminal refusal", "request", reqID, "error", err)
-	}
+	return info
 }
 
 // announce tells the browser the shell runs. False when the session ended instead.
 func (s *session) announce(ctx context.Context) bool {
+	win, err := getWindow(ctx, s.m.pool, s.win.ID)
+	if err != nil {
+		win = s.win
+	}
 	ready, _ := json.Marshal(map[string]any{
-		"type": "ready", "session_id": s.id, "device_name": s.deviceName, "login_user": s.loginUser, "shell": s.shell,
-		"expires_at":           s.startedAt.Add(time.Duration(s.maxSeconds) * time.Second).UTC().Format(time.RFC3339),
+		"type": "ready", "session_id": s.id, "window": s.m.present(ctx, win, s.user),
 		"idle_timeout_seconds": int(s.m.opts.IdleTimeout.Seconds()),
 	})
 	if err := s.send(websocket.MessageText, ready); err != nil {
@@ -263,32 +438,6 @@ func (s *session) announce(ctx context.Context) bool {
 		return false
 	}
 	return true
-}
-
-// openFailure says why the Edge did not give a shell. Reasons the browser has words for stand
-// alone; the Edge's other refusals are edge_refused with its code as the detail.
-func (m *Module) openFailure(s *session, err error) ended {
-	var closed *devices.TerminalClosed
-	switch {
-	case errors.As(err, &closed):
-		switch closed.Reason {
-		case edgeproto.TermReasonScopeChanged:
-			return ended{reason: reasonScopeChanged}
-		case edgeproto.TermReasonTooMany:
-			return ended{reason: reasonTooMany}
-		}
-		return ended{reason: reasonEdgeRefused, detail: closed.Reason}
-	case errors.Is(err, context.Canceled):
-		return ended{reason: reasonServerStopped}
-	case errors.Is(err, devices.ErrNotConnected):
-		return ended{reason: reasonDeviceOffline}
-	case errors.Is(err, context.DeadlineExceeded):
-		return ended{reason: reasonEdgeRefused, detail: "no_answer"}
-	case errors.Is(err, devices.ErrDisconnected):
-		return ended{reason: reasonEdgeDisconnected}
-	}
-	m.log.Warn("open terminal on device", "device", s.deviceID, "error", err)
-	return ended{reason: reasonEdgeRefused, detail: "error"}
 }
 
 // run is the session: it waits for whatever happens first and ends the session with that.
@@ -343,30 +492,26 @@ func (s *session) run(ctx context.Context) {
 // loop returns how the session ended: the first of its causes to happen.
 func (s *session) loop(ctx context.Context, in <-chan inMsg, out <-chan outMsg) ended {
 	m := s.m
-	maxTimer := time.NewTimer(time.Duration(s.maxSeconds) * time.Second)
-	defer maxTimer.Stop()
+	expiry := time.NewTimer(time.Until(s.win.ExpiresAt))
+	defer expiry.Stop()
 	idle := time.NewTimer(m.opts.IdleTimeout)
 	defer idle.Stop()
 	flush := time.NewTicker(flushEvery)
 	defer flush.Stop()
-	check := time.NewTicker(checkEvery)
-	defer check.Stop()
 	for {
 		select {
 		case <-ctx.Done(): // the server's request context ends at shutdown, before Stop is called
 			return ended{reason: reasonServerStopped}
 		case <-m.stop:
 			return ended{reason: reasonServerStopped}
-		case by := <-s.lv.terminate:
+		case <-s.lw.ended:
+			return ended{reason: reasonWindowEnded, detail: s.lw.reason, by: s.lw.by}
+		case by := <-s.ls.terminate:
 			return ended{reason: reasonTerminated, by: by}
-		case <-maxTimer.C:
-			return ended{reason: reasonMaxDuration}
+		case <-expiry.C:
+			return ended{reason: reasonWindowExpired}
 		case <-idle.C:
 			return ended{reason: reasonIdleTimeout}
-		case <-check.C:
-			if !s.ownerMayUse(ctx) {
-				return ended{reason: reasonUserRevoked}
-			}
 		case <-flush.C:
 			if err := s.rec.flush(ctx); err != nil {
 				m.log.Error("store terminal recording", "session", s.id, "error", err)
@@ -435,9 +580,9 @@ func (s *session) fromStream(ctx context.Context, msg outMsg) (ended, bool) {
 	if err := s.send(websocket.MessageBinary, msg.data); err != nil {
 		return ended{reason: reasonClientClosed}, true
 	}
-	if err := s.stream.Ack(ctx, len(msg.data)); err != nil {
-		return s.streamEnd(ctx, err), true
-	}
+	// An acknowledgement fails once the Edge closed the stream (the shell exited); the output it sent
+	// before that is still queued, and the next Read says how the stream ended.
+	_ = s.stream.Ack(ctx, len(msg.data))
 	if s.rec.full() {
 		if err := s.rec.flush(ctx); err != nil {
 			s.m.log.Error("store terminal recording", "session", s.id, "error", err)
@@ -461,34 +606,14 @@ func (s *session) streamEnd(ctx context.Context, err error) ended {
 				e.detail = strconv.Itoa(*closed.ExitCode)
 			}
 			return e
-		case edgeproto.TermReasonMaxDuration:
-			return ended{reason: reasonMaxDuration}
+		case edgeproto.TermReasonWindowExpired:
+			return ended{reason: reasonWindowExpired}
 		}
 		return ended{reason: reasonEdgeClosed, detail: closed.Reason}
 	case errors.Is(err, devices.ErrDisconnected):
 		return ended{reason: reasonEdgeDisconnected}
 	}
 	return ended{reason: reasonEdgeClosed, detail: "error"}
-}
-
-// ownerMayUse reports whether the session's owner still is an enabled user with at least the
-// operator role. A failed lookup does not end the session: recording would fail the same way.
-func (s *session) ownerMayUse(ctx context.Context) bool {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
-	list, err := s.m.users.Users(ctx)
-	if err != nil {
-		if ctx.Err() == nil {
-			s.m.log.Warn("check terminal user", "session", s.id, "error", err)
-		}
-		return true
-	}
-	for _, u := range list {
-		if u.ID == s.user.ID {
-			return !u.Disabled && u.Can("operator")
-		}
-	}
-	return false
 }
 
 func (s *session) send(typ websocket.MessageType, data []byte) error {
@@ -505,22 +630,22 @@ func (s *session) finish(ctx context.Context, e ended) {
 	if err := s.rec.flush(ctx); err != nil {
 		s.m.log.Error("store terminal recording", "session", s.id, "error", err)
 	}
-	e.recordingBytes = s.rec.bytes
+	e.recordingBytes = s.rec.size()
 	e.loginUser, e.shell = s.loginUser, s.shell
 	err := pgx.BeginFunc(ctx, s.m.pool, func(tx pgx.Tx) error {
-		return finishIn(ctx, tx, s.id, s.reqID, s.deviceID, s.deviceName, s.user.Username, e)
+		return finishIn(ctx, tx, s.id, s.win.ID, s.win.DeviceID, s.win.DeviceName, s.user.Username, e)
 	})
 	if err != nil {
 		// The row stays active until the next start marks it interrupted.
 		s.m.log.Error("store end of terminal session", "session", s.id, "reason", e.reason, "error", err)
 	}
-	s.m.unregister(s.id)
+	s.m.sessionGone(s.lw, s.id)
 	deny(s.conn, e.reason, e.detail)
 }
 
-// finishIn ends a session inside tx: its row, its request and the audit row. When the session was
-// not active any more (someone else ended it) it does nothing.
-func finishIn(ctx context.Context, tx pgx.Tx, id, reqID, deviceID int64, deviceName, username string, e ended) error {
+// finishIn ends a session inside tx: its row and the audit row. Its window goes on. When the
+// session was not active any more (someone else ended it) it does nothing.
+func finishIn(ctx context.Context, tx pgx.Tx, id, windowID, deviceID int64, deviceName, username string, e ended) error {
 	if e.by == "" {
 		e.by = actorSystem
 		if e.reason == reasonExit || e.reason == reasonClientClosed {
@@ -531,10 +656,7 @@ func finishIn(ctx context.Context, tx pgx.Tx, id, reqID, deviceID int64, deviceN
 	if err != nil || !ok {
 		return err
 	}
-	if err := actions.FinishTerminal(ctx, tx, reqID); err != nil {
-		return err
-	}
-	detail := map[string]any{"device": deviceName, "device_id": deviceID, "request_id": reqID, "requested_by": username,
+	detail := map[string]any{"device": deviceName, "device_id": deviceID, "window_id": windowID, "requested_by": username,
 		"reason": e.reason, "duration_seconds": duration, "recording_bytes": e.recordingBytes}
 	if e.detail != "" {
 		detail["detail"] = e.detail

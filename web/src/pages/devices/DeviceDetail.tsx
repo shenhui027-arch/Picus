@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
 import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast } from '../../ui';
 import { useCanOperate } from '../actions/parts';
+import { DeviceTerminalScope } from '../terminal/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useRemoveDevice, type Device } from './api';
 import { formatAt, formatBytes } from './format';
@@ -110,6 +111,7 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
       </div>
 
       {canOperate && <div><RequestTerminal device={device} /></div>}
+      <DeviceTerminalScope terminal={facts.terminal} />
 
       <Section title={t('detail.usage')}>
         {metrics ? (

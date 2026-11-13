@@ -26,9 +26,16 @@ const statusTones: Record<RequestStatus, Tone> = {
 /** A terminal request has no steps to run: the session itself is what happens, so its states read as the session's. */
 export const isTerminal = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'terminal.open';
 
-export function StatusBadge({ status, action }: { status: RequestStatus; action?: string }) {
+const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
+
+/** A terminal request whose window was cut short: cancelled with the reason in its error code. */
+export const endedEarly = (request: Pick<ActionRequest, 'action' | 'status' | 'error_code'>): boolean =>
+  isTerminal(request) && request.status === 'cancelled' && windowEndCodes.includes(request.error_code);
+
+export function StatusBadge({ status, action, errorCode }: { status: RequestStatus; action?: string; errorCode?: string }) {
   const { t } = useTranslation('actions');
   const label = t(`status.${status}`);
+  if (action === 'terminal.open' && status === 'cancelled' && errorCode && windowEndCodes.includes(errorCode)) return <Badge tone="neutral">{t('statusTerminal.endedEarly')}</Badge>;
   return <Badge tone={statusTones[status]}>{action === 'terminal.open' ? t(`statusTerminal.${status}`, { defaultValue: label }) : label}</Badge>;
 }
 

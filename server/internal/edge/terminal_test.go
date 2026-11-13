@@ -102,15 +102,24 @@ func TestResolveTerminalScope(t *testing.T) {
 }
 
 func TestResolveTerminalNeedsTheSwitch(t *testing.T) {
-	if cfg, err := ResolveTerminal(false, "", "", false); err != nil || cfg.Enabled {
+	def := DefaultTransferOptions()
+	if cfg, err := ResolveTerminal(false, "", "", false, def); err != nil || cfg.Enabled {
 		t.Fatalf("off: %+v, %v", cfg, err)
 	}
+	up, down := def, def
+	up.Upload, down.Download = true, true
 	for _, c := range []struct {
 		user, shell string
 		root        bool
-	}{{"alice", "", false}, {"", "/bin/sh", false}, {"", "", true}} {
-		if _, err := ResolveTerminal(false, c.user, c.shell, c.root); err == nil {
+		files       TransferOptions
+	}{{"alice", "", false, def}, {"", "/bin/sh", false, def}, {"", "", true, def}, {"", "", false, up}, {"", "", false, down}} {
+		if _, err := ResolveTerminal(false, c.user, c.shell, c.root, c.files); err == nil {
 			t.Errorf("terminal flags %+v without --allow-terminal were accepted", c)
+		}
+	}
+	for _, files := range []TransferOptions{{MaxFileBytes: 0, MaxWindowBytes: 1}, {MaxFileBytes: 1, MaxWindowBytes: -1}} {
+		if _, err := ResolveTerminal(false, "", "", false, files); err == nil {
+			t.Errorf("limits %+v accepted", files)
 		}
 	}
 }
@@ -253,10 +262,18 @@ func (tt *termTunnel) expectOpened(id string) edgeproto.TermOpened {
 // is stopped, and its terminals torn down, before termScript returns.
 func termScript(t *testing.T, cfg TerminalConfig, spawn spawnFunc, script func(tt *termTunnel)) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	tunnelScripts(t, func(a *Agent) { a.Terminal = cfg; a.spawn = spawn }, script)
+}
+
+// tunnelScripts runs an agent prepared by setup against a test server and plays scripts[i] on its
+// i-th tunnel; a script returning closes that tunnel, and the agent reconnects for the next one.
+// Frames of streams (term.*, file.*) and responses reach the script through tt.frames.
+func tunnelScripts(t *testing.T, setup func(a *Agent), scripts ...func(tt *termTunnel)) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	done := make(chan struct{})
-	var served atomic.Bool
+	var served atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		c, err := websocket.Accept(w, r, nil)
 		if err != nil {
@@ -264,11 +281,15 @@ func termScript(t *testing.T, cfg TerminalConfig, spawn spawnFunc, script func(t
 			return
 		}
 		defer c.CloseNow()
-		if !served.CompareAndSwap(false, true) {
+		c.SetReadLimit(1 << 20)
+		i := int(served.Add(1)) - 1
+		if i >= len(scripts) {
 			return
 		}
-		defer close(done)
-		tt := &termTunnel{t: t, ctx: ctx, c: c, frames: make(chan edgeproto.Envelope, 1024)}
+		if i == len(scripts)-1 {
+			defer close(done)
+		}
+		tt := &termTunnel{t: t, ctx: ctx, c: c, frames: make(chan edgeproto.Envelope, 4096)}
 		for _, want := range []string{edgeproto.TypeHello, edgeproto.TypeFacts, edgeproto.TypeHeartbeat} {
 			env, ok := readEnvelope(ctx, t, c)
 			if !ok || env.Type != want {
@@ -288,18 +309,18 @@ func termScript(t *testing.T, cfg TerminalConfig, spawn spawnFunc, script func(t
 					return
 				}
 				var env edgeproto.Envelope
-				if json.Unmarshal(data, &env) == nil && strings.HasPrefix(env.Type, "term.") {
+				if json.Unmarshal(data, &env) == nil && (strings.HasPrefix(env.Type, "term.") ||
+					strings.HasPrefix(env.Type, "file.") || env.Type == edgeproto.TypeResponse) {
 					tt.frames <- env
 				}
 			}
 		}()
-		script(tt)
+		scripts[i](tt)
 	}))
 	defer srv.Close()
 
 	a := testAgent(srv.URL)
-	a.Terminal = cfg
-	a.spawn = spawn
+	setup(a)
 	runCtx, stop := context.WithCancel(ctx)
 	errc := make(chan error, 1)
 	go func() { errc <- a.Run(runCtx) }()
@@ -346,8 +367,18 @@ func (s *fakeSpawner) shell(i int) *fakeShell {
 	return s.shells[i]
 }
 
+// open is a term.open for testTerminal in window "w1".
 func open(cols, rows, seconds int) edgeproto.TermOpen {
-	return edgeproto.TermOpen{Cols: cols, Rows: rows, MaxSeconds: seconds}
+	return openIn("w1", cols, rows, seconds)
+}
+
+func openIn(window string, cols, rows, seconds int) edgeproto.TermOpen {
+	return edgeproto.TermOpen{Cols: cols, Rows: rows, Window: window, RemainingSeconds: seconds, User: testTerminal.User, Shell: testTerminal.Shell}
+}
+
+// openAs is a term.open for cfg's user and shell.
+func openAs(cfg TerminalConfig) edgeproto.TermOpen {
+	return edgeproto.TermOpen{Cols: 80, Rows: 24, Window: "w1", RemainingSeconds: 60, User: cfg.User, Shell: cfg.Shell}
 }
 
 func TestTerminalDisabledByDefault(t *testing.T) {
@@ -378,6 +409,15 @@ func TestTerminalRefusesBadOpens(t *testing.T) {
 		tt.expectClose("t3", edgeproto.TermReasonBadRequest)
 		tt.send(edgeproto.TypeTermOpen, "", open(80, 24, 60))
 		tt.expectClose("", edgeproto.TermReasonBadRequest)
+		tt.send(edgeproto.TypeTermOpen, "t4", openIn("", 80, 24, 60))
+		tt.expectClose("t4", edgeproto.TermReasonBadRequest)
+		// User and Shell are required: there is no server too old to send them.
+		noUser, noShell := open(80, 24, 60), open(80, 24, 60)
+		noUser.User, noShell.Shell = "", ""
+		tt.send(edgeproto.TypeTermOpen, "t5", noUser)
+		tt.expectClose("t5", edgeproto.TermReasonBadRequest)
+		tt.send(edgeproto.TypeTermOpen, "t6", noShell)
+		tt.expectClose("t6", edgeproto.TermReasonBadRequest)
 	})
 	if len(sp.shells) != 0 {
 		t.Fatalf("%d shells started for refused opens", len(sp.shells))
@@ -387,17 +427,30 @@ func TestTerminalRefusesBadOpens(t *testing.T) {
 func TestTerminalSessionLimitAndReuse(t *testing.T) {
 	sp := &fakeSpawner{}
 	termScript(t, testTerminal, sp.spawn, func(tt *termTunnel) {
-		tt.send(edgeproto.TypeTermOpen, "t1", open(1, 1, 60))
-		if got := tt.expectOpened("t1"); got.User != "alice" || got.Shell != "/bin/sh" {
+		tt.send(edgeproto.TypeTermOpen, "a0", open(1, 1, 60))
+		if got := tt.expectOpened("a0"); got.User != "alice" || got.Shell != "/bin/sh" {
 			t.Errorf("opened = %+v", got)
 		}
-		tt.send(edgeproto.TypeTermOpen, "t2", open(9999, 9999, 60))
-		tt.expectOpened("t2")
-		tt.send(edgeproto.TypeTermOpen, "t3", open(80, 24, 60))
-		tt.expectClose("t3", edgeproto.TermReasonTooMany)
+		tt.send(edgeproto.TypeTermOpen, "a1", open(9999, 9999, 60))
+		tt.expectOpened("a1")
+		for i := 2; i < edgeproto.TermMaxPerWindow; i++ {
+			id := "a" + strconv.Itoa(i)
+			tt.send(edgeproto.TypeTermOpen, id, open(80, 24, 60))
+			tt.expectOpened(id)
+		}
+		tt.send(edgeproto.TypeTermOpen, "full", open(80, 24, 60))
+		tt.expectClose("full", edgeproto.TermReasonWindowFull)
+		// Other windows fill the Edge up to its total.
+		for i := edgeproto.TermMaxPerWindow; i < edgeproto.TermMaxSessions; i++ {
+			id := "b" + strconv.Itoa(i)
+			tt.send(edgeproto.TypeTermOpen, id, openIn("w2", 80, 24, 60))
+			tt.expectOpened(id)
+		}
+		tt.send(edgeproto.TypeTermOpen, "many", openIn("w3", 80, 24, 60))
+		tt.expectClose("many", edgeproto.TermReasonTooMany)
 
 		// The server closing a stream gets no answer, and frees a place.
-		tt.send(edgeproto.TypeTermClose, "t1", edgeproto.TermClose{Reason: edgeproto.TermReasonClosed})
+		tt.send(edgeproto.TypeTermClose, "a0", edgeproto.TermClose{Reason: edgeproto.TermReasonClosed})
 		select {
 		case <-sp.shell(0).terminated:
 		case <-time.After(5 * time.Second):
@@ -410,7 +463,7 @@ func TestTerminalSessionLimitAndReuse(t *testing.T) {
 			if env.Type == edgeproto.TypeTermOpened && env.ID == "t4" {
 				break
 			}
-			if env.ID == "t1" {
+			if env.ID == "a0" {
 				t.Fatalf("server-initiated close was answered: %s", env.Payload)
 			}
 			if time.Now().After(deadline) {
@@ -420,8 +473,8 @@ func TestTerminalSessionLimitAndReuse(t *testing.T) {
 		}
 
 		// A live stream id opened again ends that stream.
-		tt.send(edgeproto.TypeTermOpen, "t2", open(80, 24, 60))
-		tt.expectClose("t2", edgeproto.TermReasonBadRequest)
+		tt.send(edgeproto.TypeTermOpen, "a1", open(80, 24, 60))
+		tt.expectClose("a1", edgeproto.TermReasonBadRequest)
 	})
 	if sp.sizes[0] != [2]int{edgeproto.TermMinCols, edgeproto.TermMinRows} || sp.sizes[1] != [2]int{edgeproto.TermMaxCols, edgeproto.TermMaxRows} {
 		t.Errorf("sizes = %v, want clamped", sp.sizes)
@@ -485,16 +538,31 @@ func TestTerminalInputOutputAndExit(t *testing.T) {
 	})
 }
 
-func TestTerminalMaxDuration(t *testing.T) {
+func TestTerminalWindowExpires(t *testing.T) {
 	sp := &fakeSpawner{}
 	termScript(t, testTerminal, sp.spawn, func(tt *termTunnel) {
 		start := time.Now()
 		tt.send(edgeproto.TypeTermOpen, "t1", open(80, 24, 1))
 		tt.expectOpened("t1")
-		tt.expectClose("t1", edgeproto.TermReasonMaxDuration)
-		if d := time.Since(start); d < 900*time.Millisecond {
-			t.Errorf("ended after %v", d)
+		// A later open asking for more time does not extend the window.
+		tt.send(edgeproto.TypeTermOpen, "t2", open(80, 24, 3600))
+		tt.expectOpened("t2")
+		seen := map[string]bool{}
+		for range 2 {
+			env := tt.next()
+			var closed edgeproto.TermClose
+			_ = json.Unmarshal(env.Payload, &closed)
+			if env.Type != edgeproto.TypeTermClose || closed.Reason != edgeproto.TermReasonWindowExpired {
+				t.Fatalf("got %s %s %s", env.Type, env.ID, env.Payload)
+			}
+			seen[env.ID] = true
 		}
+		if d := time.Since(start); d < 900*time.Millisecond || d > 3*time.Second || !seen["t1"] || !seen["t2"] {
+			t.Errorf("ended after %v: %v", d, seen)
+		}
+		// The window is over: nothing opens in it any more.
+		tt.send(edgeproto.TypeTermOpen, "t3", open(80, 24, 3600))
+		tt.expectClose("t3", edgeproto.TermReasonWindowExpired)
 	})
 }
 
@@ -585,6 +653,10 @@ func TestTerminalDiesWithTheTunnel(t *testing.T) {
 // to run otherwise. A cgo build (-race) cannot do that process-wide; the real-shell tests then
 // fail if the test runs with ambient or inheritable capabilities.
 func TestMain(m *testing.M) {
+	// The real-helper tests start this binary as the Edge starts itself.
+	if len(os.Args) > 1 && os.Args[1] == FileHelperCommand {
+		os.Exit(RunFileHelper(os.Stdin, os.Stdout))
+	}
 	if err := ClearInheritableCaps(); err != nil {
 		fmt.Fprintln(os.Stderr, "ClearInheritableCaps:", err)
 	}
@@ -594,11 +666,14 @@ func TestMain(m *testing.M) {
 func TestTerminalScopeMustMatch(t *testing.T) {
 	sp := &fakeSpawner{}
 	termScript(t, testTerminal, sp.spawn, func(tt *termTunnel) {
+		other := func(user, shell string) edgeproto.TermOpen {
+			o := open(80, 24, 60)
+			o.User, o.Shell = user, shell
+			return o
+		}
 		for id, o := range map[string]edgeproto.TermOpen{
-			"other user":  {Cols: 80, Rows: 24, MaxSeconds: 60, User: "bob", Shell: "/bin/sh"},
-			"other shell": {Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice", Shell: "/bin/bash"},
-			"user only":   {Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice"},
-			"shell only":  {Cols: 80, Rows: 24, MaxSeconds: 60, Shell: "/bin/sh"},
+			"other user":  other("bob", "/bin/sh"),
+			"other shell": other("alice", "/bin/bash"),
 		} {
 			tt.send(edgeproto.TypeTermOpen, id, o)
 			tt.expectClose(id, edgeproto.TermReasonScopeChanged)
@@ -606,10 +681,8 @@ func TestTerminalScopeMustMatch(t *testing.T) {
 		if len(sp.shells) != 0 {
 			t.Fatal("a shell was started for a scope that changed")
 		}
-		tt.send(edgeproto.TypeTermOpen, "same", edgeproto.TermOpen{Cols: 80, Rows: 24, MaxSeconds: 60, User: "alice", Shell: "/bin/sh"})
+		tt.send(edgeproto.TypeTermOpen, "same", open(80, 24, 60))
 		tt.expectOpened("same")
-		tt.send(edgeproto.TypeTermOpen, "old server", open(80, 24, 60))
-		tt.expectOpened("old server")
 	})
 }
 

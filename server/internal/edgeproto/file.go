@@ -1,0 +1,144 @@
+package edgeproto
+
+import "time"
+
+// # File streams
+//
+// Within a terminal window (terminal.go) its requester may move files to and from the machine and
+// browse its directories, when the owner allowed that direction (TerminalScope.Upload / Download;
+// listing needs either) and the approval covers it. Every operation is a stream of frames sharing
+// the tunnel, like a terminal: it takes no request slot, and its frames are small enough that
+// inspections, actions and terminals interleave with it.
+//
+//	server -> Edge   file.open     FileOpen     list a directory, send a file, or receive one
+//	Edge -> server   file.opened   FileOpened   the operation runs (the file is open, the target is free)
+//	Edge -> server   file.data     FileData     download: file bytes; list: FileEntry values, one JSON object per line
+//	server -> Edge   file.data     FileData     upload: file bytes; the last frame has EOF set
+//	receiver->sender file.ack      FileAck      bytes dealt with (written to disk, handed to the browser)
+//	either way       file.close    FileClose    the stream is over; nothing follows it
+//
+// The Edge does the file work as the terminal user, in a process of that user, so the kernel
+// decides what can be read and written; it never does it with its own privileges. It treats that
+// process as untrusted (the user can tamper with it): sizes, limits and the SHA-256 are counted by
+// the Edge itself over the bytes that pass through it.
+//
+// Rules the Edge enforces whatever the server sends:
+//   - the window's deadline and scope, exactly as for term.open (User, Shell, and the direction
+//     must be allowed by the owner now);
+//   - Path is absolute and clean (no "..", no trailing slash, no NUL); "" in a list means the
+//     user's home directory;
+//   - only regular files are read or written and only directories listed: devices, pipes and
+//     sockets are refused ("not_regular"). Opening never blocks on a pipe;
+//   - an upload is written to a new temporary file beside its target and renamed over it when all
+//     of Size bytes arrived; nothing is left behind otherwise. Without Overwrite an existing target
+//     refuses the upload ("exists") before any data is sent. The last path element is never
+//     followed if it is a symbolic link: the link itself is replaced;
+//   - one file is at most TerminalScope.MaxFileBytes, a window moves at most MaxWindowBytes in all;
+//   - at most FileMaxStreams file streams at once on an Edge.
+//
+// Flow control. A file.data frame carries at most FileMaxChunk bytes. The sender keeps at most
+// FileWindow bytes unacknowledged and then waits for a file.ack. The receiver acknowledges only
+// what it has dealt with, so a slow disk or a slow browser slows the sender instead of piling
+// bytes up in between. A sender that overruns the window breaks the protocol.
+//
+// End. A download or a list ends with the Edge's file.close "done" (Bytes, SHA256 of the file
+// bytes sent; Truncated for a list cut at FileListMax). An upload ends with the Edge's file.close
+// "done" after the EOF frame, once the file is in place. The server cancels with file.close
+// "cancelled"; the Edge then removes what it wrote and answers nothing.
+const (
+	TypeFileOpen   = "file.open"
+	TypeFileOpened = "file.opened"
+	TypeFileData   = "file.data"
+	TypeFileAck    = "file.ack"
+	TypeFileClose  = "file.close"
+)
+
+const (
+	FileOpList     = "list"
+	FileOpDownload = "download"
+	FileOpUpload   = "upload"
+)
+
+const (
+	FileMaxChunk       = 32 << 10
+	FileWindow         = 512 << 10
+	FileMaxStreams     = 4
+	FileListMax        = 5000
+	FileOpenTimeout    = 10 * time.Second
+	FileDefaultMaxFile = 100 << 20
+	FileDefaultMaxAll  = 1 << 30
+	FileMaxPath        = 4096
+)
+
+// Reasons in FileClose.Reason. The first group ends a running stream, the rest refuse or fail one.
+const (
+	FileReasonDone      = "done"
+	FileReasonCancelled = "cancelled" // the server asked for it
+	FileReasonProtocol  = "protocol"
+	FileReasonExpired   = TermReasonWindowExpired
+
+	FileReasonDisabled         = TermReasonDisabled  // no terminal on this Edge at all
+	FileReasonTransferDisabled = "transfer_disabled" // the owner did not allow this direction
+	FileReasonScopeChanged     = TermReasonScopeChanged
+	FileReasonUnsupported      = TermReasonUnsupported
+	FileReasonTooMany          = "too_many_transfers"
+	FileReasonBadRequest       = TermReasonBadRequest
+	FileReasonInvalidPath      = "invalid_path"
+	FileReasonNotFound         = "not_found"
+	FileReasonPermission       = "permission_denied"
+	FileReasonNotRegular       = "not_regular"   // not a regular file (or, for a list, not a directory)
+	FileReasonExists           = "exists"        // upload without Overwrite onto an existing name
+	FileReasonTooLarge         = "too_large"     // over MaxFileBytes
+	FileReasonWindowQuota      = "window_quota"  // over MaxWindowBytes for the window
+	FileReasonNoSpace          = "no_space"      // the disk or the user's quota is full
+	FileReasonSizeMismatch     = "size_mismatch" // an upload's bytes are not Size, or a file changed size while read
+	FileReasonIO               = "io_error"
+)
+
+type FileOpen struct {
+	// Window, RemainingSeconds, User and Shell mean what they mean in TermOpen.
+	Window           string `json:"window"`
+	RemainingSeconds int    `json:"remaining_seconds"`
+	User             string `json:"user"`
+	Shell            string `json:"shell"`
+
+	Op   string `json:"op"`
+	Path string `json:"path"`
+	// Upload only: the exact number of bytes that will follow, and whether an existing regular
+	// file of that name may be replaced.
+	Size      int64 `json:"size,omitempty"`
+	Overwrite bool  `json:"overwrite,omitempty"`
+}
+
+type FileOpened struct {
+	Path string `json:"path"`           // the absolute path the Edge works on (the home directory resolved)
+	Size int64  `json:"size,omitempty"` // download: the file's size; exactly that many bytes follow
+}
+
+// FileData carries raw bytes (base64 in JSON), at most FileMaxChunk of them.
+type FileData struct {
+	Data []byte `json:"data,omitempty"`
+	EOF  bool   `json:"eof,omitempty"` // upload: this is the last frame
+}
+
+type FileAck struct {
+	Bytes int `json:"bytes"`
+}
+
+type FileClose struct {
+	Reason    string `json:"reason"`
+	Bytes     int64  `json:"bytes,omitempty"`
+	SHA256    string `json:"sha256,omitempty"` // hex, of the file's bytes; empty for a list
+	Truncated bool   `json:"truncated,omitempty"`
+}
+
+// FileEntry is one name in a listed directory.
+type FileEntry struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "file", "dir", "link" or "other" (device, pipe, socket)
+	// LinkKind is what a link points at: "file", "dir", "other", or "" when it is broken.
+	LinkKind string `json:"link_kind,omitempty"`
+	Size     int64  `json:"size"`
+	Mode     string `json:"mode"`  // like "-rw-r--r--"
+	MTime    int64  `json:"mtime"` // unix seconds
+}

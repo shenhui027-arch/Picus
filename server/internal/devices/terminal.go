@@ -37,3 +37,41 @@ func (e *TerminalClosed) Error() string { return "terminal closed: " + e.Reason 
 func (m *Module) OpenTerminal(ctx context.Context, deviceID int64, open edgeproto.TermOpen) (TerminalStream, edgeproto.TermOpened, error) {
 	return m.hub.openTerminal(ctx, deviceID, open)
 }
+
+// FileStream is one file operation on a device (edgeproto/file.go): a directory listing, a
+// download or an upload. One goroutine reads or writes at a time; Close may be called from
+// anywhere, more than once.
+type FileStream interface {
+	// Read returns the next bytes of a download or a listing. It returns a *FileClosed when the
+	// Edge ended the stream (Reason "done" is the good end and carries Bytes and SHA256),
+	// ErrDisconnected when the tunnel dropped, and ctx's error when ctx ended.
+	Read(ctx context.Context) ([]byte, error)
+	// Ack tells the Edge that n bytes returned by Read have been dealt with, so it may send more.
+	Ack(ctx context.Context, n int) error
+	// Write sends bytes of an upload, in frames of at most edgeproto.FileMaxChunk, and blocks while
+	// edgeproto.FileWindow bytes are unacknowledged by the Edge. It fails with what ended the stream.
+	Write(ctx context.Context, data []byte) error
+	// Finish marks the end of an upload's data and waits for the Edge to put the file in place:
+	// the returned FileClosed has Reason "done" on success. Anything else is the error.
+	Finish(ctx context.Context) (FileClosed, error)
+	// Close cancels the operation ("cancelled" to the Edge) unless it is over already.
+	Close()
+}
+
+// FileClosed is the Edge ending a file stream or refusing to open one: Reason is one of the
+// edgeproto.FileReason codes.
+type FileClosed struct {
+	Reason    string
+	Bytes     int64
+	SHA256    string
+	Truncated bool
+}
+
+func (e *FileClosed) Error() string { return "file stream closed: " + e.Reason }
+
+// OpenFile asks the device's Edge to start a file operation and waits (edgeproto.FileOpenTimeout
+// at most) for it to say it runs. No tunnel -> ErrNotConnected; the Edge refused -> *FileClosed;
+// no answer in time -> context.DeadlineExceeded.
+func (m *Module) OpenFile(ctx context.Context, deviceID int64, open edgeproto.FileOpen) (FileStream, edgeproto.FileOpened, error) {
+	return m.hub.openFile(ctx, deviceID, open)
+}

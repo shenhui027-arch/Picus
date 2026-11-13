@@ -54,6 +54,7 @@ type session struct {
 	mu      sync.Mutex
 	pending map[string]chan edgeproto.Response
 	streams map[string]*termStream // open terminals, by stream id
+	files   map[string]*fileStream // open file operations, by stream id
 	ended   bool                   // set by failPending; no request or stream may be registered afterwards
 }
 
@@ -219,6 +220,10 @@ func (h *hub) handle(ctx context.Context, sess *session, data []byte) error {
 		// already keeps the device marked alive.
 		sess.handleTerm(envelope)
 		return nil
+	case edgeproto.TypeFileOpened, edgeproto.TypeFileData, edgeproto.TypeFileAck, edgeproto.TypeFileClose:
+		// Like terminal frames, file transfers leave liveness updates to the heartbeat.
+		sess.handleFile(envelope)
+		return nil
 	default:
 		// An Edge newer than this server may send types it does not know yet; they still prove it is alive.
 		return h.store.touch(ctx, sess.deviceID)
@@ -304,7 +309,7 @@ func (s *session) deliver(id string, response edgeproto.Response) {
 	}
 }
 
-// failPending wakes every caller still waiting on this tunnel and ends its terminal streams.
+// failPending wakes every caller still waiting on this tunnel and ends its terminal and file streams.
 func (s *session) failPending() {
 	s.mu.Lock()
 	s.ended = true
@@ -313,8 +318,12 @@ func (s *session) failPending() {
 		delete(s.pending, id)
 	}
 	streams := s.takeStreamsLocked()
+	files := s.takeFilesLocked()
 	s.mu.Unlock()
 	for _, st := range streams {
+		st.end(ErrDisconnected, false)
+	}
+	for _, st := range files {
 		st.end(ErrDisconnected, false)
 	}
 }

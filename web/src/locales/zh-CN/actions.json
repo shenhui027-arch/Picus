@@ -72,7 +72,7 @@
     "terminal": {
       "open": {
         "name": "远程终端",
-        "impact": "登录后可执行任意命令，全程录制",
+        "impact": "登录后可执行任意命令",
         "undo": "已执行的命令无法撤销；会话与录制可在「远程终端」页查看"
       }
     }
@@ -170,13 +170,23 @@
     "cancelledRun": "工作流运行已取消，随之撤回",
     "cancelledDeleted": "工作流已删除，随之撤回",
     "terminal": {
-      "queued": "等待申请人打开",
-      "running": "会话进行中",
+      "queued": "时间窗进行中",
+      "active": "时间窗进行中",
+      "running": "时间窗进行中",
       "notOpened": "没有打开",
-      "ran": "会话已结束",
+      "ran": "时间窗已结束",
       "skipped": "未打开",
-      "afterApproval": "批准后由申请人打开",
-      "ended": "已结束"
+      "afterApproval": "批准后开始计时",
+      "ended": "已结束",
+      "expired": "已到期",
+      "endedEarly": "提前结束",
+      "reason": {
+        "user_revoked": "权限被收回",
+        "terminated": "被管理员结束",
+        "ended_by_user": "申请人结束",
+        "device_removed": "设备已移除",
+        "scope_changed": "设备设置已变"
+      }
     }
   },
   "failure": {
@@ -205,9 +215,14 @@
     "confirm": "批准并执行",
     "done": "已批准「{{name}}」，开始执行",
     "terminalTitle": "批准这次远程终端？",
-    "terminalConsequence": "批准后 {{requester}} 可在 10 分钟内打开 {{device}} 的终端并执行任意命令，全程录制。",
+    "terminalConsequence": "批准后 {{requester}} 可在 {{duration}}内多次打开 {{device}} 的终端并执行任意命令。",
+    "record": "录制本次会话",
+    "transferLimit": "传输次数",
+    "unlimited": "不限",
+    "limited": "限制",
+    "limitInvalid": "填 1 到 10000 的整数",
     "terminalConfirm": "批准",
-    "terminalDone": "已批准，等待申请人打开"
+    "terminalDone": "已批准，时间窗已开始"
   },
   "reject": {
     "title": "拒绝「{{name}}」",
@@ -238,10 +253,11 @@
     },
     "openTerminal": "打开终端",
     "afterTerminal": {
-      "approved": "已批准，等待申请人打开",
-      "running": "会话进行中",
-      "succeeded": "会话已结束",
-      "failed": "没能打开"
+      "approved": "时间窗进行中",
+      "running": "时间窗进行中",
+      "succeeded": "已到期",
+      "failed": "没能打开",
+      "endedEarly": "提前结束"
     },
     "approveTerminal": "批准"
   },
@@ -271,10 +287,15 @@
     "workflowVersion": "定义 v{{version}}",
     "workflowAuthor": "定义作者 {{name}}",
     "workflowReason": "理由文字由工作流的定义生成，不是某个人当场写的",
-    "terminalTitle": "远程终端 · {{minutes}} 分钟",
+    "terminalTitle": "远程终端 · {{duration}}",
     "duration": "时长",
     "minutes": "{{count}} 分钟",
-    "openBy": "须在此时之前打开终端，否则作废：",
+    "windowEnds": "时间窗截止：",
+    "transferLimit": "传输次数",
+    "transferMax": "最多 {{count}} 次",
+    "recording": "录制",
+    "recorded": "录制",
+    "notRecorded": "不录制",
     "openLeft": "还剩 {{time}}",
     "device": "设备"
   },
@@ -323,9 +344,10 @@
     "spawn_failed": "shell 没能启动"
   },
   "statusTerminal": {
-    "approved": "待打开",
-    "running": "会话进行中",
-    "succeeded": "已结束",
-    "failed": "没能打开"
+    "approved": "时间窗进行中",
+    "running": "时间窗进行中",
+    "succeeded": "已到期",
+    "failed": "没能打开",
+    "endedEarly": "提前结束"
   }
 }
