@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -49,8 +51,9 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool    *pgxpool.Pool
-	limiter *loginLimiter
+	pool      *pgxpool.Pool
+	limiter   *loginLimiter
+	onDisable []func(ctx context.Context, tx pgx.Tx, actor, username string) error
 }
 
 func NewService(pool *pgxpool.Pool) *Service {
@@ -200,8 +203,47 @@ type Execer interface {
 // AuditIn appends one row to the audit log through db. Pass the transaction that makes the
 // change, so the change and its audit record commit or roll back together.
 func AuditIn(ctx context.Context, db Execer, actor, action, target string) error {
-	_, err := db.Exec(ctx, `INSERT INTO audit_log (actor, action, target) VALUES ($1, $2, $3)`, actor, action, target)
+	return AuditDetailIn(ctx, db, actor, action, target, nil)
+}
+
+// AuditDetailIn is AuditIn with a detail object. The caller's address comes from ctx (WithSource).
+func AuditDetailIn(ctx context.Context, db Execer, actor, action, target string, detail map[string]any) error {
+	raw := []byte("{}")
+	if len(detail) > 0 {
+		var err error
+		if raw, err = json.Marshal(detail); err != nil {
+			return err
+		}
+	}
+	source, _ := ctx.Value(sourceKey{}).(string)
+	_, err := db.Exec(ctx, `INSERT INTO audit_log (actor, action, target, source, detail) VALUES ($1, $2, $3, $4, $5)`,
+		actor, action, target, source, raw)
 	return err
+}
+
+type sourceKey struct{}
+
+// WithSource records where the request came from (host only), so every audit row written under
+// ctx carries it without each module passing it along.
+func WithSource(ctx context.Context, source string) context.Context {
+	return context.WithValue(ctx, sourceKey{}, source)
+}
+
+const (
+	minPasswordChars = 6
+	maxPasswordBytes = 72 // bcrypt ignores everything after this
+)
+
+// PasswordProblem checks the rules every new password must meet. It returns an error code and
+// message, or empty strings when the password is acceptable.
+func PasswordProblem(password string) (code, message string) {
+	switch {
+	case utf8.RuneCountInString(password) < minPasswordChars:
+		return "auth.password_too_short", "新密码至少 6 个字符"
+	case len(password) > maxPasswordBytes:
+		return "auth.password_too_long", "新密码不能超过 72 字节"
+	}
+	return "", ""
 }
 
 // Audit appends one row to the audit log on its own. Use AuditIn when the audited change

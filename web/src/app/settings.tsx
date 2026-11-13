@@ -6,6 +6,8 @@ export interface SettingsSection {
   /** A translation key such as 'settings:sections.about'; modules not yet translated still pass a literal, which is shown as is. */
   label: string;
   component: LazyExoticComponent<ComponentType>;
+  /** Shown only to admins: the section manages the installation itself. */
+  adminOnly?: boolean;
 }
 
 /**
@@ -14,10 +16,13 @@ export interface SettingsSection {
  */
 export const settingsSections: SettingsSection[] = [
   { path: 'account', label: 'settings:sections.account', component: lazy(() => import('../pages/account/AccountSection').then(module => ({ default: module.AccountSection }))) },
+  { path: 'datasources', label: 'settings:sections.datasources', adminOnly: true, component: lazy(() => import('../pages/settings/DataSourcesSection').then(module => ({ default: module.DataSourcesSection }))) },
+  { path: 'users', label: 'settings:sections.users', adminOnly: true, component: lazy(() => import('../pages/settings/UsersSection').then(module => ({ default: module.UsersSection }))) },
+  { path: 'audit', label: 'settings:sections.audit', adminOnly: true, component: lazy(() => import('../pages/settings/AuditSection').then(module => ({ default: module.AuditSection }))) },
   { path: 'models', label: 'settings:sections.models', component: lazy(() => import('../pages/llm/ModelsSection').then(module => ({ default: module.ModelsSection }))) },
   { path: 'investigation', label: 'settings:sections.investigation', component: lazy(() => import('../pages/investigate/AutoSection').then(module => ({ default: module.AutoSection }))) },
   { path: 'edge', label: 'settings:sections.edge', component: lazy(() => import('../pages/devices/EdgeSection').then(module => ({ default: module.EdgeSection }))) },
   { path: 'discovery', label: 'settings:sections.discovery', component: lazy(() => import('../pages/topology/DiscoverySection').then(module => ({ default: module.DiscoverySection }))) },
   { path: 'about', label: 'settings:sections.about', component: lazy(() => import('../pages/settings/AboutSection').then(module => ({ default: module.AboutSection }))) },
-  { path: 'channels', label: 'settings:sections.channels', component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
+  { path: 'channels', label: 'settings:sections.channels', adminOnly: true, component: lazy(() => import('../pages/notify/ChannelsSection').then(module => ({ default: module.ChannelsSection }))) },
 ];

@@ -74,11 +74,25 @@ func (m *Module) promAPI() (v1.API, error) {
 	if err != nil {
 		return nil, err
 	}
-	client, err := api.NewClient(api.Config{Address: base, RoundTripper: &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody}})
+	client, err := api.NewClient(api.Config{Address: base.URL, RoundTripper: &authTransport{header: base.AuthHeader, next: &limitTransport{base: api.DefaultRoundTripper, max: m.maxBody}}})
 	if err != nil {
-		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法（" + prometheusSource.env + "）"}
+		return nil, &userError{status: http.StatusServiceUnavailable, code: "telemetry.prometheus_url_invalid", message: "Prometheus 的地址不合法，请到「设置 → 数据源」修改"}
 	}
 	return v1.NewAPI(client), nil
+}
+
+// authTransport adds the Authorization header the data source settings call for.
+type authTransport struct {
+	header string
+	next   http.RoundTripper
+}
+
+func (t *authTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.header != "" {
+		req = req.Clone(req.Context()) // a RoundTripper must not change the request it is given
+		req.Header.Set("Authorization", t.header)
+	}
+	return t.next.RoundTrip(req)
 }
 
 // limitTransport caps response bodies. client_golang reads the whole answer into memory, so the

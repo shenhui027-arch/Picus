@@ -3,6 +3,9 @@
   "categories": "Settings categories",
   "sections": {
     "account": "Account",
+    "datasources": "Data sources",
+    "users": "Users and roles",
+    "audit": "Audit log",
     "about": "About",
     "investigation": "Auto investigation",
     "models": "Models",

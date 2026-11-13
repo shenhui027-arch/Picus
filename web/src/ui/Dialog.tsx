@@ -2,7 +2,9 @@ import * as Primitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from './Button';
 import { cx } from './cx';
+import { Spinner } from './Spinner';
 
 export const Dialog = Primitive.Root;
 export const DialogTrigger = Primitive.Trigger;
@@ -20,6 +22,13 @@ export function DialogContent({ title, description, size = 'md', children, ...pr
       <Primitive.Overlay className="ui-overlay fixed inset-0 z-50 bg-black/60" />
       <Primitive.Content
         {...describedBy}
+        // Focus starts on the control marked `data-autofocus` rather than on the close button.
+        onOpenAutoFocus={event => {
+          const marked = (event.currentTarget as HTMLElement).querySelector<HTMLElement>('[data-autofocus]');
+          if (!marked) return;
+          event.preventDefault();
+          marked.focus({ preventScroll: true });
+        }}
         {...props}
         className={cx('ui-pop fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col gap-3 overflow-y-auto rounded-[10px] border border-line-strong bg-panel p-4 shadow-2xl shadow-black/60', widths[size])}
       >
@@ -40,4 +49,34 @@ export function DialogContent({ title, description, size = 'md', children, ...pr
 
 export function DialogFooter({ children }: { children: ReactNode }) {
   return <div className="mt-1 flex justify-end gap-2">{children}</div>;
+}
+
+/**
+ * A yes/no before something that cannot be taken back: the consequence is the description. The
+ * confirm button is `danger` unless `tone="primary"` (a reversible but noticeable change).
+ */
+export function ConfirmDialog({ open, onOpenChange, title, children, confirm, pending, tone = 'danger', onConfirm }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  children?: ReactNode;
+  confirm: string;
+  pending?: boolean;
+  tone?: 'danger' | 'primary';
+  onConfirm: () => void;
+}) {
+  const { t } = useTranslation('ui');
+  return (
+    <Primitive.Root open={open} onOpenChange={onOpenChange}>
+      <DialogContent size="sm" title={title} description={children}>
+        <DialogFooter>
+          <Button data-autofocus onClick={() => onOpenChange(false)}>{t('dialog.cancel')}</Button>
+          <Button variant={tone} disabled={pending} onClick={onConfirm}>
+            {pending && <Spinner />}
+            {confirm}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Primitive.Root>
+  );
 }

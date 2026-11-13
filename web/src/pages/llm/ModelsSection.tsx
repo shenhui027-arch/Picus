@@ -4,12 +4,12 @@ import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 import { useMe } from '../../lib/session';
 import {
-  Badge, Button, EmptyState, InfoTip, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, toast, Tooltip,
+  Badge, Button, EmptyState, InfoTip, Monogram, Panel, Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectSeparator, SelectTrigger, SelectValue, toast, Tooltip, useArrivals,
 } from '../../ui';
 import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
 import { AddProviderDialog } from './dialogs';
 import { ProviderDetail } from './ProviderDetail';
-import { ProviderMark, statusOf, StatusDot, useArrivals } from './parts';
+import { statusOf, StatusDot } from './parts';
 
 /** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
 export function ModelsSection() {
@@ -102,7 +102,7 @@ function ProviderList({ items, selectedId, onSelect, onAdd }: { items: Provider[
                   style={{ height: ROW }}
                   className={`motion-fast relative flex w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-colors ${active ? 'text-fg' : 'text-muted hover:bg-panel-2/60 hover:text-fg'}`}
                 >
-                  <ProviderMark name={provider.name} muted={!provider.enabled} />
+                  <Monogram name={provider.name} muted={!provider.enabled} />
                   <span className={`min-w-0 flex-1 truncate ${active ? 'font-medium' : ''} ${provider.enabled ? '' : 'text-dim'}`}>{provider.name}</span>
                   <Tooltip content={t(`status.${status}`)} side="right">
                     <span className="-m-1.5 grid size-5 place-items-center">
@@ -255,7 +255,7 @@ function ReadOnlyView() {
           <ul className="page-enter flex flex-col">
             {items.map(model => (
               <li key={model.id} className="flex h-11 items-center gap-3 border-b border-panel-2 px-4 last:border-b-0">
-                <ProviderMark name={model.provider} size="sm" />
+                <Monogram name={model.provider} size="sm" />
                 <span className="min-w-0 truncate font-mono text-[13px]">{model.name}</span>
                 <span className="min-w-0 flex-1 truncate text-xs text-dim">{model.provider}</span>
                 {defaults?.chat === model.id && <Badge tone="accent">{t('models.defaultChat')}</Badge>}

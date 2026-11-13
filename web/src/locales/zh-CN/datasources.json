@@ -1,0 +1,73 @@
+{
+  "title": "数据源",
+  "loading": "正在读取数据源",
+  "failed": "数据源读取失败",
+  "retry": "重试",
+  "columns": {
+    "name": "名称",
+    "url": "地址",
+    "auth": "认证",
+    "status": "状态",
+    "actions": "操作"
+  },
+  "notConfigured": "未配置",
+  "origin": {
+    "default": "默认",
+    "saved": "已修改",
+    "defaultTip": "部署时的默认配置",
+    "savedBy": "{{who}} 修改于 {{when}}"
+  },
+  "auth": {
+    "none": "无",
+    "basic": "Basic",
+    "bearer": "Bearer 令牌"
+  },
+  "status": {
+    "ok": "正常",
+    "down": "无响应",
+    "not_configured": "未配置",
+    "ms": "{{ms}} 毫秒"
+  },
+  "edit": "编辑",
+  "test": {
+    "run": "测试连接",
+    "needsUrl": "先配置地址再测试",
+    "draft": "测试连接",
+    "running": "正在测试",
+    "ok": "{{name}} 连接正常",
+    "failed": "{{name}} 连接失败"
+  },
+  "drawer": {
+    "title": "{{name}}"
+  },
+  "form": {
+    "url": "地址",
+    "publicUrl": "浏览器访问地址",
+    "publicUrlTip": "用户在浏览器里打开 Grafana 用的地址；留空则不显示跳转到 Grafana 的链接",
+    "auth": "认证方式",
+    "username": "用户名",
+    "password": "密码",
+    "token": "令牌",
+    "secretKept": "已保存，留空则不改",
+    "cancel": "取消",
+    "save": "保存"
+  },
+  "saved": "{{name}} 已保存，立即生效",
+  "reset": {
+    "action": "恢复默认",
+    "title": "把 {{name}} 恢复为默认配置？",
+    "body": "这里保存的地址和凭据会被删除，回到部署时的默认地址，立即生效。",
+    "confirm": "恢复默认",
+    "done": "{{name}} 已恢复默认"
+  },
+  "errors": {
+    "unknown_kind": "没有这种数据源",
+    "invalid_url": "地址不合法：只能是 http 或 https，不能带用户名、查询参数或锚点",
+    "invalid_auth": "认证方式不正确，或用户名、密钥太长",
+    "username_required": "请填写用户名",
+    "secret_required": "请填写密码或令牌",
+    "secret_unreadable": "已保存的密码或令牌无法解密，请重新填写"
+  },
+  "secretUnreadable": "凭据失效",
+  "secretUnreadableTip": "已保存的密码或令牌无法解密（主密钥变了），请在编辑里重新填写"
+}

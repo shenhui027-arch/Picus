@@ -6,7 +6,7 @@
     "previous": "Previous",
     "next": "Next"
   },
-  "dialog": { "close": "Close" },
+  "dialog": { "close": "Close", "cancel": "Cancel" },
   "toast": { "close": "Dismiss", "label": "Notifications ({hotkey})" },
   "select": { "placeholder": "Select…" }
 }

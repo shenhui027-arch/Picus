@@ -114,7 +114,6 @@
     "modelTitle": "刪除模型「{{name}}」？",
     "modelBody": "它目前是預設模型，刪除後對應的預設會被清空。",
     "confirm": "刪除",
-    "cancel": "取消",
     "deleted": "已刪除「{{name}}」"
   },
   "viewer": {

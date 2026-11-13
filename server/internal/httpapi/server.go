@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -29,13 +28,15 @@ type Server struct {
 	console fs.FS // built console files; index.html is served for any unknown path
 	log     *slog.Logger
 
-	pingDatabase func(context.Context) error
-	probeClient  *http.Client
+	pingDatabase  func(context.Context) error
+	probeClient   *http.Client
+	componentList func() []config.Component // what the status list probes
 }
 
 // New builds the handler. pingDatabase reports whether the database answers; it backs the component status list.
 func New(authService *auth.Service, cfg config.Config, version string, console fs.FS, log *slog.Logger, pingDatabase func(context.Context) error, modules ...Module) http.Handler {
 	s := &Server{auth: authService, cfg: cfg, version: version, console: console, log: log, pingDatabase: pingDatabase, probeClient: &http.Client{}}
+	s.componentList = func() []config.Component { return cfg.Components }
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -48,6 +49,9 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 	mux.Handle("GET /api/v1/system/info", s.requireUser(s.systemInfo))
 	mux.Handle("GET /api/v1/system/components", s.requireUser(s.components))
 	for _, module := range modules {
+		if source, ok := module.(ComponentSource); ok {
+			s.componentList = source.Components
+		}
 		module.Register(&Router{mux: mux, authenticate: s.requireUser, public: true})
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -76,7 +80,8 @@ func (s *Server) requireUser(next func(http.ResponseWriter, *http.Request, auth.
 			s.fail(w, r, err)
 			return
 		}
-		next(w, r.WithContext(context.WithValue(r.Context(), userKey{}, user)), user)
+		ctx := context.WithValue(withSource(r), userKey{}, user)
+		next(w, r.WithContext(ctx), user)
 	})
 }
 
@@ -139,11 +144,6 @@ func (s *Server) me(w http.ResponseWriter, _ *http.Request, user auth.User) {
 	WriteJSON(w, http.StatusOK, user)
 }
 
-const (
-	minPasswordChars = 6
-	maxPasswordBytes = 72 // bcrypt ignores everything after this
-)
-
 // changePassword checks the rules for the new password here, once; ChangePassword verifies the
 // current password itself.
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -154,13 +154,8 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request, user aut
 	if !ReadJSON(w, r, &body) {
 		return
 	}
-	var code, message string
-	switch {
-	case utf8.RuneCountInString(body.NewPassword) < minPasswordChars:
-		code, message = "auth.password_too_short", "新密码至少 6 个字符"
-	case len(body.NewPassword) > maxPasswordBytes:
-		code, message = "auth.password_too_long", "新密码不能超过 72 字节"
-	case body.NewPassword == body.CurrentPassword:
+	code, message := auth.PasswordProblem(body.NewPassword)
+	if code == "" && body.NewPassword == body.CurrentPassword {
 		code, message = "auth.password_unchanged", "新密码不能与当前密码相同"
 	}
 	if code != "" {
@@ -222,8 +217,17 @@ func (s *Server) serveConsole(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.console, name)
 }
 
+// withSource returns the request context carrying the caller's host, which audit rows record.
+func withSource(r *http.Request) context.Context {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return auth.WithSource(r.Context(), host)
+	}
+	return r.Context()
+}
+
+// audit records an event of a caller who may not be signed in; the address goes in as the source, not the target.
 func (s *Server) audit(r *http.Request, actor, action string) {
-	if err := s.auth.Audit(r.Context(), actor, action, r.RemoteAddr); err != nil {
+	if err := s.auth.Audit(withSource(r), actor, action, ""); err != nil {
 		s.log.Error("write audit log", "action", action, "error", err)
 	}
 }
