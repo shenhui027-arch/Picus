@@ -70,7 +70,9 @@ type Module struct {
 	incs  Incidents
 	log   *slog.Logger
 
-	onTerminal TerminalApprovedHook // set by OnTerminalApproved
+	onTerminal  TerminalApprovedHook // set by OnTerminalApproved
+	mcp         MCPExecutor
+	onMCPResult func(ctx context.Context, req Request)
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, devs Devices, incs Incidents, log *slog.Logger) *Module {
@@ -203,10 +205,12 @@ func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve b
 	if !user.Can("operator") {
 		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
 	}
-	// A terminal window is decided at the console only, where its approver sees what the shell
-	// would be and chooses the recording and the transfer limit.
-	if req, err := getRequest(ctx, m.pool, id, false); err == nil && req.Action == ActionTerminal {
-		return Request{}, errTerminalConsoleOnly
+	// These requests need the full details available only at the console.
+	if req, err := getRequest(ctx, m.pool, id, false); err == nil && ConsoleOnly(req) {
+		if req.Action == ActionTerminal {
+			return Request{}, errTerminalConsoleOnly
+		}
+		return Request{}, refuse(http.StatusForbidden, "console_only", "这类请求只能在控制台审批")
 	}
 	return m.decide(ctx, id, user, approve, note, nil)
 }
@@ -354,6 +358,9 @@ func auditDetail(r Request, extra map[string]any) map[string]any {
 		params = map[string]string{}
 	}
 	detail := map[string]any{"device": r.DeviceName, "device_id": r.DeviceID, "action": r.Action, "params": params}
+	if r.MCP != nil {
+		detail = map[string]any{"action": r.Action, "server": r.MCP.Server, "tool": r.MCP.Tool, "arguments": r.MCP.Arguments}
+	}
 	for k, v := range extra {
 		detail[k] = v
 	}
@@ -454,6 +461,9 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 	if err != nil {
 		return Request{}, err
 	}
+	if req.Action == ActionMCPCall && (req.Status == StatusRejected && refusal == nil || req.Status == StatusExpired && refusal == errExpired) {
+		m.notifyMCP(ctx, id)
+	}
 	if refusal != nil {
 		return Request{}, refusal
 	}
@@ -509,12 +519,12 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 }
 
 // endedColumns are what auditDetail needs of a request ended in bulk.
-const endedColumns = `id, device_id, device_name, action, params, requested_by`
+const endedColumns = `id, device_id, device_name, action, params, requested_by, external`
 
 func collectEnded(rows pgx.Rows) ([]Request, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Request, error) {
 		var r Request
-		err := row.Scan(&r.ID, &r.DeviceID, &r.DeviceName, &r.Action, &r.Params, &r.RequestedBy)
+		err := row.Scan(&r.ID, &r.DeviceID, &r.DeviceName, &r.Action, &r.Params, &r.RequestedBy, &r.MCP)
 		return r, err
 	})
 }
@@ -569,7 +579,8 @@ func WithdrawByOrigin(ctx context.Context, tx pgx.Tx, actor, originKind string, 
 
 // expireDue marks every pending request past its time expired, auditing each.
 func (m *Module) expireDue(ctx context.Context) error {
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+	var ended []Request
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx,
 			`UPDATE action_requests SET status = 'expired'
 			 WHERE id IN (SELECT id FROM action_requests WHERE status = 'pending' AND expires_at <= now() FOR UPDATE SKIP LOCKED)
@@ -577,7 +588,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("expire action requests: %w", err)
 		}
-		ended, err := collectEnded(rows)
+		ended, err = collectEnded(rows)
 		if err != nil {
 			return fmt.Errorf("expire action requests: %w", err)
 		}
@@ -589,6 +600,14 @@ func (m *Module) expireDue(ctx context.Context) error {
 		}
 		return finishElapsedTerminals(ctx, tx)
 	})
+	if err == nil {
+		for _, req := range ended {
+			if req.Action == ActionMCPCall {
+				m.notifyMCP(ctx, req.ID)
+			}
+		}
+	}
+	return err
 }
 
 // forUser fills in what user may do with the request, and hides the output from viewers: what a
@@ -602,6 +621,11 @@ func forUser(r Request, user auth.User, now time.Time) Request {
 		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID
 	if !user.Can("operator") {
 		r.Output, r.OutputHidden = "", true
+		if r.MCP != nil {
+			call := *r.MCP
+			call.Arguments = json.RawMessage(`null`)
+			r.MCP = &call
+		}
 	}
 	return r
 }

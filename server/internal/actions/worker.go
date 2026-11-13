@@ -79,32 +79,56 @@ func (w expireWorker) Work(ctx context.Context, _ *jobs.Job[expireArgs]) error {
 // the request from approved to running; a repeat that finds it running cannot know whether the
 // steps ran, and records the outcome as unknown instead of running it again.
 func (m *Module) execute(ctx context.Context, id int64) error {
-	req, claimed, err := m.claim(ctx, id)
+	req, claimed, changed, err := m.claim(ctx, id)
 	if err != nil || !claimed {
+		if err == nil && changed && req.Action == ActionMCPCall {
+			m.notifyMCP(ctx, id)
+		}
 		return err
 	}
 	callCtx, cancel := context.WithTimeout(ctx, callTimeout)
-	raw, callErr := m.devs.Call(callCtx, req.DeviceID, edgeproto.MethodActionRun,
-		edgeproto.ActionRunParams{Action: req.Action, Params: req.Params, Steps: req.Steps})
-	cancel()
-	o, unexpected := classify(raw, callErr)
-	if unexpected != nil {
-		// Only the code goes into the record; what went wrong is kept here for whoever investigates.
-		m.log.Warn("action run without an answer", "request", id, "error", unexpected)
+	defer cancel()
+	var o outcome
+	if req.Action == ActionMCPCall {
+		var raw json.RawMessage
+		if err := m.pool.QueryRow(callCtx, `SELECT external_arguments FROM action_requests WHERE id = $1`, id).Scan(&raw); err != nil {
+			return fmt.Errorf("read approved mcp arguments: %w", err)
+		}
+		result := MCPOutcome{Status: StatusFailed, Code: "no_executor", Text: "外部工具执行器未配置，没有执行"}
+		if m.mcp != nil {
+			result = m.mcp.ExecuteApproved(callCtx, *req.MCP, raw)
+		}
+		o = outcome{status: result.Status, errorCode: result.Code, errorText: clean(result.Text, maxErrorText),
+			output: clean(result.Output, maxOutput)}
+		o.truncated = len(o.output) < len(result.Output)
+	} else {
+		raw, callErr := m.devs.Call(callCtx, req.DeviceID, edgeproto.MethodActionRun,
+			edgeproto.ActionRunParams{Action: req.Action, Params: req.Params, Steps: req.Steps})
+		var unexpected error
+		o, unexpected = classify(raw, callErr)
+		if unexpected != nil {
+			// Only the code goes into the record; keep the cause in the log.
+			m.log.Warn("action run without an answer", "request", id, "error", unexpected)
+		}
 	}
+	cancel()
 
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
 	defer cancel()
-	return m.record(writeCtx, id, o)
+	written, err := m.record(writeCtx, id, o)
+	if err == nil && written && req.Action == ActionMCPCall {
+		m.notifyMCP(ctx, id)
+	}
+	return err
 }
 
 // claim decides, under the request's row lock, what this attempt does. An approved request still
-// inside its window is moved to running and true is returned: the caller sends it to the Edge.
+// inside its window is moved to running and claimed is true: the caller executes it.
 // One past its window expires; one found running (left by an attempt that died) gets an unknown
-// outcome; anything else (withdrawn, finished) is left alone. Each change commits with its audit row.
-func (m *Module) claim(ctx context.Context, id int64) (Request, bool, error) {
+// outcome and changed is true; anything else is left alone. Each change commits with its audit row.
+func (m *Module) claim(ctx context.Context, id int64) (Request, bool, bool, error) {
 	var req Request
-	var claimed bool
+	var claimed, changed bool
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var err error
 		req, err = getRequest(ctx, tx, id, true)
@@ -125,23 +149,26 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, bool, error) {
 					id, reasonExecuteDeadline); err != nil {
 					return fmt.Errorf("expire action request: %w", err)
 				}
+				changed = true
 				return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
 					auditDetail(req, map[string]any{"reason": reasonExecuteDeadline, "requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
 			}
 			// One action at a time per device. The lock makes "nothing is running there" and the
 			// claim one step, so two requests for a device cannot both pass the check.
 			// (Two statements: the second must see what was committed while the first waited.)
-			if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.action.device', $1))`, req.DeviceID); err != nil {
-				return fmt.Errorf("lock device: %w", err)
-			}
-			var busy bool
-			if err := tx.QueryRow(ctx,
-				// A terminal window stays approved while it is open, so it never holds the device.
-				`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running')`, req.DeviceID).Scan(&busy); err != nil {
-				return fmt.Errorf("check device is free: %w", err)
-			}
-			if busy {
-				return errDeviceBusy
+			if req.Action != ActionMCPCall {
+				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.action.device', $1))`, req.DeviceID); err != nil {
+					return fmt.Errorf("lock device: %w", err)
+				}
+				var busy bool
+				if err := tx.QueryRow(ctx,
+					// A terminal window stays approved while it is open, so it never holds the device.
+					`SELECT EXISTS (SELECT 1 FROM action_requests WHERE device_id = $1 AND status = 'running')`, req.DeviceID).Scan(&busy); err != nil {
+					return fmt.Errorf("check device is free: %w", err)
+				}
+				if busy {
+					return errDeviceBusy
+				}
 			}
 			if _, err := tx.Exec(ctx, `UPDATE action_requests SET status = 'running', started_at = now() WHERE id = $1`, id); err != nil {
 				return fmt.Errorf("claim action request: %w", err)
@@ -150,24 +177,48 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, bool, error) {
 			return auth.AuditDetailIn(ctx, tx, actorSystem, "action.dispatch", target(id),
 				auditDetail(req, map[string]any{"requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
 		case StatusRunning:
-			return recordIn(ctx, tx, id, outcome{status: StatusUnknown, errorCode: reasonInterrupted})
+			changed, err = recordIn(ctx, tx, id, outcome{status: StatusUnknown, errorCode: reasonInterrupted})
+			return err
 		}
 		return nil
 	})
-	return req, claimed, err
+	return req, claimed, changed, err
 }
 
 // record writes the outcome and its audit record together.
-func (m *Module) record(ctx context.Context, id int64, o outcome) error {
-	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error { return recordIn(ctx, tx, id, o) })
+func (m *Module) record(ctx context.Context, id int64, o outcome) (bool, error) {
+	var written bool
+	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		var err error
+		written, err = recordIn(ctx, tx, id, o)
+		return err
+	})
+	return written, err
 }
 
-func recordIn(ctx context.Context, tx pgx.Tx, id int64, o outcome) error {
+func recordIn(ctx context.Context, tx pgx.Tx, id int64, o outcome) (bool, error) {
 	written, detail, err := finish(ctx, tx, id, o)
 	if err != nil || !written {
-		return err
+		return false, err
 	}
-	return auth.AuditDetailIn(ctx, tx, actorSystem, "action.result", target(id), detail)
+	return true, auth.AuditDetailIn(ctx, tx, actorSystem, "action.result", target(id), detail)
+}
+
+// notifyMCP reads the committed result even when the attempt's context has ended.
+func (m *Module) notifyMCP(ctx context.Context, id int64) {
+	if m.onMCPResult == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeTimeout)
+	defer cancel()
+	req, err := getRequest(ctx, m.pool, id, false)
+	if err != nil || req.Action != ActionMCPCall {
+		return
+	}
+	switch req.Status {
+	case StatusSucceeded, StatusFailed, StatusUnknown, StatusExpired, StatusRejected:
+		m.onMCPResult(ctx, req)
+	}
 }
 
 // classify turns the Edge's answer into an outcome. A run is failed only when it is known not to

@@ -125,6 +125,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	mcpModule.UseApprovals(actionsModule)
+	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	authService.OnAdminRevoked(workflows.DisableEnabledBy)
@@ -151,9 +153,24 @@ func run(log *slog.Logger) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.Watch(incidentService)
-	assistantModule.SetActionProposals(func(conversationID int64, user auth.User) agent.Tool {
-		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
-			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}, agenttools.MaxActionProposals)
+	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
+		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
+		tools := []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals)}
+		write, err := mcpModule.WriteTools(ctx, origin, ask)
+		if err != nil {
+			log.Warn("load mcp write tools", "conversation", conversationID, "error", err)
+		} else {
+			tools = append(tools, write...)
+		}
+		return tools
+	})
+	actionsModule.OnMCPResult(func(ctx context.Context, req actions.Request) {
+		if req.OriginKind == actions.OriginConversation && req.OriginID != nil {
+			if err := assistantModule.PostNotice(ctx, *req.OriginID, mcp.ResultNote(req)); err != nil {
+				log.Warn("post mcp result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
+			}
+		}
 	})
 	investigateModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,

@@ -187,7 +187,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	asker := capped(user, turn.conversation)
 	if m.proposals != nil && asker.Can("operator") {
 		// Onto a copy: the toolbox may hand out its own slice.
-		tools = append(tools[:len(tools):len(tools)], m.proposals(id, asker))
+		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, turn.content)...)
 	}
 	history, truncated, err := m.history(ctx, turn.prior, turn.content, model.ContextWindow)
 	if err != nil {

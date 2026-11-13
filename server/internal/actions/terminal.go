@@ -227,7 +227,7 @@ type decided struct {
 func collectDecided(rows pgx.Rows) ([]decided, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (decided, error) {
 		var e decided
-		err := row.Scan(&e.ID, &e.DeviceID, &e.DeviceName, &e.Action, &e.Params, &e.RequestedBy, &e.approvedBy)
+		err := row.Scan(&e.ID, &e.DeviceID, &e.DeviceName, &e.Action, &e.Params, &e.RequestedBy, &e.MCP, &e.approvedBy)
 		return e, err
 	})
 }

@@ -97,34 +97,34 @@ func objectSchema(raw json.RawMessage) json.RawMessage {
 // Tools offers the enabled read-only tools of enabled servers. It reads the database only: a slow
 // or dead MCP server must not delay the start of a conversation.
 func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
-	tools, _, err := m.external(ctx)
+	tools, _, _, err := m.external(ctx)
 	return tools, "", err
 }
 
-// external builds the agent tools Tools offers (same conditions: server enabled, tool enabled,
-// kind read, stdio only when allowed), ordered by server id then tool name, adding up
+// external builds enabled read and write tools (stdio only when allowed), ordered by server id
+// then tool name, with a shared name set and definition budget, adding up
 // len(Name)+len(Description)+len(Schema) of each built agent.Tool; once a tool would take the total
 // past maxToolDefinitionBytes it and every later one are left out. omitted counts the tools left
 // out per server id (GET /servers shows it as omitted_tools).
-func (m *Module) external(ctx context.Context) (tools []agent.Tool, omitted map[int64]int, err error) {
+func (m *Module) external(ctx context.Context) (read []agent.Tool, write []writeTool, omitted map[int64]int, err error) {
 	omitted = map[int64]int{}
 	rows, err := m.pool.Query(ctx,
-		`SELECT s.id, s.name, t.id, t.name, t.description, t.input_schema
+		`SELECT s.id, s.name, t.id, t.name, t.description, t.input_schema, t.kind
 		   FROM mcp_tools t JOIN mcp_servers s ON s.id = t.server_id
-		  WHERE s.enabled AND t.enabled AND t.kind = 'read' AND (s.transport = 'http' OR $1)
+		  WHERE s.enabled AND t.enabled AND (s.transport = 'http' OR $1)
 		  ORDER BY s.id, t.name`, m.opts.AllowStdio)
 	if err != nil {
-		return nil, omitted, fmt.Errorf("list mcp tools: %w", err)
+		return nil, nil, omitted, fmt.Errorf("list mcp tools: %w", err)
 	}
 	defer rows.Close()
 	taken := map[string]bool{}
 	definitionBytes := 0
 	for rows.Next() {
 		var serverID, toolID int64
-		var server, name, description string
+		var server, name, description, kind string
 		var schema json.RawMessage
-		if err := rows.Scan(&serverID, &server, &toolID, &name, &description, &schema); err != nil {
-			return nil, omitted, err
+		if err := rows.Scan(&serverID, &server, &toolID, &name, &description, &schema, &kind); err != nil {
+			return nil, nil, omitted, err
 		}
 		id := toolID
 		t := agent.Tool{
@@ -137,14 +137,28 @@ func (m *Module) external(ctx context.Context) (tools []agent.Tool, omitted map[
 				return m.run(ctx, id, args)
 			},
 		}
+		if kind == "write" {
+			t.MinRole = "operator"
+			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；另一位有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, description)
+			t.Run = nil
+		}
 		definitionBytes += len(t.Name) + len(t.Description) + len(t.Schema)
 		if definitionBytes > maxToolDefinitionBytes {
 			omitted[serverID]++
 			continue
 		}
-		tools = append(tools, t)
+		if kind == "write" {
+			write = append(write, writeTool{id: id, tool: t})
+		} else {
+			read = append(read, t)
+		}
 	}
-	return tools, omitted, rows.Err()
+	return read, write, omitted, rows.Err()
+}
+
+type writeTool struct {
+	id   int64
+	tool agent.Tool
 }
 
 // run makes one call. The state is read again here, so a tool that was disabled or marked write
@@ -164,7 +178,7 @@ func (m *Module) run(ctx context.Context, toolID int64, args json.RawMessage) (a
 		return agent.ToolResult{}, err
 	}
 	if kind != "read" {
-		return agent.ToolResult{}, &agent.UserError{Message: "标为写的工具要等审批功能上线后才能调用"}
+		return agent.ToolResult{}, &agent.UserError{Message: "这是写工具，只能通过审批执行"}
 	}
 	var arguments map[string]any
 	if len(args) > 0 {

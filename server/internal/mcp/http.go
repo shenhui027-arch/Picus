@@ -134,7 +134,7 @@ func (m *Module) listServers(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	_, omitted, err := m.external(r.Context())
+	_, _, omitted, err := m.external(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -481,17 +481,19 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		newKind = b.Kind
 	}
 	if err == nil {
-		if b.Enabled != nil && *b.Enabled && newKind == "write" {
-			httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.write_not_callable", "标为写的工具要等审批功能上线后才能启用")
-			return
+		if oldKind == "read" && newKind == "write" && b.Enabled == nil {
+			disabled := false
+			b.Enabled = &disabled
 		}
 		// A changed kind is the administrator's decision and survives every refresh.
-		_, err = tx.Exec(r.Context(),
+		var enabled bool
+		err = tx.QueryRow(r.Context(),
 			`UPDATE mcp_tools SET enabled = COALESCE($2::boolean, enabled), kind = $3,
-			        kind_source = CASE WHEN $3 <> $4 THEN 'manual' ELSE kind_source END WHERE id = $1`, toolID, b.Enabled, newKind, oldKind)
-	}
-	if err == nil {
-		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.tool.update", fmt.Sprintf("mcp_tool:%d kind:%s->%s", toolID, oldKind, newKind))
+			        kind_source = CASE WHEN $3 <> $4 THEN 'manual' ELSE kind_source END WHERE id = $1 RETURNING enabled`, toolID, b.Enabled, newKind, oldKind).Scan(&enabled)
+		if err == nil {
+			err = auth.AuditDetailIn(r.Context(), tx, user.Username, "mcp.tool.update", fmt.Sprintf("mcp_tool:%d kind:%s->%s", toolID, oldKind, newKind),
+				map[string]any{"tool_id": toolID, "kind_from": oldKind, "kind_to": newKind, "enabled": enabled})
+		}
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())

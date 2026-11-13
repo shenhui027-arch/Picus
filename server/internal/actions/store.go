@@ -2,6 +2,7 @@ package actions
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -61,6 +62,8 @@ type Request struct {
 	Record *bool `json:"record,omitempty"`
 	// MaxTransfers: how many file transfers the approver allowed a terminal window; nil = unlimited.
 	MaxTransfers *int `json:"max_transfers,omitempty"`
+	// MCP is the external call as shown to its approver, with masked arguments.
+	MCP *MCPCall `json:"mcp,omitempty"`
 }
 
 // Request statuses.
@@ -90,7 +93,7 @@ type querier interface {
 const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
 	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_id, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
-	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers`
+	output_truncated, error_code, error_text, terminal_record, terminal_max_transfers, external`
 
 func selectColumns(withOutput bool) string {
 	if withOutput {
@@ -104,7 +107,7 @@ func scanRequest(row pgx.Row) (Request, error) {
 	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
 		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
 		&r.DecidedBy, &r.DecidedByID, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
-		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers)
+		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText, &r.Record, &r.MaxTransfers, &r.MCP)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -136,16 +139,19 @@ type newRequest struct {
 	steps                                                                                            []actioncatalog.Step
 	deviceID                                                                                         int64
 	incidentID, requestedByID, originID, originAuthorID                                              *int64
+
+	external          *MCPCall
+	externalArguments json.RawMessage
 }
 
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
-		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17))
+		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at, external, external_arguments)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17), $18, $19)
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
-		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds()))
+		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds(), n.external, n.externalArguments))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
