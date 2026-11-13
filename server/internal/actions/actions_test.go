@@ -856,12 +856,15 @@ func TestApproverLimitsTransfers(t *testing.T) {
 	if got := e.expect(http.StatusOK, "POST", "/api/v1/approvals/3/approve", `{"max_transfers":2}`, carol); got["max_transfers"] != nil {
 		t.Fatalf("no transfers asked %v", got)
 	}
-	// The other way to approve (the IM bot) has no say: the defaults apply.
+	// The other way to decide (the IM bot) refuses terminals itself: they are decided at the console.
 	e.terminalRequest("alice")
-	if _, err := e.module.Decide(context.Background(), 4, auth.User{ID: e.userID("carol"), Username: "carol", Role: "operator"}, true, ""); err != nil {
-		t.Fatal(err)
+	var refusal *Error
+	for _, approve := range []bool{true, false} {
+		if _, err := e.module.Decide(context.Background(), 4, auth.User{ID: e.userID("carol"), Username: "carol", Role: "operator"}, approve, "no"); !errors.As(err, &refusal) || refusal.Code != "terminal_console_only" {
+			t.Fatalf("IM decision: %v", err)
+		}
 	}
-	if last := hooked.terms[len(hooked.terms)-1]; !last.Record || last.MaxTransfers != nil {
-		t.Fatalf("IM approval %+v", last)
+	if e.request(4).Status != StatusPending || len(hooked.calls) != 3 {
+		t.Fatalf("decided from IM: %+v", e.request(4))
 	}
 }

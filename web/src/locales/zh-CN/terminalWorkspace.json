@@ -226,7 +226,8 @@
     "no_answer": "设备没有响应",
     "edge_error": "设备传输出错",
     "length_required": "缺少文件大小",
-    "failed": "传输失败"
+    "failed": "传输失败",
+    "uncertain": "没等到机器的结果，文件可能已写入"
   },
   "end": {
     "exit": "shell 已退出",

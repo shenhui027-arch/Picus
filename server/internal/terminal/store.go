@@ -29,7 +29,7 @@ type Window struct {
 	Download        bool   `json:"download"`
 	Recorded        bool   `json:"recorded"`
 	// MaxTransfers is the approver's limit on file transfers (nil = unlimited); TransfersUsed counts
-	// those done and those running now.
+	// those that use it up (transferCounts), running ones included.
 	MaxTransfers  *int `json:"max_transfers"`
 	TransfersUsed int  `json:"transfers_used"`
 	// The device's current limits of file transfer, in bytes; 0 = unknown. Filled in per response.
@@ -89,20 +89,22 @@ type Session struct {
 
 // Transfer is one file transfer of a window.
 type Transfer struct {
-	ID         int64     `json:"id"`
-	WindowID   int64     `json:"window_id"`
-	DeviceID   int64     `json:"-"`
-	DeviceName string    `json:"-"`
-	Username   string    `json:"-"`
-	UserID     int64     `json:"-"`
-	Direction  string    `json:"direction"` // "upload" or "download"
-	Path       string    `json:"path"`
-	Bytes      int64     `json:"bytes"`
-	SHA256     string    `json:"sha256"`
-	Result     string    `json:"result"` // "done", "cancelled" or the code of the refusal or failure
-	Overwrite  bool      `json:"overwrite"`
-	StartedAt  time.Time `json:"started_at"`
-	EndedAt    time.Time `json:"ended_at"`
+	ID         int64  `json:"id"`
+	WindowID   int64  `json:"window_id"`
+	DeviceID   int64  `json:"-"`
+	DeviceName string `json:"-"`
+	Username   string `json:"-"`
+	UserID     int64  `json:"-"`
+	Direction  string `json:"direction"` // "upload" or "download"
+	Path       string `json:"path"`
+	Bytes      int64  `json:"bytes"`
+	SHA256     string `json:"sha256"`
+	// Result: "running", "done", "cancelled", "uncertain" (the Edge's answer never came: the file
+	// may be in place) or the code of the refusal or failure.
+	Result    string     `json:"result"`
+	Overwrite bool       `json:"overwrite"`
+	StartedAt time.Time  `json:"started_at"`
+	EndedAt   *time.Time `json:"ended_at"` // nil while running
 }
 
 const (
@@ -133,7 +135,7 @@ const windowColumns = `w.request_id, w.device_id, w.device_name, w.username, w.u
 	(SELECT count(*) FROM terminal_sessions s WHERE s.request_id = w.request_id AND s.status IN ('opening', 'active')),
 	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id),
 	(SELECT coalesce(sum(t.bytes), 0) FROM terminal_transfers t WHERE t.request_id = w.request_id),
-	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND t.result = 'done')`
+	(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND ` + transferCounts + `)`
 
 func scanWindow(row pgx.Row) (Window, error) {
 	var w Window
@@ -228,20 +230,26 @@ func endWindow(ctx context.Context, db querier, id int64, reason, by string) (bo
 	return tag.RowsAffected() == 1, nil
 }
 
+// transferCounts is the condition, on terminal_transfers aliased t, of a transfer that uses up its
+// window's allowance: every one except those refused (by a rule or by the Edge) before a byte
+// moved. A running one counts from its start.
+const transferCounts = `(t.result IN ('running', 'done', 'uncertain', 'corrupt') OR t.bytes > 0)`
+
 // transferAllowance locks the window's row for the rest of tx and says whether it is active, its
-// transfer limit (nil = unlimited) and how many of its transfers are done. Reserving a place and
-// recording an end both go through this lock, so the count and the running transfers agree.
-func transferAllowance(ctx context.Context, tx pgx.Tx, id int64) (active bool, limit *int, done int, err error) {
+// transfer limit (nil = unlimited) and how many transfers used it up so far. Every transfer's row
+// is written as running in the transaction that reserves its place, under this lock, so two
+// reservations cannot both take the last place.
+func transferAllowance(ctx context.Context, tx pgx.Tx, id int64) (active bool, limit *int, used int, err error) {
 	err = tx.QueryRow(ctx, `SELECT `+windowActive+`, w.max_transfers,
-		(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND t.result = 'done')
-		FROM terminal_windows w WHERE w.request_id = $1 FOR UPDATE OF w`, id).Scan(&active, &limit, &done)
+		(SELECT count(*) FROM terminal_transfers t WHERE t.request_id = w.request_id AND `+transferCounts+`)
+		FROM terminal_windows w WHERE w.request_id = $1 FOR UPDATE OF w`, id).Scan(&active, &limit, &used)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil, 0, nil
 	}
 	if err != nil {
 		return false, nil, 0, fmt.Errorf("lock terminal window: %w", err)
 	}
-	return active, limit, done, nil
+	return active, limit, used, nil
 }
 
 const sessionColumns = `s.id, s.request_id, s.device_id, s.device_name, s.username, s.user_id, s.user_display_name, s.approved_by, s.approved_by_id, s.reason,
@@ -392,22 +400,42 @@ func transferredBytes(ctx context.Context, db querier, windowID int64) (int64, e
 	return n, nil
 }
 
-// nextTransferID reserves the id of a transfer whose row is written when it ends.
-func nextTransferID(ctx context.Context, db querier) (int64, error) {
-	var id int64
-	if err := db.QueryRow(ctx, `SELECT nextval(pg_get_serial_sequence('terminal_transfers', 'id'))`).Scan(&id); err != nil {
-		return 0, fmt.Errorf("reserve transfer id: %w", err)
-	}
-	return id, nil
-}
-
+// insertTransfer writes a transfer's row: running (ended_at NULL) when it starts, or a finished
+// one for a refusal before the Edge was asked.
 func insertTransfer(ctx context.Context, db querier, t Transfer) (Transfer, error) {
-	out, err := scanTransfer(db.QueryRow(ctx, `INSERT INTO terminal_transfers (id, request_id, device_id, device_name, username, user_id,
-		direction, path, bytes, sha256, result, overwrite, started_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		RETURNING `+transferColumns, t.ID, t.WindowID, t.DeviceID, t.DeviceName, t.Username, t.UserID, t.Direction, t.Path, t.Bytes,
+	out, err := scanTransfer(db.QueryRow(ctx, `INSERT INTO terminal_transfers (request_id, device_id, device_name, username, user_id,
+		direction, path, bytes, sha256, result, overwrite, started_at, ended_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, CASE WHEN $10 = 'running' THEN NULL ELSE now() END)
+		RETURNING `+transferColumns, t.WindowID, t.DeviceID, t.DeviceName, t.Username, t.UserID, t.Direction, t.Path, t.Bytes,
 		t.SHA256, t.Result, t.Overwrite, t.StartedAt))
 	if err != nil {
 		return out, fmt.Errorf("insert terminal transfer: %w", err)
 	}
 	return out, nil
+}
+
+// finishTransfer ends a running transfer's row; ok is false when it was not running any more.
+func finishTransfer(ctx context.Context, db querier, t Transfer) (out Transfer, ok bool, err error) {
+	out, err = scanTransfer(db.QueryRow(ctx, `UPDATE terminal_transfers SET result = $2, bytes = $3, sha256 = $4, path = $5, ended_at = now()
+		WHERE id = $1 AND result = 'running' RETURNING `+transferColumns, t.ID, t.Result, t.Bytes, t.SHA256, t.Path))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, false, nil
+	}
+	if err != nil {
+		return out, false, fmt.Errorf("finish terminal transfer: %w", err)
+	}
+	return out, true, nil
+}
+
+// runningTransferRows lists the rows of transfers that are running, or were left so.
+func runningTransferRows(ctx context.Context, db querier) ([]Transfer, error) {
+	rows, err := db.Query(ctx, `SELECT `+transferColumns+` FROM terminal_transfers WHERE result = 'running' ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list running terminal transfers: %w", err)
+	}
+	list, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Transfer, error) { return scanTransfer(row) })
+	if err != nil {
+		return nil, fmt.Errorf("list running terminal transfers: %w", err)
+	}
+	return list, nil
 }

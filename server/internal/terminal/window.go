@@ -100,8 +100,8 @@ func (m *Module) voidQuietly(ctx context.Context, id int64, reason string) {
 	}
 }
 
-// watch voids the windows whose requester, device or scope no longer allow them, every
-// interval, until Stop.
+// watch voids the windows whose requester, device or scope no longer allow them, and reclaims
+// rows whose end could not be written, every interval, until Stop.
 func (m *Module) watch(interval time.Duration) {
 	defer m.wg.Done()
 	ticker := time.NewTicker(interval)
@@ -114,6 +114,9 @@ func (m *Module) watch(interval time.Duration) {
 			ctx, cancel := context.WithTimeout(context.Background(), watchTimeout)
 			if err := m.check(ctx); err != nil && ctx.Err() == nil {
 				m.log.Warn("check terminal windows", "error", err)
+			}
+			if err := m.reclaim(ctx); err != nil && ctx.Err() == nil {
+				m.log.Warn("reclaim terminal rows", "error", err)
 			}
 			cancel()
 		}
@@ -202,13 +205,7 @@ func (m *Module) present(ctx context.Context, w Window, user auth.User) Window {
 	if err != nil {
 		m.log.Warn("list devices for terminal window", "window", w.ID, "error", err)
 	}
-	return m.withRunning(windowForUser(withLimits(w, devs), user))
-}
-
-// withRunning counts the transfers running now as used.
-func (m *Module) withRunning(w Window) Window {
-	w.TransfersUsed += m.runningTransfers(w.ID)
-	return w
+	return windowForUser(withLimits(w, devs), user)
 }
 
 // windowOf reads the window the path names, or answers 404. A window the user may not see answers
@@ -266,7 +263,7 @@ func (m *Module) listWindowsHTTP(w http.ResponseWriter, r *http.Request, user au
 		m.log.Warn("list devices for terminal windows", "error", err)
 	}
 	for i := range items {
-		items[i] = m.withRunning(windowForUser(withLimits(items[i], devs), user))
+		items[i] = windowForUser(withLimits(items[i], devs), user)
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }

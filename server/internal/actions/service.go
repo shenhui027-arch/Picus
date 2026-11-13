@@ -99,13 +99,14 @@ func refuse(status int, code, message string) *Error {
 }
 
 var (
-	errNotFoundAPI  = refuse(http.StatusNotFound, "not_found", "审批单不存在")
-	errNotPending   = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
-	errExpired      = refuse(http.StatusConflict, "expired", "审批单已过期")
-	errSelfApproval = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求或自己编写的工作流提出的请求")
-	errNoteRequired = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
-	errNoteTooLong  = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
-	errCannotCancel = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
+	errNotFoundAPI         = refuse(http.StatusNotFound, "not_found", "审批单不存在")
+	errNotPending          = refuse(http.StatusConflict, "not_pending", "审批单已经处理过了")
+	errExpired             = refuse(http.StatusConflict, "expired", "审批单已过期")
+	errSelfApproval        = refuse(http.StatusForbidden, "self_approval", "不能审批自己发起的请求或自己编写的工作流提出的请求")
+	errNoteRequired        = refuse(http.StatusBadRequest, "note_required", "拒绝时必须写明原因")
+	errNoteTooLong         = refuse(http.StatusBadRequest, "note_too_long", "备注最多 500 字")
+	errTerminalConsoleOnly = refuse(http.StatusForbidden, "terminal_console_only", "终端申请只能在控制台审批")
+	errCannotCancel        = refuse(http.StatusForbidden, "cannot_cancel", "只有发起人、批准人或管理员可以撤回")
 )
 
 // Proposal is an action someone wants run. Proposing only files a pending request: nothing runs
@@ -201,6 +202,11 @@ func MayDecide(r Request, user auth.User) bool {
 func (m *Module) Decide(ctx context.Context, id int64, user auth.User, approve bool, note string) (Request, error) {
 	if !user.Can("operator") {
 		return Request{}, refuse(http.StatusForbidden, "forbidden", "没有权限执行这个操作")
+	}
+	// A terminal window is decided at the console only, where its approver sees what the shell
+	// would be and chooses the recording and the transfer limit.
+	if req, err := getRequest(ctx, m.pool, id, false); err == nil && req.Action == ActionTerminal {
+		return Request{}, errTerminalConsoleOnly
 	}
 	return m.decide(ctx, id, user, approve, note, nil)
 }

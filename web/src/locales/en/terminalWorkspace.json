@@ -226,7 +226,8 @@
     "no_answer": "The device did not answer",
     "edge_error": "Transfer error on the device side",
     "length_required": "The file size is missing",
-    "failed": "Transfer failed"
+    "failed": "Transfer failed",
+    "uncertain": "No result from the machine; the file may have been written"
   },
   "end": {
     "exit": "The shell exited",

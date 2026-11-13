@@ -103,7 +103,9 @@
       "protocol": "设备应答异常",
       "terminal_disabled": "设备未开放终端",
       "unsupported_platform": "系统不支持",
-      "invalid_request": "请求不完整"
+      "invalid_request": "请求不完整",
+      "running": "传输中",
+      "uncertain": "结果不确定"
     }
   },
   "terminate": {

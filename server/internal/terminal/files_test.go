@@ -487,19 +487,99 @@ func TestTransferLimit(t *testing.T) {
 	if w := e.expect(http.StatusOK, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d", last), ``, alice); w["transfers_used"] != float64(1) {
 		t.Fatalf("running not counted: %v", w)
 	}
+	// While it runs, its row says so.
+	var result string
+	var endedAt *time.Time
+	if err := testPool.QueryRow(context.Background(), `SELECT result, ended_at FROM terminal_transfers WHERE request_id = $1 AND path IN ('/a', '/b')`, last).
+		Scan(&result, &endedAt); err != nil || result != resultRunning || endedAt != nil {
+		t.Fatalf("running row %s %v %v", result, endedAt, err)
+	}
+	// Broken off after bytes moved, it still used up the allowance: aborting cannot be a way around it.
 	running.Body.Close()
 	eventually(t, func() bool {
-		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'cancelled'`, last) == 1
+		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'cancelled' AND bytes > 0`, last) == 1
 	})
 	e.devs.set(func(f *fakeDevices) { f.hold = false })
 	eventually(t, func() bool { return e.m.runningTransfers(last) == 0 })
-	if status, _ := get(alice, last, "/c"); status != http.StatusOK {
-		t.Fatalf("after the cancel %d", status)
+	if status, got := get(alice, last, "/c"); status != http.StatusForbidden || got["code"] != "terminal.transfer_limit_reached" {
+		t.Fatalf("after the aborted download %d %v", status, got)
 	}
-	eventually(t, func() bool {
-		return e.count(`SELECT count(*) FROM terminal_transfers WHERE request_id = $1 AND result = 'done'`, last) == 1
-	})
-	if status, _ := get(alice, last, "/d"); status != http.StatusForbidden {
-		t.Fatalf("over the limit %d", status)
+}
+
+// An upload whose bytes all reached the Edge is recorded with the Edge's result even when the
+// browser left; without a result it is uncertain. Both count.
+func TestUploadEndsWithTheEdgesResult(t *testing.T) {
+	saved := finishWait
+	finishWait = 300 * time.Millisecond
+	t.Cleanup(func() { finishWait = saved })
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.requested(alice, `"upload":true`)
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{"max_transfers":2}`, bob)
+	gate, finishing := make(chan struct{}), make(chan struct{}, 1)
+	e.devs.set(func(f *fakeDevices) { f.finishGate, f.finishing = gate, finishing })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", e.srv.URL+fmt.Sprintf("/api/v1/terminal/windows/%d/upload?path=/tmp/a", id), bytes.NewReader([]byte("whole")))
+	req.Header.Set("Cookie", alice)
+	req.Header.Set("Origin", e.srv.URL)
+	go func() {
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-finishing // every byte is with the Edge
+	cancel()    // the browser leaves
+	time.Sleep(50 * time.Millisecond)
+	close(gate) // the Edge puts the file in place
+	eventually(t, func() bool { return len(e.transfers(id)) == 1 && e.transfers(id)[0].Result != resultRunning })
+	if tr := e.transfers(id)[0]; tr.Result != resultDone || tr.Bytes != 5 {
+		t.Fatalf("left after the body %+v", tr)
+	}
+
+	// The Edge never answers after the end of the data.
+	e.devs.set(func(f *fakeDevices) { f.finishGate = make(chan struct{}) })
+	if status, got := e.upload(alice, id, "/tmp/b", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusBadGateway || got["code"] != "terminal.transfer_uncertain" {
+		t.Fatalf("silent Edge %d %v", status, got)
+	}
+	if tr := e.lastTransfer(id); tr.Result != resultUncertain || tr.Bytes != 3 {
+		t.Fatalf("silent Edge %+v", tr)
+	}
+	if status, got := e.upload(alice, id, "/tmp/c", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusForbidden || got["code"] != "terminal.transfer_limit_reached" {
+		t.Fatalf("both count: %d %v", status, got)
+	}
+}
+
+// Rows whose end could not be written are ended by the watcher; listings take a place.
+func TestStuckRowsAndListingPlaces(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	var sessionID, transferID int64
+	if err := testPool.QueryRow(context.Background(), `INSERT INTO terminal_sessions (request_id, device_id, device_name, username, user_id, cols, rows, max_seconds, status)
+		VALUES ($1, 3, 'edge-demo-01', 'alice', $2, 80, 24, 300, 'active') RETURNING id`, id, e.userID("alice")).Scan(&sessionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := testPool.QueryRow(context.Background(), `INSERT INTO terminal_transfers (request_id, device_id, username, user_id, direction, path, bytes, result, started_at)
+		VALUES ($1, 3, 'alice', $2, 'download', '/lost', 0, 'running', now()) RETURNING id`, id, e.userID("alice")).Scan(&transferID); err != nil {
+		t.Fatal(err)
+	}
+	if s := e.waitEnded(sessionID); s.EndReason != reasonServerStopped || s.EndedBy != "system" {
+		t.Fatalf("stuck session %+v", s)
+	}
+	eventually(t, func() bool { return e.lastTransfer(id).Result == resultUncertain })
+	if rows := e.audit("terminal.transfer"); len(rows) != 1 || rows[0].detail["result"] != resultUncertain {
+		t.Fatalf("audit %+v", rows)
+	}
+
+	// Two transfers running: a listing has to wait its turn.
+	e.devs.set(func(f *fakeDevices) { f.content, f.hold = bytes.Repeat([]byte("a"), 100<<10), true })
+	first, second := e.startDownload(alice, id, "/a"), e.startDownload(alice, id, "/b")
+	defer first.Body.Close()
+	defer second.Body.Close()
+	if got := e.expect(http.StatusTooManyRequests, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", id), ``, alice); got["code"] != "terminal.transfer_too_many" {
+		t.Fatalf("listing %v", got)
 	}
 }

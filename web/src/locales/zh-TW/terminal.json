@@ -103,7 +103,9 @@
       "protocol": "裝置應答異常",
       "terminal_disabled": "裝置未開放終端",
       "unsupported_platform": "系統不支援",
-      "invalid_request": "請求不完整"
+      "invalid_request": "請求不完整",
+      "running": "傳輸中",
+      "uncertain": "結果不確定"
     }
   },
   "terminate": {

@@ -7,9 +7,11 @@ package terminal
 // counts the bytes and their SHA-256 itself and compares them with the Edge's at the end.
 //
 // Every transfer that got past the checks of the request itself (who asks, which window, a
-// well-formed path) leaves a row in terminal_transfers and an audit row "terminal.transfer", in
-// one transaction when it ends, whether it was refused by a rule here, refused or failed on the
-// Edge, cancelled, or done. Listing a directory is neither recorded nor audited.
+// well-formed path) leaves a row in terminal_transfers. The row is written as running in the
+// transaction that reserves the transfer's place, before the Edge is asked, and finished together
+// with the audit row "terminal.transfer" when the transfer ends: done, cancelled, refused or
+// failed on the Edge, or uncertain. A refusal by a rule here is one finished row. Listing a
+// directory is neither recorded nor audited, but takes a place while it runs.
 
 import (
 	"bufio"
@@ -51,10 +53,16 @@ const (
 	resultNoAnswer         = "no_answer"         // the Edge did not answer the opening in time
 	resultEdgeError        = "edge_error"        // anything else that went wrong on the way
 	resultCorrupt          = "corrupt"           // the bytes or their SHA-256 differ from the Edge's
+	resultRunning          = "running"           // the row of a transfer under way
+	resultUncertain        = "uncertain"         // an upload's end never came back: the file may be in place
 
 	listTimeout  = 30 * time.Second
 	maxListBytes = 8 << 20 // what a listing may take in all, FileListMax entries with long names
 )
+
+// finishWait is how long an upload whose bytes are all sent waits for the Edge's result; a
+// variable so tests can shorten it.
+var finishWait = 60 * time.Second
 
 // transferStatus is how a result that is not "done" is answered: its HTTP status and error code.
 func transferStatus(result string) (int, string) {
@@ -171,42 +179,52 @@ func (m *Module) newTransfer(r *http.Request, win Window, user auth.User, direct
 	}}
 }
 
-// reserve takes one of the window's transfer places and gives the transfer its context. "" when
-// it may go on, else the result that refuses it. The window's row is locked meanwhile, so the
-// window is still active once the place is taken (an end afterwards sees the transfer), and the
-// transfers done cannot change under the limit's check.
+// reserve takes one of the window's transfer places, checks the window's allowance and writes
+// the transfer's row as running, in one transaction under the window's row lock, and gives the
+// transfer its context. "" when it may go on, else the result that refuses it (nothing written).
 func (tr *transferRun) reserve(r *http.Request) string {
 	base, cancel := context.WithCancelCause(r.Context())
 	why := ""
+	var lw *liveWindow
+	var lt *liveTransfer
 	err := pgx.BeginFunc(r.Context(), tr.m.pool, func(tx pgx.Tx) error {
-		active, limit, done, err := transferAllowance(r.Context(), tx, tr.win.ID)
+		active, limit, used, err := transferAllowance(r.Context(), tx, tr.win.ID)
+		switch {
+		case err != nil:
+			return err
+		case !active:
+			why = reasonWindowNotActive
+			return nil
+		case limit != nil && used >= *limit:
+			why = resultLimitReached
+			return nil
+		}
+		if lw, lt, why = tr.m.reserveTransfer(tr.win, cancel); lw == nil {
+			return nil
+		}
+		row := tr.t
+		row.Result = resultRunning
+		out, err := insertTransfer(r.Context(), tx, row)
 		if err != nil {
 			return err
 		}
-		if !active {
-			why = reasonWindowNotActive
-			return nil
-		}
-		lw, lt, refused := tr.m.reserveTransfer(tr.win, cancel, limit, done)
-		if lw == nil {
-			why = refused
-			return nil
-		}
-		var once sync.Once
-		tr.release = func() { once.Do(func() { tr.m.transferGone(lw, lt) }) }
+		tr.t.ID, tr.t.StartedAt = out.ID, out.StartedAt
+		tr.m.setTransferRow(lt, out.ID)
 		return nil
 	})
 	if err != nil {
 		tr.m.log.Error("reserve terminal transfer", "window", tr.win.ID, "error", err)
-		why = resultEdgeError
+		why, tr.t.ID = resultEdgeError, 0
 	}
-	if why != "" || tr.release == nil {
-		if tr.release != nil {
-			tr.release()
+	if why != "" {
+		if lw != nil {
+			tr.m.transferGone(lw, lt)
 		}
 		cancel(nil)
 		return why
 	}
+	var once sync.Once
+	tr.release = func() { once.Do(func() { tr.m.transferGone(lw, lt) }) }
 	ctx, cancelDeadline := context.WithDeadline(base, tr.win.ExpiresAt)
 	tr.ctx = ctx
 	tr.h = append(tr.h, func() {
@@ -249,9 +267,11 @@ func (tr *transferRun) failure(err error) string {
 	return resultEdgeError
 }
 
-// record writes the transfer's row and its audit row together. An Edge that says the scope
-// changed ends the window.
-func (tr *transferRun) record(result string, n int64, sum string) Transfer {
+// record ends the transfer: its row (finished from running, or written finished for a refusal
+// before the Edge was asked) and its audit row together; extra goes into the audit detail. Only
+// then is the transfer's place given back. A row whose end cannot be written stays running and
+// is reclaimed as uncertain by the watcher. An Edge that says the scope changed ends the window.
+func (tr *transferRun) record(result string, n int64, sum string, extra map[string]any) Transfer {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(tr.ctx), endTimeout)
 	defer cancel()
 	if result == edgeproto.FileReasonScopeChanged {
@@ -260,39 +280,36 @@ func (tr *transferRun) record(result string, n int64, sum string) Transfer {
 	tr.t.Result, tr.t.Bytes, tr.t.SHA256 = result, n, sum
 	out := tr.t
 	err := pgx.BeginFunc(ctx, tr.m.pool, func(tx pgx.Tx) error {
-		// Under the window's lock, the place is given back as the row lands: a reservation
-		// waiting for the lock then counts this transfer once, as done or not at all.
-		if _, _, _, err := transferAllowance(ctx, tx, tr.win.ID); err != nil {
-			return err
-		}
-		if tr.release != nil {
-			tr.release()
-		}
-		if tr.t.ID == 0 {
-			id, err := nextTransferID(ctx, tx)
-			if err != nil {
-				return err
-			}
-			tr.t.ID = id
-		}
 		var err error
-		if out, err = insertTransfer(ctx, tx, tr.t); err != nil {
+		if tr.t.ID == 0 {
+			out, err = insertTransfer(ctx, tx, tr.t)
+		} else {
+			out, _, err = finishTransfer(ctx, tx, tr.t)
+		}
+		if err != nil {
 			return err
 		}
-		return auth.AuditDetailIn(ctx, tx, tr.user.Username, "terminal.transfer", "terminal_transfer:"+strconv.FormatInt(out.ID, 10), map[string]any{
+		detail := map[string]any{
 			"direction": tr.t.Direction, "path": tr.t.Path, "bytes": n, "sha256": sum, "result": result,
 			"device": tr.win.DeviceName, "device_id": tr.win.DeviceID, "window": tr.win.ID, "overwrite": tr.t.Overwrite,
-		})
+		}
+		for k, v := range extra {
+			detail[k] = v
+		}
+		return auth.AuditDetailIn(ctx, tx, tr.user.Username, "terminal.transfer", "terminal_transfer:"+strconv.FormatInt(out.ID, 10), detail)
 	})
 	if err != nil {
 		tr.m.log.Error("store terminal transfer", "window", tr.win.ID, "result", result, "error", err)
+	}
+	if tr.release != nil {
+		tr.release()
 	}
 	return out
 }
 
 // refuse records a transfer that does not take place and answers why.
 func (tr *transferRun) refuse(w http.ResponseWriter, result string) {
-	tr.record(result, 0, "")
+	tr.record(result, 0, "", nil)
 	writeTransferError(w, result)
 }
 
@@ -380,12 +397,7 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 		return
 	}
 	defer tr.done()
-	id, err := nextTransferID(r.Context(), m.pool)
-	if err != nil {
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	tr.t.ID = id
+	id := tr.t.ID
 	stream, opened, err := m.devs.OpenFile(tr.ctx, tr.win.DeviceID, edgeproto.FileOpen{
 		Window: strconv.FormatInt(tr.win.ID, 10), RemainingSeconds: remainingSeconds(tr.win), User: tr.win.LoginUser, Shell: tr.win.Shell,
 		Op: edgeproto.FileOpDownload, Path: tr.t.Path})
@@ -419,7 +431,7 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 	// a short or wrong file.
 	abort := func(result string) {
 		stream.Close()
-		tr.record(result, n, "")
+		tr.record(result, n, "", nil)
 		panic(http.ErrAbortHandler)
 	}
 	// The last piece is held back until the Edge confirms the whole file, so a mismatch can still
@@ -437,11 +449,11 @@ func (m *Module) download(w http.ResponseWriter, r *http.Request, user auth.User
 				abort(resultCorrupt)
 			}
 			if _, err := w.Write(last); err != nil {
-				tr.record(resultCancelled, n, "")
+				tr.record(resultCancelled, n, "", nil)
 				return
 			}
 			_ = rc.Flush()
-			tr.record(resultDone, n, digest)
+			tr.record(resultDone, n, digest, nil)
 			return
 		}
 		if n+int64(len(data)) > opened.Size {
@@ -494,7 +506,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 	var n int64
 	fail := func(result string) {
 		stream.Close()
-		tr.record(result, n, "")
+		tr.record(result, n, "", nil)
 		writeTransferError(w, result)
 	}
 	buf := make([]byte, edgeproto.FileMaxChunk)
@@ -514,17 +526,37 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 			return
 		}
 	}
-	closed, err := stream.Finish(tr.ctx)
-	if err != nil {
-		fail(tr.failure(err))
+	// Every byte is with the Edge now, and the file goes in place whatever the browser does: the
+	// result is waited for even if the client left or the window ended, until finishWait or Stop.
+	finishCtx, cancelFinish := context.WithTimeout(context.WithoutCancel(tr.ctx), finishWait)
+	defer cancelFinish()
+	go func() {
+		select {
+		case <-m.stop:
+			cancelFinish()
+		case <-finishCtx.Done():
+		}
+	}()
+	closed, err := stream.Finish(finishCtx)
+	var refused *devices.FileClosed
+	switch {
+	case errors.As(err, &refused):
+		fail(refused.Reason) // the Edge said how it failed; nothing was put in place
+		return
+	case err != nil:
+		// No answer: the file may or may not be in place.
+		tr.record(resultUncertain, n, "", map[string]any{"file_in_place": "unknown"})
+		writeTransferError(w, resultUncertain)
 		return
 	}
 	digest := hex.EncodeToString(sum.Sum(nil))
 	if closed.Bytes != n || !strings.EqualFold(closed.SHA256, digest) {
-		fail(resultCorrupt)
+		// The Edge put the file in place, but it is not what was sent.
+		tr.record(resultCorrupt, closed.Bytes, closed.SHA256, map[string]any{"file_in_place": true, "sent_sha256": digest, "sent_bytes": n})
+		writeTransferError(w, resultCorrupt)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, tr.record(resultDone, n, digest))
+	httpapi.WriteJSON(w, http.StatusCreated, tr.record(resultDone, n, digest, nil))
 }
 
 // files lists a directory of the device, as the window's user. Not recorded: nothing moves.
@@ -551,7 +583,20 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 		writeTransferError(w, refusal)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), listTimeout)
+	if !m.enter() {
+		writeTransferError(w, reasonServerStopped)
+		return
+	}
+	defer m.wg.Done()
+	base, cancelCause := context.WithCancelCause(r.Context())
+	defer cancelCause(nil)
+	lw, lt, why := m.reserveTransfer(win, cancelCause)
+	if lw == nil {
+		writeTransferError(w, why)
+		return
+	}
+	defer m.transferGone(lw, lt)
+	ctx, cancel := context.WithTimeout(base, listTimeout)
 	defer cancel()
 	ctx, cancelDeadline := context.WithDeadline(ctx, win.ExpiresAt)
 	defer cancelDeadline()

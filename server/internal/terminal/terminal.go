@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -119,8 +120,10 @@ type liveSession struct {
 	done      chan struct{} // closed once the session's end is stored
 }
 
+// liveTransfer is a running transfer or directory listing; id is the transfer's row (0 for a listing).
 type liveTransfer struct {
 	cancel context.CancelCauseFunc
+	id     int64
 }
 
 func New(pool *pgxpool.Pool, queue *jobs.Queue, acts *actions.Module, devs Devices, users Users, opts Options, log *slog.Logger) *Module {
@@ -237,11 +240,11 @@ func (m *Module) liveSessionOf(id int64) *liveSession {
 	return m.sessions[id]
 }
 
-// reserveTransfer takes one of the window's places for a transfer. cancel ends the transfer's
-// context; the window's end and Stop call it. With a limit, the transfers done and those running
-// together may not reach it; the caller holds the window's row lock (transferAllowance), so done
-// cannot change meanwhile.
-func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc, limit *int, done int) (*liveWindow, *liveTransfer, string) {
+// reserveTransfer takes one of the window's places for a transfer or a directory listing: they
+// share maxTransfersPerWindow, so browsing in a loop cannot hold the Edge's file slots either.
+// cancel ends its context; the window's end and Stop call it. The allowance of transfers is
+// counted in the database (transferAllowance), not here.
+func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc) (*liveWindow, *liveTransfer, string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.stopped {
@@ -250,10 +253,8 @@ func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc, limit
 	lw := m.windowLocked(w.ID, w.DeviceID)
 	switch {
 	case lw.isEnded():
-		return nil, nil, reasonWindowNotActive
-	case limit != nil && done+len(lw.transfers) >= *limit:
 		m.dropIfIdleLocked(lw)
-		return nil, nil, resultLimitReached
+		return nil, nil, reasonWindowNotActive
 	case len(lw.transfers) >= maxTransfersPerWindow:
 		m.dropIfIdleLocked(lw)
 		return nil, nil, edgeproto.FileReasonTooMany
@@ -261,6 +262,32 @@ func (m *Module) reserveTransfer(w Window, cancel context.CancelCauseFunc, limit
 	t := &liveTransfer{cancel: cancel}
 	lw.transfers[t] = struct{}{}
 	return lw, t, ""
+}
+
+// setTransferRow names the row of a reserved transfer; called inside the transaction that writes
+// the row, so the row is never visible without a live owner here.
+func (m *Module) setTransferRow(t *liveTransfer, id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t.id = id
+}
+
+// liveRows are the session and transfer rows this process runs.
+func (m *Module) liveRows() (sessions, transfers map[int64]bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sessions, transfers = map[int64]bool{}, map[int64]bool{}
+	for id := range m.sessions {
+		sessions[id] = true
+	}
+	for _, lw := range m.windows {
+		for t := range lw.transfers {
+			if t.id != 0 {
+				transfers[t.id] = true
+			}
+		}
+	}
+	return sessions, transfers
 }
 
 // runningTransfers counts the transfers of a window running in this process.
@@ -317,6 +344,68 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 				return err
 			}
 		}
+		transfers, err := runningTransferRows(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for _, t := range transfers {
+			if err := endLostTransfer(ctx, tx, t); err != nil {
+				return err
+			}
+		}
 		return nil
+	})
+}
+
+// reclaim ends the rows this process does not run but the database says are opening, active or
+// running: left by a write of their end that failed. Picus runs as a single server process, so a
+// row nobody here owns is owned by nobody. Rows are read before the registry is: a row becomes
+// visible only after its owner registered it (in the transaction that writes it), and a row
+// whose owner just left was ended by it first, which the ends below see and skip.
+func (m *Module) reclaim(ctx context.Context) error {
+	rows, err := m.pool.Query(ctx, `SELECT `+sessionColumns+sessionFrom+` WHERE s.status IN ('opening', 'active') ORDER BY s.id`)
+	sessions, err := collectSessions(rows, err)
+	if err != nil {
+		return err
+	}
+	transfers, err := runningTransferRows(ctx, m.pool)
+	if err != nil {
+		return err
+	}
+	liveSessions, liveTransfers := m.liveRows()
+	for _, s := range sessions {
+		if liveSessions[s.ID] {
+			continue
+		}
+		e := ended{reason: reasonServerStopped, by: actorSystem, recordingBytes: s.RecordingBytes}
+		if err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+			return finishIn(ctx, tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e)
+		}); err != nil {
+			return err
+		}
+	}
+	for _, t := range transfers {
+		if liveTransfers[t.ID] {
+			continue
+		}
+		if err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error { return endLostTransfer(ctx, tx, t) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// endLostTransfer ends a transfer row nobody runs any more as uncertain: its bytes may well have
+// arrived. It counts against the window's allowance.
+func endLostTransfer(ctx context.Context, tx pgx.Tx, t Transfer) error {
+	t.Result = resultUncertain
+	out, ok, err := finishTransfer(ctx, tx, t)
+	if err != nil || !ok {
+		return err
+	}
+	return auth.AuditDetailIn(ctx, tx, actorSystem, "terminal.transfer", "terminal_transfer:"+strconv.FormatInt(out.ID, 10), map[string]any{
+		"direction": out.Direction, "path": out.Path, "bytes": out.Bytes, "sha256": "", "result": out.Result,
+		"device": out.DeviceName, "device_id": out.DeviceID, "window": out.WindowID, "overwrite": out.Overwrite,
+		"username": out.Username, "interrupted": true,
 	})
 }

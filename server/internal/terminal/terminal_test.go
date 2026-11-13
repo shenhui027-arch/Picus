@@ -183,6 +183,9 @@ type memFile struct {
 	sum     string
 	hold    bool
 	written bytes.Buffer
+	// finishGate, when set, holds Finish (signalling finishing) until it is closed or ctx ends.
+	finishGate chan struct{}
+	finishing  chan struct{}
 }
 
 func (f *memFile) Read(ctx context.Context) ([]byte, error) {
@@ -235,7 +238,18 @@ func (f *memFile) Write(ctx context.Context, data []byte) error {
 	return nil
 }
 
-func (f *memFile) Finish(context.Context) (devices.FileClosed, error) {
+func (f *memFile) Finish(ctx context.Context) (devices.FileClosed, error) {
+	if f.finishGate != nil { // the Edge takes its time to put the file in place
+		select {
+		case f.finishing <- struct{}{}:
+		default:
+		}
+		select {
+		case <-f.finishGate:
+		case <-ctx.Done():
+			return devices.FileClosed{}, ctx.Err()
+		}
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	sum := sha256.Sum256(f.written.Bytes())
@@ -284,6 +298,9 @@ type fakeDevices struct {
 	hold    bool
 	listing []edgeproto.FileEntry
 	files   []*memFile
+
+	finishGate chan struct{}
+	finishing  chan struct{}
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
@@ -359,7 +376,7 @@ func (f *fakeDevices) OpenFile(_ context.Context, deviceID int64, open edgeproto
 	if deviceID != 3 || open.Window == "" || open.RemainingSeconds <= 0 || open.User != "ops" || open.Shell != "/bin/bash" {
 		return nil, edgeproto.FileOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
-	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold}
+	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing}
 	opened := edgeproto.FileOpened{Path: open.Path}
 	switch open.Op {
 	case edgeproto.FileOpDownload:
@@ -1526,6 +1543,7 @@ func TestStopEndsSessions(t *testing.T) {
 }
 
 func TestInterruptedSessions(t *testing.T) {
+	withoutWatcher(t) // it would reclaim the rows this test leaves behind on purpose
 	e := newEnv(t, Options{})
 	alice := e.login("alice", "operator")
 	bob := e.login("bob", "operator")

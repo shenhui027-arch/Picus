@@ -105,7 +105,9 @@
       "protocol": "Unexpected device reply",
       "terminal_disabled": "Terminal not enabled",
       "unsupported_platform": "Unsupported system",
-      "invalid_request": "Incomplete request"
+      "invalid_request": "Incomplete request",
+      "running": "In progress",
+      "uncertain": "Outcome unknown"
     }
   },
   "terminate": {
