@@ -25,5 +25,48 @@
   },
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
+  },
+  "kube": {
+    "not_found": "No such cluster",
+    "invalid_id": "Invalid cluster ID",
+    "invalid_query": "Invalid query parameters",
+    "object_not_found": "The cluster has no such object",
+    "unavailable": "The cluster cannot be read right now",
+    "log_unavailable": "This log is not available: {{detail}}",
+    "name_required": "Enter a name",
+    "name_taken": "A cluster with this name already exists",
+    "invalid_mode": "The connection must be direct or through an Edge",
+    "invalid_url": "The API address must be a full address starting with https:// (http:// is accepted for lab setups)",
+    "secret_required": "Enter a kubeconfig or a token",
+    "secret_unreadable": "The saved credentials cannot be decrypted; enter them again",
+    "too_long": "Too long",
+    "invalid_ca": "The CA certificate is not valid PEM",
+    "kubeconfig_invalid": "The kubeconfig cannot be parsed, or lacks the cluster or user it refers to",
+    "kubeconfig_exec": "Kubeconfigs that run an external program (exec / auth-provider) are not accepted",
+    "kubeconfig_file": "The kubeconfig refers to local files; use the embedded *-data fields instead",
+    "kubeconfig_proxy": "Kubeconfigs with a proxy-url are not accepted",
+    "kubeconfig_impersonation": "Kubeconfigs that impersonate an identity (as) are not accepted",
+    "invalid_namespace": "No such namespace",
+    "kubeconfig_basic": "Kubeconfigs with username and password are not accepted",
+    "kubeconfig_no_auth": "The kubeconfig has no token or client certificate",
+    "device_required": "Choose an Edge",
+    "device_missing": "This Edge does not exist",
+    "reason": {
+      "unreachable": "The API address does not answer",
+      "tls": "The API certificate was not accepted",
+      "unauthorized": "The credentials were refused (401)",
+      "forbidden": "The account may not list {{resource}}",
+      "not_kubernetes": "The address answered, but not like a Kubernetes API (HTTP {{status}})",
+      "secret_unreadable": "The saved credentials cannot be decrypted; enter them again",
+      "edge_offline": "The Edge is offline",
+      "edge_outdated": "The Edge is too old to forward Kubernetes requests",
+      "edge_not_configured": "The Edge was started without --kube-api",
+      "edge_busy": "The Edge is busy; try again shortly",
+      "edge_missing": "This Edge no longer exists",
+      "unavailable": "The cluster API is temporarily unavailable ({{status}})",
+      "resource_unsupported": "This cluster has no {{resource}} resource",
+      "too_large": "One answer was larger than the tunnel can carry",
+      "failed": "Reading failed"
+    }
   }
 }

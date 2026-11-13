@@ -143,6 +143,7 @@
 /* Minimap nodes, one fill per layer. */
 .picus-topo .react-flow__minimap-node.topo-mm-application { fill: var(--color-topo-app-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-service { fill: var(--color-topo-svc-line); }
+.picus-topo .react-flow__minimap-node.topo-mm-workload { fill: var(--color-topo-wl-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-middleware { fill: var(--color-topo-mw-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-device { fill: var(--color-topo-dev-line); }
 .picus-topo .react-flow__minimap-node.topo-mm-network { fill: var(--color-topo-net-line); }

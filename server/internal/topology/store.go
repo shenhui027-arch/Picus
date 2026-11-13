@@ -206,6 +206,9 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	})
 }
 
+// prune deletes the automatic edges not seen for olderThan, and the automatic nodes no source has
+// seen for as long that nobody manages: machines only heard of, machines only a cluster reported,
+// and the workloads and clusters of the kube source. Manual nodes and edges stay.
 func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -217,8 +220,12 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		edges = tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_nodes n
-			 WHERE NOT n.manual AND n.attrs->'discovered' = 'true'::jsonb
-			   AND n.key LIKE 'auto:%' AND n.owner_id IS NULL
+			 WHERE NOT n.manual AND n.owner_id IS NULL
+			   AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
+			        OR n.kind IN ('workload', 'cluster')
+			        OR (n.kind = 'host' AND (n.key LIKE 'auto:%' OR n.key LIKE 'kube:%')
+			            AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
+			            AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube')))
 			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
 			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
 		if err != nil {
@@ -231,6 +238,12 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		return 0, 0, err
 	}
 	return nodes, edges, nil
+}
+
+// forgetRuns deletes the runs of source whose scope is not in keep: clusters since removed.
+func (s *store) forgetRuns(ctx context.Context, source string, keep []string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM topology_runs WHERE source = $1 AND NOT (scope = ANY($2))`, source, keep)
+	return err
 }
 
 // run is the last run of one source in one scope.
@@ -257,22 +270,27 @@ func (s *store) startRun(ctx context.Context, source, scope, label string) error
 // finishRun stores a run's outcome; fail is nil for a run that succeeded.
 func (s *store) finishRun(ctx context.Context, source, scope string, fail *failure, notes []discover.Note, nodes, edges int) error {
 	var code, detail string
+	params := map[string]any{}
 	if fail != nil {
 		code, detail = fail.Code, fail.Detail
+		if fail.Params != nil {
+			params = fail.Params
+		}
 	}
 	if notes == nil {
 		notes = []discover.Note{}
 	}
 	_, err := s.pool.Exec(ctx,
-		`UPDATE topology_runs SET finished_at = now(), ok = $3, error_code = $4, error_detail = $5, notes = $6, nodes = $7, edges = $8
+		`UPDATE topology_runs SET finished_at = now(), ok = $3, error_code = $4, error_detail = $5, error_params = $6, notes = $7,
+		        nodes = $8, edges = $9
 		  WHERE source = $1 AND scope = $2`,
-		source, scope, fail == nil, code, detail, notes, nodes, edges)
+		source, scope, fail == nil, code, detail, params, notes, nodes, edges)
 	return err
 }
 
 func (s *store) runs(ctx context.Context) ([]run, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, notes, nodes, edges
+		`SELECT source, scope, label, started_at, finished_at, ok, error_code, error_detail, error_params, notes, nodes, edges
 		   FROM topology_runs ORDER BY source, label, scope`)
 	if err != nil {
 		return nil, fmt.Errorf("list runs: %w", err)
@@ -280,12 +298,29 @@ func (s *store) runs(ctx context.Context) ([]run, error) {
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (run, error) {
 		var r run
 		var code, detail string
-		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &r.Notes, &r.Nodes, &r.Edges)
+		var params map[string]any
+		err := row.Scan(&r.Source, &r.Scope, &r.Label, &r.StartedAt, &r.FinishedAt, &r.OK, &code, &detail, &params, &r.Notes, &r.Nodes, &r.Edges)
 		if code != "" {
 			r.Error = &failure{Code: code, Detail: detail}
+			if len(params) > 0 {
+				r.Error.Params = params
+			}
 		}
 		return r, err
 	})
+}
+
+// deferRun records that source skipped scope this round and will try again: the last outcome, its
+// counts and notes stand, with a retry_later note added. A scope never run before is left unfinished.
+func (s *store) deferRun(ctx context.Context, source, scope, label, reason string) error {
+	note := []discover.Note{{Code: "retry_later", Params: map[string]any{"reason": reason}}}
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO topology_runs (source, scope, label, notes) VALUES ($1, $2, $3, $4)
+		 ON CONFLICT (source, scope) DO UPDATE SET label = EXCLUDED.label,
+		     notes = COALESCE((SELECT jsonb_agg(n) FROM jsonb_array_elements(topology_runs.notes) AS n
+		                        WHERE n->>'code' <> 'retry_later'), '[]'::jsonb) || EXCLUDED.notes`,
+		source, scope, label, note)
+	return err
 }
 
 // lastFinished is when any source last finished a run, nil before the first.

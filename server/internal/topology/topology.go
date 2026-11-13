@@ -1,8 +1,8 @@
 // Package topology keeps the graph of what runs where and what talks to what: applications,
-// services, middleware, hosts, network devices and the links between them.
+// services, workloads, middleware, clusters, hosts, network devices and the links between them.
 //
-// Four sources feed it on a schedule (sources.go): the Tempo service graph, the device list, what
-// each Edge sees of its own network, and SNMP walks done through an Edge. Package discover turns
+// Five sources feed it on a schedule (sources.go): the Tempo service graph, the device list, what
+// each Edge sees of its own network, SNMP walks done through an Edge, and the Kubernetes clusters. Package discover turns
 // each report into an Observation; apply.go stores it, merging what several sources saw of the
 // same machine into one node. Rows keep their last sighting and go stale with time (graph.go);
 // old discovered machines and automatic edges are pruned. The console reads the graph,
@@ -23,6 +23,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
+	"picus/internal/kube"
 	"picus/internal/secrets"
 	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
@@ -39,6 +40,12 @@ type Telemetry interface {
 	Services(ctx context.Context) ([]telemetry.ServiceState, error)
 	ServiceGraph(ctx context.Context) ([]telemetry.GraphEdge, error)
 	ServiceHosts(ctx context.Context) ([]telemetry.ServiceHost, error)
+	ServiceWorkloads(ctx context.Context) ([]telemetry.ServiceWorkload, error)
+}
+
+// Kube is what the topology needs from package kube: what each configured cluster holds.
+type Kube interface {
+	Inventories(ctx context.Context) ([]kube.Inventory, error)
 }
 
 // Incidents is what the topology needs from package incidents.
@@ -57,6 +64,7 @@ type Module struct {
 	devices   Devices
 	telemetry Telemetry
 	incidents Incidents
+	kube      Kube // nil: no cluster source; guarded by mu
 	log       *slog.Logger
 
 	interval     time.Duration // traces, devices, edge; 0: no background discovery
@@ -69,6 +77,11 @@ type Module struct {
 	walkTimeout    time.Duration
 
 	edgeSlots sync.Map // device id -> chan struct{}
+
+	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
+	// the traces source to tell pods from machines without asking the clusters itself.
+	podsMu sync.Mutex
+	pods   map[int64]map[string]bool
 
 	mu      sync.Mutex
 	running bool // a discovery round is in progress
@@ -95,6 +108,20 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, device
 		go m.loop()
 	}
 	return m
+}
+
+// UseKube adds the Kubernetes clusters as a source. Call it before the first discovery round.
+func (m *Module) UseKube(k Kube) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.kube = k
+}
+
+// kubeSource is the cluster source, nil when there is none.
+func (m *Module) kubeSource() Kube {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.kube
 }
 
 func (m *Module) Register(r *httpapi.Router) {

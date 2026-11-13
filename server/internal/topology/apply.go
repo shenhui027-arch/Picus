@@ -412,15 +412,15 @@ func (a *applier) loadMachines(ctx context.Context, ids []int64) (map[int64]mach
 //   - a shared MAC proves two nodes are the same machine;
 //   - a shared host name or IP only joins two nodes when one of them has no MAC at all (a node
 //     known by its name or address alone is a placeholder for the real one); otherwise the IP or
-//     name simply moves to the node that reported it last.
+//     name simply moves to the node that reported it last;
+//   - a strict node follows stricter rules, see strictMachine.
 func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
-	var keyID int64
-	if n.Key != "" {
-		err := a.tx.QueryRow(ctx,
-			`SELECT id FROM topology_nodes WHERE key = $1 AND kind IN ('host', 'network_device') AND owner_id IS NULL`, n.Key).Scan(&keyID)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return 0, err
-		}
+	keyID, hits, err := a.lookup(ctx, n)
+	if err != nil {
+		return 0, err
+	}
+	if n.Strict {
+		return a.strictMachine(ctx, n, keyID, hits)
 	}
 	types := make([]string, 0, len(n.Aliases))
 	values := make([]string, 0, len(n.Aliases))
@@ -428,31 +428,6 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 	for _, alias := range n.Aliases {
 		types, values = append(types, string(alias.Type)), append(values, alias.Value)
 		obsHasMAC = obsHasMAC || alias.Type == discover.AliasMAC
-	}
-	type hit struct {
-		typ   string
-		value string
-		id    int64
-	}
-	var hits []hit
-	if len(types) > 0 {
-		rows, err := a.tx.Query(ctx,
-			`SELECT a.type, a.value, a.node_id FROM topology_aliases a JOIN unnest($1::text[], $2::text[]) AS w(type, value)
-			   ON a.type = w.type AND a.value = w.value`, types, values)
-		if err != nil {
-			return 0, err
-		}
-		for rows.Next() {
-			var h hit
-			if err := rows.Scan(&h.typ, &h.value, &h.id); err != nil {
-				rows.Close()
-				return 0, err
-			}
-			hits = append(hits, h)
-		}
-		if err := rows.Err(); err != nil {
-			return 0, err
-		}
 	}
 	// MAC evidence first, then host names, then IPs; oldest node first within each.
 	order := map[string]int{string(discover.AliasMAC): 0, string(discover.AliasHostname): 1, string(discover.AliasIP): 2}
@@ -559,6 +534,103 @@ func (a *applier) machine(ctx context.Context, n discover.Node) (int64, error) {
 		}
 	}
 	return survivor.id, nil
+}
+
+// aliasHit is a stored alias an observed node shares.
+type aliasHit struct {
+	typ   string
+	value string
+	id    int64
+}
+
+// lookup finds the stored machine holding n's Key (0: none) and the stored aliases n shares.
+func (a *applier) lookup(ctx context.Context, n discover.Node) (int64, []aliasHit, error) {
+	var keyID int64
+	if n.Key != "" {
+		err := a.tx.QueryRow(ctx,
+			`SELECT id FROM topology_nodes WHERE key = $1 AND kind IN ('host', 'network_device') AND owner_id IS NULL`, n.Key).Scan(&keyID)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return 0, nil, err
+		}
+	}
+	if len(n.Aliases) == 0 {
+		return keyID, nil, nil
+	}
+	types := make([]string, 0, len(n.Aliases))
+	values := make([]string, 0, len(n.Aliases))
+	for _, alias := range n.Aliases {
+		types, values = append(types, string(alias.Type)), append(values, alias.Value)
+	}
+	rows, err := a.tx.Query(ctx,
+		`SELECT a.type, a.value, a.node_id FROM topology_aliases a JOIN unnest($1::text[], $2::text[]) AS w(type, value)
+		   ON a.type = w.type AND a.value = w.value`, types, values)
+	if err != nil {
+		return 0, nil, err
+	}
+	hits, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (aliasHit, error) {
+		var h aliasHit
+		err := row.Scan(&h.typ, &h.value, &h.id)
+		return h, err
+	})
+	return keyID, hits, err
+}
+
+// strictMachine resolves a strict node (see discover.Node.Strict). The node stored under its Key
+// and a host holding an alias of every type the node carries are one machine: the higher ranked
+// survives, so a Kubernetes node first stored on its own folds into the Edge host once that host
+// reports the same name and address. With several such hosts the highest ranked, then the oldest,
+// is taken. The node's aliases are not written: on its own it must not be found by one of them,
+// and a host it joined already holds the ones that matched.
+func (a *applier) strictMachine(ctx context.Context, n discover.Node, keyID int64, hits []aliasHit) (int64, error) {
+	want := map[string]bool{}
+	for _, alias := range n.Aliases {
+		want[string(alias.Type)] = true
+	}
+	matched := map[int64]map[string]bool{}
+	for _, h := range hits {
+		if matched[h.id] == nil {
+			matched[h.id] = map[string]bool{}
+		}
+		matched[h.id][h.typ] = true
+	}
+	ids := []int64{}
+	if keyID != 0 {
+		ids = append(ids, keyID)
+	}
+	for id, types := range matched {
+		// The query only returns types the node carries, so equal counts mean every type matched.
+		if id != keyID && len(want) >= 2 && len(types) == len(want) {
+			ids = append(ids, id)
+		}
+	}
+	known, err := a.loadMachines(ctx, ids)
+	if err != nil {
+		return 0, err
+	}
+	var group, candidates []machine
+	if m, ok := known[keyID]; ok {
+		group = append(group, m)
+	}
+	for _, id := range ids {
+		if m, ok := known[id]; ok && id != keyID && m.kind == string(discover.KindHost) {
+			candidates = append(candidates, m)
+		}
+	}
+	if len(candidates) > 0 {
+		group = append(group, survivorOf(candidates))
+	}
+	if len(group) == 0 {
+		return a.insert(ctx, n, n.Key, nil)
+	}
+	survivor := survivorOf(group)
+	for _, m := range group {
+		if m.id != survivor.id {
+			if err := a.merge(ctx, survivor.id, m.id); err != nil {
+				return 0, fmt.Errorf("merge node %d into %d: %w", m.id, survivor.id, err)
+			}
+		}
+	}
+	return survivor.id, a.refresh(ctx, survivor, n)
 }
 
 // refresh applies a non-weak observation to the machine it resolved to. A weak one changes nothing

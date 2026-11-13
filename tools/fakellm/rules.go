@@ -22,6 +22,7 @@ const (
 	toolDelegate  = "delegate_task"
 	toolSubmit    = "submit_report"
 	toolSkill     = "load_skill"
+	toolKube      = "query_kube"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -337,6 +338,8 @@ func decideChat(t *turn) reply {
 			return r
 		}
 		return reply{Text: delegateAnswer(t)}
+	case containsAny(strings.ToLower(u), "pod", "重启", "kubernetes", "k8s"):
+		return decideKube(t)
 	case containsAny(u, "错误率", "指标", "延迟", "日志", "报错", "服务"):
 		plan := []round{
 			{"先看服务整体状态。", []call{{toolOverview, overviewArgs(svc)}}},
@@ -362,6 +365,84 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// decideKube lists the unhealthy pods, then looks at the first one in detail, and answers from what came back.
+func decideKube(t *turn) reply {
+	if !t.has(toolKube) {
+		return reply{Text: "当前没有可用的 Kubernetes 查询工具，所以这一项没有查询。"}
+	}
+	switch {
+	case t.rounds == 0:
+		return reply{Text: "我先看一下有问题的 Pod。", Calls: []call{{toolKube, map[string]any{"action": "list", "resource": "pods", "health": "unhealthy", "limit": 20}}}}
+	case t.rounds == 1 && len(t.results) == 1 && t.results[0].ok():
+		if ns, name := firstPod(t.results[0].Content); name != "" {
+			return reply{Text: "再看第一个 Pod 的详情。", Calls: []call{{toolKube, map[string]any{"action": "get", "resource": "pod", "namespace": ns, "name": name}}}}
+		}
+	}
+	return reply{Text: summarize(t, "按规则整理的 Kubernetes 查询结果：", "")}
+}
+
+// firstPod returns the namespace and name of the first pod of a query_kube list result.
+func firstPod(content string) (namespace, name string) {
+	v, ok := parseJSON(content)
+	if !ok {
+		return "", ""
+	}
+	root, _ := v.(map[string]any)
+	items, _ := root["items"].([]any)
+	if len(items) == 0 {
+		return "", ""
+	}
+	first, _ := items[0].(map[string]any)
+	namespace, _ = first["namespace"].(string)
+	name, _ = first["name"].(string)
+	return namespace, name
+}
+
+// kubeFinding describes a query_kube result: the pod count of a list, or the state of the one pod of a detail.
+func kubeFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	if pod, ok := root["pod"].(map[string]any); ok {
+		return "Pod " + podLine(pod)
+	}
+	items, ok := root["items"].([]any)
+	if !ok {
+		// A detail carries the pod's own fields at the top level.
+		if _, isPod := root["containers"]; isPod && root["name"] != nil {
+			return "Pod " + podLine(root)
+		}
+		return ""
+	}
+	total, _ := root["total"].(float64)
+	text := fmt.Sprintf("共 %s 个，返回 %d 个", fmtNum(total), len(items))
+	if len(items) > 0 {
+		first, _ := items[0].(map[string]any)
+		text += "；第一个：" + podLine(first)
+	}
+	return text
+}
+
+// podLine reads namespace/name, status, restarts and the last termination reason of a compact pod.
+func podLine(pod map[string]any) string {
+	ns, _ := pod["namespace"].(string)
+	name, _ := pod["name"].(string)
+	status, _ := pod["status"].(string)
+	restarts, _ := pod["restarts"].(float64)
+	text := fmt.Sprintf("%s/%s，状态 %s，重启 %s 次", ns, name, status, fmtNum(restarts))
+	containers, _ := pod["containers"].([]any)
+	for _, c := range containers {
+		last, _ := c.(map[string]any)["last_termination"].(map[string]any)
+		if reason, _ := last["reason"].(string); reason != "" {
+			code, _ := last["exit_code"].(float64)
+			return text + fmt.Sprintf("，上次终止原因 %s（退出码 %s）", reason, fmtNum(code))
+		}
+	}
+	return text
 }
 
 // skillLine matches one entry of the skill list the platform puts in the system prompt ("- 名称：一句话说明").
@@ -419,7 +500,7 @@ func delegateAnswer(t *turn) string {
 
 var toolLabels = map[string]string{
 	toolOverview: "服务概览", toolPromQL: "错误率指标", toolLogQL: "报错日志",
-	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑",
+	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑", toolKube: "Kubernetes",
 	"query_traces": "调用链", "get_trace": "调用链详情",
 }
 
@@ -522,6 +603,11 @@ func finding(r result, svc string) string {
 			mx = max(mx, n)
 		}
 		return fmt.Sprintf("最新值 %s，最大值 %s（共 %d 个点）", fmtNum(nums[len(nums)-1]), fmtNum(mx), len(nums))
+	case toolKube:
+		if s := kubeFinding(r.Content); s != "" {
+			return s
+		}
+		return fallback
 	case toolLogQL:
 		lines := extractLogLines(r.Content)
 		if len(lines) == 0 {

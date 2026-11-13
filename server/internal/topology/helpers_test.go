@@ -90,6 +90,12 @@ func (f *fakeTelemetry) ServiceHosts(context.Context) ([]telemetry.ServiceHost, 
 	return f.hosts, f.err
 }
 
+func (f *fakeTelemetry) ServiceWorkloads(context.Context) ([]telemetry.ServiceWorkload, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return nil, f.err
+}
+
 type fakeIncidents map[int64]incidents.Incident
 
 func (f fakeIncidents) Incident(_ context.Context, id int64) (incidents.Incident, error) {
@@ -298,4 +304,14 @@ func obs(source discover.Source, nodes []discover.Node, edges ...discover.Edge) 
 
 func edge(from, to string, rel discover.Relation) discover.Edge {
 	return discover.Edge{From: from, To: to, Relation: rel, Detail: map[string]any{"via": "test"}}
+}
+
+// keyNode returns the id of the top-level node stored under key.
+func (e *env) keyNode(key string) int64 {
+	e.t.Helper()
+	var id int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE key = $1 AND owner_id IS NULL`, key).Scan(&id); err != nil {
+		e.t.Fatalf("key %s: %v", key, err)
+	}
+	return id
 }

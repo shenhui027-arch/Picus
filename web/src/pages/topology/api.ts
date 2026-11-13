@@ -1,9 +1,9 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 
-/** The eight node kinds the server knows. */
-export type NodeKind = 'application' | 'service' | 'middleware' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
-export type Layer = 'application' | 'service' | 'middleware' | 'device' | 'network';
+/** The node kinds the server knows. */
+export type NodeKind = 'application' | 'service' | 'workload' | 'middleware' | 'cluster' | 'external' | 'host' | 'container' | 'network_device' | 'interface';
+export type Layer = 'application' | 'service' | 'workload' | 'middleware' | 'device' | 'network';
 export type NodeStatus = 'ok' | 'warn' | 'bad' | 'offline' | 'idle' | 'unknown';
 export type Relation = 'calls' | 'depends_on' | 'runs_on' | 'belongs_to' | 'connects';
 
@@ -29,10 +29,14 @@ export interface TopoNode {
   name: string;
   /** The source's subtype code (mysql, switch, ...); empty when there is none. */
   subtype: string;
+  /** The Kubernetes namespace of a workload. */
+  namespace?: string;
   layer: Layer;
   status: NodeStatus;
   /** Why the node has its status; null when there is nothing to say. */
   reason: Coded | null;
+  /** More to tell that does not decide the status (a cluster's NotReady on a machine with an Edge). */
+  hints?: Coded[] | null;
   stale: boolean;
   manual: boolean;
   discovered: boolean;
@@ -104,7 +108,7 @@ export interface NodeDetail {
     edge_ids: number[] | null;
     sources: EdgeSource[] | null;
   }[] | null;
-  links: { device_id?: number; service?: string };
+  links: { device_id?: number; service?: string; kube_cluster_id?: number };
   now: string;
 }
 
@@ -125,6 +129,13 @@ export interface Impact {
   edge_ids: string[] | null;
 }
 
+/** Why a run failed; cluster_unreachable carries the cluster's reason code as params.reason, with its parameters. */
+export interface RunError {
+  code: string;
+  detail: string;
+  params?: Record<string, unknown> | null;
+}
+
 export interface DiscoveryRun {
   scope: string;
   label: string;
@@ -132,7 +143,7 @@ export interface DiscoveryRun {
   finished_at: string | null;
   ok: boolean;
   /** Set when the run failed; detail is the raw upstream error text, possibly empty. */
-  error: { code: string; detail: string } | null;
+  error: RunError | null;
   notes: Coded[] | null;
   nodes: number;
   edges: number;

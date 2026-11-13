@@ -37,6 +37,9 @@
       "devices": {
         "label": "Devices"
       },
+      "kube": {
+        "label": "Kubernetes"
+      },
       "topology": {
         "label": "Topology"
       },

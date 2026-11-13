@@ -4,12 +4,13 @@ import type { Layer, NodeKind, NodeStatus } from './api';
 /** The eight kinds, in the order the new-node form lists them. */
 export const kinds: NodeKind[] = ['application', 'service', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
 
-export const layerOrder: Layer[] = ['application', 'service', 'middleware', 'device', 'network'];
+export const layerOrder: Layer[] = ['application', 'service', 'workload', 'middleware', 'device', 'network'];
 
 /** The type chips of the filter bar and the kinds each one asks the server for; the words are `chip.<key>`. */
 export const typeChips = [
   { key: 'app', kinds: ['application'] },
   { key: 'svc', kinds: ['service'] },
+  { key: 'kube', kinds: ['workload', 'cluster'] },
   { key: 'mw', kinds: ['middleware', 'external'] },
   { key: 'dev', kinds: ['host', 'container'] },
   { key: 'net', kinds: ['network_device', 'interface'] },

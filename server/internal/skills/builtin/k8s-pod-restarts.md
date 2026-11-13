@@ -1,25 +1,28 @@
 ---
 name: Kubernetes Pod 反复重启
-description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、上次终止原因和崩溃前的日志。"
+description: "Pod 反复重启或处于 CrashLoopBackOff 时，查清重启次数、容器上次终止的原因和退出码、崩溃前的日志与相关事件。"
 category: Kubernetes
-tools: [query_promql, query_logql, query_devices, query_incidents, get_topology, search_knowledge]
+tools: [query_kube, query_promql, query_logql, query_incidents, query_devices, get_topology, search_knowledge]
 ---
 ## 适用场景
-收到容器重启、CrashLoopBackOff 或 OOMKilled 相关告警，或某个服务的实例数忽高忽低。
+收到容器重启、CrashLoopBackOff、OOMKilled 相关告警，Pod 的重启次数持续增加，或某个服务的实例数忽高忽低。
 
 ## 步骤
-1. 若接入了 kube-state-metrics，用 `query_promql` 看重启：`increase(kube_pod_container_status_restarts_total{namespace="<命名空间>"}[1h]) > 0`，找出重启最多的 Pod 与容器。
-2. 看上次终止原因：`kube_pod_container_status_last_terminated_reason{namespace="<命名空间>",pod=~"<Pod 名前缀>.*"} == 1`，原因会是 OOMKilled、Error 等。
-3. 若是 OOMKilled，对比用量与上限：`container_memory_working_set_bytes{namespace="<命名空间>",pod=~"<Pod 名前缀>.*"}` 和 `kube_pod_container_resource_limits{resource="memory",namespace="<命名空间>"}`。
-4. 用 `query_logql` 看崩溃前的日志：`{service_name="<服务>"} | detected_level="error"`，关注最后几条错误和启动时的报错。
-5. 没有 kube-state-metrics 时退而求其次：用 `count_over_time({service_name="<服务>"} |= "starting" [1h])` 数启动日志出现了几次，并用 `query_incidents` 看相关告警。
-6. 用 `query_devices` 看所在节点，必要时查 `kube_node_status_condition{condition="MemoryPressure",status="true"}`。
-7. 如果可用，用 `get_topology` 看它依赖的下游是否同时异常。
+1. 用 `query_kube` 找到重启的 Pod：`action=list, resource=pods, health=unhealthy`（已知命名空间时加 `namespace`），按重启次数和状态挑出目标；集群不止一个时先用 `action=clusters` 确认集群名，并留意连接状态是否正常。
+2. 看容器状态：`action=get, resource=pod, namespace, name`，重点看每个容器的 state、reason、exit_code、restarts，以及 last_termination 里上一次终止的原因、退出码和时间；同时看 Pod 所在节点与所属工作负载。
+3. 看崩溃前的日志：`action=logs, previous=true`（多个容器时给 `container`），当前这次运行往往还没有输出；需要对照时再读一次不带 previous 的日志。
+4. 看事件：`get pod` 返回的事件，必要时用 `action=list, resource=events, type=Warning, q=<Pod 名>`，找探针失败（Liveness/Readiness probe failed）、OOM、镜像拉取失败（Failed/BackOff pulling image）、调度失败（FailedScheduling）、节点压力等。
+5. 若是 OOMKilled 或怀疑资源触顶，用 `query_promql` 对比内存与 CPU 用量和上限：`container_memory_working_set_bytes{namespace="<命名空间>",pod=~"<Pod 名前缀>.*"}`、`kube_pod_container_resource_limits{resource="memory",namespace="<命名空间>"}`；没有这些指标时如实说明。
+6. 多个 Pod 在同一个节点上一起重启时，用 `get node` 看节点的压力状态和事件。
+7. 用 `get_topology` 看它依赖的下游（数据库、缓存、其他服务）是否同时异常；也可用 `query_logql` 按服务补看报错日志，`query_incidents` 看相关告警。
 
 ## 判断依据
-- 终止原因 OOMKilled 且用量贴近上限：内存上限偏小或内存泄漏。
-- 原因 Error 且日志有同一个异常：应用自身故障或依赖连不上。
-- 多个 Pod 同时重启且在同一节点：节点问题。
+- last_termination 原因是 OOMKilled、退出码 137：内存上限偏小或内存泄漏，对照用量是否贴近上限。
+- 退出码 1 或其他非零，且日志里有同一个异常：应用自身故障；日志里是连接被拒绝、超时：启动依赖（数据库、配置中心、其他服务）不可用。
+- 事件里反复出现 Liveness probe failed，而容器本身没有报错：探针配置不合理（路径、端口、超时、启动慢于 initialDelay）。
+- 日志一启动就报配置缺失、参数错误或文件找不到：配置错误，常见于刚发布或改过配置之后。
+- 状态是 ImagePullBackOff / ErrImagePull：镜像名、标签或仓库凭据有问题，这时不会有崩溃日志。
+- 同一节点上的多个 Pod 一起重启，或节点有 MemoryPressure、DiskPressure：节点问题。
 
 ## 需要人来做的后续
-调大资源上限、回滚版本、驱逐或重建 Pod 都会改动环境，只作建议，需走审批或工单。
+`query_kube` 只读，不返回 Secret 与环境变量。调大资源上限、修改探针或配置、回滚版本、删除或重建 Pod 都会改动集群，只作建议，由人确认并走审批或工单；结论里要引用上面查到的状态、退出码、日志行和事件，查不到的部分如实说明。

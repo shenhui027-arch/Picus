@@ -29,9 +29,11 @@ type nodeView struct {
 	Kind       string     `json:"kind"`
 	Name       string     `json:"name"`
 	Subtype    string     `json:"subtype"`
+	Namespace  string     `json:"namespace,omitempty"` // the Kubernetes namespace of a workload
 	Layer      string     `json:"layer"`
 	Status     string     `json:"status"`
 	Reason     *reason    `json:"reason"`
+	Hints      []*reason  `json:"hints,omitempty"` // more to tell that does not decide the status
 	Stale      bool       `json:"stale"`
 	Manual     bool       `json:"manual"`
 	Discovered bool       `json:"discovered"`
@@ -41,9 +43,10 @@ type nodeView struct {
 
 func presentNode(n *gnode) nodeView {
 	subtype, _ := n.row.Attrs[discover.AttrSubtype].(string)
+	namespace, _ := n.row.Attrs[discover.AttrKubeNamespace].(string)
 	return nodeView{
-		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Layer: layers[n.kind()],
-		Status: n.status, Reason: n.reason, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
+		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Namespace: namespace, Layer: layers[n.kind()],
+		Status: n.status, Reason: n.reason, Hints: n.hints, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
 		Sources: n.sources, LastSeenAt: n.lastSeen,
 	}
 }
@@ -356,6 +359,9 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 	if n.kind() == string(discover.KindService) {
 		links["service"] = n.row.Name
 	}
+	if clusterID := attrInt(attrs, discover.AttrKubeClusterID); clusterID > 0 {
+		links["kube_cluster_id"] = clusterID
+	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"node": view, "summary": summary(g, n, data), "relations": relations, "links": links, "now": g.now,
 	})
@@ -431,6 +437,22 @@ func summary(g *graph, n *gnode, data statusData) []summaryItem {
 			}
 		}
 		out = append(out, calls, ratio)
+	case string(discover.KindWorkload):
+		count := func(key string) *float64 {
+			v, ok := n.row.Attrs[key].(float64)
+			if !ok {
+				return nil
+			}
+			return &v
+		}
+		ready, restarts := item("ready", count("ready"), "count"), item("restarts", count("restarts"), "count")
+		if desired := count("desired"); ready.Value != nil && desired != nil && *ready.Value < *desired {
+			ready.Tone = "warn"
+		}
+		if restarts.Value != nil && *restarts.Value > 0 {
+			restarts.Tone = "warn"
+		}
+		out = append(out, ready, item("pods", count("pods"), "count"), restarts)
 	case string(discover.KindNetworkDevice):
 		interfaces := item("interfaces", nil, "count")
 		if v, ok := n.row.Attrs["interface_count"].(float64); ok {
@@ -459,13 +481,13 @@ func tone(v, warn, bad float64) string {
 }
 
 func newImpactCounts() map[string]int {
-	return map[string]int{"service": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
+	return map[string]int{"service": 0, "workload": 0, "application": 0, "middleware": 0, "host": 0, "total": 0}
 }
 
 // impactBucket is the figure an affected node of kind is counted under; "" for none.
 func impactBucket(kind string) string {
 	switch kind {
-	case "service", "application", "host":
+	case "service", "workload", "application", "host":
 		return kind
 	case "middleware", "external":
 		return "middleware"
@@ -669,6 +691,9 @@ func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth
 	}
 	views := make([]sourceView, 0, len(sources))
 	for _, source := range sources {
+		if source == string(discover.SourceKube) && m.kubeSource() == nil {
+			continue
+		}
 		interval := m.interval
 		if source == string(discover.SourceSNMP) {
 			interval = m.snmpInterval

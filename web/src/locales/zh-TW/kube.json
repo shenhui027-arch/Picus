@@ -1,0 +1,325 @@
+{
+  "title": "Kubernetes",
+  "loading": "正在讀取",
+  "retry": "重試",
+  "refresh": "重新整理",
+  "empty": {
+    "admin": "還沒有接入叢集",
+    "viewer": "還沒有接入叢集，請聯絡管理員新增",
+    "add": "去新增叢集"
+  },
+  "cluster": {
+    "label": "叢集",
+    "ok": "連線正常",
+    "unchecked": "尚未檢查"
+  },
+  "namespace": {
+    "label": "名稱空間",
+    "all": "全部名稱空間"
+  },
+  "tabs": {
+    "label": "叢集檢視",
+    "overview": "概覽",
+    "nodes": "節點",
+    "workloads": "工作負載",
+    "pods": "Pod",
+    "network": "服務與入口",
+    "events": "事件"
+  },
+  "list": {
+    "truncated": "集群裡的物件超過單次讀取上限，列表不完整",
+    "stale": "重新整理失敗，顯示的是上一次讀到的內容",
+    "missing": "部分類型讀不到：{{items}}",
+    "noMatch": "沒有符合條件的物件"
+  },
+  "search": {
+    "label": "按名稱搜尋",
+    "name": "搜尋名稱",
+    "nodes": "搜尋節點",
+    "events": "搜尋原因、訊息或物件"
+  },
+  "filters": {
+    "all": "全部",
+    "kind": "類型",
+    "unhealthyOnly": "只看不健康",
+    "health": "健康狀況",
+    "healthOptions": {
+      "all": "全部",
+      "unhealthy": "異常",
+      "ok": "正常",
+      "done": "已完成"
+    },
+    "node": "節點",
+    "clearNode": "清除節點篩選",
+    "eventType": "事件類型"
+  },
+  "columns": {
+    "status": "狀態",
+    "name": "名稱",
+    "namespace": "名稱空間",
+    "kind": "類型",
+    "roles": "角色",
+    "version": "版本",
+    "internalIP": "內部 IP",
+    "pods": "Pod",
+    "cpu": "CPU",
+    "memory": "記憶體",
+    "pressure": "壓力",
+    "created": "建立時間",
+    "ready": "就緒",
+    "restarts": "重啟",
+    "images": "映象",
+    "owner": "所屬工作負載",
+    "node": "節點",
+    "ip": "IP",
+    "age": "存活時間",
+    "type": "類型",
+    "clusterIP": "ClusterIP",
+    "ports": "埠",
+    "backends": "後端 Pod",
+    "class": "Class",
+    "hosts": "主機名",
+    "rules": "規則",
+    "addresses": "地址",
+    "reason": "原因",
+    "object": "物件",
+    "message": "訊息",
+    "count": "次數",
+    "lastSeen": "最近時間"
+  },
+  "nodeStatus": {
+    "ready": "就緒",
+    "not_ready": "未就緒",
+    "unknown": "未知"
+  },
+  "workloadStatus": {
+    "healthy": "健康",
+    "idle": "無副本",
+    "down": "不可用",
+    "degraded": "部分就緒",
+    "complete": "已完成",
+    "failed": "失敗",
+    "running": "執行中",
+    "suspended": "已暫停",
+    "pending": "等待中",
+    "scheduled": "已排期"
+  },
+  "nodes": {
+    "empty": "集群裡沒有節點",
+    "cordoned": "已停止排程"
+  },
+  "workloads": {
+    "empty": "沒有工作負載"
+  },
+  "pods": {
+    "empty": "沒有 Pod"
+  },
+  "events": {
+    "none": "沒有事件"
+  },
+  "network": {
+    "services": "Service",
+    "ingresses": "Ingress",
+    "noServices": "沒有 Service",
+    "noIngresses": "沒有 Ingress"
+  },
+  "images": {
+    "more": "+{{count}}"
+  },
+  "overview": {
+    "nodes": "節點就緒",
+    "allReady": "全部就緒",
+    "nodesNotReady": "{{count}} 個未就緒",
+    "namespaces": "名稱空間",
+    "pods": "Pod",
+    "running": "執行中",
+    "podsUnhealthy": "{{count}} 個異常",
+    "podsFine": "沒有異常",
+    "capacity": "容量",
+    "cores": "核",
+    "memory": "記憶體 {{value}}",
+    "unreadable": "讀不到",
+    "workloadHealth": "工作負載健康",
+    "unhealthy": "不健康的工作負載",
+    "noUnhealthy": "所有工作負載都健康",
+    "restarting": "重啟最多的 Pod",
+    "noRestarting": "沒有重啟過的 Pod",
+    "warnings": "最近的警告事件",
+    "noWarnings": "最近沒有警告事件",
+    "allEvents": "全部事件"
+  },
+  "drawer": {
+    "back": "返回上一個物件",
+    "inNamespace": "名稱空間 {{namespace}}"
+  },
+  "detail": {
+    "summary": "概況",
+    "conditions": "Conditions",
+    "taints": "Taints",
+    "labels": "標籤",
+    "selector": "Selector",
+    "pods": "Pod",
+    "podsOnNode": "在 Pod 頁檢視",
+    "events": "事件",
+    "none": "無",
+    "noPressure": "無"
+  },
+  "fields": {
+    "kubelet": "kubelet 版本",
+    "ips": "全部 IP",
+    "hostname": "主機名",
+    "os": "作業系統",
+    "kernel": "核心",
+    "runtime": "容器執行時",
+    "arch": "架構",
+    "cores": "{{value}} 核",
+    "phase": "階段",
+    "podIP": "Pod IP",
+    "hostIP": "節點 IP",
+    "qos": "QoS",
+    "started": "啟動於",
+    "finished": "結束於",
+    "updated": "已更新",
+    "available": "可用",
+    "strategy": "更新策略",
+    "succeeded": "成功",
+    "failed": "失敗",
+    "active": "執行中",
+    "schedule": "排程表示式",
+    "lastSchedule": "上次排程",
+    "externalIPs": "外部地址",
+    "portName": "名稱",
+    "port": "埠",
+    "targetPort": "目標埠",
+    "nodePort": "NodePort",
+    "protocol": "協議",
+    "tlsHosts": "TLS 主機名",
+    "host": "主機名",
+    "path": "路徑",
+    "backend": "後端"
+  },
+  "pod": {
+    "tabs": {
+      "label": "Pod 詳情",
+      "overview": "概況",
+      "containers": "容器",
+      "events": "事件",
+      "logs": "日誌"
+    }
+  },
+  "container": {
+    "init": "init",
+    "ready": "就緒",
+    "state": {
+      "running": "執行中",
+      "waiting": "等待中",
+      "terminated": "已終止",
+      "unknown": "未上報"
+    },
+    "exitCode": "退出碼 {{code}}",
+    "signal": "訊號 {{signal}}",
+    "lastTermination": "上一次執行結束"
+  },
+  "logs": {
+    "container": "容器",
+    "lines": "行數",
+    "lineCount": "最後 {{count}} 行",
+    "previous": "上一次執行",
+    "refresh": "重新讀取日誌",
+    "copy": "複製日誌",
+    "truncated": "日誌太長，只顯示了最後一部分",
+    "empty": "沒有日誌輸出",
+    "shown": "{{count}} 行"
+  },
+  "copy": {
+    "done": "已複製",
+    "failed": "無法複製，請手動選擇"
+  },
+  "reason": {
+    "detail": "技術細節"
+  },
+  "mode": {
+    "direct": "平台直連",
+    "edge": "經 Edge"
+  },
+  "settings": {
+    "title": "Kubernetes 叢集",
+    "add": "新增叢集",
+    "edit": "編輯",
+    "empty": "還沒有接入叢集",
+    "deviceGone": "這台 Edge 已不存在",
+    "columns": {
+      "mode": "接入方式",
+      "address": "地址",
+      "status": "連線狀態",
+      "checked": "上次檢查",
+      "actions": "操作"
+    },
+    "remove": {
+      "action": "刪除",
+      "title": "刪除叢集 {{name}}？",
+      "text": "Picus 將不再讀取這個叢集，已儲存的憑據一併刪除。叢集本身不受任何影響。",
+      "confirm": "刪除",
+      "done": "已刪除 {{name}}",
+      "failed": "刪除失敗"
+    }
+  },
+  "test": {
+    "run": "測試連線",
+    "running": "正在連線叢集",
+    "ok": "連線成功",
+    "latency": "{{ms}} ms",
+    "okNamed": "{{name}} 連線正常",
+    "okDetail": "{{version}} · {{ms}} ms",
+    "failedNamed": "{{name}} 連線失敗"
+  },
+  "form": {
+    "addTitle": "新增叢集",
+    "editTitle": "編輯 {{name}}",
+    "name": "名稱",
+    "namePlaceholder": "例如 prod-east",
+    "nameRequired": "請填寫名稱",
+    "mode": "接入方式",
+    "directText": "Picus 直接訪問叢集的 API 地址",
+    "edgeText": "API 只在內網可達，由那裡的 Edge 轉發",
+    "auth": "填寫方式",
+    "authKubeconfig": "貼上 kubeconfig",
+    "authToken": "API 地址 + 令牌",
+    "kubeconfig": "kubeconfig",
+    "kubeconfigPlaceholder": "apiVersion: v1\nkind: Config\n…",
+    "context": "Context（可選）",
+    "contextPlaceholder": "留空則用 current-context",
+    "apiURL": "API 地址",
+    "token": "ServiceAccount 令牌",
+    "tokenPlaceholder": "eyJhbGciOi…",
+    "ca": "CA 證書（可選）",
+    "savedKeep": "已儲存，留空則不變",
+    "edge": "Edge",
+    "edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。",
+    "edgeNoApi": "未配置 --kube-api",
+    "edgeStatus": {
+      "online": "線上",
+      "offline": "離線"
+    },
+    "noEdges": "還沒有接入任何 Edge",
+    "cancel": "取消",
+    "save": "儲存",
+    "created": "已新增 {{name}}",
+    "updated": "已儲存 {{name}}"
+  },
+  "rbac": {
+    "open": "唯讀 RBAC 清單",
+    "title": "唯讀 RBAC 清單",
+    "manifest": "用 kubectl apply -f 應用",
+    "copyManifest": "複製清單",
+    "token": "取出令牌",
+    "copyCommand": "複製命令",
+    "tokenTip": "需要叢集級 list 許可權，只有名稱空間許可權的帳號不可用"
+  },
+  "insecure": {
+    "tls": "未校驗證書",
+    "tlsTip": "kubeconfig 設定了 insecure-skip-tls-verify，不會校驗叢集的證書",
+    "plain": "明文連線",
+    "plainTip": "API 地址是 http://，憑據和資料都不加密"
+  }
+}

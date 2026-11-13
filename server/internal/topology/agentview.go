@@ -23,19 +23,21 @@ const (
 )
 
 type agentNode struct {
-	ID         int64   `json:"id"`
-	Kind       string  `json:"kind"`
-	Name       string  `json:"name"`
-	Subtype    string  `json:"subtype,omitempty"`
-	Status     string  `json:"status"`
-	Reason     *reason `json:"reason,omitempty"`
-	Stale      bool    `json:"stale"`
-	Discovered bool    `json:"discovered"`
+	ID         int64     `json:"id"`
+	Kind       string    `json:"kind"`
+	Name       string    `json:"name"`
+	Subtype    string    `json:"subtype,omitempty"`
+	Namespace  string    `json:"namespace,omitempty"`
+	Status     string    `json:"status"`
+	Reason     *reason   `json:"reason,omitempty"`
+	Hints      []*reason `json:"hints,omitempty"`
+	Stale      bool      `json:"stale"`
+	Discovered bool      `json:"discovered"`
 }
 
 func agentNodeOf(n *gnode) agentNode {
 	v := presentNode(n)
-	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Status: v.Status, Reason: v.Reason,
+	return agentNode{ID: v.ID, Kind: v.Kind, Name: v.Name, Subtype: v.Subtype, Namespace: v.Namespace, Status: v.Status, Reason: v.Reason, Hints: v.Hints,
 		Stale: v.Stale, Discovered: v.Discovered}
 }
 

@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"picus/internal/devices"
 )
 
 var testNow = time.Date(2026, 11, 13, 8, 0, 0, 0, time.UTC)
@@ -181,5 +183,40 @@ func TestViews(t *testing.T) {
 		if got := ids(c.got); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+}
+
+// TestKubeNodeStatus: NotReady is a warning on a machine only a cluster knows, and a hint beside
+// the Edge's own verdict on a machine running an Edge.
+func TestKubeNodeStatus(t *testing.T) {
+	f := newFixture()
+	f.node(1, "host", "kube-only", 0)
+	f.node(2, "host", "edge-host", 0)
+	f.node(3, "host", "ready", 0)
+	f.snap.nodes[0].Attrs = map[string]any{"kube_ready": false}
+	f.snap.nodes[1].Attrs = map[string]any{"kube_ready": false, "device_id": float64(7)}
+	f.snap.nodes[2].Attrs = map[string]any{"kube_ready": true}
+	for i := range f.snap.nodes {
+		f.snap.nodes[i].Sources = []sourceSeen{{Source: "kube", LastSeen: testNow}}
+	}
+	g := build(f.snap, staleAfter, true)
+	g.judge(statusData{devices: map[int64]devices.Device{7: {ID: 7, Health: "ok"}}})
+
+	if n := g.nodes[1]; n.status != statusWarn || n.reason == nil || n.reason.Code != "node_not_ready" || n.hints != nil {
+		t.Errorf("kube-only: %s %+v %+v", n.status, n.reason, n.hints)
+	}
+	if n := g.nodes[2]; n.status != statusOK || n.reason != nil || len(n.hints) != 1 || n.hints[0].Code != "node_not_ready" {
+		t.Errorf("edge host: %s %+v %+v", n.status, n.reason, n.hints)
+	}
+	if n := g.nodes[3]; n.status != statusOK || n.reason != nil || n.hints != nil {
+		t.Errorf("ready: %s %+v %+v", n.status, n.reason, n.hints)
+	}
+
+	// A cluster that stopped reporting the Edge host leaves no hint behind.
+	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
+	g = build(f.snap, staleAfter, true)
+	g.judge(statusData{devices: map[int64]devices.Device{7: {ID: 7, Health: "ok"}}})
+	if n := g.nodes[2]; n.hints != nil {
+		t.Errorf("stale kube hint: %+v", n.hints)
 	}
 }

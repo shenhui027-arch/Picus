@@ -13,7 +13,9 @@ export function RunResult({ run, now, timezone }: { run: DiscoveryRun; now: stri
   const title = at ? siteTime(at, timezone) : undefined;
   const notes = run.notes ?? [];
   let outcome;
-  if (!run.finished_at) outcome = <span className="text-muted" title={title}>{age ? t('discovery.runningSince', { age }) : t('discovery.running')}</span>;
+  // A scope deferred before it ever finished has nothing to show but the retry note.
+  if (!run.finished_at && notes.some(note => note.code === 'retry_later')) outcome = null;
+  else if (!run.finished_at) outcome = <span className="text-muted" title={title}>{age ? t('discovery.runningSince', { age }) : t('discovery.running')}</span>;
   else if (run.error) {
     outcome = (
       <span>
@@ -72,7 +74,7 @@ export function DiscoverySummary({ discovery, timezone }: { discovery: Discovery
               <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
               <span className="min-w-0 flex-1 truncate">{sourceName(source.source)}</span>
               <span className={`shrink-0 text-xs ${failed.length > 0 ? 'text-bad' : 'text-dim'}`} title={latest ? siteTime(latest, timezone) : undefined}>
-                {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : t('discovery.running')}
+                {runs.length === 0 ? t('discovery.neverRun') : failed.length > 0 ? t('discovery.failedCount', { count: failed.length }) : latest ? formatAge(latest, discovery.now) : discovery.running ? t('discovery.running') : t('discovery.retryLater')}
               </span>
             </span>
             {failed.map(run => (

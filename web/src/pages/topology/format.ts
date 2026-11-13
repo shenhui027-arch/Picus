@@ -1,6 +1,6 @@
 import { i18n } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import type { Coded, EdgeSource, Impact, NodeKind, Relation, SummaryItem, TopoNode } from './api';
+import type { Coded, EdgeSource, Impact, NodeKind, Relation, RunError, SummaryItem, TopoNode } from './api';
 
 /**
  * Words and numbers for what the topology API sends as codes. These run during render inside
@@ -87,8 +87,10 @@ export function typeName(kind: NodeKind, subtype: string): string {
 
 /** The second line of a node: its type, and why it has its status when there is a reason. */
 export function subtitleOf(node: TopoNode): string {
-  const type = typeName(node.kind, node.subtype);
-  const reason = node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '';
+  const kindName = typeName(node.kind, node.subtype);
+  const type = node.namespace ? tt('node.namespaced', { type: kindName, namespace: node.namespace }) : kindName;
+  const reasons = [node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '', ...(node.hints ?? []).map(reasonText)];
+  const reason = reasons.filter(Boolean).join(tt('list.clauses'));
   return reason ? tt('node.subtitle', { type, reason }) : type;
 }
 
@@ -119,7 +121,7 @@ export function describeSource(source: EdgeSource, now: string): string {
   return age ? tt('source.seen', { what, age }) : what;
 }
 
-const impactKinds: NodeKind[] = ['service', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
+const impactKinds: NodeKind[] = ['service', 'workload', 'application', 'middleware', 'external', 'host', 'container', 'network_device', 'interface'];
 
 /** "If it goes down: 3 services, 2 applications", leaving out kinds with none. */
 export function impactSentence(impact: Impact): string {
@@ -133,13 +135,16 @@ export function impactSentence(impact: Impact): string {
 
 /** A discovery source's display name. */
 export function sourceName(source: string): string {
-  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp' }[source];
+  const key = { traces: 'sourceTraces', devices: 'sourceDevices', edge: 'sourceEdge', snmp: 'sourceSnmp', kube: 'sourceKube' }[source];
   return key ? tt(`discovery.${key}`) : source;
 }
 
-/** Why a run failed; the raw upstream text follows when there is one. */
-export function runErrorText(error: { code: string; detail: string }): string {
-  return withDetail(codeText('runError', error.code), error.detail);
+/** Why a run failed; the cluster's own reason, or the raw upstream text, follows when there is one. */
+export function runErrorText(error: RunError): string {
+  const words = codeText('runError', error.code);
+  const params = error.params ?? {};
+  if (!params.reason) return withDetail(words, error.detail);
+  return words + tt('list.clauses') + withDetail(codeText('kubeReason', asText(params.reason), params), params.detail);
 }
 
 /** A note a source left on its run (a missing table, a truncated list, ...). */
