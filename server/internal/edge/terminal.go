@@ -1,0 +1,494 @@
+package edge
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"picus/internal/edgeproto"
+)
+
+// TerminalConfig is the owner's terminal switch (--allow-terminal and friends) after ResolveTerminal
+// checked it against this machine. The zero value is "off".
+type TerminalConfig struct {
+	Enabled   bool
+	User      string
+	Shell     string
+	AllowRoot bool
+
+	uid, gid uint32
+	groups   []uint32 // supplementary groups, from /etc/group
+	home     string
+}
+
+func (c TerminalConfig) scope() *edgeproto.TerminalScope {
+	if !c.Enabled {
+		return &edgeproto.TerminalScope{}
+	}
+	return &edgeproto.TerminalScope{Enabled: true, User: c.User, Shell: c.Shell}
+}
+
+// ResolveTerminal checks the terminal flags at startup; an error means the Edge must not start.
+func ResolveTerminal(enabled bool, user, shell string, allowRoot bool) (TerminalConfig, error) {
+	if !enabled {
+		if user != "" || shell != "" || allowRoot {
+			return TerminalConfig{}, errors.New("--terminal-user、--terminal-shell 和 --terminal-allow-root 需要同时指定 --allow-terminal")
+		}
+		return TerminalConfig{}, nil
+	}
+	return resolveTerminalHost(user, shell, allowRoot)
+}
+
+// passwdEntry is one line of /etc/passwd.
+type passwdEntry struct {
+	uid, gid    uint32
+	home, shell string
+}
+
+// lookupPasswd finds user in the contents of /etc/passwd. Users only known to NSS modules (LDAP,
+// SSSD) are not found on purpose: the Edge reads files rather than linking libc.
+func lookupPasswd(passwd, user string) (passwdEntry, error) {
+	sc := bufio.NewScanner(strings.NewReader(passwd))
+	for sc.Scan() {
+		f := strings.Split(sc.Text(), ":")
+		if len(f) != 7 || f[0] != user {
+			continue
+		}
+		uid, err1 := strconv.ParseUint(f[2], 10, 32)
+		gid, err2 := strconv.ParseUint(f[3], 10, 32)
+		if err1 != nil || err2 != nil {
+			return passwdEntry{}, fmt.Errorf("/etc/passwd 里用户 %s 的 uid/gid 无法解析", user)
+		}
+		return passwdEntry{uid: uint32(uid), gid: uint32(gid), home: f[5], shell: f[6]}, nil
+	}
+	return passwdEntry{}, fmt.Errorf("/etc/passwd 里没有用户 %s", user)
+}
+
+// listedShell reports whether shell is one of the lines of /etc/shells, compared exactly.
+func listedShell(shells, shell string) bool {
+	sc := bufio.NewScanner(strings.NewReader(shells))
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line != "" && !strings.HasPrefix(line, "#") && line == shell {
+			return true
+		}
+	}
+	return false
+}
+
+// supplementaryGroups lists the groups of /etc/group that name user as a member, plus gid.
+func supplementaryGroups(group, user string, gid uint32) []uint32 {
+	out := []uint32{gid}
+	sc := bufio.NewScanner(strings.NewReader(group))
+	for sc.Scan() {
+		f := strings.Split(sc.Text(), ":")
+		if len(f) != 4 {
+			continue
+		}
+		id, err := strconv.ParseUint(f[2], 10, 32)
+		if err != nil || uint32(id) == gid {
+			continue
+		}
+		for _, member := range strings.Split(f[3], ",") {
+			if member == user {
+				out = append(out, uint32(id))
+				break
+			}
+		}
+	}
+	return out
+}
+
+// resolveTerminalScope is the part of ResolveTerminal that only needs file contents.
+func resolveTerminalScope(user, shell string, allowRoot bool, passwd, shells, group string) (TerminalConfig, error) {
+	if user == "" {
+		return TerminalConfig{}, errors.New("--allow-terminal 需要用 --terminal-user 指定终端以哪个系统用户运行")
+	}
+	if strings.ContainsAny(user, ":\n") {
+		return TerminalConfig{}, fmt.Errorf("用户名不正确：%q", user)
+	}
+	entry, err := lookupPasswd(passwd, user)
+	if err != nil {
+		return TerminalConfig{}, err
+	}
+	if entry.uid == 0 && !allowRoot {
+		return TerminalConfig{}, fmt.Errorf("用户 %s 是 root（uid 0）；确要让终端以 root 运行，需同时指定 --terminal-allow-root", user)
+	}
+	if shell == "" {
+		shell = entry.shell
+	}
+	if !filepath.IsAbs(shell) || filepath.Clean(shell) != shell {
+		return TerminalConfig{}, fmt.Errorf("shell 必须是规范的绝对路径：%q", shell)
+	}
+	if !listedShell(shells, shell) {
+		return TerminalConfig{}, fmt.Errorf("shell %s 不在 /etc/shells 里，不能用作登录 shell", shell)
+	}
+	return TerminalConfig{
+		Enabled: true, User: user, Shell: shell, AllowRoot: allowRoot,
+		uid: entry.uid, gid: entry.gid, groups: supplementaryGroups(group, user, entry.gid), home: entry.home,
+	}, nil
+}
+
+// Capability numbers (linux/capability.h) the Edge needs to start a shell as another user and to
+// kill what that shell leaves behind.
+const (
+	capKill   = 5
+	capSetgid = 6
+	capSetuid = 7
+)
+
+// missingCaps returns the names of the capabilities the CapEff line of /proc/self/status lacks.
+func missingCaps(status string) ([]string, error) {
+	sc := bufio.NewScanner(strings.NewReader(status))
+	for sc.Scan() {
+		hex, ok := strings.CutPrefix(sc.Text(), "CapEff:")
+		if !ok {
+			continue
+		}
+		eff, err := strconv.ParseUint(strings.TrimSpace(hex), 16, 64)
+		if err != nil {
+			return nil, fmt.Errorf("无法解析 CapEff：%w", err)
+		}
+		var missing []string
+		for _, c := range []struct {
+			bit  uint
+			name string
+		}{{capSetuid, "CAP_SETUID"}, {capSetgid, "CAP_SETGID"}, {capKill, "CAP_KILL"}} {
+			if eff&(1<<c.bit) == 0 {
+				missing = append(missing, c.name)
+			}
+		}
+		return missing, nil
+	}
+	return nil, errors.New("/proc/self/status 里没有 CapEff")
+}
+
+// shellProcess is a shell running on a pty.
+type shellProcess interface {
+	io.ReadWriter // the pty: output and keystrokes
+	Resize(cols, rows int) error
+	// Exited is closed when the shell process has exited (it is not reaped until Terminate).
+	Exited() <-chan struct{}
+	// Terminate closes the pty, hangs up and then kills everything in the shell's session, and
+	// reaps the shell; it returns the shell's exit code (-1 when it was killed by a signal).
+	Terminate() int
+}
+
+// spawnFunc starts cfg's shell on a new pty of the given size.
+type spawnFunc func(cfg TerminalConfig, cols, rows int) (shellProcess, error)
+
+// outputDrain is how long a shell that exited by itself gets for its last output to be sent
+// before the pty is closed.
+const outputDrain = 250 * time.Millisecond
+
+// terminals runs the terminal sessions of one tunnel. Everything it is handed comes from the read
+// loop, which it never blocks: shells start, and refusals are written, on other goroutines.
+type terminals struct {
+	cfg   TerminalConfig
+	spawn spawnFunc
+	t     *tunnel
+	log   *slog.Logger
+	ctx   context.Context // the tunnel's; when it ends every session is killed
+
+	mu       sync.Mutex
+	sessions map[string]*termSession
+	closed   bool // set by wait; no session starts afterwards
+	wg       sync.WaitGroup
+}
+
+func (m *terminals) refuse(id, reason string) {
+	go func() { _ = m.t.write(m.ctx, edgeproto.TypeTermClose, id, edgeproto.TermClose{Reason: reason}) }()
+}
+
+func (m *terminals) get(id string) *termSession {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.sessions[id]
+}
+
+// handle takes one term.* frame from the read loop.
+func (m *terminals) handle(env edgeproto.Envelope) {
+	if env.Type == edgeproto.TypeTermOpen {
+		m.open(env)
+		return
+	}
+	s := m.get(env.ID)
+	if s == nil {
+		return // already over, or never opened
+	}
+	switch env.Type {
+	case edgeproto.TypeTermData:
+		var data edgeproto.TermData
+		if json.Unmarshal(env.Payload, &data) != nil || len(data.Data) > edgeproto.TermMaxChunk {
+			s.fail(edgeproto.TermReasonProtocol)
+			return
+		}
+		if len(data.Data) == 0 {
+			return
+		}
+		select {
+		case s.input <- data.Data:
+		default:
+			s.fail(edgeproto.TermReasonInputOverflow)
+		}
+	case edgeproto.TypeTermAck:
+		var ack edgeproto.TermAck
+		if json.Unmarshal(env.Payload, &ack) != nil {
+			s.fail(edgeproto.TermReasonProtocol)
+			return
+		}
+		s.ack(ack.Bytes)
+	case edgeproto.TypeTermResize:
+		var size edgeproto.TermResize
+		if json.Unmarshal(env.Payload, &size) != nil {
+			s.fail(edgeproto.TermReasonProtocol)
+			return
+		}
+		s.resize(clampSize(size.Cols, size.Rows))
+	case edgeproto.TypeTermClose:
+		s.fail(edgeproto.TermReasonClosed)
+	}
+}
+
+func clampSize(cols, rows int) (int, int) {
+	return min(max(cols, edgeproto.TermMinCols), edgeproto.TermMaxCols), min(max(rows, edgeproto.TermMinRows), edgeproto.TermMaxRows)
+}
+
+func (m *terminals) open(env edgeproto.Envelope) {
+	if !m.cfg.Enabled {
+		m.refuse(env.ID, edgeproto.TermReasonDisabled)
+		return
+	}
+	var req edgeproto.TermOpen
+	if env.ID == "" || json.Unmarshal(env.Payload, &req) != nil || req.MaxSeconds <= 0 {
+		m.refuse(env.ID, edgeproto.TermReasonBadRequest)
+		return
+	}
+	maxDuration := min(time.Duration(req.MaxSeconds)*time.Second, edgeproto.TermMaxDuration)
+	cols, rows := clampSize(req.Cols, req.Rows)
+
+	m.mu.Lock()
+	if m.closed || m.ctx.Err() != nil {
+		m.mu.Unlock()
+		return // the tunnel is going down
+	}
+	if existing := m.sessions[env.ID]; existing != nil {
+		// The server reuses a live stream id: something is badly wrong on its side, so end that
+		// stream too rather than leave a shell the server can no longer tell apart. Its close
+		// frame is the answer to both.
+		m.mu.Unlock()
+		existing.fail(edgeproto.TermReasonBadRequest)
+		return
+	}
+	if len(m.sessions) >= edgeproto.TermMaxSessions {
+		m.mu.Unlock()
+		m.refuse(env.ID, edgeproto.TermReasonTooMany)
+		return
+	}
+	s := &termSession{
+		m: m, id: env.ID, cols: cols, rows: rows, maxDuration: maxDuration,
+		input:   make(chan []byte, edgeproto.TermInputQueue),
+		failc:   make(chan string, 1),
+		acked:   make(chan struct{}, 1),
+		stopped: make(chan struct{}),
+	}
+	m.sessions[env.ID] = s
+	m.wg.Add(1)
+	m.mu.Unlock()
+	go s.run()
+}
+
+// wait returns once every session has been torn down; the tunnel's context must have ended.
+func (m *terminals) wait() {
+	m.mu.Lock()
+	m.closed = true
+	m.mu.Unlock()
+	m.wg.Wait()
+}
+
+// termSession is one shell. Its run goroutine owns the lifecycle; the read loop only queues input,
+// counts acks and reports failures through failc, whose first value decides how it ends.
+type termSession struct {
+	m           *terminals
+	id          string
+	maxDuration time.Duration
+	input       chan []byte
+	failc       chan string
+	acked       chan struct{} // wakes a pump waiting for the window; capacity 1
+	stopped     chan struct{} // closed when teardown starts
+
+	mu         sync.Mutex
+	proc       shellProcess // nil until the shell runs
+	cols, rows int
+	unacked    int // output bytes sent and not yet acknowledged
+
+	sendMu  sync.Mutex // orders output frames before the closing frame
+	closing bool       // guarded by sendMu: no frame for this stream may follow
+}
+
+func (s *termSession) fail(reason string) {
+	select {
+	case s.failc <- reason:
+	default:
+	}
+}
+
+func (s *termSession) ack(n int) {
+	if n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.unacked = max(s.unacked-n, 0)
+	s.mu.Unlock()
+	select {
+	case s.acked <- struct{}{}:
+	default:
+	}
+}
+
+func (s *termSession) resize(cols, rows int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cols, s.rows = cols, rows
+	if s.proc != nil {
+		_ = s.proc.Resize(cols, rows)
+	}
+}
+
+// send writes one frame for this stream unless its closing frame has been written.
+func (s *termSession) send(typ string, payload any) bool {
+	s.sendMu.Lock()
+	defer s.sendMu.Unlock()
+	if s.closing {
+		return false
+	}
+	return s.m.t.write(s.m.ctx, typ, s.id, payload) == nil
+}
+
+func (s *termSession) run() {
+	m := s.m
+	defer func() {
+		m.mu.Lock()
+		delete(m.sessions, s.id)
+		m.mu.Unlock()
+		m.wg.Done()
+	}()
+	s.mu.Lock()
+	cols, rows := s.cols, s.rows
+	s.mu.Unlock()
+	proc, err := m.spawn(m.cfg, cols, rows)
+	if err != nil {
+		// The detail stays here: it may name paths of this machine.
+		m.log.Warn("starting the terminal shell failed", "stream", s.id, "user", m.cfg.User, "error", err)
+		s.send(edgeproto.TypeTermClose, edgeproto.TermClose{Reason: edgeproto.TermReasonSpawnFailed})
+		return
+	}
+	s.mu.Lock()
+	s.proc = proc
+	if s.cols != cols || s.rows != rows {
+		_ = proc.Resize(s.cols, s.rows)
+	}
+	s.mu.Unlock()
+	started := time.Now()
+	m.log.Info("terminal session started", "stream", s.id, "user", m.cfg.User, "shell", m.cfg.Shell)
+	s.send(edgeproto.TypeTermOpened, edgeproto.TermOpened{User: m.cfg.User, Shell: m.cfg.Shell})
+
+	pumped := make(chan struct{})
+	go func() { defer close(pumped); s.pump(proc) }()
+	go s.feed(proc)
+
+	timer := time.NewTimer(s.maxDuration)
+	defer timer.Stop()
+	var reason string
+	select {
+	case <-proc.Exited():
+		reason = edgeproto.TermReasonExit
+		select { // let the shell's last words out
+		case <-pumped:
+		case <-time.After(outputDrain):
+		}
+	case <-timer.C:
+		reason = edgeproto.TermReasonMaxDuration
+	case reason = <-s.failc:
+	case <-m.ctx.Done():
+		reason = edgeproto.TermReasonTunnelLost
+	}
+
+	s.sendMu.Lock()
+	s.closing = true
+	s.sendMu.Unlock()
+	close(s.stopped)
+	code := proc.Terminate()
+
+	var closeFrame *edgeproto.TermClose
+	switch reason {
+	case edgeproto.TermReasonClosed, edgeproto.TermReasonTunnelLost:
+		// The server asked, or there is nobody left to tell.
+	case edgeproto.TermReasonExit:
+		closeFrame = &edgeproto.TermClose{Reason: reason, ExitCode: &code}
+	default:
+		closeFrame = &edgeproto.TermClose{Reason: reason}
+	}
+	if closeFrame != nil && m.ctx.Err() == nil {
+		_ = m.t.write(m.ctx, edgeproto.TypeTermClose, s.id, closeFrame)
+	}
+	args := []any{"stream", s.id, "user", m.cfg.User, "shell", m.cfg.Shell, "duration", time.Since(started).Round(time.Second).String(), "reason", reason}
+	if reason == edgeproto.TermReasonExit {
+		args = append(args, "exit_code", code)
+	}
+	m.log.Info("terminal session ended", args...)
+}
+
+// pump copies pty output to the server, keeping at most TermWindow bytes unacknowledged: when the
+// window is full it stops reading, so the program writing to the terminal blocks, not the tunnel.
+func (s *termSession) pump(proc shellProcess) {
+	buf := make([]byte, edgeproto.TermMaxChunk)
+	for {
+		s.mu.Lock()
+		room := edgeproto.TermWindow - s.unacked
+		s.mu.Unlock()
+		if room <= 0 {
+			select {
+			case <-s.acked:
+				continue
+			case <-s.stopped:
+				return
+			}
+		}
+		n, err := proc.Read(buf[:min(room, len(buf))])
+		if n > 0 {
+			s.mu.Lock()
+			s.unacked += n
+			s.mu.Unlock()
+			if !s.send(edgeproto.TypeTermData, edgeproto.TermData{Data: buf[:n]}) {
+				return
+			}
+		}
+		if err != nil {
+			return // the pty was closed or hung up
+		}
+	}
+}
+
+// feed writes queued keystrokes to the pty; a shell that does not read blocks only this goroutine.
+func (s *termSession) feed(proc shellProcess) {
+	for {
+		select {
+		case data := <-s.input:
+			if _, err := proc.Write(data); err != nil {
+				return
+			}
+		case <-s.stopped:
+			return
+		}
+	}
+}

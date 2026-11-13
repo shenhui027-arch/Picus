@@ -85,5 +85,18 @@
       "too_large": "One answer was larger than the tunnel can carry",
       "failed": "Reading failed"
     }
+  },
+  "terminal": {
+    "device_not_found": "The device does not exist or was removed",
+    "not_enabled_on_device": "This machine has not enabled terminals",
+    "origin_rejected": "The request origin is not accepted; open the terminal from the console",
+    "not_active": "This session has already ended",
+    "recording_forbidden": "Only the requester, the approver and admins can view this recording",
+    "recording_purged": "This recording is past its retention period and has been removed",
+    "session_active": "The session is still running; replay is available once it ends"
+  },
+  "actions": {
+    "terminal_not_requester": "Only the requester can open this terminal",
+    "terminal_not_approved": "This request is not approved yet, or has already been opened"
   }
 }

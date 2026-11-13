@@ -1,0 +1,79 @@
+import { CircleCheck, TerminalSquare } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
+import { Button, Dialog, DialogContent, DialogFooter, DialogTrigger, Field, Spinner, Textarea, toast, ToggleChips, Tooltip } from '../../ui';
+import type { Device } from '../devices/api';
+import { durations, useRequestTerminal } from './api';
+
+function Form({ device, onClose }: { device: Device; onClose: () => void }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'request' });
+  const navigate = useNavigate();
+  const create = useRequestTerminal();
+  const [reason, setReason] = useState('');
+  const [minutes, setMinutes] = useState<number>(30);
+  const [tried, setTried] = useState(false);
+
+  function submit(event: FormEvent) {
+    event.preventDefault();
+    setTried(true);
+    if (!reason.trim()) return;
+    create.mutate({ device_id: device.id, reason: reason.trim(), minutes }, { onSuccess: () => toast({ title: t('done'), tone: 'ok' }) });
+  }
+
+  if (create.isSuccess) {
+    return (
+      <>
+        <p className="ui-reveal flex items-start gap-2 text-[13px] leading-5">
+          <CircleCheck size={16} aria-hidden className="mt-0.5 shrink-0 text-ok" />
+          <span>{t('doneText')}</span>
+        </p>
+        <DialogFooter>
+          <Button onClick={onClose}>{t('close')}</Button>
+          <Button variant="primary" onClick={() => navigate(`/approvals?scope=mine&id=${create.data.id}`)}>{t('toApprovals')}</Button>
+        </DialogFooter>
+      </>
+    );
+  }
+  return (
+    <form onSubmit={submit} noValidate className="flex flex-col gap-3.5">
+      <p className="m-0 text-[13px] leading-5 text-muted">{t('loginAs', { user: device.facts.terminal?.user ?? '' })}</p>
+      <Field label={t('reason')} error={tried && !reason.trim() ? t('required') : undefined}>
+        {control => <Textarea {...control} data-autofocus rows={3} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />}
+      </Field>
+      <div className="flex flex-col gap-1">
+        <span id="terminal-minutes" className="text-[13px] font-medium">{t('duration')}</span>
+        <ToggleChips
+          single aria-labelledby="terminal-minutes" value={[String(minutes)]} options={durations.map(value => ({ value: String(value), label: t('minutes', { count: value }) }))}
+          onChange={([next]) => setMinutes(Number(next))}
+        />
+      </div>
+      {create.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{create.error.message}</p>}
+      <DialogFooter>
+        <Button onClick={onClose}>{t('cancel')}</Button>
+        <Button type="submit" variant="primary" disabled={create.isPending}>{create.isPending && <Spinner />}{t('submit')}</Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** The device's "request a terminal" button: a secondary action, disabled (with the reason on hover) for a machine that has not opened one. */
+export function RequestTerminal({ device }: { device: Device }) {
+  const { t } = useTranslation('terminal', { keyPrefix: 'request' });
+  const [open, setOpen] = useState(false);
+  // Each opening starts a fresh form, so the last request's text and result are not still there.
+  const [round, setRound] = useState(0);
+  const enabled = !!device.facts.terminal?.enabled;
+  const button = <Button disabled={!enabled}><TerminalSquare size={14} aria-hidden />{t('open')}</Button>;
+  if (!enabled) {
+    return <Tooltip content={t('notEnabled')}><span tabIndex={0} className="inline-flex rounded-lg [&>button]:pointer-events-none">{button}</span></Tooltip>;
+  }
+  return (
+    <Dialog open={open} onOpenChange={next => { if (next) setRound(round + 1); setOpen(next); }}>
+      <DialogTrigger asChild>{button}</DialogTrigger>
+      <DialogContent size="sm" title={t('title', { name: device.name })}>
+        <Form key={round} device={device} onClose={() => setOpen(false)} />
+      </DialogContent>
+    </Dialog>
+  );
+}

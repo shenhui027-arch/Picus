@@ -68,6 +68,13 @@
         "impact": "Only reads system information and the process list (no command-line arguments); changes nothing",
         "undo": "Nothing to undo"
       }
+    },
+    "terminal": {
+      "open": {
+        "name": "Remote terminal",
+        "impact": "Once logged in, any command can be run. Everything is recorded.",
+        "undo": "Commands that have run cannot be undone; the session and its recording are on the Terminal page"
+      }
     }
   },
   "params": {
@@ -90,7 +97,10 @@
       "short_other": "older than {{count}} days"
     },
     "invalid": "This value is not valid",
-    "allowed": "This machine allows:"
+    "allowed": "This machine allows:",
+    "minutes": {
+      "short": "{{value}} min"
+    }
   },
   "propose": {
     "open": "Request action",
@@ -158,7 +168,16 @@
     "sent": "Sent to the device",
     "unknownResult": "Result unknown",
     "cancelledRun": "Withdrawn: the workflow run was cancelled",
-    "cancelledDeleted": "Withdrawn: the workflow was deleted"
+    "cancelledDeleted": "Withdrawn: the workflow was deleted",
+    "terminal": {
+      "queued": "Waiting for the requester to open it",
+      "running": "Session active",
+      "notOpened": "Not opened",
+      "ran": "Session ended",
+      "skipped": "Not opened",
+      "afterApproval": "The requester opens it once approved",
+      "ended": "Ended"
+    }
   },
   "failure": {
     "device_offline": "The device was offline; the request was not sent and nothing ran.",
@@ -175,7 +194,8 @@
     "title": "Output",
     "truncated": "Truncated",
     "truncatedMark": "… the output was too long; the rest was not kept",
-    "hidden": "Read-only accounts cannot see the output"
+    "hidden": "Read-only accounts cannot see the output",
+    "terminalTitle": "Session"
   },
   "approve": {
     "title": "Approve and run “{{name}}”?",
@@ -211,6 +231,13 @@
       "expired": "Expired",
       "cancelled": "Withdrawn",
       "unknown": "Result unknown"
+    },
+    "openTerminal": "Open terminal",
+    "afterTerminal": {
+      "approved": "Approved, waiting for the requester to open it",
+      "running": "Session active",
+      "succeeded": "Session ended",
+      "failed": "Not opened"
     }
   },
   "drawer": {
@@ -238,7 +265,12 @@
     "fromWorkflowRunPlain": "From workflow run #{{id}}",
     "workflowVersion": "Definition v{{version}}",
     "workflowAuthor": "Definition by {{name}}",
-    "workflowReason": "The reason text comes from the workflow definition, not from a person writing it at the time"
+    "workflowReason": "The reason text comes from the workflow definition, not from a person writing it at the time",
+    "terminalTitle": "Remote terminal, {{minutes}} min",
+    "duration": "Duration",
+    "minutes": "{{count}} min",
+    "openBy": "Must be opened before this time, or it is void: ",
+    "openLeft": "{{time}} left"
   },
   "errors": {
     "unknown_action": "There is no such action",
@@ -281,6 +313,15 @@
     "private_tmp": "the Edge runs with a private temporary directory and cannot see the real /tmp, so it did not run",
     "unsupported_platform": "this machine's system does not support this action",
     "busy": "another action is running on this machine",
-    "invalid_request": "the Edge found the request incomplete"
+    "invalid_request": "the Edge found the request incomplete",
+    "terminal_disabled": "This machine has not enabled terminals",
+    "too_many_sessions": "This machine has reached its limit of terminal sessions",
+    "spawn_failed": "The shell could not be started"
+  },
+  "statusTerminal": {
+    "approved": "Ready to open",
+    "running": "Session active",
+    "succeeded": "Ended",
+    "failed": "Not opened"
   }
 }

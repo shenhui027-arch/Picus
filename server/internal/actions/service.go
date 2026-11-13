@@ -389,7 +389,8 @@ func (m *Module) decide(ctx context.Context, id int64, user auth.User, approve b
 			auditDetail(req, map[string]any{"requested_by": req.RequestedBy})); err != nil {
 			return err
 		}
-		if approve {
+		// An approved terminal is not run by the platform: its requester opens it (ClaimTerminal).
+		if approve && req.Action != ActionTerminal {
 			return m.queue.InsertTx(ctx, tx, executeArgs{RequestID: id}, executeOpts)
 		}
 		return nil
@@ -528,7 +529,7 @@ func (m *Module) expireDue(ctx context.Context) error {
 				return err
 			}
 		}
-		return nil
+		return expireUnopenedTerminals(ctx, tx)
 	})
 }
 
@@ -539,6 +540,8 @@ func forUser(r Request, user auth.User, now time.Time) Request {
 	r.CanDecide = pending && user.Can("operator") && !isOwn(r, user)
 	notStarted := r.Status == StatusPending || r.Status == StatusApproved
 	r.CanCancel = notStarted && user.Can("operator") && mayCancel(r, user)
+	r.CanOpen = r.Action == ActionTerminal && r.Status == StatusApproved && r.ExecuteBy != nil && r.ExecuteBy.After(now) &&
+		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID
 	if !user.Can("operator") {
 		r.Output, r.OutputHidden = "", true
 	}

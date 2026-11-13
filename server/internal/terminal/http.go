@@ -1,0 +1,277 @@
+package terminal
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/actions"
+	"picus/internal/auth"
+	"picus/internal/httpapi"
+)
+
+const terminateWait = 5 * time.Second // how long an administrator's request waits for the session to end
+
+func (m *Module) Register(r *httpapi.Router) {
+	r.Handle("POST /api/v1/terminal/requests", "operator", m.request)
+	r.Handle("GET /api/v1/terminal/requests/{id}/connect", "operator", m.connect)
+	r.Handle("GET /api/v1/terminal/sessions", "operator", m.list)
+	r.Handle("GET /api/v1/terminal/sessions/{id}", "operator", m.detail)
+	r.Handle("GET /api/v1/terminal/sessions/{id}/recording", "operator", m.recording)
+	r.Handle("POST /api/v1/terminal/sessions/{id}/terminate", "admin", m.terminate)
+}
+
+// request files a request for a terminal on a device whose owner opened it to terminals.
+func (m *Module) request(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body struct {
+		DeviceID int64  `json:"device_id"`
+		Reason   string `json:"reason"`
+		Minutes  int    `json:"minutes"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	list, err := m.devs.Devices(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	for _, dev := range list {
+		if dev.ID != body.DeviceID {
+			continue
+		}
+		if dev.Facts.Terminal == nil || !dev.Facts.Terminal.Enabled {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.not_enabled_on_device", "这台机器未开放终端")
+			return
+		}
+		req, err := m.acts.RequestTerminal(r.Context(), user, actions.TerminalProposal{
+			DeviceID: dev.ID, DeviceName: dev.Name, Minutes: body.Minutes, Reason: body.Reason})
+		if err != nil {
+			m.writeActionsError(w, r, err)
+			return
+		}
+		httpapi.WriteJSON(w, http.StatusCreated, req)
+		return
+	}
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.device_not_found", "设备不存在")
+}
+
+// connect upgrades to the WebSocket of a session. Everything after the upgrade is told to the
+// browser as frames (session.go); only what is wrong with the request itself is a JSON error.
+func (m *Module) connect(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r, "terminal.not_found", "审批单不存在")
+	if !ok {
+		return
+	}
+	// The cookie travels with a request from any page the user visits, so a page of another site
+	// must not be able to open a shell with it.
+	if !sameOrigin(r) {
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.origin_rejected", "请求来源不被允许")
+		return
+	}
+	cols, rows := 80, 24
+	if n, err := strconv.Atoi(r.URL.Query().Get("cols")); err == nil {
+		cols = n
+	}
+	if n, err := strconv.Atoi(r.URL.Query().Get("rows")); err == nil {
+		rows = n
+	}
+	cols, rows = clampSize(cols, rows)
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		m.log.Warn("terminal upgrade failed", "request", id, "error", err)
+		return
+	}
+	conn.SetReadLimit(readLimit)
+	m.serve(r.Context(), conn, user, id, cols, rows)
+}
+
+// sameOrigin reports whether the request comes from a page of this server: the Origin header must be
+// there and name the host the request was sent to.
+func sameOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+}
+
+func (m *Module) list(w http.ResponseWriter, r *http.Request, user auth.User) {
+	query := r.URL.Query()
+	status := query.Get("status")
+	if status != "" && status != statusActive && status != statusEnded {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.status_invalid", "status 取值不正确")
+		return
+	}
+	page, ok := positiveInt(query.Get("page"), 1)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_invalid", "page 必须是正整数")
+		return
+	}
+	pageSize, ok := positiveInt(query.Get("page_size"), 20)
+	if !ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "terminal.page_size_invalid", "page_size 必须是正整数")
+		return
+	}
+	pageSize = min(pageSize, 100)
+	items, total, err := listSessions(r.Context(), m.pool, status, pageSize, (page-1)*pageSize)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	for i := range items {
+		items[i] = forUser(items[i], user)
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
+}
+
+func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) {
+	s, ok := m.sessionOf(w, r)
+	if !ok {
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
+}
+
+// recording serves the replay of an ended session to its owner, its approver and administrators.
+// The read is audited before anything is sent.
+func (m *Module) recording(w http.ResponseWriter, r *http.Request, user auth.User) {
+	s, ok := m.sessionOf(w, r)
+	if !ok {
+		return
+	}
+	switch {
+	case !mayReplay(s, user):
+		httpapi.WriteErrorCode(w, http.StatusForbidden, "terminal.recording_forbidden", "没有权限查看这个会话的录制")
+		return
+	case s.RecordingPurgedAt != nil:
+		httpapi.WriteErrorCode(w, http.StatusGone, "terminal.recording_purged", "这个会话的录制已按保留期限清理")
+		return
+	case s.Status == statusActive:
+		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.session_active", "会话还在进行，结束后才能回放")
+		return
+	}
+	err := pgx.BeginFunc(r.Context(), m.pool, func(tx pgx.Tx) error {
+		return auth.AuditDetailIn(r.Context(), tx, user.Username, "terminal.replay", target(s.ID),
+			map[string]any{"device": s.DeviceName, "username": s.Username})
+	})
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Cache-Control", "no-store")
+	flusher := http.NewResponseController(w)
+	if err := writeRecording(r.Context(), m.pool, w, func() { _ = flusher.Flush() }, s); err != nil {
+		// The status line is out already; all that is left is to stop and say why.
+		m.log.Warn("send terminal recording", "session", s.ID, "error", err)
+	}
+}
+
+// terminate ends a running session. A session of this process ends through its own goroutine,
+// which stores the end; one left active by a previous process has nobody to do it, so it is ended here.
+func (m *Module) terminate(w http.ResponseWriter, r *http.Request, user auth.User) {
+	s, ok := m.sessionOf(w, r)
+	if !ok {
+		return
+	}
+	if s.Status != statusActive {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "terminal.not_active", "会话已经结束")
+		return
+	}
+	if l := m.liveOf(s.ID); l != nil {
+		select {
+		case l.terminate <- user.Username:
+		default: // already told
+		}
+		select {
+		case <-l.done:
+		case <-time.After(terminateWait):
+		case <-r.Context().Done():
+		}
+	} else {
+		err := pgx.BeginFunc(r.Context(), m.pool, func(tx pgx.Tx) error {
+			e := ended{reason: reasonTerminated, by: user.Username, recordingBytes: s.RecordingBytes}
+			return finishIn(r.Context(), tx, s.ID, s.RequestID, s.DeviceID, s.DeviceName, s.Username, e, "")
+		})
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+	}
+	s, err := getSession(r.Context(), m.pool, s.ID)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, forUser(s, user))
+}
+
+// sessionOf reads the session the path names, or answers 404.
+func (m *Module) sessionOf(w http.ResponseWriter, r *http.Request) (Session, bool) {
+	id, ok := pathID(w, r, "terminal.not_found", "会话不存在")
+	if !ok {
+		return Session{}, false
+	}
+	s, err := getSession(r.Context(), m.pool, id)
+	if errors.Is(err, errNoSession) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "terminal.not_found", "会话不存在")
+		return Session{}, false
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return Session{}, false
+	}
+	return s, true
+}
+
+// mayReplay: administrators, the person who ran the session and the person who approved it.
+func mayReplay(s Session, user auth.User) bool {
+	return user.Can("admin") || s.UserID == user.ID || (s.ApprovedBy != "" && s.ApprovedBy == user.Username)
+}
+
+// forUser fills in what user may do with the session.
+func forUser(s Session, user auth.User) Session {
+	s.CanReplay = s.Status == statusEnded && s.RecordingPurgedAt == nil && mayReplay(s, user)
+	s.CanTerminate = s.Status == statusActive && user.Can("admin")
+	return s
+}
+
+func target(id int64) string { return "terminal_session:" + strconv.FormatInt(id, 10) }
+
+// writeActionsError answers a refusal of package actions with its code, or 500 for anything else.
+func (m *Module) writeActionsError(w http.ResponseWriter, r *http.Request, err error) {
+	var e *actions.Error
+	switch {
+	case !errors.As(err, &e):
+		httpapi.Fail(m.log, w, r, err)
+	case e.Param != "":
+		httpapi.WriteErrorParams(w, e.Status, "actions."+e.Code, e.Message, map[string]any{"param": e.Param})
+	default:
+		httpapi.WriteErrorCode(w, e.Status, "actions."+e.Code, e.Message)
+	}
+}
+
+func pathID(w http.ResponseWriter, r *http.Request, code, message string) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, code, message)
+		return 0, false
+	}
+	return id, true
+}
+
+func positiveInt(raw string, fallback int) (int, bool) {
+	if raw == "" {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(raw)
+	return n, err == nil && n > 0
+}

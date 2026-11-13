@@ -1,0 +1,164 @@
+{
+  "title": "Remote terminal",
+  "retry": "Retry",
+  "filter": {
+    "label": "Status",
+    "all": "All",
+    "active": "Active",
+    "ended": "Ended"
+  },
+  "status": {
+    "active": "Active"
+  },
+  "list": {
+    "failed": "The session list did not load",
+    "device": "Device",
+    "requester": "Requested by",
+    "approver": "Approved by",
+    "loginUser": "Login user",
+    "startedAt": "Started",
+    "length": "Duration",
+    "status": "Status",
+    "actions": "Actions",
+    "replay": "Replay",
+    "terminate": "End session"
+  },
+  "empty": {
+    "all": "No terminal sessions yet",
+    "active": "No active sessions",
+    "ended": "No ended sessions",
+    "devices": "Request a terminal from Devices"
+  },
+  "terminate": {
+    "title": "End the session on {{device}}?",
+    "text": "{{user}}'s terminal disconnects immediately and any running command is stopped. This cannot be undone.",
+    "confirm": "End session",
+    "done": "Session ended"
+  },
+  "end": {
+    "exit": "Exited",
+    "client_closed": "Disconnected",
+    "idle_timeout": "Idle timeout",
+    "max_duration": "Time limit reached",
+    "user_revoked": "Access revoked",
+    "terminated": "Ended by admin",
+    "edge_disconnected": "Device disconnected",
+    "edge_refused": "Device refused",
+    "edge_closed": "Closed by device",
+    "recording_limit": "Recording limit",
+    "recording_failed": "Recording failed",
+    "server_stopped": "Picus stopped",
+    "device_offline": "Device offline",
+    "not_enabled_on_device": "Terminal not enabled",
+    "terminal_not_requester": "Not the requester",
+    "terminal_not_approved": "Not approved",
+    "expired": "Request expired",
+    "not_found": "Request not found",
+    "connection_lost": "Connection lost"
+  },
+  "endText": {
+    "exit": "The shell exited and the session ended.",
+    "client_closed": "You disconnected and the session ended.",
+    "idle_timeout": "There was no input for a while, so the session ended.",
+    "max_duration": "The requested time limit was reached and the session ended.",
+    "user_revoked": "The requester's account was disabled or lost access, so the session ended.",
+    "terminated": "An administrator ended this session.",
+    "edge_disconnected": "The device's Edge disconnected and the session ended.",
+    "edge_refused": "The device refused to open a terminal.",
+    "edge_closed": "The device closed the session.",
+    "recording_limit": "The recording reached its size limit and the session ended.",
+    "recording_failed": "Saving the recording failed and the session ended.",
+    "server_stopped": "Picus stopped and the session ended.",
+    "device_offline": "The device is offline. This approval was not used up.",
+    "not_enabled_on_device": "This machine has not enabled terminals. This approval was not used up.",
+    "terminal_not_requester": "Only the requester can open this terminal.",
+    "terminal_not_approved": "This request was not approved, or has already been opened.",
+    "expired": "This request has expired. Request a new one.",
+    "not_found": "This request was not found.",
+    "connection_lost": "The connection to the server was lost and the session ended."
+  },
+  "detail": {
+    "exit": "Exit code {{code}}",
+    "terminatedBy": "Ended by {{name}}"
+  },
+  "refused": {
+    "terminal_disabled": "This machine has not enabled terminals",
+    "too_many_sessions": "This machine has reached its limit of terminal sessions",
+    "unsupported_platform": "This machine's system does not support terminals",
+    "spawn_failed": "The shell could not be started",
+    "invalid_request": "The Edge found the request incomplete",
+    "no_answer": "The device did not answer"
+  },
+  "request": {
+    "open": "Request terminal",
+    "notEnabled": "This machine has not enabled terminals",
+    "title": "Request a terminal on {{name}}",
+    "loginAs": "You will log in as system user {{user}}. Another operator must approve, and everything is recorded.",
+    "reason": "Reason",
+    "required": "Required",
+    "duration": "Duration",
+    "minutes": "{{count}} min",
+    "cancel": "Cancel",
+    "submit": "Submit request",
+    "done": "Terminal request submitted",
+    "doneText": "Request submitted. You can open the terminal once another operator approves it.",
+    "close": "Close",
+    "toApprovals": "Go to Approvals"
+  },
+  "open": {
+    "title": "Remote terminal",
+    "loading": "Loading",
+    "toApprovals": "Back to Approvals",
+    "notTerminal": "This is not a terminal request",
+    "unavailable": {
+      "pending": "This request is still waiting for approval",
+      "running": "The terminal for this request is already open",
+      "succeeded": "The terminal for this request has been used. Request a new one.",
+      "failed": "The terminal for this request has been used. Request a new one.",
+      "rejected": "This request was rejected",
+      "expired": "This request has expired. Request a new one.",
+      "cancelled": "This request was withdrawn",
+      "other": "This request cannot open a terminal now"
+    },
+    "consequence": "Connecting uses up this approval, and a closed session cannot be rejoined. Everything is recorded.",
+    "device": "Device",
+    "duration": "Duration",
+    "minutes": "{{count}} min",
+    "deadline": "Open before",
+    "left": "{{time}} left",
+    "connect": "Connect"
+  },
+  "bar": {
+    "back": "Back to sessions",
+    "pending": "Not connected",
+    "loginAs": "logged in as {{user}}",
+    "remaining": "Time left in the session",
+    "left": "{{time}} left",
+    "disconnect": "Disconnect",
+    "confirmTitle": "Disconnect the terminal?",
+    "confirmText": "Disconnecting ends the session and stops running commands. It cannot be rejoined; request again to reconnect."
+  },
+  "ended": {
+    "label": "Session ended",
+    "back": "Back to list",
+    "replay": "View replay"
+  },
+  "replay": {
+    "title": "Session replay",
+    "back": "Back to sessions",
+    "loading": "Loading the recording",
+    "play": "Play",
+    "pause": "Pause",
+    "again": "Play again",
+    "position": "Playback position",
+    "speed": "Speed",
+    "meta": {
+      "requester": "Requested by",
+      "approver": "Approved by",
+      "loginUser": "Login user",
+      "startedAt": "Started",
+      "length": "Duration",
+      "endedBy": "Ended"
+    }
+  }
+}

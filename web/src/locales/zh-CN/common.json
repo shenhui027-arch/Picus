@@ -40,6 +40,9 @@
       "kube": {
         "label": "Kubernetes"
       },
+      "terminal": {
+        "label": "远程终端"
+      },
       "topology": {
         "label": "拓扑"
       },

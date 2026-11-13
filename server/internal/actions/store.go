@@ -53,6 +53,8 @@ type Request struct {
 	// What the signed-in user may do with it; false outside an HTTP response.
 	CanDecide bool `json:"can_decide"`
 	CanCancel bool `json:"can_cancel"`
+	// CanOpen: an approved terminal request the user asked for and may still open.
+	CanOpen bool `json:"can_open"`
 }
 
 // Request statuses.

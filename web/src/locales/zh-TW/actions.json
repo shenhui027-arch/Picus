@@ -68,6 +68,13 @@
         "impact": "只讀取系統資訊和程序列表（不採集命令列引數），不改動任何東西",
         "undo": "無需撤銷"
       }
+    },
+    "terminal": {
+      "open": {
+        "name": "遠端終端",
+        "impact": "登入後可執行任意命令，全程錄製",
+        "undo": "已執行的命令無法撤銷；會話與錄製可在「遠端終端」頁檢視"
+      }
     }
   },
   "params": {
@@ -89,7 +96,10 @@
       "short": "{{value}} 天前"
     },
     "invalid": "這個值不合法",
-    "allowed": "這台機器允許："
+    "allowed": "這台機器允許：",
+    "minutes": {
+      "short": "{{value}} 分鐘"
+    }
   },
   "propose": {
     "open": "發起動作",
@@ -157,7 +167,16 @@
     "sent": "已發給裝置",
     "unknownResult": "結果未知",
     "cancelledRun": "工作流執行已取消，隨之撤回",
-    "cancelledDeleted": "工作流已刪除，隨之撤回"
+    "cancelledDeleted": "工作流已刪除，隨之撤回",
+    "terminal": {
+      "queued": "等待申請人開啟",
+      "running": "會話進行中",
+      "notOpened": "沒有開啟",
+      "ran": "會話已結束",
+      "skipped": "未開啟",
+      "afterApproval": "批准後由申請人開啟",
+      "ended": "已結束"
+    }
   },
   "failure": {
     "device_offline": "裝置離線，請求沒有發出，什麼都沒有執行。",
@@ -174,7 +193,8 @@
     "title": "執行輸出",
     "truncated": "已截斷",
     "truncatedMark": "… 輸出過長，後面的部分沒有保留",
-    "hidden": "只讀帳號不能檢視執行輸出"
+    "hidden": "只讀帳號不能檢視執行輸出",
+    "terminalTitle": "會話"
   },
   "approve": {
     "title": "批准並執行「{{name}}」？",
@@ -210,6 +230,13 @@
       "expired": "已過期",
       "cancelled": "已撤回",
       "unknown": "結果未知"
+    },
+    "openTerminal": "開啟終端",
+    "afterTerminal": {
+      "approved": "已批准，等待申請人開啟",
+      "running": "會話進行中",
+      "succeeded": "會話已結束",
+      "failed": "沒能開啟"
     }
   },
   "drawer": {
@@ -237,7 +264,12 @@
     "fromWorkflowRunPlain": "來自工作流執行 #{{id}}",
     "workflowVersion": "定義 v{{version}}",
     "workflowAuthor": "定義作者 {{name}}",
-    "workflowReason": "理由文字由工作流的定義生成，不是某個人當場寫的"
+    "workflowReason": "理由文字由工作流的定義生成，不是某個人當場寫的",
+    "terminalTitle": "遠端終端 · {{minutes}} 分鐘",
+    "duration": "時長",
+    "minutes": "{{count}} 分鐘",
+    "openBy": "須在此時之前開啟終端，否則作廢：",
+    "openLeft": "還剩 {{time}}"
   },
   "errors": {
     "unknown_action": "沒有這個動作",
@@ -278,6 +310,15 @@
     "private_tmp": "Edge 執行在獨立的臨時目錄裡，看不到真正的 /tmp，沒有執行",
     "unsupported_platform": "這台機器的系統不支援這個動作",
     "busy": "這台機器上正有別的動作在執行",
-    "invalid_request": "Edge 認為請求不完整"
+    "invalid_request": "Edge 認為請求不完整",
+    "terminal_disabled": "這台機器沒有開放終端",
+    "too_many_sessions": "這台機器上的終端會話已達上限",
+    "spawn_failed": "shell 沒能啟動"
+  },
+  "statusTerminal": {
+    "approved": "待開啟",
+    "running": "會話進行中",
+    "succeeded": "已結束",
+    "failed": "沒能開啟"
   }
 }

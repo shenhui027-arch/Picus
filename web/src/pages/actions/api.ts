@@ -73,6 +73,8 @@ export interface ActionRequest {
   error_text: string;
   can_decide: boolean;
   can_cancel: boolean;
+  /** A terminal request that is approved and not yet opened: the requester may connect now. */
+  can_open: boolean;
 }
 
 export interface ApprovalList {

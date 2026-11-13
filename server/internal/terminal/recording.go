@@ -1,0 +1,131 @@
+package terminal
+
+// The recording of a session is a run of lines, one event each, stored in terminal_recording_chunks
+// in the order they happened:
+//
+//	[<ms>,"o","<base64 of what the terminal printed>"]
+//	[<ms>,"r","<cols>x<rows>"]
+//
+// ms is the offset from the start of the session. "o" is output exactly as it was shown, "r" a
+// window size (the first line is the opening size). Keystrokes are never recorded: what a person
+// types can be a password the terminal does not echo. What the terminal prints can be sensitive too,
+// so the recording is only read through the module (see Module.recording), which checks who asks
+// and audits the read.
+//
+// A replay is served as application/x-ndjson: one header line
+//
+//	{"version":1,"cols":80,"rows":24,"started_at":"...","duration_ms":1234}
+//
+// and then the stored lines as they are.
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+)
+
+const (
+	flushBytes = 64 << 10 // a chunk is stored once this much is waiting
+	// writeRecordTimeout bounds one store of a chunk.
+	writeRecordTimeout = 10 * time.Second
+)
+
+// recorder collects a session's events and stores them in chunks. It is used by one goroutine.
+type recorder struct {
+	db        querier
+	sessionID int64
+	start     time.Time
+	max       int64 // most raw output bytes a recording may hold
+
+	buf   []byte
+	seq   int
+	bytes int64 // raw output bytes so far, not the encoded size
+}
+
+func newRecorder(db querier, sessionID int64, max int64, cols, rows int) *recorder {
+	r := &recorder{db: db, sessionID: sessionID, start: time.Now(), max: max}
+	r.resize(cols, rows)
+	return r
+}
+
+func (r *recorder) offset() int64 { return time.Since(r.start).Milliseconds() }
+
+func (r *recorder) resize(cols, rows int) {
+	r.buf = append(r.buf, '[')
+	r.buf = strconv.AppendInt(r.buf, r.offset(), 10)
+	r.buf = append(r.buf, `,"r","`...)
+	r.buf = strconv.AppendInt(r.buf, int64(cols), 10)
+	r.buf = append(r.buf, 'x')
+	r.buf = strconv.AppendInt(r.buf, int64(rows), 10)
+	r.buf = append(r.buf, '"', ']', '\n')
+}
+
+// output adds what the terminal printed; false when it would take the recording past its limit, in
+// which case nothing is added.
+func (r *recorder) output(p []byte) bool {
+	if r.bytes+int64(len(p)) > r.max {
+		return false
+	}
+	r.bytes += int64(len(p))
+	r.buf = append(r.buf, '[')
+	r.buf = strconv.AppendInt(r.buf, r.offset(), 10)
+	r.buf = append(r.buf, `,"o","`...)
+	r.buf = base64.StdEncoding.AppendEncode(r.buf, p)
+	r.buf = append(r.buf, '"', ']', '\n')
+	return true
+}
+
+func (r *recorder) full() bool { return len(r.buf) >= flushBytes }
+
+// flush stores what is waiting. On failure the buffer is kept; the caller ends the session.
+func (r *recorder) flush(ctx context.Context) error {
+	if len(r.buf) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), writeRecordTimeout)
+	defer cancel()
+	if err := appendChunk(ctx, r.db, r.sessionID, r.seq, r.buf, r.bytes); err != nil {
+		return err
+	}
+	r.seq++
+	r.buf = r.buf[:0]
+	return nil
+}
+
+// writeRecording writes the replay of an ended session: its header, then every stored chunk. flush
+// is called after each chunk so a long recording reaches the client as it is read.
+func writeRecording(ctx context.Context, db querier, w io.Writer, flush func(), s Session) error {
+	duration := int64(0)
+	if s.EndedAt != nil {
+		duration = s.EndedAt.Sub(s.StartedAt).Milliseconds()
+	}
+	header, err := json.Marshal(map[string]any{
+		"version": 1, "cols": s.Cols, "rows": s.Rows, "started_at": s.StartedAt.Format(time.RFC3339), "duration_ms": duration,
+	})
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(append(header, '\n')); err != nil {
+		return err
+	}
+	rows, err := db.Query(ctx, `SELECT data FROM terminal_recording_chunks WHERE session_id = $1 ORDER BY seq`, s.ID)
+	if err != nil {
+		return fmt.Errorf("read recording: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return fmt.Errorf("read recording: %w", err)
+		}
+		if _, err := w.Write(data); err != nil {
+			return err
+		}
+		flush()
+	}
+	return rows.Err()
+}
