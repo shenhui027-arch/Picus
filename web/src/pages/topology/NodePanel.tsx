@@ -3,7 +3,8 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
+import { usePageSubject } from '../../lib/assistantDock';
+import { AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
@@ -113,6 +114,8 @@ function DeleteNode({ id, name, onDeleted }: { id: number; name: string; onDelet
 function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
+  usePageSubject(subject);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
@@ -131,7 +134,10 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
           {node.manual && <Badge>{t('panel.manual')}</Badge>}
         </span>
-        <h2 className="break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+        <div className="flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+          <AskAssistant subject={subject} />
+        </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
       </div>
 

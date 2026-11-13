@@ -2,11 +2,12 @@ import { ArrowLeft } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import { Badge, Drawer, IconButton, Swap, Table, TBody, Td, Th, THead, Tr, useKept } from '../../ui';
+import { AskAssistant, Badge, Drawer, IconButton, Swap, Table, TBody, Td, Th, THead, Tr, useKept } from '../../ui';
 import { formatBytes } from '../devices/format';
 import { useTimezone } from '../incidents/time';
-import { useIngressByName, useNode, useServiceByName, useWorkload } from './api';
+import { useClusters, useIngressByName, useNode, useServiceByName, useWorkload } from './api';
 import { portText } from './NetworkTab';
 import {
   Age, Conditions, DetailSkeleton, EventList, Facts, Images, Labels, NodeStatus, PodRows, Ratio, Restarts, Section, SwapIn, ViewError, WorkloadStatus,
@@ -30,6 +31,13 @@ export function KubeDrawer({ cluster }: { cluster: number }) {
   const drawer = useDrawer();
   const subject = useKept(drawer.subject);
   const token = subject ? `${subject.type}:${subjectValue(subject)}` : '';
+  const clusterName = useClusters().data?.items?.find(item => item.id === cluster)?.name ?? String(cluster);
+  // Workloads and pods are what the assistant can look into; the other kinds declare nothing.
+  const open = drawer.subject;
+  const dockSubject: PageSubject | null = open && (open.type === 'workload' || open.type === 'pod')
+    ? { kind: 'kube_workload', id: `${clusterName}/${open.namespace}/${open.type === 'pod' ? 'Pod' : open.kind}/${open.name}`, name: open.name }
+    : null;
+  usePageSubject(dockSubject);
   return (
     <Drawer
       open={!!drawer.subject}
@@ -42,10 +50,15 @@ export function KubeDrawer({ cluster }: { cluster: number }) {
           {subject.type !== 'node' && <span>{t('drawer.inNamespace', { namespace: subject.namespace })}</span>}
         </Swap>
       )}
-      actions={drawer.canGoBack && (
-        <IconButton label={t('drawer.back')} onClick={drawer.back} className="size-8">
-          <ArrowLeft size={16} aria-hidden />
-        </IconButton>
+      actions={(
+        <>
+          {dockSubject && <AskAssistant subject={dockSubject} />}
+          {drawer.canGoBack && (
+            <IconButton label={t('drawer.back')} onClick={drawer.back} className="size-8">
+              <ArrowLeft size={16} aria-hidden />
+            </IconButton>
+          )}
+        </>
       )}
     >
       {subject && (

@@ -245,3 +245,8 @@ export function GrafanaLink({ source, query, range, compact = false, size = 'md'
   );
   return compact ? <Tooltip content={text}>{link}</Tooltip> : link;
 }
+
+/** A time range in Unix seconds as the ISO window the assistant takes. */
+export function rangeToIso(range: TimeRange): { from: string; to: string } {
+  return { from: new Date(range.start * 1000).toISOString(), to: new Date(range.end * 1000).toISOString() };
+}

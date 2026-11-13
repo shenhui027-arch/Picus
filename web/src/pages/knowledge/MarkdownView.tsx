@@ -72,8 +72,8 @@ const components: Components = {
       <table {...props} className="w-full border-collapse text-[13px] leading-5" />
     </div>
   ),
-  th: ({ node, ...props }) => <th {...props} className="border border-line px-2.5 py-1.5 text-left font-medium text-dim" />,
-  td: ({ node, ...props }) => <td {...props} className="border border-line px-2.5 py-1.5 align-top" />,
+  th: ({ node, ...props }) => <th {...props} className="border border-line px-2.5 py-1.5 whitespace-nowrap text-left font-medium text-dim" />,
+  td: ({ node, ...props }) => <td {...props} className="border border-line min-w-[4.5em] px-2.5 py-1.5 align-top" />,
   blockquote: ({ node, ...props }) => <blockquote {...props} className="m-0 flex flex-col gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn" />,
   a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener" className="text-accent-fg hover:underline" />,
   img: ({ src, alt }) =>

@@ -6,8 +6,8 @@ import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
-import { formatDuration, formatPercent, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
+import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 
 const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
@@ -224,16 +224,17 @@ export function ServicesPage() {
                   <Th className="text-left">{t('services.table.trend')}</Th>
                   <Th className="text-left">{t('services.table.instances')}</Th>
                   <Th className="text-left">{t('services.table.dependencies')}</Th>
+                  <Th className="w-9" />
                 </Tr>
               </THead>
               <TBody>
                 {visible.length === 0 && (
                   <Tr>
-                    <Td colSpan={8} className="py-6 text-center text-muted">{t('services.noMatch')}</Td>
+                    <Td colSpan={9} className="py-6 text-center text-muted">{t('services.noMatch')}</Td>
                   </Tr>
                 )}
                 {visible.map(service => (
-                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="align-top">
+                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="group align-top">
                     <Td>
                       <div className="flex items-center gap-1.5">
                         {(service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
@@ -270,6 +271,9 @@ export function ServicesPage() {
                       )}
                     </Td>
                     <Td className="text-muted"><Dependencies service={service} /></Td>
+                    <Td className="opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                      <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
+                    </Td>
                   </Tr>
                 ))}
               </TBody>

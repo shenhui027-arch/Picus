@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { usePageSubject } from '../../lib/assistantDock';
 import { Button, EmptyState, InfoTip, PageHeader } from '../../ui';
-import { errorMessage, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { errorMessage, FilterSelect, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
@@ -81,6 +82,8 @@ export function MetricsPage() {
   const { range, seconds, setSeconds, refresh } = useTimeRange();
   const [refreshSeconds, setRefreshSeconds] = useState(60);
   const [host, setHost] = useState('');
+  // The panels are fixed; what the reader chose is the host, so that selector is the query.
+  usePageSubject(host ? { kind: 'metric_query', id: `{host_name=${JSON.stringify(host)}}`, name: host, range: rangeToIso(range) } : null);
 
   useAutoRefresh(refresh, refreshSeconds);
 

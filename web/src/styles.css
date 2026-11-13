@@ -50,6 +50,8 @@
   /* Motion curves; with the three durations below they are the only timings the console uses. */
   --ease-smooth: cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.2, 1.7, 0.4, 1);
+  /* From this width the assistant drawer docks as a column beside the page instead of floating over it. */
+  --breakpoint-dock: 1600px;
   --font-mono: 'Cascadia Mono', 'SF Mono', Consolas, 'Liberation Mono', Menlo, ui-monospace, monospace;
 }
 
@@ -420,6 +422,21 @@ body {
 .chat-fold[data-open='true'] { grid-template-rows: 1fr; }
 .chat-fold > * { min-height: 0; overflow: hidden; opacity: 0; transition: opacity var(--motion-fast) ease; }
 .chat-fold[data-open='true'] > * { opacity: 1; transition-duration: var(--motion-base); }
+
+/* The assistant drawer (web/src/app/AssistantDrawer.tsx): floating, it slides in from the right edge
+   over the page; docked (--breakpoint-dock and up), its column is already laid out, so it only
+   settles in from a short way. Leaving is quicker than arriving; the column collapses on
+   `animationend` of the dock-out animation, which still fires when motion is reduced. */
+@keyframes dock-in { from { opacity: 0.5; transform: translateX(100%); } }
+@keyframes dock-out { to { opacity: 0.5; transform: translateX(100%); } }
+@keyframes dock-in-near { from { opacity: 0; transform: translateX(24px); } }
+@keyframes dock-out-near { to { opacity: 0; transform: translateX(24px); } }
+.assistant-dock[data-state='open'] { animation: dock-in var(--motion-slow) var(--ease-smooth) both; }
+.assistant-dock[data-state='closed'] { animation: dock-out var(--motion-base) ease-in both; }
+@media (width >= 1600px) {
+  .assistant-dock[data-state='open'] { animation-name: dock-in-near; }
+  .assistant-dock[data-state='closed'] { animation-name: dock-out-near; }
+}
 
 /* Terminal workspace (web/src/pages/terminal/workspace): a pane or tab arriving, and the files panel
    sliding in over the terminals (they re-fit once it has docked). The terminal's own colours are

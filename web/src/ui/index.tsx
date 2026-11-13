@@ -7,6 +7,7 @@ import { Badge, type Tone } from './Badge';
  * Parts that wrap a Radix primitive (behavior) live in their own files; styling is ours.
  */
 
+export { AskAssistant } from './AskAssistant';
 export { Badge, type Tone } from './Badge';
 export { Button } from './Button';
 export { ToggleChips, type ChipOption } from './Chips';

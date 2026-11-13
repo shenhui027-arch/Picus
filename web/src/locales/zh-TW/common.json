@@ -95,5 +95,9 @@
     "hoursMinutes": "{{hours}} 小時 {{minutes}} 分",
     "days": "{{days}} 天",
     "daysHours": "{{days}} 天 {{hours}} 小時"
+  },
+  "assistantDock": {
+    "entry": "問 Picus",
+    "label": "Picus 助手"
   }
 }

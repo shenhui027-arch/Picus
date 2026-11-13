@@ -19,5 +19,8 @@
   },
   "tags": {
     "remove": "移除 {{word}}"
+  },
+  "assistant": {
+    "ask": "問 Picus"
   }
 }

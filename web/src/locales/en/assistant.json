@@ -142,5 +142,24 @@
   },
   "notices": {
     "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply"
+  },
+  "drawer": {
+    "recent": "Recent conversations",
+    "noRecent": "No conversations yet",
+    "expand": "Open as a page",
+    "close": "Close"
+  },
+  "subject": {
+    "remove": "Don't include this",
+    "range": "{{from}} – {{to}}",
+    "kinds": {
+      "service": "Service",
+      "incident": "Incident",
+      "device": "Device",
+      "topology_node": "Topology node",
+      "kube_workload": "Workload",
+      "log_query": "Log query",
+      "metric_query": "Metric query"
+    }
   }
 }
