@@ -8,5 +8,6 @@
   },
   "dialog": { "close": "Close", "cancel": "Cancel" },
   "toast": { "close": "Dismiss", "label": "Notifications ({hotkey})" },
-  "select": { "placeholder": "Select…" }
+  "select": { "placeholder": "Select…" },
+  "tags": { "remove": "Remove {{word}}" }
 }

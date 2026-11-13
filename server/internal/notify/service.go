@@ -1,6 +1,6 @@
-// Package notify sends incident notifications to DingTalk, Feishu, WeCom and generic webhooks.
-// A notification is queued in the same transaction as the incident change that caused it and sent
-// by a background job, so it is neither lost nor sent for a change that rolled back.
+// Package notify sends incident and workflow notifications to DingTalk, Feishu, WeCom and generic
+// webhooks. A notification is queued in the caller's transaction and sent by a background job,
+// so it is neither lost nor sent for a change that rolled back.
 package notify
 
 import (
@@ -101,6 +101,63 @@ func (s *Service) enqueue(ctx context.Context, tx pgx.Tx, incidentID *int64, msg
 		}
 	}
 	return nil
+}
+
+// Outgoing is a workflow notification, with the actor and origin recorded in its audit detail.
+type Outgoing struct {
+	ChannelID   int64
+	Title, Text string
+	Actor       string
+	Origin      string
+}
+
+// SendTo records a workflow message and queues a send to one enabled channel in tx. A nonpositive
+// channel id or an unavailable target returns no ids. Title and Text are capped at 200 and 4000
+// runes respectively; the supplied actor and origin are used for the audit row.
+func (s *Service) SendTo(ctx context.Context, tx pgx.Tx, out Outgoing) ([]int64, error) {
+	if out.ChannelID <= 0 {
+		return []int64{}, nil
+	}
+	out.Title, out.Text = cutRunes(out.Title, 200), cutRunes(out.Text, 4000)
+	msg := Message{Event: "workflow", Title: out.Title, Text: out.Text, Color: "blue"}
+	snapshot, err := json.Marshal(msg)
+	if err != nil {
+		return nil, fmt.Errorf("encode workflow notification: %w", err)
+	}
+	rows, err := tx.Query(ctx, `INSERT INTO notify_deliveries (channel_id, event, title, message)
+		SELECT id, 'workflow', $2, $3 FROM notify_channels WHERE enabled AND id = $1
+		RETURNING id`, out.ChannelID, out.Title, snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("record workflow deliveries: %w", err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		return nil, fmt.Errorf("record workflow deliveries: %w", err)
+	}
+	if ids == nil {
+		ids = []int64{}
+	}
+	for _, id := range ids {
+		if err := s.queue.InsertTx(ctx, tx, sendArgs{DeliveryID: id}, &jobs.InsertOpts{MaxAttempts: maxAttempts}); err != nil {
+			return nil, fmt.Errorf("queue workflow delivery: %w", err)
+		}
+		if err := auth.AuditDetailIn(ctx, tx, out.Actor, "notify.delivery.queue", fmt.Sprintf("notify_delivery:%d", id),
+			map[string]any{"event": "workflow", "channel_id": out.ChannelID, "origin": out.Origin}); err != nil {
+			return nil, err
+		}
+	}
+	return ids, nil
+}
+
+func cutRunes(text string, limit int) string {
+	count := 0
+	for index := range text {
+		if count == limit {
+			return text[:index]
+		}
+		count++
+	}
+	return text
 }
 
 type sendArgs struct {

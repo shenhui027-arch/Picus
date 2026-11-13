@@ -61,6 +61,7 @@ type Limits struct {
 const (
 	KindChat          = "chat"
 	KindInvestigation = "investigation"
+	KindWorkflow      = "workflow"
 )
 
 // FinalTool makes a run end with a structured answer instead of free text: the model is told to

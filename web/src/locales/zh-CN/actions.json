@@ -44,7 +44,8 @@
     "incident": "事件",
     "ai": "AI 候选",
     "onBehalf": "代 {{name}}",
-    "assistant": "AI 助手"
+    "assistant": "AI 助手",
+    "workflow": "工作流"
   },
   "catalog": {
     "service": {
@@ -154,7 +155,9 @@
     "notSent": "没有发出",
     "deadlinePassed": "超过执行截止时间，未开始",
     "sent": "已发给设备",
-    "unknownResult": "结果未知"
+    "unknownResult": "结果未知",
+    "cancelledRun": "工作流运行已取消，随之撤回",
+    "cancelledDeleted": "工作流已删除，随之撤回"
   },
   "failure": {
     "device_offline": "设备离线，请求没有发出，什么都没有执行。",
@@ -229,7 +232,12 @@
     "fromConversation": "来自 AI 对话",
     "fromInvestigationOf": "来自事件 #{{id}} 的自动调查",
     "fromInvestigation": "来自自动调查",
-    "queuedHint": "同一台机器上的动作逐个执行，前一个结束后才会开始。"
+    "queuedHint": "同一台机器上的动作逐个执行，前一个结束后才会开始。",
+    "fromWorkflowRun": "工作流「{{name}}」的运行 #{{id}}",
+    "fromWorkflowRunPlain": "来自工作流运行 #{{id}}",
+    "workflowVersion": "定义 v{{version}}",
+    "workflowAuthor": "定义作者 {{name}}",
+    "workflowReason": "理由文字由工作流的定义生成，不是某个人当场写的"
   },
   "errors": {
     "unknown_action": "没有这个动作",

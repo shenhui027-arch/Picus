@@ -51,9 +51,10 @@ func (u User) Can(minRole string) bool {
 }
 
 type Service struct {
-	pool      *pgxpool.Pool
-	limiter   *loginLimiter
-	onDisable []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	pool           *pgxpool.Pool
+	limiter        *loginLimiter
+	onDisable      []func(ctx context.Context, tx pgx.Tx, actor, username string) error
+	onAdminRevoked []func(ctx context.Context, tx pgx.Tx, actor, username string) error
 }
 
 func NewService(pool *pgxpool.Pool) *Service {

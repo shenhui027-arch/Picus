@@ -5,7 +5,7 @@ export type Risk = 'low' | 'medium' | 'high';
 export type ParamKind = 'unit' | 'path' | 'int';
 /** `unknown`: the request reached the device but no answer came back, so it may or may not have run. */
 export type RequestStatus = 'pending' | 'approved' | 'running' | 'succeeded' | 'failed' | 'unknown' | 'rejected' | 'expired' | 'cancelled';
-export type Source = 'manual' | 'incident' | 'ai';
+export type Source = 'manual' | 'incident' | 'ai' | 'workflow';
 export type Scope = 'todo' | 'mine' | 'all';
 
 /** One thing an action does on the host: a program run without a shell (`exec`), or an operation the Edge implements itself (`builtin` with `args`). */
@@ -47,9 +47,11 @@ export interface ActionRequest {
   requested_by: string;
   /** Empty for the AI, whose name the console translates. */
   requested_by_name: string;
-  /** Where an AI request came from: a conversation or an automatic investigation; '' for a person. */
-  origin_kind: '' | 'conversation' | 'investigation';
+  /** Where an automatic request came from: a conversation or an automatic investigation (AI), or a workflow run (`origin_id` is the run); '' for a person. */
+  origin_kind: '' | 'conversation' | 'investigation' | 'workflow';
   origin_id: number | null;
+  /** For a workflow's request: who wrote the definition that filed it (a username; may be empty). */
+  origin_author?: string;
   status: RequestStatus;
   decided_by: string;
   decided_by_name: string;

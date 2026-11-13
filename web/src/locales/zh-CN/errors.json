@@ -26,6 +26,23 @@
   "network": {
     "unreachable": "连不上服务器，请检查网络后重试"
   },
+  "workflows": {
+    "not_found": "这个工作流不存在或已被删除",
+    "run_not_found": "这次运行不存在",
+    "version_not_found": "这个版本不存在",
+    "name_required": "请填写工作流名称",
+    "name_too_long": "名称太长，最多 80 个字符",
+    "invalid": "工作流定义有问题，请按标出的位置修改",
+    "enabled_needs_admin": "这个工作流已启用，只有管理员可以保存修改",
+    "manual_trigger": "手动触发的工作流不需要启用",
+    "concurrency_limit": "同时运行的数量已达上限，请等前面的运行结束",
+    "input_required": "请填写输入参数 {{name}}",
+    "incident_not_found": "没有这个编号的事件",
+    "version_conflict": "这个工作流刚保存了新版本，请确认最新的定义后再启用",
+    "confirm_enabled_required": "这个工作流已启用，保存新定义前需要确认是否继续启用",
+    "run_not_cancellable": "这次运行已经结束，不能取消",
+    "input_too_long": "输入参数 {{name}} 太长，最多 4096 字节"
+  },
   "kube": {
     "not_found": "没有这个集群",
     "invalid_id": "集群编号不对",

@@ -1,0 +1,297 @@
+import { applyNodeChanges, ReactFlowProvider, type NodeChange } from '@xyflow/react';
+import { ArrowLeft, ArrowUpRight, CircleStop, History, Pencil, Sparkles, X } from 'lucide-react';
+import { Fragment, useCallback, useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link, useNavigate, useParams } from 'react-router';
+import { ApiError } from '../../lib/api';
+import { formatClock } from '../../lib/format';
+import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Swap, toast, Tooltip, useKept } from '../../ui';
+import { useCanOperate } from '../actions/parts';
+import { cx } from '../../ui/cx';
+import { useTimezone } from '../incidents/time';
+import { CopyButton } from '../mcp/parts';
+import { runActive, useCancelRun, useCatalog, useRun, useVersion, type Definition, type Run, type RunStep } from './api';
+import { Canvas } from './Canvas';
+import { toFlow, TRIGGER, type WfEdge, type WfNode } from './model';
+import { RunStatusBadge, StepStatusBadge, TypeMark, typeText, useElapsed, useReason } from './parts';
+import { RunsDrawer, TriggerTag } from './runs';
+
+/** A JSON value, indented and quietly colored: keys, strings, numbers, and true / false / null. */
+function JsonText({ value }: { value: unknown }) {
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? 'null';
+  if (typeof value === 'string') return <>{text}</>;
+  const parts: ReactNode[] = [];
+  const token = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  let last = 0;
+  for (const match of text.matchAll(token)) {
+    const at = match.index ?? 0;
+    if (at > last) parts.push(text.slice(last, at));
+    const [whole, string, colon, literal, number] = match;
+    const className = string ? (colon ? 'text-accent-text' : 'text-ok') : literal ? 'text-warn' : number ? 'text-info' : '';
+    parts.push(<span key={at} className={className}>{string ?? whole}</span>);
+    if (colon) parts.push(colon);
+    last = at + whole.length;
+  }
+  parts.push(text.slice(last));
+  return <>{parts}</>;
+}
+
+function JsonBlock({ title, value, aside }: { title: string; value: unknown; aside?: ReactNode }) {
+  const { t } = useTranslation('workflows');
+  const empty = value === null || value === undefined;
+  const text = typeof value === 'string' ? value : JSON.stringify(value, null, 2) ?? '';
+  return (
+    <section className="flex flex-col gap-1.5">
+      <div className="flex items-center gap-2">
+        <h3 className="m-0 flex-1 text-xs font-semibold text-muted">{title}</h3>
+        {aside}
+        {!empty && <CopyButton text={text} label={t('detail.copy', { what: title })} showText={false} />}
+      </div>
+      {empty ? (
+        <p className="m-0 rounded-lg border border-dashed border-line px-3 py-2 text-xs text-dim">—</p>
+      ) : (
+        <pre className="m-0 max-h-[340px] overflow-auto overscroll-contain whitespace-pre-wrap break-words rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">
+          <JsonText value={value} />
+        </pre>
+      )}
+    </section>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <>
+      <dt className="text-dim">{label}</dt>
+      <dd className="m-0 min-w-0 truncate tabular-nums text-fg">{children}</dd>
+    </>
+  );
+}
+
+/** One step of the run: its state, why, what went in and what came out. */
+function StepDetail({ node, step, run, onClose }: { node: WfNode; step: RunStep | undefined; run: Run; onClose: () => void }) {
+  const { t } = useTranslation('workflows');
+  const timezone = useTimezone();
+  const reason = useReason();
+  const elapsed = useElapsed();
+  const isTrigger = node.type === 'trigger';
+  const type = isTrigger ? 'trigger' : node.data.step.type;
+  const name = isTrigger ? t(`trigger.type.${node.data.trigger.type}`) : step?.name || node.data.step.name;
+  const status = isTrigger ? null : step?.status ?? 'pending';
+  const output = step?.output as Record<string, unknown> | null | undefined;
+  const requestID = type === 'propose' && output && typeof output.request_id === 'number' ? output.request_id : null;
+  const clock = (at: string | null | undefined) => (at ? formatClock(at, timezone, true) : '—');
+  return (
+    <div key={node.id} className="ui-swap flex h-full flex-col">
+      <header className="flex shrink-0 items-start gap-2.5 border-b border-panel-2 px-4 py-3">
+        <TypeMark type={type} trigger={isTrigger ? node.data.trigger.type : undefined} />
+        <div className="min-w-0 flex-1">
+          <p className={cx('m-0 text-xs font-semibold leading-4', typeText[type])}>{isTrigger ? t('trigger.title') : t(`type.${type}`)}</p>
+          <p className="m-0 truncate text-sm font-semibold leading-6">{name}</p>
+        </div>
+        {status && <Swap token={status}><StepStatusBadge status={status} /></Swap>}
+        <IconButton label={t('editor.closePanel')} onClick={onClose}><X size={15} aria-hidden /></IconButton>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain px-4 py-4">
+        {isTrigger ? (
+          <>
+            <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+              <Fact label={t('detail.kind')}><TriggerTag run={run} /></Fact>
+              {run.trigger?.event && <Fact label={t('detail.event')}>{t(`trigger.event.${run.trigger.event}`, { defaultValue: run.trigger.event })}</Fact>}
+              <Fact label={t('detail.created')}>{clock(run.created_at)}</Fact>
+            </dl>
+            {run.trigger?.incident && typeof run.trigger.incident.id === 'number' && (
+              <Link to={`/incidents/${run.trigger.incident.id}`} className="motion-fast inline-flex items-center gap-1 self-start text-[13px] text-accent-fg transition-colors hover:text-accent-text">
+                {t('detail.incident', { id: run.trigger.incident.id })}<ArrowUpRight size={13} aria-hidden />
+              </Link>
+            )}
+            <JsonBlock title={t('detail.payload')} value={run.trigger} />
+          </>
+        ) : (
+          <>
+            <dl className="m-0 grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+              <Fact label={t('detail.started')}>{clock(step?.started_at)}</Fact>
+              <Fact label={t('detail.finished')}>{clock(step?.finished_at)}</Fact>
+              <Fact label={t('detail.duration')}>{elapsed(step?.started_at ?? null, step?.finished_at ?? null)}</Fact>
+            </dl>
+            {step?.reason_code && (
+              <p className={cx(
+                'ui-reveal m-0 rounded-lg border px-3 py-2 text-[13px] leading-5',
+                step.status === 'failed' && step.reason_code !== 'cancelled' ? 'border-bad-line bg-bad-soft text-bad-text' : step.reason_code === 'cancelled' || step.status === 'skipped' ? 'border-line bg-panel-2 text-muted' : 'border-warn/40 bg-warn-soft text-warn',
+              )}>
+                {reason(step.reason_code, step.reason_params)}
+              </p>
+            )}
+            {requestID !== null && (
+              <Link
+                to={`/approvals?scope=all&id=${requestID}`}
+                className="motion-fast inline-flex items-center gap-1.5 self-start rounded-lg border border-line-strong px-2.5 py-1 text-[13px] text-accent-fg transition-colors hover:bg-panel-2 hover:text-accent-text"
+              >
+                {t('detail.approval', { id: requestID })}<ArrowUpRight size={13} aria-hidden />
+              </Link>
+            )}
+            <JsonBlock title={t('detail.input')} value={step?.input} />
+            <JsonBlock
+              title={t('detail.output')} value={type === 'ai' && output && typeof output.text === 'string' ? output.text : step?.output}
+              aside={
+                <>
+                  {type === 'ai' && step?.output != null && <Badge tone="accent"><span className="inline-flex items-center gap-1"><Sparkles size={11} aria-hidden />{t('ai.candidate')}</span></Badge>}
+                  {step?.output_truncated && <Badge tone="warn">{t('detail.truncated')}</Badge>}
+                </>
+              }
+            />
+            {type === 'ai' && output && typeof output.text === 'string' && <JsonBlock title={t('detail.raw')} value={output} />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Which edges the run went along: from a step that succeeded (or the trigger) to one that started, on the branch the condition took. */
+function walkedEdges(edges: WfEdge[], steps: Map<string, RunStep>): Set<string> {
+  const walked = new Set<string>();
+  for (const edge of edges) {
+    const from = steps.get(edge.source);
+    const to = steps.get(edge.target);
+    const fromOk = edge.source === TRIGGER || from?.status === 'succeeded';
+    const reached = !!to && to.status !== 'pending' && to.status !== 'skipped';
+    const branch = edge.data?.branch;
+    const onBranch = !branch || String((from?.output as { result?: unknown } | null)?.result) === branch;
+    if (fromOk && reached && onBranch) walked.add(edge.id);
+  }
+  return walked;
+}
+
+function RunCanvas({ run, definition, notice }: { run: Run; definition: Definition; notice?: ReactNode }) {
+  const catalog = useCatalog();
+  const steps = useMemo(() => new Map((run.steps ?? []).map(step => [step.step_id, step])), [run.steps]);
+  // The graph is the run's version and does not change while the run is polled; only the states do.
+  const [graph] = useState(() => {
+    const flow = toFlow(definition);
+    const first = (run.steps ?? []).find(step => step.status === 'failed' || step.status === 'waiting_approval');
+    return { nodes: flow.nodes.map(node => (node.id === first?.step_id ? { ...node, selected: true } : node)), edges: flow.edges };
+  });
+  const [nodes, setNodes] = useState<WfNode[]>(graph.nodes);
+  const onNodesChange = useCallback((changes: NodeChange<WfNode>[]) => setNodes(current => applyNodeChanges(changes, current)), []);
+  const walked = useMemo(() => walkedEdges(graph.edges, steps), [graph.edges, steps]);
+  const selected = nodes.filter(node => node.selected);
+  const open = selected.length === 1 ? selected[0] : null;
+  const kept = useKept(open);
+  const close = () => {
+    const id = open?.id;
+    setNodes(current => current.map(node => (node.selected ? { ...node, selected: false } : node)));
+    // Focus goes back to the card the detail was about.
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true }));
+  };
+  return (
+    <div className="relative min-h-0 flex-1 overflow-hidden">
+      <Canvas mode="run" nodes={nodes} edges={graph.edges} catalog={catalog.data} runSteps={steps} walked={walked} onNodesChange={onNodesChange} focusId={open?.id} panelOpen={!!open}>
+        {notice}
+      </Canvas>
+      <aside
+        data-open={!!open} inert={!open}
+        className="wf-panel absolute bottom-3 right-3 top-3 z-20 flex w-[min(380px,calc(100%-24px))] flex-col overflow-hidden rounded-xl border border-line-strong bg-panel shadow-2xl shadow-black/50"
+        onKeyDown={event => { if (event.key === 'Escape') close(); }}
+      >
+        {kept && <StepDetail node={kept} step={steps.get(kept.id)} run={run} onClose={close} />}
+      </aside>
+    </div>
+  );
+}
+
+/** `/workflows/:id/runs/:run`: one run on the canvas of the version it ran, each step's state laid over it. */
+export function RunPage() {
+  const { t } = useTranslation('workflows');
+  const navigate = useNavigate();
+  const params = useParams();
+  const workflowID = Number(params.id);
+  const runID = Number(params.runId);
+  const run = useRun(workflowID, runID);
+  const version = useVersion(workflowID, run.data && !run.data.definition ? run.data.version : null);
+  const reason = useReason();
+  const elapsed = useElapsed();
+  const timezone = useTimezone();
+  const [runsOpen, setRunsOpen] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const cancel = useCancelRun(workflowID);
+  const canOperate = useCanOperate();
+  const data = run.data;
+  const definition = data?.definition ?? version.data?.definition;
+
+  if (run.isPending) {
+    return <div className="grid h-full place-items-center"><Spinner size={18} /></div>;
+  }
+  if (run.isError) {
+    const missing = run.error instanceof ApiError && run.error.status === 404;
+    return (
+      <div className="px-7 py-5">
+        <EmptyState
+          tone={missing ? 'neutral' : 'bad'} title={missing ? t('run.notFound') : t('run.loadFailed')}
+          action={missing ? <Button size="sm" onClick={() => navigate(`/workflows/${workflowID}`)}>{t('editor.back')}</Button> : <Button size="sm" onClick={() => void run.refetch()}>{t('retry')}</Button>}
+        >
+          {missing ? undefined : run.error.message}
+        </EmptyState>
+      </div>
+    );
+  }
+  const r = data!;
+  const tone = r.status === 'failed' ? 'border-bad-line bg-bad-soft text-bad-text' : r.status === 'interrupted' || r.status === 'skipped' ? 'border-warn/40 bg-warn-soft text-warn' : 'border-line bg-panel-2 text-muted';
+  return (
+    <div className="flex h-full min-h-[560px] flex-col">
+      <header className="flex shrink-0 flex-wrap items-center gap-x-2.5 gap-y-2 border-b border-panel-2 px-5 py-2.5">
+        <IconButton label={t('run.back')} onClick={() => navigate(`/workflows/${workflowID}`)} className="size-8"><ArrowLeft size={16} aria-hidden /></IconButton>
+        <h1 className="m-0 truncate text-base font-semibold">{r.workflow_name}</h1>
+        <span className="text-[13px] tabular-nums text-dim">{t('run.number', { id: r.id })}</span>
+        <Swap token={r.status}><RunStatusBadge status={r.status} /></Swap>
+        <Tooltip content={t('run.openVersion')}><Link to={`/workflows/${workflowID}?version=${r.version}`} className="motion-fast rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-muted transition-colors hover:bg-line-strong hover:text-fg">v{r.version}</Link></Tooltip>
+        <span className="ml-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+          <TriggerTag run={r} />
+          <span className="tabular-nums">{formatClock(r.created_at, timezone, true)}</span>
+          {r.started_at && (
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
+              {runActive(r.status) && <Spinner size={12} />}
+              {elapsed(r.started_at, r.finished_at)}
+            </span>
+          )}
+        </span>
+        <span className="ml-auto flex items-center gap-2">
+          {canOperate && runActive(r.status) && (
+            <Button variant="danger" disabled={cancel.isPending} onClick={() => setCancelling(true)}>{cancel.isPending ? <Spinner /> : <CircleStop size={14} aria-hidden />}{t('run.cancel')}</Button>
+          )}
+          <Button onClick={() => setRunsOpen(true)}><History size={14} aria-hidden />{t('editor.runs')}</Button>
+          <Button onClick={() => navigate(`/workflows/${workflowID}`)}><Pencil size={14} aria-hidden />{t('run.edit')}</Button>
+        </span>
+      </header>
+      {definition ? (
+        <ReactFlowProvider>
+          <Fragment key={`${r.id}-${r.version}`}>
+            <RunCanvas
+              run={r} definition={definition}
+              // A cancelled run's reason would only repeat its status.
+              notice={r.reason_code && r.reason_code !== 'cancelled' ? (
+                // Floats over the canvas, so the graph does not jump when a run ends with a reason.
+                <p role={r.status === 'failed' ? 'alert' : 'status'} className={cx('ui-reveal absolute left-4 top-3 z-10 m-0 max-w-[min(560px,calc(100%-2rem))] rounded-lg border px-3 py-1.5 text-[13px] shadow-lg shadow-black/30', tone)}>
+                  {reason(r.reason_code, r.reason_params)}
+                </p>
+              ) : undefined}
+            />
+          </Fragment>
+        </ReactFlowProvider>
+      ) : version.isError ? (
+        <EmptyState tone="bad" title={t('run.versionFailed')} action={<Button size="sm" onClick={() => void version.refetch()}>{t('retry')}</Button>}>{version.error.message}</EmptyState>
+      ) : (
+        <div className="grid flex-1 place-items-center"><Spinner size={18} /></div>
+      )}
+      <RunsDrawer workflowID={workflowID} open={runsOpen} currentRun={r.id} onClose={() => setRunsOpen(false)} />
+      <ConfirmDialog
+        open={cancelling} onOpenChange={setCancelling} title={t('run.cancelTitle', { id: r.id })} confirm={t('run.cancelConfirm')} pending={cancel.isPending}
+        onConfirm={() => cancel.mutate(r.id, {
+          onSuccess: () => { setCancelling(false); toast({ title: t('run.cancelled', { id: r.id }), tone: 'ok' }); },
+          onError: error => { setCancelling(false); toast({ title: t('run.cancelFailed'), description: error.message, tone: 'bad' }); void run.refetch(); },
+        })}
+      >
+        {t('run.cancelText')}
+      </ConfirmDialog>
+    </div>
+  );
+}

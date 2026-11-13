@@ -27,16 +27,18 @@ type Request struct {
 	RequestedBy     string               `json:"requested_by"`
 	RequestedByName string               `json:"requested_by_name"`
 	// RequestedByID is the requester's user id when known; it only decides who counts as the requester.
-	RequestedByID *int64     `json:"-"`
-	OriginKind    string     `json:"origin_kind"` // "", "conversation" or "investigation"
-	OriginID      *int64     `json:"origin_id"`
-	Status        string     `json:"status"`
-	DecidedBy     string     `json:"decided_by"`
-	DecidedByName string     `json:"decided_by_name"`
-	DecidedAt     *time.Time `json:"decided_at"`
-	DecisionNote  string     `json:"decision_note"`
-	CreatedAt     time.Time  `json:"created_at"`
-	ExpiresAt     time.Time  `json:"expires_at"`
+	RequestedByID  *int64     `json:"-"`
+	OriginKind     string     `json:"origin_kind"` // "", "conversation", "investigation" or "workflow"
+	OriginID       *int64     `json:"origin_id"`
+	OriginAuthor   string     `json:"origin_author"`
+	OriginAuthorID *int64     `json:"-"`
+	Status         string     `json:"status"`
+	DecidedBy      string     `json:"decided_by"`
+	DecidedByName  string     `json:"decided_by_name"`
+	DecidedAt      *time.Time `json:"decided_at"`
+	DecisionNote   string     `json:"decision_note"`
+	CreatedAt      time.Time  `json:"created_at"`
+	ExpiresAt      time.Time  `json:"expires_at"`
 	// ExecuteBy is set on approval: the run must start before it.
 	ExecuteBy       *time.Time `json:"execute_by"`
 	StartedAt       *time.Time `json:"started_at"`
@@ -78,7 +80,7 @@ type querier interface {
 
 // columns lists a request's columns; %s is the output column, or an empty string in lists.
 const columns = `id, action, params, steps, risk, device_id, device_name, reason, source, incident_id,
-	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, status, decided_by, decided_by_name,
+	requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, decided_by, decided_by_name,
 	decided_at, decision_note, created_at, expires_at, execute_by, started_at, finished_at, exit_code, %s,
 	output_truncated, error_code, error_text`
 
@@ -92,7 +94,7 @@ func selectColumns(withOutput bool) string {
 func scanRequest(row pgx.Row) (Request, error) {
 	var r Request
 	err := row.Scan(&r.ID, &r.Action, &r.Params, &r.Steps, &r.Risk, &r.DeviceID, &r.DeviceName, &r.Reason, &r.Source,
-		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.Status,
+		&r.IncidentID, &r.RequestedBy, &r.RequestedByName, &r.RequestedByID, &r.OriginKind, &r.OriginID, &r.OriginAuthor, &r.OriginAuthorID, &r.Status,
 		&r.DecidedBy, &r.DecidedByName, &r.DecidedAt, &r.DecisionNote, &r.CreatedAt, &r.ExpiresAt, &r.ExecuteBy,
 		&r.StartedAt, &r.FinishedAt, &r.ExitCode, &r.Output, &r.OutputTruncated, &r.ErrorCode, &r.ErrorText)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -121,32 +123,36 @@ func getRequest(ctx context.Context, db querier, id int64, lock bool) (Request, 
 }
 
 type newRequest struct {
-	action, risk, deviceName, reason, source, requestedBy, requestedByName, originKind string
-	params                                                                             map[string]string
-	steps                                                                              []actioncatalog.Step
-	deviceID                                                                           int64
-	incidentID, requestedByID, originID                                                *int64
+	action, risk, deviceName, reason, source, requestedBy, requestedByName, originKind, originAuthor string
+	params                                                                                           map[string]string
+	steps                                                                                            []actioncatalog.Step
+	deviceID                                                                                         int64
+	incidentID, requestedByID, originID, originAuthorID                                              *int64
 }
 
 func insertRequest(ctx context.Context, db querier, n newRequest) (Request, error) {
 	r, err := scanRequest(db.QueryRow(ctx,
 		`INSERT INTO action_requests (action, params, steps, risk, device_id, device_name, reason, source, incident_id,
-		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, status, expires_at)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, 'pending', now() + make_interval(secs => $15))
+		     requested_by, requested_by_name, requested_by_id, origin_kind, origin_id, origin_author, origin_author_id, status, expires_at)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 'pending', now() + make_interval(secs => $17))
 		 RETURNING `+selectColumns(true),
 		n.action, n.params, n.steps, n.risk, n.deviceID, n.deviceName, n.reason, n.source, n.incidentID,
-		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, requestTTL.Seconds()))
+		n.requestedBy, n.requestedByName, n.requestedByID, n.originKind, n.originID, n.originAuthor, n.originAuthorID, requestTTL.Seconds()))
 	if err != nil {
 		return r, fmt.Errorf("insert action request: %w", err)
 	}
 	return r, nil
 }
 
-// findPending returns a still-pending request for the same device, action and params.
-func findPending(ctx context.Context, db querier, deviceID int64, action string, params map[string]string) (Request, bool, error) {
+// findPending returns a still-pending request for the same device, action and params. Workflow
+// proposals also require the same requester and version author, including their known ids.
+func findPending(ctx context.Context, db querier, n newRequest) (Request, bool, error) {
 	r, err := scanRequest(db.QueryRow(ctx, `SELECT `+selectColumns(true)+` FROM action_requests
 		 WHERE status = 'pending' AND expires_at > now() AND device_id = $1 AND action = $2 AND params = $3::jsonb
-		 ORDER BY id LIMIT 1`, deviceID, action, params))
+		 AND ($4::text <> 'workflow' OR (requested_by = $5 AND origin_author = $6
+		 AND requested_by_id IS NOT DISTINCT FROM $7::bigint AND origin_author_id IS NOT DISTINCT FROM $8::bigint))
+		 ORDER BY id LIMIT 1 FOR UPDATE`, n.deviceID, n.action, n.params, n.source,
+		n.requestedBy, n.originAuthor, n.requestedByID, n.originAuthorID))
 	if errors.Is(err, errNotFound) {
 		return r, false, nil
 	}
@@ -222,9 +228,11 @@ type listFilter struct {
 	limit, offset int
 }
 
-// own is the condition "the request is the user's own", with the username as $1 and the id as $2.
+// own is the condition "the user requested it or authored its workflow version", with the
+// username as $1 and the id as $2.
 // It is never NULL, so NOT own is safe on rows without an id.
-const own = `(requested_by = $1 OR coalesce(requested_by_id = $2, FALSE))`
+const own = `(requested_by = $1 OR coalesce(requested_by_id = $2, FALSE)
+	OR (origin_author <> '' AND origin_author = $1) OR coalesce(origin_author_id = $2 AND $2 <> 0, FALSE))`
 
 // where is the condition of a scope, with the username as $1 and the user id as $2. Both must
 // appear in every condition so their types are known.

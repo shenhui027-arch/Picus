@@ -44,7 +44,8 @@
     "incident": "Incident",
     "ai": "AI candidate",
     "onBehalf": "for {{name}}",
-    "assistant": "AI assistant"
+    "assistant": "AI assistant",
+    "workflow": "Workflow"
   },
   "catalog": {
     "service": {
@@ -155,7 +156,9 @@
     "notSent": "Not sent",
     "deadlinePassed": "Missed its start deadline",
     "sent": "Sent to the device",
-    "unknownResult": "Result unknown"
+    "unknownResult": "Result unknown",
+    "cancelledRun": "Withdrawn: the workflow run was cancelled",
+    "cancelledDeleted": "Withdrawn: the workflow was deleted"
   },
   "failure": {
     "device_offline": "The device was offline; the request was not sent and nothing ran.",
@@ -230,7 +233,12 @@
     "fromConversation": "From an AI conversation",
     "fromInvestigationOf": "From the automatic investigation of incident #{{id}}",
     "fromInvestigation": "From an automatic investigation",
-    "queuedHint": "Actions on one machine run one at a time; this starts when the one before it ends."
+    "queuedHint": "Actions on one machine run one at a time; this starts when the one before it ends.",
+    "fromWorkflowRun": "Run #{{id}} of workflow “{{name}}”",
+    "fromWorkflowRunPlain": "From workflow run #{{id}}",
+    "workflowVersion": "Definition v{{version}}",
+    "workflowAuthor": "Definition by {{name}}",
+    "workflowReason": "The reason text comes from the workflow definition, not from a person writing it at the time"
   },
   "errors": {
     "unknown_action": "There is no such action",

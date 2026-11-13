@@ -1,4 +1,4 @@
-import { Bot, Siren, User } from 'lucide-react';
+import { Bot, Siren, User, Workflow } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useMe } from '../../lib/session';
@@ -35,9 +35,9 @@ export function RiskBadge({ risk }: { risk: Risk }) {
   return <Badge tone={riskTones[risk]}>{t(`risk.${risk}`)}</Badge>;
 }
 
-const sourceIcons: Record<Source, typeof User> = { manual: User, incident: Siren, ai: Bot };
+const sourceIcons: Record<Source, typeof User> = { manual: User, incident: Siren, ai: Bot, workflow: Workflow };
 
-/** Who asked: a person by hand, an incident, or the AI (a candidate a person still has to confirm). */
+/** Who asked: a person by hand, an incident, a workflow run, or the AI (a candidate a person still has to confirm). */
 export function SourceTag({ request }: { request: Pick<ActionRequest, 'source' | 'requested_by'> }) {
   const { t } = useTranslation('actions');
   const { source } = request;
@@ -55,7 +55,12 @@ export function SourceTag({ request }: { request: Pick<ActionRequest, 'source' |
 /** Who filed the request, as shown: the AI has no stored name and is called the AI assistant in the user's language. */
 export function useRequester(): (request: Pick<ActionRequest, 'source' | 'requested_by' | 'requested_by_name'>) => string {
   const { t } = useTranslation('actions');
-  return request => (request.source === 'ai' ? t('source.assistant') : request.requested_by_name || request.requested_by);
+  return request => {
+    if (request.source === 'ai') return t('source.assistant');
+    // A run nobody started by hand files under the workflow's own name.
+    if (request.source === 'workflow' && !request.requested_by_name && request.requested_by === 'workflow') return t('source.workflow');
+    return request.requested_by_name || request.requested_by;
+  };
 }
 
 /** The person an AI request was raised for (the AI files it under its own name); '' when there is none. */

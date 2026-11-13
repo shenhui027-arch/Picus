@@ -1,0 +1,129 @@
+package workflows
+
+import (
+	"encoding/json"
+	"errors"
+	"testing"
+)
+
+// cfg encodes a step config.
+func cfg(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+var testCatalog = Catalog{Tools: map[string]bool{"get_stat": true}, Channels: map[int64]bool{1: true}}
+
+// validDefinition: query -> condition -true-> notify.
+func validDefinition() Definition {
+	return Definition{
+		Trigger: Trigger{Type: TriggerManual},
+		Steps: []Step{
+			{ID: "q", Type: StepQuery, Config: cfg(QueryConfig{Tool: "get_stat", Args: map[string]any{}})},
+			{ID: "c", Type: StepCondition, Config: cfg(ConditionConfig{Left: "{{ steps.q.output.data.n }}", Op: OpGt, Right: "3"})},
+			{ID: "n", Type: StepNotify, Config: cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "n={{ steps.q.output.data.n }}"})},
+		},
+		Edges: []Edge{
+			{From: TriggerNode, To: "q"},
+			{From: "q", To: "c"},
+			{From: "c", To: "n", Branch: "true"},
+		},
+	}
+}
+
+func TestValidate(t *testing.T) {
+	if issues := Validate(validDefinition(), testCatalog); issues != nil {
+		t.Fatalf("valid definition has issues: %+v", issues)
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(d *Definition)
+		code   string
+		step   string
+	}{
+		{"cycle", func(d *Definition) { d.Edges = append(d.Edges, Edge{From: "n", To: "q"}) }, "cycle", ""},
+		{"reference to a step that is not upstream", func(d *Definition) {
+			d.Steps[0].Config = cfg(QueryConfig{Tool: "get_stat", Args: map[string]any{"x": "{{ steps.n.output.text }}"}})
+		}, "unknown_ref", "q"},
+		{"reference to a missing step", func(d *Definition) {
+			d.Steps[2].Config = cfg(NotifyConfig{ChannelID: 1, Title: "t", Text: "{{ steps.nope.output.x }}"})
+		}, "unknown_ref", "n"},
+		{"branch missing on an edge out of a condition", func(d *Definition) { d.Edges[2].Branch = "" }, "branch_required", "n"},
+		{"required field empty", func(d *Definition) { d.Steps[2].Config = cfg(NotifyConfig{ChannelID: 1, Title: "", Text: "x"}) }, "required", "n"},
+		{"unknown tool", func(d *Definition) { d.Steps[0].Config = cfg(QueryConfig{Tool: "missing"}) }, "unknown_tool", "q"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDefinition()
+			tc.mutate(&d)
+			for _, issue := range Validate(d, testCatalog) {
+				if issue.Code == tc.code && issue.Step == tc.step {
+					return
+				}
+			}
+			t.Fatalf("no %q issue on step %q: %+v", tc.code, tc.step, Validate(d, testCatalog))
+		})
+	}
+}
+
+func TestResolveReferences(t *testing.T) {
+	sc := scope{roots: map[string]any{
+		"trigger": map[string]any{"count": json.Number("5"), "name": "web-01", "list": []any{"a", "b"}},
+	}}
+	// A string that is exactly one reference keeps the type of the value.
+	got, err := resolveString("{{ trigger.count }}", sc, maxFieldBytes, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, ok := got.(json.Number); !ok || n != "5" {
+		t.Fatalf("single reference lost its type: %#v", got)
+	}
+	// Inside text the value is joined as text.
+	got, err = resolveString("host {{trigger.name}} has {{ trigger.count }} items", sc, maxFieldBytes, nil)
+	if err != nil || got != "host web-01 has 5 items" {
+		t.Fatalf("embedded reference: %#v %v", got, err)
+	}
+	// Indexing a list.
+	if got, err = resolveString("{{ trigger.list.1 }}", sc, maxFieldBytes, nil); err != nil || got != "b" {
+		t.Fatalf("list index: %#v %v", got, err)
+	}
+	// Missing data is an error, never an empty string.
+	for _, s := range []string{"{{ trigger.missing }}", "x {{ trigger.name.deeper }}", "{{ trigger.list.2 }}", "{{ trigger.list.x }}"} {
+		if _, err := resolveString(s, sc, maxFieldBytes, nil); !errors.Is(err, errUnresolved) {
+			t.Errorf("%q: err = %v, want errUnresolved", s, err)
+		}
+	}
+}
+
+func TestRunCondition(t *testing.T) {
+	result := func(o outcome) bool {
+		t.Helper()
+		if o.status != StepSucceeded {
+			t.Fatalf("condition did not succeed: %+v", o)
+		}
+		return o.output.(map[string]any)["result"].(bool)
+	}
+	for _, tc := range []struct {
+		name        string
+		left, right any
+		op          string
+		want        bool
+	}{
+		{"eq", "a", "a", OpEq, true},
+		{"eq differs", "a", "b", OpEq, false},
+		{"contains an element of a list", []any{"x", "y"}, "y", OpContains, true},
+		{"list does not contain a substring", []any{"xy"}, "y", OpContains, false},
+		{"gt compares numbers, not text", "10", "9", OpGt, true},
+		{"empty list", []any{}, "", OpEmpty, true},
+		{"non-empty string", "x", "", OpEmpty, false},
+	} {
+		if got := result(runCondition(tc.left, tc.right, tc.op)); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if o := runCondition("abc", "1", OpGt); o.status != StepFailed || o.reasonCode != "bad_input" {
+		t.Errorf("gt on text should fail with bad_input: %+v", o)
+	}
+}

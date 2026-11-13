@@ -37,6 +37,7 @@ import (
 	"picus/internal/telemetry"
 	"picus/internal/topology"
 	"picus/internal/web"
+	"picus/internal/workflows"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -120,6 +121,7 @@ func run(log *slog.Logger) error {
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	authService.OnUserDisabled(actions.WithdrawRequestsOf)
+	authService.OnAdminRevoked(workflows.DisableEnabledBy)
 	// What a run may use: the built-in tools, the skills, and the read-only tools of MCP servers.
 	// propose_action is not here: each chat reply and each investigation builds its own (below), which
 	// records where its requests come from and caps how many it files. It is for the platform's own
@@ -144,6 +146,12 @@ func run(log *slog.Logger) error {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
 			OnBehalfOf: requestedBy}, agenttools.MaxActionProposals)
 	})
+	workflowsModule := workflows.New(pool, queue, workflows.Deps{Tools: builtinTools, Skills: skillsModule, Models: llmService, Runner: agentEngine, Actions: actionsModule, Withdraw: actions.WithdrawByOrigin, Notifier: notifyService, Incidents: incidentService, PublicURL: cfg.PublicURL}, log)
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		workflowsModule.Stop(stopCtx)
+	}()
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -167,6 +175,9 @@ func run(log *slog.Logger) error {
 	if err := investigateModule.MarkInterrupted(ctx); err != nil {
 		return err
 	}
+	if err := workflowsModule.MarkInterrupted(ctx); err != nil {
+		return err
+	}
 
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
@@ -185,6 +196,7 @@ func run(log *slog.Logger) error {
 		accounts.New(authService, log),
 		actionsModule,
 		inspectionsModule,
+		workflowsModule,
 		kubeModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in

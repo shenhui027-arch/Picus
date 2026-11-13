@@ -1,4 +1,4 @@
-import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, Siren, TriangleAlert, X } from 'lucide-react';
+import { Bot, Check, CircleHelp, LoaderCircle, MessageSquare, Siren, TriangleAlert, Workflow, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -6,12 +6,16 @@ import { formatAgo, formatClock, formatDateTime } from '../../lib/format';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Drawer, Field, InfoTip, Spinner, Swap, Textarea, toast, Tooltip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { formatSpan } from '../investigate/format';
+import { useWorkflowRun } from '../workflows/api';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
 import { onBehalfOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
 
 type StepState = 'done' | 'now' | 'bad' | 'warn' | 'stop' | 'todo';
 /** A step says what happened on one line and when (or how long) on the next. */
 interface Step { key: string; state: StepState; what: string; when: string }
+
+/** Who withdrew a request when it was not its requester: the system, for the reason in `error_code`. */
+const withdrawnBy: Record<string, string> = { requester_disabled: 'cancelledDisabled', workflow_run_cancelled: 'cancelledRun', workflow_deleted: 'cancelledDeleted' };
 
 const stopped = (status: ActionRequest['status']) => status === 'rejected' || status === 'expired' || status === 'cancelled';
 
@@ -37,7 +41,7 @@ function useSteps(request: ActionRequest): Step[] {
       what: status === 'pending' ? t('waiting')
         : missedDeadline ? t('approvedBy', { name: decider })
         : status === 'expired' ? t('expired')
-          : status === 'cancelled' ? t(request.error_code === 'requester_disabled' ? 'cancelledDisabled' : 'cancelled')
+          : status === 'cancelled' ? t(withdrawnBy[request.error_code] ?? 'cancelled')
             : t(status === 'rejected' ? 'rejectedBy' : 'approvedBy', { name: decider }),
       when: status === 'pending' || status === 'cancelled' ? '' : status === 'expired' && !missedDeadline ? at(request.expires_at) : at(request.decided_at),
     },
@@ -313,6 +317,30 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   );
 }
 
+/**
+ * Where a workflow's request came from: the run (a link to it) and the version of the definition it
+ * ran (a link that opens that version read-only), and who wrote that definition.
+ */
+function WorkflowOrigin({ runID, author }: { runID: number; author: string }) {
+  const { t } = useTranslation('actions', { keyPrefix: 'drawer' });
+  const run = useWorkflowRun(runID);
+  const link = 'motion-fast inline-flex items-center gap-1 text-accent-fg transition-colors hover:text-accent-text';
+  const data = run.data;
+  return (
+    <p className="m-0 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+      {data ? (
+        <>
+          <Link to={`/workflows/${data.workflow_id}/runs/${runID}`} className={link}><Workflow size={13} aria-hidden />{t('fromWorkflowRun', { id: runID, name: data.workflow_name })}</Link>
+          <Link to={`/workflows/${data.workflow_id}?version=${data.version}`} className={link}>{t('workflowVersion', { version: data.version })}</Link>
+        </>
+      ) : (
+        <span className="inline-flex items-center gap-1"><Workflow size={13} aria-hidden />{t('fromWorkflowRunPlain', { id: runID })}</span>
+      )}
+      {author && <span>{t('workflowAuthor', { name: author })}</span>}
+    </p>
+  );
+}
+
 /** Where an AI candidate came from: the conversation it was raised in, or the automatic investigation (through its incident). */
 function AiOrigin({ request }: { request: ActionRequest }) {
   const { t } = useTranslation('actions', { keyPrefix: 'drawer' });
@@ -363,8 +391,14 @@ function Body({ request }: { request: ActionRequest }) {
           </div>
         ) : (
           <>
-            <SectionTitle>{t('drawer.reason')}</SectionTitle>
+            <SectionTitle>
+              <span className="inline-flex items-center gap-0.5">
+                {t('drawer.reason')}
+                {request.origin_kind === 'workflow' && <span className="-my-1"><InfoTip>{t('drawer.workflowReason')}</InfoTip></span>}
+              </span>
+            </SectionTitle>
             <p className="m-0 whitespace-pre-line text-[13px] leading-[22px]">{request.reason}</p>
+            {request.origin_kind === 'workflow' && request.origin_id !== null && <WorkflowOrigin runID={request.origin_id} author={request.origin_author ?? ''} />}
           </>
         )}
         {request.decision_note && (

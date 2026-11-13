@@ -1,0 +1,305 @@
+import type { Edge as FlowEdge, Node as FlowNode } from '@xyflow/react';
+import type { Catalog, ConditionOp, Definition, Edge, Issue, Position, Step, StepType, Trigger } from './api';
+
+/** The six kinds of step, in the order the palette lists them. */
+export const stepTypes: StepType[] = ['query', 'condition', 'ai', 'notify', 'propose', 'wait'];
+export const ops: ConditionOp[] = ['eq', 'ne', 'contains', 'not_contains', 'gt', 'lt', 'empty', 'not_empty'];
+export const unary = (op: ConditionOp) => op === 'empty' || op === 'not_empty';
+export const severities = ['P1', 'P2', 'P3', 'P4'];
+export const events = ['created', 'reopened', 'resolved'] as const;
+
+export const TRIGGER = 'trigger';
+export const NODE_W = 216;
+/** Horizontal and vertical spacing when a step is placed for the user. */
+export const GAP_X = 300;
+export const GAP_Y = 120;
+
+export const limits = { name: 80, steps: 40, inputs: 10, inputBytes: 4096, intervalMin: 5, intervalMax: 10080, waitMax: 86400, aiTimeoutMax: 900, concurrentMax: 5, dedupeMax: 1440 } as const;
+
+/** The longest a step of this type may be given: an AI step is capped lower than the rest. */
+export const timeoutMax = (type: StepType) => (type === 'ai' ? limits.aiTimeoutMax : limits.waitMax);
+export const inputName = /^[A-Za-z0-9_]+$/;
+export const stepIdPattern = /^[a-z0-9_-]{1,40}$/;
+
+/** Default timeout in seconds when a step leaves it empty. */
+export function defaultTimeout(step: Step): number {
+  switch (step.type) {
+    case 'query': return 60;
+    case 'condition': return 5;
+    case 'ai': return 600;
+    case 'notify': return 180;
+    case 'propose': return 86400;
+    case 'wait': return (step.config.seconds || 0) + 30;
+  }
+}
+
+/** What each step type outputs; the "insert reference" list offers these. */
+export const outputFields: Record<StepType, string[]> = {
+  query: ['summary', 'data'],
+  condition: ['result', 'left', 'right'],
+  ai: ['text', 'candidate', 'model', 'agent_run_id', 'tool_calls', 'status', 'stop_reason'],
+  notify: ['deliveries'],
+  propose: ['request_id', 'existing', 'status', 'decided_by', 'decision_note', 'exit_code', 'output', 'error_text'],
+  wait: ['seconds'],
+};
+
+export const incidentFields = ['id', 'title', 'severity', 'status', 'service', 'description', 'started_at'];
+
+export function newStep(type: StepType, id: string, name: string, position: Position): Step {
+  const base = { id, name, position };
+  switch (type) {
+    case 'query': return { ...base, type, config: { tool: '', args: {} } };
+    case 'condition': return { ...base, type, config: { left: '', op: 'eq', right: '' } };
+    case 'ai': return { ...base, type, config: { prompt: '' } };
+    case 'notify': return { ...base, type, config: { channel_id: 0, title: '', text: '' } };
+    case 'propose': return { ...base, type, config: { action: '', device_id: 0, params: {}, reason: '' } };
+    case 'wait': return { ...base, type, config: { seconds: 60 } };
+  }
+}
+
+/** The first free id of the form `query_1`, `query_2`, ... */
+export function nextStepId(type: StepType, taken: Iterable<string>): string {
+  const used = new Set(taken);
+  for (let n = 1; ; n += 1) if (!used.has(`${type}_${n}`)) return `${type}_${n}`;
+}
+
+export function emptyDefinition(): Definition {
+  return { trigger: { type: 'manual', inputs: [], position: { x: 0, y: 0 } }, steps: [], edges: [] };
+}
+
+// ——— The definition on the canvas ———
+
+export type TriggerData = { trigger: Trigger };
+export type StepData = { step: Step };
+export type TriggerNode = FlowNode<TriggerData, 'trigger'>;
+export type StepNode = FlowNode<StepData, 'step'>;
+export type WfNode = TriggerNode | StepNode;
+export type WfEdge = FlowEdge<{ branch?: 'true' | 'false' }, 'wf'>;
+
+export const edgeId = (edge: Edge) => `${edge.from}>${edge.branch ?? ''}>${edge.to}`;
+
+export function toEdge(edge: Edge): WfEdge {
+  return { id: edgeId(edge), type: 'wf', source: edge.from, target: edge.to, sourceHandle: edge.branch ?? 'out', targetHandle: 'in', data: { branch: edge.branch } };
+}
+
+export function toFlow(def: Definition): { nodes: WfNode[]; edges: WfEdge[] } {
+  const trigger: TriggerNode = { id: TRIGGER, type: 'trigger', position: def.trigger.position ?? { x: 0, y: 0 }, data: { trigger: def.trigger }, deletable: false };
+  const steps: StepNode[] = def.steps.map(step => ({ id: step.id, type: 'step', position: step.position ?? { x: 0, y: 0 }, data: { step } }));
+  return { nodes: [trigger, ...steps], edges: def.edges.map(toEdge) };
+}
+
+const round = (position: Position) => ({ x: Math.round(position.x), y: Math.round(position.y) });
+
+/** Back from the canvas to a definition: positions come from the nodes; empty optional fields are dropped. */
+export function fromFlow(nodes: WfNode[], edges: WfEdge[], extra: { max_concurrent?: number; dedupe_minutes?: number }): Definition {
+  let trigger: Trigger = { type: 'manual', position: { x: 0, y: 0 } };
+  const steps: Step[] = [];
+  for (const node of nodes) {
+    if (node.type === 'trigger') trigger = cleanTrigger({ ...node.data.trigger, position: round(node.position) });
+    else steps.push(cleanStep({ ...node.data.step, position: round(node.position) }));
+  }
+  return {
+    trigger,
+    steps,
+    edges: edges.map(edge => ({ from: edge.source, to: edge.target, ...(edge.data?.branch ? { branch: edge.data.branch } : {}) })),
+    ...(extra.max_concurrent ? { max_concurrent: extra.max_concurrent } : {}),
+    ...(extra.dedupe_minutes ? { dedupe_minutes: extra.dedupe_minutes } : {}),
+  };
+}
+
+function cleanTrigger(trigger: Trigger): Trigger {
+  const { type, position } = trigger;
+  if (type === 'manual') return { type, inputs: trigger.inputs ?? [], position };
+  if (type === 'schedule') return { type, interval_minutes: trigger.interval_minutes ?? 60, position };
+  return { type, events: trigger.events ?? [], severities: trigger.severities ?? [], services: trigger.services ?? [], position };
+}
+
+function cleanStep(step: Step): Step {
+  const out = { ...step } as Step;
+  if (!out.timeout_seconds) delete out.timeout_seconds;
+  if (step.type === 'ai' && !step.config.skill) return { ...step, config: { prompt: step.config.prompt } };
+  if (step.type === 'propose') {
+    // The server takes only filled-in parameters: an empty value is refused, not ignored.
+    const params = Object.fromEntries(Object.entries(step.config.params).filter(([, value]) => value.trim() !== ''));
+    return { ...out, type: 'propose', config: { ...step.config, params } } as Step;
+  }
+  if (step.type === 'query') {
+    const args = Object.fromEntries(Object.entries(step.config.args).filter(([, value]) => value !== '' && value !== undefined));
+    return { ...out, type: 'query', config: { ...step.config, args } } as Step;
+  }
+  return out;
+}
+
+// ——— The graph ———
+
+const outgoing = (edges: Pick<Edge, 'from' | 'to'>[]) => {
+  const map = new Map<string, string[]>();
+  for (const edge of edges) map.set(edge.from, [...(map.get(edge.from) ?? []), edge.to]);
+  return map;
+};
+
+/** Whether `to` can be reached from `from` along the edges. */
+export function reaches(edges: Pick<Edge, 'from' | 'to'>[], from: string, to: string): boolean {
+  const next = outgoing(edges);
+  const seen = new Set<string>();
+  const stack = [from];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (id === to) return true;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    stack.push(...(next.get(id) ?? []));
+  }
+  return false;
+}
+
+/** The steps that run before `id`, directly or not, nearest first. */
+export function ancestorsOf(edges: Pick<Edge, 'from' | 'to'>[], id: string): string[] {
+  const into = new Map<string, string[]>();
+  for (const edge of edges) into.set(edge.to, [...(into.get(edge.to) ?? []), edge.from]);
+  const order: string[] = [];
+  const seen = new Set<string>([id]);
+  const queue = [...(into.get(id) ?? [])];
+  while (queue.length) {
+    const current = queue.shift()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    if (current !== TRIGGER) order.push(current);
+    queue.push(...(into.get(current) ?? []));
+  }
+  return order;
+}
+
+function hasCycle(def: Definition): boolean {
+  const next = outgoing(def.edges);
+  const state = new Map<string, 1 | 2>();
+  const visit = (id: string): boolean => {
+    if (state.get(id) === 1) return true;
+    if (state.get(id) === 2) return false;
+    state.set(id, 1);
+    for (const to of next.get(id) ?? []) if (visit(to)) return true;
+    state.set(id, 2);
+    return false;
+  };
+  return [TRIGGER, ...def.steps.map(step => step.id)].some(visit);
+}
+
+const blank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '');
+
+/**
+ * What can be told before asking the server: nothing to run, required fields left empty, a loop,
+ * steps nothing leads to. The server checks everything again and has the last word.
+ */
+export function localIssues(def: Definition, catalog: Catalog | undefined): Issue[] {
+  const issues: Issue[] = [];
+  const add = (step: string, code: string, field?: string) => issues.push({ step, code, ...(field ? { field } : {}) });
+  const { trigger } = def;
+  if (trigger.type === 'incident' && !trigger.events?.length) add('', 'required', 'events');
+  if (trigger.type === 'schedule') {
+    const minutes = trigger.interval_minutes ?? 0;
+    if (!Number.isInteger(minutes) || minutes < limits.intervalMin || minutes > limits.intervalMax) add('', 'bad_interval', 'interval_minutes');
+  }
+  if (trigger.type === 'manual' && (trigger.inputs ?? []).some(name => !inputName.test(name))) add('', 'bad_input_name', 'inputs');
+  if (def.steps.length === 0) add('', 'no_steps');
+  if (def.steps.length > limits.steps) add('', 'too_many_steps');
+
+  for (const step of def.steps) {
+    const required = (value: unknown, field: string) => { if (blank(value)) add(step.id, 'required', field); };
+    if (blank(step.name)) add(step.id, 'required', 'name');
+    if (step.timeout_seconds !== undefined && (step.timeout_seconds < 0 || step.timeout_seconds > timeoutMax(step.type))) add(step.id, 'bad_timeout', 'timeout_seconds');
+    switch (step.type) {
+      case 'query': {
+        required(step.config.tool, 'tool');
+        const tool = catalog?.tools.find(item => item.name === step.config.tool);
+        for (const name of tool?.schema.required ?? []) required(step.config.args[name], `args.${name}`);
+        break;
+      }
+      case 'condition':
+        required(step.config.left, 'left');
+        if (!unary(step.config.op)) required(step.config.right, 'right');
+        break;
+      case 'ai':
+        required(step.config.prompt, 'prompt');
+        break;
+      case 'notify':
+        if (!step.config.channel_id) add(step.id, 'required', 'channel_id');
+        required(step.config.title, 'title');
+        required(step.config.text, 'text');
+        break;
+      case 'propose': {
+        required(step.config.action, 'action');
+        if (step.config.device_id === 0 || blank(step.config.device_id)) add(step.id, 'required', 'device_id');
+        required(step.config.reason, 'reason');
+        const action = catalog?.actions.find(item => item.id === step.config.action);
+        for (const param of action?.params ?? []) if (param.required) required(step.config.params[param.name], `params.${param.name}`);
+        break;
+      }
+      case 'wait':
+        if (!Number.isInteger(step.config.seconds) || step.config.seconds < 1 || step.config.seconds > limits.waitMax) add(step.id, 'bad_seconds', 'seconds');
+        break;
+    }
+  }
+
+  if (hasCycle(def)) add('', 'cycle');
+  else for (const step of def.steps) if (!reaches(def.edges, TRIGGER, step.id)) add(step.id, 'unreachable');
+  return issues;
+}
+
+/** The issue that belongs to a field: the field itself or something inside it ("args.query" under "args"). */
+export function issueFor(issues: Issue[], field: string): Issue | undefined {
+  return issues.find(issue => issue.field === field || issue.field?.startsWith(`${field}.`));
+}
+
+// ——— References ———
+
+export const refText = (path: string) => `{{ ${path} }}`;
+
+/** "{{ steps.logs.output.summary }}" reads as "logs.summary" on a card. */
+export function plainRefs(text: string): string {
+  return text.replace(/\{\{\s*([^}]*?)\s*\}\}/g, (_, path: string) => `‹${path.replace(/^steps\.([^.]+)\.output\./, '$1.').replace(/^trigger\./, '')}›`);
+}
+
+// ——— Comparing definitions ———
+
+const withoutPosition = <T extends { position?: Position }>(item: T) => { const { position: _position, ...rest } = item; return rest; };
+
+/** A definition as text without where its cards sit: two definitions with the same text are the same version. */
+export function contentOf(def: Definition): string {
+  return JSON.stringify({ ...def, trigger: withoutPosition(def.trigger), steps: def.steps.map(withoutPosition) });
+}
+
+/** A definition as the canvas would save it, so one from the server compares equal to the same one from the editor. */
+export const normalized = (def: Definition) => {
+  const flow = toFlow(def);
+  return fromFlow(flow.nodes, flow.edges, { max_concurrent: def.max_concurrent, dedupe_minutes: def.dedupe_minutes });
+};
+
+export interface DefinitionDiff {
+  added: Set<string>;
+  removed: Step[];
+  changed: Set<string>;
+  trigger: boolean;
+  edges: boolean;
+}
+
+/** What a new definition changes against the one that runs now: steps added, removed and changed, and the trigger or wiring. */
+export function diffDefinitions(before: Definition, after: Definition): DefinitionDiff {
+  const old = new Map(before.steps.map(step => [step.id, JSON.stringify(withoutPosition(step))]));
+  const ids = new Set(after.steps.map(step => step.id));
+  const added = new Set<string>();
+  const changed = new Set<string>();
+  for (const step of after.steps) {
+    const was = old.get(step.id);
+    if (was === undefined) added.add(step.id);
+    else if (was !== JSON.stringify(withoutPosition(step))) changed.add(step.id);
+  }
+  const edgeKey = (def: Definition) => JSON.stringify(def.edges.map(edgeId).sort());
+  const triggerKey = (def: Definition) => JSON.stringify([withoutPosition(def.trigger), def.max_concurrent, def.dedupe_minutes]);
+  return {
+    added,
+    changed,
+    removed: before.steps.filter(step => !ids.has(step.id)),
+    trigger: triggerKey(before) !== triggerKey(after),
+    edges: edgeKey(before) !== edgeKey(after),
+  };
+}

@@ -29,6 +29,58 @@ type Channel struct {
 	LastDelivery  *LastDelivery `json:"last_delivery"`
 }
 
+// ChannelRef describes a channel without reading its address or credentials.
+type ChannelRef struct {
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"`
+	Enabled bool   `json:"enabled"`
+}
+
+// Channels returns all channel references in id order.
+func (s *Service) Channels(ctx context.Context) ([]ChannelRef, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, name, kind, enabled FROM notify_channels ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("list channel references: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ChannelRef])
+	if err != nil {
+		return nil, fmt.Errorf("list channel references: %w", err)
+	}
+	if items == nil {
+		items = []ChannelRef{}
+	}
+	return items, nil
+}
+
+// DeliveryState is the outcome of a delivery, without its message or credentials.
+type DeliveryState struct {
+	ID      int64  `json:"id"`
+	Channel string `json:"channel"`
+	Status  string `json:"status"`
+	Error   string `json:"error"`
+}
+
+// Deliveries reads the requested delivery states; removed deliveries are absent.
+func (s *Service) Deliveries(ctx context.Context, ids []int64) ([]DeliveryState, error) {
+	if len(ids) == 0 {
+		return []DeliveryState{}, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT d.id, c.name, d.status, d.error FROM notify_deliveries d
+		JOIN notify_channels c ON c.id = d.channel_id WHERE d.id = ANY($1::bigint[]) ORDER BY d.id`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read delivery states: %w", err)
+	}
+	items, err := pgx.CollectRows(rows, pgx.RowToStructByPos[DeliveryState])
+	if err != nil {
+		return nil, fmt.Errorf("read delivery states: %w", err)
+	}
+	if items == nil {
+		items = []DeliveryState{}
+	}
+	return items, nil
+}
+
 type LastDelivery struct {
 	Status string    `json:"status"`
 	Event  string    `json:"event"`

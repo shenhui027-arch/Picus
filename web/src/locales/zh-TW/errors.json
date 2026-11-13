@@ -26,6 +26,23 @@
   "network": {
     "unreachable": "連不上伺服器，請檢查網路後重試"
   },
+  "workflows": {
+    "not_found": "這個工作流不存在或已被刪除",
+    "run_not_found": "這次執行不存在",
+    "version_not_found": "這個版本不存在",
+    "name_required": "請填寫工作流名稱",
+    "name_too_long": "名稱太長，最多 80 個字元",
+    "invalid": "工作流定義有問題，請按標出的位置修改",
+    "enabled_needs_admin": "這個工作流已啟用，只有管理員可以儲存修改",
+    "manual_trigger": "手動觸發的工作流不需要啟用",
+    "concurrency_limit": "同時執行的數量已達上限，請等前面的執行結束",
+    "input_required": "請填寫輸入引數 {{name}}",
+    "incident_not_found": "沒有這個編號的事件",
+    "version_conflict": "這個工作流剛儲存了新版本，請確認最新的定義後再啟用",
+    "confirm_enabled_required": "這個工作流已啟用，儲存新定義前需要確認是否繼續啟用",
+    "run_not_cancellable": "這次執行已經結束，不能取消",
+    "input_too_long": "輸入引數 {{name}} 太長，最多 4096 位元組"
+  },
   "kube": {
     "not_found": "沒有這個叢集",
     "invalid_id": "叢集編號不對",

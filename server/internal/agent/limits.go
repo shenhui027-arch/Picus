@@ -7,11 +7,23 @@ import (
 )
 
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
-// so it is held shorter; an investigation runs in the background and may dig further. Tool results
+// so it is held shorter; an investigation runs in the background and may dig further. Workflow
+// analysis has fewer turns and tool calls, with at most fifteen minutes for the step. Tool results
 // are kept to a dozen KB or so because local models often have small context windows and a single
 // oversized log query would otherwise crowd out everything else. MaxSteps counts the turns of the
 // specialists too.
 func DefaultLimits(kind string) Limits {
+	if kind == KindWorkflow {
+		return Limits{
+			MaxSteps:        12,
+			MaxToolCalls:    16,
+			MaxDuration:     15 * time.Minute,
+			MaxResultBytes:  12 << 10,
+			ToolTimeout:     30 * time.Second,
+			ModelTimeout:    2 * time.Minute,
+			SpecialistSteps: 6,
+		}
+	}
 	if kind == KindInvestigation {
 		return Limits{
 			MaxSteps:        20,
