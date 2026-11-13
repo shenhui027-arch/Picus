@@ -95,6 +95,7 @@
       "no_model": "还没有配置事件调查用的默认模型（或它已停用）。配置后可以重新分析",
       "incident_unreadable": "读不到事件详情，没有调查。可以稍后重新分析",
       "internal": "服务器内部错误",
+      "evidence_unreadable": "调查已结束，但读取步骤记录失败，无法核对依据。可以重新分析",
       "cancelled": "服务停止，调查中断，可以重新分析"
     },
     "inconclusive": {

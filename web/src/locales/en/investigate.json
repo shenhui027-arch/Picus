@@ -96,6 +96,7 @@
       "no_model": "No default model is set for investigations (or it is disabled). Set one, then analyze again.",
       "incident_unreadable": "The incident couldn't be read, so nothing was investigated. Try again later.",
       "internal": "Internal server error",
+      "evidence_unreadable": "The investigation finished, but its step records couldn't be read, so the evidence can't be checked. You can analyze again.",
       "cancelled": "The service stopped and interrupted the investigation. You can analyze again."
     },
     "inconclusive": {

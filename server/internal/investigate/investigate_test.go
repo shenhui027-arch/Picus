@@ -20,6 +20,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
 
@@ -764,5 +765,106 @@ func TestAutomaticInvestigationLimits(t *testing.T) {
 	close(release)
 	for _, id := range []int64{first, second} {
 		settled(t, id)
+	}
+}
+
+func TestStartRetriesADatabaseFailure(t *testing.T) {
+	setup(t, nil)
+	ctx := context.Background()
+	incidentID := fire(t, "critical") // skipped: no model
+	var queued int64
+	if err := testPool.QueryRow(ctx,
+		`INSERT INTO investigation_reports (incident_id, trigger, status) VALUES ($1, 'manual', 'queued') RETURNING id`, incidentID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	testModels.set(llmtest.NewScripted(submit(conclusionInconclusive, "")))
+	rename := func(from, to string) {
+		if _, err := testPool.Exec(ctx, `ALTER TABLE `+from+` RENAME TO `+to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job := &jobs.Job[runArgs]{Args: runArgs{ReportID: queued}}
+
+	rename("investigation_settings", "investigation_settings_away") // the settings cannot be read
+	err := worker{testModule}.Work(ctx, job)
+	rename("investigation_settings_away", "investigation_settings")
+	if err == nil {
+		t.Fatal("a database failure while starting must fail the job, so the queue retries it")
+	}
+	if r := latest(t, incidentID).Report; r.ID != queued || r.Status != StatusQueued {
+		t.Fatalf("after the failure: %+v", r)
+	}
+	if err := (worker{testModule}).Work(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if r := settled(t, incidentID); r.ID != queued || r.Status != StatusInconclusive {
+		t.Fatalf("retried = %+v", r)
+	}
+}
+
+func TestHourlyCapHoldsUnderConcurrentIncidents(t *testing.T) {
+	setup(t, llmtest.NewScripted())
+	ctx := context.Background()
+	if _, err := testPool.Exec(ctx, `UPDATE investigation_settings SET max_per_hour = 2`); err != nil {
+		t.Fatal(err)
+	}
+	const opened = 6
+	var wg sync.WaitGroup
+	errs := make([]error, opened)
+	for i := range opened {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = pgx.BeginFunc(ctx, testPool, func(tx pgx.Tx) error {
+				change := incidents.Change{Kind: incidents.ChangeCreated, Incident: incidents.Incident{ID: int64(900000 + i), Severity: "P1"}}
+				if err := testModule.onChange(ctx, tx, change); err != nil {
+					return err
+				}
+				time.Sleep(100 * time.Millisecond) // the incident's transaction goes on a while
+				return nil
+			})
+		}()
+	}
+	wg.Wait()
+	if err := errors.Join(errs...); err != nil {
+		t.Fatal(err)
+	}
+	var started, storm int
+	if err := testPool.QueryRow(ctx,
+		`SELECT count(*) FILTER (WHERE status <> 'skipped'), count(*) FILTER (WHERE status = 'skipped' AND reason_code = 'storm')
+		   FROM investigation_reports WHERE incident_id >= 900000`).Scan(&started, &storm); err != nil {
+		t.Fatal(err)
+	}
+	if started != 2 || storm != opened-2 {
+		t.Fatalf("%d investigations queued and %d stopped by the cap of 2", started, storm)
+	}
+	// The queued ones fail on the missing incident; let them end before the next test.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		var running int
+		_ = testPool.QueryRow(ctx, `SELECT count(*) FROM investigation_reports WHERE status IN ('queued', 'investigating')`).Scan(&running)
+		if running == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d investigations did not end", running)
+		}
+	}
+}
+
+// stepsUnreadable is the engine with its step records out of reach.
+type stepsUnreadable struct{ *agent.Engine }
+
+func (stepsUnreadable) Steps(context.Context, int64) ([]agent.Step, error) {
+	return nil, errors.New("connection reset")
+}
+
+func TestUnreadableEvidenceGivesNoRootCause(t *testing.T) {
+	setup(t, llmtest.NewScripted(call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E1")))
+	testModule.runner = stepsUnreadable{testRunner}
+	t.Cleanup(func() { testModule.runner = testRunner })
+	r := settled(t, fire(t, "critical"))
+	if r.Status != StatusFailed || r.ReasonCode != "evidence_unreadable" || !strings.Contains(r.Reason, "读取步骤记录失败") ||
+		r.RootCause != "" || len(r.Evidence) != 0 || r.RunID == nil {
+		t.Fatalf("report = %+v", r)
 	}
 }
