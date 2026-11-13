@@ -33,6 +33,7 @@ type nodeView struct {
 	Layer      string     `json:"layer"`
 	Status     string     `json:"status"`
 	Reason     *reason    `json:"reason"`
+	Hints      []*reason  `json:"hints,omitempty"` // more to tell that does not decide the status
 	Stale      bool       `json:"stale"`
 	Manual     bool       `json:"manual"`
 	Discovered bool       `json:"discovered"`
@@ -45,7 +46,7 @@ func presentNode(n *gnode) nodeView {
 	namespace, _ := n.row.Attrs[discover.AttrKubeNamespace].(string)
 	return nodeView{
 		ID: n.row.ID, Kind: n.kind(), Name: n.row.Name, Subtype: subtype, Namespace: namespace, Layer: layers[n.kind()],
-		Status: n.status, Reason: n.reason, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
+		Status: n.status, Reason: n.reason, Hints: n.hints, Stale: n.stale, Manual: n.row.Manual, Discovered: n.discovered,
 		Sources: n.sources, LastSeenAt: n.lastSeen,
 	}
 }

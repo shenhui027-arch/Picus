@@ -152,7 +152,7 @@
     "workload_running": "Running",
     "workload_pending": "Pending",
     "workloads_unhealthy": "{{count}}/{{total}} workloads unhealthy",
-    "node_not_ready": "Node not ready"
+    "node_not_ready": "Kubernetes node not ready"
   },
   "usage": {
     "item": "{{name}} {{percent}}",
@@ -332,7 +332,8 @@
     "runningSince": "Running since {{age}}",
     "failed": "Failed {{age}}",
     "ok": "OK {{age}} · nodes {{nodes}}, relations {{edges}}",
-    "sourceKube": "Kubernetes clusters"
+    "sourceKube": "Kubernetes clusters",
+    "retryLater": "Retrying next round"
   },
   "runError": {
     "edge_outdated": "Edge is too old to collect topology",
@@ -343,6 +344,23 @@
     "no_responders": "No device answered SNMP",
     "failed": "Collection failed",
     "cluster_unreachable": "Can't reach the cluster"
+  },
+  "kubeReason": {
+    "unreachable": "The API address did not answer",
+    "tls": "The API certificate was not accepted",
+    "unauthorized": "Credentials refused (401)",
+    "forbidden": "The account may not list {{resource}}",
+    "not_kubernetes": "The address answered, but not like a Kubernetes API (HTTP {{status}})",
+    "unavailable": "The API is temporarily unavailable (HTTP {{status}})",
+    "resource_unsupported": "The cluster does not serve {{resource}}",
+    "secret_unreadable": "The saved credentials cannot be decrypted",
+    "edge_offline": "The Edge is offline",
+    "edge_outdated": "The Edge is too old to forward Kubernetes requests",
+    "edge_not_configured": "The Edge was started without --kube-api",
+    "edge_busy": "The Edge is busy",
+    "edge_missing": "The forwarding Edge no longer exists",
+    "too_large": "One answer was larger than the tunnel can carry",
+    "failed": "Read failed"
   },
   "note": {
     "section_missing": "Couldn't read {{section}} ({{reason}})",
@@ -360,7 +378,8 @@
     "identity_conflict": "{{alias_type}} {{alias_value}} appears on both {{node}} and {{kept}}; they were kept apart and the address stays with {{kept}}",
     "ambiguous_service": "{{count}} services are named {{name}} and the call metrics lack namespace/environment labels, so these calls aren't drawn",
     "kube_truncated": "The cluster holds too many objects; only part was read",
-    "kube_orphan_pods": "{{count}} pods belong to no workload and are not drawn"
+    "kube_orphan_pods": "{{count}} pods belong to no workload and are not drawn",
+    "retry_later": "Edge busy, retrying next round"
   },
   "skipReason": {
     "edge_busy": "Edge busy",

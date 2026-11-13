@@ -35,6 +35,8 @@ export interface TopoNode {
   status: NodeStatus;
   /** Why the node has its status; null when there is nothing to say. */
   reason: Coded | null;
+  /** More to tell that does not decide the status (a cluster's NotReady on a machine with an Edge). */
+  hints?: Coded[] | null;
   stale: boolean;
   manual: boolean;
   discovered: boolean;
@@ -127,6 +129,13 @@ export interface Impact {
   edge_ids: string[] | null;
 }
 
+/** Why a run failed; cluster_unreachable carries the cluster's reason code as params.reason, with its parameters. */
+export interface RunError {
+  code: string;
+  detail: string;
+  params?: Record<string, unknown> | null;
+}
+
 export interface DiscoveryRun {
   scope: string;
   label: string;
@@ -134,7 +143,7 @@ export interface DiscoveryRun {
   finished_at: string | null;
   ok: boolean;
   /** Set when the run failed; detail is the raw upstream error text, possibly empty. */
-  error: { code: string; detail: string } | null;
+  error: RunError | null;
   notes: Coded[] | null;
   nodes: number;
   edges: number;

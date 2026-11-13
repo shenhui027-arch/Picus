@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,10 +31,13 @@ const (
 var sources = []string{string(discover.SourceTraces), string(discover.SourceDevices), string(discover.SourceEdge), string(discover.SourceSNMP),
 	string(discover.SourceKube)}
 
-// failure is why a run failed: a stable code the console words, and the raw error text.
+// failure is why a run failed: a stable code the console words, the raw error text, and parameters
+// for the console. cluster_unreachable carries package kube's reason as params: "reason" (its
+// code) plus that reason's own parameters.
 type failure struct {
-	Code   string `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, cluster_unreachable, failed
-	Detail string `json:"detail"`
+	Code   string         `json:"code"` // edge_outdated, edge_busy, device_offline, device_missing, upstream_unreachable, no_responders, cluster_unreachable, failed
+	Detail string         `json:"detail"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 func (f *failure) Error() string { return f.Code + ": " + f.Detail }
@@ -214,7 +218,7 @@ func (m *Module) runTraces(ctx context.Context) {
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
-		pods := m.podNames(ctx)
+		pods := m.podNames()
 		for _, h := range hosts {
 			if pods[strings.ToLower(strings.TrimSpace(h.Host))] {
 				continue // a pod, which the kube source folds into its workload, not a machine
@@ -226,39 +230,71 @@ func (m *Module) runTraces(ctx context.Context) {
 	})
 }
 
-// podNames is the set of pod names in every readable cluster; nil without a cluster source.
-func (m *Module) podNames(ctx context.Context) map[string]bool {
-	k := m.kubeSource()
-	if k == nil {
-		return nil
-	}
-	inventories, err := k.Inventories(ctx)
-	if err != nil {
-		return nil
-	}
+// podNames is the set of pod names the kube source last read, over every cluster. It only reads
+// what runKube remembered, so a hung cluster never holds up the traces source; before the first
+// cluster has been read it is empty and nothing is filtered.
+func (m *Module) podNames() map[string]bool {
+	m.podsMu.Lock()
+	defer m.podsMu.Unlock()
 	out := map[string]bool{}
-	for _, inv := range inventories {
-		for _, w := range inv.Workloads {
-			for _, pod := range w.Pods {
-				out[strings.ToLower(pod)] = true
-			}
+	for _, pods := range m.pods {
+		for pod := range pods {
+			out[pod] = true
 		}
 	}
 	return out
 }
 
+// rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer
+// configured; a cluster that could not be read keeps its last set.
+func (m *Module) rememberPods(inventories []kube.Inventory) {
+	m.podsMu.Lock()
+	defer m.podsMu.Unlock()
+	next := map[int64]map[string]bool{}
+	for _, inv := range inventories {
+		if inv.Err != nil {
+			if last, ok := m.pods[inv.ClusterID]; ok {
+				next[inv.ClusterID] = last
+			}
+			continue
+		}
+		pods := map[string]bool{}
+		for _, w := range inv.Workloads {
+			for _, pod := range w.Pods {
+				pods[strings.ToLower(pod)] = true
+			}
+		}
+		next[inv.ClusterID] = pods
+	}
+	m.pods = next
+}
+
+// inventories asks package kube what every cluster holds; a panic in it fails this run of the
+// source, not the server.
+func (m *Module) inventories(ctx context.Context, k Kube) (list []kube.Inventory, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.log.Error("kubernetes inventories panicked", "panic", r)
+			err = fmt.Errorf("kubernetes inventories panicked: %v", r)
+		}
+	}()
+	return k.Inventories(ctx)
+}
+
 // runKube reads every configured cluster, one run each. The runs of clusters no longer configured
-// are forgotten, as the discovery page lists only what exists.
+// are forgotten, as the discovery page lists only what exists. A cluster whose Edge is busy is
+// tried again next round: its last result stands and it is not marked failed.
 func (m *Module) runKube(ctx context.Context, k Kube) {
 	ctx, cancel := context.WithTimeout(ctx, sourceTimeout)
 	defer cancel()
-	inventories, err := k.Inventories(ctx)
+	inventories, err := m.inventories(ctx, k)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.log.Error("list kubernetes clusters for topology", "error", err)
 		}
 		return
 	}
+	m.rememberPods(inventories)
 	scopes := make([]string, 0, len(inventories))
 	for _, inv := range inventories {
 		scopes = append(scopes, strconv.FormatInt(inv.ClusterID, 10))
@@ -281,9 +317,22 @@ func (m *Module) runKube(ctx context.Context, k Kube) {
 		}
 	}
 	for _, inv := range inventories {
-		m.record(ctx, string(discover.SourceKube), strconv.FormatInt(inv.ClusterID, 10), inv.Cluster, func(ctx context.Context) (outcome, error) {
+		scope := strconv.FormatInt(inv.ClusterID, 10)
+		if inv.Err != nil && inv.Err.Code == "edge_busy" {
+			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
+			if err := m.store.deferRun(recordCtx, string(discover.SourceKube), scope, inv.Cluster, inv.Err.Code); err != nil {
+				m.log.Error("record topology run", "source", discover.SourceKube, "scope", scope, "error", err)
+			}
+			cancel()
+			continue
+		}
+		m.record(ctx, string(discover.SourceKube), scope, inv.Cluster, func(ctx context.Context) (outcome, error) {
 			if inv.Err != nil {
-				return outcome{}, fail("cluster_unreachable", inv.Err.Code)
+				params := map[string]any{"reason": inv.Err.Code}
+				for k, v := range inv.Err.Params {
+					params[k] = v
+				}
+				return outcome{}, &failure{Code: "cluster_unreachable", Params: params}
 			}
 			result, _, err := m.applyObservation(ctx, discover.FromCluster(clusterOf(inv), hints))
 			return result, err
@@ -294,7 +343,7 @@ func (m *Module) runKube(ctx context.Context, k Kube) {
 func clusterOf(inv kube.Inventory) discover.Cluster {
 	c := discover.Cluster{ID: inv.ClusterID, Name: inv.Cluster, Truncated: inv.Truncated, Orphans: inv.Orphans}
 	for _, n := range inv.Nodes {
-		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, IPs: n.IPs, Ready: n.Ready})
+		c.Nodes = append(c.Nodes, discover.ClusterNode{Name: n.Name, Hostname: n.Hostname, InternalIPs: n.InternalIPs, Ready: n.Ready})
 	}
 	for _, w := range inv.Workloads {
 		c.Workloads = append(c.Workloads, discover.Workload{Kind: w.Kind, Namespace: w.Namespace, Name: w.Name, Status: w.Status,

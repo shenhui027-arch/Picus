@@ -152,7 +152,7 @@
     "workload_running": "运行中",
     "workload_pending": "等待中",
     "workloads_unhealthy": "{{count}}/{{total}} 个工作负载异常",
-    "node_not_ready": "节点未就绪"
+    "node_not_ready": "Kubernetes 节点未就绪"
   },
   "usage": {
     "item": "{{name}} {{percent}}",
@@ -332,7 +332,8 @@
     "runningSince": "正在运行，开始于 {{age}}",
     "failed": "失败，{{age}}",
     "ok": "成功，{{age}} · {{nodes}} 个节点、{{edges}} 条关系",
-    "sourceKube": "Kubernetes 集群"
+    "sourceKube": "Kubernetes 集群",
+    "retryLater": "下一轮重试"
   },
   "runError": {
     "edge_outdated": "Edge 版本过旧，不支持拓扑采集",
@@ -343,6 +344,23 @@
     "no_responders": "没有任何设备应答 SNMP",
     "failed": "采集失败",
     "cluster_unreachable": "集群连不上"
+  },
+  "kubeReason": {
+    "unreachable": "API 地址没有应答",
+    "tls": "API 地址的证书未被接受",
+    "unauthorized": "凭据被拒绝（401）",
+    "forbidden": "账号没有列出 {{resource}} 的权限",
+    "not_kubernetes": "地址有应答，但不像 Kubernetes API（HTTP {{status}}）",
+    "unavailable": "API 暂时不可用（HTTP {{status}}）",
+    "resource_unsupported": "集群不支持 {{resource}}",
+    "secret_unreadable": "已保存的凭据无法解密",
+    "edge_offline": "Edge 离线",
+    "edge_outdated": "Edge 版本太旧，不支持转发 Kubernetes 请求",
+    "edge_not_configured": "Edge 启动时没有配置 --kube-api",
+    "edge_busy": "Edge 正忙",
+    "edge_missing": "转发的 Edge 已不存在",
+    "too_large": "单次应答超出隧道能承载的大小",
+    "failed": "读取失败"
   },
   "note": {
     "section_missing": "{{section}}读不到（{{reason}}）",
@@ -360,7 +378,8 @@
     "identity_conflict": "{{alias_type}} {{alias_value}} 同时出现在 {{node}} 和 {{kept}} 上，两台没有合并，这个地址归 {{kept}}",
     "ambiguous_service": "有 {{count}} 个同名服务 {{name}}，而调用关系指标缺少命名空间 / 环境标签，这些调用没有画出来",
     "kube_truncated": "集群对象太多，只读了一部分",
-    "kube_orphan_pods": "{{count}} 个 Pod 不属于任何工作负载，没有画出来"
+    "kube_orphan_pods": "{{count}} 个 Pod 不属于任何工作负载，没有画出来",
+    "retry_later": "Edge 正忙，下一轮重试"
   },
   "skipReason": {
     "edge_busy": "Edge 正忙",

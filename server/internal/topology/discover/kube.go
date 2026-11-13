@@ -22,8 +22,9 @@ type Cluster struct {
 type ClusterNode struct {
 	Name     string
 	Hostname string
-	IPs      []string
-	Ready    bool
+	// InternalIPs are its InternalIP addresses; external ones are left out, as NAT shares them.
+	InternalIPs []string
+	Ready       bool
 }
 
 // Workload is a Deployment, StatefulSet, DaemonSet, Job or CronJob with its pods folded in.
@@ -63,6 +64,11 @@ type ServiceHints struct {
 // ClusterKey is the identity of a cluster's node.
 func ClusterKey(id int64) string { return "kube:" + strconv.FormatInt(id, 10) }
 
+// ClusterNodeKey is the identity of a Kubernetes node's host while it is not known as another machine.
+func ClusterNodeKey(clusterID int64, name string) string {
+	return ClusterKey(clusterID) + "/node/" + name
+}
+
 // WorkloadKey is the identity of a workload's node: cluster, namespace, kind and name.
 func WorkloadKey(clusterID int64, namespace, kind, name string) string {
 	return joinKey(strconv.FormatInt(clusterID, 10), namespace, kind, name)
@@ -71,8 +77,9 @@ func WorkloadKey(clusterID int64, namespace, kind, name string) string {
 // FromCluster derives a cluster, its machines and its workloads, and ties traced services to the
 // workloads they run in.
 //
-// A Kubernetes node becomes a host known only by its host names and addresses, so it joins the
-// host an Edge or another source already knows as the same machine. Pods and namespaces get no
+// A Kubernetes node becomes a strict host: it joins the host an Edge or another source already
+// knows only when that host has both one of its host names and one of its internal addresses, and
+// is a host of its own, keyed by cluster and node name, otherwise. Pods and namespaces get no
 // nodes of their own: a pod is folded into its workload, a namespace is an attribute.
 //
 // Services are referred to weakly by their key: a hint never renames or re-kinds a service.
@@ -84,22 +91,22 @@ func FromCluster(c Cluster, hints ServiceHints) Observation {
 
 	hostRef := map[string]string{} // node name -> Ref
 	for _, n := range c.Nodes {
+		if n.Name == "" {
+			continue
+		}
 		var aliases []Alias
 		for _, name := range []string{n.Hostname, n.Name} {
 			if host, ok := normHostname(name); ok {
 				aliases = append(aliases, Alias{AliasHostname, host})
 			}
 		}
-		for _, s := range n.IPs {
+		for _, s := range n.InternalIPs {
 			if ip, ok := normIP(s); ok {
 				aliases = append(aliases, Alias{AliasIP, ip})
 			}
 		}
-		if len(aliases) == 0 || n.Name == "" {
-			continue // nothing to recognize the machine by
-		}
 		ref := "node:" + n.Name
-		b.node(Node{Ref: ref, Kind: KindHost, Name: n.Name, Aliases: aliases,
+		b.node(Node{Ref: ref, Kind: KindHost, Key: ClusterNodeKey(c.ID, n.Name), Name: n.Name, Aliases: aliases, Strict: true,
 			Attrs: map[string]any{AttrKubeReady: n.Ready}})
 		b.edge(ref, clusterRef, BelongsTo, map[string]any{"via": "kube"})
 		hostRef[n.Name] = ref

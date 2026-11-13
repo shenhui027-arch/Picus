@@ -286,8 +286,8 @@ func TestKubeNodeJoinsEdgeHost(t *testing.T) {
 	e.apply(obs(discover.SourceDevices, []discover.Node{managed("h", 30, "k8s-worker-1", host("k8s-worker-1"), ip("10.8.0.11"), mac("a8:00:00:00:00:01"))}))
 	cluster := discover.Cluster{ID: 1, Name: "prod",
 		Nodes: []discover.ClusterNode{
-			{Name: "k8s-worker-1", Hostname: "k8s-worker-1", IPs: []string{"10.8.0.11"}, Ready: true},
-			{Name: "k8s-worker-2", Hostname: "k8s-worker-2", IPs: []string{"10.8.0.12"}, Ready: true},
+			{Name: "k8s-worker-1", Hostname: "k8s-worker-1", InternalIPs: []string{"10.8.0.11"}, Ready: true},
+			{Name: "k8s-worker-2", Hostname: "k8s-worker-2", InternalIPs: []string{"10.8.0.12"}, Ready: true},
 		},
 		Workloads: []discover.Workload{{Kind: "Deployment", Namespace: "shop", Name: "web", Status: "healthy", Desired: 2, Ready: 2,
 			Pods: []string{"web-1", "web-2"}, Nodes: map[string]int{"k8s-worker-1": 1, "k8s-worker-2": 1}}},
@@ -302,7 +302,7 @@ func TestKubeNodeJoinsEdgeHost(t *testing.T) {
 		t.Fatalf("sources %d, want devices and kube", got)
 	}
 	if got := e.count(`SELECT count(*) FROM topology_edges e JOIN topology_nodes w ON w.id = e.from_id
-		WHERE w.kind = 'workload' AND e.relation = 'runs_on' AND e.to_id = ANY($1)`, []int64{edgeHost, e.aliasNode("ip", "10.8.0.12")}); got != 2 {
+		WHERE w.kind = 'workload' AND e.relation = 'runs_on' AND e.to_id = ANY($1)`, []int64{edgeHost, e.keyNode(discover.ClusterNodeKey(1, "k8s-worker-2"))}); got != 2 {
 		t.Fatalf("workload runs on %d hosts, want 2", got)
 	}
 
@@ -313,5 +313,118 @@ func TestKubeNodeJoinsEdgeHost(t *testing.T) {
 	}
 	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE id = $1`, edgeHost); got != 1 {
 		t.Fatal("the Edge host was pruned")
+	}
+}
+
+// TestKubeNodeIdentity: a Kubernetes node joins a stored host only when both a host name and an
+// internal address match that one host; otherwise it is a host of its own, keyed by its cluster,
+// that takes no alias from anybody.
+func TestKubeNodeIdentity(t *testing.T) {
+	e := setup(t)
+	cluster := func(id int64, nodes ...discover.ClusterNode) discover.Observation {
+		return discover.FromCluster(discover.Cluster{ID: id, Name: "c", Nodes: nodes}, discover.ServiceHints{})
+	}
+	node := func(name, address string) discover.ClusterNode {
+		return discover.ClusterNode{Name: name, Hostname: name, InternalIPs: []string{address}, Ready: true}
+	}
+	cases := []struct {
+		name  string
+		obs   []discover.Observation
+		check func(t *testing.T)
+	}{
+		{
+			name: "host name and internal IP both match an Edge host: one machine",
+			obs: []discover.Observation{
+				obs(discover.SourceDevices, []discover.Node{managed("h", 40, "kn-a", host("kn-a"), ip("10.20.0.1"), mac("a1:00:00:00:00:01"))}),
+				cluster(1, node("kn-a", "10.20.0.1")),
+			},
+			check: func(t *testing.T) {
+				id := e.aliasNode("ip", "10.20.0.1")
+				if got, n := e.count(machines), e.node(id); got != 1 || n.Key != "device:40" {
+					t.Fatalf("machines %d, node %+v", got, n)
+				}
+				if got := e.count(`SELECT count(*) FROM topology_node_sources WHERE node_id = $1 AND source = 'kube'`, id); got != 1 {
+					t.Fatal("the Edge host is not marked as seen by the cluster")
+				}
+			},
+		},
+		{
+			name: "only the host name matches: two machines, the name stays with the Edge host",
+			obs: []discover.Observation{
+				obs(discover.SourceDevices, []discover.Node{managed("h", 41, "kn-b", host("kn-b"), ip("10.20.0.2"), mac("a1:00:00:00:00:02"))}),
+				cluster(1, node("kn-b", "10.20.0.99")),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 2 {
+					t.Fatalf("machines %d, want 2", got)
+				}
+				if n := e.node(e.aliasNode("hostname", "kn-b")); n.Key != "device:41" {
+					t.Fatalf("host name on %s, want device:41", n.Key)
+				}
+				e.keyNode(discover.ClusterNodeKey(1, "kn-b"))
+			},
+		},
+		{
+			name: "two clusters with a node of the same name and address: two machines",
+			obs: []discover.Observation{
+				cluster(1, node("node1", "10.30.0.1")),
+				cluster(2, node("node1", "10.30.0.1")),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 2 {
+					t.Fatalf("machines %d, want 2", got)
+				}
+				e.keyNode(discover.ClusterNodeKey(1, "node1"))
+				e.keyNode(discover.ClusterNodeKey(2, "node1"))
+				if got := e.count(`SELECT count(*) FROM topology_aliases`); got != 0 {
+					t.Fatalf("%d aliases stored, want none", got)
+				}
+			},
+		},
+		{
+			name: "only the IP matches: two machines, the IP stays with the Edge host",
+			obs: []discover.Observation{
+				obs(discover.SourceDevices, []discover.Node{managed("h", 42, "web", host("web"), ip("10.20.0.3"), mac("a1:00:00:00:00:03"))}),
+				cluster(1, node("kn-d", "10.20.0.3")),
+			},
+			check: func(t *testing.T) {
+				if got := e.count(machines); got != 2 {
+					t.Fatalf("machines %d, want 2", got)
+				}
+				if n := e.node(e.aliasNode("ip", "10.20.0.3")); n.Key != "device:42" {
+					t.Fatalf("IP on %s, want device:42", n.Key)
+				}
+			},
+		},
+		{
+			name: "a node stored on its own folds into the Edge host installed later",
+			obs: []discover.Observation{
+				discover.FromCluster(discover.Cluster{ID: 1, Name: "c", Nodes: []discover.ClusterNode{node("kn-e", "10.20.0.5")},
+					Workloads: []discover.Workload{{Kind: "Deployment", Namespace: "ns", Name: "app", Status: "healthy",
+						Pods: []string{"app-1"}, Nodes: map[string]int{"kn-e": 1}}}}, discover.ServiceHints{}),
+				cluster(1, node("kn-e", "10.20.0.5")),
+				obs(discover.SourceDevices, []discover.Node{managed("h", 43, "kn-e", host("kn-e"), ip("10.20.0.5"), mac("a1:00:00:00:00:05"))}),
+				cluster(1, node("kn-e", "10.20.0.5")),
+				cluster(1, node("kn-e", "10.20.0.5")),
+			},
+			check: func(t *testing.T) {
+				id := e.aliasNode("ip", "10.20.0.5")
+				if got, n := e.count(machines), e.node(id); got != 1 || n.Key != "device:43" {
+					t.Fatalf("machines %d, node %+v", got, n)
+				}
+				if got := e.count(`SELECT count(*) FROM topology_edges WHERE to_id = $1 AND relation = 'runs_on'`, id); got != 1 {
+					t.Fatal("the workload no longer runs on the merged machine")
+				}
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e.exec(`DELETE FROM topology_nodes`)
+			for _, o := range c.obs {
+				e.apply(o)
+			}
+			c.check(t)
+		})
 	}
 }

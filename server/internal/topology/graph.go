@@ -42,6 +42,10 @@ type gnode struct {
 	lastSeen   *time.Time
 	status     string
 	reason     *reason
+	// hints are further reasons worth telling that do not decide the status.
+	hints []*reason
+	// kubeFresh: a cluster has reported the node recently.
+	kubeFresh bool
 }
 
 func (n *gnode) kind() string { return n.row.Kind }
@@ -110,6 +114,7 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold boo
 			}
 			if !isStale(s.Source, s.LastSeen) {
 				n.stale = false
+				n.kubeFresh = n.kubeFresh || s.Source == string(discover.SourceKube)
 			}
 		}
 		g.nodes[row.ID] = n
@@ -265,7 +270,7 @@ func (g *graph) judge(data statusData) {
 	}
 	for _, id := range g.order {
 		n := g.nodes[id]
-		n.status, n.reason = statusUnknown, nil
+		n.status, n.reason, n.hints = statusUnknown, nil, nil
 		attrs := n.row.Attrs
 		switch {
 		case n.discovered:
@@ -287,12 +292,19 @@ func (g *graph) judge(data statusData) {
 			n.status, n.reason = g.callStatus(id)
 		case n.kind() == string(discover.KindHost) && attrs[discover.AttrDeviceID] != nil:
 			n.status, n.reason = deviceStatus(data.devices, attrInt(attrs, discover.AttrDeviceID))
+			n.kubeHint()
 		case n.kind() == string(discover.KindHost) || n.kind() == string(discover.KindNetworkDevice):
 			n.status, n.reason = snmpStatus(attrs)
-			if _, polled := attrs["snmp"]; !polled && n.kind() == string(discover.KindHost) {
-				if ready, ok := attrs[discover.AttrKubeReady].(bool); ok {
-					n.status, n.reason = kubeNodeStatus(ready)
-				}
+			_, polled := attrs["snmp"]
+			ready, known := attrs[discover.AttrKubeReady].(bool)
+			switch {
+			case polled || n.kind() != string(discover.KindHost):
+				n.kubeHint()
+			case known && ready:
+				n.status = statusOK
+			case known:
+				// NotReady means the kubelet stopped reporting, not that the machine is down.
+				n.status, n.reason = statusWarn, because("node_not_ready", nil)
 			}
 		case n.kind() == string(discover.KindWorkload):
 			n.status, n.reason = workloadStatus(attrs)
@@ -309,11 +321,12 @@ func (g *graph) judge(data statusData) {
 	}
 }
 
-func kubeNodeStatus(ready bool) (string, *reason) {
-	if ready {
-		return statusOK, nil
+// kubeHint adds node_not_ready to a machine whose status another source decides (its Edge, an
+// SNMP poll) while a cluster currently reports it NotReady.
+func (n *gnode) kubeHint() {
+	if ready, ok := n.row.Attrs[discover.AttrKubeReady].(bool); ok && !ready && n.kubeFresh {
+		n.hints = append(n.hints, because("node_not_ready", nil))
 	}
-	return statusOffline, because("node_not_ready", nil)
 }
 
 // workloadStatus maps package kube's verdict. A state that is neither healthy nor failing (scaled

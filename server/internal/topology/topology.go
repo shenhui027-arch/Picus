@@ -78,6 +78,11 @@ type Module struct {
 
 	edgeSlots sync.Map // device id -> chan struct{}
 
+	// pods are the pod names (lower case) of each cluster as the kube source last read them, for
+	// the traces source to tell pods from machines without asking the clusters itself.
+	podsMu sync.Mutex
+	pods   map[int64]map[string]bool
+
 	mu      sync.Mutex
 	running bool // a discovery round is in progress
 	stopped bool

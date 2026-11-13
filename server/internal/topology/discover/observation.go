@@ -74,7 +74,8 @@ type Alias struct {
 //   - Owner set: the node lives inside another node (an interface of a device, a middleware
 //     instance found on a host) and is identified by (owner, Kind, Key).
 //   - Key set: the source owns a stable identity for it, unique within Kind:
-//     "device:<id>" for a machine running an Edge, "<namespace>/<environment>/<name>" for a service.
+//     "device:<id>" for a machine running an Edge, "kube:<cluster id>/node/<name>" for a
+//     Kubernetes node, "<namespace>/<environment>/<name>" for a service.
 //   - otherwise Aliases identify a machine.
 //
 // A node needs at least one of the three.
@@ -93,6 +94,12 @@ type Node struct {
 	// a MAC behind a switch port, the host a trace names. A weak observation may create the node
 	// but never renames an existing one nor changes its kind.
 	Weak bool
+	// Strict marks a machine whose aliases identify it only together, as a Kubernetes node's: a
+	// host name or an address alone is reused across clusters and networks. It joins a stored host
+	// only when that host holds an alias of every type it carries (two types at least), and is
+	// stored under Key otherwise. Its aliases are never recorded, so no other observation finds or
+	// takes over a node by them.
+	Strict bool
 }
 
 // Edge is a directed relation between two nodes of the same Observation, by Ref.
@@ -128,6 +135,7 @@ type Observation struct {
 //	identity_conflict     alias_type, alias_value, node, kept
 //	kube_truncated        (none): the cluster holds more objects than were read
 //	kube_orphan_pods      count: pods no workload owns, left out of the graph
+//	retry_later           reason (edge_busy): this round was skipped, the last result stands
 type Note struct {
 	Code   string         `json:"code"`
 	Params map[string]any `json:"params,omitempty"`

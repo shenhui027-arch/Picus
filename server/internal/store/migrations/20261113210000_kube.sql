@@ -30,7 +30,12 @@ ALTER TABLE topology_nodes DROP CONSTRAINT topology_nodes_kind_check;
 ALTER TABLE topology_nodes ADD CONSTRAINT topology_nodes_kind_check
     CHECK (kind IN ('application', 'service', 'middleware', 'external', 'host', 'container', 'network_device', 'interface', 'cluster', 'workload'));
 
+-- Parameters of a failed topology run's error code (a cluster's reason and what it names, such as
+-- the resource it may not list), for the console to word.
+ALTER TABLE topology_runs ADD COLUMN error_params JSONB NOT NULL DEFAULT '{}';
+
 -- +goose Down
+ALTER TABLE topology_runs DROP COLUMN error_params;
 DELETE FROM topology_nodes WHERE kind IN ('cluster', 'workload');
 ALTER TABLE topology_nodes DROP CONSTRAINT topology_nodes_kind_check;
 ALTER TABLE topology_nodes ADD CONSTRAINT topology_nodes_kind_check

@@ -6,8 +6,8 @@ func TestFromCluster(t *testing.T) {
 	c := Cluster{
 		ID: 3, Name: "prod",
 		Nodes: []ClusterNode{
-			{Name: "node-a", Hostname: "Node-A.example.com", IPs: []string{"10.0.0.11", "127.0.0.1"}, Ready: true},
-			{Name: "node-b", IPs: []string{"10.0.0.12"}},
+			{Name: "node-a", Hostname: "Node-A.example.com", InternalIPs: []string{"10.0.0.11", "127.0.0.1"}, Ready: true},
+			{Name: "node-b", InternalIPs: []string{"10.0.0.12"}},
 		},
 		Workloads: []Workload{
 			{Kind: "Deployment", Namespace: "shop", Name: "order-api", Status: "degraded", Desired: 3, Ready: 2, Restarts: 4,
@@ -42,7 +42,7 @@ func TestFromCluster(t *testing.T) {
 	}
 
 	a := byAlias(t, o, AliasHostname, "node-a.example.com")
-	if a.Kind != KindHost || a.Key != "" || a.Weak || !hasAlias(a, AliasHostname, "node-a") || !hasAlias(a, AliasIP, "10.0.0.11") || hasAlias(a, AliasIP, "127.0.0.1") {
+	if a.Kind != KindHost || a.Key != ClusterNodeKey(3, "node-a") || !a.Strict || a.Weak || !hasAlias(a, AliasHostname, "node-a") || !hasAlias(a, AliasIP, "10.0.0.11") || hasAlias(a, AliasIP, "127.0.0.1") {
 		t.Errorf("node-a = %+v", a)
 	}
 	bNode := byAlias(t, o, AliasIP, "10.0.0.12")

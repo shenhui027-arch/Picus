@@ -1,6 +1,6 @@
 import { i18n } from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
-import type { Coded, EdgeSource, Impact, NodeKind, Relation, SummaryItem, TopoNode } from './api';
+import type { Coded, EdgeSource, Impact, NodeKind, Relation, RunError, SummaryItem, TopoNode } from './api';
 
 /**
  * Words and numbers for what the topology API sends as codes. These run during render inside
@@ -89,7 +89,8 @@ export function typeName(kind: NodeKind, subtype: string): string {
 export function subtitleOf(node: TopoNode): string {
   const kindName = typeName(node.kind, node.subtype);
   const type = node.namespace ? tt('node.namespaced', { type: kindName, namespace: node.namespace }) : kindName;
-  const reason = node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '';
+  const reasons = [node.reason ? reasonText(node.reason) : node.status === 'offline' ? tt('status.offline') : '', ...(node.hints ?? []).map(reasonText)];
+  const reason = reasons.filter(Boolean).join(tt('list.clauses'));
   return reason ? tt('node.subtitle', { type, reason }) : type;
 }
 
@@ -138,9 +139,12 @@ export function sourceName(source: string): string {
   return key ? tt(`discovery.${key}`) : source;
 }
 
-/** Why a run failed; the raw upstream text follows when there is one. */
-export function runErrorText(error: { code: string; detail: string }): string {
-  return withDetail(codeText('runError', error.code), error.detail);
+/** Why a run failed; the cluster's own reason, or the raw upstream text, follows when there is one. */
+export function runErrorText(error: RunError): string {
+  const words = codeText('runError', error.code);
+  const params = error.params ?? {};
+  if (!params.reason) return withDetail(words, error.detail);
+  return words + tt('list.clauses') + withDetail(codeText('kubeReason', asText(params.reason), params), params.detail);
 }
 
 /** A note a source left on its run (a missing table, a truncated list, ...). */

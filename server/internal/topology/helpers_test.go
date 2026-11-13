@@ -305,3 +305,13 @@ func obs(source discover.Source, nodes []discover.Node, edges ...discover.Edge) 
 func edge(from, to string, rel discover.Relation) discover.Edge {
 	return discover.Edge{From: from, To: to, Relation: rel, Detail: map[string]any{"via": "test"}}
 }
+
+// keyNode returns the id of the top-level node stored under key.
+func (e *env) keyNode(key string) int64 {
+	e.t.Helper()
+	var id int64
+	if err := e.pool.QueryRow(context.Background(), `SELECT id FROM topology_nodes WHERE key = $1 AND owner_id IS NULL`, key).Scan(&id); err != nil {
+		e.t.Fatalf("key %s: %v", key, err)
+	}
+	return id
+}
