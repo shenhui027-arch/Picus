@@ -1,0 +1,221 @@
+package gitfetch
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/go-git/go-billy/v5/osfs"
+	"github.com/go-git/go-git/v5/plumbing/cache"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+)
+
+// Cache is the history fetched so far, one go-git object store per source in <root>/<source id>
+// (directories 0700). It is bounded: a source's store over PerSource is emptied and fetched anew
+// as needed; when all of them together pass Total, whole stores are removed, least recently used
+// first (never the one in use). Nothing of it is in the database: it is a cache, losing it costs
+// only fetching again.
+type Cache struct {
+	root      string
+	perSource int64
+	total     int64
+
+	mu    sync.Mutex
+	locks map[int64]*sync.Mutex // one per source: its calls run one at a time
+}
+
+const (
+	DefaultPerSource = 256 << 20
+	DefaultTotal     = 2 << 30
+)
+
+// OpenCache uses root (created 0700 if missing).
+func OpenCache(root string, perSource, total int64) (*Cache, error) {
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return nil, err
+	}
+	return &Cache{root: root, perSource: perSource, total: total, locks: make(map[int64]*sync.Mutex)}, nil
+}
+
+// Remove deletes a source's store: the source was deleted, or its URL changed.
+func (c *Cache) Remove(id int64) error {
+	return c.remove(strconv.FormatInt(id, 10), c.sourceLock(id))
+}
+
+// Prune deletes the stores of sources not in keep (at startup: sources deleted while the server
+// was down) and anything else in root that is not a store.
+func (c *Cache) Prune(keep []int64) error {
+	kept := make(map[int64]bool, len(keep))
+	for _, id := range keep {
+		kept[id] = true
+	}
+	entries, err := os.ReadDir(c.root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		id, err := strconv.ParseInt(name, 10, 64)
+		isStore := err == nil && name[0] >= '0' && name[0] <= '9'
+		if isStore && entry.IsDir() && kept[id] {
+			continue
+		}
+		var lock *sync.Mutex
+		if isStore {
+			lock = c.sourceLock(id)
+		}
+		if err := c.remove(name, lock); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Cache) sourceLock(id int64) *sync.Mutex {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	lock := c.locks[id]
+	if lock == nil {
+		lock = &sync.Mutex{}
+		c.locks[id] = lock
+	}
+	return lock
+}
+
+func (c *Cache) use(id int64, fn func(*filesystem.Storage) error) (err error) {
+	store, release, err := c.open(id)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, release()) }()
+	return fn(store)
+}
+
+func (c *Cache) remove(name string, lock *sync.Mutex) error {
+	if lock != nil {
+		lock.Lock()
+		defer lock.Unlock()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return os.RemoveAll(filepath.Join(c.root, name))
+}
+
+// open holds the source lock until release closes the store and enforces both limits.
+func (c *Cache) open(id int64) (*filesystem.Storage, func() error, error) {
+	lock := c.sourceLock(id)
+	lock.Lock()
+	dir := filepath.Join(c.root, strconv.FormatInt(id, 10))
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		lock.Unlock()
+		return nil, nil, err
+	}
+	used := filepath.Join(dir, ".used")
+	file, err := os.OpenFile(used, os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		lock.Unlock()
+		return nil, nil, err
+	}
+	now := time.Now()
+	if err := errors.Join(file.Close(), os.Chtimes(used, now, now)); err != nil {
+		lock.Unlock()
+		return nil, nil, err
+	}
+	store := filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault())
+	return store, func() error {
+		err := store.Close()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		size, sizeErr := directorySize(dir)
+		if sizeErr == nil && size > c.perSource {
+			err = errors.Join(err, os.RemoveAll(dir))
+		}
+		lock.Unlock()
+		return errors.Join(err, sizeErr, c.trim())
+	}, nil
+}
+
+// trim runs under mu; TryLock skips stores that are still being read or written.
+func (c *Cache) trim() error {
+	entries, err := os.ReadDir(c.root)
+	if err != nil {
+		return err
+	}
+	type storeSize struct {
+		name string
+		size int64
+		used time.Time
+	}
+	var stores []storeSize
+	var total int64
+	for _, entry := range entries {
+		dir := filepath.Join(c.root, entry.Name())
+		size, err := directorySize(dir)
+		if err != nil {
+			return err
+		}
+		item := storeSize{name: entry.Name(), size: size}
+		if entry.IsDir() {
+			used, err := os.Stat(filepath.Join(dir, ".used"))
+			if err == nil {
+				item.used = used.ModTime()
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+		stores = append(stores, item)
+		total += size
+	}
+	sort.Slice(stores, func(i, j int) bool { return stores[i].used.Before(stores[j].used) })
+	for _, store := range stores {
+		if total <= c.total {
+			break
+		}
+		var lock *sync.Mutex
+		if id, err := strconv.ParseInt(store.name, 10, 64); err == nil {
+			lock = c.locks[id]
+		}
+		if lock != nil && !lock.TryLock() {
+			continue
+		}
+		err := os.RemoveAll(filepath.Join(c.root, store.name))
+		if lock != nil {
+			lock.Unlock()
+		}
+		if err != nil {
+			return err
+		}
+		total -= store.size
+	}
+	return nil
+}
+
+func directorySize(dir string) (int64, error) {
+	var size int64
+	err := filepath.WalkDir(dir, func(_ string, entry fs.DirEntry, err error) error {
+		// Another source may finish a pack while its size is being counted.
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			info, err := entry.Info()
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			size += info.Size()
+		}
+		return nil
+	})
+	return size, err
+}

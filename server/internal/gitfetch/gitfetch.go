@@ -1,0 +1,730 @@
+// Package gitfetch reads a Git repository's history on demand, over smart HTTP, as little at a time
+// as each question needs: the references, the commits between two versions (commits only), the
+// files a commit changed (its trees, no file contents) and one commit's diff (the changed files'
+// contents). It supports what GitHub and GitLab (gitlab.com and self-hosted) serve.
+//
+// It is the only code that speaks go-git's low-level upload-pack protocol, and it depends on these
+// types of go-git v5.18.0, which a go-git upgrade must keep working:
+//   - transport.UploadPackSession (AdvertisedReferencesContext, UploadPack), from client.NewClient;
+//   - packp.AdvRefs (References, Peeled, Capabilities) and packp.UploadPackRequest with Wants,
+//     Depth (packp.DepthCommits, packp.DepthReference for deepen-not) and Filter;
+//   - capability.Shallow, DeepenNot, Filter, AllowReachableSHA1InWant, AllowTipSHA1InWant,
+//     Sideband and Sideband64k (deleted from requests, so the response is the pack itself);
+//   - packfile.UpdateObjectStorage, which writes a response pack into the cache's storage.
+//
+// Everything fetched is kept in a cache on disk, one go-git object store per source, so a question
+// asked twice is answered without the network. The cache is bounded (see Cache).
+package gitfetch
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
+	"github.com/go-git/go-git/v5/plumbing/format/packfile"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/plumbing/transport/client"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-git/go-git/v5/storage/filesystem"
+)
+
+// Limits bound one step: a single request to the server and what is made of its answer.
+type Limits struct {
+	StepBytes       int64         // bytes received in one request
+	StepTimeout     time.Duration // one request
+	DiffBytes       int           // the text of one commit's diff; more is cut and marked
+	IntervalCommits int           // commits listed for one interval; the newest are kept
+}
+
+var DefaultLimits = Limits{StepBytes: 8 << 20, StepTimeout: 30 * time.Second, DiffBytes: 64 << 10, IntervalCommits: 2000}
+
+// Source is what to read. ID names the cache directory (never the URL or the name: they could
+// reach outside it). Token, when set, is sent only to the URL's origin and only over https.
+type Source struct {
+	ID    int64
+	URL   string
+	Token string
+}
+
+// Capabilities are what the server announced that history reading needs.
+type Capabilities struct {
+	Shallow    bool // depth limits
+	DeepenNot  bool // "the commits of this version, not those of the previous one"
+	Filter     bool // partial fetches: commits without trees, trees without file contents
+	WantByHash bool // asking for a commit or file by hash, not only branch and tag tips
+}
+
+// Missing names what is missing ("shallow", "deepen-not", "filter", "want-by-hash"); empty when
+// history can be read.
+func (c Capabilities) Missing() []string {
+	var missing []string
+	for _, item := range []struct {
+		name string
+		has  bool
+	}{{"shallow", c.Shallow}, {"deepen-not", c.DeepenNot}, {"filter", c.Filter}, {"want-by-hash", c.WantByHash}} {
+		if !item.has {
+			missing = append(missing, item.name)
+		}
+	}
+	return missing
+}
+
+// Ref is a branch or tag. Commit is what it points at, an annotated tag peeled.
+type Ref struct {
+	Name   string // full name: refs/heads/main, refs/tags/3.5.16
+	Commit string
+}
+
+// Commit is one commit as listed. The author's e-mail is never kept: it is personal data and of no
+// use to finding a change.
+type Commit struct {
+	Hash    string
+	Parents []string
+	Author  string // name only
+	When    time.Time
+	Message string // full message, trailers that carry an e-mail address (Signed-off-by: …) removed
+}
+
+// Interval is the commits reachable from To and not from From, newest first.
+type Interval struct {
+	Commits []Commit
+	// Truncated: more commits than Limits.IntervalCommits (or than one step could carry); the
+	// newest are listed.
+	Truncated bool
+	// Linear: From is an ancestor of To, so the interval is exactly what the second version added.
+	// False when the names say one thing and the history another; the commits are then still
+	// listed, in time order, and the caller says the relation is uncertain.
+	Linear bool
+	Bytes  int64 // received from the server for this answer; 0 when the cache had it
+}
+
+// Change is one file a commit changed against its first parent.
+type Change struct {
+	Path   string // the new path; the old one for a deletion
+	From   string // the old path of a rename, else ""
+	Action string // "add", "modify", "delete", "rename"
+}
+
+// FileDiff is one file of a commit's diff. A file the caller left out (a secret, or outside the
+// source's rules) has Omitted set and no patch: its content is never fetched.
+type FileDiff struct {
+	Change
+	Added, Deleted int
+	Patch          string // unified diff
+	Omitted        bool
+	Binary         bool
+}
+
+// Diff is one commit's changes with their content.
+type Diff struct {
+	Commit    Commit
+	Files     []FileDiff
+	Truncated bool  // the patches were cut at Limits.DiffBytes
+	Bytes     int64 // received from the server for this answer
+}
+
+// Errors, for the caller to name the reason. A failure of the server or the network is returned
+// as is, with the token never in its text.
+var (
+	ErrUnsupported  = errors.New("the server does not support reading history on demand")
+	ErrTooLarge     = errors.New("the answer is larger than the step limit")
+	ErrRedirected   = errors.New("the server answered with a redirect")
+	ErrAuth         = errors.New("authentication failed")
+	ErrNotFound     = errors.New("repository not found")
+	ErrRefNotFound  = errors.New("reference not found")
+	ErrInsecureAuth = errors.New("a token is only sent over https")
+)
+
+// Fetcher reads history for many sources through one bounded Cache. Calls for one source run one
+// at a time; different sources run in parallel.
+type Fetcher struct {
+	cache  *Cache
+	limits Limits
+}
+
+func New(cache *Cache, limits Limits) *Fetcher { return &Fetcher{cache: cache, limits: limits} }
+
+// Refs lists the branches and tags and what the server can do. It is not cached: references move.
+func (f *Fetcher) Refs(ctx context.Context, src Source) ([]Ref, Capabilities, error) {
+	session, adv, err := f.session(ctx, src)
+	if err != nil {
+		return nil, Capabilities{}, err
+	}
+	defer session.Close()
+	return advertisedRefs(adv), advertisedCapabilities(adv), nil
+}
+
+// Interval lists the commits of the version to (a full ref name) that the version from (a full
+// ref name; "" for the first) does not have: one request with want=<to's commit>,
+// deepen-not=<from>, filter=tree:0. Commits already in the cache are not fetched again.
+func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (Interval, error) {
+	var out Interval
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+		session, adv, err := f.session(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		refs := advertisedRefs(adv)
+		head, err := resolveRef(refs, to)
+		if err != nil {
+			return err
+		}
+		var base plumbing.Hash
+		if from != "" {
+			base, err = resolveRef(refs, from)
+			if err != nil {
+				return err
+			}
+		}
+		var ready bool
+		if out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits); err != nil || ready {
+			return err
+		}
+		var depth packp.Depth = packp.DepthCommits(f.limits.IntervalCommits + 1)
+		if from != "" {
+			depth = packp.DepthReference(from)
+		}
+		received, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, depth, "tree:0")
+		truncated := errors.Is(err, ErrTooLarge)
+		if truncated {
+			var retried int64
+			retried, err = f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(f.limits.IntervalCommits), "tree:0")
+			received += retried
+		}
+		if err != nil {
+			out.Bytes = received
+			return err
+		}
+		out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits)
+		out.Bytes = received
+		out.Truncated = out.Truncated || truncated
+		if err == nil && !ready {
+			err = plumbing.ErrObjectNotFound
+		}
+		return err
+	})
+	return out, fetchError(src, nil, err)
+}
+
+// Changes lists the files each commit changed, fetching their trees and their first parents'
+// (filter=blob:none) where the cache lacks them. Commits are hashes the caller got from Interval.
+func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (map[string][]Change, error) {
+	var out map[string][]Change
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+		if _, err := f.ensureTrees(ctx, src, store, commits); err != nil {
+			return err
+		}
+		out = make(map[string][]Change, len(commits))
+		for _, hash := range commits {
+			_, changes, err := commitChanges(ctx, store, hash)
+			if err != nil {
+				return err
+			}
+			out[hash] = make([]Change, 0, len(changes))
+			for _, change := range changes {
+				out[hash] = append(out[hash], describeChange(change))
+			}
+		}
+		return nil
+	})
+	return out, fetchError(src, nil, err)
+}
+
+// Diff is one commit's diff. include decides which files' content may be fetched and shown; the
+// others are listed by path with Omitted set.
+func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include func(path string) bool) (Diff, error) {
+	var out Diff
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) (err error) {
+		out.Bytes, err = f.ensureTrees(ctx, src, store, []string{commit})
+		if err != nil {
+			return err
+		}
+		obj, changes, err := commitChanges(ctx, store, commit)
+		if err != nil {
+			return err
+		}
+		out.Commit = describeCommit(obj)
+		out.Files = make([]FileDiff, len(changes))
+		missing := make(map[plumbing.Hash]bool)
+		for i, change := range changes {
+			file := &out.Files[i]
+			file.Change = describeChange(change)
+			file.Omitted = !include(file.Path) || file.From != "" && !include(file.From)
+			if file.Omitted {
+				continue
+			}
+			for _, entry := range []object.ChangeEntry{change.From, change.To} {
+				if entry.Name == "" || entry.TreeEntry.Mode == filemode.Submodule {
+					continue
+				}
+				err := store.HasEncodedObject(entry.TreeEntry.Hash)
+				if errors.Is(err, plumbing.ErrObjectNotFound) {
+					missing[entry.TreeEntry.Hash] = true
+				} else if err != nil {
+					return err
+				}
+			}
+		}
+		if len(missing) != 0 {
+			var wants []plumbing.Hash
+			for hash := range missing {
+				wants = append(wants, hash)
+			}
+			received, err := f.fetchObjects(ctx, src, store, wants, nil, "")
+			out.Bytes += received
+			if err != nil {
+				return err
+			}
+		}
+		remaining := f.limits.DiffBytes
+		for i, change := range changes {
+			file := &out.Files[i]
+			if file.Omitted {
+				continue
+			}
+			patch, err := change.PatchContext(ctx)
+			if err != nil {
+				return err
+			}
+			for _, part := range patch.FilePatches() {
+				file.Binary = file.Binary || part.IsBinary()
+			}
+			if file.Binary {
+				continue
+			}
+			for _, stat := range patch.Stats() {
+				file.Added += stat.Addition
+				file.Deleted += stat.Deletion
+			}
+			text := patch.String()
+			if len(text) > remaining {
+				out.Truncated = true
+				end := remaining
+				for end > 0 && !utf8.RuneStart(text[end]) {
+					end--
+				}
+				file.Patch = text[:end]
+				remaining = 0
+			} else {
+				file.Patch = text
+				remaining -= len(text)
+			}
+		}
+		return nil
+	})
+	return out, fetchError(src, nil, err)
+}
+
+func advertisedCapabilities(adv *packp.AdvRefs) Capabilities {
+	c := adv.Capabilities
+	return Capabilities{
+		Shallow:    c.Supports(capability.Shallow),
+		DeepenNot:  c.Supports(capability.DeepenNot),
+		Filter:     c.Supports(capability.Filter),
+		WantByHash: c.Supports(capability.AllowReachableSHA1InWant) || c.Supports(capability.AllowTipSHA1InWant),
+	}
+}
+
+func advertisedRefs(adv *packp.AdvRefs) []Ref {
+	var refs []Ref
+	for name, hash := range adv.References {
+		ref := plumbing.ReferenceName(name)
+		if !ref.IsBranch() && !ref.IsTag() {
+			continue
+		}
+		if peeled, ok := adv.Peeled[name]; ok {
+			hash = peeled
+		}
+		refs = append(refs, Ref{Name: name, Commit: hash.String()})
+	}
+	sort.Slice(refs, func(i, j int) bool { return refs[i].Name < refs[j].Name })
+	return refs
+}
+
+func resolveRef(refs []Ref, name string) (plumbing.Hash, error) {
+	for _, ref := range refs {
+		if ref.Name == name {
+			return plumbing.NewHash(ref.Commit), nil
+		}
+	}
+	return plumbing.ZeroHash, fmt.Errorf("%w: %s", ErrRefNotFound, name)
+}
+
+func (f *Fetcher) session(ctx context.Context, src Source) (transport.UploadPackSession, *packp.AdvRefs, error) {
+	ep, err := transport.NewEndpoint(src.URL)
+	if err != nil {
+		return nil, nil, fetchError(src, nil, err)
+	}
+	var auth transport.AuthMethod
+	if src.Token != "" {
+		if ep.Protocol != "https" {
+			return nil, nil, ErrInsecureAuth
+		}
+		auth = &githttp.BasicAuth{Username: "git", Password: src.Token}
+	}
+	remote, err := client.NewClient(ep)
+	if err != nil {
+		return nil, nil, fetchError(src, nil, err)
+	}
+	session, err := remote.NewUploadPackSession(ep, auth)
+	if err != nil {
+		return nil, nil, fetchError(src, nil, err)
+	}
+	ctx, e := Guard(ctx, src.URL, f.limits.StepBytes)
+	ctx, cancel := context.WithTimeout(ctx, f.limits.StepTimeout)
+	defer cancel()
+	adv, err := session.AdvertisedReferencesContext(ctx)
+	if err != nil {
+		session.Close()
+		return nil, nil, fetchError(src, e, err)
+	}
+	return session, adv, nil
+}
+
+func (f *Fetcher) fetchObjects(ctx context.Context, src Source, store *filesystem.Storage, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter) (int64, error) {
+	session, adv, err := f.session(ctx, src)
+	if err != nil {
+		return 0, err
+	}
+	defer session.Close()
+	return f.upload(ctx, src, store, session, adv, wants, depth, filter)
+}
+
+func (f *Fetcher) upload(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter) (int64, error) {
+	caps := advertisedCapabilities(adv)
+	if !adv.Capabilities.Supports(capability.AllowReachableSHA1InWant) {
+		tips := make(map[plumbing.Hash]bool)
+		for _, hash := range adv.References {
+			tips[hash] = true
+		}
+		for _, hash := range adv.Peeled {
+			tips[hash] = true
+		}
+		for _, hash := range wants {
+			if !tips[hash] {
+				caps.WantByHash = false
+			}
+		}
+	}
+	if missing := caps.Missing(); len(missing) != 0 {
+		return 0, fmt.Errorf("%w: %s", ErrUnsupported, strings.Join(missing, ", "))
+	}
+	req := packp.NewUploadPackRequestFromCapabilities(adv.Capabilities)
+	req.Wants = wants
+	if depth != nil {
+		req.Depth = depth
+		_ = req.Capabilities.Set(capability.Shallow)
+		if _, ok := depth.(packp.DepthReference); ok {
+			_ = req.Capabilities.Set(capability.DeepenNot)
+		}
+	}
+	if filter != "" {
+		req.Filter = filter
+		_ = req.Capabilities.Set(capability.Filter)
+	}
+	req.Capabilities.Delete(capability.Sideband)
+	req.Capabilities.Delete(capability.Sideband64k)
+	ctx, e := Guard(ctx, src.URL, f.limits.StepBytes)
+	ctx, cancel := context.WithTimeout(ctx, f.limits.StepTimeout)
+	defer cancel()
+	resp, err := session.UploadPack(ctx, req)
+	if err != nil {
+		return e.Received(), fetchError(src, e, err)
+	}
+	err = packfile.UpdateObjectStorage(store, resp)
+	err = errors.Join(err, resp.Close())
+	if err != nil {
+		return e.Received(), fetchError(src, e, err)
+	}
+	shallow, err := store.Shallow()
+	if err != nil {
+		return e.Received(), err
+	}
+	merged := make(map[plumbing.Hash]bool, len(shallow)+len(resp.Shallows))
+	for _, hash := range shallow {
+		merged[hash] = true
+	}
+	for _, hash := range resp.Unshallows {
+		delete(merged, hash)
+	}
+	for _, hash := range resp.Shallows {
+		merged[hash] = true
+	}
+	shallow = shallow[:0]
+	for hash := range merged {
+		shallow = append(shallow, hash)
+	}
+	plumbing.HashesSort(shallow)
+	return e.Received(), store.SetShallow(shallow)
+}
+
+type redactedError struct {
+	err   error
+	token string
+}
+
+func (e *redactedError) Error() string { return strings.ReplaceAll(e.err.Error(), e.token, "***") }
+func (e *redactedError) Unwrap() error { return e.err }
+
+func fetchError(src Source, e *Egress, err error) error {
+	if err == nil {
+		return nil
+	}
+	var reason error
+	switch {
+	case e != nil && e.Redirected():
+		reason = ErrRedirected
+	case e != nil && e.TooLarge():
+		reason = ErrTooLarge
+	case errors.Is(err, transport.ErrAuthenticationRequired), errors.Is(err, transport.ErrAuthorizationFailed):
+		reason = ErrAuth
+	case errors.Is(err, transport.ErrRepositoryNotFound):
+		reason = ErrNotFound
+	}
+	if reason != nil && !errors.Is(err, reason) {
+		err = fmt.Errorf("%w: %w", reason, err)
+	}
+	if src.Token != "" && strings.Contains(err.Error(), src.Token) {
+		err = &redactedError{err: err, token: src.Token}
+	}
+	return err
+}
+
+// readInterval accepts a cached shallow boundary, but requires every other parent to be present.
+func readInterval(store *filesystem.Storage, head, base plumbing.Hash, limit int) (Interval, bool, error) {
+	out := Interval{Linear: base == plumbing.ZeroHash || head == base}
+	shallow, err := store.Shallow()
+	if err != nil {
+		return out, false, err
+	}
+	boundaries := make(map[plumbing.Hash]bool, len(shallow))
+	for _, hash := range shallow {
+		boundaries[hash] = true
+	}
+	// Cached ancestors of From must also stay out when another merge parent reaches them.
+	excluded := make(map[plumbing.Hash]bool)
+	stack := []plumbing.Hash{base}
+	for base != plumbing.ZeroHash && len(stack) != 0 {
+		hash := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if excluded[hash] {
+			continue
+		}
+		excluded[hash] = true
+		commit, err := object.GetCommit(store, hash)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			continue
+		}
+		if err != nil {
+			return out, false, err
+		}
+		stack = append(stack, commit.ParentHashes...)
+	}
+	type pending struct {
+		hash     plumbing.Hash
+		boundary bool
+	}
+	queue := []pending{{hash: head}}
+	seen := make(map[plumbing.Hash]bool)
+	var commits []*object.Commit
+	unknownBoundary := false
+	for len(queue) != 0 {
+		next := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if next.hash == base {
+			out.Linear = true
+		}
+		if seen[next.hash] || excluded[next.hash] {
+			continue
+		}
+		seen[next.hash] = true
+		commit, err := object.GetCommit(store, next.hash)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			if !next.boundary {
+				return out, false, nil
+			}
+			unknownBoundary = true
+			continue
+		}
+		if err != nil {
+			return out, false, err
+		}
+		commits = append(commits, commit)
+		for i := len(commit.ParentHashes) - 1; i >= 0; i-- {
+			queue = append(queue, pending{hash: commit.ParentHashes[i], boundary: boundaries[commit.Hash]})
+		}
+	}
+	sort.SliceStable(commits, func(i, j int) bool {
+		return commits[i].Committer.When.After(commits[j].Committer.When)
+	})
+	out.Truncated = len(commits) > limit || unknownBoundary && (base == plumbing.ZeroHash || !out.Linear)
+	if len(commits) > limit {
+		commits = commits[:limit]
+	}
+	for _, commit := range commits {
+		out.Commits = append(out.Commits, describeCommit(commit))
+	}
+	return out, true, nil
+}
+
+var (
+	trailerKey   = regexp.MustCompile(`^[A-Za-z0-9-]+:[ \t]+`)
+	trailerEmail = regexp.MustCompile(`<[^<>\r\n]*@[^<>\r\n]*>`)
+)
+
+func describeCommit(commit *object.Commit) Commit {
+	out := Commit{Hash: commit.Hash.String(), Author: commit.Author.Name, When: commit.Committer.When}
+	for _, parent := range commit.ParentHashes {
+		out.Parents = append(out.Parents, parent.String())
+	}
+	lines := strings.Split(commit.Message, "\n")
+	end := len(lines)
+	for end > 0 && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+	start := end
+	for start > 0 && trailerKey.MatchString(lines[start-1]) {
+		start--
+	}
+	kept := lines[:0]
+	for i, line := range lines {
+		if i >= start && i < end && trailerEmail.MatchString(line) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	out.Message = strings.Join(kept, "\n")
+	return out
+}
+
+func (f *Fetcher) ensureTrees(ctx context.Context, src Source, store *filesystem.Storage, commits []string) (int64, error) {
+	var wants []plumbing.Hash
+	seen := make(map[plumbing.Hash]bool)
+	for _, hash := range commits {
+		h := plumbing.NewHash(hash)
+		if seen[h] {
+			continue
+		}
+		seen[h] = true
+		commit, err := object.GetCommit(store, h)
+		if err == nil {
+			err = checkTrees(commit)
+		}
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			wants = append(wants, h)
+		} else if err != nil {
+			return 0, err
+		}
+	}
+	if len(wants) == 0 {
+		return 0, nil
+	}
+	return f.fetchObjects(ctx, src, store, wants, packp.DepthCommits(2), "blob:none")
+}
+
+func checkTrees(commit *object.Commit) error {
+	commits := []*object.Commit{commit}
+	if len(commit.ParentHashes) != 0 {
+		parent, err := commit.Parent(0)
+		if err != nil {
+			return err
+		}
+		commits = append(commits, parent)
+	}
+	for _, commit := range commits {
+		tree, err := commit.Tree()
+		if err != nil {
+			return err
+		}
+		walker := object.NewTreeWalker(tree, true, nil)
+		for {
+			_, _, err := walker.Next()
+			if err != nil {
+				walker.Close()
+				if !errors.Is(err, io.EOF) {
+					return err
+				}
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func commitChanges(ctx context.Context, store *filesystem.Storage, hash string) (*object.Commit, object.Changes, error) {
+	commit, err := object.GetCommit(store, plumbing.NewHash(hash))
+	if err != nil {
+		return nil, nil, err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, nil, err
+	}
+	var before *object.Tree
+	if len(commit.ParentHashes) != 0 {
+		parent, err := commit.Parent(0)
+		if err != nil {
+			return nil, nil, err
+		}
+		before, err = parent.Tree()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	changes, err := object.DiffTreeWithOptions(ctx, before, tree, &object.DiffTreeOptions{DetectRenames: false})
+	if err != nil {
+		return nil, nil, err
+	}
+	deleted := make(map[plumbing.Hash][]*object.Change)
+	for _, change := range changes {
+		if change.To.Name == "" {
+			h := change.From.TreeEntry.Hash
+			deleted[h] = append(deleted[h], change)
+		}
+	}
+	paired := make(map[*object.Change]bool)
+	for _, change := range changes {
+		if change.From.Name != "" {
+			continue
+		}
+		h := change.To.TreeEntry.Hash
+		if candidates := deleted[h]; len(candidates) != 0 {
+			change.From = candidates[0].From
+			paired[candidates[0]] = true
+			deleted[h] = candidates[1:]
+		}
+	}
+	out := changes[:0]
+	for _, change := range changes {
+		if !paired[change] {
+			out = append(out, change)
+		}
+	}
+	sort.Sort(out)
+	return commit, out, nil
+}
+
+func describeChange(change *object.Change) Change {
+	switch {
+	case change.From.Name == "":
+		return Change{Path: change.To.Name, Action: "add"}
+	case change.To.Name == "":
+		return Change{Path: change.From.Name, Action: "delete"}
+	case change.From.Name != change.To.Name:
+		return Change{Path: change.To.Name, From: change.From.Name, Action: "rename"}
+	default:
+		return Change{Path: change.To.Name, Action: "modify"}
+	}
+}

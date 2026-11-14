@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/auth"
+	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
 )
 
@@ -257,7 +258,7 @@ func (m *Module) repoToken(row repoRow, rawURL, token string, clear bool) (send 
 		return "", true, nil
 	case token != "":
 		send = token
-	case len(row.tokenSealed) != 0 && sameOrigin(row.URL, rawURL):
+	case len(row.tokenSealed) != 0 && gitfetch.SameOrigin(row.URL, rawURL):
 		if m.box == nil {
 			return "", false, userErrorCode("knowledge.secrets_unavailable", "令牌封存服务不可用，请稍后重试")
 		}

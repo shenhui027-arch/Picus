@@ -5,11 +5,8 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/go-git/go-billy/v5/osfs"
 	git "github.com/go-git/go-git/v5"
@@ -19,90 +16,16 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/transport"
-	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/go-git/go-git/v5/storage/memory"
 
-	"picus/internal/httpapi"
+	"picus/internal/gitfetch"
 )
 
 // Git is spoken read-only: this file lists references and fetches one or two commits, nothing else.
 // All of it goes through one HTTP client, which sends a request only to the host of the
 // repository being read, does not follow redirects and counts what it receives.
-
-// egress is what one check or sync may do on the network.
-type egress struct {
-	origin     string       // scheme://host:port the requests may go to
-	remaining  atomic.Int64 // bytes it may still receive
-	redirected atomic.Bool
-	tooLarge   atomic.Bool
-}
-
-type egressKey struct{}
-
-type repoTransport struct{ next http.RoundTripper }
-
-func (t repoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	e, _ := req.Context().Value(egressKey{}).(*egress)
-	if e == nil || origin(req.URL) != e.origin {
-		return nil, errors.New("request outside the configured repository host refused")
-	}
-	resp, err := t.next.RoundTrip(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode/100 == 3 {
-		resp.Body.Close()
-		e.redirected.Store(true)
-		return nil, errors.New("the server answered with a redirect")
-	}
-	resp.Body = &countedBody{ReadCloser: resp.Body, e: e}
-	return resp, nil
-}
-
-type countedBody struct {
-	io.ReadCloser
-	e *egress
-}
-
-func (b *countedBody) Read(p []byte) (int, error) {
-	n, err := b.ReadCloser.Read(p)
-	if b.e.remaining.Add(-int64(n)) < 0 {
-		b.e.tooLarge.Store(true)
-		return 0, errors.New("the repository is larger than the transfer limit")
-	}
-	return n, err
-}
-
-func init() { installGitTransport(http.DefaultTransport) }
-
-// installGitTransport routes go-git's HTTP(S) through repoTransport over next. Tests pass the
-// transport of a TLS test server, which trusts its certificate.
-func installGitTransport(next http.RoundTripper) {
-	c := githttp.NewClient(&http.Client{Transport: repoTransport{next: next}, CheckRedirect: httpapi.NoRedirect})
-	gitclient.InstallProtocol("http", c)
-	gitclient.InstallProtocol("https", c)
-}
-
-// origin is scheme://host:port with the scheme's default port written out, so https://h and
-// https://h:443 compare equal (go-git drops a default port when it builds request URLs).
-func origin(u *url.URL) string {
-	scheme := strings.ToLower(u.Scheme)
-	port := u.Port()
-	if port == "" {
-		port = map[string]string{"http": "80", "https": "443"}[scheme]
-	}
-	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
-}
-
-// sameOrigin reports whether two repository addresses lead to the same server: a stored token
-// may only ever be sent to the origin it was saved for.
-func sameOrigin(a, b string) bool {
-	ua, errA := url.Parse(a)
-	ub, errB := url.Parse(b)
-	return errA == nil && errB == nil && origin(ua) == origin(ub)
-}
 
 // repoTarget is what to read: a validated URL, branch and version (a tag, or ""), and the token if
 // there is one.
@@ -116,17 +39,12 @@ func (t repoTarget) auth() transport.AuthMethod {
 	return &githttp.BasicAuth{Username: "git", Password: t.token}
 }
 
-func (t repoTarget) egress(ctx context.Context) (context.Context, *egress) {
-	e := &egress{}
-	if u, err := url.Parse(t.url); err == nil {
-		e.origin = origin(u)
-	}
-	e.remaining.Store(repoTransferMax)
-	return context.WithValue(ctx, egressKey{}, e), e
+func (t repoTarget) egress(ctx context.Context) (context.Context, *gitfetch.Egress) {
+	return gitfetch.Guard(ctx, t.url, repoTransferMax)
 }
 
 // fail turns a Git failure into the reason shown to the administrator.
-func (t repoTarget) fail(ctx context.Context, e *egress, err error) error {
+func (t repoTarget) fail(ctx context.Context, e *gitfetch.Egress, err error) error {
 	detail := err.Error()
 	if t.token != "" {
 		detail = strings.ReplaceAll(detail, t.token, "***")
@@ -134,9 +52,9 @@ func (t repoTarget) fail(ctx context.Context, e *egress, err error) error {
 	detail = truncateRunes(detail, repoErrorMaxRunes)
 	code := "knowledge.repo_unreachable"
 	switch {
-	case e.redirected.Load():
+	case e.Redirected():
 		code = "knowledge.repo_redirected"
-	case e.tooLarge.Load():
+	case e.TooLarge():
 		code = "knowledge.repo_too_large"
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		code = "knowledge.repo_timeout"
