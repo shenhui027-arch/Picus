@@ -136,6 +136,9 @@ func TestAuditLogFiltersByPrefixAndTime(t *testing.T) {
 	if _, total, _ = service.AuditLog(ctx, AuditFilter{Actor: "axm"}); total != 0 {
 		t.Fatalf("actor axm matched %d", total)
 	}
+	if _, total, _ = service.AuditLog(ctx, AuditFilter{TargetPrefix: "Lok", Limit: 1}); total != 1 {
+		t.Fatalf("target Lok matched %d", total)
+	}
 	if _, total, _ = service.AuditLog(ctx, AuditFilter{From: before, Limit: 1}); total != 3 {
 		t.Fatalf("since a minute ago: total %d", total)
 	}

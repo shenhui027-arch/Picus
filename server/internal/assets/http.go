@@ -29,14 +29,13 @@ type workloadsResponse struct {
 
 // hostWorkloads answers GET /api/v1/assets/hosts/{id}/workloads.
 func (m *Module) hostWorkloads(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
 		return
 	}
 	body := workloadsResponse{State: stateNotInTopology, Items: []topology.AssetRelation{}, Now: graph.Now()}
@@ -86,14 +85,13 @@ type incidentsResponse struct {
 // hostIncidents answers GET /api/v1/assets/hosts/{id}/incidents: the incidents whose labels name
 // the host (matchDirect) or a node running on it (matchRunsOn).
 func (m *Module) hostIncidents(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
 		return
 	}
 	node, ok := graph.HostNode(id)
@@ -121,14 +119,13 @@ func (m *Module) hostIncidents(w http.ResponseWriter, r *http.Request, _ auth.Us
 // labels name the instance (matchDirect), its host (matchHost) or one of its dependents
 // (matchDependent). A node that is not a middleware instance answers 404 "assets.not_found".
 func (m *Module) middlewareIncidents(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
 		return
 	}
 	instance, ok := graph.MiddlewareByID(id)
@@ -199,9 +196,8 @@ func (m *Module) related(ctx context.Context, graph *topology.Assets, targets ma
 
 // hostChanges answers GET /api/v1/assets/hosts/{id}/changes with m.changes.DeviceChanges as is.
 func (m *Module) hostChanges(w http.ResponseWriter, r *http.Request, user auth.User) {
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
+	id, ok := pathID(w, r)
+	if !ok {
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, m.changes.DeviceChanges(r.Context(), user, id))
@@ -269,14 +265,13 @@ type middlewareDetailResponse struct {
 // middlewareDetail answers GET /api/v1/assets/middleware/{id}; 404 "assets.not_found" when no
 // middleware node has the id.
 func (m *Module) middlewareDetail(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
 	graph, err := m.topology.Assets(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
-		return
-	}
-	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
 		return
 	}
 	instance, ok := graph.MiddlewareByID(id)
@@ -285,4 +280,14 @@ func (m *Module) middlewareDetail(w http.ResponseWriter, r *http.Request, _ auth
 		return
 	}
 	httpapi.WriteJSON(w, http.StatusOK, middlewareDetailResponse{Instance: instance, Now: graph.Now()})
+}
+
+// pathID reads the {id} of the path, answering 404 for anything but a positive integer.
+func pathID(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assets.not_found", "资源不存在")
+		return 0, false
+	}
+	return id, true
 }

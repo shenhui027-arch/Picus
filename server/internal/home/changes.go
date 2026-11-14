@@ -189,9 +189,13 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 				}
 			}
 			sort.Strings(allowed)
+			filter := auth.AuditFilter{Actions: allowed, From: since, Limit: maxChanges, NoTotal: true}
+			if deviceID != 0 {
+				filter.TargetPrefix = fmt.Sprintf("device/%d ", deviceID)
+			}
 			var err error
 			if len(allowed) > 0 {
-				entries, _, err = m.deps.Audit.AuditLog(ctx, auth.AuditFilter{Actions: allowed, From: since, Limit: maxChanges, NoTotal: true})
+				entries, _, err = m.deps.Audit.AuditLog(ctx, filter)
 			}
 			return err
 		})
@@ -235,11 +239,7 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 		}
 	}
 	if configOK {
-		targetPrefix := fmt.Sprintf("device/%d ", deviceID)
 		for _, entry := range entries {
-			if deviceID != 0 && !strings.HasPrefix(entry.Target, targetPrefix) {
-				continue
-			}
 			subject, id := configSubject(entry)
 			body.Items = append(body.Items, Change{Kind: ChangeConfig, At: entry.At, Action: entry.Action,
 				Subject: subject, Actor: entry.Actor, ID: id})

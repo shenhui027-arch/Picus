@@ -283,14 +283,7 @@
       "recent_one": "「最近」是 {{count}} 天內恢復或關閉的。",
       "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。"
     },
-    "notInTopology": {
-      "host": "拓撲裡還沒有這台主機，只按標籤直接對應",
-      "middleware": "拓撲裡沒有這個例項，只按標籤直接對應"
-    },
-    "noneUntracked": {
-      "host": "拓撲裡還沒有這台主機，按標籤也沒有對應到事件",
-      "middleware": "拓撲裡沒有這個例項，按標籤也沒有對應到事件"
-    },
+    "notInTopology": "拓撲裡還沒有這台主機，無法對應事件",
     "via": {
       "runs_on": "經 {{name}}",
       "host": "經所在主機 {{name}}",
@@ -314,6 +307,7 @@
     "notFound": "找不到這個例項，可能已從拓撲裡移除",
     "backToList": "返回例項列表",
     "none": "—",
+    "noTraces": "無呼叫鏈資料",
     "separator": "、",
     "noAddress": "未知地址（只從呼叫鏈識別到）",
     "stale": "已過期",
@@ -326,6 +320,7 @@
     "noHost": "只從呼叫鏈識別到，沒有來源說明它在哪台主機上",
     "dependentsHint": "拓撲裡呼叫或依賴這個例項的服務",
     "noDependents": "拓撲裡沒有服務呼叫或依賴它",
+    "noDependentsUntraced": "沒有呼叫鏈資料，不知道哪些服務依賴它",
     "serviceLogs": "{{name}} 的日誌",
     "serviceTraces": "{{name}} 的呼叫鏈",
     "columns": {

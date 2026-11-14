@@ -258,7 +258,8 @@ export interface MiddlewareList {
   now: string;
 }
 
-const assetPoll = { refetchInterval: 30_000, placeholderData: keepPreviousData, retry: 1 } as const;
+// No placeholder from the previous key: these are read by id, and another asset's answer must never stand in for this one.
+const assetPoll = { refetchInterval: 30_000, retry: 1 } as const;
 
 export function useHostWorkloads(deviceId: number) {
   return useQuery({ queryKey: ['assets', 'host', deviceId, 'workloads'], queryFn: () => api<HostWorkloads>(`/assets/hosts/${deviceId}/workloads`), ...assetPoll });
@@ -278,7 +279,7 @@ export const middlewarePageSize = 50;
 export function useMiddlewareList(q: string, page: number) {
   const params = new URLSearchParams({ page: String(page), page_size: String(middlewarePageSize) });
   if (q) params.set('q', q);
-  return useQuery({ queryKey: ['assets', 'middleware', 'list', q, page], queryFn: () => api<MiddlewareList>(`/assets/middleware?${params}`), ...assetPoll });
+  return useQuery({ queryKey: ['assets', 'middleware', 'list', q, page], queryFn: () => api<MiddlewareList>(`/assets/middleware?${params}`), ...assetPoll, placeholderData: keepPreviousData });
 }
 
 /** How many instances there are in all, for the tab's count. */

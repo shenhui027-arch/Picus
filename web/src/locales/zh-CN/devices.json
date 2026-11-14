@@ -283,14 +283,7 @@
       "recent_one": "「最近」是 {{count}} 天内恢复或关闭的。",
       "recent_other": "「最近」是 {{count}} 天内恢复或关闭的。"
     },
-    "notInTopology": {
-      "host": "拓扑里还没有这台主机，只按标签直接对应",
-      "middleware": "拓扑里没有这个实例，只按标签直接对应"
-    },
-    "noneUntracked": {
-      "host": "拓扑里还没有这台主机，按标签也没有对应到事件",
-      "middleware": "拓扑里没有这个实例，按标签也没有对应到事件"
-    },
+    "notInTopology": "拓扑里还没有这台主机，无法对应事件",
     "via": {
       "runs_on": "经 {{name}}",
       "host": "经所在主机 {{name}}",
@@ -314,6 +307,7 @@
     "notFound": "找不到这个实例，可能已从拓扑里移除",
     "backToList": "返回实例列表",
     "none": "—",
+    "noTraces": "无调用链数据",
     "separator": "、",
     "noAddress": "未知地址（只从调用链识别到）",
     "stale": "已过期",
@@ -326,6 +320,7 @@
     "noHost": "只从调用链识别到，没有来源说明它在哪台主机上",
     "dependentsHint": "拓扑里调用或依赖这个实例的服务",
     "noDependents": "拓扑里没有服务调用或依赖它",
+    "noDependentsUntraced": "没有调用链数据，不知道哪些服务依赖它",
     "serviceLogs": "{{name}} 的日志",
     "serviceTraces": "{{name}} 的调用链",
     "columns": {

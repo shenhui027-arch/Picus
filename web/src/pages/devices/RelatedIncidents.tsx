@@ -66,12 +66,12 @@ export function RelatedIncidents({ path, scope, className }: { path: string; sco
   const arrived = useArrivals(data ? items.map(item => item.id) : undefined);
   const days = data?.window_days;
   const hint = [t(`incidents.hint.${scope}`), days ? t('incidents.hint.recent', { count: days }) : ''].filter(Boolean).join(' ');
-  const warning = data?.truncated ? t('incidents.truncated') : data?.state === 'not_in_topology' ? t(`incidents.notInTopology.${scope}`) : data && query.isError ? t('stale') : undefined;
+  const warning = data?.truncated ? t('incidents.truncated') : data && query.isError ? t('stale') : undefined;
   return (
     <HomePanel title={t('incidents.title')} hint={hint} count={data ? active.length : undefined} warning={warning} className={className}>
       {data ? (
         items.length === 0 ? (
-          data.state === 'not_in_topology' ? <Missing>{t(`incidents.noneUntracked.${scope}`)}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
+          data.state === 'not_in_topology' ? <Missing>{t('incidents.notInTopology')}</Missing> : <Quiet>{t('incidents.none', { count: days ?? 7 })}</Quiet>
         ) : (
           <div className="flex flex-col">
             <Group label={t('incidents.active')} items={active} arrived={arrived} />

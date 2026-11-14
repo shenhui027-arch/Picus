@@ -36,7 +36,7 @@ type fakeAudit struct{ log []auth.AuditEntry }
 func (f fakeAudit) AuditLog(_ context.Context, filter auth.AuditFilter) ([]auth.AuditEntry, int, error) {
 	var out []auth.AuditEntry
 	for _, entry := range f.log {
-		if slices.Contains(filter.Actions, entry.Action) {
+		if slices.Contains(filter.Actions, entry.Action) && strings.HasPrefix(entry.Target, filter.TargetPrefix) {
 			out = append(out, entry)
 		}
 	}

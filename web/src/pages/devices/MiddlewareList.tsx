@@ -14,9 +14,10 @@ const debounceMs = 300;
 const shownDependents = 2;
 
 /** The services that use an instance: the first two by name, the rest folded into "+n" with all of them on hover. */
-function Dependents({ items }: { items: AssetNode[] }) {
+/** traced: the instance is in the service graph, the only source of who depends on it. */
+function Dependents({ items, traced }: { items: AssetNode[]; traced: boolean }) {
   const { t } = useTranslation('devices');
-  if (items.length === 0) return <span className="text-dim">{t('middleware.none')}</span>;
+  if (items.length === 0) return <span className="text-dim">{traced ? t('middleware.none') : t('middleware.noTraces')}</span>;
   const names = items.map(item => item.name);
   const head = <span className="truncate font-mono text-xs">{names.slice(0, shownDependents).join(t('middleware.separator'))}</span>;
   if (names.length <= shownDependents) return <span className="flex min-w-0">{head}</span>;
@@ -50,7 +51,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
       </Td>
       <Td className="text-right font-mono text-xs">{item.port > 0 ? item.port : <span className="font-sans text-dim">{t('middleware.none')}</span>}</Td>
       <Td><LivenessBadge liveness={item.liveness} reason={item.liveness_reason} /></Td>
-      <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} /></Td>
+      <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} traced={(item.sources ?? []).includes('traces')} /></Td>
       <Td className="max-w-[160px] truncate text-xs text-muted max-[1279px]:hidden" title={sources.join(t('topology:list.separator'))}>{sources.length ? sources.join(t('topology:list.separator')) : <span className="text-dim">{t('middleware.none')}</span>}</Td>
       <Td className="whitespace-nowrap text-muted">
         {item.last_seen_at ? (

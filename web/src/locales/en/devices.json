@@ -283,14 +283,7 @@
       "recent_one": "\"Recent\" means recovered or closed within {{count}} day.",
       "recent_other": "\"Recent\" means recovered or closed within {{count}} days."
     },
-    "notInTopology": {
-      "host": "The topology has no node for this host yet; matched by labels only",
-      "middleware": "The topology has no node for this instance; matched by labels only"
-    },
-    "noneUntracked": {
-      "host": "The topology has no node for this host yet, and no incident names it directly",
-      "middleware": "The topology has no node for this instance, and no incident names it directly"
-    },
+    "notInTopology": "The topology has no node for this host yet, so incidents cannot be matched to it",
     "via": {
       "runs_on": "via {{name}}",
       "host": "via its host {{name}}",
@@ -314,6 +307,7 @@
     "notFound": "This instance was not found; it may have left the topology",
     "backToList": "Back to instances",
     "none": "—",
+    "noTraces": "No trace data",
     "separator": ", ",
     "noAddress": "Unknown address (seen in traces only)",
     "stale": "Stale",
@@ -326,6 +320,7 @@
     "noHost": "Seen in traces only; no source says which host it runs on",
     "dependentsHint": "Services the topology shows calling or depending on this instance",
     "noDependents": "No service in the topology calls or depends on it",
+    "noDependentsUntraced": "No trace data, so it is unknown which services depend on it",
     "serviceLogs": "Logs of {{name}}",
     "serviceTraces": "Traces of {{name}}",
     "columns": {

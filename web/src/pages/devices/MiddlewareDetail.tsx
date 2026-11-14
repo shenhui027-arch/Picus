@@ -122,7 +122,7 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
   return (
     <HomePanel title={t('middleware.columns.dependents')} hint={t('middleware.dependentsHint')} count={items.length}>
       {items.length === 0 ? (
-        <Missing>{t('middleware.noDependents')}</Missing>
+        <Missing>{(instance.sources ?? []).includes('traces') ? t('middleware.noDependents') : t('middleware.noDependentsUntraced')}</Missing>
       ) : (
         <ul>
           {items.map(service => (
