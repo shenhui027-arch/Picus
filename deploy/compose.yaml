@@ -32,10 +32,14 @@ services:
       PICUS_TERMINAL_IDLE_TIMEOUT: ${PICUS_TERMINAL_IDLE_TIMEOUT:-10m}
       PICUS_TERMINAL_RECORDING_MAX_MB: ${PICUS_TERMINAL_RECORDING_MAX_MB:-16}
       PICUS_TERMINAL_RECORDING_RETENTION_DAYS: ${PICUS_TERMINAL_RECORDING_RETENTION_DAYS:-90}
+      # Custom alert rules: written into the shared volume below, then Prometheus is asked to reload.
+      PICUS_RULES_DIR: /rules
+      PICUS_PROMETHEUS_RELOAD_URL: http://prometheus:9090/-/reload
     ports:
       - "${PICUS_PORT:-5280}:8080"
     volumes:
       - picus-data:/data
+      - prometheus-rules:/rules
     depends_on:
       postgres:
         condition: service_healthy
@@ -64,9 +68,13 @@ services:
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${METRICS_RETENTION:-30d}
       - --web.enable-remote-write-receiver
+      # picus reloads after writing the custom alert rules (POST /-/reload).
+      - --web.enable-lifecycle
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./config/rules:/etc/prometheus/rules:ro
+      # The custom alert rules picus writes.
+      - prometheus-rules:/etc/prometheus/rules-custom:ro
       - prometheus-data:/prometheus
 
   alertmanager:
@@ -194,6 +202,7 @@ volumes:
   picus-data:
   postgres-data:
   prometheus-data:
+  prometheus-rules:
   alertmanager-data:
   loki-data:
   tempo-data:

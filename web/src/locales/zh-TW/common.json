@@ -31,6 +31,9 @@
       "traces": {
         "label": "呼叫鏈"
       },
+      "alertRules": {
+        "label": "告警規則"
+      },
       "incidents": {
         "label": "告警與事件"
       },
