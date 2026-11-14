@@ -79,6 +79,7 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	syncCtx, cancel := context.WithTimeout(ctx, repoSyncTimeout)
 	defer cancel()
 	commit, stats, err := m.runSync(syncCtx, row)
+	m.wakeIndexer()
 	if ctx.Err() != nil {
 		return
 	}

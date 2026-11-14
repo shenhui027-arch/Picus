@@ -147,7 +147,22 @@
     "default_model_not_found": "The selected model doesn't exist",
     "name_taken": "A provider with this name already exists. Choose another name.",
     "model_exists": "This model has already been added to this provider",
-    "discover_failed": "Couldn't fetch the model list"
+    "discover_failed": "Couldn't fetch the model list",
+    "model_not_embedding": "The chosen model is not a vector model",
+    "embedding_kind": "This provider type cannot serve vector models",
+    "embedding_confirm_host": "The address needs confirming: {{host}}",
+    "embedding_invalid": "The vector settings are not valid; check dimensions, input limit and prefixes",
+    "embedding_unavailable": "The database does not support vector search",
+    "embedding_probe_failed": "The vector model check failed ({{reason}})",
+    "embedding_too_large": "Dimension {{dimensions}} is above the supported limit",
+    "embedding_dimensions_ignored": "Dimensions {{requested}} were asked for but the model returned {{got}}; it does not take a dimension setting",
+    "model_not_chat": "The chosen model is not a chat model",
+    "capability_invalid": "Purpose must be chat, vector or rerank",
+    "embedding_batch_mismatch": "The batch address returns different vectors than the main one (lowest similarity {{min_cosine}}); make sure both serve the same model",
+    "embedding_batch_model": "The model at the batch address must have the same name as the main one",
+    "model_not_rerank": "The chosen model is not a rerank model",
+    "rerank_probe_failed": "The rerank model check failed ({{reason}})",
+    "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or the model’s num_ctx)."
   },
   "testReasons": {
     "ok": "Connected",
@@ -178,5 +193,74 @@
     "not_model_list": "This URL didn't return a model list. Check the base URL (OpenAI-compatible services usually need /v1)."
   },
   "failed": "Couldn't load the model configuration",
-  "retry": "Retry"
+  "retry": "Retry",
+  "capability": {
+    "label": "Purpose",
+    "chat": "Chat",
+    "embedding": "Vector",
+    "rerank": "Rerank"
+  },
+  "retrieval": {
+    "embedding": "Vector",
+    "rerank": "Rerank",
+    "embeddingTip": "Turns knowledge text into vectors so search can find similar meaning",
+    "rerankTip": "Re-orders the candidate passages so the most relevant come first",
+    "none": "Not set",
+    "embeddingMissing": "Add a vector model first",
+    "rerankMissing": "Add a rerank model first",
+    "settings": "Advanced settings",
+    "stop_embedding": "Turn off vectors",
+    "stop_rerank": "Turn off rerank",
+    "stopTitle": "Turn off vector search?",
+    "stopBody": "Searches will use keywords only.",
+    "stop": "Turn off",
+    "modelDisabled": "The chosen model is disabled; nothing is sent",
+    "moved": "The address changed to {{host}}; nothing is sent until you confirm",
+    "confirm": "Confirm",
+    "sendsTo_embedding": "Knowledge content is sent to {{host}}",
+    "sendsTo_rerank": "Search queries and candidate passages are sent to {{host}}",
+    "batchHost": "Batch: {{host}}",
+    "dialog": {
+      "title_embedding": "Confirm where the vector model gets your text",
+      "title_rerank": "Confirm where the rerank model gets your text",
+      "hostMain": "Search",
+      "hostBatch": "Batch",
+      "sent": "What is sent",
+      "embedding": {
+        "text": "The document title, section path and text of every knowledge passage: imported documents, incident write-ups, and passages of repositories with “Vector indexing” on (code passages also carry the file path and function / type name)",
+        "future": "New content from every later import and sync",
+        "query": "The queries typed when searching"
+      },
+      "rerank": {
+        "query": "The queries typed when searching",
+        "passages": "The title, section path and text of the candidate passages"
+      },
+      "confirm": "Confirm and send",
+      "previous": "Until the new model is built and switched to, searches and newly imported content still go to {{host}}. Disable the old model to stop that now."
+    },
+    "advanced": {
+      "title": "Advanced",
+      "dimensions": "Dimensions",
+      "dimensionsTip": "Length of the vectors. Leave empty to let the model decide; only models that allow it can be set",
+      "auto": "Auto",
+      "maxInput": "Input limit",
+      "maxInputTip": "Most tokens sent per passage. Leave empty for the model default",
+      "queryPrefix": "Query prefix",
+      "prefixTip": "Some models need a fixed phrase in front of queries and documents",
+      "documentPrefix": "Document prefix",
+      "batch": "Batch address",
+      "batchTip": "The same-named vector model at another provider, used only for background batch work. Search still uses the main model",
+      "batchNone": "None"
+    },
+    "measured": "Measured input limit: {{n}} tokens"
+  },
+  "probe": {
+    "failed": "The model cannot be used: {{reason}}",
+    "unreachable": "Cannot reach the service",
+    "timeout": "Timed out",
+    "server": "Service error ({{status}})",
+    "rate_limited": "Rate limited ({{status}})",
+    "rejected": "Request rejected ({{status}})",
+    "malformed": "The reply is not a vector"
+  }
 }

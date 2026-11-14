@@ -10,12 +10,15 @@ import (
 	"log/slog"
 	"path"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/jobs"
 	"picus/internal/secrets"
 )
 
@@ -23,30 +26,38 @@ const (
 	reviewAfter = 180 * 24 * time.Hour // a document not updated for this long needs review
 )
 
-// Embedder turns text into vectors for semantic search. No implementation ships yet:
-// model configuration arrives in a later milestone, and until then search is keyword-only.
-type Embedder interface {
-	Model() string
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
-}
-
 // maxConcurrentImports is how many import requests parse files at once across the server; each
 // runs one worker at a time, so this also bounds the workers' memory and CPU.
 const maxConcurrentImports = 2
 
 // Module serves the knowledge base API.
 type Module struct {
-	store       *store
-	parser      *parser
-	importSlots chan struct{}
-	loc         *time.Location
-	log         *slog.Logger
-	embedder    Embedder
-	now         func() time.Time
-	box         *secrets.Box
-	repoWake    chan struct{}
-	repoCancel  context.CancelFunc
-	repoDone    chan struct{}
+	store        *store
+	parser       *parser
+	importSlots  chan struct{}
+	loc          *time.Location
+	log          *slog.Logger
+	models       EmbeddingSource
+	queue        *jobs.Queue
+	indexConfig  IndexConfig
+	vector       atomic.Pointer[vectorSupport]
+	searchStatus atomic.Pointer[cachedIndexStatus]
+	queryVectors queryVectorCache
+	now          func() time.Time
+	box          *secrets.Box
+
+	batchUnavailableUntil atomic.Int64
+	adaptiveBatch         atomic.Int64
+	batchFingerprintMu    sync.Mutex
+	batchCheckedUntil     map[string]time.Time
+	indexFailure          atomic.Pointer[indexError]
+	tokenMu               sync.Mutex
+	tokenUsage            []embeddingTokenUsage
+	tokenRetryAt          time.Time
+
+	repoWake   chan struct{}
+	repoCancel context.CancelFunc
+	repoDone   chan struct{}
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -107,7 +118,10 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	}
 	doc.chunks = make([]chunk, len(file.Chunks))
 	for i, c := range file.Chunks {
-		doc.chunks[i] = chunk{heading: c.Heading, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+	}
+	for i, headingPath := range headingPaths(doc.title, doc.chunks) {
+		doc.chunks[i].headingPath = headingPath
 	}
 	return doc, nil
 }
@@ -157,6 +171,7 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 		return result, nil
 	}
 	stored = m.present(stored)
+	m.wakeIndexer()
 	result.OK, result.Replaced, result.Document = true, &replaced, &stored
 	return result, nil
 }
@@ -179,15 +194,17 @@ type SearchHit struct {
 	HeadingHighlights []span   `json:"heading_highlights"`
 	MoreHits          int      `json:"more_hits"`
 	Score             float32  `json:"score"`
+	Via               []string `json:"via"`
 }
 
 type ChunkRef struct {
-	ID        int64  `json:"id"`
-	Ordinal   int    `json:"ordinal"`
-	Heading   string `json:"heading"`
-	Section   int    `json:"section"`
-	StartLine *int   `json:"start_line"`
-	EndLine   *int   `json:"end_line"`
+	ID          int64  `json:"id"`
+	Ordinal     int    `json:"ordinal"`
+	Heading     string `json:"heading"`
+	HeadingPath string `json:"heading_path"`
+	Section     int    `json:"section"`
+	StartLine   *int   `json:"start_line"`
+	EndLine     *int   `json:"end_line"`
 }
 
 type SearchResult struct {
@@ -204,15 +221,20 @@ type SearchResult struct {
 // none holds them all, the documents holding at least half of the keywords found anywhere; those
 // come most keywords first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
-func (m *Module) search(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (SearchResult, error) {
-	km, err := m.keywordMatch(ctx, q)
+func (m *Module) search(ctx context.Context, q searchQuery, docType string, scope sourceScope, limit, offset int) (SearchResult, error) {
+	km, err := m.keywordMatch(ctx, q, scope)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: km.terms, IgnoredKeywords: q.ignored}
-	page, err := m.store.rankDocuments(ctx, km, docType, repoID, limit, offset)
+	result, _, err := m.keywordPage(ctx, q, km, docType, scope, limit, offset)
+	return result, err
+}
+
+func (m *Module) keywordPage(ctx context.Context, q searchQuery, km keywordMatch, docType string, scope sourceScope, limit, offset int) (SearchResult, map[int64]hitChunk, error) {
+	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
+	page, err := m.store.rankDocuments(ctx, km, docType, scope, &limit, offset)
 	if err != nil {
-		return SearchResult{}, err
+		return SearchResult{}, nil, err
 	}
 	result.Total = page.total
 	for docType, count := range page.facets {
@@ -225,44 +247,40 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, repo
 		result.Match = "fuzzy"
 	}
 	if len(page.hits) == 0 {
-		return result, nil
+		return result, nil, nil
 	}
 	ids := make([]int64, len(page.hits))
 	for i, h := range page.hits {
 		ids[i] = h.documentID
 	}
-	// With one keyword every matching chunk covers the same number of keywords; skip counting them.
-	var coverage []string
-	if len(q.phrases) >= 2 {
-		coverage = km.phrases
-	}
-	chunks, err := m.store.bestChunks(ctx, km.all, km.any, coverage, ids)
+	chunks, err := m.store.bestChunks(ctx, km, ids)
 	if err != nil {
-		return SearchResult{}, err
+		return SearchResult{}, nil, err
 	}
 	for _, h := range page.hits {
 		c, ok := chunks[h.documentID]
 		if !ok { // deleted between the two queries
 			continue
 		}
-		text, highlights := snippet(c.content, km.terms)
-		result.Items = append(result.Items, SearchHit{
-			Document:          m.present(c.document),
-			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section, StartLine: c.startLine, EndLine: c.endLine},
-			Snippet:           text,
-			Highlights:        highlights,
-			TitleHighlights:   highlight(c.document.Title, km.terms),
-			HeadingHighlights: highlight(c.heading, km.terms),
-			MoreHits:          c.moreHits,
-			Score:             h.score,
-		})
+		result.Items = append(result.Items, m.searchHit(c, km.terms, []string{"keyword"}, h.score))
 	}
-	return result, nil
+	return result, chunks, nil
+}
+
+func (m *Module) searchHit(c hitChunk, terms, via []string, score float32) SearchHit {
+	text, highlights := snippet(c.content, terms)
+	return SearchHit{
+		Document: m.present(c.document),
+		Chunk: ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, HeadingPath: c.headingPath,
+			Section: c.section, StartLine: c.startLine, EndLine: c.endLine},
+		Snippet: text, Highlights: highlights, TitleHighlights: highlight(c.document.Title, terms),
+		HeadingHighlights: highlight(c.heading, terms), MoreHits: c.moreHits, Score: score, Via: via,
+	}
 }
 
 // keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run
 // and no chunk holds it as a phrase, by its pairs (match "fuzzy").
-func (m *Module) keywordMatch(ctx context.Context, q searchQuery) (keywordMatch, error) {
+func (m *Module) keywordMatch(ctx context.Context, q searchQuery, scope sourceScope) (keywordMatch, error) {
 	fuzzy := make([]bool, len(q.phrases))
 	var probe []string
 	var at []int
@@ -272,7 +290,7 @@ func (m *Module) keywordMatch(ctx context.Context, q searchQuery) (keywordMatch,
 		}
 	}
 	if len(probe) > 0 {
-		unmatched, err := m.store.unmatched(ctx, probe)
+		unmatched, err := m.store.unmatched(ctx, probe, scope)
 		if err != nil {
 			return keywordMatch{}, err
 		}

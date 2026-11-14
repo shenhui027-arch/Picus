@@ -2,7 +2,8 @@ import { AlertCircle, Brain, Check, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Monogram, Spinner, Switch, toast } from '../../ui';
-import { discoverError, formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Model, type Preset } from './api';
+import { discoverError, formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Model, type Preset } from './api';
+import { CapabilitySelect } from './parts';
 
 /**
  * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
@@ -133,6 +134,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
   const add = useAddModels();
   const [search, setSearch] = useState('');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [picked, setPicked] = useState<Record<string, Capability>>({});
 
   const items = discover.data?.items ?? [];
   const needle = search.trim().toLowerCase();
@@ -151,7 +153,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
     return next;
   });
   const submit = () => {
-    const models = items.filter(item => chosen.has(item.model)).map(({ model, context_window, reasoning }) => ({ model, context_window, reasoning }));
+    const models = items.filter(item => chosen.has(item.model)).map(({ model, context_window, reasoning, suggested_capability }) => ({ model, context_window, reasoning, capability: picked[model] ?? suggested_capability ?? 'chat' }));
     add.mutate({ providerId, models }, {
       onSuccess: result => {
         toast({ title: t('models.added', { count: result.items.length }), tone: 'ok' });
@@ -200,14 +202,14 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
             {shown.map(item => {
               const checked = item.known || chosen.has(item.model);
               return (
-                <li key={item.model}>
+                <li key={item.model} className="flex items-center gap-1.5">
                   <button
                     type="button"
                     role="checkbox"
                     aria-checked={checked}
                     disabled={item.known}
                     onClick={() => toggle(item.model)}
-                    className="motion-fast group flex h-8 w-full items-center gap-2.5 rounded-md px-1.5 text-left transition-colors hover:bg-panel-2 disabled:hover:bg-transparent"
+                    className="motion-fast group flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1.5 text-left transition-colors hover:bg-panel-2 disabled:hover:bg-transparent"
                   >
                     <span className={`motion-fast grid size-4 shrink-0 place-items-center rounded border transition-colors ${checked ? 'border-accent bg-accent text-white' : 'border-line-strong group-hover:border-dim'} ${item.known ? 'opacity-40' : ''}`}>
                       {checked && <Check size={12} strokeWidth={3} aria-hidden />}
@@ -217,6 +219,14 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                     {item.context_window > 0 && <span className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
                     {item.known && <span className="shrink-0 text-xs text-dim">{t('discover.added')}</span>}
                   </button>
+                  {!item.known && (
+                    <CapabilitySelect
+                      value={picked[item.model] ?? item.suggested_capability ?? 'chat'}
+                      onChange={value => setPicked(current => ({ ...current, [item.model]: value }))}
+                      label={t('capability.label')}
+                      className="!h-7 !w-[84px] border-transparent bg-transparent"
+                    />
+                  )}
                 </li>
               );
             })}

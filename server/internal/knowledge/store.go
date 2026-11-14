@@ -76,39 +76,22 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	var replaced bool
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
-		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format, source = EXCLUDED.source,
 			owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
-			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version
+			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
-		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion,
+		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
 	).Scan(&id, &replaced)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1`, id); err != nil {
-		return Document{}, false, fmt.Errorf("delete old chunks: %w", err)
-	}
-
-	n := len(doc.chunks)
-	ordinals, sections := make([]int32, n), make([]int32, n)
-	headings, contents, vectors := make([]string, n), make([]string, n), make([]string, n)
-	for i, c := range doc.chunks {
-		ordinals[i], sections[i] = int32(i), int32(c.section)
-		headings[i], contents[i] = c.heading, c.content
-		vectors[i] = chunkVector(doc.title, c.heading, c.content, continuation(doc.chunks, i))
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv)
-		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector
-		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[]) AS u(ordinal, heading, section, content, tsv)`,
-		id, ordinals, headings, sections, contents, vectors)
-	if err != nil {
-		return Document{}, false, fmt.Errorf("insert chunks: %w", err)
+	if err := s.replaceChunks(ctx, tx, id, doc.title, doc.chunks); err != nil {
+		return Document{}, false, err
 	}
 
 	// The audit row shares the transaction: if it cannot be written, the import does not happen.
@@ -128,6 +111,37 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		return Document{}, false, fmt.Errorf("commit import: %w", err)
 	}
 	return stored, replaced, nil
+}
+
+func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title string, chunks []chunk) error {
+	rows, err := tx.Query(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1 RETURNING embed_key`, docID)
+	if err != nil {
+		return fmt.Errorf("delete old chunks: %w", err)
+	}
+	oldKeys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return fmt.Errorf("collect old chunk keys: %w", err)
+	}
+	n := len(chunks)
+	ordinals, sections := make([]int32, n), make([]int32, n)
+	headings, contents, vectors, paths := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	keys := make([][]byte, n)
+	for i, c := range chunks {
+		ordinals[i], sections[i] = int32(i), int32(c.section)
+		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
+		vectors[i] = chunkVector(title, c.heading, c.content, continuation(chunks, i))
+		keys[i] = embedKey(title, c.headingPath, c.content)
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, heading_path, embed_key)
+		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key
+		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bytea[])
+		    AS u(ordinal, heading, section, content, tsv, heading_path, embed_key)`,
+		docID, ordinals, headings, sections, contents, vectors, paths, keys)
+	if err != nil {
+		return fmt.Errorf("insert chunks: %w", err)
+	}
+	return deleteUnreferenced(ctx, tx, oldKeys)
 }
 
 // list returns one page of documents, newest update first. q matches title, path and owner
@@ -231,8 +245,19 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	if repoID != nil {
 		return errRepoDocument
 	}
+	rows, err := tx.Query(ctx, `SELECT embed_key FROM knowledge_chunks WHERE document_id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("load deleted chunk keys: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return fmt.Errorf("collect deleted chunk keys: %w", err)
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_documents WHERE id = $1`, id); err != nil {
 		return fmt.Errorf("delete document: %w", err)
+	}
+	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
+		return err
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "knowledge.document.delete", path); err != nil {
 		return fmt.Errorf("audit delete: %w", err)
@@ -246,12 +271,12 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 // docHit is one ranked document and the score the search result shows.
 type docHit struct {
 	documentID int64
+	docType    string
 	score      float32 // the best rank among the document's matching chunks
 }
 
-// rankedPage is one page of documents matching a search within repoID (0 = every document), as
-// SQL ranked them; facets count the documents per type within the repository scope, whatever the
-// type filter.
+// rankedPage preserves SQL order and counts every type within the source scope, regardless of
+// the type filter. A nil ranking limit returns all candidates for fusion.
 type rankedPage struct {
 	hits     []docHit // this page, in order
 	total    int      // documents passing the type filter
@@ -263,8 +288,8 @@ type rankedPage struct {
 // enough of the keyword's atoms match it (see keywordMatch); mask marks the keywords a document
 // holds, as bits. Documents whose chunks hold too few atoms of a fuzzy keyword hold none and drop
 // out. When no document holds every keyword, the documents holding at least half of those found
-// anywhere stay (see partialFloor).
-func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, repoID int64, limit, offset int) (rankedPage, error) {
+// anywhere stay.
+func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, scope sourceScope, limit *int, offset int) (rankedPage, error) {
 	mask := `1`
 	if len(km.phrases) > 1 || km.fuzzy {
 		mask = `coalesce(bit_or((SELECT sum(1 << (h.k - 1))::int
@@ -275,6 +300,7 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 	var page rankedPage
 	var ids []int64
 	var scores []float32
+	var types []string
 	err := s.pool.QueryRow(ctx, `
 		WITH matched AS (
 			SELECT c.document_id, d.doc_type, d.updated_at,
@@ -283,47 +309,49 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
 			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q) q
-			 WHERE c.tsv @@ q.any_q AND ($5::bigint = 0 OR d.repo_id = $5)
+			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+`
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
 			SELECT *, bit_count(mask::bit(32)) AS keywords FROM matched WHERE mask <> 0
 		), coverage AS (
-			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $6::int) AS complete,
+			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $7::int) AS complete,
 			       coalesce(bit_count(bit_or(mask)::bit(32)), 0) AS found
 			  FROM held
 		), kept AS (
 			SELECT * FROM held, coverage
-			 WHERE keywords = $6 OR NOT complete AND keywords * 2 >= found
+			 WHERE keywords = $7 OR NOT complete AND keywords * 2 >= found
 		), filtered AS (
-			SELECT * FROM kept WHERE $7::text = '' OR doc_type = $7
+			SELECT * FROM kept WHERE $8::text = '' OR doc_type = $8
 		), page AS (
 			SELECT * FROM filtered
 			 ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC
-			 LIMIT $8 OFFSET $9
+			 LIMIT $9 OFFSET $10
 		)
 		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
 		       coalesce(array_agg(score ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
+		       coalesce(array_agg(doc_type ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
 		       (SELECT count(*) FROM filtered),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
-		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, repoID, len(km.phrases), docType, limit, offset,
-	).Scan(&ids, &scores, &page.total, &page.facets, &page.complete)
+		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset,
+	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
 	}
 	page.hits = make([]docHit, len(ids))
 	for i, id := range ids {
-		page.hits[i] = docHit{documentID: id, score: scores[i]}
+		page.hits[i] = docHit{documentID: id, docType: types[i], score: scores[i]}
 	}
 	return page, nil
 }
 
 // unmatched reports, for each tsquery, whether no chunk matches it.
-func (s *store) unmatched(ctx context.Context, queries []string) ([]bool, error) {
+func (s *store) unmatched(ctx context.Context, queries []string, scope sourceScope) ([]bool, error) {
 	out := make([]bool, len(queries))
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
-		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.tsv @@ p.q)`, queries)
+		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+`)`, queries, scope.kind, scope.repoID)
 	if err != nil {
 		return nil, fmt.Errorf("probe keywords: %w", err)
 	}
@@ -340,43 +368,42 @@ func (s *store) unmatched(ctx context.Context, queries []string) ([]bool, error)
 
 // hitChunk is the chunk a search result shows for its document.
 type hitChunk struct {
-	document Document
-	id       int64
-	ordinal  int
-	heading  string
-	section  int
-	content  string
-	moreHits int // other chunks whose heading or body holds a keyword
+	document    Document
+	id          int64
+	ordinal     int
+	heading     string
+	headingPath string
+	section     int
+	content     string
+	moreHits    int // other chunks whose heading or body holds a keyword
 
 	startLine, endLine *int
 }
 
-// bestChunks is the second phase of a search: for each document of the page, the chunk to show.
-// Candidates are the chunks holding any keyword. allQuery joins the keywords by AND, anyQuery by
-// OR, phrases holds each keyword alone (nil when coverage need not be compared).
-//
-// Every chunk carries the document title, so chunks are judged on their heading and body
-// (weights B and D) only: otherwise the shortest chunk, often the top heading with no body, would
-// win on the title alone. The best chunk is the one whose heading and body cover the most distinct
-// keywords; then one that holds every keyword itself, title included, over one that does not
-// (the top heading chunk would otherwise win on a keyword its heading repeats from the title);
-// then the body-first rank of the AND query; then that of the OR query, since ts_rank of
-// an AND query multiplies pairs of terms and is 0 when only one keyword is in the body. Other hits
-// likewise only count chunks whose heading or body holds a keyword.
-func (s *store) bestChunks(ctx context.Context, allQuery, anyQuery string, phrases []string, documentIDs []int64) (map[int64]hitChunk, error) {
+// The same atom thresholds govern eligibility, body coverage and other hits. Ignoring the
+// repeated title for body coverage keeps a short title-only chunk from beating useful prose.
+func (s *store) bestChunks(ctx context.Context, km keywordMatch, documentIDs []int64) (map[int64]hitChunk, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (c.document_id) `+documentColumns+`, c.id, c.ordinal, c.heading, c.section, c.content, c.start_line, c.end_line,
-		       count(*) FILTER (WHERE b.hit) OVER (PARTITION BY c.document_id), b.hit
+		SELECT DISTINCT ON (c.document_id) `+documentColumns+`, c.id, c.ordinal, c.heading, c.heading_path, c.section, c.content, c.start_line, c.end_line,
+		       count(*) FILTER (WHERE b.covered > 0) OVER (PARTITION BY c.document_id), b.covered > 0
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
-		 CROSS JOIN (SELECT $1::tsquery AS all_q, $2::tsquery AS any_q, $3::text[]::tsquery[] AS phrases) q
+		 CROSS JOIN (SELECT $1::tsquery AS all_q, $2::tsquery AS any_q,
+		                    $3::text[]::tsquery[] AS atoms, $4::int[] AS atom_keyword, $5::int[] AS need) q
 		 CROSS JOIN LATERAL (SELECT ts_filter(c.tsv, '{b,d}') AS v) f
-		 CROSS JOIN LATERAL (SELECT f.v @@ q.any_q AS hit,
-		                            (SELECT count(*) FROM unnest(q.phrases) k WHERE f.v @@ k) AS covered) b
-		 WHERE c.document_id = ANY($4) AND c.tsv @@ q.any_q
-		 ORDER BY c.document_id, b.covered DESC, c.tsv @@ q.all_q DESC,
+		 CROSS JOIN LATERAL (
+		   SELECT count(*) AS covered FROM (
+		     SELECT a.k FROM unnest(q.atoms, q.atom_keyword) AS a(t, k)
+		      WHERE f.v @@ a.t GROUP BY a.k HAVING count(*) >= q.need[a.k]) held) b
+		 CROSS JOIN LATERAL (
+		   SELECT count(*) AS covered FROM (
+		     SELECT a.k FROM unnest(q.atoms, q.atom_keyword) AS a(t, k)
+		      WHERE c.tsv @@ a.t GROUP BY a.k HAVING count(*) >= q.need[a.k]) held) whole
+		 WHERE c.document_id = ANY($6) AND c.tsv @@ q.any_q AND whole.covered > 0
+		 ORDER BY c.document_id, b.covered DESC, whole.covered = cardinality(q.need) DESC,
 		          ts_rank('{1, 0, 0.05, 0}', c.tsv, q.all_q, 1) DESC,
-		          ts_rank('{1, 0, 0.05, 0}', c.tsv, q.any_q, 1) DESC, c.ordinal`, allQuery, anyQuery, phrases, documentIDs)
+		          ts_rank('{1, 0, 0.05, 0}', c.tsv, q.any_q, 1) DESC, c.ordinal`,
+		km.all, km.any, km.atoms, km.atomKeyword, km.need, documentIDs)
 	if err != nil {
 		return nil, fmt.Errorf("pick best chunks: %w", err)
 	}
@@ -385,7 +412,7 @@ func (s *store) bestChunks(ctx context.Context, allQuery, anyQuery string, phras
 	for rows.Next() {
 		var c hitChunk
 		var bestInBody bool
-		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.section, &c.content, &c.startLine, &c.endLine, &c.moreHits, &bestInBody)...); err != nil {
+		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.headingPath, &c.section, &c.content, &c.startLine, &c.endLine, &c.moreHits, &bestInBody)...); err != nil {
 			return nil, fmt.Errorf("scan best chunk: %w", err)
 		}
 		if bestInBody {

@@ -1,0 +1,539 @@
+package knowledge
+
+import (
+	"container/list"
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"picus/internal/llm"
+)
+
+type sourceScope struct {
+	kind   string
+	repoID int64
+}
+
+// All retrieval paths share this boundary so a future visibility rule cannot diverge.
+func (sourceScope) condition(first int) string {
+	return fmt.Sprintf(`($%d::text = '' OR ($%d = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
+		OR ($%d = 'case' AND d.incident_id IS NOT NULL) OR ($%d = 'repo' AND d.repo_id = $%d::bigint))`,
+		first, first, first, first, first+1)
+}
+
+type semanticInfo struct {
+	State        string   `json:"state"`
+	Used         bool     `json:"used"`
+	Coverage     *float64 `json:"coverage"`
+	Pending      int      `json:"pending"`
+	Model        string   `json:"model"`
+	Reason       string   `json:"reason"`
+	Reranked     bool     `json:"reranked"`
+	RerankReason string   `json:"rerank_reason"`
+}
+
+type cachedIndexStatus struct {
+	status indexStatus
+	until  time.Time
+}
+
+func (m *Module) cachedStatus(ctx context.Context) (indexStatus, error) {
+	if cached := m.searchStatus.Load(); cached != nil && m.now().Before(cached.until) {
+		return cached.status, nil
+	}
+	status, err := m.indexStatus(ctx)
+	if err == nil {
+		m.searchStatus.Store(&cachedIndexStatus{status: status, until: m.now().Add(10 * time.Second)})
+	}
+	return status, err
+}
+
+func semanticStatus(status indexStatus) semanticInfo {
+	info := semanticInfo{State: status.State, Reason: status.Reason, RerankReason: "not_configured"}
+	if status.State == "off" {
+		info.Reason = "not_configured"
+		return info
+	}
+	for _, sp := range status.Spaces {
+		if sp.State == "active" {
+			coverage := sp.Coverage
+			info.Coverage, info.Pending, info.Model = &coverage, int(sp.Counts.Pending), sp.Model
+			break
+		}
+	}
+	if info.Reason == "rate_limited" {
+		info.Reason = "query_failed"
+	}
+	return info
+}
+
+type queryVectorKey struct {
+	spaceID int64
+	query   string
+}
+
+type queryVectorEntry struct {
+	key    queryVectorKey
+	vector []float32
+}
+
+type queryVectorCache struct {
+	mu      sync.Mutex
+	entries map[queryVectorKey]*list.Element
+	recent  list.List
+}
+
+func (c *queryVectorCache) get(key queryVectorKey) ([]float32, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if entry := c.entries[key]; entry != nil {
+		c.recent.MoveToFront(entry)
+		return entry.Value.(queryVectorEntry).vector, true
+	}
+	return nil, false
+}
+
+func (c *queryVectorCache) put(key queryVectorKey, vector []float32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[queryVectorKey]*list.Element)
+	}
+	if entry := c.entries[key]; entry != nil {
+		c.recent.MoveToFront(entry)
+		return
+	}
+	c.entries[key] = c.recent.PushFront(queryVectorEntry{key: key, vector: vector})
+	if c.recent.Len() > 1000 {
+		last := c.recent.Back()
+		delete(c.entries, last.Value.(queryVectorEntry).key)
+		c.recent.Remove(last)
+	}
+}
+
+func (m *Module) queryVector(ctx context.Context, sp embeddingSpace, cfg llm.EmbeddingConfig, query string) ([]float32, error) {
+	key := queryVectorKey{spaceID: sp.ID, query: query}
+	if vector, ok := m.queryVectors.get(key); ok {
+		return vector, nil
+	}
+	vectors, _, err := cfg.Embedder.Embed(ctx, []string{sp.QueryPrefix + query})
+	if err != nil {
+		return nil, err
+	}
+	if len(vectors) != 1 || len(vectors[0]) != sp.Dimensions || !normalizeVector(vectors[0]) {
+		return nil, &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "invalid query vector"}
+	}
+	m.queryVectors.put(key, vectors[0])
+	return vectors[0], nil
+}
+
+type vectorHit struct {
+	documentID int64
+	docType    string
+	chunk      hitChunk
+	similarity float32
+}
+
+// Joining live chunks both before and after the nearest-neighbor scan enforces deletion and
+// source participation even when an old embedding is still awaiting collection.
+func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec []float32, scope sourceScope, docType string) ([]vectorHit, error) {
+	parts := make([]string, len(qvec))
+	for i, value := range qvec {
+		parts[i] = strconv.FormatFloat(float64(value), 'g', -1, 32)
+	}
+	vector := "[" + strings.Join(parts, ",") + "]"
+	tx, err := m.store.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SET LOCAL hnsw.ef_search = 100`); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(ctx, `SET LOCAL hnsw.iterative_scan = relaxed_order`); err != nil {
+		return nil, err
+	}
+	// Space and dimension are database integers. Literals let generic plans use the partial index.
+	distance := fmt.Sprintf(`e.embedding::halfvec(%d) <=> $1::halfvec(%d)`, sp.Dimensions, sp.Dimensions)
+	filter := participates() + ` AND ` + scope.condition(2) + ` AND ($4::text = '' OR d.doc_type = $4)`
+	rows, err := tx.Query(ctx, `
+		WITH near AS (
+		 SELECT e.embed_key, `+distance+` AS dist FROM knowledge_embeddings e
+		  WHERE e.space_id = `+strconv.FormatInt(sp.ID, 10)+`
+		    AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+		                 WHERE c.embed_key = e.embed_key AND `+filter+`)
+		  ORDER BY `+distance+` LIMIT 50)
+		SELECT DISTINCT ON (c.document_id) `+documentColumns+`,
+		       c.id, c.ordinal, c.heading, c.heading_path, c.section, c.content, c.start_line, c.end_line, 1 - n.dist
+		  FROM near n JOIN knowledge_chunks c ON c.embed_key = n.embed_key
+		  JOIN knowledge_documents d ON d.id = c.document_id
+		 WHERE `+filter+`
+		 ORDER BY c.document_id, n.dist, c.ordinal`, vector, scope.kind, scope.repoID, docType)
+	if err != nil {
+		return nil, err
+	}
+	hits := []vectorHit{}
+	for rows.Next() {
+		var h vectorHit
+		c := &h.chunk
+		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.headingPath,
+			&c.section, &c.content, &c.startLine, &c.endLine, &h.similarity)...); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		h.documentID, h.docType = c.document.ID, c.document.Type
+		hits = append(hits, h)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].similarity != hits[j].similarity {
+			return hits[i].similarity > hits[j].similarity
+		}
+		return hits[i].documentID < hits[j].documentID
+	})
+	return hits[:min(50, len(hits))], nil
+}
+
+func modelErrorReason(err error) string {
+	switch {
+	case errors.Is(err, llm.ErrNoModel):
+		return "not_configured"
+	case errors.Is(err, llm.ErrHostNotConfirmed):
+		return "not_confirmed"
+	case errors.Is(err, llm.ErrKeyLost):
+		return "key_lost"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return "timeout"
+	default:
+		var call *llm.EmbedError
+		if errors.As(err, &call) && call.Kind == llm.EmbedTimeout {
+			return "timeout"
+		}
+		return "query_failed"
+	}
+}
+
+func (m *Module) semanticCandidates(ctx context.Context, query, docType string, scope sourceScope, status indexStatus, info *semanticInfo) ([]vectorHit, []vectorHit) {
+	if status.State == "off" || status.State == "unavailable" {
+		return nil, nil
+	}
+	var active *embeddingSpace
+	for i := range status.Spaces {
+		if status.Spaces[i].State == "active" {
+			active = &status.Spaces[i].embeddingSpace
+			break
+		}
+	}
+	if active == nil {
+		info.Reason = "model_changed"
+		if status.State == "building" {
+			info.Reason = "building" // no space yet: the first round has not run
+		}
+		return nil, nil
+	}
+	cfg, err := m.models.Embedding(ctx)
+	if err != nil {
+		info.Reason = modelErrorReason(err)
+		return nil, nil
+	}
+	// While a new model builds, search stays on the active space, so the query is embedded by the
+	// active space's own model (whose host the admin confirmed when that space was made).
+	if cfg, err = m.configForSpace(ctx, *active, cfg); err != nil {
+		info.State, info.Reason = "unavailable", "model_changed"
+		return nil, nil
+	}
+	vector, err := m.queryVector(ctx, *active, cfg, query)
+	var hits, facets []vectorHit
+	if err == nil {
+		hits, err = m.vectorCandidates(ctx, *active, vector, scope, docType)
+	}
+	if err == nil {
+		facets = hits
+		if docType != "" {
+			facets, err = m.vectorCandidates(ctx, *active, vector, scope, "")
+		}
+	}
+	if err != nil {
+		info.Reason = modelErrorReason(err)
+		m.log.Warn("knowledge vector query failed", "reason", info.Reason)
+		return nil, nil
+	}
+	info.Used, info.Reason = true, ""
+	return hits, facets
+}
+
+func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
+	if m.models == nil {
+		return llm.RerankConfig{}, "not_configured"
+	}
+	cfg, err := m.models.Rerank(ctx)
+	if err != nil {
+		reason := modelErrorReason(err)
+		if reason == "query_failed" {
+			reason = "failed"
+			m.log.Warn("knowledge rerank configuration failed")
+		}
+		return cfg, reason
+	}
+	return cfg, ""
+}
+
+// Reranking scores the first rerankCandidates fused documents, as Open WebUI reranks its top 10.
+// The query and passage together are cut to rerankPairTokens, the length the bge rerankers' own
+// reference code scores by default (FlagEmbedding max_length=512). Whole chunks (up to about
+// 1200 tokens) are too slow where queries run on a CPU: in the evaluation 50 of 56 searches ran
+// past the 5-second budget. llama.cpp also refuses, rather than cuts, a pair longer than its batch.
+const (
+	rerankCandidates = 10
+	rerankPairTokens = 512
+)
+
+// rerankPassageTokens leaves room for the query and the model's separator tokens.
+func rerankPassageTokens(query string) int {
+	return max(rerankPairTokens-estimateTokens(query)-8, 128)
+}
+
+func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
+	if len(order) == 0 {
+		return false, ""
+	}
+	head := order[:min(rerankCandidates, len(order))]
+	documents := make([]string, len(head))
+	budget := rerankPassageTokens(query)
+	for i, id := range head {
+		c := chunks[id]
+		documents[i], _ = fitInput(embedInput(c.document.Title, c.headingPath, c.content), budget)
+	}
+	scores, err := cfg.Reranker.Rerank(ctx, query, documents)
+	if err != nil {
+		reason := modelErrorReason(err)
+		if reason == "query_failed" {
+			reason = "failed"
+		}
+		m.log.Warn("knowledge rerank failed", "reason", reason)
+		return false, reason
+	}
+	score := make(map[int64]float64, len(head))
+	for i, id := range head {
+		score[id] = scores[i]
+	}
+	sort.SliceStable(head, func(i, j int) bool { return score[head[i]] > score[head[j]] })
+	return true, ""
+}
+
+type fusedHit struct {
+	documentID              int64
+	keywordRank, vectorRank int
+	score                   float64
+}
+
+func fuse(keyword []docHit, vectors []vectorHit) []fusedHit {
+	hits := make(map[int64]*fusedHit, len(keyword)+len(vectors))
+	add := func(id int64, rank int, vector bool) {
+		h := hits[id]
+		if h == nil {
+			h = &fusedHit{documentID: id}
+			hits[id] = h
+		}
+		h.score += 1 / (60 + float64(rank))
+		if vector {
+			h.vectorRank = rank
+		} else {
+			h.keywordRank = rank
+		}
+	}
+	for i, h := range keyword {
+		add(h.documentID, i+1, false)
+	}
+	for i, h := range vectors {
+		add(h.documentID, i+1, true)
+	}
+	out := make([]fusedHit, 0, len(hits))
+	for _, h := range hits {
+		out = append(out, *h)
+	}
+	// A missing rank sorts after every rank from that route.
+	rankOrLast := func(rank int) int {
+		if rank == 0 {
+			return len(keyword) + len(vectors) + 1
+		}
+		return rank
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		if a.keywordRank != b.keywordRank {
+			return rankOrLast(a.keywordRank) < rankOrLast(b.keywordRank)
+		}
+		return rankOrLast(a.vectorRank) < rankOrLast(b.vectorRank)
+	})
+	return out
+}
+
+func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, docType string, scope sourceScope, semantic bool, waitMS, limit, offset int) (SearchResult, semanticInfo, error) {
+	status, err := m.cachedStatus(ctx)
+	if err != nil {
+		return SearchResult{}, semanticInfo{}, err
+	}
+	info := semanticStatus(status)
+	rerank, rerankReason := m.rerankConfig(ctx)
+	info.RerankReason = rerankReason
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
+	var vectors, vectorFacets []vectorHit
+	if semantic {
+		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, status, &info)
+	} else {
+		info.Reason = "disabled_by_request"
+	}
+	cancel()
+	if !info.Used {
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
+		return result, info, err
+	}
+
+	km, err := m.keywordMatch(ctx, q, scope)
+	if err != nil {
+		return SearchResult{}, info, err
+	}
+	// Unfiltered keyword IDs are also the facet set. Filtering this ordered list preserves the
+	// exact keyword ranks for the selected type without loading a second full ranking.
+	page, err := m.store.rankDocuments(ctx, km, "", scope, nil, 0)
+	if err != nil {
+		return SearchResult{}, info, err
+	}
+	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
+	if !page.complete && len(page.hits) > 0 {
+		result.Match = "any"
+	} else if page.complete && km.fuzzy {
+		result.Match = "fuzzy"
+	}
+	byType := make(map[int64]string, len(page.hits)+len(vectorFacets)+len(vectors))
+	keyword := make([]docHit, 0, len(page.hits))
+	for _, h := range page.hits {
+		byType[h.documentID] = h.docType
+		if docType == "" || h.docType == docType {
+			keyword = append(keyword, h)
+		}
+	}
+	for _, h := range vectorFacets {
+		byType[h.documentID] = h.docType
+	}
+	for _, h := range vectors {
+		byType[h.documentID] = h.docType
+	}
+	for _, t := range byType {
+		result.Facets[t]++
+	}
+	fused := fuse(keyword, vectors)
+	result.Total = len(fused)
+	from, to := min(offset, len(fused)), min(offset+limit, len(fused))
+	needed := make(map[int64]bool, limit+rerankCandidates)
+	for _, h := range fused[from:to] {
+		needed[h.documentID] = true
+	}
+	if info.RerankReason == "" {
+		for _, h := range fused[:min(rerankCandidates, len(fused))] {
+			needed[h.documentID] = true
+		}
+	}
+	var ids []int64
+	for _, h := range fused {
+		if h.keywordRank > 0 && needed[h.documentID] {
+			ids = append(ids, h.documentID)
+		}
+	}
+	chunks := make(map[int64]hitChunk, len(needed))
+	if len(ids) > 0 {
+		chunks, err = m.store.bestChunks(ctx, km, ids)
+		if err != nil {
+			return SearchResult{}, info, err
+		}
+	}
+	for _, h := range vectors {
+		if _, exists := chunks[h.documentID]; !exists {
+			chunks[h.documentID] = h.chunk
+		}
+	}
+	order := make([]int64, len(fused))
+	byID := make(map[int64]fusedHit, len(fused))
+	for i, h := range fused {
+		order[i], byID[h.documentID] = h.documentID, h
+	}
+	if info.RerankReason == "" {
+		rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
+		info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+		cancel()
+	}
+	for _, id := range order[from:to] {
+		c, ok := chunks[id]
+		if !ok {
+			continue
+		}
+		h := byID[id]
+		via, terms := []string{}, []string(nil)
+		if h.keywordRank > 0 {
+			via, terms = append(via, "keyword"), km.terms
+		}
+		if h.vectorRank > 0 {
+			via = append(via, "vector")
+		}
+		result.Items = append(result.Items, m.searchHit(c, terms, via, float32(h.score)))
+	}
+	return result, info, nil
+}
+
+// With no vector route, keep SQL pagination. Optional reranking needs only the first rerankCandidates
+// documents; pages beyond that prefix keep their original SQL order.
+func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, rerank llm.RerankConfig, info *semanticInfo) (SearchResult, error) {
+	if info.RerankReason != "" {
+		return m.search(ctx, q, docType, scope, limit, offset)
+	}
+	km, err := m.keywordMatch(ctx, q, scope)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	result, chunks, err := m.keywordPage(ctx, q, km, docType, scope, rerankCandidates, 0)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	order := make([]int64, len(result.Items))
+	items := make(map[int64]SearchHit, len(result.Items))
+	for i, item := range result.Items {
+		order[i], items[item.Document.ID] = item.Document.ID, item
+	}
+	var tailItems []SearchHit
+	if offset+limit > rerankCandidates {
+		tailOffset := max(rerankCandidates, offset)
+		tail, _, err := m.keywordPage(ctx, q, km, docType, scope, offset+limit-tailOffset, tailOffset)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		tailItems = tail.Items
+	}
+	rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
+	info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+	cancel()
+	result.Items = []SearchHit{}
+	from, to := min(offset, len(order)), min(offset+limit, len(order))
+	for _, id := range order[from:to] {
+		result.Items = append(result.Items, items[id])
+	}
+	result.Items = append(result.Items, tailItems...)
+	return result, nil
+}
