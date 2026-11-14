@@ -24,8 +24,33 @@ const noGrants: Grants = {
   containers: false, socket: '',
 };
 
-/** A list typed with commas or spaces, as the comma-separated value the flag takes. */
-const asList = (text: string) => text.split(/[\s,，]+/).filter(Boolean).join(',');
+/** The items of a comma-separated list, trimmed; a space inside an item stays part of it. */
+const items = (text: string) => text.split(/[,，]/).map(item => item.trim()).filter(Boolean);
+/** The comma-separated value the flag takes. */
+const asList = (text: string) => items(text).join(',');
+type ListKey = 'units' | 'cleanDirs' | 'certTargets';
+/**
+ * What normalize_list in server/internal/devices/install.sh refuses, rule for rule, so a command is
+ * not refused on the machine after being copied. install.sh is the authority: change them together.
+ */
+const listProblem: Record<ListKey, (item: string) => 'Format' | 'Forbidden' | null> = {
+  units: item => {
+    if (!/^[A-Za-z0-9][A-Za-z0-9@_.:-]*\*?$/.test(item)) return 'Format';
+    const base = item.toLowerCase().replace(/\*$/, '');
+    return /^(systemd-|dbus|getty@|picus-edge)/.test(base) || ['emergency', 'emergency.service', 'rescue', 'rescue.service'].includes(base) ? 'Forbidden' : null;
+  },
+  // Canonical absolute paths only: not /, and no //, /./, /../, or a trailing /, /. or /..
+  cleanDirs: item => (/^\/[A-Za-z0-9._/@+-]+$/.test(item) && !/\/\/|\/\.\.?\/|\/(\.\.?)?$/.test(item) ? null : 'Format'),
+  certTargets: item => (/^[\][A-Za-z0-9._:-]+:[0-9]+$/.test(item) ? null : 'Format'),
+};
+/** The first item of a list that install.sh would refuse, and why. */
+function badItem(key: ListKey, text: string) {
+  for (const item of items(text)) {
+    const problem = listProblem[key](item);
+    if (problem) return { item, problem };
+  }
+  return null;
+}
 /** A value safe to paste into sh: plain characters as they are, anything else single-quoted. */
 const shellWord = (value: string) => (/^[\w@%+=:,./*-]+$/.test(value) && !value.includes('*') ? value : `'${value.replaceAll("'", `'\\''`)}'`);
 
@@ -67,12 +92,17 @@ function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants:
   const [open, setOpen] = useState(false);
   const panelID = useId();
   const set = (patch: Partial<Grants>) => onChange({ ...grants, ...patch });
-  const field = (key: 'units' | 'cleanDirs' | 'certTargets' | 'terminalUser' | 'socket', placeholder: string, invalid = false) => (
+  const field = (key: 'units' | 'cleanDirs' | 'certTargets' | 'terminalUser' | 'socket', placeholder: string, invalid = false, error?: string) => (
     <label className="flex flex-col gap-1 text-[13px]">
       <span className="inline-flex items-center gap-1 font-medium">{t(key)}<InfoTip>{t(`${key}Hint`)}</InfoTip></span>
-      <Input value={grants[key]} onChange={event => set({ [key]: event.target.value })} placeholder={placeholder} aria-invalid={invalid} spellCheck={false} className="font-mono" />
+      <Input value={grants[key]} onChange={event => set({ [key]: event.target.value })} placeholder={placeholder} aria-invalid={invalid || !!error} spellCheck={false} className="font-mono" />
+      {error && <span role="alert" className="ui-reveal text-xs text-bad">{error}</span>}
     </label>
   );
+  const list = (key: ListKey, placeholder: string) => {
+    const bad = badItem(key, grants[key]);
+    return field(key, placeholder, false, bad ? t(`${key}${bad.problem}`, { item: bad.item }) : undefined);
+  };
   const on = (['actions', 'terminal', 'containers'] as const).filter(key => grants[key]);
   const group = 'flex flex-col gap-3 border-t border-line px-3 py-3 first:border-t-0';
   const grid = 'ui-reveal grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3';
@@ -93,9 +123,9 @@ function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants:
           <div className={group}>
             <Toggle checked={grants.actions} onChange={actions => set({ actions })} label={t('actions')} hint={t('actionsHint')} />
             <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-              {field('units', 'nginx.service,app-*')}
-              {field('cleanDirs', '/var/log/app')}
-              {field('certTargets', 'example.com:443')}
+              {list('units', 'nginx.service,app-*')}
+              {list('cleanDirs', '/var/log/app')}
+              {list('certTargets', 'example.com:443')}
             </div>
           </div>
           <div className={group}>
@@ -145,7 +175,7 @@ export function EdgeSection() {
   const origin = window.location.origin;
   const insecure = window.location.protocol === 'http:';
   const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? t('edge.tokenPlaceholder')}${insecure ? ' --insecure' : ''}${grantFlags(grants, t('edge.grants.userPlaceholder'))}`;
-  const incomplete = grants.terminal && !grants.terminalUser.trim();
+  const incomplete = (grants.terminal && !grants.terminalUser.trim()) || (['units', 'cleanDirs', 'certTargets'] as const).some(key => badItem(key, grants[key]));
 
   const copyCommand = async () => {
     try {
