@@ -32,6 +32,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -141,22 +142,15 @@ func TestRetrievalEvalSet(t *testing.T) {
 		}
 	}
 	indexSeconds := time.Since(started).Seconds()
-	// Answers whose document is cut into several chunks are where chunking shows in a document
-	// ranking; most of S4's are single chunks, so the totals alone barely move with the chunker.
-	chunksOf := map[string]int{}
-	rows, err := e.pool.Query(t.Context(), `SELECT d.path, count(*) FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_id = d.id GROUP BY d.path`)
-	if err != nil {
-		t.Fatal(err)
+	// Answers in long documents are where chunking shows in a document ranking (most of S4's are
+	// a few lines, so the totals alone barely move with the chunker). Long is fixed by the answer
+	// document itself, over longAnswerRunes, not by how a chunker cut it: two chunkers are compared
+	// on the same queries. The corpus is checked against snapshot.json, so the list is fixed too.
+	const longAnswerRunes = 1500
+	long := map[string]bool{}
+	for _, f := range files {
+		long[f.path] = utf8.RuneCountInString(f.data) > longAnswerRunes
 	}
-	for rows.Next() {
-		var path string
-		var n int
-		if err := rows.Scan(&path, &n); err != nil {
-			t.Fatal(err)
-		}
-		chunksOf[path] = n
-	}
-	rows.Close()
 
 	var queries []setQuery
 	f, err := os.Open(filepath.Join(dir, "queries.jsonl"))
@@ -231,8 +225,8 @@ func TestRetrievalEvalSet(t *testing.T) {
 			if query.Scored {
 				groups = append(groups, "全部（计分）", query.Lang+"（计分）", query.Source+"（计分）")
 				for _, a := range query.Answers {
-					if chunksOf[a] > 1 {
-						groups = append(groups, "答案文档多片（计分）")
+					if long[a] {
+						groups = append(groups, "答案文档超过 1500 字（计分）")
 						break
 					}
 				}
