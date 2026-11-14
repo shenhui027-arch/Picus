@@ -169,7 +169,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if counts.Pending > 0 {
+			if counts.work() {
 				selected, embedder = sp, spEmbedder
 				if spEmbedder == cfg.BatchEmbedder {
 					fallback = cfg.Embedder
@@ -272,7 +272,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 				return false, err
 			}
 		}
-		if counts.Pending > 0 && (current.PausedUntil == nil || !current.PausedUntil.After(m.now())) {
+		if counts.work() && (current.PausedUntil == nil || !current.PausedUntil.After(m.now())) {
 			more = true
 		}
 	}

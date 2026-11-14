@@ -133,8 +133,9 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 			Counts indexCounts `json:"counts"`
 		} `json:"spaces"`
 	}
+	retryAll() // due for its next try, it is still counted as slow, not as ordinary pending work
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
-	if len(status.Spaces) != 1 || status.Spaces[0].Counts.Slow != 1 || status.Spaces[0].Counts.GaveUp != 0 {
+	if len(status.Spaces) != 1 || status.Spaces[0].Counts.Slow != 1 || status.Spaces[0].Counts.Pending != 0 || status.Spaces[0].Counts.GaveUp != 0 {
 		t.Fatalf("counts: %+v", status.Spaces)
 	}
 	e.fake.Fail = nil

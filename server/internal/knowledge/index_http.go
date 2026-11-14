@@ -16,10 +16,16 @@ type indexCounts struct {
 	Indexed  int64 `json:"indexed"`
 	Pending  int64 `json:"pending"`
 	Retrying int64 `json:"retrying"`
+	// Slow counts every chunk the service was too slow for, until it gets its vector: a slow chunk
+	// due for its next try is still the service's trouble, not ordinary pending work.
 	Slow     int64 `json:"slow"`
 	GaveUp   int64 `json:"gave_up"`
 	Excluded int64 `json:"excluded"`
+	slowDue  int64 // slow chunks due for their next try: work for the indexer
 }
+
+// work tells whether the indexer has anything to send for the space now.
+func (c indexCounts) work() bool { return c.Pending > 0 || c.slowDue > 0 }
 
 func (c indexCounts) coverage() float64 {
 	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
@@ -92,15 +98,16 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 		), keys AS (SELECT DISTINCT embed_key FROM scoped WHERE embed_key IS NOT NULL AND participates)
 		SELECT count(*) FILTER (WHERE e.embed_key IS NOT NULL),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND
-		         (f.embed_key IS NULL OR ((NOT f.gave_up OR f.slow) AND f.next_attempt_at <= now()))),
+		         (f.embed_key IS NULL OR (NOT f.gave_up AND NOT f.slow AND f.next_attempt_at <= now()))),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND NOT f.gave_up AND NOT f.slow AND f.next_attempt_at > now()),
-		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow AND f.next_attempt_at > now()),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.gave_up AND NOT f.slow),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow AND f.next_attempt_at <= now()),
 		       (SELECT count(*) FROM scoped WHERE embed_key IS NULL OR NOT participates)
 		  FROM keys k
 		  LEFT JOIN knowledge_embeddings e ON e.space_id = $1 AND e.embed_key = k.embed_key
 		  LEFT JOIN knowledge_embedding_failures f ON f.space_id = $1 AND f.embed_key = k.embed_key`,
-		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.Slow, &counts.GaveUp, &counts.Excluded)
+		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.Slow, &counts.GaveUp, &counts.slowDue, &counts.Excluded)
 	if err != nil {
 		return indexCounts{}, fmt.Errorf("count embedding coverage: %w", err)
 	}

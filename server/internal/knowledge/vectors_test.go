@@ -342,6 +342,10 @@ func TestRepositoryVectorSwitch(t *testing.T) {
 	if rec := e.do("admin", http.MethodPut, "/api/v1/knowledge/repos/"+itoa(repo.ID), strings.NewReader(body), "application/json"); rec.Code != http.StatusOK {
 		t.Fatalf("switch on: %d %s", rec.Code, rec.Body.String())
 	}
+	// Only the switch changed: nothing is fetched again, the chunks already there get their vectors.
+	if e.count(`SELECT count(*) FROM knowledge_repos WHERE status = 'syncing'`) != 0 {
+		t.Fatal("turning the switch on started a sync")
+	}
 	e.indexAll()
 	sent := false
 	for _, input := range e.fake.Inputs() {
