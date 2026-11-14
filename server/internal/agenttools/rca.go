@@ -24,7 +24,7 @@ const (
 	// Match the log overview's default and widest fault window so all three sources can be compared.
 	rcaDefaultMinutes = 30
 	rcaMaxMinutes     = 360
-	// The fault window begins two minutes before the alert; this is only the example ordering anchor.
+	// Without an explicit alert time, use two minutes after the fault window starts.
 	rcaAlertLead = 2 * time.Minute
 	// Long diagnostic prose yields to evidence identities when a brief reaches its byte limit.
 	rcaBriefRunes = 120
@@ -41,6 +41,7 @@ const (
 
 const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
     "service":{"type":"string","description":"告警服务，可省；给出时沿服务图检查上下游依赖。"},
+    "alert_at":{"type":"string","description":"告警触发时刻，RFC3339；调查开场由系统填入，自己调用时可以照抄开场预取结果里的值，不知道就省略。"},
     "start":{"type":"string","description":"故障窗开始，RFC3339，通常是告警前 2 分钟；与 lookback_minutes 二选一。"},
     "end":{"type":"string","description":"故障窗结束，RFC3339，默认现在；恢复后可给恢复时刻。"},
     "lookback_minutes":{"type":"integer","minimum":1,"maximum":360,"default":30}
@@ -48,7 +49,9 @@ const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
 
 type rcaArgs struct {
 	Service string `json:"service"`
+	AlertAt string `json:"alert_at"`
 	timeArgs
+	alertAt time.Time
 }
 
 func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, error) {
@@ -62,6 +65,19 @@ func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, 
 	}
 	if w.end.Sub(w.start) > time.Duration(rcaMaxMinutes)*time.Minute {
 		return a, w, nil, userError("故障时间窗不能超过 6 小时，请缩短或分段查看")
+	}
+	a.alertAt = w.start.Add(rcaAlertLead)
+	if a.AlertAt != "" {
+		a.alertAt, err = parseTime("alert_at", a.AlertAt)
+		if err != nil {
+			return a, w, nil, err
+		}
+	}
+	if a.alertAt.Before(w.start) {
+		a.alertAt = w.start
+	}
+	if a.alertAt.After(w.end) {
+		a.alertAt = w.end
 	}
 	q := url.Values{}
 	if a.Service != "" {
@@ -138,6 +154,7 @@ type rcaBudgetOutput struct {
 
 type rcaAnomaliesOutput struct {
 	Window        windowOut           `json:"window"`
+	AlertAt       string              `json:"alert_at"`
 	Baseline      windowOut           `json:"baseline"`
 	StepSeconds   int                 `json:"step_seconds"`
 	Services      []rcaServiceOutput  `json:"services"`
@@ -374,6 +391,9 @@ func (t *toolset) rcaObservations(ctx context.Context, user auth.User, fault win
 	var traces telemetry.RCATracesResponse
 	metricQuery := url.Values{}
 	fault.values(metricQuery)
+	if service := q.Get("service"); service != "" {
+		metricQuery.Set("service", service)
+	}
 	metricErr := t.get(ctx, user, "/api/v1/telemetry/rca/anomalies", metricQuery, &metrics)
 	traceQuery := url.Values{}
 	for key, values := range q {
@@ -485,6 +505,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	}
 	out := rcaAnomaliesOutput{
 		Window:      windowOut{t.formatTime(resp.Window.Start), t.formatTime(resp.Window.End)},
+		AlertAt:     t.formatTime(a.alertAt),
 		Baseline:    windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
 		StepSeconds: resp.Budget.StepSeconds, Budget: &rcaBudgetOutput{resp.Budget, windowOut{t.formatTime(resp.Budget.Baseline.Start), t.formatTime(resp.Budget.Baseline.End)}},
 		Services: []rcaServiceOutput{}, Edges: []rcaEdgeOutput{}, Resources: []rcaResourceOutput{},
@@ -802,6 +823,7 @@ type rcaSlowOutput struct {
 
 type rcaTracesOutput struct {
 	Baseline     windowOut        `json:"baseline"`
+	AlertAt      string           `json:"alert_at"`
 	Sampling     map[string]any   `json:"sampling"`
 	Locations    []rcaErrorOutput `json:"locations"`
 	Slow         []rcaSlowOutput  `json:"slow"`
@@ -828,7 +850,7 @@ func rcaErrorRows(rows []rca.ErrorStat) []rcaErrorOutput {
 }
 
 func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
-	_, _, q, err := t.rcaRequest(raw)
+	a, _, q, err := t.rcaRequest(raw)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
@@ -839,6 +861,7 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 	s := resp.Sampling
 	out := rcaTracesOutput{
 		Baseline: windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
+		AlertAt:  t.formatTime(a.alertAt),
 		Sampling: map[string]any{"rule": s.Rule, "slow_rule": s.SlowRule, "slow_threshold_ms": numberPtr(s.SlowThresholdMS),
 			"slices": s.Slices, "searches": s.Searches, "fetched": s.Fetched, "bytes_read": s.BytesRead, "limits": s.Limits,
 			"failed": resp.Failed, "slow": resp.Slow, "normal": resp.Normal},
@@ -964,6 +987,7 @@ type rcaExcludedOutput struct {
 type rcaCandidatesOutput struct {
 	Verdict      string               `json:"verdict"`
 	AlertService string               `json:"alert_service"`
+	AlertAt      string               `json:"alert_at"`
 	Window       windowOut            `json:"window"`
 	Candidates   []rcaCandidateOutput `json:"candidates"`
 	Affected     []string             `json:"affected"`
@@ -979,11 +1003,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	}
 	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
 	rcaMergeTraceScope(&metrics, traces, a.Service)
-	alertAt := fault.start.Add(rcaAlertLead)
-	if alertAt.After(fault.end) {
-		alertAt = fault.end
-	}
-	in := rca.Input{Alert: a.Service, AlertAt: alertAt, Fault: rca.Window{Start: fault.start, End: fault.end}}
+	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
 	index := map[string]int{}
 	object := func(name, kind string) *rca.ObjectSignals {
 		if i, ok := index[name]; ok {
@@ -1226,7 +1246,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 
 func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) rcaCandidatesOutput {
 	out := rcaCandidatesOutput{
-		Verdict: answer.Verdict, AlertService: in.Alert, Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
 		Candidates: []rcaCandidateOutput{}, Affected: append([]string{}, answer.Affected...), Excluded: []rcaExcludedOutput{},
 		BlindSpots: []string{}, Note: rcaNote,
 	}

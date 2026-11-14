@@ -141,8 +141,10 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
   const onset = at(candidate.onset?.start);
   // Evidence is cut to bare sentences when the tool output runs out of room.
   const asSupport = (item: Support | string): Support => typeof item === 'string' ? { text: item } : item;
-  const supports = (candidate.supports ?? []).map(asSupport);
-  const against = (candidate.against ?? []).map(asSupport);
+  // The same sentence can arrive more than once, and the report's own reason is shown above already.
+  const unique = (items: Support[]) => items.filter((item, i) => item.text !== reason && items.findIndex(other => other.text === item.text) === i);
+  const supports = unique((candidate.supports ?? []).map(asSupport));
+  const against = unique((candidate.against ?? []).map(asSupport));
   const neutral = new Set(candidate.neutral_signals ?? []);
   return (
     <li className="flex flex-col gap-1.5">
@@ -180,8 +182,14 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
   );
 }
 
+/** A long line shows its first two lines until clicked. */
+function Line({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return <li onClick={() => setOpen(value => !value)} className={open ? 'cursor-pointer' : 'line-clamp-2 cursor-pointer'}>{text}</li>;
+}
+
 function Lines({ items }: { items: string[] }) {
-  return <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-xs text-muted">{items.map((text, i) => <li key={i}>{text}</li>)}</ul>;
+  return <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-xs text-muted">{items.map((text, i) => <Line key={i} text={text} />)}</ul>;
 }
 
 /** The three folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */

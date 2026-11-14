@@ -81,6 +81,7 @@ type LogSignal struct {
 type Input struct {
 	Alert             string // the object the alert names; where the search starts, not a suspect by itself
 	AlertAt           time.Time
+	Location          *time.Location // nil means UTC for evidence text
 	Fault             Window
 	Objects           []ObjectSignals
 	Edges             []CallEdge
@@ -182,9 +183,13 @@ const rankTrafficLeadTolerance = onsetSustain
 // fail or spend their time. Everything set aside is listed with its rule; everything unknown
 // is listed as a blind spot.
 func Rank(in Input) Result {
+	loc := in.Location
+	if loc == nil {
+		loc = time.UTC
+	}
 	result := Result{Verdict: VerdictNoAnomaly, Candidates: []Candidate{}}
 	objects := rankObjects(in)
-	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault)
+	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault, loc)
 	traceKind := rankTraceKind(in)
 	alertSymptom := rankAlertSymptomTime(in)
 	downstream := rankClosure(in.Alert, in.Edges, false)
@@ -226,7 +231,7 @@ func Rank(in Input) Result {
 		}
 		object.Changes = append(changes, traffic[name]...)
 		trafficReason := trafficReasons[name]
-		item := rankSignals(object, in.Fault, traceKind, alertSymptom)
+		item := rankSignals(object, in.Fault, traceKind, alertSymptom, loc)
 		if trafficReason != "" {
 			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: trafficReason})
 		}
@@ -544,7 +549,7 @@ func rankClosure(root string, edges []CallEdge, reverse bool) map[string]bool {
 // rankSignals compares sustained deterioration in one robust unit; transient or improving data cannot explain an ongoing fault.
 // A state change timed to the alert remains evidence even when an object's older symptom uses a different lookback anchor.
 // A causal change that can explain the alert remains evidence even when another local symptom uses a different timing anchor.
-func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alertSymptom Window) *rankItem {
+func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alertSymptom Window, loc *time.Location) *rankItem {
 	item := &rankItem{object: object, candidate: Candidate{Object: object.Name, Kind: object.Kind, Change: Change{Kind: ChangeUnknown}}, timeKnown: true}
 	candidate := &item.candidate
 	for _, metric := range object.Onsets {
@@ -591,7 +596,7 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的变化方向与故障方向相反，不参与强度排名", Query: metric.Query})
 		}
 		if oldRecovered {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.Format(time.RFC3339) + " 恢复，不参与本次强度及异常起点先后的排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.In(loc).Format(time.RFC3339) + " 恢复，不参与本次强度及异常起点先后的排名", Query: metric.Query})
 		} else if onset.Shape == ShapeRecovered && onset.RecoveredAt.IsZero() {
 			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的恢复时刻未知，无法确认异常与故障窗重叠，不参与强度及起点排名", Query: metric.Query})
 		}
@@ -611,7 +616,7 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 	}
 	if item.order != nil {
 		item.known[2] = true
-		candidate.Supports = append(candidate.Supports, Evidence{Signal: "order", Text: "持续异常起点区间为 " + item.order.Start.Format(time.RFC3339) + " 至 " + item.order.End.Format(time.RFC3339)})
+		candidate.Supports = append(candidate.Supports, Evidence{Signal: "order", Text: "持续异常起点区间为 " + item.order.Start.In(loc).Format(time.RFC3339) + " 至 " + item.order.End.In(loc).Format(time.RFC3339)})
 	}
 	bestError := 0.0
 	for _, stat := range object.Errors {
@@ -1241,12 +1246,12 @@ func TrafficChanges(objects []ObjectSignals, edges []CallEdge, fault Window) map
 		}
 		byName[object.Name] = object
 	}
-	changes, _ := rankTrafficChanges(byName, edges, fault)
+	changes, _ := rankTrafficChanges(byName, edges, fault, fault.Start.Location())
 	return changes
 }
 
 // rankTrafficChanges separates transmitted load from local changes; a shared upstream surge is an inducement rather than a change at every hop.
-func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, fault Window) (map[string][]Change, map[string]string) {
+func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, fault Window, loc *time.Location) (map[string][]Change, map[string]string) {
 	rises := map[string]MetricOnset{}
 	var names []string
 	for name, object := range objects {
@@ -1319,7 +1324,7 @@ func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, faul
 			load = fmt.Sprintf("上升 %.3g 倍（%.3g→%.3g 次/秒）", onset.Peak/onset.Baseline, onset.Baseline, onset.Peak)
 		}
 		change := Change{Kind: ChangeTraffic, What: "负载上升，源头为 " + origin, At: Window{onset.Start, onset.End},
-			Detail: "上游流量源头 " + origin + " 自 " + onset.Start.Format(time.RFC3339) + " " + load, Query: metric.Query}
+			Detail: "上游流量源头 " + origin + " 自 " + onset.Start.In(loc).Format(time.RFC3339) + " " + load, Query: metric.Query}
 		changes[origin] = append(changes[origin], change)
 		reasons[origin] = "本对象是流量上升的源头；若未见自身延迟、资源压力或终止失败，不将流量诱因作为待处理的瓶颈"
 		path, flow := rankTrafficPath(origin, rises, edges, fault)

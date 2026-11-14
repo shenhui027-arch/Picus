@@ -124,6 +124,7 @@ func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *tim
 	}
 	if has(candidatesTool) {
 		args := maps.Clone(window)
+		args["alert_at"] = inc.StartedAt.In(loc).Format(time.RFC3339)
 		if inc.Service != "" {
 			args["service"] = inc.Service
 		}

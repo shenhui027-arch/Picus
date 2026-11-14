@@ -121,9 +121,9 @@ const submitName = "submit_report"
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
 - conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。
-- candidate：选中的候选编号（如 C1），必须来自本次运行里成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。
+- candidate：选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。
 - refutation：为推翻排第一的候选查了什么、有没有推翻，最多 500 字；本次运行有成功的 get_rca_candidates 且 verdict 为 candidates 时，conclusion 为 root_cause 就必须填写。
-- ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里成功的 get_rca_candidates 结果。
+- ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里最后一次成功的 get_rca_candidates 结果。
 - object：涉及的对象（服务、主机、设备、数据库等）。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
 - evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。
@@ -233,25 +233,29 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	tooLong("object ", in.Object, maxObject)
 	tooLong("refutation ", in.Refutation, maxRefutation)
 
+	// Candidate IDs are numbered per result, so C1 of one call and C1 of a later call may be
+	// different objects. Only the last successful result counts, as on the report page.
 	var candidates []string
 	hasCandidates := false
-	for _, s := range steps {
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
 		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
 			continue
 		}
-		hasCandidates = hasCandidates || candidateVerdictPattern.MatchString(s.Result)
+		hasCandidates = candidateVerdictPattern.MatchString(s.Result)
 		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
 			if !slices.Contains(candidates, match[1]) {
 				candidates = append(candidates, match[1])
 			}
 		}
+		break
 	}
 	available := strings.Join(candidates, "、")
 	if available == "" {
 		available = "无"
 	}
 	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
-		bad("candidate %q 不是本次运行里成功 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
+		bad("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
 	}
 	if hasCandidates && in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
 		bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")
@@ -261,7 +265,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	for i, r := range in.RuledOut {
 		if !slices.Contains(candidates, r.Candidate) {
-			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里成功 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
+			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
 		}
 		tooLong(fmt.Sprintf("第 %d 条 ruled_out 的 reason ", i+1), r.Reason, maxRuledOutReason)
 	}

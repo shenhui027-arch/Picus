@@ -112,7 +112,7 @@ func TestRCAEval(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range work {
-				rows[i] = evalRCAOrUngenerated(jobs[i].name, jobs[i].seed)
+				rows[i] = evalRCA(jobs[i].name, jobs[i].seed)
 			}
 		}()
 	}
@@ -144,22 +144,26 @@ func TestRCAEval(t *testing.T) {
 // rcaCall runs one tool. A failure the tool explains to the model counts as what the model gets.
 type rcaCall func(name string, args map[string]any) (string, error)
 
-// evalRCAOrUngenerated reports a scenario the generator could not draw for this seed (no alert
-// fired after the fault in any attempt) as such instead of crashing the run. The algorithm never
-// saw it, so it is neither a hit nor a miss; the report lists it. The tuning seeds all generate,
+// buildRCAScenario reports a scenario the generator could not draw for this seed (no alert fired
+// after the fault in any attempt) instead of crashing the run. Only the generator is guarded: a
+// panic in the tools or the algorithm still fails the test. The algorithm never saw an undrawn
+// scenario, so it is neither a hit nor a miss; the report lists it. The tuning seeds all generate,
 // so the gate is not affected.
-func evalRCAOrUngenerated(name string, seed int64) (row rcaRow) {
+func buildRCAScenario(name string, seed int64) (sc rcaeval.Scenario, ungenerated string) {
 	defer func() {
 		if p := recover(); p != nil {
-			row = rcaRow{name: name, seed: seed, ungenerated: fmt.Sprint(p)}
+			ungenerated = fmt.Sprint(p)
 		}
 	}()
-	return evalRCA(name, seed)
+	return rcaeval.Build(name, seed, evalEnd), ""
 }
 
 func evalRCA(name string, seed int64) (row rcaRow) {
 	began := time.Now()
-	sc := rcaeval.Build(name, seed, evalEnd)
+	sc, ungenerated := buildRCAScenario(name, seed)
+	if ungenerated != "" {
+		return rcaRow{name: name, seed: seed, ungenerated: ungenerated}
+	}
 	row = rcaRow{name: name, kind: sc.Kind, seed: seed, root: sc.RootObject, rootKind: sc.RootKind, alert: sc.AlertService,
 		symptoms: sc.Symptoms, noise: sc.Noise}
 	defer func() { row.elapsed = time.Since(began) }()
