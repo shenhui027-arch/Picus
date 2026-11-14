@@ -54,8 +54,12 @@ metrics_generator:
     service_graphs:
       # Carries the namespace and environment of both ends, so an edge names services unambiguously, and the
       # database kind (client_db_system), so the topology page can call a middleware node "mysql" rather than
-      # just "database".
-      dimensions: [service.namespace, deployment.environment, db.system]
+      # just "database". The server.address / server.port of the client span (client_server_address,
+      # client_server_port) let the resource pages show a traced middleware as the instance an Edge found
+      # listening at that address. They apply to every edge: an edge has one series per address and port its
+      # callers use, which grows with peer pod IPs when peers are called by pod IP. Remove the two to turn the
+      # tie off (docs/部署.md, section 6); nothing else depends on them.
+      dimensions: [service.namespace, deployment.environment, db.system, server.address, server.port]
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
         - peer.service

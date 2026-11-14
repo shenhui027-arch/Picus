@@ -4,11 +4,27 @@ import { RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
-import { Link, useSearchParams } from 'react-router';
+import { Link, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, Popover, PopoverContent, PopoverTrigger, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { fetchServices, type LivenessCheck, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
+import { useServiceEntries } from '../devices/api';
+import { ServiceDetail } from '../devices/ServiceDetail';
+
+/** /services (the overview) and /services/:id (one service, by its topology node). */
+export function ServicesRoutes() {
+  return (
+    <Routes>
+      <Route index element={<ServicesPage />} />
+      <Route path=":id" element={<ServiceDetail />} />
+      <Route path="*" element={<Navigate to="/services" replace />} />
+    </Routes>
+  );
+}
+
+/** The identity a service row and a topology service node share. */
+const identityKey = (name: string, namespace: string, environment: string) => JSON.stringify([environment, namespace, name]);
 
 const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
 const refreshIntervalSeconds = 30;
@@ -163,6 +179,9 @@ export function ServicesPage() {
   // Keeping the previous rows while a refresh is in flight stops the table flashing every 30 seconds.
   const services = useQuery({ queryKey: ['telemetry', 'services', range.start, range.end], queryFn: () => fetchServices(range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
   const data = services.data;
+  // A traced service has a page of its own once discovery has made its node.
+  const entries = useServiceEntries();
+  const pages = useMemo(() => new Map((entries.data?.items ?? []).map(entry => [identityKey(entry.name, entry.namespace, entry.environment), entry.id])), [entries.data]);
 
   const namespaces = useMemo(() => [...new Set((data?.items ?? []).map(item => item.namespace).filter(Boolean))], [data]);
   const visible = useMemo(() => {
@@ -289,7 +308,9 @@ export function ServicesPage() {
                   <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="group align-top">
                     <Td>
                       <div className="flex items-center gap-1.5">
-                        {(service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
+                        {service.source === 'traces' && pages.has(identityKey(service.name, service.namespace, service.environment)) ? (
+                          <Link to={`/services/${pages.get(identityKey(service.name, service.namespace, service.environment))}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
+                        ) : (service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
                           <Link to={`/traces?service=${encodeURIComponent(service.name)}`} className="font-mono text-[13px] font-medium text-fg motion-fast transition-colors hover:text-accent-fg">{service.name}</Link>
                         ) : (
                           <span className="font-mono text-[13px] font-medium">{service.name}</span>

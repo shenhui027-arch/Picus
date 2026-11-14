@@ -26,9 +26,13 @@ type Call struct {
 	// "virtual_node" (one end sends no traces; VirtualNode says which: "client" or "server").
 	ConnectionType string
 	VirtualNode    string
-	DBSystem       string  // db.system of the client span ("mysql", "redis"), "" when unknown
-	Rate           float64 // calls per second
-	FailedRate     float64 // failed calls per second
+	DBSystem       string // db.system of the client span ("mysql", "redis"), "" when unknown
+	// ServerAddress and ServerPort are the server.address and server.port of the client span, as
+	// the series carries them; "" and 0 when it does not.
+	ServerAddress string
+	ServerPort    int
+	Rate          float64 // calls per second
+	FailedRate    float64 // failed calls per second
 }
 
 // ServiceHost says a service has an instance on the host with this name (the host.name resource attribute).
@@ -150,7 +154,9 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			key := joinKey(from.Environment, c.Server)
 			to := "mw:" + key
 			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server,
-				Attrs: map[string]any{AttrSubtype: subtype}})
+				Attrs: map[string]any{AttrSubtype: subtype, AttrEnvironment: from.Environment,
+					AttrPeerEndpoints: []map[string]any{}, AttrPeerUnaddressed: false}})
+			peerEndpoint(n, c)
 			if cur := n.Attrs[AttrSubtype]; c.DBSystem != "" && (cur == "database" || cur == "messaging") {
 				n.Attrs[AttrSubtype] = c.DBSystem // a call that knows db.system beats one that does not
 			}
@@ -196,4 +202,29 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		b.note("ambiguous_service", map[string]any{"name": name, "count": ambiguous[name]})
 	}
 	return b.finish()
+}
+
+// maxPeerEndpoints caps the addresses kept on one middleware node.
+const maxPeerEndpoints = 20
+
+// peerEndpoint records on n where the call says the peer is: its server.address and server.port as
+// the series carries them, or, when it carries no address, that some calls do not say. The node is
+// identified by its name as always; package topology reads these to tie it to an instance an Edge
+// found, and only when every call names the same machine and port.
+func peerEndpoint(n *Node, c Call) {
+	if strings.TrimSpace(c.ServerAddress) == "" {
+		n.Attrs[AttrPeerUnaddressed] = true
+		return
+	}
+	endpoints := n.Attrs[AttrPeerEndpoints].([]map[string]any)
+	for _, e := range endpoints {
+		if e["address"] == c.ServerAddress && e["port"] == c.ServerPort {
+			return
+		}
+	}
+	if len(endpoints) < maxPeerEndpoints {
+		n.Attrs[AttrPeerEndpoints] = append(endpoints, map[string]any{"address": c.ServerAddress, "port": c.ServerPort})
+	} else {
+		n.Attrs[AttrPeerUnaddressed] = true // more than kept: what was dropped is unknown
+	}
 }

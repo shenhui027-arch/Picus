@@ -298,13 +298,16 @@
       "host": "按事件标签里的主机名、地址、设备对应到这台主机，或对应到运行在它上面的服务与中间件。",
       "middleware": "按事件标签对应到这个实例本身、它所在的主机，或依赖它的服务。",
       "recent_one": "「最近」是 {{count}} 天内恢复或关闭的。",
-      "recent_other": "「最近」是 {{count}} 天内恢复或关闭的。"
+      "recent_other": "「最近」是 {{count}} 天内恢复或关闭的。",
+      "service": "按事件标签对应到这个服务本身、它运行的主机，或它调用、依赖的对象。"
     },
     "notInTopology": "拓扑里还没有这台主机，无法对应事件",
     "via": {
       "runs_on": "经 {{name}}",
       "host": "经所在主机 {{name}}",
-      "dependent": "经依赖它的 {{name}}"
+      "dependent": "经依赖它的 {{name}}",
+      "service_host": "经所在主机 {{name}}",
+      "dependency": "经依赖 {{name}}"
     }
   },
   "changes": {
@@ -371,7 +374,11 @@
       "logs": "所在主机的日志",
       "logsNone": "不知道它在哪台主机上",
       "topology": "在拓扑中查看"
-    }
+    },
+    "from": "来自 {{source}}",
+    "peerFromTraces": "调用链给出的地址",
+    "tracedAs": "调用链里的名称",
+    "joinedBy": "按 {{endpoint}} 对应到这里"
   },
   "grants": {
     "title": "Edge",
@@ -387,5 +394,38 @@
     "privileged": "等同 root",
     "noRuntime": "运行时未应答",
     "noSocket": "未找到套接字"
+  },
+  "service": {
+    "list": "服务",
+    "notFound": "找不到这个服务，可能已从拓扑里移除",
+    "backToList": "返回服务列表",
+    "loadFailed": "服务读取失败：{{reason}}",
+    "missing": "缺失",
+    "noFigures": "指标里没有这个服务的数据，数字显示为缺失",
+    "perSecond": "{{value}}/s",
+    "figures": {
+      "instances": "实例",
+      "rps": "请求",
+      "errorRate": "错误率",
+      "p99": "P99 延迟"
+    },
+    "status": "状态与依据",
+    "identity": "命名空间 · 环境",
+    "application": "所属应用",
+    "dependencies": "上下游",
+    "upstream": "调用它的",
+    "downstream": "它调用或依赖的",
+    "noDependencies": "拓扑里没有它的上下游",
+    "runsOn": "运行位置",
+    "noHost": "没有来源说明它运行在哪台主机上",
+    "noManagedHost": "它运行的主机都没有装 Edge，没有可对应的变更",
+    "changesHint": "它运行的主机上的变更（动作、配置、终端时间窗）。",
+    "jump": {
+      "logs": "日志",
+      "traces": "调用链",
+      "metricsNone": "没有调用链数据，没有可看的调用指标",
+      "tracesNone": "没有调用链数据"
+    },
+    "callerOnly": "调用链里只有它发出的调用，没有它处理的请求，无法判定"
   }
 }
