@@ -29,7 +29,7 @@
     "active": "啟用",
     "disabled": "已停用",
     "initialPassword": "初始密碼",
-    "initialPasswordTip": "還沒改過初始密碼，下次登入時會被要求修改",
+    "initialPasswordTip": "還沒改過初始密碼，下次登入時會提示修改",
     "sessions": "{{count}} 個登入中的會話"
   },
   "menu": {
