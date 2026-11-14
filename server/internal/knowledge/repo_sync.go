@@ -141,8 +141,9 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			stats.LimitsHit = append(stats.LimitsHit, "files")
 			return limitHit
 		}
-		// A file is kept only when its content and the way files are cut are both unchanged.
-		if old := existing[filePath]; old.blob == blob && row.chunkerVersion == repoChunkerVersion {
+		// A file is kept only when its content and the way it was cut are both current, so a sync
+		// cut short after an upgrade keeps the files it already cut again.
+		if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
 			if stats.Chunks+old.chunks > repoChunksMax {
 				stats.LimitsHit = append(stats.LimitsHit, "chunks")
 				return limitHit

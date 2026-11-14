@@ -353,3 +353,43 @@ func TestPathologicalFileDoesNotHoldTheSync(t *testing.T) {
 		t.Fatalf("sync: %+v", synced)
 	}
 }
+
+// After an upgrade of how files are cut, a sync cuts again only the files still cut the old way, so
+// a sync cut short by its time limit or a restart keeps its progress.
+func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "b.go": str("package a\n\nfunc B() {}\n")})
+	body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	firstChunk := func(path string) (id int64) {
+		t.Helper()
+		if err := env.pool.QueryRow(ctx, `SELECT min(c.id) FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id WHERE d.repo_path = $1`, path).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	a, b := firstChunk("a.go"), firstChunk("b.go")
+
+	// The version went up, and a sync cut short had cut a.go again but not b.go.
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET chunker_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d", rec.Code)
+	}
+	env.waitSynced()
+	var version int
+	_ = env.pool.QueryRow(ctx, `SELECT chunker_version FROM knowledge_repos`).Scan(&version)
+	if firstChunk("a.go") != a || firstChunk("b.go") == b || version != repoChunkerVersion {
+		t.Fatalf("a.go cut again: %v, b.go cut again: %v, source version %d", firstChunk("a.go") != a, firstChunk("b.go") != b, version)
+	}
+}
