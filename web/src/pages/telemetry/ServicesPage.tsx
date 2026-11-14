@@ -6,8 +6,8 @@ import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
 import { Link, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
-import { Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
-import { formatDuration, formatPercent, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
+import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
+import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
 import { fetchServices, type ServiceDependency, type ServiceStatus, type ServiceSummary } from './servicesApi';
 
 const grafanaQuery = 'sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))';
@@ -255,7 +255,7 @@ export function ServicesPage() {
                   </Tr>
                 )}
                 {visible.map(service => (
-                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="align-top">
+                  <Tr key={JSON.stringify([service.environment, service.namespace, service.name, service.source])} className="group align-top">
                     <Td>
                       <div className="flex items-center gap-1.5">
                         {(service.source === 'traces' || service.source === 'scrape') && service.status !== 'untraced' ? (
@@ -268,6 +268,10 @@ export function ServicesPage() {
                           <GrafanaLink compact source="prometheus" range={range}
                             query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
                         )}
+                        {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
+                        <span className="-my-1 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
+                          <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
+                        </span>
                       </div>
                       <span className="text-xs text-muted">
                         {[service.namespace, service.environment].filter(Boolean).join(' · ')}
