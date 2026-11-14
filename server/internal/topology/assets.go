@@ -177,10 +177,11 @@ const assetsTTL = 5 * time.Second
 // Assets takes no parameters, and the reading does not depend on who asks: every route that reads
 // it is open to viewer and none filters by role.
 type assetsCache struct {
-	mu     sync.Mutex
-	entry  *assetsEntry
-	ttl    time.Duration       // assetsTTL; tests change it
-	forced map[int64]time.Time // node ids missing from a reading, when each forced a new one
+	mu       sync.Mutex
+	entry    *assetsEntry
+	ttl      time.Duration // assetsTTL; tests change it
+	gap      time.Duration // assetsMissGap; tests change it
+	forcedAt time.Time     // when a miss last forced a load
 }
 
 type assetsEntry struct {
@@ -189,6 +190,10 @@ type assetsEntry struct {
 	err   error
 	at    time.Time
 }
+
+// assetsMissGap is how often, at most, a node missing from the reading forces a new one, whatever
+// ids are asked for; a node made just after a reading waits at most this long for its page.
+const assetsMissGap = time.Second
 
 func (e *assetsEntry) done() bool {
 	select {
@@ -208,32 +213,26 @@ func (c *assetsCache) window() time.Duration {
 
 // getHaving is get for a page about node id. A node made after the cached reading is missing
 // from it, so instead of answering "not found" until the reading expires, a miss reads the graph
-// again once. Askers missing together share that load, and an id that forced one does not force
-// another within the window, so ids that do not exist cannot keep the cache from holding.
+// again: at most once per gap however many ids miss, and only once the reading is a gap old, so
+// asking for ids that do not exist costs at most one load a second. Askers missing together share
+// that load, and if it fails they and everyone after them keep the reading it was to replace.
 func (c *assetsCache) getHaving(ctx context.Context, id int64, load func(context.Context) (*Assets, error)) (*Assets, error) {
 	a, err := c.get(ctx, load)
 	if err != nil || a.g.nodes[id] != nil {
 		return a, err
 	}
-	now, ttl := time.Now(), c.window()
+	gap := c.gap
+	if gap == 0 {
+		gap = assetsMissGap
+	}
 	c.mu.Lock()
-	if at, ok := c.forced[id]; !ok || now.Sub(at) >= ttl {
-		for other, at := range c.forced {
-			if now.Sub(at) >= ttl {
-				delete(c.forced, other)
-			}
-		}
-		if c.forced == nil {
-			c.forced = map[int64]time.Time{}
-		}
-		c.forced[id] = now
-		// Only the reading that missed is dropped; one already newer is what get answers.
-		if e := c.entry; e != nil && e.done() && e.value == a {
-			c.entry = nil
-		}
+	e := c.entry
+	if e != nil && e.done() && e.value == a && time.Since(e.at) >= gap && time.Since(c.forcedAt) >= gap {
+		c.forcedAt = time.Now()
+		c.start(ctx, load, e)
 	}
 	c.mu.Unlock()
-	// After a recent force this joins that load, or answers the reading it made.
+	// This joins the forced load, or answers the reading that is current.
 	return c.get(ctx, load)
 }
 
@@ -242,17 +241,7 @@ func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Asse
 	c.mu.Lock()
 	e := c.entry
 	if e == nil || e.done() && (e.err != nil || time.Since(e.at) >= ttl) {
-		e = &assetsEntry{ready: make(chan struct{})}
-		c.entry = e
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
-		go func() {
-			defer cancel()
-			value, err := load(loadCtx)
-			c.mu.Lock()
-			e.value, e.err, e.at = value, err, time.Now()
-			c.mu.Unlock()
-			close(e.ready)
-		}()
+		e = c.start(ctx, load, nil)
 	}
 	c.mu.Unlock()
 	select {
@@ -261,6 +250,27 @@ func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Asse
 		return nil, ctx.Err()
 	}
 	return e.value, e.err
+}
+
+// start begins a load as the current entry; c.mu is held. A failed load with a fallback answers
+// the fallback's reading, which still expires when it would have.
+func (c *assetsCache) start(ctx context.Context, load func(context.Context) (*Assets, error), fallback *assetsEntry) *assetsEntry {
+	e := &assetsEntry{ready: make(chan struct{})}
+	c.entry = e
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
+	go func() {
+		defer cancel()
+		value, err := load(loadCtx)
+		at := time.Now()
+		if err != nil && fallback != nil {
+			value, err, at = fallback.value, nil, fallback.at
+		}
+		c.mu.Lock()
+		e.value, e.err, e.at = value, err, at
+		c.mu.Unlock()
+		close(e.ready)
+	}()
+	return e
 }
 
 // assetsLoadTimeout bounds one load, which no single request owns.
