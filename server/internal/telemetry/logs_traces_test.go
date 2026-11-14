@@ -114,19 +114,21 @@ func TestLokiErrors(t *testing.T) {
 func TestLogVolumeWrapsTheUserQuery(t *testing.T) {
 	loki := newFakeStore(map[string]canned{"/loki/api/v1/query_range": {200, `{"status":"success","data":{"resultType":"matrix","result":[
 		{"metric":{"detected_level":"info"},"values":[[1790000000,"5"],[1790000060,"7"]]},
-		{"metric":{"detected_level":"error"},"values":[[1790000000,"1"]]}]}}`}})
+		{"metric":{"detected_level":"error"},"values":[[1790000000,"1"]]},
+		{"metric":{"detected_level":"unknown","severity_text":"ERROR"},"values":[[1790000000,"2"]]}]}}`}})
 	defer loki.Close()
 	m := newModule("", loki.URL, "")
 	body := decode(t, call(m.logVolume, "/?query="+url.QueryEscape(`{app="x"} |= "boom"`)+rangeQuery))
-	if got := loki.queries("/loki/api/v1/query_range")[0]; got != `sum by (detected_level) (count_over_time(({app="x"} |= "boom")[60s]))` {
+	if got := loki.queries("/loki/api/v1/query_range")[0]; got != `sum by (detected_level, severity_text) (count_over_time(({app="x"} |= "boom")[60s]))` {
 		t.Errorf("upstream query = %s", got)
 	}
-	if body["step"] != float64(60) || body["count"] != float64(13) {
+	if body["step"] != float64(60) || body["count"] != float64(15) {
 		t.Errorf("step/count = %v/%v", body["step"], body["count"])
 	}
 	items := body["items"].([]any)
-	if items[0].(map[string]any)["level"] != "error" {
-		t.Errorf("series order = %v", items)
+	// The severity_text-only series is the same level as the detected one.
+	if len(items) != 2 || items[0].(map[string]any)["level"] != "error" || fmt.Sprint(items[0].(map[string]any)["points"]) != "[[1.79e+12 3]]" {
+		t.Errorf("series = %v", items)
 	}
 }
 
