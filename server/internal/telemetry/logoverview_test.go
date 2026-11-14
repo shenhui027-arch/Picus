@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"picus/internal/logeval"
 )
 
 // The baseline holds twenty lines of one error; the read of the fault window fails. Not having
@@ -48,5 +50,30 @@ func TestLogOverviewDoesNotCallGoneWhatItCouldNotRead(t *testing.T) {
 	got := templates[0].(map[string]any)
 	if got["change"] != "unread" || got["count"] != float64(0) || got["estimated"] != true || got["baseline_count"] != float64(20) {
 		t.Fatalf("template: %v", got)
+	}
+}
+
+// An OTLP log sent with severityText but no severityNumber reaches Loki with detected_level
+// "unknown" and the text in severity_text; it is still an error, in any case or common spelling.
+func TestLogOverviewClassesLinesBySeverityText(t *testing.T) {
+	var lines []logeval.Line
+	for i := range 5 {
+		lines = append(lines, logeval.Line{NS: int64(1790001000+i) * 1e9, Service: "pay", Text: fmt.Sprintf("order %d settled", i)})
+	}
+	loki := httptest.NewServer(logeval.NewLoki(lines, map[string]string{"severity_text": "Err"}))
+	defer loki.Close()
+	m := newModule(closedServerURL(), loki.URL, closedServerURL())
+	rec := call(m.logOverview, "/x?query="+url.QueryEscape(`{service_name="pay"}`)+rangeQuery+"&baseline=1789990000-1789993600")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	body := decode(t, rec)
+	fault := body["lines"].(map[string]any)["fault"].(map[string]any)
+	if fault["severe"] != float64(5) || fault["other"] != float64(0) {
+		t.Fatalf("fault lines: %v", fault)
+	}
+	templates, _ := body["templates"].([]any)
+	if len(templates) != 1 || templates[0].(map[string]any)["level"] != "error" {
+		t.Fatalf("templates: %v", templates)
 	}
 }

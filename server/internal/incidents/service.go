@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -87,7 +88,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 		if !found {
 			id, err := createIncident(ctx, tx, Incident{
 				GroupKey: group.key, Title: payload.title(alert), Description: payload.description(alert),
-				Severity: alert.severity(), Service: alert.service(), Labels: payload.CommonLabels, StartedAt: alert.StartsAt,
+				Severity: alert.severity(), Service: alert.service(), Labels: payload.CommonLabels, StartedAt: alert.startedAt(time.Now()),
 			})
 			if err != nil {
 				return err
