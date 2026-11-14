@@ -69,7 +69,8 @@ export function CodeView({ body, lines, terms = [], scroller }: { body: string; 
   }, [rows, start, end, termsKey, gutter]);
 
   useEffect(() => {
-    if (start === 0 || !anchor.current) return;
+    // A range near the top is already in view with the page header; scrolling would only hide the header.
+    if (start <= context + 1 || !anchor.current) return;
     const target = anchor.current;
     const panel = scroller?.current;
     if (panel) panel.scrollTop = target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;

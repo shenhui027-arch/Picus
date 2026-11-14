@@ -339,10 +339,14 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	return nil
 }
 
-func (s *store) deleteRepoFiles(ctx context.Context, repoID int64, documentIDs []int64) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE repo_id = $1 AND id = ANY($2)`, repoID, documentIDs)
-	if err != nil {
+// finishFiles removes the documents of files no longer indexed and moves the rest to commit: a file
+// whose content did not change is the same file at the new commit.
+func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string) error {
+	if _, err := s.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE repo_id = $1 AND id = ANY($2)`, repoID, removed); err != nil {
 		return fmt.Errorf("delete repository files: %w", err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_commit <> $2`, repoID, commit); err != nil {
+		return fmt.Errorf("move repository files to commit: %w", err)
 	}
 	return nil
 }

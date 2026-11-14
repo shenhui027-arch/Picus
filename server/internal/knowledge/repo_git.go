@@ -121,6 +121,11 @@ func (t repoTarget) fail(ctx context.Context, e *egress, err error) error {
 	case errors.Is(err, transport.ErrEmptyRemoteRepository), errors.Is(err, errBranchNotFound):
 		code = "knowledge.repo_branch_not_found"
 	}
+	// A recognised reason says it all; the raw text (often a server's HTML error page) only helps
+	// when the reason is unknown.
+	if code != "knowledge.repo_unreachable" {
+		detail = ""
+	}
 	return &repoError{code: code, detail: detail}
 }
 

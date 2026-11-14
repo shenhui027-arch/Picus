@@ -217,8 +217,8 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	if result, _ := env.search(q("retiredgateway")); result.Total != 0 {
 		t.Fatal("the removed file is still in the index")
 	}
-	if result, _ := env.search(q("ErrPoolExhausted")); result.Total != 1 || !result.Items[0].Document.ImportedAt.Equal(unchanged.ImportedAt) {
-		t.Fatal("the unchanged file was indexed again")
+	if result, _ := env.search(q("ErrPoolExhausted")); result.Total != 1 || !result.Items[0].Document.ImportedAt.Equal(unchanged.ImportedAt) || result.Items[0].Document.RepoCommit != tip {
+		t.Fatal("the unchanged file was indexed again, or kept its old commit")
 	}
 
 	if rec := env.do("admin", http.MethodDelete, "/api/v1/knowledge/documents/"+itoa(unchanged.ID), nil, ""); rec.Code != http.StatusConflict {

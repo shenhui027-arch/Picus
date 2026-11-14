@@ -185,7 +185,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			removed = append(removed, file.id)
 		}
 	}
-	if err := m.store.deleteRepoFiles(ctx, row.ID, removed); err != nil {
+	if err := m.store.finishFiles(ctx, row.ID, removed, snap.commit); err != nil {
 		return "", stats, err
 	}
 	return snap.commit, stats, nil
