@@ -213,6 +213,9 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 				if err := m.deleteSpace(ctx, sp.ID); err != nil {
 					return err
 				}
+			} else if sameSnapshot(*sp, cfg) {
+				// The space just rolled back from: complete already, kept to switch to again, not rebuilt.
+				building = sp
 			}
 		}
 	}

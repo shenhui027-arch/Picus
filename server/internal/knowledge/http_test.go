@@ -177,11 +177,7 @@ type searchResponse struct {
 	Match    string         `json:"match"`
 	Terms    []string       `json:"terms"`
 	TookMS   int            `json:"took_ms"`
-	Semantic struct {
-		Available bool   `json:"available"`
-		Used      bool   `json:"used"`
-		Note      string `json:"note"`
-	} `json:"semantic"`
+	Semantic semanticInfo `json:"semantic"`
 }
 
 func (e *testEnv) search(params string) (searchResponse, *httptest.ResponseRecorder) {
@@ -369,13 +365,10 @@ func TestSearchFindsChineseAndIdentifiers(t *testing.T) {
 		t.Errorf("no hit: %s", recorder.Body.String())
 	}
 
-	response, _ = env.search(q("磁盘") + "&semantic=true")
-	if response.Semantic.Available || response.Semantic.Used || response.Semantic.Note == "" {
-		t.Errorf("semantic requested: %+v", response.Semantic)
-	}
+	// No embedding model: keyword search says so on every response.
 	response, _ = env.search(q("磁盘"))
-	if response.Semantic.Note != "" {
-		t.Errorf("semantic not requested: %+v", response.Semantic)
+	if response.Semantic.State != "off" || response.Semantic.Used || response.Semantic.Reason != "not_configured" {
+		t.Errorf("no embedding model: %+v", response.Semantic)
 	}
 
 	for _, bad := range []string{"q=", q("，。！"), q("磁盘") + "&type=wiki", q("磁盘") + "&page=0"} {

@@ -72,10 +72,15 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		}
 	}
 	var selected *embeddingSpace
+	var embedder llm.Embedder
 	for _, state := range []string{"active", "building"} {
 		for i := range spaces {
 			sp := &spaces[i]
-			if sp.State != state || !sameSnapshot(*sp, cfg) || (sp.PausedUntil != nil && sp.PausedUntil.After(m.now())) {
+			if sp.State != state || (sp.PausedUntil != nil && sp.PausedUntil.After(m.now())) {
+				continue
+			}
+			spEmbedder, ok := m.embedderFor(ctx, *sp, cfg)
+			if !ok {
 				continue
 			}
 			counts, err := m.spaceCounts(ctx, sp.ID)
@@ -88,7 +93,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 				}
 			}
 			if counts.Pending > 0 {
-				selected = sp
+				selected, embedder = sp, spEmbedder
 				break
 			}
 		}
@@ -100,10 +105,6 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	sp := *selected
-	embedder := cfg.Embedder
-	if cfg.BatchEmbedder != nil {
-		embedder = cfg.BatchEmbedder
-	}
 	inputs, err := m.pendingInputs(ctx, sp, m.indexConfig.Batch*m.indexConfig.Concurrency*4)
 	if err != nil {
 		return false, err
@@ -172,7 +173,10 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	}
 	more := false
 	for _, current := range spaces {
-		if (current.State != "active" && current.State != "building") || !sameSnapshot(current, cfg) {
+		if current.State != "active" && current.State != "building" {
+			continue
+		}
+		if _, ok := m.embedderFor(finishCtx, current, cfg); !ok {
 			continue
 		}
 		counts, err := m.spaceCounts(finishCtx, current.ID)
@@ -189,6 +193,27 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		}
 	}
 	return more, nil
+}
+
+// embedderFor is what fills a space: the current configuration (its batch address when set) for
+// a space of the current configuration, or, while a new model builds or after a rollback, the
+// active space's own model, so that content imported meanwhile still reaches the space searched.
+// A space neither applies to, or whose model is no longer usable, is not filled.
+func (m *Module) embedderFor(ctx context.Context, sp embeddingSpace, cfg llm.EmbeddingConfig) (llm.Embedder, bool) {
+	if sameSnapshot(sp, cfg) {
+		if cfg.BatchEmbedder != nil {
+			return cfg.BatchEmbedder, true
+		}
+		return cfg.Embedder, true
+	}
+	if sp.State != "active" {
+		return nil, false
+	}
+	own, err := m.configForSpace(ctx, sp, cfg)
+	if err != nil {
+		return nil, false
+	}
+	return own.Embedder, true
 }
 
 func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int) ([]embeddingInput, error) {

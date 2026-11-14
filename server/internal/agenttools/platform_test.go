@@ -141,7 +141,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`},
 		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
 		"query_kube": {
 			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,

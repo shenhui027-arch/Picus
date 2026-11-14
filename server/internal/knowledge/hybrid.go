@@ -123,7 +123,7 @@ func (m *Module) queryVector(ctx context.Context, sp embeddingSpace, cfg llm.Emb
 	if vector, ok := m.queryVectors.get(key); ok {
 		return vector, nil
 	}
-	vectors, _, err := cfg.Embedder.Embed(ctx, []string{cfg.QueryPrefix + query})
+	vectors, _, err := cfg.Embedder.Embed(ctx, []string{sp.QueryPrefix + query})
 	if err != nil {
 		return nil, err
 	}
@@ -240,6 +240,9 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 	}
 	if active == nil {
 		info.Reason = "model_changed"
+		if status.State == "building" {
+			info.Reason = "building" // no space yet: the first round has not run
+		}
 		return nil, nil
 	}
 	cfg, err := m.models.Embedding(ctx)
@@ -247,7 +250,9 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 		info.Reason = modelErrorReason(err)
 		return nil, nil
 	}
-	if !sameSnapshot(*active, cfg) {
+	// While a new model builds, search stays on the active space, so the query is embedded by the
+	// active space's own model (whose host the admin confirmed when that space was made).
+	if cfg, err = m.configForSpace(ctx, *active, cfg); err != nil {
 		info.State, info.Reason = "unavailable", "model_changed"
 		return nil, nil
 	}

@@ -274,10 +274,11 @@
       "not_confirmed": "向量模型的发送地址还没有确认",
       "key_lost": "向量模型的密钥无法使用，请重新填写",
       "model_unreachable": "连不上向量模型",
-      "model_changed": "向量模型已更换，新索引还没有切换",
+      "model_changed": "当前索引的向量模型已变化或不可用，需要重建",
       "timeout": "向量检索超时",
       "query_failed": "向量检索失败",
-      "disabled_by_request": "已关闭语义检索"
+      "disabled_by_request": "已关闭语义检索",
+      "building": "向量索引还在首次建立，暂时没有可用的向量"
     }
   },
   "index": {

@@ -274,10 +274,11 @@
       "not_confirmed": "The vector model address has not been confirmed",
       "key_lost": "The vector model key cannot be used; enter it again",
       "model_unreachable": "Cannot reach the vector model",
-      "model_changed": "The vector model changed; the new index is not active yet",
+      "model_changed": "The model behind the current index changed or is unavailable; rebuild it",
       "timeout": "Vector search timed out",
       "query_failed": "Vector search failed",
-      "disabled_by_request": "Semantic search is turned off"
+      "disabled_by_request": "Semantic search is turned off",
+      "building": "The first vector index is still being built"
     }
   },
   "index": {

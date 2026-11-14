@@ -1,0 +1,285 @@
+package knowledge
+
+// The retrieval evaluation on the development set: 56 queries (53 with an answer, 3 that the
+// knowledge base cannot answer) over the sample runbooks, the test documents and the product docs
+// as distractors. It runs only when RAGEVAL_DOCS points at the repository root (tools/rageval.sh).
+//
+// Embeddings come from the deterministic stand-in unless RAGEVAL_EMBED_URL names an
+// OpenAI-compatible service (RAGEVAL_EMBED_MODEL, optional RAGEVAL_EMBED_KEY); a reranker is used
+// when RAGEVAL_RERANK_URL is set (RAGEVAL_RERANK_MODEL). The stand-in proves the pipeline only:
+// its numbers are no evidence of retrieval quality. These queries were written by someone who saw
+// the results, so they are a development set, not a report of quality either (方案 2.7).
+
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+)
+
+type devQuery struct {
+	Cat   string `json:"cat"`
+	Q     string `json:"q"`
+	Topic string `json:"topic"` // "" = nothing in the knowledge base answers it
+}
+
+var devTopics = map[string][]string{
+	"mysqlconn": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md"},
+	"mysqlparam": {"samples/mysql-parameter-handbook.md"},
+	"disk":      {"samples/linux-disk-full.md", "sop/linux-disk-full.md"},
+	"redis":     {"samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
+	"k8s":       {"samples/k8s-node-notready.md", "k8s-handbook.md"},
+	"tls":       {"samples/tls-cert-renewal.md"},
+	"kafka":     {"samples/kafka-consumer-lag.md"},
+	"case":      {"samples/case-20260817-order-db-slow-query.md"},
+	"dbchange":  {"samples/db-change-checklist.md"},
+	"mysqlconn+case": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/case-20260817-order-db-slow-query.md"},
+	"mysqlconn+param": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/mysql-parameter-handbook.md"},
+	"k8s+redis": {"samples/k8s-node-notready.md", "k8s-handbook.md", "samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
+}
+var devQueries = []devQuery{
+	// A 原词
+	{"A原词", "Too many connections", "mysqlconn"},
+	{"A原词", "max_connections", "mysqlconn+param"},
+	{"A原词", "innodb_buffer_pool_size", "mysqlparam"},
+	{"A原词", "lsof +L1", "disk"},
+	{"A原词", "mem_fragmentation_ratio", "redis"},
+	{"A原词", "NotReady kubelet", "k8s"},
+	{"A原词", "certbot renew", "tls"},
+	{"A原词", "1040", "mysqlconn"},
+	{"A原词", "LAG rebalance", "kafka"},
+	{"A原词", "10.20.1.11", "mysqlconn"},
+	{"A原词", "SET PERSIST", "mysqlparam"},
+	// B 口语整句
+	{"B口语整句", "数据库连接满了怎么办", "mysqlconn"},
+	{"B口语整句", "磁盘满了", "disk"},
+	{"B口语整句", "redis 内存快满了", "redis"},
+	{"B口语整句", "证书快过期了怎么换", "tls"},
+	{"B口语整句", "节点挂了", "k8s"},
+	{"B口语整句", "消息堆积消费不过来", "kafka"},
+	{"B口语整句", "下单接口超时", "case"},
+	{"B口语整句", "删了文件空间没释放", "disk"},
+	{"B口语整句", "pod 一直被驱逐", "k8s"},
+	// C 同义改写
+	{"C同义", "MySQL 连接耗尽", "mysqlconn"},
+	{"C同义", "硬盘空间不足", "disk"},
+	{"C同义", "缓存内存超限", "redis"},
+	{"C同义", "SSL 证书更新", "tls"},
+	{"C同义", "Kafka 消费延迟", "kafka"},
+	{"C同义", "数据库上线变更流程", "dbchange"},
+	// D 缩写与全称
+	{"D缩写", "k8s 节点不可用", "k8s"},
+	{"D缩写", "OOM", "k8s+redis"},
+	{"D缩写", "DDL", "dbchange"},
+	{"D缩写", "Kubernetes", "k8s"},
+	// E 中英混用
+	{"E中英混用", "redis 大key 怎么查", "redis"},
+	{"E中英混用", "kafka rebalance 频繁", "kafka"},
+	{"E中英混用", "mysql 慢查询 kill", "mysqlconn+case"},
+	{"E中英混用", "nginx reload 证书", "tls"},
+	// F 错别字
+	{"F错别字", "msyql 连接数", "mysqlconn"},
+	{"F错别字", "kubelte 重启", "k8s"},
+	{"F错别字", "磁盘写慢", "disk"},
+	{"F错别字", "证书续其", "tls"},
+	{"F错别字", "redis 内纯", "redis"},
+	// G 跨语言（英文问中文文档）
+	{"G跨语言", "disk full", "disk"},
+	{"G跨语言", "certificate renewal", "tls"},
+	{"G跨语言", "consumer lag", "kafka"},
+	{"G跨语言", "node not ready", "k8s"},
+	{"G跨语言", "database connection pool exhausted", "mysqlconn+case"},
+	// H 独立来源：告警规则 summary 原文（deploy/config/rules），变量已代入
+	{"H告警原文", "主机 10.0.3.7 磁盘 /data 空间不足", "disk"},
+	{"H告警原文", "主机 10.0.3.7 的 /data inode 不足", "disk"},
+	{"H告警原文", "主机 10.0.3.7 磁盘 /var 即将写满", "disk"},
+	{"H告警原文", "服务 order-api 延迟升高", "case"},
+	{"H告警原文", "服务 order-api 错误率升高", "case"},
+	// H' 智能体式关键词（照工具说明「空格分隔原词」）
+	{"I智能体关键词", "mysql 连接数 打满", "mysqlconn"},
+	{"I智能体关键词", "磁盘 inode", "disk"},
+	{"I智能体关键词", "redis 内存 淘汰", "redis"},
+	{"I智能体关键词", "order-api 超时 慢查询", "case"},
+	// J 负例：知识库里没有
+	{"J负例", "交换机端口 down", ""},
+	{"J负例", "elasticsearch 集群变红", ""},
+	{"J负例", "主机 10.0.3.7 内存使用率过高", ""},
+}
+
+type evalRun struct {
+	Ranks   map[string]int `json:"ranks"`   // query -> rank of the first answer in the top 10, 0 = none
+	Counts  map[string]int `json:"counts"`  // query -> number of results
+	NDCG    map[string]float64 `json:"ndcg"`
+	Latency []int64        `json:"latency_ms"`
+}
+
+func TestRetrievalEval(t *testing.T) {
+	root := os.Getenv("RAGEVAL_DOCS")
+	if root == "" {
+		t.Skip("RAGEVAL_DOCS not set")
+	}
+	e := newVectorEnv(t)
+	label := "stand-in (hashed n-grams, not a model)"
+	if base := os.Getenv("RAGEVAL_EMBED_URL"); base != "" {
+		model := os.Getenv("RAGEVAL_EMBED_MODEL")
+		u, _ := url.Parse(base)
+		e.models.mu.Lock()
+		e.models.cfg = llm.EmbeddingConfig{ModelID: 1, Model: model, Host: u.Host, MaxInputTokens: llm.DefaultMaxInputTokens,
+			Embedder: llm.NewOpenAIEmbedder(base, model, os.Getenv("RAGEVAL_EMBED_KEY"), 0)}
+		e.models.old = map[int64]llm.EmbeddingConfig{1: e.models.cfg}
+		e.models.mu.Unlock()
+		label = model + " @ " + u.Host
+	} else {
+		e.fake = llmtest.NewFakeEmbeddings(t, 256)
+		e.models.use(e.fake, 1, "fake-embed")
+	}
+	e.module.indexConfig.Batch = 16
+
+	var files []testFile
+	samples, _ := filepath.Glob(filepath.Join(root, "docs", "样例文档", "*.md"))
+	for _, f := range samples {
+		b, _ := os.ReadFile(f)
+		files = append(files, testFile{"samples/" + filepath.Base(f), string(b)})
+	}
+	files = append(files, sampleDocs...)
+	_ = filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") || strings.Contains(p, "向量检索与RAG升级方案") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		if len(b) > 900_000 {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		files = append(files, testFile{"product/" + filepath.ToSlash(rel), string(b)})
+		return nil
+	})
+	for _, f := range []string{"sample.docx", "word-zh.pdf", "edge-zh.pdf", "edge-pandoc-zh.pdf", "word-wrap-zh.pdf"} {
+		if b, err := os.ReadFile(filepath.Join("testdata", f)); err == nil {
+			files = append(files, testFile{"testdata/" + f, string(b)})
+		}
+	}
+	for i := 0; i < len(files); i += 10 {
+		e.upload("operator", files[i:min(i+10, len(files))], map[string]string{"type": "manual"})
+	}
+	started := time.Now()
+	e.indexAll()
+	indexSeconds := time.Since(started).Seconds()
+	chunks := e.count(`SELECT count(DISTINCT embed_key) FROM knowledge_chunks WHERE embed_key IS NOT NULL`)
+
+	run := func(params string) evalRun {
+		r := evalRun{Ranks: map[string]int{}, Counts: map[string]int{}, NDCG: map[string]float64{}}
+		for _, dq := range devQueries {
+			gold := map[string]bool{}
+			for _, p := range devTopics[dq.Topic] {
+				gold[p] = true
+			}
+			start := time.Now()
+			resp := e.hybrid(q(dq.Q) + "&page_size=10&wait_ms=5000" + params)
+			r.Latency = append(r.Latency, time.Since(start).Milliseconds())
+			r.Counts[dq.Q] = resp.Total
+			dcg, idcg := 0.0, 0.0
+			for i, item := range resp.Items {
+				if gold[item.Document.Path] {
+					if r.Ranks[dq.Q] == 0 {
+						r.Ranks[dq.Q] = i + 1
+					}
+					dcg += 1 / math.Log2(float64(i+2))
+				}
+			}
+			for i := range min(len(gold), 10) {
+				idcg += 1 / math.Log2(float64(i+2))
+			}
+			if idcg > 0 {
+				r.NDCG[dq.Q] = dcg / idcg
+			}
+		}
+		return r
+	}
+	runs := map[string]evalRun{"keyword": run("&semantic=false"), "hybrid": run("")}
+	if base := os.Getenv("RAGEVAL_RERANK_URL"); base != "" {
+		model := os.Getenv("RAGEVAL_RERANK_MODEL")
+		e.models.mu.Lock()
+		e.models.rerank = &llm.RerankConfig{ModelID: 2, Model: model, Reranker: llm.NewJinaReranker(base, model, os.Getenv("RAGEVAL_RERANK_KEY"))}
+		e.models.mu.Unlock()
+		runs["hybrid+rerank"] = run("")
+		runs["keyword+rerank"] = run("&semantic=false")
+	}
+
+	var report strings.Builder
+	fmt.Fprintf(&report, "嵌入：%s；%d 个片段建索引用了 %.0f 秒（每秒 %.1f 条）\n\n", label, chunks, indexSeconds, float64(chunks)/indexSeconds)
+	fmt.Fprintln(&report, "| 方法 | 第 1 名（53） | 前 5 名（53） | MRR@10 | nDCG@10 | 零结果 | 负例返回空（3） | 丢掉关键词前 5 的命中 | 原词 / 智能体查询名次变差 | 查询中位耗时 |")
+	fmt.Fprintln(&report, "|---|---|---|---|---|---|---|---|---|---|")
+	names := make([]string, 0, len(runs))
+	for name := range runs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	keyword := runs["keyword"]
+	for _, name := range names {
+		r := runs[name]
+		top1, top5, zero, empty, lost, worse := 0, 0, 0, 0, 0, 0
+		mrr, ndcg := 0.0, 0.0
+		for _, dq := range devQueries {
+			rank, base := r.Ranks[dq.Q], keyword.Ranks[dq.Q]
+			if dq.Topic == "" {
+				if r.Counts[dq.Q] == 0 {
+					empty++
+				}
+				continue
+			}
+			if rank == 1 {
+				top1++
+			}
+			if rank >= 1 && rank <= 5 {
+				top5++
+			}
+			if rank > 0 {
+				mrr += 1 / float64(rank)
+			}
+			ndcg += r.NDCG[dq.Q]
+			if r.Counts[dq.Q] == 0 {
+				zero++
+			}
+			if base >= 1 && base <= 5 && (rank == 0 || rank > 5) {
+				lost++
+			}
+			if (strings.HasPrefix(dq.Cat, "A") || strings.HasPrefix(dq.Cat, "I")) && base > 0 && (rank == 0 || rank > base) {
+				worse++
+			}
+		}
+		lat := append([]int64(nil), r.Latency...)
+		sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
+		fmt.Fprintf(&report, "| %s | %d | %d | %.3f | %.3f | %d | %d | %d | %d | %d ms |\n", name, top1, top5, mrr/53, ndcg/53, zero, empty, lost, worse, lat[len(lat)/2])
+		if name != "keyword" && (lost > 0 || worse > 0) {
+			t.Errorf("%s loses keyword hits (%d) or worsens original-term queries (%d)", name, lost, worse)
+		}
+	}
+	fmt.Fprintln(&report, "\n逐条名次（0 = 前 10 名里没有答案）：")
+	for _, dq := range devQueries {
+		fmt.Fprintf(&report, "- %s `%s`:", dq.Cat, dq.Q)
+		for _, name := range names {
+			fmt.Fprintf(&report, " %s=%d", name, runs[name].Ranks[dq.Q])
+		}
+		fmt.Fprintln(&report)
+	}
+	t.Log("\n" + report.String())
+	if out := os.Getenv("RAGEVAL_OUT"); out != "" {
+		raw, _ := json.MarshalIndent(map[string]any{"embedding": label, "chunks": chunks, "index_seconds": indexSeconds, "queries": devQueries, "runs": runs}, "", " ")
+		if err := os.WriteFile(out+".json", raw, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(out+".md", []byte(report.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

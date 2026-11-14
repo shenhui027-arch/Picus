@@ -223,8 +223,6 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		status.State, status.Reason = "unavailable", "key_lost"
 	case active == nil && mismatched:
 		status.State, status.Reason = "unavailable", "model_changed"
-	case active != nil && !sameSnapshot(active.embeddingSpace, cfg):
-		status.State, status.Reason = "unavailable", "model_changed"
 	case active != nil && active.PausedUntil != nil && active.PausedUntil.After(m.now()) && active.UnreachableSince != nil:
 		status.State, status.Reason = "unavailable", "model_unreachable"
 	case active != nil && active.PausedUntil != nil && active.PausedUntil.After(m.now()):
