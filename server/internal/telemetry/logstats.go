@@ -96,7 +96,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	group, groupCtx := errgroup.WithContext(ctx)
 	group.Go(func() error {
 		kind, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query", url.Values{
-			"query": {fmt.Sprintf("sum by (%s, %s) (count_over_time((%s)[%ds]))", serviceLabel, levelLabel, query, tr.seconds())},
+			"query": {fmt.Sprintf("sum by (%s, %s, %s) (count_over_time((%s)[%ds]))", serviceLabel, levelLabel, textLevelLabel, query, tr.seconds())},
 			"time":  {nanos(tr.end)},
 		})
 		if err != nil {
@@ -116,7 +116,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			first = tr.end
 		}
 		kind, raw, err := m.lokiGet(groupCtx, "/loki/api/v1/query_range", url.Values{
-			"query": {fmt.Sprintf("sum by (%s) (count_over_time((%s)[%ds]))", levelLabel, query, step)},
+			"query": {fmt.Sprintf("sum by (%s, %s) (count_over_time((%s)[%ds]))", levelLabel, textLevelLabel, query, step)},
 			"start": {nanos(first)},
 			"end":   {nanos(tr.end)},
 			"step":  {strconv.Itoa(step)},
@@ -148,7 +148,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 			return
 		}
 		count := int64(math.Round(p.value))
-		level := statsLevelName(s.Metric[levelLabel])
+		level := statsLevelName(logLevel(s.Metric))
 		service := s.Metric[serviceLabel]
 		if service == "" {
 			service = "(无 service_name)"
@@ -200,7 +200,7 @@ func (m *Module) logStats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 				points[p.ms] = make(map[string]int64)
 			}
 			if count := int64(math.Round(p.value)); count > 0 {
-				points[p.ms][statsLevelName(s.Metric[levelLabel])] += count
+				points[p.ms][statsLevelName(logLevel(s.Metric))] += count
 			}
 		}
 	}

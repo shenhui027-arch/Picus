@@ -24,6 +24,19 @@ type webhookAlert struct {
 	Fingerprint string            `json:"fingerprint"`
 }
 
+// clockSkew is how far ahead of Picus a sender's clock may run before its startsAt is not believed.
+const clockSkew = time.Minute
+
+// startedAt is when an incident the alert opens started: its startsAt, or the time it was received
+// when startsAt lies in the future, so neither the incident nor its investigation window starts
+// later than now. The reported startsAt stays on the alert (incident_alerts.starts_at).
+func (a webhookAlert) startedAt(received time.Time) time.Time {
+	if a.StartsAt.After(received.Add(clockSkew)) {
+		return received
+	}
+	return a.StartsAt
+}
+
 // alertGroup is the alerts of one webhook body that merge into the same incident.
 type alertGroup struct {
 	key       string

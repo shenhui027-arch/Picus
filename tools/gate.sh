@@ -7,13 +7,15 @@ set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
 cd "$ROOT" || exit 2
 FAILS=0
+# Each run logs to its own directory, so gates running side by side do not overwrite each other.
+LOGS=$(mktemp -d "${TMPDIR:-/tmp}/picus-gate-logs.XXXXXX") || exit 2
 
 step() {  # step <name> <command...>
   local name=$1; shift; local start; start=$(date +%s)
-  if "$@" > "/tmp/picus-gate-${name//\//_}.log" 2>&1; then
+  if "$@" > "$LOGS/${name//\//_}.log" 2>&1; then
     echo "PASS $name $(( $(date +%s) - start ))s"
   else
-    echo "FAIL $name $(( $(date +%s) - start ))s"; tail -30 "/tmp/picus-gate-${name//\//_}.log"; FAILS=$((FAILS + 1))
+    echo "FAIL $name $(( $(date +%s) - start ))s"; tail -30 "$LOGS/${name//\//_}.log"; FAILS=$((FAILS + 1))
   fi
 }
 
@@ -97,4 +99,5 @@ step deploy/rules env MSYS_NO_PATHCONV=1 docker run --rm -v "$ROOT/deploy/config
 step deploy/image docker build -q -f deploy/Dockerfile -t picus-gate:latest .
 
 echo "gate: $FAILS failing step(s)"
+if [ "$FAILS" -eq 0 ]; then rm -rf "$LOGS"; else echo "gate: step logs in $LOGS"; fi
 exit $(( FAILS > 0 ))
