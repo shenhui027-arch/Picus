@@ -21,14 +21,15 @@
       "noneNoAccess": "No documents yet. Ask an operator to import some.",
       "start": "Enter keywords to start searching",
       "noResults": "No documents contain \"{{q}}\"",
-      "clearType": "Clear type filter",
+      "clearType": "Clear filters",
       "pickOne": "Select a result to preview it here"
     },
     "results": "Search results",
     "loadMore": "Show {{count, number}} more",
     "preview": "Document preview",
     "moreHits_one": "{{count}} more match in this document",
-    "moreHits_other": "{{count}} more matches in this document"
+    "moreHits_other": "{{count}} more matches in this document",
+    "lineRange": "L{{start}}–L{{end}}"
   },
   "list": {
     "title": "Knowledge base",
@@ -47,7 +48,9 @@
       "type": "Type",
       "all": "All",
       "text": "Filter by title, path or owner",
-      "textPlaceholder": "Title, path or owner"
+      "textPlaceholder": "Title, path or owner",
+      "source": "Source",
+      "allSources": "All sources"
     },
     "listLabel": "Documents",
     "columns": {
@@ -80,7 +83,8 @@
     "delete": "Delete",
     "owner": "Owner {{owner}}",
     "importedBy": "Imported by {{user}} on {{time}}",
-    "fromIncident": "Postmortem of incident #{{id}}"
+    "fromIncident": "Postmortem of incident #{{id}}",
+    "indexedAt": "Indexed {{time}}"
   },
   "updatedOn": "Updated {{date}}",
   "retry": "Retry",
@@ -88,7 +92,8 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "Case",
-    "manual": "Manual"
+    "manual": "Manual",
+    "code": "Code"
   },
   "image": "Image: {{name}}",
   "import": {
@@ -157,5 +162,83 @@
     "parse_failed": "Couldn't parse the file. Make sure it isn't corrupted.",
     "save_failed": "Couldn't save the document because of a server error. Try again later.",
     "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path."
+  },
+  "repos": {
+    "title": "Code repositories",
+    "add": "Connect repository",
+    "empty": "No repositories connected yet",
+    "emptyNoAccess": "No repositories connected yet. Ask an admin to connect one.",
+    "columns": {
+      "name": "Name",
+      "address": "Address and branch",
+      "status": "Status",
+      "lastSynced": "Last synced",
+      "indexed": "Indexed",
+      "commit": "Commit"
+    },
+    "status": {
+      "pending": "Waiting",
+      "syncing": "Syncing",
+      "ok": "Healthy",
+      "partial": "Partly indexed",
+      "failed": "Failed"
+    },
+    "files_one": "{{count, number}} file",
+    "files_other": "{{count, number}} files",
+    "chunks_one": "{{count, number}} chunk",
+    "chunks_other": "{{count, number}} chunks",
+    "skipped": {
+      "limit_files": "Reached the limit of {{count, number}} files; the rest were not indexed",
+      "limit_chunks": "Reached the limit of {{count, number}} chunks; the rest was not indexed",
+      "large_one": "{{count, number}} file over {{size}} skipped",
+      "large_other": "{{count, number}} files over {{size}} skipped",
+      "longLines_one": "{{count, number}} file with overlong lines skipped",
+      "longLines_other": "{{count, number}} files with overlong lines skipped",
+      "binary_one": "{{count, number}} binary file not indexed",
+      "binary_other": "{{count, number}} binary files not indexed"
+    },
+    "syncNow": "Sync now",
+    "edit": "Edit",
+    "delete": {
+      "action": "Delete",
+      "title": "Delete source \"{{name}}\"?",
+      "consequence_one": "Its {{count, number}} indexed file is removed from the knowledge base too, and search and AI chat stop citing it. The repository itself is not touched. This cannot be undone.",
+      "consequence_other": "Its {{count, number}} indexed files are removed from the knowledge base too, and search and AI chat stop citing them. The repository itself is not touched. This cannot be undone.",
+      "confirm": "Delete source and index"
+    },
+    "interval": {
+      "manual": "Manual only",
+      "minutes": "Every {{count}} minutes",
+      "hourly": "Every hour",
+      "hours": "Every {{count}} hours",
+      "daily": "Daily"
+    },
+    "form": {
+      "addTitle": "Connect a code repository",
+      "editTitle": "Edit \"{{name}}\"",
+      "url": "Repository URL (HTTPS)",
+      "branch": "Branch",
+      "token": "Access token",
+      "tokenTip": "Needed for private repositories; read access is enough",
+      "tokenKeep": "Saved; leave empty to keep it",
+      "clearToken": "Remove the saved token",
+      "name": "Name",
+      "interval": "Sync interval",
+      "scope": "What to index",
+      "scopeAll": "Whole repository",
+      "scopePaths": "{{count}} paths",
+      "scopeTypes": "{{count}} file types",
+      "include": "Include paths",
+      "includePlaceholder": "Empty = whole repository",
+      "listTip": "One per line, or separated by commas",
+      "exclude": "Exclude",
+      "extensions": "File types",
+      "test": "Test connection",
+      "testing": "Connecting",
+      "testOk": "Connected",
+      "cancel": "Cancel",
+      "save": "Save",
+      "saving": "Checking and saving"
+    }
   }
 }

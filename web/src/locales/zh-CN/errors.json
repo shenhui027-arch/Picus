@@ -185,5 +185,28 @@
     "label_value_too_long": "标签「{{name}}」的值不能超过 {{max}} 字节",
     "annotation_too_long": "「{{field}}」不能超过 {{max}} 字节",
     "too_many_rules": "自定义规则最多 {{max}} 条"
+  },
+  "knowledge": {
+    "repo_name_invalid": "名称不能为空，不能含控制字符，也不能太长",
+    "repo_url_invalid": "仓库地址无效，请填写 https:// 开头的地址",
+    "repo_branch_invalid": "分支名无效",
+    "repo_rules_invalid": "纳入或排除的路径写法有误",
+    "repo_extensions_required": "请至少填写一种文件类型",
+    "repo_interval_invalid": "同步间隔无效",
+    "repo_token_invalid": "访问令牌格式无效",
+    "repo_not_found": "仓库不存在或没有访问权限",
+    "repo_source_not_found": "这个仓库来源已不存在",
+    "repo_name_taken": "这个名称已被另一个来源使用",
+    "repo_limit": "代码仓库来源已达数量上限",
+    "secrets_unavailable": "服务器未配置加密主密钥，无法保存访问令牌",
+    "repo_document": "代码仓库里的文件随同步更新，不能单独删除；要删除请移除整个来源",
+    "invalid_repo_filter": "来源筛选必须是一个代码仓库来源的编号",
+    "repo_auth_failed": "认证失败，请检查访问令牌",
+    "repo_branch_not_found": "分支不存在",
+    "repo_redirected": "服务器要求跳转到别的地址，已拒绝，请填写最终地址",
+    "repo_timeout": "连接超时",
+    "repo_too_large": "仓库超过传输上限",
+    "repo_unreachable": "无法连接仓库",
+    "repo_sync_failed": "同步失败，服务器内部错误"
   }
 }

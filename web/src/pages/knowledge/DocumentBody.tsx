@@ -1,25 +1,29 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import type { DocumentDetail } from './api';
+import { CodeView, type LineRange } from './CodeView';
 import { TermHighlighted } from './common';
 import { MarkdownView } from './MarkdownView';
 
-/** Where to bring into view: a heading of a Markdown body (-1 = the top), or a block of a plain-text body. */
+/** Where to bring into view: a heading of a Markdown body (-1 = the top), a block of a plain-text body, or lines of a repository file. */
 export interface BodyTarget {
   section: number;
   ordinal: number;
+  lines?: LineRange | null;
 }
 
 /**
- * The text of a document: Markdown and Word files render as Markdown, text and PDF files as
- * their blocks in order. Matches of `terms` are marked and `target` is scrolled into view, inside
- * `scroller` when given (a scrolling panel), otherwise in whatever scrolls the page.
+ * The text of a document: Markdown and Word files render as Markdown, repository files as code
+ * with line numbers, text and PDF files as their blocks in order. Matches of `terms` are marked
+ * and `target` is scrolled into view, inside `scroller` when given (a scrolling panel), otherwise
+ * in whatever scrolls the page.
  */
 export function DocumentBody({ doc, terms = [], target, scroller }: { doc: DocumentDetail; terms?: string[]; target?: BodyTarget | null; scroller?: RefObject<HTMLElement | null> }) {
   const root = useRef<HTMLDivElement>(null);
+  const code = doc.type === 'code';
   const markdown = doc.format === 'markdown' || doc.format === 'docx';
 
   useEffect(() => {
-    if (!target || !root.current) return;
+    if (code || !target || !root.current) return;
     const selector = markdown ? (target.section >= 0 ? `[data-section="${target.section}"]` : null) : target.ordinal >= 0 ? `[data-ordinal="${target.ordinal}"]` : null;
     const element = selector ? root.current.querySelector<HTMLElement>(selector) : null;
     const panel = scroller?.current;
@@ -28,8 +32,9 @@ export function DocumentBody({ doc, terms = [], target, scroller }: { doc: Docum
     } else if (element) {
       element.scrollIntoView({ block: 'start' });
     }
-  }, [doc.id, doc.body, markdown, target?.section, target?.ordinal, scroller]);
+  }, [doc.id, doc.body, code, markdown, target?.section, target?.ordinal, scroller]);
 
+  if (code) return <CodeView body={doc.body} lines={target?.lines} terms={terms} scroller={scroller} />;
   if (markdown) {
     return (
       <div ref={root}>

@@ -21,14 +21,15 @@
       "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入",
       "start": "输入关键词开始查找",
       "noResults": "没有找到包含「{{q}}」的文档",
-      "clearType": "去掉类型筛选",
+      "clearType": "清除筛选",
       "pickOne": "点选一条结果，在这里预览"
     },
     "results": "检索结果",
     "loadMore": "查看其余 {{count, number}} 条",
     "preview": "文档预览",
     "moreHits_one": "本篇另有 {{count}} 处命中",
-    "moreHits_other": "本篇另有 {{count}} 处命中"
+    "moreHits_other": "本篇另有 {{count}} 处命中",
+    "lineRange": "L{{start}}–L{{end}}"
   },
   "list": {
     "title": "知识库",
@@ -47,7 +48,9 @@
       "type": "类型",
       "all": "全部",
       "text": "按标题、路径或维护人筛选",
-      "textPlaceholder": "标题、路径或维护人"
+      "textPlaceholder": "标题、路径或维护人",
+      "source": "来源",
+      "allSources": "全部来源"
     },
     "listLabel": "文档列表",
     "columns": {
@@ -80,7 +83,8 @@
     "delete": "删除",
     "owner": "维护人 {{owner}}",
     "importedBy": "由 {{user}} 于 {{time}} 导入",
-    "fromIncident": "事件 #{{id}} 的复盘"
+    "fromIncident": "事件 #{{id}} 的复盘",
+    "indexedAt": "{{time}} 索引"
   },
   "updatedOn": "{{date}}更新",
   "retry": "重试",
@@ -88,7 +92,8 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "历史案例",
-    "manual": "产品手册"
+    "manual": "产品手册",
+    "code": "代码仓库"
   },
   "image": "图片：{{name}}",
   "import": {
@@ -157,5 +162,83 @@
     "parse_failed": "文件解析失败，请确认文件没有损坏",
     "save_failed": "保存失败，服务器内部错误，请稍后重试",
     "reserved_path": "cases/incident- 开头的路径留给事件复盘生成的案例，请换一个路径后再导入"
+  },
+  "repos": {
+    "title": "代码仓库",
+    "add": "接入仓库",
+    "empty": "还没有接入代码仓库",
+    "emptyNoAccess": "还没有接入代码仓库，请联系管理员接入",
+    "columns": {
+      "name": "名称",
+      "address": "地址与分支",
+      "status": "状态",
+      "lastSynced": "上次成功",
+      "indexed": "已索引",
+      "commit": "提交"
+    },
+    "status": {
+      "pending": "待同步",
+      "syncing": "同步中",
+      "ok": "正常",
+      "partial": "只索引了一部分",
+      "failed": "失败"
+    },
+    "files_one": "{{count, number}} 个文件",
+    "files_other": "{{count, number}} 个文件",
+    "chunks_one": "{{count, number}} 个片段",
+    "chunks_other": "{{count, number}} 个片段",
+    "skipped": {
+      "limit_files": "文件数达到上限 {{count, number}}，其余文件没有索引",
+      "limit_chunks": "片段数达到上限 {{count, number}}，其余内容没有索引",
+      "large_one": "{{count, number}} 个文件超过 {{size}}，已跳过",
+      "large_other": "{{count, number}} 个文件超过 {{size}}，已跳过",
+      "longLines_one": "{{count, number}} 个文件含过长的行，已跳过",
+      "longLines_other": "{{count, number}} 个文件含过长的行，已跳过",
+      "binary_one": "{{count, number}} 个二进制文件不索引",
+      "binary_other": "{{count, number}} 个二进制文件不索引"
+    },
+    "syncNow": "立即同步",
+    "edit": "编辑",
+    "delete": {
+      "action": "删除",
+      "title": "删除来源「{{name}}」？",
+      "consequence_one": "它的 {{count, number}} 个已索引文件会一并从知识库删除，检索和 AI 对话不再引用；仓库本身不受影响。不能恢复。",
+      "consequence_other": "它的 {{count, number}} 个已索引文件会一并从知识库删除，检索和 AI 对话不再引用；仓库本身不受影响。不能恢复。",
+      "confirm": "删除来源和索引"
+    },
+    "interval": {
+      "manual": "仅手动",
+      "minutes": "每 {{count}} 分钟",
+      "hourly": "每小时",
+      "hours": "每 {{count}} 小时",
+      "daily": "每天"
+    },
+    "form": {
+      "addTitle": "接入代码仓库",
+      "editTitle": "编辑「{{name}}」",
+      "url": "仓库地址（HTTPS）",
+      "branch": "分支",
+      "token": "访问令牌",
+      "tokenTip": "私有仓库需要，只需读取权限",
+      "tokenKeep": "已保存，留空不修改",
+      "clearToken": "移除已保存的令牌",
+      "name": "名称",
+      "interval": "同步间隔",
+      "scope": "纳入范围",
+      "scopeAll": "整个仓库",
+      "scopePaths": "{{count}} 个路径",
+      "scopeTypes": "{{count}} 种文件类型",
+      "include": "纳入的路径",
+      "includePlaceholder": "留空 = 整个仓库",
+      "listTip": "每行一项，也可以用逗号分隔",
+      "exclude": "排除",
+      "extensions": "文件类型",
+      "test": "测试连接",
+      "testing": "正在连接",
+      "testOk": "连接成功",
+      "cancel": "取消",
+      "save": "保存",
+      "saving": "正在检查并保存"
+    }
   }
 }

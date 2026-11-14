@@ -1,10 +1,13 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { api, ApiError, apiError } from '../../lib/api';
 
-export type DocType = 'sop' | 'runbook' | 'case' | 'manual';
+export type DocType = 'sop' | 'runbook' | 'case' | 'manual' | 'code';
 export type DocFormat = 'markdown' | 'text' | 'docx' | 'pdf';
 
-export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual'];
+export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual', 'code'];
+/** The types a file can be imported as; `code` only comes from repository sources. */
+export const importTypes = docTypes.filter(type => type !== 'code');
 
 export interface KnowledgeDocument {
   id: number;
@@ -22,6 +25,12 @@ export interface KnowledgeDocument {
   needs_review: boolean;
   /** The incident a case was written from (its postmortem); null for every other document. */
   incident_id: number | null;
+  /** The code repository a `code` document was indexed from; null for every other document. */
+  repo_id: number | null;
+  /** The file's path inside the repository. */
+  repo_path: string;
+  /** The full commit SHA the file was indexed at. */
+  repo_commit: string;
 }
 
 export interface DocumentSection {
@@ -30,6 +39,9 @@ export interface DocumentSection {
   /** Index of the heading among all headings of the Markdown body (0-based), or -1. */
   section: number;
   content: string;
+  /** The lines of a repository file this section covers, from 1, both ends included; null elsewhere. */
+  start_line: number | null;
+  end_line: number | null;
 }
 
 export interface DocumentDetail extends KnowledgeDocument {
@@ -42,7 +54,7 @@ export type Highlights = [number, number][];
 
 export interface SearchHit {
   document: KnowledgeDocument;
-  chunk: { id: number; ordinal: number; heading: string; section: number };
+  chunk: { id: number; ordinal: number; heading: string; section: number; start_line: number | null; end_line: number | null };
   snippet: string;
   highlights: Highlights;
   title_highlights: Highlights;
@@ -105,7 +117,7 @@ export function useKnowledgeStats() {
   return useQuery({ queryKey: ['knowledge', 'stats'], queryFn: () => api<KnowledgeStats>('/knowledge/stats') });
 }
 
-export function useDocumentList(params: { type: DocType | ''; q: string; page: number }) {
+export function useDocumentList(params: { type: DocType | ''; repo: number | ''; q: string; page: number }) {
   return useQuery({
     queryKey: ['knowledge', 'documents', params],
     queryFn: () => api<{ items: KnowledgeDocument[]; total: number }>(`/knowledge/documents${query({ ...params, page_size: listPageSize })}`),
@@ -122,7 +134,7 @@ export function useDocument(id: number | null) {
 }
 
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
-export function useSearch(params: { q: string; type: DocType | ''; semantic: boolean }) {
+export function useSearch(params: { q: string; type: DocType | ''; repo: number | ''; semantic: boolean }) {
   return useInfiniteQuery({
     queryKey: ['knowledge', 'search', params],
     queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...params, page: pageParam, page_size: searchPageSize })}`),
@@ -172,4 +184,129 @@ export function useImportDocuments() {
 
 export function fileUrl(id: number): string {
   return `/api/v1/knowledge/documents/${id}/file`;
+}
+
+/** The first characters of a commit SHA, as people quote it. */
+export function shortCommit(sha: string): string {
+  return sha.slice(0, 7);
+}
+
+/** The link to a document's full text; for a repository file, to the given lines. */
+export function documentLink(id: number, lines?: { start: number | null; end: number | null } | null): string {
+  return lines?.start != null ? `/knowledge/documents/${id}?lines=${lines.start}-${lines.end ?? lines.start}` : `/knowledge/documents/${id}`;
+}
+
+export type RepoStatus = 'pending' | 'syncing' | 'ok' | 'partial' | 'failed';
+
+export interface Repo {
+  id: number;
+  name: string;
+  url: string;
+  branch: string;
+  has_token: boolean;
+  include_paths: string[];
+  exclude_paths: string[];
+  extensions: string[];
+  /** 0 = synced by hand only. */
+  interval_minutes: number;
+  status: RepoStatus;
+  last_commit: string;
+  /** The last sync that succeeded. */
+  last_synced_at: string | null;
+  last_attempt_at: string | null;
+  error_code: string;
+  error_detail: string;
+  stats: { files: number; chunks: number; skipped_large: number; skipped_long_lines: number; skipped_binary: number; limits_hit: ('files' | 'chunks')[] };
+  documents: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RepoLimits {
+  file_bytes: number;
+  files: number;
+  chunks: number;
+  transfer_bytes: number;
+  timeout_seconds: number;
+}
+
+export interface ReposResponse {
+  items: Repo[];
+  total: number;
+  defaults: { extensions: string[]; exclude_paths: string[]; interval_minutes: number };
+  limits: RepoLimits;
+}
+
+export interface RepoInput {
+  name: string;
+  url: string;
+  branch: string;
+  token?: string;
+  clear_token?: boolean;
+  include_paths: string[];
+  exclude_paths: string[];
+  extensions: string[];
+  interval_minutes: number;
+}
+
+export type RepoCheck = { ok: true; commit: string } | { ok: false; code: string; detail: string };
+
+/** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
+function invalidateIndexed(client: QueryClient) {
+  return client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => query.queryKey[1] !== 'repos' });
+}
+
+/**
+ * The repository sources. While any of them syncs, the list is polled every 3 seconds; when a
+ * sync ends, documents, search results and totals are refreshed.
+ */
+export function useRepos() {
+  const client = useQueryClient();
+  const repos = useQuery({
+    queryKey: ['knowledge', 'repos'],
+    queryFn: () => api<ReposResponse>('/knowledge/repos'),
+    refetchInterval: query => (query.state.data?.items.some(repo => repo.status === 'syncing') ? 3000 : false),
+  });
+  const syncing = useRef<Set<number> | null>(null);
+  useEffect(() => {
+    if (!repos.data) return;
+    const now = new Set(repos.data.items.filter(repo => repo.status === 'syncing').map(repo => repo.id));
+    const before = syncing.current;
+    syncing.current = now;
+    if (before && [...before].some(id => !now.has(id))) void invalidateIndexed(client);
+  }, [repos.data, client]);
+  return repos;
+}
+
+export function useCheckRepo() {
+  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
+}
+
+/** Creates a source (`id` null) or updates one. */
+export function useSaveRepo(id: number | null) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RepoInput) => (id === null ? api<Repo>('/knowledge/repos', { method: 'POST', body }) : api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body })),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge'] }),
+  });
+}
+
+/** Deletes a source together with everything indexed from it. */
+export function useDeleteRepo() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/knowledge/repos/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['knowledge'] }),
+  });
+}
+
+export function useSyncRepo() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/sync`, { method: 'POST' }),
+    onSuccess: repo => {
+      client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
+    },
+  });
 }
