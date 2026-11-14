@@ -33,6 +33,7 @@
   "list": {
     "title": "知识库",
     "toSearch": "去文档检索",
+    "incident": "事件 #{{id}}",
     "stats": {
       "documents": "文档",
       "addedThisWeek": "本周新增 {{count, number}}",
@@ -78,7 +79,8 @@
     "openFull": "打开全文",
     "delete": "删除",
     "owner": "维护人 {{owner}}",
-    "importedBy": "由 {{user}} 于 {{time}} 导入"
+    "importedBy": "由 {{user}} 于 {{time}} 导入",
+    "fromIncident": "事件 #{{id}} 的复盘"
   },
   "updatedOn": "{{date}}更新",
   "retry": "重试",
@@ -153,6 +155,7 @@
     "no_text_pdf": "这份 PDF 里没有可提取的文字，可能是扫描件；请导入带文字层的 PDF",
     "no_text": "文件里没有可检索的文字",
     "parse_failed": "文件解析失败，请确认文件没有损坏",
-    "save_failed": "保存失败，服务器内部错误，请稍后重试"
+    "save_failed": "保存失败，服务器内部错误，请稍后重试",
+    "reserved_path": "cases/incident- 开头的路径留给事件复盘生成的案例，请换一个路径后再导入"
   }
 }

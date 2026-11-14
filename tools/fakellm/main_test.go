@@ -131,6 +131,8 @@ const (
 	logResult      = `[E3] {"items":[{"line":"连接池已满，等待 2.5 秒后超时"},{"line":"连接池已满，等待 3.1 秒后超时"},{"line":"别的报错"}]}`
 )
 
+const knowledgeResult = `[E4] {"query":"order-api","total":1,"hits":[{"document_id":3,"title":"订单库连接池打满复盘","type":"case","incident_id":41,"snippet":"order-api 连接池打满，扩容连接池后恢复"}]}`
+
 func okResults(name, _ string) string {
 	switch name {
 	case toolOverview:
@@ -141,6 +143,8 @@ func okResults(name, _ string) string {
 		return logResult
 	case toolIncidents:
 		return `[E1] {"items":[{"id":7,"title":"order-api 错误率过高"}]}`
+	case toolKnowledge:
+		return knowledgeResult
 	case toolDelegate:
 		return "专家看了一下：先查连接池。"
 	}
@@ -346,7 +350,7 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 		}
 		return okResults(name, a)
 	}, 6)
-	if len(rs) != 3 {
+	if len(rs) != 4 {
 		t.Fatalf("rounds %d", len(rs))
 	}
 	if rs[0].Text == "" || names(rs[0])[0] != toolOverview || !strings.Contains(rs[0].Calls[0].Args, `"order-api"`) {
@@ -358,15 +362,15 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 	if !strings.Contains(rs[1].Calls[1].Args, `{service_name=\"order-api\"} | detected_level=\"error\"`) {
 		t.Fatalf("logql args %s", rs[1].Calls[1].Args)
 	}
-	rep := submitted(t, rs[2])
+	rep := submitted(t, rs[3])
 	if rep.Conclusion != "root_cause" || !strings.Contains(rep.RootCause, "连接耗尽") || !strings.Contains(rep.Object, "order-api") {
 		t.Fatalf("report %+v", rep)
 	}
 	if rep.WindowStart != "2026-11-13T10:00:00Z" || rep.WindowEnd != "2026-11-13T10:30:00Z" {
 		t.Fatalf("window %q %q", rep.WindowStart, rep.WindowEnd)
 	}
-	snippets := map[string]string{"E1": "0.42", "E2": "0.5", "E3": "连接池已满"}
-	if len(rep.Evidence) != 3 {
+	snippets := map[string]string{"E1": "0.42", "E2": "0.5", "E3": "连接池已满", "E4": "（事件 #41）"}
+	if len(rep.Evidence) != 4 {
 		t.Fatalf("evidence %+v", rep.Evidence)
 	}
 	for _, e := range rep.Evidence {
@@ -380,6 +384,13 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 	}
 	if len(rep.Actions) < 2 || len(rep.Gaps) != 0 {
 		t.Fatalf("actions/gaps %+v %v", rep.Actions, rep.Gaps)
+	}
+	cited := false
+	for _, a := range rep.Actions {
+		cited = cited || strings.Contains(a.Title, "参考历史案例《订单库连接池打满复盘》")
+	}
+	if !cited {
+		t.Fatalf("no action points at the case: %+v", rep.Actions)
 	}
 	kinds := map[string]bool{}
 	for _, a := range rep.Actions {
@@ -396,8 +407,8 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 		}
 		return okResults(name, a)
 	}, 4)
-	rep = submitted(t, rs[2])
-	if len(rep.Evidence) != 2 || len(rep.Gaps) != 1 || !strings.Contains(rep.Gaps[0], "query timed out") {
+	rep = submitted(t, rs[3])
+	if len(rep.Evidence) != 3 || len(rep.Gaps) != 1 || !strings.Contains(rep.Gaps[0], "query timed out") {
 		t.Fatalf("report %+v", rep)
 	}
 }
@@ -415,16 +426,16 @@ func TestScenarioModels(t *testing.T) {
 	_, ts := testServer(t)
 	t.Run("noreport answers with text only", func(t *testing.T) {
 		rs := investigateAll(t, ts, modelNoReport, 8)
-		if len(rs) != 3 || len(rs[2].Calls) != 0 || rs[2].Text == "" {
+		if len(rs) != 4 || len(rs[3].Calls) != 0 || rs[3].Text == "" {
 			t.Fatalf("%+v", rs)
 		}
 	})
 	t.Run("badref persists then the retry limit stops it", func(t *testing.T) {
 		rs := investigateAll(t, ts, modelBadRef, 8)
-		if len(rs) != 5 || len(rs[4].Calls) != 0 {
+		if len(rs) != 6 || len(rs[5].Calls) != 0 {
 			t.Fatalf("rounds %d", len(rs))
 		}
-		for _, i := range []int{2, 3} {
+		for _, i := range []int{3, 4} {
 			found := false
 			for _, e := range submitted(t, rs[i]).Evidence {
 				found = found || e.Ref == "E99"
@@ -449,4 +460,60 @@ func TestScenarioModels(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestInvestigateWithoutASimilarCaseSaysSo(t *testing.T) {
+	_, ts := testServer(t)
+	rs := drive(t, ts, defaultModel, investigateTools, "", task, func(name, a string) string {
+		switch name {
+		case toolSubmit:
+			return "已收到"
+		case toolKnowledge:
+			return `[E4] {"query":"order-api","total":0,"hits":[]}`
+		}
+		return okResults(name, a)
+	}, 6)
+	if len(rs) != 4 || names(rs[2])[0] != toolKnowledge || !strings.Contains(rs[2].Calls[0].Args, `"type":"case"`) {
+		t.Fatalf("rounds %+v", rs)
+	}
+	rep := submitted(t, rs[3])
+	found := false
+	for _, e := range rep.Evidence {
+		found = found || (e.Ref == "E4" && e.Finding == "知识库里没有同类历史案例")
+	}
+	if !found {
+		t.Fatalf("evidence %+v", rep.Evidence)
+	}
+	for _, a := range rep.Actions {
+		if strings.Contains(a.Title, "参考历史案例") {
+			t.Fatalf("an action points at a case that does not exist: %+v", a)
+		}
+	}
+}
+
+func TestPostmortemDraftComesFromTheMaterial(t *testing.T) {
+	_, ts := testServer(t)
+	material := "请为下面这次事件起草复盘的摘要、根因候选和经验。\n<材料>\n事件：#9 支付接口 5xx 升高\n级别：P1\n服务：payment-api\n" +
+		"开始：2026-11-15T10:00:00+08:00\n恢复：2026-11-15T10:25:00+08:00\n时间线：\n- 2026-11-15T10:00:00+08:00 触发\n" +
+		"调查结论：连接池配置错误\n调查依据：\n- 连接池已满\n处置记录：\n- 动作 service.restart · succeeded\n</材料>"
+	draft := func(user string) map[string]string {
+		rs := drive(t, ts, defaultModel, []string{"submit_postmortem_draft"}, "协助写复盘", user, func(string, string) string { return "已收到" }, 1)
+		if len(rs) != 1 || len(rs[0].Calls) != 1 || rs[0].Calls[0].Name != "submit_postmortem_draft" {
+			t.Fatalf("reply %+v", rs)
+		}
+		var args map[string]string
+		if err := json.Unmarshal([]byte(rs[0].Calls[0].Args), &args); err != nil {
+			t.Fatal(err)
+		}
+		return args
+	}
+	args := draft(material)
+	if !strings.Contains(args["summary"], "payment-api：支付接口 5xx 升高，持续约 25 分钟后恢复") ||
+		args["root_cause"] != "连接池配置错误" || !strings.Contains(args["lessons"], "payment-api") {
+		t.Fatalf("draft %v", args)
+	}
+	bare := strings.Replace(material, "调查结论：连接池配置错误", "调查结论：没有调查结论", 1)
+	if got := draft(bare)["root_cause"]; got != "材料里没有调查结论，需人工补充" {
+		t.Fatalf("root cause without a conclusion: %q", got)
+	}
 }

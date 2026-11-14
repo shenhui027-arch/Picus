@@ -54,6 +54,9 @@ export function DocumentPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {back}
+            {data.incident_id != null && (
+              <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>
+            )}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
             {canDelete && <Button onClick={() => setDeleting(true)}>{t('document.delete')}</Button>}
           </div>

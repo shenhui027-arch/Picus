@@ -134,7 +134,12 @@ export function KnowledgeListPage() {
                   <Tr key={doc.id}>
                     <Td className="py-2">
                       <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
-                      <span className="block break-all font-mono text-xs leading-[18px] text-dim">{doc.path}</span>
+                      <span className="block break-all font-mono text-xs leading-[18px] text-dim">
+                        {doc.path}
+                        {doc.incident_id != null && (
+                          <> · <Link to={`/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{t('list.incident', { id: doc.incident_id })}</Link></>
+                        )}
+                      </span>
                     </Td>
                     <Td className="py-2"><TypeBadge type={doc.type} /></Td>
                     <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>

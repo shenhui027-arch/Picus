@@ -145,6 +145,23 @@
     "terminal_not_requester": "只有申請人本人能開啟這個終端",
     "terminal_not_approved": "這個申請還沒有獲批，或已經開啟過"
   },
+  "postmortem": {
+    "not_found": "這份復盤不存在",
+    "incident_not_found": "沒有這個編號的事件",
+    "incident_open": "事件恢復或關閉後才能復盤",
+    "exists": "這個事件已經有復盤了",
+    "invalid": "復盤內容有不合規的地方，請檢查長度和條目數",
+    "ai_needs_confirm": "已確認的復盤不能保留待確認的 AI 內容",
+    "root_cause_required": "請先填寫根因",
+    "already_confirmed": "這份復盤已經確認過了",
+    "confirmed_no_draft": "已確認的復盤不能再讓 AI 起草",
+    "model_not_configured": "沒有配置可用的模型，無法起草",
+    "draft_failed": "AI 起草失敗，請稍後再試",
+    "not_confirmed": "復盤確認後才能存為案例",
+    "conflict": "復盤已被其他人修改，請重新載入",
+    "draft_running": "這份復盤正在起草，請稍後",
+    "draft_busy": "正在進行的 AI 起草較多，請稍後再試"
+  },
   "alertrules": {
     "name_required": "請填寫規則名稱",
     "name_invalid": "名稱只能包含字母、數字、下劃線和冒號，且不能以數字開頭",
