@@ -20,7 +20,8 @@ const (
 	repoParseTimeout = 10 * time.Second // a parse worker cutting one repository file by syntax
 	// repoChunkerVersion is the version of how files are cut. Raise it with any change that cuts
 	// files differently (a parser, a grammar, the declaration tables, chunk sizes): each source then
-	// cuts every file again at its next sync, those the parser failed on included.
+	// cuts every file again at its next syncs, those the parser failed on included; every file
+	// records the version it was cut with, so a sync cut short keeps its progress.
 	repoChunkerVersion = 1
 
 	maxRepos          = 50
@@ -148,8 +149,10 @@ type repoInput struct {
 // repoRow is a source as the sync loop reads it.
 type repoRow struct {
 	Repo
-	tokenSealed    []byte
-	chunkerVersion int // the repoChunkerVersion its index was built with
+	tokenSealed []byte
+	// chunkerVersion is the repoChunkerVersion of its last finished sync: an older one makes the
+	// next sync look at every file although the branch has not moved.
+	chunkerVersion int
 }
 
 // repoError is a sync or check failure with a stable code ("knowledge.repo_<name>") and a

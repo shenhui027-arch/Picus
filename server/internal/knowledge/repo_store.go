@@ -273,15 +273,16 @@ func (s *store) finishSync(ctx context.Context, id int64, commit string, stats R
 }
 
 type repoFile struct {
-	id        int64
-	blob      string
-	chunks    int
-	chunkedBy string
+	id             int64
+	blob           string
+	chunks         int
+	chunkedBy      string
+	chunkerVersion int // the repoChunkerVersion it was cut with
 }
 
 func (s *store) repoFiles(ctx context.Context, repoID int64) (map[string]repoFile, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.repo_path, d.repo_blob, (SELECT count(*) FROM knowledge_chunks c WHERE c.document_id = d.id), d.repo_chunker
+		SELECT d.id, d.repo_path, d.repo_blob, (SELECT count(*) FROM knowledge_chunks c WHERE c.document_id = d.id), d.repo_chunker, d.repo_chunker_version
 		FROM knowledge_documents d WHERE d.repo_id = $1`, repoID)
 	if err != nil {
 		return nil, fmt.Errorf("list repository files: %w", err)
@@ -291,7 +292,7 @@ func (s *store) repoFiles(ctx context.Context, repoID int64) (map[string]repoFil
 	for rows.Next() {
 		var filePath string
 		var f repoFile
-		if err := rows.Scan(&f.id, &filePath, &f.blob, &f.chunks, &f.chunkedBy); err != nil {
+		if err := rows.Scan(&f.id, &filePath, &f.blob, &f.chunks, &f.chunkedBy, &f.chunkerVersion); err != nil {
 			return nil, fmt.Errorf("scan repository file: %w", err)
 		}
 		files[filePath] = f
@@ -312,16 +313,17 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	var id int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256,
-			updated_at, imported_by, repo_id, repo_path, repo_commit, repo_blob, repo_chunker)
-		VALUES ($1, 'code', 'text', $2, '', $3, $4, $5, $6, $7, now(), $8, $9, $10, $11, $12, $13)
+			updated_at, imported_by, repo_id, repo_path, repo_commit, repo_blob, repo_chunker, repo_chunker_version)
+		VALUES ($1, 'code', 'text', $2, '', $3, $4, $5, $6, $7, now(), $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (path) DO UPDATE SET title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format,
 			source = EXCLUDED.source, owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original,
 			size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at,
 			imported_by = EXCLUDED.imported_by, repo_id = EXCLUDED.repo_id, repo_path = EXCLUDED.repo_path,
-			repo_commit = EXCLUDED.repo_commit, repo_blob = EXCLUDED.repo_blob, repo_chunker = EXCLUDED.repo_chunker
+			repo_commit = EXCLUDED.repo_commit, repo_blob = EXCLUDED.repo_blob, repo_chunker = EXCLUDED.repo_chunker,
+			repo_chunker_version = EXCLUDED.repo_chunker_version
 		WHERE knowledge_documents.repo_id = EXCLUDED.repo_id
 		RETURNING id`, title, repo.Name, fmt.Sprintf(repoPathPrefix+"%d/%s", repo.ID, filePath), text, original,
-		len(original), hex.EncodeToString(sum[:]), repo.CreatedBy, repo.ID, filePath, commit, blob, split.chunkedBy).Scan(&id)
+		len(original), hex.EncodeToString(sum[:]), repo.CreatedBy, repo.ID, filePath, commit, blob, split.chunkedBy, repoChunkerVersion).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoPathTaken
 	}
