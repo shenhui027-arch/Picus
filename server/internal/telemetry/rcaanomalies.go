@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
 
@@ -210,15 +212,15 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	ctx, cancel := context.WithTimeout(r.Context(), rcaMetricsTimeout)
 	defer cancel()
 	families := []struct {
-		id, name, selector string
-		scrape             int
-		err                error
-		warnings           []string
+		id, name, selector, labels string
+		scrape                     int
+		err                        error
+		warnings                   []string
 	}{
-		{id: "span", name: "Span 指标", selector: fmt.Sprintf(`traces_spanmetrics_calls_total{%s}`, serverKinds)},
-		{id: "service_graph", name: "服务图", selector: "traces_service_graph_request_total"},
-		{id: "host", name: "主机资源", selector: "system_cpu_time_seconds_total"},
-		{id: "application", name: "应用资源", selector: `{__name__=~"db_client_connections_usage|process_memory_usage_bytes"}`},
+		{id: "span", name: "Span 指标", selector: fmt.Sprintf(`traces_spanmetrics_calls_total{%s}`, serverKinds), labels: "service"},
+		{id: "service_graph", name: "服务图", selector: "traces_service_graph_request_total", labels: "client, server"},
+		{id: "host", name: "主机资源", selector: "system_cpu_time_seconds_total", labels: "host_name"},
+		{id: "application", name: "应用资源", selector: `{__name__=~"db_client_connections_usage|process_memory_usage_bytes"}`, labels: "service_name"},
 	}
 	group := new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
@@ -228,10 +230,12 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 		group.Go(func() error {
 			family := &families[i]
 			window := promDuration(rcaScrapeProbeSeconds)
-			count := fmt.Sprintf(`count_over_time(%s[%s])`, family.selector, window)
+			// Series from the same source share a scrape cadence, so aggregating timestamps and
+			// counts before the subquery preserves the estimate while limiting its cardinality.
+			count := fmt.Sprintf(`max by (%s) (count_over_time(%s[%s]))`, family.labels, family.selector, window)
 			// Exclude lookback samples outside the raw count's window. The observed span divided
-			// by count minus one does not assume the window is full; max keeps the slowest series.
-			timestamps := fmt.Sprintf(`(timestamp(%s) > %d)[%s:5s]`, family.selector, probeAt.Unix()-rcaScrapeProbeSeconds, window)
+			// by count minus one does not assume the window is full; max keeps the slowest source.
+			timestamps := fmt.Sprintf(`(max by (%s) (timestamp(%s)) > %d)[%s:5s]`, family.labels, family.selector, probeAt.Unix()-rcaScrapeProbeSeconds, window)
 			query := fmt.Sprintf(`max(((max_over_time(%s) - min_over_time(%s)) / (%s - 1)) and (%s >= 3))`, timestamps, timestamps, count, count)
 			probe, warnings, probeErr := prom.Query(ctx, query, probeAt)
 			family.err, family.warnings = probeErr, []string(warnings)
@@ -252,16 +256,24 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			probeNotes = append(probeNotes, family.name+"采样间隔："+warning)
 		}
 		if family.err != nil {
-			if firstProbeErr == nil {
-				firstProbeErr = family.err
+			status, _, message, _ := m.classify(prometheusSource, family.err)
+			var promErr *v1.Error
+			// Other 4xx responses are ErrClient even though the shared classifier exposes them as 502.
+			if status >= http.StatusBadRequest && status < http.StatusInternalServerError ||
+				errors.As(family.err, &promErr) && promErr.Type == v1.ErrClient {
+				family.scrape = rcaDefaultScrapeSeconds
+				probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测被后端拒绝，已回退默认 %d 秒", family.name, rcaDefaultScrapeSeconds))
+			} else {
+				if firstProbeErr == nil {
+					firstProbeErr = family.err
+				}
+				probeFailures++
+				note := family.name + "采样间隔探测失败，已跳过该指标族：" + message
+				probeNotes = append(probeNotes, note)
+				probeMissing = append(probeMissing, note)
+				continue
 			}
-			probeFailures++
-			note := family.name + "采样间隔探测失败，已跳过该指标族：" + m.upstream(prometheusSource, family.err).Error()
-			probeNotes = append(probeNotes, note)
-			probeMissing = append(probeMissing, note)
-			continue
-		}
-		if family.scrape == 0 {
+		} else if family.scrape == 0 {
 			family.scrape = rcaDefaultScrapeSeconds
 			probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测没有结果或样本不足 3 个，已回退到默认 %d 秒并继续查询", family.name, rcaDefaultScrapeSeconds))
 		}

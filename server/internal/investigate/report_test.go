@@ -126,6 +126,8 @@ func TestCheckCandidates(t *testing.T) {
 		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空"},
 		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object"},
 		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, ""},
+		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "与 object"},
+		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, ""},
 	}
 	for _, c := range cases {
 		err := check(args(c.over), steps)
