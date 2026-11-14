@@ -13,7 +13,7 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	loc := time.FixedZone("CST", 8*3600)
 	at := func(h, m int) time.Time { return time.Date(2026, 11, 13, h, m, 0, 0, loc) }
 	resolved := at(10, 15)
-	tools := []agent.Tool{{Name: "log_overview"}}
+	tools := []agent.Tool{{Name: "log_overview"}, {Name: "get_rca_candidates"}}
 	cases := []struct {
 		name       string
 		inc        incidents.Incident
@@ -30,7 +30,7 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := opening(c.inc, tools, c.now, loc)
-		if len(got) != 1 || got[0].Name != "log_overview" {
+		if len(got) != 2 || got[0].Name != "log_overview" || got[1].Name != "get_rca_candidates" {
 			t.Fatalf("%s: prefetch %+v", c.name, got)
 		}
 		var args map[string]string

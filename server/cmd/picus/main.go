@@ -127,6 +127,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	siteNow := func() time.Time { return time.Now().In(siteZone) }
+	telemetryModule.SetLocation(siteZone)
 	readAPI := httpapi.ReadOnly(telemetryModule, devicesModule, incidentService, knowledgeModule, kubeModule)
 	builtinTools := agenttools.Builtin(readAPI, topologyModule, siteNow)
 	skillsModule := skills.New(pool, log)

@@ -46,6 +46,10 @@ export interface Report {
   reviewed_by_name: string;
   reviewed_at: string | null;
   review_note: string;
+  /** The candidate the report chose ("C1"); absent or empty on older reports. */
+  candidate?: string;
+  refutation?: string;
+  ruled_out?: { candidate: string; reason: string }[] | null;
 }
 
 export interface HistoryEntry {

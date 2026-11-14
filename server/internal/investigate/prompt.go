@@ -3,6 +3,7 @@ package investigate
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 
 怎么查：
 0. 用户消息后面如果附有系统预先取好的日志概览（log_overview 的结果），先读它：它是起点，不是结论，证据不足时继续用工具查。它把告警服务和它上下游在故障时间窗里的日志归并成了模板，并与故障前的基线对比，列出新出现和突增的。读的时候注意三点：排在前面的常常是症状（行数多），原因可能排在后面、只有几行；记录了错误的服务不等于根因，要看是谁先出的问题、谁依赖谁；blind_spots 和 scan 写的是这份概览没看到的部分，没看到不等于没有。
+   用户消息后面如果还附有根因候选（get_rca_candidates 的结果），它同样是起点，不是结论：系统按指标的异常起点、调用链的终止错误、调用方向和日志变化，把告警服务的下游依赖排了序，每个候选列出支持它和反对它的证据。读的时候注意四点：先尝试推翻排第一的候选，说明查了什么、有没有推翻；记录了错误的服务不等于根因，调用关系不等于因果；分数和名次只用于排序，不是概率；blind_spots 里是没能检查的部分。候选全都说不通时，提交别的根因或 inconclusive——排序不是限制。需要细看时，service_anomalies 给各服务各指标的异常起点，trace_error_summary 给调用链里错误和耗时集中的位置，候选证据里的 trace_ids 可以交给 get_trace、template_ids 可以交给 log_samples。
 1. 先确认现象：用指标查清告警说的问题是否存在、从什么时候开始、影响多大。
 2. 再找原因：对可疑的日志模板用 log_samples 取原文（样本里的 trace_id 可以交给 get_trace 看调用链）；只有按关键字或 trace_id 精确查找时才用 query_logql。再看调用链、同期的其他事件、上下游依赖和拓扑；知识库里如果有同类问题的处理经验，也查一下。
 3. 时间窗以事件的开始时间为中心，向前多看一段（问题往往在告警之前就开始了）。你写出的时间一律用 RFC3339 并带时区，如 2026-11-13T10:05:00+08:00。
@@ -28,6 +30,7 @@ const promptInvestigation = `本次任务：调查一个告警事件，找出这
 
 结论：
 - 证据足以支持一个根因时，conclusion 设为 root_cause，root_cause 用一句话写清是什么出了问题、表现在哪个对象上。
+- 有根因候选时，candidate 写选中的候选编号（根因不在候选里就留空串），refutation 写为推翻排第一的候选查了什么、结果如何，ruled_out 写没选的候选为什么不是。
 - 证据不足以支持一个根因时，把 conclusion 设为 inconclusive，并在 gaps 里写明还缺什么。这比硬给一个结论好：结论会由人确认，错误的根因会把处理引向错误的方向。
 
 建议操作：
@@ -85,7 +88,8 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 }
 
 const (
-	overviewTool = "log_overview"
+	overviewTool   = "log_overview"
+	candidatesTool = "get_rca_candidates"
 	// The fault window of the opening overview starts a little before the incident (the first
 	// sign in the logs often comes before the metric crosses its threshold) and ends when the
 	// incident recovered, or overviewMaxWindow after it began, whichever is first. It is anchored
@@ -95,24 +99,39 @@ const (
 	overviewMaxWindow = time.Hour
 )
 
-// opening is what the system looks up itself before the model is first asked: a log overview of
-// the incident's service and its dependencies, over the time of the incident.
-// The model then starts from templates and counts instead of spending its first turns finding
-// out what there is. Nothing is prefetched when the run has no log overview tool.
+// opening is what the system looks up itself before the model is first asked, over the time of
+// the incident: a log overview of the incident's service and its dependencies, and the ranked
+// root cause candidates. The model then starts from templates, counts and candidates with their
+// evidence instead of spending its first turns finding out what there is. A tool the run does
+// not have is not prefetched.
 func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
-	if !slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == overviewTool }) {
-		return nil
+	has := func(name string) bool {
+		return slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == name })
 	}
 	start, end := openingWindow(inc, now)
-	args := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
-	if inc.Service != "" {
-		args["service"] = inc.Service
-	} else {
-		// No service on the alert: every service is in scope, and the overview says so.
-		args["selector"] = `{service_name=~".+"}`
+	window := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
+	var out []agent.Prefetch
+	if has(overviewTool) {
+		args := maps.Clone(window)
+		if inc.Service != "" {
+			args["service"] = inc.Service
+		} else {
+			// No service on the alert: every service is in scope, and the overview says so.
+			args["selector"] = `{service_name=~".+"}`
+		}
+		raw, _ := json.Marshal(args)
+		out = append(out, agent.Prefetch{Name: overviewTool, Arguments: raw})
 	}
-	raw, _ := json.Marshal(args)
-	return []agent.Prefetch{{Name: overviewTool, Arguments: raw}}
+	if has(candidatesTool) {
+		args := maps.Clone(window)
+		args["alert_at"] = inc.StartedAt.In(loc).Format(time.RFC3339)
+		if inc.Service != "" {
+			args["service"] = inc.Service
+		}
+		raw, _ := json.Marshal(args)
+		out = append(out, agent.Prefetch{Name: candidatesTool, Arguments: raw})
+	}
+	return out
 }
 
 // openingWindow is the fault window of the opening overview: from overviewLead before the incident

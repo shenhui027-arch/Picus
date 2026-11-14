@@ -1,0 +1,555 @@
+package rcaeval
+
+import (
+	"fmt"
+	"hash/fnv"
+	"math"
+	"math/rand/v2"
+	"sort"
+	"strings"
+	"time"
+)
+
+// plan is what a recipe decides for one attempt: the root fault, the noise, the alert policy and
+// which data are missing. Times are seconds since the scenario start.
+type plan struct {
+	r       *rand.Rand
+	t       *topo
+	seed    int64
+	attempt int
+	t0      time.Time
+	faultAt float64
+	horizon float64
+
+	faults   []*Fault
+	rootObj  string
+	rootKind string
+	change   string
+	rootNode *node   // the service or datastore at the root, nil for a host or an edge
+	rootHost string  // a host root
+	rootEdge *edge   // an edge root
+	alert    string  // entry | self | far | node
+	alertOn  *node   // for "node"
+	minDelay float64 // the alert must come at least this long after the fault
+	resolve  float64 // > 0: the fault ends this long after it began and the investigation comes after
+
+	step        float64
+	hostMetrics bool
+	app         map[string]bool
+	untraced    []string
+	noMetrics   []string
+	lokiDown    bool
+	noise       []string
+	missing     []string
+	falseAlarm  bool
+	notes       []string
+	reject      string // the topology does not suit the recipe: try another attempt
+}
+
+func (p *plan) note(format string, args ...any) {
+	p.notes = append(p.notes, fmt.Sprintf(format, args...))
+}
+
+// mag draws a magnitude from [lo, hi]. Later attempts (after the alert did not fire) draw from the
+// stronger part of the range.
+func (p *plan) mag(lo, hi float64) float64 {
+	floor := math.Min(0.8, 0.2*float64(p.attempt))
+	return lo + (hi-lo)*(floor+(1-floor)*p.r.Float64())
+}
+
+// at turns seconds since the start into a time, at millisecond precision like the samples.
+func (p *plan) at(sec float64) time.Time {
+	return p.t0.Add(time.Duration(math.Round(sec*1000)) * time.Millisecond)
+}
+
+func (p *plan) add(f Fault, start float64) *Fault {
+	f.Start = p.at(start)
+	if f.Shape == "" {
+		f.Shape = "step"
+	}
+	ff := f
+	p.faults = append(p.faults, &ff)
+	return &ff
+}
+
+// root adds the root fault starting at faultAt; with resolve set it ends then.
+func (p *plan) root(f Fault) *Fault {
+	f.Root = true
+	if p.resolve > 0 {
+		f.End = p.at(p.faultAt + p.resolve)
+	}
+	return p.add(f, p.faultAt)
+}
+
+func (p *plan) setRootNode(n *node, change string) {
+	p.rootNode, p.rootObj, p.change = n, n.name, change
+	p.rootKind = "service"
+	if n.store {
+		p.rootKind = "datastore"
+	}
+}
+
+func pick[T any](r *rand.Rand, xs []T) T { return xs[r.IntN(len(xs))] }
+
+// critical lists the services (entry excluded) and datastores the main entry reaches through calls
+// that are not optional and have no fallback, so their failures reach the entry.
+func (p *plan) critical() (services, stores []*node) {
+	seen := map[*node]bool{}
+	var walk func(*node)
+	walk = func(n *node) {
+		for _, e := range n.calls {
+			if e.fallback || e.prob < 0.5 || seen[e.to] {
+				continue
+			}
+			seen[e.to] = true
+			if e.to.store {
+				stores = append(stores, e.to)
+			} else {
+				services = append(services, e.to)
+			}
+			walk(e.to)
+		}
+	}
+	walk(p.t.entry)
+	return
+}
+
+func (p *plan) criticalEdges() []*edge {
+	services, _ := p.critical()
+	set := map[*node]bool{p.t.entry: true}
+	for _, s := range services {
+		set[s] = true
+	}
+	var out []*edge
+	for _, n := range p.t.nodes {
+		if !set[n] {
+			continue
+		}
+		for _, e := range n.calls {
+			if !e.fallback && e.prob >= 0.5 && !e.to.store && set[e.to] {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+func (p *plan) inEdges(n *node) []*edge {
+	var out []*edge
+	for _, m := range p.t.nodes {
+		for _, e := range m.calls {
+			if e.to == n {
+				out = append(out, e)
+			}
+		}
+	}
+	return out
+}
+
+// hostOf picks the host where the most critical services have an instance, after moving one more
+// critical service's instances there.
+func (p *plan) crowdHost(services []*node, want int) string {
+	host := pick(p.r, p.t.hosts)
+	moved := 0
+	for _, i := range p.r.Perm(len(services)) {
+		if moved >= want {
+			break
+		}
+		n := services[i]
+		n.slots[0].host = host
+		if len(n.slots) > 2 {
+			n.slots[1].host = host
+		}
+		moved++
+	}
+	return host
+}
+
+type recipe struct {
+	kind   string
+	window time.Duration // fault window before the end of the simulation
+	plan   func(p *plan)
+}
+
+func seedRand(name string, seed int64, attempt int) *rand.Rand {
+	h := fnv.New64a()
+	fmt.Fprintf(h, "%s/%d/%d", name, seed, attempt)
+	a := h.Sum64()
+	h.Write([]byte("second"))
+	return rand.New(rand.NewPCG(a, h.Sum64()))
+}
+
+const (
+	baselineLead = 65 * 60 // seconds of data before the fault
+	maxAttempts  = 12
+)
+
+func build(name string, rc recipe, seed int64, end time.Time) Scenario {
+	reasons := []string{}
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		sc, why := attemptBuild(name, rc, seed, attempt, end)
+		if why == "" {
+			return sc
+		}
+		reasons = append(reasons, why)
+	}
+	panic(fmt.Sprintf("rcaeval: %s seed %d: no usable attempt: %s", name, seed, strings.Join(reasons, "; ")))
+}
+
+func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time) (Scenario, string) {
+	r := seedRand(name, seed, attempt)
+	classIdx := 0
+	fmt.Sscanf(name, "c%d", &classIdx)
+	shape := shapes[(int(seed)+classIdx+attempt)%len(shapes)]
+	t := newTopo(r, shape)
+	window := rc.window
+	if window == 0 {
+		window = 32 * time.Minute
+	}
+	horizon := float64(baselineLead) + window.Seconds()
+	start := end.Add(-time.Duration(horizon * float64(time.Second))).Truncate(time.Millisecond)
+	p := &plan{r: r, t: t, seed: seed, attempt: attempt, t0: start, horizon: horizon,
+		faultAt: float64(baselineLead) - 30 + 60*r.Float64(), step: 15, app: map[string]bool{}, alert: "entry"}
+	p.hostMetrics = r.IntN(2) == 0
+	for _, n := range t.nodes {
+		if !n.store && r.IntN(4) == 0 {
+			p.app[n.name] = true
+		}
+	}
+	rc.plan(p)
+	if p.reject != "" {
+		return Scenario{}, p.reject
+	}
+	t.flow()
+
+	sc := Scenario{Name: name, Seed: seed, Kind: rc.kind, Start: start, FaultAt: p.at(p.faultAt),
+		RootObject: p.rootObj, RootKind: p.rootKind, Change: p.change, Noise: p.noise, Missing: p.missing,
+		Step: time.Duration(p.step) * time.Second, LokiDown: p.lokiDown, Untraced: p.untraced, NoSpanMetrics: p.noMetrics}
+	lag := 5 + 15*r.Float64()
+	sc.Lag = time.Duration(lag * float64(time.Second))
+
+	s := &sim{t: t, r: rand.New(rand.NewPCG(r.Uint64(), r.Uint64())), ids: rand.New(rand.NewPCG(r.Uint64(), r.Uint64())),
+		t0: start, t0ns: start.UnixNano(), horizon: horizon, traceFrom: p.faultAt - 20*60,
+		untraced: map[*node]bool{}, cpuBase: map[string]float64{}, diskBase: map[string]float64{}, diskFull: map[string]float64{}, memory: map[*slot]*memState{}, msgIdx: map[string]int32{}}
+	for _, name := range p.untraced {
+		s.untraced[t.byName[name]] = true
+	}
+	for _, h := range t.hosts {
+		s.cpuBase[h] = 0.12 + 0.25*r.Float64()
+		s.diskBase[h] = 0.35 + 0.3*r.Float64()
+		s.diskFull[h] = 0.97 + 0.025*r.Float64()
+	}
+	for _, f := range p.faults {
+		f.prepare(start)
+		if f.Kind == fDisk {
+			s.diskBase[f.Target] = 0.6 + 0.25*r.Float64()
+		}
+	}
+	s.f = newFaultSet(p.faults)
+	for _, n := range t.nodes {
+		n.faults, n.untraced = s.f.of(n.name), s.untraced[n]
+	}
+	for _, e := range t.edges {
+		e.faults = s.f.of(e.key())
+	}
+	// Instances: ids, deploys, and the restarts of a leaking heap.
+	for _, n := range t.nodes {
+		for i, sl := range n.slots {
+			sl.incs = []incarnation{{id: instanceID(r, n.name), from: -1e9, to: 1e9}}
+			for _, f := range s.f.of(n.name) {
+				switch f.Kind {
+				case fDeploy:
+					at := f.start + float64(i)*(20+30*r.Float64())
+					sl.incs = []incarnation{{id: sl.incs[0].id, from: -1e9, to: at}, {id: instanceID(r, n.name), from: at, to: 1e9, version: 1}}
+				case fMemory:
+					m := &memState{limit: float64(int64(512+256*r.IntN(5)) << 20), base: 0.3 + 0.2*r.Float64(), start: f.start + 60*r.Float64()}
+					m.rate = f.Mag * (0.8 + 0.4*r.Float64())
+					s.memory[sl] = m
+					incs := []incarnation{{id: sl.incs[0].id, from: -1e9}}
+					for {
+						cur := &incs[len(incs)-1]
+						from := math.Max(cur.from, m.start)
+						kill := from + (1-m.base)/m.rate
+						if kill >= horizon {
+							cur.to = 1e9
+							break
+						}
+						cur.to = kill
+						incs = append(incs, incarnation{id: instanceID(r, n.name), from: kill + 8 + 25*r.Float64()})
+					}
+					sl.incs = incs
+				}
+			}
+		}
+		if n.pool != nil {
+			n.pool.perSec = make([]float32, int(horizon)+1)
+			n.pool.holdSec = make([]float32, int(horizon)+1)
+			n.pool.satSec = make([]bool, int(horizon)+1)
+			n.pool.hold = n.pool.store.latMu * 1.3
+			for _, f := range s.f.of(n.name) {
+				if f.Kind == fPool {
+					n.pool.leak = f
+				}
+			}
+		}
+	}
+	s.registerInstances()
+	s.rec = newRecorder(p.step, lag, math.Round(p.step*r.Float64()*1000)/1000, horizon, len(t.nodes))
+	s.run()
+
+	// Alert rules: objectives from the baseline, then the first time each rule held for 2 minutes.
+	baseEnd := p.faultAt
+	for _, f := range p.faults {
+		if f.start < baseEnd && f.Kind != fCron {
+			baseEnd = f.start
+		}
+	}
+	baseEnd -= 60
+	rec := s.rec
+	baseFrom, baseTo := rec.bin(600), rec.bin(baseEnd)-1
+	dropped := map[string]bool{}
+	for _, n := range append(append([]string{}, p.untraced...), p.noMetrics...) {
+		dropped[n] = true
+	}
+	type fired struct {
+		n    *node
+		k    int
+		rule string
+	}
+	var fires []fired
+	var target *fired
+	if p.falseAlarm {
+		// Nothing changed. The objective of the entry was set just under a peak its P99 reaches
+		// anyway, so the rule fires once.
+		h := rec.agg[t.entry.idx]
+		if h == nil {
+			return Scenario{}, "entry has no traffic"
+		}
+		p99 := rec.p99Series(h)
+		need := int(math.Round(120/rec.step)) + 1
+		best, bestK := 0.0, -1
+		lo, hi := rec.bin(float64(baselineLead)), rec.bin(horizon-9*60)
+		for k := lo; k <= hi && k < len(p99); k++ {
+			m := math.Inf(1)
+			for j := k - need + 1; j <= k; j++ {
+				if j < 0 || math.IsNaN(p99[j]) {
+					m = 0
+					break
+				}
+				m = math.Min(m, p99[j])
+			}
+			if m > best {
+				best, bestK = m, k
+			}
+		}
+		if bestK < 0 {
+			return Scenario{}, "no peak"
+		}
+		t.entry.slo = best * 0.995
+		cond, why := rec.ruleState(h, t.entry.slo)
+		k := rec.firstFiring(cond, lo)
+		if k < 0 {
+			return Scenario{}, "false alarm did not fire"
+		}
+		target = &fired{t.entry, k, why[k]}
+		fires = append(fires, *target)
+		sc.FaultAt = p.at(rec.sampleTime(k) - 120)
+	} else {
+		for _, n := range t.nodes {
+			if !n.rule || dropped[n.name] || rec.agg[n.idx] == nil {
+				continue
+			}
+			worst := 0.0
+			for _, v := range rec.p99Series(rec.agg[n.idx])[max(0, baseFrom):max(0, baseTo)] {
+				if !math.IsNaN(v) && v > worst {
+					worst = v
+				}
+			}
+			if worst > 0 {
+				n.slo = niceCeil(worst * (1.3 + 0.5*r.Float64()))
+			}
+			cond, why := rec.ruleState(rec.agg[n.idx], n.slo)
+			if k := rec.firstFiring(cond, rec.bin(baseEnd)); k >= 0 {
+				fires = append(fires, fired{n, k, why[k]})
+			}
+		}
+		sort.Slice(fires, func(i, j int) bool {
+			return fires[i].k < fires[j].k || fires[i].k == fires[j].k && fires[i].n.name < fires[j].n.name
+		})
+		find := func(n *node) *fired {
+			for i := range fires {
+				if fires[i].n == n {
+					return &fires[i]
+				}
+			}
+			return nil
+		}
+		switch p.alert {
+		case "entry":
+			target = find(t.entry)
+		case "self":
+			target = find(p.rootNode)
+		case "node":
+			target = find(p.alertOn)
+		case "far":
+			// Among the services that alerted on the way to the root, the one farthest from it, as
+			// long as a closer one alerted too.
+			var on []*fired
+			anc := t.ancestors(p.rootNode)
+			for i := range fires {
+				if anc[fires[i].n] || fires[i].n == p.rootNode {
+					on = append(on, &fires[i])
+				}
+			}
+			if len(on) < 2 {
+				return Scenario{}, "fewer than two alerts on the path"
+			}
+			sort.SliceStable(on, func(i, j int) bool { return t.distance(on[i].n, p.rootNode) > t.distance(on[j].n, p.rootNode) })
+			if t.distance(on[0].n, p.rootNode) == t.distance(on[len(on)-1].n, p.rootNode) {
+				return Scenario{}, "the alerts are equally close to the root"
+			}
+			target = on[0]
+		}
+		if target == nil {
+			return Scenario{}, fmt.Sprintf("the %s alert did not fire", p.alert)
+		}
+	}
+	alertAt := rec.sampleTime(target.k)
+	if !p.falseAlarm && alertAt < p.faultAt {
+		return Scenario{}, "the alert fired before the fault"
+	}
+	if alertAt-p.faultAt < p.minDelay {
+		return Scenario{}, fmt.Sprintf("the alert came %.0fs after the fault, want at least %.0fs", alertAt-p.faultAt, p.minDelay)
+	}
+	now := alertAt + 60 + 420*r.Float64()
+	if p.resolve > 0 {
+		resolved := p.faultAt + p.resolve
+		if alertAt >= resolved {
+			return Scenario{}, "the alert came after recovery"
+		}
+		sc.ResolvedAt = p.at(resolved)
+		now = resolved + 120 + 360*r.Float64()
+	}
+	if now > horizon-5 {
+		return Scenario{}, "the alert came too late for the simulated span"
+	}
+	sc.Now = p.at(now).Truncate(time.Second)
+	now = sc.Now.Sub(start).Seconds()
+	sc.End = sc.Now
+	sc.AlertService = target.n.name
+	sc.AlertAt = p.at(alertAt)
+	for _, f := range fires {
+		if at := rec.sampleTime(f.k); at <= now {
+			sc.Alerts = append(sc.Alerts, Alert{Service: f.n.name, At: p.at(at), Rule: f.rule, SLO: f.n.slo})
+		}
+	}
+
+	// The truth: who was dragged along.
+	if p.rootObj != "" {
+		var origins []*node
+		switch {
+		case p.rootNode != nil:
+			origins = []*node{p.rootNode}
+		case p.rootHost != "":
+			origins = t.onHost(p.rootHost)
+		case p.rootEdge != nil:
+			origins = []*node{p.rootEdge.from}
+		}
+		cands := map[*node]bool{}
+		for _, o := range origins {
+			if o.name != p.rootObj {
+				cands[o] = true
+			}
+			for a := range t.ancestors(o) {
+				cands[a] = true
+			}
+		}
+		// The bad stretch: from the fault, but no earlier than five minutes before the alert, so a
+		// slowly growing fault is not diluted by its quiet beginning.
+		fb, ft := rec.bin(math.Max(p.faultAt, alertAt-300)), rec.bin(now)
+		for _, n := range t.nodes {
+			h := rec.agg[n.idx]
+			if !cands[n] || h == nil || n.name == p.rootObj {
+				continue
+			}
+			bc, be, bs := rec.stats(h, baseFrom, baseTo)
+			fc, fe, fs := rec.stats(h, fb, ft)
+			if bc < 1 || fc < 1 {
+				continue
+			}
+			if fe/fc >= be/bc+0.02 && fe/fc >= 2*be/bc || fs/fc >= 1.3*bs/bc {
+				sc.Symptoms = append(sc.Symptoms, n.name)
+			}
+		}
+		sort.Strings(sc.Symptoms)
+	}
+
+	// What the stores hold at Now.
+	st := newStore()
+	noMetrics := map[string]bool{}
+	for _, n := range p.noMetrics {
+		noMetrics[n] = true
+	}
+	cat := newCatalog(t, s.insts, s.msgs)
+	rec.finish(st, cat, start.UnixMilli(), now, dropped, noMetrics)
+	s.gauges(st, rand.New(rand.NewPCG(r.Uint64(), r.Uint64())), p.step, now, p.hostMetrics, p.app)
+	sc.metrics = st
+	nowNS := sc.Now.UnixNano()
+	for _, l := range s.lines {
+		if l.NS <= nowNS {
+			sc.Lines = append(sc.Lines, l)
+		}
+	}
+	ts := &traceStore{catalog: cat, t0: start, byID: map[string]int{}}
+	for _, tr := range s.traces {
+		if tr.end <= now {
+			ts.traces = append(ts.traces, tr)
+		}
+	}
+	ts.index()
+	sc.traces = ts
+
+	for _, n := range t.nodes {
+		if n.store {
+			sc.Datastores = append(sc.Datastores, n.name)
+		} else {
+			sc.Services = append(sc.Services, n.name)
+		}
+		for _, e := range n.calls {
+			sc.Edges = append(sc.Edges, Edge{From: e.from.name, To: e.to.name, Prob: e.prob, Timeout: time.Duration(e.timeout * float64(time.Second)), Retries: e.retries, Fallback: e.fallback})
+		}
+	}
+	sort.Strings(sc.Services)
+	sort.Strings(sc.Datastores)
+	sc.Hosts = append([]string(nil), t.hosts...)
+	sort.Strings(sc.Hosts)
+	for _, f := range p.faults {
+		sc.Faults = append(sc.Faults, *f)
+	}
+	sc.Note = fmt.Sprintf("拓扑 %s；%s", shape, strings.Join(p.notes, "；"))
+	if attempt > 0 {
+		sc.Note += fmt.Sprintf("；第 %d 次抽样", attempt+1)
+	}
+	return sc, ""
+}
+
+func instanceID(r *rand.Rand, name string) string {
+	const alnum = "bcdfghjklmnpqrstvwxz2456789"
+	var b strings.Builder
+	b.WriteString(name + "-")
+	fmt.Fprintf(&b, "%x", 0x10000000+r.Uint32()%0xefffffff)
+	b.WriteByte('-')
+	for i := 0; i < 5; i++ {
+		b.WriteByte(alnum[r.IntN(len(alnum))])
+	}
+	return b.String()
+}
+
+// niceCeil rounds an objective up to two significant digits, as people write them.
+func niceCeil(v float64) float64 {
+	if v <= 0 {
+		return v
+	}
+	exp := math.Pow(10, math.Floor(math.Log10(v))-1)
+	return math.Ceil(v/exp) * exp
+}
