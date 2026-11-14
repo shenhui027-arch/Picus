@@ -267,7 +267,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if current.State == "active" && current.ActivatedAt == nil && counts.Pending == 0 && counts.Retrying == 0 && counts.Slow == 0 && counts.Indexed > 0 {
+		if current.State == "active" && current.ActivatedAt == nil && counts.settled() {
 			if _, err := m.store.pool.Exec(finishCtx, `UPDATE knowledge_embedding_spaces SET activated_at = now() WHERE id = $1 AND activated_at IS NULL`, current.ID); err != nil {
 				return false, err
 			}

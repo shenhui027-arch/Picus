@@ -255,7 +255,7 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 		}
 		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET state = 'active', retired_at = NULL,
 			activated_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, building.ID,
-			counts.Pending == 0 && counts.Retrying == 0 && counts.Slow == 0 && counts.Indexed > 0); err != nil {
+			counts.settled()); err != nil {
 			return err
 		}
 		building.State = "active"
@@ -468,26 +468,16 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 				m.log.Error("record inconsistent batch cleanup failure", "space", sp.ID, "error", err)
 			}
 		}()
-		checkedAt := sp.CreatedAt
-		if sp.CheckedAt != nil {
-			checkedAt = *sp.CheckedAt
-		}
-		if until, ok := m.batchCheckedUntil[key]; ok {
-			checkedAt = until.Add(-fingerprintEvery)
-		} else {
-			// Keep the restart boundary stable if cleanup fails and a main probe advances checked_at.
-			if m.batchCheckedUntil == nil {
-				m.batchCheckedUntil = make(map[string]time.Time)
-			}
-			m.batchCheckedUntil[key] = checkedAt.Add(fingerprintEvery)
-		}
 		tx, err := m.store.pool.Begin(recordCtx)
 		if err != nil {
 			return err
 		}
 		defer tx.Rollback(recordCtx)
+		// What the batch address wrote since its last passed check is redone on the primary. That
+		// time is kept in the database, so a restart does not lose it; with none recorded, all of it.
 		tag, err := tx.Exec(recordCtx, `DELETE FROM knowledge_embeddings
-			WHERE space_id = $1 AND via_batch AND created_at > $2`, sp.ID, checkedAt)
+			WHERE space_id = $1 AND via_batch AND created_at > COALESCE(
+			  (SELECT batch_checked_at FROM knowledge_embedding_spaces WHERE id = $1), '-infinity')`, sp.ID)
 		if err != nil {
 			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
 		}
@@ -502,6 +492,9 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		cleaned = true
 		m.searchStatus.Store(nil)
 		return nil
+	}
+	if _, err := m.store.pool.Exec(recordCtx, `UPDATE knowledge_embedding_spaces SET batch_checked_at = now() WHERE id = $1`, sp.ID); err != nil {
+		return err
 	}
 	m.batchUnavailableUntil.Store(0)
 	if m.batchCheckedUntil == nil {

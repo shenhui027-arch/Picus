@@ -54,10 +54,12 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 	batch.Fail, batch.Seed = nil, 99
 	e.module.batchUnavailableUntil.Store(0)
 	e.module.batchFingerprintMu.Lock()
-	for key := range e.module.batchCheckedUntil {
-		e.module.batchCheckedUntil[key] = time.Now() // due now; it last passed fingerprintEvery ago
-	}
+	e.module.batchCheckedUntil = nil // a restart: the process no longer knows when it last passed
 	e.module.batchFingerprintMu.Unlock()
+	// The primary address was checked since: its time is no boundary for what the batch address wrote.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET checked_at = now()`); err != nil {
+		t.Fatal(err)
+	}
 	e.indexAll()
 	if n := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`); n != 0 || e.unembedded() != 0 {
 		t.Fatalf("%d vectors of the batch address kept, %d chunks left", n, e.unembedded())
@@ -137,6 +139,18 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
 	if len(status.Spaces) != 1 || status.Spaces[0].Counts.Slow != 1 || status.Spaces[0].Counts.Pending != 0 || status.Spaces[0].Counts.GaveUp != 0 {
 		t.Fatalf("counts: %+v", status.Spaces)
+	}
+	// A chunk the service is always too slow for does not hold the space back: it becomes usable,
+	// and a build is switchable while slow and given-up chunks stay within the tolerance.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET activated_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	if e.space("active").ActivatedAt == nil {
+		t.Fatal("a slow chunk kept the space from becoming available")
+	}
+	if !(indexCounts{Indexed: 999, Slow: 1}).canSwitch() || (indexCounts{Indexed: 99, Slow: 1}).canSwitch() {
+		t.Fatal("slow chunks are not counted within the switch tolerance")
 	}
 	e.fake.Fail = nil
 	retryAll()

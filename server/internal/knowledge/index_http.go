@@ -35,9 +35,15 @@ func (c indexCounts) coverage() float64 {
 	return float64(c.Indexed) / float64(total)
 }
 
+// settled: nothing is waiting for an ordinary try. What was given up, or keeps being too slow for
+// the service, is shown as such and does not keep a space from being used: a chunk the service is
+// always too slow for would otherwise hold the space back for good.
+func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
+
+// canSwitch also bounds what is left out: given up and slow together at most 0.5%.
 func (c indexCounts) canSwitch() bool {
 	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
-	return c.Pending == 0 && c.Retrying == 0 && c.Slow == 0 && (total == 0 || float64(c.GaveUp)/float64(total) <= 0.005)
+	return c.Pending == 0 && c.Retrying == 0 && (total == 0 || float64(c.GaveUp+c.Slow)/float64(total) <= 0.005)
 }
 
 type indexSpace struct {
