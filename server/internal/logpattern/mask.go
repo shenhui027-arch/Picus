@@ -196,7 +196,11 @@ func skipWord(text string, i int) int {
 	return i
 }
 
+// sqlStart finds the first statement verb that its companion keyword follows. Where select and
+// update look for theirs anywhere later in the line, the last place each companion starts a word
+// is found once, so a line full of verbs stays one pass.
 func sqlStart(text string) (int, string) {
+	last := map[string]int{}
 	for i := 0; i < len(text); i++ {
 		if i > 0 {
 			r, _ := utf8.DecodeLastRuneInString(text[:i])
@@ -227,17 +231,29 @@ func sqlStart(text string) (int, string) {
 			}
 			continue
 		}
-		for j := end; j < len(text); j++ {
-			if !spaceAt(text, j) {
-				continue
-			}
-			j = skipSpace(text, j)
-			if _, ok := sqlKeyword(text, j, next); ok {
-				return i, strings.ToUpper(word)
-			}
+		at, seen := last[next]
+		if !seen {
+			at = lastSQLKeyword(text, next)
+			last[next] = at
+		}
+		if at > end {
+			return i, strings.ToUpper(word)
 		}
 	}
 	return -1, ""
+}
+
+// lastSQLKeyword is where word last appears after whitespace as a keyword, or -1.
+func lastSQLKeyword(text, word string) int {
+	at := -1
+	for i := 1; i < len(text); i++ {
+		if r, _ := utf8.DecodeLastRuneInString(text[:i]); unicode.IsSpace(r) {
+			if _, ok := sqlKeyword(text, i, word); ok {
+				at = i
+			}
+		}
+	}
+	return at
 }
 
 func sqlKeyword(text string, start int, word string) (int, bool) {
@@ -247,14 +263,18 @@ func sqlKeyword(text string, start int, word string) (int, bool) {
 
 var sqlTailWords = regexp.MustCompile(`(?i)\b(select|from|where|set|values|into|join|and|or|order|group|limit|in)\b`)
 
+// sqlEnd is the first separator after start whose tail holds no "=" and no SQL word. Every
+// separator ends in a space, so a tail is clean exactly when it begins after the line's last "="
+// and after the start of its last SQL word; both are found once.
 func sqlEnd(text string, start int) int {
+	dirty := strings.LastIndex(text, "=")
+	if words := sqlTailWords.FindAllStringIndex(text, -1); len(words) > 0 {
+		dirty = max(dirty, words[len(words)-1][0])
+	}
 	for i := start + 1; i < len(text); i++ {
 		for _, separator := range [...]string{": ", "; ", " - ", " | ", "] ", ") "} {
-			if strings.HasPrefix(text[i:], separator) {
-				tail := text[i+len(separator):]
-				if !strings.Contains(tail, "=") && !sqlTailWords.MatchString(tail) {
-					return i
-				}
+			if strings.HasPrefix(text[i:], separator) && i+len(separator) > dirty {
+				return i
 			}
 		}
 	}

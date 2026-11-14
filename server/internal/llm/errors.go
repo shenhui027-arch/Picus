@@ -31,14 +31,32 @@ var errTruncated = errors.New("model stream ended early")
 
 const maxDetail = 300
 
-// apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through.
+// apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through, key masked.
 // key is the key of the client that made the request (see providerMessage).
 func apiError(status int, raw, key string, err error) error {
 	if status == 0 {
-		return err
+		return hideKey(err, key)
 	}
 	return &Error{Status: status, Detail: providerMessage(raw, key)}
 }
+
+// hideKey masks the key in the text of an error that is not an *Error: an error event in the
+// middle of a stream carries the provider's body as it came, and some providers echo the key.
+// The error underneath stays reachable for errors.Is and errors.As.
+func hideKey(err error, key string) error {
+	if key == "" {
+		return err
+	}
+	return keyHidden{err, key}
+}
+
+type keyHidden struct {
+	err error
+	key string
+}
+
+func (e keyHidden) Error() string { return strings.ReplaceAll(e.err.Error(), e.key, "***") }
+func (e keyHidden) Unwrap() error { return e.err }
 
 // providerMessage digs the human message out of the usual {"error":{"message":...}} bodies. Some
 // providers echo the key they were sent; it is replaced with *** so that it reaches neither the

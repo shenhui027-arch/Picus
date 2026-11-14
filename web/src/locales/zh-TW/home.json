@@ -180,7 +180,9 @@
       "topology_node_create": "添加了拓撲節點",
       "topology_node_delete": "刪除了拓撲節點",
       "topology_edge_create": "添加了拓撲連線",
-      "topology_edge_delete": "刪除了拓撲連線"
+      "topology_edge_delete": "刪除了拓撲連線",
+      "postmortem_create": "建立了事件復盤",
+      "postmortem_confirm": "確認了事件復盤"
     },
     "terminal": {
       "window": "開了遠端終端",
