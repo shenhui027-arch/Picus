@@ -79,7 +79,7 @@ func testParser(t *testing.T, kind string, log *slog.Logger, extraEnv ...string)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &parser{command: []string{exe}, env: append([]string{testWorkerEnv + "=" + kind}, extraEnv...), timeout: parseTimeout, log: log}
+	return &parser{command: []string{exe}, env: append([]string{testWorkerEnv + "=" + kind}, extraEnv...), timeout: parseTimeout, repoTimeout: repoParseTimeout, log: log}
 }
 
 func discardLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

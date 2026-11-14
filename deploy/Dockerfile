@@ -17,8 +17,9 @@ COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
 COPY --from=web /src/web/dist ./internal/web/dist
-# timetzdata embeds the time zone database, so the runtime image needs no tzdata package.
-RUN CGO_ENABLED=0 go build -trimpath -tags timetzdata -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
+# timetzdata embeds the time zone database, so the runtime image needs no tzdata package;
+# build.tags selects the syntax grammars linked in (see internal/knowledge/code_treesitter.go).
+RUN CGO_ENABLED=0 go build -trimpath -tags "timetzdata,$(cat build.tags)" -ldflags "-s -w -X main.version=${VERSION}" -o /out/picus ./cmd/picus
 # The Edge agent for managed machines, served by the platform for download and packaged as the edge image below.
 RUN for arch in amd64 arm64; do \
       CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/edge/picus-edge-linux-$arch ./cmd/picus-edge || exit 1; \

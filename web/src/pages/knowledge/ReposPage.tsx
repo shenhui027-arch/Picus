@@ -51,6 +51,40 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
   );
 }
 
+/** The chunk count; on hover, how the files were cut and which ones the parser could not read. */
+function ChunkedTip({ repo }: { repo: Repo }) {
+  const { t } = useTranslation('knowledge');
+  const { stats } = repo;
+  const lines = [
+    stats.syntax_files > 0 && t('repos.chunkedBy.syntax', { count: stats.syntax_files }),
+    stats.markdown_files > 0 && t('repos.chunkedBy.markdown', { count: stats.markdown_files }),
+    stats.line_files > 0 && t('repos.chunkedBy.lines', { count: stats.line_files }),
+    stats.syntax_failed > 0 && t('repos.chunkedBy.failed', { count: stats.syntax_failed }),
+  ].filter((line): line is string => !!line);
+  const count = t('repos.chunks', { count: stats.chunks });
+  if (lines.length === 0) return <span className="block text-xs text-muted">{count}</span>;
+  return (
+    <Tooltip
+      content={
+        <div className="flex max-w-[360px] flex-col gap-0.5">
+          {lines.map(line => <span key={line}>{line}</span>)}
+          {stats.syntax_failed_paths.length > 0 && (
+            <ul className="m-0 mt-1 list-none p-0 font-mono text-[11px] leading-4 text-muted">
+              {stats.syntax_failed_paths.map(path => <li key={path} className="break-all">{path}</li>)}
+              {stats.syntax_failed > stats.syntax_failed_paths.length && <li>…</li>}
+            </ul>
+          )}
+        </div>
+      }
+    >
+      <button type="button" className="motion-fast block cursor-default text-left text-xs text-muted underline decoration-dotted decoration-line underline-offset-2 transition-colors hover:text-fg">
+        {count}
+        {stats.syntax_failed > 0 && <span aria-hidden className="ml-1 inline-block size-1.5 rounded-full bg-warn align-middle" />}
+      </button>
+    </Tooltip>
+  );
+}
+
 function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo: Repo; limits: RepoLimits; timezone: string | undefined; canManage: boolean; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation('knowledge');
   const sync = useSyncRepo();
@@ -89,7 +123,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
         ) : (
           <span className="text-dim">{t('repos.files', { count: 0 })}</span>
         )}
-        <span className="block text-xs text-muted">{t('repos.chunks', { count: repo.stats.chunks })}</span>
+        <ChunkedTip repo={repo} />
       </Td>
       <Td className={`${td} font-mono text-xs`}>{repo.last_commit ? <span title={repo.last_commit}>{shortCommit(repo.last_commit)}</span> : <span className="text-dim">—</span>}</Td>
       {canManage && (
