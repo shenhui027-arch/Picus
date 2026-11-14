@@ -220,6 +220,44 @@ func TestAssetsCacheSharesOneLoad(t *testing.T) {
 	}
 }
 
+// A node made after the cached reading is found by reading again once, shared by the askers;
+// an id that does not exist forces one reading and then not another within the window.
+func TestAssetsCacheReadsAgainForAMissingNode(t *testing.T) {
+	var loads atomic.Int32
+	load := func(context.Context) (*Assets, error) {
+		nodes := map[int64]*gnode{1: {}}
+		if loads.Add(1) > 1 {
+			nodes[2] = &gnode{} // made after the first reading
+		}
+		time.Sleep(20 * time.Millisecond)
+		return &Assets{g: &graph{nodes: nodes}}, nil
+	}
+	c := &assetsCache{ttl: time.Minute}
+	ctx := context.Background()
+	if _, err := c.get(ctx, load); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if a, err := c.getHaving(ctx, 2, load); err != nil || a.g.nodes[2] == nil {
+				t.Errorf("new node: err %v, found %v", err, err == nil && a.g.nodes[2] != nil)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, id := range []int64{1, 99, 99, 99} {
+		if _, err := c.getHaving(ctx, id, load); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := loads.Load(); n != 3 {
+		t.Fatalf("loads = %d, want 3: the first, one for the new node, one for the missing id", n)
+	}
+}
+
 // A service's page reads who runs it, who calls it and what it calls from the graph; without a
 // verdict from the metrics store its figures are missing, not zero.
 func TestServiceByID(t *testing.T) {

@@ -161,7 +161,7 @@ func (m *Module) serviceOf(w http.ResponseWriter, r *http.Request) (*topology.As
 	if !ok {
 		return nil, topology.ServiceDetail{}, false
 	}
-	graph, err := m.topology.Assets(r.Context())
+	graph, err := m.topology.AssetsHaving(r.Context(), id)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return nil, topology.ServiceDetail{}, false

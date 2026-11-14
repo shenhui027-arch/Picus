@@ -167,6 +167,7 @@
       "cleanDirsHint": "逗號分隔。安裝指令碼會給 Edge 這些目錄的讀寫許可權，只能清理它們之下的檔案。",
       "certTargets": "證書巡檢可連線的地址",
       "certTargetsHint": "host:port，逗號分隔。本機地址總是允許；其餘不在清單裡的不會去連線。",
+      "listSpace": "每一項裡不能有空格，多項用逗號分隔。",
       "actionsShort": "動作",
       "terminal": "允許遠端終端",
       "terminalShort": "終端",

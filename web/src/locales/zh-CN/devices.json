@@ -167,6 +167,7 @@
       "cleanDirsHint": "逗号分隔。安装脚本会给 Edge 这些目录的读写权限，只能清理它们之下的文件。",
       "certTargets": "证书巡检可连接的地址",
       "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。",
+      "listSpace": "每一项里不能有空格，多项用逗号分隔。",
       "actionsShort": "动作",
       "terminal": "允许远程终端",
       "terminalShort": "终端",
