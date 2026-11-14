@@ -311,9 +311,12 @@ export interface EdgeDevice {
 const viewRefresh = 15_000;
 export const pageSize = 50;
 
-/** A failure worth one more try: not a refusal (4xx), which will not change by asking again. */
+/**
+ * A failure worth one more try: not a refusal (4xx), and not a cluster the server already found
+ * unreadable (kube.unavailable: unreachable, no permission, bad certificate), which will not change by asking again.
+ */
 function retryOnce(count: number, error: Error) {
-  return count < 1 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+  return count < 1 && !(error instanceof ApiError && ((error.status >= 400 && error.status < 500) || error.code === 'kube.unavailable'));
 }
 
 const base = (cluster: number) => `/kube/clusters/${cluster}`;

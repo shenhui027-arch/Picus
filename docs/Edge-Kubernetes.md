@@ -33,7 +33,7 @@ Edge 以 DaemonSet 运行，每个节点一个，采集节点自己的资源，�
    kubectl apply -f picus-edge.yaml
    ```
 
-   第二条从标准输入读令牌（不进 shell 历史）：执行后粘贴控制台里显示的令牌，再按 Ctrl+D。
+   第二条从标准输入读令牌（不进 shell 历史）：执行后粘贴控制台里显示的令牌，再按 Ctrl+D。Windows 上的 `kubectl.exe` 读不了 `/dev/stdin`（报 `error reading /proc/self/fd/0`），改用一个临时文件 `--from-file=token=<文件>`，建好 Secret 后删掉文件。第三条会提示命名空间缺 `last-applied-configuration` 注解，这是因为命名空间由第一条建出、清单里又声明了一次，无害。
 4. 几十秒后，节点会出现在控制台的资源页。
 
 清单由平台按配置生成，不含任何秘密，可以先审阅。接口参数：`namespace`（默认 `picus-edge`；改了之后上面命令里的命名空间也要同步改）、`container_socket`（可选，见下）。
@@ -111,8 +111,47 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 3. 在控制台资源页移除这些设备，平台侧的凭据立即作废。
 4. 在控制台「注册令牌」里撤销还没用完的令牌；Secret 在别的命名空间或单独保留时一并删除：`kubectl -n picus-edge delete secret picus-edge-enroll`。
 
+## 设备在平台上被移除之后
+
+Edge 的凭据随设备一起作废。Pod 里的 Edge 报「平台已不认识这台设备（凭据被拒绝），需要重新注册」并以退出码 3 退出，Pod 进入 `CrashLoopBackOff`。这是有意的：设备是管理员移除的，Edge 不会自己拿 Secret 里的令牌重新注册。要让这个节点重新接入：
+
+1. 删掉该节点上的 `/var/lib/picus-edge-k8s`；
+2. 在控制台生成新令牌并更新 Secret（见「新增节点」的两条命令）；
+3. `kubectl -n picus-edge rollout restart daemonset/picus-edge`。
+
+节点会以一台新设备接入。只想停用时，删除 DaemonSet 即可：设备在最后一次心跳 45 秒后显示离线，主机详情的「最近变更」里再过 45 秒记一条「Edge 离线」。
+
+## 实测记录
+
+在下面的环境里按本文的步骤装过、拆过一遍，对照记录与截图在 [验收/Kubernetes实测](验收/Kubernetes实测/)：
+
+| 项 | 值 |
+|---|---|
+| 集群 | Docker Desktop 4.99.0 自带的 Kubernetes，kind 模式，单节点 `desktop-control-plane` |
+| 版本 | Kubernetes v1.36.1，containerd 2.3.1，节点系统 Debian 13，内核 6.6.87.2（WSL2） |
+| 平台 | 本机 compose 环境，`PICUS_PUBLIC_URL=http://host.docker.internal:<PICUS_PORT>` |
+
+验证过的：
+
+- Edge 以 DaemonSet 接入，显示为设备，操作系统是节点的 Debian 而不是镜像的 Alpine；Pod 重建后沿用节点上的凭据（`/var/lib/picus-edge-k8s/credential.json`，root 0600），不重新注册。
+- 容器采集走 CRI（`/run/containerd/containerd.sock`，运行时报 `containerd`）：容器数、名称、所属 Pod 和命名空间与节点上 `crictl ps -a` 一致，pause 容器不出现；增删 Deployment、扩缩副本、Edge Pod 重建后，下一轮采集（1 分钟）跟着变。
+- 清单的权限够用：只读根文件系统、去掉全部能力只加 `SYS_PTRACE` 与 `DAC_READ_SEARCH`、不挂 ServiceAccount 令牌，Edge 正常工作；Edge 不调用 Kubernetes API，不需要 RBAC。
+- 设备被移除后的 `CrashLoopBackOff` 与上面的重新接入步骤；删除 DaemonSet 后设备离线。
+
+在 Docker Desktop 的 kind 模式上试用时要知道的两点（真实集群没有这些问题）：
+
+- 节点是 Docker Desktop 隐藏的一个容器，**不与本机 Docker 共用镜像**，也可能拉不到外网仓库。把镜像导进节点的 containerd：
+
+  ```bash
+  docker save --platform linux/amd64 picus-edge:<版本> | docker exec -i desktop-control-plane ctr -n k8s.io images import --local -
+  ```
+
+  `--platform` 不能省（本机镜像库是多架构索引时导入会报 `content digest ... not found`）。镜像标签不要用 `latest`：`latest` 默认每次都拉取，会因拉不到而失败。
+- Pod（`hostNetwork`）用 `http://host.docker.internal:<端口>` 能连到本机发布的平台端口。控制台「Kubernetes」模块直连这个集群时，平台容器要加入 Docker 的 `kind` 网络，API 地址用 `https://desktop-control-plane:6443`（在证书的 SAN 里），CA 用 ServiceAccount 令牌 Secret 里的 `ca.crt`。
+
 ## 已知限制
 
 - 磁盘信息是容器视角：Edge 看到的是自己容器的挂载，不是节点的全部磁盘。
 - 监听端口列表有上限，超出被截断时服务页会标明「查不到不代表没在听」；只监听在回环地址的端口，抓取目标连不到。
-- 没有在真实集群上验证，只在一次性的 k3s 单节点容器里装过。清单另外做了静态校验（能按 Kubernetes 类型严格解码、安全属性成立）。
+- 只在单节点集群上验证过：多节点、令牌次数用完后的新节点、滚动升级时「同一时间最多一个节点」没有实测。
+- CRI-O、k3s 自带的 containerd（`/run/k3s/containerd/containerd.sock`）、Docker 作运行时的节点没有在真实集群上验证；主机版 Edge 在真实 systemd 主机上的安装也没有。
