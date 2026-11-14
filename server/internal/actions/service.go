@@ -629,7 +629,8 @@ func forUser(r Request, user auth.User, now time.Time) Request {
 		if r.MCP != nil {
 			r.Reason, r.ReasonHidden = "", true
 			call := *r.MCP
-			call.Arguments = json.RawMessage(`null`)
+			// The connection fingerprint hashes the environment unsalted: a weak value could be guessed from it.
+			call.Arguments, call.Connection = json.RawMessage(`null`), ""
 			r.MCP = &call
 		}
 	}

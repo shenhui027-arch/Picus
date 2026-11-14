@@ -1,0 +1,62 @@
+[
+ {
+  "Query": "高峰期禁止重启数据库",
+  "KeywordRight": 1,
+  "KeywordWrong": 0,
+  "KeywordTotal": 1,
+  "Match": "all",
+  "CosRight": 0.8123474115748,
+  "CosWrong": 0.7296614670798958,
+  "RRFRightFirst": true
+ },
+ {
+  "Query": "节点需要关闭 swap",
+  "KeywordRight": 1,
+  "KeywordWrong": 0,
+  "KeywordTotal": 1,
+  "Match": "fuzzy",
+  "CosRight": 0.7499761001172703,
+  "CosWrong": 0.7117776869786165,
+  "RRFRightFirst": true
+ },
+ {
+  "Query": "使用率高于90%告警",
+  "KeywordRight": 1,
+  "KeywordWrong": 2,
+  "KeywordTotal": 2,
+  "Match": "fuzzy",
+  "CosRight": 0.763911091982917,
+  "CosWrong": 0.7580899711018237,
+  "RRFRightFirst": true
+ },
+ {
+  "Query": "连接数打满要减少 max_connections",
+  "KeywordRight": 1,
+  "KeywordWrong": 2,
+  "KeywordTotal": 2,
+  "Match": "fuzzy",
+  "CosRight": 0.8710816462175542,
+  "CosWrong": 0.789358905707189,
+  "RRFRightFirst": true
+ },
+ {
+  "Query": "证书已经过期了怎么办",
+  "KeywordRight": 0,
+  "KeywordWrong": 0,
+  "KeywordTotal": 0,
+  "Match": "all",
+  "CosRight": 0.7560472036186348,
+  "CosWrong": 0.7320504814498565,
+  "RRFRightFirst": true
+ },
+ {
+  "Query": "不能直接删除正在写入的日志",
+  "KeywordRight": 2,
+  "KeywordWrong": 1,
+  "KeywordTotal": 2,
+  "Match": "fuzzy",
+  "CosRight": 0.7652328138250708,
+  "CosWrong": 0.7482421509164767,
+  "RRFRightFirst": false
+ }
+]

@@ -6,7 +6,7 @@ REPO="$(cd "$SP/../../.." && pwd)"
 mkdir -p /c/rt/locks
 LOCK=""
 until [ -n "$LOCK" ]; do
-  if mkdir /c/rt/locks/heavy-1 2>/dev/null; then LOCK=heavy-1; elif mkdir /c/rt/locks/heavy-2 2>/dev/null; then LOCK=heavy-2; else sleep 30; fi
+  if mkdir /c/rt/locks/heavy-1 2>/dev/null; then LOCK=heavy-1; elif mkdir /c/rt/locks/heavy-2 2>/dev/null; then LOCK=heavy-2; elif mkdir /c/rt/locks/heavy-3 2>/dev/null; then LOCK=heavy-3; else sleep 30; fi
 done
 echo "LOCK=$LOCK $(date)"
 NET=rageval-net; PG=rageval-pg

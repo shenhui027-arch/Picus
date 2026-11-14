@@ -892,7 +892,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 
 	p := MCPProposal{
 		Call: MCPCall{ServerID: 4, Server: "工单系统", Tool: "create_ticket", Description: "建工单",
-			Arguments: json.RawMessage(`{"api_token":"tok-shown","title":"磁盘告警"}`), DefinitionHash: "h"},
+			Arguments: json.RawMessage(`{"api_token":"tok-shown","title":"磁盘告警"}`), DefinitionHash: "h", Connection: "conn-a"},
 		RawArguments: json.RawMessage(`{"api_token":"tok-real","title":"磁盘告警"}`), Context: "帮我建个工单",
 	}
 	origin := Origin{Kind: OriginConversation, ID: 12, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
@@ -903,6 +903,12 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	if again, existing, err := e.module.ProposeMCPCall(context.Background(), p, origin); err != nil || !existing || again.ID != req.ID {
 		t.Fatalf("the same call was filed twice: %+v existing=%v err=%v", again, existing, err)
 	}
+	// The server moved since: the same call for the new place is a new request, not the one bound to the old place.
+	moved := p
+	moved.Call.Connection = "elsewhere"
+	if other, existing, err := e.module.ProposeMCPCall(context.Background(), moved, origin); err != nil || existing || other.ID == req.ID {
+		t.Fatalf("a call for the moved server reused the old one: %+v existing=%v err=%v", other, existing, err)
+	}
 	if len(exec.calls) != 0 {
 		t.Fatal("proposing made the call")
 	}
@@ -912,7 +918,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	if !strings.Contains(shown, `"server":"工单系统"`) || !strings.Contains(shown, `"api_token":"tok-shown"`) || strings.Contains(shown, "tok-real") {
 		t.Fatalf("approver's view %s", shown)
 	}
-	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") || strings.Contains(hidden, "帮我建个工单") {
+	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") || strings.Contains(hidden, "帮我建个工单") || strings.Contains(hidden, "conn-a") {
 		t.Fatalf("viewer sees the arguments: %s", hidden)
 	}
 	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice); got["code"] != "actions.self_approval" {
