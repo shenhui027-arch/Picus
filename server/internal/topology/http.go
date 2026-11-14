@@ -105,7 +105,7 @@ func (m *Module) statusFor(ctx context.Context) (statusData, []*reason) {
 }
 
 // loadGraph reads the graph and judges its statuses.
-func (m *Module) loadGraph(ctx context.Context, fold bool) (*graph, snapshot, []*reason, statusData, error) {
+func (m *Module) loadGraph(ctx context.Context, fold, containers bool) (*graph, snapshot, []*reason, statusData, error) {
 	var data statusData
 	var warnings []*reason
 	var wg sync.WaitGroup
@@ -119,7 +119,7 @@ func (m *Module) loadGraph(ctx context.Context, fold bool) (*graph, snapshot, []
 	if err != nil {
 		return nil, snap, nil, data, err
 	}
-	g := build(snap, m.staleAfterFor, fold)
+	g := build(snap, m.staleAfterFor, fold, containers)
 	g.judge(data)
 	return g, snap, warnings, data, nil
 }
@@ -175,7 +175,7 @@ func (m *Module) graphHandler(w http.ResponseWriter, r *http.Request, _ auth.Use
 		}
 	}
 
-	g, _, warnings, _, err := m.loadGraph(r.Context(), q.Get("interfaces") != "1")
+	g, _, warnings, _, err := m.loadGraph(r.Context(), q.Get("interfaces") != "1", q.Get("containers") == "1")
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -367,9 +367,10 @@ func (m *Module) nodeHandler(w http.ResponseWriter, r *http.Request, _ auth.User
 	})
 }
 
-// graphFor loads the graph a node is shown in: folded, unless the node is an interface itself.
+// graphFor loads the graph a node is shown in: folded, unless the node is itself one that folds
+// (an interface, a container).
 func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*graph, statusData, bool) {
-	g, snap, _, data, err := m.loadGraph(r.Context(), true)
+	g, snap, _, data, err := m.loadGraph(r.Context(), true, false)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return nil, data, false
@@ -379,7 +380,7 @@ func (m *Module) graphFor(w http.ResponseWriter, r *http.Request, id int64) (*gr
 			httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.node_not_found", "节点不存在，可能已被删除")
 			return nil, data, false
 		}
-		g = build(snap, m.staleAfterFor, false)
+		g = build(snap, m.staleAfterFor, false, true)
 		g.judge(data)
 	}
 	return g, data, true
@@ -651,6 +652,64 @@ func (m *Module) deleteEdgeHandler(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+type containerView struct {
+	ID          int64   `json:"id"`
+	ContainerID string  `json:"container_id"`
+	Name        string  `json:"name"`
+	Image       string  `json:"image"`
+	State       string  `json:"state"`
+	Runtime     string  `json:"runtime"`
+	StartedAt   *string `json:"started_at"`
+	Ports       any     `json:"ports"` // null when the runtime does not expose them
+	Pod         string  `json:"pod"`
+	Namespace   string  `json:"namespace"`
+}
+
+// hostContainersHandler lists the containers the Edge of one device last reported, with how
+// collection stands there. A host never discovered is "unknown", not an error.
+func (m *Module) hostContainersHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	deviceID, err := strconv.ParseInt(r.PathValue("device_id"), 10, 64)
+	if err != nil || deviceID <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "topology.not_found", "记录不存在")
+		return
+	}
+	host, err := m.store.hostContainers(r.Context(), deviceID)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	text := func(attrs map[string]any, key string) string { s, _ := attrs[key].(string); return s }
+	state := text(host.containers, "state")
+	if state == "" {
+		state = discover.ContainersUnknown
+	}
+	stale := false
+	if host.observedAt != nil {
+		stale = host.now.Sub(*host.observedAt) > m.staleAfterFor(string(discover.SourceEdge))
+	}
+	items := make([]containerView, 0, len(host.items))
+	for _, n := range host.items {
+		v := containerView{ID: n.ID, ContainerID: n.Key, Name: n.Name, Image: text(n.Attrs, discover.AttrImage),
+			State: text(n.Attrs, discover.AttrContainerState), Runtime: text(n.Attrs, discover.AttrRuntime),
+			Ports: n.Attrs[discover.AttrPorts], Pod: text(n.Attrs, discover.AttrPod), Namespace: text(n.Attrs, discover.AttrNamespace)}
+		if s := text(n.Attrs, discover.AttrStartedAt); s != "" {
+			v.StartedAt = &s
+		}
+		items = append(items, v)
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		if a, b := items[i].State == "running", items[j].State == "running"; a != b {
+			return a
+		}
+		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
+	})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
+		"state": state, "reason": text(host.containers, "reason"), "detail": text(host.containers, "detail"),
+		"observed_at": host.observedAt, "stale": stale, "dropped": attrInt(host.containers, "dropped"),
+		"items": items, "total": len(items),
+	})
 }
 
 func (m *Module) discoveryHandler(w http.ResponseWriter, r *http.Request, _ auth.User) {

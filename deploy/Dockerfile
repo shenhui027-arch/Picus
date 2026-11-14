@@ -36,7 +36,8 @@ ENTRYPOINT ["picus-edge"]
 CMD ["run"]
 
 FROM alpine:3.21
-RUN adduser -D -u 10001 picus && mkdir /data && chown picus /data
+# /rules holds the custom alert rules; a new named volume mounted there takes this owner.
+RUN adduser -D -u 10001 picus && mkdir /data /rules && chown picus /data /rules
 COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server /out/picus /usr/local/bin/picus
 # The server hands these out as the install package for managed machines.

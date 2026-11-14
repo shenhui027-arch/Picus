@@ -20,6 +20,8 @@ export interface KnowledgeDocument {
   imported_at: string;
   imported_by: string;
   needs_review: boolean;
+  /** The incident a case was written from (its postmortem); null for every other document. */
+  incident_id: number | null;
 }
 
 export interface DocumentSection {

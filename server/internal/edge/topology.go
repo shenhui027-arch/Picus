@@ -40,9 +40,10 @@ const (
 // with the Edge's privileges, so it must come from a system directory.
 var lldpcliDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"}
 
-// CollectTopology reads this machine's listeners, connections, ARP table and LLDP neighbors under
-// one overall deadline.
-func CollectTopology(ctx context.Context) edgeproto.HostObservation {
+// CollectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
+// the owner allows it, containers under one overall deadline. The encoded result does not exceed
+// edgeproto.MaxObservationBytes.
+func CollectTopology(ctx context.Context, containers ContainerConfig) edgeproto.HostObservation {
 	ctx, cancel := context.WithTimeout(ctx, observeDeadline)
 	defer cancel()
 	obs := edgeproto.HostObservation{At: time.Now().UTC()}
@@ -51,6 +52,7 @@ func CollectTopology(ctx context.Context) edgeproto.HostObservation {
 	c.sockets(ctx)
 	c.arp()
 	c.lldp(ctx)
+	c.containers(ctx, containers)
 	return obs
 }
 

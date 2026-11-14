@@ -1,0 +1,110 @@
+{
+  "tabs": {
+    "overview": "概況",
+    "postmortem": "復盤"
+  },
+  "status": {
+    "draft": "草稿",
+    "confirmed": "已確認"
+  },
+  "mark": {
+    "draft": "復盤草稿",
+    "confirmed": "已復盤"
+  },
+  "loading": "正在載入復盤",
+  "failed": "復盤讀取失敗",
+  "retry": "重試",
+  "empty": {
+    "title": "這個事件還沒有復盤",
+    "notOver": "事件恢復或關閉後才能復盤",
+    "start": "開始復盤"
+  },
+  "someone": "某位使用者",
+  "confirmedBy": "<name>{{name}}</name> 於 {{when}} 確認",
+  "updatedBy": "{{name}} 更新於 {{when}}",
+  "unsaved": "未儲存",
+  "reopened": "事件已重新開啟",
+  "conflict": {
+    "text": "內容已被他人修改；重新載入會丟掉你未儲存的改動。",
+    "reload": "重新載入"
+  },
+  "save": "儲存",
+  "aiMark": "來自 AI · 待確認",
+  "fields": {
+    "summary": "摘要",
+    "impact": "影響",
+    "timeline": "時間線",
+    "rootCause": "根因",
+    "disposal": "處置",
+    "actionItems": "後續改進",
+    "lessons": "經驗"
+  },
+  "impact": {
+    "services": "受影響的服務",
+    "addService": "新增受影響的服務",
+    "noServices": "沒有記錄受影響的服務",
+    "started": "開始",
+    "ended": "結束",
+    "duration": "持續"
+  },
+  "timeline": {
+    "empty": "時間線沒有記錄",
+    "textOf": "{{time}} 的記錄",
+    "remove": "刪除這條記錄",
+    "newTime": "新記錄的時間",
+    "newText": "補充一條記錄",
+    "add": "新增"
+  },
+  "items": {
+    "empty": "沒有後續改進",
+    "text": "改進事項",
+    "owner": "負責人",
+    "markDone": "標記為完成",
+    "reopen": "標記為未完成",
+    "remove": "刪除這項改進",
+    "add": "新增改進"
+  },
+  "disposal": {
+    "empty": "這次事件沒有審批單或工作流執行",
+    "run": "執行 #{{id}}"
+  },
+  "import": {
+    "button": "帶入調查結論（{{state}}）",
+    "unconfirmed": "未經確認",
+    "confirmed": "已確認",
+    "replaceTitle": "用調查結論替換根因？",
+    "replaceText": "現在填寫的根因會被{{source}}的結論替換。",
+    "sourceUnconfirmed": "尚未經人確認的 AI 調查",
+    "sourceConfirmed": "已確認的調查",
+    "replace": "替換"
+  },
+  "draft": {
+    "button": "AI 起草",
+    "running": "正在起草",
+    "overwriteTitle": "讓 AI 重新起草？",
+    "overwriteText": "摘要、根因和經驗裡現有的內容會被 AI 起草的內容覆蓋。",
+    "overwrite": "覆蓋並起草"
+  },
+  "confirm": {
+    "button": "確認復盤",
+    "aiTitle": "確認 AI 起草的內容？",
+    "aiText": "標著「來自 AI · 待確認」的內容會隨復盤一起作為你確認的結論。"
+  },
+  "case": {
+    "save": "存為案例",
+    "update": "更新案例",
+    "link": "知識庫案例",
+    "stale": "復盤已改動，案例未更新"
+  },
+  "reason": {
+    "rootCause": "先填寫根因",
+    "blankLine": "時間線裡有空白的記錄",
+    "noModel": "沒有配置可用的模型，無法起草",
+    "reopened": "事件恢復後才能進行這一步"
+  },
+  "discard": {
+    "title": "放棄未儲存的改動？",
+    "text": "離開後這次的改動不會保留。",
+    "confirm": "放棄改動"
+  }
+}

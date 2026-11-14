@@ -93,8 +93,11 @@ func (p webhookPayload) legacyGroupKey(alert webhookAlert) string {
 
 // severity maps the severity label to P1..P4; "P1" sorts before "P4", so the most severe of
 // two is the smaller string.
-func (a webhookAlert) severity() string {
-	switch strings.ToLower(a.Labels["severity"]) {
+func (a webhookAlert) severity() string { return SeverityOf(a.Labels["severity"]) }
+
+// SeverityOf maps an alert's severity label to the incident severity P1..P4 it raises.
+func SeverityOf(label string) string {
+	switch strings.ToLower(label) {
 	case "critical", "page", "p1":
 		return "P1"
 	case "error", "high", "major", "p2":

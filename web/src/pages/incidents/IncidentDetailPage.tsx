@@ -1,12 +1,16 @@
 import { ChevronLeft } from 'lucide-react';
-import { useState, type ReactElement } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, Panel, StatusPill, Tooltip, type Tone } from '../../ui';
+import { AskAssistant, Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
+import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
+import { PostmortemBadge } from '../postmortem/parts';
+import { PostmortemPanel } from '../postmortem/PostmortemPanel';
 import { useIncident, useIncidentAction, type Incident, type IncidentActionInput, type TimelineEntry } from './api';
 import { assigneeName, incidentTitle, IncidentStatusPill, SeverityBadge } from './parts';
 import { formatTime, useTimezone } from './time';
@@ -94,6 +98,16 @@ export function IncidentDetailPage() {
   const { id = '' } = useParams();
   const detail = useIncident(id);
   const timezone = useTimezone();
+  const incidentData = detail.data?.incident;
+  // The window runs from half an hour before the incident to its end (or now while it is open).
+  const subject = useMemo<PageSubject | null>(() => {
+    if (!incidentData) return null;
+    const started = Date.parse(incidentData.started_at);
+    const ended = Date.parse(incidentData.resolved_at ?? incidentData.closed_at ?? '') || Date.now();
+    const range = Number.isNaN(started) ? undefined : { from: new Date(started - 30 * 60_000).toISOString(), to: new Date(Math.max(ended, started)).toISOString() };
+    return { kind: 'incident', id: String(incidentData.id), name: incidentTitle(incidentData, t), range };
+  }, [incidentData, t]);
+  usePageSubject(subject);
 
   if (detail.isPending) {
     return (
@@ -143,9 +157,10 @@ export function IncidentDetailPage() {
           </div>
         </div>
         <Actions incident={incident} />
+        {subject && <AskAssistant variant="button" subject={subject} />}
       </header>
 
-      <div className="flex flex-col gap-4 px-7 pb-7 pt-5">
+      <Sections incident={incident}>
         <ReportPanel incidentId={incident.id} />
         <div className="flex flex-wrap items-start gap-4">
           <Panel title={<>{t('detail.timeline.title')} <span className="font-normal text-dim">· {t('detail.timeline.count', { count: timeline.length })}</span></>} className="min-w-0 flex-[999_1_520px]">
@@ -172,7 +187,47 @@ export function IncidentDetailPage() {
             </dl>
           </Panel>
         </div>
-      </div>
+      </Sections>
     </div>
+  );
+}
+
+const postmortemTab = 'postmortem';
+
+/**
+ * The page body. Once the incident is over (or already has a postmortem) it splits into the
+ * overview and the postmortem, with `?tab=postmortem` opening the second directly. The postmortem
+ * stays mounted while hidden, so unsaved edits survive a look back at the overview.
+ */
+function Sections({ incident, children }: { incident: Incident; children: ReactNode }) {
+  const { t } = useTranslation('postmortem');
+  const [params, setParams] = useSearchParams();
+  const over = incident.status === 'resolved' || incident.status === 'closed';
+  // An open incident is asked about only if it has a postmortem (a reopened one); a finished one always is.
+  const marks = usePostmortemStatuses(over ? [] : [incident.id]);
+  const existing = over || marks.data?.has(incident.id) === true;
+  const view = usePostmortemView(incident.id, existing);
+  const status = view.data?.postmortem?.status ?? marks.data?.get(incident.id);
+  const available = over || existing;
+  const tab = available && params.get('tab') === postmortemTab ? postmortemTab : 'overview';
+
+  if (!available) return <div className="flex flex-col gap-4 px-7 pb-7 pt-5">{children}</div>;
+  const select = (value: string) => {
+    const next = new URLSearchParams(params);
+    if (value === postmortemTab) next.set('tab', value);
+    else next.delete('tab');
+    setParams(next, { replace: true });
+  };
+  return (
+    <Tabs value={tab} onValueChange={select} className="px-7 pb-7 pt-2">
+      <TabsList>
+        <TabsTrigger value="overview">{t('tabs.overview')}</TabsTrigger>
+        <TabsTrigger value={postmortemTab}>{t('tabs.postmortem')}{status && <PostmortemBadge status={status} />}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="overview" className="page-enter flex flex-col gap-4">{children}</TabsContent>
+      <TabsContent value={postmortemTab} forceMount className="page-enter data-[state=inactive]:hidden">
+        <PostmortemPanel incidentId={incident.id} />
+      </TabsContent>
+    </Tabs>
   );
 }

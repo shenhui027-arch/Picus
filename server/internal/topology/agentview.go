@@ -182,7 +182,7 @@ func (m *Module) agentGraph(ctx context.Context, user auth.User, node string) (*
 	if !user.Can("viewer") {
 		return nil, nil, 0, &agent.UserError{Message: "没有权限查看拓扑"}
 	}
-	g, _, warnings, _, err := m.loadGraph(ctx, true)
+	g, _, warnings, _, err := m.loadGraph(ctx, true, false)
 	if err != nil {
 		return nil, nil, 0, err
 	}

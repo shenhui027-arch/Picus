@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import { Button, EmptyState, InfoTip, PageHeader } from '../../ui';
-import { errorMessage, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { useSearchParams } from 'react-router';
+import { usePageSubject } from '../../lib/assistantDock';
+import { Button, EmptyState, IconButton, InfoTip, PageHeader } from '../../ui';
+import { errorMessage, FilterSelect, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
@@ -32,11 +35,12 @@ function seriesName(legend: string, labels: Record<string, string>): string {
   return `{${pairs.join(', ')}}`;
 }
 
-function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: string; range: TimeRange }) {
+/** `onClose` marks the ad-hoc query card (an expression from the URL): its text is used as is, it spans the grid and can be dismissed. */
+function MetricPanelCard({ panel, host, range, onClose }: { panel: MetricPanel; host: string; range: TimeRange; onClose?: () => void }) {
   const { t } = useTranslation('telemetry');
   // Panels are identified by id; the server's title is the fallback for a panel this build has no name for.
   const title = t(`metrics.panels.${panel.id}`, { defaultValue: panel.title });
-  const query = useMemo(() => withHost(panel.query, host), [panel.query, host]);
+  const query = useMemo(() => (onClose ? panel.query : withHost(panel.query, host)), [panel.query, host, onClose]);
   const result = useQuery({
     queryKey: ['telemetry', 'metrics', 'range', query, range.start, range.end],
     queryFn: () => fetchRange(query, range),
@@ -63,13 +67,14 @@ function MetricPanelCard({ panel, host, range }: { panel: MetricPanel; host: str
   }
 
   return (
-    <section className="min-w-0 rounded-[10px] border border-line bg-panel">
+    <section className={`min-w-0 rounded-[10px] border border-line bg-panel ${onClose ? 'ui-reveal col-span-full' : ''}`}>
       <div className="flex items-start gap-2 border-b border-panel-2 pb-1.5 pl-3.5 pr-2 pt-2.5">
         <div className="min-w-0 flex-1">
           <h2 className="text-sm font-semibold leading-5">{title}</h2>
           <p className="truncate font-mono text-[11px] leading-4 text-dim">{query}</p>
         </div>
         <GrafanaLink compact source="prometheus" query={query} range={range} label={t('common.grafana.openPanel')} />
+        {onClose && <IconButton label={t('metrics.queryClose')} onClick={onClose}><X size={15} aria-hidden /></IconButton>}
       </div>
       {body}
     </section>
@@ -81,6 +86,17 @@ export function MetricsPage() {
   const { range, seconds, setSeconds, refresh } = useTimeRange();
   const [refreshSeconds, setRefreshSeconds] = useState(60);
   const [host, setHost] = useState('');
+  const [params, setParams] = useSearchParams();
+  const adhoc = params.get('query')?.trim() ?? '';
+  const adhocPanel = useMemo<MetricPanel>(() => ({ id: 'query', title: t('metrics.queryTitle'), query: adhoc, unit: 'number', legend: '' }), [adhoc, t]);
+  const closeAdhoc = () => {
+    const next = new URLSearchParams(params);
+    next.delete('query');
+    setParams(next, { replace: true });
+  };
+  // What the reader is looking at: the query they opened, else the host they picked (the panels are fixed).
+  const watched = adhoc || (host ? `{host_name=${JSON.stringify(host)}}` : '');
+  usePageSubject(watched ? { kind: 'metric_query', id: watched, name: adhoc || host, range: rangeToIso(range) } : null);
 
   useAutoRefresh(refresh, refreshSeconds);
 
@@ -117,7 +133,8 @@ export function MetricsPage() {
         </div>
       </div>
 
-      <div className="px-7 pb-7 pt-5">
+      <div className="flex flex-col gap-3.5 px-7 pb-7 pt-5">
+        {adhoc && <div className="grid grid-cols-1"><MetricPanelCard key={adhoc} panel={adhocPanel} host="" range={range} onClose={closeAdhoc} /></div>}
         {panels.isError ? (
           <EmptyState tone="bad" title={errorMessage(panels.error)} action={<Button onClick={() => void panels.refetch()}>{t('common.retry')}</Button>} />
         ) : panels.isPending ? (

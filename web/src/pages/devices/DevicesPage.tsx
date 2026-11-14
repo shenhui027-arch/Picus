@@ -32,7 +32,7 @@ export function DevicesPage() {
   const info = useSystemInfo();
   const devices = useDevices();
   const [query, setQuery] = useState('');
-  const [onlyAbnormal, setOnlyAbnormal] = useState(false);
+  const onlyAbnormal = params.get('health') === 'abnormal';
   const isAdmin = me.data?.role === 'admin';
   const timezone = info.data?.site.timezone;
   const selectedId = Number(params.get('id'));
@@ -50,6 +50,15 @@ export function DevicesPage() {
       const next = new URLSearchParams(previous);
       if (id === null) next.delete('id');
       else next.set('id', String(id));
+      return next;
+    }, { replace: true });
+  };
+  // "Abnormal only" lives in the URL (?health=abnormal) so the home page can link straight to it.
+  const setOnlyAbnormal = (on: boolean) => {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (on) next.set('health', 'abnormal');
+      else next.delete('health');
       return next;
     }, { replace: true });
   };
@@ -77,7 +86,7 @@ export function DevicesPage() {
         <button
           type="button"
           aria-pressed={onlyAbnormal}
-          onClick={() => setOnlyAbnormal(value => !value)}
+          onClick={() => setOnlyAbnormal(!onlyAbnormal)}
           className={`motion-fast min-h-[34px] rounded-lg border px-3 text-[13px] transition-colors ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-accent-fg' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
         >
           {t('filters.onlyAbnormal', { count: abnormal })}

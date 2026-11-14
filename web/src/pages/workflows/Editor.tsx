@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { useHoldLinks } from '../../lib/leave';
 import { useMe } from '../../lib/session';
 import { Badge, Button, ConfirmDialog, EmptyState, IconButton, Spinner, Switch, toast, Tooltip, useKept } from '../../ui';
 import { cx } from '../../ui/cx';
@@ -98,31 +99,6 @@ function IssuesBar({ issues, onFocus }: { issues: Issue[]; onFocus: (issue: Issu
 interface Edits { content: boolean; layout: boolean; name: boolean }
 const clean: Edits = { content: false, layout: false, name: false };
 
-/**
- * While there are unsaved edits, a click on any link inside the app (the sidebar included) is held
- * and the person asked first. The router here has no blocker (BrowserRouter), so the click is caught
- * on the way down, before the link's own handler.
- */
-function useHoldLinks(active: boolean, onHold: (to: string) => void) {
-  const hold = useRef(onHold);
-  hold.current = onHold;
-  useEffect(() => {
-    if (!active) return;
-    const onClick = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      const link = (event.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null;
-      if (!link || (link.target && link.target !== '_self') || link.origin !== window.location.origin || link.hasAttribute('download')) return;
-      const to = link.pathname + link.search + link.hash;
-      if (to === window.location.pathname + window.location.search + window.location.hash) return;
-      event.preventDefault();
-      event.stopPropagation();
-      hold.current(to);
-    };
-    document.addEventListener('click', onClick, true);
-    return () => document.removeEventListener('click', onClick, true);
-  }, [active]);
-}
-
 function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | null; workflowID: number | null; template: Template | null }) {
   const { t } = useTranslation('workflows');
   const navigate = useNavigate();
@@ -175,12 +151,6 @@ function EditorBody({ workflow, workflowID, template }: { workflow: Workflow | n
   const trigger = definition.trigger;
 
   // Leaving with unsaved edits asks first: the browser for a reload or a closed tab, the page for a link inside the app.
-  useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [dirty]);
   useHoldLinks(dirty && canOperate, setLeaving);
   const go = (to: string) => (dirty && canOperate ? setLeaving(to) : navigate(to));
 

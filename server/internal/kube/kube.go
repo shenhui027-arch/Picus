@@ -73,18 +73,20 @@ type Devices interface {
 
 // Module serves /api/v1/kube.
 type Module struct {
-	store   *store
-	box     *secrets.Box
-	devices Devices
-	log     *slog.Logger
-	clients *clients
-	cache   *cache
+	store     *store
+	box       *secrets.Box
+	devices   Devices
+	log       *slog.Logger
+	clients   *clients
+	cache     *cache
+	summaries *summaryCache
 }
 
 func New(pool *pgxpool.Pool, box *secrets.Box, devicesModule Devices, log *slog.Logger) *Module {
 	m := &Module{store: &store{pool: pool}, box: box, devices: devicesModule, log: log}
 	m.clients = newClients(m)
 	m.cache = newCache()
+	m.summaries = &summaryCache{entries: map[int64]*summaryEntry{}, wait: summaryWait}
 	return m
 }
 

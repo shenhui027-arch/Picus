@@ -1,0 +1,110 @@
+{
+  "tabs": {
+    "overview": "Overview",
+    "postmortem": "Postmortem"
+  },
+  "status": {
+    "draft": "Draft",
+    "confirmed": "Confirmed"
+  },
+  "mark": {
+    "draft": "Postmortem draft",
+    "confirmed": "Postmortem done"
+  },
+  "loading": "Loading the postmortem",
+  "failed": "Couldn't load the postmortem",
+  "retry": "Retry",
+  "empty": {
+    "title": "No postmortem for this incident yet",
+    "notOver": "A postmortem can start once the incident is resolved or closed",
+    "start": "Start postmortem"
+  },
+  "someone": "someone",
+  "confirmedBy": "Confirmed by <name>{{name}}</name> on {{when}}",
+  "updatedBy": "Updated by {{name}} on {{when}}",
+  "unsaved": "Unsaved",
+  "reopened": "Incident reopened",
+  "conflict": {
+    "text": "Someone else changed this postmortem. Reloading discards your unsaved edits.",
+    "reload": "Reload"
+  },
+  "save": "Save",
+  "aiMark": "From AI · needs review",
+  "fields": {
+    "summary": "Summary",
+    "impact": "Impact",
+    "timeline": "Timeline",
+    "rootCause": "Root cause",
+    "disposal": "Response",
+    "actionItems": "Follow-ups",
+    "lessons": "Lessons learned"
+  },
+  "impact": {
+    "services": "Affected services",
+    "addService": "Add an affected service",
+    "noServices": "No affected services recorded",
+    "started": "Started",
+    "ended": "Ended",
+    "duration": "Duration"
+  },
+  "timeline": {
+    "empty": "Nothing on the timeline",
+    "textOf": "Entry at {{time}}",
+    "remove": "Remove this entry",
+    "newTime": "Time of the new entry",
+    "newText": "Add an entry",
+    "add": "Add"
+  },
+  "items": {
+    "empty": "No follow-ups",
+    "text": "Follow-up",
+    "owner": "Owner",
+    "markDone": "Mark as done",
+    "reopen": "Mark as not done",
+    "remove": "Remove this follow-up",
+    "add": "Add follow-up"
+  },
+  "disposal": {
+    "empty": "No approval requests or workflow runs for this incident",
+    "run": "Run #{{id}}"
+  },
+  "import": {
+    "button": "Use investigation finding ({{state}})",
+    "unconfirmed": "unconfirmed",
+    "confirmed": "confirmed",
+    "replaceTitle": "Replace the root cause with the finding?",
+    "replaceText": "The root cause written here will be replaced by the conclusion of {{source}}.",
+    "sourceUnconfirmed": "an AI investigation no one has confirmed yet",
+    "sourceConfirmed": "a confirmed investigation",
+    "replace": "Replace"
+  },
+  "draft": {
+    "button": "Draft with AI",
+    "running": "Drafting",
+    "overwriteTitle": "Let AI draft again?",
+    "overwriteText": "What is in the summary, root cause and lessons learned will be overwritten by the AI draft.",
+    "overwrite": "Overwrite and draft"
+  },
+  "confirm": {
+    "button": "Confirm postmortem",
+    "aiTitle": "Confirm the AI-drafted text?",
+    "aiText": "Text marked \"From AI · needs review\" becomes part of the conclusion you confirm."
+  },
+  "case": {
+    "save": "Save as case",
+    "update": "Update case",
+    "link": "Knowledge base case",
+    "stale": "Postmortem changed since the case was saved"
+  },
+  "reason": {
+    "rootCause": "Fill in the root cause first",
+    "blankLine": "The timeline has an empty entry",
+    "noModel": "No model is configured, so AI can't draft",
+    "reopened": "Wait until the incident is resolved again"
+  },
+  "discard": {
+    "title": "Discard unsaved changes?",
+    "text": "Your changes will not be kept after you leave.",
+    "confirm": "Discard"
+  }
+}

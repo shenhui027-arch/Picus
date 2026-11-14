@@ -78,6 +78,8 @@ export interface GraphQuery {
   app?: number;
   incident?: number;
   interfaces?: boolean;
+  /** Show each host's containers as nodes; folded into the host otherwise. */
+  containers?: boolean;
 }
 
 export type SummaryUnit = 'per_second' | 'ratio' | 'seconds' | 'percent' | 'count';
@@ -204,6 +206,7 @@ function graphPath(query: GraphQuery): string {
   if (query.app) params.set('app', String(query.app));
   if (query.incident) params.set('incident', String(query.incident));
   if (query.interfaces) params.set('interfaces', '1');
+  if (query.containers) params.set('containers', '1');
   const text = params.toString();
   return `/topology/graph${text ? `?${text}` : ''}`;
 }

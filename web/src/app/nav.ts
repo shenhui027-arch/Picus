@@ -1,6 +1,6 @@
 import {
-  Activity, BellRing, BookOpen, Boxes, CalendarCheck, FileSearch, GitBranch, Home, LineChart, ListTree, Network, Plug,
-  ScrollText, Settings, ShieldCheck, ShipWheel, Sparkles, SquareTerminal, Wrench, type LucideIcon,
+  Activity, BellPlus, BellRing, BookOpen, Boxes, CalendarCheck, FileSearch, GitBranch, Home, LineChart, ListTree, MessagesSquare, Network, Plug,
+  ScrollText, Settings, ShieldCheck, ShipWheel, SquareTerminal, Wrench, type LucideIcon,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -30,6 +30,7 @@ export const navGroups: NavGroup[] = [
       { path: '/metrics', key: 'metrics', icon: LineChart, milestone: 'M3' },
       { path: '/logs', key: 'logs', icon: ScrollText, milestone: 'M3' },
       { path: '/traces', key: 'traces', icon: ListTree, milestone: 'M3' },
+      { path: '/alert-rules', key: 'alertRules', icon: BellPlus },
       { path: '/incidents', key: 'incidents', icon: BellRing, milestone: 'M5' },
     ],
   },
@@ -45,7 +46,7 @@ export const navGroups: NavGroup[] = [
   {
     key: 'agents',
     items: [
-      { path: '/assistant', key: 'assistant', icon: Sparkles, milestone: 'M6' },
+      { path: '/assistant', key: 'assistant', icon: MessagesSquare, milestone: 'M6' },
       { path: '/workflows', key: 'workflows', icon: GitBranch, milestone: 'M8' },
       { path: '/skills', key: 'skills', icon: Wrench, milestone: 'M6' },
       { path: '/mcp', key: 'mcp', icon: Plug, milestone: 'M6' },

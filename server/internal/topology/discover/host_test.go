@@ -2,7 +2,9 @@ package discover
 
 import (
 	"reflect"
+	"slices"
 	"testing"
+	"time"
 
 	"picus/internal/edgeproto"
 )
@@ -89,7 +91,7 @@ func hostObservation() edgeproto.HostObservation {
 
 func TestFromHost(t *testing.T) {
 	seen := hostObservation()
-	o := derive(t, func() Observation { return FromHost(dbHost, seen) })
+	o := derive(t, func() Observation { return FromHost(dbHost, seen, nil) })
 	if o.Source != SourceEdge || o.Reporter != dbHost.Name {
 		t.Errorf("source / reporter = %q / %q", o.Source, o.Reporter)
 	}
@@ -182,5 +184,79 @@ func TestFromHost(t *testing.T) {
 	}
 	if n := notesWithCode(o, "section_truncated"); len(n) != 1 || n[0].Params["section"] != "connections" || n[0].Params["dropped"] != 12 {
 		t.Errorf("truncated section note = %v", n)
+	}
+}
+
+func TestFromHostContainers(t *testing.T) {
+	started := time.Date(2026, 11, 1, 8, 0, 0, 0, time.UTC)
+	seen := edgeproto.HostObservation{
+		Containers: []edgeproto.Container{
+			{ID: "0123456789abcdef", Name: "web", Image: "nginx:1.27", Runtime: "docker", State: "running", StartedAt: &started,
+				Ports: []edgeproto.ContainerPort{{Protocol: "tcp", HostPort: 8080, ContainerPort: 80}}},
+			{ID: "aaaa", Name: "api-1", Image: "api", Runtime: "containerd", State: "running", Pod: "api-7f9", Namespace: "prod"},
+			{ID: "bbbb", Name: "sidecar", Image: "envoy", Runtime: "containerd", State: "exited", Pod: "api-7f9", Namespace: "prod"},
+		},
+		Listeners: []edgeproto.Listener{},
+		Truncated: map[string]int{"containers": 2, "listeners": 5},
+	}
+	services := []ServiceHost{
+		{Service: "web", Namespace: "shop", Environment: "prod", Host: "0123456789AB"},
+		{Service: "api", Host: " api-7f9 "},
+		{Service: "elsewhere", Host: "other-host"},
+		{Service: "billing", Host: "sidecar"}, // a container's name: anybody may name a container after a real host
+	}
+	o := derive(t, func() Observation { return FromHost(dbHost, seen, services) })
+	self := byKey(t, o, KindHost, DeviceKey(7))
+	if !reflect.DeepEqual(self.Attrs[AttrContainers], map[string]any{"state": ContainersCollected, "count": 3, "dropped": 2}) {
+		t.Errorf("containers attr = %v", self.Attrs[AttrContainers])
+	}
+	web := byKey(t, o, KindContainer, "0123456789abcdef")
+	if web.Owner != self.Ref || web.Name != "web" || web.Attrs[AttrStartedAt] != "2026-11-01T08:00:00Z" || web.Attrs[AttrPorts] == nil {
+		t.Errorf("web container = %+v", web)
+	}
+	if _, set := byKey(t, o, KindContainer, "aaaa").Attrs[AttrPorts]; set {
+		t.Error("nil ports must stay unset, not become an empty list")
+	}
+	mustEdge(t, o, web, self, RunsOn)
+	shop := byKey(t, o, KindService, ServiceKey("shop", "prod", "web"))
+	if e := mustEdge(t, o, shop, web, RunsOn); e.Detail["via"] != "trace" || !shop.Weak {
+		t.Errorf("service on container by short id: %+v %v", shop, e.Detail)
+	}
+	api := byKey(t, o, KindService, ServiceKey("", "", "api"))
+	mustEdge(t, o, api, byKey(t, o, KindContainer, "aaaa"), RunsOn)
+	mustEdge(t, o, api, byKey(t, o, KindContainer, "bbbb"), RunsOn)
+	if n := nodesWhere(o, func(n Node) bool { return n.Name == "elsewhere" || n.Name == "billing" }); len(n) != 0 {
+		t.Error("a service on another host, or on a host that only shares a container's name, is not tied to a container")
+	}
+	if names := ContainerHostNames(seen.Containers); slices.Contains(names, "sidecar") || !slices.Contains(names, "api-7f9") || !slices.Contains(names, "0123456789ab") {
+		t.Errorf("container host names = %v", names)
+	}
+	// Listeners were read this time (nothing listens) and the list was cut short.
+	if self.Attrs[AttrListenersMissing] != false || self.Attrs[AttrListenersTruncated] != true {
+		t.Errorf("listeners read: missing = %v, truncated = %v", self.Attrs[AttrListenersMissing], self.Attrs[AttrListenersTruncated])
+	}
+
+	// Not collected: no containers, the state says why; "not enabled" is no warning.
+	for _, tc := range []struct {
+		missing map[string]string
+		state   string
+		notes   int
+	}{
+		{map[string]string{"containers": "not_enabled"}, ContainersNotEnabled, 0},
+		{map[string]string{"containers": "runtime_not_found"}, ContainersFailed, 1},
+		{nil, ContainersUnknown, 0},
+	} {
+		o := derive(t, func() Observation {
+			return FromHost(dbHost, edgeproto.HostObservation{Missing: tc.missing}, services)
+		})
+		host := byKey(t, o, KindHost, DeviceKey(7))
+		got, _ := host.Attrs[AttrContainers].(map[string]any)
+		// Listeners were not read either: the stored list stays, flagged as not current.
+		if _, kept := host.Attrs["listeners"]; kept || host.Attrs[AttrListenersMissing] != true {
+			t.Errorf("unread listeners: attrs = %v", host.Attrs)
+		}
+		if got["state"] != tc.state || len(o.Nodes) != 1 || len(notesWithCode(o, "section_missing")) != tc.notes {
+			t.Errorf("missing %v: containers = %v, nodes = %d, notes = %v", tc.missing, got, len(o.Nodes), o.Notes)
+		}
 	}
 }

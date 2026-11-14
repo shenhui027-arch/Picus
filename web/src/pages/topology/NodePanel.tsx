@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
+import { usePageSubject } from '../../lib/assistantDock';
+import { AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
 import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
-import { codeText, describeSource, impactSentence, relationLabel, subtitleOf, summaryValue, typeName } from './format';
+import { codeText, describeSource, impactSentence, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
 import { impactStatusClass, layerOrder, statusTone } from './labels';
 
 const layerChip: Record<Layer, string> = {
@@ -110,9 +111,44 @@ function DeleteNode({ id, name, onDeleted }: { id: number; name: string; onDelet
   );
 }
 
+type PortAttr = { protocol?: string; host_port?: number; container_port?: number };
+
+/** What the runtime said about a container; a fact it did not report is a dash. */
+function ContainerFacts({ attrs }: { attrs: Record<string, unknown> }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const text = (key: string) => (typeof attrs[key] === 'string' ? (attrs[key] as string) : '');
+  const ports = Array.isArray(attrs.ports)
+    ? (attrs.ports as PortAttr[]).map(port => `${port.host_port ? `${port.host_port}→` : ''}${port.container_port}/${port.protocol}`).join(', ')
+    : '';
+  const namespace = text('namespace');
+  const pod = text('pod');
+  const started = text('started_at');
+  const facts: [string, string][] = [
+    [t('container.image'), text('image')],
+    [t('container.state'), text('state') ? codeText('containerState', text('state')) : ''],
+    [t('container.runtime'), text('runtime')],
+    [t('container.pod'), pod ? (namespace ? `${namespace}/${pod}` : pod) : ''],
+    [t('container.ports'), ports],
+    [t('container.startedAt'), started ? siteTime(started, timezone) : ''],
+  ];
+  return (
+    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
+      {facts.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted">{label}</dt>
+          <dd className={`break-all ${value ? 'font-mono text-xs leading-5' : 'text-dim'}`}>{value || t('list.dash')}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
+  usePageSubject(subject);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
@@ -131,7 +167,10 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
           {node.manual && <Badge>{t('panel.manual')}</Badge>}
         </span>
-        <h2 className="break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+        <div className="flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+          <AskAssistant subject={subject} />
+        </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
       </div>
 
@@ -149,6 +188,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
             );
           })}
         </dl>
+      )}
+
+      {node.kind === 'container' && node.attrs && (
+        <div className={section}>
+          <ContainerFacts attrs={node.attrs} />
+        </div>
       )}
 
       <div className={section}>

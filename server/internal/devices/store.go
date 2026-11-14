@@ -66,31 +66,81 @@ func scanRow(scanner pgx.Row) (row, error) {
 	return r, nil
 }
 
-func (s *store) createToken(ctx context.Context, createdBy string, ttl time.Duration) (string, time.Time, error) {
+type enrollmentToken struct {
+	ID        int64     `json:"id"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	Uses      int       `json:"uses"`
+	MaxUses   int       `json:"max_uses"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// createToken makes a token that can enroll up to maxUses machines until ttl has passed.
+func (s *store) createToken(ctx context.Context, createdBy string, ttl time.Duration, maxUses int) (int64, string, time.Time, error) {
 	token, err := randomSecret()
 	if err != nil {
-		return "", time.Time{}, err
+		return 0, "", time.Time{}, err
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return "", time.Time{}, err
+		return 0, "", time.Time{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	var id int64
 	var expiresAt time.Time
 	err = tx.QueryRow(ctx,
-		`INSERT INTO edge_enrollment_tokens (token_hash, created_by, expires_at) VALUES ($1, $2, now() + $3::interval) RETURNING expires_at`,
-		hash(token), createdBy, fmt.Sprintf("%d seconds", int(ttl.Seconds())),
-	).Scan(&expiresAt)
+		`INSERT INTO edge_enrollment_tokens (token_hash, created_by, expires_at, max_uses) VALUES ($1, $2, now() + $3::interval, $4) RETURNING id, expires_at`,
+		hash(token), createdBy, fmt.Sprintf("%d seconds", int(ttl.Seconds())), maxUses,
+	).Scan(&id, &expiresAt)
 	if err != nil {
-		return "", time.Time{}, fmt.Errorf("create enrollment token: %w", err)
+		return 0, "", time.Time{}, fmt.Errorf("create enrollment token: %w", err)
 	}
-	if err := auth.AuditIn(ctx, tx, createdBy, "device.enrollment_token.create", "expires "+expiresAt.UTC().Format(time.RFC3339)); err != nil {
-		return "", time.Time{}, err
+	if err := auth.AuditIn(ctx, tx, createdBy, "device.enrollment_token.create", fmt.Sprintf("uses %d, expires %s", maxUses, expiresAt.UTC().Format(time.RFC3339))); err != nil {
+		return 0, "", time.Time{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return "", time.Time{}, fmt.Errorf("commit enrollment token: %w", err)
+		return 0, "", time.Time{}, fmt.Errorf("commit enrollment token: %w", err)
 	}
-	return token, expiresAt, nil
+	return id, token, expiresAt, nil
+}
+
+func (s *store) activeTokens(ctx context.Context) ([]enrollmentToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, created_by, created_at, uses, max_uses, expires_at FROM edge_enrollment_tokens WHERE uses < max_uses AND expires_at > now() ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, fmt.Errorf("list enrollment tokens: %w", err)
+	}
+	defer rows.Close()
+	items := make([]enrollmentToken, 0)
+	for rows.Next() {
+		var token enrollmentToken
+		if err := rows.Scan(&token.ID, &token.CreatedBy, &token.CreatedAt, &token.Uses, &token.MaxUses, &token.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, token)
+	}
+	return items, rows.Err()
+}
+
+func (s *store) revokeToken(ctx context.Context, id int64, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var uses, maxUses int
+	err = tx.QueryRow(ctx,
+		`UPDATE edge_enrollment_tokens SET expires_at = now() WHERE id = $1 AND uses < max_uses AND expires_at > now() RETURNING uses, max_uses`, id,
+	).Scan(&uses, &maxUses)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "device.enrollment_token.revoke", fmt.Sprintf("enrollment_token/%d uses %d of %d", id, uses, maxUses)); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // enroll spends the token and creates the device with its credential, all or nothing.
@@ -110,10 +160,11 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 	defer func() { _ = tx.Rollback(ctx) }()
 
 	var tokenID int64
-	// The row lock taken by UPDATE makes a token race-safe: a second enrollment waits, then finds it used.
+	var uses, maxUses int
+	// The row lock taken by UPDATE makes a token race-safe: a second enrollment waits, then re-checks the count.
 	err = tx.QueryRow(ctx,
-		`UPDATE edge_enrollment_tokens SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL AND expires_at > now() RETURNING id`,
-		hash(token)).Scan(&tokenID)
+		`UPDATE edge_enrollment_tokens SET uses = uses + 1, used_at = now() WHERE token_hash = $1 AND uses < max_uses AND expires_at > now() RETURNING id, uses, max_uses`,
+		hash(token)).Scan(&tokenID, &uses, &maxUses)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, "", ErrTokenInvalid
 	}
@@ -130,7 +181,7 @@ func (s *store) enroll(ctx context.Context, token string, facts edgeproto.HostFa
 	if _, err := tx.Exec(ctx, `UPDATE edge_enrollment_tokens SET device_id = $1 WHERE id = $2`, deviceID, tokenID); err != nil {
 		return 0, "", fmt.Errorf("link enrollment token: %w", err)
 	}
-	if err := auth.AuditIn(ctx, tx, "edge:"+facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s", deviceID, facts.Hostname, remote)); err != nil {
+	if err := auth.AuditIn(ctx, tx, "edge:"+facts.Hostname, "device.enroll", fmt.Sprintf("device/%d %s from %s, token use %d of %d", deviceID, facts.Hostname, remote, uses, maxUses)); err != nil {
 		return 0, "", err
 	}
 	if err := tx.Commit(ctx); err != nil {

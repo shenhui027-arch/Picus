@@ -26,6 +26,10 @@
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
   },
+  "assistant": {
+    "busy": "The previous reply is still being written",
+    "context_invalid": "The page object is invalid. Remove it and try again."
+  },
   "workflows": {
     "not_found": "This workflow does not exist or was deleted",
     "run_not_found": "This run does not exist",
@@ -140,5 +144,46 @@
   "actions": {
     "terminal_not_requester": "Only the requester can open this terminal",
     "terminal_not_approved": "This request is not approved yet, or has already been opened"
+  },
+  "postmortem": {
+    "not_found": "This postmortem does not exist",
+    "incident_not_found": "There is no incident with this number",
+    "incident_open": "A postmortem can start once the incident is resolved or closed",
+    "exists": "This incident already has a postmortem",
+    "invalid": "Some of the postmortem is out of bounds; check the lengths and the number of entries",
+    "ai_needs_confirm": "A confirmed postmortem cannot keep AI text that is waiting for review",
+    "root_cause_required": "Fill in the root cause first",
+    "already_confirmed": "This postmortem is already confirmed",
+    "confirmed_no_draft": "AI cannot draft a confirmed postmortem",
+    "model_not_configured": "No model is configured, so AI can't draft",
+    "draft_failed": "The AI draft failed; try again later",
+    "not_confirmed": "Confirm the postmortem before saving it as a case",
+    "conflict": "Someone else changed this postmortem; reload it",
+    "draft_running": "This postmortem is already being drafted",
+    "draft_busy": "Many AI drafts are running; try again shortly"
+  },
+  "alertrules": {
+    "name_required": "Enter a rule name",
+    "name_invalid": "The name may only contain letters, digits, underscores and colons, and cannot start with a digit",
+    "name_taken": "A rule with this name already exists",
+    "expr_required": "Enter an expression",
+    "expr_invalid": "The expression is invalid: {{detail}}",
+    "for_invalid": "Enter a duration such as 90s, 5m or 1h, or leave it empty",
+    "severity_invalid": "This severity is not one of the supported levels",
+    "label_invalid": "\"{{name}}\" is not a valid label name",
+    "rule_invalid": "Prometheus does not accept this rule: {{detail}}",
+    "not_found": "This rule does not exist or has been deleted",
+    "readonly": "Rules cannot be changed here",
+    "write_failed": "The rule could not be written: {{detail}}",
+    "reload_failed": "The rule did not take effect and the previous rules are back in place: {{detail}}",
+    "name_conflict": "A built-in rule already has this name; choose another",
+    "not_loaded": "Prometheus reloaded but did not load the rules file the platform wrote (expected {{expected}} rules, loaded {{loaded}}); check that its rule_files include the rules directory",
+    "restore_failed": "The rule was not saved ({{detail}}). The rules file could not be put back to the previous version, so it no longer matches the saved rules",
+    "restore_reload_failed": "The rule was not saved ({{detail}}). The rules file is back to the previous version, but Prometheus did not reload it; until the next reload, what it has loaded may differ from the saved rules",
+    "expr_too_long": "The expression cannot exceed {{max}} bytes",
+    "too_many_labels": "At most {{max}} labels are allowed",
+    "label_value_too_long": "The value of label \"{{name}}\" cannot exceed {{max}} bytes",
+    "annotation_too_long": "\"{{field}}\" cannot exceed {{max}} bytes",
+    "too_many_rules": "At most {{max}} custom rules are allowed"
   }
 }

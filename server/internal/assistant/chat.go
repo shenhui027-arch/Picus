@@ -51,6 +51,8 @@ type replyOptions struct {
 	UseKnowledge bool   `json:"use_knowledge"`
 	Reasoning    string `json:"reasoning"`
 	Language     string `json:"language"`
+	// Context is the page object the asker is looking at; it only shapes this turn and is not stored.
+	Context *pageContext `json:"context"`
 }
 
 // check validates the options and fills the default language; it answers 400 when they are wrong.
@@ -67,6 +69,12 @@ func (o *replyOptions) check(w http.ResponseWriter) bool {
 	if _, ok := languages[o.Language]; !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.language_invalid", "language 只能是 zh-CN、zh-TW 或 en")
 		return false
+	}
+	if o.Context != nil {
+		if msg, ok := o.Context.normalize(); !ok {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.context_invalid", msg)
+			return false
+		}
 	}
 	return true
 }
@@ -195,6 +203,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		m.abandon(turn, ctx.Err() != nil)
 		httpapi.Fail(m.log, w, r, err)
 		return
+	}
+	if opts.Context != nil {
+		// Data in the user turn, never in the instructions; the stored message stays as typed.
+		n := len(history)
+		history[n-1].Text = opts.Context.framed() + "\n\n" + history[n-1].Text
 	}
 
 	stream, err := newStream(w, cancel)
