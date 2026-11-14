@@ -283,7 +283,14 @@
     },
     "vector": "Vector",
     "version": "Version in use",
-    "movingTo": "Switching to {{version}}"
+    "movingTo": "Switching to {{version}}",
+    "history": {
+      "ok": "Version history available",
+      "unsupported": "Version history unavailable: the server lacks {{missing}}",
+      "failed": "Version history: the server could not be reached",
+      "unchecked": "Version history: not checked",
+      "check": "Check again"
+    }
   },
   "semantic": {
     "reason": {

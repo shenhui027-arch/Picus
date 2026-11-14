@@ -31,6 +31,7 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 		m.repoLoop(loopCtx)
 	}()
 	m.wakeRepoSync()
+	m.startHistory(ctx)
 }
 
 func (m *Module) Stop(ctx context.Context) {

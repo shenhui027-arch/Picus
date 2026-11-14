@@ -41,7 +41,9 @@ func TestLiveServers(t *testing.T) {
 			}
 			t.Logf("interval %s..%s: %d commits, linear %v, truncated %v, %d KB (%s)", c.from, c.to, len(interval.Commits),
 				interval.Linear, interval.Truncated, interval.Bytes>>10, time.Since(start).Round(time.Millisecond))
-			if len(interval.Commits) == 0 || !interval.Linear {
+			// Linear is reported, not required: StarRocks 3.5.15 is not an ancestor of 3.5.16 (GitHub
+			// compares them as diverged, 109 ahead and 7 behind), which is what tracing must say.
+			if len(interval.Commits) == 0 || interval.Truncated {
 				t.Fatalf("interval: %+v", interval)
 			}
 			for _, commit := range interval.Commits {

@@ -24,6 +24,7 @@ func (m *Module) registerRepos(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/knowledge/repos/{id}", "admin", m.updateRepo)
 	r.Handle("DELETE /api/v1/knowledge/repos/{id}", "admin", m.deleteRepo)
 	r.Handle("POST /api/v1/knowledge/repos/{id}/sync", "admin", m.requestRepoSync)
+	m.historyRoutes(r)
 }
 
 type repoRequest struct {
@@ -159,6 +160,10 @@ func (m *Module) presentRepo(repo Repo) Repo {
 	if repo.LastAttemptAt != nil {
 		t := repo.LastAttemptAt.In(m.loc).Truncate(time.Second)
 		repo.LastAttemptAt = &t
+	}
+	if repo.History.CheckedAt != nil {
+		t := repo.History.CheckedAt.In(m.loc).Truncate(time.Second)
+		repo.History.CheckedAt = &t
 	}
 	return repo
 }
@@ -344,10 +349,17 @@ func (m *Module) updateRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 	if !ok {
 		return
 	}
+	urlChanged := row.URL != in.url
 	row, err = m.store.updateRepo(r.Context(), id, in, sealed, user.Username)
 	if err != nil {
 		m.writeRepoError(w, r, err)
 		return
+	}
+	if urlChanged && m.historyCache != nil {
+		if err := m.historyCache.Remove(id); err != nil {
+			m.writeRepoError(w, r, err)
+			return
+		}
 	}
 	if row.Status == "syncing" {
 		m.wakeRepoSync()
@@ -364,6 +376,12 @@ func (m *Module) deleteRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 	if err := m.store.deleteRepo(r.Context(), id, user.Username); err != nil {
 		m.writeRepoError(w, r, err)
 		return
+	}
+	if m.historyCache != nil {
+		if err := m.historyCache.Remove(id); err != nil {
+			m.writeRepoError(w, r, err)
+			return
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }

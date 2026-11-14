@@ -283,7 +283,14 @@
     },
     "vector": "向量",
     "version": "在用版本",
-    "movingTo": "待切换到 {{version}}"
+    "movingTo": "待切换到 {{version}}",
+    "history": {
+      "ok": "版本追溯可用",
+      "unsupported": "版本追溯不可用：服务端未开启 {{missing}}",
+      "failed": "版本追溯：检测时连不上服务端",
+      "unchecked": "版本追溯：未检测",
+      "check": "重新检测"
+    }
   },
   "semantic": {
     "reason": {

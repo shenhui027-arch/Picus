@@ -569,7 +569,9 @@ func readInterval(store *filesystem.Storage, head, base plumbing.Hash, limit int
 	sort.SliceStable(commits, func(i, j int) bool {
 		return commits[i].Committer.When.After(commits[j].Committer.When)
 	})
-	out.Truncated = len(commits) > limit || unknownBoundary && (base == plumbing.ZeroHash || !out.Linear)
+	// Without From, an unknown boundary is where the depth cut the history. With From, the server cut
+	// at what From has: the interval is whole even when From is not an ancestor (Linear says so).
+	out.Truncated = len(commits) > limit || unknownBoundary && base == plumbing.ZeroHash
 	if len(commits) > limit {
 		commits = commits[:limit]
 	}

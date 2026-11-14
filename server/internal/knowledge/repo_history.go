@@ -2,7 +2,12 @@ package knowledge
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"picus/internal/auth"
@@ -48,43 +53,374 @@ func (m *Module) historyRoutes(r *httpapi.Router) {
 // startHistory opens the cache in the data directory and removes the stores of sources that no
 // longer exist. Without a usable cache, history reading answers "unavailable" and the rest of the
 // module works as before.
-func (m *Module) startHistory(ctx context.Context) { panic("TODO") }
+func (m *Module) startHistory(ctx context.Context) {
+	if m.dataDir == "" {
+		return
+	}
+	cache, err := gitfetch.OpenCache(filepath.Join(m.dataDir, historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		m.log.Error("open repository history cache", "error", err)
+		return
+	}
+	history := gitfetch.New(cache, gitfetch.DefaultLimits)
+	rows, err := m.store.listRepos(ctx)
+	if err != nil {
+		m.log.Error("list repository history sources", "error", err)
+		return
+	}
+	ids := make([]int64, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	if err := cache.Prune(ids); err != nil {
+		m.log.Error("prune repository history cache", "error", err)
+		return
+	}
+	m.history, m.historyCache = history, cache
+}
 
 // historySource loads a source and opens its token: what gitfetch needs, plus the row.
 func (m *Module) historySource(ctx context.Context, id int64) (repoRow, gitfetch.Source, error) {
-	panic("TODO")
+	if m.history == nil {
+		return repoRow{}, gitfetch.Source{}, userErrorCode("knowledge.history_unavailable", "版本追溯不可用：服务端没有可用的缓存目录")
+	}
+	row, err := m.store.repo(ctx, id)
+	if err != nil {
+		return repoRow{}, gitfetch.Source{}, err
+	}
+	src := gitfetch.Source{ID: row.ID, URL: row.URL}
+	if len(row.tokenSealed) > 0 {
+		plaintext, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
+		if err != nil {
+			return repoRow{}, gitfetch.Source{}, err
+		}
+		src.Token = string(plaintext)
+	}
+	return row, src, nil
 }
 
 // ensureHistory checks the server's capabilities when the source has not been checked yet (or force
 // is set), records the result, and returns an error naming the reason when history cannot be read.
 func (m *Module) ensureHistory(ctx context.Context, row repoRow, src gitfetch.Source, force bool) error {
-	panic("TODO")
+	if row.History.Status == "ok" && !force {
+		return nil
+	}
+	_, err := m.checkHistoryRefs(ctx, row, src)
+	return err
+}
+
+// historyCheckError is a failed capability check whose outcome was saved successfully.
+type historyCheckError struct{ error }
+
+func (e *historyCheckError) Unwrap() error { return e.error }
+
+func (m *Module) checkHistoryRefs(ctx context.Context, row repoRow, src gitfetch.Source) ([]gitfetch.Ref, error) {
+	refs, caps, err := m.history.Refs(ctx, src)
+	if missing := caps.Missing(); err == nil && len(missing) > 0 {
+		err = fmt.Errorf("%w: %s", gitfetch.ErrUnsupported, strings.Join(missing, ","))
+	}
+	status, detail := "ok", ""
+	if err != nil {
+		code, reason := historyFailure(err)
+		status, detail = "failed", code
+		if errors.Is(err, gitfetch.ErrUnsupported) {
+			status, detail = "unsupported", reason
+		}
+	}
+	if saveErr := m.store.recordHistory(ctx, row.ID, status, detail); saveErr != nil {
+		return nil, saveErr
+	}
+	if err != nil {
+		return refs, &historyCheckError{err}
+	}
+	return refs, nil
 }
 
 // repoVersions: GET .../versions. The source's version in use placed among its tags (mapVersions
 // over the refs gitfetch lists), its branch, and History. Without a version in use it says so and
 // still lists the newest releases, so the model can tell the user to set one.
-func (m *Module) repoVersions(w http.ResponseWriter, r *http.Request, _ auth.User) { panic("TODO") }
+func (m *Module) repoVersions(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := repoID(w, r)
+	if !ok {
+		return
+	}
+	row, src, err := m.historySource(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	var refs []gitfetch.Ref
+	if row.History.Status == "ok" {
+		refs, _, err = m.history.Refs(r.Context(), src)
+	} else {
+		refs, err = m.checkHistoryRefs(r.Context(), row, src)
+	}
+	if err != nil && !errors.Is(err, gitfetch.ErrUnsupported) {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if row.History.Status != "ok" {
+		row, err = m.store.repo(r.Context(), id)
+		if err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+	}
+	tags, branches := historyRefNames(refs)
+	out := struct {
+		versionMap
+		Branch  string   `json:"branch"`
+		Tags    []string `json:"tags"`
+		History History  `json:"history"`
+		Note    string   `json:"note,omitempty"`
+	}{versionMap: mapVersions(row.Version, tags, branches), Branch: row.Branch, Tags: tags, History: m.presentRepo(row.Repo).History}
+	if row.Version == "" {
+		out.Note = "尚未设置在用版本，请管理员在仓库来源里设置；可先查看最新发布版本。"
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
 
 // versionCommits: GET .../versions/commits?to=<tag>&from=<tag>&offset=&limit=. The commits of the
 // version to that from does not have, newest first, paged (limit default 30, at most
 // historyPageMax). from defaults to the release before to on its line (mapVersions); for the first
 // release of a line, to the newest release of the line before. Each commit: hash, title (the first
 // line), author name, time; the answer carries total, truncated, linear and the bytes fetched.
-func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.User) { panic("TODO") }
+func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := repoID(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	to, from := strings.TrimSpace(query.Get("to")), strings.TrimSpace(query.Get("from"))
+	if !validRefName(to) || from != "" && !validRefName(from) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.repo_version_invalid", "to 须为有效标签名，from 可省略或填有效标签名")
+		return
+	}
+	offset, limit := 0, 30
+	var err error
+	if value := query.Get("offset"); value != "" {
+		if offset, err = strconv.Atoi(value); err != nil || offset < 0 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_offset_invalid", "offset 须为非负整数")
+			return
+		}
+	}
+	if value := query.Get("limit"); value != "" {
+		if limit, err = strconv.Atoi(value); err != nil || limit < 1 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_limit_invalid", "limit 须为正整数，最多返回 100 条")
+			return
+		}
+	}
+	limit = min(limit, historyPageMax)
+	if from == "" && !parseSemver(to).ok {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_from_required", "非语义化版本须同时指定 from 和 to 标签")
+		return
+	}
+	row, src, err := m.historySource(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if err := m.ensureHistory(r.Context(), row, src, false); err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if from == "" {
+		refs, _, err := m.history.Refs(r.Context(), src)
+		if err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+		tags, branches := historyRefNames(refs)
+		versions := mapVersions(to, tags, branches)
+		if len(versions.Previous) > 0 {
+			from = versions.Previous[0]
+		} else {
+			use := parseSemver(to)
+			for _, tag := range tags {
+				v := parseSemver(tag)
+				if v.ok && v.line() != use.line() && v.compare(use) < 0 && (v.pre == "" || use.pre != "") {
+					from = tag
+					break
+				}
+			}
+		}
+	}
+	fromRef := ""
+	if from != "" {
+		fromRef = "refs/tags/" + from
+	}
+	interval, err := m.history.Interval(r.Context(), src, fromRef, "refs/tags/"+to)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	type commit struct {
+		Hash   string    `json:"hash"`
+		Title  string    `json:"title"`
+		Author string    `json:"author"`
+		Time   time.Time `json:"time"`
+	}
+	total := len(interval.Commits)
+	start := min(offset, total)
+	items := make([]commit, 0, min(limit, total-start))
+	for _, c := range interval.Commits[start : start+min(limit, total-start)] {
+		title, _, _ := strings.Cut(c.Message, "\n")
+		items = append(items, commit{Hash: c.Hash, Title: strings.TrimSuffix(title, "\r"), Author: c.Author, Time: c.When})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		From      string   `json:"from"`
+		To        string   `json:"to"`
+		Items     []commit `json:"items"`
+		Total     int      `json:"total"`
+		Offset    int      `json:"offset"`
+		Limit     int      `json:"limit"`
+		Truncated bool     `json:"truncated"`
+		Linear    bool     `json:"linear"`
+		Bytes     int64    `json:"bytes"`
+	}{from, to, items, total, offset, limit, interval.Truncated, interval.Linear, interval.Bytes})
+}
 
 // commitDetail: GET .../commits/{hash}. Message, author name, time, parents, changed files with
 // added and deleted lines, and the diff of the files the source's rules index (newRepoRules match
 // or notes) and not historySecrets; the others listed by path with omitted set. truncated when the
 // diff was cut at the limit.
-func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.User) { panic("TODO") }
+func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := repoID(w, r)
+	if !ok {
+		return
+	}
+	hash := strings.ToLower(r.PathValue("hash"))
+	if len(hash) < 7 || len(hash) > 40 || strings.IndexFunc(hash, func(c rune) bool {
+		return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')
+	}) >= 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_hash_invalid", "提交号须为 7–40 位十六进制哈希；查看详情请使用 40 位完整哈希")
+		return
+	}
+	if len(hash) != 40 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.history_ref_not_found", "无法展开提交前缀，请使用 40 位完整哈希")
+		return
+	}
+	row, src, err := m.historySource(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if err := m.ensureHistory(r.Context(), row, src, false); err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	rules := newRepoRules(row.Repo)
+	diff, err := m.history.Diff(r.Context(), src, hash, func(p string) bool {
+		return (rules.match(p) || rules.notes(p)) && !matchesAny(historySecrets, p)
+	})
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	type file struct {
+		Path    string `json:"path"`
+		From    string `json:"from,omitempty"`
+		Action  string `json:"action"`
+		Added   int    `json:"added"`
+		Deleted int    `json:"deleted"`
+		Omitted bool   `json:"omitted"`
+		Binary  bool   `json:"binary"`
+		Diff    string `json:"diff,omitempty"`
+	}
+	files := make([]file, len(diff.Files))
+	for i, f := range diff.Files {
+		files[i] = file{f.Path, f.From, f.Action, f.Added, f.Deleted, f.Omitted, f.Binary, f.Patch}
+	}
+	parents := append([]string{}, diff.Commit.Parents...)
+	httpapi.WriteJSON(w, http.StatusOK, struct {
+		Hash      string    `json:"hash"`
+		Message   string    `json:"message"`
+		Author    string    `json:"author"`
+		Time      time.Time `json:"time"`
+		Parents   []string  `json:"parents"`
+		Files     []file    `json:"files"`
+		Truncated bool      `json:"truncated"`
+		Bytes     int64     `json:"bytes"`
+	}{diff.Commit.Hash, diff.Commit.Message, diff.Commit.Author, diff.Commit.When, parents, files, diff.Truncated, diff.Bytes})
+}
 
 // checkHistory: POST .../history/check. Checks the server again and returns the new History.
 func (m *Module) checkHistory(w http.ResponseWriter, r *http.Request, user auth.User) {
-	panic("TODO")
+	id, ok := repoID(w, r)
+	if !ok {
+		return
+	}
+	row, src, err := m.historySource(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	var checked *historyCheckError
+	if err := m.ensureHistory(r.Context(), row, src, true); err != nil && !errors.As(err, &checked) {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	row, err = m.store.repo(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, m.presentRepo(row.Repo))
 }
 
 // writeHistoryError names a gitfetch failure: unsupported → 422 knowledge.history_unsupported with
 // the missing capabilities as detail; auth, not found, redirect, too large, timeout → the existing
 // knowledge.repo_* codes; a bad reference → 404 knowledge.history_ref_not_found.
-func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err error) { panic("TODO") }
+func (m *Module) writeHistoryError(w http.ResponseWriter, r *http.Request, err error) {
+	code, detail := historyFailure(err)
+	status, message := http.StatusUnprocessableEntity, ""
+	switch code {
+	case "knowledge.history_unsupported":
+		message = "版本追溯不可用：服务端不支持按需拉取历史"
+	case "knowledge.history_too_large":
+		message = "单次取数超过上限（8 MB）"
+	case "knowledge.history_ref_not_found":
+		status, message = http.StatusNotFound, "版本或提交不存在"
+	case "knowledge.repo_auth_failed", "knowledge.repo_not_found", "knowledge.repo_redirected", "knowledge.repo_timeout":
+		message = repoCheckMessage(code)
+	default:
+		m.writeRepoError(w, r, err)
+		return
+	}
+	httpapi.WriteErrorParams(w, status, code, message, map[string]any{"detail": detail})
+}
+
+func historyFailure(err error) (code, detail string) {
+	detail = err.Error()
+	switch {
+	case errors.Is(err, gitfetch.ErrUnsupported):
+		_, missing, _ := strings.Cut(detail, gitfetch.ErrUnsupported.Error())
+		return "knowledge.history_unsupported", strings.TrimSpace(strings.TrimPrefix(missing, ":"))
+	case errors.Is(err, gitfetch.ErrAuth):
+		return "knowledge.repo_auth_failed", detail
+	case errors.Is(err, gitfetch.ErrNotFound):
+		return "knowledge.repo_not_found", detail
+	case errors.Is(err, gitfetch.ErrRedirected):
+		return "knowledge.repo_redirected", detail
+	case errors.Is(err, gitfetch.ErrTooLarge):
+		return "knowledge.history_too_large", detail
+	case errors.Is(err, context.DeadlineExceeded):
+		return "knowledge.repo_timeout", detail
+	case errors.Is(err, gitfetch.ErrRefNotFound):
+		return "knowledge.history_ref_not_found", detail
+	default:
+		return "server.internal", detail
+	}
+}
+
+func historyRefNames(refs []gitfetch.Ref) (tags, branches []string) {
+	tags, branches = []string{}, []string{}
+	for _, ref := range refs {
+		if name, ok := strings.CutPrefix(ref.Name, "refs/tags/"); ok {
+			tags = append(tags, name)
+		} else if name, ok := strings.CutPrefix(ref.Name, "refs/heads/"); ok {
+			branches = append(branches, name)
+		}
+	}
+	return sortTags(tags), branches
+}

@@ -232,6 +232,8 @@ export interface Repo {
   /** The version the index holds (last_commit is its commit); differs from version until a change of it has synced. */
   indexed_version: string;
   notes_commit: string;
+  /** Whether the Git server can serve version history on demand: '' not checked, 'ok', 'unsupported' (detail: what it lacks), 'failed' (detail: the reason code). */
+  history: { status: '' | 'ok' | 'unsupported' | 'failed'; detail: string; checked_at: string | null };
   has_token: boolean;
   include_paths: string[];
   exclude_paths: string[];
@@ -372,6 +374,17 @@ export function useSyncRepo() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/sync`, { method: 'POST' }),
+    onSuccess: repo => {
+      client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
+    },
+  });
+}
+
+/** Asks the source's Git server again whether it can serve version history. */
+export function useCheckHistory() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/history/check`, { method: 'POST' }),
     onSuccess: repo => {
       client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
     },

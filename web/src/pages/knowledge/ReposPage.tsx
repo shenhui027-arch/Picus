@@ -1,11 +1,11 @@
-import { GitBranch, Info, Tag } from 'lucide-react';
+import { GitBranch, History, Info, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
+import { shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
@@ -24,6 +24,43 @@ function IndexedAt({ repo }: { repo: Repo }) {
         <span title={repo.last_commit} className="ml-1.5 text-muted">{shortCommit(repo.last_commit)}</span>
       </span>
       {moving && <span className="ui-reveal text-dim">{t('repos.movingTo', { version: repo.version || repo.branch })}</span>}
+    </span>
+  );
+}
+
+/** The server capabilities version history needs, in the words an administrator acts on. */
+const capabilityName: Record<string, string> = {
+  shallow: 'shallow',
+  'deepen-not': 'deepen-not',
+  filter: 'uploadpack.allowFilter',
+  'want-by-hash': 'uploadpack.allowReachableSHA1InWant',
+};
+
+/** Whether version history can be read from the source's server, and a re-check for administrators. */
+function HistoryState({ repo, canManage }: { repo: Repo; canManage: boolean }) {
+  const { t } = useTranslation('knowledge');
+  const check = useCheckHistory();
+  const { status, detail } = repo.history;
+  const text =
+    status === 'ok' ? t('repos.history.ok')
+    : status === 'unsupported' ? t('repos.history.unsupported', { missing: detail.split(',').map(name => capabilityName[name.trim()] ?? name.trim()).join('、') })
+    : status === 'failed' ? t('repos.history.failed')
+    : t('repos.history.unchecked');
+  return (
+    <span className={`flex items-center gap-1.5 text-xs leading-[18px] ${status === 'unsupported' || status === 'failed' ? 'text-warn' : 'text-dim'}`}>
+      <History size={12} aria-hidden />
+      <Swap token={status}><span>{text}</span></Swap>
+      {canManage && status !== 'ok' && (
+        <button
+          type="button"
+          disabled={check.isPending}
+          onClick={() => check.mutate(repo.id, { onError: error => toast({ title: error.message, tone: 'bad' }) })}
+          className="motion-fast inline-flex items-center gap-1 text-accent-fg transition-colors hover:text-fg disabled:opacity-60"
+        >
+          {check.isPending && <Spinner size={10} />}
+          {t('repos.history.check')}
+        </button>
+      )}
     </span>
   );
 }
@@ -130,6 +167,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
           )}
           <span>· {intervalLabel(t, repo.interval_minutes)}</span>
         </span>
+        {repo.version && <HistoryState repo={repo} canManage={canManage} />}
       </Td>
       <Td className={td}>
         <span className="flex items-center gap-1">

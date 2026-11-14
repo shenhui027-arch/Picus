@@ -75,6 +75,7 @@ type Repo struct {
 	// branch.
 	Version    string   `json:"version"`
 	NotesPaths []string `json:"notes_paths"`
+	History    History  `json:"history"`
 	// IndexedVersion is the Version the last finished sync indexed (LastCommit is its commit), and
 	// NotesCommit the branch commit its release notes came from: while a changed version waits for
 	// its sync, they still describe the index as it is.
