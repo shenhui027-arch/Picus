@@ -79,13 +79,14 @@ type RepoStats struct {
 	Chunks           int `json:"chunks"` // chunks in the index
 	SkippedLarge     int `json:"skipped_large"`
 	SkippedLongLines int `json:"skipped_long_lines"`
-	SkippedBinary    int `json:"skipped_binary"` // matched the rules but is not text
+	SkippedBinary    int `json:"skipped_binary"`   // matched the rules but is not text
+	SkippedConflict  int `json:"skipped_conflict"` // path belongs to another indexed document
 	// LimitsHit names the limits that cut the index short: "files", "chunks".
 	LimitsHit []string `json:"limits_hit"`
 }
 
 func (s RepoStats) partial() bool {
-	return len(s.LimitsHit) > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0
+	return len(s.LimitsHit) > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
 }
 
 func (s RepoStats) json() []byte {

@@ -194,6 +194,8 @@
       "large_other": "{{count, number}} 个文件超过 {{size}}，已跳过",
       "longLines_one": "{{count, number}} 个文件含过长的行，已跳过",
       "longLines_other": "{{count, number}} 个文件含过长的行，已跳过",
+      "conflict_one": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
+      "conflict_other": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
       "binary_one": "{{count, number}} 个二进制文件不索引",
       "binary_other": "{{count, number}} 个二进制文件不索引"
     },
@@ -221,6 +223,8 @@
       "token": "访问令牌",
       "tokenTip": "私有仓库需要，只需读取权限",
       "tokenKeep": "已保存，留空不修改",
+      "tokenMoved": "服务器地址已变，需重新填写令牌",
+      "tokenHttp": "http 地址不能使用令牌",
       "clearToken": "移除已保存的令牌",
       "name": "名称",
       "interval": "同步间隔",

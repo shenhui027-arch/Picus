@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -207,56 +206,22 @@ type SearchResult struct {
 // at every matching document; the chunk to show is picked for the page's documents only.
 func (m *Module) search(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (SearchResult, error) {
 	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
-	var hits []docHit
-	var err error
-	if len(q.phrases) == 1 {
-		hits, err = m.store.matchDocuments(ctx, q.all)
-	} else {
-		hits, err = m.store.matchKeywords(ctx, q.phrases, q.any)
-	}
+	page, err := m.store.rankDocuments(ctx, q, docType, repoID, limit, offset)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	var complete []docHit
-	for _, h := range hits {
-		if h.keywords == len(q.phrases) {
-			complete = append(complete, h)
-		}
+	result.Total = page.total
+	for docType, count := range page.facets {
+		result.Facets[docType] = count
 	}
-	if len(complete) > 0 {
-		hits = complete
-	} else if len(hits) > 0 {
+	if !page.complete && len(page.facets) > 0 {
 		result.Match = "any"
 	}
-
-	var filtered []docHit
-	for _, h := range hits {
-		result.Facets[h.docType]++
-		if docType != "" && h.docType != docType || repoID != 0 && (h.repoID == nil || *h.repoID != repoID) {
-			continue
-		}
-		filtered = append(filtered, h)
-	}
-	result.Total = len(filtered)
-	sort.Slice(filtered, func(i, j int) bool {
-		a, b := filtered[i], filtered[j]
-		if a.keywords != b.keywords {
-			return a.keywords > b.keywords
-		}
-		if a.score != b.score {
-			return a.score > b.score
-		}
-		if !a.updatedAt.Equal(b.updatedAt) {
-			return a.updatedAt.After(b.updatedAt)
-		}
-		return a.documentID > b.documentID
-	})
-	if offset >= len(filtered) {
+	if len(page.hits) == 0 {
 		return result, nil
 	}
-	page := filtered[offset:min(len(filtered), offset+limit)]
-	ids := make([]int64, len(page))
-	for i, h := range page {
+	ids := make([]int64, len(page.hits))
+	for i, h := range page.hits {
 		ids[i] = h.documentID
 	}
 	// With one keyword every matching chunk covers the same number of keywords; skip counting them.
@@ -268,7 +233,7 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, repo
 	if err != nil {
 		return SearchResult{}, err
 	}
-	for _, h := range page {
+	for _, h := range page.hits {
 		c, ok := chunks[h.documentID]
 		if !ok { // deleted between the two queries
 			continue

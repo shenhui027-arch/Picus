@@ -194,6 +194,7 @@
     "repo_extensions_required": "請至少填寫一種檔案類型",
     "repo_interval_invalid": "同步間隔無效",
     "repo_token_invalid": "訪問令牌格式無效",
+    "repo_token_needs_https": "令牌只能通過 https 傳送；http 地址只能接入不需要令牌的倉庫",
     "repo_not_found": "倉庫不存在或沒有訪問許可權",
     "repo_source_not_found": "這個倉庫來源已不存在",
     "repo_name_taken": "這個名稱已被另一個來源使用",

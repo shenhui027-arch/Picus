@@ -194,6 +194,7 @@
     "repo_extensions_required": "Enter at least one file type",
     "repo_interval_invalid": "Invalid sync interval",
     "repo_token_invalid": "Invalid access token format",
+    "repo_token_needs_https": "Tokens can only be sent over https; http addresses only work for repositories that need no token",
     "repo_not_found": "The repository does not exist or cannot be accessed",
     "repo_source_not_found": "This repository source no longer exists",
     "repo_name_taken": "Another source already uses this name",

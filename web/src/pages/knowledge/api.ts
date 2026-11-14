@@ -216,7 +216,7 @@ export interface Repo {
   last_attempt_at: string | null;
   error_code: string;
   error_detail: string;
-  stats: { files: number; chunks: number; skipped_large: number; skipped_long_lines: number; skipped_binary: number; limits_hit: ('files' | 'chunks')[] };
+  stats: { files: number; chunks: number; skipped_large: number; skipped_long_lines: number; skipped_conflict: number; skipped_binary: number; limits_hit: ('files' | 'chunks')[] };
   documents: number;
   created_by: string;
   created_at: string;
@@ -231,11 +231,25 @@ export interface RepoLimits {
   timeout_seconds: number;
 }
 
+/** What a non-admin gets of a source: enough to name it and show its status. */
+export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status'>;
+
+export interface RepoDefaults {
+  extensions: string[];
+  exclude_paths: string[];
+  interval_minutes: number;
+}
+
+/** Admins get full sources plus `defaults` and `limits`; everyone else gets summaries only. */
 export interface ReposResponse {
-  items: Repo[];
+  items: (Repo | RepoSummary)[];
   total: number;
-  defaults: { extensions: string[]; exclude_paths: string[]; interval_minutes: number };
-  limits: RepoLimits;
+  defaults?: RepoDefaults;
+  limits?: RepoLimits;
+}
+
+export function isFullRepo(repo: Repo | RepoSummary): repo is Repo {
+  return 'url' in repo;
 }
 
 export interface RepoInput {

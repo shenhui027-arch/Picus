@@ -31,7 +31,7 @@ import (
 
 // egress is what one check or sync may do on the network.
 type egress struct {
-	host       string
+	origin     string       // scheme://host:port the requests may go to
 	remaining  atomic.Int64 // bytes it may still receive
 	redirected atomic.Bool
 	tooLarge   atomic.Bool
@@ -43,7 +43,7 @@ type repoTransport struct{ next http.RoundTripper }
 
 func (t repoTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	e, _ := req.Context().Value(egressKey{}).(*egress)
-	if e == nil || req.URL.Host != e.host {
+	if e == nil || origin(req.URL) != e.origin {
 		return nil, errors.New("request outside the configured repository host refused")
 	}
 	resp, err := t.next.RoundTrip(req)
@@ -73,10 +73,33 @@ func (b *countedBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func init() {
-	c := githttp.NewClient(&http.Client{Transport: repoTransport{next: http.DefaultTransport}, CheckRedirect: httpapi.NoRedirect})
+func init() { installGitTransport(http.DefaultTransport) }
+
+// installGitTransport routes go-git's HTTP(S) through repoTransport over next. Tests pass the
+// transport of a TLS test server, which trusts its certificate.
+func installGitTransport(next http.RoundTripper) {
+	c := githttp.NewClient(&http.Client{Transport: repoTransport{next: next}, CheckRedirect: httpapi.NoRedirect})
 	gitclient.InstallProtocol("http", c)
 	gitclient.InstallProtocol("https", c)
+}
+
+// origin is scheme://host:port with the scheme's default port written out, so https://h and
+// https://h:443 compare equal (go-git drops a default port when it builds request URLs).
+func origin(u *url.URL) string {
+	scheme := strings.ToLower(u.Scheme)
+	port := u.Port()
+	if port == "" {
+		port = map[string]string{"http": "80", "https": "443"}[scheme]
+	}
+	return scheme + "://" + strings.ToLower(u.Hostname()) + ":" + port
+}
+
+// sameOrigin reports whether two repository addresses lead to the same server: a stored token
+// may only ever be sent to the origin it was saved for.
+func sameOrigin(a, b string) bool {
+	ua, errA := url.Parse(a)
+	ub, errB := url.Parse(b)
+	return errA == nil && errB == nil && origin(ua) == origin(ub)
 }
 
 // repoTarget is what to read: a validated URL and branch, and the token if there is one.
@@ -93,7 +116,7 @@ func (t repoTarget) auth() transport.AuthMethod {
 func (t repoTarget) egress(ctx context.Context) (context.Context, *egress) {
 	e := &egress{}
 	if u, err := url.Parse(t.url); err == nil {
-		e.host = u.Host
+		e.origin = origin(u)
 	}
 	e.remaining.Store(repoTransferMax)
 	return context.WithValue(ctx, egressKey{}, e), e

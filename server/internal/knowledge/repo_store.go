@@ -18,6 +18,7 @@ import (
 var (
 	errRepoNotFound  = errors.New("repository source not found")
 	errRepoNameTaken = errors.New("repository source name taken")
+	errRepoPathTaken = errors.New("repository document path belongs to another source")
 	errTooManyRepos  = errors.New("too many repository sources")
 )
 
@@ -211,9 +212,8 @@ func (s *store) claimRepo(ctx context.Context) (repoRow, bool, error) {
 	r, err := scanRepo(s.pool.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET sync_started_at = now(), sync_requested = false, last_attempt_at = now()
 		WHERE r.id = (SELECT id FROM knowledge_repos
-			WHERE sync_started_at IS NULL AND (sync_requested OR (interval_minutes > 0 AND
-				(last_attempt_at IS NULL OR last_attempt_at + make_interval(mins => interval_minutes) <= now())))
-			ORDER BY sync_requested DESC, last_attempt_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
+			WHERE sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now())
+			ORDER BY sync_requested DESC, next_sync_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+repoColumns))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return repoRow{}, false, nil
@@ -240,7 +240,8 @@ func (s *store) finishSync(ctx context.Context, id int64, commit string, stats R
 		}
 		_, err := s.pool.Exec(ctx, `
 			UPDATE knowledge_repos SET sync_started_at = NULL, status = $2, error_code = '', error_detail = '',
-				stats = $3, last_synced_at = now(), last_commit = CASE WHEN sync_requested THEN '' ELSE $4 END
+				stats = $3, last_synced_at = now(), last_commit = CASE WHEN sync_requested THEN '' ELSE $4 END,
+				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END
 			WHERE id = $1`, id, status, stats.json(), commit)
 		if err != nil {
 			return fmt.Errorf("finish repository sync: %w", err)
@@ -253,7 +254,11 @@ func (s *store) finishSync(ctx context.Context, id int64, commit string, stats R
 		code, detail = repoErr.code, repoErr.detail
 	}
 	_, err := s.pool.Exec(ctx, `
-		UPDATE knowledge_repos SET sync_started_at = NULL, status = 'failed', error_code = $2, error_detail = $3 WHERE id = $1`,
+		UPDATE knowledge_repos SET sync_started_at = NULL, status = 'failed', error_code = $2, error_detail = $3,
+			failures = failures + 1,
+			next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + greatest(make_interval(mins => interval_minutes),
+				least(make_interval(mins => interval_minutes) * power(2, least(failures, 10)), interval '24 hours')) END
+		WHERE id = $1`,
 		id, code, detail)
 	if err != nil {
 		return fmt.Errorf("finish failed repository sync: %w", err)
@@ -306,8 +311,12 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 			size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at,
 			imported_by = EXCLUDED.imported_by, repo_id = EXCLUDED.repo_id, repo_path = EXCLUDED.repo_path,
 			repo_commit = EXCLUDED.repo_commit, repo_blob = EXCLUDED.repo_blob
+		WHERE knowledge_documents.repo_id = EXCLUDED.repo_id
 		RETURNING id`, title, repo.Name, fmt.Sprintf(repoPathPrefix+"%d/%s", repo.ID, filePath), text, original,
 		len(original), hex.EncodeToString(sum[:]), repo.CreatedBy, repo.ID, filePath, commit, blob).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errRepoPathTaken
+	}
 	if err != nil {
 		return fmt.Errorf("save repository document: %w", err)
 	}

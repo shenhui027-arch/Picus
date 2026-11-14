@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, type Repo, type RepoLimits, type RepoStatus } from './api';
+import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
 
@@ -31,6 +31,7 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
     ...stats.limits_hit.map(limit => ({ text: t(`repos.skipped.limit_${limit}`, { count: limits[limit] }), strong: true })),
     stats.skipped_large > 0 && { text: t('repos.skipped.large', { count: stats.skipped_large, size: formatBytes(limits.file_bytes) }), strong: true },
     stats.skipped_long_lines > 0 && { text: t('repos.skipped.longLines', { count: stats.skipped_long_lines }), strong: true },
+    stats.skipped_conflict > 0 && { text: t('repos.skipped.conflict', { count: stats.skipped_conflict }), strong: true },
     stats.skipped_binary > 0 && { text: t('repos.skipped.binary', { count: stats.skipped_binary }), strong: false },
   ].filter(line => !!line);
   if (lines.length === 0) return null;
@@ -110,6 +111,26 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
   );
 }
 
+/** A non-admin sees only a source's name and status. */
+function SummaryRow({ repo }: { repo: RepoSummary }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <Tr>
+      <Td className="py-2.5 font-semibold">{repo.name}</Td>
+      <Td className="py-2.5">
+        <Swap token={repo.status}>
+          <StatusPill tone={statusTone[repo.status]}>
+            <span className="inline-flex items-center gap-1">
+              {repo.status === 'syncing' && <Spinner size={11} />}
+              {t(`repos.status.${repo.status}`)}
+            </span>
+          </StatusPill>
+        </Swap>
+      </Td>
+    </Tr>
+  );
+}
+
 /** The code repositories the knowledge base indexes: where they are, how fresh, and what was left out. */
 export function ReposPage() {
   const { t } = useTranslation('knowledge');
@@ -120,6 +141,9 @@ export function ReposPage() {
   const [editing, setEditing] = useState<Repo | 'new' | null>(null);
   const [deleting, setDeleting] = useState<Repo | null>(null);
   const data = repos.data;
+  const limits = data?.limits;
+  const defaults = data?.defaults;
+  const full = canManageRepos && !!limits && !!defaults;
   // The dialog keeps its text while it fades out after the row was cleared.
   const shownDeleting = useKept(deleting);
   const add = () => setEditing('new');
@@ -144,28 +168,32 @@ export function ReposPage() {
         ) : data.items.length === 0 ? (
           <EmptyState title={canManageRepos ? t('repos.empty') : t('repos.emptyNoAccess')} action={canManageRepos ? <Button variant="primary" onClick={add}>{t('repos.add')}</Button> : undefined} />
         ) : (
-          <Table className="min-w-[900px]">
+          <Table className={full ? 'min-w-[900px]' : undefined}>
             <THead>
               <Tr>
                 <Th className="text-left">{t('repos.columns.name')}</Th>
-                <Th>{t('repos.columns.address')}</Th>
+                {full && <Th>{t('repos.columns.address')}</Th>}
                 <Th>{t('repos.columns.status')}</Th>
-                <Th>{t('repos.columns.lastSynced')}</Th>
-                <Th>{t('repos.columns.indexed')}</Th>
-                <Th>{t('repos.columns.commit')}</Th>
-                {canManageRepos && <Th>{t('list.columns.actions')}</Th>}
+                {full && <Th>{t('repos.columns.lastSynced')}</Th>}
+                {full && <Th>{t('repos.columns.indexed')}</Th>}
+                {full && <Th>{t('repos.columns.commit')}</Th>}
+                {full && <Th>{t('list.columns.actions')}</Th>}
               </Tr>
             </THead>
             <TBody>
-              {data.items.map(repo => (
-                <RepoRow key={repo.id} repo={repo} limits={data.limits} timezone={timezone} canManage={canManageRepos} onEdit={() => setEditing(repo)} onDelete={() => setDeleting(repo)} />
-              ))}
+              {data.items.map(repo =>
+                full && limits && isFullRepo(repo) ? (
+                  <RepoRow key={repo.id} repo={repo} limits={limits} timezone={timezone} canManage onEdit={() => setEditing(repo)} onDelete={() => setDeleting(repo)} />
+                ) : (
+                  <SummaryRow key={repo.id} repo={repo} />
+                ),
+              )}
             </TBody>
           </Table>
         )}
       </Panel>
 
-      {editing && data && <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={data.defaults} onClose={() => setEditing(null)} />}
+      {editing && defaults && <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={defaults} onClose={() => setEditing(null)} />}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={open => !open && !remove.isPending && setDeleting(null)}

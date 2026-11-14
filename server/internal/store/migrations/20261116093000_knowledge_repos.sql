@@ -13,6 +13,8 @@ CREATE TABLE knowledge_repos (
     status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'ok', 'partial', 'failed')), -- outcome of the last sync
     sync_requested   BOOLEAN NOT NULL DEFAULT true,
     sync_started_at  TIMESTAMPTZ,                   -- set while a sync runs
+    failures         INTEGER NOT NULL DEFAULT 0,   -- consecutive failed syncs
+    next_sync_at     TIMESTAMPTZ,                   -- next scheduled sync; NULL means unscheduled
     last_attempt_at  TIMESTAMPTZ,
     last_synced_at   TIMESTAMPTZ,                   -- the last sync that ended ok or partial
     last_commit      TEXT NOT NULL DEFAULT '',      -- the commit the index reflects; emptied when the rules change

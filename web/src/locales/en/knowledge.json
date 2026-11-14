@@ -194,6 +194,8 @@
       "large_other": "{{count, number}} files over {{size}} skipped",
       "longLines_one": "{{count, number}} file with overlong lines skipped",
       "longLines_other": "{{count, number}} files with overlong lines skipped",
+      "conflict_one": "{{count, number}} file whose path conflicts with an existing document skipped",
+      "conflict_other": "{{count, number}} files whose paths conflict with existing documents skipped",
       "binary_one": "{{count, number}} binary file not indexed",
       "binary_other": "{{count, number}} binary files not indexed"
     },
@@ -221,6 +223,8 @@
       "token": "Access token",
       "tokenTip": "Needed for private repositories; read access is enough",
       "tokenKeep": "Saved; leave empty to keep it",
+      "tokenMoved": "Server changed; enter the token again",
+      "tokenHttp": "Tokens need an https address",
       "clearToken": "Remove the saved token",
       "name": "Name",
       "interval": "Sync interval",

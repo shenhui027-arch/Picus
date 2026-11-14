@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -30,11 +31,16 @@ type gitServer struct {
 	repo  *git.Repository
 	files billy.Filesystem
 	token string
+	// sawToken is set once a request carried credentials.
+	sawToken atomic.Bool
 }
 
 func (g *gitServer) Load(*transport.Endpoint) (storer.Storer, error) { return g.repo.Storer, nil }
 
 func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "" {
+		g.sawToken.Store(true)
+	}
 	if _, password, _ := r.BasicAuth(); password != g.token {
 		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -115,6 +121,36 @@ func (g *gitServer) commit(files map[string]*string) string {
 
 func str(s string) *string { return &s }
 
+// newGitServer serves an empty repository over HTTPS (tokens are only sent over HTTPS), with go-git
+// trusting the test certificate until the test ends.
+func newGitServer(t *testing.T, token string) (*gitServer, *httptest.Server) {
+	t.Helper()
+	files := memfs.New()
+	repo, err := git.Init(memory.NewStorage(), files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &gitServer{t: t, repo: repo, files: files, token: token}
+	web := httptest.NewTLSServer(server)
+	installGitTransport(web.Client().Transport)
+	t.Cleanup(func() { web.Close(); installGitTransport(http.DefaultTransport) })
+	return server, web
+}
+
+// startRepoSync starts the sync loop on an empty set of sources.
+func (e *testEnv) startRepoSync() {
+	e.t.Helper()
+	if _, err := e.pool.Exec(context.Background(), `TRUNCATE knowledge_repos RESTART IDENTITY CASCADE`); err != nil {
+		e.t.Fatal(err)
+	}
+	box, err := secrets.New(strings.Repeat("k", 32))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.module.StartRepoSync(context.Background(), box)
+	e.t.Cleanup(func() { e.module.Stop(context.Background()) })
+}
+
 type repoList struct {
 	Items []Repo `json:"items"`
 }
@@ -124,7 +160,7 @@ func (e *testEnv) waitSynced() Repo {
 	e.t.Helper()
 	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
 		var list repoList
-		decode(e.t, e.do("viewer", http.MethodGet, "/api/v1/knowledge/repos", nil, ""), &list)
+		decode(e.t, e.do("admin", http.MethodGet, "/api/v1/knowledge/repos", nil, ""), &list)
 		if len(list.Items) == 1 && list.Items[0].Status != "syncing" {
 			return list.Items[0]
 		}
@@ -137,25 +173,14 @@ func (e *testEnv) waitSynced() Repo {
 func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
-	if _, err := env.pool.Exec(ctx, `TRUNCATE knowledge_repos RESTART IDENTITY CASCADE`); err != nil {
-		t.Fatal(err)
-	}
-	box, err := secrets.New(strings.Repeat("k", 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.module.StartRepoSync(ctx, box)
-	t.Cleanup(func() { env.module.Stop(context.Background()) })
-
+	env.startRepoSync()
 	const token = "test-token-0123456789"
-	files := memfs.New()
-	repo, err := git.Init(memory.NewStorage(), files)
-	if err != nil {
+	server, web := newGitServer(t, token)
+	// A document imported before repository sources existed, at the path the first source's file will want.
+	if _, err := env.pool.Exec(ctx, `INSERT INTO knowledge_documents (title, doc_type, format, path, body, original, size_bytes, sha256, updated_at, imported_by)
+		VALUES ('手工文档', 'sop', 'text', 'repos/1/config/conflict.yaml', 'handwritten', 'handwritten', 11, '', now(), 'admin')`); err != nil {
 		t.Fatal(err)
 	}
-	server := &gitServer{t: t, repo: repo, files: files, token: token}
-	web := httptest.NewServer(server)
-	t.Cleanup(web.Close)
 	pool := "package pool\n\n// ErrPoolExhausted is returned when no connection is free.\nvar ErrPoolExhausted = errors.New(\"exhausted\")\n"
 	server.commit(map[string]*string{
 		"internal/pool/pool.go":     str(pool),
@@ -164,6 +189,7 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 		"node_modules/dep/index.js": str("const ErrPoolExhausted = 1\n"),
 		"assets/logo.conf":          str("\x00\x01\x02 ErrPoolExhausted"),
 		"notes/ignored.unknownext":  str("ErrPoolExhausted"),
+		"config/conflict.yaml":      str("conflictmarker: true\n"),
 	})
 
 	request := func(tok string) string {
@@ -186,8 +212,13 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 
 	synced := env.waitSynced()
-	if synced.Status != "ok" || synced.Stats.Files != 3 || synced.Stats.SkippedBinary != 1 || synced.LastSyncedAt == nil {
+	if synced.Status != "partial" || synced.Stats.Files != 3 || synced.Stats.SkippedBinary != 1 || synced.Stats.SkippedConflict != 1 || synced.LastSyncedAt == nil {
 		t.Fatalf("first sync: %+v", synced)
+	}
+	var body string
+	var owner *int64
+	if err := env.pool.QueryRow(ctx, `SELECT body, repo_id FROM knowledge_documents WHERE path = 'repos/1/config/conflict.yaml'`).Scan(&body, &owner); err != nil || body != "handwritten" || owner != nil {
+		t.Fatalf("the imported document was taken over: %q %v %v", body, owner, err)
 	}
 	result, _ := env.search(q("ErrPoolExhausted") + "&type=code&repo=1")
 	if result.Total != 1 {
@@ -208,7 +239,7 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
 	}
-	if synced = env.waitSynced(); synced.Status != "ok" || synced.LastCommit != tip || synced.Stats.Files != 2 || synced.Documents != 2 {
+	if synced = env.waitSynced(); synced.Status != "partial" || synced.LastCommit != tip || synced.Stats.Files != 2 || synced.Documents != 2 {
 		t.Fatalf("second sync: %+v", synced)
 	}
 	if result, _ := env.search(q("slowquerylog")); result.Total != 1 || result.Items[0].Document.RepoCommit != tip {
@@ -229,7 +260,39 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 	var documents, audits int
 	_ = env.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM knowledge_documents), (SELECT count(*) FROM audit_log WHERE action = 'knowledge.repo.delete')`).Scan(&documents, &audits)
-	if documents != 0 || audits != 1 {
+	if documents != 1 || audits != 1 {
 		t.Fatalf("after delete: %d documents, %d audit rows", documents, audits)
+	}
+}
+
+// A stored token goes only to the server it was saved for, and never over plain http.
+func TestStoredTokenStaysWithItsServer(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	const token = "test-token-0123456789"
+	home, homeWeb := newGitServer(t, token)
+	home.commit(map[string]*string{"README.md": str("home\n")})
+	other, otherWeb := newGitServer(t, "")
+	other.commit(map[string]*string{"README.md": str("other\n")})
+	send := func(method, target string, body map[string]any) *httptest.ResponseRecorder {
+		data, _ := json.Marshal(body)
+		return env.do("admin", method, target, strings.NewReader(string(data)), "application/json")
+	}
+
+	if rec := send(http.MethodPost, "/api/v1/knowledge/repos/check", map[string]any{"url": "http://example.invalid/r.git", "branch": "master", "token": token}); !strings.Contains(rec.Body.String(), "knowledge.repo_token_needs_https") {
+		t.Fatalf("token over http: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(http.MethodPost, "/api/v1/knowledge/repos", map[string]any{"name": "home", "url": homeWeb.URL + "/r.git", "branch": "master", "token": token}); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	if rec := send(http.MethodPost, "/api/v1/knowledge/repos/check", map[string]any{"id": 1, "url": otherWeb.URL + "/r.git", "branch": "master"}); rec.Code != http.StatusOK || other.sawToken.Load() {
+		t.Fatalf("check sent the stored token elsewhere: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := send(http.MethodPut, "/api/v1/knowledge/repos/1", map[string]any{"name": "home", "url": otherWeb.URL + "/r.git", "branch": "master"}); rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), `"has_token":true`) {
+		t.Fatalf("moving the source kept the token: %d %s", rec.Code, rec.Body.String())
+	}
+	if synced := env.waitSynced(); synced.Status != "ok" || other.sawToken.Load() {
+		t.Fatalf("after the move: %+v, token sent: %v", synced, other.sawToken.Load())
 	}
 }

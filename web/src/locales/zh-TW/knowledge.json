@@ -194,6 +194,8 @@
       "large_other": "{{count, number}} 個檔案超過 {{size}}，已跳過",
       "longLines_one": "{{count, number}} 個檔案含過長的行，已跳過",
       "longLines_other": "{{count, number}} 個檔案含過長的行，已跳過",
+      "conflict_one": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
+      "conflict_other": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
       "binary_one": "{{count, number}} 個二進位制檔案不索引",
       "binary_other": "{{count, number}} 個二進位制檔案不索引"
     },
@@ -221,6 +223,8 @@
       "token": "訪問令牌",
       "tokenTip": "私有倉庫需要，只需讀取許可權",
       "tokenKeep": "已儲存，留空不修改",
+      "tokenMoved": "伺服器地址已變，需重新填寫令牌",
+      "tokenHttp": "http 地址不能使用令牌",
       "clearToken": "移除已儲存的令牌",
       "name": "名稱",
       "interval": "同步間隔",

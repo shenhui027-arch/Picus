@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +14,13 @@ import (
 // StartRepoSync starts the repository sync loop with the credential box.
 func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	m.box = box
+	// A sync cut short by a crash leaves its fetch directory behind.
+	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "picus-repo-*"))
+	for _, dir := range dirs {
+		if err := os.RemoveAll(dir); err != nil {
+			m.log.Warn("remove leftover repository directory", "path", dir, "error", err)
+		}
+	}
 	if err := m.store.resetSyncing(ctx); err != nil {
 		m.log.Error("reset repository syncs", "error", err)
 	}
@@ -169,6 +177,10 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			return limitHit
 		}
 		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, chunks); err != nil {
+			if errors.Is(err, errRepoPathTaken) {
+				stats.SkippedConflict++
+				return nil
+			}
 			return err
 		}
 		kept[filePath] = true

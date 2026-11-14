@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/bits"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -244,69 +243,68 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	return nil
 }
 
-// docHit is one document matching a search, with what ranking, counting and facets need.
+// docHit is one ranked document and the score the search result shows.
 type docHit struct {
 	documentID int64
-	docType    string
-	repoID     *int64
-	updatedAt  time.Time
 	score      float32 // the best rank among the document's matching chunks
-	keywords   int     // distinct keywords found anywhere in the document
 }
 
-// matchDocuments is the first phase of a one-keyword search: every document with a chunk
-// matching the tsquery, scored by its best chunk's rank. It reads each matching chunk's tsvector
-// for one ts_rank only, since a wide query matches thousands of chunks and only a page is shown.
-// The weights rank the look-ahead into the next chunk (C, see chunkVector) below the body.
-func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.repo_id, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, $1::tsquery, 1)), 1
-		  FROM knowledge_chunks c
-		  JOIN knowledge_documents d ON d.id = c.document_id
-		 WHERE c.tsv @@ $1::tsquery
-		 GROUP BY c.document_id, d.doc_type, d.repo_id, d.updated_at`, tsquery)
+// rankedPage is one page of documents matching a search within repoID (0 = every document), as
+// SQL ranked them; facets count the documents per type within the repository scope, whatever the
+// type filter.
+type rankedPage struct {
+	hits     []docHit // this page, in order
+	total    int      // documents passing the type filter
+	facets   map[string]int
+	complete bool // some document holds every keyword; otherwise the hits hold only some
+}
+
+func (s *store) rankDocuments(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (rankedPage, error) {
+	keywords := `1`
+	if len(q.phrases) > 1 {
+		keywords = `bit_count(bit_or((SELECT sum(1 << (p.n - 1)::int)::int
+			FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))::bit(32))`
+	}
+
+	var page rankedPage
+	var ids []int64
+	var scores []float32
+	err := s.pool.QueryRow(ctx, `
+		WITH matched AS (
+			SELECT c.document_id, d.doc_type, d.updated_at,
+			       max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)) AS score,
+			       `+keywords+` AS keywords
+			  FROM knowledge_chunks c
+			  JOIN knowledge_documents d ON d.id = c.document_id
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS phrases, $2::tsquery AS any_q) q
+			 WHERE c.tsv @@ q.any_q AND ($3::bigint = 0 OR d.repo_id = $3)
+			 GROUP BY c.document_id, d.doc_type, d.updated_at
+		), coverage AS (
+			SELECT EXISTS (SELECT 1 FROM matched WHERE keywords = $4::int) AS complete
+		), kept AS (
+			SELECT * FROM matched WHERE keywords = $4 OR NOT (SELECT complete FROM coverage)
+		), filtered AS (
+			SELECT * FROM kept WHERE $5::text = '' OR doc_type = $5
+		), page AS (
+			SELECT * FROM filtered
+			 ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC
+			 LIMIT $6 OFFSET $7
+		)
+		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
+		       coalesce(array_agg(score ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
+		       (SELECT count(*) FROM filtered),
+		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
+		       (SELECT complete FROM coverage)
+		  FROM page`, q.phrases, q.any, repoID, len(q.phrases), docType, limit, offset,
+	).Scan(&ids, &scores, &page.total, &page.facets, &page.complete)
 	if err != nil {
-		return nil, fmt.Errorf("search chunks: %w", err)
+		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
 	}
-	return collectHits(rows)
-}
-
-// matchKeywords is the first phase of a search with several keywords. A document holds a keyword
-// when any of its chunks matches it (chunks carry the title, so the title counts), wherever the
-// other keywords are. It is scored by its best chunk's rank on the OR query, which adds up the
-// keywords a chunk holds, so a document with the keywords together ranks above one with them apart.
-// One pass over the chunks matching any keyword marks which keywords each holds, as bits.
-func (s *store) matchKeywords(ctx context.Context, phrases []string, anyQuery string) ([]docHit, error) {
-	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.repo_id, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)),
-		       bit_or((SELECT sum(1 << (p.n - 1)::int)::int
-		                 FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))
-		  FROM knowledge_chunks c
-		  JOIN knowledge_documents d ON d.id = c.document_id
-		 CROSS JOIN (SELECT $1::text[]::tsquery[] AS phrases, $2::tsquery AS any_q) q
-		 WHERE c.tsv @@ q.any_q
-		 GROUP BY c.document_id, d.doc_type, d.repo_id, d.updated_at`, phrases, anyQuery)
-	if err != nil {
-		return nil, fmt.Errorf("search keywords: %w", err)
+	page.hits = make([]docHit, len(ids))
+	for i, id := range ids {
+		page.hits[i] = docHit{documentID: id, score: scores[i]}
 	}
-	hits, err := collectHits(rows)
-	for i := range hits {
-		hits[i].keywords = bits.OnesCount(uint(hits[i].keywords))
-	}
-	return hits, err
-}
-
-func collectHits(rows pgx.Rows) ([]docHit, error) {
-	defer rows.Close()
-	var hits []docHit
-	for rows.Next() {
-		var h docHit
-		if err := rows.Scan(&h.documentID, &h.docType, &h.repoID, &h.updatedAt, &h.score, &h.keywords); err != nil {
-			return nil, fmt.Errorf("scan hit: %w", err)
-		}
-		hits = append(hits, h)
-	}
-	return hits, rows.Err()
+	return page, nil
 }
 
 // hitChunk is the chunk a search result shows for its document.

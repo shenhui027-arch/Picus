@@ -138,10 +138,24 @@ func (m *Module) presentRepo(repo Repo) Repo {
 	return repo
 }
 
-func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, _ auth.User) {
+type RepoSummary struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+}
+
+func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.User) {
 	rows, err := m.store.listRepos(r.Context())
 	if err != nil {
 		m.writeRepoError(w, r, err)
+		return
+	}
+	if !user.Can("admin") {
+		items := make([]RepoSummary, len(rows))
+		for i, row := range rows {
+			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status}
+		}
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 		return
 	}
 	items := make([]Repo, len(rows))
@@ -174,14 +188,14 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	req.Token = strings.TrimSpace(req.Token)
 	var row repoRow
-	if req.Token == "" && req.ID != 0 {
+	if req.ID != 0 {
 		var err error
 		if row, err = m.store.repo(r.Context(), req.ID); err != nil {
 			m.writeRepoError(w, r, err)
 			return
 		}
 	}
-	token, err := m.repoToken(row, req.Token, false)
+	token, _, err := m.repoToken(row, req.URL, req.Token, false)
 	if err != nil {
 		m.writeRepoError(w, r, err)
 		return
@@ -205,18 +219,35 @@ func checkRepoTarget(ctx context.Context, target repoTarget) (string, error) {
 	return probeRepo(ctx, target)
 }
 
-func (m *Module) repoToken(row repoRow, token string, clear bool) (string, error) {
-	if m.box == nil && (token != "" || !clear && len(row.tokenSealed) != 0) {
-		return "", userErrorCode("knowledge.secrets_unavailable", "令牌封存服务不可用，请稍后重试")
+// repoToken decides the token a check or save sends to url, and whether the stored one is dropped.
+// A stored token is used only for the origin (scheme, host, port) it was saved for; a save that
+// points the source at another origin without a new token drops it.
+// A token is never sent over plain http.
+func (m *Module) repoToken(row repoRow, rawURL, token string, clear bool) (send string, clearStored bool, err error) {
+	switch {
+	case clear:
+		return "", true, nil
+	case token != "":
+		send = token
+	case len(row.tokenSealed) != 0 && sameOrigin(row.URL, rawURL):
+		if m.box == nil {
+			return "", false, userErrorCode("knowledge.secrets_unavailable", "令牌封存服务不可用，请稍后重试")
+		}
+		data, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
+		if err != nil {
+			return "", false, err
+		}
+		send = string(data)
+	case len(row.tokenSealed) != 0:
+		return "", true, nil
 	}
-	if clear || token == "" && len(row.tokenSealed) == 0 {
-		return "", nil
+	if send != "" {
+		u, _ := url.Parse(rawURL)
+		if u.Scheme == "http" {
+			return "", false, userErrorCode("knowledge.repo_token_needs_https", "令牌只能通过 https 发送；http 地址只能接入不需要令牌的仓库")
+		}
 	}
-	if token != "" {
-		return token, nil
-	}
-	data, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
-	return string(data), err
+	return send, false, nil
 }
 
 func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoRow) (repoInput, []byte, bool) {
@@ -229,11 +260,12 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
 	}
-	token, err := m.repoToken(row, in.token, in.clearToken)
+	token, clearStored, err := m.repoToken(row, in.url, in.token, in.clearToken)
 	if err != nil {
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
 	}
+	in.clearToken = clearStored
 	if _, err = checkRepoTarget(r.Context(), repoTarget{url: in.url, branch: in.branch, token: token}); err != nil {
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false

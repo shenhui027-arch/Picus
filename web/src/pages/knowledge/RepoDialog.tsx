@@ -4,7 +4,7 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '../../ui';
-import { shortCommit, useCheckRepo, useSaveRepo, type Repo, type ReposResponse } from './api';
+import { shortCommit, useCheckRepo, useSaveRepo, type Repo, type RepoDefaults } from './api';
 import { RepoReason } from './common';
 
 const intervals = [0, 15, 60, 360, 1440];
@@ -29,6 +29,21 @@ function nameFromUrl(url: string): string {
   return last.replace(/\.git$/i, '');
 }
 
+/** Protocol, host and port (the default port is left out); null when the address cannot be parsed. */
+function originOf(url: string): string | null {
+  try {
+    return new URL(url.trim()).origin;
+  } catch {
+    return null;
+  }
+}
+
+/** The stored token is only ever used for the server it was saved for. */
+function sameServer(a: string, b: string): boolean {
+  const first = originOf(a);
+  return first !== null && first === originOf(b);
+}
+
 type FieldName = 'name' | 'url' | 'branch' | 'token' | 'scope' | 'interval';
 
 /** The field a save error belongs to; anything else (a failed connection) is shown under the form. */
@@ -38,6 +53,7 @@ const errorField: Record<string, FieldName> = {
   'knowledge.repo_url_invalid': 'url',
   'knowledge.repo_branch_invalid': 'branch',
   'knowledge.repo_token_invalid': 'token',
+  'knowledge.repo_token_needs_https': 'token',
   'knowledge.repo_rules_invalid': 'scope',
   'knowledge.repo_extensions_required': 'scope',
   'knowledge.repo_interval_invalid': 'interval',
@@ -47,7 +63,7 @@ const errorField: Record<string, FieldName> = {
  * Adds a repository source, or edits one. The stored token is never shown: an empty token keeps
  * it, unless "remove" is ticked. "Test connection" reaches the repository with what is filled in.
  */
-export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults: ReposResponse['defaults']; onClose: () => void }) {
+export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults: RepoDefaults; onClose: () => void }) {
   const { t } = useTranslation('knowledge');
   const check = useCheckRepo();
   const save = useSaveRepo(repo?.id ?? null);
@@ -69,7 +85,8 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   const formDetail = typeof saveError?.details?.detail === 'string' ? saveError.details.detail : '';
   const showScope = scopeOpen || field === 'scope';
   const derivedName = nameFromUrl(url);
-  const keepsToken = !!repo?.has_token;
+  const insecure = url.trim().toLowerCase().startsWith('http://');
+  const keepsToken = !!repo?.has_token && sameServer(url, repo.url);
   const includeCount = parseList(include).length;
   const options = intervals.includes(interval) ? intervals : [...intervals, interval].sort((a, b) => a - b);
 
@@ -82,8 +99,8 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   }
 
   function test() {
-    const usesStored = !!repo && token === '' && !clearToken;
-    check.mutate({ url: url.trim(), branch: branch.trim(), ...(token ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) });
+    const usesStored = !!repo && keepsToken && !insecure && token === '' && !clearToken;
+    check.mutate({ url: url.trim(), branch: branch.trim(), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) });
   }
 
   function submit(event: FormEvent) {
@@ -93,8 +110,8 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
         name: name.trim() || derivedName,
         url: url.trim(),
         branch: branch.trim(),
-        ...(token && !clearToken ? { token } : {}),
-        ...(repo && clearToken ? { clear_token: true } : {}),
+        ...(token && !clearToken && !insecure ? { token } : {}),
+        ...(repo && clearToken && !insecure ? { clear_token: true } : {}),
         include_paths: parseList(include),
         exclude_paths: parseList(exclude),
         extensions: parseList(extensions),
@@ -134,14 +151,14 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
             <Field label={<span className="inline-flex items-center gap-1">{t('repos.form.token')}<InfoTip>{t('repos.form.tokenTip')}</InfoTip></span>} error={fieldError('token')}>
               {control => (
                 <Input
-                  {...control} type="password" autoComplete="new-password" value={token} disabled={clearToken}
-                  onChange={event => connection(setToken)(event.target.value)} placeholder={keepsToken ? t('repos.form.tokenKeep') : ''}
+                  {...control} type="password" autoComplete="new-password" value={insecure ? '' : token} disabled={clearToken || insecure}
+                  onChange={event => connection(setToken)(event.target.value)} placeholder={insecure ? t('repos.form.tokenHttp') : keepsToken ? t('repos.form.tokenKeep') : repo?.has_token ? t('repos.form.tokenMoved') : ''}
                 />
               )}
             </Field>
             {keepsToken && (
-              <label className="inline-flex items-center gap-2 text-[13px]">
-                <input type="checkbox" checked={clearToken} onChange={event => connection(setClearToken)(event.target.checked)} className="accent-accent" />
+              <label className={`inline-flex items-center gap-2 text-[13px] ${insecure ? 'text-dim' : ''}`}>
+                <input type="checkbox" checked={clearToken && !insecure} disabled={insecure} onChange={event => connection(setClearToken)(event.target.checked)} className="accent-accent" />
                 {t('repos.form.clearToken')}
               </label>
             )}
