@@ -12,7 +12,7 @@
     "all": "全部",
     "semantic": {
       "label": "同時按語義找相近內容",
-      "unavailable": "未配置向量模型，只做關鍵詞檢索",
+      "unavailable": "關鍵詞檢索（基礎模式）",
       "on": "語義 {{percent}}",
       "onPlain": "語義",
       "keywordOnly": "僅關鍵詞",
@@ -278,7 +278,7 @@
   },
   "semantic": {
     "reason": {
-      "not_configured": "沒有配置向量模型",
+      "not_configured": "關鍵詞檢索（基礎模式），未配置向量模型",
       "extension_missing": "資料庫缺少向量擴充套件",
       "extension_create_failed": "資料庫的向量擴充套件建立失敗",
       "not_confirmed": "向量模型的傳送地址還沒有確認",
@@ -303,8 +303,8 @@
       "partial": "部分覆蓋 {{percent}}",
       "ready": "就緒"
     },
-    "off": "沒有配置向量模型，只用關鍵詞檢索",
-    "toSettings": "去模型設定",
+    "off": "關鍵詞檢索（基礎模式）。有 GPU 的環境可以配置向量模型，加上按意思檢索",
+    "toSettings": "配置向量模型",
     "copy": "複製",
     "copied": "已複製",
     "copyFailed": "複製失敗",

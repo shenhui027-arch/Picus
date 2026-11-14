@@ -12,7 +12,7 @@
     "all": "All",
     "semantic": {
       "label": "Also find similar content by meaning",
-      "unavailable": "No embedding model is configured, so only keyword search is used",
+      "unavailable": "Keyword search (base mode)",
       "on": "Semantic {{percent}}",
       "onPlain": "Semantic",
       "keywordOnly": "Keywords only",
@@ -278,7 +278,7 @@
   },
   "semantic": {
     "reason": {
-      "not_configured": "No vector model is set",
+      "not_configured": "Keyword search (base mode); no vector model is set",
       "extension_missing": "The database has no vector extension",
       "extension_create_failed": "The vector extension could not be created",
       "not_confirmed": "The vector model address has not been confirmed",
@@ -303,8 +303,8 @@
       "partial": "Partial {{percent}}",
       "ready": "Ready"
     },
-    "off": "No vector model is set; search uses keywords only",
-    "toSettings": "Model settings",
+    "off": "Keyword search (base mode). Where a GPU is available, a vector model adds search by meaning",
+    "toSettings": "Set up a vector model",
     "copy": "Copy",
     "copied": "Copied",
     "copyFailed": "Could not copy",

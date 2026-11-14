@@ -12,7 +12,7 @@
     "all": "全部",
     "semantic": {
       "label": "同时按语义找相近内容",
-      "unavailable": "未配置向量模型，只做关键词检索",
+      "unavailable": "关键词检索（基础模式）",
       "on": "语义 {{percent}}",
       "onPlain": "语义",
       "keywordOnly": "仅关键词",
@@ -278,7 +278,7 @@
   },
   "semantic": {
     "reason": {
-      "not_configured": "没有配置向量模型",
+      "not_configured": "关键词检索（基础模式），未配置向量模型",
       "extension_missing": "数据库缺少向量扩展",
       "extension_create_failed": "数据库的向量扩展创建失败",
       "not_confirmed": "向量模型的发送地址还没有确认",
@@ -303,8 +303,8 @@
       "partial": "部分覆盖 {{percent}}",
       "ready": "就绪"
     },
-    "off": "没有配置向量模型，只用关键词检索",
-    "toSettings": "去模型设置",
+    "off": "关键词检索（基础模式）。有 GPU 的环境可以配置向量模型，加上按意思检索",
+    "toSettings": "配置向量模型",
     "copy": "复制",
     "copied": "已复制",
     "copyFailed": "复制失败",
