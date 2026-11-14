@@ -36,6 +36,7 @@ func (c indexCounts) canSwitch() bool {
 
 type indexSpace struct {
 	embeddingSpace
+	BatchHost     string      `json:"batch_host"`
 	RollbackUntil *time.Time  `json:"rollback_until"`
 	Counts        indexCounts `json:"counts"`
 	Coverage      float64     `json:"coverage"`
@@ -200,19 +201,29 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if m.models == nil {
 		return status, nil
 	}
-	_, err = m.models.Embedding(ctx)
+	cfg, err := m.models.Embedding(ctx)
+	if err == nil && cfg.BatchEmbedder != nil {
+		for i := range status.Spaces {
+			sp := &status.Spaces[i]
+			if (sp.State == "active" || sp.State == "building") && sameSnapshot(sp.embeddingSpace, cfg) {
+				sp.BatchHost = cfg.BatchHost
+			}
+		}
+	}
 	switch {
 	case errors.Is(err, llm.ErrNoModel):
 		return status, nil
-	case err != nil && !errors.Is(err, llm.ErrEmbeddingNotConfirmed) && !errors.Is(err, llm.ErrKeyLost):
+	case err != nil && !errors.Is(err, llm.ErrHostNotConfirmed) && !errors.Is(err, llm.ErrKeyLost):
 		return status, err
 	case !status.Extension.Available:
 		status.State, status.Reason = "unavailable", status.Extension.Reason
-	case errors.Is(err, llm.ErrEmbeddingNotConfirmed):
+	case errors.Is(err, llm.ErrHostNotConfirmed):
 		status.State, status.Reason = "unavailable", "not_confirmed"
 	case errors.Is(err, llm.ErrKeyLost):
 		status.State, status.Reason = "unavailable", "key_lost"
 	case active == nil && mismatched:
+		status.State, status.Reason = "unavailable", "model_changed"
+	case active != nil && !sameSnapshot(active.embeddingSpace, cfg):
 		status.State, status.Reason = "unavailable", "model_changed"
 	case active != nil && active.PausedUntil != nil && active.PausedUntil.After(m.now()) && active.UnreachableSince != nil:
 		status.State, status.Reason = "unavailable", "model_unreachable"
@@ -284,7 +295,7 @@ func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.U
 			httpapi.WriteErrorCode(w, http.StatusConflict, problem.code, problem.message)
 		case errors.Is(err, llm.ErrNoModel):
 			httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.index_not_configured", "请先配置并启用向量模型")
-		case errors.Is(err, llm.ErrEmbeddingNotConfirmed):
+		case errors.Is(err, llm.ErrHostNotConfirmed):
 			httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.index_not_confirmed", "向量服务地址已变化，请重新确认发送目标")
 		case errors.Is(err, llm.ErrKeyLost):
 			httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.index_key_lost", "向量服务密钥无法读取，请重新保存密钥")

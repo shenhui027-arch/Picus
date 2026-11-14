@@ -177,6 +177,16 @@ func (s *store) deleteRepo(ctx context.Context, id int64, actor string) error {
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents WHERE repo_id = $1`, id).Scan(&documents); err != nil {
 		return fmt.Errorf("count repository documents: %w", err)
 	}
+	rows, err := tx.Query(ctx, `SELECT c.embed_key FROM knowledge_chunks c
+		JOIN knowledge_documents d ON d.id = c.document_id
+		WHERE d.repo_id = $1 AND c.embed_key IS NOT NULL`, id)
+	if err != nil {
+		return fmt.Errorf("load repository embedding keys: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return fmt.Errorf("scan repository embedding keys: %w", err)
+	}
 	var name string
 	err = tx.QueryRow(ctx, `DELETE FROM knowledge_repos WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -184,6 +194,9 @@ func (s *store) deleteRepo(ctx context.Context, id int64, actor string) error {
 	}
 	if err != nil {
 		return fmt.Errorf("delete repository source: %w", err)
+	}
+	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
+		return err
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.delete", fmt.Sprintf("%s documents=%d", name, documents)); err != nil {
 		return fmt.Errorf("audit repository delete: %w", err)
@@ -331,8 +344,13 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	if err != nil {
 		return fmt.Errorf("save repository document: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1`, id); err != nil {
+	rows, err := tx.Query(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1 RETURNING embed_key`, id)
+	if err != nil {
 		return fmt.Errorf("delete repository chunks: %w", err)
+	}
+	oldKeys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return fmt.Errorf("read old repository embedding keys: %w", err)
 	}
 	n := len(chunks)
 	ordinals, sections := make([]int32, n), make([]int32, n)
@@ -356,6 +374,9 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	if err != nil {
 		return fmt.Errorf("insert repository chunks: %w", err)
 	}
+	if err := deleteUnreferenced(ctx, tx, oldKeys); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit repository file save: %w", err)
 	}
@@ -365,11 +386,32 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 // finishFiles removes the documents of files no longer indexed and moves the rest to commit: a file
 // whose content did not change is the same file at the new commit.
 func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string) error {
-	if _, err := s.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE repo_id = $1 AND id = ANY($2)`, repoID, removed); err != nil {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin repository files finish: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT c.embed_key FROM knowledge_chunks c
+		JOIN knowledge_documents d ON d.id = c.document_id
+		WHERE d.repo_id = $1 AND d.id = ANY($2::bigint[]) AND c.embed_key IS NOT NULL`, repoID, removed)
+	if err != nil {
+		return fmt.Errorf("load removed repository embedding keys: %w", err)
+	}
+	keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+	if err != nil {
+		return fmt.Errorf("scan removed repository embedding keys: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_documents WHERE repo_id = $1 AND id = ANY($2::bigint[])`, repoID, removed); err != nil {
 		return fmt.Errorf("delete repository files: %w", err)
 	}
-	if _, err := s.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_commit <> $2`, repoID, commit); err != nil {
+	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_commit <> $2`, repoID, commit); err != nil {
 		return fmt.Errorf("move repository files to commit: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit repository files finish: %w", err)
 	}
 	return nil
 }

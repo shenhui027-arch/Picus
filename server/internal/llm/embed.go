@@ -24,9 +24,11 @@ import (
 const (
 	CapabilityChat      = "chat"
 	CapabilityEmbedding = "embedding"
+	CapabilityRerank    = "rerank"
 
 	// PurposeEmbedding is the default model the knowledge base embeds with.
 	PurposeEmbedding = "embedding"
+	PurposeRerank = "rerank"
 
 	// DefaultMaxInputTokens is assumed for an embedding model whose input limit is not known.
 	DefaultMaxInputTokens = 8192
@@ -37,9 +39,8 @@ const (
 	maxEmbedResponseBytes = 64 << 20
 )
 
-// ErrEmbeddingNotConfirmed means an embedding default is set but its provider now points at a
-// host other than the one the admin confirmed sending knowledge to.
-var ErrEmbeddingNotConfirmed = errors.New("embedding host not confirmed")
+// ErrHostNotConfirmed prevents knowledge from being sent to a host the admin has not confirmed.
+var ErrHostNotConfirmed = errors.New("model host not confirmed")
 
 // EmbedErrorKind sorts a failed embeddings call by whose trouble it is: the service's (unreachable,
 // busy, failing) or one input's (rejected, malformed answer).
@@ -154,24 +155,7 @@ func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 		return nil, 0, &EmbedError{Kind: EmbedMalformed, Status: resp.StatusCode, Detail: "response exceeded the size limit"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		detail := "response exceeded the size limit"
-		if !tooLarge {
-			detail = providerMessage(string(raw), e.key, texts...)
-		}
-		failure := &EmbedError{Kind: EmbedRejected, Status: resp.StatusCode, Detail: detail}
-		switch {
-		case resp.StatusCode == http.StatusTooManyRequests:
-			failure.Kind = EmbedRateLimited
-			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
-			if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
-				failure.RetryAfter = time.Duration(seconds) * time.Second
-			} else if at, err := http.ParseTime(value); err == nil && time.Until(at) > 0 {
-				failure.RetryAfter = time.Until(at)
-			}
-		case resp.StatusCode >= 500:
-			failure.Kind = EmbedServer
-		}
-		return nil, 0, failure
+		return nil, 0, embedHTTPFailure(resp, raw, tooLarge, e.key, texts...)
 	}
 	var answer struct {
 		Data []struct {
@@ -211,6 +195,27 @@ func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32
 	return vectors, tokens, nil
 }
 
+func embedHTTPFailure(resp *http.Response, raw []byte, tooLarge bool, key string, texts ...string) *EmbedError {
+	detail := "response exceeded the size limit"
+	if !tooLarge {
+		detail = providerMessage(string(raw), key, texts...)
+	}
+	failure := &EmbedError{Kind: EmbedRejected, Status: resp.StatusCode, Detail: detail}
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		failure.Kind = EmbedRateLimited
+		value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+		if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
+			failure.RetryAfter = time.Duration(seconds) * time.Second
+		} else if at, err := http.ParseTime(value); err == nil && time.Until(at) > 0 {
+			failure.RetryAfter = time.Until(at)
+		}
+	case resp.StatusCode >= 500:
+		failure.Kind = EmbedServer
+	}
+	return failure
+}
+
 func embedFailure(ctx context.Context, err error, fallback EmbedErrorKind) error {
 	if errors.Is(ctx.Err(), context.Canceled) {
 		return ctx.Err()
@@ -232,11 +237,15 @@ type EmbeddingConfig struct {
 	// RequestDimensions is sent as "dimensions" when not 0.
 	RequestDimensions int
 	MaxInputTokens    int // DefaultMaxInputTokens when the model's is not known
+	QueryPrefix       string
+	DocumentPrefix    string
 	Embedder          Embedder
+	BatchEmbedder     Embedder
+	BatchHost         string
 }
 
 // Embedding returns the embedding default. ErrNoModel when none is set or the model or its provider
-// is disabled; ErrEmbeddingNotConfirmed when the provider's host is not the confirmed one;
+// is disabled; ErrHostNotConfirmed when the provider's host is not the confirmed one;
 // ErrKeyLost when the key cannot be opened. It sends nothing.
 func (s *Service) Embedding(ctx context.Context) (EmbeddingConfig, error) {
 	return s.embeddingModel(ctx, 0, nil)
@@ -252,13 +261,18 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	var cfg EmbeddingConfig
 	var baseURL, confirmedHost string
 	var sealed []byte
+	var providerID int64
+	var batchID *int64
+	var batchConfirmedHost string
 	err := s.pool.QueryRow(ctx, `
-		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, p.api_key, COALESCE(d.confirmed_host, '')
+		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, p.api_key, COALESCE(d.confirmed_host, ''),
+		       m.query_prefix, m.document_prefix, m.provider_id, d.batch_model_id, COALESCE(d.batch_confirmed_host, '')
 		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
 		  LEFT JOIN llm_defaults d ON d.model_id = m.id AND d.purpose = 'embedding'
 		 WHERE (m.id = $1 OR ($1 = 0 AND d.model_id IS NOT NULL))
 		   AND m.capability = 'embedding' AND m.enabled AND p.enabled AND p.kind = 'openai'`, id).
-		Scan(&cfg.ModelID, &cfg.Model, &baseURL, &cfg.RequestDimensions, &cfg.MaxInputTokens, &sealed, &confirmedHost)
+		Scan(&cfg.ModelID, &cfg.Model, &baseURL, &cfg.RequestDimensions, &cfg.MaxInputTokens, &sealed, &confirmedHost,
+			&cfg.QueryPrefix, &cfg.DocumentPrefix, &providerID, &batchID, &batchConfirmedHost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EmbeddingConfig{}, ErrNoModel
 	}
@@ -267,7 +281,7 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	}
 	cfg.Host = hostOf(baseURL)
 	if dimensions == nil && cfg.Host != confirmedHost {
-		return EmbeddingConfig{}, ErrEmbeddingNotConfirmed
+		return EmbeddingConfig{}, ErrHostNotConfirmed
 	}
 	if dimensions != nil {
 		cfg.RequestDimensions = *dimensions
@@ -280,6 +294,25 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 		return EmbeddingConfig{}, err
 	}
 	cfg.Embedder = NewOpenAIEmbedder(baseURL, cfg.Model, key, cfg.RequestDimensions)
+	if dimensions == nil && batchID != nil {
+		var batchURL string
+		var batchSealed []byte
+		err := s.pool.QueryRow(ctx, `
+			SELECT p.base_url, p.api_key FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
+			 WHERE m.id = $1 AND m.model = $2 AND m.provider_id <> $3 AND m.capability = 'embedding'
+			   AND m.enabled AND p.enabled AND p.kind = 'openai'`, *batchID, cfg.Model, providerID).
+			Scan(&batchURL, &batchSealed)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return EmbeddingConfig{}, fmt.Errorf("load batch embedding model: %w", err)
+		}
+		if err == nil && hostOf(batchURL) == batchConfirmedHost {
+			// The query model remains usable when only the optional batch key was lost.
+			if batchKey, err := s.openKey(batchSealed); err == nil {
+				cfg.BatchHost = hostOf(batchURL)
+				cfg.BatchEmbedder = NewOpenAIEmbedder(batchURL, cfg.Model, batchKey, cfg.RequestDimensions)
+			}
+		}
+	}
 	return cfg, nil
 }
 

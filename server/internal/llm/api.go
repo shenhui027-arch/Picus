@@ -39,6 +39,8 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("PUT /api/v1/llm/defaults", "admin", s.setDefaultsHandler)
 	r.Handle("GET /api/v1/llm/embedding", "admin", s.getEmbeddingHandler)
 	r.Handle("PUT /api/v1/llm/embedding", "admin", s.setEmbeddingHandler)
+	r.Handle("GET /api/v1/llm/rerank", "admin", s.getRerankHandler)
+	r.Handle("PUT /api/v1/llm/rerank", "admin", s.setRerankHandler)
 }
 
 func (s *Service) listPresets(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -269,19 +271,23 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 		Known         bool   `json:"known"` // already added
 		ContextWindow int    `json:"context_window"`
 		Reasoning     bool   `json:"reasoning"`
-		Embedding     bool   `json:"embedding"`
+		SuggestedCapability string `json:"suggested_capability"`
 	}
 	items := make([]item, len(found))
 	for i, m := range found {
-		embedding := false
+		capability := CapabilityChat
 		name := strings.ToLower(m.Model)
-		for _, hint := range []string{"embed", "bge", "e5", "gte", "m3e", "text2vec", "nomic"} {
-			if strings.Contains(name, hint) {
-				embedding = true
-				break
+		if strings.Contains(name, "rerank") {
+			capability = CapabilityRerank
+		} else {
+			for _, hint := range []string{"embed", "bge", "e5", "gte", "m3e", "text2vec", "nomic"} {
+				if strings.Contains(name, hint) {
+					capability = CapabilityEmbedding
+					break
+				}
 			}
 		}
-		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, embedding}
+		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, capability}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
@@ -316,8 +322,8 @@ func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 	if in.Capability == "" {
 		in.Capability = CapabilityChat
 	}
-	if in.Capability != CapabilityChat && in.Capability != CapabilityEmbedding {
-		return bad("capability_invalid", "模型能力必须是 chat 或 embedding")
+	if in.Capability != CapabilityChat && in.Capability != CapabilityEmbedding && in.Capability != CapabilityRerank {
+		return bad("capability_invalid", "模型能力必须是 chat、embedding 或 rerank")
 	}
 	if in.Model == "" || utf8.RuneCountInString(in.Model) > maxModelLength {
 		return bad("model_invalid", fmt.Sprintf("请填写模型名，且不超过 %d 个字", maxModelLength))
@@ -468,7 +474,7 @@ func (s *Service) setDefaultsHandler(w http.ResponseWriter, r *http.Request, use
 	err := s.setDefaults(r.Context(), user.Username, body)
 	switch {
 	case errors.Is(err, errNotChat):
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.model_not_chat", "向量模型不能用于对话或调查")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.model_not_chat", "所选模型不能用于对话或调查")
 		return
 	case errors.Is(err, errDisabled):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.model_disabled", "这个模型或它的提供方已停用，请先启用再设为默认")

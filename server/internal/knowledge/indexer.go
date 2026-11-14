@@ -100,6 +100,10 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	sp := *selected
+	embedder := cfg.Embedder
+	if cfg.BatchEmbedder != nil {
+		embedder = cfg.BatchEmbedder
+	}
 	inputs, err := m.pendingInputs(ctx, sp, m.indexConfig.Batch*m.indexConfig.Concurrency*4)
 	if err != nil {
 		return false, err
@@ -137,7 +141,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			wg.Add(1)
 			go func(batch []embeddingInput) {
 				defer wg.Done()
-				paused, err := m.embedBatch(ctx, sp, cfg.Embedder, batch, reserve)
+				paused, err := m.embedBatch(ctx, sp, embedder, batch, reserve)
 				mu.Lock()
 				defer mu.Unlock()
 				if paused || err != nil {
@@ -210,7 +214,7 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 			return nil, err
 		}
 		// One unusually large chunk must still fit the limit of an entire request.
-		input.text, input.truncated = fitInput(embedInput(title, heading, content), min(sp.MaxInputTokens, 16000))
+		input.text, input.truncated = fitInput(sp.DocumentPrefix+embedInput(title, heading, content), min(sp.MaxInputTokens, 16000))
 		input.tokens = estimateTokens(input.text)
 		inputs = append(inputs, input)
 	}

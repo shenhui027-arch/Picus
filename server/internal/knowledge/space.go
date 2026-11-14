@@ -16,7 +16,6 @@ import (
 )
 
 const (
-	defaultThreshold = float32(0.5)
 	indexLockKey     = int64(0x5069637573496e64)
 	rollbackWindow   = 7 * 24 * time.Hour
 	fingerprintEvery = 6 * time.Hour
@@ -30,10 +29,10 @@ type embeddingSpace struct {
 	Dimensions          int             `json:"dimensions"`
 	RequestDimensions   int             `json:"-"`
 	MaxInputTokens      int             `json:"-"`
+	QueryPrefix         string          `json:"-"`
+	DocumentPrefix      string          `json:"-"`
 	InputVersion        int             `json:"-"`
 	Fingerprint         []float32       `json:"-"`
-	Threshold           float32         `json:"-"`
-	ThresholdCalibrated bool            `json:"threshold_calibrated"`
 	State               string          `json:"state"`
 	CreatedAt           time.Time       `json:"created_at"`
 	IndexedAt           *time.Time      `json:"-"`
@@ -50,14 +49,14 @@ type embeddingSpace struct {
 }
 
 const spaceColumns = `id, model_id, provider_host, model, dimensions, request_dimensions,
-	max_input_tokens, input_version, fingerprint, threshold, threshold_calibrated, state,
+	max_input_tokens, query_prefix, document_prefix, input_version, fingerprint, state,
 	created_at, indexed_at, activated_at, retired_at, checked_at, paused_until, unreachable_since,
 	embedded_tokens, requests, last_error, last_error_at, last_check`
 
 func scanSpace(row pgx.Row) (embeddingSpace, error) {
 	var sp embeddingSpace
 	err := row.Scan(&sp.ID, &sp.ModelID, &sp.Host, &sp.Model, &sp.Dimensions, &sp.RequestDimensions,
-		&sp.MaxInputTokens, &sp.InputVersion, &sp.Fingerprint, &sp.Threshold, &sp.ThresholdCalibrated, &sp.State,
+		&sp.MaxInputTokens, &sp.QueryPrefix, &sp.DocumentPrefix, &sp.InputVersion, &sp.Fingerprint, &sp.State,
 		&sp.CreatedAt, &sp.IndexedAt, &sp.ActivatedAt, &sp.RetiredAt, &sp.CheckedAt, &sp.PausedUntil, &sp.UnreachableSince,
 		&sp.Tokens, &sp.Requests, &sp.LastError, &sp.LastErrorAt, &sp.LastCheck)
 	return sp, err
@@ -82,7 +81,8 @@ func (m *Module) loadSpaces(ctx context.Context) ([]embeddingSpace, error) {
 
 func sameSnapshot(sp embeddingSpace, cfg llm.EmbeddingConfig) bool {
 	return sp.ModelID != nil && *sp.ModelID == cfg.ModelID && sp.Model == cfg.Model && sp.Host == cfg.Host &&
-		sp.RequestDimensions == cfg.RequestDimensions && sp.MaxInputTokens == cfg.MaxInputTokens && sp.InputVersion == inputVersion
+		sp.RequestDimensions == cfg.RequestDimensions && sp.MaxInputTokens == cfg.MaxInputTokens &&
+		sp.QueryPrefix == cfg.QueryPrefix && sp.DocumentPrefix == cfg.DocumentPrefix && sp.InputVersion == inputVersion
 }
 
 // The lock belongs to one checked-out session, not a transaction or a pooled Exec.
@@ -267,10 +267,10 @@ func (m *Module) createSpace(ctx context.Context, cfg llm.EmbeddingConfig, state
 	}
 	sp, err := scanSpace(tx.QueryRow(ctx, `INSERT INTO knowledge_embedding_spaces
 		(model_id, provider_host, model, dimensions, request_dimensions, max_input_tokens,
-		 input_version, fingerprint, threshold, state, checked_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now()) RETURNING `+spaceColumns,
+		 query_prefix, document_prefix, input_version, fingerprint, state, checked_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()) RETURNING `+spaceColumns,
 		cfg.ModelID, cfg.Host, cfg.Model, dimensions, cfg.RequestDimensions, cfg.MaxInputTokens,
-		inputVersion, fingerprint, defaultThreshold, state))
+		cfg.QueryPrefix, cfg.DocumentPrefix, inputVersion, fingerprint, state))
 	if err != nil {
 		return embeddingSpace{}, err
 	}
@@ -379,7 +379,7 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 		return err
 	}
 	if !counts.canSwitch() {
-		return userErrorCode("knowledge.index_not_ready", "请先完成待算和重试，并将已放弃的比例降到 0.5% 以内")
+		return userErrorCode("knowledge.index_not_ready", "请先完成待算和重试，并将已放弃的比例降到千分之五以内")
 	}
 	current, err := m.models.Embedding(ctx)
 	if err != nil {

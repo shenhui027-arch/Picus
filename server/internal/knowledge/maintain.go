@@ -64,7 +64,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 		}
 		check := checkResult{At: result.At}
 		tag, err := tx.Exec(ctx, `
-			DELETE FROM knowledge_embeddings e WHERE e.space_id = $1 AND e.created_at < now() - interval '24 hours'
+			DELETE FROM knowledge_embeddings e WHERE e.space_id = $1
 			 AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
 			                 WHERE c.embed_key = e.embed_key AND `+participates()+`)`, sp.ID)
 		if err != nil {

@@ -15,10 +15,10 @@ CREATE TABLE knowledge_embedding_spaces (
     dimensions           INTEGER NOT NULL CHECK (dimensions BETWEEN 1 AND 4000),
     request_dimensions   INTEGER NOT NULL DEFAULT 0, -- sent as "dimensions" when not 0
     max_input_tokens     INTEGER NOT NULL,
+    query_prefix         TEXT NOT NULL DEFAULT '',
+    document_prefix      TEXT NOT NULL DEFAULT '',
     input_version        INTEGER NOT NULL,      -- how the text sent for a chunk is put together
     fingerprint          REAL[] NOT NULL,       -- vectors of fixed probe texts, concatenated
-    threshold            REAL NOT NULL,         -- cosine similarity below which a vector hit is dropped
-    threshold_calibrated BOOLEAN NOT NULL DEFAULT FALSE,
     state                TEXT NOT NULL CHECK (state IN ('building', 'active', 'retired', 'mismatched')),
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     indexed_at           TIMESTAMPTZ,           -- the HNSW index was built
@@ -35,10 +35,12 @@ CREATE TABLE knowledge_embedding_spaces (
 );
 CREATE UNIQUE INDEX knowledge_embedding_spaces_one_active ON knowledge_embedding_spaces ((true)) WHERE state = 'active';
 
--- Vectors are addressed by content: embed_key is the sha256 of the text sent for a chunk. A chunk
+-- Vectors are addressed by content: embed_key hashes the version, title, heading path and body;
+-- model prefixes belong to the space snapshot. A chunk
 -- whose text changes gets a new key, so an old vector can never stand for new text; a chunk deleted
 -- and rebuilt with the same text finds its vector again. No foreign key to the chunks for that reason:
--- search reaches vectors through the chunks, and vectors no chunk uses are collected later.
+-- search reaches vectors through the chunks, and vectors no chunk uses are deleted in the same
+-- transaction as chunk removal, with daily collection as a fallback.
 CREATE TABLE knowledge_embeddings (
     space_id   BIGINT NOT NULL REFERENCES knowledge_embedding_spaces (id) ON DELETE CASCADE,
     embed_key  BYTEA NOT NULL,

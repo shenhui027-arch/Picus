@@ -27,7 +27,6 @@ const (
 	maxFieldRunes   = 100
 	maxPathRunes    = 500
 	maxPage         = 100000 // keeps the offset far from overflowing
-	semanticNote    = "向量检索尚未接入，本次只做了关键词检索"
 )
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -309,24 +308,41 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if !ok {
 		return
 	}
+	scope, ok := searchSource(w, query, repoID)
+	if !ok {
+		return
+	}
+	semantic, waitMS := true, 2000
+	if value := query.Get("semantic"); value != "" {
+		var err error
+		semantic, err = strconv.ParseBool(value)
+		if err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_semantic", "semantic 必须是布尔值")
+			return
+		}
+	}
+	if value := query.Get("wait_ms"); value != "" {
+		var err error
+		waitMS, err = strconv.Atoi(value)
+		if err != nil || waitMS < 500 || waitMS > 5000 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_wait_ms", "wait_ms 必须是 500 到 5000 之间的整数")
+			return
+		}
+	}
 	page, pageSize, ok := paging(w, query, 10, searchPageMax)
 	if !ok {
 		return
 	}
-	result, err := m.search(r.Context(), q, docType, repoID, pageSize, (page-1)*pageSize)
+	result, info, err := m.hybridSearch(r.Context(), query.Get("q"), q, docType, scope, semantic, waitMS, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	semantic := map[string]any{"available": false, "used": false, "note": ""}
-	if wanted, _ := strconv.ParseBool(query.Get("semantic")); wanted {
-		semantic["note"] = semanticNote
-	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		SearchResult
-		TookMS   int64          `json:"took_ms"`
-		Semantic map[string]any `json:"semantic"`
-	}{result, time.Since(started).Milliseconds(), semantic})
+		TookMS   int64        `json:"took_ms"`
+		Semantic semanticInfo `json:"semantic"`
+	}{result, time.Since(started).Milliseconds(), info})
 }
 
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -344,6 +360,12 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		t := st.lastImportedAt.In(m.loc).Truncate(time.Second)
 		lastImported = &t
 	}
+	status, err := m.cachedStatus(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	semantic := semanticStatus(status)
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"documents":        st.documents,
 		"by_type":          byType,
@@ -351,7 +373,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		"chunks":           st.chunks,
 		"needs_review":     st.needsReview,
 		"last_imported_at": lastImported,
-		"semantic":         map[string]any{"available": false},
+		"semantic":         map[string]any{"state": semantic.State, "reason": semantic.Reason},
 	})
 }
 
@@ -382,6 +404,24 @@ func documentRepoFilter(w http.ResponseWriter, query url.Values) (int64, bool) {
 		return 0, false
 	}
 	return id, true
+}
+
+func searchSource(w http.ResponseWriter, query url.Values, repoID int64) (sourceScope, bool) {
+	if query.Has("repo") {
+		return sourceScope{kind: "repo", repoID: repoID}, true
+	}
+	value := query.Get("source")
+	if value == "" || value == "imported" || value == "case" {
+		return sourceScope{kind: value}, true
+	}
+	if strings.HasPrefix(value, "repo:") {
+		id, err := strconv.ParseInt(strings.TrimPrefix(value, "repo:"), 10, 64)
+		if err == nil && id > 0 {
+			return sourceScope{kind: "repo", repoID: id}, true
+		}
+	}
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_source", "来源必须是 imported、case 或 repo:仓库编号")
+	return sourceScope{}, false
 }
 
 // paging reads page (from 1) and page_size, capping the size at limit.

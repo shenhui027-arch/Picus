@@ -101,7 +101,7 @@ func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
 		return nil, fmt.Errorf("list defaults: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil, PurposeEmbedding: nil}
+	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil, PurposeEmbedding: nil, PurposeRerank: nil}
 	for rows.Next() {
 		var purpose string
 		var id int64
@@ -320,23 +320,27 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 	return tx.Commit(ctx)
 }
 
-func (s *Service) setEmbedding(ctx context.Context, actor string, id *int64, host string, dimensions, maxInputTokens int) error {
+func (s *Service) setEmbedding(ctx context.Context, actor string, in embeddingRequest) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	action, target := "llm.embedding.clear", "llm_defaults:embedding"
-	if id == nil {
+	if in.ModelID == nil {
 		_, err = tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = 'embedding'`)
 	} else {
-		_, err = tx.Exec(ctx, `UPDATE llm_models SET dimensions = $2, max_input_tokens = $3, updated_at = now() WHERE id = $1`,
-			*id, dimensions, maxInputTokens)
+		_, err = tx.Exec(ctx, `UPDATE llm_models SET dimensions = $2, max_input_tokens = $3,
+			query_prefix = $4, document_prefix = $5, updated_at = now() WHERE id = $1`,
+			*in.ModelID, in.Dimensions, in.MaxInputTokens, in.QueryPrefix, in.DocumentPrefix)
 		if err == nil {
-			_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host) VALUES ('embedding', $1, $2)
-				ON CONFLICT (purpose) DO UPDATE SET model_id = EXCLUDED.model_id, confirmed_host = EXCLUDED.confirmed_host`, *id, host)
+			_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host, batch_model_id, batch_confirmed_host)
+				VALUES ('embedding', $1, $2, $3, $4)
+				ON CONFLICT (purpose) DO UPDATE SET model_id = EXCLUDED.model_id, confirmed_host = EXCLUDED.confirmed_host,
+				batch_model_id = EXCLUDED.batch_model_id, batch_confirmed_host = EXCLUDED.batch_confirmed_host`,
+				*in.ModelID, in.ConfirmHost, in.BatchModelID, in.BatchConfirmHost)
 		}
-		action, target = "llm.embedding.set", modelTarget(*id)+" host="+host
+		action, target = "llm.embedding.set", modelTarget(*in.ModelID)+" host="+in.ConfirmHost+" batch_host="+in.BatchConfirmHost
 	}
 	if err != nil {
 		return err
@@ -351,6 +355,29 @@ func (s *Service) setEmbedding(ctx context.Context, actor string, id *int64, hos
 		s.embeddingChanged()
 	}
 	return nil
+}
+
+func (s *Service) setRerank(ctx context.Context, actor string, id *int64, host string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	action, target := "llm.rerank.clear", "llm_defaults:rerank"
+	if id == nil {
+		_, err = tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = 'rerank'`)
+	} else {
+		_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host) VALUES ('rerank', $1, $2)
+			ON CONFLICT (purpose) DO UPDATE SET model_id = EXCLUDED.model_id, confirmed_host = EXCLUDED.confirmed_host`, *id, host)
+		action, target = "llm.rerank.set", modelTarget(*id)+" host="+host
+	}
+	if err != nil {
+		return err
+	}
+	if err := auth.AuditIn(ctx, tx, actor, action, target); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // recordTest stores the outcome of a connection test on the provider.

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -24,18 +26,28 @@ type embeddingView struct {
 	Enabled        bool   `json:"enabled"`
 	Dimensions     int    `json:"dimensions"`
 	MaxInputTokens int    `json:"max_input_tokens"`
+	QueryPrefix        string `json:"query_prefix"`
+	DocumentPrefix     string `json:"document_prefix"`
+	BatchModelID       *int64 `json:"batch_model_id"`
+	BatchHost          string `json:"batch_host"`
+	BatchConfirmedHost string `json:"batch_confirmed_host"`
+	BatchNeedsConfirm  bool   `json:"batch_needs_confirm"`
 }
 
 func (s *Service) embeddingSettings(ctx context.Context) (embeddingView, error) {
 	var view embeddingView
-	var baseURL string
+	var baseURL, batchURL string
 	err := s.pool.QueryRow(ctx, `
 		SELECT m.id, m.name, m.model, p.id, p.name, p.base_url, d.confirmed_host,
-		       m.enabled AND p.enabled, m.dimensions, m.max_input_tokens
+		       m.enabled AND p.enabled, m.dimensions, m.max_input_tokens, m.query_prefix, m.document_prefix,
+		       d.batch_model_id, COALESCE(bp.base_url, ''), d.batch_confirmed_host
 		  FROM llm_defaults d JOIN llm_models m ON m.id = d.model_id
-		  JOIN llm_providers p ON p.id = m.provider_id WHERE d.purpose = 'embedding'`).
+		  JOIN llm_providers p ON p.id = m.provider_id
+		  LEFT JOIN llm_models bm ON bm.id = d.batch_model_id
+		  LEFT JOIN llm_providers bp ON bp.id = bm.provider_id WHERE d.purpose = 'embedding'`).
 		Scan(&view.ModelID, &view.Model, &view.ModelName, &view.ProviderID, &view.Provider, &baseURL,
-			&view.ConfirmedHost, &view.Enabled, &view.Dimensions, &view.MaxInputTokens)
+			&view.ConfirmedHost, &view.Enabled, &view.Dimensions, &view.MaxInputTokens, &view.QueryPrefix,
+			&view.DocumentPrefix, &view.BatchModelID, &batchURL, &view.BatchConfirmedHost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return embeddingView{}, nil
 	}
@@ -44,6 +56,8 @@ func (s *Service) embeddingSettings(ctx context.Context) (embeddingView, error) 
 	}
 	view.Host = hostOf(baseURL)
 	view.NeedsConfirm = view.Host != view.ConfirmedHost
+	view.BatchHost = hostOf(batchURL)
+	view.BatchNeedsConfirm = view.BatchModelID != nil && view.BatchHost != view.BatchConfirmedHost
 	return view, nil
 }
 
@@ -56,18 +70,24 @@ func (s *Service) getEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	httpapi.WriteJSON(w, http.StatusOK, view)
 }
 
-func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
-	var body struct {
+type embeddingRequest struct {
 		ModelID        *int64 `json:"model_id"`
 		ConfirmHost    string `json:"confirm_host"`
 		Dimensions     int    `json:"dimensions"`
 		MaxInputTokens int    `json:"max_input_tokens"`
-	}
+		QueryPrefix    string `json:"query_prefix"`
+		DocumentPrefix string `json:"document_prefix"`
+		BatchModelID   *int64 `json:"batch_model_id"`
+		BatchConfirmHost string `json:"batch_confirm_host"`
+}
+
+func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
+	var body embeddingRequest
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
 	if body.ModelID == nil {
-		if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, nil, "", 0, 0)) {
+		if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body)) {
 			return
 		}
 		s.getEmbeddingHandler(w, r, user)
@@ -75,11 +95,12 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	var capability, kind, baseURL, model string
 	var enabled bool
+	var providerID int64
 	var sealed []byte
 	err := s.pool.QueryRow(r.Context(), `
-		SELECT m.capability, p.kind, p.base_url, m.model, m.enabled AND p.enabled, p.api_key
+		SELECT m.capability, p.kind, p.base_url, m.model, m.enabled AND p.enabled, p.api_key, m.provider_id
 		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, *body.ModelID).
-		Scan(&capability, &kind, &baseURL, &model, &enabled, &sealed)
+		Scan(&capability, &kind, &baseURL, &model, &enabled, &sealed, &providerID)
 	bad := func(code, message string) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm."+code, message)
 	}
@@ -105,9 +126,50 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_confirm_host", "请确认知识内容会发送到 "+host, map[string]any{"host": host})
 		return
 	}
-	if body.Dimensions < 0 || body.Dimensions > MaxEmbeddingDimensions || body.MaxInputTokens < 0 || body.MaxInputTokens > 1_000_000 {
-		bad("embedding_invalid", "维度必须在 0 到 4000 之间，输入上限必须在 0 到 1000000 之间")
+	if body.Dimensions < 0 || body.Dimensions > MaxEmbeddingDimensions || body.MaxInputTokens < 0 || body.MaxInputTokens > 1_000_000 ||
+		utf8.RuneCountInString(body.QueryPrefix) > 200 || utf8.RuneCountInString(body.DocumentPrefix) > 200 {
+		bad("embedding_invalid", "维度必须在 0 到 4000 之间，输入上限必须在 0 到 1000000 之间，查询和文档前缀各不超过 200 个字")
 		return
+	}
+	var batchURL, batchKey string
+	if body.BatchModelID != nil {
+		var batchCapability, batchKind, batchModel string
+		var batchProviderID int64
+		var batchEnabled bool
+		var batchSealed []byte
+		err := s.pool.QueryRow(r.Context(), `
+			SELECT m.capability, p.kind, p.base_url, m.model, m.enabled AND p.enabled, p.api_key, m.provider_id
+			  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, *body.BatchModelID).
+			Scan(&batchCapability, &batchKind, &batchURL, &batchModel, &batchEnabled, &batchSealed, &batchProviderID)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			bad("embedding_batch_model", "批量模型必须是另一个提供方下模型名相同的向量模型")
+			return
+		case err != nil:
+			httpapi.Fail(s.log, w, r, err)
+			return
+		case batchCapability != CapabilityEmbedding || batchModel != model || batchProviderID == providerID:
+			bad("embedding_batch_model", "批量模型必须是另一个提供方下模型名相同的向量模型")
+			return
+		case batchKind != KindOpenAI:
+			bad("embedding_kind", "向量模型只支持 OpenAI 兼容的 /embeddings 接口")
+			return
+		case !batchEnabled:
+			bad("model_disabled", "这个模型或它的提供方已停用，请先启用再设为默认")
+			return
+		}
+		batchHost := hostOf(batchURL)
+		if body.BatchConfirmHost != batchHost {
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_confirm_host", "请确认知识内容会发送到 "+batchHost, map[string]any{"host": batchHost})
+			return
+		}
+		batchKey, err = s.openKey(batchSealed)
+		if err != nil {
+			httpapi.Fail(s.log, w, r, err)
+			return
+		}
+	} else {
+		body.BatchConfirmHost = ""
 	}
 	if s.embeddingGuard != nil {
 		if err := s.embeddingGuard(r.Context()); err != nil {
@@ -122,7 +184,11 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
 	defer cancel()
-	vectors, _, err := NewOpenAIEmbedder(baseURL, model, key, body.Dimensions).Embed(ctx, ProbeTexts[:1])
+	probes := ProbeTexts[:1]
+	if body.BatchModelID != nil {
+		probes = ProbeTexts
+	}
+	vectors, _, err := NewOpenAIEmbedder(baseURL, model, key, body.Dimensions).Embed(ctx, probes)
 	if err != nil {
 		embeddingProbeFailed(w, err)
 		return
@@ -136,7 +202,22 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_dimensions_ignored", "模型返回的维度与要求不同，请确认服务支持缩短维度", map[string]any{"requested": body.Dimensions, "got": detected})
 		return
 	}
-	if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body.ModelID, host, body.Dimensions, body.MaxInputTokens)) {
+	if body.BatchModelID != nil {
+		batchVectors, _, err := NewOpenAIEmbedder(batchURL, model, batchKey, body.Dimensions).Embed(ctx, probes)
+		if err != nil {
+			embeddingProbeFailed(w, err)
+			return
+		}
+		minCosine := 1.0
+		for i := range vectors {
+			minCosine = math.Min(minCosine, embeddingCosine(vectors[i], batchVectors[i]))
+		}
+		if minCosine < 0.999 {
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_batch_mismatch", "批量服务与查询服务返回的向量不一致，请确认模型及参数相同", map[string]any{"min_cosine": minCosine})
+			return
+		}
+	}
+	if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body)) {
 		return
 	}
 	view, err := s.embeddingSettings(r.Context())
@@ -148,6 +229,23 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		embeddingView
 		DetectedDimensions int `json:"detected_dimensions"`
 	}{view, detected})
+}
+
+func embeddingCosine(a, b []float32) float64 {
+	if len(a) != len(b) {
+		return 0
+	}
+	var dot, normA, normB float64
+	for i, value := range a {
+		x, y := float64(value), float64(b[i])
+		dot += x * y
+		normA += x * x
+		normB += y * y
+	}
+	if normA == 0 || normB == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(normA * normB)
 }
 
 func embeddingProbeFailed(w http.ResponseWriter, err error) {
