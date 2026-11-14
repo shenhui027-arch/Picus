@@ -32,6 +32,7 @@ const (
 type (
 	Topology interface {
 		Assets(ctx context.Context) (*topology.Assets, error)
+		AssetsHaving(ctx context.Context, id int64) (*topology.Assets, error)
 	}
 	Incidents interface {
 		Search(ctx context.Context, q incidents.Query, limit int) (items []incidents.Incident, total int, err error)

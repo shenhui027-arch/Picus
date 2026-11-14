@@ -5,7 +5,27 @@ import { Link } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { Button, InfoTip, Input } from '../../ui';
 import { useDocumentSymbols, useSymbolLookup, type CodeSymbol, type DocumentDetail, type SymbolKind, type SymbolReference } from './api';
-import { TermHighlighted } from './common';
+import { Mark } from './common';
+
+/** A character that can continue an identifier: letters and digits of any script, combining marks, `_` and `$`. */
+const identChar = '[\\p{L}\\p{N}\\p{M}\\p{Pc}$]';
+
+/** `text` with each occurrence of the identifier `name` marked: whole identifiers only, case as written. */
+function IdentifierHighlighted({ text, name }: { text: string; name: string }) {
+  const pieces = useMemo(() => {
+    const pattern = new RegExp(`(?<!${identChar})${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?!${identChar})`, 'gu');
+    const out: { text: string; hit: boolean }[] = [];
+    let cursor = 0;
+    for (const match of text.matchAll(pattern)) {
+      if (match.index > cursor) out.push({ text: text.slice(cursor, match.index), hit: false });
+      out.push({ text: match[0], hit: true });
+      cursor = match.index + match[0].length;
+    }
+    if (cursor < text.length) out.push({ text: text.slice(cursor), hit: false });
+    return out;
+  }, [text, name]);
+  return <>{pieces.map((piece, index) => (piece.hit ? <Mark key={index}>{piece.text}</Mark> : piece.text))}</>;
+}
 
 const kindMark: Record<SymbolKind, string> = { function: 'f', method: 'm', class: 'C', interface: 'I', struct: 'S', type: 'T', enum: 'E', const: 'K', var: 'v' };
 
@@ -162,7 +182,7 @@ function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBa
                 <span className="shrink-0 font-mono text-[11px] tabular-nums text-dim">L{def.start_line}</span>
               </span>
               <span className="truncate pl-6 font-mono text-xs text-code-fg">
-                <TermHighlighted text={def.signature} terms={[name.toLowerCase()]} />
+                <IdentifierHighlighted text={def.signature} name={name} />
               </span>
             </Link>
           </li>
@@ -182,7 +202,7 @@ function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBa
               <Link key={ref.line} to={symbolLink(ref.document_id, ref.line, ref.line, name)} className={`${row} items-baseline py-0.5`}>
                 <span className="w-9 shrink-0 text-right font-mono text-[11px] tabular-nums text-dim">{ref.line}</span>
                 <span className="min-w-0 flex-1 truncate font-mono text-xs text-code-fg" title={ref.in || undefined}>
-                  <TermHighlighted text={ref.text} terms={[name.toLowerCase()]} />
+                  <IdentifierHighlighted text={ref.text} name={name} />
                 </span>
               </Link>
             ))}

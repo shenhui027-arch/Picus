@@ -76,4 +76,8 @@ func TestLogOverviewClassesLinesBySeverityText(t *testing.T) {
 	if len(templates) != 1 || templates[0].(map[string]any)["level"] != "error" {
 		t.Fatalf("templates: %v", templates)
 	}
+	// The drill-down query does not repeat the service the selector already names.
+	if query := templates[0].(map[string]any)["query"].(string); !strings.HasPrefix(query, `{service_name="pay"} `) {
+		t.Fatalf("drill-down query: %s", query)
+	}
 }
