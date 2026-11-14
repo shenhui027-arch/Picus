@@ -183,7 +183,15 @@ func TestSpacesKeptForTheirWindow(t *testing.T) {
 	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1`, third.ID) != 1 {
 		t.Fatal("the build moved away from went within its window")
 	}
+	// Begun long ago but left just now: the window runs from when it was left.
 	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET created_at = now() - interval '8 days' WHERE id = $1`, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND abandoned_at IS NOT NULL`, third.ID) != 1 {
+		t.Fatal("the build moved away from went before its window from being left")
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET abandoned_at = now() - interval '8 days' WHERE id = $1`, third.ID); err != nil {
 		t.Fatal(err)
 	}
 	e.indexAll()

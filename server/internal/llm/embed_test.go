@@ -151,7 +151,7 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 	// is usable when a chunk fits, and refused when none of the probes does. What was accepted is a
 	// lower bound of its limit, not a measurement, and is kept as such.
 	a.setLimit(0)
-	a.setReject(5000) // the probes are 13588, 9164, 6952 and 4740 characters: the last one fits
+	a.setReject(5000) // the probes are 13588, 9164, 6952 and 4424 characters: the last one fits
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
 	mustStatus(t, http.StatusOK, status, raw)
 	if got := decode[map[string]any](t, raw); got["input_limit_source"] != "lower_bound" || got["measured_input_tokens"].(float64) < 1800 {

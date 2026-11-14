@@ -29,6 +29,7 @@ type embeddingSpace struct {
 	Dimensions            int             `json:"dimensions"`
 	RequestDimensions     int             `json:"-"`
 	MaxInputTokens        int             `json:"max_input_tokens"`
+	InputLimitSource      string          `json:"input_limit_source"` // how MaxInputTokens was learnt, for this space's model
 	QueryPrefix           string          `json:"-"`
 	DocumentPrefix        string          `json:"-"`
 	InputVersion          int             `json:"-"`
@@ -48,19 +49,22 @@ type embeddingSpace struct {
 	LastError             string          `json:"last_error"`
 	LastErrorAt           *time.Time      `json:"last_error_at"`
 	LastCheck             json.RawMessage `json:"last_check"`
+	AbandonedAt           *time.Time      `json:"-"` // a build the configuration moved away from, since when
 }
 
 const spaceColumns = `id, model_id, provider_host, model, dimensions, request_dimensions,
 	max_input_tokens, query_prefix, document_prefix, input_version, fingerprint, state,
 	created_at, indexed_at, activated_at, retired_at, checked_at, paused_until, unreachable_since,
-	embedded_tokens, requests, last_error, last_error_at, last_check, fingerprint_mismatch_at, fingerprint_min_cosine`
+	embedded_tokens, requests, last_error, last_error_at, last_check, fingerprint_mismatch_at, fingerprint_min_cosine,
+	input_limit_source, abandoned_at`
 
 func scanSpace(row pgx.Row) (embeddingSpace, error) {
 	var sp embeddingSpace
 	err := row.Scan(&sp.ID, &sp.ModelID, &sp.Host, &sp.Model, &sp.Dimensions, &sp.RequestDimensions,
 		&sp.MaxInputTokens, &sp.QueryPrefix, &sp.DocumentPrefix, &sp.InputVersion, &sp.Fingerprint, &sp.State,
 		&sp.CreatedAt, &sp.IndexedAt, &sp.ActivatedAt, &sp.RetiredAt, &sp.CheckedAt, &sp.PausedUntil, &sp.UnreachableSince,
-		&sp.Tokens, &sp.Requests, &sp.LastError, &sp.LastErrorAt, &sp.LastCheck, &sp.FingerprintMismatchAt, &sp.FingerprintMinCosine)
+		&sp.Tokens, &sp.Requests, &sp.LastError, &sp.LastErrorAt, &sp.LastCheck, &sp.FingerprintMismatchAt, &sp.FingerprintMinCosine,
+		&sp.InputLimitSource, &sp.AbandonedAt)
 	return sp, err
 }
 
@@ -211,9 +215,20 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 			if err != nil {
 				return err
 			}
+			// A build moved away from keeps its rollback window from when it was left, not from
+			// when it started: one begun eight days ago and left today may still be wanted back.
 			if matches {
 				building = sp
-			} else if !sp.CreatedAt.Add(rollbackWindow).After(m.now()) {
+				if sp.AbandonedAt != nil {
+					if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET abandoned_at = NULL WHERE id = $1`, sp.ID); err != nil {
+						return err
+					}
+				}
+			} else if sp.AbandonedAt == nil {
+				if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET abandoned_at = now() WHERE id = $1`, sp.ID); err != nil {
+					return err
+				}
+			} else if !sp.AbandonedAt.Add(rollbackWindow).After(m.now()) {
 				rollbackCandidate := active != nil && llm.ModelNameKey(sp.Model) == llm.ModelNameKey(active.Model) &&
 					sp.RequestDimensions == active.RequestDimensions && sp.QueryPrefix == active.QueryPrefix &&
 					sp.DocumentPrefix == active.DocumentPrefix && sp.InputVersion == active.InputVersion
@@ -297,7 +312,7 @@ func (m *Module) reconcileSnapshot(ctx context.Context, sp *embeddingSpace, cfg 
 		}
 	}
 	limitChanged := sp.MaxInputTokens != cfg.MaxInputTokens
-	if !providerChanged && !limitChanged {
+	if !providerChanged && !limitChanged && sp.InputLimitSource == cfg.InputLimitSource {
 		return true, nil
 	}
 	tx, err := m.store.pool.Begin(ctx)
@@ -306,7 +321,7 @@ func (m *Module) reconcileSnapshot(ctx context.Context, sp *embeddingSpace, cfg 
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces
-		SET provider_host = $2, model_id = $3, max_input_tokens = $4,
+		SET provider_host = $2, model_id = $3, max_input_tokens = $4, input_limit_source = $6,
 		    checked_at = CASE WHEN $5 THEN now() ELSE checked_at END,
 		    paused_until = CASE WHEN $5 THEN NULL ELSE paused_until END,
 		    unreachable_since = CASE WHEN $5 THEN NULL ELSE unreachable_since END,
@@ -314,7 +329,7 @@ func (m *Module) reconcileSnapshot(ctx context.Context, sp *embeddingSpace, cfg 
 		    fingerprint_min_cosine = CASE WHEN $5 THEN NULL ELSE fingerprint_min_cosine END,
 		    last_error_at = CASE WHEN $5 AND last_error = 'fingerprint_mismatch' THEN NULL ELSE last_error_at END,
 		    last_error = CASE WHEN $5 AND last_error = 'fingerprint_mismatch' THEN '' ELSE last_error END
-		WHERE id = $1`, sp.ID, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, providerChanged); err != nil {
+		WHERE id = $1`, sp.ID, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, providerChanged, cfg.InputLimitSource); err != nil {
 		return false, err
 	}
 	if limitChanged {
@@ -351,10 +366,10 @@ func (m *Module) createSpace(ctx context.Context, cfg llm.EmbeddingConfig, state
 	defer tx.Rollback(ctx)
 	sp, err := scanSpace(tx.QueryRow(ctx, `INSERT INTO knowledge_embedding_spaces
 		(model_id, provider_host, model, dimensions, request_dimensions, max_input_tokens,
-		 query_prefix, document_prefix, input_version, fingerprint, state, checked_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now()) RETURNING `+spaceColumns,
+		 query_prefix, document_prefix, input_version, fingerprint, state, checked_at, input_limit_source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), $12) RETURNING `+spaceColumns,
 		cfg.ModelID, cfg.Host, cfg.Model, dimensions, cfg.RequestDimensions, cfg.MaxInputTokens,
-		cfg.QueryPrefix, cfg.DocumentPrefix, inputVersion, fingerprint, state))
+		cfg.QueryPrefix, cfg.DocumentPrefix, inputVersion, fingerprint, state, cfg.InputLimitSource))
 	if err != nil {
 		return embeddingSpace{}, err
 	}
@@ -561,10 +576,10 @@ func (m *Module) acceptFingerprint(ctx context.Context, actor string, id int64) 
 	}
 	defer tx.Rollback(ctx)
 	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET fingerprint = $2,
-		provider_host = $3, model_id = $4, max_input_tokens = $5, checked_at = now(),
+		provider_host = $3, model_id = $4, max_input_tokens = $5, input_limit_source = $6, checked_at = now(),
 		fingerprint_mismatch_at = NULL, fingerprint_min_cosine = NULL,
 		last_error = '', last_error_at = NULL, paused_until = NULL, unreachable_since = NULL WHERE id = $1`,
-		id, fingerprint, cfg.Host, cfg.ModelID, cfg.MaxInputTokens); err != nil {
+		id, fingerprint, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, cfg.InputLimitSource); err != nil {
 		return err
 	}
 	if sp.MaxInputTokens != cfg.MaxInputTokens {

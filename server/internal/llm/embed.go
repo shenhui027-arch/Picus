@@ -48,8 +48,8 @@ const (
 	// CPU against GPU, and Ollama against llama.cpp, at least 0.99992; F16 against Q8_0 at least
 	// 0.9975; F16 against Q4_K_M 0.944-0.979; another 1024-dimension model (mxbai-embed-large)
 	// -0.11-0.06. Q4 and below therefore count as another model: the space is flagged, and the
-	// admin accepts it (mixing F16 and Q4 kept the development results) or rebuilds. A looser bound
-	// would also let through what lies between, untested (fine-tunes of the same base model).
+	// admin goes back to Q8 or full precision, rebuilds, or knowingly accepts the mix. A looser
+	// bound would also let through what lies between, untested (fine-tunes of the same base model).
 	SameModelMinCosine = 0.99
 
 	// maxEmbedResponseBytes bounds one /embeddings answer.

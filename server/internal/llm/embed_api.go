@@ -268,7 +268,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		params := map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens}
 		if body.MaxInputTokens == 0 {
 			// Rejection bounds the probes, not the unknown capacity of the service.
-			const rejectedAbove = 15 * 140
+			const rejectedAbove = 14 * 140
 			params = map[string]any{"rejected_above": rejectedAbove, "required": MinEmbeddingInputTokens}
 			message = fmt.Sprintf("服务拒绝了约 %d token 及以上的输入，无法确认它能完整接收约 %d token 的知识片段；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）", rejectedAbove, MinEmbeddingInputTokens)
 		} else if modelTooSmall {
@@ -302,9 +302,10 @@ func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (
 	text := strings.Join(ProbeTexts, "\n") + "\n"
 	firstUsage := 0
 	longerRejected := false
-	// Repeating the fixed ~140-token block makes the 6000/4000/3000/2000-token probes comparable;
-	// the shortest still clears the 1800-token floor when accepted.
-	for _, repetitions := range []int{43, 29, 22, 15} {
+	// Repeating the fixed ~140-token block makes the 6000/4000/3000/1960-token probes comparable.
+	// The shortest just clears the 1800-token floor, so a service run with a 2048 context
+	// (llama.cpp -c 2048) is measured rather than refused.
+	for _, repetitions := range []int{43, 29, 22, 14} {
 		var usage int
 		_, usage, err = embedder.Embed(ctx, []string{strings.Repeat(text, repetitions)})
 		if err != nil {

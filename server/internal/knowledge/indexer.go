@@ -489,7 +489,16 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		if err := m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址"); err != nil {
 			return true, err
 		}
-		return m.embedBatch(ctx, sp, fallback, nil, inputs, reserve)
+		// These tokens were already counted against the budget for the batch address.
+		counted := false
+		again := func(tokens int) bool {
+			if !counted {
+				counted = true
+				return true
+			}
+			return reserve(tokens)
+		}
+		return m.embedBatch(ctx, sp, fallback, nil, inputs, again)
 	}
 	if embedErr.Kind == llm.EmbedUnreachable || embedErr.Kind == llm.EmbedRateLimited {
 		return true, m.recordSpaceFailure(recordCtx, sp.ID, embedErr, false)

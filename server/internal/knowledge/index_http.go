@@ -48,14 +48,13 @@ func (c indexCounts) canSwitch() bool {
 
 type indexSpace struct {
 	embeddingSpace
-	BatchHost        string      `json:"batch_host"`
-	InputLimitSource string      `json:"input_limit_source"`
-	Fillable         bool        `json:"fillable"`
-	RollbackUntil    *time.Time  `json:"rollback_until"`
-	Counts           indexCounts `json:"counts"`
-	Coverage         float64     `json:"coverage"`
-	Tokens24h        *int64      `json:"tokens_24h"`
-	CanSwitch        bool        `json:"can_switch"`
+	BatchHost     string      `json:"batch_host"`
+	Fillable      bool        `json:"fillable"`
+	RollbackUntil *time.Time  `json:"rollback_until"`
+	Counts        indexCounts `json:"counts"`
+	Coverage      float64     `json:"coverage"`
+	Tokens24h     *int64      `json:"tokens_24h"`
+	CanSwitch     bool        `json:"can_switch"`
 }
 
 type indexSource struct {
@@ -198,7 +197,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		if err != nil {
 			return status, err
 		}
-		item := indexSpace{embeddingSpace: sp, InputLimitSource: cfg.InputLimitSource,
+		item := indexSpace{embeddingSpace: sp,
 			Fillable: fillable, Counts: counts, Coverage: counts.coverage(),
 			CanSwitch: fillable && sp.State == "building" && sp.IndexedAt != nil && counts.canSwitch()}
 		if sp.State == "retired" && sp.RetiredAt != nil {

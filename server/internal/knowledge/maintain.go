@@ -159,20 +159,33 @@ func collectIndexBatches(ctx context.Context, conn *pgxpool.Conn, query string, 
 	return collected, nil
 }
 
-// sampleEmbeddingKeys checks about 100 chunks from a random point of the primary key (wrapping to
-// the lowest ids), so the cost does not grow with the library, and a small library is sampled at
-// all: a page sample (TABLESAMPLE SYSTEM) often reads none of a few thousand rows.
+// sampleEmbeddingKeys checks up to 100 chunks spread over the whole primary key: the first chunk
+// with a vector at or after each of 100 random ids, every chunk when there are no more ids than
+// that. The cost does not grow with the library, a small library is sampled at all (a page sample,
+// TABLESAMPLE SYSTEM, often reads none of a few thousand rows), and the sample is not one run of
+// neighbouring chunks from the same few documents.
 func (m *Module) sampleEmbeddingKeys(ctx context.Context, conn *pgxpool.Conn, spaceID int64) (int64, error) {
 	var lo, hi int64
 	if err := conn.QueryRow(ctx, `SELECT coalesce(min(id), 0), coalesce(max(id), 0) FROM knowledge_chunks`).Scan(&lo, &hi); err != nil {
 		return 0, fmt.Errorf("sample embedding keys: %w", err)
 	}
-	start := lo + rand.Int64N(hi-lo+1)
-	const sample = `SELECT d.title, c.heading_path, c.content, c.embed_key
-		FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		JOIN knowledge_embeddings e ON e.embed_key = c.embed_key AND e.space_id = $1`
-	rows, err := conn.Query(ctx, `(`+sample+` WHERE c.id >= $2 ORDER BY c.id LIMIT 100)
-		UNION ALL (`+sample+` WHERE c.id < $2 ORDER BY c.id LIMIT 100) LIMIT 100`, spaceID, start)
+	var starts []int64
+	if hi-lo < 100 {
+		for id := lo; id <= hi; id++ {
+			starts = append(starts, id)
+		}
+	} else {
+		for range 100 {
+			starts = append(starts, lo+rand.Int64N(hi-lo+1))
+		}
+	}
+	rows, err := conn.Query(ctx, `SELECT DISTINCT ON (c.id) d.title, c.heading_path, c.content, c.embed_key
+		FROM unnest($2::bigint[]) AS r(id)
+		CROSS JOIN LATERAL (SELECT c.id, c.document_id, c.heading_path, c.content, c.embed_key
+		  FROM knowledge_chunks c JOIN knowledge_embeddings e ON e.embed_key = c.embed_key AND e.space_id = $1
+		 WHERE c.id >= r.id ORDER BY c.id LIMIT 1) c
+		JOIN knowledge_documents d ON d.id = c.document_id
+		ORDER BY c.id`, spaceID, starts)
 	if err != nil {
 		return 0, fmt.Errorf("sample embedding keys: %w", err)
 	}
