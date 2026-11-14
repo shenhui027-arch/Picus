@@ -1,0 +1,65 @@
+{
+ "a": "bge-m3 @ http://127.0.0.1:11438/v1",
+ "b": "bge-m3 @ http://127.0.0.1:11439/v1",
+ "chunks": 372,
+ "queries": 56,
+ "embed_ms": {
+  "a": 399380,
+  "b": 401582
+ },
+ "chunk_cosine": {
+  "min": 0.99754,
+  "p01": 0.99851,
+  "p05": 0.99874,
+  "p50": 0.99922,
+  "max": 0.99954
+ },
+ "query_cosine_min": 0.99931,
+ "configs": {
+  "a_docs_a_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_in_order": 56,
+   "same_top10_set": 56,
+   "first_place_changed": 0
+  },
+  "b_docs_a_query": {
+   "answerable": 53,
+   "top1": 44,
+   "top5": 52,
+   "mrr10": 0.9025,
+   "same_top10_in_order": 18,
+   "same_top10_set": 45,
+   "first_place_changed": 1
+  },
+  "a_docs_b_query": {
+   "answerable": 53,
+   "top1": 44,
+   "top5": 52,
+   "mrr10": 0.9025,
+   "same_top10_in_order": 23,
+   "same_top10_set": 49,
+   "first_place_changed": 1
+  },
+  "mixed_docs_a_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_in_order": 24,
+   "same_top10_set": 47,
+   "first_place_changed": 0
+  },
+  "b_docs_b_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_in_order": 19,
+   "same_top10_set": 44,
+   "first_place_changed": 0
+  }
+ }
+}

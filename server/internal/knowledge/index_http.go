@@ -16,21 +16,34 @@ type indexCounts struct {
 	Indexed  int64 `json:"indexed"`
 	Pending  int64 `json:"pending"`
 	Retrying int64 `json:"retrying"`
+	// Slow counts every chunk the service was too slow for, until it gets its vector: a slow chunk
+	// due for its next try is still the service's trouble, not ordinary pending work.
+	Slow     int64 `json:"slow"`
 	GaveUp   int64 `json:"gave_up"`
 	Excluded int64 `json:"excluded"`
+	slowDue  int64 // slow chunks due for their next try: work for the indexer
 }
 
+// work tells whether the indexer has anything to send for the space now.
+func (c indexCounts) work() bool { return c.Pending > 0 || c.slowDue > 0 }
+
 func (c indexCounts) coverage() float64 {
-	total := c.Indexed + c.Pending + c.Retrying + c.GaveUp
+	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
 	if total == 0 {
 		return 1
 	}
 	return float64(c.Indexed) / float64(total)
 }
 
+// settled: nothing is waiting for an ordinary try. What was given up, or keeps being too slow for
+// the service, is shown as such and does not keep a space from being used: a chunk the service is
+// always too slow for would otherwise hold the space back for good.
+func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
+
+// canSwitch also bounds what is left out: given up and slow together at most 0.5%.
 func (c indexCounts) canSwitch() bool {
-	total := c.Indexed + c.Pending + c.Retrying + c.GaveUp
-	return c.Pending == 0 && c.Retrying == 0 && (total == 0 || float64(c.GaveUp)/float64(total) <= 0.005)
+	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
+	return c.Pending == 0 && c.Retrying == 0 && (total == 0 || float64(c.GaveUp+c.Slow)/float64(total) <= 0.005)
 }
 
 type indexSpace struct {
@@ -90,14 +103,16 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 		), keys AS (SELECT DISTINCT embed_key FROM scoped WHERE embed_key IS NOT NULL AND participates)
 		SELECT count(*) FILTER (WHERE e.embed_key IS NOT NULL),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND
-		         (f.embed_key IS NULL OR (NOT f.gave_up AND f.next_attempt_at <= now()))),
-		       count(*) FILTER (WHERE e.embed_key IS NULL AND NOT f.gave_up AND f.next_attempt_at > now()),
-		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.gave_up),
+		         (f.embed_key IS NULL OR (NOT f.gave_up AND NOT f.slow AND f.next_attempt_at <= now()))),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND NOT f.gave_up AND NOT f.slow AND f.next_attempt_at > now()),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.gave_up AND NOT f.slow),
+		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.slow AND f.next_attempt_at <= now()),
 		       (SELECT count(*) FROM scoped WHERE embed_key IS NULL OR NOT participates)
 		  FROM keys k
 		  LEFT JOIN knowledge_embeddings e ON e.space_id = $1 AND e.embed_key = k.embed_key
 		  LEFT JOIN knowledge_embedding_failures f ON f.space_id = $1 AND f.embed_key = k.embed_key`,
-		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.GaveUp, &counts.Excluded)
+		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.Slow, &counts.GaveUp, &counts.slowDue, &counts.Excluded)
 	if err != nil {
 		return indexCounts{}, fmt.Errorf("count embedding coverage: %w", err)
 	}
@@ -182,7 +197,8 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		if err != nil {
 			return status, err
 		}
-		item := indexSpace{embeddingSpace: sp, Fillable: fillable, Counts: counts, Coverage: counts.coverage(),
+		item := indexSpace{embeddingSpace: sp,
+			Fillable: fillable, Counts: counts, Coverage: counts.coverage(),
 			CanSwitch: fillable && sp.State == "building" && sp.IndexedAt != nil && counts.canSwitch()}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)
@@ -210,7 +226,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		), grouped AS (
 		 SELECT f.last_error, count(*) AS count,
 		        max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE
-		          f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, f.attempts - 1)) END) AS last_at
+		          f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, LEAST(f.attempts - 1, 6))) END) AS last_at
 		   FROM failures f GROUP BY f.last_error
 		  ORDER BY last_at DESC NULLS LAST, count DESC, f.last_error LIMIT 20
 		)
@@ -238,6 +254,18 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		return status, fmt.Errorf("list embedding errors: %w", err)
 	}
 	rows.Close()
+	var rechunkError indexError
+	rechunkError.Error = "连续 3 次重切解析失败，已保留原片段，请重新导入文件"
+	if err := m.store.pool.QueryRow(ctx, `SELECT count(*), COALESCE((
+		SELECT jsonb_agg(d ORDER BY d.id) FROM (
+		 SELECT id, title FROM knowledge_documents WHERE rechunk_failures >= 3 ORDER BY id LIMIT 5
+		) d), '[]'::jsonb) FROM knowledge_documents WHERE rechunk_failures >= 3`).
+		Scan(&rechunkError.Count, &rechunkError.Documents); err != nil {
+		return status, fmt.Errorf("list rechunk errors: %w", err)
+	}
+	if rechunkError.Count > 0 {
+		status.Errors = append(status.Errors, rechunkError)
+	}
 	initialFailure := m.indexFailure.Load()
 	if len(spaces) == 0 && initialFailure != nil {
 		item := *initialFailure

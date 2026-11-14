@@ -8,15 +8,15 @@ import {
 import {
   retrievalError, useEmbedding, useRerank, useSaveEmbedding, useSaveRerank, type Capability, type EmbeddingConfig, type EmbeddingInput, type Model, type Provider, type RerankConfig,
 } from './api';
-import { hostOf } from './parts';
+import { hostOf, InputLimit } from './parts';
 
 type Kind = 'embedding' | 'rerank';
 const NONE = 'none';
 
-/** The usable models of one kind with their providers, grouped for a picker. */
+/** The usable models of one kind with their providers, grouped for a picker; only OpenAI-compatible providers serve vectors and rerank. */
 function usable(items: Provider[], capability: Capability) {
   return items
-    .filter(provider => provider.enabled)
+    .filter(provider => provider.enabled && provider.kind === 'openai')
     .map(provider => ({ provider, models: provider.models.filter(model => model.enabled && model.capability === capability) }))
     .filter(group => group.models.length > 0);
 }
@@ -147,6 +147,7 @@ function HostLine({ kind, config, onConfirm }: { kind: Kind; config: EmbeddingCo
             <span className="min-w-0 break-words">{t(`retrieval.sendsTo_${kind}`, { host: config.host })}</span>
           </span>
           {batch && <span className="text-xs text-dim">{t('retrieval.batchHost', { host: batch.batch_host })}</span>}
+          {kind === 'embedding' && 'input_limit_source' in config && <InputLimit source={config.input_limit_source} tokens={config.max_input_tokens} />}
         </>
       )}
     </Swap>
@@ -187,7 +188,7 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
   if (!target) return null;
   const host = hostFor(target.provider);
   const batchCandidates = items
-    .filter(provider => provider.enabled && provider.id !== target.provider.id)
+    .filter(provider => provider.enabled && provider.kind === 'openai' && provider.id !== target.provider.id)
     .map(provider => ({ provider, models: provider.models.filter(model => model.enabled && model.capability === 'embedding' && model.model === target.model.model) }))
     .filter(group => group.models.length > 0);
   const batch = findModel(items, batchId);

@@ -179,8 +179,7 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   // Logs carry the hostname the machine reports, which only its device record knows; a host without an Edge goes by its node name.
   const device = instance.host?.device_id ? devices.data?.items.find(item => item.id === instance.host?.device_id) : undefined;
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
-  // The service graph names the instance as the traces do: by the joined traced names, or its own, each with its address.
-  // The service graph knows the instance by its traced name in its callers' environment; a joined one by the names of the traced nodes it stands for.
+  // The service graph knows the instance by its traced name (in its callers' environment when the series carry it); a joined one by the names of the traced nodes it stands for.
   const joined = instance.joined ?? [];
   const targets = (joined.length > 0 ? joined : [instance]).map(item => ({ name: item.name, environment: item.environment }));
   return (

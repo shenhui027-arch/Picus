@@ -252,7 +252,7 @@ export interface MiddlewareInstance extends AssetNode {
   liveness_reason: string;
   sources: string[] | null;
   last_seen_at: string | null;
-/** The deployment.environment of the callers of an instance known from traces; "" otherwise. */
+/** The client_deployment_environment the service graph series of an instance known from traces carry; "" when some do not, or otherwise. */
   environment: string;
   /** The server.address and port its calls carried, as reported; empty when none did. */
   peer_endpoints: PeerEndpoint[] | null;

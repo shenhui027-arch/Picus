@@ -5,13 +5,15 @@ import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Panel, StatusPill, Swap, toast, Tooltip, type Tone } from '../../ui';
-import { useIndexAction, useVectorIndex, type IndexAction, type IndexCounts, type IndexSource, type IndexSpace, type IndexState, type VectorIndex } from './api';
+import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, InfoTip, Panel, StatusPill, Swap, toast, Tooltip, type Tone } from '../../ui';
+import { useEmbedding } from '../llm/api';
+import { InputLimit } from '../llm/parts';
+import { useIndexAction, useVectorIndex, type IndexAction, type IndexCheck, type IndexCounts, type IndexSource, type IndexSpace, type IndexState, type VectorIndex } from './api';
 import { RowsSkeleton, useKnowledgeAccess } from './common';
 
 const stateTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
-const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'];
-const sourceCountKeys = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'] as const;
+const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'];
+const sourceCountKeys = ['indexed', 'pending', 'retrying', 'slow', 'gave_up', 'excluded'] as const;
 
 export const percent = (value: number) => formatNumber(Math.min(Math.max(value, 0), 1), { style: 'percent', maximumFractionDigits: 0 });
 
@@ -38,11 +40,11 @@ function Coverage({ value, className = '' }: { value: number; className?: string
 function Counts({ counts }: { counts: IndexCounts }) {
   const { t } = useTranslation('knowledge');
   return (
-    <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-5">
+    <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-6">
       {countKeys.map(key => (
         <div key={key} className="min-w-0">
-          <dt className="truncate text-xs text-dim">{t(`index.counts.${key}`)}</dt>
-          <dd className={`text-base font-semibold tabular-nums ${key === 'gave_up' && counts[key] > 0 ? 'text-bad-text' : key === 'retrying' && counts[key] > 0 ? 'text-warn' : ''}`}>{formatNumber(counts[key])}</dd>
+          <dt className="flex items-center gap-0.5 truncate text-xs text-dim">{t(`index.counts.${key}`)}{key === 'slow' && <InfoTip>{t('index.slowTip')}</InfoTip>}</dt>
+          <dd className={`text-base font-semibold tabular-nums ${key === 'gave_up' && counts[key] > 0 ? 'text-bad-text' : (key === 'retrying' || key === 'slow') && counts[key] > 0 ? 'text-warn' : ''}`}>{formatNumber(counts[key] ?? 0)}</dd>
         </div>
       ))}
     </dl>
@@ -53,6 +55,13 @@ function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
   return source.source === 'repo' ? (source.name ?? `#${source.repo_id}`) : t(`index.source.${source.source}`);
 }
 
+/** What an inspection did, in one line: what it collected and removed, and whether the index was rebuilt or hash spot checks disagreed. */
+function checkSummary(t: TFunction<'knowledge'>, check: IndexCheck | null | undefined): string {
+  if (!check) return t('index.done.check');
+  const parts = [t('index.check.collected', { n: check.collected }), t('index.check.badDimensions', { n: check.bad_dimensions }), t(check.index_rebuilt ? 'index.check.rebuilt' : check.index_queued ? 'index.check.queued' : 'index.check.notRebuilt'), t('index.check.keyMismatches', { n: check.key_mismatches })];
+  return parts.join(t('index.check.separator'));
+}
+
 /** The vector index: its state, how far along it is, what is left out, and what to do about it. Admins also get the actions. */
 export function VectorIndexPanel() {
   const { t } = useTranslation('knowledge');
@@ -61,6 +70,8 @@ export function VectorIndexPanel() {
   const index = useVectorIndex();
   const run = useIndexAction();
   const reasonText = useReasonText();
+  // A rebuild sends everything to the addresses configured now, not to the ones recorded on the space.
+  const embedding = useEmbedding(admin);
   const [confirming, setConfirming] = useState<{ action: IndexAction; space?: IndexSpace } | null>(null);
   const [showErrors, setShowErrors] = useState(false);
   // The dialog keeps its words while it fades out.
@@ -69,6 +80,16 @@ export function VectorIndexPanel() {
   const data = index.data;
   if (index.isError && !data) return <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel>;
   if (!data) return <Panel title={t('index.title')}><RowsSkeleton rows={3} /></Panel>;
+  // Nothing set up: only an admin can do something about it, and a line is enough.
+  if (data.state === 'off') {
+    if (!admin) return null;
+    return (
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+        {t('index.off')}
+        <Link to="/settings/models" className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>
+      </p>
+    );
+  }
 
   const active = data.spaces.find(space => space.state === 'active');
   const building = data.spaces.find(space => space.state === 'building');
@@ -77,14 +98,17 @@ export function VectorIndexPanel() {
   const side = active && building ? building : undefined;
 
   const ask = (action: IndexAction, space?: IndexSpace) => {
-    setShown({ action, host: (space ?? main)?.host ?? '' });
+    const config = embedding.data;
+    const configured = config?.model_id != null ? [config.host, config.batch_model_id !== null ? config.batch_host : ''].filter(Boolean).join(' · ') : '';
+    setShown({ action, host: action === 'rebuild' && configured ? configured : (space ?? main)?.host ?? '' });
     setConfirming({ action, space });
   };
   const submit = (action: IndexAction, space?: IndexSpace) => {
     run.mutate({ action, space_id: space?.id }, {
-      onSuccess: () => {
+      onSuccess: data => {
         setConfirming(null);
-        if (action === 'retry' || action === 'recheck' || action === 'check') toast({ title: t(`index.done.${action}`), tone: 'ok' });
+        if (action === 'check') toast({ title: checkSummary(t, data.last_check), tone: data.last_check && (data.last_check.key_mismatches > 0 || data.last_check.bad_dimensions > 0) ? 'warn' : 'ok' });
+        else if (action === 'retry' || action === 'recheck') toast({ title: t(`index.done.${action}`), tone: 'ok' });
       },
       onError: error => {
         setConfirming(null);
@@ -93,7 +117,7 @@ export function VectorIndexPanel() {
     });
   };
 
-  const menu = admin && data.state !== 'off' && (
+  const menu = admin && (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button size="sm" aria-label={t('index.actions')} disabled={run.isPending} className="w-7 !px-0"><MoreHorizontal size={16} aria-hidden /></Button>
@@ -119,30 +143,24 @@ export function VectorIndexPanel() {
       }
     >
       <div className="flex flex-col gap-4 px-4 py-4">
-        {data.state === 'off' ? (
-          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
-            {t('index.off')}
-            {admin && <Link to="/settings/models" className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>}
-          </p>
-        ) : (
-          <>
-            {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
-            {main && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
-                {(main.host || main.batch_host) && <span className="min-w-0 truncate text-xs text-dim">{[main.host, main.batch_host && t('index.batch', { host: main.batch_host })].filter(Boolean).join(' · ')}</span>}
-                <Coverage value={main.coverage} className="min-w-[200px] flex-1" />
-              </div>
-            )}
-            {main && <Counts counts={main.counts} />}
-            {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
-              <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
-            ))}
-            {main?.unreachable_since && (
-              <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
-            )}
-          </>
-        )}
+        <>
+          {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
+          {main && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
+              {(main.host || main.batch_host) && <span className="min-w-0 truncate text-xs text-dim">{[main.host, main.batch_host && t('index.batch', { host: main.batch_host })].filter(Boolean).join(' · ')}</span>}
+              <Coverage value={main.coverage} className="min-w-[200px] flex-1" />
+              <InputLimit source={main.input_limit_source} tokens={main.max_input_tokens} className="basis-full" />
+            </div>
+          )}
+          {main && <Counts counts={main.counts} />}
+          {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
+            <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
+          ))}
+          {main?.unreachable_since && (
+            <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+          )}
+        </>
 
         {side && active && (
           <div className="ui-reveal grid gap-3 sm:grid-cols-2">
@@ -166,7 +184,7 @@ export function VectorIndexPanel() {
         )}
       </div>
 
-      {data.state !== 'off' && data.sources.length > 0 && <Sources sources={data.sources} />}
+      {data.sources.length > 0 && <Sources sources={data.sources} />}
 
       {data.errors.length > 0 && (
         <div className="border-t border-panel-2 px-4 py-3">
@@ -260,10 +278,12 @@ function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; labe
         <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
       </div>
       <Coverage value={space.coverage} />
+      <InputLimit source={space.input_limit_source} tokens={space.max_input_tokens} />
       <p className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
         <span>{t('index.dimensions', { n: space.dimensions })}</span>
         <span>{t('index.counts.indexed')} {formatNumber(counts.indexed)}</span>
         <span>{t('index.counts.pending')} {formatNumber(counts.pending)}</span>
+        {counts.slow > 0 && <span className="text-warn">{t('index.counts.slow')} {formatNumber(counts.slow)}</span>}
         {counts.gave_up > 0 && <span className="text-bad-text">{t('index.counts.gave_up')} {formatNumber(counts.gave_up)}</span>}
       </p>
       {space.last_error && (
@@ -302,7 +322,7 @@ function Sources({ sources }: { sources: IndexSource[] }) {
                   </span>
                 </td>
                 <td className="px-2 py-2">{off ? <span className="text-dim">—</span> : <Coverage value={source.coverage} />}</td>
-                {sourceCountKeys.map(key => <td key={key} className="px-2 py-2 text-right last:pr-4">{source.counts[key] > 0 ? formatNumber(source.counts[key]) : <span className="text-dim">0</span>}</td>)}
+                {sourceCountKeys.map(key => <td key={key} className="px-2 py-2 text-right last:pr-4">{(source.counts[key] ?? 0) > 0 ? formatNumber(source.counts[key]) : <span className="text-dim">0</span>}</td>)}
               </tr>
             );
           })}
