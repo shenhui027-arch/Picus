@@ -154,8 +154,11 @@ func FromServiceGraph(g ServiceGraph) Observation {
 			key := joinKey(from.Environment, c.Server)
 			to := "mw:" + key
 			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server,
-				Attrs: map[string]any{AttrSubtype: subtype, AttrEnvironment: from.Environment,
+				Attrs: map[string]any{AttrSubtype: subtype, AttrSeriesEnvironment: c.ClientEnvironment,
 					AttrPeerEndpoints: []map[string]any{}, AttrPeerUnaddressed: false}})
+			if c.ClientEnvironment == "" {
+				n.Attrs[AttrSeriesEnvironment] = "" // some series do not carry it: filtering on it would miss them
+			}
 			peerEndpoint(n, c)
 			if cur := n.Attrs[AttrSubtype]; c.DBSystem != "" && (cur == "database" || cur == "messaging") {
 				n.Attrs[AttrSubtype] = c.DBSystem // a call that knows db.system beats one that does not
@@ -223,7 +226,12 @@ func peerEndpoint(n *Node, c Call) {
 		}
 	}
 	if len(endpoints) < maxPeerEndpoints {
-		n.Attrs[AttrPeerEndpoints] = append(endpoints, map[string]any{"address": c.ServerAddress, "port": c.ServerPort})
+		endpoints = append(endpoints, map[string]any{"address": c.ServerAddress, "port": c.ServerPort})
+		// In a fixed order, so the same addresses read the same every run.
+		slices.SortFunc(endpoints, func(x, y map[string]any) int {
+			return cmp.Or(strings.Compare(x["address"].(string), y["address"].(string)), cmp.Compare(x["port"].(int), y["port"].(int)))
+		})
+		n.Attrs[AttrPeerEndpoints] = endpoints
 	} else {
 		n.Attrs[AttrPeerUnaddressed] = true // more than kept: what was dropped is unknown
 	}

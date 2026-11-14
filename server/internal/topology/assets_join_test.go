@@ -33,12 +33,20 @@ func TestTracedInstanceJoin(t *testing.T) {
 	apart := func(traced string) []string {
 		return []string{traced, "mysql@db-01:3306 host=db-01 joined=0 deps=", "redis@db-02:6379 host=db-02 joined=0 deps="}
 	}
+	// 21 addresses of db-01 on 3306 (an alias each): one more than a node keeps.
+	var manyAddresses []discover.Call
+	for i := range 21 {
+		manyAddresses = append(manyAddresses, call(orders, "mysql-orders", "mysql", fmt.Sprintf("10.0.1.%d", i+1), 3306))
+	}
 	for _, c := range []struct {
 		name  string
 		calls []discover.Call
-		// twoHosts gives 10.0.0.5 to a second host; stale makes db-01's listener one its Edge no longer sees.
-		twoHosts, stale bool
-		want            []string
+		// twoHosts gives 10.0.0.5 to a second host; stale makes db-01's listener one its Edge no longer
+		// sees; staleTraced does the same to the traced node; bound is the address mysqld listens on
+		// ("" for 0.0.0.0).
+		twoHosts, stale, staleTraced bool
+		bound                        string
+		want                         []string
 	}{
 		{name: "IP and port of a host's listener, same type",
 			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.5", 3306)},
@@ -74,11 +82,33 @@ func TestTracedInstanceJoin(t *testing.T) {
 			want: apart("mysql-orders host= joined=0 deps=orders")},
 		{name: "a listener the Edge no longer sees", stale: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
 			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "an IPv4-mapped IPv6 address of the host", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "::ffff:10.0.0.5", 3306)},
+			want: joined("orders")},
+		{name: "a listener bound to the address called", bound: "10.0.0.5", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: joined("orders")},
+		{name: "IPv6 loopback", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "::1", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "IPv6 link-local", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "fe80::1", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "more addresses than are kept", calls: manyAddresses,
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a traced node not seen lately", staleTraced: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a listener bound to loopback only", bound: "127.0.0.1", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture()
+			processes := map[string]string{"mysql": "mysqld", "redis": "redis-server"}
 			listener := func(hostID, id int64, host, subtype string, port int) {
 				f.node(hostID, "host", host, 0)
+				address := "0.0.0.0"
+				if c.bound != "" && subtype == "mysql" {
+					address = c.bound
+				}
+				f.snap.nodes[len(f.snap.nodes)-1].Attrs["listeners"] = []any{
+					map[string]any{"protocol": "tcp", "address": address, "port": float64(port), "process": processes[subtype]},
+				}
 				f.node(id, "middleware", fmt.Sprintf("%s@%s:%d", subtype, host, port), hostID)
 				n := &f.snap.nodes[len(f.snap.nodes)-1]
 				n.Key, n.Attrs["subtype"] = fmt.Sprintf("tcp/%d", port), subtype
@@ -92,7 +122,10 @@ func TestTracedInstanceJoin(t *testing.T) {
 			// db-01 also answers to names and addresses that only mean something locally, so the rules
 			// that ignore them are what keeps those cases apart.
 			aliases := []aliasRow{{1, "ip", "10.0.0.5"}, {1, "hostname", "db-01.corp"}, {1, "hostname", "db-01"},
-				{1, "hostname", "db-01.shop.svc.cluster.local"}, {1, "ip", "172.17.0.5"}, {3, "ip", "10.0.0.6"}}
+				{1, "hostname", "db-01.shop.svc.cluster.local"}, {1, "ip", "172.17.0.5"}, {1, "ip", "fe80::1"}, {3, "ip", "10.0.0.6"}}
+			for i := range 21 {
+				aliases = append(aliases, aliasRow{1, "ip", fmt.Sprintf("10.0.1.%d", i+1)})
+			}
 			if c.twoHosts {
 				listener(5, 6, "db-09", "mysql", 3306)
 				aliases = append(aliases, aliasRow{5, "ip", "10.0.0.5"})
@@ -110,8 +143,12 @@ func TestTracedInstanceJoin(t *testing.T) {
 				attrs := map[string]any{}
 				raw, _ := json.Marshal(n.Attrs)
 				_ = json.Unmarshal(raw, &attrs)
+				seen := testNow
+				if c.staleTraced && n.Kind == discover.KindMiddleware {
+					seen = testNow.Add(-time.Hour)
+				}
 				f.snap.nodes = append(f.snap.nodes, nodeRow{ID: id, Kind: string(n.Kind), Key: n.Key, Name: n.Name, Attrs: attrs,
-					Sources: []sourceSeen{{Source: "traces", LastSeen: testNow}}})
+					Sources: []sourceSeen{{Source: "traces", LastSeen: seen}}})
 			}
 			for i, e := range o.Edges {
 				f.edge(int64(200+i), ids[e.From], ids[e.To], string(e.Relation), e.Detail, 0)

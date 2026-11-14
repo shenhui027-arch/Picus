@@ -156,8 +156,11 @@ const (
 	// On a middleware node found from traces: the server.address and server.port its calls carried
 	// ([]{"address", "port"}, as Tempo reported them), and whether some calls carried no address.
 	// Set in full by every traces run.
-	AttrPeerEndpoints   = "peer_endpoints"
-	AttrPeerUnaddressed = "peer_unaddressed"
+	AttrPeerEndpoints = "peer_endpoints"
+	// AttrSeriesEnvironment is the client_deployment_environment the service graph series of those
+	// calls carry, "" when any does not: what a metrics query can filter them by.
+	AttrSeriesEnvironment = "series_environment"
+	AttrPeerUnaddressed   = "peer_unaddressed"
 
 	AttrKubeClusterID  = "kube_cluster_id" // id in package kube, on a cluster and its workloads
 	AttrKubeCluster    = "kube_cluster"    // the cluster's name, on a workload
