@@ -9,9 +9,19 @@
 #
 # The addresses are seen from inside a container: use host.docker.internal for a service on this
 # machine. RAGEVAL_EMBED_KEY / RAGEVAL_RERANK_KEY are passed on when set; nothing else is read.
+# The held-out set (docs/设计/向量检索与RAG升级方案/留出集) instead: RAGEVAL_SET_HOST=<its set/ directory>
+# RAGEVAL_SPLIT=smoke|sealed; the sealed split reports totals only. RAGEVAL_BATCH_URL embeds the documents
+# (the same model on a GPU), queries still go to RAGEVAL_EMBED_URL.
+#
 # Needs Docker; a throwaway pgvector/pgvector:pg17 is started and removed.
 set -u
 ROOT=$(git rev-parse --show-toplevel) || exit 2
+TEST=TestRetrievalEval
+set_args=()
+if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
+  TEST=TestRetrievalEvalSet
+  set_args=(-v "$RAGEVAL_SET_HOST:/set:ro" -e RAGEVAL_SET=/set -e RAGEVAL_SPLIT="${RAGEVAL_SPLIT:-smoke}" -e RAGEVAL_BATCH_URL="${RAGEVAL_BATCH_URL:-}")
+fi
 NET=picus-rageval-$$
 PG=picus-rageval-pg-$$
 cleanup() { docker rm -f "$PG" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; }
@@ -23,8 +33,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --network "$NET" --add-host=host.docker.inter
   -e PICUS_TEST_DATABASE_URL="postgres://picus:rageval@$PG:5432/picus?sslmode=disable" \
   -e RAGEVAL_DOCS=/repo -e RAGEVAL_OUT=/repo/rageval-out \
   -e RAGEVAL_EMBED_URL="${RAGEVAL_EMBED_URL:-}" -e RAGEVAL_EMBED_MODEL="${RAGEVAL_EMBED_MODEL:-}" -e RAGEVAL_EMBED_KEY="${RAGEVAL_EMBED_KEY:-}" \
-  -e RAGEVAL_RERANK_URL="${RAGEVAL_RERANK_URL:-}" -e RAGEVAL_RERANK_MODEL="${RAGEVAL_RERANK_MODEL:-}" -e RAGEVAL_RERANK_KEY="${RAGEVAL_RERANK_KEY:-}" \
+  "${set_args[@]}" -e RAGEVAL_RERANK_URL="${RAGEVAL_RERANK_URL:-}" -e RAGEVAL_RERANK_MODEL="${RAGEVAL_RERANK_MODEL:-}" -e RAGEVAL_RERANK_KEY="${RAGEVAL_RERANK_KEY:-}" \
   -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
   -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.24-alpine \
-  go test -count=1 -timeout 3h -run TestRetrievalEval -v ./internal/knowledge/ 2>&1 | grep -v '^=== \|^--- PASS' | tail -100
+  go test -count=1 -timeout 6h -run "^$TEST$" -v ./internal/knowledge/ 2>&1 | grep -v '^=== \|^--- PASS' | tail -100
 echo "results: $ROOT/rageval-out.md"

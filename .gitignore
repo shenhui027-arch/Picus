@@ -13,3 +13,4 @@ data/
 bin/
 dist/
 rageval-out.*
+chunkeval-out.*
