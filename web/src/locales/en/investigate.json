@@ -152,7 +152,8 @@
       "surge": "Surge",
       "gone": "Gone",
       "steady": "Steady",
-      "unseen": "Baseline incomplete"
+      "unseen": "Baseline incomplete",
+      "unread": "Fault window incomplete"
     },
     "warnPlus": {
       "complete": "Warn+ fully read",

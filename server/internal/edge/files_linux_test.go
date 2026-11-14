@@ -773,3 +773,42 @@ func TestFileUploadCommittedIsReported(t *testing.T) {
 		})
 	}
 }
+
+// A helper that took the commit and died without its final status: the file may or may not be
+// in place, and the Edge says so instead of reporting a failure.
+func TestFileUploadCommittedWithoutAnAnswerIsUncertain(t *testing.T) {
+	sp := &pipeSpawner{body: func(in io.Reader, out io.Writer, _ <-chan struct{}) {
+		var seen []byte
+		buf := make([]byte, 4096)
+		for answered := false; !bytes.Contains(seen, []byte(helperCommit)); {
+			n, err := in.Read(buf)
+			if err != nil {
+				return
+			}
+			seen = append(seen, buf[:n]...)
+			if !answered { // the request line is in: the target is free
+				_, _ = io.WriteString(out, "{}\n")
+				answered = true
+			}
+		}
+	}}
+	fileScript(t, fileTerminal(t.TempDir()), sp.spawn, func(tt *termTunnel) {
+		tt.send(edgeproto.TypeFileOpen, "u1", fupload("/x", 3, false))
+		if env := tt.next(); env.Type != edgeproto.TypeFileOpened {
+			t.Fatalf("got %s %s", env.Type, env.Payload)
+		}
+		tt.send(edgeproto.TypeFileData, "u1", edgeproto.FileData{Data: []byte("abc"), EOF: true})
+		for {
+			env := tt.next()
+			if env.Type == edgeproto.TypeFileAck {
+				continue
+			}
+			var closed edgeproto.FileClose
+			_ = json.Unmarshal(env.Payload, &closed)
+			if env.Type != edgeproto.TypeFileClose || closed.Reason != edgeproto.FileReasonUncertain {
+				t.Fatalf("got %s %s, want uncertain", env.Type, env.Payload)
+			}
+			return
+		}
+	})
+}
