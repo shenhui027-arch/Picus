@@ -76,7 +76,7 @@ function useSteps(request: ActionRequest): Step[] {
   ];
 }
 
-const notCalled = new Set(['server_disabled', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
+const notCalled = new Set(['server_disabled', 'server_changed', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
 
 const stepStyles: Record<StepState, string> = {
   done: 'border-ok-line',
@@ -479,7 +479,9 @@ function Body({ request }: { request: ActionRequest }) {
               <Bot size={14} aria-hidden className="text-accent-fg" />{t(call ? 'mcp.context' : 'drawer.aiReason')}
               <span className="ml-auto text-xs font-medium text-accent-text">{t('drawer.aiCandidate')}</span>
             </h3>
-            <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>
+            {request.reason_hidden
+              ? <p className="m-0 text-[13px] leading-[22px] text-dim">{t('mcp.contextHidden')}</p>
+              : <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>}
             <AiOrigin request={request} />
             {behalf && <p className="m-0 mt-1 text-xs text-muted">{t('drawer.onBehalf', { name: behalf })}</p>}
           </div>

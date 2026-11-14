@@ -625,7 +625,9 @@ func forUser(r Request, user auth.User, now time.Time) Request {
 		user.Can("operator") && r.RequestedByID != nil && *r.RequestedByID == user.ID
 	if !user.Can("operator") {
 		r.Output, r.OutputHidden = "", true
+		r.ErrorText = ""
 		if r.MCP != nil {
+			r.Reason, r.ReasonHidden = "", true
 			call := *r.MCP
 			call.Arguments = json.RawMessage(`null`)
 			r.MCP = &call

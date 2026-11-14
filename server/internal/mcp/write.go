@@ -97,7 +97,7 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	}
 	req, existing, err := m.approvals.ProposeMCPCall(ctx, actions.MCPProposal{
 		Call: actions.MCPCall{ServerID: serverID, Server: server, Tool: name, Description: description,
-			Arguments: scrubStrings(value, cfg.Creds.authValues()), DefinitionHash: definitionHash(description, schema)},
+			Arguments: scrubStrings(value, cfg.Creds.authValues()), DefinitionHash: definitionHash(description, schema), Connection: cfg.fingerprint()},
 		RawArguments: canonical, Context: ask,
 	}, origin)
 	var refusal *actions.Error
@@ -198,10 +198,14 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	var live []remoteTool
 	for attempt := 0; attempt < 2; attempt++ {
 		var sessionSecrets []string
-		cs, sessionSecrets, err = m.session(ctx, call.ServerID)
+		var connection string
+		cs, sessionSecrets, connection, err = m.sessionFor(ctx, call.ServerID)
 		secrets = append(secrets, sessionSecrets...)
 		if err != nil {
 			break
+		}
+		if connection != call.Connection {
+			return failed("server_changed", "提出后这个外部服务的地址、命令或连接方式改了，没有执行")
 		}
 		live, err = m.fetchTools(ctx, cs)
 		if err == nil || ctx.Err() != nil || serverAnswer(err) != nil {

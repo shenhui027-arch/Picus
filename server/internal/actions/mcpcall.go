@@ -28,6 +28,7 @@ type MCPCall struct {
 	Description    string          `json:"description"`
 	Arguments      json.RawMessage `json:"arguments"`
 	DefinitionHash string          `json:"definition_hash"`
+	Connection     string          `json:"connection"`
 }
 
 // MCPProposal keeps the display separate from the exact arguments sent on approval. Context is

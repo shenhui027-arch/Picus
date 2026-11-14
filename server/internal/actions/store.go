@@ -51,6 +51,7 @@ type Request struct {
 	OutputTruncated bool       `json:"output_truncated"`
 	// OutputHidden is true when the signed-in user may not read the output (below operator).
 	OutputHidden bool   `json:"output_hidden"`
+	ReasonHidden bool   `json:"reason_hidden"`
 	ErrorCode    string `json:"error_code"`
 	ErrorText    string `json:"error_text"`
 	// What the signed-in user may do with it; false outside an HTTP response.

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -293,15 +294,21 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 		return
 	}
 	var creds credentials
-	if sealed != nil && !b.ClearCredentials {
-		plain, openErr := m.box.Open(secretPurpose, sealed)
+	var openErr error
+	if sealed != nil {
+		var plain []byte
+		plain, openErr = m.box.Open(secretPurpose, sealed)
 		if openErr == nil {
 			openErr = json.Unmarshal(plain, &creds)
 		}
-		if openErr != nil && (b.Headers == nil && b.Env == nil) {
+		if openErr != nil && !b.ClearCredentials && b.Headers == nil && b.Env == nil {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.credentials_lost", "保存的凭据用当前主密钥解不开，请重新填写")
 			return
 		}
+	}
+	oldEnv := maps.Clone(creds.Env)
+	if b.ClearCredentials {
+		creds = credentials{}
 	}
 	// Omitted means keep; the credentials of the other transport do not apply any more.
 	if b.Transport == "http" {
@@ -324,7 +331,8 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 		err = nameTaken(err)
 	}
 	var toolsDisabled int64
-	if err == nil && (oldTransport != b.Transport || oldURL != b.URL || oldCommand != b.Command || !slices.Equal(oldArgs, b.Args)) {
+	if err == nil && (oldTransport != b.Transport || oldURL != b.URL || oldCommand != b.Command || !slices.Equal(oldArgs, b.Args) ||
+		openErr != nil || !maps.Equal(oldEnv, creds.Env)) {
 		var tag pgconn.CommandTag
 		tag, err = tx.Exec(r.Context(), `UPDATE mcp_tools SET enabled = FALSE, reconfirm = 'server' WHERE server_id = $1 AND enabled`, id)
 		toolsDisabled = tag.RowsAffected()
@@ -466,11 +474,16 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	var b struct {
-		Enabled  *bool  `json:"enabled"`
-		Kind     string `json:"kind"`
-		SeenKind string `json:"seen_kind"`
+		Enabled       *bool   `json:"enabled"`
+		Kind          string  `json:"kind"`
+		SeenKind      string  `json:"seen_kind"`
+		SeenReconfirm *string `json:"seen_reconfirm"`
 	}
 	if !httpapi.ReadJSON(w, r, &b) {
+		return
+	}
+	if b.Enabled != nil && *b.Enabled && (b.SeenKind == "" || b.SeenReconfirm == nil) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.seen_state_required", "启用工具时要带上页面看到的分类和状态")
 		return
 	}
 	if b.Kind != "" && b.Kind != "read" && b.Kind != "write" {
@@ -483,14 +496,15 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var oldKind string
-	err = tx.QueryRow(r.Context(), `SELECT kind FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind)
+	var oldKind, oldReconfirm string
+	err = tx.QueryRow(r.Context(), `SELECT kind, reconfirm FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind, &oldReconfirm)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
 	}
-	if err == nil && b.SeenKind != "" && b.SeenKind != oldKind {
-		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.tool_kind_stale", "这个工具的分类刚刚变了，请刷新后再操作")
+	if err == nil && (b.SeenKind != "" && b.SeenKind != oldKind ||
+		b.SeenReconfirm != nil && *b.SeenReconfirm != oldReconfirm) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.tool_kind_stale", "这个工具的状态刚刚变了，请刷新后再操作")
 		return
 	}
 	newKind := oldKind

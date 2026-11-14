@@ -225,7 +225,8 @@
       "unreachable": "連不上外部服務，沒有呼叫。",
       "refused": "外部服務拒絕了這次呼叫。",
       "tool_error": "工具返回了錯誤。",
-      "no_executor": "平台當前沒有可用的執行器，沒有呼叫。"
+      "no_executor": "平台當前沒有可用的執行器，沒有呼叫。",
+      "server_changed": "提出後這個外部服務的地址、命令或連線方式改了，沒有呼叫；請重新發起。"
     }
   },
   "output": {
@@ -386,6 +387,7 @@
     "call": "將要呼叫",
     "arguments": "引數",
     "argsHidden": "只讀帳號不能檢視引數",
+    "contextHidden": "只讀帳號不能檢視提出時的上下文",
     "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
     "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
     "context": "提出時的上下文"

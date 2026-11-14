@@ -79,6 +79,8 @@ export interface ActionRequest {
   /** Empty in list responses, and for viewers (then `output_hidden`). */
   output: string;
   output_hidden?: boolean;
+  /** True when the signed-in user may not read why an external call was proposed (below operator). */
+  reason_hidden?: boolean;
   output_truncated: boolean;
   error_code: '' | 'device_offline' | 'timeout' | 'edge_refused' | 'exit_nonzero' | 'no_answer' | 'interrupted' | 'execute_deadline' | (string & {});
   /** Only what the Edge sent: for `edge_refused` a code such as "unit_not_allowed" or "invalid_params:dir". */

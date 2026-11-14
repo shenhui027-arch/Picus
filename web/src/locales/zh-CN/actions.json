@@ -225,7 +225,8 @@
       "unreachable": "连不上外部服务，没有调用。",
       "refused": "外部服务拒绝了这次调用。",
       "tool_error": "工具返回了错误。",
-      "no_executor": "平台当前没有可用的执行器，没有调用。"
+      "no_executor": "平台当前没有可用的执行器，没有调用。",
+      "server_changed": "提出后这个外部服务的地址、命令或连接方式改了，没有调用；请重新发起。"
     }
   },
   "output": {
@@ -386,6 +387,7 @@
     "call": "将要调用",
     "arguments": "参数",
     "argsHidden": "只读账号不能查看参数",
+    "contextHidden": "只读账号不能查看提出时的上下文",
     "credentialHidden": "[service credential] 处是该服务自己的凭据，已隐藏；执行时用真实值。",
     "consequence": "批准后平台会按上面的参数调用一次外部服务，无法撤销。",
     "context": "提出时的上下文"

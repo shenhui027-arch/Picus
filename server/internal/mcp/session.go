@@ -3,6 +3,8 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +97,15 @@ type serverConfig struct {
 	Creds     credentials
 }
 
+// fingerprint binds calls to connection settings while allowing request headers to rotate.
+func (c serverConfig) fingerprint() string {
+	canonical, _ := json.Marshal(map[string]any{
+		"transport": c.Transport, "url": c.URL, "command": c.Command, "args": c.Args, "env": c.Creds.Env,
+	})
+	sum := sha256.Sum256(canonical)
+	return hex.EncodeToString(sum[:])
+}
+
 // connError is a failure to reach a server; the text is for people and holds no credential.
 type connError struct{ msg string }
 
@@ -105,9 +116,10 @@ var errServerGone = errors.New("mcp server not found")
 // entry is the cached session of one server. Its lock also serializes connecting, so concurrent
 // callers share one handshake.
 type entry struct {
-	mu      sync.Mutex
-	cs      *sdk.ClientSession
-	secrets []string
+	mu          sync.Mutex
+	cs          *sdk.ClientSession
+	secrets     []string
+	fingerprint string
 }
 
 func (m *Module) entryFor(id int64) (*entry, error) {
@@ -126,29 +138,35 @@ func (m *Module) entryFor(id int64) (*entry, error) {
 
 // session returns a session and its credential snapshot, connecting when there is none.
 func (m *Module) session(ctx context.Context, id int64) (*sdk.ClientSession, []string, error) {
+	cs, secrets, _, err := m.sessionFor(ctx, id)
+	return cs, secrets, err
+}
+
+// sessionFor also returns the fingerprint of the configuration used to dial the session.
+func (m *Module) sessionFor(ctx context.Context, id int64) (*sdk.ClientSession, []string, string, error) {
 	e, err := m.entryFor(id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cs != nil {
-		return e.cs, e.secrets, nil
+		return e.cs, e.secrets, e.fingerprint, nil
 	}
 	cfg, err := m.loadConfig(ctx, id)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, "", err
 	}
 	secrets := cfg.Creds.values()
 	if cfg.Transport == "stdio" && !m.opts.AllowStdio {
-		return nil, secrets, &connError{stdioOffMessage}
+		return nil, secrets, "", &connError{stdioOffMessage}
 	}
 	cs, err := m.dial(ctx, cfg)
 	if err != nil {
-		return nil, secrets, err
+		return nil, secrets, "", err
 	}
-	e.cs, e.secrets = cs, secrets
-	return cs, secrets, nil
+	e.cs, e.secrets, e.fingerprint = cs, secrets, cfg.fingerprint()
+	return cs, secrets, e.fingerprint, nil
 }
 
 // drop forgets cs after it failed, unless a newer session already replaced it.

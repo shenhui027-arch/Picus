@@ -912,7 +912,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 	if !strings.Contains(shown, `"server":"工单系统"`) || !strings.Contains(shown, `"api_token":"tok-shown"`) || strings.Contains(shown, "tok-real") {
 		t.Fatalf("approver's view %s", shown)
 	}
-	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") {
+	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") || strings.Contains(hidden, "帮我建个工单") {
 		t.Fatalf("viewer sees the arguments: %s", hidden)
 	}
 	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice); got["code"] != "actions.self_approval" {

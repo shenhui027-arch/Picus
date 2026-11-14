@@ -86,7 +86,7 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
   const write = shown.kind === 'write';
   // The server stopped calling this tool a write tool: enabling it lets the agent call it without approval.
   const nowRead = tool.reconfirm === 'kind' && tool.kind === 'read';
-  const save = (input: { enabled: boolean; kind: ToolKind }, onSuccess?: () => void) => update.mutate({ ...input, seen_kind: tool.kind }, { onSuccess });
+  const save = (input: { enabled: boolean; kind: ToolKind }, onSuccess?: () => void) => update.mutate({ ...input, seen_kind: tool.kind, seen_reconfirm: tool.reconfirm }, { onSuccess });
 
   function pick(kind: ToolKind) {
     // Marking a write tool read-only lets the agent call it directly, so it needs a deliberate second step.

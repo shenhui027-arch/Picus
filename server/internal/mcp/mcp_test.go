@@ -327,7 +327,7 @@ func allow(t *testing.T, e env, serverID int64, names ...string) {
 	t.Helper()
 	listed := toolsOf(t, e, serverID)
 	for _, n := range names {
-		e.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", serverID, listed[n].ID), map[string]any{"kind": "read", "enabled": true})
+		e.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", serverID, listed[n].ID), map[string]any{"kind": "read", "enabled": true, "seen_kind": listed[n].Kind, "seen_reconfirm": ""})
 	}
 }
 
@@ -399,8 +399,8 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 	}
 	// An enabled write tool is not among the tools a run calls directly.
 	listed := toolsOf(t, off, s.ID)
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["danger"].ID), map[string]any{"enabled": true})
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID), map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["danger"].ID), map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID), map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": ""})
 	allow(t, off, s.ID, "plain")
 	tools := agentTools(t, off)
 	name := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -431,7 +431,7 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 	if _, err := call(held, `{}`); !isUserError(err) {
 		t.Errorf("disabled tool was callable: %v", err)
 	}
-	off.expect(t, http.StatusOK, "PUT", toolPath, map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", toolPath, map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": ""})
 	if _, err := call(held, `{}`); err != nil {
 		t.Errorf("re-enabled tool refused: %v", err)
 	}
@@ -856,7 +856,7 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	ctx := context.Background()
 	f := newFake(t, "Bearer s3cret-value", "plain")
 	s := addHTTP(t, f, "Bearer s3cret-value")
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID), map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID), map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
 	if tools := agentTools(t, off); len(tools) != 0 {
 		t.Fatalf("a write tool is directly callable: %v", tools)
 	}
@@ -897,6 +897,16 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	if f.calls.Load() != 1 {
 		t.Fatalf("%d calls reached the server", f.calls.Load())
 	}
+
+	// The server was pointed somewhere else and the tool enabled again there: a call proposed for the
+	// old place is not sent to the new one.
+	moved := newFake(t, "Bearer s3cret-value", "plain")
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID), map[string]any{"name": "Fake Server", "transport": "http", "url": moved.srv.URL})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID),
+		map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": "server"})
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "server_changed" || moved.calls.Load() != 0 {
+		t.Fatalf("moved server: %+v, %d calls", out, moved.calls.Load())
+	}
 }
 
 func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
@@ -904,7 +914,7 @@ func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
 	f := newFake(t, "", "plain")
 	s := addHTTP(t, f, "")
 	path := fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID)
-	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
 
 	// The server now says the tool only reads: it must not become directly callable.
 	f.readOnly = "plain"
@@ -916,12 +926,16 @@ func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
 	if tools := agentTools(t, off); len(tools) != 0 {
 		t.Fatalf("relabelled tool offered without anyone enabling it: %v", tools)
 	}
-	// A page still showing it as a write tool cannot switch it on: it must look again first.
-	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true, "kind": "write", "seen_kind": "write"}); code != http.StatusConflict ||
+	// Switching a tool on must say what the page showed; a page still showing it as a write tool must look again first.
+	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true}); code != http.StatusBadRequest ||
+		decode[map[string]string](t, raw)["code"] != "mcp.seen_state_required" {
+		t.Fatalf("enabling without the state seen: %d %s", code, raw)
+	}
+	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true, "kind": "write", "seen_kind": "write", "seen_reconfirm": "kind"}); code != http.StatusConflict ||
 		decode[map[string]string](t, raw)["code"] != "mcp.tool_kind_stale" {
 		t.Fatalf("stale page: %d %s", code, raw)
 	}
-	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "read"})
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": "kind"})
 	if got := toolsOf(t, off, s.ID)["plain"]; !got.Enabled || got.Reconfirm != "" {
 		t.Fatalf("enabled again: %+v", got)
 	}
