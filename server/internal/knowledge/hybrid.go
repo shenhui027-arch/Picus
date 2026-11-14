@@ -293,14 +293,19 @@ func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
 }
 
 // Reranking scores the first rerankCandidates fused documents, as Open WebUI reranks its top 10.
-// The passage is the whole chunk, as Open WebUI and Dify send it; chunks stop at maxChunkRunes
-// (about 1200 tokens). Hosted services cut a longer passage themselves (Cohere at 4096 tokens,
-// Jina at the model's limit), but llama.cpp refuses one longer than its batch, so the passage is
-// still capped as a guard. bge-reranker-v2-m3 takes 8192 tokens.
+// The query and passage together are cut to rerankPairTokens, the length the bge rerankers' own
+// reference code scores by default (FlagEmbedding max_length=512). Whole chunks (up to about
+// 1200 tokens) are too slow where queries run on a CPU: in the evaluation 50 of 56 searches ran
+// past the 5-second budget. llama.cpp also refuses, rather than cuts, a pair longer than its batch.
 const (
-	rerankCandidates    = 10
-	rerankPassageTokens = 2048
+	rerankCandidates = 10
+	rerankPairTokens = 512
 )
+
+// rerankPassageTokens leaves room for the query and the model's separator tokens.
+func rerankPassageTokens(query string) int {
+	return max(rerankPairTokens-estimateTokens(query)-8, 128)
+}
 
 func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
 	if len(order) == 0 {
@@ -308,9 +313,10 @@ func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query st
 	}
 	head := order[:min(rerankCandidates, len(order))]
 	documents := make([]string, len(head))
+	budget := rerankPassageTokens(query)
 	for i, id := range head {
 		c := chunks[id]
-		documents[i], _ = fitInput(embedInput(c.document.Title, c.headingPath, c.content), rerankPassageTokens)
+		documents[i], _ = fitInput(embedInput(c.document.Title, c.headingPath, c.content), budget)
 	}
 	scores, err := cfg.Reranker.Rerank(ctx, query, documents)
 	if err != nil {
