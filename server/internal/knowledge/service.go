@@ -8,9 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
-	"math/bits"
 	"path"
-	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +16,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/secrets"
 )
 
 const (
@@ -44,6 +43,10 @@ type Module struct {
 	log         *slog.Logger
 	embedder    Embedder
 	now         func() time.Time
+	box         *secrets.Box
+	repoWake    chan struct{}
+	repoCancel  context.CancelFunc
+	repoDone    chan struct{}
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -56,7 +59,7 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	}
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
-		loc: loc, log: log, now: time.Now,
+		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1),
 	}
 }
 
@@ -162,7 +165,7 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 func (m *Module) present(d Document) Document {
 	d.UpdatedAt = d.UpdatedAt.In(m.loc).Truncate(time.Second)
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
-	d.NeedsReview = d.UpdatedAt.Before(m.now().Add(-reviewAfter))
+	d.NeedsReview = d.RepoID == nil && d.UpdatedAt.Before(m.now().Add(-reviewAfter))
 	return d
 }
 
@@ -179,10 +182,12 @@ type SearchHit struct {
 }
 
 type ChunkRef struct {
-	ID      int64  `json:"id"`
-	Ordinal int    `json:"ordinal"`
-	Heading string `json:"heading"`
-	Section int    `json:"section"`
+	ID        int64  `json:"id"`
+	Ordinal   int    `json:"ordinal"`
+	Heading   string `json:"heading"`
+	Section   int    `json:"section"`
+	StartLine *int   `json:"start_line"`
+	EndLine   *int   `json:"end_line"`
 }
 
 type SearchResult struct {
@@ -195,67 +200,35 @@ type SearchResult struct {
 	IgnoredKeywords int `json:"ignored_keywords"`
 }
 
-// search finds the documents holding every keyword somewhere, in any of their chunks, or the
-// documents holding at least one keyword when none holds them all; those come most keywords
-// first. docType filters the items; facets count every type regardless. Ranking and counting look
+// search finds the documents holding every keyword somewhere, in any of their chunks, or, when
+// none holds them all, the documents holding at least half of the keywords found anywhere; those
+// come most keywords first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
-func (m *Module) search(ctx context.Context, q searchQuery, docType string, limit, offset int) (SearchResult, error) {
+func (m *Module) search(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (SearchResult, error) {
 	km, err := m.keywordMatch(ctx, q)
 	if err != nil {
 		return SearchResult{}, err
 	}
 	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: km.terms, IgnoredKeywords: q.ignored}
-	var hits []docHit
-	if len(q.phrases) == 1 && !km.fuzzy {
-		hits, err = m.store.matchDocuments(ctx, q.all)
-	} else {
-		hits, err = m.store.matchKeywords(ctx, km)
-	}
+	page, err := m.store.rankDocuments(ctx, km, docType, repoID, limit, offset)
 	if err != nil {
 		return SearchResult{}, err
 	}
-	var complete []docHit
-	for _, h := range hits {
-		if h.keywords == len(q.phrases) {
-			complete = append(complete, h)
-		}
+	result.Total = page.total
+	for docType, count := range page.facets {
+		result.Facets[docType] = count
 	}
-	if len(complete) > 0 {
-		hits = complete
-		if km.fuzzy {
-			result.Match = "fuzzy"
-		}
-	} else if hits = partialHits(hits); len(hits) > 0 {
+	switch {
+	case !page.complete && len(page.facets) > 0:
 		result.Match = "any"
+	case page.complete && km.fuzzy:
+		result.Match = "fuzzy"
 	}
-
-	var filtered []docHit
-	for _, h := range hits {
-		result.Facets[h.docType]++
-		if docType == "" || h.docType == docType {
-			filtered = append(filtered, h)
-		}
-	}
-	result.Total = len(filtered)
-	sort.Slice(filtered, func(i, j int) bool {
-		a, b := filtered[i], filtered[j]
-		if a.keywords != b.keywords {
-			return a.keywords > b.keywords
-		}
-		if a.score != b.score {
-			return a.score > b.score
-		}
-		if !a.updatedAt.Equal(b.updatedAt) {
-			return a.updatedAt.After(b.updatedAt)
-		}
-		return a.documentID > b.documentID
-	})
-	if offset >= len(filtered) {
+	if len(page.hits) == 0 {
 		return result, nil
 	}
-	page := filtered[offset:min(len(filtered), offset+limit)]
-	ids := make([]int64, len(page))
-	for i, h := range page {
+	ids := make([]int64, len(page.hits))
+	for i, h := range page.hits {
 		ids[i] = h.documentID
 	}
 	// With one keyword every matching chunk covers the same number of keywords; skip counting them.
@@ -267,7 +240,7 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 	if err != nil {
 		return SearchResult{}, err
 	}
-	for _, h := range page {
+	for _, h := range page.hits {
 		c, ok := chunks[h.documentID]
 		if !ok { // deleted between the two queries
 			continue
@@ -275,7 +248,7 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 		text, highlights := snippet(c.content, km.terms)
 		result.Items = append(result.Items, SearchHit{
 			Document:          m.present(c.document),
-			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section},
+			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section, StartLine: c.startLine, EndLine: c.endLine},
 			Snippet:           text,
 			Highlights:        highlights,
 			TitleHighlights:   highlight(c.document.Title, km.terms),
@@ -308,25 +281,6 @@ func (m *Module) keywordMatch(ctx context.Context, q searchQuery) (keywordMatch,
 		}
 	}
 	return q.match(fuzzy), nil
-}
-
-// partialHits is the floor under the fallback to documents holding only some keywords: a document
-// stays when it holds at least half of the keywords that some document holds. A keyword in no
-// document (an alert's host address, say) cannot tell documents apart, so it does not count.
-// Without the floor a long query that nothing answers returns every document holding any one word.
-func partialHits(hits []docHit) []docHit {
-	all := 0
-	for _, h := range hits {
-		all |= h.mask
-	}
-	found := bits.OnesCount(uint(all))
-	var kept []docHit
-	for _, h := range hits {
-		if h.keywords*2 >= found {
-			kept = append(kept, h)
-		}
-	}
-	return kept
 }
 
 func typeCounts() map[string]int {

@@ -22,14 +22,15 @@
       "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入",
       "start": "輸入關鍵詞開始查詢",
       "noResults": "沒有找到包含「{{q}}」的文件",
-      "clearType": "去掉類型篩選",
+      "clearType": "清除篩選",
       "pickOne": "點選一條結果，在這裡預覽"
     },
     "results": "檢索結果",
     "loadMore": "檢視其餘 {{count, number}} 條",
     "preview": "文件預覽",
     "moreHits_one": "本篇另有 {{count}} 處命中",
-    "moreHits_other": "本篇另有 {{count}} 處命中"
+    "moreHits_other": "本篇另有 {{count}} 處命中",
+    "lineRange": "L{{start}}–L{{end}}"
   },
   "list": {
     "title": "知識庫",
@@ -48,7 +49,9 @@
       "type": "類型",
       "all": "全部",
       "text": "按標題、路徑或維護人篩選",
-      "textPlaceholder": "標題、路徑或維護人"
+      "textPlaceholder": "標題、路徑或維護人",
+      "source": "來源",
+      "allSources": "全部來源"
     },
     "listLabel": "文件列表",
     "columns": {
@@ -81,7 +84,8 @@
     "delete": "刪除",
     "owner": "維護人 {{owner}}",
     "importedBy": "由 {{user}} 於 {{time}} 匯入",
-    "fromIncident": "事件 #{{id}} 的復盤"
+    "fromIncident": "事件 #{{id}} 的復盤",
+    "indexedAt": "{{time}} 索引"
   },
   "updatedOn": "{{date}}更新",
   "retry": "重試",
@@ -89,7 +93,8 @@
     "sop": "SOP",
     "runbook": "Runbook",
     "case": "歷史案例",
-    "manual": "產品手冊"
+    "manual": "產品手冊",
+    "code": "程式碼倉庫"
   },
   "image": "圖片：{{name}}",
   "import": {
@@ -158,5 +163,87 @@
     "parse_failed": "檔案解析失敗，請確認檔案沒有損壞",
     "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試",
     "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入"
+  },
+  "repos": {
+    "title": "程式碼倉庫",
+    "add": "接入倉庫",
+    "empty": "還沒有接入程式碼倉庫",
+    "emptyNoAccess": "還沒有接入程式碼倉庫，請聯絡管理員接入",
+    "columns": {
+      "name": "名稱",
+      "address": "地址與分支",
+      "status": "狀態",
+      "lastSynced": "上次成功",
+      "indexed": "已索引",
+      "commit": "提交"
+    },
+    "status": {
+      "pending": "待同步",
+      "syncing": "同步中",
+      "ok": "正常",
+      "partial": "只索引了一部分",
+      "failed": "失敗"
+    },
+    "files_one": "{{count, number}} 個檔案",
+    "files_other": "{{count, number}} 個檔案",
+    "chunks_one": "{{count, number}} 個片段",
+    "chunks_other": "{{count, number}} 個片段",
+    "skipped": {
+      "limit_files": "檔案數達到上限 {{count, number}}，其餘檔案沒有索引",
+      "limit_chunks": "片段數達到上限 {{count, number}}，其餘內容沒有索引",
+      "large_one": "{{count, number}} 個檔案超過 {{size}}，已跳過",
+      "large_other": "{{count, number}} 個檔案超過 {{size}}，已跳過",
+      "longLines_one": "{{count, number}} 個檔案含過長的行，已跳過",
+      "longLines_other": "{{count, number}} 個檔案含過長的行，已跳過",
+      "conflict_one": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
+      "conflict_other": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
+      "binary_one": "{{count, number}} 個二進位制檔案不索引",
+      "binary_other": "{{count, number}} 個二進位制檔案不索引"
+    },
+    "syncNow": "立即同步",
+    "edit": "編輯",
+    "delete": {
+      "action": "刪除",
+      "title": "刪除來源「{{name}}」？",
+      "consequence_one": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；倉庫本身不受影響。不能恢復。",
+      "consequence_other": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；倉庫本身不受影響。不能恢復。",
+      "confirm": "刪除來源和索引"
+    },
+    "interval": {
+      "manual": "僅手動",
+      "minutes": "每 {{count}} 分鐘",
+      "hourly": "每小時",
+      "hours": "每 {{count}} 小時",
+      "daily": "每天"
+    },
+    "form": {
+      "addTitle": "接入程式碼倉庫",
+      "editTitle": "編輯「{{name}}」",
+      "url": "倉庫地址（HTTPS）",
+      "branch": "分支",
+      "token": "訪問令牌",
+      "tokenTip": "私有倉庫需要，只需讀取許可權",
+      "tokenKeep": "已儲存，留空不修改",
+      "tokenMoved": "伺服器地址已變，需重新填寫令牌",
+      "tokenHttp": "http 地址不能使用令牌",
+      "clearToken": "移除已儲存的令牌",
+      "name": "名稱",
+      "interval": "同步間隔",
+      "scope": "納入範圍",
+      "scopeAll": "整個倉庫",
+      "scopePaths": "{{count}} 個路徑",
+      "scopeTypes": "{{count}} 種檔案類型",
+      "include": "納入的路徑",
+      "includePlaceholder": "留空 = 整個倉庫",
+      "listTip": "每行一項，也可以用逗號分隔",
+      "exclude": "排除",
+      "extensions": "檔案類型",
+      "test": "測試連線",
+      "testing": "正在連線",
+      "testOk": "連線成功",
+      "cancel": "取消",
+      "save": "儲存",
+      "saving": "正在檢查並儲存"
+    }
   }
 }

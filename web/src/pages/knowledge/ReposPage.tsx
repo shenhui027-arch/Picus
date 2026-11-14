@@ -1,0 +1,215 @@
+import { GitBranch, Info } from 'lucide-react';
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatNumber } from '../../lib/format';
+import { useSystemInfo } from '../../lib/session';
+import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
+import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
+import { intervalLabel, RepoDialog } from './RepoDialog';
+
+const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
+
+/** Bytes in the largest whole unit, for a limit such as 1 MiB. */
+function formatBytes(bytes: number): string {
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${formatNumber(value, { maximumFractionDigits: 1 })} ${units[unit]}`;
+}
+
+/** What the last sync left out and why: the limits it hit and the files it skipped, on hover. */
+function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
+  const { t } = useTranslation('knowledge');
+  const { stats } = repo;
+  const lines = [
+    ...stats.limits_hit.map(limit => ({ text: t(`repos.skipped.limit_${limit}`, { count: limits[limit] }), strong: true })),
+    stats.skipped_large > 0 && { text: t('repos.skipped.large', { count: stats.skipped_large, size: formatBytes(limits.file_bytes) }), strong: true },
+    stats.skipped_long_lines > 0 && { text: t('repos.skipped.longLines', { count: stats.skipped_long_lines }), strong: true },
+    stats.skipped_conflict > 0 && { text: t('repos.skipped.conflict', { count: stats.skipped_conflict }), strong: true },
+    stats.skipped_binary > 0 && { text: t('repos.skipped.binary', { count: stats.skipped_binary }), strong: false },
+  ].filter(line => !!line);
+  if (lines.length === 0) return null;
+  const label = lines.map(line => line.text).join('; ');
+  return (
+    <Tooltip
+      content={
+        <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+          {lines.map(line => <li key={line.text} className={line.strong ? '' : 'text-muted'}>{line.text}</li>)}
+        </ul>
+      }
+    >
+      <button type="button" aria-label={label} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-dim transition-colors hover:text-fg">
+        <Info size={15} aria-hidden />
+      </button>
+    </Tooltip>
+  );
+}
+
+function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo: Repo; limits: RepoLimits; timezone: string | undefined; canManage: boolean; onEdit: () => void; onDelete: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const sync = useSyncRepo();
+  const syncing = repo.status === 'syncing';
+  const td = 'py-2.5 align-top';
+
+  return (
+    <Tr>
+      <Td className={`${td} font-semibold`}>{repo.name}</Td>
+      <Td className={td}>
+        <span className="block break-all font-mono text-xs leading-5 text-fg">{repo.url}</span>
+        <span className="flex items-center gap-1 text-xs leading-[18px] text-dim">
+          <GitBranch size={12} aria-hidden />
+          <span className="font-mono">{repo.branch}</span>
+          <span>· {intervalLabel(t, repo.interval_minutes)}</span>
+        </span>
+      </Td>
+      <Td className={td}>
+        <span className="flex items-center gap-1">
+          <Swap token={repo.status}>
+            <StatusPill tone={statusTone[repo.status]}>
+              <span className="inline-flex items-center gap-1">
+                {syncing && <Spinner size={11} />}
+                {t(`repos.status.${repo.status}`)}
+              </span>
+            </StatusPill>
+          </Swap>
+          {!syncing && <SkippedTip repo={repo} limits={limits} />}
+        </span>
+        {repo.status === 'failed' && <RepoReason code={repo.error_code} detail={repo.error_detail} className="mt-1 block max-w-[280px] text-xs leading-[18px] text-bad" />}
+      </Td>
+      <Td className={`${td} whitespace-nowrap`}>{repo.last_synced_at ? <Ago at={repo.last_synced_at} timezone={timezone} /> : <span className="text-dim">—</span>}</Td>
+      <Td className={`${td} whitespace-nowrap tabular-nums`}>
+        {repo.documents > 0 ? (
+          <Link to={`/knowledge?repo=${repo.id}`} className="motion-fast text-fg no-underline transition-colors hover:text-accent-fg">{t('repos.files', { count: repo.documents })}</Link>
+        ) : (
+          <span className="text-dim">{t('repos.files', { count: 0 })}</span>
+        )}
+        <span className="block text-xs text-muted">{t('repos.chunks', { count: repo.stats.chunks })}</span>
+      </Td>
+      <Td className={`${td} font-mono text-xs`}>{repo.last_commit ? <span title={repo.last_commit}>{shortCommit(repo.last_commit)}</span> : <span className="text-dim">—</span>}</Td>
+      {canManage && (
+        <Td className={td}>
+          <span className="flex flex-wrap gap-1.5">
+            <Button
+              size="sm"
+              disabled={syncing || sync.isPending}
+              onClick={() => sync.mutate(repo.id, { onError: error => toast({ title: error.message, tone: 'bad' }) })}
+            >
+              {t('repos.syncNow')}
+            </Button>
+            <Button size="sm" onClick={onEdit}>{t('repos.edit')}</Button>
+            <Button size="sm" variant="ghost" onClick={onDelete}>{t('repos.delete.action')}</Button>
+          </span>
+        </Td>
+      )}
+    </Tr>
+  );
+}
+
+/** A non-admin sees only a source's name and status. */
+function SummaryRow({ repo }: { repo: RepoSummary }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <Tr>
+      <Td className="py-2.5 font-semibold">{repo.name}</Td>
+      <Td className="py-2.5">
+        <Swap token={repo.status}>
+          <StatusPill tone={statusTone[repo.status]}>
+            <span className="inline-flex items-center gap-1">
+              {repo.status === 'syncing' && <Spinner size={11} />}
+              {t(`repos.status.${repo.status}`)}
+            </span>
+          </StatusPill>
+        </Swap>
+      </Td>
+    </Tr>
+  );
+}
+
+/** The code repositories the knowledge base indexes: where they are, how fresh, and what was left out. */
+export function ReposPage() {
+  const { t } = useTranslation('knowledge');
+  const { canManageRepos } = useKnowledgeAccess();
+  const timezone = useSystemInfo().data?.site.timezone;
+  const repos = useRepos();
+  const remove = useDeleteRepo();
+  const [editing, setEditing] = useState<Repo | 'new' | null>(null);
+  const [deleting, setDeleting] = useState<Repo | null>(null);
+  const data = repos.data;
+  const limits = data?.limits;
+  const defaults = data?.defaults;
+  const full = canManageRepos && !!limits && !!defaults;
+  // The dialog keeps its text while it fades out after the row was cleared.
+  const shownDeleting = useKept(deleting);
+  const add = () => setEditing('new');
+
+  return (
+    <Page>
+      <PageHeader
+        title={t('repos.title')}
+        actions={
+          <>
+            <Link to="/knowledge" className={`${actionLink} h-[34px]`}>{t('document.backToList')}</Link>
+            {canManageRepos && data && data.items.length > 0 && <Button variant="primary" onClick={add}>{t('repos.add')}</Button>}
+          </>
+        }
+      />
+
+      <Panel className="overflow-x-auto">
+        {repos.isError ? (
+          <EmptyState tone="bad" title={repos.error.message} action={<Button onClick={() => repos.refetch()}>{t('retry')}</Button>} />
+        ) : !data ? (
+          <RowsSkeleton />
+        ) : data.items.length === 0 ? (
+          <EmptyState title={canManageRepos ? t('repos.empty') : t('repos.emptyNoAccess')} action={canManageRepos ? <Button variant="primary" onClick={add}>{t('repos.add')}</Button> : undefined} />
+        ) : (
+          <Table className={full ? 'min-w-[900px]' : undefined}>
+            <THead>
+              <Tr>
+                <Th className="text-left">{t('repos.columns.name')}</Th>
+                {full && <Th>{t('repos.columns.address')}</Th>}
+                <Th>{t('repos.columns.status')}</Th>
+                {full && <Th>{t('repos.columns.lastSynced')}</Th>}
+                {full && <Th>{t('repos.columns.indexed')}</Th>}
+                {full && <Th>{t('repos.columns.commit')}</Th>}
+                {full && <Th>{t('list.columns.actions')}</Th>}
+              </Tr>
+            </THead>
+            <TBody>
+              {data.items.map(repo =>
+                full && limits && isFullRepo(repo) ? (
+                  <RepoRow key={repo.id} repo={repo} limits={limits} timezone={timezone} canManage onEdit={() => setEditing(repo)} onDelete={() => setDeleting(repo)} />
+                ) : (
+                  <SummaryRow key={repo.id} repo={repo} />
+                ),
+              )}
+            </TBody>
+          </Table>
+        )}
+      </Panel>
+
+      {editing && defaults && <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={defaults} onClose={() => setEditing(null)} />}
+      <ConfirmDialog
+        open={deleting !== null}
+        onOpenChange={open => !open && !remove.isPending && setDeleting(null)}
+        title={t('repos.delete.title', { name: shownDeleting?.name ?? '' })}
+        confirm={t('repos.delete.confirm')}
+        pending={remove.isPending}
+        onConfirm={() =>
+          deleting &&
+          remove.mutate(deleting.id, {
+            onSuccess: () => setDeleting(null),
+            onError: error => toast({ title: error.message, tone: 'bad' }),
+          })
+        }
+      >
+        {t('repos.delete.consequence', { count: shownDeleting?.documents ?? 0 })}
+      </ConfirmDialog>
+    </Page>
+  );
+}
