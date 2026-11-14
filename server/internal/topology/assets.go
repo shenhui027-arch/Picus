@@ -296,12 +296,17 @@ func (a *Assets) joinTraced() {
 	}
 	for _, id := range a.g.order {
 		n := a.g.nodes[id]
-		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID != 0 || n.row.Attrs[discover.AttrPeerUnaddressed] != false {
+		// A traced node not seen lately keeps the addresses of its last run: it no longer says where the peer is.
+		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID != 0 || n.stale || n.row.Attrs[discover.AttrPeerUnaddressed] != false {
 			continue
 		}
 		var target socket
+		var peers []netip.Addr // the IPs called; a name says nothing about which address it reached
 		for _, endpoint := range peerEndpoints(n.row.Attrs) {
 			kind, address, ok := peerAlias(endpoint.Address)
+			if ip, err := netip.ParseAddr(address); err == nil {
+				peers = append(peers, ip)
+			}
 			hosts := hostsBy[alias{kind, address}]
 			if !ok || endpoint.Port <= 0 || len(hosts) != 1 || (target != socket{} && target != socket{hosts[0], endpoint.Port}) {
 				target = socket{}
@@ -314,7 +319,8 @@ func (a *Assets) joinTraced() {
 		}
 		var found []int64
 		for _, candidate := range listening[target] {
-			if a.g.nodes[candidate].row.Attrs[discover.AttrSubtype] == n.row.Attrs[discover.AttrSubtype] {
+			subtype := a.g.nodes[candidate].row.Attrs[discover.AttrSubtype]
+			if subtype == n.row.Attrs[discover.AttrSubtype] && a.reachable(target.host, target.port, subtype, peers) {
 				found = append(found, candidate)
 			}
 		}
@@ -323,6 +329,43 @@ func (a *Assets) joinTraced() {
 			a.joined[found[0]] = append(a.joined[found[0]], id)
 		}
 	}
+}
+
+// reachable says whether the host's listener of that subtype on port takes the calls: it is bound to
+// every address (0.0.0.0, ::) or to the one called. One bound to loopback or another address only
+// does not answer at the address called, where something else (docker-proxy, a NAT rule) may be
+// forwarding to another instance. The host's listener list says how each socket is bound; without
+// it, the bound address the instance itself records stands in.
+func (a *Assets) reachable(hostID int64, port int, subtype any, peers []netip.Addr) bool {
+	var bound []string
+	if list, ok := a.g.nodes[hostID].row.Attrs["listeners"].([]any); ok {
+		for _, item := range list {
+			l, _ := item.(map[string]any)
+			process, _ := l["process"].(string)
+			if kind, _, ok := discover.MiddlewareForProcess(process); ok && kind == subtype && l["protocol"] == "tcp" && int(attrInt(l, "port")) == port {
+				address, _ := l["address"].(string)
+				bound = append(bound, address)
+			}
+		}
+	}
+	if bound == nil {
+		return false
+	}
+	for _, raw := range bound {
+		ip, err := netip.ParseAddr(strings.Trim(raw, "[]"))
+		if err != nil {
+			continue
+		}
+		if ip.IsUnspecified() {
+			return true
+		}
+		for _, peer := range peers {
+			if ip.Unmap() == peer.Unmap() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // dockerBridge is Docker's default bridge network: the same addresses exist on every Docker host.
@@ -503,7 +546,7 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	}
 	instance.Address, _ = n.row.Attrs[discover.AttrAddress].(string)
 	if n.row.OwnerID == 0 {
-		instance.Environment, _ = n.row.Attrs[discover.AttrEnvironment].(string)
+		instance.Environment, _ = n.row.Attrs[discover.AttrSeriesEnvironment].(string)
 	}
 	instance.PeerEndpoints = peerEndpoints(n.row.Attrs)
 	if n.row.OwnerID != 0 {
