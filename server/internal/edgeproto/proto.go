@@ -118,6 +118,20 @@ type HostFacts struct {
 	// Terminal says whether the owner opened this machine to approved terminal sessions and as
 	// which user (terminal.go); nil from an Edge too old to have terminals.
 	Terminal *TerminalScope `json:"terminal,omitempty"`
+	// Containers says whether the owner turned container collection on (--collect-containers) and
+	// what answers on the socket; nil from an Edge too old to report it.
+	Containers *ContainerScope `json:"containers,omitempty"`
+}
+
+// ContainerScope is the owner's container-collection switch as the Edge sees it when it sends facts.
+type ContainerScope struct {
+	Enabled bool `json:"enabled"`
+	// Socket is the runtime socket in use: the owner's --container-socket, else the first of the
+	// usual places that exists. Empty when collection is off or no socket was found.
+	Socket string `json:"socket,omitempty"`
+	// Runtime is what the runtime behind Socket calls itself ("docker", "podman", "containerd",
+	// "cri-o", ...); empty when it did not answer.
+	Runtime string `json:"runtime,omitempty"`
 }
 
 type Disk struct {

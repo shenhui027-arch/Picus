@@ -36,14 +36,15 @@ type hub struct {
 	store *store
 	log   *slog.Logger
 
-	mu       sync.Mutex
-	sessions map[int64]*session
-	nextID   atomic.Uint64
+	mu           sync.Mutex
+	sessions     map[int64]*session
+	nextID       atomic.Uint64
+	offlineGrace time.Duration
 
 	ctx     context.Context // cancelled by stop; every tunnel's context ends with it
 	cancel  context.CancelFunc
 	stopped bool           // guarded by mu; no tunnel is registered once it is set
-	serving sync.WaitGroup // the serve calls still running
+	serving sync.WaitGroup // the serve calls and offline grace periods still running
 }
 
 type session struct {
@@ -60,7 +61,7 @@ type session struct {
 
 func newHub(s *store, log *slog.Logger) *hub {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &hub{store: s, log: log, sessions: map[int64]*session{}, ctx: ctx, cancel: cancel}
+	return &hub{store: s, log: log, sessions: map[int64]*session{}, offlineGrace: edgeproto.OfflineAfter, ctx: ctx, cancel: cancel}
 }
 
 // stop ends every tunnel and waits for the serve calls to return, or for ctx to end.
@@ -103,6 +104,10 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 		h.mu.Lock()
 		if h.sessions[deviceID] == sess {
 			delete(h.sessions, deviceID)
+			if !h.stopped {
+				h.serving.Add(1)
+				go h.offlineAfterGrace(deviceID)
+			}
 		}
 		h.mu.Unlock()
 		sess.failPending()
@@ -152,6 +157,31 @@ func (h *hub) serve(ctx context.Context, deviceID int64, conn *websocket.Conn) {
 			// The Edge did nothing wrong; the next frame tries again.
 			h.log.Error("save edge message", "device", deviceID, "error", err)
 		}
+	}
+}
+
+// offlineAfterGrace records the device as offline once its tunnel has stayed down for the grace
+// period, so a dropped connection that comes straight back leaves no trace. A platform stopping is
+// not an Edge going offline: then nothing is written.
+func (h *hub) offlineAfterGrace(deviceID int64) {
+	defer h.serving.Done()
+	timer := time.NewTimer(h.offlineGrace)
+	defer timer.Stop()
+	select {
+	case <-h.ctx.Done():
+		return
+	case <-timer.C:
+	}
+	h.mu.Lock()
+	back := h.sessions[deviceID] != nil
+	h.mu.Unlock()
+	if back {
+		return
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, tunnelDBTimeout)
+	defer cancel()
+	if err := h.store.markOffline(ctx, deviceID, h.offlineGrace); err != nil {
+		h.log.Error("record edge offline", "device", deviceID, "error", err)
 	}
 }
 

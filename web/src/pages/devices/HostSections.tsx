@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatAgo } from '../../lib/format';
-import { Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast } from '../../ui';
+import { useSystemInfo } from '../../lib/session';
+import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useRemoveDevice, type Device } from './api';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics } from './status';
@@ -185,5 +186,60 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
         </DialogContent>
       </Dialog>
     </div>
+  );
+}
+
+type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean };
+
+/**
+ * The Edge itself: its version against the platform's, and what the machine's owner lets the platform do there,
+ * as the Edge last reported. An Edge that never reported a grant shows it as unknown, never as off.
+ */
+export function EdgeGrantsSection({ device }: { device: Device }) {
+  const { t } = useTranslation('devices', { keyPrefix: 'grants' });
+  const platform = useSystemInfo().data?.version;
+  const { scope, terminal, containers } = device.facts;
+  const list = (items: string[] | null | undefined) => (items ?? []).join(', ');
+  const rows: [key: string, grant: Grant][] = [
+    ['actions', !scope ? { state: 'unknown' } : {
+      state: scope.actions ? 'on' : 'off',
+      detail: scope.actions ? [list(scope.units), list(scope.clean_dirs)].filter(Boolean).join(' · ') : undefined,
+    }],
+    ['terminal', !terminal ? { state: 'unknown' } : {
+      state: terminal.enabled ? 'on' : 'off',
+      detail: terminal.enabled ? terminal.user : undefined,
+      privileged: terminal.enabled && terminal.privileged,
+    }],
+    ['containers', !containers ? { state: 'unknown' } : {
+      state: containers.enabled ? 'on' : 'off',
+      detail: containers.enabled ? (containers.socket ? [containers.runtime || t('noRuntime'), containers.socket].join(' · ') : t('noSocket')) : undefined,
+    }],
+  ];
+  const tone = (key: string, state: Grant['state']) => (state === 'on' ? (key === 'actions' ? 'accent' : 'warn') : 'neutral');
+  const differs = !!platform && !!device.edge_version && device.edge_version !== platform;
+  return (
+    <Section title={t('title')}>
+      <dl className="grid grid-cols-[max-content_minmax(0,1fr)] items-baseline gap-x-4 gap-y-1.5 text-[13px] leading-5">
+        <dt className="text-muted">{t('version')}</dt>
+        <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {device.edge_version ? <span className="font-mono text-xs">{device.edge_version}</span> : <span className="text-dim">{t('unknown')}</span>}
+          {differs && (
+            <Tooltip content={t('versionDiffersHint', { platform })}>
+              <span tabIndex={0} className="rounded-sm outline-offset-2"><Badge tone="warn">{t('versionDiffers')}</Badge></span>
+            </Tooltip>
+          )}
+        </dd>
+        {rows.map(([key, grant]) => (
+          <div key={key} className="contents">
+            <dt className="text-muted">{t(key)}</dt>
+            <dd className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {grant.state === 'unknown' ? <span className="text-dim">{t('unknown')}</span> : <Badge tone={tone(key, grant.state)}>{t(grant.state)}</Badge>}
+              {grant.privileged && <Badge tone="bad">{t('privileged')}</Badge>}
+              {grant.detail && <span className="min-w-0 break-all font-mono text-xs text-muted">{grant.detail}</span>}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </Section>
   );
 }

@@ -159,7 +159,7 @@
     "summary_one": "{{count}} device, {{online}} online",
     "summary_other": "{{count}} devices, {{online}} online",
     "grants": {
-      "toggle": "Enable actions and certificate checks (optional)",
+      "toggle": "Grants (optional)",
       "actions": "Allow approved actions",
       "actionsHint": "Off by default: the Edge only reads. When on, it runs only actions another operator approved on the platform, and only on the services and directories listed below.",
       "units": "Restartable services",
@@ -167,7 +167,24 @@
       "cleanDirs": "Cleanable directories",
       "cleanDirsHint": "Comma-separated. The install script gives the Edge write access to these, and only files under them can be cleaned.",
       "certTargets": "Certificate check addresses",
-      "certTargetsHint": "host:port, comma-separated. Loopback is always allowed; anything not listed is never dialed."
+      "certTargetsHint": "host:port, comma-separated. Loopback is always allowed; anything not listed is never dialed.",
+      "actionsShort": "Actions",
+      "terminal": "Allow remote terminal",
+      "terminalShort": "Terminal",
+      "terminalConsequence": "Anyone approved on the platform can run any command on this machine as this user.",
+      "terminalUser": "Terminal user",
+      "terminalUserHint": "The shell runs as this system user. Root, or a group as good as root, also needs the switch on the right.",
+      "userPlaceholder": "[user]",
+      "upload": "Allow upload",
+      "download": "Allow download",
+      "terminalRoot": "Allow root",
+      "terminalRootHint": "Required when the terminal user is root or in a group as good as root (docker, wheel, ...); otherwise the script stops.",
+      "containers": "Collect containers",
+      "containersShort": "Containers",
+      "containersConsequence": "The Edge can use the container runtime: for Docker that is root.",
+      "socket": "Container runtime socket",
+      "socketHint": "Left empty, the usual places of Docker, Podman, containerd, k3s and CRI-O are tried in turn.",
+      "socketPlaceholder": "Find automatically"
     },
     "kube": {
       "nodes": "Max nodes",
@@ -178,13 +195,14 @@
       "generate": "Generate token",
       "tokenNote": "The token works {{count}} times and is valid until {{time}}. It won't be shown again after you leave this page.",
       "privilegeTitle": "This DaemonSet is equivalent to root on the node",
-      "privilegeBody": "The Pod runs as root in the node's network and process namespaces. Setting a container runtime socket also lets it reach that node's container runtime.",
+      "privilegeBody": "The Pod runs as root in the node's network and process namespaces.",
       "download": "Download manifest",
       "downloading": "Downloading",
       "token": "Token",
       "copyToken": "Copy token",
       "tokenCopied": "Token copied",
-      "tokenHint": "After running the second command, paste the token and press Ctrl+D."
+      "tokenHint": "After running the second command, paste the token and press Ctrl+D.",
+      "socketConsequence": "This lets the Edge use the node's container runtime: for Docker that is root."
     },
     "tokens": {
       "title": "Enrollment tokens",
@@ -291,7 +309,7 @@
     }
   },
   "changes": {
-    "hint": "Last 7 days: actions run on this host, enrollment records, and the terminal windows you may see. Edge going online or offline and changes to its grants are not recorded yet."
+    "hint": "Last 7 days: actions run on this host, enrollment, the Edge going online or offline and changing its grants, and terminal windows you may see."
   },
   "middleware": {
     "searchLabel": "Search databases and middleware",
@@ -355,5 +373,20 @@
       "logsNone": "Which host it runs on is not known",
       "topology": "View in topology"
     }
+  },
+  "grants": {
+    "title": "Edge",
+    "version": "Version",
+    "versionDiffers": "Differs from platform",
+    "versionDiffersHint": "The platform is {{platform}}. Run the install script on this machine again to upgrade.",
+    "unknown": "Unknown",
+    "on": "On",
+    "off": "Off",
+    "actions": "Actions",
+    "terminal": "Remote terminal",
+    "containers": "Containers",
+    "privileged": "Root-equivalent",
+    "noRuntime": "Runtime did not answer",
+    "noSocket": "No socket found"
   }
 }

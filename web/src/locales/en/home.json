@@ -117,7 +117,8 @@
       "action": "actions run",
       "workflow": "workflow runs",
       "config": "configuration changes",
-      "terminal": "terminal windows"
+      "terminal": "terminal windows",
+      "edge": "Edge history"
     },
     "sourcesFailed": "Couldn't load: {{sources}}",
     "workflow": {
@@ -188,6 +189,16 @@
       "window": "opened a remote terminal",
       "active": "open",
       "ended": "ended"
+    },
+    "edge": {
+      "online": "Edge came online",
+      "offline": "Edge went offline",
+      "scope": "Grants changed:",
+      "grants": {
+        "actions": "actions",
+        "terminal": "remote terminal",
+        "containers": "containers"
+      }
     }
   },
   "components": {

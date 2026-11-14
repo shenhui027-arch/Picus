@@ -1,6 +1,7 @@
 package devices
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -277,7 +278,25 @@ func (s *store) touch(ctx context.Context, id int64) error {
 }
 
 func (s *store) saveHello(ctx context.Context, id int64, hello edgeproto.Hello) error {
-	return s.update(ctx, `UPDATE devices SET edge_version = $2, last_seen_at = now() WHERE id = $1`, id, hello.EdgeVersion)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE devices SET edge_version = $2, last_seen_at = now() WHERE id = $1`, id, hello.EdgeVersion)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
+		SELECT $1, now(), 'online'
+		WHERE (SELECT kind FROM device_events WHERE device_id = $1 AND kind IN ('online', 'offline')
+			ORDER BY at DESC, id DESC LIMIT 1) IS DISTINCT FROM 'online'`, id); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFacts) error {
@@ -285,7 +304,85 @@ func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFac
 	if err != nil {
 		return err
 	}
-	return s.update(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var previous []byte
+	err = tx.QueryRow(ctx, `SELECT facts FROM devices WHERE id = $1 FOR UPDATE`, id).Scan(&previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var old edgeproto.HostFacts
+	if err := json.Unmarshal(previous, &old); err != nil {
+		return fmt.Errorf("decode facts of device %d: %w", id, err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname); err != nil {
+		return err
+	}
+	if changed := changedGrants(old, facts); len(changed) > 0 {
+		if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, kind, changed) VALUES ($1, 'scope', $2)`, id, changed); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// changedGrants names the grants (actions, terminal, containers) that differ between two reports.
+// A grant reported for the first time, after enrollment or an Edge upgrade, is a baseline, not a change.
+func changedGrants(old, new edgeproto.HostFacts) []string {
+	var changed []string
+	compare := func(name string, before, after any) {
+		oldJSON, _ := json.Marshal(before)
+		newJSON, _ := json.Marshal(after)
+		if !bytes.Equal(oldJSON, newJSON) {
+			changed = append(changed, name)
+		}
+	}
+	if old.Scope != nil && new.Scope != nil {
+		compare("actions", old.Scope, new.Scope)
+	}
+	if old.Terminal != nil && new.Terminal != nil {
+		compare("terminal", old.Terminal, new.Terminal)
+	}
+	if old.Containers != nil && new.Containers != nil {
+		compare("containers", old.Containers, new.Containers)
+	}
+	return changed
+}
+
+// markOffline records that the device went silent at its last frame, unless it is already recorded
+// offline, was removed, or was heard from within the last silence (a reconnect that raced the caller).
+func (s *store) markOffline(ctx context.Context, id int64, silence time.Duration) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO device_events (device_id, at, kind)
+		SELECT d.id, COALESCE(d.last_seen_at, now()), 'offline' FROM devices d
+		WHERE d.id = $1 AND (d.last_seen_at IS NULL OR d.last_seen_at < now() - make_interval(secs => $2))
+			AND (SELECT kind FROM device_events WHERE device_id = d.id AND kind IN ('online', 'offline')
+				ORDER BY at DESC, id DESC LIMIT 1) = 'online'`, id, silence.Seconds())
+	return err
+}
+
+// events returns the device's Edge events since a time, newest first.
+func (s *store) events(ctx context.Context, deviceID int64, since time.Time, limit int) ([]Event, error) {
+	rows, err := s.pool.Query(ctx, `SELECT at, kind, changed FROM device_events
+		WHERE device_id = $1 AND at >= $2 ORDER BY at DESC, id DESC LIMIT $3`, deviceID, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]Event, 0)
+	for rows.Next() {
+		var event Event
+		if err := rows.Scan(&event.At, &event.Kind, &event.Changed); err != nil {
+			return nil, err
+		}
+		items = append(items, event)
+	}
+	return items, rows.Err()
 }
 
 func (s *store) saveMetrics(ctx context.Context, id int64, metrics edgeproto.Metrics) error {

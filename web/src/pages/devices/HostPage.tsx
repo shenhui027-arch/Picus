@@ -15,7 +15,7 @@ import { Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { HostLogs } from './HostLogs';
 import { HostMetrics } from './HostMetrics';
-import { DisksSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
+import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
 import { RelatedIncidents } from './RelatedIncidents';
 import { DeviceStatus } from './status';
@@ -104,6 +104,7 @@ function Host({ device, now }: { device: Device; now: string }) {
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
             <UsageSection device={device} now={now} timezone={timezone} />
             <HostFactsSection device={device} timezone={timezone} />
+            <EdgeGrantsSection device={device} />
             <InterfacesSection device={device} />
             <DisksSection device={device} />
             {isAdmin && <RemoveDevice device={device} onRemoved={() => navigate('/devices', { replace: true })} />}

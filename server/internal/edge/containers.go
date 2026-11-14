@@ -42,6 +42,35 @@ var containerSockets = []string{
 	"/run/crio/crio.sock",
 }
 
+func resolveSocket(cfg ContainerConfig) string {
+	if cfg.Socket != "" {
+		return cfg.Socket
+	}
+	for _, path := range containerSockets {
+		if st, err := os.Stat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
+			return path
+		}
+	}
+	return ""
+}
+
+func (c ContainerConfig) scope(ctx context.Context) *edgeproto.ContainerScope {
+	if !c.Enabled {
+		return &edgeproto.ContainerScope{}
+	}
+	if runtime.GOOS != "linux" {
+		return &edgeproto.ContainerScope{Enabled: true}
+	}
+	socket := resolveSocket(c)
+	if socket == "" {
+		return &edgeproto.ContainerScope{Enabled: true}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	name, _ := runtimeName(ctx, socket) // topology.observe reports read failures.
+	return &edgeproto.ContainerScope{Enabled: true, Socket: socket, Runtime: name}
+}
+
 // containers fills obs.Containers, or says in obs.Missing["containers"] why it could not:
 // not_enabled, unsupported_os, runtime_not_found, or "read_failed: <error>". What the caps
 // dropped is counted in obs.Truncated["containers"].
@@ -54,15 +83,7 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		c.missing("containers", edgeproto.MissingUnsupportedOS)
 		return
 	}
-	socket := cfg.Socket
-	if socket == "" {
-		for _, path := range containerSockets {
-			if st, err := os.Stat(path); err == nil && st.Mode()&os.ModeSocket != 0 {
-				socket = path
-				break
-			}
-		}
-	}
+	socket := resolveSocket(cfg)
 	if socket == "" {
 		c.missing("containers", edgeproto.MissingRuntimeNotFound)
 		return
@@ -98,6 +119,21 @@ func listContainers(ctx context.Context, socket string) ([]edgeproto.Container, 
 		return list, nil
 	}
 	return nil, err
+}
+
+func runtimeName(ctx context.Context, socket string) (string, error) {
+	path := strings.ToLower(socket)
+	if strings.Contains(path, "docker") || strings.Contains(path, "podman") {
+		return dockerRuntimeName(ctx, socket)
+	}
+	name, err := criRuntimeName(ctx, socket)
+	if err == nil {
+		return name, nil
+	}
+	if name, dockerErr := dockerRuntimeName(ctx, socket); dockerErr == nil {
+		return name, nil
+	}
+	return "", err
 }
 
 // capContainers orders running containers first, then by name, and applies the caps of

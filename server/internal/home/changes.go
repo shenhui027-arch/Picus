@@ -13,6 +13,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/devices"
 	"picus/internal/httpapi"
 	"picus/internal/terminal"
 	"picus/internal/workflows"
@@ -29,6 +30,7 @@ const (
 	ChangeWorkflow = "workflow" // a workflow run
 	ChangeConfig   = "config"   // a change to the platform's own configuration, from the audit log
 	ChangeTerminal = "terminal" // a terminal access window, only in a device's feed
+	ChangeEdge     = "edge"     // an Edge came online, went offline or changed its grants, only in a device's feed
 )
 
 // Change is one entry of the recent-changes feed.
@@ -38,30 +40,33 @@ type Change struct {
 	At time.Time `json:"at"`
 	// Action is what was done. action: the catalog action id. workflow: the trigger kind (manual,
 	// incident, schedule). config: the audit action (datasource.update, workflow.enable, …).
-	// terminal: "terminal.window".
+	// terminal: "terminal.window". edge: "edge.online", "edge.offline" or "edge.scope".
 	Action string `json:"action"`
 	// Status is how it ended. action: succeeded, failed, unknown. workflow: the run's status. config: "".
-	// terminal: the window's status (active or ended).
+	// terminal: the window's status (active or ended). edge: "".
 	Status string `json:"status"`
 	// Subject names what it was done to. action and terminal: the device name. workflow: the workflow
 	// name. config: the name of the object when the audit entry has one, else "" (the page then shows the id).
+	// edge: "" (the device is already known).
 	Subject string `json:"subject"`
 	// Actor is the username behind it and ActorName the display name when the user still exists. Empty
-	// for a schedule or the system. For terminal, the window's requester.
+	// for a schedule, the system or an Edge event. For terminal, the window's requester.
 	Actor     string `json:"actor"`
 	ActorName string `json:"actor_name"`
 	// ID opens the source. action: the request id. workflow: the run id. config: the numeric id of the
 	// audit target when it has one, else 0 (for a postmortem, its incident's id: the postmortem lives on
-	// the incident's page). terminal: the window id.
+	// the incident's page). terminal: the window id. edge: 0.
 	ID int64 `json:"id"`
 	// ParentID is the workflow id of a workflow run, else 0.
 	ParentID int64 `json:"parent_id"`
+	// edge scope changes: which grants changed (actions, terminal, containers).
+	Changed []string `json:"changed,omitempty"`
 }
 
 // ChangeFeed is the recent-changes feed and the state of each source it read.
 type ChangeFeed struct {
 	Items   []Change `json:"items"`   // newest first, at most maxChanges
-	Sources []Source `json:"sources"` // action, workflow, config at home; action, config, terminal per device
+	Sources []Source `json:"sources"` // action, workflow, config at home; action, config, terminal, edge per device
 }
 
 // configChange describes one audit action that counts as a configuration change.
@@ -135,7 +140,7 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 }
 
 // DeviceChanges returns the overview's recent-changes feed narrowed to one device, with the same
-// visibility rules and terminal windows in place of workflow runs.
+// visibility rules, terminal windows in place of workflow runs and the Edge's events.
 func (m *Module) DeviceChanges(ctx context.Context, user auth.User, deviceID int64) ChangeFeed {
 	return m.feed(ctx, user, deviceID)
 }
@@ -150,8 +155,9 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 	var runs []workflows.Run
 	var entries []auth.AuditEntry
 	var windows []terminal.Window
+	var events []devices.Event
 	names := map[string]string{}
-	var actionsOK, workflowsOK, configOK, terminalOK bool
+	var actionsOK, workflowsOK, configOK, terminalOK, edgeOK bool
 	var wg sync.WaitGroup
 	wg.Add(4)
 	go func() {
@@ -216,6 +222,17 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 			}
 		}
 	}()
+	if deviceID != 0 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			edgeOK = m.read(ctx, ChangeEdge, func(ctx context.Context) error {
+				var err error
+				events, err = m.deps.Devices.Events(ctx, deviceID, since, maxChanges)
+				return err
+			})
+		}()
+	}
 	wg.Wait()
 	body := ChangeFeed{Items: []Change{}, Sources: []Source{
 		sourceState(ChangeAction, actionsOK), sourceState(ChangeWorkflow, workflowsOK), sourceState(ChangeConfig, configOK),
@@ -223,6 +240,7 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 	if deviceID != 0 {
 		body.Sources = []Source{
 			sourceState(ChangeAction, actionsOK), sourceState(ChangeConfig, configOK), sourceState(ChangeTerminal, terminalOK),
+			sourceState(ChangeEdge, edgeOK),
 		}
 	}
 	if actionsOK {
@@ -252,6 +270,11 @@ func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) Chang
 		for _, window := range windows {
 			body.Items = append(body.Items, Change{Kind: ChangeTerminal, At: window.StartsAt, Action: "terminal.window",
 				Status: window.Status, Subject: window.DeviceName, Actor: window.Username, ID: window.ID})
+		}
+	}
+	if edgeOK {
+		for _, e := range events {
+			body.Items = append(body.Items, Change{Kind: ChangeEdge, At: e.At, Action: "edge." + e.Kind, Changed: e.Changed})
 		}
 	}
 	for i := range body.Items {
@@ -305,7 +328,7 @@ func configSubject(entry auth.AuditEntry) (string, int64) {
 
 func systemActor(actor string) bool {
 	switch actor {
-	case "system", "ai", "picus-workflow", "picus-investigator":
+	case "", "system", "ai", "picus-workflow", "picus-investigator":
 		return true
 	}
 	return strings.HasPrefix(actor, "edge")

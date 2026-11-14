@@ -7,7 +7,7 @@ import { DeviceTerminalScope } from '../terminal/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
 import { ContainersPanel } from './ContainersPanel';
-import { DisksSection, HostFactsSection, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
+import { DisksSection, EdgeGrantsSection, HostFactsSection, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { DeviceStatus } from './status';
 
 /** The panel beside the table: resources, host facts, network interfaces and disks of one device, and the way to its own page. */
@@ -38,6 +38,7 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
 
       <UsageSection device={device} now={now} timezone={timezone} />
       <HostFactsSection device={device} timezone={timezone} />
+      <EdgeGrantsSection device={device} />
       <InterfacesSection device={device} />
       <ContainersPanel deviceId={device.id} timezone={timezone} />
       <DisksSection device={device} />
