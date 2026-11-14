@@ -19,6 +19,7 @@ var contextKinds = map[string]string{
 	"incident":      "事件",
 	"device":        "设备",
 	"topology_node": "拓扑节点",
+	"middleware":    "数据库与中间件实例",
 	"kube_workload": "Kubernetes 工作负载",
 	"log_query":     "日志查询",
 	"metric_query":  "指标查询",

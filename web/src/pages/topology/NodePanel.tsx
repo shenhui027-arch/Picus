@@ -6,19 +6,11 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
+import { hostCpuQuery, logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type NodeDetail, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
 import { codeText, describeSource, impactSentence, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
-import { impactStatusClass, layerOrder, statusTone } from './labels';
-
-const layerChip: Record<Layer, string> = {
-  application: 'bg-topo-app-bg text-topo-app-fg',
-  service: 'bg-topo-svc-bg text-topo-svc-fg',
-  workload: 'bg-topo-wl-bg text-topo-wl-fg',
-  middleware: 'bg-topo-mw-bg text-topo-mw-fg',
-  device: 'bg-topo-dev-bg text-topo-dev-fg',
-  network: 'bg-topo-net-bg text-topo-net-fg',
-};
+import { impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
@@ -157,6 +149,15 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const kubeLink = node.kind === 'workload' && detail.links.kube_cluster_id !== undefined
     ? `/kube/${detail.links.kube_cluster_id}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
     : '';
+  // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
+  const metrics = detail.links.service
+    ? serviceCallsQuery(detail.links.service)
+    : detail.links.device_id !== undefined
+      ? hostCpuQuery(node.name)
+      : node.kind === 'middleware' || node.kind === 'external'
+        ? serverCallsQuery(node.name)
+        : '';
+  const middlewarePage = node.kind === 'middleware' ? `/devices/middleware/${node.id}` : '';
   return (
     <>
       <div className="flex flex-col gap-1">
@@ -206,12 +207,14 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <Relations detail={detail} onSelect={onSelect} />
       </div>
 
-      {(detail.links.device_id !== undefined || detail.links.service || kubeLink || deletable) && (
+      {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          {detail.links.device_id !== undefined && <Link to={`/devices?id=${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
+          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
+          {middlewarePage && <Link to={middlewarePage} className={linkButton}>{t('panel.middlewareDetail')}</Link>}
           {detail.links.service && <Link to="/services" className={linkButton}>{t('panel.serviceMonitor')}</Link>}
-          {detail.links.service && <Link to={`/logs?q=${encodeURIComponent(`{service_name=${JSON.stringify(detail.links.service)}}`)}`} className={linkButton}>{t('panel.serviceLogs')}</Link>}
-          {detail.links.service && <Link to={`/traces?service=${encodeURIComponent(detail.links.service)}`} className={linkButton}>{t('panel.serviceTraces')}</Link>}
+          {metrics && <Link to={metricsHref(metrics)} className={linkButton}>{t('panel.metrics')}</Link>}
+          {detail.links.service && <Link to={logsHref(serviceLogQuery(detail.links.service))} className={linkButton}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={tracesHref(detail.links.service)} className={linkButton}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>

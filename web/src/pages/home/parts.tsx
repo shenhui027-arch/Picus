@@ -1,7 +1,7 @@
 import { CircleCheck, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Count, Tooltip, type Tone } from '../../ui';
+import { Button, Count, InfoTip, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 
 const dotFills: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
@@ -11,8 +11,10 @@ export function Dot({ tone, className }: { tone: Tone; className?: string }) {
 }
 
 /** One block of the page: a title row with an optional count, a quiet warning and a link, then the content. */
-export function HomePanel({ title, count, warning, action, className, children, id }: {
+export function HomePanel({ title, hint, count, warning, action, className, children, id }: {
   title: string;
+  /** What the block covers, behind an info mark beside the title. */
+  hint?: string;
   count?: number;
   /** Something in this block could not be read; the rest is shown as usual. */
   warning?: string;
@@ -25,6 +27,7 @@ export function HomePanel({ title, count, warning, action, className, children, 
     <section id={id} aria-label={title} className={cx('@container flex min-w-0 scroll-mt-4 flex-col rounded-[10px] border border-line bg-panel', className)}>
       <div className="flex min-h-[46px] items-center gap-2 border-b border-panel-2 px-4">
         <h2 className="text-sm font-semibold">{title}</h2>
+        {hint && <InfoTip>{hint}</InfoTip>}
         {count !== undefined && count > 0 && <Count value={count} className="text-xs text-dim" />}
         {warning && (
           <Tooltip content={warning}>

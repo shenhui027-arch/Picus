@@ -1,4 +1,4 @@
-import { ArrowUp, BookOpen, Boxes, Brain, ChartLine, Container, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, Brain, ChartLine, Container, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
@@ -154,6 +154,7 @@ const subjectIcons: Record<SubjectKind, LucideIcon> = {
   device: Server,
   topology_node: Network,
   kube_workload: Container,
+  middleware: Database,
   log_query: ScrollText,
   metric_query: ChartLine,
 };

@@ -49,10 +49,12 @@ export interface HomeIncidents {
   stale?: boolean;
 }
 
-export type ChangeKind = 'action' | 'workflow' | 'config';
+/** `terminal` (a terminal window on one machine) comes only from a host's own feed, not the home page's. */
+export type ChangeKind = 'action' | 'workflow' | 'config' | 'terminal';
 
 export interface Change {
   kind: ChangeKind;
+  /** For a terminal window, when it opened; `status` is then "active" or "ended". */
   at: string;
   action: string;
   status: string;

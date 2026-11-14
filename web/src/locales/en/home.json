@@ -116,7 +116,8 @@
     "sources": {
       "action": "actions run",
       "workflow": "workflow runs",
-      "config": "configuration changes"
+      "config": "configuration changes",
+      "terminal": "terminal windows"
     },
     "sourcesFailed": "Couldn't load: {{sources}}",
     "workflow": {
@@ -180,6 +181,11 @@
       "topology_node_delete": "deleted topology node",
       "topology_edge_create": "added topology link",
       "topology_edge_delete": "deleted topology link"
+    },
+    "terminal": {
+      "window": "opened a remote terminal",
+      "active": "open",
+      "ended": "ended"
     }
   },
   "components": {

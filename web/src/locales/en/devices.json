@@ -46,7 +46,8 @@
   },
   "tabs": {
     "label": "Device types",
-    "hosts": "Hosts"
+    "hosts": "Hosts",
+    "middleware": "Databases & middleware"
   },
   "filters": {
     "searchLabel": "Search hosts",
@@ -102,7 +103,8 @@
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "Disk {{mountpoint}}",
     "up": "up",
-    "down": "down"
+    "down": "down",
+    "open": "Open page"
   },
   "summary": {
     "cores_one": "{{count}} core",
@@ -221,5 +223,142 @@
     "daemonset_not_configured": "The platform has no Edge image or public address yet. Set the environment variables PICUS_PUBLIC_URL and PICUS_EDGE_IMAGE first",
     "daemonset_namespace_invalid": "Invalid namespace name",
     "daemonset_socket_invalid": "Invalid socket path"
+  },
+  "crumbs": "Location",
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+  "host": {
+    "notFound": "This host was not found; it may have been removed",
+    "backToList": "Back to hosts",
+    "refresh": "Refresh"
+  },
+  "metrics": {
+    "title": "Metrics",
+    "hint": "From host metrics collection (hostmetrics), queried by this machine's hostname; the range follows the header.",
+    "open": "Open in Metrics",
+    "noPanel": "The metrics page does not offer this panel",
+    "none": "No {{metric}} data with host_name=\"{{host}}\" in this range"
+  },
+  "logs": {
+    "title": "Logs",
+    "open": "Open in Logs",
+    "none": "No logs with host_name=\"{{host}}\" in this range",
+    "more": "Latest {{shown}} of {{total}}",
+    "countFailed": "The total could not be read",
+    "time": "Time",
+    "level": "Level",
+    "service": "Service",
+    "message": "Message"
+  },
+  "workloads": {
+    "title": "Running on this host",
+    "hint": "Services, middleware and workloads the topology places on this host, with how each was found.",
+    "notInTopology": "The topology has no node for this host yet; check again after the next discovery run",
+    "none": "The topology found no services or middleware running on this host",
+    "stale": "Stale",
+    "seenAt": "Last seen {{time}}",
+    "via": {
+      "unknown": "Unknown source",
+      "listen": "Listening port",
+      "tcp": "TCP connection",
+      "trace": "Traces",
+      "runtime": "Container runtime",
+      "k8s_attributes": "K8s attributes",
+      "pod_name": "Pod name",
+      "manual": "Added by hand",
+      "lldp": "LLDP",
+      "fdb": "Forwarding table",
+      "cdp": "CDP"
+    }
+  },
+  "incidents": {
+    "title": "Incidents",
+    "active": "Open",
+    "recent": "Recent",
+    "none_one": "No open incidents, and none in the last {{count}} day",
+    "none_other": "No open incidents, and none in the last {{count}} days",
+    "truncated": "Too many incidents to compare them all; some may be missing",
+    "hint": {
+      "host": "Matched by the hostname, address or device in the incident's labels, to this host or to the services and middleware running on it.",
+      "middleware": "Matched by the incident's labels to this instance, its host, or the services that depend on it.",
+      "recent_one": "\"Recent\" means recovered or closed within {{count}} day.",
+      "recent_other": "\"Recent\" means recovered or closed within {{count}} days."
+    },
+    "notInTopology": {
+      "host": "The topology has no node for this host yet; matched by labels only",
+      "middleware": "The topology has no node for this instance; matched by labels only"
+    },
+    "noneUntracked": {
+      "host": "The topology has no node for this host yet, and no incident names it directly",
+      "middleware": "The topology has no node for this instance, and no incident names it directly"
+    },
+    "via": {
+      "runs_on": "via {{name}}",
+      "host": "via its host {{name}}",
+      "dependent": "via dependent {{name}}"
+    }
+  },
+  "changes": {
+    "hint": "Last 7 days: actions run on this host, enrollment records, and the terminal windows you may see. Edge going online or offline and changes to its grants are not recorded yet."
+  },
+  "middleware": {
+    "searchLabel": "Search databases and middleware",
+    "searchPlaceholder": "Search name, address, host",
+    "regionLabel": "Databases and middleware",
+    "tableLabel": "Databases and middleware",
+    "loadFailed": "Could not load instances: {{reason}}",
+    "empty": "The topology has not found any databases or middleware yet",
+    "openTopology": "View topology",
+    "noMatch": "No matching instances",
+    "pastEnd": "Nothing on this page",
+    "firstPage": "Back to the first page",
+    "notFound": "This instance was not found; it may have left the topology",
+    "backToList": "Back to instances",
+    "none": "—",
+    "separator": ", ",
+    "noAddress": "Unknown address (seen in traces only)",
+    "stale": "Stale",
+    "manual": "Added by hand",
+    "overview": "Overview",
+    "endpoint": "Address and port",
+    "process": "Process",
+    "calls": "Call status",
+    "host": "Host",
+    "noHost": "Seen in traces only; no source says which host it runs on",
+    "dependentsHint": "Services the topology shows calling or depending on this instance",
+    "noDependents": "No service in the topology calls or depends on it",
+    "serviceLogs": "Logs of {{name}}",
+    "serviceTraces": "Traces of {{name}}",
+    "columns": {
+      "name": "Name",
+      "type": "Type",
+      "host": "Host",
+      "port": "Port",
+      "liveness": "Liveness",
+      "dependents": "Used by",
+      "sources": "Sources",
+      "lastSeen": "Last seen"
+    },
+    "liveness": {
+      "up": "Up",
+      "down": "Not listening",
+      "unknown": "Unknown"
+    },
+    "livenessReason": {
+      "host_unmanaged": "Its host has no Edge, so its listening ports cannot be seen",
+      "edge_stale": "The Edge on its host has not reported for a while",
+      "listeners_missing": "It is not among the ports the Edge reports as listening",
+      "listeners_truncated": "Too many listening ports; the Edge reported only some",
+      "loopback_only": "It listens on loopback only",
+      "edge_unavailable": "The Edge data of its host could not be read",
+      "no_host": "Which host it runs on is not known",
+      "not_tcp": "Not a TCP service, so listening ports cannot tell"
+    },
+    "jump": {
+      "metrics": "Metrics",
+      "metricsNone": "No trace data, so there are no call metrics to show",
+      "logs": "Host logs",
+      "logsNone": "Which host it runs on is not known",
+      "topology": "View in topology"
+    }
   }
 }

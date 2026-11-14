@@ -258,3 +258,16 @@ func capChecks(checks []livenessCheck) []livenessCheck {
 	}
 	return checks
 }
+
+// PortChecker returns the port check behind a service's liveness, for a package that judges
+// something else listening on a machine (a middleware instance). host is a name or address the
+// machine is known by. state is "ok", "fail" or "unknown"; reason is one of the port check's
+// reasons (host_unmanaged, edge_stale, listeners_missing, listeners_truncated, loopback_only,
+// edge_unavailable) or "".
+func PortChecker(hosts []HostSockets, err error) func(host string, port int) (state, reason string) {
+	v := newSocketView(hosts, err)
+	return func(host string, port int) (string, string) {
+		c := v.portCheck("", strings.ToLower(host), port)
+		return c.State, c.Reason
+	}
+}

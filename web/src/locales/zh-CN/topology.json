@@ -274,7 +274,9 @@
     "selectedCount_one": "已选 {{count}} 个节点",
     "selectedCount_other": "已选 {{count}} 个节点",
     "clearSelection": "取消选择",
-    "kubeWorkload": "在集群中查看"
+    "kubeWorkload": "在集群中查看",
+    "metrics": "指标",
+    "middlewareDetail": "实例详情"
   },
   "impactCount": {
     "service_one": "{{count}} 个服务",

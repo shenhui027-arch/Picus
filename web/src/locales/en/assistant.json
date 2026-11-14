@@ -160,7 +160,8 @@
       "topology_node": "Topology node",
       "kube_workload": "Workload",
       "log_query": "Log query",
-      "metric_query": "Metric query"
+      "metric_query": "Metric query",
+      "middleware": "Middleware instance"
     }
   }
 }

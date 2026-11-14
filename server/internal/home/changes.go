@@ -3,6 +3,7 @@ package home
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"picus/internal/actions"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/terminal"
 	"picus/internal/workflows"
 )
 
@@ -21,39 +23,44 @@ const (
 	maxChanges    = 30
 )
 
-// The kinds of change, which are also the names of the three sources.
+// The kinds of change, which are also the names of their sources.
 const (
 	ChangeAction   = "action"   // an approved action that ran on a machine
 	ChangeWorkflow = "workflow" // a workflow run
 	ChangeConfig   = "config"   // a change to the platform's own configuration, from the audit log
+	ChangeTerminal = "terminal" // a terminal access window, only in a device's feed
 )
 
 // Change is one entry of the recent-changes feed.
 type Change struct {
-	Kind string    `json:"kind"`
-	At   time.Time `json:"at"`
+	Kind string `json:"kind"`
+	// At is when the change occurred; for terminal, the window's start time.
+	At time.Time `json:"at"`
 	// Action is what was done. action: the catalog action id. workflow: the trigger kind (manual,
 	// incident, schedule). config: the audit action (datasource.update, workflow.enable, …).
+	// terminal: "terminal.window".
 	Action string `json:"action"`
 	// Status is how it ended. action: succeeded, failed, unknown. workflow: the run's status. config: "".
+	// terminal: the window's status (active or ended).
 	Status string `json:"status"`
-	// Subject names what it was done to. action: the device name. workflow: the workflow name. config:
-	// the name of the object when the audit entry has one, else "" (the page then shows the id).
+	// Subject names what it was done to. action and terminal: the device name. workflow: the workflow
+	// name. config: the name of the object when the audit entry has one, else "" (the page then shows the id).
 	Subject string `json:"subject"`
 	// Actor is the username behind it and ActorName the display name when the user still exists. Empty
-	// for a schedule or the system.
+	// for a schedule or the system. For terminal, the window's requester.
 	Actor     string `json:"actor"`
 	ActorName string `json:"actor_name"`
 	// ID opens the source. action: the request id. workflow: the run id. config: the numeric id of the
-	// audit target when it has one, else 0.
+	// audit target when it has one, else 0. terminal: the window id.
 	ID int64 `json:"id"`
 	// ParentID is the workflow id of a workflow run, else 0.
 	ParentID int64 `json:"parent_id"`
 }
 
-type changesResponse struct {
+// ChangeFeed is the recent-changes feed and the state of each source it read.
+type ChangeFeed struct {
 	Items   []Change `json:"items"`   // newest first, at most maxChanges
-	Sources []Source `json:"sources"` // action, workflow, config, in that order
+	Sources []Source `json:"sources"` // action, workflow, config at home; action, config, terminal per device
 }
 
 // configChange describes one audit action that counts as a configuration change.
@@ -120,41 +127,64 @@ var configChanges = map[string]configChange{
 	"topology.edge.delete":         {"viewer"},
 }
 
-// changes merges the three sources, each read under sourceTimeout at the same time, newest first.
+func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User) {
+	httpapi.WriteJSON(w, http.StatusOK, m.feed(r.Context(), user, 0))
+}
+
+// DeviceChanges returns the overview's recent-changes feed narrowed to one device, with the same
+// visibility rules and terminal windows in place of workflow runs.
+func (m *Module) DeviceChanges(ctx context.Context, user auth.User, deviceID int64) ChangeFeed {
+	return m.feed(ctx, user, deviceID)
+}
+
+// feed merges the sources, each read under sourceTimeout at the same time, newest first.
 // A source that fails is marked in Sources and the others still fill the feed. Config changes are
 // read with one audit query (AuditFilter.Actions holds the actions this caller may see) and the
 // display names with one Users query; audit details are never passed on.
-func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User) {
+func (m *Module) feed(ctx context.Context, user auth.User, deviceID int64) ChangeFeed {
 	since := time.Now().Add(-changesWindow)
 	var executed []actions.Request
 	var runs []workflows.Run
 	var entries []auth.AuditEntry
+	var windows []terminal.Window
 	names := map[string]string{}
-	var actionsOK, workflowsOK, configOK bool
+	var actionsOK, workflowsOK, configOK, terminalOK bool
 	var wg sync.WaitGroup
 	wg.Add(4)
 	go func() {
 		defer wg.Done()
-		actionsOK = m.read(r.Context(), ChangeAction, func(ctx context.Context) error {
+		actionsOK = m.read(ctx, ChangeAction, func(ctx context.Context) error {
 			var err error
-			executed, err = m.deps.Actions.Executed(ctx, since, maxChanges)
+			if deviceID == 0 {
+				executed, err = m.deps.Actions.Executed(ctx, since, maxChanges)
+			} else {
+				executed, err = m.deps.Actions.ExecutedOn(ctx, deviceID, since, maxChanges)
+			}
 			return err
 		})
 	}()
 	go func() {
 		defer wg.Done()
-		workflowsOK = m.read(r.Context(), ChangeWorkflow, func(ctx context.Context) error {
-			var err error
-			runs, err = m.deps.Workflows.RecentRuns(ctx, since, maxChanges)
-			return err
-		})
+		if deviceID == 0 {
+			workflowsOK = m.read(ctx, ChangeWorkflow, func(ctx context.Context) error {
+				var err error
+				runs, err = m.deps.Workflows.RecentRuns(ctx, since, maxChanges)
+				return err
+			})
+		} else {
+			terminalOK = m.read(ctx, ChangeTerminal, func(ctx context.Context) error {
+				var err error
+				windows, err = m.deps.Terminal.WindowsOn(ctx, user, deviceID, since, maxChanges)
+				return err
+			})
+		}
 	}()
 	go func() {
 		defer wg.Done()
-		configOK = m.read(r.Context(), ChangeConfig, func(ctx context.Context) error {
+		configOK = m.read(ctx, ChangeConfig, func(ctx context.Context) error {
 			allowed := []string{}
 			for action, change := range configChanges {
-				if user.Can(change.minRole) {
+				if user.Can(change.minRole) && (deviceID == 0 || strings.HasPrefix(action, "device.")) {
 					allowed = append(allowed, action)
 				}
 			}
@@ -169,7 +199,7 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 	go func() {
 		defer wg.Done()
 		var users []auth.UserRow
-		if m.read(r.Context(), "users", func(ctx context.Context) error {
+		if m.read(ctx, "users", func(ctx context.Context) error {
 			var err error
 			users, err = m.deps.Audit.Users(ctx)
 			return err
@@ -180,9 +210,14 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 		}
 	}()
 	wg.Wait()
-	body := changesResponse{Items: []Change{}, Sources: []Source{
+	body := ChangeFeed{Items: []Change{}, Sources: []Source{
 		sourceState(ChangeAction, actionsOK), sourceState(ChangeWorkflow, workflowsOK), sourceState(ChangeConfig, configOK),
 	}}
+	if deviceID != 0 {
+		body.Sources = []Source{
+			sourceState(ChangeAction, actionsOK), sourceState(ChangeConfig, configOK), sourceState(ChangeTerminal, terminalOK),
+		}
+	}
 	if actionsOK {
 		for _, a := range executed {
 			body.Items = append(body.Items, Change{Kind: ChangeAction, At: *a.FinishedAt, Action: a.Action,
@@ -200,10 +235,20 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 		}
 	}
 	if configOK {
+		targetPrefix := fmt.Sprintf("device/%d ", deviceID)
 		for _, entry := range entries {
+			if deviceID != 0 && !strings.HasPrefix(entry.Target, targetPrefix) {
+				continue
+			}
 			subject, id := configSubject(entry)
 			body.Items = append(body.Items, Change{Kind: ChangeConfig, At: entry.At, Action: entry.Action,
 				Subject: subject, Actor: entry.Actor, ID: id})
+		}
+	}
+	if terminalOK {
+		for _, window := range windows {
+			body.Items = append(body.Items, Change{Kind: ChangeTerminal, At: window.StartsAt, Action: "terminal.window",
+				Status: window.Status, Subject: window.DeviceName, Actor: window.Username, ID: window.ID})
 		}
 	}
 	for i := range body.Items {
@@ -216,7 +261,7 @@ func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User)
 	if len(body.Items) > maxChanges {
 		body.Items = body.Items[:maxChanges]
 	}
-	httpapi.WriteJSON(w, http.StatusOK, body)
+	return body
 }
 
 // configSubject reads what an audit entry was about: a name to show and an id to open. Targets are

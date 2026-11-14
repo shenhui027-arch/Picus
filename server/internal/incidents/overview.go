@@ -3,14 +3,17 @@ package incidents
 import (
 	"context"
 	"fmt"
+	"time"
 )
 
 // Query narrows a search of incidents. Empty Statuses or Severities mean any. Assignee nil means
-// anyone; a pointer to "" means unassigned.
+// anyone; a pointer to "" means unassigned. A non-zero Since keeps the incidents last seen firing at
+// or after it.
 type Query struct {
 	Statuses   []string
 	Severities []string
 	Assignee   *string
+	Since      time.Time
 }
 
 // ActiveList is the firing and acknowledged incidents: the first few, and totals over all of them.
@@ -67,12 +70,17 @@ func (s *Service) Search(ctx context.Context, q Query, limit int) (items []Incid
 	const where = ` FROM incidents i
 		WHERE (COALESCE(cardinality($1::text[]), 0) = 0 OR i.status = ANY($1))
 		AND (COALESCE(cardinality($2::text[]), 0) = 0 OR i.severity = ANY($2))
-		AND ($3::text IS NULL OR i.assignee = $3)`
-	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+where, q.Statuses, q.Severities, q.Assignee).Scan(&total); err != nil {
+		AND ($3::text IS NULL OR i.assignee = $3)
+		AND ($4::timestamptz IS NULL OR i.last_seen_at >= $4)`
+	var since *time.Time
+	if !q.Since.IsZero() {
+		since = &q.Since
+	}
+	if err := s.pool.QueryRow(ctx, `SELECT count(*)`+where, q.Statuses, q.Severities, q.Assignee, since).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count matching incidents: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+incidentColumns+where+`
-		ORDER BY i.severity, i.started_at DESC, i.id DESC LIMIT $4`, q.Statuses, q.Severities, q.Assignee, limit)
+		ORDER BY i.severity, i.started_at DESC, i.id DESC LIMIT $5`, q.Statuses, q.Severities, q.Assignee, since, limit)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list matching incidents: %w", err)
 	}

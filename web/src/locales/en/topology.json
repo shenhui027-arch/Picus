@@ -274,7 +274,9 @@
     "selectedCount_one": "{{count}} node selected",
     "selectedCount_other": "{{count}} nodes selected",
     "clearSelection": "Clear selection",
-    "kubeWorkload": "View in cluster"
+    "kubeWorkload": "View in cluster",
+    "metrics": "Metrics",
+    "middlewareDetail": "Instance page"
   },
   "impactCount": {
     "service_one": "{{count}} service",

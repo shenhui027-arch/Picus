@@ -55,3 +55,10 @@ func (m *Module) overviewRequests(ctx context.Context, sql string, args ...any) 
 	}
 	return items, nil
 }
+
+// ExecutedOn is Executed for one device.
+func (m *Module) ExecutedOn(ctx context.Context, deviceID int64, since time.Time, limit int) ([]Request, error) {
+	return m.overviewRequests(ctx, `SELECT `+selectColumns(false)+` FROM action_requests
+		WHERE status IN ('succeeded', 'failed', 'unknown') AND finished_at >= $1 AND action <> 'terminal.open' AND device_id = $2
+		ORDER BY finished_at DESC, id DESC LIMIT $3`, since, deviceID, limit)
+}

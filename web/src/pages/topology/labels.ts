@@ -18,6 +18,22 @@ export const typeChips = [
 
 export type TypeChip = (typeof typeChips)[number]['key'];
 
+/** The layer each kind is drawn in. */
+export const kindLayer: Record<NodeKind, Layer> = {
+  application: 'application', service: 'service', workload: 'workload', container: 'workload', middleware: 'middleware', external: 'middleware',
+  cluster: 'middleware', host: 'device', network_device: 'network', interface: 'network',
+};
+
+/** The type chip of a node, coloured by its layer. */
+export const layerChip: Record<Layer, string> = {
+  application: 'bg-topo-app-bg text-topo-app-fg',
+  service: 'bg-topo-svc-bg text-topo-svc-fg',
+  workload: 'bg-topo-wl-bg text-topo-wl-fg',
+  middleware: 'bg-topo-mw-bg text-topo-mw-fg',
+  device: 'bg-topo-dev-bg text-topo-dev-fg',
+  network: 'bg-topo-net-bg text-topo-net-fg',
+};
+
 export const statusTone: Record<NodeStatus, Tone> = { ok: 'ok', warn: 'warn', bad: 'bad', offline: 'neutral', idle: 'neutral', unknown: 'neutral' };
 
 // Literal class names so Tailwind can see them.

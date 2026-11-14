@@ -116,7 +116,8 @@
     "sources": {
       "action": "執行的操作",
       "workflow": "工作流執行",
-      "config": "配置變更"
+      "config": "配置變更",
+      "terminal": "終端時間窗"
     },
     "sourcesFailed": "讀取失敗：{{sources}}",
     "workflow": {
@@ -180,6 +181,11 @@
       "topology_node_delete": "刪除了拓撲節點",
       "topology_edge_create": "添加了拓撲連線",
       "topology_edge_delete": "刪除了拓撲連線"
+    },
+    "terminal": {
+      "window": "開了遠端終端",
+      "active": "進行中",
+      "ended": "已結束"
     }
   },
   "components": {

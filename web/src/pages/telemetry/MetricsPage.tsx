@@ -6,7 +6,8 @@ import { useSearchParams } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
 import { Button, EmptyState, IconButton, InfoTip, PageHeader } from '../../ui';
 import { errorMessage, FilterSelect, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
-import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
+import { withHost } from './links';
+import { fetchHosts, panelsQuery, rangeQuery, seriesName, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
 const refreshOptions = [
@@ -18,23 +19,6 @@ const refreshOptions = [
 
 const chartHeight = 150;
 
-/**
- * The panel query with `$host` filled in. The result lands inside a PromQL double-quoted string, so
- * regex metacharacters are escaped first and then the string-literal escapes (backslash, quote) on top.
- */
-function withHost(query: string, host: string): string {
-  const pattern = host ? host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\/g, '\\\\').replace(/"/g, '\\"') : '.*';
-  return query.split('$host').join(pattern);
-}
-
-/** Series name from the panel's `{{label}}` template; falls back to the label set when that renders empty. */
-function seriesName(legend: string, labels: Record<string, string>): string {
-  const rendered = legend.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_, key: string) => labels[key] ?? '').trim();
-  if (rendered) return rendered;
-  const pairs = Object.entries(labels).map(([key, value]) => `${key}="${value}"`);
-  return `{${pairs.join(', ')}}`;
-}
-
 /** `onClose` marks the ad-hoc query card (an expression from the URL): its text is used as is, it spans the grid and can be dismissed. */
 function MetricPanelCard({ panel, host, range, onClose }: { panel: MetricPanel; host: string; range: TimeRange; onClose?: () => void }) {
   const { t } = useTranslation('telemetry');
@@ -42,10 +26,7 @@ function MetricPanelCard({ panel, host, range, onClose }: { panel: MetricPanel; 
   const title = t(`metrics.panels.${panel.id}`, { defaultValue: panel.title });
   const query = useMemo(() => (onClose ? panel.query : withHost(panel.query, host)), [panel.query, host, onClose]);
   const result = useQuery({
-    queryKey: ['telemetry', 'metrics', 'range', query, range.start, range.end],
-    queryFn: () => fetchRange(query, range),
-    staleTime: 30_000,
-    retry: false,
+    ...rangeQuery(query, range),
     // Keep the old curves while a refresh is in flight so the grid does not flash.
     placeholderData: keepPreviousData,
   });
@@ -100,7 +81,7 @@ export function MetricsPage() {
 
   useAutoRefresh(refresh, refreshSeconds);
 
-  const panels = useQuery({ queryKey: ['telemetry', 'metrics', 'panels'], queryFn: fetchPanels, staleTime: 30_000, retry: false });
+  const panels = useQuery(panelsQuery);
   const hosts = useQuery({
     queryKey: ['telemetry', 'metrics', 'hosts', range.start, range.end],
     queryFn: () => fetchHosts(range),

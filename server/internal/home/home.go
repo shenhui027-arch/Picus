@@ -70,6 +70,8 @@ type (
 		// Executed is the requests that ran on a machine (succeeded, failed or unknown) since the given
 		// time, newest first. Terminal windows are access, not a change, and are left out.
 		Executed(ctx context.Context, since time.Time, limit int) ([]actions.Request, error)
+		// ExecutedOn is Executed for one device.
+		ExecutedOn(ctx context.Context, deviceID int64, since time.Time, limit int) ([]actions.Request, error)
 	}
 	Workflows interface {
 		// RecentRuns is the runs that started since the given time, newest first, across all workflows.
@@ -82,6 +84,9 @@ type (
 	Terminal interface {
 		// OpenWindows is the windows user asked for that are still open.
 		OpenWindows(ctx context.Context, user auth.User) ([]terminal.Window, error)
+		// WindowsOn is the windows on one device that started since the given time, newest first, as
+		// far as user may see them (the rule of the terminal module's own list).
+		WindowsOn(ctx context.Context, user auth.User, deviceID int64, since time.Time, limit int) ([]terminal.Window, error)
 	}
 	Audit interface {
 		AuditLog(ctx context.Context, filter auth.AuditFilter) ([]auth.AuditEntry, int, error)

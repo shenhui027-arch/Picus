@@ -7,12 +7,12 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
  */
 
 /** The kinds of object a page can declare; the server accepts exactly these. */
-export type SubjectKind = 'service' | 'incident' | 'device' | 'topology_node' | 'kube_workload' | 'log_query' | 'metric_query';
+export type SubjectKind = 'service' | 'incident' | 'device' | 'topology_node' | 'kube_workload' | 'middleware' | 'log_query' | 'metric_query';
 
 /** What the reader is looking at. Sent with a message as data, so the model knows what "this" is. */
 export interface PageSubject {
   kind: SubjectKind;
-  /** The stable identifier a tool can query with: a service name, an incident id, a device id, "cluster/namespace/kind/name", the query text. */
+  /** The stable identifier a tool can query with: a service name, an incident id, a device id, "cluster/namespace/kind/name", a middleware instance's topology node id, the query text. */
   id: string;
   /** What the chip above the input shows. */
   name: string;

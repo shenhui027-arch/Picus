@@ -1,13 +1,17 @@
 import { Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Navigate, Route, Routes, useNavigate, useSearchParams } from 'react-router';
 import { formatAgo } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, Input, Page, PageHeader, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
+import { Button, EmptyState, Input, Page, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { useDevices, type Device } from './api';
 import { DeviceDetail } from './DeviceDetail';
 import { formatAt } from './format';
+import { HostPage } from './HostPage';
+import { MiddlewareDetail } from './MiddlewareDetail';
+import { MiddlewareList } from './MiddlewareList';
+import { ResourcesHeader } from './ResourcesHeader';
 import { currentMetrics, DeviceStatus } from './status';
 
 function matches(device: Device, query: string): boolean {
@@ -22,8 +26,21 @@ function Percent({ value }: { value: number | null | undefined }) {
   return <span className={value >= 90 ? 'font-semibold text-warn' : ''}>{Math.round(value)}%</span>;
 }
 
-/** The host list with its detail panel; the selected device lives in the URL as ?id=. */
+/** /devices (hosts), /devices/hosts/:id, /devices/middleware and /devices/middleware/:id. */
 export function DevicesPage() {
+  return (
+    <Routes>
+      <Route index element={<HostList />} />
+      <Route path="hosts/:id" element={<HostPage />} />
+      <Route path="middleware" element={<MiddlewareList />} />
+      <Route path="middleware/:id" element={<MiddlewareDetail />} />
+      <Route path="*" element={<Navigate to="/devices" replace />} />
+    </Routes>
+  );
+}
+
+/** The host list with its detail panel; the selected device lives in the URL as ?id=. */
+function HostList() {
   const { t } = useTranslation('devices');
   const { t: common } = useTranslation('common');
   const navigate = useNavigate();
@@ -67,16 +84,7 @@ export function DevicesPage() {
 
   return (
     <Page>
-      <PageHeader
-        title={t('title')}
-        actions={isAdmin && <Button variant="primary" onClick={enroll}>{t('enroll')}</Button>}
-      />
-
-      <nav aria-label={t('tabs.label')} className="flex gap-1 border-b border-line">
-        <Link to="/devices" aria-current="page" className="inline-flex min-h-[34px] items-center gap-1.5 border-b-2 border-accent-fg px-3 font-semibold text-fg">
-          {t('tabs.hosts')}<span className="font-normal tabular-nums text-muted">{devices.data?.total ?? ''}</span>
-        </Link>
-      </nav>
+      <ResourcesHeader />
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <div className="relative flex-[0_1_300px]">
