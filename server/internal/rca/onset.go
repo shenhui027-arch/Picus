@@ -73,6 +73,7 @@ type OnsetOptions struct {
 	Backtrack   time.Duration // how far back from the detection the onset is searched
 	MinRequests float64       // requests in the judged stretch below which an error rate is Insufficient
 	MinBaseline time.Duration // baseline shorter than this is Insufficient
+	Smoothing   time.Duration // latency rate window whose repeated observations share one burst of evidence
 }
 
 const (
@@ -270,6 +271,7 @@ type onsetEpisode struct {
 type onsetRun struct{ first, end, direction int }
 
 // A past episode cannot explain a later alert; retain every episode and choose an incident-overlapping summary only after scanning.
+// Qualified intermittent detections in the reference period remain routine tail noise even when later merging crosses the baseline boundary.
 func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []float64, baseEnd int, center, scale, baseUpper float64, result Onset, opt OnsetOptions) Onset {
 	threshold := opt.Threshold * scale
 	runs := onsetRuns(kind, values, center, threshold)
@@ -291,12 +293,16 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 			i = end
 		}
 	}
+	if kind != MetricLatency {
+		opt.Smoothing = 0
+	}
 	intermittent := onsetIntermittent(values, failures, counts, s.Step, runs, episodes, center, threshold, baseUpper, opt)
 	all := append(append([]onsetEpisode(nil), episodes...), onsetMergeEpisodes(values, intermittent)...)
+	historical := append(append([]onsetEpisode(nil), episodes...), intermittent...)
 	var accepted []onsetEpisode
 	for _, episode := range intermittent {
 		var history []onsetEpisode
-		for _, prior := range all {
+		for _, prior := range historical {
 			if onsetIndependent(prior, episode, baseEnd, s.Step, opt) {
 				history = append(history, prior)
 			}
@@ -374,6 +380,7 @@ func onsetRuns(kind MetricKind, values []float64, center, threshold float64) []o
 }
 
 // Repeated short bursts, including sustained spikes, matter together when their cumulative abnormal time and counts establish failure.
+// A slow-request burst stays visible throughout its rate window, so its smoothing tail supplies no additional duration or recurrence evidence.
 func onsetIntermittent(values, failures, counts []float64, step time.Duration, runs []onsetRun, sustained []onsetEpisode, center, threshold, baseUpper float64, opt OnsetOptions) []onsetEpisode {
 	var short []onsetRun
 	for _, run := range runs {
@@ -393,22 +400,28 @@ func onsetIntermittent(values, failures, counts []float64, step time.Duration, r
 		}
 	}
 	windowSteps := max(1, int(opt.Backtrack/step))
+	smoothingTail := max(0, opt.Smoothing-step)
 	var episodes []onsetEpisode
 	for r, current := range short {
 		for i := current.first; i < current.end; i++ {
 			left := max(0, i+1-windowSteps)
-			first, peak, segments, abnormal := -1, i, 0, 0
+			first, peak, segments := -1, i, 0
+			var abnormal time.Duration
 			var failed, total float64
 			for _, run := range short[:r+1] {
 				lo, hi := max(left, run.first), min(i+1, run.end)
 				if run.direction != current.direction || lo >= hi {
 					continue
 				}
+				effective := min(time.Duration(hi-lo)*step, max(0, time.Duration(hi-run.first)*step-smoothingTail))
+				if effective == 0 {
+					continue
+				}
 				if first < 0 {
 					first = lo
 				}
 				segments++
-				abnormal += hi - lo
+				abnormal += effective
 				for j := lo; j < hi; j++ {
 					if float64(current.direction)*(values[j]-values[peak]) > 0 {
 						peak = j
@@ -419,7 +432,7 @@ func onsetIntermittent(values, failures, counts []float64, step time.Duration, r
 					}
 				}
 			}
-			if segments < onsetIntermittentRuns || time.Duration(abnormal)*step < opt.Sustain {
+			if segments < onsetIntermittentRuns || abnormal < opt.Sustain {
 				continue
 			}
 			if counts != nil {

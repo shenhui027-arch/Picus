@@ -21,6 +21,27 @@ type Prometheus struct {
 	points  atomic.Int64
 }
 
+// Samples is one series given directly: labels as name, value pairs (the metric name under
+// "__name__"), and its samples. For tests of other packages that need real PromQL answers.
+type Samples struct {
+	Labels []string
+	Times  []time.Time
+	Values []float64
+}
+
+// PrometheusOf serves the given series.
+func PrometheusOf(data ...Samples) *Prometheus {
+	st := newStore()
+	for _, d := range data {
+		sr := &series{labels: newLabels(d.Labels...), vals: d.Values}
+		for _, at := range d.Times {
+			sr.ts = append(sr.ts, at.UnixMilli())
+		}
+		st.add(sr)
+	}
+	return NewPrometheus(st)
+}
+
 // NewPrometheus serves st.
 func NewPrometheus(st *store) *Prometheus { return &Prometheus{st: st} }
 

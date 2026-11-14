@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"picus/internal/agent"
@@ -264,7 +265,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	// A model that read C1 off an earlier call means that call's object; the ID alone cannot tell.
 	// Naming the object the last result gives that ID is what makes the choice unambiguous.
-	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !strings.Contains(in.Object, object) {
+	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !namesObject(in.Object, object) {
 		bad("candidate %s 在最后一次 get_rca_candidates 结果里是 %s，与 object %q 不一致；请按最后一次结果选编号，或把 object 写成所选候选的对象", in.Candidate, object, in.Object)
 	}
 	if hasCandidates && in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
@@ -346,6 +347,24 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		return errors.New(strings.Join(problems, "；"))
 	}
 	return nil
+}
+
+// namesObject tells whether the report's object names the candidate's object: the whole of it, or
+// one of the parts it lists ("order-api → mysql-orders"), compared exactly and without regard to
+// case. A prefix is not a name: prod-node-1 does not name prod-node-17.
+func namesObject(object, name string) bool {
+	// An edge may be written with or without spaces, and with -> for the arrow.
+	normalize := func(s string) string {
+		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, "->", "→")), ""))
+	}
+	name = normalize(name)
+	if normalize(object) == name {
+		return true
+	}
+	parts := strings.FieldsFunc(strings.ReplaceAll(object, "->", "→"), func(r rune) bool {
+		return r == '→' || r == ',' || r == '，' || r == '、' || r == ';' || r == '；' || unicode.IsSpace(r)
+	})
+	return slices.ContainsFunc(parts, func(part string) bool { return normalize(part) == name })
 }
 
 // parseWindow reads one end of the time window: an empty string is "not known".

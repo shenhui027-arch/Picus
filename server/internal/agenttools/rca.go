@@ -817,6 +817,7 @@ type rcaSlowOutput struct {
 	Service        string   `json:"service"`
 	Operation      string   `json:"operation"`
 	Peer           string   `json:"peer"`
+	Gap            bool     `json:"gap,omitempty"`
 	SlowMedianMS   any      `json:"slow_median_ms"`
 	NormalMedianMS any      `json:"normal_median_ms"`
 	NormalKnown    bool     `json:"normal_known"`
@@ -852,6 +853,7 @@ func rcaErrorRows(rows []rca.ErrorStat) []rcaErrorOutput {
 	return out
 }
 
+// Client/server wait gaps must remain visible in the brief, since waiting between services is not either service's own work.
 func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	a, _, q, err := t.rcaRequest(raw)
 	if err != nil {
@@ -876,7 +878,7 @@ func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw 
 		if row.NormalKnown {
 			normal = number(float64(row.NormalMedian) / float64(time.Millisecond))
 		}
-		out.Slow = append(out.Slow, rcaSlowOutput{row.Service, row.Operation, row.Peer, number(float64(row.SlowMedian) / float64(time.Millisecond)), normal, row.NormalKnown, number(row.Share), rcaExampleIDs(row.TraceIDs)})
+		out.Slow = append(out.Slow, rcaSlowOutput{row.Service, row.Operation, row.Peer, row.Gap, number(float64(row.SlowMedian) / float64(time.Millisecond)), normal, row.NormalKnown, number(row.Share), rcaExampleIDs(row.TraceIDs)})
 	}
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
