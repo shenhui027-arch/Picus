@@ -48,6 +48,8 @@ function target(change: Change, admin: boolean): string | null {
     case 'workflow': return `/workflows/${change.parent_id}/runs/${change.id}`;
     // An open window is worked in; an ended one only has its recordings, listed on the terminal page.
     case 'terminal': return change.status === 'active' ? `/terminal/w/${change.id}` : '/terminal';
+    // Only in a machine's own feed, on its own page.
+    case 'edge': return null;
     case 'config': {
       // A deleted object has no page of its own left; its list does, but a removed device has nowhere to go.
       if (change.action === 'device.remove') return null;
@@ -59,6 +61,9 @@ function target(change: Change, admin: boolean): string | null {
     }
   }
 }
+
+/** An Edge going silent is worth a glance; its other events are routine. */
+const edgeTone: Record<string, Tone> = { 'edge.offline': 'warn' };
 
 const statusTone: Record<string, Tone> = { failed: 'bad', unknown: 'warn', interrupted: 'warn', running: 'info', queued: 'info', waiting: 'info', active: 'info' };
 
@@ -84,26 +89,30 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
   // A change that points at the page it is listed on has nowhere new to go.
   const to = link === here ? null : link;
   // An Edge acting for itself (enrolling) is named by the subject already; the sentence goes without it.
-  const actor = change.actor.startsWith('edge') ? '' : change.actor_name || change.actor || t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
+  const actor = change.kind === 'edge' || change.actor.startsWith('edge') ? '' : change.actor_name || change.actor || t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
   const what = change.kind === 'action'
     ? actionName(change.action)
     : change.kind === 'workflow'
       ? t(`changes.workflow.${change.action}`, { defaultValue: t('changes.workflow.other') })
       : change.kind === 'terminal'
         ? t('changes.terminal.window')
-        : t(`changes.config.${change.action.replaceAll('.', '_')}`, { defaultValue: change.action });
-  const tone = statusTone[change.status];
-  const status = tone && (change.kind === 'workflow'
+        : change.kind === 'edge'
+          ? t(`changes.edge.${change.action.slice('edge.'.length)}`, { defaultValue: change.action })
+          : t(`changes.config.${change.action.replaceAll('.', '_')}`, { defaultValue: change.action });
+  const tone = change.kind === 'edge' ? edgeTone[change.action] : statusTone[change.status];
+  const status = tone && change.kind !== 'edge' && (change.kind === 'workflow'
     ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status })
     : change.kind === 'terminal'
       ? t(`changes.terminal.${change.status}`, { defaultValue: change.status })
       : t(`actions:status.${change.status}`, { defaultValue: change.status }));
   // Most audit entries name their object by id only.
+  const grants = (change.changed ?? []).map(grant => t(`changes.edge.grants.${grant}`, { defaultValue: grant })).join(t('todo.listSeparator'));
   const subject = change.subject || (change.kind === 'config' && change.id > 0 ? `#${change.id}` : '');
   const sentence = (
     <>
       {actor && <><span className="font-medium text-fg">{actor}</span> </>}<span className="text-muted">{what}</span>
       {subject && <> <span className="break-words font-mono text-xs text-fg">{subject}</span></>}
+      {grants && <> <span className="text-fg">{grants}</span></>}
     </>
   );
   return (

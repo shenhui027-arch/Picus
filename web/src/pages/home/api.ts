@@ -50,7 +50,7 @@ export interface HomeIncidents {
 }
 
 /** `terminal` (a terminal window on one machine) comes only from a host's own feed, not the home page's. */
-export type ChangeKind = 'action' | 'workflow' | 'config' | 'terminal';
+export type ChangeKind = 'action' | 'workflow' | 'config' | 'terminal' | 'edge';
 
 export interface Change {
   kind: ChangeKind;
@@ -63,6 +63,8 @@ export interface Change {
   actor_name: string;
   id: number;
   parent_id: number;
+  /** An Edge's grants that changed ("edge.scope" only): actions, terminal, containers. */
+  changed?: string[] | null;
 }
 
 export interface HomeChanges {

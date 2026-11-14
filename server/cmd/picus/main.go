@@ -105,7 +105,7 @@ func run(log *slog.Logger) error {
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
-	devicesModule := devices.New(pool, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
+	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	knowledgeModule.StartRepoSync(ctx, secretBox)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
@@ -270,8 +270,13 @@ func run(log *slog.Logger) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return serveCtx },
 	}
+	listener, err := net.Listen("tcp", cfg.Listen)
+	if err != nil {
+		return err
+	}
+	devicesModule.Listening()
 	failed := make(chan error, 1)
-	go func() { failed <- server.ListenAndServe() }()
+	go func() { failed <- server.Serve(listener) }()
 	log.Info("picus listening", "addr", cfg.Listen, "version", version, "site", cfg.SiteName)
 
 	select {

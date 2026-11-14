@@ -68,7 +68,6 @@
   "scope": {
     "upload": "上传",
     "download": "下载",
-    "terminal": "终端",
     "noTransfer": "不传文件",
     "maxFile": "单文件 ≤ {{size}}",
     "maxWindow": "每次 ≤ {{size}}",

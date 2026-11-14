@@ -39,6 +39,8 @@ export interface DeviceFacts {
     /** Which directions of file transfer the owner opened, and the limits (0 or missing = not reported). */
     upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number;
   } | null;
+  /** Whether the owner turned container collection on, the socket in use and the runtime answering there (empty when none); missing from an Edge too old to report it. */
+  containers?: { enabled: boolean; socket?: string; runtime?: string } | null;
 }
 
 export interface DeviceScope {
