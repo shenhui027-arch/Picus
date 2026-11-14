@@ -234,6 +234,7 @@ type docHit struct {
 	updatedAt  time.Time
 	score      float32 // the best rank among the document's matching chunks
 	keywords   int     // distinct keywords found anywhere in the document
+	mask       int     // which keywords, as bits (keyword k is bit k-1)
 }
 
 // matchDocuments is the first phase of a one-keyword search: every document with a chunk
@@ -250,32 +251,63 @@ func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, e
 	if err != nil {
 		return nil, fmt.Errorf("search chunks: %w", err)
 	}
-	return collectHits(rows)
+	hits, err := collectHits(rows)
+	for i := range hits {
+		hits[i].mask = 1
+	}
+	return hits, err
 }
 
-// matchKeywords is the first phase of a search with several keywords. A document holds a keyword
-// when any of its chunks matches it (chunks carry the title, so the title counts), wherever the
-// other keywords are. It is scored by its best chunk's rank on the OR query, which adds up the
-// keywords a chunk holds, so a document with the keywords together ranks above one with them apart.
-// One pass over the chunks matching any keyword marks which keywords each holds, as bits.
-func (s *store) matchKeywords(ctx context.Context, phrases []string, anyQuery string) ([]docHit, error) {
+// matchKeywords is the first phase of a search with several keywords, or with a fuzzy one. A
+// document holds a keyword when any of its chunks holds it (chunks carry the title, so the title
+// counts), wherever the other keywords are; a chunk holds a keyword when enough of its atoms
+// match (see keywordMatch). It is scored by its best chunk's rank on the OR query, which adds up
+// the keywords a chunk holds, so a document with the keywords together ranks above one with them
+// apart. One pass over the chunks matching any atom marks which keywords each holds, as bits;
+// documents holding none, whose chunks hold too few atoms of a fuzzy keyword, are left out.
+func (s *store) matchKeywords(ctx context.Context, m keywordMatch) ([]docHit, error) {
 	rows, err := s.pool.Query(ctx, `
+		SELECT * FROM (
 		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)),
-		       bit_or((SELECT sum(1 << (p.n - 1)::int)::int
-		                 FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))
+		       coalesce(bit_or((SELECT sum(1 << (h.k - 1))::int
+		                          FROM (SELECT a.k, count(*) AS n FROM unnest(q.atoms, q.atom_keyword) AS a(t, k)
+		                                 WHERE c.tsv @@ a.t GROUP BY a.k) h
+		                         WHERE h.n >= q.need[h.k])), 0) AS mask
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
-		 CROSS JOIN (SELECT $1::text[]::tsquery[] AS phrases, $2::tsquery AS any_q) q
+		 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q) q
 		 WHERE c.tsv @@ q.any_q
-		 GROUP BY c.document_id, d.doc_type, d.updated_at`, phrases, anyQuery)
+		 GROUP BY c.document_id, d.doc_type, d.updated_at) hit
+		 WHERE mask <> 0`, m.atoms, m.atomKeyword, m.need, m.any)
 	if err != nil {
 		return nil, fmt.Errorf("search keywords: %w", err)
 	}
 	hits, err := collectHits(rows)
 	for i := range hits {
+		hits[i].mask = hits[i].keywords
 		hits[i].keywords = bits.OnesCount(uint(hits[i].keywords))
 	}
 	return hits, err
+}
+
+// unmatched reports, for each tsquery, whether no chunk matches it.
+func (s *store) unmatched(ctx context.Context, queries []string) ([]bool, error) {
+	out := make([]bool, len(queries))
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
+		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.tsv @@ p.q)`, queries)
+	if err != nil {
+		return nil, fmt.Errorf("probe keywords: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("scan probe: %w", err)
+		}
+		out[n-1] = true
+	}
+	return out, rows.Err()
 }
 
 func collectHits(rows pgx.Rows) ([]docHit, error) {

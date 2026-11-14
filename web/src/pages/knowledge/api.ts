@@ -55,7 +55,7 @@ export interface SearchResponse {
   items: SearchHit[];
   total: number;
   facets: Record<DocType, number>;
-  match: 'all' | 'any';
+  match: 'all' | 'any' | 'fuzzy';
   /** Keywords beyond the limit that took no part in the search. */
   ignored_keywords: number;
   terms: string[];

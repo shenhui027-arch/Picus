@@ -116,8 +116,8 @@ export function DocsPage() {
         </div>
       </div>
 
-      {first?.match === 'any' && hasQuery && (
-        <p role="status" className="text-[13px] text-warn">{t('docs.matchAny')}</p>
+      {first && first.match !== 'all' && hasQuery && (
+        <p role="status" className="text-[13px] text-warn">{t(first.match === 'any' ? 'docs.matchAny' : 'docs.matchFuzzy')}</p>
       )}
       {first && first.ignored_keywords > 0 && hasQuery && (
         <p role="status" className="text-[13px] text-warn">{t('docs.ignoredKeywords', { limit: 8, ignored: first.ignored_keywords })}</p>

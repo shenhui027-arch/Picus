@@ -15,6 +15,7 @@
       "unavailable": "No embedding model is configured, so only keyword search is used"
     },
     "matchAny": "No document contains all the keywords. Showing documents that match some of them.",
+    "matchFuzzy": "No exact match for the longer Chinese phrase. Showing documents that contain most of its words.",
     "ignoredKeywords": "Too many keywords. Only the first {{limit}} were used; {{ignored}} more were ignored.",
     "empty": {
       "none": "No documents yet",

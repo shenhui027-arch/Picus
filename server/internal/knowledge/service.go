@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"math/bits"
 	"path"
 	"sort"
 	"strings"
@@ -199,13 +200,16 @@ type SearchResult struct {
 // first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
 func (m *Module) search(ctx context.Context, q searchQuery, docType string, limit, offset int) (SearchResult, error) {
-	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
+	km, err := m.keywordMatch(ctx, q)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: km.terms, IgnoredKeywords: q.ignored}
 	var hits []docHit
-	var err error
-	if len(q.phrases) == 1 {
+	if len(q.phrases) == 1 && !km.fuzzy {
 		hits, err = m.store.matchDocuments(ctx, q.all)
 	} else {
-		hits, err = m.store.matchKeywords(ctx, q.phrases, q.any)
+		hits, err = m.store.matchKeywords(ctx, km)
 	}
 	if err != nil {
 		return SearchResult{}, err
@@ -218,7 +222,10 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 	}
 	if len(complete) > 0 {
 		hits = complete
-	} else if len(hits) > 0 {
+		if km.fuzzy {
+			result.Match = "fuzzy"
+		}
+	} else if hits = partialHits(hits); len(hits) > 0 {
 		result.Match = "any"
 	}
 
@@ -254,9 +261,9 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 	// With one keyword every matching chunk covers the same number of keywords; skip counting them.
 	var coverage []string
 	if len(q.phrases) >= 2 {
-		coverage = q.phrases
+		coverage = km.phrases
 	}
-	chunks, err := m.store.bestChunks(ctx, q.all, q.any, coverage, ids)
+	chunks, err := m.store.bestChunks(ctx, km.all, km.any, coverage, ids)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -265,19 +272,61 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 		if !ok { // deleted between the two queries
 			continue
 		}
-		text, highlights := snippet(c.content, q.terms)
+		text, highlights := snippet(c.content, km.terms)
 		result.Items = append(result.Items, SearchHit{
 			Document:          m.present(c.document),
 			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section},
 			Snippet:           text,
 			Highlights:        highlights,
-			TitleHighlights:   highlight(c.document.Title, q.terms),
-			HeadingHighlights: highlight(c.heading, q.terms),
+			TitleHighlights:   highlight(c.document.Title, km.terms),
+			HeadingHighlights: highlight(c.heading, km.terms),
 			MoreHits:          c.moreHits,
 			Score:             h.score,
 		})
 	}
 	return result, nil
+}
+
+// keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run
+// and no chunk holds it as a phrase, by its pairs (match "fuzzy").
+func (m *Module) keywordMatch(ctx context.Context, q searchQuery) (keywordMatch, error) {
+	fuzzy := make([]bool, len(q.phrases))
+	var probe []string
+	var at []int
+	for i, f := range q.fuzzy {
+		if len(f.atoms) > 0 {
+			probe, at = append(probe, q.phrases[i]), append(at, i)
+		}
+	}
+	if len(probe) > 0 {
+		unmatched, err := m.store.unmatched(ctx, probe)
+		if err != nil {
+			return keywordMatch{}, err
+		}
+		for j, i := range at {
+			fuzzy[i] = unmatched[j]
+		}
+	}
+	return q.match(fuzzy), nil
+}
+
+// partialHits is the floor under the fallback to documents holding only some keywords: a document
+// stays when it holds at least half of the keywords that some document holds. A keyword in no
+// document (an alert's host address, say) cannot tell documents apart, so it does not count.
+// Without the floor a long query that nothing answers returns every document holding any one word.
+func partialHits(hits []docHit) []docHit {
+	all := 0
+	for _, h := range hits {
+		all |= h.mask
+	}
+	found := bits.OnesCount(uint(all))
+	var kept []docHit
+	for _, h := range hits {
+		if h.keywords*2 >= found {
+			kept = append(kept, h)
+		}
+	}
+	return kept
 }
 
 func typeCounts() map[string]int {
