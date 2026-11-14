@@ -10,15 +10,15 @@ import (
 // (status "partial"); only the transfer limit and the timeout fail the sync, since nothing
 // can be read from a pack that did not arrive.
 const (
-	repoTransferMax  = 256 << 20        // bytes received from the Git server in one sync
-	repoFileMax      = 512 << 10        // a larger file is skipped
-	repoLineMaxRunes = 2000             // a file with a longer line is skipped: minified or generated
-	repoFilesMax     = 5000             // files indexed per repository
-	repoChunksMax    = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
-	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
-	repoCheckTimeout = 15 * time.Second // the connectivity check
-	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
-	repoParseTimeout = 10 * time.Second // a parse worker cutting one repository file by syntax
+	repoTransferMax   = 256 << 20        // bytes received from the Git server in one sync
+	repoFileMax       = 512 << 10        // a larger file is skipped
+	repoLineMaxRunes  = 2000             // a file with a longer line is skipped: minified or generated
+	repoFilesMax      = 5000             // files indexed per repository
+	repoChunksMax     = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	repoSyncTimeout   = 10 * time.Minute // one sync, transfer and indexing together
+	repoCheckTimeout  = 15 * time.Second // the connectivity check
+	repoChunkLines    = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
+	repoParseTimeout  = 10 * time.Second // a parse worker cutting one repository file by syntax
 	maxRepos          = 50
 	maxRepoRules      = 100 // entries in each of the three rule lists
 	maxRepoRuleRunes  = 200

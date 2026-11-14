@@ -483,7 +483,8 @@ func TestPermissionsAuditAndDocumentRoutes(t *testing.T) {
 	doc := imported.Items[0].Document
 	id := "/api/v1/knowledge/documents/" + itoa(doc.ID)
 
-	// Detail: body without front matter, one section per chunk.
+	// Detail: body without front matter, one section per chunk. The top heading has only sub-headings
+	// under it, so it is in their paths rather than a chunk of its own: the third chunk is section 3.
 	recorder = env.do("viewer", http.MethodGet, id, nil, "")
 	var detail struct {
 		Document
@@ -491,7 +492,7 @@ func TestPermissionsAuditAndDocumentRoutes(t *testing.T) {
 		Sections []Section `json:"sections"`
 	}
 	decode(t, recorder, &detail)
-	if detail.Title != doc.Title || !strings.HasPrefix(detail.Body, "# MySQL 连接数打满") || len(detail.Sections) != doc.Chunks || detail.Sections[2].Section != 2 {
+	if detail.Title != doc.Title || !strings.HasPrefix(detail.Body, "# MySQL 连接数打满") || len(detail.Sections) != doc.Chunks || detail.Sections[2].Section != 3 {
 		t.Errorf("detail: %+v", detail)
 	}
 	// The original file comes back byte for byte.
@@ -635,8 +636,9 @@ func TestBestChunkAndOtherHitsIgnoreTheTitle(t *testing.T) {
 		t.Fatalf("%+v", response)
 	}
 	hit := response.Items[0]
-	// The other hit is the top heading, which holds MySQL.
-	if hit.Chunk.Heading != "连接" || !containsFold(cut(hit.Snippet, hit.Highlights), "max_connections") || hit.MoreHits != 1 {
+	// The top heading (the title, with only sub-headings under it) is no chunk of its own, so no
+	// other chunk holds a keyword.
+	if hit.Chunk.Heading != "连接" || !containsFold(cut(hit.Snippet, hit.Highlights), "max_connections") || hit.MoreHits != 0 {
 		t.Errorf("best chunk: %+v", hit)
 	}
 	// A word only in the title matches every chunk, but none of them counts as another hit.

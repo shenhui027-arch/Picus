@@ -364,6 +364,10 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 }
 
 func (s *store) replaceRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, title string, split repoSplit) error {
+	// A rejected split must not erase the existing searchable chunks.
+	if split.longLine {
+		return fmt.Errorf("repository document %d has a line exceeding %d runes", docID, repoLineMaxRunes)
+	}
 	chunks := finishChunks(title, split.chunks)
 	rows, err := tx.Query(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1 RETURNING embed_key`, docID)
 	if err != nil {
@@ -382,7 +386,10 @@ func (s *store) replaceRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, t
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
 		headings[i], contents[i] = c.heading, c.content
-		headingPath := firstNonEmpty(c.headingPath, c.heading)
+		headingPath := c.heading
+		if keywordHeadingPath {
+			headingPath = firstNonEmpty(c.headingPath, c.heading)
+		}
 		vectors[i] = chunkVector(title, headingPath, c.content, continuation(chunks, i))
 		paths[i] = c.headingPath
 		keys[i] = embedKey(title, paths[i], c.content)

@@ -31,13 +31,27 @@ type block struct {
 	code               []string
 }
 
-// ASCII punctuation needs the missing half-token without changing model request sizing.
+// Keep the same word estimates as model request sizing, but count ASCII punctuation whole.
 func chunkTokens(s string) int {
-	n := float64(estimateTokens(s))
+	n, wordLength := 0.0, 0
 	for _, r := range s {
-		if r < 0x80 && unicode.IsPunct(r) {
+		if !isCJK(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			wordLength++
+			continue
+		}
+		if wordLength > 0 {
+			n += max(1.3, float64(wordLength)/4)
+			wordLength = 0
+		}
+		switch {
+		case isCJK(r), r < 0x80 && unicode.IsPunct(r):
+			n++
+		case !unicode.IsSpace(r):
 			n += 0.5
 		}
+	}
+	if wordLength > 0 {
+		n += max(1.3, float64(wordLength)/4)
 	}
 	return int(n + 0.5)
 }
@@ -176,7 +190,7 @@ func blockContent(b block) string {
 		if s == "" {
 			return b.header
 		}
-		return b.header + "\n" + s
+		return b.header + blockSep + s
 	}
 	return s
 }
@@ -203,8 +217,8 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 		return []packedPiece{newPacked(whole, blockSep, "", start, b.endLine, 0)}, 0
 	}
 	if b.header != "" {
-		firstPrefix += b.header + "\n"
-		repeatPrefix = b.header + "\n"
+		firstPrefix += b.header + blockSep
+		repeatPrefix = b.header + blockSep
 	}
 
 	var out []packedPiece

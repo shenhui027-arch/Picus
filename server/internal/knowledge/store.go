@@ -133,7 +133,11 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
 		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
-		vectors[i] = chunkVector(title, firstNonEmpty(c.headingPath, c.heading), c.content, continuation(chunks, i))
+		heading := c.heading
+		if keywordHeadingPath {
+			heading = firstNonEmpty(c.headingPath, c.heading)
+		}
+		vectors[i] = chunkVector(title, heading, c.content, continuation(chunks, i))
 		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `

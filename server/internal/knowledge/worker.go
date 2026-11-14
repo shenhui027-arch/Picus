@@ -73,15 +73,11 @@ type parsedChunk struct {
 
 // parsedRepo is a repoSplit on the wire.
 type parsedRepo struct {
-	Chunks    []parsedRepoChunk  `json:"chunks"`
+	Chunks    []parsedChunk      `json:"chunks"`
 	ChunkedBy string             `json:"chunked_by"`
 	Symbols   []parsedRepoSymbol `json:"symbols"`
 	Refs      []parsedRepoRef    `json:"refs"`
 	LongLine  bool               `json:"long_line"`
-}
-
-type parsedRepoChunk struct {
-	parsedChunk
 }
 
 type parsedRepoSymbol struct {
@@ -101,9 +97,7 @@ type parsedRepoRef struct {
 func toParsedRepo(split repoSplit) parsedRepo {
 	r := parsedRepo{ChunkedBy: split.chunkedBy, LongLine: split.longLine}
 	for _, c := range split.chunks {
-		r.Chunks = append(r.Chunks, parsedRepoChunk{
-			parsedChunk: parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue, StartLine: c.startLine, EndLine: c.endLine},
-		})
+		r.Chunks = append(r.Chunks, parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue, StartLine: c.startLine, EndLine: c.endLine})
 	}
 	for _, s := range split.symbols {
 		r.Symbols = append(r.Symbols, parsedRepoSymbol{Name: s.name, Kind: s.kind, Parent: s.parent, Container: s.container, StartLine: s.startLine, EndLine: s.endLine})

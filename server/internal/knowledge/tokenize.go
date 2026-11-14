@@ -245,6 +245,9 @@ func (v tsvector) String() string {
 	return b.String()
 }
 
+// Isolate heading weighting from chunking during offline evaluation.
+var keywordHeadingPath = true
+
 // chunkVector builds the tsvector literal of one chunk: the document title (weight A), the
 // full heading path (weight B) and the body (weight D), with gaps so a phrase cannot span two parts.
 // next is the start of the following chunk when the text runs on into it (see continuation). It is

@@ -355,8 +355,9 @@ func TestPathologicalFileDoesNotHoldTheSync(t *testing.T) {
 	}
 }
 
-// After an upgrade of how files are cut, a sync cuts again only the files still cut the old way, so
-// a sync cut short by its time limit or a restart keeps its progress.
+// After an upgrade of how files are cut (one chunker version for documents and code), repository
+// files are cut again from the text stored with them, as imported documents are: no sync and no Git
+// server needed, and only the files still cut the old way.
 func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -377,21 +378,24 @@ func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
 	}
 	a, b := firstChunk("a.go"), firstChunk("b.go")
 
-	// The version went up, and a sync cut short had cut a.go again but not b.go.
-	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET chunker_version = 0`); err != nil {
+	// The version went up and the rechunk pass had done a.go but not b.go; the Git server is gone.
+	web.Close()
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
-		t.Fatal(err)
+	for {
+		more, err := env.module.rechunkDocument(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !more {
+			break
+		}
 	}
-	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
-		t.Fatalf("sync: %d", rec.Code)
-	}
-	env.waitSynced()
-	var version int
-	_ = env.pool.QueryRow(ctx, `SELECT chunker_version FROM knowledge_repos`).Scan(&version)
-	if firstChunk("a.go") != a || firstChunk("b.go") == b || version != repoChunkerVersion {
-		t.Fatalf("a.go cut again: %v, b.go cut again: %v, source version %d", firstChunk("a.go") != a, firstChunk("b.go") != b, version)
+	var outdated int
+	_ = env.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents WHERE chunker_version <> $1`, chunkerVersion).Scan(&outdated)
+	if firstChunk("a.go") != a || firstChunk("b.go") == b || outdated != 0 {
+		t.Fatalf("a.go cut again: %v, b.go cut again: %v, %d documents outdated", firstChunk("a.go") != a, firstChunk("b.go") != b, outdated)
 	}
 }
 

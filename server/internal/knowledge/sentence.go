@@ -53,10 +53,6 @@ func sentencesProtected(paragraph string, code []string) []string {
 	return units
 }
 
-func splitSentence(sentence string, budget int) ([]string, int) {
-	return splitSentenceProtected(sentence, budget, nil)
-}
-
 func splitSentenceProtected(sentence string, budget int, code []string) (parts []string, forced int) {
 	if sentence == "" {
 		return nil, 0
@@ -87,8 +83,16 @@ func splitSentenceProtected(sentence string, budget int, code []string) (parts [
 			}
 		}
 		if cut == 0 {
-			// An indivisible unit may exceed the cap; only this final fallback cuts inside it.
 			cut = limit
+			// Moving a protected span to the next piece avoids cutting one that fits by itself.
+			if protected[cut-1] && protected[cut] {
+				for cut > start && protected[cut-1] {
+					cut--
+				}
+				if cut == start {
+					cut = limit // A protected span itself over the cap still needs the final fallback.
+				}
+			}
 			forced++
 		}
 		parts = append(parts, string(runes[start:cut]))

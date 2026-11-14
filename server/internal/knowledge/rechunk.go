@@ -128,6 +128,10 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("lock document for rechunk: %w", err)
 	}
 	switch {
+	case repoID != nil && split.longLine:
+		// A line over the limit makes a sync skip the file; cutting it again here would fail the
+		// same way every time and hold up every document after it. Its chunks stay as they are.
+		m.log.Warn("repository file keeps its old chunks: a line is too long to cut", "id", id, "path", repoPath)
 	case repoID != nil:
 		if err := m.store.replaceRepoChunks(ctx, tx, id, title, split); err != nil {
 			return true, err

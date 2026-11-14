@@ -91,7 +91,7 @@ func TestWorkerRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := parsedFile{Title: "重启手册", Body: "# 一级\n\n## 步骤\n\n先重启。\n", Type: "runbook", Owner: "平台组", Updated: "2026-10-20",
-		Chunks: []parsedChunk{{Heading: "一级", Level: 1, Section: 0}, {Heading: "步骤", Level: 2, Section: 1, Content: "先重启。"}}}
+		Chunks: []parsedChunk{{Heading: "一级", Level: 1, Section: 0, StartLine: 1, EndLine: 1}, {Heading: "步骤", Level: 2, Section: 1, Content: "先重启。", StartLine: 3, EndLine: 5}}}
 	if fmt.Sprintf("%+v", file) != fmt.Sprintf("%+v", want) {
 		t.Fatalf("got  %+v\nwant %+v", file, want)
 	}

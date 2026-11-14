@@ -65,25 +65,26 @@ func markdownChunks(body, title string) ([]chunk, string) {
 		nodes   []ast.Node
 	}
 	sections := []section{{heading: chunk{section: -1, startLine: 1}}}
+	nextLine := 1
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
 		current := &sections[len(sections)-1]
 		if h, ok := n.(*ast.Heading); ok {
-			startLine := 1
-			if current.heading.section >= 0 {
-				startLine = current.heading.startLine + 1
-			}
+			startLine := nextLine
 			if h.Lines().Len() > 0 {
 				startLine = lines.line(h.Lines().At(0).Start)
 			} else {
-				// An empty heading ("#" alone) has no text to place it by: it is the next line of only #.
+				// Skip preceding block contents: a code line containing only # is not this heading.
 				for startLine < len(sourceLines) && (strings.TrimSpace(sourceLines[startLine-1]) == "" || strings.Trim(strings.TrimSpace(sourceLines[startLine-1]), "#") != "") {
 					startLine++
 				}
 			}
 			sections = append(sections, section{heading: chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}})
+			nextLine = startLine + 1
 			continue
 		}
 		current.nodes = append(current.nodes, n)
+		_, endLine := blockLines(n, src, lines)
+		nextLine = max(nextLine, endLine+1)
 	}
 	title = truncateRunes(firstNonEmpty(title, firstH1), maxTitleRunes)
 	headings := make([]chunk, len(sections))
@@ -147,7 +148,9 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 				}
 			}
 		case *east.Table:
-			b.kind, b.sep = packTable, "\n"
+			// Rows apart by a blank line, as every block was before: a single line break lets the
+			// keyword index read the end of one row and the start of the next as one CJK word.
+			b.kind, b.sep = packTable, blockSep
 			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
 				text := strings.TrimSpace(blockText(row, src))
 				if _, header := row.(*east.TableHeader); header {

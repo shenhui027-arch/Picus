@@ -112,6 +112,8 @@ func TestChunkIntegrity(t *testing.T) {
 			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
 		}
 		title := firstNonEmpty(parsed.Title, filepath.Base(file))
+		// As an import stores them: heading paths set, empty parent headings dropped.
+		chunks = finishChunks(title, chunks)
 		measureChunks(g, title, chunks, tokenizer)
 		normalized := make([]string, len(chunks))
 		for i, c := range chunks {
@@ -340,7 +342,11 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 				g.ShortWhole++
 			}
 		}
-		input := embedInput(title, paths[i], c.content)
+		path := paths[i]
+		if c.headingPath != "" {
+			path = c.headingPath // set by finishChunks, with the parents it dropped
+		}
+		input := embedInput(title, path, c.content)
 		tokens := estimateTokens(input)
 		g.Tokens = append(g.Tokens, tokens)
 		if tokenizer != "" {

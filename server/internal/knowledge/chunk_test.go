@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -33,7 +34,7 @@ connections，数据库
 - 第一步
 - 第二步
 `
-	chunks, firstH1 := markdownChunks(body)
+	chunks, firstH1 := markdownChunks(body, "")
 	if firstH1 != "MySQL 连接数打满" {
 		t.Fatalf("first h1 %q", firstH1)
 	}
@@ -67,32 +68,128 @@ connections，数据库
 	}
 }
 
-func TestLongSectionIsSplitAtBlocks(t *testing.T) {
-	paragraph := strings.Repeat("磁盘空间不足时先清理日志。", 40) // 520 runes
-	body := "# 标题\n\n" + paragraph + "\n\n" + paragraph + "\n\n" + paragraph + "\n\n" + paragraph + "\n"
-	chunks, _ := markdownChunks(body)
-	if len(chunks) != 2 {
-		t.Fatalf("got %d chunks", len(chunks))
-	}
-	for _, c := range chunks {
-		if c.heading != "标题" || c.section != 0 {
-			t.Errorf("split pieces keep the heading: %q %d", c.heading, c.section)
+// The packer (切片-第一步实现框架.md): whole units first, cut only what does not fit, and then only
+// at the units' own seams; every chunk with its title and heading path within the cap.
+func TestPackerKeepsUnitsWhole(t *testing.T) {
+	const title = "运维手册"
+	cut := func(t *testing.T, body string) []chunk {
+		t.Helper()
+		chunks, _ := markdownChunks(body, title)
+		chunks = finishChunks(title, chunks)
+		for _, c := range chunks {
+			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkHardTokens {
+				t.Errorf("a chunk of %d tokens: %.40q", n, c.content)
+			}
 		}
-		if n := utf8.RuneCountInString(c.content); n > maxChunkRunes {
-			t.Errorf("piece of %d runes", n)
+		return chunks
+	}
+	holding := func(chunks []chunk, part string) int {
+		n := 0
+		for _, c := range chunks {
+			if strings.Contains(c.content, part) {
+				n++
+			}
 		}
+		return n
 	}
-	// One block longer than the limit is cut on its own.
-	huge, _ := markdownChunks("# 大段\n\n" + strings.Repeat("字", 4000))
-	if len(huge) != 3 {
-		t.Fatalf("huge block: %d chunks", len(huge))
-	}
+
+	t.Run("a section that fits is one chunk", func(t *testing.T) {
+		chunks := cut(t, "# 扩容\n\n先确认容量。\n\n- 检查节点\n- 检查磁盘\n\n```bash\nkubectl get nodes\n```\n")
+		if len(chunks) != 1 {
+			t.Fatalf("%d chunks", len(chunks))
+		}
+	})
+	t.Run("a long table repeats its header", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("# 参数\n\n| 参数名 | 建议值 |\n|---|---|\n")
+		for i := range 120 {
+			fmt.Fprintf(&b, "| innodb_param_%d | 每个实例按内存的百分之%d设置 |\n", i, i)
+		}
+		chunks := cut(t, b.String())
+		if len(chunks) < 2 {
+			t.Fatalf("%d chunks", len(chunks))
+		}
+		for _, c := range chunks {
+			if !strings.HasPrefix(c.content, "参数名 | 建议值") {
+				t.Errorf("a piece without the header: %.40q", c.content)
+			}
+		}
+	})
+	t.Run("a lead-in stays with its list, and a long list is cut between items", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("# 步骤\n\n按下面的顺序处理：\n\n")
+		for i := range 80 {
+			fmt.Fprintf(&b, "- 第%d步：登录节点 node-%d 检查 kubelet 日志并确认网络正常\n", i, i)
+		}
+		chunks := cut(t, b.String())
+		if len(chunks) < 2 {
+			t.Fatalf("%d chunks", len(chunks))
+		}
+		if !strings.Contains(chunks[0].content, "按下面的顺序处理：") || !strings.Contains(chunks[0].content, "第0步") {
+			t.Errorf("the lead-in was parted from its list: %.80q", chunks[0].content)
+		}
+		for i := range 80 {
+			if n := holding(chunks, fmt.Sprintf("第%d步：登录节点 node-%d 检查 kubelet 日志并确认网络正常", i, i)); n != 1 {
+				t.Errorf("item %d is whole in %d chunks", i, n)
+			}
+		}
+	})
+	t.Run("a long paragraph is cut at sentence ends", func(t *testing.T) {
+		chunks := cut(t, "# 说明\n\n"+strings.Repeat("磁盘空间不足时先清理日志目录，再检查大文件。", 80)+"\n")
+		if len(chunks) < 2 {
+			t.Fatalf("%d chunks", len(chunks))
+		}
+		for _, c := range chunks {
+			if !strings.HasSuffix(strings.TrimSpace(c.content), "。") {
+				t.Errorf("a piece ends mid-sentence: …%q", string([]rune(c.content)[max(0, utf8.RuneCountInString(c.content)-10):]))
+			}
+		}
+	})
+	t.Run("a long code block is cut at blank lines", func(t *testing.T) {
+		var b strings.Builder
+		b.WriteString("# 脚本\n\n```bash\n")
+		for i := range 40 {
+			fmt.Fprintf(&b, "echo step %d\nsystemctl restart service-%d\ncurl -s http://127.0.0.1:%d/health\n\n", i, i, 8000+i)
+		}
+		b.WriteString("```\n")
+		chunks := cut(t, b.String())
+		if len(chunks) < 2 {
+			t.Fatalf("%d chunks", len(chunks))
+		}
+		for i := range 40 {
+			if n := holding(chunks, fmt.Sprintf("echo step %d\nsystemctl restart service-%d\ncurl -s http://127.0.0.1:%d/health", i, i, 8000+i)); n != 1 {
+				t.Errorf("group %d is whole in %d chunks", i, n)
+			}
+		}
+	})
+	t.Run("a heading with only sub-headings under it is in their path, not a chunk", func(t *testing.T) {
+		chunks := cut(t, "# 运维手册\n\n## 数据库\n\n### 连接数\n\n连接数打满时先查来源。\n")
+		if len(chunks) != 1 || chunks[0].heading != "连接数" || !strings.Contains(chunks[0].headingPath, "数据库") {
+			t.Fatalf("%+v", chunks)
+		}
+		// A heading alone at the end is kept: it is all there is to find under it.
+		if chunks := cut(t, "# 甲\n\n正文。\n\n# 乙\n"); len(chunks) != 2 || chunks[1].heading != "乙" {
+			t.Fatalf("%+v", chunks)
+		}
+	})
 }
 
-func TestHeadingOnlySectionsAndEmptyPreamble(t *testing.T) {
-	chunks, _ := markdownChunks("\n\n# 一\n# 二\n正文\n")
-	if len(chunks) != 2 || chunks[0].heading != "一" || chunks[0].content != "" || chunks[1].content != "正文" {
-		t.Fatalf("%+v", chunks)
+// Sentences end at sentence punctuation, never inside an address, a version, a path, a URL, a
+// decimal or an abbreviation.
+func TestSentencesKeepProtectedSpans(t *testing.T) {
+	text := "服务 10.0.3.7 的版本是 v1.2.3，日志在 /var/log/app.log。详见 https://example.com/a.b?x=1.5 的说明。比例 3.14 不变，e.g. this one stays. Next sentence."
+	got := sentences(text)
+	if strings.Join(got, "") != text {
+		t.Fatalf("text changed: %q", got)
+	}
+	want := []string{"服务 10.0.3.7 的版本是 v1.2.3，日志在 /var/log/app.log。", "详见 https://example.com/a.b?x=1.5 的说明。", "比例 3.14 不变，e.g. this one stays. ", "Next sentence."}
+	if len(got) != len(want) {
+		t.Fatalf("%d sentences: %q", len(got), got)
+	}
+	for i := range want {
+		if strings.TrimSpace(got[i]) != strings.TrimSpace(want[i]) {
+			t.Errorf("sentence %d: %q, want %q", i, got[i], want[i])
+		}
 	}
 }
 
