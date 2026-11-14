@@ -6,11 +6,77 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"picus/internal/rcaeval"
 )
+
+// A probe the store refuses (a 4xx: it does not support subqueries or timestamp()) is no outage:
+// that family falls back to the default interval and is still read. A probe the store fails to
+// answer (unavailable, timed out) is an outage of that family, reported as missing; when every
+// family's probe fails, the store is down and the route says so.
+func TestRCAAnomaliesProbeFailures(t *testing.T) {
+	cases := []struct {
+		name     string
+		status   int
+		body     string
+		onlySpan bool // only the span family's probe fails; the others find nothing
+		want     string
+	}{
+		{"400 bad_data", 400, `{"status":"error","errorType":"bad_data","error":"subqueries are not supported"}`, false, "fallback"},
+		{"422 execution", 422, `{"status":"error","errorType":"execution","error":"timestamp() is not supported"}`, false, "fallback"},
+		{"403", 403, `forbidden`, false, "fallback"},
+		{"503 on one family", 503, `{"status":"error","errorType":"unavailable","error":"overloaded"}`, true, "missing"},
+		{"timeout on one family", 503, `{"status":"error","errorType":"timeout","error":"query timed out"}`, true, "missing"},
+		{"503 on every family", 503, `{"status":"error","errorType":"unavailable","error":"overloaded"}`, false, "error"},
+		{"timeout on every family", 503, `{"status":"error","errorType":"timeout","error":"query timed out"}`, false, "error"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var ranges atomic.Int32
+			prom := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_ = r.ParseForm()
+				query := r.Form.Get("query")
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/query_range" {
+					ranges.Add(1)
+					_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"matrix","result":[]}}`))
+					return
+				}
+				if strings.Contains(query, "timestamp(") && (!c.onlySpan || strings.Contains(query, "traces_spanmetrics")) {
+					w.WriteHeader(c.status)
+					_, _ = w.Write([]byte(c.body))
+					return
+				}
+				_, _ = w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[]}}`))
+			}))
+			defer prom.Close()
+
+			rec := call(newModule(prom.URL, closedServerURL(), closedServerURL()).rcaAnomalies, "/api/v1/telemetry/rca/anomalies?service=checkout-web&start=1790003300&end=1790003600")
+			body := rec.Body.String()
+			switch c.want {
+			case "fallback":
+				if rec.Code != http.StatusOK || !strings.Contains(body, "被后端拒绝，已回退默认") || ranges.Load() == 0 {
+					t.Errorf("status %d, ranges %d, want a fallback and the families read: %s", rec.Code, ranges.Load(), body)
+				}
+				if strings.Contains(body, "采样间隔探测失败") {
+					t.Errorf("a refusal is reported as an outage: %s", body)
+				}
+			case "missing":
+				missing, _ := decode(t, rec)["missing"].([]any)
+				if rec.Code != http.StatusOK || !strings.Contains(fmt.Sprint(missing), "Span 指标采样间隔探测失败") {
+					t.Errorf("status %d, want 200 with the span family missing: %s", rec.Code, body)
+				}
+			case "error":
+				if rec.Code == http.StatusOK {
+					t.Errorf("every probe failed, yet the route answered 200: %s", body)
+				}
+			}
+		})
+	}
+}
 
 // The scrape interval is estimated from the samples a source really has, not from how many fit in
 // the probe window. Too few samples (a system that just came up) fall back to the default and are

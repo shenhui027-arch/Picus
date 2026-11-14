@@ -250,7 +250,7 @@ func Rank(in Input) Result {
 		scoped = append(scoped, object)
 		if !item.measured && rankTraceOnly(item, object, in, traceKind) {
 			item.measured = true
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "自身延迟指标未知（请求量不足或缺失），仅凭同类调用链主证据列为候选"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "自身指标不足以判断（请求量不足或缺失），仅凭与告警同类的调用链主证据列为候选"})
 		}
 		if !item.measured && !rankMissing(object, "metrics") && (len(object.Errors) > 0 || len(object.Slows) > 0 || len(object.Templates) > 0) {
 			weak = append(weak, name)

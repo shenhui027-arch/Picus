@@ -353,7 +353,10 @@ func check(args json.RawMessage, steps []agent.Step) error {
 // one of the parts it lists ("order-api → mysql-orders"), compared exactly and without regard to
 // case. A prefix is not a name: prod-node-1 does not name prod-node-17.
 func namesObject(object, name string) bool {
-	normalize := func(s string) string { return strings.ToLower(strings.TrimSpace(s)) }
+	// An edge may be written with or without spaces, and with -> for the arrow.
+	normalize := func(s string) string {
+		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, "->", "→")), ""))
+	}
 	name = normalize(name)
 	if normalize(object) == name {
 		return true
