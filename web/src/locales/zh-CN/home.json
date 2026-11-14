@@ -116,7 +116,8 @@
     "sources": {
       "action": "执行的操作",
       "workflow": "工作流运行",
-      "config": "配置变更"
+      "config": "配置变更",
+      "terminal": "终端时间窗"
     },
     "sourcesFailed": "读取失败：{{sources}}",
     "workflow": {
@@ -180,6 +181,11 @@
       "topology_node_delete": "删除了拓扑节点",
       "topology_edge_create": "添加了拓扑连线",
       "topology_edge_delete": "删除了拓扑连线"
+    },
+    "terminal": {
+      "window": "开了远程终端",
+      "active": "进行中",
+      "ended": "已结束"
     }
   },
   "components": {

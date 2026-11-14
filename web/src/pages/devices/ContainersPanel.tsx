@@ -62,7 +62,7 @@ export function ContainersPanel({ deviceId, timezone }: { deviceId: number; time
   const all = data?.items ?? [];
   const items = expanded ? all : all.slice(0, previewRows);
   return (
-    <div className="flex flex-col gap-1.5 border-t border-panel-2 pt-3">
+    <div className="flex flex-col gap-1.5 border-t border-panel-2 pt-3 first:border-t-0 first:pt-0">
       <h3 className="flex min-h-6 items-center gap-1.5 text-[13px] font-semibold leading-5 text-muted">
         <span>{t('containers.title')}</span>
         {data?.state === 'collected' && <span className="font-normal tabular-nums text-dim">{data.total}</span>}

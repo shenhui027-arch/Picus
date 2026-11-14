@@ -160,7 +160,8 @@
       "topology_node": "拓撲節點",
       "kube_workload": "工作負載",
       "log_query": "日誌查詢",
-      "metric_query": "指標查詢"
+      "metric_query": "指標查詢",
+      "middleware": "中介軟體例項"
     }
   }
 }

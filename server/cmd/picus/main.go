@@ -17,6 +17,7 @@ import (
 	"picus/internal/agent"
 	"picus/internal/agenttools"
 	"picus/internal/alertrules"
+	"picus/internal/assets"
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -254,6 +255,7 @@ func run(log *slog.Logger) error {
 		terminalModule,
 		postmortemModule,
 		homeModule,
+		assets.New(topologyModule, incidentService, homeModule, log),
 		alertRulesModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in

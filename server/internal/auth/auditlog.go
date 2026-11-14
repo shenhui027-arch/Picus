@@ -23,6 +23,7 @@ type AuditEntry struct {
 type AuditFilter struct {
 	Actor, Action string
 	Actions       []string // Exact matches keep callers' allowlists separate from prefix searches.
+	TargetPrefix  string   // Keeps the entries whose target starts with it.
 	From, To      time.Time
 	Limit, Offset int
 	NoTotal       bool // Skip the count when callers only need the entries.
@@ -49,6 +50,9 @@ func (s *Service) AuditLog(ctx context.Context, f AuditFilter) ([]AuditEntry, in
 	}
 	if len(f.Actions) > 0 {
 		add(`action = ANY($%d)`, f.Actions)
+	}
+	if f.TargetPrefix != "" {
+		add(`target LIKE $%d`, likeEscaper.Replace(f.TargetPrefix)+"%")
 	}
 	if !f.From.IsZero() {
 		add(`at >= $%d`, f.From)

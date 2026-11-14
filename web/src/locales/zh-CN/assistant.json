@@ -160,7 +160,8 @@
       "topology_node": "拓扑节点",
       "kube_workload": "工作负载",
       "log_query": "日志查询",
-      "metric_query": "指标查询"
+      "metric_query": "指标查询",
+      "middleware": "中间件实例"
     }
   }
 }

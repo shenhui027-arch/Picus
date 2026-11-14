@@ -22,7 +22,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['workflow.', id => (id > 0 ? `/workflows/${id}` : '/workflows')],
   ['inspection.task.', id => (id > 0 ? `/inspections?task=${id}` : '/inspections')],
   ['alertrule.', () => '/alert-rules'],
-  ['device.', id => (id > 0 ? `/devices?id=${id}` : '/devices')],
+  ['device.', id => (id > 0 ? `/devices/hosts/${id}` : '/devices')],
   ['kube.cluster.', () => '/settings/kubernetes'],
   ['llm.', () => '/settings/models'],
   ['user.', () => '/settings/users'],
@@ -45,6 +45,8 @@ function target(change: Change, admin: boolean): string | null {
   switch (change.kind) {
     case 'action': return `/approvals?scope=all&id=${change.id}`;
     case 'workflow': return `/workflows/${change.parent_id}/runs/${change.id}`;
+    // An open window is worked in; an ended one only has its recordings, listed on the terminal page.
+    case 'terminal': return change.status === 'active' ? `/terminal/w/${change.id}` : '/terminal';
     case 'config': {
       // A deleted object has no page of its own left; its list does, but a removed device has nowhere to go.
       if (change.action === 'device.remove') return null;
@@ -57,7 +59,7 @@ function target(change: Change, admin: boolean): string | null {
   }
 }
 
-const statusTone: Record<string, Tone> = { failed: 'bad', unknown: 'warn', interrupted: 'warn', running: 'info', queued: 'info', waiting: 'info' };
+const statusTone: Record<string, Tone> = { failed: 'bad', unknown: 'warn', interrupted: 'warn', running: 'info', queued: 'info', waiting: 'info', active: 'info' };
 
 /** The clock for today, a relative day before that ("昨天", "3 天前"); the full moment on hover. */
 function When({ at, timezone }: { at: string; timezone: string | undefined }) {
@@ -74,19 +76,27 @@ function When({ at, timezone }: { at: string; timezone: string | undefined }) {
   );
 }
 
-function Row({ change, timezone, arrived, gone, onGone }: { change: Change; timezone: string | undefined; arrived: boolean; gone: boolean; onGone: () => void }) {
+function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change; here?: string; timezone: string | undefined; arrived: boolean; gone: boolean; onGone: () => void }) {
   const { t } = useTranslation(['home', 'actions', 'workflows']);
   const actionName = useActionName();
-  const to = target(change, useMe().data?.role === 'admin');
+  const link = target(change, useMe().data?.role === 'admin');
+  // A change that points at the page it is listed on has nowhere new to go.
+  const to = link === here ? null : link;
   // An Edge acting for itself (enrolling) is named by the subject already; the sentence goes without it.
   const actor = change.actor.startsWith('edge') ? '' : change.actor_name || change.actor || t(change.kind === 'workflow' && change.action === 'schedule' ? 'changes.schedule' : 'changes.system');
   const what = change.kind === 'action'
     ? actionName(change.action)
     : change.kind === 'workflow'
       ? t(`changes.workflow.${change.action}`, { defaultValue: t('changes.workflow.other') })
-      : t(`changes.config.${change.action.replaceAll('.', '_')}`, { defaultValue: change.action });
+      : change.kind === 'terminal'
+        ? t('changes.terminal.window')
+        : t(`changes.config.${change.action.replaceAll('.', '_')}`, { defaultValue: change.action });
   const tone = statusTone[change.status];
-  const status = tone && (change.kind === 'workflow' ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status }) : t(`actions:status.${change.status}`, { defaultValue: change.status }));
+  const status = tone && (change.kind === 'workflow'
+    ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status })
+    : change.kind === 'terminal'
+      ? t(`changes.terminal.${change.status}`, { defaultValue: change.status })
+      : t(`actions:status.${change.status}`, { defaultValue: change.status }));
   // Most audit entries name their object by id only.
   const subject = change.subject || (change.kind === 'config' && change.id > 0 ? `#${change.id}` : '');
   const sentence = (
@@ -114,7 +124,8 @@ function Row({ change, timezone, arrived, gone, onGone }: { change: Change; time
   );
 }
 
-export function ChangesPanel({ query, className }: { query: UseQueryResult<HomeChanges>; className?: string }) {
+/** The change feed: the site's on the home page, one machine's on its page (`here` is that page, `hint` what the feed covers). */
+export function ChangesPanel({ query, className, hint, here }: { query: UseQueryResult<HomeChanges>; className?: string; hint?: string; here?: string }) {
   const { t } = useTranslation('home');
   const timezone = useTimezone();
   const [open, setOpen] = useState(false);
@@ -128,6 +139,7 @@ export function ChangesPanel({ query, className }: { query: UseQueryResult<HomeC
   return (
     <HomePanel
       title={t('changes.title')}
+      hint={hint}
       warning={failed.length > 0 ? t('changes.sourcesFailed', { sources: failed.join(t('todo.listSeparator')) }) : data && query.isError ? t('stale') : undefined}
       action={hidden > 0 && <button type="button" onClick={() => setOpen(value => !value)} className={panelLink}>{open ? t('changes.less') : t('changes.more', { count: hidden })}</button>}
       className={className}
@@ -137,7 +149,7 @@ export function ChangesPanel({ query, className }: { query: UseQueryResult<HomeC
           failed.length > 0 ? <PanelError onRetry={() => void query.refetch()} /> : <Quiet>{t('changes.none')}</Quiet>
         ) : (
           <ul className="py-1.5">
-            {rows.map(({ item, key: id, gone }) => <Row key={id} change={item} timezone={timezone} arrived={arrived(id)} gone={gone} onGone={() => done(id)} />)}
+            {rows.map(({ item, key: id, gone }) => <Row key={id} change={item} here={here} timezone={timezone} arrived={arrived(id)} gone={gone} onGone={() => done(id)} />)}
           </ul>
         )
       ) : query.isError ? (

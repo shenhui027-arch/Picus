@@ -1,5 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '../../lib/api';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api, ApiError } from '../../lib/api';
+import type { HomeChanges } from '../home/api';
+import type { Incident } from '../incidents/api';
+import type { Coded, NodeKind, NodeStatus } from '../topology/api';
 
 export interface DeviceDisk {
   mountpoint: string;
@@ -180,5 +183,121 @@ export function useRevokeEnrollmentToken() {
   return useMutation({
     mutationFn: (id: number) => api<void>(`/devices/enrollment-tokens/${id}`, { method: 'DELETE' }),
     onSuccess: () => client.invalidateQueries({ queryKey: tokensKey }),
+  });
+}
+
+/** A topology node as the asset pages see it; `device_id` is set on a machine with an Edge. */
+export interface AssetNode {
+  id: number;
+  kind: NodeKind;
+  name: string;
+  subtype: string;
+  status: NodeStatus;
+  reason: Coded | null;
+  stale: boolean;
+  device_id?: number;
+}
+
+export interface AssetRelation {
+  node: AssetNode;
+  relation: string;
+  direction: 'in' | 'out';
+  stale: boolean;
+  /** How the edge's first source knows it ("listen", "trace", ...); "" when it does not say. */
+  via: string;
+  last_seen_at: string | null;
+}
+
+/** `not_in_topology`: discovery has no node for this machine yet, so nothing can be said to run on it. */
+export type AssetState = 'ok' | 'not_in_topology';
+
+export interface HostWorkloads {
+  state: AssetState;
+  node: AssetNode | null;
+  items: AssetRelation[] | null;
+  now: string;
+}
+
+/** How an incident was tied to the asset: its labels name the asset, something on it, its host, or a service that uses it (`via`). */
+export type IncidentMatch = 'direct' | 'runs_on' | 'host' | 'dependent';
+
+export interface RelatedIncident extends Incident {
+  match: IncidentMatch;
+  via: AssetNode | null;
+}
+
+/** Open incidents first, then the ones recovered or closed within `window_days`; `truncated` when not every incident was compared. */
+export interface RelatedIncidents {
+  state: AssetState;
+  items: RelatedIncident[] | null;
+  truncated: boolean;
+  window_days: number;
+}
+
+export type Liveness = 'up' | 'down' | 'unknown';
+
+export interface MiddlewareInstance extends AssetNode {
+  /** The listening "ip:port" an Edge saw; "" for an instance known from traces only. */
+  address: string;
+  protocol: string;
+  /** 0 when unknown. */
+  port: number;
+  process: string;
+  host: AssetNode | null;
+  dependents: AssetNode[] | null;
+  liveness: Liveness;
+  /** Why the liveness is what it is when it is not plain (host_unmanaged, edge_stale, ...); "" otherwise. */
+  liveness_reason: string;
+  sources: string[] | null;
+  last_seen_at: string | null;
+}
+
+export interface MiddlewareList {
+  items: MiddlewareInstance[] | null;
+  total: number;
+  now: string;
+}
+
+// No placeholder from the previous key: these are read by id, and another asset's answer must never stand in for this one.
+const assetPoll = { refetchInterval: 30_000, retry: 1 } as const;
+
+export function useHostWorkloads(deviceId: number) {
+  return useQuery({ queryKey: ['assets', 'host', deviceId, 'workloads'], queryFn: () => api<HostWorkloads>(`/assets/hosts/${deviceId}/workloads`), ...assetPoll });
+}
+
+/** The incidents tied to a host or a middleware instance; `path` is the asset's API path ("hosts/3", "middleware/12"). */
+export function useRelatedIncidents(path: string) {
+  return useQuery({ queryKey: ['assets', path, 'incidents'], queryFn: () => api<RelatedIncidents>(`/assets/${path}/incidents`), ...assetPoll });
+}
+
+export function useHostChanges(deviceId: number) {
+  return useQuery({ queryKey: ['assets', 'host', deviceId, 'changes'], queryFn: () => api<HomeChanges>(`/assets/hosts/${deviceId}/changes`), ...assetPoll });
+}
+
+export const middlewarePageSize = 50;
+
+export function useMiddlewareList(q: string, page: number) {
+  const params = new URLSearchParams({ page: String(page), page_size: String(middlewarePageSize) });
+  if (q) params.set('q', q);
+  return useQuery({ queryKey: ['assets', 'middleware', 'list', q, page], queryFn: () => api<MiddlewareList>(`/assets/middleware?${params}`), ...assetPoll, placeholderData: keepPreviousData });
+}
+
+/** How many instances there are in all, for the tab's count. */
+export function useMiddlewareCount() {
+  return useQuery({
+    queryKey: ['assets', 'middleware', 'count'],
+    queryFn: () => api<MiddlewareList>('/assets/middleware?page=1&page_size=1').then(list => list.total),
+    staleTime: 30_000,
+    retry: 1,
+  });
+}
+
+export function useMiddlewareInstance(id: number) {
+  return useQuery({
+    queryKey: ['assets', 'middleware', id],
+    queryFn: () => api<{ instance: MiddlewareInstance; now: string }>(`/assets/middleware/${id}`),
+    ...assetPoll,
+    // A missing instance stays missing; asking again only delays saying so.
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
 }

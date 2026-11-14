@@ -21,7 +21,7 @@ export const pages: Record<string, LazyExoticComponent<ComponentType>> = {
   '/terminal': lazy(() => import('../pages/terminal/SessionsPage').then(module => ({ default: module.SessionsPage }))),
   '/terminal/sessions/:id': lazy(() => import('../pages/terminal/ReplayPage').then(module => ({ default: module.ReplayPage }))),
   '/terminal/w/:id': lazy(() => import('../pages/terminal/workspace/WorkspacePage').then(module => ({ default: module.WorkspacePage }))),
-  '/devices': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
+  '/devices/*': lazy(() => import('../pages/devices/DevicesPage').then(module => ({ default: module.DevicesPage }))),
   '/docs': lazy(() => import('../pages/knowledge/DocsPage').then(module => ({ default: module.DocsPage }))),
   '/knowledge/*': lazy(() => import('../pages/knowledge/KnowledgePage').then(module => ({ default: module.KnowledgePage }))),
   '/mcp': lazy(() => import('../pages/mcp/McpPage').then(module => ({ default: module.McpPage }))),
