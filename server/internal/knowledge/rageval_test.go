@@ -127,6 +127,9 @@ type evalRun struct {
 	Latency []int64             `json:"latency_ms"`
 	// Reranked counts the queries the reranker actually reordered (it may time out or refuse).
 	Reranked int `json:"reranked"`
+	// WithoutVectors counts the queries of a hybrid run whose vector side was not used (the query
+	// vector timed out, say): they came back as keyword results, and the run is not a fair one.
+	WithoutVectors int `json:"without_vectors"`
 	// Rerank is what the reranker was sent for each query and what it answered.
 	Rerank map[string]rerankCall `json:"rerank,omitempty"`
 }
@@ -239,6 +242,9 @@ func TestRetrievalEval(t *testing.T) {
 			if resp.Semantic.Reranked {
 				r.Reranked++
 			}
+			if !strings.Contains(params, "semantic=false") && !resp.Semantic.Used {
+				r.WithoutVectors++
+			}
 			dcg, idcg := 0.0, 0.0
 			for i, item := range resp.Items {
 				r.Top10[dq.Q] = append(r.Top10[dq.Q], item.Document.Path)
@@ -276,8 +282,8 @@ func TestRetrievalEval(t *testing.T) {
 
 	var report strings.Builder
 	fmt.Fprintf(&report, "嵌入：%s；%d 个片段建索引用了 %.0f 秒（每秒 %.1f 条）\n\n", label, chunks, indexSeconds, float64(chunks)/indexSeconds)
-	fmt.Fprintln(&report, "| 方法 | 第 1 名（53） | 前 5 名（53） | MRR@10 | nDCG@10 | 零结果 | 负例返回空（3） | 丢掉关键词前 5 的命中 | 原词 / 智能体查询名次变差 | 查询中位耗时 | 实际重排的查询 |")
-	fmt.Fprintln(&report, "|---|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(&report, "| 方法 | 第 1 名（53） | 前 5 名（53） | MRR@10 | nDCG@10 | 零结果 | 负例返回空（3） | 丢掉关键词前 5 的命中 | 原词 / 智能体查询名次变差 | 查询中位耗时 | 实际重排的查询 | 没用上向量的查询 |")
+	fmt.Fprintln(&report, "|---|---|---|---|---|---|---|---|---|---|---|---|")
 	names := make([]string, 0, len(runs))
 	for name := range runs {
 		names = append(names, name)
@@ -326,7 +332,7 @@ func TestRetrievalEval(t *testing.T) {
 		}
 		lat := append([]int64(nil), r.Latency...)
 		sort.Slice(lat, func(i, j int) bool { return lat[i] < lat[j] })
-		fmt.Fprintf(&report, "| %s | %d | %d | %.3f | %.3f | %d | %d | %d | %d | %d ms | %d |\n", name, top1, top5, mrr/53, ndcg/53, zero, empty, lost, worse, lat[len(lat)/2], r.Reranked)
+		fmt.Fprintf(&report, "| %s | %d | %d | %.3f | %.3f | %d | %d | %d | %d | %d ms | %d | %d |\n", name, top1, top5, mrr/53, ndcg/53, zero, empty, lost, worse, lat[len(lat)/2], r.Reranked, r.WithoutVectors)
 		// The bar: nothing the keyword search had in its top 5 drops out, and original-term queries
 		// keep at least as many first places. A rank that slips within the top 5 is reported above.
 		if name != "keyword" && (lost > 0 || top1AI < baseTop1AI) {
