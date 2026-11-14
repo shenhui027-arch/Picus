@@ -3,7 +3,6 @@ import { Link } from 'react-router';
 import { usePageSubject } from '../../lib/assistantDock';
 import { AskAssistant } from '../../ui';
 import { useCanOperate } from '../actions/parts';
-import { DeviceTerminalScope } from '../terminal/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import type { Device } from './api';
 import { ContainersPanel } from './ContainersPanel';
@@ -34,7 +33,6 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
           {canOperate && <span className="ml-auto"><RequestTerminal device={device} /></span>}
         </div>
       </div>
-      <DeviceTerminalScope terminal={device.facts.terminal} />
 
       <UsageSection device={device} now={now} timezone={timezone} />
       <HostFactsSection device={device} timezone={timezone} />

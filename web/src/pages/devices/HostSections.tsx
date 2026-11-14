@@ -4,6 +4,7 @@ import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger, toast, Tooltip } from '../../ui';
 import { useRemoveDevice, type Device } from './api';
+import { ScopeBadges } from '../terminal/parts';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics } from './status';
 
@@ -24,14 +25,13 @@ export function Section({ title, children }: { title: string; children: ReactNod
 /** The name the machine's metrics and logs carry in `host_name`: the hostname it reports, else its name here. */
 export const hostNameOf = (device: Device) => device.facts.hostname || device.name;
 
-/** "32 核 · 128 GB 内存 · 2 块磁盘 · Edge 0.3.1", leaving out what was not reported. */
+/** "32 核 · 128 GB 内存 · 2 块磁盘", leaving out what was not reported; the Edge itself has its own section. */
 export function hostSummary(device: Device, t: ReturnType<typeof useTranslation>['t']): string {
   const { facts } = device;
   const parts: string[] = [];
   if (facts.cpu_cores > 0) parts.push(t('summary.cores', { count: facts.cpu_cores }));
   if (facts.memory_bytes > 0) parts.push(t('summary.memory', { size: formatBytes(facts.memory_bytes) }));
   if (facts.disks && facts.disks.length > 0) parts.push(t('summary.disks', { count: facts.disks.length }));
-  if (device.edge_version) parts.push(t('summary.edge', { version: device.edge_version }));
   return parts.join(' · ');
 }
 
@@ -189,7 +189,7 @@ export function RemoveDevice({ device, onRemoved }: { device: Device; onRemoved:
   );
 }
 
-type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean };
+type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: boolean; extra?: ReactNode };
 
 /**
  * The Edge itself: its version against the platform's, and what the machine's owner lets the platform do there,
@@ -197,6 +197,7 @@ type Grant = { state: 'on' | 'off' | 'unknown'; detail?: string; privileged?: bo
  */
 export function EdgeGrantsSection({ device }: { device: Device }) {
   const { t } = useTranslation('devices', { keyPrefix: 'grants' });
+  const { t: term } = useTranslation('terminal', { keyPrefix: 'scope' });
   const platform = useSystemInfo().data?.version;
   const { scope, terminal, containers } = device.facts;
   const list = (items: string[] | null | undefined) => (items ?? []).join(', ');
@@ -209,6 +210,14 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
       state: terminal.enabled ? 'on' : 'off',
       detail: terminal.enabled ? terminal.user : undefined,
       privileged: terminal.enabled && terminal.privileged,
+      // File transfer rides on the terminal: its directions and the Edge's own limits.
+      extra: terminal.enabled && (terminal.upload || terminal.download) && (
+        <>
+          <ScopeBadges upload={terminal.upload} download={terminal.download} />
+          {!!terminal.max_file_bytes && <span className="text-xs tabular-nums text-muted">{term('maxFile', { size: formatBytes(terminal.max_file_bytes) })}</span>}
+          {!!terminal.max_window_bytes && <span className="text-xs tabular-nums text-muted">{term('maxWindow', { size: formatBytes(terminal.max_window_bytes) })}</span>}
+        </>
+      ),
     }],
     ['containers', !containers ? { state: 'unknown' } : {
       state: containers.enabled ? 'on' : 'off',
@@ -236,6 +245,7 @@ export function EdgeGrantsSection({ device }: { device: Device }) {
               {grant.state === 'unknown' ? <span className="text-dim">{t('unknown')}</span> : <Badge tone={tone(key, grant.state)}>{t(grant.state)}</Badge>}
               {grant.privileged && <Badge tone="bad">{t('privileged')}</Badge>}
               {grant.detail && <span className="min-w-0 break-all font-mono text-xs text-muted">{grant.detail}</span>}
+              {grant.extra}
             </dd>
           </div>
         ))}

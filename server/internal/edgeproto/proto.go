@@ -129,6 +129,10 @@ type ContainerScope struct {
 	// Socket is the runtime socket in use: the owner's --container-socket, else the first of the
 	// usual places that exists. Empty when collection is off or no socket was found.
 	Socket string `json:"socket,omitempty"`
+	// Configured is the owner's --container-socket; empty when the Edge looks through the usual
+	// places. Socket and Runtime describe what was found and may change without the owner doing
+	// anything (a runtime restarting, a slow answer), Enabled and Configured are the grant.
+	Configured string `json:"configured,omitempty"`
 	// Runtime is what the runtime behind Socket calls itself ("docker", "podman", "containerd",
 	// "cri-o", ...); empty when it did not answer.
 	Runtime string `json:"runtime,omitempty"`

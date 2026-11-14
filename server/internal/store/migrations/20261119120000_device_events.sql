@@ -9,6 +9,7 @@ CREATE TABLE device_events (
     changed    text[] NOT NULL DEFAULT '{}'
 );
 CREATE INDEX device_events_device_at ON device_events (device_id, at DESC);
+CREATE INDEX device_events_at ON device_events (at);
 
 -- +goose Down
 DROP TABLE device_events;

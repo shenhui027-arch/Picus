@@ -299,6 +299,10 @@ func (s *store) saveHello(ctx context.Context, id int64, hello edgeproto.Hello) 
 	return tx.Commit(ctx)
 }
 
+// An Edge that flips its reported grants faster than this, faulty or hostile, gets at most one
+// history row a minute; the facts themselves are still saved.
+const scopeEventGap = time.Minute
+
 func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFacts) error {
 	raw, err := json.Marshal(facts)
 	if err != nil {
@@ -319,13 +323,17 @@ func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFac
 	}
 	var old edgeproto.HostFacts
 	if err := json.Unmarshal(previous, &old); err != nil {
-		return fmt.Errorf("decode facts of device %d: %w", id, err)
+		// Unreadable old facts make the new report the baseline.
+		old = edgeproto.HostFacts{}
 	}
 	if _, err := tx.Exec(ctx, `UPDATE devices SET facts = $2, name = $3, last_seen_at = now() WHERE id = $1`, id, raw, facts.Hostname); err != nil {
 		return err
 	}
 	if changed := changedGrants(old, facts); len(changed) > 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, kind, changed) VALUES ($1, 'scope', $2)`, id, changed); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, kind, changed)
+			SELECT $1, 'scope', $2 WHERE NOT EXISTS (
+				SELECT 1 FROM device_events WHERE device_id = $1 AND kind = 'scope'
+					AND at > now() - make_interval(secs => $3))`, id, changed, scopeEventGap.Seconds()); err != nil {
 			return err
 		}
 	}
@@ -350,9 +358,22 @@ func changedGrants(old, new edgeproto.HostFacts) []string {
 		compare("terminal", old.Terminal, new.Terminal)
 	}
 	if old.Containers != nil && new.Containers != nil {
-		compare("containers", old.Containers, new.Containers)
+		if old.Containers.Enabled != new.Containers.Enabled || old.Containers.Configured != new.Containers.Configured {
+			changed = append(changed, "containers")
+		}
 	}
 	return changed
+}
+
+func (s *store) onlineDevices(ctx context.Context) ([]int64, error) {
+	rows, err := s.pool.Query(ctx, `SELECT device_id FROM (
+		SELECT DISTINCT ON (device_id) device_id, kind FROM device_events
+		WHERE kind IN ('online', 'offline') ORDER BY device_id, at DESC, id DESC
+	) latest WHERE kind = 'online'`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
 }
 
 // markOffline records that the device went silent at its last frame, unless it is already recorded

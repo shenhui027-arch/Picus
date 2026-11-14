@@ -105,7 +105,7 @@ func run(log *slog.Logger) error {
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
-	devicesModule := devices.New(pool, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
+	devicesModule := devices.New(pool, queue, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	knowledgeModule.StartRepoSync(ctx, secretBox)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)

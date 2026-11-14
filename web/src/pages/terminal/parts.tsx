@@ -100,21 +100,6 @@ export function TerminalAsk({ params, className = '' }: { params: Record<string,
   );
 }
 
-/** The device's terminal scope on its detail: which transfer directions are open and the limits it reported. */
-export function DeviceTerminalScope({ terminal }: { terminal: { enabled: boolean; upload?: boolean; download?: boolean; max_file_bytes?: number; max_window_bytes?: number } | null | undefined }) {
-  const { t } = useTranslation('terminal', { keyPrefix: 'scope' });
-  if (!terminal?.enabled) return null;
-  const { upload, download, max_file_bytes: file, max_window_bytes: total } = terminal;
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
-      <Badge tone="accent">{t('terminal')}</Badge>
-      {upload || download ? <ScopeBadges upload={upload} download={download} /> : <span className="text-dim">{t('noTransfer')}</span>}
-      {(upload || download) && !!file && <span className="tabular-nums">{t('maxFile', { size: formatBytes(file) })}</span>}
-      {(upload || download) && !!total && <span className="tabular-nums">{t('maxWindow', { size: formatBytes(total) })}</span>}
-    </div>
-  );
-}
-
 /** A quiet "not recorded" mark, where a replay link would otherwise be. */
 export function NotRecorded() {
   const { t } = useTranslation('terminal');
