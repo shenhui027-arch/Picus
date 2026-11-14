@@ -2,7 +2,10 @@ package discover
 
 import (
 	"cmp"
+	"net"
+	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -26,9 +29,14 @@ type Call struct {
 	// "virtual_node" (one end sends no traces; VirtualNode says which: "client" or "server").
 	ConnectionType string
 	VirtualNode    string
-	DBSystem       string  // db.system of the client span ("mysql", "redis"), "" when unknown
-	Rate           float64 // calls per second
-	FailedRate     float64 // failed calls per second
+	DBSystem       string // db.system of the client span ("mysql", "redis"), "" when unknown
+	// ClientHost is the host.name the calling instance reported; ServerAddress and ServerPort are
+	// the server.address and server.port of its client span. "" and 0 when the series does not say.
+	ClientHost    string
+	ServerAddress string
+	ServerPort    int
+	Rate          float64 // calls per second
+	FailedRate    float64 // failed calls per second
 }
 
 // ServiceHost says a service has an instance on the host with this name (the host.name resource attribute).
@@ -147,10 +155,10 @@ func FromServiceGraph(g ServiceGraph) Observation {
 					subtype = "messaging"
 				}
 			}
-			key := joinKey(from.Environment, c.Server)
+			key, attrs := peerIdentity(from.Environment, c)
+			attrs[AttrSubtype] = subtype
 			to := "mw:" + key
-			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server,
-				Attrs: map[string]any{AttrSubtype: subtype}})
+			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server, Attrs: attrs})
 			if cur := n.Attrs[AttrSubtype]; c.DBSystem != "" && (cur == "database" || cur == "messaging") {
 				n.Attrs[AttrSubtype] = c.DBSystem // a call that knows db.system beats one that does not
 			}
@@ -196,4 +204,67 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		b.note("ambiguous_service", map[string]any{"name": name, "count": ambiguous[name]})
 	}
 	return b.finish()
+}
+
+// Where a database or messaging peer of a call is, as far as the call says (see peerIdentity).
+const (
+	// LocalityCallerHost: the address only means something on the caller's machine or network
+	// (localhost, a loopback or unspecified address, a single-label name such as a compose
+	// service); the instance is told apart by the caller's host.name.
+	LocalityCallerHost = "caller_host"
+	// LocalityIndistinct: such an address from a caller that did not report its host.name. Every
+	// such call to the same peer name and address lands on one node, which may stand for several
+	// instances.
+	LocalityIndistinct = "indistinct"
+)
+
+// peerIdentity is the key and attributes of the middleware node a database or messaging call
+// names. The peer name alone (peer.service, db.name or db.system, whichever Tempo used) does not
+// say which instance it is, so the address the client span carried refines it:
+//
+//	server.address                          node key                     attributes
+//	absent                                  env/name                     (none)
+//	IP (not loopback) or dotted name        env/name/address[:port]      peer_address, peer_port
+//	loopback, unspecified, localhost or     env/name/@caller/address...  + locality=caller_host, caller_host
+//	  a single-label name; caller known
+//	the same, caller's host.name unknown    env/name/@/address[:port]    + locality=indistinct
+//
+// Only the second row can later be tied to an instance an Edge found (package topology): the
+// others do not say which machine the instance is on.
+func peerIdentity(environment string, c Call) (string, map[string]any) {
+	attrs := map[string]any{}
+	address, local, ok := peerAddress(c.ServerAddress)
+	if !ok {
+		return joinKey(environment, c.Server), attrs
+	}
+	endpoint := address
+	if c.ServerPort > 0 && c.ServerPort <= 65535 {
+		endpoint = net.JoinHostPort(address, strconv.Itoa(c.ServerPort))
+		attrs[AttrPeerPort] = c.ServerPort
+	}
+	attrs[AttrPeerAddress] = address
+	if !local {
+		return joinKey(environment, c.Server, endpoint), attrs
+	}
+	if host, ok := normHostname(c.ClientHost); ok {
+		attrs[AttrLocality], attrs[AttrCallerHost] = LocalityCallerHost, host
+		return joinKey(environment, c.Server, "@"+host, endpoint), attrs
+	}
+	attrs[AttrLocality] = LocalityIndistinct
+	return joinKey(environment, c.Server, "@", endpoint), attrs
+}
+
+// peerAddress normalizes a server.address: an IP in canonical form, a name in lower case without a
+// trailing dot. local is set when the address only means something where the caller is.
+func peerAddress(s string) (address string, local, ok bool) {
+	s = strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(s), "[]")), ".")
+	if s == "" {
+		return "", false, false
+	}
+	if a, err := netip.ParseAddr(s); err == nil {
+		a = a.Unmap()
+		return a.String(), a.IsLoopback() || a.IsUnspecified(), true
+	}
+	_, named := normHostname(s)
+	return s, !named || !strings.Contains(s, ".") || strings.HasSuffix(s, ".localhost"), true
 }

@@ -140,6 +140,9 @@ func (m *Module) middlewareIncidents(w http.ResponseWriter, r *http.Request, _ a
 	for _, dependent := range instance.Dependents {
 		targets[dependent.ID] = matchDependent
 	}
+	for _, joined := range instance.Joined {
+		targets[joined.ID] = matchDirect // the same instance, as the traces name it
+	}
 	body, err := m.related(r.Context(), graph, targets)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -244,6 +247,7 @@ func (m *Module) middlewareList(w http.ResponseWriter, r *http.Request, _ auth.U
 		matches := strings.Contains(strings.ToLower(instance.Name), q) ||
 			strings.Contains(strings.ToLower(instance.Subtype), q) ||
 			strings.Contains(strings.ToLower(instance.Address), q) ||
+			strings.Contains(instance.PeerAddress, q) ||
 			(instance.Host != nil && strings.Contains(strings.ToLower(instance.Host.Name), q))
 		if matches {
 			items = append(items, instance)

@@ -217,7 +217,8 @@ func (m *Module) runTraces(ctx context.Context) {
 		for _, c := range calls {
 			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
-				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem, Rate: c.Rate, FailedRate: c.FailedRate})
+				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
+				ClientHost: c.ClientHost, ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
 		pods := m.podNames()
 		for _, h := range hosts {

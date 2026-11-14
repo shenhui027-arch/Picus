@@ -281,13 +281,16 @@
       "host": "按事件標籤裡的主機名、地址、裝置對應到這台主機，或對應到執行在它上面的服務與中介軟體。",
       "middleware": "按事件標籤對應到這個例項本身、它所在的主機，或依賴它的服務。",
       "recent_one": "「最近」是 {{count}} 天內恢復或關閉的。",
-      "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。"
+      "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。",
+      "service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的物件。"
     },
     "notInTopology": "拓撲裡還沒有這台主機，無法對應事件",
     "via": {
       "runs_on": "經 {{name}}",
       "host": "經所在主機 {{name}}",
-      "dependent": "經依賴它的 {{name}}"
+      "dependent": "經依賴它的 {{name}}",
+      "service_host": "經所在主機 {{name}}",
+      "dependency": "經依賴 {{name}}"
     }
   },
   "changes": {
@@ -354,6 +357,46 @@
       "logs": "所在主機的日誌",
       "logsNone": "不知道它在哪台主機上",
       "topology": "在拓撲中檢視"
+    },
+    "from": "來自 {{source}}",
+    "peerFromTraces": "呼叫鏈給出的地址",
+    "tracedAs": "呼叫鏈裡的名稱",
+    "joinedBy": "按 {{endpoint}} 對應到這裡",
+    "noHostLocal": "呼叫方 {{host}} 用本機地址訪問它，不知道它在哪台主機上",
+    "indistinct": "無法區分",
+    "indistinctHint": "呼叫方用本機地址或短名訪問，又沒有上報自己的主機名，可能是多個例項",
+    "localTo": "{{host}} 本機"
+  },
+  "service": {
+    "list": "服務",
+    "notFound": "找不到這個服務，可能已從拓撲裡移除",
+    "backToList": "返回服務列表",
+    "loadFailed": "服務讀取失敗：{{reason}}",
+    "missing": "缺失",
+    "noFigures": "指標裡沒有這個服務的資料，數字顯示為缺失",
+    "perSecond": "{{value}}/s",
+    "figures": {
+      "instances": "例項",
+      "rps": "請求",
+      "errorRate": "錯誤率",
+      "p99": "P99 延遲"
+    },
+    "status": "狀態與依據",
+    "identity": "名稱空間 · 環境",
+    "application": "所屬應用",
+    "dependencies": "上下游",
+    "upstream": "呼叫它的",
+    "downstream": "它呼叫或依賴的",
+    "noDependencies": "拓撲裡沒有它的上下游",
+    "runsOn": "執行位置",
+    "noHost": "沒有來源說明它執行在哪台主機上",
+    "noManagedHost": "它執行的主機都沒有裝 Edge，沒有可對應的變更",
+    "changesHint": "它執行的主機上的變更（動作、配置、終端時間窗）。",
+    "jump": {
+      "logs": "日誌",
+      "traces": "呼叫鏈",
+      "metricsNone": "沒有呼叫鏈資料，沒有可看的呼叫指標",
+      "tracesNone": "沒有呼叫鏈資料"
     }
   }
 }

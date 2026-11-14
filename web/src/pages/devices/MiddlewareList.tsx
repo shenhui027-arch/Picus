@@ -8,6 +8,7 @@ import { Badge, Button, EmptyState, Input, Page, Pagination, Table, TBody, Td, T
 import { siteTime, typeName } from '../topology/format';
 import { middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { LivenessBadge, Rows, sourceText } from './blocks';
+import { Locality, peerEndpoint } from './MiddlewareDetail';
 import { ResourcesHeader } from './ResourcesHeader';
 
 const debounceMs = 300;
@@ -41,7 +42,10 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
     <Tr onClick={() => navigate(to)} className="motion-fast transition-colors">
       <Td className="max-w-[240px]">
         <Link to={to} onClick={event => event.stopPropagation()} className="block truncate font-mono text-xs font-medium text-fg">{item.name}</Link>
-        <span className={`block truncate font-mono text-xs ${item.address ? 'text-muted' : 'text-dim'}`}>{item.address || t('middleware.noAddress')}</span>
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className={`truncate font-mono text-xs ${item.address || item.peer_address ? 'text-muted' : 'text-dim'}`}>{item.address || peerEndpoint(item.peer_address, item.peer_port) || t('middleware.noAddress')}</span>
+          <Locality instance={item} inline />
+        </span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{typeName(item.kind, item.subtype)}</Td>
       <Td className="max-w-[180px]">

@@ -281,13 +281,16 @@
       "host": "Matched by the hostname, address or device in the incident's labels, to this host or to the services and middleware running on it.",
       "middleware": "Matched by the incident's labels to this instance, its host, or the services that depend on it.",
       "recent_one": "\"Recent\" means recovered or closed within {{count}} day.",
-      "recent_other": "\"Recent\" means recovered or closed within {{count}} days."
+      "recent_other": "\"Recent\" means recovered or closed within {{count}} days.",
+      "service": "Matched by incident labels to this service, a machine it runs on, or something it calls or depends on."
     },
     "notInTopology": "The topology has no node for this host yet, so incidents cannot be matched to it",
     "via": {
       "runs_on": "via {{name}}",
       "host": "via its host {{name}}",
-      "dependent": "via dependent {{name}}"
+      "dependent": "via dependent {{name}}",
+      "service_host": "via host {{name}}",
+      "dependency": "via dependency {{name}}"
     }
   },
   "changes": {
@@ -354,6 +357,46 @@
       "logs": "Host logs",
       "logsNone": "Which host it runs on is not known",
       "topology": "View in topology"
+    },
+    "from": "from {{source}}",
+    "peerFromTraces": "address from traces",
+    "tracedAs": "Name in traces",
+    "joinedBy": "matched by {{endpoint}}",
+    "noHostLocal": "{{host}} reaches it at a local address; which machine it runs on is unknown",
+    "indistinct": "Indistinct",
+    "indistinctHint": "Callers use a local address or short name and report no host name, so this may be several instances",
+    "localTo": "local to {{host}}"
+  },
+  "service": {
+    "list": "Services",
+    "notFound": "Service not found. It may have been removed from the topology",
+    "backToList": "Back to services",
+    "loadFailed": "Could not load the service: {{reason}}",
+    "missing": "Missing",
+    "noFigures": "No metrics for this service, so the figures are missing",
+    "perSecond": "{{value}}/s",
+    "figures": {
+      "instances": "Instances",
+      "rps": "Requests",
+      "errorRate": "Error rate",
+      "p99": "P99 latency"
+    },
+    "status": "Status and basis",
+    "identity": "Namespace · environment",
+    "application": "Application",
+    "dependencies": "Upstream and downstream",
+    "upstream": "Called by",
+    "downstream": "Calls or depends on",
+    "noDependencies": "No upstream or downstream in the topology",
+    "runsOn": "Runs on",
+    "noHost": "No source says which machine it runs on",
+    "noManagedHost": "None of the machines it runs on has an Edge, so no change can be tied to it",
+    "changesHint": "Changes on the machines it runs on (actions, configuration, terminal windows).",
+    "jump": {
+      "logs": "Logs",
+      "traces": "Traces",
+      "metricsNone": "No trace data, so no call metrics",
+      "tracesNone": "No trace data"
     }
   }
 }

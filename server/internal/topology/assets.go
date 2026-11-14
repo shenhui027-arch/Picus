@@ -2,9 +2,12 @@ package topology
 
 import (
 	"context"
+	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"picus/internal/incidents"
@@ -13,8 +16,9 @@ import (
 )
 
 // What the resource pages read of the graph (package assets). It is the graph the console draws,
-// folded the same way and judged the same way, loaded once per request and then asked about one
-// asset: what runs on a host, the middleware instances, which nodes an incident names.
+// folded the same way and judged the same way, read at most once per assetsTTL and then asked
+// about one asset: what runs on a host, the middleware instances, the services, which nodes an
+// incident names.
 
 // Liveness of a middleware instance.
 const (
@@ -60,6 +64,14 @@ type MiddlewareInstance struct {
 	Protocol string `json:"protocol"`
 	Port     int    `json:"port"`
 	Process  string `json:"process"`
+	// PeerAddress and PeerPort are the server.address and server.port the calls carried, for an
+	// instance known only from traces ("" and 0 when they did not). Locality is set when that
+	// address only means something where the caller is (discover.LocalityCallerHost, with
+	// CallerHost; discover.LocalityIndistinct).
+	PeerAddress string `json:"peer_address"`
+	PeerPort    int    `json:"peer_port"`
+	Locality    string `json:"locality"`
+	CallerHost  string `json:"caller_host"`
 	// Host is the machine it runs on (its runs_on edge), nil when no source says.
 	Host *AssetNode `json:"host"`
 	// Dependents are the nodes with a depends_on edge to it, by name.
@@ -72,21 +84,157 @@ type MiddlewareInstance struct {
 	LivenessReason string     `json:"liveness_reason"`
 	Sources        []string   `json:"sources"`
 	LastSeenAt     *time.Time `json:"last_seen_at"`
+	// Joined are the instances known only from traces that this one, found by an Edge, stands for
+	// (see joinTraced). Their dependents are this instance's, and Status and Reason (whether it is
+	// being called successfully) are the first one's.
+	Joined []JoinedInstance `json:"joined"`
+	// Origins says which source each fact comes from when Joined is not empty: host, liveness ->
+	// "edge"; dependents, calls -> "traces".
+	Origins map[string]string `json:"origins,omitempty"`
 }
 
-// Assets is one reading of the graph for the resource pages.
+// JoinedInstance is a traced instance folded into an Edge-found one, with the address that ties them.
+type JoinedInstance struct {
+	AssetNode
+	PeerAddress string `json:"peer_address"`
+	PeerPort    int    `json:"peer_port"`
+}
+
+// ServiceEntry is a service node with its identity.
+type ServiceEntry struct {
+	AssetNode
+	Namespace   string `json:"namespace"`
+	Environment string `json:"environment"`
+}
+
+// ServiceFigures are the /services verdict's figures for one service.
+type ServiceFigures struct {
+	Source     string   `json:"source"`
+	Status     string   `json:"status"`
+	RPS        *float64 `json:"rps"`
+	ErrorRate  *float64 `json:"error_rate"`
+	P99Seconds *float64 `json:"p99_seconds"`
+	Instances  *int     `json:"instances"`
+}
+
+// ServiceDetail is a service node with what the graph says around it. Status and Reason are the
+// topology's verdict (the /services one, or why there is none).
+type ServiceDetail struct {
+	ServiceEntry
+	// Figures is nil when the metrics store has no row for the service or could not be read.
+	Figures *ServiceFigures `json:"figures"`
+	// Application is the node it belongs to, nil when the service has no namespace.
+	Application *AssetNode `json:"application"`
+	// Hosts are the machines it runs on; Workloads the other things it runs in (workloads, containers).
+	Hosts     []AssetRelation `json:"hosts"`
+	Workloads []AssetRelation `json:"workloads"`
+	// Upstream call it; Downstream are what it calls or depends on. Each by name.
+	Upstream   []AssetRelation `json:"upstream"`
+	Downstream []AssetRelation `json:"downstream"`
+	Sources    []string        `json:"sources"`
+	LastSeenAt *time.Time      `json:"last_seen_at"`
+}
+
+type serviceKey struct{ name, namespace, environment string }
+
+// Assets is one reading of the graph for the resource pages. It is shared by every request within
+// assetsTTL and must not be changed after newAssets.
 type Assets struct {
 	g       *graph
 	aliases []aliasRow // of every node, for IncidentNodes
 	// check is telemetry.PortChecker over what the Edges last reported.
 	check func(host string, port int) (state, reason string)
+	// services are the /services verdicts the graph was judged with; tracesOK is false when they
+	// could not be read.
+	services map[serviceKey]telemetry.ServiceState
+	tracesOK bool
+	// absorbed maps a traced middleware node to the Edge-found instance it is joined to; joined
+	// is the reverse, each list ascending.
+	absorbed map[int64]int64
+	joined   map[int64][]int64
 }
 
-// Assets loads the graph as the console shows it by default (interfaces and containers folded),
+func newAssets(g *graph, aliases []aliasRow, check func(string, int) (string, string), data statusData) *Assets {
+	a := &Assets{g: g, aliases: aliases, check: check, services: map[serviceKey]telemetry.ServiceState{}, tracesOK: data.tracesOK}
+	for _, s := range data.services {
+		a.services[serviceKey{s.Name, s.Namespace, s.Environment}] = s
+	}
+	a.joinTraced()
+	return a
+}
+
+// assetsTTL is how long one reading answers the resource pages. A page asks for several blocks at
+// once and polls every 30 seconds; within this window they share one reading of the graph.
+const assetsTTL = 5 * time.Second
+
+// assetsCache keeps the last reading for assetsTTL, the way package kube keeps its listings (see
+// kube.cached): concurrent askers share one load, which runs under its own context so one asker
+// going away does not fail the others, and a failed load is not kept. There is one key because
+// Assets takes no parameters, and the reading does not depend on who asks: every route that reads
+// it is open to viewer and none filters by role.
+type assetsCache struct {
+	mu    sync.Mutex
+	entry *assetsEntry
+	ttl   time.Duration // assetsTTL; tests change it
+}
+
+type assetsEntry struct {
+	ready chan struct{} // closed when the load ended
+	value *Assets
+	err   error
+	at    time.Time
+}
+
+func (e *assetsEntry) done() bool {
+	select {
+	case <-e.ready:
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Assets, error)) (*Assets, error) {
+	ttl := c.ttl
+	if ttl == 0 {
+		ttl = assetsTTL
+	}
+	c.mu.Lock()
+	e := c.entry
+	if e == nil || e.done() && (e.err != nil || time.Since(e.at) >= ttl) {
+		e = &assetsEntry{ready: make(chan struct{})}
+		c.entry = e
+		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
+		go func() {
+			defer cancel()
+			value, err := load(loadCtx)
+			c.mu.Lock()
+			e.value, e.err, e.at = value, err, time.Now()
+			c.mu.Unlock()
+			close(e.ready)
+		}()
+	}
+	c.mu.Unlock()
+	select {
+	case <-e.ready:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return e.value, e.err
+}
+
+// assetsLoadTimeout bounds one load, which no single request owns.
+const assetsLoadTimeout = 30 * time.Second
+
+// Assets returns the graph as the console shows it by default (interfaces and containers folded),
 // every alias, and the Edges' listening sockets (HostSockets; a failure there is logged and only
-// leaves the liveness unknown).
+// leaves the liveness unknown), from a reading at most assetsTTL old.
 func (m *Module) Assets(ctx context.Context) (*Assets, error) {
-	g, _, _, _, err := m.loadGraph(ctx, true, false)
+	return m.assets.get(ctx, m.loadAssets)
+}
+
+func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {
+	g, _, _, data, err := m.loadGraph(ctx, true, false)
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +246,76 @@ func (m *Module) Assets(ctx context.Context) (*Assets, error) {
 	if err != nil {
 		m.log.Warn("load host sockets for assets", "error", err)
 	}
-	return &Assets{g: g, aliases: aliases, check: telemetry.PortChecker(hosts, err)}, nil
+	return newAssets(g, aliases, telemetry.PortChecker(hosts, err), data), nil
+}
+
+// joinTraced ties a middleware node known only from traces to the instance an Edge found
+// listening, only when the calls leave no doubt which one it is:
+//
+//	the traced node's calls carried server.address and server.port, and the address is routable
+//	  (no discover.AttrLocality: not loopback, not a single-label name);
+//	the address is an IP alias, or a host name alias, of a host;
+//	that host's Edge found a tcp listener on that port recognized as middleware;
+//	both have the same subtype (a call without db.system is "database" and matches nothing);
+//	exactly one Edge-found instance passes all of the above.
+//
+// Anything short of that leaves both shown on their own.
+func (a *Assets) joinTraced() {
+	a.absorbed, a.joined = map[int64]int64{}, map[int64][]int64{}
+	type alias struct{ kind, value string }
+	hostsBy := map[alias][]int64{}
+	for _, row := range a.aliases {
+		if n := a.g.nodes[row.NodeID]; n != nil && n.kind() == string(discover.KindHost) {
+			key := alias{row.Type, row.Value}
+			if !slices.Contains(hostsBy[key], row.NodeID) {
+				hostsBy[key] = append(hostsBy[key], row.NodeID)
+			}
+		}
+	}
+	type socket struct {
+		host int64
+		port int
+	}
+	listening := map[socket][]int64{}
+	for _, id := range a.g.order {
+		n := a.g.nodes[id]
+		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID == 0 {
+			continue
+		}
+		protocol, raw, _ := strings.Cut(n.row.Key, "/")
+		if port, err := strconv.Atoi(raw); err == nil && protocol == "tcp" {
+			key := socket{n.row.OwnerID, port}
+			listening[key] = append(listening[key], id)
+		}
+	}
+	for _, id := range a.g.order {
+		n := a.g.nodes[id]
+		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID != 0 {
+			continue
+		}
+		address, _ := n.row.Attrs[discover.AttrPeerAddress].(string)
+		port := int(attrInt(n.row.Attrs, discover.AttrPeerPort))
+		_, local := n.row.Attrs[discover.AttrLocality]
+		if address == "" || port == 0 || local {
+			continue
+		}
+		kind := string(discover.AliasHostname)
+		if _, err := netip.ParseAddr(address); err == nil {
+			kind = string(discover.AliasIP)
+		}
+		var found []int64
+		for _, host := range hostsBy[alias{kind, address}] {
+			for _, candidate := range listening[socket{host, port}] {
+				if a.g.nodes[candidate].row.Attrs[discover.AttrSubtype] == n.row.Attrs[discover.AttrSubtype] {
+					found = append(found, candidate)
+				}
+			}
+		}
+		if len(found) == 1 {
+			a.absorbed[id] = found[0]
+			a.joined[found[0]] = append(a.joined[found[0]], id)
+		}
+	}
 }
 
 // Now is the database time the graph was read at.
@@ -151,10 +368,14 @@ func (a *Assets) Relations(id int64) []AssetRelation {
 	return items
 }
 
-// Middleware returns every middleware node, by name and then id.
+// Middleware returns every middleware instance, by name and then id; a traced node joined to an
+// Edge-found instance is listed only as that instance.
 func (a *Assets) Middleware() []MiddlewareInstance {
 	items := []MiddlewareInstance{}
 	for _, id := range a.g.order {
+		if _, gone := a.absorbed[id]; gone {
+			continue
+		}
 		if instance, ok := a.MiddlewareByID(id); ok {
 			items = append(items, instance)
 		}
@@ -168,18 +389,67 @@ func (a *Assets) Middleware() []MiddlewareInstance {
 	return items
 }
 
-// MiddlewareByID returns one middleware node.
+// MiddlewareByID returns one middleware instance. The id of a traced node joined to an
+// Edge-found instance returns that instance (with its own id).
 func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
+	if into, ok := a.absorbed[id]; ok {
+		id = into
+	}
+	instance, ok := a.middleware(id)
+	if !ok || len(a.joined[id]) == 0 {
+		return instance, ok
+	}
+	seen := map[int64]bool{}
+	for _, dependent := range instance.Dependents {
+		seen[dependent.ID] = true
+	}
+	for i, tracedID := range a.joined[id] {
+		traced, _ := a.middleware(tracedID)
+		instance.Joined = append(instance.Joined, JoinedInstance{AssetNode: traced.AssetNode, PeerAddress: traced.PeerAddress, PeerPort: traced.PeerPort})
+		if i == 0 {
+			instance.Status, instance.Reason = traced.Status, traced.Reason
+		}
+		for _, dependent := range traced.Dependents {
+			if !seen[dependent.ID] {
+				seen[dependent.ID] = true
+				instance.Dependents = append(instance.Dependents, dependent)
+			}
+		}
+		for _, source := range traced.Sources {
+			if !slices.Contains(instance.Sources, source) {
+				instance.Sources = append(instance.Sources, source)
+			}
+		}
+		if traced.LastSeenAt != nil && (instance.LastSeenAt == nil || traced.LastSeenAt.After(*instance.LastSeenAt)) {
+			instance.LastSeenAt = traced.LastSeenAt
+		}
+	}
+	sort.SliceStable(instance.Dependents, func(i, j int) bool {
+		return instance.Dependents[i].Name < instance.Dependents[j].Name
+	})
+	instance.Origins = map[string]string{
+		"host": string(discover.SourceEdge), "liveness": string(discover.SourceEdge),
+		"dependents": string(discover.SourceTraces), "calls": string(discover.SourceTraces),
+	}
+	return instance, true
+}
+
+// middleware is one middleware node on its own.
+func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	n := a.g.nodes[id]
 	if n == nil || n.kind() != string(discover.KindMiddleware) {
 		return MiddlewareInstance{}, false
 	}
 	node, _ := a.Node(id)
 	instance := MiddlewareInstance{
-		AssetNode: node, Dependents: []AssetNode{}, Liveness: LivenessUnknown,
-		Sources: n.sources, LastSeenAt: n.lastSeen,
+		AssetNode: node, Dependents: []AssetNode{}, Liveness: LivenessUnknown, Joined: []JoinedInstance{},
+		Sources: slices.Clone(n.sources), LastSeenAt: n.lastSeen,
 	}
 	instance.Address, _ = n.row.Attrs[discover.AttrAddress].(string)
+	instance.PeerAddress, _ = n.row.Attrs[discover.AttrPeerAddress].(string)
+	instance.PeerPort = int(attrInt(n.row.Attrs, discover.AttrPeerPort))
+	instance.Locality, _ = n.row.Attrs[discover.AttrLocality].(string)
+	instance.CallerHost, _ = n.row.Attrs[discover.AttrCallerHost].(string)
 	if n.row.OwnerID != 0 {
 		if protocol, raw, ok := strings.Cut(n.row.Key, "/"); ok && protocol != "" {
 			if port, err := strconv.Atoi(raw); err == nil {
@@ -229,6 +499,82 @@ func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
 		}
 	}
 	return instance, true
+}
+
+// Services returns every service node, by name, namespace, environment.
+func (a *Assets) Services() []ServiceEntry {
+	items := []ServiceEntry{}
+	for _, id := range a.g.order {
+		if entry, ok := a.service(id); ok {
+			items = append(items, entry)
+		}
+	}
+	sort.SliceStable(items, func(i, j int) bool {
+		x, y := items[i], items[j]
+		if x.Name != y.Name {
+			return x.Name < y.Name
+		}
+		if x.Namespace != y.Namespace {
+			return x.Namespace < y.Namespace
+		}
+		return x.Environment < y.Environment
+	})
+	return items
+}
+
+func (a *Assets) service(id int64) (ServiceEntry, bool) {
+	n := a.g.nodes[id]
+	if n == nil || n.kind() != string(discover.KindService) {
+		return ServiceEntry{}, false
+	}
+	node, _ := a.Node(id)
+	entry := ServiceEntry{AssetNode: node}
+	entry.Namespace, _ = n.row.Attrs[discover.AttrNamespace].(string)
+	entry.Environment, _ = n.row.Attrs[discover.AttrEnvironment].(string)
+	return entry, true
+}
+
+// ServiceByID returns one service with what runs it, what calls it and what it calls.
+func (a *Assets) ServiceByID(id int64) (ServiceDetail, bool) {
+	entry, ok := a.service(id)
+	if !ok {
+		return ServiceDetail{}, false
+	}
+	n := a.g.nodes[id]
+	detail := ServiceDetail{
+		ServiceEntry: entry, Hosts: []AssetRelation{}, Workloads: []AssetRelation{},
+		Upstream: []AssetRelation{}, Downstream: []AssetRelation{},
+		Sources: slices.Clone(n.sources), LastSeenAt: n.lastSeen,
+	}
+	if s, ok := a.services[serviceKey{entry.Name, entry.Namespace, entry.Environment}]; ok && a.tracesOK {
+		detail.Figures = &ServiceFigures{Source: s.Source, Status: s.Status, RPS: s.RPS, ErrorRate: s.ErrorRate, P99Seconds: s.P99Seconds, Instances: s.Instances}
+	}
+	for _, relation := range a.Relations(id) {
+		out := relation.Direction == "out"
+		switch {
+		case relation.Relation == relationRunsOn && out && relation.Node.Kind == string(discover.KindHost):
+			detail.Hosts = append(detail.Hosts, relation)
+		case relation.Relation == relationRunsOn && out:
+			detail.Workloads = append(detail.Workloads, relation)
+		case relation.Relation == relationBelongsTo && out && detail.Application == nil:
+			node := relation.Node
+			detail.Application = &node
+		case relation.Relation == relationCalls && !out:
+			detail.Upstream = append(detail.Upstream, relation)
+		case (relation.Relation == relationCalls || relation.Relation == relationDependsOn) && out:
+			// A traced instance joined to an Edge-found one is shown as that instance, judged by its calls.
+			if into, ok := a.absorbed[relation.Node.ID]; ok {
+				status, reason := relation.Node.Status, relation.Node.Reason
+				relation.Node, _ = a.Node(into)
+				relation.Node.Status, relation.Node.Reason = status, reason
+			}
+			detail.Downstream = append(detail.Downstream, relation)
+		}
+	}
+	for _, list := range [][]AssetRelation{detail.Hosts, detail.Workloads, detail.Upstream, detail.Downstream} {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].Node.Name < list[j].Node.Name })
+	}
+	return detail, true
 }
 
 // IncidentNodes returns the ids of the nodes an incident names (graph.matchIncident), ascending.

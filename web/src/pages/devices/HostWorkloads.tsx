@@ -9,9 +9,10 @@ import { useTimezone } from '../incidents/time';
 import { useHostWorkloads, type AssetNode } from './api';
 import { BlockError, Missing, NodeStatus, TypeChip } from './blocks';
 
-/** Where a node on the machine opens: a middleware instance its own page, anything else its place on the topology. */
+/** Where a node opens: a service, a middleware instance or a managed host its own page, anything else its place on the topology. */
 export function nodeHref(node: Pick<AssetNode, 'id' | 'kind' | 'device_id'>): string {
   if (node.kind === 'middleware') return `/devices/middleware/${node.id}`;
+  if (node.kind === 'service') return `/services/${node.id}`;
   if (node.kind === 'host' && node.device_id) return `/devices/hosts/${node.device_id}`;
   // Containers are folded into their host on the canvas unless asked for.
   return `/topology?${new URLSearchParams({ node: String(node.id), ...(node.kind === 'container' ? { containers: '1' } : {}) })}`;

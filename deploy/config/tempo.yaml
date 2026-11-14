@@ -54,8 +54,10 @@ metrics_generator:
     service_graphs:
       # Carries the namespace and environment of both ends, so an edge names services unambiguously, and the
       # database kind (client_db_system), so the topology page can call a middleware node "mysql" rather than
-      # just "database".
-      dimensions: [service.namespace, deployment.environment, db.system]
+      # just "database". The caller's host.name and the server.address / server.port of its client span let
+      # the resource pages tell instances of the same peer name apart, and tie one to the machine an Edge
+      # found it listening on (client_host_name, client_server_address, client_server_port).
+      dimensions: [service.namespace, deployment.environment, db.system, host.name, server.address, server.port]
       # Calls to uninstrumented peers (databases etc.) show up as virtual nodes named from these attributes.
       peer_attributes:
         - peer.service
