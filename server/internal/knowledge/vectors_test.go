@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,7 +89,7 @@ func newVectorEnv(t *testing.T) *vectorEnv {
 	return e
 }
 
-// indexAll runs rounds until nothing is pending, as the job queue would.
+// indexAll runs rounds until nothing is pending, as the job queue would, index builds included.
 func (e *vectorEnv) indexAll() {
 	e.t.Helper()
 	for range 200 {
@@ -96,11 +97,53 @@ func (e *vectorEnv) indexAll() {
 		if err != nil {
 			e.t.Fatal(err)
 		}
+		e.buildIndexes()
 		if !more {
 			return
 		}
 	}
 	e.t.Fatal("indexing did not finish")
+}
+
+// buildIndexes runs the queued index builds the way the job queue would (the tests start no queue).
+func (e *vectorEnv) buildIndexes() {
+	e.t.Helper()
+	ctx := e.t.Context()
+	for range 10 {
+		var id, space int64
+		err := e.pool.QueryRow(ctx, `SELECT id, (args ->> 'space_id')::bigint FROM jobs WHERE kind = $1 ORDER BY id LIMIT 1`,
+			(vectorIndexArgs{}).Kind()).Scan(&id, &space)
+		if err != nil {
+			return // none queued
+		}
+		if err := (vectorIndexWorker{m: e.module}).Work(ctx, &jobs.Job[vectorIndexArgs]{Args: vectorIndexArgs{SpaceID: space}}); err != nil {
+			e.t.Fatalf("index build: %v", err)
+		}
+		if _, err := e.pool.Exec(ctx, `DELETE FROM jobs WHERE id = $1`, id); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+}
+
+// inputBounds is the token upper bound of each chunk's embedding input, smallest first.
+func (e *vectorEnv) inputBounds() []int {
+	e.t.Helper()
+	rows, err := e.pool.Query(e.t.Context(), `SELECT d.title, c.heading_path, c.content FROM knowledge_chunks c
+		JOIN knowledge_documents d ON d.id = c.document_id WHERE c.embed_key IS NOT NULL`)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer rows.Close()
+	var bounds []int
+	for rows.Next() {
+		var title, heading, content string
+		if err := rows.Scan(&title, &heading, &content); err != nil {
+			e.t.Fatal(err)
+		}
+		bounds = append(bounds, tokenUpperBound(embedInput(title, heading, content)))
+	}
+	slices.Sort(bounds)
+	return bounds
 }
 
 func (e *vectorEnv) count(sql string, args ...any) int {
@@ -641,6 +684,7 @@ func TestMaintenanceRepairs(t *testing.T) {
 	if _, err := e.module.maintainWithActor(ctx, "admin"); err != nil {
 		t.Fatalf("check: %v", err)
 	}
+	e.buildIndexes() // the check queues the build; its own job runs it
 	if e.orphans() != 0 || e.count(`SELECT count(*) FROM pg_indexes WHERE indexname = $1`, fmt.Sprintf("knowledge_embeddings_space_%d", sp.ID)) != 1 {
 		t.Fatal("check did not collect the orphan or rebuild the index")
 	}
@@ -759,10 +803,15 @@ func TestSlowBatchesShrink(t *testing.T) {
 // shows): it is given up with the reason, and tried again when the model takes more.
 func TestTooLongInputsAreRefused(t *testing.T) {
 	e := newVectorEnv(t)
-	e.models.mu.Lock()
-	e.models.cfg.MaxInputTokens = 98 // the sample's sections take 93, 103 and 103 tokens at most
-	e.models.mu.Unlock()
 	e.upload("operator", sampleDocs[:1], nil)
+	bounds := e.inputBounds()
+	if len(bounds) < 2 || bounds[0] == bounds[len(bounds)-1] {
+		t.Fatalf("the sample needs sections of different sizes: %v", bounds)
+	}
+	limit := (bounds[0] + bounds[len(bounds)-1]) / 2 // the larger sections are over it
+	e.models.mu.Lock()
+	e.models.cfg.MaxInputTokens = limit
+	e.models.mu.Unlock()
 	e.indexAll()
 	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND gave_up`) == 0 || e.count(`SELECT count(*) FROM knowledge_embeddings`) == 0 {
 		t.Fatal("expected some chunks refused as too long and the rest embedded")
@@ -772,13 +821,19 @@ func TestTooLongInputsAreRefused(t *testing.T) {
 		probes[p] = true
 	}
 	for _, input := range e.fake.Inputs() {
-		if !probes[input] && tokenUpperBound(input) > 98 { // the fingerprint probes are not chunks
+		if !probes[input] && tokenUpperBound(input) > limit { // the fingerprint probes are not chunks
 			t.Fatalf("an input over the limit was sent: up to %d tokens", tokenUpperBound(input))
 		}
 	}
-	// Dense text costs more tokens than its estimate: base64 and emoji are judged by a safe bound.
-	if tokenUpperBound(strings.Repeat("QmFzZTY0", 190)) < 1500 || tokenUpperBound(strings.Repeat("😀", 750)) < 1500 {
+	// Dense text costs more tokens than its estimate: base64 (measured 0.82 token per character)
+	// and emoji are judged by a safe bound. The largest ordinary chunks, 1500 Chinese characters or
+	// a 2000-character code line under a heading, still fit what a service must take at save.
+	if tokenUpperBound(strings.Repeat("QmFzZTY0", 190)) < 1520*82/100 || tokenUpperBound(strings.Repeat("😀", 750)) < 1500 {
 		t.Fatal("the token bound is below what base64 or emoji cost")
+	}
+	if han, line := tokenUpperBound(embedInput("部署手册", "第三章 › 扩容", strings.Repeat("集群扩容步骤", 250))),
+		tokenUpperBound(embedInput("server/cmd/main.go", "Server › Start", strings.Repeat("x := y + 1; ", 167)[:2000])); han > llm.MinEmbeddingInputTokens || line > llm.MinEmbeddingInputTokens {
+		t.Fatalf("ordinary chunks over the save minimum %d: Chinese %d, code line %d", llm.MinEmbeddingInputTokens, han, line)
 	}
 	// What was given up does not keep the space from being used, and is shown as one kind of error
 	// with the documents it concerns.

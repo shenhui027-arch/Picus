@@ -5,7 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
 	"picus/internal/jobs"
@@ -27,7 +30,10 @@ type checkResult struct {
 	Collected     int64     `json:"collected"`
 	BadDimensions int64     `json:"bad_dimensions"`
 	IndexRebuilt  bool      `json:"index_rebuilt"`
-	KeyMismatches int64     `json:"key_mismatches"`
+	// IndexQueued: the index was found unusable and its rebuild queued (a job of its own, which
+	// sets IndexRebuilt on the recorded check when done).
+	IndexQueued   bool  `json:"index_queued"`
+	KeyMismatches int64 `json:"key_mismatches"`
 }
 
 // Disabled sources retain reusable vectors for the same window as retired spaces.
@@ -56,99 +62,131 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 	if err != nil {
 		return result, err
 	}
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return result, fmt.Errorf("begin index maintenance: %w", err)
+	// Collection commits one batch at a time, so record the requested action before its first write.
+	if actor != "" {
+		if err := auth.AuditIn(ctx, conn, actor, "knowledge.index.check", "knowledge index"); err != nil {
+			return result, fmt.Errorf("audit index maintenance: %w", err)
+		}
 	}
-	defer tx.Rollback(ctx)
-	var rebuild []embeddingSpace
+	// Keep time for the result write after collection or sampling exhausts the inspection budget.
+	workCtx, stopWork := context.WithTimeout(ctx, 35*time.Second)
+	defer stopWork()
 	for _, sp := range spaces {
+		if workCtx.Err() != nil {
+			break
+		}
 		if sp.State != "active" && sp.State != "building" {
 			continue
 		}
 		check := checkResult{At: result.At}
-		tag, err := tx.Exec(ctx, `
-			DELETE FROM knowledge_embeddings e WHERE e.space_id = $1
-			 AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-			                 WHERE c.embed_key = e.embed_key AND `+retainsVectors()+`)`, sp.ID, result.At.Add(-rollbackWindow))
+		needsRebuild := false
+		check.Collected, err = collectIndexBatches(workCtx, conn, `
+			DELETE FROM knowledge_embeddings WHERE space_id = $1 AND embed_key IN (
+			 SELECT e.embed_key FROM knowledge_embeddings e WHERE e.space_id = $1
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+			                  WHERE c.embed_key = e.embed_key AND `+retainsVectors()+`)
+			 LIMIT 5000)`, sp.ID, result.At.Add(-rollbackWindow))
 		if err != nil {
 			return result, fmt.Errorf("collect unused vectors: %w", err)
 		}
-		check.Collected = tag.RowsAffected()
-		if _, err := tx.Exec(ctx, `
-			DELETE FROM knowledge_embedding_failures f WHERE f.space_id = $1
-			 AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-			                 WHERE c.embed_key = f.embed_key AND `+participates()+`)`, sp.ID); err != nil {
+		if _, err := collectIndexBatches(workCtx, conn, `
+			DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND embed_key IN (
+			 SELECT f.embed_key FROM knowledge_embedding_failures f WHERE f.space_id = $1
+			  AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+			                  WHERE c.embed_key = f.embed_key AND `+participates()+`)
+			 LIMIT 5000)`, sp.ID); err != nil {
 			return result, fmt.Errorf("collect unused embedding failures: %w", err)
 		}
-		tag, err = tx.Exec(ctx, `DELETE FROM knowledge_embeddings WHERE space_id = $1 AND cardinality(embedding) <> $2`, sp.ID, sp.Dimensions)
+		check.BadDimensions, err = collectIndexBatches(workCtx, conn, `DELETE FROM knowledge_embeddings
+			WHERE space_id = $1 AND embed_key IN (SELECT embed_key FROM knowledge_embeddings
+			 WHERE space_id = $1 AND cardinality(embedding) <> $2 LIMIT 5000)`, sp.ID, sp.Dimensions)
 		if err != nil {
 			return result, fmt.Errorf("remove vectors with wrong dimensions: %w", err)
 		}
-		check.BadDimensions = tag.RowsAffected()
-		var valid bool
-		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass($1) AND indisvalid)`,
-			fmt.Sprintf("knowledge_embeddings_space_%d", sp.ID)).Scan(&valid); err != nil {
-			return result, fmt.Errorf("inspect vector index: %w", err)
-		}
-		if !valid {
-			sp.IndexedAt = nil
-			rebuild = append(rebuild, sp)
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT d.title, c.heading_path, c.content, c.embed_key
-			  FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-			  JOIN knowledge_embeddings e ON e.embed_key = c.embed_key AND e.space_id = $1
-			 ORDER BY random() LIMIT 100`, sp.ID)
-		if err != nil {
-			return result, fmt.Errorf("sample embedding keys: %w", err)
-		}
-		for rows.Next() {
-			var title, heading, content string
-			var key []byte
-			if err := rows.Scan(&title, &heading, &content, &key); err != nil {
-				rows.Close()
-				return result, fmt.Errorf("scan embedding key sample: %w", err)
+		if workCtx.Err() == nil {
+			var valid bool
+			if err := conn.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_index WHERE indexrelid = to_regclass($1) AND indisvalid)`,
+				fmt.Sprintf("knowledge_embeddings_space_%d", sp.ID)).Scan(&valid); err != nil {
+				return result, fmt.Errorf("inspect vector index: %w", err)
 			}
-			if !bytes.Equal(key, embedKey(title, heading, content)) {
-				check.KeyMismatches++
+			if !valid {
+				needsRebuild, check.IndexQueued = true, true
+				if _, err := conn.Exec(ctx, `UPDATE knowledge_embedding_spaces SET indexed_at = NULL WHERE id = $1`, sp.ID); err != nil {
+					return result, err
+				}
+			}
+			check.KeyMismatches, err = m.sampleEmbeddingKeys(workCtx, conn, sp.ID)
+			if err != nil && workCtx.Err() == nil {
+				return result, err
 			}
 		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return result, fmt.Errorf("sample embedding keys: %w", err)
-		}
-		rows.Close()
 		raw, err := json.Marshal(check)
 		if err != nil {
 			return result, fmt.Errorf("encode index maintenance: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2,
-			indexed_at = CASE WHEN $3 THEN NULL ELSE indexed_at END WHERE id = $1`, sp.ID, raw, !valid); err != nil {
+		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2 WHERE id = $1`, sp.ID, raw); err != nil {
 			return result, fmt.Errorf("record index maintenance: %w", err)
 		}
+		if needsRebuild {
+			if err := m.queueVectorIndex(ctx, sp.ID); err != nil {
+				return result, fmt.Errorf("queue vector index repair: %w", err)
+			}
+		}
 		result.Collected += check.Collected
+		result.IndexQueued = result.IndexQueued || check.IndexQueued
 		result.BadDimensions += check.BadDimensions
 		result.KeyMismatches += check.KeyMismatches
 	}
-	if actor != "" {
-		if err := auth.AuditIn(ctx, tx, actor, "knowledge.index.check", "knowledge index"); err != nil {
-			return result, fmt.Errorf("audit index maintenance: %w", err)
-		}
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return result, fmt.Errorf("commit index maintenance: %w", err)
-	}
-	for _, sp := range rebuild {
-		// Concurrent DDL runs after the cleanup and audit transaction has committed.
-		if err := m.createVectorIndex(ctx, sp); err != nil {
-			return result, fmt.Errorf("rebuild vector index: %w", err)
-		}
-		result.IndexRebuilt = true
-		if _, err := conn.Exec(ctx, `UPDATE knowledge_embedding_spaces
-			SET last_check = jsonb_set(last_check, '{index_rebuilt}', 'true') WHERE id = $1`, sp.ID); err != nil {
-			return result, fmt.Errorf("record repaired vector index: %w", err)
-		}
-	}
 	return result, nil
+}
+
+func collectIndexBatches(ctx context.Context, conn *pgxpool.Conn, query string, args ...any) (int64, error) {
+	var collected int64
+	for ctx.Err() == nil {
+		// Each statement is its own transaction, retaining progress when the budget runs out.
+		tag, err := conn.Exec(ctx, query, args...)
+		if err != nil {
+			if ctx.Err() != nil {
+				return collected, nil
+			}
+			return collected, err
+		}
+		collected += tag.RowsAffected()
+		if tag.RowsAffected() < 5000 {
+			break
+		}
+	}
+	return collected, nil
+}
+
+// sampleEmbeddingKeys checks about 100 chunks from a random point of the primary key (wrapping to
+// the lowest ids), so the cost does not grow with the library, and a small library is sampled at
+// all: a page sample (TABLESAMPLE SYSTEM) often reads none of a few thousand rows.
+func (m *Module) sampleEmbeddingKeys(ctx context.Context, conn *pgxpool.Conn, spaceID int64) (int64, error) {
+	var lo, hi int64
+	if err := conn.QueryRow(ctx, `SELECT coalesce(min(id), 0), coalesce(max(id), 0) FROM knowledge_chunks`).Scan(&lo, &hi); err != nil {
+		return 0, fmt.Errorf("sample embedding keys: %w", err)
+	}
+	start := lo + rand.Int64N(hi-lo+1)
+	const sample = `SELECT d.title, c.heading_path, c.content, c.embed_key
+		FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+		JOIN knowledge_embeddings e ON e.embed_key = c.embed_key AND e.space_id = $1`
+	rows, err := conn.Query(ctx, `(`+sample+` WHERE c.id >= $2 ORDER BY c.id LIMIT 100)
+		UNION ALL (`+sample+` WHERE c.id < $2 ORDER BY c.id LIMIT 100) LIMIT 100`, spaceID, start)
+	if err != nil {
+		return 0, fmt.Errorf("sample embedding keys: %w", err)
+	}
+	defer rows.Close()
+	var mismatches int64
+	for rows.Next() {
+		var title, heading, content string
+		var key []byte
+		if err := rows.Scan(&title, &heading, &content, &key); err != nil {
+			return mismatches, fmt.Errorf("scan embedding key sample: %w", err)
+		}
+		if !bytes.Equal(key, embedKey(title, heading, content)) {
+			mismatches++
+		}
+	}
+	return mismatches, rows.Err()
 }

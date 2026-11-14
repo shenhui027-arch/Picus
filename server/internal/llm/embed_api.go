@@ -28,6 +28,7 @@ type embeddingView struct {
 	Enabled            bool   `json:"enabled"`
 	Dimensions         int    `json:"dimensions"`
 	MaxInputTokens     int    `json:"max_input_tokens"`
+	InputLimitSource   string `json:"input_limit_source"`
 	QueryPrefix        string `json:"query_prefix"`
 	DocumentPrefix     string `json:"document_prefix"`
 	BatchModelID       *int64 `json:"batch_model_id"`
@@ -41,14 +42,14 @@ func (s *Service) embeddingSettings(ctx context.Context) (embeddingView, error) 
 	var baseURL, batchURL string
 	err := s.pool.QueryRow(ctx, `
 		SELECT m.id, m.name, m.model, p.id, p.name, p.base_url, d.confirmed_host,
-		       m.enabled AND p.enabled, m.dimensions, m.max_input_tokens, m.query_prefix, m.document_prefix,
+		       m.enabled AND p.enabled, m.dimensions, m.max_input_tokens, m.input_limit_source, m.query_prefix, m.document_prefix,
 		       d.batch_model_id, COALESCE(bp.base_url, ''), d.batch_confirmed_host
 		  FROM llm_defaults d JOIN llm_models m ON m.id = d.model_id
 		  JOIN llm_providers p ON p.id = m.provider_id
 		  LEFT JOIN llm_models bm ON bm.id = d.batch_model_id
 		  LEFT JOIN llm_providers bp ON bp.id = bm.provider_id WHERE d.purpose = 'embedding'`).
 		Scan(&view.ModelID, &view.Model, &view.ModelName, &view.ProviderID, &view.Provider, &baseURL,
-			&view.ConfirmedHost, &view.Enabled, &view.Dimensions, &view.MaxInputTokens, &view.QueryPrefix,
+			&view.ConfirmedHost, &view.Enabled, &view.Dimensions, &view.MaxInputTokens, &view.InputLimitSource, &view.QueryPrefix,
 			&view.DocumentPrefix, &view.BatchModelID, &batchURL, &view.BatchConfirmedHost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return embeddingView{}, nil
@@ -57,9 +58,9 @@ func (s *Service) embeddingSettings(ctx context.Context) (embeddingView, error) 
 		return embeddingView{}, fmt.Errorf("read embedding settings: %w", err)
 	}
 	view.Host = hostOf(baseURL)
-	view.NeedsConfirm = view.Host != view.ConfirmedHost
+	view.NeedsConfirm = view.Host == "" || view.Host != view.ConfirmedHost
 	view.BatchHost = hostOf(batchURL)
-	view.BatchNeedsConfirm = view.BatchModelID != nil && view.BatchHost != view.BatchConfirmedHost
+	view.BatchNeedsConfirm = view.BatchModelID != nil && (view.BatchHost == "" || view.BatchHost != view.BatchConfirmedHost)
 	return view, nil
 }
 
@@ -81,6 +82,7 @@ type embeddingRequest struct {
 	DocumentPrefix   string `json:"document_prefix"`
 	BatchModelID     *int64 `json:"batch_model_id"`
 	BatchConfirmHost string `json:"batch_confirm_host"`
+	inputLimitSource string
 }
 
 func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -124,6 +126,10 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	host := hostOf(baseURL)
+	if host == "" {
+		bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
+		return
+	}
 	if body.ConfirmHost != host {
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_confirm_host", "请确认知识内容会发送到 "+host, map[string]any{"host": host})
 		return
@@ -161,6 +167,10 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 			return
 		}
 		batchHost := hostOf(batchURL)
+		if batchHost == "" {
+			bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
+			return
+		}
 		if body.BatchConfirmHost != batchHost {
 			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_confirm_host", "请确认知识内容会发送到 "+batchHost, map[string]any{"host": batchHost})
 			return
@@ -232,7 +242,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		return
 	}
 	body.MaxInputTokens = maxInputTokens
-	modelTooSmall := maxInputTokens <= 600 && source != "" && source != "assumed"
+	modelTooSmall := maxInputTokens <= 600 && source == "measured"
 	if batchEmbedder != nil {
 		batchLimit, batchMeasured, batchSource, err := embeddingInputLimit(ctx, batchEmbedder, limit)
 		if err != nil {
@@ -240,9 +250,9 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 			return
 		}
 		if batchLimit < body.MaxInputTokens {
-			modelTooSmall = batchLimit <= 600 && batchSource != "" && batchSource != "assumed"
+			modelTooSmall = batchLimit <= 600 && batchSource == "measured"
 		} else if batchLimit == body.MaxInputTokens {
-			modelTooSmall = modelTooSmall || batchLimit <= 600 && batchSource != "" && batchSource != "assumed"
+			modelTooSmall = modelTooSmall || batchLimit <= 600 && batchSource == "measured"
 		}
 		if source == "assumed" || batchSource == "assumed" {
 			source = "assumed"
@@ -255,17 +265,22 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	if body.MaxInputTokens < MinEmbeddingInputTokens {
 		kind := "service"
 		message := fmt.Sprintf("当前输入上限为 %d 个 token，知识片段连同标题最长约 %d 个；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）", body.MaxInputTokens, MinEmbeddingInputTokens)
+		params := map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens}
 		if body.MaxInputTokens == 0 {
-			message = "服务拒绝了约 2000 token 及以上的输入，无法确认它能完整接收约 1800 token 的知识片段；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）"
-		}
-		if modelTooSmall {
+			// Rejection bounds the probes, not the unknown capacity of the service.
+			const rejectedAbove = 15 * 140
+			params = map[string]any{"rejected_above": rejectedAbove, "required": MinEmbeddingInputTokens}
+			message = fmt.Sprintf("服务拒绝了约 %d token 及以上的输入，无法确认它能完整接收约 %d token 的知识片段；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）", rejectedAbove, MinEmbeddingInputTokens)
+		} else if modelTooSmall {
 			kind = "model"
 			message = fmt.Sprintf("这个模型的输入上限约为 %d 个 token，装不下一个约 %d token 的知识片段；请换用支持更长输入的模型", body.MaxInputTokens, MinEmbeddingInputTokens)
 		}
+		params["kind"] = kind
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_input_too_small",
-			message, map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens, "kind": kind})
+			message, params)
 		return
 	}
+	body.inputLimitSource = source
 	if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body)) {
 		return
 	}
@@ -276,10 +291,9 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		embeddingView
-		DetectedDimensions  int    `json:"detected_dimensions"`
-		MeasuredInputTokens int    `json:"measured_input_tokens"`
-		InputLimitSource    string `json:"input_limit_source"`
-	}{view, detected, measured, source})
+		DetectedDimensions  int `json:"detected_dimensions"`
+		MeasuredInputTokens int `json:"measured_input_tokens"`
+	}{view, detected, measured})
 }
 
 // embeddingInputLimit tries shorter texts after HTTP rejection because a service that rejects
@@ -288,7 +302,8 @@ func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (
 	text := strings.Join(ProbeTexts, "\n") + "\n"
 	firstUsage := 0
 	longerRejected := false
-	// Repeating the fixed ~140-token block makes the 6000/4000/3000/2000-token probes comparable.
+	// Repeating the fixed ~140-token block makes the 6000/4000/3000/2000-token probes comparable;
+	// the shortest still clears the 1800-token floor when accepted.
 	for _, repetitions := range []int{43, 29, 22, 15} {
 		var usage int
 		_, usage, err = embedder.Embed(ctx, []string{strings.Repeat(text, repetitions)})
@@ -309,7 +324,7 @@ func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (
 			limit = max(0, usage-2)
 			measured, source = limit, "lower_bound"
 			if longerRejected {
-				return limit, measured, "measured", nil
+				return limit, measured, source, nil
 			}
 			continue
 		}

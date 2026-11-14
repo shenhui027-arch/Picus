@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"golang.org/x/net/idna"
 )
 
 const (
@@ -33,8 +34,12 @@ const (
 
 	// DefaultMaxInputTokens is assumed for an embedding model whose input limit is not known.
 	DefaultMaxInputTokens = 8192
-	// MinEmbeddingInputTokens reserves about 1800 tokens for a 1500-character chunk with its
-	// title and heading path, so a complete chunk fits without truncation.
+	// MinEmbeddingInputTokens is what a service must take whole: the largest chunk of ordinary
+	// content the chunkers make (1500 Chinese characters, or one 2000-character code line at 0.85
+	// token per ASCII character) with a usual title and heading path, about 1700 tokens by the
+	// knowledge package's upper bound. A heavier chunk (all emoji, a very long heading path) is
+	// refused on its own with the reason, never cut; sizing the floor for such content would turn
+	// away Ollama's default context (2045 tokens) for every library.
 	MinEmbeddingInputTokens = 1800
 	// MaxEmbeddingDimensions is the largest vector the HNSW index takes (halfvec).
 	MaxEmbeddingDimensions = 4000
@@ -242,6 +247,7 @@ type EmbeddingConfig struct {
 	// RequestDimensions is sent as "dimensions" when not 0.
 	RequestDimensions int
 	MaxInputTokens    int // DefaultMaxInputTokens when the model's is not known
+	InputLimitSource  string
 	QueryPrefix       string
 	DocumentPrefix    string
 	Embedder          Embedder
@@ -271,13 +277,13 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	var batchID *int64
 	var batchConfirmedHost string
 	err := s.pool.QueryRow(ctx, `
-		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, p.api_key, COALESCE(d.confirmed_host, ''),
+		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, m.input_limit_source, p.api_key, COALESCE(d.confirmed_host, ''),
 		       m.query_prefix, m.document_prefix, m.provider_id, d.batch_model_id, COALESCE(d.batch_confirmed_host, '')
 		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
 		  LEFT JOIN llm_defaults d ON d.model_id = m.id AND d.purpose = 'embedding'
 		 WHERE (m.id = $1 OR ($1 = 0 AND d.model_id IS NOT NULL))
 		   AND m.capability = 'embedding' AND m.enabled AND p.enabled AND p.kind = 'openai'`, id).
-		Scan(&cfg.ModelID, &cfg.Model, &baseURL, &cfg.RequestDimensions, &cfg.MaxInputTokens, &sealed, &confirmedHost,
+		Scan(&cfg.ModelID, &cfg.Model, &baseURL, &cfg.RequestDimensions, &cfg.MaxInputTokens, &cfg.InputLimitSource, &sealed, &confirmedHost,
 			&cfg.QueryPrefix, &cfg.DocumentPrefix, &providerID, &batchID, &batchConfirmedHost)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EmbeddingConfig{}, ErrNoModel
@@ -286,7 +292,7 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 		return EmbeddingConfig{}, fmt.Errorf("load embedding model: %w", err)
 	}
 	cfg.Host = hostOf(baseURL)
-	if dimensions == nil && cfg.Host != confirmedHost {
+	if cfg.Host == "" || dimensions == nil && cfg.Host != confirmedHost {
 		return EmbeddingConfig{}, ErrHostNotConfirmed
 	}
 	if dimensions != nil {
@@ -311,10 +317,11 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return EmbeddingConfig{}, fmt.Errorf("load batch embedding model: %w", err)
 		}
-		if err == nil && ModelNameKey(batchModel) == ModelNameKey(cfg.Model) && hostOf(batchURL) == batchConfirmedHost {
+		batchHost := hostOf(batchURL)
+		if err == nil && ModelNameKey(batchModel) == ModelNameKey(cfg.Model) && batchHost != "" && batchHost == batchConfirmedHost {
 			// The query model remains usable when only the optional batch key was lost.
 			if batchKey, err := s.openKey(batchSealed); err == nil {
-				cfg.BatchHost = hostOf(batchURL)
+				cfg.BatchHost = batchHost
 				cfg.BatchEmbedder = NewOpenAIEmbedder(batchURL, batchModel, batchKey, cfg.RequestDimensions)
 			}
 		}
@@ -329,12 +336,30 @@ func ModelNameKey(name string) string {
 
 // hostOf includes the scheme so switching to plaintext requires fresh confirmation. Default
 // ports are omitted because spelling out the same endpoint must not require another confirmation.
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func hostOf(baseURL string) string {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
 	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if !isASCII(host) {
+		// Confirmation must compare the same ASCII host that browsers display for an IDN. ASCII
+		// names are left as they are: the lookup profile refuses underscores, which Docker service
+		// names (ollama_gpu) use and browsers accept.
+		host, err = idna.Lookup.ToASCII(host)
+		if err != nil || host == "" {
+			return ""
+		}
+	}
 	if scheme == "http" && port == "80" || scheme == "https" && port == "443" {
 		port = ""
 	}

@@ -1,0 +1,229 @@
+package knowledge
+
+// Regressions from the review of #163: the batch address failing or answering other vectors, a
+// service that is flaky or slow (capacity, not content), spaces kept for their rollback window,
+// documents whose original fails to parse again, and the passage shown for a title-only match.
+
+import (
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"picus/internal/llm"
+	"picus/internal/llm/llmtest"
+)
+
+func (e *vectorEnv) unembedded() int {
+	e.t.Helper()
+	return e.count(`SELECT count(*) FROM knowledge_chunks c WHERE c.embed_key IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings v WHERE v.embed_key = c.embed_key)`)
+}
+
+// The batch address (a GPU) is used while it works; when it stops answering mid-run the primary
+// takes over instead of the space being paused; when it answers other vectors, what it wrote since
+// its last good check is redone on the primary. A vector whose chunk is gone is not written back.
+func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
+	e := newVectorEnv(t)
+	batch := llmtest.NewFakeEmbeddings(t, 32) // the same model elsewhere: the same vectors
+	e.models.mu.Lock()
+	e.models.cfg.BatchEmbedder = llm.NewOpenAIEmbedder(batch.BaseURL(), "fake-embed", "", 0)
+	e.models.cfg.BatchHost = strings.TrimPrefix(batch.Server.URL, "http://")
+	e.models.mu.Unlock()
+	e.upload("operator", sampleDocs[:2], nil)
+	e.indexAll()
+	sp := e.space("active")
+	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`) == 0 || e.unembedded() != 0 {
+		t.Fatal("the batch address was not used")
+	}
+
+	// It goes down after passing its check, the health probe included.
+	batch.Fail = func(string, []string) (int, string) { return http.StatusServiceUnavailable, "" }
+	e.upload("operator", sampleDocs[2:], nil)
+	e.indexAll()
+	if n := e.unembedded(); n != 0 {
+		t.Fatalf("%d chunks left: the primary did not take over", n)
+	}
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND (paused_until IS NOT NULL OR last_error NOT LIKE '%改用主地址%')`, sp.ID) != 0 {
+		t.Fatal("the space was paused, or the fallback not shown")
+	}
+
+	// It comes back answering other vectors under the same name; its next check finds out.
+	batch.Fail, batch.Seed = nil, 99
+	e.module.batchUnavailableUntil.Store(0)
+	e.module.batchFingerprintMu.Lock()
+	for key := range e.module.batchCheckedUntil {
+		e.module.batchCheckedUntil[key] = time.Now() // due now; it last passed fingerprintEvery ago
+	}
+	e.module.batchFingerprintMu.Unlock()
+	e.indexAll()
+	if n := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`); n != 0 || e.unembedded() != 0 {
+		t.Fatalf("%d vectors of the batch address kept, %d chunks left", n, e.unembedded())
+	}
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND last_error LIKE '%不一致%'`, sp.ID) != 1 {
+		t.Fatal("the inconsistency was not shown")
+	}
+
+	// A document deleted while its vectors were computed leaves none behind.
+	gone := embeddingInput{key: []byte("deleted meanwhile")}
+	if err := e.module.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{gone}, [][]float32{make([]float32, sp.Dimensions)}, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if e.orphans() != 0 {
+		t.Fatal("a vector was written for a chunk that no longer exists")
+	}
+}
+
+// A flaky service (half its answers 503) and a slow one (one input always past the request
+// timeout while short probes pass) are the service's trouble: no chunk is given up for them. The
+// slow input is counted as slow and kept being retried, and gets its vector once the service keeps up.
+func TestServiceTroubleBlamesNoContent(t *testing.T) {
+	e := newVectorEnv(t)
+	e.module.indexConfig.Batch = 1
+	e.module.indexConfig.RequestTimeout = 300 * time.Millisecond
+	e.module.indexConfig.RoundTimeout = 8 * time.Second
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	e.upload("operator", sampleDocs[1:], nil)
+	retryAll := func() {
+		t.Helper()
+		if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_failures SET next_attempt_at = now()`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = NULL, unreachable_since = NULL`); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	coin := rand.New(rand.NewPCG(1, 2))
+	e.fake.Fail = func(string, []string) (int, string) {
+		if coin.IntN(2) == 0 {
+			return http.StatusServiceUnavailable, ""
+		}
+		return 0, ""
+	}
+	for range 8 {
+		e.indexAll()
+		retryAll()
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE gave_up`); n != 0 || e.unembedded() != 0 {
+		t.Fatalf("flaky service: %d chunks given up, %d left", n, e.unembedded())
+	}
+
+	e.upload("operator", []testFile{{"sop/slow.md", "# 慢的一段\n\n这一段总让服务超时：inode 回收。\n"}}, nil)
+	e.fake.Fail = func(_ string, texts []string) (int, string) {
+		for _, text := range texts {
+			if strings.Contains(text, "inode 回收") {
+				time.Sleep(time.Second) // past the request timeout and its doubled retry
+			}
+		}
+		return 0, ""
+	}
+	for range 6 {
+		retryAll()
+		e.indexAll()
+	}
+	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE slow AND NOT gave_up AND attempts >= 5 AND last_error LIKE '%服务过慢%'`) != 1 {
+		t.Fatal("the slow input was not kept as slow, or was given up")
+	}
+	var status struct {
+		Spaces []struct {
+			Counts indexCounts `json:"counts"`
+		} `json:"spaces"`
+	}
+	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+	if len(status.Spaces) != 1 || status.Spaces[0].Counts.Slow != 1 || status.Spaces[0].Counts.GaveUp != 0 {
+		t.Fatalf("counts: %+v", status.Spaces)
+	}
+	e.fake.Fail = nil
+	retryAll()
+	e.indexAll()
+	if e.unembedded() != 0 || e.count(`SELECT count(*) FROM knowledge_embedding_failures`) != 0 {
+		t.Fatal("the slow input did not get its vector once the service kept up")
+	}
+}
+
+// Spaces are kept for the rollback window: a new build leaves the retired space, and a build the
+// admin moved away from (A → B → A) stays until its window ends, then goes.
+func TestSpacesKeptForTheirWindow(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	first := e.space("active")
+	e.models.use(e.fake, 2, "fake-embed-b")
+	e.indexAll()
+	if code := e.action("switch", fmt.Sprintf(`{"space_id":%d}`, e.space("building").ID)); code != http.StatusOK {
+		t.Fatalf("switch: %d", code)
+	}
+	e.models.use(e.fake, 3, "fake-embed-c")
+	e.indexAll()
+	third := e.space("building")
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND state = 'retired'`, first.ID) != 1 {
+		t.Fatal("a new build took the retired space with it")
+	}
+	e.models.use(e.fake, 2, "fake-embed-b") // back to the active model
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1`, third.ID) != 1 {
+		t.Fatal("the build moved away from went within its window")
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET created_at = now() - interval '8 days' WHERE id = $1`, third.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1`, third.ID) != 0 {
+		t.Fatal("the abandoned build was kept past its window")
+	}
+}
+
+// An original that fails to parse when the chunker changes keeps its chunks and is tried again
+// later (not on every pass); after three failures it is shown to the admin instead.
+func TestRechunkFailureIsRetriedThenShown(t *testing.T) {
+	e := newVectorEnv(t)
+	ctx := t.Context()
+	e.upload("operator", sampleDocs[1:2], nil)
+	chunks := e.count(`SELECT count(*) FROM knowledge_chunks`)
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0, format = 'pdf', original = 'not a pdf'::bytea`); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		if more, err := e.module.rechunkDocument(ctx); err != nil || !more {
+			t.Fatalf("attempt %d: more %v, %v", attempt, more, err)
+		}
+		if more, err := e.module.rechunkDocument(ctx); err != nil || more {
+			t.Fatalf("attempt %d: retried at once (more %v, %v)", attempt, more, err)
+		}
+		e.module.rechunkMu.Lock()
+		clear(e.module.rechunkRetryAt) // a day later, or a restart
+		e.module.rechunkMu.Unlock()
+		if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks {
+			t.Fatal("a failed parse lost the document's chunks")
+		}
+		marked := e.count(`SELECT count(*) FROM knowledge_documents WHERE chunker_version = $1`, chunkerVersion)
+		if (attempt < 3) != (marked == 0) {
+			t.Fatalf("attempt %d: marked current %d", attempt, marked)
+		}
+	}
+	var status struct {
+		Errors []struct {
+			Error string `json:"error"`
+		} `json:"errors"`
+	}
+	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+	if len(status.Errors) == 0 || !strings.Contains(status.Errors[len(status.Errors)-1].Error, "重切") {
+		t.Fatalf("the failure is not shown: %+v", status.Errors)
+	}
+}
+
+// A match on the title alone shows (and reranks) a passage with text, not the empty heading chunk
+// at the top of the document.
+func TestTitleMatchShowsAPassage(t *testing.T) {
+	env := newTestEnv(t)
+	env.upload("operator", sampleDocs[3:], nil)
+	var out hybridResponse
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q("Kubernetes"), nil, ""), &out)
+	if len(out.Items) != 1 || !strings.Contains(out.Items[0].Chunk.Heading, "NotReady") {
+		t.Fatalf("shown: %+v", out.Items)
+	}
+}

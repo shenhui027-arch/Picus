@@ -28,7 +28,7 @@ type embeddingSpace struct {
 	Model                 string          `json:"model"`
 	Dimensions            int             `json:"dimensions"`
 	RequestDimensions     int             `json:"-"`
-	MaxInputTokens        int             `json:"-"`
+	MaxInputTokens        int             `json:"max_input_tokens"`
 	QueryPrefix           string          `json:"-"`
 	DocumentPrefix        string          `json:"-"`
 	InputVersion          int             `json:"-"`
@@ -178,30 +178,16 @@ func vectorIndexSQL(sp embeddingSpace) string {
 		WITH (m = 16, ef_construction = 64) WHERE space_id = %d`, sp.ID, sp.Dimensions, sp.ID)
 }
 
-func (m *Module) createVectorIndex(ctx context.Context, sp embeddingSpace) error {
-	if sp.IndexedAt == nil {
-		// An interrupted concurrent build leaves an invalid index with the same name.
-		if err := m.dropVectorIndex(ctx, sp.ID); err != nil {
-			return err
-		}
-	}
-	if _, err := m.store.pool.Exec(ctx, vectorIndexSQL(sp)); err != nil {
-		return fmt.Errorf("create embedding index: %w", err)
-	}
-	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET indexed_at = now() WHERE id = $1`, sp.ID)
-	return err
-}
-
-func (m *Module) dropVectorIndex(ctx context.Context, id int64) error {
-	_, err := m.store.pool.Exec(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS knowledge_embeddings_space_%d`, id))
-	return err
-}
-
 func (m *Module) deleteSpace(ctx context.Context, id int64) error {
-	if err := m.dropVectorIndex(ctx, id); err != nil {
+	conn, locked, err := m.lockVectorDDL(ctx)
+	if err != nil || !locked {
 		return err
 	}
-	_, err := m.store.pool.Exec(ctx, `DELETE FROM knowledge_embedding_spaces WHERE id = $1`, id)
+	defer m.unlockVectorDDL(conn)
+	if _, err := conn.Exec(ctx, fmt.Sprintf(`DROP INDEX CONCURRENTLY IF EXISTS knowledge_embeddings_space_%d`, id)); err != nil {
+		return err
+	}
+	_, err = conn.Exec(ctx, `DELETE FROM knowledge_embedding_spaces WHERE id = $1`, id)
 	return err
 }
 
@@ -227,6 +213,15 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 			}
 			if matches {
 				building = sp
+			} else if !sp.CreatedAt.Add(rollbackWindow).After(m.now()) {
+				rollbackCandidate := active != nil && llm.ModelNameKey(sp.Model) == llm.ModelNameKey(active.Model) &&
+					sp.RequestDimensions == active.RequestDimensions && sp.QueryPrefix == active.QueryPrefix &&
+					sp.DocumentPrefix == active.DocumentPrefix && sp.InputVersion == active.InputVersion
+				if !rollbackCandidate {
+					if err := m.deleteSpace(ctx, sp.ID); err != nil {
+						return err
+					}
+				}
 			}
 		case "retired":
 			matches := sameSnapshot(*sp, cfg)
@@ -260,7 +255,7 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 		}
 		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET state = 'active', retired_at = NULL,
 			activated_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, building.ID,
-			counts.Pending == 0 && counts.Retrying == 0 && counts.Indexed > 0); err != nil {
+			counts.Pending == 0 && counts.Retrying == 0 && counts.Slow == 0 && counts.Indexed > 0); err != nil {
 			return err
 		}
 		building.State = "active"
@@ -268,10 +263,10 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 		activeMatches = true
 	}
 	if active != nil && (activeMatches || building != nil) {
-		// A crash between inserting a space and creating its index is repaired before filling it.
+		// Index DDL gets its own budget, leaving this round free to fill every usable space.
 		for _, sp := range spaces {
-			if (sp.State == "active" || sp.State == "building") && sp.IndexedAt == nil {
-				if err := m.createVectorIndex(ctx, sp); err != nil {
+			if (sp.State == "active" || sp.State == "building" && sameSnapshot(sp, cfg)) && sp.IndexedAt == nil {
+				if err := m.queueVectorIndex(ctx, sp.ID); err != nil {
 					return err
 				}
 			}
@@ -354,22 +349,6 @@ func (m *Module) createSpace(ctx context.Context, cfg llm.EmbeddingConfig, state
 		return embeddingSpace{}, err
 	}
 	defer tx.Rollback(ctx)
-	rows, err := tx.Query(ctx, `SELECT id FROM knowledge_embedding_spaces WHERE state IN ('building', 'retired') FOR UPDATE`)
-	if err != nil {
-		return embeddingSpace{}, err
-	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return embeddingSpace{}, err
-	}
-	for _, id := range ids {
-		if _, err := tx.Exec(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS knowledge_embeddings_space_%d`, id)); err != nil {
-			return embeddingSpace{}, err
-		}
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_embedding_spaces WHERE state IN ('building', 'retired')`); err != nil {
-		return embeddingSpace{}, err
-	}
 	sp, err := scanSpace(tx.QueryRow(ctx, `INSERT INTO knowledge_embedding_spaces
 		(model_id, provider_host, model, dimensions, request_dimensions, max_input_tokens,
 		 query_prefix, document_prefix, input_version, fingerprint, state, checked_at)
@@ -387,8 +366,8 @@ func (m *Module) createSpace(ctx context.Context, cfg llm.EmbeddingConfig, state
 	if err := tx.Commit(ctx); err != nil {
 		return embeddingSpace{}, err
 	}
-	// Concurrent DDL cannot be part of the transaction that records the space and its audit.
-	if err := m.createVectorIndex(ctx, sp); err != nil {
+	// Keep rollback candidates while a separate job builds the new index.
+	if err := m.queueVectorIndex(ctx, sp.ID); err != nil {
 		return embeddingSpace{}, err
 	}
 	return sp, nil
@@ -477,8 +456,52 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 	minimum := fingerprintMinCosine(sp, fingerprint, dimensions)
 	if minimum < llm.SameModelMinCosine {
 		m.batchUnavailableUntil.Store(m.now().Add(fingerprintEvery).UnixNano())
-		return m.recordSpaceError(recordCtx, sp.ID,
-			fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址，请检查批量地址上的模型", minimum))
+		cleaned := false
+		defer func() {
+			if cleaned {
+				return
+			}
+			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer retryCancel()
+			if err := m.recordSpaceError(retryCtx, sp.ID, "批量地址返回的向量与主地址不一致，已停用批量地址；相关向量清理未完成，稍后自动重试"); err != nil {
+				m.log.Error("record inconsistent batch cleanup failure", "space", sp.ID, "error", err)
+			}
+		}()
+		checkedAt := sp.CreatedAt
+		if sp.CheckedAt != nil {
+			checkedAt = *sp.CheckedAt
+		}
+		if until, ok := m.batchCheckedUntil[key]; ok {
+			checkedAt = until.Add(-fingerprintEvery)
+		} else {
+			// Keep the restart boundary stable if cleanup fails and a main probe advances checked_at.
+			if m.batchCheckedUntil == nil {
+				m.batchCheckedUntil = make(map[string]time.Time)
+			}
+			m.batchCheckedUntil[key] = checkedAt.Add(fingerprintEvery)
+		}
+		tx, err := m.store.pool.Begin(recordCtx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(recordCtx)
+		tag, err := tx.Exec(recordCtx, `DELETE FROM knowledge_embeddings
+			WHERE space_id = $1 AND via_batch AND created_at > $2`, sp.ID, checkedAt)
+		if err != nil {
+			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
+		}
+		message := fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址并清除上次检查通过后写入的 %d 条向量，将按主地址重算，请检查批量地址上的模型", minimum, tag.RowsAffected())
+		if _, err := tx.Exec(recordCtx, `UPDATE knowledge_embedding_spaces
+			SET last_error = $2, last_error_at = now() WHERE id = $1`, sp.ID, message); err != nil {
+			return err
+		}
+		if err := tx.Commit(recordCtx); err != nil {
+			return err
+		}
+		cleaned = true
+		m.searchStatus.Store(nil)
+		return nil
 	}
 	m.batchUnavailableUntil.Store(0)
 	if m.batchCheckedUntil == nil {

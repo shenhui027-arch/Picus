@@ -115,7 +115,7 @@ func (s *Service) Rerank(ctx context.Context) (RerankConfig, error) {
 		return RerankConfig{}, fmt.Errorf("load rerank model: %w", err)
 	}
 	cfg.Host = hostOf(baseURL)
-	if cfg.Host != confirmedHost {
+	if cfg.Host == "" || cfg.Host != confirmedHost {
 		return RerankConfig{}, ErrHostNotConfirmed
 	}
 	key, err := s.openKey(sealed)

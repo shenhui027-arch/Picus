@@ -126,7 +126,7 @@ func (b providerRequest) input(w http.ResponseWriter) (providerInput, bool) {
 	}
 	if in.BaseURL != "" {
 		u, err := url.Parse(in.BaseURL)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(in.BaseURL) > maxURLLength {
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || hostOf(in.BaseURL) == "" || len(in.BaseURL) > maxURLLength {
 			return bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
 		}
 		if u.User != nil {
