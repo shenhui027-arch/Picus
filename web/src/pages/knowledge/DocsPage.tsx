@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch } from '../../ui';
-import { docTypes, fileUrl, useDocument, useKnowledgeStats, useSearch, type DocType, type SearchHit } from './api';
+import { docTypes, documentLink, fileUrl, shortCommit, useDocument, useKnowledgeStats, useRepos, useSearch, type DocType, type SearchHit } from './api';
 import { actionLink, Highlighted, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
+import { RepoFilter } from './RepoFilter';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
 
@@ -30,6 +31,8 @@ export function DocsPage() {
   const typeParam = params.get('type');
   const type: DocType | '' = isDocType(typeParam) ? typeParam : '';
   const docParam = Number(params.get('doc'));
+  const repoParam = Number(params.get('repo'));
+  const repo: number | '' = Number.isInteger(repoParam) && repoParam > 0 ? repoParam : '';
 
   const [input, setInput] = useState(q);
   const [semanticWanted, setSemanticWanted] = useState(true);
@@ -42,7 +45,8 @@ export function DocsPage() {
   const { canImport } = useKnowledgeAccess();
   const semanticAvailable = stats.data?.semantic.available === true;
   const semantic = semanticAvailable && semanticWanted;
-  const search = useSearch({ q, type, semantic });
+  const repos = useRepos();
+  const search = useSearch({ q, type, repo, semantic });
   const first = search.data?.pages[0];
 
   useEffect(() => inputRef.current?.focus(), []);
@@ -66,6 +70,10 @@ export function DocsPage() {
     setParams(current => withParams(current, { type: next, doc: '' }), { replace: true });
   }
 
+  function chooseRepo(next: number | '') {
+    setParams(current => withParams(current, { repo: String(next), doc: '' }), { replace: true });
+  }
+
   const items = useMemo(() => {
     const seen = new Set<number>();
     return (search.data?.pages ?? []).flatMap(page => page.items).filter(hit => !seen.has(hit.document.id) && seen.add(hit.document.id));
@@ -74,7 +82,7 @@ export function DocsPage() {
   const selectedId = Number.isInteger(docParam) && docParam > 0 ? docParam : (items[0]?.document.id ?? null);
   const selectedHit = items.find(hit => hit.document.id === selectedId);
   const hasQuery = q !== '';
-  const total = first ? first.facets.sop + first.facets.runbook + first.facets.case + first.facets.manual : null;
+  const total = first ? docTypes.reduce((sum, value) => sum + (first.facets[value] ?? 0), 0) : null;
   const empty = stats.data?.documents === 0;
   const loadMoreError = search.isFetchNextPageError ? search.error : null;
 
@@ -106,9 +114,10 @@ export function DocsPage() {
         <TypePill pressed={type === ''} onClick={() => chooseType('')}>{t('docs.all')}{total !== null && ` ${total}`}</TypePill>
         {docTypes.map(value => (
           <TypePill key={value} pressed={type === value} onClick={() => chooseType(value)}>
-            {t(`type.${value}`)}{first && ` ${first.facets[value]}`}
+            {t(`type.${value}`)}{first && ` ${first.facets[value] ?? 0}`}
           </TypePill>
         ))}
+        {repos.data && repos.data.items.length > 0 && <RepoFilter repos={repos.data.items} value={repo} onChange={chooseRepo} />}
         <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
           <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={setSemanticWanted} />
           <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
@@ -116,8 +125,8 @@ export function DocsPage() {
         </div>
       </div>
 
-      {first?.match === 'any' && hasQuery && (
-        <p role="status" className="text-[13px] text-warn">{t('docs.matchAny')}</p>
+      {first && first.match !== 'all' && hasQuery && (
+        <p role="status" className="text-[13px] text-warn">{t(first.match === 'any' ? 'docs.matchAny' : 'docs.matchFuzzy')}</p>
       )}
       {first && first.ignored_keywords > 0 && hasQuery && (
         <p role="status" className="text-[13px] text-warn">{t('docs.ignoredKeywords', { limit: 8, ignored: first.ignored_keywords })}</p>
@@ -141,7 +150,7 @@ export function DocsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' ? <Button onClick={() => chooseType('')}>{t('docs.empty.clearType')}</Button> : undefined} />
+          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined} />
         </div>
       ) : (
         <div className="flex flex-wrap items-start gap-4">
@@ -182,6 +191,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
   const { document } = hit;
+  const code = document.type === 'code';
   return (
     <Link
       to={to}
@@ -190,14 +200,21 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
     >
       <span className="flex items-center gap-2 text-xs leading-[18px]">
         <TypeBadge type={document.type} strong={selected} />
-        <span className="text-muted">{[document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
+        <span className="text-muted">{code ? document.source : [document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
       </span>
-      <span className="text-base font-semibold leading-6"><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
-      <span className="text-[13px] leading-5 text-muted"><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
-      <span className="break-all font-mono text-xs leading-[18px] text-dim">
-        {document.path}
-        {hit.chunk.heading && <> · <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /></>}
-      </span>
+      <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
+      <span className={code ? 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs leading-[18px] text-muted' : 'text-[13px] leading-5 text-muted'}><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
+      {code ? (
+        <span className="font-mono text-xs leading-[18px] text-dim">
+          {hit.chunk.start_line != null && <>{t('docs.lineRange', { start: hit.chunk.start_line, end: hit.chunk.end_line ?? hit.chunk.start_line })} · </>}
+          <span title={document.repo_commit}>{shortCommit(document.repo_commit)}</span>
+        </span>
+      ) : (
+        <span className="break-all font-mono text-xs leading-[18px] text-dim">
+          {document.path}
+          {hit.chunk.heading && <> · <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /></>}
+        </span>
+      )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
     </Link>
   );
@@ -209,7 +226,12 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   const doc = useDocument(id);
   const date = useDateFormat();
   const scroller = useRef<HTMLDivElement>(null);
-  const target = useMemo(() => (hit ? { section: hit.chunk.section, ordinal: hit.chunk.ordinal } : undefined), [hit?.chunk.section, hit?.chunk.ordinal]);
+  const startLine = hit?.chunk.start_line ?? null;
+  const endLine = hit?.chunk.end_line ?? null;
+  const target = useMemo(
+    () => (hit ? { section: hit.chunk.section, ordinal: hit.chunk.ordinal, lines: startLine === null ? null : { start: startLine, end: endLine ?? startLine } } : undefined),
+    [hit?.chunk.section, hit?.chunk.ordinal, startLine, endLine],
+  );
   const data = doc.data;
 
   let content;
@@ -220,17 +242,24 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
   } else if (!data) {
     content = <RowsSkeleton />;
   } else {
-    const fullText = hit && hit.chunk.section >= 0 ? `/knowledge/documents/${data.id}?section=${hit.chunk.section}` : `/knowledge/documents/${data.id}`;
+    const code = data.type === 'code';
+    const fullText = code ? documentLink(data.id, hit && { start: startLine, end: endLine }) : hit && hit.chunk.section >= 0 ? `/knowledge/documents/${data.id}?section=${hit.chunk.section}` : `/knowledge/documents/${data.id}`;
     content = (
       <>
         <div className="flex shrink-0 flex-wrap items-center gap-2 px-5 pt-[18px]">
-          <h2 className="min-w-[240px] flex-1 text-base font-semibold leading-6">{data.title}</h2>
+          <h2 className={`min-w-[240px] flex-1 font-semibold ${code ? 'break-all font-mono text-sm leading-6' : 'text-base leading-6'}`}>{data.title}</h2>
           <Link to={fullText} className={actionLink}>{t('document.openFull')}</Link>
           <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
         </div>
-        <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
-          {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs text-dim">{data.path}</span>
-        </p>
+        {code ? (
+          <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
+            {data.source} · <span title={data.repo_commit} className="font-mono text-xs text-dim">{shortCommit(data.repo_commit)}</span> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
+          </p>
+        ) : (
+          <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
+            {[data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs text-dim">{data.path}</span>
+          </p>
+        )}
         <div ref={scroller} key={data.id} className="min-h-0 flex-1 overflow-y-auto px-5 pb-[18px] pt-3">
           <DocumentBody doc={data} terms={terms} target={target} scroller={scroller} />
         </div>

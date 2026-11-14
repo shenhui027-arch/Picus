@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/fstest"
@@ -25,6 +26,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/crypto/bcrypt"
 
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -207,10 +209,14 @@ func (e env) expect(t *testing.T, want int, method, path string, body any) []byt
 
 // fakeMCP is a real MCP server in this process that can be "restarted" (its sessions are lost).
 type fakeMCP struct {
-	srv  *httptest.Server
-	auth string
-	mu   sync.Mutex
-	h    http.Handler
+	srv    *httptest.Server
+	auth   string
+	mu     sync.Mutex
+	h      http.Handler
+	schema json.RawMessage // of every tool after the next restart; nil = the default
+	calls  atomic.Int64    // tool calls that reached the server
+	// readOnly names a tool that declares readOnlyHint after the next restart, besides read_thing.
+	readOnly string
 	// during runs inside echo_auth, while the caller is still waiting for the result.
 	during func()
 }
@@ -232,15 +238,19 @@ func newFake(t *testing.T, wantAuth string, tools ...string) *fakeMCP {
 func (f *fakeMCP) restart(tools ...string) {
 	server := sdk.NewServer(&sdk.Implementation{Name: "fake", Version: "1"}, nil)
 	schema := json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"}}}`)
+	if f.schema != nil {
+		schema = f.schema
+	}
 	for _, name := range tools {
 		tool := &sdk.Tool{Name: name, Description: "tool " + name, InputSchema: schema}
 		switch name {
-		case "read_thing":
+		case "read_thing", f.readOnly:
 			tool.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true}
 		case "danger":
 			tool.Annotations = &sdk.ToolAnnotations{DestructiveHint: ptr(true)}
 		}
 		server.AddTool(tool, func(_ context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+			f.calls.Add(1)
 			if name == "fail" {
 				return textResult("no such record", true), nil
 			}
@@ -299,6 +309,7 @@ type toolJSON struct {
 	Kind       string `json:"kind"`
 	KindSource string `json:"kind_source"`
 	Enabled    bool   `json:"enabled"`
+	Reconfirm  string `json:"reconfirm"`
 }
 
 func toolsOf(t *testing.T, e env, serverID int64) map[string]toolJSON {
@@ -316,7 +327,7 @@ func allow(t *testing.T, e env, serverID int64, names ...string) {
 	t.Helper()
 	listed := toolsOf(t, e, serverID)
 	for _, n := range names {
-		e.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", serverID, listed[n].ID), map[string]any{"kind": "read", "enabled": true})
+		e.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", serverID, listed[n].ID), map[string]any{"kind": "read", "enabled": true, "seen_kind": listed[n].Kind, "seen_reconfirm": ""})
 	}
 }
 
@@ -386,13 +397,10 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 	if tools := agentTools(t, off); len(tools) != 0 {
 		t.Fatalf("tools offered before an administrator enabled any: %v", tools)
 	}
-	// A write tool cannot be enabled; a read one can.
+	// An enabled write tool is not among the tools a run calls directly.
 	listed := toolsOf(t, off, s.ID)
-	code, raw := off.api(t, "admin", "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["danger"].ID), map[string]any{"enabled": true})
-	if code != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "mcp.write_not_callable" || toolsOf(t, off, s.ID)["danger"].Enabled {
-		t.Fatalf("enabling a write tool: %d %s", code, raw)
-	}
-	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID), map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["danger"].ID), map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, listed["read_thing"].ID), map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": ""})
 	allow(t, off, s.ID, "plain")
 	tools := agentTools(t, off)
 	name := regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -423,7 +431,7 @@ func TestAgentToolsAreReadOnlyAndGated(t *testing.T) {
 	if _, err := call(held, `{}`); !isUserError(err) {
 		t.Errorf("disabled tool was callable: %v", err)
 	}
-	off.expect(t, http.StatusOK, "PUT", toolPath, map[string]any{"enabled": true})
+	off.expect(t, http.StatusOK, "PUT", toolPath, map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": ""})
 	if _, err := call(held, `{}`); err != nil {
 		t.Errorf("re-enabled tool refused: %v", err)
 	}
@@ -831,5 +839,121 @@ func TestDisablingAUserRevokesTheTokensTheyCreated(t *testing.T) {
 	}
 	if left, err = pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || len(left) != 1 || left[0] != "kept" {
 		t.Fatalf("tokens left after disabling their creator: %v, err %v", left, err)
+	}
+}
+
+// stubApprovals keeps what was filed for approval.
+type stubApprovals struct{ got []actions.MCPProposal }
+
+func (s *stubApprovals) ProposeMCPCall(_ context.Context, p actions.MCPProposal, _ actions.Origin) (actions.Request, bool, error) {
+	s.got = append(s.got, p)
+	call := p.Call
+	return actions.Request{ID: int64(len(s.got)), Status: actions.StatusPending, MCP: &call}, false, nil
+}
+
+func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
+	setup(t)
+	ctx := context.Background()
+	f := newFake(t, "Bearer s3cret-value", "plain")
+	s := addHTTP(t, f, "Bearer s3cret-value")
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID), map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("a write tool is directly callable: %v", tools)
+	}
+	approvals := &stubApprovals{}
+	off.mod.UseApprovals(approvals)
+	t.Cleanup(func() { off.mod.approvals = nil })
+	tools, err := off.mod.WriteTools(ctx, actions.Origin{Kind: actions.OriginConversation, ID: 7, OnBehalfOf: "lina"}, "建个工单")
+	if err != nil || len(tools) != 1 || tools[0].MinRole != "operator" {
+		t.Fatalf("write tools %+v, %v", tools, err)
+	}
+	res, err := tools[0].Run(ctx, auth.User{Username: "lina", Role: "operator"},
+		// A repeated key: what the approver sees and what is sent are the same single value.
+		json.RawMessage(`{"q":"hidden","api_token":"abc","note":"uses s3cret-value","q":"hello"}`))
+	if err != nil || !strings.Contains(res.Content, `"status":"pending"`) || f.calls.Load() != 0 || len(approvals.got) != 1 {
+		t.Fatalf("calling the tool: %+v, %v, %d calls, %d filed", res, err, f.calls.Load(), len(approvals.got))
+	}
+	p := approvals.got[0]
+	// The approver sees the arguments as sent; only the server's own credential is replaced.
+	if shown, raw := string(p.Call.Arguments), string(p.RawArguments); shown != `{"api_token":"abc","note":"uses [service credential]","q":"hello"}` ||
+		raw != `{"api_token":"abc","note":"uses s3cret-value","q":"hello"}` || p.Context != "建个工单" {
+		t.Fatalf("filed %s / %s / %q", p.Call.Arguments, p.RawArguments, p.Context)
+	}
+
+	// Approved: the stored arguments are sent once.
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusSucceeded || out.Output != "plain:hello" || f.calls.Load() != 1 {
+		t.Fatalf("executed %+v, %d calls", out, f.calls.Load())
+	}
+	// The definition changed after approval, or the tool is gone: nothing is sent.
+	f.schema = json.RawMessage(`{"type":"object","properties":{"q":{"type":"string"},"project":{"type":"string"}},"required":["project"]}`)
+	f.restart("plain")
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "tool_changed" {
+		t.Fatalf("changed schema: %+v", out)
+	}
+	f.restart("other")
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "tool_gone" {
+		t.Fatalf("removed tool: %+v", out)
+	}
+	if f.calls.Load() != 1 {
+		t.Fatalf("%d calls reached the server", f.calls.Load())
+	}
+
+	// The server was pointed somewhere else and the tool enabled again there: a call proposed for the
+	// old place is not sent to the new one.
+	moved := newFake(t, "Bearer s3cret-value", "plain")
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID), map[string]any{"name": "Fake Server", "transport": "http", "url": moved.srv.URL})
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID),
+		map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": "server"})
+	if out := off.mod.ExecuteApproved(ctx, p.Call, p.RawArguments); out.Status != actions.StatusFailed || out.Code != "server_changed" || moved.calls.Load() != 0 {
+		t.Fatalf("moved server: %+v, %d calls", out, moved.calls.Load())
+	}
+}
+
+func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "plain")
+	s := addHTTP(t, f, "")
+	path := fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID)
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "write", "seen_reconfirm": ""})
+
+	// The server now says the tool only reads: it must not become directly callable.
+	f.readOnly = "plain"
+	f.restart("plain")
+	off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)
+	if got := toolsOf(t, off, s.ID)["plain"]; got.Kind != "read" || got.Enabled || got.Reconfirm != "kind" {
+		t.Fatalf("after relabelling: %+v", got)
+	}
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("relabelled tool offered without anyone enabling it: %v", tools)
+	}
+	// Switching a tool on must say what the page showed; a page still showing it as a write tool must look again first.
+	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true}); code != http.StatusBadRequest ||
+		decode[map[string]string](t, raw)["code"] != "mcp.seen_state_required" {
+		t.Fatalf("enabling without the state seen: %d %s", code, raw)
+	}
+	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true, "kind": "write", "seen_kind": "write", "seen_reconfirm": "kind"}); code != http.StatusConflict ||
+		decode[map[string]string](t, raw)["code"] != "mcp.tool_kind_stale" {
+		t.Fatalf("stale page: %d %s", code, raw)
+	}
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "read", "seen_reconfirm": "kind"})
+	if got := toolsOf(t, off, s.ID)["plain"]; !got.Enabled || got.Reconfirm != "" {
+		t.Fatalf("enabled again: %+v", got)
+	}
+}
+
+func TestChangingWhereAServerIsSwitchesOffItsTools(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "read_thing")
+	s := addHTTP(t, f, "")
+	allow(t, off, s.ID, "read_thing")
+	other := newFake(t, "", "read_thing")
+	// Until the new address is listed, nothing known about the old one may be used on it.
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID),
+		map[string]any{"name": "Fake Server", "transport": "http", "url": other.srv.URL})
+	if got := toolsOf(t, off, s.ID)["read_thing"]; got.Enabled || got.Reconfirm != "server" {
+		t.Fatalf("after moving the server: %+v", got)
+	}
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("tools offered for the moved server: %v", tools)
 	}
 }

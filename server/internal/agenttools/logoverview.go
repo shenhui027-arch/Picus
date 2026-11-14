@@ -383,7 +383,7 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 
 func (t *toolset) logOverview() agent.Tool {
 	return tool("log_overview",
-		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
+		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、unread 故障窗没读全、无法判断是否消失（此时 count 的 0 不是确定值）、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
 			"何时用：想知道一个服务和它的依赖在故障前后报了什么、相比正常时变了什么，在读原文之前先用。"+
 			"如何读：estimated 为 true 时故障窗行数是估算、baseline_estimated 为 true 时基线行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
 			"unmerged 里的 singles 是不可归并的流在故障窗里只出现一次的原文，值得逐条看。"+
@@ -715,6 +715,9 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		}
 		out.BlindSpots = append(out.BlindSpots, "warn 及以上的日志没有读全（"+strings.Join(reasons, "、")+"），可能有模板没有列出。")
 	}
+	if changes["unread"] > 0 {
+		out.BlindSpots = append(out.BlindSpots, "故障窗没有读全：标成 unread 的模板只说明故障窗里没读到，不能说明它已经消失，count 的 0 不是确定值。")
+	}
 	if !resp.Scan.BaselineSevereComplete {
 		out.Scan.BaselineWarnPlus = "incomplete"
 		out.BlindSpots = append(out.BlindSpots, "基线里 warn 及以上的日志没有读全，所以「新出现」的判断不可靠：标成 unseen 的模板只能说明基线里没读到，不能说明它以前没有。")
@@ -731,8 +734,11 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 	if err := out.fit(); err != nil {
 		return agent.ToolResult{}, err
 	}
-	n := changes["new"] + changes["surge"] + changes["gone"] + changes["unseen"]
+	n := changes["new"] + changes["surge"] + changes["gone"] + changes["unseen"] + changes["unread"]
 	summary := fmt.Sprintf("%d 个模板有变化（新出现 %d，突增 %d，消失 %d，基线未读全 %d），故障窗共 %d 行", n, changes["new"], changes["surge"], changes["gone"], changes["unseen"], resp.Lines.Fault.Severe+resp.Lines.Fault.Other)
+	if changes["unread"] > 0 {
+		summary += fmt.Sprintf("；故障窗未读全、无法判断是否消失 %d", changes["unread"])
+	}
 	if !resp.Scan.SevereComplete {
 		summary += "；warn 及以上没有读全"
 	}

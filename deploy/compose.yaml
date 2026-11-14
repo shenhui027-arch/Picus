@@ -26,23 +26,28 @@ services:
       PICUS_GRAFANA_URL: http://grafana:3000
       PICUS_GRAFANA_PUBLIC_URL: ${PICUS_GRAFANA_PUBLIC_URL:-}
       PICUS_EDGE_DIR: ${PICUS_EDGE_DIR:-/usr/local/share/picus/edge}
+      PICUS_EDGE_IMAGE: ${PICUS_EDGE_IMAGE:-}
       PICUS_TOPOLOGY_INTERVAL: ${PICUS_TOPOLOGY_INTERVAL:-1m}
       PICUS_TOPOLOGY_SNMP_INTERVAL: ${PICUS_TOPOLOGY_SNMP_INTERVAL:-5m}
       PICUS_TOPOLOGY_STALE_AFTER: ${PICUS_TOPOLOGY_STALE_AFTER:-10m}
       PICUS_TERMINAL_IDLE_TIMEOUT: ${PICUS_TERMINAL_IDLE_TIMEOUT:-10m}
       PICUS_TERMINAL_RECORDING_MAX_MB: ${PICUS_TERMINAL_RECORDING_MAX_MB:-16}
       PICUS_TERMINAL_RECORDING_RETENTION_DAYS: ${PICUS_TERMINAL_RECORDING_RETENTION_DAYS:-90}
+      # Custom alert rules: written into the shared volume below, then Prometheus is asked to reload.
+      PICUS_RULES_DIR: /rules
+      PICUS_PROMETHEUS_RELOAD_URL: http://prometheus:9090/-/reload
     ports:
       - "${PICUS_PORT:-5280}:8080"
     volumes:
       - picus-data:/data
+      - prometheus-rules:/rules
     depends_on:
       postgres:
         condition: service_healthy
 
   # Business data, full-text and vector search, job queue and topology all live in this one database.
   postgres:
-    image: pgvector/pgvector:pg17
+    image: ${PICUS_REGISTRY:-}pgvector/pgvector:pg17
     restart: unless-stopped
     environment:
       POSTGRES_USER: picus
@@ -57,20 +62,24 @@ services:
       retries: 20
 
   prometheus:
-    image: prom/prometheus:v3.5.0
+    image: ${PICUS_REGISTRY:-}prom/prometheus:v3.5.0
     restart: unless-stopped
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
       - --storage.tsdb.retention.time=${METRICS_RETENTION:-30d}
       - --web.enable-remote-write-receiver
+      # picus reloads after writing the custom alert rules (POST /-/reload).
+      - --web.enable-lifecycle
     volumes:
       - ./config/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./config/rules:/etc/prometheus/rules:ro
+      # The custom alert rules picus writes.
+      - prometheus-rules:/etc/prometheus/rules-custom:ro
       - prometheus-data:/prometheus
 
   alertmanager:
-    image: prom/alertmanager:v0.28.0
+    image: ${PICUS_REGISTRY:-}prom/alertmanager:v0.28.0
     restart: unless-stopped
     # Alertmanager reads the token it sends to picus from a file, not from its environment, so the
     # file is written first. It stays out of alertmanager.yml, and changing the token recreates the container.
@@ -89,7 +98,7 @@ services:
       - alertmanager-data:/alertmanager
 
   loki:
-    image: grafana/loki:3.4.2
+    image: ${PICUS_REGISTRY:-}grafana/loki:3.4.2
     restart: unless-stopped
     command: -config.file=/etc/loki/local-config.yaml
     volumes:
@@ -97,14 +106,14 @@ services:
 
   # Tempo runs as an unprivileged user that cannot write to a fresh named volume.
   tempo-init:
-    image: alpine:3.21
+    image: ${PICUS_REGISTRY:-}alpine:3.21
     user: root
     command: chown -R 10001:10001 /var/tempo
     volumes:
       - tempo-data:/var/tempo
 
   tempo:
-    image: grafana/tempo:2.7.1
+    image: ${PICUS_REGISTRY:-}grafana/tempo:2.7.1
     restart: unless-stopped
     command: -config.file=/etc/tempo/tempo.yaml
     volumes:
@@ -116,7 +125,7 @@ services:
 
   # The one entry point for telemetry: OTLP in, then metrics to Prometheus, logs to Loki, traces to Tempo.
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.158.0
+    image: ${PICUS_REGISTRY:-}otel/opentelemetry-collector-contrib:0.158.0
     restart: unless-stopped
     command: --config=/etc/otelcol/config.yaml
     volumes:
@@ -127,7 +136,7 @@ services:
     depends_on: [prometheus, loki, tempo]
 
   grafana:
-    image: grafana/grafana-oss:11.0.0
+    image: ${PICUS_REGISTRY:-}grafana/grafana-oss:11.0.0
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?在 deploy/.env 里设置 GRAFANA_ADMIN_PASSWORD}
@@ -195,6 +204,7 @@ volumes:
   picus-data:
   postgres-data:
   prometheus-data:
+  prometheus-rules:
   alertmanager-data:
   loki-data:
   tempo-data:

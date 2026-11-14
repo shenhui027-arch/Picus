@@ -4,6 +4,8 @@ global:
 
 rule_files:
   - /etc/prometheus/rules/*.yml
+  # Written by picus from the rules added in the console.
+  - /etc/prometheus/rules-custom/*.yml
 
 alerting:
   alertmanagers:

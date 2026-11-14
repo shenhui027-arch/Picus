@@ -1,9 +1,53 @@
 {
   "title": "全部设备",
   "enroll": "接入新机器",
+  "containers": {
+    "title": "容器",
+    "loading": "正在读取容器",
+    "loadFailed": "容器列表读取失败：{{reason}}",
+    "dropped_one": "容器太多，另有 {{count}} 个没有列出",
+    "dropped_other": "容器太多，另有 {{count}} 个没有列出",
+    "stale": "数据已过期",
+    "lastResult": "下面是 {{time}} 采集到的结果",
+    "lastResultUndated": "下面是上次采集到的结果",
+    "observedAt": "最后上报于 {{time}}",
+    "notEnabled": "这台机器没有开启容器采集",
+    "failed": "容器读取失败：{{reason}}",
+    "unknown": "还没有收到这台机器的容器信息",
+    "none": "没有容器",
+    "dash": "—",
+    "more": "+{{count}}",
+    "columns": {
+      "name": "名称",
+      "image": "镜像",
+      "state": "状态",
+      "started": "启动时间",
+      "ports": "端口"
+    },
+    "state": {
+      "running": "运行中",
+      "created": "已创建",
+      "exited": "已退出",
+      "paused": "已暂停",
+      "restarting": "重启中",
+      "dead": "已失效",
+      "unknown": "状态未知"
+    },
+    "reason": {
+      "runtime_not_found": "没找到容器运行时",
+      "command_failed": "命令执行失败",
+      "read_failed": "读取失败",
+      "parse_failed": "解析失败",
+      "unsupported_os": "操作系统不支持",
+      "unknown": "原因未知"
+    },
+    "showAll": "显示全部 {{count}} 个",
+    "showLess": "收起"
+  },
   "tabs": {
     "label": "设备类型",
-    "hosts": "主机"
+    "hosts": "主机",
+    "middleware": "数据库与中间件"
   },
   "filters": {
     "searchLabel": "搜索主机",
@@ -59,7 +103,8 @@
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "磁盘 {{mountpoint}}",
     "up": "up",
-    "down": "down"
+    "down": "down",
+    "open": "打开详情页"
   },
   "summary": {
     "cores_one": "{{count}} 核",
@@ -123,6 +168,43 @@
       "cleanDirsHint": "逗号分隔。安装脚本会给 Edge 这些目录的读写权限，只能清理它们之下的文件。",
       "certTargets": "证书巡检可连接的地址",
       "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。"
+    },
+    "kube": {
+      "nodes": "节点数上限",
+      "nodesPlaceholder": "要装的节点数（含控制面节点）",
+      "socket": "容器运行时套接字",
+      "socketHint": "填了才采集容器，也就等于让 Edge 能访问该运行时。",
+      "commandLabel": "Kubernetes 安装命令",
+      "generate": "生成令牌",
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
+      "privilegeTitle": "这个 DaemonSet 等同于节点的 root 权限",
+      "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里；填了容器运行时套接字，等于让它能访问该节点的容器运行时。",
+      "download": "下载清单",
+      "downloading": "正在下载",
+      "token": "令牌",
+      "copyToken": "复制令牌",
+      "tokenCopied": "令牌已复制",
+      "tokenHint": "执行第二条命令后粘贴令牌，再按 Ctrl+D。"
+    },
+    "tokens": {
+      "title": "注册令牌",
+      "label": "未用完的注册令牌",
+      "createdBy": "创建人",
+      "createdAt": "创建时间",
+      "used": "已用 / 上限",
+      "expiresAt": "到期时间",
+      "revoke": "撤销",
+      "revokeTitle": "撤销这个令牌？",
+      "revokeConsequence": "撤销后，还没注册的机器不能再用它接入；已经接入的机器不受影响。",
+      "revokeConfirm": "撤销",
+      "revokePending": "正在撤销",
+      "revoked": "令牌已撤销",
+      "loadFailed": "令牌列表读取失败：{{reason}}"
+    },
+    "methods": {
+      "label": "接入方式",
+      "host": "主机",
+      "kubernetes": "Kubernetes"
     }
   },
   "errors": {
@@ -134,6 +216,144 @@
     "arch_unsupported": "只提供 amd64 和 arm64 两种 Linux 架构的 Edge",
     "edge_binary_missing": "这个安装包没有附带该架构的 Edge",
     "body_not_json": "请求体必须是 JSON",
-    "body_invalid": "请求体不是合法的 JSON"
+    "body_invalid": "请求体不是合法的 JSON",
+    "token_uses_invalid": "可用次数必须在 1 到 1000 之间",
+    "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
+    "token_not_found": "令牌不存在，可能已用完、过期或已被撤销",
+    "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先设置环境变量 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
+    "daemonset_namespace_invalid": "命名空间名不合法",
+    "daemonset_socket_invalid": "套接字路径不合法"
+  },
+  "crumbs": "位置",
+  "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",
+  "host": {
+    "notFound": "找不到这台主机，可能已被移除",
+    "backToList": "返回主机列表",
+    "refresh": "刷新"
+  },
+  "metrics": {
+    "title": "指标趋势",
+    "hint": "来自主机指标采集（hostmetrics），按这台主机的主机名查询；时间范围跟随页头。",
+    "open": "在指标页打开",
+    "noPanel": "指标页没有提供这张面板",
+    "none": "这段时间没有 host_name=\"{{host}}\" 的{{metric}}数据"
+  },
+  "logs": {
+    "title": "日志",
+    "open": "在日志页打开",
+    "none": "这段时间没有带 host_name=\"{{host}}\" 的日志",
+    "more": "显示最近 {{shown}} 条，共 {{total}} 条",
+    "countFailed": "总条数没读到",
+    "time": "时间",
+    "level": "级别",
+    "service": "服务",
+    "message": "内容"
+  },
+  "workloads": {
+    "title": "运行在这台主机上",
+    "hint": "拓扑里「部署于」这台主机的服务、中间件与工作负载，右侧是发现它的方式。",
+    "notInTopology": "拓扑里还没有这台主机，等下一轮发现后再看",
+    "none": "拓扑里没有发现运行在这台主机上的服务或中间件",
+    "stale": "已过期",
+    "seenAt": "最后发现于 {{time}}",
+    "via": {
+      "unknown": "来源不明",
+      "listen": "监听端口",
+      "tcp": "TCP 连接",
+      "trace": "调用链",
+      "runtime": "容器运行时",
+      "k8s_attributes": "K8s 属性",
+      "pod_name": "Pod 名",
+      "manual": "手工录入",
+      "lldp": "LLDP",
+      "fdb": "转发表",
+      "cdp": "CDP"
+    }
+  },
+  "incidents": {
+    "title": "事件",
+    "active": "进行中",
+    "recent": "最近",
+    "none_one": "没有进行中的事件，{{count}} 天内也没有",
+    "none_other": "没有进行中的事件，{{count}} 天内也没有",
+    "truncated": "事件太多，没有全部比对，可能有遗漏",
+    "hint": {
+      "host": "按事件标签里的主机名、地址、设备对应到这台主机，或对应到运行在它上面的服务与中间件。",
+      "middleware": "按事件标签对应到这个实例本身、它所在的主机，或依赖它的服务。",
+      "recent_one": "「最近」是 {{count}} 天内恢复或关闭的。",
+      "recent_other": "「最近」是 {{count}} 天内恢复或关闭的。"
+    },
+    "notInTopology": "拓扑里还没有这台主机，无法对应事件",
+    "via": {
+      "runs_on": "经 {{name}}",
+      "host": "经所在主机 {{name}}",
+      "dependent": "经依赖它的 {{name}}"
+    }
+  },
+  "changes": {
+    "hint": "最近 7 天：在这台主机上执行的动作、接入记录、你有权查看的终端时间窗。Edge 上线下线和授权范围的变化目前没有历史记录。"
+  },
+  "middleware": {
+    "searchLabel": "搜索数据库与中间件",
+    "searchPlaceholder": "搜索名称、地址、主机",
+    "regionLabel": "数据库与中间件列表",
+    "tableLabel": "数据库与中间件",
+    "loadFailed": "实例列表读取失败：{{reason}}",
+    "empty": "拓扑里还没有识别到数据库或中间件",
+    "openTopology": "查看拓扑",
+    "noMatch": "没有匹配的实例",
+    "pastEnd": "这一页没有内容了",
+    "firstPage": "回到第一页",
+    "notFound": "找不到这个实例，可能已从拓扑里移除",
+    "backToList": "返回实例列表",
+    "none": "—",
+    "noTraces": "无调用链数据",
+    "separator": "、",
+    "noAddress": "未知地址（只从调用链识别到）",
+    "stale": "已过期",
+    "manual": "手工录入",
+    "overview": "概况",
+    "endpoint": "地址与端口",
+    "process": "进程",
+    "calls": "调用状态",
+    "host": "所在主机",
+    "noHost": "只从调用链识别到，没有来源说明它在哪台主机上",
+    "dependentsHint": "拓扑里调用或依赖这个实例的服务",
+    "noDependents": "拓扑里没有服务调用或依赖它",
+    "noDependentsUntraced": "没有调用链数据，不知道哪些服务依赖它",
+    "serviceLogs": "{{name}} 的日志",
+    "serviceTraces": "{{name}} 的调用链",
+    "columns": {
+      "name": "名称",
+      "type": "类型",
+      "host": "所在主机",
+      "port": "端口",
+      "liveness": "存活",
+      "dependents": "依赖它的服务",
+      "sources": "来源",
+      "lastSeen": "最后发现"
+    },
+    "liveness": {
+      "up": "存活",
+      "down": "未监听",
+      "unknown": "未知"
+    },
+    "livenessReason": {
+      "host_unmanaged": "所在主机没有装 Edge，看不到它的监听端口",
+      "edge_stale": "所在主机的 Edge 已经一段时间没有上报",
+      "listeners_missing": "Edge 上报的监听端口里没有它",
+      "listeners_truncated": "监听端口太多，Edge 只上报了一部分",
+      "loopback_only": "只监听本机回环地址",
+      "edge_unavailable": "读不到所在主机的 Edge 数据",
+      "no_host": "不知道它在哪台主机上",
+      "not_tcp": "不是 TCP 服务，无法按监听端口判断"
+    },
+    "jump": {
+      "metrics": "指标",
+      "metricsNone": "没有调用链数据，没有可看的调用指标",
+      "logs": "所在主机的日志",
+      "logsNone": "不知道它在哪台主机上",
+      "topology": "在拓扑中查看"
+    }
   }
 }

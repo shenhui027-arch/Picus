@@ -26,6 +26,10 @@
   "network": {
     "unreachable": "连不上服务器，请检查网络后重试"
   },
+  "assistant": {
+    "busy": "上一条回复还在生成中",
+    "context_invalid": "页面对象无效，请去掉对象后重试"
+  },
   "workflows": {
     "not_found": "这个工作流不存在或已被删除",
     "run_not_found": "这次运行不存在",
@@ -140,5 +144,70 @@
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",
     "terminal_not_approved": "这个申请还没有获批，或已经打开过"
+  },
+  "postmortem": {
+    "not_found": "这份复盘不存在",
+    "incident_not_found": "没有这个编号的事件",
+    "incident_open": "事件恢复或关闭后才能复盘",
+    "exists": "这个事件已经有复盘了",
+    "invalid": "复盘内容有不合规的地方，请检查长度和条目数",
+    "ai_needs_confirm": "已确认的复盘不能保留待确认的 AI 内容",
+    "root_cause_required": "请先填写根因",
+    "already_confirmed": "这份复盘已经确认过了",
+    "confirmed_no_draft": "已确认的复盘不能再让 AI 起草",
+    "model_not_configured": "没有配置可用的模型，无法起草",
+    "draft_failed": "AI 起草失败，请稍后再试",
+    "not_confirmed": "复盘确认后才能存为案例",
+    "conflict": "复盘已被其他人修改，请重新载入",
+    "draft_running": "这份复盘正在起草，请稍后",
+    "draft_busy": "正在进行的 AI 起草较多，请稍后再试"
+  },
+  "alertrules": {
+    "name_required": "请填写规则名称",
+    "name_invalid": "名称只能包含字母、数字、下划线和冒号，且不能以数字开头",
+    "name_taken": "已经有同名的规则",
+    "expr_required": "请填写表达式",
+    "expr_invalid": "表达式有误：{{detail}}",
+    "for_invalid": "请填写 90s、5m、1h 这样的时长，或留空",
+    "severity_invalid": "这个级别不在支持的范围内",
+    "label_invalid": "「{{name}}」不是合法的标签名",
+    "rule_invalid": "Prometheus 不接受这条规则：{{detail}}",
+    "not_found": "这条规则不存在或已被删除",
+    "readonly": "这里不能修改规则",
+    "write_failed": "规则没有写入成功：{{detail}}",
+    "reload_failed": "规则没有生效，已回到上一份：{{detail}}",
+    "name_conflict": "与内置规则同名，请换一个名称",
+    "not_loaded": "Prometheus 已重载，但没有加载平台写入的规则文件（应有 {{expected}} 条，实际 {{loaded}} 条）；请检查它的 rule_files 是否包含规则目录",
+    "restore_failed": "规则没有保存（{{detail}}）。没能把规则文件恢复成上一份，它与已保存的规则不一致",
+    "restore_reload_failed": "规则没有保存（{{detail}}）。规则文件已回到上一份，但 Prometheus 没有重新加载；在下次重载之前，它加载的规则可能与已保存的不一致",
+    "expr_too_long": "表达式不能超过 {{max}} 字节",
+    "too_many_labels": "标签最多 {{max}} 个",
+    "label_value_too_long": "标签「{{name}}」的值不能超过 {{max}} 字节",
+    "annotation_too_long": "「{{field}}」不能超过 {{max}} 字节",
+    "too_many_rules": "自定义规则最多 {{max}} 条"
+  },
+  "knowledge": {
+    "repo_name_invalid": "名称不能为空，不能含控制字符，也不能太长",
+    "repo_url_invalid": "仓库地址无效，请填写 https:// 开头的地址",
+    "repo_branch_invalid": "分支名无效",
+    "repo_rules_invalid": "纳入或排除的路径写法有误",
+    "repo_extensions_required": "请至少填写一种文件类型",
+    "repo_interval_invalid": "同步间隔无效",
+    "repo_token_invalid": "访问令牌格式无效",
+    "repo_token_needs_https": "令牌只能通过 https 发送；http 地址只能接入不需要令牌的仓库",
+    "repo_not_found": "仓库不存在或没有访问权限",
+    "repo_source_not_found": "这个仓库来源已不存在",
+    "repo_name_taken": "这个名称已被另一个来源使用",
+    "repo_limit": "代码仓库来源已达数量上限",
+    "secrets_unavailable": "服务器未配置加密主密钥，无法保存访问令牌",
+    "repo_document": "代码仓库里的文件随同步更新，不能单独删除；要删除请移除整个来源",
+    "invalid_repo_filter": "来源筛选必须是一个代码仓库来源的编号",
+    "repo_auth_failed": "认证失败，请检查访问令牌",
+    "repo_branch_not_found": "分支不存在",
+    "repo_redirected": "服务器要求跳转到别的地址，已拒绝，请填写最终地址",
+    "repo_timeout": "连接超时",
+    "repo_too_large": "仓库超过传输上限",
+    "repo_unreachable": "无法连接仓库",
+    "repo_sync_failed": "同步失败，服务器内部错误"
   }
 }

@@ -31,6 +31,9 @@
       "traces": {
         "label": "调用链"
       },
+      "alertRules": {
+        "label": "告警规则"
+      },
       "incidents": {
         "label": "告警与事件"
       },
@@ -95,5 +98,9 @@
     "hoursMinutes": "{{hours}} 小时 {{minutes}} 分",
     "days": "{{days}} 天",
     "daysHours": "{{days}} 天 {{hours}} 小时"
+  },
+  "assistantDock": {
+    "entry": "问 Picus",
+    "label": "Picus 助手"
   }
 }

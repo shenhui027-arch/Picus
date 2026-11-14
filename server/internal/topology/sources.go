@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -221,7 +222,7 @@ func (m *Module) runTraces(ctx context.Context) {
 		pods := m.podNames()
 		for _, h := range hosts {
 			if pods[strings.ToLower(strings.TrimSpace(h.Host))] {
-				continue // a pod, which the kube source folds into its workload, not a machine
+				continue // a pod or a container: the kube and Edge sources tie it, it is not a machine
 			}
 			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
@@ -230,9 +231,10 @@ func (m *Module) runTraces(ctx context.Context) {
 	})
 }
 
-// podNames is the set of pod names the kube source last read, over every cluster. It only reads
-// what runKube remembered, so a hung cluster never holds up the traces source; before the first
-// cluster has been read it is empty and nothing is filtered.
+// podNames is the set of pod names the kube source last read, over every cluster, and of the
+// container host names the Edges last listed. It only reads what runKube and runEdges remembered,
+// so a hung cluster or Edge never holds up the traces source; before the first read it is empty
+// and nothing is filtered.
 func (m *Module) podNames() map[string]bool {
 	m.podsMu.Lock()
 	defer m.podsMu.Unlock()
@@ -242,7 +244,43 @@ func (m *Module) podNames() map[string]bool {
 			out[pod] = true
 		}
 	}
+	for _, names := range m.containerNames {
+		for _, name := range names {
+			out[name] = true
+		}
+	}
 	return out
+}
+
+// rememberContainers keeps the container host names of one device after its Edge reported: a full
+// list replaces the last one, collection turned off forgets it, a failed or unknown read keeps it.
+func (m *Module) rememberContainers(deviceID int64, seen edgeproto.HostObservation) {
+	m.podsMu.Lock()
+	defer m.podsMu.Unlock()
+	if m.containerNames == nil {
+		m.containerNames = map[int64][]string{}
+	}
+	switch state, _, _ := discover.ContainersState(seen); state {
+	case discover.ContainersCollected:
+		m.containerNames[deviceID] = discover.ContainerHostNames(seen.Containers)
+	case discover.ContainersNotEnabled:
+		delete(m.containerNames, deviceID)
+	}
+}
+
+// forgetContainers drops the container host names of devices no longer in the list.
+func (m *Module) forgetContainers(list []devices.Device) {
+	m.podsMu.Lock()
+	defer m.podsMu.Unlock()
+	known := map[int64]bool{}
+	for _, d := range list {
+		known[d.ID] = true
+	}
+	for id := range m.containerNames {
+		if !known[id] {
+			delete(m.containerNames, id)
+		}
+	}
 }
 
 // rememberPods keeps the pod names of the clusters read this round, and forgets clusters no longer
@@ -385,6 +423,18 @@ func (m *Module) runEdges(ctx context.Context) {
 		}
 		return
 	}
+	m.forgetContainers(list)
+	// Optional: without them containers are still drawn, only not tied to the services in them.
+	var services []discover.ServiceHost
+	if hosts, err := m.telemetry.ServiceHosts(ctx); err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("list service hosts for containers", "error", err)
+		}
+	} else {
+		for _, h := range hosts {
+			services = append(services, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
+		}
+	}
 	sem := make(chan struct{}, edgeConcurrency)
 	var wg sync.WaitGroup
 	for _, d := range list {
@@ -402,8 +452,27 @@ func (m *Module) runEdges(ctx context.Context) {
 					return outcome{}, err
 				}
 				capHost(&seen)
-				result, _, err := m.applyObservation(ctx, discover.FromHost(managedHost(d), seen))
-				return result, err
+				obs := discover.FromHost(managedHost(d), seen, services)
+				result, res, err := m.applyObservation(ctx, obs)
+				if err != nil {
+					return result, err
+				}
+				m.rememberContainers(d.ID, seen)
+				// The container list is a snapshot: what it no longer holds is gone. A failed or
+				// unknown read proves nothing, and those nodes simply go stale.
+				switch state, _, _ := discover.ContainersState(seen); state {
+				case discover.ContainersCollected, discover.ContainersNotEnabled:
+					var keep []string
+					for _, n := range obs.Nodes {
+						if n.Kind == discover.KindContainer {
+							keep = append(keep, n.Key)
+						}
+					}
+					if err := m.store.syncContainers(ctx, res.ids["self"], keep); err != nil {
+						return result, err
+					}
+				}
+				return result, nil
 			})
 		}()
 	}
@@ -620,6 +689,50 @@ func capHost(seen *edgeproto.HostObservation) {
 	seen.Connections = seen.Connections[:min(len(seen.Connections), edgeproto.MaxConnections)]
 	seen.ARP = seen.ARP[:min(len(seen.ARP), edgeproto.MaxARPEntries)]
 	seen.LLDP = seen.LLDP[:min(len(seen.LLDP), edgeproto.MaxSNMPNeighbors)]
+	capString := func(s string, limit int) string {
+		if len(s) <= limit {
+			return s
+		}
+		for !utf8.RuneStart(s[limit]) {
+			limit--
+		}
+		return s[:limit]
+	}
+	containers := seen.Containers[:0]
+	dropped := 0
+	for _, c := range seen.Containers {
+		if c.ID == "" || len(c.ID) > 128 || len(containers) == edgeproto.MaxContainers {
+			dropped++
+			continue
+		}
+		c.Name = capString(c.Name, edgeproto.MaxContainerString)
+		c.Image = capString(c.Image, edgeproto.MaxContainerString)
+		c.Runtime = capString(c.Runtime, edgeproto.MaxContainerString)
+		c.Pod = capString(c.Pod, edgeproto.MaxContainerString)
+		c.Namespace = capString(c.Namespace, edgeproto.MaxContainerString)
+		switch c.State {
+		case "running", "created", "exited", "paused", "restarting", "dead", "unknown":
+		default:
+			c.State = "unknown"
+		}
+		c.Ports = c.Ports[:min(len(c.Ports), edgeproto.MaxContainerPorts)]
+		for i := range c.Ports {
+			switch c.Ports[i].Protocol {
+			case "tcp", "udp", "sctp":
+			default:
+				c.Ports[i].Protocol = ""
+			}
+			c.Ports[i].HostIP = capString(c.Ports[i].HostIP, 64)
+		}
+		containers = append(containers, c)
+	}
+	seen.Containers = containers
+	if dropped > 0 {
+		if seen.Truncated == nil {
+			seen.Truncated = map[string]int{}
+		}
+		seen.Truncated["containers"] += dropped
+	}
 }
 
 func capDevice(dev *edgeproto.SNMPDevice) {

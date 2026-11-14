@@ -39,8 +39,8 @@ type Module struct {
 	models  Models
 	runner  Runner
 	toolbox agent.Toolbox
-	// proposals builds the propose_action tool of one reply; nil leaves it out.
-	proposals func(conversationID int64, user auth.User) agent.Tool
+	// proposals builds one reply's approval tools; nil leaves them out.
+	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
 	log       *slog.Logger
 	replies   replies // replies being generated, for the concurrency limits and to stop them
 
@@ -63,10 +63,10 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	return &Module{pool: pool, models: models, runner: runner, toolbox: toolbox, log: log, pingEvery: 15 * time.Second}
 }
 
-// SetActionProposals gives the replies to operators a propose_action tool built for the conversation
-// and the person. It is not in the shared toolbox: each reply gets its own, which carries where its
-// requests come from and counts them.
-func (m *Module) SetActionProposals(build func(conversationID int64, user auth.User) agent.Tool) {
+// SetActionProposals gives replies to operators approval tools built for the conversation, person
+// and current message. They are not in the shared toolbox: each reply gets its own set, carrying
+// where its requests come from and counting them.
+func (m *Module) SetActionProposals(build func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool) {
 	m.proposals = build
 }
 

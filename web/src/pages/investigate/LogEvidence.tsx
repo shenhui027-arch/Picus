@@ -87,7 +87,7 @@ function OpenLink({ href }: { href: string | null }) {
   );
 }
 
-const changeTone: Record<string, Tone> = { new: 'bad', surge: 'warn', gone: 'info', steady: 'neutral', unseen: 'warn' };
+const changeTone: Record<string, Tone> = { new: 'bad', surge: 'warn', gone: 'info', steady: 'neutral', unseen: 'warn', unread: 'warn' };
 
 function Row({ id, change, level, service, lines, baseline, estimated, baselineEstimated, text, href }: {
   id?: string; change?: string; level?: string; service?: string; lines?: number; baseline?: number; estimated?: boolean; baselineEstimated?: boolean; text?: string; href: string | null;

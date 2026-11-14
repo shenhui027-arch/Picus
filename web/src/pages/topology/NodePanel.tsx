@@ -3,21 +3,14 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
+import { usePageSubject } from '../../lib/assistantDock';
+import { AskAssistant, Badge, Button, Dialog, DialogContent, DialogFooter, EmptyState, InfoTip } from '../../ui';
 import { useTimezone } from '../incidents/time';
-import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type Layer, type NodeDetail, type TopoNode } from './api';
+import { hostCpuQuery, logsHref, metricsHref, serverCallsQuery, serviceCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { useDeleteNode, useDiscovery, useNodeDetail, type Impact, type NodeDetail, type TopoNode } from './api';
 import { DiscoverySummary } from './DiscoveryStatus';
-import { codeText, describeSource, impactSentence, relationLabel, subtitleOf, summaryValue, typeName } from './format';
-import { impactStatusClass, layerOrder, statusTone } from './labels';
-
-const layerChip: Record<Layer, string> = {
-  application: 'bg-topo-app-bg text-topo-app-fg',
-  service: 'bg-topo-svc-bg text-topo-svc-fg',
-  workload: 'bg-topo-wl-bg text-topo-wl-fg',
-  middleware: 'bg-topo-mw-bg text-topo-mw-fg',
-  device: 'bg-topo-dev-bg text-topo-dev-fg',
-  network: 'bg-topo-net-bg text-topo-net-fg',
-};
+import { codeText, describeSource, impactSentence, relationLabel, siteTime, subtitleOf, summaryValue, typeName } from './format';
+import { impactStatusClass, layerChip, layerOrder, statusTone } from './labels';
 
 const linkButton = 'motion-fast inline-flex h-[34px] items-center rounded-lg border border-line-strong px-3.5 text-[13px] font-medium text-fg transition-colors hover:bg-panel-2';
 const section = 'flex flex-col gap-1.5 border-t border-panel-2 pt-3';
@@ -110,9 +103,44 @@ function DeleteNode({ id, name, onDeleted }: { id: number; name: string; onDelet
   );
 }
 
+type PortAttr = { protocol?: string; host_port?: number; container_port?: number };
+
+/** What the runtime said about a container; a fact it did not report is a dash. */
+function ContainerFacts({ attrs }: { attrs: Record<string, unknown> }) {
+  const { t } = useTranslation('topology');
+  const timezone = useTimezone();
+  const text = (key: string) => (typeof attrs[key] === 'string' ? (attrs[key] as string) : '');
+  const ports = Array.isArray(attrs.ports)
+    ? (attrs.ports as PortAttr[]).map(port => `${port.host_port ? `${port.host_port}→` : ''}${port.container_port}/${port.protocol}`).join(', ')
+    : '';
+  const namespace = text('namespace');
+  const pod = text('pod');
+  const started = text('started_at');
+  const facts: [string, string][] = [
+    [t('container.image'), text('image')],
+    [t('container.state'), text('state') ? codeText('containerState', text('state')) : ''],
+    [t('container.runtime'), text('runtime')],
+    [t('container.pod'), pod ? (namespace ? `${namespace}/${pod}` : pod) : ''],
+    [t('container.ports'), ports],
+    [t('container.startedAt'), started ? siteTime(started, timezone) : ''],
+  ];
+  return (
+    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 text-[13px] leading-5">
+      {facts.map(([label, value]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted">{label}</dt>
+          <dd className={`break-all ${value ? 'font-mono text-xs leading-5' : 'text-dim'}`}>{value || t('list.dash')}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; impact: UseQueryResult<Impact>; canOperate: boolean; onSelect: (id: number | null) => void }) {
   const { t } = useTranslation('topology');
   const { node } = detail;
+  const subject = { kind: 'topology_node' as const, id: String(node.id), name: node.name };
+  usePageSubject(subject);
   const address = typeof node.attrs?.address === 'string' ? node.attrs.address : '';
   const line = [subtitleOf(node), node.owner ? t('panel.ownedBy', { name: node.owner.name }) : '', address].filter(Boolean).join(' · ');
   const summary = detail.summary ?? [];
@@ -121,6 +149,15 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
   const kubeLink = node.kind === 'workload' && detail.links.kube_cluster_id !== undefined
     ? `/kube/${detail.links.kube_cluster_id}/workloads?${new URLSearchParams({ namespace: node.namespace ?? '', q: node.name })}`
     : '';
+  // The metrics behind the node, where there are any: a service's calls, a machine's CPU, the requests into a server.
+  const metrics = detail.links.service
+    ? serviceCallsQuery(detail.links.service)
+    : detail.links.device_id !== undefined
+      ? hostCpuQuery(node.name)
+      : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
+        ? serverCallsQuery(node.name)
+        : '';
+  const middlewarePage = node.kind === 'middleware' ? `/devices/middleware/${node.id}` : '';
   return (
     <>
       <div className="flex flex-col gap-1">
@@ -131,7 +168,10 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
           {node.discovered && <span className="inline-flex items-center"><Badge tone="info">{t('node.unmanagedBadge')}</Badge><InfoTip>{t('help.unmanaged')}</InfoTip></span>}
           {node.manual && <Badge>{t('panel.manual')}</Badge>}
         </span>
-        <h2 className="break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+        <div className="flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 break-all font-mono text-base font-semibold leading-6">{node.name}</h2>
+          <AskAssistant subject={subject} />
+        </div>
         <p className="text-[13px] leading-5 text-muted">{line}</p>
       </div>
 
@@ -151,6 +191,12 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         </dl>
       )}
 
+      {node.kind === 'container' && node.attrs && (
+        <div className={section}>
+          <ContainerFacts attrs={node.attrs} />
+        </div>
+      )}
+
       <div className={section}>
         <h3 className={heading}>{t('panel.impact')}<InfoTip side="left">{t('help.impact')}</InfoTip></h3>
         <ImpactSection impact={impact} onSelect={onSelect} />
@@ -161,10 +207,14 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <Relations detail={detail} onSelect={onSelect} />
       </div>
 
-      {(detail.links.device_id !== undefined || detail.links.service || kubeLink || deletable) && (
+      {(detail.links.device_id !== undefined || detail.links.service || metrics || middlewarePage || kubeLink || deletable) && (
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
-          {detail.links.device_id !== undefined && <Link to={`/devices?id=${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
+          {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
+          {middlewarePage && <Link to={middlewarePage} className={linkButton}>{t('panel.middlewareDetail')}</Link>}
           {detail.links.service && <Link to="/services" className={linkButton}>{t('panel.serviceMonitor')}</Link>}
+          {metrics && <Link to={metricsHref(metrics)} className={linkButton}>{t('panel.metrics')}</Link>}
+          {detail.links.service && <Link to={logsHref(serviceLogQuery(detail.links.service))} className={linkButton}>{t('panel.serviceLogs')}</Link>}
+          {detail.links.service && <Link to={tracesHref(detail.links.service)} className={linkButton}>{t('panel.serviceTraces')}</Link>}
           {kubeLink && <Link to={kubeLink} className={linkButton}>{t('panel.kubeWorkload')}</Link>}
           {deletable && <DeleteNode key={node.id} id={node.id} name={node.name} onDeleted={() => onSelect(null)} />}
         </div>

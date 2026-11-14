@@ -51,6 +51,8 @@ type replyOptions struct {
 	UseKnowledge bool   `json:"use_knowledge"`
 	Reasoning    string `json:"reasoning"`
 	Language     string `json:"language"`
+	// Context is the page object the asker is looking at; it only shapes this turn and is not stored.
+	Context *pageContext `json:"context"`
 }
 
 // check validates the options and fills the default language; it answers 400 when they are wrong.
@@ -67,6 +69,12 @@ func (o *replyOptions) check(w http.ResponseWriter) bool {
 	if _, ok := languages[o.Language]; !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.language_invalid", "language 只能是 zh-CN、zh-TW 或 en")
 		return false
+	}
+	if o.Context != nil {
+		if msg, ok := o.Context.normalize(); !ok {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.context_invalid", msg)
+			return false
+		}
 	}
 	return true
 }
@@ -187,7 +195,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	asker := capped(user, turn.conversation)
 	if m.proposals != nil && asker.Can("operator") {
 		// Onto a copy: the toolbox may hand out its own slice.
-		tools = append(tools[:len(tools):len(tools)], m.proposals(id, asker))
+		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, turn.content)...)
 	}
 	history, truncated, err := m.history(ctx, turn.prior, turn.content, model.ContextWindow)
 	if err != nil {
@@ -195,6 +203,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		m.abandon(turn, ctx.Err() != nil)
 		httpapi.Fail(m.log, w, r, err)
 		return
+	}
+	if opts.Context != nil {
+		// Data in the user turn, never in the instructions; the stored message stays as typed.
+		n := len(history)
+		history[n-1].Text = opts.Context.framed() + "\n\n" + history[n-1].Text
 	}
 
 	stream, err := newStream(w, cancel)
@@ -286,7 +299,7 @@ type turn struct {
 	conversation Conversation
 	user         Message
 	assistant    Message
-	prior        []Message // the messages before the user message
+	prior        []Message // earlier messages and platform notices kept when retrying
 	content      string    // the user message to answer
 }
 
@@ -304,7 +317,7 @@ func (m *Module) begin(ctx context.Context, user auth.User, id int64, content st
 	})
 }
 
-// beginRetry removes the last reply, and its run, when it failed, was stopped or hit a limit, and
+// beginRetry removes the last non-notice reply, and its run, when it failed, was stopped or hit a limit, and
 // stores the empty assistant message that answers the same user message again.
 func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, modelID *int64, modelName string) (turn, error) {
 	return m.startTurn(ctx, user, id, modelID, modelName, "assistant.message.retry", func(tx pgx.Tx, t *turn) error {
@@ -312,11 +325,18 @@ func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, model
 		if err != nil {
 			return err
 		}
-		n := len(all)
-		if n < 2 || all[n-1].Role != "assistant" || all[n-2].Role != "user" {
+		lastIndex := len(all) - 1
+		for lastIndex >= 0 && isNotice(all[lastIndex]) {
+			lastIndex--
+		}
+		userIndex := lastIndex - 1
+		for userIndex >= 0 && isNotice(all[userIndex]) {
+			userIndex--
+		}
+		if userIndex < 0 || all[lastIndex].Role != "assistant" || all[userIndex].Role != "user" {
 			return errNotRetryable
 		}
-		last := all[n-1]
+		last := all[lastIndex]
 		if last.Status != statusFailed && last.Status != statusStopped && last.Status != statusLimit {
 			return errNotRetryable
 		}
@@ -337,7 +357,9 @@ func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, model
 		if _, err := tx.Exec(ctx, `DELETE FROM assistant_messages WHERE id = $1`, last.ID); err != nil {
 			return err
 		}
-		t.prior, t.user, t.content = all[:n-2], all[n-2], all[n-2].Content
+		t.user, t.content = all[userIndex], all[userIndex].Content
+		t.prior = append(all[:userIndex:userIndex], all[userIndex+1:lastIndex]...)
+		t.prior = append(t.prior, all[lastIndex+1:]...)
 		return nil
 	})
 }

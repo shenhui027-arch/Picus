@@ -142,5 +142,26 @@
   },
   "notices": {
     "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们"
+  },
+  "drawer": {
+    "recent": "最近会话",
+    "noRecent": "还没有会话",
+    "expand": "在独立页面打开",
+    "close": "关闭"
+  },
+  "subject": {
+    "remove": "不带上这个对象",
+    "tooLong": "查询太长，不会随消息带上",
+    "range": "{{from}} – {{to}}",
+    "kinds": {
+      "service": "服务",
+      "incident": "事件",
+      "device": "设备",
+      "topology_node": "拓扑节点",
+      "kube_workload": "工作负载",
+      "log_query": "日志查询",
+      "metric_query": "指标查询",
+      "middleware": "中间件实例"
+    }
   }
 }

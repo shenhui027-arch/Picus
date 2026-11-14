@@ -273,7 +273,7 @@ func (m *Module) decide(ctx context.Context, platform string, b binding, user au
 		m.logUnexpected("read approval before IM decision", err)
 		return text(lang, "failed"), nil
 	}
-	if req.Action == actions.ActionTerminal {
+	if actions.ConsoleOnly(req) {
 		return text(lang, "refuse.console_only"), nil
 	}
 	req, err = m.deps.Approvals.Decide(ctx, requestID, user, approve, note)

@@ -1,0 +1,65 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ScrollText } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatNumber } from '../../lib/format';
+import { StatusPill, Tooltip, type Tone } from '../../ui';
+import { HomePanel, panelLink } from '../home/parts';
+import { errorMessage, formatTime, useSiteTimezone, type TimeRange } from '../telemetry/common';
+import { hostLogQuery, logsHref } from '../telemetry/links';
+import { fetchLogs, fetchVolume } from '../telemetry/logsApi';
+import { BlockError, Missing, Rows } from './blocks';
+
+const shown = 8;
+const levelTone = (level: string): Tone => (level === 'error' ? 'bad' : level === 'warn' || level === 'warning' ? 'warn' : 'neutral');
+
+/** The latest lines this machine logged in the page's range, with how many there were in all. */
+export function HostLogs({ host, range, seconds }: { host: string; range: TimeRange; seconds: number }) {
+  const { t } = useTranslation('devices');
+  const timeZone = useSiteTimezone();
+  const query = hostLogQuery(host);
+  // The same keys as the logs page, so following the link there finds these answers already in hand.
+  const logs = useQuery({ queryKey: ['telemetry', 'logs', 'query', query, range.start, range.end], queryFn: () => fetchLogs(query, range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const volume = useQuery({ queryKey: ['telemetry', 'logs', 'volume', query, range.start, range.end], queryFn: () => fetchVolume(query, range), staleTime: 30_000, retry: false, placeholderData: keepPreviousData });
+  const lines = (logs.data?.items ?? []).slice(0, shown);
+  const total = volume.data?.count;
+
+  return (
+    <HomePanel
+      title={t('logs.title')}
+      count={total}
+      action={<Link to={logsHref(query, seconds)} className={`${panelLink} inline-flex items-center gap-1.5`}><ScrollText size={14} aria-hidden />{t('logs.open')}</Link>}
+    >
+      {logs.isError && !logs.data ? (
+        <BlockError message={errorMessage(logs.error)} onRetry={() => void logs.refetch()} />
+      ) : !logs.data ? (
+        <Rows count={4} height="h-5" />
+      ) : lines.length === 0 ? (
+        <Missing>{t('logs.none', { host })}</Missing>
+      ) : (
+        <div className="overflow-x-auto">
+          <table aria-label={t('logs.title')} className="w-full min-w-[520px] table-fixed border-collapse font-mono text-xs leading-5">
+            <colgroup><col className="w-[88px]" /><col className="w-[72px]" /><col className="w-[136px]" /><col /></colgroup>
+            <thead className="sr-only">
+              <tr><th>{t('logs.time')}</th><th>{t('logs.level')}</th><th>{t('logs.service')}</th><th>{t('logs.message')}</th></tr>
+            </thead>
+            <tbody>
+              {lines.map((line, index) => (
+                <tr key={`${index}-${line.time}`} className="border-t border-panel-2 align-top first:border-t-0">
+                  <td className="whitespace-nowrap py-1.5 pl-4 pr-2 text-dim">
+                    <Tooltip content={formatTime(line.time, timeZone, 'date')}><span tabIndex={0}>{formatTime(line.time, timeZone, 'time')}</span></Tooltip>
+                  </td>
+                  <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
+                  <td className="truncate px-2 py-1.5 text-muted">{line.service || '—'}</td>
+                  <td className="py-1.5 pl-2 pr-4"><span className="block truncate" title={line.line}>{line.line}</span></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {volume.isError && <p className="border-t border-panel-2 px-4 py-1.5 text-xs text-dim">{t('logs.countFailed')}</p>}
+          {total !== undefined && total > lines.length && <p className="border-t border-panel-2 px-4 py-1.5 text-xs text-dim">{t('logs.more', { shown: lines.length, total: formatNumber(total) })}</p>}
+        </div>
+      )}
+    </HomePanel>
+  );
+}

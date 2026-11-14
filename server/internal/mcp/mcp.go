@@ -1,19 +1,21 @@
 // Package mcp connects Picus to external MCP servers (over HTTP or as a local process), offers
-// their read-only tools to the agent, and serves Picus's own read-only tools as an MCP server.
+// their tools to the agent, and serves Picus's own read-only tools as an MCP server.
 //
 // A tool is read-only only when its server declares readOnlyHint: true or an administrator marks
-// it read; everything else is write. A tool marked "write" is never callable (it is left out of
-// the agent's tools and refused again at call time). The credentials of a server never leave
-// this package except to the server they belong to.
+// it read; everything else is write. Administrators may enable write tools: an agent calling one
+// only files a request for approval, and the platform executes it once after approval. Server
+// credentials never leave this package except to the server they belong to.
 package mcp
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/secrets"
 )
@@ -33,16 +35,25 @@ const (
 
 // Module implements httpapi.Module, httpapi.Stopper and agent.Source.
 type Module struct {
-	pool    *pgxpool.Pool
-	box     *secrets.Box
-	exposed []agent.Tool
-	opts    Options
-	log     *slog.Logger
+	approvals Approvals
+	pool      *pgxpool.Pool
+	box       *secrets.Box
+	exposed   []agent.Tool
+	opts      Options
+	log       *slog.Logger
 
 	mu       sync.Mutex
 	sessions map[int64]*entry
 	stopped  bool
 }
+
+// Approvals files a write call for approval; *actions.Module satisfies it.
+type Approvals interface {
+	ProposeMCPCall(ctx context.Context, p actions.MCPProposal, o actions.Origin) (actions.Request, bool, error)
+}
+
+// UseApprovals sets the approval gate at startup.
+func (m *Module) UseApprovals(a Approvals) { m.approvals = a }
 
 // New builds the module. exposed are the tools Picus offers as an MCP server (the built-in read-only ones).
 func New(pool *pgxpool.Pool, box *secrets.Box, exposed []agent.Tool, opts Options, log *slog.Logger) *Module {

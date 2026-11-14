@@ -1,11 +1,15 @@
-import { ArrowUp, BookOpen, Brain, Square, Wrench } from 'lucide-react';
+import { ArrowUp, BookOpen, Boxes, Brain, ChartLine, Container, Database, Network, ScrollText, Server, Siren, Square, Wrench, X, type LucideIcon } from 'lucide-react';
 import { useLayoutEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
-import { Badge, Popover, PopoverContent, PopoverTrigger, Tooltip } from '../../ui';
+import type { PageSubject, SubjectKind } from '../../lib/assistantDock';
+import { formatRecent } from '../../lib/format';
+import { Badge, Popover, PopoverContent, PopoverTrigger, Tooltip, useKept } from '../../ui';
+import { useTimezone } from '../incidents/time';
 import { ContextRing } from './ContextRing';
 import { ModelPicker } from './ModelPicker';
 import { useAssistantTools, type ModelOption } from './api';
+import type { ChatVariant } from './Chat';
 import type { Reasoning, Usage } from './types';
 
 const chip = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-medium motion-fast transition-colors disabled:cursor-not-allowed disabled:opacity-50';
@@ -27,7 +31,7 @@ function ToolsButton() {
         <PopoverTrigger asChild>
           <button type="button" aria-label={t('tools.open')} className={`${chip} text-muted hover:bg-panel-2 hover:text-fg data-[state=open]:bg-panel-2 data-[state=open]:text-fg`}>
             <Wrench size={14} aria-hidden />
-            <span className="max-sm:hidden">{t('tools.label')}</span>
+            <span className="@max-[560px]:hidden">{t('tools.label')}</span>
           </button>
         </PopoverTrigger>
       </Tooltip>
@@ -115,7 +119,7 @@ function KnowledgeToggle({ value, onChange }: { value: boolean; onChange: (value
         className={`${chip} ${value ? 'bg-accent-soft text-accent-text hover:brightness-125' : 'text-muted hover:bg-panel-2 hover:text-fg'}`}
       >
         <BookOpen size={14} aria-hidden />
-        <span className="max-sm:hidden">{t('knowledge.label')}</span>
+        <span className="@max-[560px]:hidden">{t('knowledge.label')}</span>
       </button>
     </Tooltip>
   );
@@ -144,6 +148,79 @@ function SendButton({ busy, canSend, onSend, onStop }: { busy: boolean; canSend:
   );
 }
 
+const subjectIcons: Record<SubjectKind, LucideIcon> = {
+  service: Boxes,
+  incident: Siren,
+  device: Server,
+  topology_node: Network,
+  kube_workload: Container,
+  middleware: Database,
+  log_query: ScrollText,
+  metric_query: ChartLine,
+};
+
+/** Kinds whose name is code (a query), set in the monospace face. */
+const codeKinds = new Set<SubjectKind>(['log_query', 'metric_query']);
+
+/**
+ * The object the next message carries, as a chip over the text; removable. It folds open and shut
+ * rather than popping, and keeps showing the last object while it folds away.
+ */
+function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDismiss?: () => void }) {
+  const { t } = useTranslation('assistant');
+  const timezone = useTimezone();
+  const kept = useKept(subject);
+  const shown = subject !== null;
+  const Icon = kept ? subjectIcons[kept.kind] : null;
+  const kind = kept ? t(`subject.kinds.${kept.kind}`) : '';
+  const tooLong = kept?.tooLong ? t('subject.tooLong') : '';
+  const range = kept?.range ? t('subject.range', { from: formatRecent(kept.range.from, timezone), to: formatRecent(kept.range.to, timezone) }) : '';
+  return (
+    <div className="chat-fold" data-open={shown} inert={!shown}>
+      <div>
+        {kept && Icon && (
+          <div className="px-3 pt-2.5">
+            <span
+              key={`${kept.kind} ${kept.id}`}
+              role="group"
+              aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
+              className={`ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/50' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4`}
+            >
+              <Icon size={13} aria-hidden className={`shrink-0 ${tooLong ? 'text-warn' : 'text-accent-fg'}`} />
+              <Tooltip
+                content={
+                  <span className="flex flex-col gap-0.5">
+                    <span className="break-all">{kept.name}</span>
+                    {range && <span className="text-muted">{range}</span>}
+                    {tooLong && <span className="text-warn">{tooLong}</span>}
+                  </span>
+                }
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="shrink-0 text-dim">{kind}</span>
+                  <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
+                </span>
+              </Tooltip>
+              {onDismiss && (
+                <Tooltip content={t('subject.remove')}>
+                  <button
+                    type="button"
+                    aria-label={t('subject.remove')}
+                    onClick={onDismiss}
+                    className="grid size-5 shrink-0 place-items-center rounded text-dim motion-fast transition-colors hover:bg-line hover:text-fg"
+                  >
+                    <X size={12} aria-hidden />
+                  </button>
+                </Tooltip>
+              )}
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export interface ComposerSettings {
   modelId: number | null;
   reasoning: Reasoning;
@@ -152,6 +229,7 @@ export interface ComposerSettings {
 
 /** The input at the bottom of the page: the text, then model, thinking, knowledge and tools, and on the right the context ring and send / stop. */
 export function Composer({
+  variant = 'page',
   models,
   defaultId,
   modelsLoading,
@@ -164,11 +242,14 @@ export function Composer({
   inputRef,
   settings,
   onSettings,
+  subject = null,
+  onDismissSubject,
   usage,
   replied,
   onSend,
   onStop,
 }: {
+  variant?: ChatVariant;
   models: ModelOption[];
   defaultId: number | null;
   modelsLoading: boolean;
@@ -182,6 +263,9 @@ export function Composer({
   inputRef: RefObject<HTMLTextAreaElement | null>;
   settings: ComposerSettings;
   onSettings: (next: Partial<ComposerSettings>) => void;
+  /** The object the next message carries; shown as a removable chip over the text. */
+  subject?: PageSubject | null;
+  onDismissSubject?: () => void;
   usage: Usage | undefined;
   replied: boolean;
   onSend: () => void;
@@ -200,7 +284,7 @@ export function Composer({
   }, [draft, inputRef]);
 
   return (
-    <div className="relative shrink-0 px-6 pb-3 pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent">
+    <div className={`relative shrink-0 ${variant === 'panel' ? 'px-3 pb-2' : 'px-6 pb-3'} pt-1 before:pointer-events-none before:absolute before:inset-x-0 before:-top-6 before:h-6 before:bg-linear-to-t before:from-bg before:to-transparent`}>
       <div className="mx-auto flex w-full max-w-[840px] flex-col">
         <div
           className={`flex flex-col rounded-2xl border bg-panel motion-base transition-[border-color,box-shadow] ${
@@ -211,6 +295,16 @@ export function Composer({
             if (event.target === event.currentTarget) inputRef.current?.focus();
           }}
         >
+          <SubjectChip
+            subject={subject}
+            onDismiss={
+              onDismissSubject &&
+              (() => {
+                onDismissSubject();
+                inputRef.current?.focus();
+              })
+            }
+          />
           {missing && (
             <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
               {isAdmin ? (
@@ -274,7 +368,7 @@ export function Composer({
             </span>
           </div>
         </div>
-        <p className="m-0 pt-2 text-center text-[11px] leading-4 text-dim">{t('page.disclaimer')}</p>
+        <p className={`m-0 ${variant === 'panel' ? 'truncate pt-1.5' : 'pt-2'} text-center text-[11px] leading-4 text-dim`}>{t('page.disclaimer')}</p>
       </div>
     </div>
   );

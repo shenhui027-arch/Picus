@@ -37,7 +37,7 @@ func TestFailedAuditKeepsReplacedDocument(t *testing.T) {
 	if found, _ := env.search(q("旧版独有词")); found.Total != 1 {
 		t.Errorf("old content lost: %+v", found)
 	}
-	if found, _ := env.search(q("新版独有词")); found.Total != 0 {
+	if found, _ := env.search(q("新版")); found.Total != 0 {
 		t.Errorf("new content visible: %+v", found)
 	}
 }

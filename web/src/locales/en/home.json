@@ -1,23 +1,198 @@
 {
   "title": "Home",
   "loadFailed": "Couldn't load",
+  "retry": "Retry",
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+  "refresh": {
+    "updated": "Updated {{time}}",
+    "loading": "Loading",
+    "now": "Refresh now",
+    "tip": "Refreshes every 15 seconds; click to refresh now",
+    "failedTip": "Some blocks couldn't load and will keep retrying; click to refresh now"
+  },
   "tiles": {
     "incidents": "Active incidents",
-    "devices": "Devices online",
+    "alerts": "Firing alerts",
+    "hosts": "Hosts online",
+    "todo": "Waiting for me",
     "components": "Components healthy"
   },
   "notes": {
-    "urgent": "{{count}} P1",
+    "p1": "{{count}} P1",
+    "merged_one": "in {{count}} incident",
+    "merged_other": "in {{count}} incidents",
     "offline": "{{count}} offline",
+    "load": "{{count}} under load",
+    "approvals": "{{count}} to approve",
+    "partial": "Some sources couldn't load",
     "down": "{{count}} down"
   },
-  "activeIncidents": "Active incidents",
-  "allIncidents": "All incidents",
-  "unassigned": "Unassigned",
-  "attention": "Devices needing attention",
-  "allDevices": "All devices",
+  "incidents": {
+    "title": "Active incidents",
+    "all": "All incidents",
+    "allMore": "All incidents (+{{count}})",
+    "none": "No active incidents",
+    "unassigned": "Unassigned",
+    "alerts_one": "{{count}} alert",
+    "alerts_other": "{{count}} alerts",
+    "findingsFailed": "Couldn't load the AI findings; retrying shortly"
+  },
+  "assets": {
+    "title": "Asset health",
+    "kinds": {
+      "hosts": "Hosts",
+      "clusters": "Kubernetes clusters",
+      "nodes": "Nodes",
+      "pods": "Pods",
+      "network": "Network devices",
+      "services": "Services"
+    },
+    "absent": "Not connected",
+    "none": "None yet",
+    "fine": "Healthy",
+    "partial": "Some clusters couldn't be read; the figures cover the readable ones only",
+    "stale": "Couldn't read this just now; showing the last figures that loaded",
+    "issue": "{{names}} {{status}}",
+    "nameSeparator": ", ",
+    "more": ", +{{count}} more",
+    "separator": " · ",
+    "status": {
+      "bad": "unhealthy",
+      "warn": "warning",
+      "unknown": "unknown",
+      "hosts": {
+        "bad": "offline",
+        "warn": "under load"
+      },
+      "clusters": {
+        "bad": "unreadable"
+      },
+      "nodes": {
+        "bad": "not ready"
+      },
+      "network": {
+        "bad": "not answering",
+        "unknown": "not polled"
+      },
+      "services": {
+        "bad": "down",
+        "warn": "degraded",
+        "unknown": "no data"
+      }
+    }
+  },
+  "todo": {
+    "title": "Waiting for me",
+    "none": "Nothing is waiting for you",
+    "sources": {
+      "approvals": "Approvals",
+      "incidents": "Incidents",
+      "terminal": "Terminal windows",
+      "requests": "My requests",
+      "inspections": "Failing inspections"
+    },
+    "sourcesFailed": "Couldn't load: {{sources}}",
+    "listSeparator": ", ",
+    "more": "{{count}} more",
+    "requestedBy": "Requested by {{name}}",
+    "left": "{{duration}} left",
+    "unclaimed": "Unclaimed · {{duration}}",
+    "mine": "Claimed by me · {{duration}}",
+    "terminal": "Terminal",
+    "rejected": "Rejected by {{name}}",
+    "rejectedNote": "Rejected by {{name}}: {{note}}",
+    "expired": "Expired without a decision · {{ago}}",
+    "failingChecks_one": "{{count}} check failing",
+    "failingChecks_other": "{{count}} checks failing",
+    "runFailed": "Last run failed"
+  },
+  "changes": {
+    "title": "Recent changes",
+    "none": "No changes in the last 7 days",
+    "more": "{{count}} more",
+    "less": "Show less",
+    "system": "System",
+    "schedule": "Schedule",
+    "sources": {
+      "action": "actions run",
+      "workflow": "workflow runs",
+      "config": "configuration changes",
+      "terminal": "terminal windows"
+    },
+    "sourcesFailed": "Couldn't load: {{sources}}",
+    "workflow": {
+      "manual": "ran workflow",
+      "incident": "ran workflow on an incident",
+      "schedule": "ran workflow",
+      "other": "ran workflow"
+    },
+    "config": {
+      "datasource_update": "updated data source",
+      "datasource_reset": "reset data source",
+      "llm_provider_create": "added model provider",
+      "llm_provider_update": "updated model provider",
+      "llm_provider_delete": "deleted model provider",
+      "llm_model_create": "added model",
+      "llm_model_update": "updated model",
+      "llm_model_delete": "deleted model",
+      "llm_defaults_set": "set default models",
+      "user_create": "created user",
+      "user_update": "updated user",
+      "user_role": "changed the role of",
+      "user_enable": "enabled user",
+      "user_disable": "disabled user",
+      "user_password_reset": "reset the password of",
+      "notify_channel_create": "added notification channel",
+      "notify_channel_update": "updated notification channel",
+      "notify_channel_delete": "deleted notification channel",
+      "mcp_server_create": "added MCP server",
+      "mcp_server_update": "updated MCP server",
+      "mcp_server_delete": "deleted MCP server",
+      "mcp_tool_update": "changed MCP tool",
+      "kube_cluster_create": "added cluster",
+      "kube_cluster_update": "updated cluster",
+      "kube_cluster_delete": "deleted cluster",
+      "topology_snmp_profile_create": "added SNMP credentials",
+      "topology_snmp_profile_update": "updated SNMP credentials",
+      "topology_snmp_profile_delete": "deleted SNMP credentials",
+      "investigation_settings": "changed auto-investigation settings",
+      "imbot_platform_update": "updated IM platform settings",
+      "skills_create": "created skill",
+      "skills_update": "updated skill",
+      "skills_delete": "deleted skill",
+      "skills_enable": "enabled skill",
+      "skills_disable": "disabled skill",
+      "skills_import": "imported skill",
+      "skills_copy": "copied skill",
+      "workflow_create": "created workflow",
+      "workflow_update": "updated workflow",
+      "workflow_enable": "enabled workflow",
+      "workflow_disable": "disabled workflow",
+      "workflow_delete": "deleted workflow",
+      "inspection_task_create": "created inspection task",
+      "inspection_task_update": "updated inspection task",
+      "inspection_task_delete": "deleted inspection task",
+      "alertrule_create": "created alert rule",
+      "alertrule_update": "updated alert rule",
+      "alertrule_delete": "deleted alert rule",
+      "device_enroll": "Host enrolled:",
+      "device_remove": "removed host",
+      "topology_node_create": "added topology node",
+      "topology_node_delete": "deleted topology node",
+      "topology_edge_create": "added topology link",
+      "topology_edge_delete": "deleted topology link"
+    },
+    "terminal": {
+      "window": "opened a remote terminal",
+      "active": "open",
+      "ended": "ended"
+    }
+  },
   "components": {
     "title": "Platform components",
+    "down_one": "{{count}} platform component down",
+    "down_other": "{{count}} platform components down",
+    "details": "Platform component details",
     "status": {
       "ok": "Healthy",
       "down": "Down",

@@ -3,6 +3,8 @@ import { Trans, useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { formatDuration } from '../../lib/format';
 import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, WarningBanner } from '../../ui';
+import { usePostmortemStatuses } from '../postmortem/api';
+import { PostmortemBadge } from '../postmortem/parts';
 import { pageSize, useIncidents, useIngestStatus } from './api';
 import { assigneeName, IncidentStatusPill, incidentDuration, incidentTitle, SeverityBadge } from './parts';
 
@@ -22,6 +24,7 @@ export function IncidentListPage() {
   const severity = severities.find(value => value === params.get('severity')) ?? '';
   const page = Math.max(1, Number(params.get('page')) || 1);
   const incidents = useIncidents({ status: apiStatus[status] ?? status, severity, page });
+  const postmortems = usePostmortemStatuses(incidents.data?.items.map(incident => incident.id) ?? []);
 
   const ingest = useIngestStatus();
   const notConfigured = ingest.data?.configured === false;
@@ -104,7 +107,12 @@ export function IncidentListPage() {
                       <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(incident, t)}</Link>
                       <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, t('list.alerts', { count: incident.alert_count })].filter(Boolean).join(' · ')}</span>
                     </Td>
-                    <Td><IncidentStatusPill status={incident.status} /></Td>
+                    <Td>
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <IncidentStatusPill status={incident.status} />
+                        {postmortems.data?.has(incident.id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(incident.id)!} /></span>}
+                      </span>
+                    </Td>
                     <Td>{formatDuration(incidentDuration(incident))}</Td>
                     <Td className={assigneeName(incident) ? '' : 'text-muted'}>{assigneeName(incident) || t('unassigned')}</Td>
                   </Tr>

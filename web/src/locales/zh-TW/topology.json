@@ -23,7 +23,8 @@
     "counts": "顯示 {{nodes}} 個節點 · {{edges}} 條關係，共 {{total}} 個",
     "incidentOnly": "只看與當前事件有關的",
     "incidentTitle": "事件 #{{id}}：{{title}}",
-    "interfaces": "顯示介面"
+    "interfaces": "顯示介面",
+    "containers": "顯示容器"
   },
   "chip": {
     "app": "應用",
@@ -154,6 +155,23 @@
     "workloads_unhealthy": "{{count}}/{{total}} 個工作負載異常",
     "node_not_ready": "Kubernetes 節點未就緒"
   },
+  "containerState": {
+    "running": "執行中",
+    "created": "已建立",
+    "exited": "已退出",
+    "paused": "已暫停",
+    "restarting": "反覆重啟",
+    "dead": "已失效",
+    "unknown": "執行時沒報告狀態"
+  },
+  "container": {
+    "image": "映象",
+    "state": "狀態",
+    "runtime": "執行時",
+    "pod": "Pod",
+    "ports": "埠",
+    "startedAt": "啟動時間"
+  },
   "usage": {
     "item": "{{name}} {{percent}}",
     "cpu": "CPU",
@@ -201,6 +219,8 @@
     "edge_listen": "{{reporter}} 的 Edge（監聽埠）",
     "edge_tcp": "{{reporter}} 的 Edge（TCP 連線）",
     "edge_lldp": "{{reporter}} 的 Edge（LLDP 鄰居）",
+    "edge_runtime": "{{reporter}} 的 Edge（容器執行時）",
+    "edge_trace": "{{reporter}} 的 Edge（呼叫鏈的主機名）",
     "snmp": "{{reporter}} 的 SNMP",
     "snmp_lldp": "{{reporter}} 的 LLDP 鄰居表",
     "snmp_cdp": "{{reporter}} 的 CDP 鄰居表",
@@ -243,6 +263,8 @@
     "noRelations": "還沒有發現它和別的節點的關係",
     "deviceDetail": "裝置詳情",
     "serviceMonitor": "服務監控",
+    "serviceLogs": "日誌",
+    "serviceTraces": "呼叫鏈",
     "delete": "刪除節點",
     "deleteTitle": "刪除「{{name}}」？",
     "deleteConfirm": "它的全部關係會一起刪除。自動發現的節點在下次掃描時如果還能看到，會重新出現。",
@@ -252,7 +274,9 @@
     "selectedCount_one": "已選 {{count}} 個節點",
     "selectedCount_other": "已選 {{count}} 個節點",
     "clearSelection": "取消選擇",
-    "kubeWorkload": "在叢集中檢視"
+    "kubeWorkload": "在叢集中檢視",
+    "metrics": "指標",
+    "middlewareDetail": "例項詳情"
   },
   "impactCount": {
     "service_one": "{{count}} 個服務",
@@ -394,14 +418,17 @@
     "listeners": "監聽埠",
     "connections": "網路連線",
     "arp": "ARP 表",
-    "lldp": "LLDP 鄰居"
+    "lldp": "LLDP 鄰居",
+    "containers": "容器"
   },
   "missing": {
     "unsupported_os": "作業系統不支援",
     "lldpd_not_found": "沒裝 lldpd",
     "command_failed": "命令執行失敗",
     "read_failed": "讀取失敗",
-    "parse_failed": "解析失敗"
+    "parse_failed": "解析失敗",
+    "not_enabled": "未開啟",
+    "runtime_not_found": "沒找到容器執行時"
   },
   "table": {
     "interfaces": "介面表",

@@ -3,10 +3,12 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, InfoTip, Input, Panel, Switch, toast, WarningBanner } from '../../ui';
+import { Button, EmptyState, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
 import { Expand } from '../mcp/parts';
 import { useCreateEnrollmentToken, useDevices } from './api';
 import { formatAt } from './format';
+import { EnrollmentTokens } from './EnrollmentTokens';
+import { KubernetesInstall } from './KubernetesInstall';
 
 /** What the machine's owner lets the platform do there; all off unless set here. Each becomes an install flag. */
 interface Grants { actions: boolean; units: string; cleanDirs: string; certTargets: string }
@@ -99,24 +101,35 @@ export function EdgeSection() {
   return (
     <div className="flex flex-col gap-4">
       <Panel title={<span className="inline-flex items-center gap-1">{t('edge.enrollTitle')}<InfoTip>{t('edge.requirement')}</InfoTip></span>}>
-        <div className="flex flex-col gap-3 px-4 py-3.5">
-          {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
-          <pre tabIndex={0} aria-label={t('edge.commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
-          <GrantOptions grants={grants} onChange={setGrants} />
-          {issued && (
-            <p role="status" className="ui-reveal text-[13px] leading-5">{t('edge.tokenNote', { time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
-          )}
-          {copyFailed && <p role="alert" className="text-[13px] text-warn">{t('edge.copyFailed')}</p>}
-          {create.isError && <p role="alert" className="text-[13px] text-bad">{create.error.message}</p>}
-          {me.data && !isAdmin && <p className="text-[13px] text-muted">{t('edge.adminOnly')}</p>}
-          {isAdmin && (
-            <div className="flex flex-wrap gap-2">
-              <Button variant="primary" disabled={create.isPending} onClick={generate}>{create.isPending ? t('edge.generating') : issued ? t('edge.regenerate') : t('edge.generate')}</Button>
-              {issued && <Button onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
+        <Tabs defaultValue="host">
+          <TabsList aria-label={t('edge.methods.label')} className="px-3">
+            <TabsTrigger value="host" className="motion-fast transition-colors">{t('edge.methods.host')}</TabsTrigger>
+            <TabsTrigger value="kubernetes" className="motion-fast transition-colors">{t('edge.methods.kubernetes')}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="host" className="pt-0">
+            <div className="flex flex-col gap-3 px-4 py-3.5">
+              {insecure && <WarningBanner title={t('edge.insecureTitle')}>{t('edge.insecureBody')}</WarningBanner>}
+              <pre tabIndex={0} aria-label={t('edge.commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
+              <GrantOptions grants={grants} onChange={setGrants} />
+              {issued && (
+                <p role="status" className="ui-reveal text-[13px] leading-5">{t('edge.tokenNote', { time: formatAt(issued.expires_at, info.data?.site.timezone) })}</p>
+              )}
+              {copyFailed && <p role="alert" className="text-[13px] text-warn">{t('edge.copyFailed')}</p>}
+              {create.isError && <p role="alert" className="text-[13px] text-bad">{create.error.message}</p>}
+              {me.data && !isAdmin && <p className="text-[13px] text-muted">{t('edge.adminOnly')}</p>}
+              {isAdmin && (
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="primary" disabled={create.isPending} onClick={generate}>{create.isPending ? t('edge.generating') : issued ? t('edge.regenerate') : t('edge.generate')}</Button>
+                  {issued && <Button onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          </TabsContent>
+          <TabsContent value="kubernetes" className="pt-0"><KubernetesInstall /></TabsContent>
+        </Tabs>
       </Panel>
+
+      {isAdmin && <EnrollmentTokens />}
 
       <Panel title={t('edge.enrolledTitle')} actions={<Link to="/devices" className="motion-fast text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">{t('edge.viewAll')}</Link>}>
         {devices.isPending && (

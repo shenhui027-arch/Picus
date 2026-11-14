@@ -574,7 +574,7 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 			}
 			r.full[step.Ref], step.FullResult = full, full
 			budget := r.limits.MaxResultBytes // the note below comes on top, as the old cut notice did
-			text, shown, total, mode := head(content, budget)
+			text, shown, total, mode := head(full, budget)
 			var note string
 			if shown == 0 {
 				text, _ = truncate(content, budget)

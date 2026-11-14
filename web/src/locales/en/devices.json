@@ -1,9 +1,53 @@
 {
   "title": "Devices",
   "enroll": "Add a machine",
+  "containers": {
+    "title": "Containers",
+    "loading": "Loading containers",
+    "loadFailed": "Could not load containers: {{reason}}",
+    "dropped_one": "Too many containers; {{count}} more not listed",
+    "dropped_other": "Too many containers; {{count}} more not listed",
+    "lastResult": "Below is the result collected at {{time}}",
+    "lastResultUndated": "Below is the last result collected",
+    "stale": "Outdated",
+    "observedAt": "Last reported {{time}}",
+    "notEnabled": "Container collection is off on this machine",
+    "failed": "Could not read containers: {{reason}}",
+    "unknown": "No container data from this machine yet",
+    "none": "No containers",
+    "dash": "—",
+    "more": "+{{count}}",
+    "columns": {
+      "name": "Name",
+      "image": "Image",
+      "state": "State",
+      "started": "Started",
+      "ports": "Ports"
+    },
+    "state": {
+      "running": "Running",
+      "created": "Created",
+      "exited": "Exited",
+      "paused": "Paused",
+      "restarting": "Restarting",
+      "dead": "Dead",
+      "unknown": "Unknown"
+    },
+    "reason": {
+      "runtime_not_found": "no container runtime found",
+      "command_failed": "command failed",
+      "read_failed": "read failed",
+      "parse_failed": "parse failed",
+      "unsupported_os": "unsupported OS",
+      "unknown": "unknown reason"
+    },
+    "showAll": "Show all {{count}}",
+    "showLess": "Show fewer"
+  },
   "tabs": {
     "label": "Device types",
-    "hosts": "Hosts"
+    "hosts": "Hosts",
+    "middleware": "Databases & middleware"
   },
   "filters": {
     "searchLabel": "Search hosts",
@@ -59,7 +103,8 @@
     "usageLabel": "{{label}} {{percent}}%",
     "diskAt": "Disk {{mountpoint}}",
     "up": "up",
-    "down": "down"
+    "down": "down",
+    "open": "Open page"
   },
   "summary": {
     "cores_one": "{{count}} core",
@@ -123,6 +168,43 @@
       "cleanDirsHint": "Comma-separated. The install script gives the Edge write access to these, and only files under them can be cleaned.",
       "certTargets": "Certificate check addresses",
       "certTargetsHint": "host:port, comma-separated. Loopback is always allowed; anything not listed is never dialed."
+    },
+    "kube": {
+      "nodes": "Max nodes",
+      "nodesPlaceholder": "Nodes to install on (control-plane included)",
+      "socket": "Container runtime socket",
+      "socketHint": "Containers are collected only when this is set, which also gives the Edge access to that runtime.",
+      "commandLabel": "Kubernetes install command",
+      "generate": "Generate token",
+      "tokenNote": "The token works {{count}} times and is valid until {{time}}. It won't be shown again after you leave this page.",
+      "privilegeTitle": "This DaemonSet is equivalent to root on the node",
+      "privilegeBody": "The Pod runs as root in the node's network and process namespaces. Setting a container runtime socket also lets it reach that node's container runtime.",
+      "download": "Download manifest",
+      "downloading": "Downloading",
+      "token": "Token",
+      "copyToken": "Copy token",
+      "tokenCopied": "Token copied",
+      "tokenHint": "After running the second command, paste the token and press Ctrl+D."
+    },
+    "tokens": {
+      "title": "Enrollment tokens",
+      "label": "Unused enrollment tokens",
+      "createdBy": "Created by",
+      "createdAt": "Created",
+      "used": "Used / limit",
+      "expiresAt": "Expires",
+      "revoke": "Revoke",
+      "revokeTitle": "Revoke this token?",
+      "revokeConsequence": "Machines that have not enrolled yet can no longer use it. Machines already enrolled are not affected.",
+      "revokeConfirm": "Revoke",
+      "revokePending": "Revoking",
+      "revoked": "Token revoked",
+      "loadFailed": "Could not load tokens: {{reason}}"
+    },
+    "methods": {
+      "label": "Install method",
+      "host": "Host",
+      "kubernetes": "Kubernetes"
     }
   },
   "errors": {
@@ -134,6 +216,144 @@
     "arch_unsupported": "Edge is only available for Linux amd64 and arm64",
     "edge_binary_missing": "This package doesn't include Edge for that architecture",
     "body_not_json": "The request body must be JSON",
-    "body_invalid": "The request body isn't valid JSON"
+    "body_invalid": "The request body isn't valid JSON",
+    "token_uses_invalid": "Uses must be between 1 and 1000",
+    "token_ttl_invalid": "Lifetime must be 1 to 720 hours, and a one-time token at most 1 hour",
+    "token_not_found": "Token not found; it may be used up, expired or already revoked",
+    "daemonset_not_configured": "The platform has no Edge image or public address yet. Set the environment variables PICUS_PUBLIC_URL and PICUS_EDGE_IMAGE first",
+    "daemonset_namespace_invalid": "Invalid namespace name",
+    "daemonset_socket_invalid": "Invalid socket path"
+  },
+  "crumbs": "Location",
+  "stale": "This refresh failed; showing the last data that loaded. Retrying automatically",
+  "host": {
+    "notFound": "This host was not found; it may have been removed",
+    "backToList": "Back to hosts",
+    "refresh": "Refresh"
+  },
+  "metrics": {
+    "title": "Metrics",
+    "hint": "From host metrics collection (hostmetrics), queried by this machine's hostname; the range follows the header.",
+    "open": "Open in Metrics",
+    "noPanel": "The metrics page does not offer this panel",
+    "none": "No {{metric}} data with host_name=\"{{host}}\" in this range"
+  },
+  "logs": {
+    "title": "Logs",
+    "open": "Open in Logs",
+    "none": "No logs with host_name=\"{{host}}\" in this range",
+    "more": "Latest {{shown}} of {{total}}",
+    "countFailed": "The total could not be read",
+    "time": "Time",
+    "level": "Level",
+    "service": "Service",
+    "message": "Message"
+  },
+  "workloads": {
+    "title": "Running on this host",
+    "hint": "Services, middleware and workloads the topology places on this host, with how each was found.",
+    "notInTopology": "The topology has no node for this host yet; check again after the next discovery run",
+    "none": "The topology found no services or middleware running on this host",
+    "stale": "Stale",
+    "seenAt": "Last seen {{time}}",
+    "via": {
+      "unknown": "Unknown source",
+      "listen": "Listening port",
+      "tcp": "TCP connection",
+      "trace": "Traces",
+      "runtime": "Container runtime",
+      "k8s_attributes": "K8s attributes",
+      "pod_name": "Pod name",
+      "manual": "Added by hand",
+      "lldp": "LLDP",
+      "fdb": "Forwarding table",
+      "cdp": "CDP"
+    }
+  },
+  "incidents": {
+    "title": "Incidents",
+    "active": "Open",
+    "recent": "Recent",
+    "none_one": "No open incidents, and none in the last {{count}} day",
+    "none_other": "No open incidents, and none in the last {{count}} days",
+    "truncated": "Too many incidents to compare them all; some may be missing",
+    "hint": {
+      "host": "Matched by the hostname, address or device in the incident's labels, to this host or to the services and middleware running on it.",
+      "middleware": "Matched by the incident's labels to this instance, its host, or the services that depend on it.",
+      "recent_one": "\"Recent\" means recovered or closed within {{count}} day.",
+      "recent_other": "\"Recent\" means recovered or closed within {{count}} days."
+    },
+    "notInTopology": "The topology has no node for this host yet, so incidents cannot be matched to it",
+    "via": {
+      "runs_on": "via {{name}}",
+      "host": "via its host {{name}}",
+      "dependent": "via dependent {{name}}"
+    }
+  },
+  "changes": {
+    "hint": "Last 7 days: actions run on this host, enrollment records, and the terminal windows you may see. Edge going online or offline and changes to its grants are not recorded yet."
+  },
+  "middleware": {
+    "searchLabel": "Search databases and middleware",
+    "searchPlaceholder": "Search name, address, host",
+    "regionLabel": "Databases and middleware",
+    "tableLabel": "Databases and middleware",
+    "loadFailed": "Could not load instances: {{reason}}",
+    "empty": "The topology has not found any databases or middleware yet",
+    "openTopology": "View topology",
+    "noMatch": "No matching instances",
+    "pastEnd": "Nothing on this page",
+    "firstPage": "Back to the first page",
+    "notFound": "This instance was not found; it may have left the topology",
+    "backToList": "Back to instances",
+    "none": "—",
+    "noTraces": "No trace data",
+    "separator": ", ",
+    "noAddress": "Unknown address (seen in traces only)",
+    "stale": "Stale",
+    "manual": "Added by hand",
+    "overview": "Overview",
+    "endpoint": "Address and port",
+    "process": "Process",
+    "calls": "Call status",
+    "host": "Host",
+    "noHost": "Seen in traces only; no source says which host it runs on",
+    "dependentsHint": "Services the topology shows calling or depending on this instance",
+    "noDependents": "No service in the topology calls or depends on it",
+    "noDependentsUntraced": "No trace data, so it is unknown which services depend on it",
+    "serviceLogs": "Logs of {{name}}",
+    "serviceTraces": "Traces of {{name}}",
+    "columns": {
+      "name": "Name",
+      "type": "Type",
+      "host": "Host",
+      "port": "Port",
+      "liveness": "Liveness",
+      "dependents": "Used by",
+      "sources": "Sources",
+      "lastSeen": "Last seen"
+    },
+    "liveness": {
+      "up": "Up",
+      "down": "Not listening",
+      "unknown": "Unknown"
+    },
+    "livenessReason": {
+      "host_unmanaged": "Its host has no Edge, so its listening ports cannot be seen",
+      "edge_stale": "The Edge on its host has not reported for a while",
+      "listeners_missing": "It is not among the ports the Edge reports as listening",
+      "listeners_truncated": "Too many listening ports; the Edge reported only some",
+      "loopback_only": "It listens on loopback only",
+      "edge_unavailable": "The Edge data of its host could not be read",
+      "no_host": "Which host it runs on is not known",
+      "not_tcp": "Not a TCP service, so listening ports cannot tell"
+    },
+    "jump": {
+      "metrics": "Metrics",
+      "metricsNone": "No trace data, so there are no call metrics to show",
+      "logs": "Host logs",
+      "logsNone": "Which host it runs on is not known",
+      "topology": "View in topology"
+    }
   }
 }

@@ -11,3 +11,4 @@ server/internal/web/dist/*
 .env.local
 data/
 bin/
+dist/

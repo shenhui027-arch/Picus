@@ -15,6 +15,7 @@ type Config struct {
 	DataDir       string // holds files the server keeps between runs (the generated master key)
 	AdminPassword string // password the first admin is created with; empty means "123456", flagged as initial
 	EdgeDir       string // directory holding the picus-edge-linux-<arch> binaries served to new hosts
+	EdgeImage     string // Edge image reference used in the DaemonSet manifest; optional
 	SiteName      string
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in
 	CookieSecure  bool   // set when the console is served over HTTPS
@@ -46,6 +47,11 @@ type Config struct {
 	TerminalIdleTimeout            time.Duration
 	TerminalRecordingMaxMB         int
 	TerminalRecordingRetentionDays int
+
+	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
+	// Prometheus to reload at PrometheusReloadURL. Rules are editable only with both set.
+	RulesDir            string
+	PrometheusReloadURL string
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -83,6 +89,7 @@ func Load() (Config, error) {
 		DataDir:       env("PICUS_DATA_DIR", "/data"),
 		AdminPassword: os.Getenv("PICUS_ADMIN_PASSWORD"),
 		EdgeDir:       env("PICUS_EDGE_DIR", "/usr/local/share/picus/edge"),
+		EdgeImage:     os.Getenv("PICUS_EDGE_IMAGE"),
 		SiteName:      env("PICUS_SITE_NAME", "默认站点"),
 		SiteTimezone:  env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
 		CookieSecure:  os.Getenv("PICUS_COOKIE_SECURE") == "true",
@@ -92,6 +99,9 @@ func Load() (Config, error) {
 		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
 		MCPAllowStdio:     os.Getenv("PICUS_MCP_ALLOW_STDIO") == "true",
 		IMBotAllowHTTP:    os.Getenv("PICUS_IMBOT_ALLOW_HTTP") == "true",
+
+		RulesDir:            os.Getenv("PICUS_RULES_DIR"),
+		PrometheusReloadURL: os.Getenv("PICUS_PROMETHEUS_RELOAD_URL"),
 		Components: []Component{
 			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
 			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},

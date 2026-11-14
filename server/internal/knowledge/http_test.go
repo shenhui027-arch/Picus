@@ -342,7 +342,7 @@ func TestSearchFindsChineseAndIdentifiers(t *testing.T) {
 	if response.Total != 1 || len(response.Items) != 1 || response.Items[0].Document.Type != "case" {
 		t.Errorf("type filter: %+v", response)
 	}
-	if want := map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1}; !equalCounts(response.Facets, want) {
+	if want := map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1, "code": 0}; !equalCounts(response.Facets, want) {
 		t.Errorf("facets %v", response.Facets)
 	}
 	seen := map[string]bool{}
@@ -544,7 +544,7 @@ func TestPermissionsAuditAndDocumentRoutes(t *testing.T) {
 	for _, item := range imported.Items {
 		totalChunks += item.Document.Chunks
 	}
-	if stats.Documents != 4 || !equalCounts(stats.ByType, map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1}) ||
+	if stats.Documents != 4 || !equalCounts(stats.ByType, map[string]int{"sop": 1, "runbook": 1, "case": 1, "manual": 1, "code": 0}) ||
 		stats.AddedThisWeek != 4 || stats.Chunks != totalChunks || stats.NeedsReview != 1 || stats.LastImportedAt == nil {
 		t.Errorf("stats: %+v", stats)
 	}
@@ -759,5 +759,29 @@ func TestAllKeywordsMayBeInDifferentChunks(t *testing.T) {
 	response, _ = env.search(q("消费积压 rebalance 火星"))
 	if response.Match != "any" || response.Total != 4 || response.Items[3].Document.Path != "one.md" {
 		t.Fatalf("any: match %s, total %d, %+v", response.Match, response.Total, response.Items)
+	}
+
+	// Every keyword is somewhere, none holds all three: only documents holding two of them stay.
+	response, _ = env.search(q("rebalance 部署拓扑 集群"))
+	paths = []string{}
+	for _, item := range response.Items {
+		paths = append(paths, item.Document.Path)
+	}
+	if response.Match != "any" || response.Total != 2 || !containsFold(paths, "apart.md") || !containsFold(paths, "kafka-consumer-lag-手册.pdf") {
+		t.Fatalf("floor: match %s, %v", response.Match, paths)
+	}
+}
+
+func TestLongChineseKeywordFallsBackToPairs(t *testing.T) {
+	env := newTestEnv(t)
+	env.upload("operator", sampleDocs, nil)
+
+	response, _ := env.search(q("磁盘写满了"))
+	if response.Match != "fuzzy" || response.Total != 1 || response.Items[0].Document.Path != "sop/linux-disk-full.md" || len(response.Items[0].TitleHighlights) == 0 {
+		t.Fatalf("fuzzy: %+v", response)
+	}
+	// Three characters are meant as written.
+	if response, _ = env.search(q("磁盘满")); response.Total != 0 {
+		t.Fatalf("short keyword: %+v", response)
 	}
 }

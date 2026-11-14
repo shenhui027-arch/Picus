@@ -31,6 +31,7 @@ type Module struct {
 	timeout time.Duration
 	maxBody int64 // largest upstream response accepted, in bytes
 	now     func() time.Time
+	sockets Sockets // what the Edges see listening; nil when not connected
 }
 
 // UseSources makes the module follow the data source settings instead of the environment, so an

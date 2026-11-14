@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +23,9 @@ const (
 	maxKeywords       = 8
 	maxKeywordRunes   = 64
 	phraseAfterCJKRun = " <2> "
+	// fuzzyMinRunes is the CJK run length from which a keyword that matches nowhere as a phrase
+	// falls back to its character pairs (see fuzzyForm).
+	fuzzyMinRunes = 4
 )
 
 // narrowRune maps a full-width form to its half-width one. Search compares text after this and
@@ -267,11 +271,12 @@ func quoteLexeme(s string) string {
 
 // searchQuery is a user query turned into tsquery literals.
 type searchQuery struct {
-	all     string   // every keyword must match
-	any     string   // any keyword may match
-	phrases []string // one tsquery phrase per keyword that produced at least one unit
-	terms   []string // folded highlight terms
-	ignored int      // keywords past the first maxKeywords, left out of the search
+	all     string      // every keyword must match
+	any     string      // any keyword may match
+	phrases []string    // one tsquery phrase per keyword that produced at least one unit
+	fuzzy   []fuzzyForm // per keyword, its pair fallback; empty unless the keyword has a long CJK run
+	terms   []string    // folded highlight terms
+	ignored int         // keywords past the first maxKeywords, left out of the search
 }
 
 // parseQuery splits the input on white space into keywords and turns each keyword into a phrase.
@@ -297,6 +302,7 @@ func parseQuery(input string) (searchQuery, bool) {
 			continue
 		}
 		phrases = append(phrases, phrase(units))
+		q.fuzzy = append(q.fuzzy, fuzzyOf(units))
 		for _, u := range units {
 			if !seen[u.text] {
 				seen[u.text] = true
@@ -358,4 +364,76 @@ func phrase(units []unit) string {
 		return b.String()
 	}
 	return "(" + b.String() + ")"
+}
+
+// fuzzyForm is a keyword taken apart for the pair fallback: every CJK pair and every other unit
+// is an atom, and a chunk holds the keyword when it holds at least half of the atoms, wherever
+// they are. 数据库连接满了怎么办 then finds a chunk on 数据库连接数打满, which the phrase cannot.
+type fuzzyForm struct {
+	atoms []string // tsquery of each atom
+	terms []string // highlight term of each atom
+}
+
+// fuzzyOf builds the fallback of a keyword with a CJK run of at least fuzzyMinRunes characters;
+// shorter keywords keep the phrase only, since a two- or three-character word is meant as written.
+func fuzzyOf(units []unit) fuzzyForm {
+	var f fuzzyForm
+	if !slices.ContainsFunc(units, func(u unit) bool { return u.cjk && len(u.runes) >= fuzzyMinRunes }) {
+		return f
+	}
+	add := func(term, atom string) {
+		if !slices.Contains(f.atoms, atom) {
+			f.atoms, f.terms = append(f.atoms, atom), append(f.terms, term)
+		}
+	}
+	for _, u := range units {
+		switch {
+		case !u.cjk:
+			add(u.text, quoteLexeme(u.text)+":*")
+		case len(u.runes) == 1:
+			add(u.text, quoteLexeme(u.text))
+		default:
+			for k := 0; k+1 < len(u.runes); k++ {
+				pair := string(u.runes[k : k+2])
+				add(pair, quoteLexeme(pair))
+			}
+		}
+	}
+	return f
+}
+
+// keywordMatch tells the store how to find the keywords in a chunk: atom i counts for keyword
+// atomKeyword[i] (1-based), and a chunk holds keyword k when at least need[k-1] of its atoms
+// match. A keyword searched as written is one atom needing one; a fuzzy one is its pairs.
+type keywordMatch struct {
+	atoms             []string
+	atomKeyword, need []int32
+	phrases           []string // one tsquery per keyword, for picking the chunk to show
+	all, any          string
+	terms             []string // highlight terms, the pairs of fuzzy keywords included
+	fuzzy             bool     // some keyword fell back to its pairs
+}
+
+// match builds the keyword match with the keywords marked in fuzzy searched by their pairs.
+func (q searchQuery) match(fuzzy []bool) keywordMatch {
+	m := keywordMatch{terms: q.terms}
+	for i, p := range q.phrases {
+		k := int32(i + 1)
+		if !fuzzy[i] {
+			m.atoms, m.atomKeyword, m.need, m.phrases = append(m.atoms, p), append(m.atomKeyword, k), append(m.need, 1), append(m.phrases, p)
+			continue
+		}
+		f := q.fuzzy[i]
+		for j, a := range f.atoms {
+			m.atoms, m.atomKeyword = append(m.atoms, a), append(m.atomKeyword, k)
+			if !slices.Contains(m.terms, f.terms[j]) {
+				m.terms = append(m.terms, f.terms[j])
+			}
+		}
+		m.need = append(m.need, int32((len(f.atoms)+1)/2))
+		m.phrases = append(m.phrases, "("+strings.Join(f.atoms, " | ")+")")
+		m.fuzzy = true
+	}
+	m.all, m.any = strings.Join(m.phrases, " & "), strings.Join(m.phrases, " | ")
+	return m
 }

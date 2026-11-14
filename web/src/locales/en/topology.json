@@ -23,7 +23,8 @@
     "counts": "{{nodes}} of {{total}} nodes · {{edges}} relations",
     "incidentOnly": "Only this incident",
     "incidentTitle": "Incident #{{id}}: {{title}}",
-    "interfaces": "Interfaces"
+    "interfaces": "Interfaces",
+    "containers": "Containers"
   },
   "chip": {
     "app": "Apps",
@@ -154,6 +155,23 @@
     "workloads_unhealthy": "{{count}}/{{total}} workloads unhealthy",
     "node_not_ready": "Kubernetes node not ready"
   },
+  "containerState": {
+    "running": "Running",
+    "created": "Created",
+    "exited": "Exited",
+    "paused": "Paused",
+    "restarting": "Restarting repeatedly",
+    "dead": "Dead",
+    "unknown": "State not reported by the runtime"
+  },
+  "container": {
+    "image": "Image",
+    "state": "State",
+    "runtime": "Runtime",
+    "pod": "Pod",
+    "ports": "Ports",
+    "startedAt": "Started"
+  },
   "usage": {
     "item": "{{name}} {{percent}}",
     "cpu": "CPU",
@@ -201,6 +219,8 @@
     "edge_listen": "Edge on {{reporter}} (listening ports)",
     "edge_tcp": "Edge on {{reporter}} (TCP connections)",
     "edge_lldp": "Edge on {{reporter}} (LLDP)",
+    "edge_runtime": "Edge on {{reporter}} (container runtime)",
+    "edge_trace": "Edge on {{reporter}} (trace host name)",
     "snmp": "SNMP on {{reporter}}",
     "snmp_lldp": "LLDP neighbors of {{reporter}}",
     "snmp_cdp": "CDP neighbors of {{reporter}}",
@@ -243,6 +263,8 @@
     "noRelations": "No relations found yet",
     "deviceDetail": "Device details",
     "serviceMonitor": "Service metrics",
+    "serviceLogs": "Logs",
+    "serviceTraces": "Traces",
     "delete": "Delete node",
     "deleteTitle": "Delete {{name}}?",
     "deleteConfirm": "All its relations are deleted too. A discovered node comes back on the next scan if it is still seen.",
@@ -252,7 +274,9 @@
     "selectedCount_one": "{{count}} node selected",
     "selectedCount_other": "{{count}} nodes selected",
     "clearSelection": "Clear selection",
-    "kubeWorkload": "View in cluster"
+    "kubeWorkload": "View in cluster",
+    "metrics": "Metrics",
+    "middlewareDetail": "Instance page"
   },
   "impactCount": {
     "service_one": "{{count}} service",
@@ -394,14 +418,17 @@
     "listeners": "listening ports",
     "connections": "connections",
     "arp": "ARP table",
-    "lldp": "LLDP neighbors"
+    "lldp": "LLDP neighbors",
+    "containers": "Containers"
   },
   "missing": {
     "unsupported_os": "unsupported OS",
     "lldpd_not_found": "lldpd not installed",
     "command_failed": "command failed",
     "read_failed": "read failed",
-    "parse_failed": "parse failed"
+    "parse_failed": "parse failed",
+    "not_enabled": "not enabled",
+    "runtime_not_found": "no container runtime found"
   },
   "table": {
     "interfaces": "interface table",

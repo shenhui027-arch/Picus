@@ -41,6 +41,8 @@ export interface McpTool {
   kind: ToolKind;
   kind_source: KindSource;
   enabled: boolean;
+  /** Why an enabled tool was switched off for an administrator to look at again: the server re-labelled it ('kind') or the server itself was changed ('server'). */
+  reconfirm: '' | 'kind' | 'server';
   last_called_at: string | null;
   /** The JSON Schema of the arguments; servers built before it was returned leave it out. */
   schema?: unknown;
@@ -135,6 +137,7 @@ export const useUpdateServer = (id: number) => useMcpMutation((input: ServerInpu
 export const useDeleteServer = (id: number) => useMcpMutation(() => api<void>(`/mcp/servers/${id}`, { method: 'DELETE' }));
 export const useConnectServer = () => useMcpMutation((id: number) => api<McpServer>(`/mcp/servers/${id}/connect`, { method: 'POST', body: {} }));
 export const useUpdateTool = (serverID: number, toolID: number) =>
-  useMcpMutation((input: { enabled: boolean; kind: ToolKind }) => api<McpTool>(`/mcp/servers/${serverID}/tools/${toolID}`, { method: 'PUT', body: input }));
+  // seen_kind and seen_reconfirm are what the page showed: the server refuses the change if either has moved on since.
+  useMcpMutation((input: { enabled: boolean; kind: ToolKind; seen_kind: ToolKind; seen_reconfirm: McpTool['reconfirm'] }) => api<McpTool>(`/mcp/servers/${serverID}/tools/${toolID}`, { method: 'PUT', body: input }));
 export const useCreateToken = () => useMcpMutation((name: string) => api<NewAccessToken>('/mcp/tokens', { method: 'POST', body: { name } }));
 export const useDeleteToken = (id: number) => useMcpMutation(() => api<void>(`/mcp/tokens/${id}`, { method: 'DELETE' }));

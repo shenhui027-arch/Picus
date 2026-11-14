@@ -246,3 +246,31 @@ func setAssignee(ctx context.Context, tx pgx.Tx, id int64, status, username, dis
 	}
 	return nil
 }
+
+func openByAlertName(ctx context.Context, q db) (map[string][]IncidentRef, error) {
+	rows, err := q.Query(ctx, `
+		SELECT name, id, title FROM (
+			SELECT names.name, i.id, i.title,
+				row_number() OVER (PARTITION BY names.name ORDER BY i.started_at DESC, i.id DESC) AS n
+			FROM incidents i
+			JOIN LATERAL (
+				SELECT DISTINCT a.labels->>'alertname' AS name FROM incident_alerts a
+				WHERE a.incident_id = i.id AND a.status = 'firing' AND a.labels->>'alertname' <> ''
+			) names ON true
+			WHERE i.status <> 'closed'
+		) ranked WHERE n <= 5 ORDER BY name, n`)
+	if err != nil {
+		return nil, fmt.Errorf("open incidents by alert name: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]IncidentRef{}
+	for rows.Next() {
+		var name string
+		var ref IncidentRef
+		if err := rows.Scan(&name, &ref.ID, &ref.Title); err != nil {
+			return nil, fmt.Errorf("scan incident ref: %w", err)
+		}
+		out[name] = append(out[name], ref)
+	}
+	return out, rows.Err()
+}

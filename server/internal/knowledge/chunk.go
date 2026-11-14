@@ -29,8 +29,9 @@ type chunk struct {
 	// continues is set when the text runs on from the chunk before (a long section, page or text
 	// cut in pieces), glue being what stood between them; the chunk before indexes the start of
 	// this one too, so a phrase across the cut is found.
-	continues bool
-	glue      string
+	continues          bool
+	glue               string
+	startLine, endLine int
 }
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))

@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/agent"
+	"picus/internal/auth"
 )
 
 var (
@@ -60,6 +61,10 @@ type Message struct {
 	RunID     *int64        `json:"run_id"`
 	CreatedAt time.Time     `json:"created_at"`
 	Steps     *[]agent.Step `json:"steps,omitempty"`
+}
+
+func isNotice(m Message) bool {
+	return m.Role == "assistant" && m.RunID == nil && m.ModelName == ""
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
@@ -168,4 +173,24 @@ func finishReply(ctx context.Context, q db, conversationID int64, m Message, tru
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)
 	return err
+}
+
+// PostNotice appends a complete platform-written assistant message and bumps the conversation.
+// The next turn carries it in history like any other reply.
+// A notice has role assistant, no run_id and an empty model_name; retries recognize it by these fields.
+func (m *Module) PostNotice(ctx context.Context, conversationID int64, content string) error {
+	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return errNotFound
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO assistant_messages (conversation_id, role, content, status, model_name)
+			VALUES ($1, 'assistant', $2, 'complete', '')`, conversationID, content); err != nil {
+			return err
+		}
+		return auth.AuditIn(ctx, tx, "system", "assistant.notice", target(conversationID))
+	})
 }

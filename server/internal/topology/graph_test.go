@@ -42,7 +42,7 @@ func TestFoldInterfacesAndUndirectedConnects(t *testing.T) {
 	f.edge(11, 2, 3, "connects", map[string]any{"via": "fdb"}, 0)
 	f.edge(12, 3, 1, "connects", map[string]any{"via": "lldp", "from_port": "eth0", "to_port": "Gi0/1"}, 0)
 
-	g := build(f.snap, staleAfter, true)
+	g := build(f.snap, staleAfter, true, false)
 	if len(g.order) != 2 || len(g.edges) != 1 {
 		t.Fatalf("nodes %v, edges %d: want the interface folded and one link", g.order, len(g.edges))
 	}
@@ -51,7 +51,7 @@ func TestFoldInterfacesAndUndirectedConnects(t *testing.T) {
 		t.Fatalf("edge %+v", e)
 	}
 
-	g = build(f.snap, staleAfter, false)
+	g = build(f.snap, staleAfter, false, false)
 	if len(g.order) != 3 || len(g.edges) != 3 {
 		t.Fatalf("unfolded: nodes %v, edges %d", g.order, len(g.edges))
 	}
@@ -64,7 +64,7 @@ func TestStaleness(t *testing.T) {
 	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
 	f.snap.nodes = append(f.snap.nodes, nodeRow{ID: 3, Kind: "host", Name: "manual", Manual: true, Attrs: map[string]any{}})
 	f.edge(10, 1, 2, "calls", nil, time.Hour)
-	g := build(f.snap, staleAfter, true)
+	g := build(f.snap, staleAfter, true, false)
 	if g.nodes[1].stale || !g.nodes[2].stale || g.nodes[3].stale || !g.edges[0].Stale {
 		t.Fatalf("stale: a=%v b=%v manual=%v edge=%v", g.nodes[1].stale, g.nodes[2].stale, g.nodes[3].stale, g.edges[0].Stale)
 	}
@@ -91,7 +91,7 @@ func TestImpact(t *testing.T) {
 	f.edge(27, 6, 8, "connects", nil, 0)
 	f.edge(28, 9, 8, "runs_on", nil, 0)
 	f.edge(29, 9, 2, "runs_on", nil, 0) // s2 has a second instance on db-host
-	g := build(f.snap, staleAfter, true)
+	g := build(f.snap, staleAfter, true, false)
 
 	type got struct {
 		hops             int
@@ -136,7 +136,7 @@ func TestImpact(t *testing.T) {
 	f.node(3, "service", "s", 0)
 	f.edge(10, 3, 1, "runs_on", nil, 0)
 	f.edge(11, 3, 2, "runs_on", nil, time.Hour)
-	g = build(f.snap, staleAfter, true)
+	g = build(f.snap, staleAfter, true, false)
 	if got := collect(1); got["s"].redundant {
 		t.Fatalf("a stale second runs_on made s redundant: %+v", got)
 	}
@@ -158,7 +158,7 @@ func TestViews(t *testing.T) {
 	f.edge(14, 5, 6, "connects", nil, 0)
 	f.edge(15, 7, 6, "runs_on", nil, 0)
 	f.snap.nodes[5].Attrs["discovered"] = true
-	g := build(f.snap, staleAfter, true)
+	g := build(f.snap, staleAfter, true, false)
 	ids := func(k keepSet) []int64 {
 		var out []int64
 		for _, id := range g.order {
@@ -199,7 +199,7 @@ func TestKubeNodeStatus(t *testing.T) {
 	for i := range f.snap.nodes {
 		f.snap.nodes[i].Sources = []sourceSeen{{Source: "kube", LastSeen: testNow}}
 	}
-	g := build(f.snap, staleAfter, true)
+	g := build(f.snap, staleAfter, true, false)
 	g.judge(statusData{devices: map[int64]devices.Device{7: {ID: 7, Health: "ok"}}})
 
 	if n := g.nodes[1]; n.status != statusWarn || n.reason == nil || n.reason.Code != "node_not_ready" || n.hints != nil {
@@ -214,7 +214,7 @@ func TestKubeNodeStatus(t *testing.T) {
 
 	// A cluster that stopped reporting the Edge host leaves no hint behind.
 	f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
-	g = build(f.snap, staleAfter, true)
+	g = build(f.snap, staleAfter, true, false)
 	g.judge(statusData{devices: map[int64]devices.Device{7: {ID: 7, Health: "ok"}}})
 	if n := g.nodes[2]; n.hints != nil {
 		t.Errorf("stale kube hint: %+v", n.hints)

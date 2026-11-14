@@ -2,10 +2,12 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"time"
 
+	v1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 	"golang.org/x/sync/errgroup"
 )
@@ -71,9 +73,12 @@ type ServiceWorkload struct {
 	DaemonSet     string
 }
 
-// storeError carries the console text of a failed store call; the cause stays reachable for logs.
+// storeError carries how a failed store call is told to the console; the cause stays reachable for logs.
 type storeError struct {
+	status  int
+	code    string
 	message string
+	params  map[string]any
 	err     error
 }
 
@@ -81,8 +86,41 @@ func (e *storeError) Error() string { return e.message }
 func (e *storeError) Unwrap() error { return e.err }
 
 func (m *Module) upstream(s source, err error) error {
-	_, _, message, _ := m.classify(s, err)
-	return &storeError{message: message, err: err}
+	status, code, message, params := m.classify(s, err)
+	return &storeError{status: status, code: code, message: message, params: params, err: err}
+}
+
+// Failure is how a failed store call is told to the console: the HTTP status, the error code, the
+// Chinese text and the values that text was built from.
+type Failure struct {
+	Status  int
+	Code    string
+	Message string
+	Params  map[string]any
+}
+
+// FailureOf returns the Failure of an error from one of the exported store calls.
+func FailureOf(err error) (Failure, bool) {
+	var e *storeError
+	if !errors.As(err, &e) {
+		return Failure{}, false
+	}
+	return Failure{Status: e.status, Code: e.code, Message: e.message, Params: e.params}, true
+}
+
+// AlertRules returns the rule groups Prometheus has loaded, recording rules included.
+func (m *Module) AlertRules(ctx context.Context) ([]v1.RuleGroup, error) {
+	prom, err := m.promAPI()
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, m.timeout)
+	defer cancel()
+	result, err := prom.Rules(ctx)
+	if err != nil {
+		return nil, m.upstream(prometheusSource, err)
+	}
+	return result.Groups, nil
 }
 
 // Services judges every known service now, over the default one-hour range of the overview.
@@ -94,7 +132,7 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
 	end := m.now()
-	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-time.Hour), end: end})
+	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-time.Hour), end: end}, false)
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}

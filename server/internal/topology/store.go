@@ -127,6 +127,28 @@ func (s *store) aliases(ctx context.Context, ids []int64) ([]aliasRow, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow])
 }
 
+type hostSocketsRow struct {
+	ID         int64
+	Name       string
+	Attrs      map[string]any
+	ObservedAt *time.Time
+	Now        time.Time
+}
+
+// hostSockets reads managed hosts with their Edge sighting and the database clock.
+func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now()
+		   FROM topology_nodes n
+		   LEFT JOIN topology_node_sources s ON s.node_id = n.id AND s.source = 'edge'
+		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND n.attrs ? 'device_id'
+		  ORDER BY n.id`)
+	if err != nil {
+		return nil, fmt.Errorf("load host sockets: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[hostSocketsRow])
+}
+
 // createNode adds a node a person entered; it never goes stale.
 func (s *store) createNode(ctx context.Context, actor, kind, name string, attrs map[string]any) (int64, error) {
 	var id int64
@@ -208,7 +230,7 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // prune deletes the automatic edges not seen for olderThan, and the automatic nodes no source has
 // seen for as long that nobody manages: machines only heard of, machines only a cluster reported,
-// and the workloads and clusters of the kube source. Manual nodes and edges stay.
+// the workloads and clusters of the kube source, and the containers of a host. Manual nodes and edges stay.
 func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -220,12 +242,14 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		edges = tag.RowsAffected()
 		tag, err = tx.Exec(ctx,
 			`DELETE FROM topology_nodes n
-			 WHERE NOT n.manual AND n.owner_id IS NULL
-			   AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
-			        OR n.kind IN ('workload', 'cluster')
-			        OR (n.kind = 'host' AND (n.key LIKE 'auto:%' OR n.key LIKE 'kube:%')
-			            AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
-			            AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube')))
+			 WHERE NOT n.manual
+			   AND ((n.owner_id IS NULL
+			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
+			              OR n.kind IN ('workload', 'cluster')
+			              OR (n.kind = 'host' AND (n.key LIKE 'auto:%' OR n.key LIKE 'kube:%')
+			                  AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
+			                  AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube'))))
+			        OR (n.owner_id IS NOT NULL AND n.kind = 'container'))
 			   AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id
 			       AND s.last_seen_at >= now() - $1::double precision * interval '1 second')`, olderThan.Seconds())
 		if err != nil {
@@ -238,6 +262,64 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 		return 0, 0, err
 	}
 	return nodes, edges, nil
+}
+
+// syncContainers makes the containers of host match a list its Edge just reported in full: those
+// not in keep (runtime ids) go. An empty keep removes them all.
+func (s *store) syncContainers(ctx context.Context, hostID int64, keep []string) error {
+	if keep == nil {
+		keep = []string{}
+	}
+	return s.inTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx,
+			`DELETE FROM topology_nodes WHERE owner_id = $1 AND kind = 'container' AND NOT manual AND NOT (key = ANY($2))`, hostID, keep)
+		return err
+	})
+}
+
+// hostContainersRow is a managed host as its container list needs it.
+type hostContainersRow struct {
+	found      bool
+	containers map[string]any // the host's AttrContainers, nil when never recorded
+	observedAt *time.Time     // when its Edge last reported, nil before the first time
+	now        time.Time      // the database clock, to judge observedAt by
+	items      []nodeRow
+}
+
+// hostContainers reads the host node of a managed device and the containers it owns.
+func (s *store) hostContainers(ctx context.Context, deviceID int64) (hostContainersRow, error) {
+	var out hostContainersRow
+	err := pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var hostID int64
+		err := tx.QueryRow(ctx,
+			`SELECT n.id, n.attrs->'containers',
+			        (SELECT s.last_seen_at FROM topology_node_sources s WHERE s.node_id = n.id AND s.source = 'edge'), now()
+			   FROM topology_nodes n WHERE n.key = $1 AND n.kind = 'host' AND n.owner_id IS NULL`,
+			discover.DeviceKey(deviceID)).Scan(&hostID, &out.containers, &out.observedAt, &out.now)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		out.found = true
+		rows, err := tx.Query(ctx,
+			`SELECT id, kind, key, COALESCE(owner_id, 0), name, attrs, manual FROM topology_nodes
+			  WHERE owner_id = $1 AND kind = 'container' ORDER BY name, id`, hostID)
+		if err != nil {
+			return err
+		}
+		out.items, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (nodeRow, error) {
+			var n nodeRow
+			err := row.Scan(&n.ID, &n.Kind, &n.Key, &n.OwnerID, &n.Name, &n.Attrs, &n.Manual)
+			return n, err
+		})
+		return err
+	})
+	if err != nil {
+		return out, fmt.Errorf("load host containers: %w", err)
+	}
+	return out, nil
 }
 
 // forgetRuns deletes the runs of source whose scope is not in keep: clusters since removed.

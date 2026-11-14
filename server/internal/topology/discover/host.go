@@ -18,16 +18,18 @@ func splitReason(s string) (code, detail string) {
 }
 
 // FromHost derives what one Edge saw of its own network: middleware it recognizes among the
-// listening processes, the machines it holds connections with, and its LLDP neighbors.
-// Its ARP table supplies MAC identities for connection peers.
+// listening processes, the machines it holds connections with, its LLDP neighbors and its
+// containers. Its ARP table supplies MAC identities for connection peers; services, the traced
+// services and the host.name they report, tie services to the containers they run in.
 //
 // Peers that are this machine itself, or that sit behind one of its container or VM bridges
 // (172.17.0.0/16 behind docker0 is the same on every Docker host), are left out: they are not
 // other machines, and their addresses would tie unrelated hosts together.
-func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
+func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []ServiceHost) Observation {
 	b := newBuilder(SourceEdge, host.Name)
 	const selfRef = "self"
 	self := b.node(ManagedHostNode(selfRef, host))
+	hostContainers(b, self, seen, services)
 
 	own := map[netip.Addr]bool{}
 	var bridged []netip.Prefix
@@ -70,7 +72,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 		}
 	}
 
-	hostListeners(b, host, self, seen.Listeners)
+	hostListeners(b, host, self, seen)
 
 	// Connections, folded per (initiator, acceptor) pair of machines.
 	public := map[netip.Addr]bool{}
@@ -128,6 +130,9 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 
 	for _, k := range sortedKeys(seen.Missing) {
 		reason, detail := splitReason(seen.Missing[k])
+		if reason == edgeproto.MissingNotEnabled {
+			continue // the owner's choice, not a fault
+		}
 		b.note("section_missing", map[string]any{"section": k, "reason": reason, "detail": detail})
 	}
 	for _, k := range sortedKeys(seen.Truncated) {
@@ -140,11 +145,13 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation) Observation {
 
 // hostListeners records every listening socket on the host node and makes a middleware node for
 // each one whose process is recognized.
-func hostListeners(b *builder, host ManagedHost, self *Node, listeners []edgeproto.Listener) {
-	if listeners == nil {
+func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation) {
+	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
+	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
+	if seen.Listeners == nil {
 		return // not read: the attribute stays as it was rather than becoming "nothing listens"
 	}
-	ls := slices.Clone(listeners)
+	ls := slices.Clone(seen.Listeners)
 	slices.SortFunc(ls, func(x, y edgeproto.Listener) int {
 		return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(x.Port, y.Port),
 			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process))

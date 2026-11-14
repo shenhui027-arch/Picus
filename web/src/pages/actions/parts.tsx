@@ -26,6 +26,9 @@ const statusTones: Record<RequestStatus, Tone> = {
 /** A terminal request has no steps to run: the session itself is what happens, so its states read as the session's. */
 export const isTerminal = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'terminal.open';
 
+/** An external MCP tool call: no device and no steps; the service, the tool and its arguments are what is being approved. */
+export const isMcp = (request: Pick<ActionRequest, 'action'>): boolean => request.action === 'mcp.call';
+
 const windowEndCodes = ['user_revoked', 'terminated', 'ended_by_user', 'device_removed', 'scope_changed'];
 
 /** A terminal request whose window was cut short: cancelled with the reason in its error code. */
@@ -42,7 +45,7 @@ export function StatusBadge({ status, action, errorCode }: { status: RequestStat
 const riskTones: Record<Risk, Tone> = { low: 'neutral', medium: 'warn', high: 'bad' };
 
 /** The risk of a request as shown: a shell that can run anything is always high. */
-export const riskOf = (request: Pick<ActionRequest, 'action' | 'risk'>): Risk => (isTerminal(request) ? 'high' : request.risk);
+export const riskOf = (request: Pick<ActionRequest, 'action' | 'risk'>): Risk => (isTerminal(request) || isMcp(request) ? 'high' : request.risk);
 
 export function RiskBadge({ risk }: { risk: Risk }) {
   const { t } = useTranslation('actions');

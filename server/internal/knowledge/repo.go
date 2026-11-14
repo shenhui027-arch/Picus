@@ -1,0 +1,124 @@
+package knowledge
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// Limits of a repository source. A sync that runs into one keeps what fits and says so
+// (status "partial"); only the transfer limit and the timeout fail the sync, since nothing
+// can be read from a pack that did not arrive.
+const (
+	repoTransferMax  = 256 << 20        // bytes received from the Git server in one sync
+	repoFileMax      = 512 << 10        // a larger file is skipped
+	repoLineMaxRunes = 2000             // a file with a longer line is skipped: minified or generated
+	repoFilesMax     = 5000             // files indexed per repository
+	repoChunksMax    = 50000            // chunks indexed per repository
+	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
+	repoCheckTimeout = 15 * time.Second // the connectivity check
+	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
+
+	maxRepos          = 50
+	maxRepoRules      = 100 // entries in each of the three rule lists
+	maxRepoRuleRunes  = 200
+	minRepoInterval   = 5 // minutes; 0 turns scheduled syncing off
+	maxRepoInterval   = 7 * 24 * 60
+	repoPathPrefix    = "repos/" // document paths are "repos/<id>/<path in the repository>"; uploads may not use it
+	repoTokenPurpose  = "knowledge.repo.token"
+	repoPollInterval  = 30 * time.Second // how often the sync loop looks for due repositories
+	repoErrorMaxRunes = 300
+)
+
+// defaultRepoExtensions are the file types indexed unless the administrator chooses others:
+// documents, configuration, deployment manifests and common source files. An entry is an
+// extension without the dot or a whole file name, compared case-insensitively.
+var defaultRepoExtensions = []string{
+	"md", "markdown", "txt", "rst", "adoc",
+	"yaml", "yml", "json", "toml", "ini", "conf", "cfg", "properties", "xml",
+	"tf", "hcl", "Dockerfile", "Makefile", "Jenkinsfile", "sql", "sh", "bash", "ps1", "bat",
+	"go", "py", "java", "kt", "js", "jsx", "ts", "tsx", "vue", "c", "h", "cc", "cpp", "hpp", "cs", "rs", "rb", "php", "lua", "scala", "swift", "proto", "gradle",
+}
+
+// defaultRepoExcludes leave out dependencies, build output, lock files and files that commonly hold
+// secrets (indexed text is visible to every viewer and goes into the agent context). An entry
+// without a slash is a glob matched, ignoring case, against every segment of the path; one with a
+// slash is a path prefix.
+var defaultRepoExcludes = []string{
+	"node_modules", "vendor", "third_party", ".venv", "venv", "__pycache__",
+	"dist", "build", "target", "out", "bin", "obj", "coverage", ".next", ".gradle", ".idea", ".vscode",
+	"*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.map",
+	".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*",
+}
+
+// Repo is a repository source as the API shows it. The token never leaves the server.
+type Repo struct {
+	ID              int64    `json:"id"`
+	Name            string   `json:"name"`
+	URL             string   `json:"url"`
+	Branch          string   `json:"branch"`
+	HasToken        bool     `json:"has_token"`
+	IncludePaths    []string `json:"include_paths"`
+	ExcludePaths    []string `json:"exclude_paths"`
+	Extensions      []string `json:"extensions"`
+	IntervalMinutes int      `json:"interval_minutes"`
+	// Status is "syncing" while a sync runs or waits to run; otherwise the outcome of the last
+	// one: "pending" (never synced), "ok", "partial" or "failed".
+	Status        string     `json:"status"`
+	LastCommit    string     `json:"last_commit"`
+	LastSyncedAt  *time.Time `json:"last_synced_at"`
+	LastAttemptAt *time.Time `json:"last_attempt_at"`
+	ErrorCode     string     `json:"error_code"`
+	ErrorDetail   string     `json:"error_detail"`
+	Stats         RepoStats  `json:"stats"`
+	Documents     int        `json:"documents"`
+	CreatedBy     string     `json:"created_by"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+// RepoStats is what the last finished sync indexed and what it left out.
+type RepoStats struct {
+	Files            int `json:"files"`  // files in the index
+	Chunks           int `json:"chunks"` // chunks in the index
+	SkippedLarge     int `json:"skipped_large"`
+	SkippedLongLines int `json:"skipped_long_lines"`
+	SkippedBinary    int `json:"skipped_binary"`   // matched the rules but is not text
+	SkippedConflict  int `json:"skipped_conflict"` // path belongs to another indexed document
+	// LimitsHit names the limits that cut the index short: "files", "chunks".
+	LimitsHit []string `json:"limits_hit"`
+}
+
+func (s RepoStats) partial() bool {
+	return len(s.LimitsHit) > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
+}
+
+func (s RepoStats) json() []byte {
+	if s.LimitsHit == nil {
+		s.LimitsHit = []string{}
+	}
+	data, _ := json.Marshal(s)
+	return data
+}
+
+// repoInput is a create or update request after validation.
+type repoInput struct {
+	name, url, branch string
+	token             string // empty keeps the stored one on update
+	clearToken        bool
+	includePaths      []string
+	excludePaths      []string
+	extensions        []string
+	intervalMinutes   int
+}
+
+// repoRow is a source as the sync loop reads it.
+type repoRow struct {
+	Repo
+	tokenSealed []byte
+}
+
+// repoError is a sync or check failure with a stable code ("knowledge.repo_<name>") and a
+// detail safe to show: it never holds the token.
+type repoError struct{ code, detail string }
+
+func (e *repoError) Error() string { return e.code + ": " + e.detail }

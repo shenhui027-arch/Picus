@@ -16,11 +16,14 @@ import (
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/alertrules"
+	"picus/internal/assets"
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/datasources"
 	"picus/internal/devices"
+	"picus/internal/home"
 	"picus/internal/httpapi"
 	"picus/internal/imbot"
 	"picus/internal/incidents"
@@ -32,6 +35,7 @@ import (
 	"picus/internal/llm"
 	"picus/internal/mcp"
 	"picus/internal/notify"
+	"picus/internal/postmortem"
 	"picus/internal/secrets"
 	"picus/internal/skills"
 	"picus/internal/store"
@@ -98,11 +102,16 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	telemetryModule.UseSources(sources)
-	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
+	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
+	alertRulesModule.UseSources(sources)
+	alertRulesModule.Sync(ctx)
+	devicesModule := devices.New(pool, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
+	knowledgeModule.StartRepoSync(ctx, secretBox)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 	topologyModule.UseKube(kubeModule)
+	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.
@@ -125,6 +134,8 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	mcpModule := mcp.New(pool, secretBox, builtinTools, mcp.Options{AllowStdio: cfg.MCPAllowStdio, PublicURL: cfg.PublicURL}, log)
+	mcpModule.UseApprovals(actionsModule)
+	actionsModule.UseMCP(mcpModule)
 	authService.OnUserDisabled(mcp.RevokeTokensOf)
 	authService.OnUserDisabled(actions.WithdrawRequestsOf)
 	authService.OnAdminRevoked(workflows.DisableEnabledBy)
@@ -151,9 +162,24 @@ func run(log *slog.Logger) error {
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
 	investigateModule.Watch(incidentService)
-	assistantModule.SetActionProposals(func(conversationID int64, user auth.User) agent.Tool {
-		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
-			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}, agenttools.MaxActionProposals)
+	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
+		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,
+			OnBehalfOf: user.Username, OnBehalfOfID: user.ID}
+		tools := []agent.Tool{agenttools.ProposeAction(actionsModule, origin, agenttools.MaxActionProposals)}
+		write, err := mcpModule.WriteTools(ctx, origin, ask)
+		if err != nil {
+			log.Warn("load mcp write tools", "conversation", conversationID, "error", err)
+		} else {
+			tools = append(tools, write...)
+		}
+		return tools
+	})
+	actionsModule.OnMCPResult(func(ctx context.Context, req actions.Request) {
+		if req.OriginKind == actions.OriginConversation && req.OriginID != nil {
+			if err := assistantModule.PostNotice(ctx, *req.OriginID, mcp.ResultNote(req)); err != nil {
+				log.Warn("post mcp result to conversation", "request", req.ID, "conversation", *req.OriginID, "error", err)
+			}
+		}
 	})
 	investigateModule.SetActionProposals(func(reportID int64, requestedBy string) agent.Tool {
 		return agenttools.ProposeAction(actionsModule, actions.Origin{Kind: actions.OriginInvestigation, ID: reportID,
@@ -165,6 +191,8 @@ func run(log *slog.Logger) error {
 		defer cancel()
 		workflowsModule.Stop(stopCtx)
 	}()
+	postmortemModule := postmortem.New(pool, postmortem.Deps{Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule, Workflows: workflowsModule,
+		Topology: topologyModule, Knowledge: knowledgeModule, Models: llmService, Location: siteZone}, log)
 	// Whatever was running when the server last stopped is not running any more.
 	if err := agentEngine.MarkInterrupted(ctx); err != nil {
 		return err
@@ -199,6 +227,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
+	homeModule := home.New(home.Deps{
+		Devices: devicesModule, Kube: kubeModule, Topology: topologyModule, Telemetry: telemetryModule,
+		Sources: sources, Incidents: incidentService, Investigations: investigateModule, Actions: actionsModule,
+		Workflows: workflowsModule, Inspections: inspectionsModule, Terminal: terminalModule, Audit: authService,
+	}, log)
 	// One module per line, so that modules added in parallel merge cleanly.
 	modules := []httpapi.Module{
 		telemetryModule,
@@ -220,6 +253,10 @@ func run(log *slog.Logger) error {
 		kubeModule,
 		imbotModule,
 		terminalModule,
+		postmortemModule,
+		homeModule,
+		assets.New(topologyModule, incidentService, homeModule, log),
+		alertRulesModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

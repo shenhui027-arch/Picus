@@ -1,13 +1,17 @@
 import { Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
-import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, type DocType, type KnowledgeDocument } from './api';
+import { docTypes, listPageSize, shortCommit, useDocumentList, useKnowledgeStats, useRepos, type DocType, type KnowledgeDocument } from './api';
 import { actionLink, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
+import { RepoFilter } from './RepoFilter';
+
+/** Repository files follow their source, so they are never flagged for review. */
+const needsReview = (doc: KnowledgeDocument) => doc.needs_review && doc.type !== 'code';
 
 /** Radix Select cannot hold an empty value, so "all types" is this stand-in. */
 const allTypes = 'all';
@@ -33,13 +37,20 @@ export function KnowledgeListPage() {
   const date = useDateFormat();
   const { canImport, canDelete } = useKnowledgeAccess();
   const stats = useKnowledgeStats();
+  const [params] = useSearchParams();
   const [type, setType] = useState<DocType | ''>('');
+  // The repositories page links here with ?repo=<id> to list one source's files.
+  const [repo, setRepo] = useState<number | ''>(() => {
+    const value = Number(params.get('repo'));
+    return Number.isInteger(value) && value > 0 ? value : '';
+  });
+  const repos = useRepos();
   const [input, setInput] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
-  const list = useDocumentList({ type, q, page });
+  const list = useDocumentList({ type, repo, q, page });
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -52,7 +63,7 @@ export function KnowledgeListPage() {
   const s = stats.data;
   const total = list.data?.total ?? 0;
   const items = list.data?.items ?? [];
-  const filtered = type !== '' || q !== '';
+  const filtered = type !== '' || repo !== '' || q !== '';
 
   return (
     <Page>
@@ -61,6 +72,7 @@ export function KnowledgeListPage() {
         actions={
           <>
             <Link to="/docs" className={`${actionLink} h-[34px]`}>{t('list.toSearch')}</Link>
+            <Link to="/knowledge/repos" className={`${actionLink} h-[34px]`}>{t('repos.title')}</Link>
             {canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
           </>
         }
@@ -95,6 +107,16 @@ export function KnowledgeListPage() {
             </SelectContent>
           </Select>
         </FilterBox>
+        {repos.data && repos.data.items.length > 0 && (
+          <RepoFilter
+            repos={repos.data.items}
+            value={repo}
+            onChange={value => {
+              setRepo(value);
+              setPage(1);
+            }}
+          />
+        )}
         <div className="relative min-w-[240px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
           <Input type="search" aria-label={t('list.filter.text')} placeholder={t('list.filter.textPlaceholder')} value={input} onChange={event => setInput(event.target.value)} className="pl-8" />
@@ -133,17 +155,22 @@ export function KnowledgeListPage() {
                 {items.map(doc => (
                   <Tr key={doc.id}>
                     <Td className="py-2">
-                      <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg">{doc.title}</Link>
-                      <span className="block break-all font-mono text-xs leading-[18px] text-dim">{doc.path}</span>
+                      <Link to={`/knowledge/documents/${doc.id}`} className={`motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg ${doc.type === 'code' ? 'break-all font-mono text-[13px]' : ''}`}>{doc.title}</Link>
+                      <span className="block break-all font-mono text-xs leading-[18px] text-dim">
+                        {doc.type === 'code' ? <span title={doc.repo_commit}>{shortCommit(doc.repo_commit)}</span> : doc.path}
+                        {doc.incident_id != null && (
+                          <> · <Link to={`/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{t('list.incident', { id: doc.incident_id })}</Link></>
+                        )}
+                      </span>
                     </Td>
                     <Td className="py-2"><TypeBadge type={doc.type} /></Td>
                     <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
                     <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
                     <Td className="whitespace-nowrap py-2 text-muted">{date.day(doc.updated_at)}</Td>
-                    <Td className="py-2"><StatusPill tone={doc.needs_review ? 'warn' : 'ok'}>{doc.needs_review ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill></Td>
+                    <Td className="py-2"><StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill></Td>
                     {canDelete && (
                       <Td className="py-2">
-                        <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>
+                        {doc.type !== 'code' && <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>}
                       </Td>
                     )}
                   </Tr>

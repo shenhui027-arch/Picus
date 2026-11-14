@@ -38,6 +38,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
 	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
+	m.registerRepos(r)
 }
 
 func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -170,6 +171,9 @@ func documentPath(name string) (p, problem, code string) {
 		return "", "文件名里有控制字符，请重命名后再导入", "knowledge.name_control_chars"
 	}
 	p = strings.TrimLeft(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(name), `\`, "/")), "/")
+	if strings.HasPrefix(strings.ToLower(p), casePathPrefix) || strings.HasPrefix(strings.ToLower(p), repoPathPrefix) {
+		return "", "cases/incident- 和 repos/ 开头的路径留给事件复盘和代码仓库同步，请换一个路径后再导入", "knowledge.reserved_path"
+	}
 	if p == "" {
 		return "", "文件名是空的，请给文件起个名字后再导入", "knowledge.name_empty"
 	}
@@ -185,11 +189,15 @@ func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
+	repoID, ok := documentRepoFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize, ok := paging(w, query, 20, listPageMax)
 	if !ok {
 		return
 	}
-	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), pageSize, (page-1)*pageSize)
+	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), repoID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -268,6 +276,10 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	err := m.store.remove(r.Context(), id, user.Username)
+	if errors.Is(err, errRepoDocument) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.repo_document", "这是代码仓库同步来的文件，请在仓库来源里管理")
+		return
+	}
 	if errors.Is(err, errNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
 		return
@@ -291,11 +303,15 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	if !ok {
 		return
 	}
+	repoID, ok := documentRepoFilter(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize, ok := paging(w, query, 10, searchPageMax)
 	if !ok {
 		return
 	}
-	result, err := m.search(r.Context(), q, docType, pageSize, (page-1)*pageSize)
+	result, err := m.search(r.Context(), q, docType, repoID, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -350,8 +366,20 @@ func typeFilter(w http.ResponseWriter, value string) (string, bool) {
 	if value == "" || isDocType(value) {
 		return value, true
 	}
-	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type_filter", "类型筛选只能是 sop、runbook、case、manual 之一")
+	httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type_filter", "类型筛选只能是 sop、runbook、case、manual、code 之一")
 	return "", false
+}
+
+func documentRepoFilter(w http.ResponseWriter, query url.Values) (int64, bool) {
+	if !query.Has("repo") {
+		return 0, true
+	}
+	id, err := strconv.ParseInt(query.Get("repo"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_repo_filter", "仓库来源筛选必须是正整数")
+		return 0, false
+	}
+	return id, true
 }
 
 // paging reads page (from 1) and page_size, capping the size at limit.

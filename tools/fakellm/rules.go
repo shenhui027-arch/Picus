@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Tool names of the Picus platform.
@@ -28,6 +29,7 @@ const (
 	toolSubmit           = "submit_report"
 	toolSkill            = "load_skill"
 	toolKube             = "query_kube"
+	toolPostmortem       = "submit_postmortem_draft"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -206,6 +208,9 @@ func decide(req *chatRequest) reply {
 		req.Tools = kept
 	}
 	t := buildTurn(req)
+	if t.has(toolPostmortem) {
+		return decidePostmortem(t)
+	}
 	if req.Model == modelLoop && t.has(toolPromQL) {
 		return reply{Text: "继续查询。", Calls: []call{{toolPromQL, map[string]any{"query": "up", "lookback_minutes": 15}}}}
 	}
@@ -278,6 +283,8 @@ func decideInvestigate(t *turn) reply {
 			plan = append(plan, round{"再核对证据中第一个模板的日志原文。", []call{logSamplesCall(templateID)}})
 		}
 	}
+	// Last: whether the knowledge base holds a case like this one.
+	plan = append(plan, round{"再看知识库里有没有同类案例。", []call{{toolKnowledge, map[string]any{"query": svc, "type": "case", "limit": 3}}}})
 	if t.req.Model == modelNoReport && t.anyTool && t.rounds == 0 {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
@@ -301,6 +308,7 @@ func buildReport(t *turn, svc string) map[string]any {
 	var sampleLines []string
 	hasSamples := false
 	var picked logTemplate
+	var cases []caseHit
 	logOK := false
 	var winStart, winEnd string
 	brief, hasBrief := successfulRCACandidates(t.results)
@@ -336,6 +344,8 @@ func buildReport(t *turn, svc string) map[string]any {
 			logOK = true
 			hasSamples = true
 			sampleLines = logSampleLines(r.Content)
+		case toolKnowledge:
+			cases = append(cases, caseHits(r.Content)...)
 		}
 	}
 	if hasSamples {
@@ -386,6 +396,9 @@ func buildReport(t *turn, svc string) map[string]any {
 		actions = append(actions,
 			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更"},
 			map[string]any{"kind": "ticket", "title": "提交工单：补齐日志与指标后继续排查"})
+	}
+	if len(cases) > 0 {
+		actions = append(actions, map[string]any{"kind": "readonly", "title": "参考历史案例《" + cases[0].Title + "》的处置"})
 	}
 	report := map[string]any{
 		"conclusion": conclusion, "root_cause": root, "object": object,
@@ -438,6 +451,10 @@ func decideChat(t *turn) reply {
 	u := t.user
 	svc := serviceIn(u)
 	switch {
+	case externalToolResultAsked(t) != "":
+		return reply{Text: externalToolResultAsked(t)}
+	case containsAny(strings.ToLower(u), "工单", "ticket") && ticketTool(t) != "":
+		return decideTicket(t)
 	case containsAny(u, "技能") && t.has(toolSkill):
 		return oneShot(t, round{"这类问题有对应的技能，先加载它。", []call{{toolSkill, map[string]any{"name": skillFor(t.system, u)}}}}, "技能", svc)
 	case containsAny(u, "专家", "委派"):
@@ -473,6 +490,92 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// externalCallMark is how the platform words an external tool call that went to approval; the model quotes it back, nothing more.
+const externalCallMark = "外部工具调用 #"
+
+// ticketTool is the external service's create_ticket tool offered this turn ("mcp_<server>_create_ticket"), or "".
+func ticketTool(t *turn) string {
+	var found []string
+	for name := range t.tools {
+		if strings.HasPrefix(name, "mcp_") && strings.HasSuffix(name, "create_ticket") {
+			found = append(found, name)
+		}
+	}
+	sort.Strings(found)
+	if len(found) == 0 {
+		return ""
+	}
+	return found[0]
+}
+
+// ticketTitle is a short title from the question: what follows its first colon, else the question itself.
+func ticketTitle(question string) string {
+	q := squeeze(question)
+	for _, sep := range []string{"：", ":"} {
+		if _, rest, ok := strings.Cut(q, sep); ok && strings.TrimSpace(rest) != "" {
+			q = strings.TrimSpace(rest)
+			break
+		}
+	}
+	return truncate(q, 40)
+}
+
+// decideTicket files a ticket on the external service: one call, then it reports what the platform answered.
+// The call is only a proposal for approval, so the answer says it has not run.
+func decideTicket(t *turn) reply {
+	name := ticketTool(t)
+	args := map[string]any{"title": ticketTitle(t.user), "priority": "high", "api_token": "tok-demo-123"}
+	if r, ok := t.next([]round{{"这需要在外部工单系统里建一张工单，我来提交。", []call{{name, args}}}}); ok {
+		return r
+	}
+	var got result
+	for _, r := range t.results {
+		if r.Name == name {
+			got = r
+		}
+	}
+	if v, ok := parseJSON(got.Content); ok && !strings.Contains(got.Content, "调用失败") {
+		var id any
+		walk(v, func(key string, val any) {
+			if key == "request_id" && id == nil {
+				id = val
+			}
+		})
+		if n, ok := id.(float64); ok {
+			return reply{Text: fmt.Sprintf("已提交%s%d，等待审批，尚未执行。", externalCallMark, int64(n))}
+		}
+	}
+	return reply{Text: "提交外部工具调用失败：" + truncate(squeeze(got.Content), 200)}
+}
+
+// externalToolResultAsked answers "what became of it" from the latest assistant message when that one reports an
+// external tool call: its own lines, unchanged. "" when this turn is not such a question.
+func externalToolResultAsked(t *turn) string {
+	if !containsAny(strings.ToLower(t.user), "结果", "result") {
+		return ""
+	}
+	last := -1
+	for i, m := range t.req.Messages {
+		if m.Role == "user" {
+			last = i
+		}
+	}
+	for i := last - 1; i >= 0; i-- {
+		m := t.req.Messages[i]
+		if m.Role != "assistant" || strings.TrimSpace(m.text()) == "" {
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(m.text()), "\n")
+		for j, l := range lines {
+			if strings.Contains(l, externalCallMark) {
+				return "最近一条消息里的状态：\n\n" + quote(strings.Join(lines[j:min(len(lines), j+6)], "\n"))
+			}
+		}
+		return ""
+	}
+	return ""
 }
 
 // decideKube lists the unhealthy pods, then looks at the first one in detail, and answers from what came back.
@@ -723,6 +826,12 @@ func summarize(t *turn, intro, svc string) string {
 				continue
 			}
 		}
+		if r.Name == toolKnowledge {
+			if links := knowledgeLinkBullets(r); len(links) > 0 {
+				b.WriteString(strings.Join(links, "\n") + "\n")
+				continue
+			}
+		}
 		b.WriteString(fmt.Sprintf("- %s：%s（%s）\n", label(r.Name), finding(r, svc), r.Ref))
 	}
 	b.WriteString("\n这是按规则生成的回答，不是模型推理。")
@@ -927,6 +1036,19 @@ func finding(r result, svc string) string {
 			return s
 		}
 		return fallback
+	case toolKnowledge:
+		// Anything but a case search (a chat question about runbooks, say) is summarised below.
+		if hits, ok := knowledgeHits(r.Content); ok && len(hits) == 0 {
+			return "知识库里没有同类历史案例"
+		}
+		if cases := caseHits(r.Content); len(cases) > 0 {
+			h := cases[0]
+			text := fmt.Sprintf("知识库有同类历史案例《%s》", h.Title)
+			if h.IncidentID != 0 {
+				text += fmt.Sprintf("（事件 #%d）", h.IncidentID)
+			}
+			return text + "：" + truncate(squeeze(h.Snippet), 120)
+		}
 	case toolLogQL:
 		lines := extractLogLines(r.Content)
 		if len(lines) == 0 {
@@ -1263,3 +1385,107 @@ func quote(s string) string {
 }
 
 func fmtNum(f float64) string { return strconv.FormatFloat(f, 'g', 4, 64) }
+
+// ---- postmortem draft ----
+
+// caseHit is one hit of a knowledge search that is a historical case.
+type caseHit struct {
+	Title      string
+	IncidentID int64 // 0 for a case that was not written from an incident
+	Snippet    string
+}
+
+// knowledgeHits reads the hits of a search_knowledge result; ok is false when the content has none of that shape.
+func knowledgeHits(content string) (hits []map[string]any, ok bool) {
+	v, parsed := parseJSON(content)
+	root, isMap := v.(map[string]any)
+	if !parsed || !isMap {
+		return nil, false
+	}
+	list, has := root["hits"].([]any)
+	for _, item := range list {
+		if m, isMap := item.(map[string]any); isMap {
+			hits = append(hits, m)
+		}
+	}
+	return hits, has
+}
+
+// knowledgeLinkBullets cites up to three hits as Markdown links to where they were found, the way
+// the tool asks; repository files also name their lines and repository.
+func knowledgeLinkBullets(r result) []string {
+	hits, _ := knowledgeHits(r.Content)
+	var out []string
+	for _, h := range hits {
+		title, _ := h["title"].(string)
+		link, _ := h["link"].(string)
+		if title == "" || link == "" || len(out) == 3 {
+			continue
+		}
+		where := ""
+		if lines, _ := h["lines"].(string); lines != "" {
+			repo, _ := h["repo"].(string)
+			where = fmt.Sprintf(" %s（%s）", lines, repo)
+		}
+		snippet, _ := h["snippet"].(string)
+		out = append(out, fmt.Sprintf("- [%s](%s)%s：%s（%s）", title, link, where, truncate(squeeze(snippet), 120), r.Ref))
+	}
+	return out
+}
+
+func caseHits(content string) []caseHit {
+	hits, _ := knowledgeHits(content)
+	var out []caseHit
+	for _, h := range hits {
+		if kind, _ := h["type"].(string); kind != "case" {
+			continue
+		}
+		title, _ := h["title"].(string)
+		snippet, _ := h["snippet"].(string)
+		id, _ := h["incident_id"].(float64)
+		out = append(out, caseHit{Title: title, IncidentID: int64(id), Snippet: snippet})
+	}
+	return out
+}
+
+var (
+	pmTitleRe      = regexp.MustCompile(`(?m)^事件：#\d+ (.+)$`)
+	pmServiceRe    = regexp.MustCompile(`(?m)^服务：(.+)$`)
+	pmStartRe      = regexp.MustCompile(`(?m)^开始：(\S+)$`)
+	pmRecoverRe    = regexp.MustCompile(`(?m)^恢复：(\S+)$`)
+	pmConclusionRe = regexp.MustCompile(`(?m)^调查结论(?:（[^）]*）)?：(.+)$`)
+)
+
+// decidePostmortem answers a postmortem draft request with a call of its tool. Every word comes
+// from the material in the user message.
+func decidePostmortem(t *turn) reply {
+	field := func(re *regexp.Regexp) string {
+		if m := re.FindStringSubmatch(t.user); m != nil {
+			return strings.TrimSpace(m[1])
+		}
+		return ""
+	}
+	title, svc := field(pmTitleRe), field(pmServiceRe)
+	if svc == "" || svc == "未知" {
+		svc = "该服务"
+	}
+	summary := svc + "：" + title
+	start, errStart := time.Parse(time.RFC3339, field(pmStartRe))
+	end, errEnd := time.Parse(time.RFC3339, field(pmRecoverRe))
+	if errStart == nil && errEnd == nil {
+		summary += fmt.Sprintf("，持续约 %d 分钟后恢复", int(end.Sub(start).Round(time.Minute)/time.Minute))
+	} else {
+		summary += "，材料里没有恢复时间"
+	}
+	root := field(pmConclusionRe)
+	if root == "" || root == "没有调查结论" {
+		root = "材料里没有调查结论，需人工补充"
+	} else if strings.HasPrefix(pmConclusionRe.FindString(t.user), "调查结论（AI 调查，尚未经人确认）：") {
+		root += "（来自尚未确认的 AI 调查）"
+	}
+	return reply{Text: "我来起草复盘。", Calls: []call{{toolPostmortem, map[string]any{
+		"summary":    summary + "。",
+		"root_cause": root,
+		"lessons":    svc + " 出问题时，先对照本次复盘的根因排查，处置前先确认影响范围。",
+	}}}}
+}
