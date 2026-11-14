@@ -51,7 +51,7 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
       <Td className="text-right font-mono text-xs">{item.port > 0 ? item.port : <span className="font-sans text-dim">{t('middleware.none')}</span>}</Td>
       <Td><LivenessBadge liveness={item.liveness} reason={item.liveness_reason} /></Td>
       <Td className="max-w-[200px]"><Dependents items={item.dependents ?? []} /></Td>
-      <Td className="max-w-[160px] truncate text-xs text-muted" title={sources.join(t('topology:list.separator'))}>{sources.length ? sources.join(t('topology:list.separator')) : <span className="text-dim">{t('middleware.none')}</span>}</Td>
+      <Td className="max-w-[160px] truncate text-xs text-muted max-[1279px]:hidden" title={sources.join(t('topology:list.separator'))}>{sources.length ? sources.join(t('topology:list.separator')) : <span className="text-dim">{t('middleware.none')}</span>}</Td>
       <Td className="whitespace-nowrap text-muted">
         {item.last_seen_at ? (
           <span className="inline-flex items-center gap-1.5">
@@ -127,7 +127,7 @@ export function MiddlewareList() {
           ) : (
             <>
               <div className="overflow-x-auto">
-                <Table aria-label={t('middleware.tableLabel')} className="min-w-[960px]">
+                <Table aria-label={t('middleware.tableLabel')} className="min-w-[780px]">
                   <THead>
                     <tr>
                       <Th>{t('middleware.columns.name')}</Th>
@@ -136,7 +136,7 @@ export function MiddlewareList() {
                       <Th className="text-right">{t('middleware.columns.port')}</Th>
                       <Th>{t('middleware.columns.liveness')}</Th>
                       <Th>{t('middleware.columns.dependents')}</Th>
-                      <Th>{t('middleware.columns.sources')}</Th>
+                      <Th className="max-[1279px]:hidden">{t('middleware.columns.sources')}</Th>
                       <Th>{t('middleware.columns.lastSeen')}</Th>
                     </tr>
                   </THead>

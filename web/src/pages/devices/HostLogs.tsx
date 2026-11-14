@@ -38,7 +38,8 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
         <Missing>{t('logs.none', { host })}</Missing>
       ) : (
         <div className="overflow-x-auto">
-          <table aria-label={t('logs.title')} className="w-full min-w-[520px] border-collapse font-mono text-xs leading-5">
+          <table aria-label={t('logs.title')} className="w-full min-w-[520px] table-fixed border-collapse font-mono text-xs leading-5">
+            <colgroup><col className="w-[88px]" /><col className="w-[72px]" /><col className="w-[136px]" /><col /></colgroup>
             <thead className="sr-only">
               <tr><th>{t('logs.time')}</th><th>{t('logs.level')}</th><th>{t('logs.service')}</th><th>{t('logs.message')}</th></tr>
             </thead>
@@ -48,9 +49,9 @@ export function HostLogs({ host, range, seconds }: { host: string; range: TimeRa
                   <td className="whitespace-nowrap py-1.5 pl-4 pr-2 text-dim">
                     <Tooltip content={formatTime(line.time, timeZone, 'date')}><span tabIndex={0}>{formatTime(line.time, timeZone, 'time')}</span></Tooltip>
                   </td>
-                  <td className="w-[1%] px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
-                  <td className="max-w-[140px] truncate px-2 py-1.5 text-muted">{line.service || '—'}</td>
-                  <td className="max-w-0 py-1.5 pl-2 pr-4"><span className="block truncate" title={line.line}>{line.line}</span></td>
+                  <td className="px-2 py-1.5">{line.level ? <StatusPill tone={levelTone(line.level)}>{line.level}</StatusPill> : <span className="text-dim">—</span>}</td>
+                  <td className="truncate px-2 py-1.5 text-muted">{line.service || '—'}</td>
+                  <td className="py-1.5 pl-2 pr-4"><span className="block truncate" title={line.line}>{line.line}</span></td>
                 </tr>
               ))}
             </tbody>

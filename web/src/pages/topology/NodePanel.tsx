@@ -154,7 +154,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
     ? serviceCallsQuery(detail.links.service)
     : detail.links.device_id !== undefined
       ? hostCpuQuery(node.name)
-      : node.kind === 'middleware' || node.kind === 'external'
+      : (node.kind === 'middleware' || node.kind === 'external') && (node.sources ?? []).includes('traces')
         ? serverCallsQuery(node.name)
         : '';
   const middlewarePage = node.kind === 'middleware' ? `/devices/middleware/${node.id}` : '';
