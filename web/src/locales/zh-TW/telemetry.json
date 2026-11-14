@@ -53,6 +53,7 @@
       "dependencies": "依賴"
     },
     "noMatch": "沒有符合條件的服務",
+    "onlyAbnormal": "只看異常 · {{count}}",
     "rate": "{{value}} 次/秒",
     "notConnected": "未接入",
     "scrape": "Prometheus 抓取",
