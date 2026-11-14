@@ -220,6 +220,67 @@ func TestAssetsCacheSharesOneLoad(t *testing.T) {
 	}
 }
 
+// A node made after the cached reading is found by reading again, once for the askers together;
+// ids that do not exist force at most one reading per gap, however many there are; and a forced
+// reading that fails leaves the one it was to replace in place.
+func TestAssetsCacheReadsAgainForAMissingNode(t *testing.T) {
+	var loads atomic.Int32
+	var fail atomic.Bool
+	load := func(context.Context) (*Assets, error) {
+		nodes := map[int64]*gnode{1: {}}
+		if loads.Add(1) > 1 {
+			nodes[2] = &gnode{} // made after the first reading
+		}
+		time.Sleep(10 * time.Millisecond)
+		if fail.Load() {
+			return nil, errors.New("down")
+		}
+		return &Assets{g: &graph{nodes: nodes}}, nil
+	}
+	const gap = 100 * time.Millisecond
+	c := &assetsCache{ttl: time.Minute, gap: gap}
+	ctx := context.Background()
+	if _, err := c.get(ctx, load); err != nil {
+		t.Fatal(err)
+	}
+	// A reading younger than the gap is not read again.
+	if a, err := c.getHaving(ctx, 2, load); err != nil || a.g.nodes[2] != nil || loads.Load() != 1 {
+		t.Fatalf("within the gap: err %v, loads %d", err, loads.Load())
+	}
+	time.Sleep(gap)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if a, err := c.getHaving(ctx, 2, load); err != nil || a.g.nodes[2] == nil {
+				t.Errorf("new node: err %v, found %v", err, err == nil && a.g.nodes[2] != nil)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := loads.Load(); n != 2 {
+		t.Fatalf("loads = %d, want 2: the first and one for the new node", n)
+	}
+	time.Sleep(gap)
+	for id := int64(90); id < 100; id++ { // ten ids that do not exist, one after another
+		if _, err := c.getHaving(ctx, id, load); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := loads.Load(); n != 3 {
+		t.Fatalf("loads = %d, want 3: one more for all the missing ids", n)
+	}
+	time.Sleep(gap)
+	fail.Store(true)
+	if a, err := c.getHaving(ctx, 100, load); err != nil || a.g.nodes[2] == nil {
+		t.Fatalf("failed forced reading: err %v", err)
+	}
+	if a, err := c.get(ctx, load); err != nil || a.g.nodes[2] == nil || loads.Load() != 4 {
+		t.Fatalf("after a failed forced reading: err %v, loads %d, want the earlier reading kept", err, loads.Load())
+	}
+}
+
 // A service's page reads who runs it, who calls it and what it calls from the graph; without a
 // verdict from the metrics store its figures are missing, not zero.
 func TestServiceByID(t *testing.T) {

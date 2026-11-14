@@ -123,7 +123,7 @@ func (m *Module) middlewareIncidents(w http.ResponseWriter, r *http.Request, _ a
 	if !ok {
 		return
 	}
-	graph, err := m.topology.Assets(r.Context())
+	graph, err := m.topology.AssetsHaving(r.Context(), id)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -272,7 +272,7 @@ func (m *Module) middlewareDetail(w http.ResponseWriter, r *http.Request, _ auth
 	if !ok {
 		return
 	}
-	graph, err := m.topology.Assets(r.Context())
+	graph, err := m.topology.AssetsHaving(r.Context(), id)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
