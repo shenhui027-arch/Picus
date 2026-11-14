@@ -98,17 +98,26 @@ func estimateTokens(s string) int {
 	return int(n + 0.5)
 }
 
-// tokenUpperBound keeps dense ASCII and non-BMP inputs from passing a model's input limit
-// on the rough packing estimate alone, since a service may silently truncate them.
+// tokenUpperBound keeps dense inputs from silently exceeding a service's input limit. ASCII
+// weighs 0.85 (base64 measured about 0.82 tokens/rune, code 0.35, English 0.25), other BMP runes
+// weigh 1 (Chinese measured about 0.75), and non-BMP runes weigh 2. Integer hundredths round up.
+// The largest ordinary chunk, 1500 Chinese characters or a 2000-ASCII-rune code line (1700) with a
+// usual title and heading path, stays under llm.MinEmbeddingInputTokens (1800), the floor a service
+// must take at save. Heavier inputs (emoji, very long heading paths) can exceed a service's limit
+// and are then refused as too long, visibly, rather than cut.
 func tokenUpperBound(s string) int {
 	n := 0
 	for _, r := range s {
-		n++
-		if r > 0xffff {
-			n++
+		switch {
+		case r < 0x80:
+			n += 85
+		case r <= 0xffff:
+			n += 100
+		default:
+			n += 200
 		}
 	}
-	return max(estimateTokens(s), n)
+	return max(estimateTokens(s), (n+99)/100)
 }
 
 // fitInput cuts an input to about maxTokens and reports whether it had to.
