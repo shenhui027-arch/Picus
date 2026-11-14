@@ -266,7 +266,7 @@ CREATE INDEX CONCURRENTLY knowledge_embeddings_space_7 ON knowledge_embeddings
 
 - 知识库是持续增量写入的（每次导入、每次代码同步）。IVFFlat 要先有数据才能训练聚类中心，之后的插入不会更新中心，数据分布一变召回就掉，得定期重建；HNSW 可以在空表上建、插入后图结构跟着更新，不用重建。
 - HNSW 的代价是建索引慢、占内存多。在本产品的规模（见下表）这都不是问题。
-- 参数用 pgvector 的默认值 `m=16`、`ef_construction=64`；查询时 `SET LOCAL hnsw.ef_search = 100`（默认 40，取 50 个候选时偏小）。带过滤条件时打开 `hnsw.iterative_scan = relaxed_order`（pgvector 0.8 起有），避免「先取近邻再过滤」把结果滤空。
+- 参数用 pgvector 的默认值 `m=16`、`ef_construction=64`；查询时 `SET LOCAL hnsw.ef_search = 100`（默认 40，取 50 个候选时偏小）。带过滤条件时打开 `hnsw.iterative_scan = relaxed_order`（pgvector 0.8 起有；部署镜像 `pgvector/pgvector:pg17` 里是 0.8.7，实测读 `vector.control`），避免「先取近邻再过滤」把结果滤空。
 - **存 `REAL[]`（单精度），索引用 `halfvec`（半精度）**：索引体积减半，HNSW 对 halfvec 的维度上限是 4000（vector 是 2000），对召回的影响通常可以忽略（估计，待第一期在评测集上核对）。
 - 片段数在 1 万以内时，精确扫描也只要几十毫秒，但为了路径统一，始终建 HNSW。
 
@@ -287,10 +287,10 @@ CREATE INDEX CONCURRENTLY knowledge_embeddings_space_7 ON knowledge_embeddings
 **迁移怎么写，对已有部署是否安全。**
 
 - 迁移（goose）只建上面四处结构，全是新表和新列，`embed_key` 允许为空，不改已有数据，不阻塞：对已有部署是安全的。迁移里**不写 `CREATE EXTENSION`**。
-- 扩展由知识模块在启动时处理：查 `pg_available_extensions` 里有没有 `vector`；有就 `CREATE EXTENSION IF NOT EXISTS vector`（一键栈里 `picus` 用户是库的所有者和超级用户，能建）；建不了或没有，就记下原因，向量这一半不可用。
+- 扩展由知识模块在启动时处理：查 `pg_available_extensions` 里有没有 `vector`；有就 `CREATE EXTENSION IF NOT EXISTS vector`。pgvector 的 `vector.control` 没有标 `trusted`（实测），所以建扩展要超级用户：一键栈里 `picus` 是 `POSTGRES_USER`，即超级用户，能建；用户自带的库多半要 DBA 先建好。建不了或没有，就记下原因，向量这一半不可用。
 - 已有片段的 `heading_path` 和 `embed_key` 由一次性的回填任务补：从 `knowledge_documents.original` 重新解析（PDF、docx 经现有的解析子进程），按 `heading_path` 算哈希。回填期间检索照常，只是向量覆盖率从 0 往上涨。没有配向量模型的部署也跑回填（不发任何请求，只算哈希），以后开启时省一步。
 
-**pgvector 不存在时（用户自己的 PostgreSQL）：** 平台照常启动、关键词检索照常；设置页的向量模型区域显示「数据库没有 pgvector 扩展」和 DBA 要执行的一句 `CREATE EXTENSION vector;`（需要相应权限）；不允许保存「向量」用途，所以不会算一堆用不上的向量。
+**pgvector 不存在时（用户自己的 PostgreSQL）：** 平台照常启动、关键词检索照常；设置页的向量模型区域显示「数据库没有 pgvector 扩展」和 DBA 要用超级用户在这个库里执行的一句 `CREATE EXTENSION vector;`；不允许保存「向量」用途，所以不会算一堆用不上的向量。
 扩展后来装上了，重启或点一次「重新检测」即可。不做「没有扩展就在 Go 里暴力比对」的退路：一万片段每次查询要从库里读 40 MB，不值得。
 
 **许可证。** pgvector 是 PostgreSQL 许可证（与 PostgreSQL 本身相同的宽松许可），它是数据库进程里的扩展，不编进我们的二进制，和 PostgreSQL 一样属于「独立运行的组件」。
