@@ -170,14 +170,21 @@ const rankLogOnsetTolerance = onsetSustain
 // One detection interval tolerates rate-window smoothing without reversing which flow rose first.
 const rankTrafficLeadTolerance = onsetSustain
 
+// Propagation is nearly immediate, but rate smoothing plus one sampling step delays detection; allow at least two minutes.
+const rankRecurringMinTolerance = 2 * time.Minute
+
+// Most prior episodes must spare the alerting object before recurrence can count as unrelated baseline activity.
+const rankRecurringUnsyncedShare = 0.5
+
 // Rank orders the objects of in (§4.4).
 //
 // Candidates are the alerting object and everything it depends on, directly or not, plus the
 // edges between them and the hosts they run on, when those show a change. Rules that set an
 // object aside: it is a symptom (something it calls is abnormal and began no later), it has no
 // path to the alerting object, its activity began only after the symptom ended, or its pattern
-// was there in the baseline already. The rest are ordered by combining, by rank and without
-// weights, the strength of the anomaly, the support of the trace summary, the order of onsets
+// repeatedly spared the alerting object while its historical metrics were known. The rest are
+// ordered by combining, by rank and without weights, the strength of the anomaly, the support
+// of the trace summary, the order of onsets
 // (overlapping intervals tie), the change of state and the novelty of the logs. A signal that is
 // unknown for a candidate takes the middle rank rather than dropping out of its mean.
 //
@@ -186,6 +193,7 @@ const rankTrafficLeadTolerance = onsetSustain
 // fail or spend their time. Everything set aside is listed with its rule; everything unknown
 // is listed as a blind spot.
 // When signal ranks tie, investigate the object with more additional failed requests first.
+// Repeated failures remain suspects unless known historical observations show that most did not affect the alerting object.
 func Rank(in Input) Result {
 	loc := in.Location
 	if loc == nil {
@@ -257,7 +265,7 @@ func Rank(in Input) Result {
 		}
 		if !item.visible {
 			if rankBackground(object) {
-				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样的指标模式或同样常见的终止错误，未见新的指标、状态或日志变化"})
+				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样常见的终止错误，未见新的指标、状态或日志变化"})
 			}
 			continue
 		}
@@ -267,6 +275,13 @@ func Rank(in Input) Result {
 		}
 		if !item.measured && !rankMissing(object, "metrics") {
 			continue
+		}
+		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline {
+			visible[name] = false
+			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "此前它发作时告警对象没有出现同类异常，解释不了这次的告警"})
+			continue
+		} else if unknown {
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "告警对象当时的数据缺失，无法判断是否同步"})
 		}
 		if trafficReason != "" && rankTrafficCarrier(item, in.Fault) {
 			result.Affected = append(result.Affected, name)
@@ -578,7 +593,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 			callee := objects[edge.Server]
 			callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
 			for _, metric := range object.Onsets {
-				if metric.Metric != "server_p99" && (metric.Onset.Status == StatusAnomalous || metric.Onset.Quality.Recurring) {
+				if metric.Metric != "server_p99" && metric.Onset.Status == StatusAnomalous {
 					metric.Metric = name + " 的 " + metric.Metric
 					callee.Onsets = append(callee.Onsets, metric)
 				}
@@ -611,7 +626,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		callee := objects[edge.Server]
 		callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
 		for _, metric := range object.Onsets {
-			if metric.Onset.Status == StatusAnomalous || metric.Onset.Quality.Recurring {
+			if metric.Onset.Status == StatusAnomalous {
 				metric.Metric = name + " 的 " + metric.Metric
 				callee.Onsets = append(callee.Onsets, metric)
 			}
@@ -695,9 +710,6 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		onset := metric.Onset
 		if onset.Status == StatusNormal && metric.Kind != MetricSaturation {
 			item.known[0] = true
-		}
-		if onset.Quality.Recurring {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + "：基线里已有同样的模式，不作为本次事件的新异常", Query: metric.Query})
 		}
 		if onset.Status != StatusAnomalous {
 			continue
@@ -979,6 +991,7 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 }
 
 // rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
+// An alerting object's recurrent failure is still a same-direction fault, even when its earlier episodes were brief.
 func rankAlertGate(in Input) string {
 	if in.Alert == "" {
 		return ""
@@ -1003,7 +1016,7 @@ func rankAlertGate(in Input) string {
 		}
 		known = true
 		for _, onset := range rankOnsetEpisodes(metric.Onset) {
-			if onset.Direction == "up" && rankOngoing(onset, in.Fault) && rankEpisodeInFault(onset, in.Fault) {
+			if onset.Direction == "up" && (rankOngoing(onset, in.Fault) || onset.Quality.Recurring) && rankEpisodeInFault(onset, in.Fault) {
 				return ""
 			}
 		}
@@ -1235,13 +1248,86 @@ func rankMissing(object ObjectSignals, signal string) bool {
 	return false
 }
 
-// rankBackground excludes recurring metrics or background failures because ordinary baseline behavior is not an incident change.
-func rankBackground(object ObjectSignals) bool {
-	for _, metric := range object.Onsets {
-		if metric.Onset.Status == StatusNormal && metric.Onset.Quality.Recurring {
-			return true
+// rankRecurringBaseline requires known historical non-coincidence: prior failures that spared the alert cannot explain it now.
+// Missing history is unknown, and an independent new anomaly must not be erased by another metric's routine recurrence.
+// Otherwise immediate propagation can appear late by one rate window and one coarser sampling step.
+func rankRecurringBaseline(object ObjectSignals, in Input, kind MetricKind) (bool, bool) {
+	if in.Alert == "" || object.Name == in.Alert {
+		return false, false
+	}
+	var alert ObjectSignals
+	for _, candidate := range in.Objects {
+		if candidate.Name == in.Alert {
+			alert = candidate
+			break
 		}
 	}
+	recurring, baseline, unknown := false, true, false
+	for _, metric := range object.Onsets {
+		onset := metric.Onset
+		if !rankEpisodeInFault(onset, in.Fault) {
+			continue
+		}
+		if !onset.Quality.Recurring {
+			baseline = false
+			continue
+		}
+		recurring = true
+		unsynced := 0
+		for _, at := range onset.Earlier {
+			synchronous, known := false, false
+			for _, observed := range alert.Onsets {
+				if observed.Source == "callers" || observed.Kind != kind {
+					continue
+				}
+				tolerance := max(rankRecurringMinTolerance,
+					max(onset.RateWindow, observed.Onset.RateWindow)+max(onset.Step, observed.Onset.Step))
+				observedKnown := false
+				for _, coverage := range observed.Onset.Known {
+					if !at.Add(-tolerance).Before(coverage.Start) && at.Add(tolerance).Before(coverage.End) {
+						observedKnown = true
+						break
+					}
+				}
+				if !observedKnown {
+					continue
+				}
+				known = true
+				for _, episode := range rankOnsetEpisodes(observed.Onset) {
+					if episode.Status != StatusAnomalous || episode.Direction != "up" {
+						continue
+					}
+					end := episode.End
+					if !episode.RecoveredAt.IsZero() {
+						end = episode.RecoveredAt
+					} else if !in.Fault.End.IsZero() {
+						end = in.Fault.End
+					}
+					if !at.Before(episode.Start.Add(-tolerance)) && !at.After(end.Add(tolerance)) {
+						synchronous = true
+					}
+					for _, earlier := range episode.Earlier {
+						if !at.Before(earlier.Add(-tolerance)) && !at.After(earlier.Add(tolerance)) {
+							synchronous = true
+						}
+					}
+				}
+			}
+			if !known {
+				unknown = true
+			} else if !synchronous {
+				unsynced++
+			}
+		}
+		if float64(unsynced) <= float64(len(onset.Earlier))*rankRecurringUnsyncedShare {
+			baseline = false
+		}
+	}
+	return recurring && baseline && !unknown, unknown
+}
+
+// rankBackground excludes ordinary terminal failures only when the baseline already explains their frequency.
+func rankBackground(object ObjectSignals) bool {
 	for _, stat := range object.Errors {
 		if stat.NormalKnown && stat.Traces > 0 && stat.Share <= stat.NormalShare {
 			return true

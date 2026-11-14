@@ -49,23 +49,28 @@ type RCAWindow struct {
 
 // RCAOnset keeps absent numbers nullable on the wire.
 type RCAOnset struct {
-	Status      string      `json:"status"`
-	Direction   string      `json:"direction"`
-	Start       time.Time   `json:"onset_start"`
-	End         time.Time   `json:"onset_end"`
-	DetectedAt  time.Time   `json:"detected_at"`
-	RecoveredAt time.Time   `json:"recovered_at"`
-	Shape       string      `json:"shape"`
-	Score       *float64    `json:"score"`
-	Baseline    *float64    `json:"baseline"`
-	Peak        *float64    `json:"peak"`
-	Quality     rca.Quality `json:"quality"`
-	Why         string      `json:"why,omitempty"`
-	Episodes    []RCAOnset  `json:"episodes,omitempty"` // independent summaries for incident-wide gating
+	Status      string        `json:"status"`
+	Direction   string        `json:"direction"`
+	Start       time.Time     `json:"onset_start"`
+	End         time.Time     `json:"onset_end"`
+	DetectedAt  time.Time     `json:"detected_at"`
+	RecoveredAt time.Time     `json:"recovered_at"`
+	Shape       string        `json:"shape"`
+	Score       *float64      `json:"score"`
+	Baseline    *float64      `json:"baseline"`
+	Peak        *float64      `json:"peak"`
+	Quality     rca.Quality   `json:"quality"`
+	Why         string        `json:"why,omitempty"`
+	Episodes    []RCAOnset    `json:"episodes,omitempty"` // independent summaries for incident-wide gating
+	Earlier     []time.Time   `json:"earlier,omitempty"`
+	Known       []RCAWindow   `json:"known,omitempty"`
+	Step        time.Duration `json:"step,omitempty"`
+	RateWindow  time.Duration `json:"rate_window,omitempty"`
 }
 
 // Value restores missing numeric observations as NaN for the pure ranking functions.
 // Preserve every episode because an early recovery cannot disprove a later fault.
+// Keep historical coverage and smoothing because missing history cannot establish that an alert was healthy.
 func (o RCAOnset) Value() rca.Onset {
 	value := func(v *float64) float64 {
 		if v == nil {
@@ -75,7 +80,10 @@ func (o RCAOnset) Value() rca.Onset {
 	}
 	out := rca.Onset{Status: o.Status, Direction: o.Direction, Start: o.Start, End: o.End,
 		DetectedAt: o.DetectedAt, RecoveredAt: o.RecoveredAt, Shape: o.Shape, Score: value(o.Score), Baseline: value(o.Baseline),
-		Peak: value(o.Peak), Quality: o.Quality, Why: o.Why}
+		Peak: value(o.Peak), Quality: o.Quality, Why: o.Why, Earlier: o.Earlier, Step: o.Step, RateWindow: o.RateWindow}
+	for _, known := range o.Known {
+		out.Known = append(out.Known, rca.Window{Start: known.Start, End: known.End})
+	}
 	for _, episode := range o.Episodes {
 		out.Episodes = append(out.Episodes, episode.Value())
 	}
@@ -446,6 +454,7 @@ func rcaHasFault(s rca.Series, fault timeRange) bool {
 // A histogram rate window repeats the same slow-request burst, so intermittent evidence must discount its smoothing tail.
 func rcaLatencyOnset(s, requests rca.Series, rateWindowSeconds int, fault timeRange, options rca.OnsetOptions) rca.Onset {
 	s.Values = append([]float64(nil), s.Values...)
+	s.RateWindow = time.Duration(rateWindowSeconds) * time.Second
 	lowVolume, lowFault := false, false
 	for i := range s.Values {
 		if i >= len(requests.Values) || !rcaFinite(requests.Values[i]) || requests.Values[i] < 0 {
@@ -488,6 +497,7 @@ func rcaLatencyQuery(latency, requests, labels string, rateWindowSeconds int) st
 }
 
 // Keep all episode verdicts across the telemetry boundary so the alert gate can inspect the complete incident history.
+// Recurrence and judgeable history must survive serialization so repeated failures are not mistaken for health.
 func rcaWireOnset(o rca.Onset) RCAOnset {
 	number := func(v float64) *float64 {
 		if !rcaFinite(v) {
@@ -496,7 +506,11 @@ func rcaWireOnset(o rca.Onset) RCAOnset {
 		return &v
 	}
 	out := RCAOnset{Status: o.Status, Direction: o.Direction, Start: o.Start, End: o.End,
-		DetectedAt: o.DetectedAt, RecoveredAt: o.RecoveredAt, Shape: o.Shape, Quality: o.Quality, Why: o.Why}
+		DetectedAt: o.DetectedAt, RecoveredAt: o.RecoveredAt, Shape: o.Shape, Quality: o.Quality, Why: o.Why,
+		Earlier: o.Earlier, Step: o.Step, RateWindow: o.RateWindow}
+	for _, known := range o.Known {
+		out.Known = append(out.Known, RCAWindow{Start: known.Start, End: known.End})
+	}
 	if o.Status != rca.StatusMissing {
 		out.Baseline, out.Peak = number(o.Baseline), number(o.Peak)
 	}
@@ -515,7 +529,7 @@ func rcaMissingMetric(metric string, kind rca.MetricKind, query, why string) RCA
 }
 
 func rcaRatio(a, b rca.Series) rca.Series {
-	out := rca.Series{Start: b.Start, Step: b.Step, Values: make([]float64, len(b.Values))}
+	out := rca.Series{Start: b.Start, Step: b.Step, RateWindow: max(a.RateWindow, b.RateWindow), Values: make([]float64, len(b.Values))}
 	for i, denominator := range b.Values {
 		out.Values[i] = math.NaN()
 		if i < len(a.Values) && rcaFinite(a.Values[i]) && rcaFinite(denominator) && denominator > 0 {
@@ -556,6 +570,7 @@ func rcaNames(set map[string]bool) []string {
 	return out
 }
 
+// Rate-based observations retain their smoothing lag so propagation comparisons allow for delayed detection.
 func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaMetricQuery, graph []RCAEdge, span, fault timeRange, alert string) {
 	byID := map[string]*rcaMetricQuery{}
 	series := map[string]rcaObjectSeries{}
@@ -615,6 +630,10 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 				continue
 			}
 			grid := rcaGrid(stream, span, step)
+			// Only rate-based observations carry smoothing lag; raw gauges have no rate window.
+			if strings.Contains(q.query, "rate(") {
+				grid.RateWindow = time.Duration(q.rateWindowSeconds) * time.Second
+			}
 			if previous, ok := series[q.id][name]; ok && (q.id == "edge_requests" || q.id == "edge_failures") {
 				for j, value := range grid.Values {
 					if rcaFinite(value) {

@@ -25,7 +25,7 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the second phase (docs/设计/AI排障算法评估与升级方案.md §4.3–4.5, §4.8): 26
+// The evaluation of the second phase (docs/设计/AI排障算法评估与升级方案.md §4.3–4.5, §4.8): 28
 // classes of simulated faults, three seeds each, served by stand-ins for Prometheus, Tempo and Loki,
 // go through the real telemetry routes and the real tools.
 //
@@ -69,6 +69,7 @@ type rcaRow struct {
 	baseQueries [3]int // Prometheus queries, Tempo searches + traces, Loki queries
 
 	implemented  bool
+	verdict      string
 	candRank     int // 1-based among the candidates, 0 when absent
 	candBytes    int
 	anomBytes    int
@@ -127,6 +128,9 @@ func TestRCAEval(t *testing.T) {
 		implemented = implemented || r.implemented
 		for _, p := range r.problems {
 			t.Errorf("%s/%d: %s", r.name, r.seed, p)
+		}
+		if (r.name == "c27" || r.name == "c28") && r.implemented {
+			t.Logf("%s/%d: 根因 %s 排名 %d，verdict %q", r.name, r.seed, r.root, r.candRank, r.verdict)
 		}
 	}
 	report := rcaReport(rows)
@@ -298,6 +302,9 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 				TraceIDs    []string `json:"trace_ids"`
 				TemplateIDs []string `json:"template_ids"`
 			} `json:"supports"`
+			Recurring *struct {
+				Earlier []string `json:"earlier"`
+			} `json:"recurring"`
 		} `json:"candidates"`
 		BlindSpots []string `json:"blind_spots"`
 	}
@@ -329,6 +336,60 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 	}
 	if len(cands.Candidates) > 0 && contains(sc.Noise, cands.Candidates[0].Object) {
 		fail("the noise %s is ranked first", cands.Candidates[0].Object)
+	}
+	row.verdict = cands.Verdict
+	if (name == "c27" || name == "c28") && cands.Verdict != "candidates" {
+		fail("the root fault is on again, but the verdict is %q", cands.Verdict)
+	}
+	// A root that keeps coming back (c27): its candidate says so, with times of earlier episodes of
+	// the truth. Two times inside the same episode do not show that it came back.
+	if name == "c27" {
+		var earlier [][2]time.Time
+		for _, f := range sc.Faults {
+			if f.Root && f.Target == sc.RootObject {
+				for _, b := range f.Bursts {
+					if b[0].Before(sc.FaultAt) {
+						earlier = append(earlier, b)
+					}
+				}
+			}
+		}
+		i := -1
+		for k, c := range cands.Candidates {
+			if c.Object == sc.RootObject && c.Kind == sc.RootKind {
+				i = k
+				break
+			}
+		}
+		const near = 3 * time.Minute
+		switch {
+		case i < 0:
+			fail("no candidate for the root %s, so nothing says it broke out %d times before", sc.RootObject, len(earlier))
+		case cands.Candidates[i].Recurring == nil:
+			fail("the candidate %s has no recurring, but it broke out %d times before %s", sc.RootObject, len(earlier), sc.FaultAt.Format(time.RFC3339))
+		default:
+			matched := map[int]bool{}
+			for _, text := range cands.Candidates[i].Recurring.Earlier {
+				at, err := time.Parse(time.RFC3339, text)
+				switch {
+				case err != nil:
+					fail("recurring.earlier of %s holds %q, not an RFC3339 time", sc.RootObject, text)
+				case !at.Before(sc.FaultAt):
+					fail("recurring.earlier of %s holds %s, not before the current episode at %s", sc.RootObject, text, sc.FaultAt.Format(time.RFC3339))
+				default:
+					j := slices.IndexFunc(earlier, func(b [2]time.Time) bool { return !at.Before(b[0].Add(-near)) && !at.After(b[1].Add(near)) })
+					if j < 0 {
+						fail("recurring.earlier of %s holds %s, which is not within %s of any earlier episode", sc.RootObject, text, near)
+					} else {
+						matched[j] = true
+					}
+				}
+			}
+			if len(cands.Candidates[i].Recurring.Earlier) < 2 || len(matched) < 2 {
+				fail("recurring.earlier of %s is %q, want times of at least 2 of its %d earlier episodes",
+					sc.RootObject, cands.Candidates[i].Recurring.Earlier, len(earlier))
+			}
+		}
 	}
 	// Evidence leads back: the first trace a top candidate cites is there and shows the object.
 	for i, c := range cands.Candidates {

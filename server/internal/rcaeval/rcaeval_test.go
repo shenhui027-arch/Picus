@@ -24,6 +24,9 @@ func TestScenarios(t *testing.T) {
 				began := time.Now()
 				sc := Build(name, seed, testEnd)
 				checkScenario(t, &sc)
+				if name == "c27" || name == "c28" {
+					checkRecurring(t, &sc)
+				}
 				notes[sc.Note+"|"+sc.RootObject] = true
 				t.Logf("[%s] %s/%d root=%s(%s,%s) alert=%s +%s now=+%s lines=%d traces=%d series=%d symptoms=%v noise=%v %s",
 					time.Since(began).Round(time.Millisecond), name, seed, sc.RootObject, sc.RootKind, sc.Change, sc.AlertService,
@@ -190,6 +193,52 @@ func checkScenario(t *testing.T, sc *Scenario) {
 	}
 	if len(sc.Lines) == 0 || sc.TraceCount() == 0 {
 		fail("no logs or no traces")
+	}
+}
+
+// checkRecurring: the earlier episodes of a root that comes back lie where the class says, and
+// were over well before the current one began.
+func checkRecurring(t *testing.T, sc *Scenario) {
+	t.Helper()
+	fail := func(format string, args ...any) {
+		t.Errorf("%s/%d: "+format, append([]any{sc.Name, sc.Seed}, args...)...)
+	}
+	var earlier [][2]time.Time
+	for _, f := range sc.Faults {
+		switch {
+		case !f.Root:
+		case f.Shape == "intermittent":
+			for _, b := range f.Bursts {
+				if b[0].Before(sc.FaultAt) {
+					earlier = append(earlier, b)
+				}
+			}
+		case f.Start.Before(sc.FaultAt):
+			earlier = append(earlier, [2]time.Time{f.Start, f.End})
+		}
+	}
+	for _, b := range earlier {
+		if b[1].IsZero() || b[1].After(sc.FaultAt.Add(-2*time.Minute)) {
+			fail("an earlier episode %s–%s is not over well before the current one at %s", b[0], b[1], sc.FaultAt)
+		}
+	}
+	switch sc.Name {
+	case "c27":
+		k := 0
+		for _, b := range earlier {
+			if !b[0].Before(sc.Now.Add(-70 * time.Minute)) {
+				k++
+			}
+		}
+		if k < 3 {
+			fail("%d earlier episodes in the 70 minutes before now, want at least 3", k)
+		}
+	case "c28":
+		if len(earlier) != 1 {
+			fail("%d earlier episodes, want 1", len(earlier))
+		} else if since := sc.Now.Sub(earlier[0][0]); since < 25*time.Minute || since > 55*time.Minute {
+			fail("the earlier episode began %s before now, want 25 to 55 minutes", since)
+		}
 	}
 }
 

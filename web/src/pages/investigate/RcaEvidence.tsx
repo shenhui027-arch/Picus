@@ -22,6 +22,7 @@ interface Candidate {
   onset?: { start?: string; end?: string; metric?: string };
   ranks?: Record<string, number | null | undefined>;
   neutral_signals?: string[]; // signals unknown for this candidate: their rank is a placeholder
+  recurring?: { earlier?: string[]; note?: string }; // the same anomaly appeared before this time
   supports?: (Support | string)[];
   against?: (Support | string)[];
 }
@@ -153,6 +154,7 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
         <Mono>{candidate.object ?? t('unknown')}</Mono>
         {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
         <span className={`min-w-0 flex-1 break-words ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
+        {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring')}</Badge>}
         {selected && <Badge tone="ok">{t('selected')}</Badge>}
         {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
         <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -164,6 +166,12 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
             <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
             {onset && <span>{t('onset')} <Mono>{onset}</Mono></span>}
           </p>
+          {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
+            <p className="m-0 text-xs text-muted">
+              {t('recurringEarlier')} {candidate.recurring?.earlier?.map(time => <Mono key={time}>{at(time)}</Mono>).reduce<ReactNode[]>((all, item, i) => (i ? [...all, '、', item] : [item]), [])}
+              <span className="ml-1.5">{t('recurringNote')}</span>
+            </p>
+          )}
           <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
             {rankSignals.map(signal => {
               const rank = candidate.ranks?.[signal];

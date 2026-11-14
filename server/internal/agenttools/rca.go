@@ -36,7 +36,10 @@ const (
 	rcaProtectedCandidates = 3
 	rcaProtectedSupports   = 2
 	rcaProtectedAgainst    = 1
-	rcaNote                = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
+	// Three historical starts retain recurrence context when the 4 KiB metric brief needs compression.
+	rcaRecurringEarlierLimit = 3
+	rcaAlertRecurringNote    = "告警对象此前也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"
+	rcaNote                  = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
 )
 
 const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
@@ -103,20 +106,20 @@ func (t *toolset) getRCACandidates() agent.Tool {
 }
 
 type rcaMetricOutput struct {
-	Metric      string   `json:"metric"`
-	Status      string   `json:"status"`
-	Source      string   `json:"source,omitempty"`
-	Direction   string   `json:"direction,omitempty"`
-	OnsetStart  any      `json:"onset_start,omitempty"`
-	OnsetEnd    any      `json:"onset_end,omitempty"`
-	DetectedAt  any      `json:"detected_at,omitempty"`
-	RecoveredAt any      `json:"recovered_at,omitempty"`
-	Shape       string   `json:"shape,omitempty"`
-	Baseline    any      `json:"baseline,omitempty"`
-	Peak        any      `json:"peak,omitempty"`
-	Score       any      `json:"score,omitempty"`
-	Quality     []string `json:"quality,omitempty"`
-	recurring   bool
+	Metric           string   `json:"metric"`
+	Status           string   `json:"status"`
+	Source           string   `json:"source,omitempty"`
+	Direction        string   `json:"direction,omitempty"`
+	OnsetStart       any      `json:"onset_start,omitempty"`
+	OnsetEnd         any      `json:"onset_end,omitempty"`
+	DetectedAt       any      `json:"detected_at,omitempty"`
+	RecoveredAt      any      `json:"recovered_at,omitempty"`
+	Shape            string   `json:"shape,omitempty"`
+	Baseline         any      `json:"baseline,omitempty"`
+	Peak             any      `json:"peak,omitempty"`
+	Score            any      `json:"score,omitempty"`
+	Quality          []string `json:"quality,omitempty"`
+	RecurringEarlier []string `json:"recurring_earlier,omitempty"`
 }
 
 type rcaServiceOutput struct {
@@ -180,6 +183,7 @@ func (t *toolset) rcaTime(at time.Time) any {
 	return t.formatTime(at)
 }
 
+// Historical starts describe repeated symptoms; recurrence does not establish a root cause.
 func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
 	o := m.Onset.Value()
 	out := rcaMetricOutput{
@@ -187,7 +191,7 @@ func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
 		OnsetStart: t.rcaTime(o.Start), OnsetEnd: t.rcaTime(o.End), DetectedAt: t.rcaTime(o.DetectedAt),
 		RecoveredAt: t.rcaTime(o.RecoveredAt),
 		Shape:       o.Shape, Baseline: numberPtr(m.Onset.Baseline), Peak: numberPtr(m.Onset.Peak),
-		Score: numberPtr(m.Onset.Score), Quality: []string{}, recurring: o.Quality.Recurring,
+		Score: numberPtr(m.Onset.Score), Quality: []string{},
 	}
 	if o.Status != rca.StatusAnomalous {
 		out.Score = nil
@@ -198,8 +202,10 @@ func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
 	if o.Quality.Contaminated {
 		out.Quality = append(out.Quality, "基线含异常点")
 	}
-	if o.Quality.Recurring && o.Why == "" {
-		out.Quality = append(out.Quality, "基线里已有同样的模式")
+	if o.Quality.Recurring {
+		for _, at := range o.Earlier {
+			out.RecurringEarlier = append(out.RecurringEarlier, t.formatTime(at))
+		}
 	}
 	if o.Quality.MissingRatio > 0 {
 		out.Quality = append(out.Quality, fmt.Sprintf("缺点比例 %v", number(o.Quality.MissingRatio)))
@@ -224,7 +230,7 @@ func (t *toolset) rcaChange(c rca.Change) rcaChangeOutput {
 	return out
 }
 
-// Normal objects take one row; recurring baseline patterns keep their explanation so ordinary operation is not mistaken for a new incident.
+// Repeated failures remain visible because an unhealthy baseline cannot establish normal operation.
 func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetricOutput) {
 	status := rca.StatusNormal
 	out := []rcaMetricOutput{}
@@ -234,7 +240,7 @@ func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetric
 		} else if status != rca.StatusAnomalous && m.Onset.Status != rca.StatusNormal {
 			status = m.Onset.Status
 		}
-		if m.Onset.Status != rca.StatusNormal || m.Source == "callers" || m.Onset.Quality.Recurring {
+		if m.Onset.Status != rca.StatusNormal || m.Source == "callers" {
 			out = append(out, t.rcaMetric(m))
 		}
 	}
@@ -246,7 +252,7 @@ func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetric
 
 func rcaHasRecurring(metrics []rcaMetricOutput) bool {
 	for _, metric := range metrics {
-		if metric.recurring {
+		if len(metric.RecurringEarlier) > 0 {
 			return true
 		}
 	}
@@ -485,6 +491,7 @@ func rcaMissingMetrics(missing []string) bool {
 	return false
 }
 
+// Recurrence on the alert's own metrics is context for investigation, not a root-cause verdict.
 func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	a, fault, q, err := t.rcaRequest(raw)
 	if err != nil {
@@ -518,8 +525,12 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	if !hostResourcesKnown {
 		out.Missing = append(out.Missing, "主机资源指标整体缺失")
 	}
+	alertRecurring := false
 	for _, obj := range resp.Services {
 		status, metrics := t.rcaMetrics(obj.Metrics)
+		if obj.Name == a.Service && rcaHasRecurring(metrics) {
+			alertRecurring = true
+		}
 		if obj.Kind == rca.KindService && rcaMissingMetrics(obj.Missing) {
 			// Caller measurements cannot establish whether the callee's own spans are normal.
 			ownMetrics := map[string]bool{"error_rate": true, "p99": true, "rps": true}
@@ -547,7 +558,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if len(obj.Changes) > 0 {
 			status = rca.StatusAnomalous
 		}
-		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
+		if status == rca.StatusNormal {
 			out.Normal = append(out.Normal, obj.Name)
 		} else {
 			out.Services = append(out.Services, rcaServiceOutput{obj.Name, obj.Kind, status, metrics})
@@ -604,7 +615,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		_, metrics := t.rcaMetrics(edge.Metrics)
 		anomalous := []rcaMetricOutput{}
 		for _, m := range metrics {
-			if m.Status == rca.StatusAnomalous || m.recurring {
+			if m.Status == rca.StatusAnomalous {
 				anomalous = append(anomalous, m)
 			}
 		}
@@ -617,10 +628,13 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 			continue
 		}
 		status, metrics := t.rcaMetrics(obj.Metrics)
+		if obj.Name == a.Service && rcaHasRecurring(metrics) {
+			alertRecurring = true
+		}
 		if len(obj.Changes) > 0 {
 			status = rca.StatusAnomalous
 		}
-		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
+		if status == rca.StatusNormal {
 			out.Normal = append(out.Normal, obj.Name)
 		} else {
 			out.Resources = append(out.Resources, rcaResourceOutput{obj.Name, obj.Kind, status, metrics})
@@ -628,6 +642,9 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		for _, c := range obj.Changes {
 			out.Changes = append(out.Changes, rcaObjectChange{obj.Name, t.rcaChange(c)})
 		}
+	}
+	if alertRecurring {
+		out.Note += " " + rcaAlertRecurringNote
 	}
 	seenNormal := map[string]bool{}
 	for _, row := range out.Services {
@@ -652,11 +669,14 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 	return result(out, fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services)))
 }
 
-// Keep an anomalous representative and every missing own span metric on a service.
+// Keep recurring symptoms alongside an anomalous representative and missing own span metrics: repeated faults remain diagnostically relevant.
 func rcaMetricSummary(rows []rcaMetricOutput, service bool) []rcaMetricOutput {
 	keep := map[int]bool{}
 	anomalous, other, callers := -1, -1, -1
 	for i, row := range rows {
+		if len(row.RecurringEarlier) > 0 {
+			keep[i] = true
+		}
 		if row.Status == rca.StatusMissing && row.Source == "" && service &&
 			(row.Metric == "error_rate" || row.Metric == "p99" || row.Metric == "rps") {
 			keep[i] = true
@@ -665,7 +685,7 @@ func rcaMetricSummary(rows []rcaMetricOutput, service bool) []rcaMetricOutput {
 			anomalous = i
 		} else if row.Source == "callers" && callers < 0 {
 			callers = i
-		} else if (row.Status != rca.StatusNormal || row.recurring) && other < 0 {
+		} else if row.Status != rca.StatusNormal && other < 0 {
 			other = i
 		}
 	}
@@ -685,6 +705,7 @@ func rcaMetricSummary(rows []rcaMetricOutput, service bool) []rcaMetricOutput {
 	return out
 }
 
+// Recurrence context outlives secondary numeric and time detail because repeated faults must remain visible in a compact brief.
 func (out *rcaAnomaliesOutput) fit() error {
 	omitted := 0
 	baseIncomplete := append([]string(nil), out.Incomplete...)
@@ -717,8 +738,11 @@ func (out *rcaAnomaliesOutput) fit() error {
 		case 0:
 			visit(func(m *rcaMetricOutput) {
 				m.DetectedAt, m.Baseline, m.Peak, m.Score = nil, nil, nil, nil
-				if m.recurring {
-					m.Quality = []string{"基线里已有同样的模式"}
+				if len(m.RecurringEarlier) > 0 {
+					m.Quality = []string{"基线期内也出现过同样的异常，不是这次才开始的"}
+					if len(m.RecurringEarlier) > rcaRecurringEarlierLimit {
+						m.RecurringEarlier = m.RecurringEarlier[:rcaRecurringEarlierLimit]
+					}
 				} else if m.Status != rca.StatusInsufficient {
 					m.Quality = nil
 				}
@@ -969,6 +993,11 @@ type rcaCandidateOnset struct {
 	Metric string `json:"metric"`
 }
 
+type rcaRecurringOutput struct {
+	Earlier []string `json:"earlier"`
+	Note    string   `json:"note"`
+}
+
 type rcaCandidateOutput struct {
 	ID             string              `json:"id"`
 	Object         string              `json:"object"`
@@ -976,6 +1005,7 @@ type rcaCandidateOutput struct {
 	Change         rcaChangeOutput     `json:"change"`
 	FirstFailure   *rcaLocationOutput  `json:"first_failure,omitempty"`
 	Onset          *rcaCandidateOnset  `json:"onset,omitempty"`
+	Recurring      *rcaRecurringOutput `json:"recurring,omitempty"`
 	Ranks          map[string]any      `json:"ranks"`
 	NeutralSignals []string            `json:"neutral_signals,omitempty"`
 	Supports       []rcaEvidenceOutput `json:"supports"`
@@ -1249,6 +1279,34 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	return result(out, fmt.Sprintf("%d 个根因候选，%d 项盲区；排序是调查起点", len(out.Candidates), len(out.BlindSpots)))
 }
 
+// Prefer the earliest recurring symptom, then the most observed one; recurrence is historical context, not proof of cause.
+func (t *toolset) rcaRecurring(metrics []rca.MetricOnset) *rcaRecurringOutput {
+	var selected *rca.Onset
+	selectedSamples := 0
+	for i := range metrics {
+		onset := &metrics[i].Onset
+		if !onset.Quality.Recurring {
+			continue
+		}
+		samples := 0
+		for _, known := range onset.Known {
+			samples += int(known.End.Sub(known.Start) / onset.Step)
+		}
+		if selected == nil || onset.Start.Before(selected.Start) || onset.Start.Equal(selected.Start) && samples > selectedSamples {
+			selected, selectedSamples = onset, samples
+		}
+	}
+	if selected == nil {
+		return nil
+	}
+	earlier := make([]string, 0, len(selected.Earlier))
+	for _, at := range selected.Earlier {
+		earlier = append(earlier, t.formatTime(at))
+	}
+	return &rcaRecurringOutput{Earlier: earlier, Note: "此前在 " + strings.Join(earlier, "、") + " 也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"}
+}
+
+// Only a candidate's own observations describe its recurrence; an inbound edge's history cannot stand in for the object's history.
 func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) rcaCandidatesOutput {
 	out := rcaCandidatesOutput{
 		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
@@ -1257,6 +1315,12 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) r
 	}
 	if answer.Note != "" {
 		out.Note += " " + answer.Note
+	}
+	for _, obj := range in.Objects {
+		if obj.Name == in.Alert && t.rcaRecurring(obj.Onsets) != nil {
+			out.Note += " " + rcaAlertRecurringNote
+			break
+		}
 	}
 	seen := map[string]bool{}
 	for _, note := range append(append([]string{}, in.Unchecked...), answer.BlindSpots...) {
@@ -1270,6 +1334,20 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) r
 			ID: fmt.Sprintf("C%d", i+1), Object: c.Object, Kind: c.Kind, Change: t.rcaChange(c.Change),
 			Ranks:    map[string]any{"strength": nil, "trace": nil, "order": nil, "change": nil, "log": nil},
 			Supports: []rcaEvidenceOutput{}, Against: []string{},
+		}
+		for _, obj := range in.Objects {
+			if obj.Name == c.Object {
+				row.Recurring = t.rcaRecurring(obj.Onsets)
+				break
+			}
+		}
+		if c.Kind == rca.KindEdge {
+			for _, edge := range in.Edges {
+				if rca.EdgeName(edge.Client, edge.Server) == c.Object {
+					row.Recurring = t.rcaRecurring(edge.Onsets)
+					break
+				}
+			}
 		}
 		if c.FirstFailure != nil {
 			row.FirstFailure = &rcaLocationOutput{c.FirstFailure.Service, c.FirstFailure.Operation, c.FirstFailure.Peer}
@@ -1447,6 +1525,7 @@ func rcaCompactBlindSpots(notes []string) []string {
 	return append(out, other...)
 }
 
+// Retain recurrence metadata while trimming secondary evidence: repeated incidents must not look like newly observed symptoms.
 func (out *rcaCandidatesOutput) fit() error {
 	baseNote := out.Note
 	var reduced []string
