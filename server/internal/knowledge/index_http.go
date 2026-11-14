@@ -40,11 +40,19 @@ func (c indexCounts) coverage() float64 {
 // always too slow for would otherwise hold the space back for good.
 func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
 
-// canSwitch also bounds what is left out: given up and slow together at most 0.5%.
-func (c indexCounts) canSwitch() bool {
+func (c indexCounts) switchBlock() string {
+	if c.Pending > 0 || c.Retrying > 0 {
+		return "pending"
+	}
 	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
-	return c.Pending == 0 && c.Retrying == 0 && (total == 0 || float64(c.GaveUp+c.Slow)/float64(total) <= 0.005)
+	// A single slow or abandoned input must not block a small library forever.
+	if c.GaveUp+c.Slow > max(total/200, 1) {
+		return "left_out"
+	}
+	return ""
 }
+
+func (c indexCounts) canSwitch() bool { return c.switchBlock() == "" }
 
 type indexSpace struct {
 	embeddingSpace
@@ -55,6 +63,7 @@ type indexSpace struct {
 	Coverage      float64     `json:"coverage"`
 	Tokens24h     *int64      `json:"tokens_24h"`
 	CanSwitch     bool        `json:"can_switch"`
+	SwitchBlock   string      `json:"switch_block,omitempty"`
 }
 
 type indexSource struct {
@@ -198,8 +207,10 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			return status, err
 		}
 		item := indexSpace{embeddingSpace: sp,
-			Fillable: fillable, Counts: counts, Coverage: counts.coverage(),
-			CanSwitch: fillable && sp.State == "building" && sp.IndexedAt != nil && counts.canSwitch()}
+			Fillable: fillable, Counts: counts, Coverage: counts.coverage()}
+		if fillable && sp.State == "building" && sp.IndexedAt != nil {
+			item.SwitchBlock, item.CanSwitch = counts.switchBlock(), counts.canSwitch()
+		}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)
 			item.RollbackUntil = &until
@@ -221,7 +232,10 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	// Aggregate failures before joining chunks so repeated inputs do not inflate each error's count.
 	rows, err := m.store.pool.Query(ctx, `
 		WITH failures AS (
-		 SELECT f.* FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
+		 SELECT f.embed_key, f.too_long, f.next_attempt_at, f.attempts,
+		        CASE WHEN f.too_long THEN format('片段超过服务的输入上限 %s token，没有截断', s.max_input_tokens)
+		          ELSE f.last_error END AS last_error
+		   FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
 		  WHERE s.state IN ('active', 'building')
 		), grouped AS (
 		 SELECT f.last_error, count(*) AS count,
@@ -376,7 +390,11 @@ func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.U
 		var embedError *llm.EmbedError
 		switch {
 		case errors.As(err, &problem):
-			httpapi.WriteErrorCode(w, http.StatusConflict, problem.code, problem.message)
+			if problem.params != nil {
+				httpapi.WriteErrorParams(w, http.StatusConflict, problem.code, problem.message, problem.params)
+			} else {
+				httpapi.WriteErrorCode(w, http.StatusConflict, problem.code, problem.message)
+			}
 		case errors.Is(err, llm.ErrNoModel):
 			httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.index_not_configured", "请先配置并启用向量模型")
 		case errors.Is(err, llm.ErrHostNotConfirmed):

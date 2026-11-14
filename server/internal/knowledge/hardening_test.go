@@ -32,11 +32,26 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 	e.models.cfg.BatchEmbedder = llm.NewOpenAIEmbedder(batch.BaseURL(), "fake-embed", "", 0)
 	e.models.cfg.BatchHost = strings.TrimPrefix(batch.Server.URL, "http://")
 	e.models.mu.Unlock()
-	e.upload("operator", sampleDocs[:2], nil)
+	e.upload("operator", sampleDocs[:1], nil)
 	e.indexAll()
 	sp := e.space("active")
-	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`) == 0 || e.unembedded() != 0 {
+	before := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`)
+	if before == 0 || e.unembedded() != 0 {
 		t.Fatal("the batch address was not used")
+	}
+	// It passes its check again (recorded in the database), then writes more.
+	e.module.batchFingerprintMu.Lock()
+	e.module.batchCheckedUntil = nil
+	e.module.batchFingerprintMu.Unlock()
+	time.Sleep(10 * time.Millisecond)
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND batch_checked_at > (SELECT max(created_at) FROM knowledge_embeddings)`, sp.ID) != 1 {
+		t.Fatal("the passed check was not recorded")
+	}
+	e.upload("operator", sampleDocs[1:2], nil)
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`) <= before {
+		t.Fatal("the batch address wrote nothing after its check")
 	}
 
 	// It goes down after passing its check, the health probe included.
@@ -61,8 +76,9 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.indexAll()
-	if n := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`); n != 0 || e.unembedded() != 0 {
-		t.Fatalf("%d vectors of the batch address kept, %d chunks left", n, e.unembedded())
+	// What it wrote before its last passed check stays; what it wrote after is redone on the primary.
+	if n := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`); n != before || e.unembedded() != 0 {
+		t.Fatalf("%d vectors of the batch address kept (want the %d written before its last check), %d chunks left", n, before, e.unembedded())
 	}
 	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND last_error LIKE '%不一致%'`, sp.ID) != 1 {
 		t.Fatal("the inconsistency was not shown")
@@ -149,7 +165,10 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 	if e.space("active").ActivatedAt == nil {
 		t.Fatal("a slow chunk kept the space from becoming available")
 	}
-	if !(indexCounts{Indexed: 999, Slow: 1}).canSwitch() || (indexCounts{Indexed: 99, Slow: 1}).canSwitch() {
+	// The tolerance is 0.5%, and at least one chunk: one chunk the service is always too slow for
+	// does not keep a small library from switching.
+	if !(indexCounts{Indexed: 999, Slow: 1}).canSwitch() || !(indexCounts{Indexed: 49, Slow: 1}).canSwitch() ||
+		(indexCounts{Indexed: 48, Slow: 1, GaveUp: 1}).switchBlock() != "left_out" || (indexCounts{Indexed: 9, Pending: 1}).switchBlock() != "pending" {
 		t.Fatal("slow chunks are not counted within the switch tolerance")
 	}
 	e.fake.Fail = nil

@@ -59,6 +59,7 @@ function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
 function checkSummary(t: TFunction<'knowledge'>, check: IndexCheck | null | undefined): string {
   if (!check) return t('index.done.check');
   const parts = [t('index.check.collected', { n: check.collected }), t('index.check.badDimensions', { n: check.bad_dimensions }), t(check.index_rebuilt ? 'index.check.rebuilt' : check.index_queued ? 'index.check.queued' : 'index.check.notRebuilt'), t('index.check.keyMismatches', { n: check.key_mismatches })];
+  if (check.incomplete) parts.push(t('index.check.incomplete'));
   return parts.join(t('index.check.separator'));
 }
 
@@ -107,7 +108,7 @@ export function VectorIndexPanel() {
     run.mutate({ action, space_id: space?.id }, {
       onSuccess: data => {
         setConfirming(null);
-        if (action === 'check') toast({ title: checkSummary(t, data.last_check), tone: data.last_check && (data.last_check.key_mismatches > 0 || data.last_check.bad_dimensions > 0) ? 'warn' : 'ok' });
+        if (action === 'check') toast({ title: checkSummary(t, data.last_check), tone: data.last_check && (data.last_check.key_mismatches > 0 || data.last_check.bad_dimensions > 0 || data.last_check.incomplete) ? 'warn' : 'ok' });
         else if (action === 'retry' || action === 'recheck') toast({ title: t(`index.done.${action}`), tone: 'ok' });
       },
       onError: error => {
@@ -286,6 +287,13 @@ function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; labe
         {counts.slow > 0 && <span className="text-warn">{t('index.counts.slow')} {formatNumber(counts.slow)}</span>}
         {counts.gave_up > 0 && <span className="text-bad-text">{t('index.counts.gave_up')} {formatNumber(counts.gave_up)}</span>}
       </p>
+      {space.switch_block && (
+        <p className="text-xs text-warn">
+          {space.switch_block === 'left_out'
+            ? t('index.switchBlock.left_out', { n: counts.gave_up + counts.slow, allowed: Math.max(Math.floor((counts.indexed + counts.pending + counts.retrying + counts.slow + counts.gave_up) / 200), 1) })
+            : t('index.switchBlock.pending')}
+        </p>
+      )}
       {space.last_error && (
         <p className="break-all font-mono text-[11px] leading-4 text-bad-text">
           {space.last_error}

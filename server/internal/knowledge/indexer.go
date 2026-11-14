@@ -543,7 +543,9 @@ func indexServiceFailure(failure *llm.EmbedError) *llm.EmbedError {
 }
 
 func (m *Module) recordSpaceError(ctx context.Context, spaceID int64, message string) error {
-	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, spaceID, message)
+	// Cleanup must remain resumable while primary-address indexing reports other errors.
+	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now()
+		WHERE id = $1 AND last_error <> $3`, spaceID, message, batchCleanupPendingMessage)
 	return err
 }
 
@@ -569,9 +571,14 @@ func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []emb
 	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND embed_key = ANY($2::bytea[])`, spaceID, keys); err != nil {
 		return err
 	}
+	// A batch written means the service answers: its earlier trouble ("embedding ...", the text of an
+	// llm.EmbedError) is no longer the space's state. Notices in other words (an inconsistent batch
+	// address, a pending cleanup) stay; chunks still failing keep their own records.
 	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET requests = requests + 1, embedded_tokens = embedded_tokens + $2,
 		checked_at = CASE WHEN unreachable_since IS NOT NULL THEN NULL ELSE checked_at END,
-		paused_until = CASE WHEN unreachable_since IS NOT NULL THEN NULL ELSE paused_until END, unreachable_since = NULL
+		last_error_at = CASE WHEN last_error LIKE 'embedding %' THEN NULL ELSE last_error_at END,
+		last_error = CASE WHEN last_error LIKE 'embedding %' THEN '' ELSE last_error END,
+		paused_until = NULL, unreachable_since = NULL
 		WHERE id = $1`, spaceID, tokens); err != nil {
 		return err
 	}
@@ -604,7 +611,8 @@ func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs 
 	if err := results.Close(); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, spaceID, message); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now()
+		WHERE id = $1 AND last_error <> $3`, spaceID, message, batchCleanupPendingMessage); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -617,17 +625,19 @@ func (m *Module) recordTooLongInputs(ctx context.Context, sp embeddingSpace, inp
 	}
 	defer tx.Rollback(ctx)
 	batch := &pgx.Batch{}
-	const message = "片段超过模型的输入上限"
+	message := fmt.Sprintf("片段超过服务的输入上限 %d token，没有截断", sp.MaxInputTokens)
 	for _, input := range inputs {
+		inputError := fmt.Sprintf("这一段约 %d token，超过服务的输入上限 %d token，没有截断，等服务的上限调大后会自动重试", tokenUpperBound(input.text), sp.MaxInputTokens)
 		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, last_error, next_attempt_at, gave_up, too_long)
 			VALUES ($1, $2, 1, $3, now(), true, true)
 			ON CONFLICT (space_id, embed_key) DO UPDATE SET last_error = EXCLUDED.last_error,
-			  next_attempt_at = now(), gave_up = true, too_long = true, slow = false`, sp.ID, input.key, message)
+			  next_attempt_at = now(), gave_up = true, too_long = true, slow = false`, sp.ID, input.key, inputError)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, sp.ID, message); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now()
+		WHERE id = $1 AND last_error <> $3`, sp.ID, message, batchCleanupPendingMessage); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -643,10 +653,12 @@ func (m *Module) recordSpaceFailure(ctx context.Context, spaceID int64, failure 
 			pause = time.Minute
 		}
 	}
-	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now(),
+	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces
+		SET last_error = CASE WHEN last_error = $7 THEN last_error ELSE $2 END,
+		last_error_at = CASE WHEN last_error = $7 THEN last_error_at ELSE now() END,
 		paused_until = CASE WHEN $3::double precision > 0 THEN now() + make_interval(secs => $3) ELSE paused_until END,
 		unreachable_since = CASE WHEN $4 THEN COALESCE(unreachable_since, now()) WHEN $5 THEN NULL ELSE unreachable_since END,
 		checked_at = CASE WHEN $6 THEN NULL ELSE checked_at END WHERE id = $1`,
-		spaceID, failure.Error(), pause.Seconds(), failure.Kind == llm.EmbedUnreachable, failure.Kind == llm.EmbedRateLimited, dimensionMismatch)
+		spaceID, failure.Error(), pause.Seconds(), failure.Kind == llm.EmbedUnreachable, failure.Kind == llm.EmbedRateLimited, dimensionMismatch, batchCleanupPendingMessage)
 	return err
 }

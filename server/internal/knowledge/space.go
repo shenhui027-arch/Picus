@@ -21,6 +21,8 @@ const (
 	fingerprintEvery = 6 * time.Hour
 )
 
+const batchCleanupPendingMessage = "批量地址返回的向量与主地址不一致，已停用批量地址；还有向量待清除，稍后自动继续"
+
 type embeddingSpace struct {
 	ID                    int64           `json:"id"`
 	ModelID               *int64          `json:"-"`
@@ -412,8 +414,10 @@ func (m *Module) checkFingerprint(ctx context.Context, sp embeddingSpace, cfg ll
 	if !matched {
 		_, err = m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces
 			SET checked_at = now(), fingerprint_mismatch_at = COALESCE(fingerprint_mismatch_at, now()),
-			    fingerprint_min_cosine = $2, last_error = 'fingerprint_mismatch', last_error_at = now(),
-			    unreachable_since = NULL, paused_until = NULL WHERE id = $1`, sp.ID, minimum)
+			    fingerprint_min_cosine = $2,
+			    last_error = CASE WHEN last_error = $3 THEN last_error ELSE 'fingerprint_mismatch' END,
+			    last_error_at = CASE WHEN last_error = $3 THEN last_error_at ELSE now() END,
+			    unreachable_since = NULL, paused_until = NULL WHERE id = $1`, sp.ID, minimum, batchCleanupPendingMessage)
 	} else {
 		_, err = m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET checked_at = now(),
 			fingerprint_mismatch_at = NULL, fingerprint_min_cosine = NULL,
@@ -444,7 +448,8 @@ func fingerprintMinCosine(sp embeddingSpace, fingerprint []float32, dimensions i
 }
 
 func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, cfg llm.EmbeddingConfig, force bool) error {
-	if cfg.BatchEmbedder == nil {
+	cleanupPending := sp.LastError == batchCleanupPendingMessage
+	if cfg.BatchEmbedder == nil && !cleanupPending {
 		return nil
 	}
 	m.batchFingerprintMu.Lock()
@@ -456,20 +461,24 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		return nil
 	}
 	key := fmt.Sprintf("%d:%s", sp.ID, cfg.BatchHost)
-	if !force && unavailableUntil == 0 && now.Before(m.batchCheckedUntil[key]) {
+	if !force && !cleanupPending && unavailableUntil == 0 && now.Before(m.batchCheckedUntil[key]) {
 		return nil
 	}
-	batch := cfg
-	batch.Embedder = cfg.BatchEmbedder
-	fingerprint, dimensions, err := probeFingerprint(ctx, batch)
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err != nil {
-		m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
-		return m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址")
+	minimum := -1.0
+	// A recovered batch address does not repair the vectors it already wrote.
+	if !cleanupPending {
+		batch := cfg
+		batch.Embedder = cfg.BatchEmbedder
+		fingerprint, dimensions, err := probeFingerprint(ctx, batch)
+		if err != nil {
+			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			return m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址")
+		}
+		minimum = fingerprintMinCosine(sp, fingerprint, dimensions)
 	}
-	minimum := fingerprintMinCosine(sp, fingerprint, dimensions)
-	if minimum < llm.SameModelMinCosine {
+	if cleanupPending || minimum < llm.SameModelMinCosine {
 		m.batchUnavailableUntil.Store(m.now().Add(fingerprintEvery).UnixNano())
 		cleaned := false
 		defer func() {
@@ -479,35 +488,52 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
 			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer retryCancel()
-			if err := m.recordSpaceError(retryCtx, sp.ID, "批量地址返回的向量与主地址不一致，已停用批量地址；相关向量清理未完成，稍后自动重试"); err != nil {
+			if err := m.recordSpaceError(retryCtx, sp.ID, batchCleanupPendingMessage); err != nil {
 				m.log.Error("record inconsistent batch cleanup failure", "space", sp.ID, "error", err)
 			}
 		}()
-		tx, err := m.store.pool.Begin(recordCtx)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		defer cancel()
+		conn, err := m.store.pool.Acquire(cleanupCtx)
 		if err != nil {
 			return err
 		}
-		defer tx.Rollback(recordCtx)
+		defer conn.Release()
+		// Persist the requested notice before committing progress so a restart can resume cleanup.
+		if _, err := conn.Exec(cleanupCtx, `UPDATE knowledge_embedding_spaces
+			SET last_error = $2, last_error_at = now() WHERE id = $1`, sp.ID, batchCleanupPendingMessage); err != nil {
+			return err
+		}
 		// What the batch address wrote since its last passed check is redone on the primary. That
 		// time is kept in the database, so a restart does not lose it; with none recorded, all of it.
-		tag, err := tx.Exec(recordCtx, `DELETE FROM knowledge_embeddings
-			WHERE space_id = $1 AND via_batch AND created_at > COALESCE(
-			  (SELECT batch_checked_at FROM knowledge_embedding_spaces WHERE id = $1), '-infinity')`, sp.ID)
+		collected, err := collectIndexBatches(cleanupCtx, conn, `DELETE FROM knowledge_embeddings
+			WHERE space_id = $1 AND embed_key IN (
+			 SELECT embed_key FROM knowledge_embeddings WHERE space_id = $1 AND via_batch
+			  AND created_at > COALESCE((SELECT batch_checked_at FROM knowledge_embedding_spaces WHERE id = $1), '-infinity')
+			 LIMIT 5000)`, sp.ID)
+		m.searchStatus.Store(nil)
 		if err != nil {
 			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
 		}
-		message := fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址并清除上次检查通过后写入的 %d 条向量，将按主地址重算，请检查批量地址上的模型和量化（Q4 及以下与 F16 不算同一个）", minimum, tag.RowsAffected())
-		if _, err := tx.Exec(recordCtx, `UPDATE knowledge_embedding_spaces
+		if err := cleanupCtx.Err(); err != nil {
+			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
+		}
+		detail := ""
+		if !cleanupPending {
+			detail = fmt.Sprintf("（最低余弦 %.6f）", minimum)
+		}
+		message := fmt.Sprintf("批量地址返回的向量与主地址不一致%s，已停用批量地址并清除了 %d 条向量，将按主地址重算，请检查批量地址上的模型和量化（Q4 及以下与 F16 不算同一个）", detail, collected)
+		recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer recordCancel()
+		if _, err := conn.Exec(recordCtx, `UPDATE knowledge_embedding_spaces
 			SET last_error = $2, last_error_at = now() WHERE id = $1`, sp.ID, message); err != nil {
 			return err
 		}
-		if err := tx.Commit(recordCtx); err != nil {
-			return err
-		}
 		cleaned = true
-		m.searchStatus.Store(nil)
 		return nil
 	}
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	if _, err := m.store.pool.Exec(recordCtx, `UPDATE knowledge_embedding_spaces SET batch_checked_at = now() WHERE id = $1`, sp.ID); err != nil {
 		return err
 	}
@@ -578,8 +604,10 @@ func (m *Module) acceptFingerprint(ctx context.Context, actor string, id int64) 
 	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET fingerprint = $2,
 		provider_host = $3, model_id = $4, max_input_tokens = $5, input_limit_source = $6, checked_at = now(),
 		fingerprint_mismatch_at = NULL, fingerprint_min_cosine = NULL,
-		last_error = '', last_error_at = NULL, paused_until = NULL, unreachable_since = NULL WHERE id = $1`,
-		id, fingerprint, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, cfg.InputLimitSource); err != nil {
+		last_error = CASE WHEN last_error = $7 THEN last_error ELSE '' END,
+		last_error_at = CASE WHEN last_error = $7 THEN last_error_at ELSE NULL END,
+		paused_until = NULL, unreachable_since = NULL WHERE id = $1`,
+		id, fingerprint, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, cfg.InputLimitSource, batchCleanupPendingMessage); err != nil {
 		return err
 	}
 	if sp.MaxInputTokens != cfg.MaxInputTokens {
@@ -631,8 +659,15 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if err != nil {
 		return err
 	}
-	if !counts.canSwitch() {
-		return userErrorCode("knowledge.index_not_ready", "请先完成待算和重试，并将已放弃的比例降到千分之五以内")
+	if reason := counts.switchBlock(); reason != "" {
+		leftOut := counts.GaveUp + counts.Slow
+		allowed := max((counts.Indexed+counts.Pending+counts.Retrying+leftOut)/200, 1)
+		message := "还有片段在等待计算或重试，算完才能切换"
+		if reason == "left_out" {
+			message = fmt.Sprintf("有 %d 个片段已放弃或服务过慢（上限 %d 个），请先在「重试失败项」里重试，或检查嵌入服务", leftOut, allowed)
+		}
+		return &userError{code: "knowledge.index_not_ready", message: message,
+			params: map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}}
 	}
 	current, err := m.models.Embedding(ctx)
 	if err != nil {

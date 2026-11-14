@@ -206,7 +206,7 @@
     "embedding": "向量",
     "rerank": "重排",
     "embeddingTip": "知識庫檢索用它把文字轉成向量，按語義找相近內容",
-    "rerankTip": "對檢索出的候選片段重新排序，讓最相關的排在前面",
+    "rerankTip": "對檢索出的候選片段重新排序，讓最相關的排在前面。預設關閉：在我們的評測裡整體變差，暫不建議開啟",
     "none": "未配置",
     "embeddingMissing": "先新增向量模型",
     "rerankMissing": "先新增重排模型",
