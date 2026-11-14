@@ -29,7 +29,7 @@
     "active": "Active",
     "disabled": "Disabled",
     "initialPassword": "Initial password",
-    "initialPasswordTip": "Still on the initial password; asked to change it at next sign-in",
+    "initialPasswordTip": "Still on the initial password; prompted to change it at next sign-in",
     "sessions": "Active sessions: {{count}}"
   },
   "menu": {
