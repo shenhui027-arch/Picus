@@ -364,3 +364,16 @@ func TestParseWorkDoesNotGrowWithTheLineBeforeEachToken(t *testing.T) {
 		t.Fatalf("exit code: %q", got)
 	}
 }
+
+// Finding where a statement starts and ends used to rescan the rest of the line for every verb and
+// every separator. At this length that is hours of work; done in one pass it is milliseconds.
+func TestSQLBoundsStayLinearOnLongLines(t *testing.T) {
+	verbs := strings.Repeat("select ", 200000)
+	if got := Parse(verbs); len(got) != MaxTokens || got[0].Wild {
+		t.Fatalf("verbs without FROM: %d tokens, first %+v", len(got), got[0])
+	}
+	separators := "slow query: SELECT a FROM t" + strings.Repeat(": x", 200000) + " WHERE y = 1: done"
+	if got, want := Display(Parse(separators)), "slow query: SELECT <*>: done"; got != want {
+		t.Fatalf("separators: got %q, want %q", got, want)
+	}
+}

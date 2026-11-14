@@ -180,7 +180,9 @@
       "topology_node_create": "添加了拓扑节点",
       "topology_node_delete": "删除了拓扑节点",
       "topology_edge_create": "添加了拓扑连线",
-      "topology_edge_delete": "删除了拓扑连线"
+      "topology_edge_delete": "删除了拓扑连线",
+      "postmortem_create": "创建了事件复盘",
+      "postmortem_confirm": "确认了事件复盘"
     },
     "terminal": {
       "window": "开了远程终端",
