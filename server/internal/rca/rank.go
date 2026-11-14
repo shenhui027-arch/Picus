@@ -3,10 +3,11 @@ package rca
 import (
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"picus/internal/logpattern"
 )
@@ -59,6 +60,7 @@ type ObjectSignals struct {
 	// From the trace summary: failed traces ending at this object, slow traces whose time goes here.
 	Errors []ErrorStat
 	Slows  []SlowStat
+	Sides  []ErrorStat // handled branch failures; retry evidence and caveats, never root-cause support
 	// From the log overview: warn-and-above templates of this object that are new or surged.
 	Templates []LogSignal
 	Missing   []string // what could not be read for this object: "metrics", "traces", "logs"
@@ -77,13 +79,15 @@ type LogSignal struct {
 
 // Input is one ranking problem.
 type Input struct {
-	Alert        string // the object the alert names; where the search starts, not a suspect by itself
-	AlertAt      time.Time
-	Fault        Window
-	Objects      []ObjectSignals
-	Edges        []CallEdge
-	TraceObjects []string // objects and edges traversed by the sampled fault-window failed/slow traces
-	TraceSamples int      // complete failed/slow traces supporting absence from TraceObjects
+	Alert             string // the object the alert names; where the search starts, not a suspect by itself
+	AlertAt           time.Time
+	Fault             Window
+	Objects           []ObjectSignals
+	Edges             []CallEdge
+	TraceObjects      []string // objects and edges traversed by the sampled fault-window failed/slow traces
+	TraceSamples      int      // complete failed/slow traces supporting absence from TraceObjects
+	ErrorTraceSamples int      // sampled failed traces; only this symptom's samples enable its primary-evidence layer
+	SlowTraceSamples  int      // sampled slow traces; only this symptom's samples enable its primary-evidence layer
 	// What was not looked at for the whole problem: no trace store, no change data, budget ran out.
 	Unchecked []string
 }
@@ -150,11 +154,17 @@ const MaxCandidates = 5
 // Small trace samples need a visible share gap before a background error counts as new support.
 const rankTraceMinContrast = 0.2
 
-// Ten complete fault traces make absence useful without treating a handful of samples as coverage.
+// Ten samples avoid promoting a handful of examples; absence additionally requires complete fault traces.
 const rankTraceMinSamples = 10
 
 // About one KiB per grouped gap leaves room for evidence while naming the nearest dependencies first.
 const rankBlindSpotRunes = 384
+
+// Allow one sustained-detection interval for rate smoothing when correlating logs and onsets.
+const rankLogOnsetTolerance = onsetSustain
+
+// One detection interval tolerates rate-window smoothing without reversing which flow rose first.
+const rankTrafficLeadTolerance = onsetSustain
 
 // Rank orders the objects of in (§4.4).
 //
@@ -167,10 +177,16 @@ const rankBlindSpotRunes = 384
 // (overlapping intervals tie), the change of state and the novelty of the logs. A signal that is
 // unknown for a candidate takes the middle rank rather than dropping out of its mean.
 //
-// Everything set aside is listed with its rule; everything unknown is listed as a blind spot.
+// Causal state changes precede other candidates; within each layer, matching primary trace
+// evidence comes first when enough samples exist, because investigation starts where requests
+// fail or spend their time. Everything set aside is listed with its rule; everything unknown
+// is listed as a blind spot.
 func Rank(in Input) Result {
 	result := Result{Verdict: VerdictNoAnomaly, Candidates: []Candidate{}}
 	objects := rankObjects(in)
+	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault)
+	traceKind := rankTraceKind(in)
+	alertSymptom := rankAlertSymptomTime(in)
 	downstream := rankClosure(in.Alert, in.Edges, false)
 	upstream := rankClosure(in.Alert, in.Edges, true)
 	if in.Alert == "" {
@@ -202,18 +218,15 @@ func Rank(in Input) Result {
 	visible := map[string]bool{}
 	for _, name := range names {
 		object := objects[name]
-		trafficReason := rankTrafficReason(object, objects, in.Edges, in.Fault)
-		if trafficReason != "" {
-			object.Changes = append([]Change(nil), object.Changes...)
-			changes := object.Changes[:0]
-			for _, change := range object.Changes {
-				if change.Kind != ChangeTraffic {
-					changes = append(changes, change)
-				}
+		var changes []Change
+		for _, change := range object.Changes {
+			if change.Kind != ChangeTraffic {
+				changes = append(changes, change)
 			}
-			object.Changes = changes
 		}
-		item := rankSignals(object, in.Fault)
+		object.Changes = append(changes, traffic[name]...)
+		trafficReason := trafficReasons[name]
+		item := rankSignals(object, in.Fault, traceKind, alertSymptom)
 		if trafficReason != "" {
 			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: trafficReason})
 		}
@@ -231,7 +244,7 @@ func Rank(in Input) Result {
 		}
 		if !item.visible {
 			if rankBackground(object) {
-				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "该位置的错误在故障前基线调用链中也同样常见，未见新的指标、状态或日志变化"})
+				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样的指标模式或同样常见的终止错误，未见新的指标、状态或日志变化"})
 			}
 			continue
 		}
@@ -240,6 +253,10 @@ func Rank(in Input) Result {
 			continue
 		}
 		if !item.measured && !rankMissing(object, "metrics") {
+			continue
+		}
+		if trafficReason != "" && rankTrafficCarrier(item, in.Fault) {
+			result.Affected = append(result.Affected, name)
 			continue
 		}
 		if rankMissing(object, "metrics") {
@@ -254,12 +271,19 @@ func Rank(in Input) Result {
 		items = append(items, item)
 	}
 	result.BlindSpots = rankUnique(append(result.BlindSpots, rankBlindSpots(scoped, in.Alert, in.Edges)...))
+	sort.Strings(result.Affected)
 	if len(weak) > 0 {
 		result.Note = "以下对象仅有调用链或日志信号，未见指标异常或有效状态变化，未作为候选：" + rankBriefNames(weak)
 	}
 	if note := rankAlertGate(in); note != "" {
-		result.Note = note
-		return result
+		if !rankAlertCausal(items, alertSymptom, in.Fault) {
+			result.Note = note
+			return result
+		}
+		result.Note = "告警对象自身未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
+		for _, item := range items {
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "告警对象自身未见持续异常或通过基线检验的间歇异常，当前归因依赖范围内的因果类状态变化，需复核告警指标及症状起点"})
+		}
 	}
 	if len(items) == 0 {
 		if result.Note == "" {
@@ -267,9 +291,9 @@ func Rank(in Input) Result {
 		}
 		return result
 	}
-	rankErrorStrength(items, in.Alert)
 	rankTraceCoverage(items, objects, in)
-	rankCausalLayers(items, in.Edges, in.Fault)
+	rankTraceLayers(items, objects, in, traceKind)
+	rankCausalLayers(items, in.Edges, in.Fault, alertSymptom)
 	var kept []*rankItem
 	for _, item := range items {
 		if cause, certain := rankSymptom(item, items, in.Edges, in.Fault); cause != "" {
@@ -285,11 +309,14 @@ func Rank(in Input) Result {
 	rankSignalsTogether(kept)
 	sort.SliceStable(kept, func(i, j int) bool {
 		a, b := kept[i], kept[j]
-		if a.symptom != b.symptom {
-			return !a.symptom
-		}
 		if a.causal != b.causal {
 			return a.causal
+		}
+		if a.traceLayer != b.traceLayer {
+			return a.traceLayer
+		}
+		if a.symptom != b.symptom {
+			return !a.symptom
 		}
 		if a.mean != b.mean {
 			return a.mean < b.mean
@@ -311,6 +338,10 @@ func Rank(in Input) Result {
 		selected[item.candidate.Object] = true
 	}
 	affected := map[string]bool{}
+	for _, name := range result.Affected {
+		affected[name] = true
+	}
+	result.Affected = nil
 	for _, candidate := range result.Candidates {
 		roots := []string{candidate.Object}
 		if candidate.Kind == KindEdge {
@@ -367,9 +398,13 @@ type rankItem struct {
 	measured       bool
 	symptom        bool
 	causal         bool
+	alertCausal    bool
 	changes        []Change
 	independentLog bool
 	traceAbsent    bool
+	traceSupported bool
+	tracePrimary   bool
+	traceLayer     bool
 	mean           float64
 	firstActivity  time.Time
 	timeKnown      bool
@@ -422,19 +457,26 @@ func rankObjects(in Input) map[string]ObjectSignals {
 					object.Slows = append(object.Slows, stat)
 				}
 			}
+			object.Sides = append([]ErrorStat(nil), object.Sides...)
+			for _, stat := range callee.Sides {
+				if stat.Service == edge.Client && stat.Peer == edge.Server {
+					object.Sides = append(object.Sides, stat)
+				}
+			}
 			objects[name] = object
 			continue
 		}
 		callee := objects[edge.Server]
 		callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
 		for _, metric := range object.Onsets {
-			if metric.Onset.Status == StatusAnomalous {
+			if metric.Onset.Status == StatusAnomalous || metric.Onset.Quality.Recurring {
 				metric.Metric = name + " 的 " + metric.Metric
 				callee.Onsets = append(callee.Onsets, metric)
 			}
 		}
 		callee.Errors = append(append([]ErrorStat(nil), callee.Errors...), object.Errors...)
 		callee.Slows = append(append([]SlowStat(nil), callee.Slows...), object.Slows...)
+		callee.Sides = append(append([]ErrorStat(nil), callee.Sides...), object.Sides...)
 		callee.Changes = append(append([]Change(nil), callee.Changes...), object.Changes...)
 		callee.Templates = append(append([]LogSignal(nil), callee.Templates...), object.Templates...)
 		objects[edge.Server] = callee
@@ -499,7 +541,10 @@ func rankClosure(root string, edges []CallEdge, reverse bool) map[string]bool {
 	return seen
 }
 
-func rankSignals(object ObjectSignals, fault Window) *rankItem {
+// rankSignals compares sustained deterioration in one robust unit; transient or improving data cannot explain an ongoing fault.
+// A state change timed to the alert remains evidence even when an object's older symptom uses a different lookback anchor.
+// A causal change that can explain the alert remains evidence even when another local symptom uses a different timing anchor.
+func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alertSymptom Window) *rankItem {
 	item := &rankItem{object: object, candidate: Candidate{Object: object.Name, Kind: object.Kind, Change: Change{Kind: ChangeUnknown}}, timeKnown: true}
 	candidate := &item.candidate
 	for _, metric := range object.Onsets {
@@ -507,39 +552,48 @@ func rankSignals(object ObjectSignals, fault Window) *rankItem {
 		if onset.Status == StatusNormal && metric.Kind != MetricSaturation {
 			item.known[0] = true
 		}
+		if onset.Quality.Recurring {
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + "：基线里已有同样的模式，不作为本次事件的新异常", Query: metric.Query})
+		}
 		if onset.Status != StatusAnomalous {
 			continue
 		}
 		item.visible, item.measured = true, true
 		item.observe(onset.Start)
-		if metric.Kind != MetricSaturation && metric.Kind != MetricErrorRate {
+		eligible := metric.Kind != MetricSaturation && onset.Direction == "up" && rankOngoing(onset, fault)
+		strength := 0.0
+		if eligible && onsetFinite(onset.Score) {
 			item.known[0] = true
-			if onset.Score > 0 && !math.IsNaN(onset.Score) && !math.IsInf(onset.Score, 0) {
-				item.values[0] = max(item.values[0], onset.Score)
-			}
+			strength = math.Log(max(onset.Score/onsetThreshold, 1))
+			item.values[0] = max(item.values[0], strength)
 		}
 		if candidate.Onset == nil || onset.Start.Before(candidate.Onset.Start) {
 			copy := onset
 			candidate.Onset = &copy
 		}
-		oldRecovered := onset.Shape == ShapeRecovered && !onset.RecoveredAt.IsZero() && onset.RecoveredAt.Before(fault.Start)
+		oldRecovered := !onset.RecoveredAt.IsZero() && !onset.RecoveredAt.After(fault.Start)
 		if rankPersistent(onset, fault) && (item.order == nil || onset.Start.Before(item.order.Start)) {
 			copy := onset
 			item.order = &copy
 		}
 		signal := "strength"
-		strength := 0.0
 		if metric.Kind == MetricSaturation {
 			signal = "change"
-		} else if metric.Kind != MetricErrorRate && onsetFinite(onset.Score) {
-			strength = math.Log(max(onset.Score/onsetThreshold, 1))
 		}
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: signal, Strength: strength, Text: fmt.Sprintf("%s 出现%s变化，基线 %.4g，峰值 %.4g，稳健偏离 %.3g", metric.Metric, rankDirection(onset.Direction), onset.Baseline, onset.Peak, onset.Score), Query: metric.Query})
-		if onset.Shape == ShapeSpike || onset.Shape == ShapeIntermittent {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 是尖峰或间歇异常，不用于推断持续异常的传播先后或状态变化起点", Query: metric.Query})
+		if metric.ExtraFailures != nil && onsetFinite(*metric.ExtraFailures) {
+			candidate.Supports = append(candidate.Supports, Evidence{Signal: "strength", Text: fmt.Sprintf("%s 的额外失败数为 %.3g 次/秒；仅描述影响量，强度仍按稳健偏离相对判异阈值的倍数取对数", metric.Metric, *metric.ExtraFailures), Query: metric.Query})
+		}
+		if onset.Shape == ShapeSpike {
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 是短时尖峰，不能解释仍在持续的告警，不参与强度及起点排名", Query: metric.Query})
+		}
+		if onset.Direction != "up" {
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的变化方向与故障方向相反，不参与强度排名", Query: metric.Query})
 		}
 		if oldRecovered {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.Format(time.RFC3339) + " 恢复，不参与本次异常起点先后的排名", Query: metric.Query})
+			candidate.Against = append(candidate.Against, Evidence{Signal: "order", Text: metric.Metric + " 在故障窗开始前已于 " + onset.RecoveredAt.Format(time.RFC3339) + " 恢复，不参与本次强度及异常起点先后的排名", Query: metric.Query})
+		} else if onset.Shape == ShapeRecovered && onset.RecoveredAt.IsZero() {
+			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 的恢复时刻未知，无法确认异常与故障窗重叠，不参与强度及起点排名", Query: metric.Query})
 		}
 		var quality []string
 		if onset.Quality.Contaminated {
@@ -555,22 +609,23 @@ func rankSignals(object ObjectSignals, fault Window) *rankItem {
 			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + "：" + strings.Join(quality, "、") + "，起点和强度需结合原始查询复核", Query: metric.Query})
 		}
 	}
-	if item.values[0] > 0 {
-		item.values[0] = math.Log(max(item.values[0]/onsetThreshold, 1))
-	}
 	if item.order != nil {
 		item.known[2] = true
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: "order", Text: "持续异常起点区间为 " + item.order.Start.Format(time.RFC3339) + " 至 " + item.order.End.Format(time.RFC3339)})
 	}
 	bestError := 0.0
 	for _, stat := range object.Errors {
-		item.known[1] = item.known[1] || stat.NormalKnown && stat.Traces > 0
 		contrast := rankErrorContrast(stat)
-		item.values[1] = max(item.values[1], contrast)
+		if traceKind == MetricErrorRate {
+			item.known[1] = item.known[1] || stat.NormalKnown && stat.Traces > 0
+			item.values[1] = max(item.values[1], contrast)
+		}
 		if stat.Traces == 0 || stat.NormalKnown && contrast <= 0 {
 			continue
 		}
 		item.visible = true
+		item.traceSupported = true
+		item.tracePrimary = item.tracePrimary || traceKind == MetricErrorRate
 		item.timeKnown = false // ErrorStat has no activity timestamp; absence cannot prove a late start.
 		support := contrast
 		if !stat.NormalKnown {
@@ -585,26 +640,44 @@ func rankSignals(object ObjectSignals, fault Window) *rankItem {
 		if !stat.NormalKnown {
 			text = fmt.Sprintf("终止错误出现在 %.1f%% 的出错调用链，故障前基线对照未知，无法判断是否为背景错误：%s", stat.Share*100, stat.Message)
 		}
+		if traceKind != MetricErrorRate {
+			text += "；当前为延迟类告警，终止错误仅作辅证，不参与调用链名次"
+			contrast = 0 // Auxiliary evidence must not outrank the primary symptom when briefs are trimmed.
+		}
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Text: text, TraceIDs: stat.TraceIDs})
 	}
 	for _, stat := range object.Slows {
-		item.known[1] = item.known[1] || stat.NormalKnown && stat.SlowMedian > 0
+		if traceKind == MetricLatency {
+			item.known[1] = item.known[1] || stat.NormalKnown && stat.SlowMedian > 0
+		}
 		if stat.SlowMedian <= 0 || stat.Share <= 0 || stat.NormalKnown && stat.SlowMedian <= stat.NormalMedian {
 			continue
 		}
 		item.visible = true
+		item.traceSupported = true
+		item.tracePrimary = item.tracePrimary || traceKind == MetricLatency
 		item.timeKnown = false
-		// Express both error and self-time contrasts on a share scale, without mixing units.
 		contrast := 0.0
 		if stat.NormalKnown {
 			contrast = stat.Share * float64(stat.SlowMedian-stat.NormalMedian) / float64(stat.SlowMedian)
-			item.values[1] = max(item.values[1], contrast)
+			if traceKind == MetricLatency {
+				item.values[1] = max(item.values[1], contrast)
+			}
 		}
 		text := fmt.Sprintf("慢调用链中的自耗时中位数为 %.3g ms，故障前基线对照为 %.3g ms，占主耗时位置的 %.1f%%", stat.SlowMedian.Seconds()*1000, stat.NormalMedian.Seconds()*1000, stat.Share*100)
 		if !stat.NormalKnown {
 			text = fmt.Sprintf("慢调用链中的自耗时中位数为 %.3g ms，占主耗时位置的 %.1f%%；故障前基线对照未知，无法比较变化幅度", stat.SlowMedian.Seconds()*1000, stat.Share*100)
 		}
+		if traceKind != MetricLatency {
+			text += "；当前为错误类告警，自耗时仅作辅证，不参与调用链名次"
+			contrast = 0
+		}
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: "trace", Strength: contrast, Text: text, TraceIDs: stat.TraceIDs})
+	}
+	for _, stat := range object.Sides {
+		if stat.Traces > 0 {
+			candidate.Against = append(candidate.Against, Evidence{Signal: "trace", Text: "失败发生在已处理的旁支，未导致请求在此失败，不作为终止错误支持：" + stat.Message, TraceIDs: stat.TraceIDs})
+		}
 	}
 	anchor := fault.Start
 	changeOnset := rankSymptomOnset(object, fault)
@@ -617,15 +690,23 @@ func rankSignals(object ObjectSignals, fault Window) *rankItem {
 		if change.Kind == "" || change.Kind == ChangeUnknown {
 			continue
 		}
+		alertCausal := rankAlertCausalChange(change, alertSymptom, fault)
 		if !change.At.End.IsZero() && change.At.End.Before(anchor.Add(-DefaultOnsetOptions().Backtrack)) {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "状态变化早于本次回溯范围，尚不能确认与本次异常有关：" + change.Detail, Query: change.Query})
-			continue
+			if !alertCausal {
+				candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "状态变化早于本次回溯范围，尚不能确认与本次异常有关：" + change.Detail, Query: change.Query})
+				continue
+			}
+			candidate.Against = append(candidate.Against, Evidence{Signal: "change", Text: "状态变化早于本对象症状的回溯范围，但仍在告警症状的回溯范围内，保留证据并复核归因：" + change.Detail, Query: change.Query})
 		}
 		if changeOnset != nil && change.At.Start.After(changeOnset.End) {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "time", Text: "观察到状态变化，但晚于异常起点，暂不作为最早异常的原因：" + change.What + "；" + change.Detail, Query: change.Query})
-			continue
+			if !alertCausal {
+				candidate.Against = append(candidate.Against, Evidence{Signal: "time", Text: "观察到状态变化，但晚于异常起点，暂不作为最早异常的原因：" + change.What + "；" + change.Detail, Query: change.Query})
+				continue
+			}
+			candidate.Against = append(candidate.Against, Evidence{Signal: "time", Text: "状态变化晚于本对象较早症状，不能解释其最早起点；但不晚于告警症状的已知时间上界，保留为本次告警候选：" + change.What + "；" + change.Detail, Query: change.Query})
 		}
 		item.visible, item.measured, item.known[3], item.values[3] = true, true, true, 1
+		item.alertCausal = item.alertCausal || alertCausal
 		item.changes = append(item.changes, change)
 		item.observe(change.At.Start)
 		if candidate.Change.Kind == ChangeUnknown || rankChangeDistance(change, anchor) < rankChangeDistance(candidate.Change, anchor) {
@@ -662,7 +743,7 @@ func rankSignals(object ObjectSignals, fault Window) *rankItem {
 		text := "warn 及以上日志出现新模式或突增：" + template.Text
 		if template.Reporter != "" && template.Reporter != object.Name {
 			text = "日志由 " + template.Reporter + " 记录并指向本对象：" + template.Text
-		} else if template.Change == logpattern.ChangeNew && !rankLogPeer.MatchString(template.Text) {
+		} else if template.Change == logpattern.ChangeNew {
 			item.independentLog = true
 		}
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: "log", Strength: 1, Text: text, TemplateIDs: []string{template.ID}})
@@ -702,6 +783,48 @@ func rankPersistent(onset Onset, fault Window) bool {
 	}
 }
 
+// rankOngoing includes baseline-checked intermittent faults because recurring new failures can sustain an alert.
+func rankOngoing(onset Onset, fault Window) bool {
+	return rankPersistent(onset, fault) || onset.Status == StatusAnomalous && onset.Shape == ShapeIntermittent &&
+		(onset.RecoveredAt.IsZero() || onset.RecoveredAt.After(fault.Start))
+}
+
+// rankOnsetEpisodes preserves every detected stretch, since one recovered excursion cannot erase a later fault.
+func rankOnsetEpisodes(onset Onset) []Onset {
+	if len(onset.Episodes) > 0 {
+		return onset.Episodes
+	}
+	return []Onset{onset}
+}
+
+// rankEpisodeInFault requires temporal overlap, since an old recovery or a later onset cannot explain this fault window.
+func rankEpisodeInFault(onset Onset, fault Window) bool {
+	return onset.Status == StatusAnomalous && !onset.Start.IsZero() &&
+		(fault.End.IsZero() || onset.Start.Before(fault.End)) &&
+		(onset.RecoveredAt.IsZero() || onset.RecoveredAt.After(fault.Start))
+}
+
+// rankAlertAnomaly uses all own-metric stretches, since the alert type follows its observed fault-window symptoms.
+func rankAlertAnomaly(in Input, kind MetricKind) bool {
+	for _, object := range in.Objects {
+		if object.Name != in.Alert {
+			continue
+		}
+		for _, metric := range object.Onsets {
+			if metric.Source == "callers" || metric.Kind != kind {
+				continue
+			}
+			for _, onset := range rankOnsetEpisodes(metric.Onset) {
+				if onset.Direction == "up" && rankEpisodeInFault(onset, in.Fault) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
 func rankAlertGate(in Input) string {
 	if in.Alert == "" {
 		return ""
@@ -725,9 +848,10 @@ func rankAlertGate(in Input) string {
 			return ""
 		}
 		known = true
-		if metric.Onset.Status == StatusAnomalous && metric.Onset.Direction == "up" &&
-			(metric.Onset.Shape == ShapeIntermittent || rankPersistent(metric.Onset, in.Fault) && !metric.Onset.End.Before(in.Fault.Start.Add(-DefaultOnsetOptions().Backtrack))) {
-			return ""
+		for _, onset := range rankOnsetEpisodes(metric.Onset) {
+			if onset.Direction == "up" && rankOngoing(onset, in.Fault) && rankEpisodeInFault(onset, in.Fault) {
+				return ""
+			}
 		}
 	}
 	if !known {
@@ -751,48 +875,123 @@ func rankAlertGate(in Input) string {
 	return fmt.Sprintf("告警对象 %s 的自身错误率或延迟指标可读，但未见同向上升的持续异常或通过基线检验的间歇异常；另观察到 %d 条指标异常、%d 处终止错误、%d 处慢链归因、%d 个新颖日志模板，不足以据此给出本次告警的根因候选", in.Alert, metrics, errors, slows, logs)
 }
 
-func rankErrorStrength(items []*rankItem, alert string) {
-	reference := 0.0
-	for _, item := range items {
-		if item.object.Name != alert {
+// rankAlertSymptomTime includes short symptoms and falls back to the alert time, since weak metric persistence does not erase when an incident was observed.
+func rankAlertSymptomTime(in Input) Window {
+	var symptom *Onset
+	for _, object := range in.Objects {
+		if object.Name != in.Alert {
 			continue
 		}
-		for _, metric := range item.object.Onsets {
-			if metric.Kind == MetricErrorRate && metric.Source != "callers" && metric.ExtraFailures != nil && onsetFinite(*metric.ExtraFailures) {
-				reference = max(reference, *metric.ExtraFailures)
+		for _, metric := range object.Onsets {
+			if metric.Source == "callers" || (metric.Kind != MetricErrorRate && metric.Kind != MetricLatency) {
+				continue
 			}
-		}
-	}
-	if reference <= 0 {
-		for _, item := range items {
-			for _, metric := range item.object.Onsets {
-				if metric.Kind == MetricErrorRate && metric.ExtraFailures != nil && onsetFinite(*metric.ExtraFailures) {
-					reference = max(reference, *metric.ExtraFailures)
+			for _, onset := range rankOnsetEpisodes(metric.Onset) {
+				if onset.Direction != "up" || !rankEpisodeInFault(onset, in.Fault) {
+					continue
+				}
+				if symptom == nil || onset.Start.Before(symptom.Start) {
+					copy := onset
+					symptom = &copy
 				}
 			}
 		}
 	}
+	if symptom == nil {
+		return Window{Start: in.AlertAt, End: in.AlertAt}
+	}
+	end := symptom.End
+	if end.IsZero() {
+		end = symptom.Start
+	}
+	return Window{Start: symptom.Start, End: end}
+}
+
+// rankAlertCausalChange uses one recent, no-later-than-symptom rule, since a causal state change needs observed timing consistent with the alert.
+func rankAlertCausalChange(change Change, symptom, fault Window) bool {
+	if !rankCausalKind(change.Kind) || symptom.Start.IsZero() || symptom.End.IsZero() ||
+		change.At.Start.IsZero() || change.At.Start.After(symptom.End) ||
+		(!fault.End.IsZero() && !change.At.Start.Before(fault.End)) {
+		return false
+	}
+	end := change.At.End
+	if end.IsZero() {
+		end = change.At.Start
+	}
+	return !end.Before(symptom.Start.Add(-DefaultOnsetOptions().Backtrack))
+}
+
+// rankAlertCausal checks retained candidate evidence, since an excluded raw event cannot justify promising a root-cause candidate.
+func rankAlertCausal(items []*rankItem, symptom, fault Window) bool {
 	for _, item := range items {
-		for _, metric := range item.object.Onsets {
-			if metric.Kind != MetricErrorRate || metric.Onset.Status != StatusAnomalous {
-				continue
+		for _, change := range item.changes {
+			if rankAlertCausalChange(change, symptom, fault) {
+				return true
 			}
-			if metric.ExtraFailures == nil || !onsetFinite(*metric.ExtraFailures) {
-				item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + " 缺少同期请求量，额外失败数未知，不按错误率百分比放大强度", Query: metric.Query})
-				continue
+		}
+	}
+	return false
+}
+
+// rankTraceKind explains errors with terminal failures and latency with self time; the other symptom is only corroboration.
+func rankTraceKind(in Input) MetricKind {
+	if rankAlertAnomaly(in, MetricErrorRate) {
+		return MetricErrorRate
+	}
+	if rankAlertAnomaly(in, MetricLatency) {
+		return MetricLatency
+	}
+	// Without an observed alert symptom, terminal failures remain the primary structural evidence.
+	for _, object := range in.Objects {
+		if len(object.Errors) > 0 {
+			return MetricErrorRate
+		}
+	}
+	return MetricLatency
+}
+
+// rankTraceLayers starts with matching terminal failures or self time, since operators investigate where failed requests end or latency is spent rather than merely traversed nodes.
+func rankTraceLayers(items []*rankItem, objects map[string]ObjectSignals, in Input, kind MetricKind) {
+	samples := in.ErrorTraceSamples
+	if kind == MetricLatency {
+		samples = in.SlowTraceSamples
+	}
+	if samples < rankTraceMinSamples || !rankAlertAnomaly(in, kind) {
+		return
+	}
+	for _, item := range items {
+		item.traceLayer = item.tracePrimary
+		if item.object.Kind == KindHost {
+			for _, object := range objects {
+				for _, host := range object.Hosts {
+					if host != item.object.Name {
+						continue
+					}
+					if kind == MetricErrorRate {
+						for _, stat := range object.Errors {
+							item.traceLayer = item.traceLayer || stat.Traces > 0 && (!stat.NormalKnown || rankErrorContrast(stat) > 0)
+						}
+					} else {
+						for _, stat := range object.Slows {
+							item.traceLayer = item.traceLayer || stat.Share > 0 && stat.SlowMedian > 0 && (!stat.NormalKnown || stat.SlowMedian > stat.NormalMedian)
+						}
+					}
+				}
 			}
-			strength := 0.0
-			if reference > 0 {
-				strength = math.Log1p(max(*metric.ExtraFailures, 0) / reference)
-			}
-			item.known[0] = true
-			item.values[0] = max(item.values[0], strength)
-			text := fmt.Sprintf("额外失败数为 %.3g 次/秒，强度按失败率增量乘同期请求量比较，参照量为 %.3g 次/秒", *metric.ExtraFailures, reference)
-			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "strength", Strength: strength, Text: text, Query: metric.Query})
+		}
+		primary := "终止错误"
+		if kind == MetricLatency {
+			primary = "自耗时上升"
+		}
+		if item.traceLayer {
+			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "trace", Strength: 1, Text: fmt.Sprintf("同类调用链主证据优先：已采样 %d 条同类调用链，%s落在本对象或其承载服务；在同一因果变化层内整体优先", samples, primary)})
+		} else {
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: fmt.Sprintf("已采样 %d 条同类调用链，未见本对象及其承载服务的%s主证据，在同一因果变化层内排在有主证据的对象之后", samples, primary)})
 		}
 	}
 }
 
+// rankTraceCoverage requires a terminal failure or increased self time: merely traversing a node does not implicate it.
 func rankTraceCoverage(items []*rankItem, objects map[string]ObjectSignals, in Input) {
 	if in.Alert == "" || in.TraceSamples < rankTraceMinSamples || in.TraceObjects == nil {
 		return
@@ -803,21 +1002,37 @@ func rankTraceCoverage(items []*rankItem, objects map[string]ObjectSignals, in I
 	}
 	for _, item := range items {
 		present := traversed[item.object.Name]
+		supported := item.traceSupported
 		if item.object.Kind == KindHost {
 			for _, object := range objects {
 				for _, host := range object.Hosts {
-					present = present || host == item.object.Name && traversed[object.Name]
+					if host != item.object.Name {
+						continue
+					}
+					present = present || traversed[object.Name]
+					for _, stat := range object.Errors {
+						supported = supported || stat.Traces > 0 && (!stat.NormalKnown || rankErrorContrast(stat) > 0)
+					}
+					for _, stat := range object.Slows {
+						supported = supported || stat.Share > 0 && stat.SlowMedian > 0 && (!stat.NormalKnown || stat.SlowMedian > stat.NormalMedian)
+					}
 				}
 			}
 		}
-		if present {
-			if item.object.Kind != KindHost && len(item.object.Errors) == 0 && len(item.object.Slows) == 0 {
-				item.known[1] = true
-			}
+		if supported && (item.tracePrimary || item.object.Kind == KindHost) {
+			continue
+		}
+		if supported {
+			item.known[1], item.values[1] = true, 0
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: "仅见另一类症状的调用链辅证，未见与告警同类的终止错误或自耗时变化支持，调用链名次排在同类主证据之后"})
 			continue
 		}
 		item.known[1], item.traceAbsent, item.values[1] = true, true, -1
-		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: fmt.Sprintf("已采样的 %d 条完整出错或慢调用链未经过本对象及其承载服务，调用链名次排在其他已知对象之后", in.TraceSamples)})
+		text := fmt.Sprintf("已采样的 %d 条完整出错或慢调用链未经过本对象及其承载服务，未见终止错误或自耗时上升支持，调用链名次后排", in.TraceSamples)
+		if present {
+			text = fmt.Sprintf("已采样的 %d 条完整出错或慢调用链仅经过本对象及其承载服务，错误未终止于此且未见自耗时显著升高，与未经过同样后排", in.TraceSamples)
+		}
+		item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "trace", Text: text})
 	}
 }
 
@@ -845,7 +1060,13 @@ func rankMissing(object ObjectSignals, signal string) bool {
 	return false
 }
 
+// rankBackground excludes recurring metrics or background failures because ordinary baseline behavior is not an incident change.
 func rankBackground(object ObjectSignals) bool {
+	for _, metric := range object.Onsets {
+		if metric.Onset.Status == StatusNormal && metric.Onset.Quality.Recurring {
+			return true
+		}
+	}
 	for _, stat := range object.Errors {
 		if stat.NormalKnown && stat.Traces > 0 && stat.Share <= stat.NormalShare {
 			return true
@@ -866,21 +1087,29 @@ func rankCausalKind(kind string) bool {
 	return kind == ChangeInstances || kind == ChangeSaturation || kind == ChangeUnavailable
 }
 
+// rankSymptomOnset uses every overlapping sustained or intermittent episode, since causal timing follows the earliest relevant symptom rather than a selected summary.
 func rankSymptomOnset(object ObjectSignals, fault Window) *Onset {
 	var first *Onset
 	for _, metric := range object.Onsets {
-		if (metric.Kind != MetricErrorRate && metric.Kind != MetricLatency) || metric.Onset.Direction != "up" || !rankPersistent(metric.Onset, fault) {
+		if metric.Kind != MetricErrorRate && metric.Kind != MetricLatency {
 			continue
 		}
-		if first == nil || metric.Onset.Start.Before(first.Start) {
-			copy := metric.Onset
-			first = &copy
+		for _, onset := range rankOnsetEpisodes(metric.Onset) {
+			if onset.Direction != "up" || !rankOngoing(onset, fault) || !rankEpisodeInFault(onset, fault) {
+				continue
+			}
+			if first == nil || onset.Start.Before(first.Start) {
+				copy := onset
+				first = &copy
+			}
 		}
 	}
 	return first
 }
 
-func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window) {
+// rankCausalLayers shares the alert timing when persistent symptoms are unavailable, since a known incident time can constrain a cause without inventing a metric onset.
+// Causal changes precede symptoms only when timing fits; the observed alert anchors timing when persistent symptoms are unknown.
+func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSymptom Window) {
 	for _, item := range items {
 		root := item.object.Name
 		dependents := rankClosure(root, edges, true)
@@ -914,8 +1143,13 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window) {
 		if symptom == nil {
 			symptom = rankSymptomOnset(item.object, fault)
 		}
+		alertFallback := symptom == nil
+		if alertFallback {
+			symptom = &Onset{Start: alertSymptom.Start, End: alertSymptom.End}
+		}
 		for _, change := range item.changes {
-			if !rankCausalKind(change.Kind) || change.At.Start.IsZero() || symptom == nil {
+			if !rankCausalKind(change.Kind) || change.At.Start.IsZero() ||
+				(alertFallback && !rankAlertCausalChange(change, alertSymptom, fault)) {
 				continue
 			}
 			if change.At.Start.After(symptom.End) {
@@ -944,19 +1178,23 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window) {
 			item.causal = true
 		}
 		if item.causal {
-			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: "第一层：观察到实例更替、资源饱和或不可用，变化不晚于依赖症状，层内按各信号名次排序"})
+			text := "第一层：观察到实例更替、资源饱和或不可用，变化不晚于依赖症状；层内先看样本足够的同类调用链主证据，再按各信号名次排序"
+			if alertFallback {
+				text = "第一层：观察到实例更替、资源饱和或不可用，变化在告警症状回溯范围内且不晚于已知症状或告警时间；持续症状起点未知，需复核时间关系；层内先看样本足够的同类调用链主证据，再按各信号名次排序"
+			}
+			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: text})
 		} else {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "第二层：未观察到在时间上能解释依赖症状的因果类状态变化，层内按各信号名次排序；流量上升不进入第一层"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "第二层：未观察到在时间上能解释依赖症状的因果类状态变化；层内先看样本足够的同类调用链主证据，再按各信号名次排序；流量上升不进入第一层"})
 		}
 	}
 }
 
-// RetryTraffic recognizes propagated retry load only when the caller's own ingress is known.
+// RetryTraffic requires a failing caller with known unchanged ingress, since more attempts alone do not establish retries.
 func RetryTraffic(traffic Onset, caller ObjectSignals, fault Window) bool {
 	if traffic.Status != StatusAnomalous || traffic.Direction != "up" || rankMissing(caller, "metrics") {
 		return false
 	}
-	entryKnown, failing, slow := false, false, false
+	entryKnown, failing := false, false
 	for _, metric := range caller.Onsets {
 		if metric.Source == "callers" {
 			continue
@@ -969,29 +1207,15 @@ func RetryTraffic(traffic Onset, caller ObjectSignals, fault Window) bool {
 				return false
 			}
 		}
-		active := rankPersistent(metric.Onset, fault) || metric.Onset.Shape == ShapeIntermittent &&
-			(metric.Onset.RecoveredAt.IsZero() || metric.Onset.RecoveredAt.After(fault.Start))
+		active := rankOngoing(metric.Onset, fault)
 		if active && metric.Onset.Direction == "up" && rankEpisodesOverlap(traffic, metric.Onset, fault) {
 			failing = failing || metric.Metric == "error_rate"
-			slow = slow || metric.Metric == "p99"
 		}
 	}
-	// Latency alone does not establish retries; a concurrent timeout observation must corroborate it.
-	if slow && !failing {
-		for _, stat := range caller.Errors {
-			failing = failing || stat.Traces > 0 && rankTimeoutMessage(stat.Message)
-		}
-		for _, signal := range caller.Templates {
-			failing = failing || rankNovelLog(signal) && rankLogNear(signal, traffic.Start) && rankTimeoutMessage(signal.Text)
-		}
+	for _, stat := range caller.Errors {
+		failing = failing || stat.Traces > 0 && (!stat.NormalKnown || rankErrorContrast(stat) > 0)
 	}
 	return entryKnown && failing
-}
-
-func rankTimeoutMessage(message string) bool {
-	message = strings.ToLower(message)
-	return strings.Contains(message, "timeout") || strings.Contains(message, "timed out") ||
-		strings.Contains(message, "deadline exceeded") || strings.Contains(message, "超时")
 }
 
 func rankEpisodesOverlap(a, b Onset, fault Window) bool {
@@ -1008,41 +1232,274 @@ func rankEpisodesOverlap(a, b Onset, fault Window) bool {
 	return (aEnd.IsZero() || b.Start.Before(aEnd)) && (bEnd.IsZero() || a.Start.Before(bEnd))
 }
 
-func rankTrafficReason(object ObjectSignals, objects map[string]ObjectSignals, edges []CallEdge, fault Window) string {
-	for _, metric := range object.Onsets {
-		if metric.Metric != "rps" || metric.Onset.Status != StatusAnomalous || metric.Onset.Direction != "up" {
+// TrafficChanges keeps the traffic origin and attributes its load to the deepest observed bottlenecks, since capacity is treated where requests stall.
+func TrafficChanges(objects []ObjectSignals, edges []CallEdge, fault Window) map[string][]Change {
+	byName := make(map[string]ObjectSignals, len(objects))
+	for _, object := range objects {
+		if object.Kind == "" {
+			object.Kind = KindService
+		}
+		byName[object.Name] = object
+	}
+	changes, _ := rankTrafficChanges(byName, edges, fault)
+	return changes
+}
+
+// rankTrafficChanges separates transmitted load from local changes; a shared upstream surge is an inducement rather than a change at every hop.
+func rankTrafficChanges(objects map[string]ObjectSignals, edges []CallEdge, fault Window) (map[string][]Change, map[string]string) {
+	rises := map[string]MetricOnset{}
+	var names []string
+	for name, object := range objects {
+		if object.Kind != KindService && object.Kind != KindDatastore {
 			continue
 		}
-		if metric.Source == "callers" {
-			return "流量来自调用方侧汇总，不能把传入负载当作本对象的独立状态变化"
+		for _, metric := range object.Onsets {
+			if metric.Metric != "rps" || metric.Onset.Direction != "up" || !rankOngoing(metric.Onset, fault) {
+				continue
+			}
+			previous, ok := rises[name]
+			if !ok || previous.Source == "callers" && metric.Source != "callers" {
+				rises[name] = metric
+			}
 		}
+		if _, ok := rises[name]; ok {
+			names = append(names, name)
+		}
+	}
+	sort.Strings(names)
+	reasons := map[string]string{}
+	var origins []string
+	for _, name := range names {
+		metric := rises[name]
+		var propagated, retried []string
 		for _, edge := range edges {
-			if edge.Server != object.Name {
+			if edge.Server != name {
 				continue
 			}
 			caller := objects[edge.Client]
-			caller.Templates = append([]LogSignal(nil), caller.Templates...)
-			for _, signal := range object.Templates {
-				if signal.Reporter == caller.Name {
-					caller.Templates = append(caller.Templates, signal)
+			caller.Errors = append([]ErrorStat(nil), caller.Errors...)
+			remote := objects[name]
+			for _, stat := range append(append([]ErrorStat(nil), remote.Errors...), remote.Sides...) {
+				if stat.Service == edge.Client && stat.Peer == name {
+					caller.Errors = append(caller.Errors, stat)
 				}
 			}
-			if RetryTraffic(metric.Onset, caller, fault) {
-				return "流量上升可由调用方 " + edge.Client + " 的重试解释：调用方同期出错或超时，自己的入口流量未同步上升，不记为状态变化"
+			call := objects[EdgeName(edge.Client, name)]
+			for _, stat := range append(append([]ErrorStat(nil), call.Errors...), call.Sides...) {
+				if stat.Service == edge.Client && stat.Peer == name {
+					caller.Errors = append(caller.Errors, stat)
+				}
+			}
+			if callerTraffic, ok := rises[edge.Client]; ok && rankEpisodesOverlap(metric.Onset, callerTraffic.Onset, fault) &&
+				!callerTraffic.Onset.Start.After(metric.Onset.End.Add(rankTrafficLeadTolerance)) {
+				propagated = append(propagated, edge.Client)
+			} else if RetryTraffic(metric.Onset, caller, fault) {
+				retried = append(retried, edge.Client)
+			}
+		}
+		sort.Strings(propagated)
+		sort.Strings(retried)
+		switch {
+		case len(propagated) > 0:
+			reasons[name] = "负载随上游 " + strings.Join(rankUnique(propagated), "、") + " 同期上升，不记为本对象独立的流量状态变化"
+		case len(retried) > 0:
+			reasons[name] = "流量上升可由调用方 " + strings.Join(rankUnique(retried), "、") + " 的重试解释：调用方同期失败，自己的入口流量未同步上升，不记为状态变化"
+		case metric.Source == "callers":
+			reasons[name] = "流量来自调用方侧汇总，尚未观察到独立的入口流量源头"
+		default:
+			origins = append(origins, name)
+		}
+	}
+	changes := map[string][]Change{}
+	for _, origin := range origins {
+		metric := rises[origin]
+		onset := metric.Onset
+		load := "从近零基线升至 " + fmt.Sprintf("%.3g 次/秒", onset.Peak)
+		if onset.Baseline > 0 {
+			load = fmt.Sprintf("上升 %.3g 倍（%.3g→%.3g 次/秒）", onset.Peak/onset.Baseline, onset.Baseline, onset.Peak)
+		}
+		change := Change{Kind: ChangeTraffic, What: "负载上升，源头为 " + origin, At: Window{onset.Start, onset.End},
+			Detail: "上游流量源头 " + origin + " 自 " + onset.Start.Format(time.RFC3339) + " " + load, Query: metric.Query}
+		changes[origin] = append(changes[origin], change)
+		reasons[origin] = "本对象是流量上升的源头；若未见自身延迟、资源压力或终止失败，不将流量诱因作为待处理的瓶颈"
+		path, flow := rankTrafficPath(origin, rises, edges, fault)
+		var stressed []string
+		for name := range path {
+			if rankTrafficStress(objects[name], onset, fault) {
+				stressed = append(stressed, name)
+			}
+		}
+		sort.Strings(stressed)
+		reachable := make(map[string]map[string]bool, len(stressed))
+		for _, name := range stressed {
+			reachable[name] = rankClosure(name, flow, false)
+		}
+		var deepest []string
+		for _, name := range stressed {
+			leaf := true
+			for _, other := range stressed {
+				// A call cycle has no deepest member, so preserve its equally plausible locations.
+				if other != name && reachable[name][other] && !reachable[other][name] {
+					leaf = false
+					break
+				}
+			}
+			if !leaf {
+				continue
+			}
+			deepest = append(deepest, name)
+			if name != origin {
+				bottleneck := change
+				bottleneck.Detail += "；本对象是该路径上有自身延迟、资源压力或远端调用终止失败证据的最深位置"
+				changes[name] = append(changes[name], bottleneck)
+			}
+		}
+		if len(deepest) > 0 && !(len(deepest) == 1 && deepest[0] == origin) {
+			reasons[origin] = "本对象是流量上升的源头，流量传至下游瓶颈 " + strings.Join(deepest, "、") + "；仅承载突增流量时列入受影响范围，优先检查瓶颈容量"
+		}
+	}
+	return changes, reasons
+}
+
+// rankTrafficPath follows observed concurrent load on nodes or call edges, since topology alone cannot prove that a surge reached every branch.
+func rankTrafficPath(origin string, rises map[string]MetricOnset, edges []CallEdge, fault Window) (map[string]bool, []CallEdge) {
+	seen := map[string]bool{origin: true}
+	queue := []string{origin}
+	var flow []CallEdge
+	traffic := rises[origin].Onset
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		for _, edge := range edges {
+			if edge.Client != name {
+				continue
+			}
+			var observed []Onset
+			if metric, ok := rises[edge.Server]; ok {
+				observed = append(observed, metric.Onset)
+			}
+			for _, metric := range edge.Onsets {
+				if metric.Kind == MetricTraffic && metric.Onset.Direction == "up" && rankOngoing(metric.Onset, fault) {
+					observed = append(observed, metric.Onset)
+				}
+			}
+			for _, onset := range observed {
+				if rankEpisodesOverlap(traffic, onset, fault) && !onset.End.Add(rankTrafficLeadTolerance).Before(traffic.Start) {
+					flow = append(flow, edge)
+					if !seen[edge.Server] {
+						seen[edge.Server] = true
+						queue = append(queue, edge.Server)
+					}
+					break
+				}
 			}
 		}
 	}
-	return ""
+	return seen, flow
 }
 
-var rankLogPeer = regexp.MustCompile(`(?i)\b(?:peer|calling|upstream|downstream|callee|target|(?:connect(?:ing|ion)?|request|delivery|send(?:ing)?)\s+to)(?:\s*[:=]\s*|\s+)["']?([^\s"',;()\[\]{}]+)`)
+// rankTrafficStress requires local pressure or a failed remote call ending here; higher throughput alone does not identify a capacity bottleneck.
+func rankTrafficStress(object ObjectSignals, traffic Onset, fault Window) bool {
+	if object.Kind != KindService && object.Kind != KindDatastore {
+		return false
+	}
+	for _, metric := range object.Onsets {
+		ownLatency := metric.Kind == MetricLatency && metric.Source != "callers" && metric.Metric == "p99"
+		if ownLatency && metric.Onset.Direction == "up" && rankOngoing(metric.Onset, fault) &&
+			!metric.Onset.End.Before(traffic.Start) && rankEpisodesOverlap(metric.Onset, traffic, fault) {
+			return true
+		}
+	}
+	for _, change := range object.Changes {
+		if change.Kind == ChangeSaturation && !change.At.Start.IsZero() && !change.At.End.Before(traffic.Start) &&
+			(fault.End.IsZero() || change.At.Start.Before(fault.End)) {
+			return true
+		}
+	}
+	for _, stat := range object.Errors {
+		if stat.Peer == object.Name && stat.Traces > 0 && (!stat.NormalKnown || rankErrorContrast(stat) > 0) {
+			return true
+		}
+	}
+	for _, stat := range object.Slows {
+		if stat.NormalKnown && stat.Share > 0 && stat.SlowMedian >= stat.NormalMedian*traceSlowRatio && stat.SlowMedian-stat.NormalMedian >= traceSlowMinIncrease {
+			return true
+		}
+	}
+	return false
+}
+
+// rankTrafficCarrier keeps load-only transmitters among affected objects, because throughput without local deterioration is not a bottleneck.
+func rankTrafficCarrier(item *rankItem, fault Window) bool {
+	if item.traceSupported {
+		return false
+	}
+	for _, change := range item.changes {
+		if change.Kind != ChangeTraffic {
+			return false
+		}
+	}
+	for _, metric := range item.object.Onsets {
+		if metric.Kind != MetricTraffic && metric.Onset.Direction == "up" && rankOngoing(metric.Onset, fault) {
+			return false
+		}
+	}
+	return true
+}
+
+// rankLogPeer matches observed object identities instead of wording, since dependency errors use many log formats.
+func rankLogPeer(message string, names []string, reporter string) []string {
+	var peers []string
+	word := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '-' }
+	for _, name := range names {
+		if name == "" || name == reporter || strings.Contains(name, "→") {
+			continue
+		}
+		for offset := 0; offset < len(message); {
+			index := strings.Index(message[offset:], name)
+			if index < 0 {
+				break
+			}
+			start := offset + index
+			end := start + len(name)
+			left, right := false, false
+			if start > 0 {
+				r, _ := utf8.DecodeLastRuneInString(message[:start])
+				left = word(r)
+				if r == '.' && start > 1 {
+					previous, _ := utf8.DecodeLastRuneInString(message[:start-1])
+					left = word(previous)
+				}
+			}
+			if end < len(message) {
+				r, _ := utf8.DecodeRuneInString(message[end:])
+				right = word(r)
+				if r == '.' && end+1 < len(message) {
+					next, _ := utf8.DecodeRuneInString(message[end+1:])
+					right = word(next)
+				}
+			}
+			if !left && !right {
+				peers = append(peers, name)
+				break
+			}
+			offset = end
+		}
+	}
+	return peers
+}
 
 func rankAttributeLogs(objects map[string]ObjectSignals) {
 	var names []string
+	var identities []string
 	for name := range objects {
 		names = append(names, name)
+		if objects[name].Kind == KindService || objects[name].Kind == KindDatastore || objects[name].Kind == KindHost {
+			identities = append(identities, name)
+		}
 	}
 	sort.Strings(names)
+	sort.Strings(identities)
 	templates := map[string][]LogSignal{}
 	for _, name := range names {
 		object := objects[name]
@@ -1050,18 +1507,21 @@ func rankAttributeLogs(objects map[string]ObjectSignals) {
 			templates[name] = []LogSignal{}
 		}
 		for _, signal := range object.Templates {
-			target := name
-			for _, match := range rankLogPeer.FindAllStringSubmatch(signal.Text, -1) {
-				peer := strings.TrimRight(match[1], ".:")
-				if _, ok := objects[peer]; ok && peer != name {
-					target = peer
-					break
+			reporter := signal.Reporter
+			if reporter == "" {
+				reporter = name
+			}
+			targets := rankLogPeer(signal.Text, identities, reporter)
+			if len(targets) == 0 {
+				targets = []string{reporter}
+			}
+			for _, target := range targets {
+				attributed := signal
+				if target != reporter {
+					attributed.Reporter = reporter
 				}
+				templates[target] = append(templates[target], attributed)
 			}
-			if target != name && signal.Reporter == "" {
-				signal.Reporter = name
-			}
-			templates[target] = append(templates[target], signal)
 		}
 	}
 	for _, name := range names {
@@ -1071,12 +1531,12 @@ func rankAttributeLogs(objects map[string]ObjectSignals) {
 	}
 }
 
+// rankLogNear requires a new template within one detection interval, since a broad history window does not establish an independent local change.
 func rankLogNear(signal LogSignal, onset time.Time) bool {
 	if signal.FirstSeen.IsZero() || onset.IsZero() {
 		return false
 	}
-	backtrack := DefaultOnsetOptions().Backtrack
-	return !signal.FirstSeen.Before(onset.Add(-backtrack)) && !signal.FirstSeen.After(onset.Add(backtrack))
+	return !signal.FirstSeen.Before(onset.Add(-rankLogOnsetTolerance)) && !signal.FirstSeen.After(onset.Add(rankLogOnsetTolerance))
 }
 
 func (item *rankItem) observe(at time.Time) {
@@ -1089,6 +1549,7 @@ func (item *rankItem) observe(at time.Time) {
 	}
 }
 
+// rankSymptom preserves independent causal and primary trace evidence, since sharing a downstream symptom does not disprove a local change, terminal failure, or self-time increase.
 func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Window) (string, bool) {
 	ownOnset := rankSymptomOnset(item.object, fault)
 	if item.candidate.Kind == KindHost || item.candidate.Kind == KindEdge || ownOnset == nil {
@@ -1128,7 +1589,7 @@ func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Wind
 			continue
 		}
 		// Only a corroborating terminal failure and absence of independent evidence allow pruning.
-		independent := item.causal || item.independentLog
+		independent := item.causal || item.alertCausal || item.traceLayer || item.independentLog
 		for _, stat := range item.object.Errors {
 			independent = independent || rankErrorContrast(stat) > 0
 		}

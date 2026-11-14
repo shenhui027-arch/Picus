@@ -29,42 +29,45 @@ const (
 	ShapeSpike        = "spike"        // back to the baseline within a few points
 	ShapeStep         = "step"         // a lasting shift
 	ShapeRamp         = "ramp"         // a gradual drift
-	ShapeRecovered    = "recovered"    // was abnormal for a while and is back to the baseline at the end
+	ShapeRecovered    = "recovered"    // ended stretch; RecoveredAt confirms a sustained observed return
 	ShapeIntermittent = "intermittent" // repeated short excursions accumulate enough abnormal time
 )
 
 // Onset is the verdict on one metric of one object.
 type Onset struct {
 	Status    string
-	Direction string // "up" or "down"; "" unless anomalous
+	Direction string // "up" or "down" for a detected episode; empty without an episode
 	// Start..End is the interval the change began in. It is an interval because a sampled series
 	// cannot say more: two onsets whose intervals overlap are simultaneous.
 	Start, End  time.Time
 	DetectedAt  time.Time // when the deviation had lasted long enough to count
-	RecoveredAt time.Time // the first observed baseline sample after the last abnormal sample
+	RecoveredAt time.Time // observed return after the detected episode; zero when recovery is unknown
 	Shape       string
-	// Score is the largest robust deviation after the onset, measured against the median and the
-	// interquartile range of the points before it (BARO). It orders; it is not a probability.
+	// Score is the largest same-direction robust deviation in the detected episode, measured
+	// against the median and interquartile range before its onset (BARO). It is not a probability.
 	Score    float64
 	Baseline float64 // median before the onset, in the metric's own unit
-	Peak     float64 // the most extreme value after the onset, in the metric's own unit
+	Peak     float64 // the same-direction extreme of the detected episode, in the metric's own unit
 	Quality  Quality
-	Why      string // one short Chinese sentence for Insufficient / Missing; "" otherwise
+	Why      string  // one short Chinese sentence for Insufficient / Missing or a recurring baseline pattern
+	Episodes []Onset // all episode verdicts; entries never contain nested Episodes
 }
 
 // Quality says how far the baseline can be trusted.
 type Quality struct {
 	ScaleFloored bool    // the spread of the baseline was below the floor, so the floor was the scale
 	Contaminated bool    // the baseline itself held outliers that were set aside
+	Recurring    bool    // the detected stretch repeats a pattern already present in the baseline
 	MissingRatio float64 // share of grid points without a sample
-	LowVolume    bool    // too few requests for an error rate to mean much
+	LowVolume    bool    // too few requests for an error rate or latency quantile to mean much
 }
 
 // OnsetOptions are the starting values of §4.3. They are tuned on the evaluation set and none of
 // them is settled; durations and counts use real units, never a number of points, so that a 15 s
 // and a 60 s scrape interval are judged alike.
 type OnsetOptions struct {
-	FaultStart  time.Time     // anchor the search to the lead-up to this fault window
+	FaultStart  time.Time     // anchor the baseline and episode selection to this fault window
+	FaultEnd    time.Time     // exclusive fault-window end; zero uses the end of the series
 	Threshold   float64       // robust deviation that counts as abnormal
 	Sustain     time.Duration // how long it has to last
 	Backtrack   time.Duration // how far back from the detection the onset is searched
@@ -95,6 +98,10 @@ const (
 	onsetIntermittentBaseShare = 0.05 // More than five percent abnormal baseline time is an existing pattern, not a new intermittent fault.
 	onsetIntermittentRatio     = 3    // Require several times the baseline duty cycle to separate recurrence from ordinary tail noise.
 	onsetIntermittentShareGap  = 0.05 // A five-percentage-point increase remains meaningful even when the baseline duty cycle is zero.
+	onsetRecurringRuns         = 2    // Two baseline stretches establish repetition instead of relying on one historical glitch.
+	onsetRecurringDuration     = 0.5  // A factor-of-two duration allowance tolerates scrape alignment and ordinary task variation.
+	onsetRecurringPeak         = 0.5  // A factor-of-two deviation allowance recognizes comparable severity without requiring exact amplitudes.
+	onsetRecurringPeriodRatio  = 2    // Allow task jitter up to a factor of two between successive recurrence intervals.
 )
 
 // DefaultOnsetOptions returns the starting values.
@@ -115,6 +122,7 @@ func DefaultOnsetOptions() OnsetOptions {
 // interval, classify the shape, and score with the baseline taken only from before the onset.
 //
 // A series with no point at all is Missing; one whose baseline is too short is Insufficient.
+// Operations investigate the episode overlapping the incident, while brief dips need sustained recovery before closing it.
 func DetectOnset(kind MetricKind, s Series, opt OnsetOptions) Onset {
 	opt = onsetOptions(opt)
 	values := onsetPrepare(kind, s.Values)
@@ -122,33 +130,7 @@ func DetectOnset(kind MetricKind, s Series, opt OnsetOptions) Onset {
 	if result.Status != StatusNormal {
 		return result
 	}
-	run, direction := -1, 0
-	searchStart := onsetSearchStart(s, opt)
-	for i := searchStart; i < len(values); i++ {
-		delta := values[i] - center
-		dir := 0
-		if onsetFinite(delta) && math.Abs(delta) > opt.Threshold*scale {
-			if delta > 0 {
-				dir = 1
-			} else if kind != MetricSaturation {
-				dir = -1
-			}
-		}
-		if dir == 0 {
-			run, direction = -1, 0
-			continue
-		}
-		if dir != direction {
-			run, direction = i, dir
-		}
-		if time.Duration(i-run+1)*s.Step >= opt.Sustain {
-			return onsetResult(kind, s, values, nil, run, i, direction, false, result.Quality, opt)
-		}
-	}
-	if first, detected, dir := onsetIntermittent(kind, s, values, nil, nil, searchStart, baseEnd, center, scale, 0, opt); first >= 0 {
-		return onsetResult(kind, s, values, nil, first, detected, dir, true, result.Quality, opt)
-	}
-	return result
+	return onsetDetectEpisodes(kind, s, values, nil, nil, baseEnd, center, scale, 0, result, opt)
 }
 
 // DetectErrorRateOnset judges an error rate from its two counts per grid step (failed and total
@@ -159,6 +141,7 @@ func DetectOnset(kind MetricKind, s Series, opt OnsetOptions) Onset {
 // total missing everywhere is Missing. Wherever total has a sample, an absent failed sample
 // means zero failures because a counter does not exist before its first failure. Query failures
 // and incomplete responses must be handled by the telemetry boundary before calling this function.
+// Sparse failures establish an incident only with sustained count-based evidence, just as historical episodes must.
 func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 	opt = onsetOptions(opt)
 	values := make([]float64, len(total.Values))
@@ -209,15 +192,14 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 		return result
 	}
 	_, baseUpper := onsetWilson(baseFailed, baseTotal)
-	run, available := -1, -1
-	var stretchFailed, stretchTotal, availableTotal, observedTotal float64
+	available := -1
+	var availableTotal, observedTotal float64
 	fullStretch := false
 	searchStart := onsetSearchStart(total, opt)
 	for i := searchStart; i < len(values); i++ {
 		// Zero requests and missing scrapes both interrupt evidence of a sustained error rate.
 		if !onsetFinite(values[i]) {
-			run, available = -1, -1
-			stretchFailed, stretchTotal, availableTotal = 0, 0, 0
+			available, availableTotal = -1, 0
 			continue
 		}
 		if available < 0 {
@@ -228,25 +210,10 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 		if time.Duration(i-available+1)*total.Step >= opt.Sustain && availableTotal >= opt.MinRequests {
 			fullStretch = true
 		}
-		if (values[i]-center)/scale <= opt.Threshold {
-			run, stretchFailed, stretchTotal = -1, 0, 0
-			continue
-		}
-		if run < 0 {
-			run = i
-		}
-		stretchFailed += failures[i]
-		stretchTotal += counts[i]
-		if time.Duration(i-run+1)*total.Step < opt.Sustain || stretchTotal < opt.MinRequests {
-			continue
-		}
-		lower, _ := onsetWilson(stretchFailed, stretchTotal)
-		if lower > baseUpper {
-			return onsetResult(MetricErrorRate, total, values, counts, run, i, 1, false, result.Quality, opt)
-		}
 	}
-	if first, detected, dir := onsetIntermittent(MetricErrorRate, total, values, failures, counts, searchStart, baseEnd, center, scale, baseUpper, opt); first >= 0 {
-		return onsetResult(MetricErrorRate, total, values, counts, first, detected, dir, true, result.Quality, opt)
+	result = onsetDetectEpisodes(MetricErrorRate, total, values, failures, counts, baseEnd, center, scale, baseUpper, result, opt)
+	if len(result.Episodes) > 0 {
+		return result
 	}
 	if !fullStretch {
 		result.Status, result.Why = StatusInsufficient, "请求量不足或采样不连续，无法判断错误率"
@@ -295,104 +262,309 @@ func onsetSearchStart(s Series, opt OnsetOptions) int {
 	return min(i, len(s.Values))
 }
 
-func onsetIntermittent(kind MetricKind, s Series, values, failures, counts []float64, start, baseEnd int, center, scale, baseUpper float64, opt OnsetOptions) (int, int, int) {
-	type excursion struct {
-		first, last, direction int
-	}
-	// Compare duty cycles on the original samples with the same threshold and direction;
-	// trimming the baseline first would hide the very recurrence this comparison must reject.
-	share := func(lo, hi, direction int) float64 {
-		observed, abnormal := 0, 0
-		for _, value := range values[lo:hi] {
-			if !onsetFinite(value) {
-				continue
-			}
-			observed++
-			if float64(direction)*(value-center) > opt.Threshold*scale {
-				abnormal++
-			}
-		}
-		if observed == 0 {
-			return math.NaN()
-		}
-		// A grid sample represents one step, so the ratio is also a duration share.
-		return float64(abnormal) / float64(observed)
-	}
-	baselineShares := map[int]float64{1: share(0, baseEnd, 1), -1: share(0, baseEnd, -1)}
-	recentStart := opt.FaultStart.Add(-opt.Sustain)
-	if opt.FaultStart.IsZero() {
-		recentStart = s.At(len(values) - 1).Add(-opt.Sustain)
-	}
-	windowSteps := max(1, int(opt.Backtrack/s.Step))
-	runs := make([]excursion, 0)
-	direction := 0
-	for i := start; i < len(values); i++ {
-		delta := values[i] - center
-		dir := 0
-		if onsetFinite(delta) && math.Abs(delta) > opt.Threshold*scale {
-			if delta > 0 {
-				dir = 1
-			} else if counts == nil && kind != MetricSaturation {
-				dir = -1
-			}
-		}
-		if dir == 0 {
-			direction = 0
+type onsetEpisode struct {
+	first, detected, end, peak, direction int
+	intermittent                          bool
+}
+
+type onsetRun struct{ first, end, direction int }
+
+// A past episode cannot explain a later alert; retain every episode and choose an incident-overlapping summary only after scanning.
+func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []float64, baseEnd int, center, scale, baseUpper float64, result Onset, opt OnsetOptions) Onset {
+	threshold := opt.Threshold * scale
+	runs := onsetRuns(kind, values, center, threshold)
+	var episodes []onsetEpisode
+	for _, direction := range []int{1, -1} {
+		if direction < 0 && (kind == MetricErrorRate || kind == MetricSaturation) {
 			continue
 		}
-		if len(runs) == 0 || dir != direction {
-			runs = append(runs, excursion{first: i, last: i, direction: dir})
-		} else {
-			runs[len(runs)-1].last = i
-		}
-		direction = dir
-		left := max(start, i+1-windowSteps)
-		for len(runs) > 0 && runs[0].last < left {
-			runs = runs[1:]
-		}
-		first, segments := -1, 0
-		recent := false
-		var duration time.Duration
-		var failed, total float64
-		for _, run := range runs {
-			lo := max(left, run.first)
-			if run.direction != dir || lo > run.last || time.Duration(run.last-run.first+1)*s.Step >= opt.Sustain {
+		for i := 0; i < len(values); {
+			if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold {
+				i++
 				continue
 			}
-			if first < 0 {
-				first = lo
+			end, peak := onsetExcursion(values, s.Step, i, direction, center, threshold, opt)
+			detected := onsetSustained(values, failures, counts, s.Step, i, end, direction, center, threshold, baseUpper, opt)
+			if detected >= 0 {
+				episodes = append(episodes, onsetEpisode{first: i, detected: detected, end: end, peak: peak, direction: direction})
 			}
-			segments++
-			recent = recent || !s.At(run.last).Before(recentStart)
-			// Each observed grid value represents one step; normal and missing steps add no time.
-			duration += time.Duration(run.last-lo+1) * s.Step
-			if counts != nil {
-				for j := lo; j <= run.last; j++ {
-					failed += failures[j]
-					total += counts[j]
-				}
+			i = end
+		}
+	}
+	intermittent := onsetIntermittent(values, failures, counts, s.Step, runs, episodes, center, threshold, baseUpper, opt)
+	all := append(append([]onsetEpisode(nil), episodes...), onsetMergeEpisodes(values, intermittent)...)
+	var accepted []onsetEpisode
+	for _, episode := range intermittent {
+		var history []onsetEpisode
+		for _, prior := range all {
+			if onsetIndependent(prior, episode, baseEnd, s.Step, opt) {
+				history = append(history, prior)
 			}
 		}
-		if segments < onsetIntermittentRuns || duration < opt.Sustain || !recent {
-			continue
-		}
-		baselineShare, windowShare := baselineShares[dir], share(left, i+1, dir)
+		baselineShare := onsetEpisodeShare(values, history, 0, baseEnd, episode.direction, center, threshold)
+		left := max(0, episode.detected+1-max(1, int(opt.Backtrack/s.Step)))
+		windowShare := onsetEpisodeShare(values, []onsetEpisode{episode}, left, episode.detected+1, episode.direction, center, threshold)
 		if !onsetFinite(baselineShare) || baselineShare > onsetIntermittentBaseShare ||
 			windowShare < baselineShare*onsetIntermittentRatio || windowShare-baselineShare < onsetIntermittentShareGap {
 			continue
 		}
+		accepted = append(accepted, episode)
+	}
+	for _, episode := range append(episodes, onsetMergeEpisodes(values, accepted)...) {
+		verdict := onsetResult(kind, s, values, counts, episode, result.Quality, opt)
+		if onsetRecurring(values, s.Step, all, episode, baseEnd, center, opt) {
+			verdict.Status, verdict.Quality.Recurring, verdict.Why = StatusNormal, true, "基线里已有同样的模式"
+		}
+		result.Episodes = append(result.Episodes, verdict)
+	}
+	return onsetSelect(s, result, opt)
+}
+
+// The same duration, request floor and interval estimate must qualify both an incident and its historical counterparts.
+func onsetSustained(values, failures, counts []float64, step time.Duration, first, end, direction int, center, threshold, baseUpper float64, opt OnsetOptions) int {
+	run := -1
+	var failed, total float64
+	for i := first; i < end; i++ {
+		if !onsetFinite(values[i]) || float64(direction)*(values[i]-center) <= threshold {
+			run, failed, total = -1, 0, 0
+			continue
+		}
+		if run < 0 {
+			run = i
+		}
 		if counts != nil {
-			if total < opt.MinRequests {
-				continue
-			}
-			lower, _ := onsetWilson(failed, total)
-			if lower <= baseUpper {
-				continue
+			failed += failures[i]
+			total += counts[i]
+		}
+		if time.Duration(i-run+1)*step < opt.Sustain {
+			continue
+		}
+		if counts == nil {
+			return i
+		}
+		if total >= opt.MinRequests {
+			if lower, _ := onsetWilson(failed, total); lower > baseUpper {
+				return i
 			}
 		}
-		return first, i, dir
 	}
-	return -1, -1, 0
+	return -1
+}
+
+// Short bursts remain separate observations even when recovery hysteresis keeps the incident open.
+func onsetRuns(kind MetricKind, values []float64, center, threshold float64) []onsetRun {
+	var runs []onsetRun
+	for i, value := range values {
+		direction := 0
+		if onsetFinite(value) && value-center > threshold {
+			direction = 1
+		} else if onsetFinite(value) && center-value > threshold && kind != MetricErrorRate && kind != MetricSaturation {
+			direction = -1
+		}
+		if direction == 0 {
+			continue
+		}
+		if len(runs) > 0 && runs[len(runs)-1].end == i && runs[len(runs)-1].direction == direction {
+			runs[len(runs)-1].end = i + 1
+		} else {
+			runs = append(runs, onsetRun{first: i, end: i + 1, direction: direction})
+		}
+	}
+	return runs
+}
+
+// Repeated short bursts, including sustained spikes, matter together when their cumulative abnormal time and counts establish failure.
+func onsetIntermittent(values, failures, counts []float64, step time.Duration, runs []onsetRun, sustained []onsetEpisode, center, threshold, baseUpper float64, opt OnsetOptions) []onsetEpisode {
+	var short []onsetRun
+	for _, run := range runs {
+		if time.Duration(run.end-run.first)*step > onsetSpikeDuration && time.Duration(run.end-run.first)*step >= opt.Sustain {
+			continue
+		}
+		covered := false
+		for _, episode := range sustained {
+			if episode.direction == run.direction && run.first >= episode.first && run.end <= episode.end &&
+				(episode.end == len(values) || time.Duration(episode.end-episode.first)*step > onsetSpikeDuration) {
+				covered = true
+				break
+			}
+		}
+		if !covered {
+			short = append(short, run)
+		}
+	}
+	windowSteps := max(1, int(opt.Backtrack/step))
+	var episodes []onsetEpisode
+	for r, current := range short {
+		for i := current.first; i < current.end; i++ {
+			left := max(0, i+1-windowSteps)
+			first, peak, segments, abnormal := -1, i, 0, 0
+			var failed, total float64
+			for _, run := range short[:r+1] {
+				lo, hi := max(left, run.first), min(i+1, run.end)
+				if run.direction != current.direction || lo >= hi {
+					continue
+				}
+				if first < 0 {
+					first = lo
+				}
+				segments++
+				abnormal += hi - lo
+				for j := lo; j < hi; j++ {
+					if float64(current.direction)*(values[j]-values[peak]) > 0 {
+						peak = j
+					}
+					if counts != nil {
+						failed += failures[j]
+						total += counts[j]
+					}
+				}
+			}
+			if segments < onsetIntermittentRuns || time.Duration(abnormal)*step < opt.Sustain {
+				continue
+			}
+			if counts != nil {
+				if total < opt.MinRequests {
+					continue
+				}
+				if lower, _ := onsetWilson(failed, total); lower <= baseUpper {
+					continue
+				}
+			}
+			end, tailPeak := onsetExcursion(values, step, current.first, current.direction, center, threshold, opt)
+			if float64(current.direction)*(values[tailPeak]-values[peak]) > 0 {
+				peak = tailPeak
+			}
+			episodes = append(episodes, onsetEpisode{first: first, detected: i, end: end, peak: peak, direction: current.direction, intermittent: true})
+		}
+	}
+	return episodes
+}
+
+// Overlapping detection windows describe one intermittent incident, but only after each window has passed its evidence checks.
+func onsetMergeEpisodes(values []float64, episodes []onsetEpisode) []onsetEpisode {
+	var merged []onsetEpisode
+	for _, episode := range episodes {
+		found := false
+		for j := len(merged) - 1; j >= 0; j-- {
+			prior := &merged[j]
+			if prior.direction != episode.direction {
+				continue
+			}
+			if episode.first < prior.end {
+				prior.end = max(prior.end, episode.end)
+				if float64(episode.direction)*(values[episode.peak]-values[prior.peak]) > 0 {
+					prior.peak = episode.peak
+				}
+				found = true
+			}
+			break
+		}
+		if !found {
+			merged = append(merged, episode)
+		}
+	}
+	return merged
+}
+
+// Isolated failures do not establish a historical duty cycle; only episodes that pass the incident's evidence requirements count.
+func onsetEpisodeShare(values []float64, episodes []onsetEpisode, first, end, direction int, center, threshold float64) float64 {
+	observed, abnormal := 0, 0
+	for i := first; i < end; i++ {
+		if !onsetFinite(values[i]) {
+			continue
+		}
+		observed++
+		if float64(direction)*(values[i]-center) <= threshold {
+			continue
+		}
+		for _, episode := range episodes {
+			if episode.direction == direction && i >= episode.first && i < episode.end {
+				abnormal++
+				break
+			}
+		}
+	}
+	if observed == 0 {
+		return math.NaN()
+	}
+	return float64(abnormal) / float64(observed)
+}
+
+// Regular, independent historical episodes suggest scheduled work; a fault continuing out of the baseline is not a recurrence.
+func onsetRecurring(values []float64, step time.Duration, episodes []onsetEpisode, detected onsetEpisode, baseEnd int, center float64, opt OnsetOptions) bool {
+	var starts []int
+	peak := float64(detected.direction) * (values[detected.peak] - center)
+	for _, episode := range episodes {
+		if episode.direction != detected.direction || episode.intermittent != detected.intermittent || !onsetIndependent(episode, detected, baseEnd, step, opt) {
+			continue
+		}
+		if float64(episode.end-episode.first) >= onsetRecurringDuration*float64(detected.end-detected.first) &&
+			float64(episode.direction)*(values[episode.peak]-center) >= onsetRecurringPeak*peak {
+			starts = append(starts, episode.first)
+		}
+	}
+	if len(starts) < onsetRecurringRuns {
+		return false
+	}
+	sort.Ints(starts)
+	starts = append(starts, detected.first)
+	shortest, longest := len(values), 0
+	for i := 1; i < len(starts); i++ {
+		gap := starts[i] - starts[i-1]
+		shortest, longest = min(shortest, gap), max(longest, gap)
+	}
+	return shortest > 0 && float64(longest) <= onsetRecurringPeriodRatio*float64(shortest)
+}
+
+// Only a full observed recovery separates historical work from the same incident continuing out of the baseline.
+func onsetIndependent(earlier, detected onsetEpisode, baseEnd int, step time.Duration, opt OnsetOptions) bool {
+	return earlier.end <= baseEnd && time.Duration(detected.first-earlier.end)*step >= opt.Sustain
+}
+
+// The active incident takes precedence over historical excursions, and recovered episodes retain their actual recovery time.
+func onsetSelect(s Series, result Onset, opt OnsetOptions) Onset {
+	if len(result.Episodes) == 0 {
+		return result
+	}
+	faultStart, faultEnd := opt.FaultStart, opt.FaultEnd
+	if faultStart.IsZero() {
+		faultStart = s.At(onsetSearchStart(s, opt))
+	}
+	if faultEnd.IsZero() {
+		faultEnd = s.At(len(s.Values))
+	}
+	sort.SliceStable(result.Episodes, func(i, j int) bool { return result.Episodes[i].Start.Before(result.Episodes[j].Start) })
+	priority := func(episode Onset) int {
+		if !episode.Start.Before(faultEnd) || !episode.RecoveredAt.IsZero() && !episode.RecoveredAt.After(faultStart) {
+			return 0
+		}
+		p := 1
+		if episode.Status == StatusAnomalous && episode.Shape != ShapeSpike {
+			p++
+			if episode.RecoveredAt.IsZero() || !episode.RecoveredAt.Before(faultEnd) {
+				p++
+			}
+		}
+		return p
+	}
+	distance := func(episode Onset) time.Duration {
+		if !episode.Start.Before(faultEnd) {
+			return episode.Start.Sub(faultEnd)
+		}
+		if !episode.RecoveredAt.IsZero() && !episode.RecoveredAt.After(faultStart) {
+			return faultStart.Sub(episode.RecoveredAt)
+		}
+		return 0
+	}
+	selected := result.Episodes[0]
+	for _, episode := range result.Episodes[1:] {
+		if priority(episode) > priority(selected) || priority(episode) == priority(selected) &&
+			(distance(episode) < distance(selected) || distance(episode) == distance(selected) && episode.End.After(selected.End)) {
+			selected = episode
+		}
+	}
+	selected.Episodes = result.Episodes
+	return selected
 }
 
 func onsetPrepare(kind MetricKind, raw []float64) []float64 {
@@ -557,7 +729,9 @@ func onsetWilson(failed, total float64) (float64, float64) {
 	return math.Max(0, center-half), math.Min(1, center+half)
 }
 
-func onsetResult(kind MetricKind, s Series, values, weights []float64, first, detected, direction int, intermittent bool, quality Quality, opt OnsetOptions) Onset {
+// Incident strength and shape must describe the detected episode, not unrelated changes later in the window.
+func onsetResult(kind MetricKind, s Series, values, weights []float64, episode onsetEpisode, quality Quality, opt OnsetOptions) Onset {
+	first, detected, direction := episode.first, episode.detected, episode.direction
 	lo := detected - int(opt.Backtrack/s.Step)
 	if lo < 0 {
 		lo = 0
@@ -565,8 +739,9 @@ func onsetResult(kind MetricKind, s Series, values, weights []float64, first, de
 	if !opt.FaultStart.IsZero() {
 		lo = max(lo, onsetSearchStart(s, opt))
 	}
+	lo = min(lo, first)
 	split, best := first, math.Inf(1)
-	if !intermittent {
+	if !episode.intermittent {
 		for i := lo + 1; i <= first; i++ {
 			cost := onsetSpread(values, weights, lo, i) + onsetSpread(values, weights, i, detected+1)
 			if cost < best {
@@ -574,11 +749,14 @@ func onsetResult(kind MetricKind, s Series, values, weights []float64, first, de
 			}
 		}
 	}
-	center, scale, clean, floored, contaminated := onsetReference(kind, values[:split], opt)
+	center, _, clean, floored, contaminated := onsetReference(kind, values[:split], opt)
 	quality.ScaleFloored, quality.Contaminated = floored, quality.Contaminated || contaminated
 	result := Onset{
 		Status: StatusAnomalous, Start: s.At(split - 1), End: s.At(split), DetectedAt: s.At(detected),
 		Baseline: onsetRaw(kind, center), Quality: quality, Direction: "up",
+	}
+	if direction < 0 {
+		result.Direction = "down"
 	}
 	// Missing samples widen the onset interval instead of inventing an exact instant in the gap.
 	for i := split - 1; i >= 0; i-- {
@@ -594,36 +772,40 @@ func onsetResult(kind MetricKind, s Series, values, weights []float64, first, de
 		}
 	}
 	spread := math.Max(onsetQuantile(clean, 0.75)-onsetQuantile(clean, 0.25), onsetFloor(kind, center))
-	peak, shapePeak, peakIndex := center, center, split
-	for i := split; i < len(values); i++ {
-		if !onsetFinite(values[i]) {
-			continue
-		}
-		// BARO measures the whole post-onset tail; shape still describes the detected excursion.
-		if math.Abs(values[i]-center) > math.Abs(peak-center) {
-			peak = values[i]
-		}
-		if float64(direction)*(values[i]-center) > float64(direction)*(shapePeak-center) {
-			shapePeak, peakIndex = values[i], i
-		}
-	}
-	if intermittent {
-		// Keep the direction whose duty cycle passed the baseline comparison.
-		peak = shapePeak
-	}
-	result.Score, result.Peak = math.Abs(peak-center)/spread, onsetRaw(kind, peak)
-	if peak < center {
-		result.Direction = "down"
-	}
-	shape, recovered := onsetShape(values, s.Step, split, peakIndex, center, scale, opt)
+	peak := values[episode.peak]
+	result.Score, result.Peak = math.Max(0, float64(direction)*(peak-center))/spread, onsetRaw(kind, peak)
+	shape, recovered := onsetShape(values, s.Step, first, episode.end, episode.peak, episode.intermittent, opt)
 	result.Shape = shape
 	if recovered >= 0 {
 		result.RecoveredAt = s.At(recovered)
 	}
-	if intermittent {
-		result.Shape = ShapeIntermittent
-	}
 	return result
+}
+
+// Recovery needs as much observed time as detection; one normal scrape or a missing scrape cannot close an incident.
+func onsetExcursion(values []float64, step time.Duration, first, direction int, center, threshold float64, opt OnsetOptions) (int, int) {
+	normal, peakIndex := -1, first
+	for i := first; i < len(values); i++ {
+		deviation := float64(direction) * (values[i] - center)
+		if !onsetFinite(deviation) {
+			normal = -1
+			continue
+		}
+		if deviation > threshold {
+			normal = -1
+			if float64(direction)*(values[i]-values[peakIndex]) > 0 {
+				peakIndex = i
+			}
+			continue
+		}
+		if normal < 0 {
+			normal = i
+		}
+		if time.Duration(i-normal+1)*step >= opt.Sustain {
+			return normal, peakIndex
+		}
+	}
+	return len(values), peakIndex
 }
 
 func onsetSpread(values, weights []float64, start, end int) float64 {
@@ -646,39 +828,21 @@ func onsetSpread(values, weights []float64, start, end int) float64 {
 	return math.Max(0, squares-sum*sum/weight)
 }
 
-func onsetShape(values []float64, step time.Duration, split, peakIndex int, center, scale float64, opt OnsetOptions) (string, int) {
-	firstAbnormal, lastAbnormal := -1, -1
-	tail := make([]float64, 0)
-	for i := split; i < len(values); i++ {
-		if !onsetFinite(values[i]) {
-			continue
+// Recovery needs observed baseline data; ordinary gaps between intermittent failures do not establish recovery.
+func onsetShape(values []float64, step time.Duration, first, end, peakIndex int, intermittent bool, opt OnsetOptions) (string, int) {
+	if intermittent {
+		if end < len(values) {
+			return ShapeIntermittent, end
 		}
-		if math.Abs(values[i]-center) > opt.Threshold*scale {
-			if firstAbnormal < 0 {
-				firstAbnormal = i
-			}
-			lastAbnormal = i
-		}
-		if time.Duration(len(values)-1-i)*step <= opt.Sustain {
-			tail = append(tail, values[i])
-		}
+		return ShapeIntermittent, -1
 	}
-	if len(tail) > 0 && math.Abs(onsetQuantile(tail, 0.5)-center) <= opt.Threshold*scale {
-		recovered := -1
-		if lastAbnormal >= 0 {
-			for i := lastAbnormal + 1; i < len(values); i++ {
-				if onsetFinite(values[i]) && math.Abs(values[i]-center) <= opt.Threshold*scale {
-					recovered = i
-					break
-				}
-			}
+	if end < len(values) {
+		if time.Duration(end-first)*step <= onsetSpikeDuration {
+			return ShapeSpike, end
 		}
-		if firstAbnormal >= 0 && time.Duration(lastAbnormal-firstAbnormal)*step <= onsetSpikeDuration {
-			return ShapeSpike, recovered
-		}
-		return ShapeRecovered, recovered
+		return ShapeRecovered, end
 	}
-	if time.Duration(peakIndex-split)*step >= opt.Sustain && onsetCorrelation(values, split, peakIndex+1) >= onsetRampCorrelation {
+	if time.Duration(peakIndex-first)*step >= opt.Sustain && onsetCorrelation(values, first, peakIndex+1) >= onsetRampCorrelation {
 		return ShapeRamp, -1
 	}
 	return ShapeStep, -1

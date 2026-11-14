@@ -30,6 +30,8 @@ const (
 	// Four scrapes tolerate jitter; a minute is the minimum smoothing window for fast collectors.
 	rcaRateWindowSeconds = 60
 	rcaRateScrapes       = 4
+	// One hundred requests give P99's one-percent tail at least one observation; this is only a resolution floor.
+	rcaP99MinRequests = 100
 	// Ten minutes exposes slow scrape cadences without reading the full detection baseline.
 	rcaScrapeProbeSeconds = 600
 	// When timestamps are unavailable, thirty-second scrapes give a two-minute rate window.
@@ -58,9 +60,11 @@ type RCAOnset struct {
 	Peak        *float64    `json:"peak"`
 	Quality     rca.Quality `json:"quality"`
 	Why         string      `json:"why,omitempty"`
+	Episodes    []RCAOnset  `json:"episodes,omitempty"` // independent summaries for incident-wide gating
 }
 
 // Value restores missing numeric observations as NaN for the pure ranking functions.
+// Preserve every episode because an early recovery cannot disprove a later fault.
 func (o RCAOnset) Value() rca.Onset {
 	value := func(v *float64) float64 {
 		if v == nil {
@@ -68,9 +72,13 @@ func (o RCAOnset) Value() rca.Onset {
 		}
 		return *v
 	}
-	return rca.Onset{Status: o.Status, Direction: o.Direction, Start: o.Start, End: o.End,
+	out := rca.Onset{Status: o.Status, Direction: o.Direction, Start: o.Start, End: o.End,
 		DetectedAt: o.DetectedAt, RecoveredAt: o.RecoveredAt, Shape: o.Shape, Score: value(o.Score), Baseline: value(o.Baseline),
 		Peak: value(o.Peak), Quality: o.Quality, Why: o.Why}
+	for _, episode := range o.Episodes {
+		out.Episodes = append(out.Episodes, episode.Value())
+	}
+	return out
 }
 
 // RCAMetric carries both a detection and the query that reproduces its input.
@@ -342,6 +350,50 @@ func rcaHasFault(s rca.Series, fault timeRange) bool {
 	return false
 }
 
+// rcaLatencyOnset requires minimum tail sampling in each rate window; it cannot correct coarse histogram interpolation.
+func rcaLatencyOnset(s, requests rca.Series, rateWindowSeconds int, fault timeRange, options rca.OnsetOptions) rca.Onset {
+	s.Values = append([]float64(nil), s.Values...)
+	lowVolume, lowFault := false, false
+	for i := range s.Values {
+		if i >= len(requests.Values) || !rcaFinite(requests.Values[i]) || requests.Values[i] < 0 {
+			s.Values[i] = math.NaN()
+			continue
+		}
+		if requests.Values[i]*float64(rateWindowSeconds) < rcaP99MinRequests {
+			s.Values[i] = math.NaN()
+			lowVolume = true
+			at := s.At(i)
+			lowFault = lowFault || !at.Before(fault.start) && at.Before(fault.end)
+		}
+	}
+	onset := rca.DetectOnset(rca.MetricLatency, s, options)
+	if onset.Status == rca.StatusMissing || onset.Status == rca.StatusInsufficient {
+		onset.Baseline, onset.Peak = math.NaN(), math.NaN()
+	}
+	onset.Quality.LowVolume = lowVolume
+	for i := range onset.Episodes {
+		onset.Episodes[i].Quality.LowVolume = lowVolume
+	}
+	if !rcaHasFault(s, fault) {
+		onset = rca.Onset{Status: rca.StatusMissing, Why: "故障窗内没有可用的延迟数据",
+			Baseline: math.NaN(), Peak: math.NaN(), Quality: onset.Quality}
+		if lowFault {
+			onset.Status = rca.StatusInsufficient
+		}
+	}
+	if lowVolume && onset.Status == rca.StatusInsufficient {
+		onset.Why = fmt.Sprintf("请求量不足：每个 rate 窗口至少需要 %d 次请求，低于下限的 P99 点已按缺点处理", rcaP99MinRequests)
+	}
+	return onset
+}
+
+// rcaLatencyQuery reproduces the sampling gate because sparse windows cannot resolve P99's one-percent tail.
+func rcaLatencyQuery(latency, requests, labels string, rateWindowSeconds int) string {
+	return fmt.Sprintf(`(%s) and on (%s) ((sum by (%s) (%s)) * %d >= %d)`,
+		latency, labels, labels, requests, rateWindowSeconds, rcaP99MinRequests)
+}
+
+// Keep all episode verdicts across the telemetry boundary so the alert gate can inspect the complete incident history.
 func rcaWireOnset(o rca.Onset) RCAOnset {
 	number := func(v float64) *float64 {
 		if !rcaFinite(v) {
@@ -356,6 +408,9 @@ func rcaWireOnset(o rca.Onset) RCAOnset {
 	}
 	if o.Status == rca.StatusAnomalous {
 		out.Score = number(o.Score)
+	}
+	for _, episode := range o.Episodes {
+		out.Episodes = append(out.Episodes, rcaWireOnset(episode))
 	}
 	return out
 }
@@ -489,11 +544,35 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	}
 	options := rca.DefaultOnsetOptions()
 	options.FaultStart = fault.start
+	options.FaultEnd = fault.end
 	metric := func(name, id, title string, kind rca.MetricKind) RCAMetric {
 		q := byID[id]
 		s := series[id][name]
 		if q.err != nil {
 			return rcaMissingMetric(title, kind, q.query, m.upstream(prometheusSource, q.err).Error())
+		}
+		if kind == rca.MetricLatency {
+			requestID, labels := "requests", "service"
+			switch id {
+			case "client_p99", "server_p99":
+				requestID, labels = "edge_requests", "client, server"
+			case "incoming_p99":
+				requestID, labels = "incoming_requests", "server"
+			}
+			requests := byID[requestID]
+			rateWindowSeconds := max(rcaRateWindowSeconds, body.Budget.RateWindowSeconds)
+			query := rcaLatencyQuery(q.query, requests.query, labels, rateWindowSeconds)
+			if requests.err != nil {
+				return rcaMissingMetric(title, kind, query, "无法核实延迟的请求量："+m.upstream(prometheusSource, requests.err).Error())
+			}
+			if q.incomplete || requests.incomplete {
+				return rcaMissingMetric(title, kind, query, "延迟或请求量查询不完整，无法核实 P99 的采样量")
+			}
+			if len(s.Values) == 0 || !rcaHasFault(series[requestID][name], fault) {
+				return rcaMissingMetric(title, kind, query, "故障窗内没有延迟数据或同窗请求量")
+			}
+			onset := rcaLatencyOnset(s, series[requestID][name], rateWindowSeconds, fault, options)
+			return RCAMetric{Metric: title, Kind: kind, Query: query, Onset: rcaWireOnset(onset)}
 		}
 		if !rcaHasFault(s, fault) {
 			return rcaMissingMetric(title, kind, q.query, "故障窗内没有可用的指标数据")
@@ -646,38 +725,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			}
 		}
 	}
-	callers := make(map[string]rca.ObjectSignals, len(body.Services))
-	for _, object := range body.Services {
-		caller := rca.ObjectSignals{Name: object.Name, Kind: object.Kind, Missing: object.Missing}
-		for _, row := range object.Metrics {
-			caller.Onsets = append(caller.Onsets, rca.MetricOnset{Metric: row.Metric, Kind: row.Kind, Source: row.Source, Onset: row.Onset.Value(), Query: row.Query})
-		}
-		callers[object.Name] = caller
-	}
-	for i := range body.Services {
-		object := &body.Services[i]
-		retry := false
-		for _, row := range object.Metrics {
-			if row.Kind != rca.MetricTraffic || row.Source != "" {
-				continue
-			}
-			for _, edge := range body.Edges {
-				if edge.Server == object.Name && rca.RetryTraffic(row.Onset.Value(), callers[edge.Client], rca.Window{Start: fault.start, End: fault.end}) {
-					retry = true
-					break
-				}
-			}
-		}
-		if retry {
-			changes := object.Changes[:0]
-			for _, change := range object.Changes {
-				if change.Kind != rca.ChangeTraffic {
-					changes = append(changes, change)
-				}
-			}
-			object.Changes = changes
-		}
-	}
+	rcaTrafficChanges(body, fault)
 	affected := map[string]bool{}
 	for _, object := range append(append([]RCAObject(nil), body.Services...), body.Resources...) {
 		for _, row := range object.Metrics {
@@ -710,6 +758,53 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	}
 	body.Affected = rcaNames(affected)
 	body.Missing = append(body.Missing, "没有统一的发布、配置变更与重启记录；实例首次出现仅是取数窗内的观测")
+}
+
+// rcaTrafficChanges keeps transferred load on the capacity bottleneck, using the same rule as candidate ranking.
+func rcaTrafficChanges(body *RCAAnomaliesResponse, fault timeRange) {
+	byName := map[string]rca.ObjectSignals{}
+	var names []string
+	for _, group := range [][]RCAObject{body.Services, body.Resources} {
+		for _, object := range group {
+			signals, exists := byName[object.Name]
+			if !exists {
+				signals = rca.ObjectSignals{Name: object.Name, Kind: object.Kind, Hosts: object.Hosts, Missing: object.Missing}
+				names = append(names, object.Name)
+			}
+			signals.Changes = append(signals.Changes, object.Changes...)
+			for _, row := range object.Metrics {
+				signals.Onsets = append(signals.Onsets, rca.MetricOnset{Metric: row.Metric, Kind: row.Kind, Source: row.Source,
+					Onset: row.Onset.Value(), Query: row.Query, ExtraFailures: row.ExtraFailures})
+			}
+			byName[object.Name] = signals
+		}
+	}
+	objects := make([]rca.ObjectSignals, 0, len(names))
+	for _, name := range names {
+		objects = append(objects, byName[name])
+	}
+	edges := make([]rca.CallEdge, 0, len(body.Edges))
+	for _, row := range body.Edges {
+		edge := rca.CallEdge{Client: row.Client, Server: row.Server}
+		for _, metric := range row.Metrics {
+			edge.Onsets = append(edge.Onsets, rca.MetricOnset{Metric: metric.Metric, Kind: metric.Kind, Source: metric.Source,
+				Onset: metric.Onset.Value(), Query: metric.Query, ExtraFailures: metric.ExtraFailures})
+		}
+		edges = append(edges, edge)
+	}
+	traffic := rca.TrafficChanges(objects, edges, rca.Window{Start: fault.start, End: fault.end})
+	for _, group := range [][]RCAObject{body.Services, body.Resources} {
+		for i := range group {
+			object := &group[i]
+			changes := object.Changes[:0]
+			for _, change := range object.Changes {
+				if change.Kind != rca.ChangeTraffic {
+					changes = append(changes, change)
+				}
+			}
+			object.Changes = append(changes, traffic[object.Name]...)
+		}
+	}
 }
 
 func rcaMetricChange(row RCAMetric, bounded bool, fault timeRange) *rca.Change {

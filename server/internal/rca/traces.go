@@ -56,25 +56,28 @@ func (l Location) Object() string {
 	return l.Service
 }
 
-// TerminalError is where one failed trace ends: a failed span none of whose children failed.
+// TerminalError is where one failed trace ends: a failed span with no propagated child failure.
 type TerminalError struct {
 	Location
 	Message string
-	// Side marks a terminal error that is not the one the request died of: under the same parent
-	// another failure ended later (ported from v1.2's red-herring rule). It is reported, not counted.
+	// Side marks a handled child failure or a sibling call that failed before the final failure.
+	// It is reported, not counted as the failure that killed the request.
 	Side bool
 }
 
 // TerminalErrors finds the terminal errors of a trace. Nested failures of the same operation
 // collapse into the innermost; a client span and the server span it called count as one call.
 // A trace whose parent links are broken (Partial, or spans dropped by the store) still answers
-// from what is there.
+// from what is there. A child error handled by a successful request cannot explain its caller's failure.
 func TerminalErrors(t Trace) []TerminalError {
 	g := traceLinks(t)
 	hasFailedChild := make([]bool, len(t.Spans))
 	for i, span := range t.Spans {
 		if span.Error {
 			for parent, hops := g.parent[i], 0; parent >= 0 && hops < len(t.Spans); parent, hops = g.parent[parent], hops+1 {
+				if traceHandledError(t.Spans[parent]) {
+					break
+				}
 				hasFailedChild[parent] = true
 			}
 		}
@@ -91,9 +94,17 @@ func TerminalErrors(t Trace) []TerminalError {
 			continue
 		}
 		anchor := g.anchor(t, i)
-		leaves = append(leaves, terminal{i, anchor, TerminalError{
-			Location: g.location(t, i), Message: span.Message,
-		}})
+		value := TerminalError{Location: g.location(t, i), Message: span.Message}
+		for parent, hops := g.parent[i], 0; parent >= 0 && hops < len(t.Spans); parent, hops = g.parent[parent], hops+1 {
+			if traceHandledError(t.Spans[parent]) {
+				value.Side = true
+				break
+			}
+		}
+		leaves = append(leaves, terminal{i, anchor, value})
+		if value.Side {
+			continue
+		}
 		if span.Parent != "" && span.Start.Add(span.Duration).After(latestChild[span.Parent]) {
 			latestChild[span.Parent] = span.Start.Add(span.Duration)
 		}
@@ -105,7 +116,8 @@ func TerminalErrors(t Trace) []TerminalError {
 	for i := range leaves {
 		span, call := t.Spans[leaves[i].index], t.Spans[leaves[i].anchor]
 		// Compare only observed siblings; disconnected fragments do not establish causality.
-		leaves[i].value.Side = span.Parent != "" && span.Start.Add(span.Duration).Before(latestChild[span.Parent]) ||
+		leaves[i].value.Side = leaves[i].value.Side ||
+			span.Parent != "" && span.Start.Add(span.Duration).Before(latestChild[span.Parent]) ||
 			call.Parent != "" && call.Start.Add(call.Duration).Before(latestCall[call.Parent])
 	}
 	sort.Slice(leaves, func(i, j int) bool {
@@ -127,6 +139,11 @@ func TerminalErrors(t Trace) []TerminalError {
 		result = append(result, leaf.value)
 	}
 	return result
+}
+
+// A successful serving or client call boundary shows that its child error was handled locally.
+func traceHandledError(span Span) bool {
+	return !span.Error && (strings.EqualFold(span.Kind, "server") || strings.EqualFold(span.Kind, "consumer") || strings.EqualFold(span.Kind, "client"))
 }
 
 // SelfTime is the time a span spent that none of its children accounts for.
@@ -394,6 +411,7 @@ func traceLinks(t Trace) traceGraph {
 	return g
 }
 
+// A failed client call with no failed server counterpart belongs to the peer, independent of error wording.
 func (g traceGraph) location(t Trace, i int) Location {
 	span := t.Spans[i]
 	location := Location{Service: span.Service, Operation: span.Name}

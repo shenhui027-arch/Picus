@@ -97,6 +97,7 @@ type rcaMetricOutput struct {
 	Peak        any      `json:"peak,omitempty"`
 	Score       any      `json:"score,omitempty"`
 	Quality     []string `json:"quality,omitempty"`
+	recurring   bool
 }
 
 type rcaServiceOutput struct {
@@ -166,7 +167,7 @@ func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
 		OnsetStart: t.rcaTime(o.Start), OnsetEnd: t.rcaTime(o.End), DetectedAt: t.rcaTime(o.DetectedAt),
 		RecoveredAt: t.rcaTime(o.RecoveredAt),
 		Shape:       o.Shape, Baseline: numberPtr(m.Onset.Baseline), Peak: numberPtr(m.Onset.Peak),
-		Score: numberPtr(m.Onset.Score), Quality: []string{},
+		Score: numberPtr(m.Onset.Score), Quality: []string{}, recurring: o.Quality.Recurring,
 	}
 	if o.Status != rca.StatusAnomalous {
 		out.Score = nil
@@ -176,6 +177,9 @@ func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
 	}
 	if o.Quality.Contaminated {
 		out.Quality = append(out.Quality, "基线含异常点")
+	}
+	if o.Quality.Recurring && o.Why == "" {
+		out.Quality = append(out.Quality, "基线里已有同样的模式")
 	}
 	if o.Quality.MissingRatio > 0 {
 		out.Quality = append(out.Quality, fmt.Sprintf("缺点比例 %v", number(o.Quality.MissingRatio)))
@@ -200,7 +204,7 @@ func (t *toolset) rcaChange(c rca.Change) rcaChangeOutput {
 	return out
 }
 
-// Normal objects take one row. Missing metrics remain explicit even when their neighbours are normal.
+// Normal objects take one row; recurring baseline patterns keep their explanation so ordinary operation is not mistaken for a new incident.
 func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetricOutput) {
 	status := rca.StatusNormal
 	out := []rcaMetricOutput{}
@@ -210,7 +214,7 @@ func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetric
 		} else if status != rca.StatusAnomalous && m.Onset.Status != rca.StatusNormal {
 			status = m.Onset.Status
 		}
-		if m.Onset.Status != rca.StatusNormal || m.Source == "callers" {
+		if m.Onset.Status != rca.StatusNormal || m.Source == "callers" || m.Onset.Quality.Recurring {
 			out = append(out, t.rcaMetric(m))
 		}
 	}
@@ -218,6 +222,15 @@ func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetric
 		status = rca.StatusMissing
 	}
 	return status, out
+}
+
+func rcaHasRecurring(metrics []rcaMetricOutput) bool {
+	for _, metric := range metrics {
+		if metric.recurring {
+			return true
+		}
+	}
+	return false
 }
 
 // Merge trace-observed calls before choosing the scope: a missing graph edge must not hide metrics.
@@ -510,7 +523,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if len(obj.Changes) > 0 {
 			status = rca.StatusAnomalous
 		}
-		if status == rca.StatusNormal {
+		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
 			out.Normal = append(out.Normal, obj.Name)
 		} else {
 			out.Services = append(out.Services, rcaServiceOutput{obj.Name, obj.Kind, status, metrics})
@@ -567,7 +580,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		_, metrics := t.rcaMetrics(edge.Metrics)
 		anomalous := []rcaMetricOutput{}
 		for _, m := range metrics {
-			if m.Status == rca.StatusAnomalous {
+			if m.Status == rca.StatusAnomalous || m.recurring {
 				anomalous = append(anomalous, m)
 			}
 		}
@@ -583,7 +596,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if len(obj.Changes) > 0 {
 			status = rca.StatusAnomalous
 		}
-		if status == rca.StatusNormal {
+		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
 			out.Normal = append(out.Normal, obj.Name)
 		} else {
 			out.Resources = append(out.Resources, rcaResourceOutput{obj.Name, obj.Kind, status, metrics})
@@ -628,7 +641,7 @@ func rcaMetricSummary(rows []rcaMetricOutput, service bool) []rcaMetricOutput {
 			anomalous = i
 		} else if row.Source == "callers" && callers < 0 {
 			callers = i
-		} else if row.Status != rca.StatusNormal && other < 0 {
+		} else if (row.Status != rca.StatusNormal || row.recurring) && other < 0 {
 			other = i
 		}
 	}
@@ -679,7 +692,12 @@ func (out *rcaAnomaliesOutput) fit() error {
 		switch stage {
 		case 0:
 			visit(func(m *rcaMetricOutput) {
-				m.DetectedAt, m.Baseline, m.Peak, m.Score, m.Quality = nil, nil, nil, nil, nil
+				m.DetectedAt, m.Baseline, m.Peak, m.Score = nil, nil, nil, nil
+				if m.recurring {
+					m.Quality = []string{"基线里已有同样的模式"}
+				} else if m.Status != rca.StatusInsufficient {
+					m.Quality = nil
+				}
 			})
 			for i := range out.Changes {
 				out.Changes[i].Detail = clip(out.Changes[i].Detail, rcaCompactRunes)
@@ -1002,6 +1020,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	} else {
 		in.TraceObjects = append([]string{}, traces.FaultObjects...)
 		in.TraceSamples = traces.FaultSamples
+		in.ErrorTraceSamples, in.SlowTraceSamples = traces.Failed, traces.Slow
 		if len(traces.Missing) > 0 {
 			in.Unchecked = append(in.Unchecked, "调用链："+strings.Join(traces.Missing, "；"))
 		}
@@ -1044,6 +1063,15 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 			}
 			o := object(row.Location.Object(), kind)
 			o.Slows = append(o.Slows, row)
+		}
+		// Handled failures may explain retries but cannot support a terminal root cause.
+		for _, row := range traces.Sides {
+			kind := rca.KindService
+			if row.ConnectionType == "database" || row.ConnectionType == "messaging_system" {
+				kind = rca.KindDatastore
+			}
+			o := object(row.Location.Object(), kind)
+			o.Sides = append(o.Sides, row)
 		}
 	}
 
