@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -53,9 +54,10 @@ type server struct {
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/models", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]any{"object": "list", "data": []map[string]string{{"id": "fake-embed", "object": "model"}, {"id": "fake-embed-b", "object": "model"}}})
+		writeJSON(w, map[string]any{"object": "list", "data": []map[string]string{{"id": "fake-embed", "object": "model"}, {"id": "fake-embed-b", "object": "model"}, {"id": "fake-rerank", "object": "model"}}})
 	})
 	mux.HandleFunc("POST /v1/embeddings", s.embeddings)
+	mux.HandleFunc("POST /v1/rerank", s.rerank)
 	mux.HandleFunc("POST /control", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Fail       int    `json:"fail"`
@@ -193,3 +195,56 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// rerank answers POST /v1/rerank in the Jina / Cohere shape. The score is the share of the query's
+// pieces the document also has: letters, not meaning, like the vectors.
+func (s *server) rerank(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Model     string   `json:"model"`
+		Query     string   `json:"query"`
+		Documents []string `json:"documents"`
+		TopN      int      `json:"top_n"`
+	}
+	if json.NewDecoder(r.Body).Decode(&body) != nil {
+		http.Error(w, `{"error":{"message":"invalid JSON"}}`, http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	s.requests++
+	fail, retryAfter := s.fail, s.retryAfter
+	s.mu.Unlock()
+	if fail != 0 {
+		if retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(fail)
+		return
+	}
+	q := vector(body.Query, 1024, 7)
+	type result struct {
+		Index          int     `json:"index"`
+		RelevanceScore float64 `json:"relevance_score"`
+	}
+	results := make([]result, len(body.Documents))
+	for i, d := range body.Documents {
+		dv := vector(d, 1024, 7)
+		var shared, total float64
+		for k := range q {
+			if q[k] != 0 {
+				total++
+				if dv[k] != 0 {
+					shared++
+				}
+			}
+		}
+		if total > 0 {
+			results[i] = result{i, shared / total}
+		} else {
+			results[i] = result{i, 0}
+		}
+	}
+	sort.SliceStable(results, func(a, b int) bool { return results[a].RelevanceScore > results[b].RelevanceScore })
+	if body.TopN > 0 && body.TopN < len(results) {
+		results = results[:body.TopN]
+	}
+	writeJSON(w, map[string]any{"model": body.Model, "results": results})
+}

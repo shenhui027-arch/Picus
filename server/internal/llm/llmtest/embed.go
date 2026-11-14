@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -95,6 +96,7 @@ type FakeEmbeddings struct {
 
 	mu       sync.Mutex
 	requests int
+	reranks  int
 	inputs   []string
 	// Fail, when set, is asked before each request; a status other than 0 is answered instead,
 	// with Retry-After when retryAfter is not empty. A status of -1 closes the connection unanswered.
@@ -137,6 +139,9 @@ func (f *FakeEmbeddings) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/models"):
 		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"id": "fake-embed"}, {"id": "fake-embed-b"}}})
+		return
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/rerank"):
+		f.rerank(w, r)
 		return
 	case r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/embeddings"):
 		http.NotFound(w, r)
@@ -192,4 +197,74 @@ func (f *FakeEmbeddings) serve(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"object": "list", "data": data, "model": body.Model,
 		"usage": map[string]int{"prompt_tokens": tokens, "total_tokens": tokens}})
+}
+
+// FakeRelevance is the stand-in reranker's score: the share of the query's pieces (as FakeVector
+// cuts them) that the document also has. Like FakeVector it knows letters, not meaning.
+func FakeRelevance(query, document string) float64 {
+	q, d := FakeVector(query, 1024, 7), FakeVector(document, 1024, 7)
+	var shared, total float64
+	for i := range q {
+		if q[i] != 0 {
+			total++
+			if d[i] != 0 {
+				shared++
+			}
+		}
+	}
+	if total == 0 {
+		return 0
+	}
+	return shared / total
+}
+
+// rerank answers POST /v1/rerank in the Jina / Cohere shape ({"model","query","documents","top_n"}
+// → {"results":[{"index","relevance_score"}]}, best first). It counts as a request and obeys Fail.
+func (f *FakeEmbeddings) rerank(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Model     string   `json:"model"`
+		Query     string   `json:"query"`
+		Documents []string `json:"documents"`
+		TopN      int      `json:"top_n"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, `{"error":{"message":"bad request"}}`, http.StatusBadRequest)
+		return
+	}
+	f.mu.Lock()
+	f.requests++
+	f.reranks++
+	fail := f.Fail
+	f.mu.Unlock()
+	if fail != nil {
+		if status, retryAfter := fail(body.Model, body.Documents); status != 0 {
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"error":{"message":"injected failure"}}`))
+			return
+		}
+	}
+	type result struct {
+		Index          int     `json:"index"`
+		RelevanceScore float64 `json:"relevance_score"`
+	}
+	results := make([]result, len(body.Documents))
+	for i, d := range body.Documents {
+		results[i] = result{i, FakeRelevance(body.Query, d)}
+	}
+	sort.SliceStable(results, func(i, j int) bool { return results[i].RelevanceScore > results[j].RelevanceScore })
+	if body.TopN > 0 && body.TopN < len(results) {
+		results = results[:body.TopN]
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"model": body.Model, "results": results})
+}
+
+// Reranks is the number of rerank requests so far.
+func (f *FakeEmbeddings) Reranks() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reranks
 }

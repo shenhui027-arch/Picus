@@ -6,6 +6,7 @@
 接口（OpenAI 兼容）：
 - `GET /v1/models`：列出 `fake-embed` 和 `fake-embed-b` 两个「模型」。同一段文字在两个模型下的向量互不相关，用来演示换模型。
 - `POST /v1/embeddings`：`{"model", "input": [...]}`，返回每条输入的向量和 `usage`。
+- `POST /v1/rerank`：Jina / Cohere 风格的重排（`{"model","query","documents","top_n"}` → `results[{index, relevance_score}]`），分数是查询的字符片段在文档里出现的比例——同样只认字面。
 - `POST /control`：`{"fail": 503, "retry_after": "30"}` 让之后的每个嵌入请求都按这个状态码失败（`fail: 0` 恢复），用来演示服务出错、限流时索引器的处理。
 - `GET /stats`：收到的请求数和输入条数。用来看「重新导入没改过的文档，嵌入请求数是 0」「只改一节，只发那一节」。
 
