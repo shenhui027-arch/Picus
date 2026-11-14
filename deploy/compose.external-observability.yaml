@@ -8,6 +8,8 @@ services:
       PICUS_TEMPO_URL: ""
       PICUS_ALERTMANAGER_URL: ""
       PICUS_GRAFANA_URL: ""
+      PICUS_RULES_DIR: ""
+      PICUS_PROMETHEUS_RELOAD_URL: ""
   prometheus:
     profiles: [bundled-observability]
   alertmanager:

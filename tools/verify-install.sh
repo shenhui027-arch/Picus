@@ -86,6 +86,22 @@ in_a "wget -q -O - http://127.0.0.1:5280/healthz && wget -q -O /dev/null http://
 # install.sh waits for the platform; Grafana only has to be running by then, so give it a moment.
 in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/health && exit 0; sleep 2; done; exit 1"
 
+say "A: a custom alert rule reaches Prometheus (the platform can write the shared rules directory)"
+# The platform answers 201 only after Prometheus has reloaded and reports the rule. The password is
+# the product's documented first-run default, on an instance that exists for this check alone.
+docker exec -i $ID-a sh -eu <<'EOS'
+api=http://127.0.0.1:5280/api/v1
+json='Content-Type: application/json'
+cookie=$(wget -q -S -O /dev/null --header "$json" --post-data '{"username":"admin","password":"123456"}' "$api/auth/login" 2>&1 |
+  sed -n 's/.*Set-Cookie: \(picus_session=[^;]*\).*/\1/p')
+test -n "$cookie"
+wget -q -O /dev/null --header "$json" --header "Cookie: $cookie" \
+  --post-data '{"name":"VerifyInstallRule","expr":"vector(1) > 2","for":"1m","severity":"warning","summary":"verify"}' "$api/alert-rules"
+cd /opt/picus
+docker compose exec -T prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rules | grep VerifyInstallRule > /dev/null
+ls -ln /srv/picus-data/prometheus-rules
+EOS
+
 say "A: backup, then lose something, upgrade to the same version, restore"
 psql_a "create table verify_marker as select 42 as n"
 in_a "$CTL backup --to /srv/backups"

@@ -21,7 +21,7 @@ set -eu
 umask 022
 
 PKG=$(cd "$(dirname "$0")" && pwd -P)
-VOLUMES="picus postgres prometheus alertmanager loki tempo grafana"
+VOLUMES="picus postgres prometheus prometheus-rules alertmanager loki tempo grafana"
 
 say() { printf '%s\n' "$*"; }
 warn() { printf '警告：%s\n' "$*" >&2; }
