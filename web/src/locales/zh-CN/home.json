@@ -1,23 +1,192 @@
 {
   "title": "首页",
   "loadFailed": "读取失败",
+  "retry": "重试",
+  "stale": "这次刷新没读到，显示的是上一次的数据；会自动重试",
+  "refresh": {
+    "updated": "更新于 {{time}}",
+    "loading": "正在读取",
+    "now": "立即刷新",
+    "tip": "每 15 秒自动刷新，点击立即刷新",
+    "failedTip": "有区块读取失败，会继续自动重试；点击立即刷新"
+  },
   "tiles": {
     "incidents": "进行中的事件",
-    "devices": "设备在线",
+    "alerts": "活跃告警",
+    "hosts": "主机在线",
+    "todo": "待我处理",
     "components": "平台组件正常"
   },
   "notes": {
-    "urgent": "{{count}} 个 P1",
+    "p1": "{{count}} 个 P1",
+    "merged_one": "归并为 {{count}} 个事件",
+    "merged_other": "归并为 {{count}} 个事件",
     "offline": "{{count}} 台离线",
+    "load": "{{count}} 台负载高",
+    "approvals": "{{count}} 个待审批",
+    "partial": "部分来源读取失败",
     "down": "{{count}} 个不可用"
   },
-  "activeIncidents": "进行中的事件",
-  "allIncidents": "全部事件",
-  "unassigned": "未认领",
-  "attention": "需要关注的设备",
-  "allDevices": "全部设备",
+  "incidents": {
+    "title": "进行中的事件",
+    "all": "全部事件",
+    "allMore": "全部事件（另 {{count}} 个）",
+    "none": "没有进行中的事件",
+    "unassigned": "未认领",
+    "alerts_one": "{{count}} 条告警",
+    "alerts_other": "{{count}} 条告警",
+    "findingsFailed": "AI 调查结论读取失败，稍后自动重试"
+  },
+  "assets": {
+    "title": "资产健康",
+    "kinds": {
+      "hosts": "主机",
+      "clusters": "Kubernetes 集群",
+      "nodes": "节点",
+      "pods": "Pod",
+      "network": "网络设备",
+      "services": "服务"
+    },
+    "absent": "未接入",
+    "none": "暂无",
+    "fine": "正常",
+    "partial": "有集群读取失败，数字只覆盖读得到的集群",
+    "stale": "这一类这次没读到，显示的是上一次的数据",
+    "issue": "{{names}} {{status}}",
+    "nameSeparator": "、",
+    "more": "，另 {{count}} 个",
+    "separator": " · ",
+    "status": {
+      "bad": "异常",
+      "warn": "告警",
+      "unknown": "状态未知",
+      "hosts": {
+        "bad": "离线",
+        "warn": "负载高"
+      },
+      "clusters": {
+        "bad": "无法读取"
+      },
+      "nodes": {
+        "bad": "未就绪"
+      },
+      "network": {
+        "bad": "无响应",
+        "unknown": "未轮询"
+      },
+      "services": {
+        "bad": "故障",
+        "warn": "受影响",
+        "unknown": "无数据"
+      }
+    }
+  },
+  "todo": {
+    "title": "待我处理",
+    "none": "没有等你处理的事",
+    "sources": {
+      "approvals": "待审批",
+      "incidents": "事件",
+      "terminal": "终端窗口",
+      "requests": "我的申请",
+      "inspections": "巡检未通过"
+    },
+    "sourcesFailed": "读取失败：{{sources}}",
+    "listSeparator": "、",
+    "more": "另 {{count}} 个",
+    "requestedBy": "{{name}} 申请",
+    "left": "剩 {{duration}}",
+    "unclaimed": "无人认领 · 已持续 {{duration}}",
+    "mine": "我已认领 · 已持续 {{duration}}",
+    "terminal": "终端",
+    "rejected": "{{name}} 驳回",
+    "rejectedNote": "{{name}} 驳回：{{note}}",
+    "expired": "无人审批，已过期 · {{ago}}",
+    "failingChecks_one": "{{count}} 项检查未通过",
+    "failingChecks_other": "{{count}} 项检查未通过",
+    "runFailed": "上次运行失败"
+  },
+  "changes": {
+    "title": "最近变更",
+    "none": "最近 7 天没有变更",
+    "more": "更多 {{count}}",
+    "less": "收起",
+    "system": "系统",
+    "schedule": "定时任务",
+    "sources": {
+      "action": "执行的操作",
+      "workflow": "工作流运行",
+      "config": "配置变更"
+    },
+    "sourcesFailed": "读取失败：{{sources}}",
+    "workflow": {
+      "manual": "手动运行了工作流",
+      "incident": "因事件运行了工作流",
+      "schedule": "运行了工作流",
+      "other": "运行了工作流"
+    },
+    "config": {
+      "datasource_update": "更新了数据源",
+      "datasource_reset": "重置了数据源",
+      "llm_provider_create": "添加了模型提供方",
+      "llm_provider_update": "更新了模型提供方",
+      "llm_provider_delete": "删除了模型提供方",
+      "llm_model_create": "添加了模型",
+      "llm_model_update": "更新了模型",
+      "llm_model_delete": "删除了模型",
+      "llm_defaults_set": "设置了默认模型",
+      "user_create": "创建了用户",
+      "user_update": "更新了用户",
+      "user_role": "修改了用户角色",
+      "user_enable": "启用了用户",
+      "user_disable": "停用了用户",
+      "user_password_reset": "重置了用户密码",
+      "notify_channel_create": "添加了通知渠道",
+      "notify_channel_update": "更新了通知渠道",
+      "notify_channel_delete": "删除了通知渠道",
+      "mcp_server_create": "添加了 MCP 服务",
+      "mcp_server_update": "更新了 MCP 服务",
+      "mcp_server_delete": "删除了 MCP 服务",
+      "mcp_tool_update": "调整了 MCP 工具",
+      "kube_cluster_create": "添加了集群",
+      "kube_cluster_update": "更新了集群",
+      "kube_cluster_delete": "删除了集群",
+      "topology_snmp_profile_create": "添加了 SNMP 凭据",
+      "topology_snmp_profile_update": "更新了 SNMP 凭据",
+      "topology_snmp_profile_delete": "删除了 SNMP 凭据",
+      "investigation_settings": "修改了自动调查设置",
+      "imbot_platform_update": "更新了 IM 平台设置",
+      "skills_create": "创建了技能",
+      "skills_update": "更新了技能",
+      "skills_delete": "删除了技能",
+      "skills_enable": "启用了技能",
+      "skills_disable": "停用了技能",
+      "skills_import": "导入了技能",
+      "skills_copy": "复制了技能",
+      "workflow_create": "创建了工作流",
+      "workflow_update": "更新了工作流",
+      "workflow_enable": "启用了工作流",
+      "workflow_disable": "停用了工作流",
+      "workflow_delete": "删除了工作流",
+      "inspection_task_create": "创建了巡检任务",
+      "inspection_task_update": "更新了巡检任务",
+      "inspection_task_delete": "删除了巡检任务",
+      "alertrule_create": "创建了告警规则",
+      "alertrule_update": "更新了告警规则",
+      "alertrule_delete": "删除了告警规则",
+      "device_enroll": "新主机接入",
+      "device_remove": "移除了主机",
+      "topology_node_create": "添加了拓扑节点",
+      "topology_node_delete": "删除了拓扑节点",
+      "topology_edge_create": "添加了拓扑连线",
+      "topology_edge_delete": "删除了拓扑连线"
+    }
+  },
   "components": {
     "title": "平台组件",
+    "down_one": "{{count}} 个平台组件不可用",
+    "down_other": "{{count}} 个平台组件不可用",
+    "details": "平台组件详情",
     "status": {
       "ok": "正常",
       "down": "不可用",

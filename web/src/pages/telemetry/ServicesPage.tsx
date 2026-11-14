@@ -4,7 +4,7 @@ import { RefreshCw, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import i18n from '../../i18n';
 import { errorText } from '../../lib/api';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { formatNumber } from '../../lib/format';
 import { AskAssistant, Button, EmptyState, InfoTip, Input, Page, PageHeader, Panel, StatusPill, Table, TBody, Td, Th, THead, Tooltip, Tr, type Tone } from '../../ui';
 import { formatDuration, formatPercent, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange } from './common';
@@ -21,6 +21,9 @@ const statusTones: Record<ServiceStatus, Tone> = {
   unknown: 'warn',
   untraced: 'neutral',
 };
+
+/** What "abnormal only" keeps: the services that are down or degraded (the home page counts the same). */
+const abnormal = (service: ServiceSummary) => service.status === 'down' || service.status === 'degraded';
 
 // Literal class names so Tailwind can see them.
 const emphasis: Partial<Record<ServiceStatus, string>> = { down: 'font-semibold text-bad', degraded: 'font-semibold text-warn' };
@@ -112,6 +115,17 @@ export function ServicesPage() {
   const { range, seconds, setSeconds, refresh } = useTimeRange();
   const [search, setSearch] = useState('');
   const [namespace, setNamespace] = useState('');
+  // "Abnormal only" lives in the URL (?status=abnormal) so the home page can link straight to it.
+  const [params, setParams] = useSearchParams();
+  const onlyAbnormal = params.get('status') === 'abnormal';
+  const setOnlyAbnormal = (on: boolean) => {
+    setParams(previous => {
+      const next = new URLSearchParams(previous);
+      if (on) next.set('status', 'abnormal');
+      else next.delete('status');
+      return next;
+    }, { replace: true });
+  };
 
   useAutoRefresh(refresh, refreshIntervalSeconds);
 
@@ -122,8 +136,8 @@ export function ServicesPage() {
   const namespaces = useMemo(() => [...new Set((data?.items ?? []).map(item => item.namespace).filter(Boolean))], [data]);
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return (data?.items ?? []).filter(item => (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
-  }, [data, search, namespace]);
+    return (data?.items ?? []).filter(item => (!onlyAbnormal || abnormal(item)) && (!namespace || item.namespace === namespace) && (!needle || item.name.toLowerCase().includes(needle) || item.namespace.toLowerCase().includes(needle) || item.environment.toLowerCase().includes(needle)));
+  }, [data, search, namespace, onlyAbnormal]);
 
   const count = (status: ServiceStatus) => (data?.items ?? []).filter(item => item.status === status).length;
   const untraced = count('untraced');
@@ -187,6 +201,14 @@ export function ServicesPage() {
               <Search size={14} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
               <Input type="text" aria-label={t('services.search.label')} placeholder={t('services.search.placeholder')} value={search} onChange={event => setSearch(event.target.value)} className="pl-8" />
             </div>
+            <button
+              type="button"
+              aria-pressed={onlyAbnormal}
+              onClick={() => setOnlyAbnormal(!onlyAbnormal)}
+              className={`motion-fast h-8 rounded-lg border px-3 text-[13px] transition-colors ${onlyAbnormal ? 'border-accent-fg bg-accent-soft font-semibold text-accent-fg' : 'border-line-strong bg-panel font-medium text-fg hover:bg-panel-2'}`}
+            >
+              {t('services.onlyAbnormal', { count: data.items.filter(abnormal).length })}
+            </button>
             {['', ...namespaces].map(name => {
               const active = namespace === name;
               return (
