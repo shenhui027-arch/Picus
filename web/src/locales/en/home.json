@@ -180,7 +180,9 @@
       "topology_node_create": "added topology node",
       "topology_node_delete": "deleted topology node",
       "topology_edge_create": "added topology link",
-      "topology_edge_delete": "deleted topology link"
+      "topology_edge_delete": "deleted topology link",
+      "postmortem_create": "started the postmortem of incident",
+      "postmortem_confirm": "confirmed the postmortem of incident"
     },
     "terminal": {
       "window": "opened a remote terminal",

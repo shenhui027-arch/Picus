@@ -75,7 +75,13 @@ uid 0 + `hostPID` + `SYS_PTRACE` + `DAC_READ_SEARCH` 可以经 `/proc/<pid>/root
 
 ## 主机版 Edge 开启容器采集
 
-安装脚本暂时没有这个参数。在 systemd 单元的环境里加 `PICUS_EDGE_COLLECT_CONTAINERS=true`（可选 `PICUS_EDGE_CONTAINER_SOCKET=<路径>`），并让 Edge 的运行用户能读写该套接字，然后 `systemctl daemon-reload && systemctl restart` 该单元。含义同上：这等于让 Edge 能访问该机器的容器运行时。
+默认不采集。安装时加 `--collect-containers`，可选 `--container-socket <路径>`；不指定路径时依次找 `/var/run/docker.sock`、`/run/podman/podman.sock`、`/run/containerd/containerd.sock`、`/run/k3s/containerd/containerd.sock`、`/run/crio/crio.sock`，用第一个存在的：
+
+```bash
+curl -fsSL <平台地址>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <平台地址> --token <一次性令牌> --collect-containers
+```
+
+脚本把套接字的属组写进 systemd 单元的 `SupplementaryGroups`，Edge 以 `picus-edge` 用户经这个组连接套接字。套接字只对 root 组开放时（多见于 containerd、CRI-O）脚本会停下：先把套接字交给一个专用的组再装。含义：能用这个套接字的进程通常等同于拥有该运行时的全部权限（Docker 即等同 root）。要关闭，不带 `--collect-containers` 重新运行安装脚本。
 
 ## 凭据放在哪里
 

@@ -56,6 +56,7 @@ func TestChangesAreCutToTheCallersRoleAndSurviveAFailedSource(t *testing.T) {
 			{At: now, Actor: "admin", Action: "datasource.update", Target: "Prometheus", Detail: json.RawMessage(`{"url":"http://secret"}`)},
 			{At: now, Actor: "admin", Action: "workflow.enable", Target: "workflow:3"},
 			{At: now, Actor: "admin", Action: "login", Target: ""},
+			{At: now, Actor: "admin", Action: "postmortem.confirm", Target: "postmortem:2 incident:9"},
 		}},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
@@ -78,15 +79,21 @@ func TestChangesAreCutToTheCallersRoleAndSurviveAFailedSource(t *testing.T) {
 	}
 
 	viewer, raw := feed("viewer")
-	if got, want := actionsOf(viewer), []string{"config:workflow.enable", "workflow:"}; !slices.Equal(got, want) {
+	if got, want := actionsOf(viewer), []string{"config:postmortem.confirm", "config:workflow.enable", "workflow:"}; !slices.Equal(got, want) {
 		t.Errorf("viewer sees %v, want %v", got, want)
 	}
 	if viewer.Sources[0] != (Source{Name: ChangeAction, State: StateError}) || viewer.Sources[1].State != StateOK || viewer.Sources[2].State != StateOK {
 		t.Errorf("sources = %+v, want only the action source failed", viewer.Sources)
 	}
 
+	for _, item := range viewer.Items {
+		if item.Action == "postmortem.confirm" && item.ID != 9 {
+			t.Errorf("postmortem change opens %d, want its incident 9", item.ID)
+		}
+	}
+
 	admin, adminRaw := feed("admin")
-	if got, want := actionsOf(admin), []string{"config:datasource.update", "config:workflow.enable", "workflow:"}; !slices.Equal(got, want) {
+	if got, want := actionsOf(admin), []string{"config:datasource.update", "config:postmortem.confirm", "config:workflow.enable", "workflow:"}; !slices.Equal(got, want) {
 		t.Errorf("admin sees %v, want %v", got, want)
 	}
 	for _, body := range []string{raw, adminRaw} {

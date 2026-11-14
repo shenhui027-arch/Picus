@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs picus-edge on a Linux machine with systemd and connects it to the platform.
-#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]]
+#   curl -fsSL <server>/api/v1/devices/edge/install.sh | sudo sh -s -- --server <server> --token <one-time token> [--insecure] [--allow-actions] [--action-units <list>] [--action-clean-dirs <list>] [--inspect-cert-targets <list>] [--allow-terminal --terminal-user <user> [--terminal-shell <path>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <n>] [--terminal-max-window-mb <n>]] [--collect-containers [--container-socket <path>]]
 # Scope lists are comma-separated; units accept a trailing *, and action lists require --allow-actions.
 # --allow-terminal lets people approved on the platform open an interactive shell here, as
 # --terminal-user (never root, or a member of a group that amounts to root, unless
@@ -14,6 +14,10 @@
 # read and written as --terminal-user, so that user's rights decide what is reachable, and only its
 # home is writable inside the unit's sandbox. --terminal-max-file-mb (default 100) bounds one file,
 # --terminal-max-window-mb (default 1024) all transfers of one window.
+# --collect-containers (off by default) lists this machine's containers read-only through the
+# container runtime's socket (--container-socket, or the first of the usual places that exists). The
+# Edge joins the socket's group to reach it, and whoever can use that socket can usually do anything
+# the runtime can (for Docker, that amounts to root).
 # The Edge only dials out to the server; nothing on this machine starts listening.
 # The server replaces the two placeholders below with the SHA-256 of the binaries it ships
 # (an empty string when it ships none for that architecture).
@@ -39,6 +43,8 @@ TERMINAL_UPLOAD=""
 TERMINAL_DOWNLOAD=""
 TERMINAL_MAX_FILE_MB=""
 TERMINAL_MAX_WINDOW_MB=""
+COLLECT_CONTAINERS=""
+CONTAINER_SOCKET=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --server) [ $# -ge 2 ] || { echo "--server 需要一个参数" >&2; exit 2; }; SERVER="$2"; shift 2 ;;
@@ -56,11 +62,13 @@ while [ $# -gt 0 ]; do
     --terminal-allow-download) TERMINAL_DOWNLOAD=1; shift ;;
     --terminal-max-file-mb) [ $# -ge 2 ] || { echo "--terminal-max-file-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_FILE_MB="$2"; shift 2 ;;
     --terminal-max-window-mb) [ $# -ge 2 ] || { echo "--terminal-max-window-mb 需要一个参数" >&2; exit 2; }; TERMINAL_MAX_WINDOW_MB="$2"; shift 2 ;;
+    --collect-containers) COLLECT_CONTAINERS=1; shift ;;
+    --container-socket) [ $# -ge 2 ] || { echo "--container-socket 需要一个参数" >&2; exit 2; }; CONTAINER_SOCKET="$2"; shift 2 ;;
     *) echo "未知参数：$1" >&2; exit 2 ;;
   esac
 done
 if [ -z "$SERVER" ] || [ -z "$TOKEN" ]; then
-  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>] [--allow-terminal --terminal-user <用户> [--terminal-shell <路径>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <MB>] [--terminal-max-window-mb <MB>]]" >&2
+  echo "用法：install.sh --server <平台地址> --token <一次性令牌> [--insecure] [--allow-actions] [--action-units <逗号分隔的单元，结尾可用 *>] [--action-clean-dirs <逗号分隔的目录>] [--inspect-cert-targets <逗号分隔的 host:port>] [--allow-terminal --terminal-user <用户> [--terminal-shell <路径>] [--terminal-allow-root] [--terminal-allow-upload] [--terminal-allow-download] [--terminal-max-file-mb <MB>] [--terminal-max-window-mb <MB>]] [--collect-containers [--container-socket <路径>]]" >&2
   exit 2
 fi
 if [ -z "$ALLOW_ACTIONS" ] && { [ -n "$UNITS_GIVEN" ] || [ -n "$DIRS_GIVEN" ]; }; then
@@ -78,6 +86,10 @@ for mb in "$TERMINAL_MAX_FILE_MB" "$TERMINAL_MAX_WINDOW_MB"; do
     exit 2
   fi
 done
+if [ -n "$CONTAINER_SOCKET" ] && [ -z "$COLLECT_CONTAINERS" ]; then
+  echo "--container-socket 需要同时指定 --collect-containers。" >&2
+  exit 2
+fi
 if [ -n "$ALLOW_TERMINAL" ] && [ -z "$TERMINAL_USER" ]; then
   echo "--allow-terminal 需要用 --terminal-user 指定终端以哪个系统用户运行。" >&2
   exit 2
@@ -234,6 +246,38 @@ if [ -n "$ALLOW_TERMINAL" ]; then
   fi
 fi
 
+# The Edge reaches the runtime as picus-edge, through the socket's group; a socket only root's group
+# may use would leave the switch on and the containers missing.
+CONTAINER_GROUP=""
+if [ -n "$COLLECT_CONTAINERS" ]; then
+  if [ -z "$CONTAINER_SOCKET" ]; then
+    for sock in /var/run/docker.sock /run/podman/podman.sock /run/containerd/containerd.sock /run/k3s/containerd/containerd.sock /run/crio/crio.sock; do
+      if [ -S "$sock" ]; then CONTAINER_SOCKET=$sock; break; fi
+    done
+    if [ -z "$CONTAINER_SOCKET" ]; then
+      echo "没有在常见位置找到容器运行时的套接字；用 --container-socket 指定。" >&2
+      exit 2
+    fi
+  fi
+  case "$CONTAINER_SOCKET" in
+    *'
+'*) echo "容器运行时套接字路径不能包含换行符。" >&2; exit 2 ;;
+  esac
+  if ! printf '%s\n' "$CONTAINER_SOCKET" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]+$' || [ ! -S "$CONTAINER_SOCKET" ]; then
+    echo "容器运行时套接字不存在或路径不正确：$CONTAINER_SOCKET" >&2
+    exit 2
+  fi
+  if [ "$(stat -L -c %g "$CONTAINER_SOCKET")" = 0 ]; then
+    echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 运行的 Edge 连不上；先把它交给一个专用的组（如 docker）。" >&2
+    exit 2
+  fi
+  CONTAINER_GROUP=$(stat -L -c %G "$CONTAINER_SOCKET")
+  if [ "$CONTAINER_GROUP" = UNKNOWN ]; then
+    echo "套接字 $CONTAINER_SOCKET 的属组（gid $(stat -L -c %g "$CONTAINER_SOCKET")）在 /etc/group 里没有名字，无法写进 systemd 单元；先给这个组起名或把套接字交给一个有名字的组。" >&2
+    exit 2
+  fi
+fi
+
 case "$(uname -m)" in
   x86_64 | amd64) ARCH=amd64; WANT=$SHA256_AMD64 ;;
   aarch64 | arm64) ARCH=arm64; WANT=$SHA256_ARM64 ;;
@@ -364,6 +408,16 @@ if [ -n "$ACTION_CLEAN_DIRS" ]; then
   done
 fi
 
+GROUPS_LINE=""
+CONTAINERS_NOTE=""
+if [ -n "$COLLECT_CONTAINERS" ]; then
+  EXEC_ARGS="$EXEC_ARGS --collect-containers --container-socket \"$CONTAINER_SOCKET\""
+  GROUPS_LINE="# Container collection: the runtime socket's group, which can usually do anything the runtime can.
+SupplementaryGroups=$CONTAINER_GROUP
+"
+  CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
+fi
+
 LIMITS=""
 TERMINAL_NOTE=""
 if [ -n "$ALLOW_TERMINAL" ]; then
@@ -434,7 +488,7 @@ ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 RestrictNamespaces=yes
 LockPersonality=yes
-${LIMITS}${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
+${GROUPS_LINE}${LIMITS}${CAPS_COMMENT}CapabilityBoundingSet=$CAPS
 AmbientCapabilities=$CAPS
 # AF_NETLINK is how the network interfaces are listed.
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
@@ -448,3 +502,4 @@ systemctl enable picus-edge.service
 systemctl restart picus-edge.service
 echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
+[ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"

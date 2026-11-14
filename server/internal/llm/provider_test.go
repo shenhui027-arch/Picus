@@ -598,3 +598,17 @@ func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
 		t.Fatalf("second chat: %d requests, err %v", len(bodies), err)
 	}
 }
+
+// An error event in the middle of a stream comes as the provider wrote it, and the error text is
+// what the logs keep; a key the provider echoes there must not reach them.
+func TestStreamErrorEventsDoNotCarryTheKey(t *testing.T) {
+	const key = "sk-echoed-in-stream"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sse(w, ev("", `{"error":{"message":"bad key `+key+`"}}`))
+	}))
+	defer server.Close()
+	_, err := newOpenAI(server.URL+"/v1", "m", key, false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "bad key ***") {
+		t.Fatalf("err %v", err)
+	}
+}
