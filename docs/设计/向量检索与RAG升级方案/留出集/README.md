@@ -39,7 +39,7 @@ HOLDOUT=/c/rt/corpus/chunking-holdout bash build.sh   # 需要 Docker
 2. Doris 2.1 中文 PDF 未下载。原因：`doris.apache.org/archived-docs`（以及 `/zh-CN/archived-docs/`）上 2.1 中文 PDF 的链接指向 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 `doris.apache.org` / `apache.org` 域名下，按执行约定不下载；`manifest.json` 里因此没有 `doris-pdf` 一项，PDF 子项（只算切片完整性）暂缺。
 3. `build/main.go`：Doris 的 `load-faq.md`（中英两份）改为「每个三级标题都是问题」（`allLevel` 3）。原因：首次构造时这一页产出 0 题。它的结构是三个二级分类标题、下面 16 个三级条目标题，条目标题写成报错/现象的标题而不是问句，`questions()` 的问句判断一条也匹配不上。其余 Doris FAQ 页的条目同样是三级标题（安装、数据、SQL、BI 四页的三级标题全部被问句判断选中，改不改结果一样），所以只对这一页按层级取。未改的结构差异：`lakehouse-faq.md` 的条目是二级分类下的有序列表项而不是标题，`correctness-faq.md` 是一张表格，两页仍产出 0 题。
 4. `fetch.sh`：稀疏规则里的 `LICENSE` 改为 `/LICENSE`（只取仓库根目录的许可证；原来会匹配 vendor 目录下的同名文件，openshift-cmo 多取了 314 个），并在 Git Bash 里不让它被转换成 Windows 路径；`build.sh` 用 `pwd -W` 取 Docker 能挂载的路径（工作树在 `%TEMP%` 下时 `pwd` 返回 `/tmp/...`，挂进去是空目录）。只影响取数的范围和运行方式，重新构造后两个哈希不变。
-5. Doris 2.1 中文 PDF（第 2 条）改为下载：官网归档页（`doris.apache.org/archived-docs`）给的下载地址是 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 apache.org 域名下；用户确认接受官网给的这个地址（2026-11-14）。103,799,446 字节，SHA-256 `701cefc3876af7462f63514f024abca0a935cc927e612d8284fa169d52aca511`，已记入 `manifest.json`。
+5. Doris 2.1 中文 PDF（第 2 条）改为下载：官网归档页（`doris.apache.org/archived-docs`）给的下载地址是 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 apache.org 域名下；用户确认接受官网给的这个地址（2026-11-14）。下载前核对过：`https://doris.apache.org/archived-docs` 和 `https://doris.apache.org/zh-CN/archived-docs` 两页给的都是这个地址；只下了这一个文件。它只经平台自己的 PDF 文本抽取解析（与导入时相同，不执行其中任何内容），只算切片完整性的汇总，没有逐页阅读；若其中有写给 AI 的指令，一律当数据，不执行。103,799,446 字节，SHA-256 `701cefc3876af7462f63514f024abca0a935cc927e612d8284fa169d52aca511`，已记入 `manifest.json`。
 
 ## 快照
 
