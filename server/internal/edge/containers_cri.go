@@ -17,8 +17,9 @@ import (
 // read-only calls:
 //
 //	Version           the runtime's name ("containerd", "cri-o")
-//	ListContainers    id, name, image, state, labels
-//	ContainerStatus   StartedAt (verbose off); a container whose status fails keeps StartedAt nil
+//	ListContainers    id, name, image id, state, labels
+//	ContainerStatus   image reference and StartedAt (verbose off); a container whose status fails
+//	                  keeps the image id and a nil StartedAt
 //
 // CRI does not tell port mappings, so Ports stays nil.
 
@@ -71,6 +72,10 @@ func criContainers(ctx context.Context, socket string) ([]edgeproto.Container, e
 		response, err := client.ContainerStatus(ctx, &runtimeapi.ContainerStatusRequest{ContainerId: list[i].ID})
 		if err != nil {
 			continue
+		}
+		// The list names an image by its id; the status carries the reference it was started from.
+		if image := response.GetStatus().GetImage().GetImage(); image != "" {
+			list[i].Image = image
 		}
 		if nanos := response.GetStatus().GetStartedAt(); nanos > 0 {
 			startedAt := time.Unix(0, nanos).UTC()
