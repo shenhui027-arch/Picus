@@ -20,4 +20,4 @@ sleep 3
 OUTDIR="$(dirname "$OUT")"; OUTNAME="$(basename "$OUT")"
 MSYS_NO_PATHCONV=1 timeout 3000 docker run --rm --network $NET --add-host=host.docker.internal:host-gateway -e PICUS_TEST_DATABASE_URL="postgres://picus:x@$PG:5432/picus?sslmode=disable" \
   -e RAGEVAL_DOCS=/repo -e RAGEVAL_OUT=/out/$OUTNAME -e VEC_URL="${VEC_URL:-http://host.docker.internal:11434/v1}" -e VEC_MODEL="${VEC_MODEL:-bge-m3}" -v "$REPO:/repo" -v "$OUTDIR:/out" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-  -w /repo/server -e GOPROXY=https://goproxy.cn,direct -e GOFLAGS=-buildvcs=false golang:1.24-alpine sh -c "go vet ./internal/knowledge/ && go test -count=1 -timeout 45m -run 'TestVectorEval' ./internal/knowledge/ 2>&1 | tail -40"
+  -w /repo/server -e GOPROXY=https://goproxy.cn,direct -e GOFLAGS=-buildvcs=false golang:1.24-alpine sh -c "go vet ./internal/knowledge/ && go test -count=1 -timeout 45m -run '${RUN_PATTERN:-TestVectorEval}' ./internal/knowledge/ 2>&1 | tail -40"

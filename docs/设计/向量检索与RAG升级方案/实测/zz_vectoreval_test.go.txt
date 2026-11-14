@@ -374,3 +374,74 @@ func TestVectorEval(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// negationProbes are pairs of documents that differ only by a word that flips the meaning, and a
+// query that matches one of them. A self-written probe, not an evaluation set: it shows whether a
+// method can tell the two apart at all.
+var negationProbes = []struct{ query, right, wrong string }{
+	{"高峰期禁止重启数据库", "业务高峰期禁止重启数据库服务，需走变更审批。", "业务高峰期允许重启数据库服务，需走变更审批。"},
+	{"节点需要关闭 swap", "Kubernetes 节点要关闭 swap，否则 kubelet 无法启动。", "Kubernetes 节点要开启 swap，否则 kubelet 无法启动。"},
+	{"使用率高于90%告警", "磁盘使用率高于 90% 时触发告警。", "磁盘使用率低于 90% 时触发告警。"},
+	{"连接数打满要减少 max_connections", "连接数打满时应减少 max_connections。", "连接数打满时应增加 max_connections。"},
+	{"证书已经过期了怎么办", "证书已过期时需要立即续期并重载服务。", "证书未过期时不需要续期，定期检查即可。"},
+	{"不能直接删除正在写入的日志", "不可以直接删除 /var/log 下正在写入的日志文件。", "可以直接删除 /var/log 下正在写入的日志文件。"},
+}
+
+func TestNegationProbe(t *testing.T) {
+	if os.Getenv("VEC_URL") == "" {
+		t.Skip("VEC_URL not set")
+	}
+	env := newTestEnv(t)
+	var files []testFile
+	for i, p := range negationProbes {
+		files = append(files, testFile{fmt.Sprintf("probe/%d-right.md", i), "# 运维规范\n\n" + p.right + "\n"},
+			testFile{fmt.Sprintf("probe/%d-wrong.md", i), "# 运维规范\n\n" + p.wrong + "\n"})
+	}
+	env.upload("operator", files, map[string]string{"type": "sop"})
+	cacheFile := filepath.Join(filepath.Dir(os.Getenv("RAGEVAL_OUT")), "vec-cache.json")
+	cache := map[string][]float32{}
+	if b, err := os.ReadFile(cacheFile); err == nil {
+		_ = json.Unmarshal(b, &cache)
+	}
+	type row struct {
+		Query                    string
+		KeywordRight, KeywordWrong int // rank in keyword results, 0 = absent
+		KeywordTotal             int
+		Match                    string
+		CosRight, CosWrong       float64
+		RRFRightFirst            bool
+	}
+	var out []row
+	for i, p := range negationProbes {
+		rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q(p.query)+"&page_size=50", nil, "")
+		var resp searchResponse
+		decode(t, rec, &resp)
+		r := row{Query: p.query, KeywordTotal: resp.Total, Match: resp.Match}
+		var kw []string
+		for k, it := range resp.Items {
+			kw = append(kw, it.Document.Path)
+			switch it.Document.Path {
+			case fmt.Sprintf("probe/%d-right.md", i):
+				r.KeywordRight = k + 1
+			case fmt.Sprintf("probe/%d-wrong.md", i):
+				r.KeywordWrong = k + 1
+			}
+		}
+		v := vecEmbed(t, cache, []string{p.query, "运维规范 › 运维规范\n\n" + p.right, "运维规范 › 运维规范\n\n" + p.wrong})
+		r.CosRight, r.CosWrong = dot(v[0], v[1]), dot(v[0], v[2])
+		dense := []string{fmt.Sprintf("probe/%d-right.md", i), fmt.Sprintf("probe/%d-wrong.md", i)}
+		if r.CosWrong > r.CosRight {
+			dense[0], dense[1] = dense[1], dense[0]
+		}
+		fused := rrf([][]string{kw, dense}, 60)
+		r.RRFRightFirst = len(fused) > 0 && fused[0] == fmt.Sprintf("probe/%d-right.md", i)
+		out = append(out, r)
+	}
+	b, _ := json.MarshalIndent(out, "", " ")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(os.Getenv("RAGEVAL_OUT")), "negation-probe.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := json.Marshal(cache); err == nil {
+		_ = os.WriteFile(cacheFile, b, 0o644)
+	}
+}

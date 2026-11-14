@@ -7,7 +7,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `rageval_test.go.txt` | 一次性评测：导入语料、跑 55 条查询、统计片段。扩展名是 `.txt`，不参与编译 |
+| `rageval_test.go.txt` | 一次性评测：导入语料、跑 56 条查询（53 条有答案、3 条负例）、统计片段。扩展名是 `.txt`，不参与编译 |
 | `run.sh` | 拿 Docker 锁、起一个临时的 `pgvector/pgvector:pg17`、把评测放进 `server/internal/knowledge/` 跑完再删掉 |
 | `summarize.js` | 把结果 JSON 汇总成逐条结果和分类统计：`node summarize.js [结果文件]` |
 | `rageval-关键词基线.json` | 2026-11-14 在 `v2` 的 `5cb96599` 上跑出的结果（关键词修补之前） |
