@@ -52,6 +52,15 @@ type Config struct {
 	// Prometheus to reload at PrometheusReloadURL. Rules are editable only with both set.
 	RulesDir            string
 	PrometheusReloadURL string
+
+	KnowledgeIndex IndexConfig
+}
+
+// IndexConfig bounds the work sent to the embedding service by one indexing round.
+type IndexConfig struct {
+	Batch           int
+	Concurrency     int
+	TokensPerMinute int
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -146,6 +155,24 @@ func Load() (Config, error) {
 		value, err := strconv.Atoi(env(n.key, n.fallback))
 		if err != nil || value < 1 {
 			return cfg, fmt.Errorf("%s must be a positive whole number: %q", n.key, os.Getenv(n.key))
+		}
+		*n.into = value
+	}
+	for _, n := range []struct {
+		key, fallback string
+		min, max      int
+		into          *int
+	}{
+		{"PICUS_KNOWLEDGE_EMBED_BATCH", "32", 1, 128, &cfg.KnowledgeIndex.Batch},
+		{"PICUS_KNOWLEDGE_EMBED_CONCURRENCY", "1", 1, 4, &cfg.KnowledgeIndex.Concurrency},
+		{"PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE", "0", 0, 0, &cfg.KnowledgeIndex.TokensPerMinute},
+	} {
+		value, err := strconv.Atoi(env(n.key, n.fallback))
+		if err != nil || value < n.min || (n.max != 0 && value > n.max) {
+			if n.max != 0 {
+				return cfg, fmt.Errorf("%s must be a whole number between %d and %d", n.key, n.min, n.max)
+			}
+			return cfg, fmt.Errorf("%s must be a non-negative whole number", n.key)
 		}
 		*n.into = value
 	}

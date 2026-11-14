@@ -27,7 +27,7 @@ const (
 	maxFieldRunes   = 100
 	maxPathRunes    = 500
 	maxPage         = 100000 // keeps the offset far from overflowing
-	semanticNote    = "还没有配置向量模型，本次只做了关键词检索"
+	semanticNote    = "向量检索尚未接入，本次只做了关键词检索"
 )
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -38,6 +38,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
 	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
+	r.Handle("GET /api/v1/knowledge/index", "viewer", m.getIndex)
+	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
 }
 
@@ -316,8 +318,8 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	semantic := map[string]any{"available": m.embedder != nil, "used": false, "note": ""}
-	if wanted, _ := strconv.ParseBool(query.Get("semantic")); wanted && m.embedder == nil {
+	semantic := map[string]any{"available": false, "used": false, "note": ""}
+	if wanted, _ := strconv.ParseBool(query.Get("semantic")); wanted {
 		semantic["note"] = semanticNote
 	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
@@ -349,7 +351,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		"chunks":           st.chunks,
 		"needs_review":     st.needsReview,
 		"last_imported_at": lastImported,
-		"semantic":         map[string]any{"available": m.embedder != nil},
+		"semantic":         map[string]any{"available": false},
 	})
 }
 

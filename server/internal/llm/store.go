@@ -29,6 +29,7 @@ type modelInput struct {
 	Enabled       bool
 	ContextWindow int
 	Reasoning     bool
+	Capability    string
 }
 
 // modelPatch changes what is set.
@@ -100,7 +101,7 @@ func (s *Service) defaults(ctx context.Context) (map[string]*int64, error) {
 		return nil, fmt.Errorf("list defaults: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil}
+	out := map[string]*int64{PurposeChat: nil, PurposeInvestigation: nil, PurposeEmbedding: nil}
 	for rows.Next() {
 		var purpose string
 		var id int64
@@ -216,8 +217,8 @@ func (s *Service) createModels(ctx context.Context, actor string, providerID int
 	for _, m := range in {
 		var id int64
 		err := tx.QueryRow(ctx,
-			`INSERT INTO llm_models (provider_id, model, name, enabled, context_window, reasoning) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			providerID, m.Model, m.Name, m.Enabled, m.ContextWindow, m.Reasoning).Scan(&id)
+			`INSERT INTO llm_models (provider_id, model, name, enabled, context_window, reasoning, capability) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+			providerID, m.Model, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Capability).Scan(&id)
 		var pgErr *pgconn.PgError
 		switch {
 		case errors.As(err, &pgErr) && pgErr.Code == "23505":
@@ -292,8 +293,9 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 			continue
 		}
 		var usable bool
+		var capability string
 		err := tx.QueryRow(ctx,
-			`SELECT m.enabled AND p.enabled FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, *id).Scan(&usable)
+			`SELECT m.enabled AND p.enabled, m.capability FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, *id).Scan(&usable, &capability)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound
 		}
@@ -302,6 +304,9 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 		}
 		if !usable {
 			return errDisabled
+		}
+		if (purpose == PurposeChat || purpose == PurposeInvestigation) && capability != CapabilityChat {
+			return errNotChat
 		}
 		if _, err := tx.Exec(ctx,
 			`INSERT INTO llm_defaults (purpose, model_id) VALUES ($1, $2)
@@ -313,6 +318,39 @@ func (s *Service) setDefaults(ctx context.Context, actor string, want map[string
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *Service) setEmbedding(ctx context.Context, actor string, id *int64, host string, dimensions, maxInputTokens int) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	action, target := "llm.embedding.clear", "llm_defaults:embedding"
+	if id == nil {
+		_, err = tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = 'embedding'`)
+	} else {
+		_, err = tx.Exec(ctx, `UPDATE llm_models SET dimensions = $2, max_input_tokens = $3, updated_at = now() WHERE id = $1`,
+			*id, dimensions, maxInputTokens)
+		if err == nil {
+			_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host) VALUES ('embedding', $1, $2)
+				ON CONFLICT (purpose) DO UPDATE SET model_id = EXCLUDED.model_id, confirmed_host = EXCLUDED.confirmed_host`, *id, host)
+		}
+		action, target = "llm.embedding.set", modelTarget(*id)+" host="+host
+	}
+	if err != nil {
+		return err
+	}
+	if err := auth.AuditIn(ctx, tx, actor, action, target); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	if s.embeddingChanged != nil {
+		s.embeddingChanged()
+	}
+	return nil
 }
 
 // recordTest stores the outcome of a connection test on the provider.
@@ -338,7 +376,7 @@ func (s *Service) recordTest(ctx context.Context, actor string, id int64, ok boo
 // connection is what is needed to reach a provider.
 type connection struct {
 	kind, baseURL, key string
-	// model is the first enabled model of the provider, empty when there is none; the connection
+	// model is the first enabled chat model of the provider, empty when there is none; the connection
 	// test calls it.
 	model string
 	// added are the names of all its models.
@@ -355,7 +393,7 @@ func (s *Service) connect(ctx context.Context, id int64) (connection, error) {
 	if err != nil {
 		return c, fmt.Errorf("load provider: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT model, enabled FROM llm_models WHERE provider_id = $1 ORDER BY id`, id)
+	rows, err := s.pool.Query(ctx, `SELECT model, enabled, capability FROM llm_models WHERE provider_id = $1 ORDER BY id`, id)
 	if err != nil {
 		return c, fmt.Errorf("load provider models: %w", err)
 	}
@@ -364,11 +402,12 @@ func (s *Service) connect(ctx context.Context, id int64) (connection, error) {
 	for rows.Next() {
 		var model string
 		var enabled bool
-		if err := rows.Scan(&model, &enabled); err != nil {
+		var capability string
+		if err := rows.Scan(&model, &enabled, &capability); err != nil {
 			return c, err
 		}
 		c.added[model] = true
-		if enabled && c.model == "" {
+		if enabled && capability == CapabilityChat && c.model == "" {
 			c.model = model
 		}
 	}

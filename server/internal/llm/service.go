@@ -28,7 +28,9 @@ var (
 	errNameTaken   = errors.New("provider name taken")
 	errModelExists = errors.New("model already added")
 	errDisabled    = errors.New("model is disabled")
-	errKeyLost     = errors.New("stored key cannot be opened")
+	errNotChat     = errors.New("model is not a chat model")
+	// ErrKeyLost lets the knowledge status report a lost master key without opening it elsewhere.
+	ErrKeyLost     = errors.New("stored key cannot be opened")
 )
 
 // Querier is what the reads need; pgxpool.Pool and pgx.Tx both satisfy it.
@@ -49,7 +51,10 @@ type Model struct {
 	// ContextWindow is the size of the model's context in tokens; 0 when not known.
 	ContextWindow int `json:"context_window"`
 	// Reasoning says whether the model takes a thinking effort.
-	Reasoning bool `json:"reasoning"`
+	Reasoning      bool   `json:"reasoning"`
+	Capability     string `json:"capability"`
+	Dimensions     int    `json:"dimensions"`
+	MaxInputTokens int    `json:"max_input_tokens"`
 }
 
 // Provider is a service that serves models: where it is, whether the key is set, how the last test went.
@@ -69,17 +74,19 @@ type Provider struct {
 }
 
 type Service struct {
-	pool *pgxpool.Pool
-	auth *auth.Service
-	box  *secrets.Box
-	log  *slog.Logger
+	pool             *pgxpool.Pool
+	auth             *auth.Service
+	box              *secrets.Box
+	log              *slog.Logger
+	embeddingGuard   EmbeddingGuard
+	embeddingChanged func()
 }
 
 func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, log *slog.Logger) *Service {
 	return &Service{pool: pool, auth: authService, box: box, log: log}
 }
 
-const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning`
+const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens`
 
 // Models lists every configured model, oldest first.
 func (s *Service) Models(ctx context.Context) ([]Model, error) {
@@ -109,14 +116,15 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 	err := s.pool.QueryRow(ctx,
 		`SELECT `+modelColumns+`, p.kind, p.base_url, p.api_key, p.enabled
 		   FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
-		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning, &kind, &base, &sealed, &provider)
+		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &kind, &base, &sealed, &provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Model{}, ErrNoModel
 	}
 	if err != nil {
 		return nil, Model{}, fmt.Errorf("load model: %w", err)
 	}
-	if !m.Enabled || !provider {
+	if !m.Enabled || !provider || m.Capability != CapabilityChat {
 		return nil, m, ErrNoModel
 	}
 	key, err := s.openKey(sealed)
@@ -132,7 +140,8 @@ func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
 	var m Model
 	err := s.pool.QueryRow(ctx,
 		`SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
-		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning)
+		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNoModel
 	}
@@ -215,7 +224,7 @@ func (s *Service) openKey(sealed []byte) (string, error) {
 	}
 	plain, err := s.box.Open(secretPurpose, sealed)
 	if err != nil {
-		return "", errKeyLost
+		return "", ErrKeyLost
 	}
 	return string(plain), nil
 }

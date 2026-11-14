@@ -46,6 +46,14 @@ func headingPaths(title string, chunks []chunk) []string {
 	return paths
 }
 
+func codeHeadingPath(c chunk) string {
+	lines := "L" + strconv.Itoa(c.startLine) + "–" + strconv.Itoa(c.endLine)
+	if c.heading != "" {
+		return c.heading + headingSeparator + lines
+	}
+	return lines
+}
+
 // embedInput is the text sent to the embedding model for a chunk: the document title and the
 // heading path on the first line, then the chunk's text. A chunk's text alone often names neither
 // the system nor the topic (「4.1 DiskPressure」 says nothing of Kubernetes); the line above does.

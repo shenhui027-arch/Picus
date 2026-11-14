@@ -30,7 +30,8 @@ CREATE TABLE knowledge_embedding_spaces (
     embedded_tokens      BIGINT NOT NULL DEFAULT 0,
     requests             BIGINT NOT NULL DEFAULT 0,
     last_error           TEXT NOT NULL DEFAULT '',
-    last_error_at        TIMESTAMPTZ
+    last_error_at        TIMESTAMPTZ,
+    last_check           JSONB
 );
 CREATE UNIQUE INDEX knowledge_embedding_spaces_one_active ON knowledge_embedding_spaces ((true)) WHERE state = 'active';
 
@@ -68,7 +69,11 @@ CREATE INDEX knowledge_chunks_embed_key ON knowledge_chunks (embed_key) WHERE em
 -- cut by older rules are cut again in the background from their original file.
 ALTER TABLE knowledge_documents ADD COLUMN chunker_version INTEGER NOT NULL DEFAULT 0;
 
+-- Repository code can contain credentials, so sending it to an embedding service is opt-in.
+ALTER TABLE knowledge_repos ADD COLUMN vector_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+
 -- +goose Down
+ALTER TABLE knowledge_repos DROP COLUMN vector_enabled;
 ALTER TABLE knowledge_documents DROP COLUMN chunker_version;
 DROP INDEX knowledge_chunks_embed_key;
 ALTER TABLE knowledge_chunks DROP COLUMN heading_path, DROP COLUMN embed_key;

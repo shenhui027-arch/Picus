@@ -43,7 +43,7 @@ func apiError(status int, raw, key string, err error) error {
 // providerMessage digs the human message out of the usual {"error":{"message":...}} bodies. Some
 // providers echo the key they were sent; it is replaced with *** so that it reaches neither the
 // screen nor the stored test result. This is the only place an *Error gets its Detail from a body.
-func providerMessage(raw, key string) string {
+func providerMessage(raw, key string, sensitive ...string) string {
 	if key != "" {
 		raw = strings.ReplaceAll(raw, key, "***")
 	}
@@ -52,6 +52,7 @@ func providerMessage(raw, key string) string {
 		Msg   string          `json:"message"`
 	}
 	msg := strings.TrimSpace(raw)
+	structured := false
 	if json.Unmarshal([]byte(raw), &body) == nil {
 		var obj struct {
 			Message string `json:"message"`
@@ -60,14 +61,40 @@ func providerMessage(raw, key string) string {
 		switch {
 		case json.Unmarshal(body.Error, &obj) == nil && obj.Message != "":
 			msg = obj.Message
+			structured = true
 		case json.Unmarshal(body.Error, &text) == nil && text != "":
 			msg = text
+			structured = true
 		case body.Msg != "":
 			msg = body.Msg
+			structured = true
+		}
+	}
+	if len(sensitive) > 0 && !structured {
+		return "provider returned an error without a message"
+	}
+	if key != "" {
+		msg = strings.ReplaceAll(msg, key, "***")
+	}
+	for _, text := range sensitive {
+		if text != "" {
+			msg = strings.ReplaceAll(msg, text, "***")
 		}
 	}
 	if utf8.RuneCountInString(msg) > maxDetail {
 		msg = string([]rune(msg)[:maxDetail]) + "…"
+	}
+	// Providers can quote only part of an input, so exact replacement alone is insufficient.
+	if len(sensitive) > 0 {
+		runes := []rune(msg)
+		for i := 0; i+8 <= len(runes); i++ {
+			part := string(runes[i : i+8])
+			for _, text := range sensitive {
+				if strings.Contains(text, part) {
+					return "provider error omitted because it includes input text"
+				}
+			}
+		}
 	}
 	return msg
 }

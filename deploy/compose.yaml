@@ -33,6 +33,10 @@ services:
       PICUS_TERMINAL_IDLE_TIMEOUT: ${PICUS_TERMINAL_IDLE_TIMEOUT:-10m}
       PICUS_TERMINAL_RECORDING_MAX_MB: ${PICUS_TERMINAL_RECORDING_MAX_MB:-16}
       PICUS_TERMINAL_RECORDING_RETENTION_DAYS: ${PICUS_TERMINAL_RECORDING_RETENTION_DAYS:-90}
+      # Embedding batches and concurrency bound the load on the configured model; 0 tokens means unlimited.
+      PICUS_KNOWLEDGE_EMBED_BATCH: ${PICUS_KNOWLEDGE_EMBED_BATCH:-32}
+      PICUS_KNOWLEDGE_EMBED_CONCURRENCY: ${PICUS_KNOWLEDGE_EMBED_CONCURRENCY:-1}
+      PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE: ${PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE:-0}
       # Custom alert rules: written into the shared volume below, then Prometheus is asked to reload.
       PICUS_RULES_DIR: /rules
       PICUS_PROMETHEUS_RELOAD_URL: http://prometheus:9090/-/reload

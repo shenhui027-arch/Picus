@@ -10,25 +10,20 @@ import (
 	"log/slog"
 	"path"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/jobs"
 	"picus/internal/secrets"
 )
 
 const (
 	reviewAfter = 180 * 24 * time.Hour // a document not updated for this long needs review
 )
-
-// Embedder turns text into vectors for semantic search. No implementation ships yet:
-// model configuration arrives in a later milestone, and until then search is keyword-only.
-type Embedder interface {
-	Model() string
-	Embed(ctx context.Context, texts []string) ([][]float32, error)
-}
 
 // maxConcurrentImports is how many import requests parse files at once across the server; each
 // runs one worker at a time, so this also bounds the workers' memory and CPU.
@@ -41,7 +36,10 @@ type Module struct {
 	importSlots chan struct{}
 	loc         *time.Location
 	log         *slog.Logger
-	embedder    Embedder
+	models      EmbeddingSource
+	queue       *jobs.Queue
+	indexConfig IndexConfig
+	vector      atomic.Pointer[vectorSupport]
 	now         func() time.Time
 	box         *secrets.Box
 	repoWake    chan struct{}
@@ -107,7 +105,10 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	}
 	doc.chunks = make([]chunk, len(file.Chunks))
 	for i, c := range file.Chunks {
-		doc.chunks[i] = chunk{heading: c.Heading, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+	}
+	for i, headingPath := range headingPaths(doc.title, doc.chunks) {
+		doc.chunks[i].headingPath = headingPath
 	}
 	return doc, nil
 }
@@ -157,6 +158,7 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 		return result, nil
 	}
 	stored = m.present(stored)
+	m.wakeIndexer()
 	result.OK, result.Replaced, result.Document = true, &replaced, &stored
 	return result, nil
 }

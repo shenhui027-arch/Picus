@@ -35,12 +35,13 @@ type repoRequest struct {
 	ExcludePaths    []string `json:"exclude_paths"`
 	Extensions      []string `json:"extensions"`
 	IntervalMinutes *int     `json:"interval_minutes"`
+	VectorEnabled   bool     `json:"vector_enabled"`
 }
 
 func (req repoRequest) input() (repoInput, error) {
 	in := repoInput{
 		name: strings.TrimSpace(req.Name), url: req.URL, branch: req.Branch,
-		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60,
+		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60, vectorEnabled: req.VectorEnabled,
 	}
 	if n := utf8.RuneCountInString(in.name); n == 0 || n > 100 || hasControl(in.name) {
 		return repoInput{}, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符")
@@ -260,6 +261,9 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
 	}
+	if in.onlyVectorChanged(row) {
+		return in, nil, true
+	}
 	token, clearStored, err := m.repoToken(row, in.url, in.token, in.clearToken)
 	if err != nil {
 		m.writeRepoError(w, r, err)
@@ -291,6 +295,7 @@ func (m *Module) createRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	m.wakeRepoSync()
+	m.wakeIndexer()
 	httpapi.WriteJSON(w, http.StatusCreated, m.presentRepo(row.Repo))
 }
 
@@ -313,7 +318,10 @@ func (m *Module) updateRepo(w http.ResponseWriter, r *http.Request, user auth.Us
 		m.writeRepoError(w, r, err)
 		return
 	}
-	m.wakeRepoSync()
+	if row.Status == "syncing" {
+		m.wakeRepoSync()
+	}
+	m.wakeIndexer()
 	httpapi.WriteJSON(w, http.StatusOK, m.presentRepo(row.Repo))
 }
 

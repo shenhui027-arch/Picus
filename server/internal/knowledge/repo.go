@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 )
 
@@ -61,6 +62,7 @@ type Repo struct {
 	ExcludePaths    []string `json:"exclude_paths"`
 	Extensions      []string `json:"extensions"`
 	IntervalMinutes int      `json:"interval_minutes"`
+	VectorEnabled   bool     `json:"vector_enabled"`
 	// Status is "syncing" while a sync runs or waits to run; otherwise the outcome of the last
 	// one: "pending" (never synced), "ok", "partial" or "failed".
 	Status        string     `json:"status"`
@@ -109,6 +111,14 @@ type repoInput struct {
 	excludePaths      []string
 	extensions        []string
 	intervalMinutes   int
+	vectorEnabled     bool
+}
+
+func (in repoInput) onlyVectorChanged(old repoRow) bool {
+	return in.vectorEnabled != old.VectorEnabled && in.name == old.Name && in.url == old.URL && in.branch == old.Branch &&
+		in.token == "" && !in.clearToken && in.intervalMinutes == old.IntervalMinutes &&
+		slices.Equal(in.includePaths, old.IncludePaths) && slices.Equal(in.excludePaths, old.ExcludePaths) &&
+		slices.Equal(in.extensions, old.Extensions)
 }
 
 // repoRow is a source as the sync loop reads it.

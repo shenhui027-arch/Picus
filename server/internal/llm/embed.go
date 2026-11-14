@@ -5,11 +5,20 @@ package llm
 // the platform, so the default carries the host the admin confirmed sending it to (see Embedding).
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"net/url"
+	"strconv"
+	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 const (
@@ -55,15 +64,40 @@ type EmbedError struct {
 }
 
 func (e *EmbedError) Error() string {
-	// TODO(codex): a short English message naming the kind, the status when there is one, and Detail.
-	return fmt.Sprintf("embedding failed (%d): %s", e.Kind, e.Detail)
+	message := "embedding " + e.Kind.String()
+	if e.Status != 0 {
+		message += fmt.Sprintf(" (%d)", e.Status)
+	}
+	if e.Detail != "" {
+		message += ": " + e.Detail
+	}
+	return message
+}
+
+func (k EmbedErrorKind) String() string {
+	switch k {
+	case EmbedUnreachable:
+		return "unreachable"
+	case EmbedTimeout:
+		return "timeout"
+	case EmbedServer:
+		return "server"
+	case EmbedRateLimited:
+		return "rate_limited"
+	case EmbedRejected:
+		return "rejected"
+	case EmbedMalformed:
+		return "malformed"
+	default:
+		return "failed"
+	}
 }
 
 // Embedder computes vectors.
 type Embedder interface {
 	// Embed returns one vector per text, in the order of texts, as the service sent it (not
 	// normalized), and the tokens the service counted (0 when it does not say). Any failure is an
-	// *EmbedError, except ctx's own error when ctx ended first.
+	// *EmbedError, except context.Canceled when the caller cancels the request.
 	Embed(ctx context.Context, texts []string) (vectors [][]float32, tokens int, err error)
 }
 
@@ -74,24 +108,119 @@ type Embedder interface {
 // total_tokens) is the token count.
 type openAIEmbedder struct {
 	baseURL, model, key string
-	dimensions          int
+	dimensions         int
 }
 
-func newOpenAIEmbedder(baseURL, model, key string, dimensions int) Embedder {
+// NewOpenAIEmbedder also lets fixed fingerprint probes use the same transport as indexing.
+func NewOpenAIEmbedder(baseURL, model, key string, dimensions int) Embedder {
 	return &openAIEmbedder{baseURL: baseURL, model: model, key: key, dimensions: dimensions}
 }
 
 func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
-	// TODO(codex): implement as described on the type. Classify failures into *EmbedError:
-	//   - no response (dial, DNS, TLS, connection refused/reset before an answer): EmbedUnreachable;
-	//   - ctx deadline or client timeout: EmbedTimeout, unless ctx itself was cancelled (return ctx.Err());
-	//   - status 429: EmbedRateLimited, RetryAfter from the Retry-After header (seconds or HTTP date), 0 if absent;
-	//   - other 4xx (a redirect is refused by the client and lands here as its 3xx status too): EmbedRejected;
-	//   - 5xx: EmbedServer;
-	//   - 2xx with bad JSON, a vector count other than len(texts), an index out of range or repeated,
-	//     vectors of differing length, or an empty vector: EmbedMalformed.
-	// Detail from providerMessage(body, key) for error statuses. Read at most maxEmbedResponseBytes.
-	panic("TODO")
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	body, err := json.Marshal(struct {
+		Model          string   `json:"model"`
+		Input          []string `json:"input"`
+		EncodingFormat string   `json:"encoding_format"`
+		Dimensions     int      `json:"dimensions,omitempty"`
+	}{e.model, texts, "float", e.dimensions})
+	if err != nil {
+		return nil, 0, &EmbedError{Kind: EmbedRejected, Detail: "request could not be encoded"}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.baseURL, "/")+"/embeddings", bytes.NewReader(body))
+	if err != nil {
+		return nil, 0, &EmbedError{Kind: EmbedUnreachable, Detail: "invalid embedding endpoint"}
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if e.key != "" {
+		req.Header.Set("Authorization", "Bearer "+e.key)
+	}
+	client := newHTTPClient()
+	// Keeping the redirect response lets its status be classified without forwarding any input.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	defer client.CloseIdleConnections()
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, 0, embedFailure(ctx, err, EmbedUnreachable)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxEmbedResponseBytes+1))
+	if err != nil {
+		return nil, 0, embedFailure(ctx, err, EmbedMalformed)
+	}
+	tooLarge := len(raw) > maxEmbedResponseBytes
+	if tooLarge && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil, 0, &EmbedError{Kind: EmbedMalformed, Status: resp.StatusCode, Detail: "response exceeded the size limit"}
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		detail := "response exceeded the size limit"
+		if !tooLarge {
+			detail = providerMessage(string(raw), e.key, texts...)
+		}
+		failure := &EmbedError{Kind: EmbedRejected, Status: resp.StatusCode, Detail: detail}
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests:
+			failure.Kind = EmbedRateLimited
+			value := strings.TrimSpace(resp.Header.Get("Retry-After"))
+			if seconds, err := strconv.ParseInt(value, 10, 32); err == nil && seconds > 0 {
+				failure.RetryAfter = time.Duration(seconds) * time.Second
+			} else if at, err := http.ParseTime(value); err == nil && time.Until(at) > 0 {
+				failure.RetryAfter = time.Until(at)
+			}
+		case resp.StatusCode >= 500:
+			failure.Kind = EmbedServer
+		}
+		return nil, 0, failure
+	}
+	var answer struct {
+		Data []struct {
+			Index     *int      `json:"index"`
+			Embedding []float32 `json:"embedding"`
+		} `json:"data"`
+		Usage struct {
+			PromptTokens int `json:"prompt_tokens"`
+			TotalTokens  int `json:"total_tokens"`
+		} `json:"usage"`
+	}
+	malformed := func(detail string) ([][]float32, int, error) {
+		return nil, 0, &EmbedError{Kind: EmbedMalformed, Status: resp.StatusCode, Detail: detail}
+	}
+	if json.Unmarshal(raw, &answer) != nil {
+		return malformed("invalid JSON response")
+	}
+	if len(answer.Data) != len(texts) {
+		return malformed("vector count does not match input count")
+	}
+	vectors := make([][]float32, len(texts))
+	dimensions := 0
+	for _, item := range answer.Data {
+		if item.Index == nil || *item.Index < 0 || *item.Index >= len(vectors) || vectors[*item.Index] != nil {
+			return malformed("invalid or repeated vector index")
+		}
+		if len(item.Embedding) == 0 || (dimensions != 0 && len(item.Embedding) != dimensions) {
+			return malformed("empty vector or inconsistent dimensions")
+		}
+		dimensions = len(item.Embedding)
+		vectors[*item.Index] = item.Embedding
+	}
+	tokens := answer.Usage.PromptTokens
+	if tokens == 0 {
+		tokens = answer.Usage.TotalTokens
+	}
+	return vectors, tokens, nil
+}
+
+func embedFailure(ctx context.Context, err error, fallback EmbedErrorKind) error {
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return ctx.Err()
+	}
+	var netErr net.Error
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout() {
+		return &EmbedError{Kind: EmbedTimeout}
+	}
+	// Transport errors may carry the URL; only the classification crosses this boundary.
+	return &EmbedError{Kind: fallback}
 }
 
 // EmbeddingConfig is the embedding default, ready to use.
@@ -108,12 +237,50 @@ type EmbeddingConfig struct {
 
 // Embedding returns the embedding default. ErrNoModel when none is set or the model or its provider
 // is disabled; ErrEmbeddingNotConfirmed when the provider's host is not the confirmed one;
-// errKeyLost when the key cannot be opened. It sends nothing.
+// ErrKeyLost when the key cannot be opened. It sends nothing.
 func (s *Service) Embedding(ctx context.Context) (EmbeddingConfig, error) {
-	// TODO(codex): one query joining llm_defaults (purpose 'embedding'), llm_models (capability
-	// 'embedding', enabled) and llm_providers (enabled, kind openai); compare hostOf(base_url) with
-	// llm_defaults.confirmed_host; open the key; build newOpenAIEmbedder(base_url, model, key, dimensions).
-	panic("TODO")
+	return s.embeddingModel(ctx, 0, nil)
+}
+
+// EmbeddingModel is for fingerprint probes of an existing space. Callers must match its host and
+// model to that space before sending the fixed ProbeTexts; knowledge uses only Embedding.
+func (s *Service) EmbeddingModel(ctx context.Context, id int64, dimensions int) (EmbeddingConfig, error) {
+	return s.embeddingModel(ctx, id, &dimensions)
+}
+
+func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int) (EmbeddingConfig, error) {
+	var cfg EmbeddingConfig
+	var baseURL, confirmedHost string
+	var sealed []byte
+	err := s.pool.QueryRow(ctx, `
+		SELECT m.id, m.model, p.base_url, m.dimensions, m.max_input_tokens, p.api_key, COALESCE(d.confirmed_host, '')
+		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
+		  LEFT JOIN llm_defaults d ON d.model_id = m.id AND d.purpose = 'embedding'
+		 WHERE (m.id = $1 OR ($1 = 0 AND d.model_id IS NOT NULL))
+		   AND m.capability = 'embedding' AND m.enabled AND p.enabled AND p.kind = 'openai'`, id).
+		Scan(&cfg.ModelID, &cfg.Model, &baseURL, &cfg.RequestDimensions, &cfg.MaxInputTokens, &sealed, &confirmedHost)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EmbeddingConfig{}, ErrNoModel
+	}
+	if err != nil {
+		return EmbeddingConfig{}, fmt.Errorf("load embedding model: %w", err)
+	}
+	cfg.Host = hostOf(baseURL)
+	if dimensions == nil && cfg.Host != confirmedHost {
+		return EmbeddingConfig{}, ErrEmbeddingNotConfirmed
+	}
+	if dimensions != nil {
+		cfg.RequestDimensions = *dimensions
+	}
+	if cfg.MaxInputTokens == 0 {
+		cfg.MaxInputTokens = DefaultMaxInputTokens
+	}
+	key, err := s.openKey(sealed)
+	if err != nil {
+		return EmbeddingConfig{}, err
+	}
+	cfg.Embedder = NewOpenAIEmbedder(baseURL, cfg.Model, key, cfg.RequestDimensions)
+	return cfg, nil
 }
 
 // hostOf is the host (with port when the address has one) of a provider address, as shown to the

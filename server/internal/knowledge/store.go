@@ -76,39 +76,22 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	var replaced bool
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
-		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format, source = EXCLUDED.source,
 			owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
-			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version
+			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
-		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion,
+		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
 	).Scan(&id, &replaced)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1`, id); err != nil {
-		return Document{}, false, fmt.Errorf("delete old chunks: %w", err)
-	}
-
-	n := len(doc.chunks)
-	ordinals, sections := make([]int32, n), make([]int32, n)
-	headings, contents, vectors := make([]string, n), make([]string, n), make([]string, n)
-	for i, c := range doc.chunks {
-		ordinals[i], sections[i] = int32(i), int32(c.section)
-		headings[i], contents[i] = c.heading, c.content
-		vectors[i] = chunkVector(doc.title, c.heading, c.content, continuation(doc.chunks, i))
-	}
-	_, err = tx.Exec(ctx, `
-		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv)
-		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector
-		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[]) AS u(ordinal, heading, section, content, tsv)`,
-		id, ordinals, headings, sections, contents, vectors)
-	if err != nil {
-		return Document{}, false, fmt.Errorf("insert chunks: %w", err)
+	if err := s.replaceChunks(ctx, tx, id, doc.title, doc.chunks); err != nil {
+		return Document{}, false, err
 	}
 
 	// The audit row shares the transaction: if it cannot be written, the import does not happen.
@@ -128,6 +111,32 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		return Document{}, false, fmt.Errorf("commit import: %w", err)
 	}
 	return stored, replaced, nil
+}
+
+func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title string, chunks []chunk) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1`, docID); err != nil {
+		return fmt.Errorf("delete old chunks: %w", err)
+	}
+	n := len(chunks)
+	ordinals, sections := make([]int32, n), make([]int32, n)
+	headings, contents, vectors, paths := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
+	keys := make([][]byte, n)
+	for i, c := range chunks {
+		ordinals[i], sections[i] = int32(i), int32(c.section)
+		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
+		vectors[i] = chunkVector(title, c.heading, c.content, continuation(chunks, i))
+		keys[i] = embedKey(title, c.headingPath, c.content)
+	}
+	_, err := tx.Exec(ctx, `
+		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, heading_path, embed_key)
+		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key
+		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bytea[])
+		    AS u(ordinal, heading, section, content, tsv, heading_path, embed_key)`,
+		docID, ordinals, headings, sections, contents, vectors, paths, keys)
+	if err != nil {
+		return fmt.Errorf("insert chunks: %w", err)
+	}
+	return nil
 }
 
 // list returns one page of documents, newest update first. q matches title, path and owner
