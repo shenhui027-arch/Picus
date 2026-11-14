@@ -1279,21 +1279,16 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	return result(out, fmt.Sprintf("%d 个根因候选，%d 项盲区；排序是调查起点", len(out.Candidates), len(out.BlindSpots)))
 }
 
-// Prefer the earliest recurring symptom, then the most observed one; recurrence is historical context, not proof of cause.
+// The longest history retains the most complete recurrence evidence; recurrence is context, not proof of cause.
 func (t *toolset) rcaRecurring(metrics []rca.MetricOnset) *rcaRecurringOutput {
 	var selected *rca.Onset
-	selectedSamples := 0
 	for i := range metrics {
 		onset := &metrics[i].Onset
 		if !onset.Quality.Recurring {
 			continue
 		}
-		samples := 0
-		for _, known := range onset.Known {
-			samples += int(known.End.Sub(known.Start) / onset.Step)
-		}
-		if selected == nil || onset.Start.Before(selected.Start) || onset.Start.Equal(selected.Start) && samples > selectedSamples {
-			selected, selectedSamples = onset, samples
+		if selected == nil || len(onset.Earlier) > len(selected.Earlier) {
+			selected = onset
 		}
 	}
 	if selected == nil {
@@ -1306,7 +1301,7 @@ func (t *toolset) rcaRecurring(metrics []rca.MetricOnset) *rcaRecurringOutput {
 	return &rcaRecurringOutput{Earlier: earlier, Note: "此前在 " + strings.Join(earlier, "、") + " 也出现过同样的异常，说明这个现象不是这次才开始的；根因仍要以本次的工具结果为准。"}
 }
 
-// Only a candidate's own observations describe its recurrence; an inbound edge's history cannot stand in for the object's history.
+// Caller-observed failures also belong to the callee, so its inbound caller metrics can describe its recurrence.
 func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) rcaCandidatesOutput {
 	out := rcaCandidatesOutput{
 		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
@@ -1335,20 +1330,37 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) r
 			Ranks:    map[string]any{"strength": nil, "trace": nil, "order": nil, "change": nil, "log": nil},
 			Supports: []rcaEvidenceOutput{}, Against: []string{},
 		}
-		for _, obj := range in.Objects {
-			if obj.Name == c.Object {
-				row.Recurring = t.rcaRecurring(obj.Onsets)
-				break
-			}
-		}
+		var recurringMetrics []rca.MetricOnset
 		if c.Kind == rca.KindEdge {
+			// An edge's history describes only that edge's observations.
 			for _, edge := range in.Edges {
 				if rca.EdgeName(edge.Client, edge.Server) == c.Object {
-					row.Recurring = t.rcaRecurring(edge.Onsets)
+					recurringMetrics = edge.Onsets
 					break
 				}
 			}
+		} else {
+			for _, obj := range in.Objects {
+				if obj.Name == c.Object {
+					recurringMetrics = append(recurringMetrics, obj.Onsets...)
+					break
+				}
+			}
+			if c.Kind == rca.KindService || c.Kind == rca.KindDatastore {
+				for _, edge := range in.Edges {
+					if edge.Server != c.Object {
+						continue
+					}
+					for _, metric := range edge.Onsets {
+						// Edge metrics identify the measurement side by name; only server_p99 is measured by the callee.
+						if metric.Metric != "server_p99" {
+							recurringMetrics = append(recurringMetrics, metric)
+						}
+					}
+				}
+			}
 		}
+		row.Recurring = t.rcaRecurring(recurringMetrics)
 		if c.FirstFailure != nil {
 			row.FirstFailure = &rcaLocationOutput{c.FirstFailure.Service, c.FirstFailure.Operation, c.FirstFailure.Peer}
 		}
