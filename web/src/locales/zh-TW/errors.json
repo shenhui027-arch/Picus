@@ -206,6 +206,8 @@
     "repo_branch_not_found": "分支不存在",
     "repo_version_not_found": "版本標籤不存在",
     "repo_version_invalid": "版本標籤名無效",
+    "repo_version_not_commit": "版本標籤沒有指向提交",
+    "repo_index_limit": "已達到索引上限",
     "history_unavailable": "版本追溯不可用：服務端沒有可用的快取目錄",
     "history_unsupported": "版本追溯不可用：服務端不支援按需拉取歷史",
     "history_too_large": "單次取數超過上限（8 MB）",

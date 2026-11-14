@@ -58,7 +58,23 @@ func New(authService *auth.Service, cfg config.Config, version string, console f
 		WriteErrorCode(w, http.StatusNotFound, "api.not_found", "接口不存在")
 	})
 	mux.HandleFunc("/", s.serveConsole)
-	return mux
+	return securityHeaders(mux)
+}
+
+// securityHeaders sets the headers every response carries. Nothing embeds the console in a frame,
+// so framing is refused. API answers are per user and live, so they are not stored unless a handler
+// says otherwise; the console's files keep the caching serveConsole gives them.
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "same-origin")
+		h.Set("X-Frame-Options", "DENY")
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type userKey struct{}

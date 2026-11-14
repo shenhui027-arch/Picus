@@ -25,7 +25,7 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.interval_minutes, CASE WHEN r.sync_started_at IS NOT NULL OR r.sync_requested THEN 'syncing' ELSE r.status END,
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
-	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit,
+	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare,
 	r.history_status, r.history_detail, r.history_checked_at`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
@@ -34,7 +34,7 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 	if err := row.Scan(&r.ID, &r.Name, &r.URL, &r.Branch, &r.tokenSealed, &r.IncludePaths, &r.ExcludePaths, &r.Extensions,
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
 		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
-		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit,
+		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare,
 		&r.History.Status, &r.History.Detail, &r.History.CheckedAt); err != nil {
 		return repoRow{}, err
 	}
@@ -141,21 +141,17 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	} else if tokenSealed != nil {
 		sealed = tokenSealed
 	}
-	commit := old.LastCommit
-	if in.changesIndex(old) {
-		commit = ""
-	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
-			last_commit = $10, vector_enabled = $11, version = $13, notes_paths = $14,
+			force_compare = r.force_compare OR $10, vector_enabled = $11, version = $13, notes_paths = $14,
 			history_status = CASE WHEN r.url <> $3 THEN '' ELSE r.history_status END,
 			history_detail = CASE WHEN r.url <> $3 THEN '' ELSE r.history_detail END,
 			history_checked_at = CASE WHEN r.url <> $3 THEN NULL ELSE r.history_checked_at END,
 			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
 			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
-		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, commit,
+		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, in.changesIndex(old),
 		in.vectorEnabled, !in.onlyVectorChanged(old), in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -240,7 +236,7 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 	}
 	defer tx.Rollback(ctx)
 	var name string
-	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, last_commit = '' WHERE id = $1 RETURNING name`, id).Scan(&name)
+	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, force_compare = true WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoNotFound
 	}
@@ -289,7 +285,7 @@ func (s *store) finishSync(ctx context.Context, id int64, result repoSyncResult,
 		}
 		_, err := s.pool.Exec(ctx, `
 			UPDATE knowledge_repos SET sync_started_at = NULL, status = $2, error_code = '', error_detail = '',
-				stats = $3, last_synced_at = now(), last_commit = CASE WHEN sync_requested THEN '' ELSE $4 END,
+				stats = $3, last_synced_at = now(), last_commit = $4, force_compare = sync_requested AND force_compare,
 				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END,
 				chunker_version = $5, indexed_version = $6, notes_commit = $7
 			WHERE id = $1`, id, status, stats.json(), result.commit, repoChunkerVersion, result.version, result.notesCommit)

@@ -26,6 +26,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp/sideband"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	gitserver "github.com/go-git/go-git/v5/plumbing/transport/server"
 	"github.com/go-git/go-git/v5/storage/memory"
@@ -299,8 +300,25 @@ func (s *Server) upload(w http.ResponseWriter, req *packp.UploadPackRequest) err
 	if err := pktline.NewEncoder(w).EncodeString("NAK\n"); err != nil {
 		return err
 	}
-	_, err := packfile.NewEncoder(w, s.repo.Storer, false).Encode(hashes, 10)
-	return err
+	// A client that asked for side-band (go-git's own fetch does) gets the pack on channel 1.
+	var pack io.Writer = w
+	var mux *sideband.Muxer
+	switch {
+	case req.Capabilities.Supports(capability.Sideband64k):
+		mux = sideband.NewMuxer(sideband.Sideband64k, w)
+	case req.Capabilities.Supports(capability.Sideband):
+		mux = sideband.NewMuxer(sideband.Sideband, w)
+	}
+	if mux != nil {
+		pack = mux
+	}
+	if _, err := packfile.NewEncoder(pack, s.repo.Storer, false).Encode(hashes, 10); err != nil {
+		return err
+	}
+	if mux != nil {
+		return pktline.NewEncoder(w).Flush()
+	}
+	return nil
 }
 
 func (s *Server) addTree(objects map[plumbing.Hash]bool, hash plumbing.Hash, blobs bool) error {

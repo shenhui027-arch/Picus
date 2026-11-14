@@ -1,0 +1,78 @@
+package knowledge
+
+import (
+	"encoding/json"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"picus/internal/gitfetch"
+	"picus/internal/gitfetch/gitfetchtest"
+)
+
+// A source's history is read through the three routes: where the version in use stands, what the
+// release added, and one commit, whose secret file is listed by path only and whose trailer
+// e-mails are gone.
+func TestVersionHistoryRoutes(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() {}\n")})
+	s.Tag("1.0.0", "1.0.0")
+	fix := s.Commit("pool: fail when exhausted\n\nSigned-off-by: Dev <dev@example.com>\n",
+		map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() error { return nil }\n"), "deploy/prod.env": str("KEY=hunter2\n")})
+	s.Tag("1.0.1", "")
+	s.Commit("later", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() error { return errBusy }\n")})
+	s.Tag("1.1.0", "")
+
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.1"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+
+	var versions struct {
+		InUse      string        `json:"in_use"`
+		Line       string        `json:"line"`
+		Previous   []string      `json:"previous"`
+		NewerLines []lineRelease `json:"newer_lines"`
+		History    History       `json:"history"`
+	}
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/versions", nil, ""), &versions)
+	if versions.InUse != "1.0.1" || versions.Line != "1.0" || !slices.Equal(versions.Previous, []string{"1.0.0"}) ||
+		len(versions.NewerLines) != 1 || versions.NewerLines[0].Latest != "1.1.0" || versions.History.Status != "ok" {
+		t.Fatalf("versions: %+v", versions)
+	}
+
+	var commits struct {
+		From   string `json:"from"`
+		Items  []struct{ Hash, Title string }
+		Linear bool `json:"linear"`
+	}
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/versions/commits?to=1.0.1", nil, ""), &commits)
+	if commits.From != "1.0.0" || len(commits.Items) != 1 || commits.Items[0].Hash != fix || commits.Items[0].Title != "pool: fail when exhausted" || !commits.Linear {
+		t.Fatalf("commits: %+v", commits)
+	}
+
+	rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/commits/"+fix, nil, "")
+	var detail struct {
+		Message string `json:"message"`
+		Files   []struct {
+			Path    string `json:"path"`
+			Omitted bool   `json:"omitted"`
+			Diff    string `json:"diff"`
+		} `json:"files"`
+	}
+	decode(t, rec, &detail)
+	if strings.Contains(rec.Body.String(), "hunter2") || strings.Contains(detail.Message, "@") || len(detail.Files) != 2 ||
+		detail.Files[0].Path != "deploy/prod.env" || !detail.Files[0].Omitted || !strings.Contains(detail.Files[1].Diff, "+func Get() error") {
+		t.Fatalf("detail: %s", rec.Body.String())
+	}
+}

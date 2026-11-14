@@ -226,7 +226,8 @@
       "conflict_one": "{{count, number}} file whose path conflicts with an existing document skipped",
       "conflict_other": "{{count, number}} files whose paths conflict with existing documents skipped",
       "binary_one": "{{count, number}} binary file not indexed",
-      "binary_other": "{{count, number}} binary files not indexed"
+      "binary_other": "{{count, number}} binary files not indexed",
+      "notes": "Release notes not read this time: {{reason}} (the code index is unaffected)"
     },
     "syncNow": "Sync now",
     "edit": "Edit",
@@ -270,7 +271,7 @@
       "exclude": "Exclude",
       "extensions": "File types",
       "notes": "Release notes",
-      "notesTip": "Read from the branch; everything else from the version in use",
+      "notesTip": "Paths or folders from the top of the repository, documents only; read from the branch, everything else from the version in use",
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
@@ -284,6 +285,7 @@
     "vector": "Vector",
     "version": "Version in use",
     "movingTo": "Switching to {{version}}",
+    "switchIncomplete": "Switch incomplete: {{version}}",
     "history": {
       "ok": "Version history available",
       "unsupported": "Version history unavailable: the server lacks {{missing}}",

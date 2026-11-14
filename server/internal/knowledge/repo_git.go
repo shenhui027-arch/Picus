@@ -124,18 +124,19 @@ func probeRepo(ctx context.Context, t repoTarget) (repoRefs, error) {
 	if out.branch == "" {
 		return repoRefs{}, t.fail(ctx, e, errBranchNotFound)
 	}
+	out.tags = sortTags(slices.Collect(maps.Keys(tags)))
+	if len(out.tags) > repoTagsMax {
+		out.tags = out.tags[:repoTagsMax]
+	}
 	if t.version != "" {
 		if _, ok := tags[t.version]; !ok {
-			return repoRefs{}, t.fail(ctx, e, errVersionNotFound)
+			// The tags still come back: a version deleted on the server is chosen again from them.
+			return out, t.fail(ctx, e, errVersionNotFound)
 		}
 		out.version = tags[t.version]
 		if commit, ok := peeled[t.version]; ok {
 			out.version = commit
 		}
-	}
-	out.tags = sortTags(slices.Collect(maps.Keys(tags)))
-	if len(out.tags) > repoTagsMax {
-		out.tags = out.tags[:repoTagsMax]
 	}
 	return out, nil
 }
@@ -147,66 +148,67 @@ type repoSnapshot struct {
 	tree   *object.Tree
 }
 
-// fetchRepo fetches the commit the code is indexed at alone (depth 1) into dir: the version tag when
-// one is set, else the branch. With a version and notes, the branch's newest commit comes in the
-// same pack for its release notes; files the two share arrive once. notes is nil otherwise.
-func fetchRepo(ctx context.Context, t repoTarget, withNotes bool, dir string) (code, notes *repoSnapshot, err error) {
-	ctx, e := t.egress(ctx)
+// initFetchDir starts an empty repository in dir with the source as its remote.
+func initFetchDir(dir string, t repoTarget) (*git.Repository, error) {
 	repo, err := git.Init(filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault()), nil)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{t.url}}); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	branch := plumbing.NewBranchReferenceName(t.branch)
-	codeRef := branch
-	var specs []gitconfig.RefSpec
-	if t.version != "" {
-		codeRef = plumbing.NewTagReferenceName(t.version)
-		specs = append(specs, gitconfig.RefSpec("+"+codeRef.String()+":"+codeRef.String()))
-	}
-	if t.version == "" || withNotes {
-		specs = append(specs, gitconfig.RefSpec("+"+branch.String()+":"+branch.String()))
-	}
-	err = repo.FetchContext(ctx, &git.FetchOptions{RemoteName: "origin", RefSpecs: specs, Depth: 1, Tags: git.NoTags, Auth: t.auth()})
-	if err != nil {
-		if errors.Is(err, git.NoMatchingRefSpecError{}) {
-			err = errBranchNotFound
-			if t.version != "" {
-				err = errVersionNotFound
-			}
-		}
-		return nil, nil, t.fail(ctx, e, err)
-	}
-	if code, err = snapshot(repo, codeRef); err != nil {
-		return nil, nil, err
-	}
-	if t.version != "" && withNotes {
-		if notes, err = snapshot(repo, branch); err != nil {
-			return nil, nil, err
-		}
-	}
-	return code, notes, nil
+	return repo, nil
 }
 
-// snapshot reads the tree of the commit a fetched reference points at, peeling an annotated tag.
+// fetchCode fetches the commit the code is indexed at alone (depth 1): the version tag when one is
+// set, else the branch.
+func fetchCode(ctx context.Context, t repoTarget, repo *git.Repository) (*repoSnapshot, error) {
+	if t.version == "" {
+		return fetchBranch(ctx, t, repo)
+	}
+	return fetchRef(ctx, t, repo, plumbing.NewTagReferenceName(t.version), errVersionNotFound)
+}
+
+// fetchBranch fetches the branch's newest commit alone (depth 1). With a version set it is a second
+// fetch, for the release notes, with a transfer limit of its own: the code already fetched is not
+// at stake, and files the two share are not sent again.
+func fetchBranch(ctx context.Context, t repoTarget, repo *git.Repository) (*repoSnapshot, error) {
+	return fetchRef(ctx, t, repo, plumbing.NewBranchReferenceName(t.branch), errBranchNotFound)
+}
+
+func fetchRef(ctx context.Context, t repoTarget, repo *git.Repository, ref plumbing.ReferenceName, missing error) (*repoSnapshot, error) {
+	ctx, e := t.egress(ctx)
+	err := repo.FetchContext(ctx, &git.FetchOptions{
+		RemoteName: "origin", RefSpecs: []gitconfig.RefSpec{gitconfig.RefSpec("+" + ref.String() + ":" + ref.String())},
+		Depth: 1, Tags: git.NoTags, Auth: t.auth(),
+	})
+	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
+		if errors.Is(err, git.NoMatchingRefSpecError{}) {
+			err = missing
+		}
+		return nil, t.fail(ctx, e, err)
+	}
+	return snapshot(repo, ref)
+}
+
+// snapshot reads the tree of the commit a fetched reference points at, peeling annotated tags (a
+// tag may point at another tag).
 func snapshot(repo *git.Repository, name plumbing.ReferenceName) (*repoSnapshot, error) {
 	ref, err := repo.Reference(name, true)
 	if err != nil {
 		return nil, err
 	}
 	hash := ref.Hash()
-	if tag, err := repo.TagObject(hash); err == nil {
-		commit, err := tag.Commit()
+	for range 10 {
+		tag, err := repo.TagObject(hash)
 		if err != nil {
-			return nil, err
+			break
 		}
-		hash = commit.Hash
+		hash = tag.Target
 	}
 	commit, err := repo.CommitObject(hash)
 	if err != nil {
-		return nil, err
+		return nil, &repoError{code: "knowledge.repo_version_not_commit"}
 	}
 	tree, err := commit.Tree()
 	if err != nil {

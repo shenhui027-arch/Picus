@@ -47,7 +47,32 @@ func (v semver) compare(w semver) int {
 	case w.pre == "":
 		return -1
 	}
-	return strings.Compare(v.pre, w.pre)
+	return comparePre(v.pre, w.pre)
+}
+
+// comparePre orders pre-releases as semantic versioning does: dot-separated parts, numbers by value
+// (rc.2 before rc.10) and before words, a shorter list first when all its parts are equal.
+func comparePre(a, b string) int {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range min(len(as), len(bs)) {
+		an, aErr := strconv.Atoi(as[i])
+		bn, bErr := strconv.Atoi(bs[i])
+		var c int
+		switch {
+		case aErr == nil && bErr == nil:
+			c = cmp.Compare(an, bn)
+		case aErr == nil:
+			c = -1
+		case bErr == nil:
+			c = 1
+		default:
+			c = strings.Compare(as[i], bs[i])
+		}
+		if c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(len(as), len(bs))
 }
 
 // sortTags orders tags for choosing a version: semantic versions newest first, then the other tags

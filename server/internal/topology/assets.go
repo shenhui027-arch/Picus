@@ -177,9 +177,11 @@ const assetsTTL = 5 * time.Second
 // Assets takes no parameters, and the reading does not depend on who asks: every route that reads
 // it is open to viewer and none filters by role.
 type assetsCache struct {
-	mu    sync.Mutex
-	entry *assetsEntry
-	ttl   time.Duration // assetsTTL; tests change it
+	mu       sync.Mutex
+	entry    *assetsEntry
+	ttl      time.Duration // assetsTTL; tests change it
+	gap      time.Duration // assetsMissGap; tests change it
+	forcedAt time.Time     // when a miss last forced a load
 }
 
 type assetsEntry struct {
@@ -188,6 +190,10 @@ type assetsEntry struct {
 	err   error
 	at    time.Time
 }
+
+// assetsMissGap is how often, at most, a node missing from the reading forces a new one, whatever
+// ids are asked for; a node made just after a reading waits at most this long for its page.
+const assetsMissGap = time.Second
 
 func (e *assetsEntry) done() bool {
 	select {
@@ -198,25 +204,44 @@ func (e *assetsEntry) done() bool {
 	}
 }
 
-func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Assets, error)) (*Assets, error) {
-	ttl := c.ttl
-	if ttl == 0 {
-		ttl = assetsTTL
+func (c *assetsCache) window() time.Duration {
+	if c.ttl == 0 {
+		return assetsTTL
+	}
+	return c.ttl
+}
+
+// getHaving is get for a page about node id. A node made after the cached reading is missing
+// from it, so instead of answering "not found" until the reading expires, a miss reads the graph
+// again: at most once per gap however many ids miss, and only once the reading is a gap old, so
+// asking for ids that do not exist costs at most one load a second. Askers missing together share
+// that load, and if it fails they and everyone after them keep the reading it was to replace.
+func (c *assetsCache) getHaving(ctx context.Context, id int64, load func(context.Context) (*Assets, error)) (*Assets, error) {
+	a, err := c.get(ctx, load)
+	if err != nil || a.g.nodes[id] != nil {
+		return a, err
+	}
+	gap := c.gap
+	if gap == 0 {
+		gap = assetsMissGap
 	}
 	c.mu.Lock()
 	e := c.entry
+	if e != nil && e.done() && e.value == a && time.Since(e.at) >= gap && time.Since(c.forcedAt) >= gap {
+		c.forcedAt = time.Now()
+		c.start(ctx, load, e)
+	}
+	c.mu.Unlock()
+	// This joins the forced load, or answers the reading that is current.
+	return c.get(ctx, load)
+}
+
+func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Assets, error)) (*Assets, error) {
+	ttl := c.window()
+	c.mu.Lock()
+	e := c.entry
 	if e == nil || e.done() && (e.err != nil || time.Since(e.at) >= ttl) {
-		e = &assetsEntry{ready: make(chan struct{})}
-		c.entry = e
-		loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
-		go func() {
-			defer cancel()
-			value, err := load(loadCtx)
-			c.mu.Lock()
-			e.value, e.err, e.at = value, err, time.Now()
-			c.mu.Unlock()
-			close(e.ready)
-		}()
+		e = c.start(ctx, load, nil)
 	}
 	c.mu.Unlock()
 	select {
@@ -227,6 +252,27 @@ func (c *assetsCache) get(ctx context.Context, load func(context.Context) (*Asse
 	return e.value, e.err
 }
 
+// start begins a load as the current entry; c.mu is held. A failed load with a fallback answers
+// the fallback's reading, which still expires when it would have.
+func (c *assetsCache) start(ctx context.Context, load func(context.Context) (*Assets, error), fallback *assetsEntry) *assetsEntry {
+	e := &assetsEntry{ready: make(chan struct{})}
+	c.entry = e
+	loadCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), assetsLoadTimeout)
+	go func() {
+		defer cancel()
+		value, err := load(loadCtx)
+		at := time.Now()
+		if err != nil && fallback != nil {
+			value, err, at = fallback.value, nil, fallback.at
+		}
+		c.mu.Lock()
+		e.value, e.err, e.at = value, err, at
+		c.mu.Unlock()
+		close(e.ready)
+	}()
+	return e
+}
+
 // assetsLoadTimeout bounds one load, which no single request owns.
 const assetsLoadTimeout = 30 * time.Second
 
@@ -235,6 +281,12 @@ const assetsLoadTimeout = 30 * time.Second
 // leaves the liveness unknown), from a reading at most assetsTTL old.
 func (m *Module) Assets(ctx context.Context) (*Assets, error) {
 	return m.assets.get(ctx, m.loadAssets)
+}
+
+// AssetsHaving is Assets for a page about the node id: a node made since the cached reading is
+// read again rather than missing (see assetsCache.getHaving).
+func (m *Module) AssetsHaving(ctx context.Context, id int64) (*Assets, error) {
+	return m.assets.getHaving(ctx, id, m.loadAssets)
 }
 
 func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {

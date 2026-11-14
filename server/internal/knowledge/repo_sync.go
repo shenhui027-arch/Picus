@@ -8,6 +8,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	git "github.com/go-git/go-git/v5"
+
 	"picus/internal/secrets"
 )
 
@@ -128,7 +130,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		notesTip = refs.branch
 	}
 	if refs.code() == row.LastCommit && notesTip == row.NotesCommit && row.IndexedVersion == row.Version && row.LastCommit != "" &&
-		row.chunkerVersion == repoChunkerVersion {
+		!row.forceCompare && row.chunkerVersion == repoChunkerVersion {
 		result.commit, result.notesCommit, result.stats = row.LastCommit, row.NotesCommit, row.Stats
 		return result, nil
 	}
@@ -137,7 +139,11 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		return result, err
 	}
 	defer os.RemoveAll(dir)
-	code, notes, err := fetchRepo(ctx, target, withNotes, dir)
+	repo, err := initFetchDir(dir, target)
+	if err != nil {
+		return result, err
+	}
+	code, err := fetchCode(ctx, target, repo)
 	if err != nil {
 		return result, err
 	}
@@ -148,11 +154,10 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	stats := &result.stats
 	kept := map[string]bool{}
 	var notesKept []string
-	limitHit := errors.New("repository index limit reached")
 	index := func(snap *repoSnapshot, filePath, blob string) (bool, error) {
 		if stats.Files >= repoFilesMax {
 			stats.LimitsHit = append(stats.LimitsHit, "files")
-			return false, limitHit
+			return false, errRepoLimit
 		}
 		// A file is kept only when its content and the way it was cut are both current, so a sync
 		// cut short after an upgrade keeps the files it already cut again, and a switch of version
@@ -160,7 +165,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
 			if stats.Chunks+old.chunks > repoChunksMax {
 				stats.LimitsHit = append(stats.LimitsHit, "chunks")
-				return false, limitHit
+				return false, errRepoLimit
 			}
 			kept[filePath] = true
 			stats.Files++
@@ -194,7 +199,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		}
 		if stats.Chunks+len(split.chunks) > repoChunksMax {
 			stats.LimitsHit = append(stats.LimitsHit, "chunks")
-			return false, limitHit
+			return false, errRepoLimit
 		}
 		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, split); err != nil {
 			if errors.Is(err, errRepoPathTaken) {
@@ -210,37 +215,50 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		return true, nil
 	}
 	valid := func(filePath string) bool { return utf8.ValidString(filePath) && !hasControl(filePath) }
-	// Release notes come first: they are few, and describe the releases after the one in use.
-	if notes != nil {
-		err = notes.walk(func(filePath, blob string) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if !valid(filePath) || !rules.notes(filePath) {
-				return nil
-			}
-			indexed, err := index(notes, filePath, blob)
+	err = code.walk(func(filePath, blob string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !valid(filePath) || rules.notes(filePath) || !rules.match(filePath) {
+			return nil
+		}
+		_, err := index(code, filePath, blob)
+		return err
+	})
+	if err != nil && !errors.Is(err, errRepoLimit) {
+		return result, err
+	}
+	result.commit = code.commit
+	// Release notes come after the code and apart from it: whatever goes wrong reading them (the
+	// branch too large to fetch, a limit, the time) is recorded as notes missing, the code index
+	// stands, and the notes indexed before are kept rather than removed.
+	notesDone := false
+	switch {
+	case !withNotes:
+	case err != nil: // the code filled the index limits: none left for notes
+		stats.NotesError = "knowledge.repo_index_limit"
+	default:
+		result.notesCommit, notesDone = m.indexNotes(ctx, target, repo, rules, stats, func(snap *repoSnapshot, filePath, blob string) error {
+			indexed, err := index(snap, filePath, blob)
 			if indexed {
 				stats.NotesFiles++
 				notesKept = append(notesKept, filePath)
 			}
 			return err
-		})
+		}, valid)
 	}
-	if err == nil {
-		err = code.walk(func(filePath, blob string) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
+	if withNotes && !notesDone {
+		result.notesCommit = row.NotesCommit
+		for filePath, old := range existing {
+			if rules.notes(filePath) && !kept[filePath] {
+				kept[filePath] = true
+				notesKept = append(notesKept, filePath)
+				stats.Files++
+				stats.NotesFiles++
+				stats.Chunks += old.chunks
+				stats.countChunker(filePath, old.chunkedBy)
 			}
-			if !valid(filePath) || rules.notes(filePath) || !rules.match(filePath) {
-				return nil
-			}
-			_, err := index(code, filePath, blob)
-			return err
-		})
-	}
-	if err != nil && !errors.Is(err, limitHit) {
-		return result, err
+		}
 	}
 	var removed []int64
 	for filePath, file := range existing {
@@ -248,12 +266,46 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 			removed = append(removed, file.id)
 		}
 	}
-	result.commit = code.commit
-	if notes != nil {
-		result.notesCommit = notes.commit
-	}
 	if err := m.store.finishFiles(ctx, row.ID, removed, result.commit, notesKept, result.notesCommit); err != nil {
 		return result, err
 	}
 	return result, nil
 }
+
+// indexNotes fetches the branch's newest commit and indexes its release notes with index. It
+// returns that commit and whether it went through to the end; a failure is recorded in
+// stats.NotesError (an error code), never returned.
+func (m *Module) indexNotes(ctx context.Context, target repoTarget, repo *git.Repository, rules repoRules, stats *RepoStats,
+	index func(snap *repoSnapshot, filePath, blob string) error, valid func(string) bool) (string, bool) {
+	notes, err := fetchBranch(ctx, target, repo)
+	if err == nil {
+		err = notes.walk(func(filePath, blob string) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !valid(filePath) || !rules.notes(filePath) {
+				return nil
+			}
+			return index(notes, filePath, blob)
+		})
+	}
+	if err == nil {
+		return notes.commit, true
+	}
+	var re *repoError
+	switch {
+	case errors.Is(err, errRepoLimit):
+		stats.NotesError = "knowledge.repo_index_limit"
+	case errors.As(err, &re):
+		stats.NotesError = re.code
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		stats.NotesError = "knowledge.repo_timeout"
+	default:
+		stats.NotesError = "knowledge.repo_sync_failed"
+		m.log.Warn("index release notes", "error", err)
+	}
+	return "", false
+}
+
+// errRepoLimit stops a walk at an index limit (recorded in RepoStats.LimitsHit).
+var errRepoLimit = errors.New("repository index limit reached")

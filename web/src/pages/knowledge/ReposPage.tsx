@@ -2,6 +2,7 @@ import { GitBranch, History, Info, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
@@ -17,13 +18,19 @@ function IndexedAt({ repo }: { repo: Repo }) {
   const { t } = useTranslation('knowledge');
   if (!repo.last_commit) return <span className="text-dim">—</span>;
   const moving = repo.version !== repo.indexed_version;
+  // A failed switch leaves some files at the new version: the index is neither one nor the other.
+  const stuck = moving && repo.status === 'failed';
   return (
     <span className="flex flex-col leading-5">
       <span>
         <span className="text-fg">{repo.indexed_version || repo.branch}</span>
         <span title={repo.last_commit} className="ml-1.5 text-muted">{shortCommit(repo.last_commit)}</span>
       </span>
-      {moving && <span className="ui-reveal text-dim">{t('repos.movingTo', { version: repo.version || repo.branch })}</span>}
+      {moving && (
+        <span className={`ui-reveal ${stuck ? 'text-warn' : 'text-dim'}`}>
+          {t(stuck ? 'repos.switchIncomplete' : 'repos.movingTo', { version: repo.version || repo.branch })}
+        </span>
+      )}
     </span>
   );
 }
@@ -87,6 +94,7 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
     stats.skipped_long_lines > 0 && { text: t('repos.skipped.longLines', { count: stats.skipped_long_lines }), strong: true },
     stats.skipped_conflict > 0 && { text: t('repos.skipped.conflict', { count: stats.skipped_conflict }), strong: true },
     stats.skipped_binary > 0 && { text: t('repos.skipped.binary', { count: stats.skipped_binary }), strong: false },
+    !!stats.notes_error && { text: t('repos.skipped.notes', { reason: errorText(stats.notes_error, null, stats.notes_error) }), strong: true },
   ].filter(line => !!line);
   if (lines.length === 0) return null;
   const label = lines.map(line => line.text).join('; ');

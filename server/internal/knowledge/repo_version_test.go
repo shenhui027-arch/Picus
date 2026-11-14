@@ -10,6 +10,7 @@ import (
 	"time"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
@@ -102,5 +103,118 @@ func TestVersionInUseIndexesTheTag(t *testing.T) {
 	rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("9.9.9")), "application/json")
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "knowledge.repo_version_not_found") {
 		t.Fatalf("missing version: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestPreReleasesSortByNumber(t *testing.T) {
+	got := sortTags([]string{"1.0.0-rc.2", "1.0.0-rc.10", "1.0.0", "1.0.0-rc.1"})
+	if want := []string{"1.0.0", "1.0.0-rc.10", "1.0.0-rc.2", "1.0.0-rc.1"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// Release notes rules are anchored at the top and take documents only, so code that merely looks
+// like notes (ChangeSet.go, pkg/releases/) stays at the version in use. Notes that cannot be read
+// leave the code index alone and keep the notes indexed before. A moved tag is followed, a deleted
+// one fails the sync with its own reason while the check still lists the tags, a tag of a tag is
+// peeled, and an invalid name is refused.
+func TestVersionEdgeCases(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	first := server.commit(map[string]*string{
+		"a.go": str("package a\n\nfunc A() {}\n"), "ChangeSet.go": str("package a\n\nfunc Set() { /* one */ }\n"),
+		"pkg/releases/x.go": str("package releases\n\nfunc X() { /* one */ }\n"), "CHANGELOG.md": str("# 1\n"), "releases/3.5.md": str("# 3.5 one\n"),
+	})
+	server.tag("3.5.15", true)
+	tip := server.commit(map[string]*string{
+		"ChangeSet.go": str("package a\n\nfunc Set() { /* two */ }\n"), "pkg/releases/x.go": str("package releases\n\nfunc X() { /* two */ }\n"),
+		"CHANGELOG.md": str("# 2\n"), "releases/3.5.md": str("# 3.5 two\n"),
+	})
+	source := func(version string) string {
+		body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": version})
+		return string(body)
+	}
+	commitOf := func(path string) (body, commit string) {
+		t.Helper()
+		if err := env.pool.QueryRow(ctx, `SELECT body, repo_commit FROM knowledge_documents WHERE repo_path = $1`, path).Scan(&body, &commit); err != nil {
+			t.Fatal(path, err)
+		}
+		return body, commit
+	}
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(source("3.5.15")), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	for _, path := range []string{"ChangeSet.go", "pkg/releases/x.go"} {
+		if body, commit := commitOf(path); commit != first || !strings.Contains(body, "one") {
+			t.Fatalf("%s at %s: %q", path, commit, body)
+		}
+	}
+	if _, commit := commitOf("releases/3.5.md"); commit != tip || synced.Stats.NotesFiles != 2 {
+		t.Fatalf("notes at %s, %d notes files", commit, synced.Stats.NotesFiles)
+	}
+
+	server.refuse.Store(tip)
+	sync := func() Repo {
+		t.Helper()
+		if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+			t.Fatalf("sync: %d", rec.Code)
+		}
+		return env.waitSynced()
+	}
+	synced = sync()
+	notes, _ := commitOf("CHANGELOG.md")
+	if synced.Status != "partial" || synced.Stats.NotesError == "" || synced.Stats.Files != 5 || synced.LastCommit != first || notes != "# 2\n" {
+		t.Fatalf("notes refused: %+v", synced)
+	}
+	server.refuse.Store("")
+
+	// The tag moves to the newest commit.
+	if err := server.repo.DeleteTag("3.5.15"); err != nil {
+		t.Fatal(err)
+	}
+	server.tag("3.5.15", false)
+	if synced = sync(); synced.LastCommit != tip || synced.Status != "ok" {
+		t.Fatalf("moved tag: %+v", synced)
+	}
+
+	// A tag of an annotated tag.
+	release, err := server.repo.CreateTag("3.5.16", plumbing.NewHash(tip), &git.CreateTagOptions{Message: "3.5.16", Tagger: &object.Signature{Name: "t", Email: "t@example.invalid", When: time.Now()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.repo.CreateTag("3.5.16-signed", release.Hash(), &git.CreateTagOptions{Message: "signed", Tagger: &object.Signature{Name: "t", Email: "t@example.invalid", When: time.Now()}}); err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("3.5.16-signed")), "application/json"); rec.Code != http.StatusOK {
+		t.Fatalf("nested tag: %d %s", rec.Code, rec.Body.String())
+	}
+	if synced = env.waitSynced(); synced.LastCommit != tip || synced.IndexedVersion != "3.5.16-signed" {
+		t.Fatalf("nested tag: %+v", synced)
+	}
+
+	// The version in use is deleted on the server.
+	if err := server.repo.DeleteTag("3.5.16-signed"); err != nil {
+		t.Fatal(err)
+	}
+	if synced = sync(); synced.Status != "failed" || synced.ErrorCode != "knowledge.repo_version_not_found" || synced.LastCommit != tip {
+		t.Fatalf("deleted tag: %+v", synced)
+	}
+	var check struct {
+		OK   bool     `json:"ok"`
+		Code string   `json:"code"`
+		Tags []string `json:"tags"`
+	}
+	body, _ := json.Marshal(map[string]any{"url": web.URL + "/lib.git", "branch": "master", "version": "3.5.16-signed"})
+	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
+	if check.OK || check.Code != "knowledge.repo_version_not_found" || len(check.Tags) != 2 {
+		t.Fatalf("check of a deleted tag: %+v", check)
+	}
+
+	rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("bad..name")), "application/json")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "knowledge.repo_version_invalid") {
+		t.Fatalf("invalid name: %d %s", rec.Code, rec.Body.String())
 	}
 }

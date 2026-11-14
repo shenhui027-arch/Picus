@@ -66,6 +66,24 @@ func TestConsoleRoutesFallBackToIndex(t *testing.T) {
 	}
 }
 
+func TestResponsesCarrySecurityHeaders(t *testing.T) {
+	handler := newTestServer(fstest.MapFS{
+		"index.html":    {Data: []byte("<html>console</html>")},
+		"assets/app.js": {Data: []byte("console.log(1)")},
+	})
+	cacheControl := map[string]string{
+		"/api/v1/system/public": "no-store",
+		"/":                     "no-cache",
+		"/assets/app.js":        "public, max-age=31536000, immutable",
+	}
+	for path, cache := range cacheControl {
+		got := get(t, handler, path).Header()
+		if got.Get("X-Content-Type-Options") != "nosniff" || got.Get("Referrer-Policy") != "same-origin" || got.Get("X-Frame-Options") != "DENY" || got.Get("Cache-Control") != cache {
+			t.Fatalf("%s: headers %v", path, got)
+		}
+	}
+}
+
 func TestConsoleNotBuiltIsReported(t *testing.T) {
 	if got := get(t, newTestServer(fstest.MapFS{}), "/"); got.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status %d, want 503", got.Code)
