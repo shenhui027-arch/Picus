@@ -1,0 +1,405 @@
+{
+ "files": {
+  "PDF": 4,
+  "Word": 1,
+  "产品文档": 27,
+  "代码": 715,
+  "样例文档": 13
+ },
+ "chunks": {
+  "PDF": 8,
+  "Word": 4,
+  "产品文档": 261,
+  "代码": 8323,
+  "样例文档": 116
+ },
+ "runes_p10_p50_p90_max": {
+  "PDF": [
+   62,
+   127,
+   744,
+   744
+  ],
+  "Word": [
+   33,
+   118,
+   119,
+   119
+  ],
+  "产品文档": [
+   83,
+   703,
+   1452,
+   1498
+  ],
+  "代码": [
+   159,
+   702,
+   1428,
+   1500
+  ],
+  "样例文档": [
+   20,
+   285,
+   666,
+   1143
+  ]
+ },
+ "rune_buckets": {
+  "PDF": {
+   "1-99": 3,
+   "100-299": 4,
+   "700-1199": 1
+  },
+  "Word": {
+   "1-99": 1,
+   "100-299": 3
+  },
+  "产品文档": {
+   "0": 7,
+   "1-99": 22,
+   "100-299": 45,
+   "1200+": 80,
+   "300-699": 56,
+   "700-1199": 51
+  },
+  "代码": {
+   "1-99": 538,
+   "100-299": 960,
+   "1200+": 1963,
+   "300-699": 2649,
+   "700-1199": 2213
+  },
+  "样例文档": {
+   "0": 10,
+   "1-99": 14,
+   "100-299": 36,
+   "300-699": 46,
+   "700-1199": 10
+  }
+ },
+ "short_under_100_runes": {
+  "PDF": 3,
+  "Word": 1,
+  "产品文档": 22,
+  "代码": 538,
+  "样例文档": 14
+ },
+ "tiny_le2_lines_under_80": {
+  "Word": 1,
+  "产品文档": 17,
+  "代码": 335,
+  "样例文档": 7
+ },
+ "heading_only": {
+  "产品文档": 7,
+  "样例文档": 10
+ },
+ "heading_path_depth_ge2": {
+  "Word": 1,
+  "产品文档": 49,
+  "代码": 2187,
+  "样例文档": 23
+ },
+ "blocks_by_kind": {
+  "Word": {
+   "code": 1,
+   "list": 1,
+   "ordered_list": 1,
+   "paragraph": 4,
+   "table": 1
+  },
+  "产品文档": {
+   "code": 27,
+   "list": 129,
+   "ordered_list": 20,
+   "paragraph": 316,
+   "quote": 4,
+   "table": 57
+  },
+  "样例文档": {
+   "code": 83,
+   "list": 20,
+   "ordered_list": 27,
+   "paragraph": 137,
+   "quote": 20,
+   "table": 29
+  }
+ },
+ "blocks_cut_by_kind": {
+  "Word": {},
+  "产品文档": {
+   "list": 2,
+   "ordered_list": 5,
+   "table": 8
+  },
+  "样例文档": {}
+ },
+ "cuts": {
+  "PDF": {
+   "page": 1,
+   "page_mid_sentence": 1
+  },
+  "产品文档": {
+   "list": 2,
+   "ordered_list": 10,
+   "ordered_list_mid_sentence": 3,
+   "table": 32,
+   "table_mid_sentence": 32
+  },
+  "代码": {
+   "code_unit": 2555,
+   "code_unit_mid_sentence": 915
+  }
+ },
+ "table_pieces_without_header": 32,
+ "intro_separated_from_list_table_code": 13,
+ "sections_over_limit": 30,
+ "pdf": {
+  "page_breaks": 4,
+  "page_breaks_mid_sentence": 1,
+  "pages": 8
+ },
+ "pdf_repeated_lines": null,
+ "code": {
+  "by_syntax": 711,
+  "by_syntax_failed": 4,
+  "unit_cuts": 2555,
+  "unit_cuts_mid_statement": 915
+ },
+ "embed_over": {
+  "chunks": 8695,
+  "continues_by_group": 0,
+  "over_512": 244
+ },
+ "rerank": {
+  "chunks": 8695,
+  "continues_by_group": {
+   "PDF": 4,
+   "产品文档": 85,
+   "代码": 2555
+  },
+  "cut_share_p50_p90": [
+   0.11270125223613596,
+   0.4678111587982833
+  ],
+  "passage_budget_tokens": 496,
+  "tokens_cut_share_of_all": 0.019707794590447032,
+  "truncated": 315
+ },
+ "token_calibration": {
+  "per_group_real_tokens": {
+   "PDF": {
+    "chunks": 8,
+    "est_tokens": 1030,
+    "over_2045": 0,
+    "over_512": 0,
+    "over_rerank_502": 0,
+    "real_tokens_p50_p90_max": [
+     78,
+     375,
+     375
+    ],
+    "rerank_cut_tokens": 0,
+    "tokens": 964
+   },
+   "Word": {
+    "chunks": 4,
+    "est_tokens": 274,
+    "over_2045": 0,
+    "over_512": 0,
+    "over_rerank_502": 0,
+    "real_tokens_p50_p90_max": [
+     79,
+     84,
+     84
+    ],
+    "rerank_cut_tokens": 0,
+    "tokens": 253
+   },
+   "产品文档": {
+    "chunks": 254,
+    "est_tokens": 122979,
+    "over_2045": 0,
+    "over_512": 116,
+    "over_rerank_502": 118,
+    "real_tokens_p50_p90_max": [
+     446,
+     897,
+     1116
+    ],
+    "rerank_cut_tokens": 35788,
+    "tokens": 124511
+   },
+   "代码": {
+    "chunks": 1040,
+    "est_tokens": 255799,
+    "over_2045": 0,
+    "over_512": 170,
+    "over_rerank_502": 193,
+    "real_tokens_p50_p90_max": [
+     295,
+     568,
+     895
+    ],
+    "rerank_cut_tokens": 14691,
+    "tokens": 323825
+   },
+   "样例文档": {
+    "chunks": 106,
+    "est_tokens": 20473,
+    "over_2045": 0,
+    "over_512": 1,
+    "over_rerank_502": 1,
+    "real_tokens_p50_p90_max": [
+     184,
+     385,
+     634
+    ],
+    "rerank_cut_tokens": 132,
+    "tokens": 21570
+   }
+  },
+  "real_over_estimate_p10_p50_p90": [
+   1.1238095238095238,
+   1.2718446601941749,
+   1.384
+  ],
+  "samples": 600,
+  "within_budget_by_estimate_but_over_in_fact": 104
+ },
+ "examples": [
+  {
+   "Group": "产品文档",
+   "File": "docs/开发约定.md",
+   "Kind": "list",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "同时在 deploy/compose.yaml 和 deploy/.env.example 里补上。",
+   "After": "服务端的构建、测试和 vet 都带上 server/build.tags 里的构建标签（如 go b"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/设计/AI排障算法评估与升级方案.md",
+   "Kind": "table",
+   "AtNewline": true,
+   "SentenceEnd": false,
+   "Before": " AI 步骤用的是同一组内置工具 | 预取是可选字段，不传时行为不变；工作流自动得到新工具，不改流程",
+   "After": "实验的局限 | 合成负载是自己写的，模板数（约 20 个）比真实系统少；「现状」的 6 次查询是按模"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/设计/AI排障算法评估与升级方案/调研/异常起点.md",
+   "Kind": "table",
+   "AtNewline": true,
+   "SentenceEnd": false,
+   "Before": "github.io/ruptures-docs/user-guide/detection/pelt/",
+   "After": "E-Divisive means（MongoDB、Netflix、Apache Otava） | 非"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/设计/AI排障算法评估与升级方案/调研/异常起点.md",
+   "Kind": "list",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "management/anomaly-based-alerts/ 。需要日/周历史，不适合直接移植。",
+   "After": "Coroot：官方文档以 SLO 判断（可用性默认 99% 请求无错误，延迟默认 99% 请求小于 "
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/部署.md",
+   "Kind": "table",
+   "AtNewline": true,
+   "SentenceEnd": false,
+   "Before": "留的天数⏎⏎PICUS_REGISTRY | 空 | 镜像仓库前缀（由 --registry 写入）",
+   "After": "PICUS_EDGE_DIR | /usr/local/share/picus/edge | 平台给"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/验收/codex-后端审查-20261112.md",
+   "Kind": "ordered_list",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "后补用独立 context 只能减少取消导致的丢失，无法解决提交之间进程退出或数据库故障造成的缺口。",
+   "After": "P1｜通知快照在整组告警处理完成前生成，会发送错误的严重程度和告警数量⏎⏎位置：server/int"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/验收/codex-后端审查-20261112.md",
+   "Kind": "ordered_list",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "ent 则分别取字典序最小的非空值。这会将多个服务实体的指标合并，并给合并结果附上某一个实体的身份。",
+   "After": "**触发场景：**生产环境 api 每秒 1 个请求且全部失败，预发布同名服务每秒 999 个请求且"
+  },
+  {
+   "Group": "产品文档",
+   "File": "docs/验收/codex-后端审查-20261113.md",
+   "Kind": "ordered_list",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "，超限立即关闭流并返回 errTooLarge。这应归入已有响应大小校验，不需要在后续各层重复检查。",
+   "After": "P1｜调查启动阶段的数据库错误被当成任务成功，报告可能一直停在排队状态⏎⏎位置：server/int"
+  },
+  {
+   "Group": "PDF",
+   "File": "word-zh.pdf",
+   "Kind": "page",
+   "AtNewline": true,
+   "SentenceEnd": false,
+   "Before": " kubelet⏎2. 查看 /var/log/messages 中的报错⏎3. 确认磁盘与内存压力",
+   "After": "备份恢复演练⏎每季度演练一次，数据库备份文件保存在 /data/backup 目录，保留周期⏎max"
+  },
+  {
+   "Group": "代码",
+   "File": "server/cmd/picus-demo/scenario.go",
+   "Kind": "code_unit",
+   "AtNewline": true,
+   "SentenceEnd": false,
+   "Before": "ansaction\"⏎\t}⏎\torder := rand.IntN(900000) + 100000",
+   "After": "\tend := w.inner(ctx, in, \"创建订单\", p.end, func(ctx c"
+  },
+  {
+   "Group": "代码",
+   "File": "server/cmd/picus-demo/world.go",
+   "Kind": "code_unit",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "f err != nil {⏎\t\treturn nil, err⏎\t}⏎\tw := \u0026world{}",
+   "After": "\tmk := func(name, ns string, n int, traced bool) *"
+  },
+  {
+   "Group": "代码",
+   "File": "server/cmd/picus-demo/world.go",
+   "Kind": "code_unit",
+   "AtNewline": true,
+   "SentenceEnd": true,
+   "Before": "w.inventory = mk(\"inventory-api\", \"电商交易\", 2, true)",
+   "After": "\tw.payment = mk(\"payment-api\", \"支付\", 2, true)⏎\tw.r"
+  }
+ ],
+ "short_samples": [
+  "样例文档/case-20260817-order-db-slow-query.md › ：\"本文为 2026-08-17 发生的 P2 故障复盘，采用无责复盘原则，关注机制与流程，不针对个人。\"",
+  "样例文档/case-20260817-order-db-slow-query.md › 5. 做得好的地方：\"告警在 3 分钟内触发，值班人员 2 分钟内响应。⏎⏎保留连接（运维账号）可用，使得排查可以进行。⏎⏎先 KILL QU\"",
+  "样例文档/case-20260817-order-db-slow-query.md › 9. 参考文档：\"《MySQL 连接数打满的排查与处置》⏎⏎《数据库变更上线检查单》⏎⏎《MySQL 8.0 常用参数速查手册》\"",
+  "样例文档/db-change-checklist.md › ：\"本 SOP 适用于生产 MySQL 的结构变更（DDL）与数据变更（DML）。所有生产库变更必须走变更单，并按本检查单逐\"",
+  "样例文档/kafka-consumer-lag.md › ：\"适用于 Kafka 2.8 及以上集群。当告警 kafka_consumergroup_lag \u003e 100000 持续 \"",
+  "样例文档/redis-memory-alert.md › 4. 排查大 key 与内存分布 › 4.3 按前缀统计（SCAN）：\"redis-cli --scan --pattern 'cache:order:*' -i 0.01 | head -1\"",
+  "测试样例/cases/2026-08-redis-memory.md › 经过：\"凌晨 Redis内存使用率持续升高，先看实例内存redis-cli info memory 的输出，排查到大 key。\"",
+  "测试样例/cases/2026-08-redis-memory.md › 改进：\"设置 maxmemory 和淘汰策略。\"",
+  "测试样例/k8s-handbook.md › 节点 NotReady：\"节点状态 NotReady 时排查 kubelet 日志，确认节点 10.0.0.1 与 API Server 的网络。\"",
+  "测试样例/runbooks/mysql-connections-exhausted.md › MySQL 连接数打满 › 1. 现象：\"应用日志大量出现 Too many connections，监控上的连接数打满，接近 max_connections 上\"",
+  "测试样例/runbooks/mysql-connections-exhausted.md › MySQL 连接数打满 › 2. 先判断是谁占住了连接：\"SHOW FULL PROCESSLIST;⏎⏎如果是慢查询占住了连接，先 KILL 掉长事务，再排查业务。\"",
+  "测试样例/runbooks/mysql-connections-exhausted.md › MySQL 连接数打满 › 3. 参数：\"参数 | 建议值⏎⏎max_connections | 2000⏎⏎wait_timeout | 600\""
+ ],
+ "intro_samples": [
+  "docs/开发约定.md：引导句后的表格被挤到下一片（385 字）",
+  "docs/设计/AI排障算法评估与升级方案.md：引导句后的列表被挤到下一片（550 字）",
+  "docs/设计/AI排障算法评估与升级方案.md：引导句后的列表被挤到下一片（423 字）",
+  "docs/设计/AI排障算法评估与升级方案.md：引导句后的列表被挤到下一片（149 字）",
+  "docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md：引导句后的列表被挤到下一片（307 字）",
+  "docs/部署.md：引导句后的列表被挤到下一片（510 字）",
+  "docs/验收/RCA第二期/评测-已看过种子4-6.md：引导句后的表格被挤到下一片（1381 字）",
+  "docs/验收/RCA第二期/评测-已看过种子7-9.md：引导句后的表格被挤到下一片（1416 字）"
+ ]
+}
