@@ -304,12 +304,12 @@ func addHTTP(t *testing.T, f *fakeMCP, header string) serverJSON {
 }
 
 type toolJSON struct {
-	ID          int64  `json:"id"`
-	Name        string `json:"name"`
-	Kind        string `json:"kind"`
-	KindSource  string `json:"kind_source"`
-	Enabled     bool   `json:"enabled"`
-	Reconfirm   string `json:"reconfirm"`
+	ID         int64  `json:"id"`
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	KindSource string `json:"kind_source"`
+	Enabled    bool   `json:"enabled"`
+	Reconfirm  string `json:"reconfirm"`
 }
 
 func toolsOf(t *testing.T, e env, serverID int64) map[string]toolJSON {
