@@ -262,7 +262,6 @@
     "relations": "關係來源",
     "noRelations": "還沒有發現它和別的節點的關係",
     "deviceDetail": "裝置詳情",
-    "serviceMonitor": "服務監控",
     "serviceLogs": "日誌",
     "serviceTraces": "呼叫鏈",
     "delete": "刪除節點",
@@ -276,7 +275,8 @@
     "clearSelection": "取消選擇",
     "kubeWorkload": "在叢集中檢視",
     "metrics": "指標",
-    "middlewareDetail": "例項詳情"
+    "middlewareDetail": "例項詳情",
+    "serviceDetail": "服務詳情"
   },
   "impactCount": {
     "service_one": "{{count}} 個服務",

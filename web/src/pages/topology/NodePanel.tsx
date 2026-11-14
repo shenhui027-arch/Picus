@@ -211,7 +211,7 @@ function Detail({ detail, impact, canOperate, onSelect }: { detail: NodeDetail; 
         <div className="mt-auto flex flex-wrap gap-2 pt-1">
           {detail.links.device_id !== undefined && <Link to={`/devices/hosts/${detail.links.device_id}`} className={linkButton}>{t('panel.deviceDetail')}</Link>}
           {middlewarePage && <Link to={middlewarePage} className={linkButton}>{t('panel.middlewareDetail')}</Link>}
-          {detail.links.service && <Link to="/services" className={linkButton}>{t('panel.serviceMonitor')}</Link>}
+          {node.kind === 'service' && <Link to={`/services/${node.id}`} className={linkButton}>{t('panel.serviceDetail')}</Link>}
           {metrics && <Link to={metricsHref(metrics)} className={linkButton}>{t('panel.metrics')}</Link>}
           {detail.links.service && <Link to={logsHref(serviceLogQuery(detail.links.service))} className={linkButton}>{t('panel.serviceLogs')}</Link>}
           {detail.links.service && <Link to={tracesHref(detail.links.service)} className={linkButton}>{t('panel.serviceTraces')}</Link>}

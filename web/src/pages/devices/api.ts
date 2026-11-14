@@ -220,8 +220,8 @@ export interface HostWorkloads {
   now: string;
 }
 
-/** How an incident was tied to the asset: its labels name the asset, something on it, its host, or a service that uses it (`via`). */
-export type IncidentMatch = 'direct' | 'runs_on' | 'host' | 'dependent';
+/** How an incident was tied to the asset: its labels name the asset, something on it, its host, a service that uses it, or (for a service) a machine it runs on or something it depends on (`via`). */
+export type IncidentMatch = 'direct' | 'runs_on' | 'host' | 'dependent' | 'service_host' | 'dependency';
 
 export interface RelatedIncident extends Incident {
   match: IncidentMatch;
@@ -252,7 +252,23 @@ export interface MiddlewareInstance extends AssetNode {
   liveness_reason: string;
   sources: string[] | null;
   last_seen_at: string | null;
+/** The client_deployment_environment the service graph series of an instance known from traces carry; "" when some do not, or otherwise. */
+  environment: string;
+  /** The server.address and port its calls carried, as reported; empty when none did. */
+  peer_endpoints: PeerEndpoint[] | null;
+  /** Instances known from traces that this Edge-found one stands for: every call to them named this host's address and port. */
+  joined: (AssetNode & { environment: string; peer_endpoints: PeerEndpoint[] | null })[] | null;
+  /** Which source each fact comes from, when `joined` is not empty. */
+  origins?: Partial<Record<'host' | 'liveness' | 'dependents' | 'calls', string>>;
 }
+
+export interface PeerEndpoint {
+  address: string;
+  port: number;
+}
+
+/** "address:port", as the traces named it. */
+export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address);
 
 export interface MiddlewareList {
   items: MiddlewareInstance[] | null;
@@ -302,4 +318,50 @@ export function useMiddlewareInstance(id: number) {
     // A missing instance stays missing; asking again only delays saying so.
     retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
   });
+}
+
+export interface ServiceEntry extends AssetNode {
+  namespace: string;
+  environment: string;
+}
+
+/** The /services verdict's figures; a null figure is missing, never zero. */
+export interface ServiceFigures {
+  source: string;
+  status: string;
+  rps: number | null;
+  error_rate: number | null;
+  p99_seconds: number | null;
+  instances: number | null;
+}
+
+export interface ServiceDetail extends ServiceEntry {
+  /** Null when the metrics store has no row for it or could not be read. */
+  figures: ServiceFigures | null;
+  application: AssetNode | null;
+  hosts: AssetRelation[] | null;
+  workloads: AssetRelation[] | null;
+  upstream: AssetRelation[] | null;
+  downstream: AssetRelation[] | null;
+  sources: string[] | null;
+  last_seen_at: string | null;
+}
+
+/** Every service the topology knows, to link a service named by its identity to its page. */
+export function useServiceEntries() {
+  return useQuery({ queryKey: ['assets', 'services'], queryFn: () => api<{ items: ServiceEntry[] | null; total: number }>('/assets/services'), staleTime: 30_000, retry: 1 });
+}
+
+export function useService(id: number) {
+  return useQuery({
+    queryKey: ['assets', 'service', id],
+    queryFn: () => api<{ service: ServiceDetail; now: string }>(`/assets/services/${id}`),
+    ...assetPoll,
+    retry: (count, error) => !(error instanceof ApiError && error.status === 404) && count < 1,
+  });
+}
+
+/** `no_managed_host`: none of the machines it runs on has an Edge, so no change can be tied to it. */
+export function useServiceChanges(id: number) {
+  return useQuery({ queryKey: ['assets', 'service', id, 'changes'], queryFn: () => api<HomeChanges & { state: 'ok' | 'no_managed_host' }>(`/assets/services/${id}/changes`), ...assetPoll });
 }

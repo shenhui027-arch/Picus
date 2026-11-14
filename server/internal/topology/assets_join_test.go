@@ -1,0 +1,251 @@
+package topology
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"picus/internal/topology/discover"
+)
+
+// When a middleware node known from traces is shown as the instance an Edge found listening
+// (Assets.joinTraced), and every way it is not. Each instance reads "name host=<host>
+// joined=<n> deps=<names>". The node's identity never depends on the addresses: its key is the
+// environment and the peer name as always.
+func TestTracedInstanceJoin(t *testing.T) {
+	orders := discover.Service{Name: "orders", Environment: "prod"}
+	billing := discover.Service{Name: "billing", Environment: "prod"}
+	call := func(from discover.Service, peer, system, address string, port int) discover.Call {
+		return discover.Call{Client: from.Name, ClientEnvironment: from.Environment, Server: peer, ConnectionType: "database",
+			DBSystem: system, ServerAddress: address, ServerPort: port, Rate: 1}
+	}
+	joined := func(deps string) []string {
+		return []string{"mysql@db-01:3306 host=db-01 joined=1 deps=" + deps, "redis@db-02:6379 host=db-02 joined=0 deps="}
+	}
+	apart := func(traced string) []string {
+		return []string{traced, "mysql@db-01:3306 host=db-01 joined=0 deps=", "redis@db-02:6379 host=db-02 joined=0 deps="}
+	}
+	// 21 addresses of db-01 on 3306 (an alias each): one more than a node keeps.
+	var manyAddresses []discover.Call
+	for i := range 21 {
+		manyAddresses = append(manyAddresses, call(orders, "mysql-orders", "mysql", fmt.Sprintf("10.0.1.%d", i+1), 3306))
+	}
+	for _, c := range []struct {
+		name  string
+		calls []discover.Call
+		// twoHosts gives 10.0.0.5 to a second host; stale makes db-01's listener one its Edge no longer
+		// sees; staleTraced does the same to the traced node; bound is the address mysqld listens on
+		// ("" for 0.0.0.0).
+		twoHosts, stale, staleTraced bool
+		bound                        string
+		want                         []string
+	}{
+		{name: "IP and port of a host's listener, same type",
+			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want:  joined("billing,orders")},
+		{name: "host name alias and IP of that host, same port",
+			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "DB-01.corp.", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want:  joined("billing,orders")},
+		{name: "no address", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "", 0)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "some calls without an address",
+			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "", 0)},
+			want:  apart("mysql-orders host= joined=0 deps=billing,orders")},
+		{name: "loopback", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "127.0.0.1", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "short name", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "db-01", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "cluster DNS name", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "db-01.shop.svc.cluster.local", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "Docker bridge address", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "172.17.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a pod IP no host has", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.244.1.17", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "addresses of two hosts",
+			calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306), call(billing, "mysql-orders", "mysql", "10.0.0.6", 3306)},
+			want:  apart("mysql-orders host= joined=0 deps=billing,orders")},
+		{name: "another port", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3307)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "an address two hosts have", twoHosts: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: append(apart("mysql-orders host= joined=0 deps=orders"), "mysql@db-09:3306 host=db-09 joined=0 deps=")},
+		{name: "another type", calls: []discover.Call{call(orders, "cache", "memcached", "10.0.0.6", 6379)},
+			want: apart("cache host= joined=0 deps=orders")},
+		{name: "no db.system", calls: []discover.Call{call(orders, "mysql-orders", "", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a listener the Edge no longer sees", stale: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "an IPv4-mapped IPv6 address of the host", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "::ffff:10.0.0.5", 3306)},
+			want: joined("orders")},
+		{name: "a listener bound to the address called", bound: "10.0.0.5", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: joined("orders")},
+		{name: "IPv6 loopback", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "::1", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "IPv6 link-local", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "fe80::1", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "more addresses than are kept", calls: manyAddresses,
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a traced node not seen lately", staleTraced: true, calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+		{name: "a listener bound to loopback only", bound: "127.0.0.1", calls: []discover.Call{call(orders, "mysql-orders", "mysql", "10.0.0.5", 3306)},
+			want: apart("mysql-orders host= joined=0 deps=orders")},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture()
+			processes := map[string]string{"mysql": "mysqld", "redis": "redis-server"}
+			listener := func(hostID, id int64, host, subtype string, port int) {
+				f.node(hostID, "host", host, 0)
+				address := "0.0.0.0"
+				if c.bound != "" && subtype == "mysql" {
+					address = c.bound
+				}
+				f.snap.nodes[len(f.snap.nodes)-1].Attrs["listeners"] = []any{
+					map[string]any{"protocol": "tcp", "address": address, "port": float64(port), "process": processes[subtype]},
+				}
+				f.node(id, "middleware", fmt.Sprintf("%s@%s:%d", subtype, host, port), hostID)
+				n := &f.snap.nodes[len(f.snap.nodes)-1]
+				n.Key, n.Attrs["subtype"] = fmt.Sprintf("tcp/%d", port), subtype
+				f.edge(id*10, id, hostID, "runs_on", map[string]any{"via": "listen"}, 0)
+			}
+			listener(1, 2, "db-01", "mysql", 3306)
+			if c.stale {
+				f.snap.nodes[1].Sources[0].LastSeen = testNow.Add(-time.Hour)
+			}
+			listener(3, 4, "db-02", "redis", 6379)
+			// db-01 also answers to names and addresses that only mean something locally, so the rules
+			// that ignore them are what keeps those cases apart.
+			aliases := []aliasRow{{1, "ip", "10.0.0.5"}, {1, "hostname", "db-01.corp"}, {1, "hostname", "db-01"},
+				{1, "hostname", "db-01.shop.svc.cluster.local"}, {1, "ip", "172.17.0.5"}, {1, "ip", "fe80::1"}, {3, "ip", "10.0.0.6"}}
+			for i := range 21 {
+				aliases = append(aliases, aliasRow{1, "ip", fmt.Sprintf("10.0.1.%d", i+1)})
+			}
+			if c.twoHosts {
+				listener(5, 6, "db-09", "mysql", 3306)
+				aliases = append(aliases, aliasRow{5, "ip", "10.0.0.5"})
+			}
+
+			// The traces' observation stored as the store would: refs become ids, attrs go through JSON.
+			o := discover.FromServiceGraph(discover.ServiceGraph{Services: []discover.Service{orders, billing}, Calls: c.calls})
+			ids := map[string]int64{}
+			for i, n := range o.Nodes {
+				if n.Kind == discover.KindMiddleware && n.Key != "prod/"+n.Name {
+					t.Errorf("node key %q: the addresses changed the identity", n.Key)
+				}
+				id := int64(100 + i)
+				ids[n.Ref] = id
+				attrs := map[string]any{}
+				raw, _ := json.Marshal(n.Attrs)
+				_ = json.Unmarshal(raw, &attrs)
+				seen := testNow
+				if c.staleTraced && n.Kind == discover.KindMiddleware {
+					seen = testNow.Add(-time.Hour)
+				}
+				f.snap.nodes = append(f.snap.nodes, nodeRow{ID: id, Kind: string(n.Kind), Key: n.Key, Name: n.Name, Attrs: attrs,
+					Sources: []sourceSeen{{Source: "traces", LastSeen: seen}}})
+			}
+			for i, e := range o.Edges {
+				f.edge(int64(200+i), ids[e.From], ids[e.To], string(e.Relation), e.Detail, 0)
+			}
+
+			a := newAssets(build(f.snap, staleAfter, true, false), aliases, func(string, int) (string, string) { return "ok", "" }, statusData{})
+			var got []string
+			for _, m := range a.Middleware() {
+				host := ""
+				if m.Host != nil {
+					host = m.Host.Name
+				}
+				var deps []string
+				for _, d := range m.Dependents {
+					deps = append(deps, d.Name)
+				}
+				got = append(got, fmt.Sprintf("%s host=%s joined=%d deps=%s", m.Name, host, len(m.Joined), strings.Join(deps, ",")))
+				for _, joined := range m.Joined {
+					if again, _ := a.MiddlewareByID(joined.ID); again.ID != m.ID || again.Liveness != LivenessUp || again.Origins["dependents"] != "traces" {
+						t.Errorf("traced id %d = %+v, want instance %d, up, dependents from traces", joined.ID, again, m.ID)
+					}
+				}
+			}
+			slices.Sort(got)
+			if want := slices.Sorted(slices.Values(c.want)); !reflect.DeepEqual(got, want) {
+				t.Errorf("instances\n got %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// One reading serves every request inside the window, however many ask at once; after it, or
+// after a failed load, the next ask loads again.
+func TestAssetsCacheSharesOneLoad(t *testing.T) {
+	var loads atomic.Int32
+	var fail atomic.Bool
+	load := func(context.Context) (*Assets, error) {
+		loads.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		if fail.Load() {
+			return nil, errors.New("down")
+		}
+		return &Assets{}, nil
+	}
+	c := &assetsCache{ttl: 200 * time.Millisecond}
+	var wg sync.WaitGroup
+	for range 6 { // the blocks of one page asking together
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.get(context.Background(), load); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	_, _ = c.get(context.Background(), load)
+	if n := loads.Load(); n != 1 {
+		t.Fatalf("loads within the window = %d, want 1", n)
+	}
+	time.Sleep(250 * time.Millisecond)
+	fail.Store(true)
+	if _, err := c.get(context.Background(), load); err == nil {
+		t.Fatal("a failed load answered without its error")
+	}
+	fail.Store(false)
+	if _, err := c.get(context.Background(), load); err != nil || loads.Load() != 3 {
+		t.Fatalf("after a failure: err %v, loads %d, want a fresh load", err, loads.Load())
+	}
+}
+
+// A service's page reads who runs it, who calls it and what it calls from the graph; without a
+// verdict from the metrics store its figures are missing, not zero.
+func TestServiceByID(t *testing.T) {
+	f := newFixture()
+	f.node(1, "service", "orders", 0)
+	f.node(2, "service", "web", 0)
+	f.node(3, "middleware", "mysql-orders", 0)
+	f.node(4, "host", "app-01", 0)
+	f.node(5, "service", "unrelated", 0)
+	f.edge(10, 2, 1, "calls", map[string]any{"via": "trace"}, 0)
+	f.edge(11, 1, 3, "depends_on", map[string]any{"via": "trace"}, 0)
+	f.edge(12, 1, 4, "runs_on", map[string]any{"via": "trace"}, 0)
+	f.edge(13, 5, 4, "runs_on", map[string]any{"via": "trace"}, 0)
+	a := newAssets(build(f.snap, staleAfter, true, false), nil, nil, statusData{tracesOK: true})
+	s, ok := a.ServiceByID(1)
+	names := func(list []AssetRelation) (out []string) {
+		for _, r := range list {
+			out = append(out, r.Node.Name)
+		}
+		return out
+	}
+	if !ok || s.Figures != nil || !reflect.DeepEqual(names(s.Hosts), []string{"app-01"}) ||
+		!reflect.DeepEqual(names(s.Upstream), []string{"web"}) || !reflect.DeepEqual(names(s.Downstream), []string{"mysql-orders"}) {
+		t.Errorf("service = %+v, %v", s, ok)
+	}
+	if _, ok := a.ServiceByID(3); ok {
+		t.Error("a middleware node read as a service")
+	}
+}
