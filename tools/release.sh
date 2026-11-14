@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds a release package under dist/: the platform image, install.sh, the compose files and config.
+# Builds a release package under dist/: the platform image, install.sh, the compose files, config and SHA256SUMS.
 # With --bundle it also saves every image the package needs into one file, for offline installs.
 # Usage: tools/release.sh <version> [--bundle]
 set -euo pipefail
@@ -36,6 +36,9 @@ cp -R deploy/config "$OUT/config"
 rm -rf "$OUT/config/rules/tests"
 echo "$V" > "$OUT/VERSION"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
+# install.sh checks these before installing. They catch a damaged or edited copy; they are not a signature.
+# Git Bash marks binary mode with " *", which busybox sha256sum -c may not read: keep the plain form.
+(cd "$OUT" && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum | sed 's/ \*/  /' > SHA256SUMS)
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 echo "发布包：dist/$NAME.tar.gz"
 

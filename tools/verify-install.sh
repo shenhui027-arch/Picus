@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # End-to-end check of deploy/install.sh on a stand-in for a clean Linux machine: a docker-in-docker
 # container (Alpine, busybox sh) with its own daemon, images, volumes and ports. Nothing is started
-# on this machine's own daemon except the two machines, a throwaway registry and a private network.
-#   A (registry, own data directory): install -> again -> status -> backup -> upgrade (same version)
-#                                     -> restore -> upgrade (next version) -> roll back -> uninstall
-#                                     -> install over kept data -> purge
-#   B (no route out, offline bundle): install --bundle, then --no-observability
+# on this machine's own daemon except one machine at a time, a throwaway registry and a private network.
+#   A (registry as an internal mirror, own data directory, root):
+#     refusals (port taken, damaged package, foreign or writable install directory) -> install with a
+#     polluted environment -> again -> status -> custom alert rule -> backup --keep -> damaged backup
+#     -> upgrade (same version) -> restore -> upgrade to a version with one more migration -> rollback
+#     -> stop/start/logs -> uninstall -> install over kept data -> purge
+#   B (no route out): install from the offline bundle, then as an unprivileged member of the docker
+#     group without the bundled observability stack
 # Limits: nested Docker is not a systemd host; no firewall, SELinux or real disks are involved.
-# Usage: tools/verify-install.sh        (not part of the gate: it takes several minutes)
+# While it builds the second version it puts one migration into the source tree and removes it again.
+# Usage: tools/verify-install.sh        (not part of the gate: it takes a quarter of an hour)
 set -euo pipefail
 ROOT=$(git rev-parse --show-toplevel); cd "$ROOT"
 export MSYS_NO_PATHCONV=1
@@ -15,8 +19,10 @@ VERSION=0.0.1-verify
 NEXT=0.0.2-verify
 ID=picus-verify
 REGISTRY_PORT=${VERIFY_REGISTRY_PORT:-5999}
+MIGRATION=server/internal/store/migrations/20991231000000_verify_install.sql
 
 cleanup() {
+  rm -f "$ROOT/$MIGRATION"
   docker rm -fv $ID-a $ID-b $ID-registry >/dev/null 2>&1 || true
   docker network rm $ID-net $ID-offline >/dev/null 2>&1 || true
   # shellcheck disable=SC2046
@@ -31,13 +37,16 @@ in_a() { docker exec $ID-a sh -c "$1"; }
 in_b() { docker exec $ID-b sh -c "$1"; }
 must_fail() { if "$@"; then echo "expected a failure: $*"; exit 1; fi; }
 
-say "build the release package and the offline bundle"
+say "build two release packages (the second has one more migration) and the offline bundle"
 tools/release.sh "$VERSION" --bundle
+printf -- '-- +goose Up\nCREATE TABLE verify_install_next (id INT);\n\n-- +goose Down\nDROP TABLE verify_install_next;\n' > "$MIGRATION"
 tools/release.sh "$NEXT"
+rm -f "$MIGRATION"
 ARCH=$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 PKG=/dist/picus-$VERSION-linux-$ARCH
 BUNDLE=/dist/picus-$VERSION-images-$ARCH.tar.gz
 PKG_NEXT=/dist/picus-$NEXT-linux-$ARCH
+test -f "$ROOT$PKG/SHA256SUMS" && test -f "$ROOT$BUNDLE.sha256"
 
 machine() {  # machine <a|b> <network> [dockerd options]: one machine at a time, each runs a whole stack
   local name=$ID-$1 network=$2; shift 2
@@ -52,39 +61,47 @@ docker network create $ID-net >/dev/null
 docker run -d --name $ID-registry --network $ID-net -p "127.0.0.1:$REGISTRY_PORT:5000" registry:2 >/dev/null
 machine a $ID-net --insecure-registry $ID-registry:5000
 
-say "fill the registry (stands in for an internal mirror)"
-docker load -q -i "$ROOT/dist/picus-$VERSION-linux-$ARCH/images/picus-$VERSION.tar.gz" >/dev/null
+say "fill the registry with the third-party images (stands in for an internal mirror)"
 docker exec $ID-a sh -c "cd $PKG && PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_VERSION=$VERSION docker compose -f compose.yaml -f compose.release.yaml config --images" |
-  tr -d '\r' | while read -r image; do
+  tr -d '\r' | grep -v '^picus/picus:' | while read -r image; do
     docker tag "$image" "127.0.0.1:$REGISTRY_PORT/$image"
     docker push -q "127.0.0.1:$REGISTRY_PORT/$image" >/dev/null
   done
-docker tag picus/picus:$NEXT "127.0.0.1:$REGISTRY_PORT/picus/picus:$NEXT"
-docker push -q "127.0.0.1:$REGISTRY_PORT/picus/picus:$NEXT" >/dev/null
 
-INSTALL="sh $PKG/install.sh"
+OPTIONS="--registry $ID-registry:5000 --data-dir /srv/picus-data --grafana-port 127.0.0.1:5281"
+INSTALL="sh $PKG/install.sh install $OPTIONS"
 CTL="sh /opt/picus/install.sh"
-psql_a() { in_a "cd /opt/picus && docker compose exec -T postgres psql -U picus -d picus -Atc \"$1\""; }
+psql_a() { in_a "cd /opt/picus && docker compose exec -T postgres psql -U picus -d picus -Atc \"$1\"" | tr -d '\r'; }
 
-say "A: prerequisites say what is wrong (port taken)"
+say "A: refusals before anything is touched"
 in_a "docker run -d --name squatter -p 5280:80 $ID-registry:5000/alpine:3.21 sleep 600 >/dev/null"
-must_fail in_a "$INSTALL install --registry $ID-registry:5000 --data-dir /srv/picus-data --skip-checks"
+must_fail in_a "$INSTALL"
 in_a "docker rm -f squatter >/dev/null"
+in_a "cp -R $PKG /tmp/damaged && echo >> /tmp/damaged/compose.yaml"
+must_fail in_a "sh /tmp/damaged/install.sh install $OPTIONS"
+in_a "mkdir /tmp/foreign && touch /tmp/foreign/somebody-elses-file && mkdir -m 777 /tmp/writable"
+must_fail in_a "$INSTALL --dir /tmp/foreign"
+must_fail in_a "$INSTALL --dir /tmp/writable"
+in_a "test ! -e /opt/picus/.env && test -z \"\$(docker ps -aq)\""
 
-say "A: install from the registry into a data directory"
-in_a "$INSTALL install --registry $ID-registry:5000 --data-dir /srv/picus-data --skip-checks"
-in_a "test \"\$(stat -c %a /opt/picus/.env)\" = 600 && ls /srv/picus-data"
+say "A: install; what the caller's shell exports must not override .env"
+in_a "PICUS_DB_PASSWORD=x GRAFANA_ADMIN_PASSWORD=x PICUS_SECRET_KEY=x PICUS_VERSION=9.9.9 COMPOSE_PROJECT_NAME=intruder COMPOSE_FILE=nowhere.yaml $INSTALL"
+in_a "test \"\$(stat -c %a /opt/picus/.env)\" = 600 && test \"\$(stat -c %a /srv/picus-data)\" = 700 && ls /srv/picus-data"
+in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus-postgres-1 | sed -n 's/^POSTGRES_PASSWORD=//p')\" = \"\$(sed -n 's/^PICUS_DB_PASSWORD=//p' /opt/picus/.env)\""
+in_a "test \"\$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' picus-picus-1 | sed -n 's/^PICUS_SECRET_KEY=//p')\" = \"\$(sed -n 's/^PICUS_SECRET_KEY=//p' /opt/picus/.env)\""
 in_a "cp /opt/picus/.env /tmp/env.first"
 
-say "A: install again changes nothing"
-in_a "$INSTALL install --registry $ID-registry:5000 --data-dir /srv/picus-data --skip-checks"
-in_a "cmp /opt/picus/.env /tmp/env.first"
+say "A: install again changes nothing, and keeps an edited config"
+in_a "echo '# site edit' >> /opt/picus/config/prometheus.yml"
+in_a "$INSTALL"
+in_a "cmp /opt/picus/.env /tmp/env.first && grep -q 'site edit' /opt/picus/config/prometheus.yml"
 
 say "A: status and login page"
 in_a "$CTL status"
 in_a "wget -q -O - http://127.0.0.1:5280/healthz && wget -q -O /dev/null http://127.0.0.1:5280/"
 # install.sh waits for the platform; Grafana only has to be running by then, so give it a moment.
 in_a "for _ in \$(seq 1 30); do wget -q -O /dev/null http://127.0.0.1:5281/api/health && exit 0; sleep 2; done; exit 1"
+in_a "docker port picus-grafana-1" | grep '127.0.0.1:5281' >/dev/null
 
 say "A: a custom alert rule reaches Prometheus (the platform can write the shared rules directory)"
 # The platform answers 201 only after Prometheus has reloaded and reports the rule. The password is
@@ -102,26 +119,44 @@ docker compose exec -T prometheus wget -q -O - http://127.0.0.1:9090/api/v1/rule
 ls -ln /srv/picus-data/prometheus-rules
 EOS
 
-say "A: backup, then lose something, upgrade to the same version, restore"
+say "A: backup keeps the newest ones only"
 psql_a "create table verify_marker as select 42 as n"
-in_a "$CTL backup --to /srv/backups"
-BACKUP=$(in_a "ls -d /srv/backups/picus-backup-*" | tr -d '\r' | head -1)
+in_a "$CTL backup --to /srv/backups && sleep 2 && $CTL backup --to /srv/backups --keep 1"
+BACKUP=$(in_a "ls -d /srv/backups/picus-backup-*" | tr -d '\r')
+test "$(printf '%s\n' "$BACKUP" | wc -l)" -eq 1
 in_a "ls -l $BACKUP && test \"\$(stat -c %a $BACKUP/db.dump)\" = 600"
-psql_a "drop table verify_marker"
-in_a "$INSTALL upgrade --yes"
-in_a "ls /opt/picus/previous /opt/picus/backups"
+psql_a "update verify_marker set n = 43"
+
+say "A: a damaged backup leaves the database as it is"
+in_a "cp -R $BACKUP /tmp/cut && head -c 3000 $BACKUP/db.dump > /tmp/cut/db.dump"
+must_fail in_a "$CTL restore /tmp/cut --yes --no-safety-backup"
+test "$(psql_a 'select n from verify_marker')" = 43
+in_a "wget -q -O /dev/null http://127.0.0.1:5280/healthz"
+
+say "A: upgrade to the same version sets the edited config aside"
+in_a "sh $PKG/install.sh upgrade --yes"
+in_a "ls /opt/picus/previous /opt/picus/backups && grep -q 'site edit' /opt/picus/config.bak-*/prometheus.yml && ! grep -q 'site edit' /opt/picus/config/prometheus.yml"
+
+say "A: restore asks first, then brings the data back"
 must_fail in_a "$CTL restore $BACKUP </dev/null"
 in_a "$CTL restore $BACKUP --yes"
-test "$(psql_a 'select n from verify_marker' | tr -d '\r')" = 42
+test "$(psql_a 'select n from verify_marker')" = 42
 
-say "A: upgrade to the next version, then go back the way a failed upgrade is told to"
+say "A: upgrade to the next version, which migrates the database"
 in_a "sh $PKG_NEXT/install.sh upgrade --yes"
 in_a "$CTL status" | grep "版本：$NEXT" >/dev/null
-BEFORE_UPGRADE=$(in_a "ls -d /opt/picus/backups/picus-backup-*" | tr -d '\r' | tail -1)
-in_a "sh /opt/picus/previous/install.sh upgrade --dir /opt/picus --yes"
-in_a "$CTL restore $BEFORE_UPGRADE --yes"
+test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = t
+psql_a "update verify_marker set n = 44"
+must_fail in_a "sh $PKG/install.sh upgrade --yes"
+
+say "A: rollback restores the database from before the upgrade, then starts the old version"
+must_fail in_a "$CTL rollback </dev/null"
+in_a "$CTL rollback --yes"
 in_a "$CTL status" | grep "版本：$VERSION" >/dev/null
-test "$(psql_a 'select n from verify_marker' | tr -d '\r')" = 42
+test "$(psql_a "select to_regclass('public.verify_install_next') is not null")" = f
+test "$(psql_a 'select n from verify_marker')" = 42
+in_a "test ! -e /opt/picus/previous"
+must_fail in_a "$CTL rollback --yes"
 
 say "A: stop, start, logs"
 in_a "$CTL stop && $CTL start && $CTL logs picus | tail -3"
@@ -129,8 +164,8 @@ in_a "$CTL stop && $CTL start && $CTL logs picus | tail -3"
 say "A: uninstall keeps the data; installing again picks it up"
 in_a "$CTL uninstall --yes"
 in_a "test -f /opt/picus/.env && test -n \"\$(ls /srv/picus-data/postgres)\""
-in_a "$INSTALL install --registry $ID-registry:5000 --data-dir /srv/picus-data --skip-checks"
-test "$(psql_a 'select n from verify_marker' | tr -d '\r')" = 42
+in_a "$INSTALL"
+test "$(psql_a 'select n from verify_marker')" = 42
 
 say "A: deleting data needs its own confirmation"
 must_fail in_a "$CTL uninstall --yes --purge </dev/null"
@@ -142,17 +177,20 @@ docker rm -fv $ID-a $ID-registry >/dev/null
 docker network create --internal $ID-offline >/dev/null
 machine b $ID-offline
 must_fail in_b "wget -q -T 5 -O /dev/null http://registry-1.docker.io/v2/"
-must_fail in_b "$INSTALL install --skip-checks"
+must_fail in_b "sh $PKG/install.sh install --skip-checks"
 
 say "B: install from the offline bundle"
-in_b "$INSTALL install --bundle $BUNDLE --skip-checks"
+in_b "sh $PKG/install.sh install --bundle $BUNDLE --skip-checks"
 in_b "$CTL status && wget -q -O - http://127.0.0.1:5280/healthz"
 in_b "$CTL uninstall --yes --purge --confirm-purge picus"
 
-say "B: without the bundled observability stack, on other ports"
-in_b "$INSTALL install --bundle $BUNDLE --no-observability --port 18080 --project picus-lite --skip-checks"
-in_b "$CTL status && wget -q -O - http://127.0.0.1:18080/healthz"
+say "B: as a member of the docker group, without the bundled observability stack, on another port"
+in_b "addgroup docker 2>/dev/null; adduser -D -G docker op && chgrp docker /var/run/docker.sock && chmod 660 /var/run/docker.sock"
+OP="sh /home/op/picus/install.sh"
+in_b "su op -c 'sh $PKG/install.sh install --dir /home/op/picus --bundle $BUNDLE --no-observability --port 18080 --project picus-lite --skip-checks'"
+in_b "su op -c '$OP status' && wget -q -O - http://127.0.0.1:18080/healthz"
 test "$(in_b 'docker ps --format "{{.Names}}" | wc -l' | tr -d '\r ')" = 2
-in_b "$CTL uninstall --yes --purge --confirm-purge picus-lite"
+in_b "su op -c '$OP backup' && test \"\$(stat -c %U /home/op/picus/.env)\" = op"
+in_b "su op -c '$OP uninstall --yes --purge --confirm-purge picus-lite'"
 
 say "all passed"
