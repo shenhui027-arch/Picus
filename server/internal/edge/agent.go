@@ -87,6 +87,9 @@ type Agent struct {
 	// Terminal is the owner's terminal switch, checked by ResolveTerminal; the zero value refuses
 	// every terminal.
 	Terminal TerminalConfig
+	// Containers is the owner's switch for listing this machine's containers; the zero value
+	// collects none.
+	Containers ContainerConfig
 
 	// methods answers the server's requests by method name. Nil selects DefaultMethods plus the
 	// scoped Executor; an absent method is answered with "unsupported method: <name>".
@@ -136,6 +139,10 @@ func (a *Agent) defaults() {
 			kube = &KubeProxy{}
 		}
 		a.methods[edgeproto.MethodKubeGet] = kube.Get
+		containers := a.Containers
+		a.methods[edgeproto.MethodTopologyObserve] = func(ctx context.Context, _ json.RawMessage) (any, error) {
+			return CollectTopology(ctx, containers), nil
+		}
 	}
 	if a.spawn == nil {
 		a.spawn = startShell

@@ -166,7 +166,10 @@ type serviceItem struct {
 	Instances    *int           `json:"instances"`
 	Trend        []point        `json:"trend"`
 	Dependencies []dependency   `json:"dependencies"`
-	Liveness     string         `json:"liveness"`
+	// Liveness is set only for services without traces: "up", "partial", "down" or "unknown".
+	Liveness string `json:"liveness"`
+	// Checks is the evidence behind Liveness; empty for traced services.
+	Checks []livenessCheck `json:"checks"`
 }
 
 // because records why the item has its status.
@@ -205,7 +208,9 @@ type fetched struct {
 	trendTotal model.Matrix
 	edgeTotal  map[edge]float64
 	edgeFailed map[edge]float64
-	up         map[string]float64
+	up         map[string][]instanceUp // scrape targets per job
+	sockets    []HostSockets
+	socketsErr error // non-nil: the port and process checks are unknown
 	logNames   []string
 	lokiErr    error
 	demoNames  map[string]bool
@@ -224,7 +229,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	data, err := m.fetchServices(ctx, prom, tr)
+	data, err := m.fetchServices(ctx, prom, tr, true)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -243,14 +248,14 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (*fetched, error) {
+func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, withSockets bool) (*fetched, error) {
 	k := serverKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
 	trendWindow := promDuration(max(trendStep, 120))
 	errSel := k + `,status_code="STATUS_CODE_ERROR"`
 
-	data := &fetched{end: tr.end}
+	data := &fetched{end: tr.end, socketsErr: errNoSockets}
 	group, ctx := errgroup.WithContext(ctx)
 
 	instant := func(query string, handle func(model.Vector)) {
@@ -261,11 +266,6 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 			}
 			return err
 		})
-	}
-	byLabel := func(into *map[string]float64, label string) func(model.Vector) {
-		return func(v model.Vector) {
-			*into = sampleMap(v, func(s *model.Sample) string { return string(s.Metric[model.LabelName(label)]) })
-		}
 	}
 	byService := func(into *map[serviceIdentity]float64) func(model.Vector) {
 		return func(v model.Vector) {
@@ -306,12 +306,26 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	instant(fmt.Sprintf(`count by (service, service_namespace, deployment_environment) (group by (service, service_namespace, deployment_environment, service_instance_id) (last_over_time(traces_spanmetrics_calls_total{%s,service_instance_id!=""}[%s])))`, k, win), byService(&data.instances))
 	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_total[%s]))`, win), byEdge(&data.edgeTotal))
 	instant(fmt.Sprintf(`sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment) (rate(traces_service_graph_request_failed_total[%s]))`, win), byEdge(&data.edgeFailed))
-	instant(`max by (job) (up)`, byLabel(&data.up, "job"))
+	instant(`max by (job, instance) (up)`, func(v model.Vector) {
+		data.up = map[string][]instanceUp{}
+		for _, s := range v {
+			if job := string(s.Metric["job"]); job != "" && !math.IsNaN(float64(s.Value)) {
+				data.up[job] = append(data.up[job], instanceUp{string(s.Metric["instance"]), float64(s.Value)})
+			}
+		}
+	})
 	// A service without errors has no numerator series, so dividing in PromQL would drop it
 	// from the trend; both sides are fetched and divided here.
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, errSel, trendWindow), &data.trendErr)
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
+	// The Edges' sockets only refine liveness, so their failure must not fail the request either.
+	if withSockets {
+		group.Go(func() error {
+			data.sockets, data.socketsErr = m.readSockets(ctx)
+			return nil
+		})
+	}
 	// Loki only adds log-only services, so its failures must not fail the request.
 	group.Go(func() error {
 		names, err := m.lokiLabelValues(ctx, "service_name", tr)
@@ -350,16 +364,6 @@ func (m *Module) lokiDemoServices(ctx context.Context, tr timeRange) (map[string
 		names[name] = true
 	}
 	return names, nil
-}
-
-func sampleMap(v model.Vector, key func(*model.Sample) string) map[string]float64 {
-	out := make(map[string]float64, len(v))
-	for _, s := range v {
-		if name := key(s); name != "" && !math.IsNaN(float64(s.Value)) {
-			out[name] = float64(s.Value)
-		}
-	}
-	return out
 }
 
 // trendPoints divides the error series by the request series per timestamp. A missing numerator
@@ -507,7 +511,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 		status, reason := withDownstream(v.status, v.reason, deps)
 		item := serviceItem{
 			Name: id.name, Namespace: id.namespace, Environment: id.environment, Source: "traces", Status: status,
-			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps,
+			RPS: v.rps, ErrorRate: v.errorRate, P99Seconds: v.p99, Trend: trends[id], Dependencies: deps, Checks: []livenessCheck{},
 		}
 		item.because(reason)
 		if n, ok := data.instances[id]; ok {
@@ -523,6 +527,7 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 		items = append(items, item)
 	}
 
+	sockets := newSocketView(data.sockets, data.socketsErr)
 	jobs := make([]string, 0, len(data.up))
 	for job := range data.up {
 		jobs = append(jobs, job)
@@ -534,11 +539,17 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 			continue
 		}
 		scraped[job] = true
-		liveness, reason := "down", cause{text: "只有存活检查：抓取失败", code: "liveness_down"}
-		if data.up[job] >= 1 {
-			liveness, reason = "up", cause{text: "只有存活检查：存活", code: "liveness_up"}
+		instances := data.up[job]
+		sort.Slice(instances, func(i, j int) bool { return instances[i].Instance < instances[j].Instance })
+		liveness, checks := sockets.judgeScrape(instances)
+		reasons := map[string]cause{
+			"up":      {text: "只有存活检查：存活", code: "liveness_up"},
+			"partial": {text: "只有存活检查：部分异常", code: "liveness_partial"},
+			"down":    {text: "只有存活检查：抓取失败", code: "liveness_down"},
 		}
-		items = append(items, untraced(job, "scrape", reason, liveness, ""))
+		item := untraced(job, "scrape", reasons[liveness], liveness, "")
+		item.Checks = checks
+		items = append(items, item)
 	}
 
 	// Both calls go to the same Loki, so one outage is reported once. Log-only services are left
@@ -560,7 +571,14 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 			if data.demoNames[name] {
 				environment = demoEnvironment
 			}
-			items = append(items, untraced(name, "logs", cause{text: "只有日志，未接入调用链", code: "logs_only"}, "", environment))
+			liveness, checks, seen := sockets.judgeProcess(name)
+			reason := cause{text: "只有日志，未接入调用链", code: "logs_only"}
+			if seen {
+				reason = cause{text: "只有日志；在装了 Edge 的主机上看到同名进程在监听，但无法确认就是这个服务", code: "liveness_process_seen"}
+			}
+			item := untraced(name, "logs", reason, liveness, environment)
+			item.Checks = checks
+			items = append(items, item)
 		}
 	}
 
@@ -575,8 +593,8 @@ func sortServices(items []serviceItem) {
 		if ra, rb := statusRank(a.Status), statusRank(b.Status); ra != rb {
 			return ra < rb
 		}
-		if (a.Liveness == "down") != (b.Liveness == "down") {
-			return a.Liveness == "down"
+		if ra, rb := livenessRank(a.Liveness), livenessRank(b.Liveness); ra != rb {
+			return ra < rb
 		}
 		if a.Name != b.Name {
 			return a.Name < b.Name
@@ -591,10 +609,20 @@ func sortServices(items []serviceItem) {
 func untraced(name, source string, reason cause, liveness, environment string) serviceItem {
 	item := serviceItem{
 		Name: name, Environment: environment, Source: source, Status: statusUntraced, Liveness: liveness,
-		Trend: []point{}, Dependencies: []dependency{},
+		Trend: []point{}, Dependencies: []dependency{}, Checks: []livenessCheck{},
 	}
 	item.because(reason)
 	return item
+}
+
+func livenessRank(liveness string) int {
+	switch liveness {
+	case "down":
+		return 0
+	case "partial":
+		return 1
+	}
+	return 2
 }
 
 func optional(values map[serviceIdentity]float64, key serviceIdentity) *float64 {

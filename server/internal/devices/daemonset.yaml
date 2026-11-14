@@ -1,0 +1,132 @@
+# Picus Edge as a DaemonSet: one Edge per node. This Pod runs as root in the node's network and
+# process namespaces with SYS_PTRACE and DAC_READ_SEARCH. It is effectively node root: it can read
+# node files through /proc. The Edge process itself is the boundary; it only performs read-only
+# collection. Enabling container collection grants access to the node's container runtime.
+# The Edge only dials out to the platform; nothing here opens a port (no Service, no hostPort, no containerPort).
+# The enrollment token is not in this file. Create the Secret first:
+#   kubectl -n {{.Namespace}} create secret generic picus-edge-enroll --from-file=token=/dev/stdin
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{.Namespace}}
+  labels:
+    # hostNetwork, hostPID and root are refused by the baseline and restricted Pod Security levels.
+    pod-security.kubernetes.io/enforce: privileged
+---
+# The Edge never calls the Kubernetes API (it reads containers from the node's local runtime
+# socket; cluster resources come from the console's own read-only view), so it gets no Role,
+# no ClusterRole and no token mounted.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: picus-edge
+  namespace: {{.Namespace}}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: picus-edge
+  namespace: {{.Namespace}}
+  labels:
+    app.kubernetes.io/name: picus-edge
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: picus-edge
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: picus-edge
+    spec:
+      serviceAccountName: picus-edge
+      automountServiceAccountToken: false
+      # hostNetwork exposes the node's own listening ports, connections and network interfaces.
+      hostNetwork: true
+      # With SYS_PTRACE and DAC_READ_SEARCH, hostPID resolves process names for listeners owned by
+      # other users and processes. Without them ports are still reported, with empty process names.
+      hostPID: true
+      dnsPolicy: ClusterFirstWithHostNet
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: edge
+          image: {{.Image}}
+          args: ["run"]
+          env:
+            - name: PICUS_EDGE_SERVER
+              value: {{.Server}}
+            # Used once per node to enroll. Optional so the Secret can be deleted afterwards.
+            - name: PICUS_EDGE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: picus-edge-enroll
+                  key: token
+                  optional: true
+            - name: PICUS_EDGE_STATE_DIR
+              value: /var/lib/picus-edge
+            - name: HOST_ETC
+              value: /host/etc
+{{- if .Insecure}}
+            - name: PICUS_EDGE_INSECURE
+              value: "true"
+{{- end}}
+{{- if .Containers}}
+            - name: PICUS_EDGE_COLLECT_CONTAINERS
+              value: "true"
+            - name: PICUS_EDGE_CONTAINER_SOCKET
+              value: {{.Socket}}
+{{- end}}
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              # With hostPID, these resolve listening ports to process names across users and processes.
+              # Without them ports are still reported, with empty process names.
+              add: ["SYS_PTRACE", "DAC_READ_SEARCH"]
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 20m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/picus-edge
+            - name: os-release
+              mountPath: /host/etc/os-release
+              readOnly: true
+{{- if .Containers}}
+            - name: runtime-socket
+              mountPath: {{.SocketMount}}
+              readOnly: true
+{{- end}}
+      volumes:
+        # Each node keeps its own device credential here (mode 0600), so a recreated Pod does not enroll again.
+        # The install-script Edge uses /var/lib/picus-edge on the host. Sharing it would give the Pod
+        # that Edge's credential, making both Edges use the same device and displace each other's tunnel.
+        - name: state
+          hostPath:
+            path: /var/lib/picus-edge-k8s
+            type: DirectoryOrCreate
+        - name: os-release
+          hostPath:
+            path: /etc/os-release
+            type: File
+{{- if .Containers}}
+        # The socket's directory, so a runtime restart that replaces the socket is followed; the socket
+        # file alone when it sits in /run or /var/run, which hold every other socket of the node.
+        - name: runtime-socket
+          hostPath:
+            path: {{.SocketMount}}
+            type: {{.SocketMountType}}
+{{- end}}

@@ -104,11 +104,12 @@ func run(log *slog.Logger) error {
 	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
 	alertRulesModule.UseSources(sources)
 	alertRulesModule.Sync(ctx)
-	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
+	devicesModule := devices.New(pool, authService, cfg.EdgeDir, cfg.PublicURL, cfg.EdgeImage, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
 	topologyModule := topology.New(pool, authService, secretBox, devicesModule, telemetryModule, incidentService, cfg, log)
 	topologyModule.UseKube(kubeModule)
+	telemetryModule.SetSockets(topologyModule)
 	actionsModule := actions.New(pool, queue, devicesModule, incidentService, log)
 	inspectionsModule := inspections.New(pool, queue, devicesModule, incidentService, log)
 	// The terminal is deliberately not in readAPI, the toolbox, MCP or workflows: only a person at the console opens one.

@@ -1,6 +1,49 @@
 {
   "title": "全部裝置",
   "enroll": "接入新機器",
+  "containers": {
+    "title": "容器",
+    "loading": "正在讀取容器",
+    "loadFailed": "容器列表讀取失敗：{{reason}}",
+    "dropped_one": "容器太多，另有 {{count}} 個沒有列出",
+    "dropped_other": "容器太多，另有 {{count}} 個沒有列出",
+    "stale": "資料已過期",
+    "lastResult": "下面是 {{time}} 採集到的結果",
+    "lastResultUndated": "下面是上次採集到的結果",
+    "observedAt": "最後上報於 {{time}}",
+    "notEnabled": "這台機器沒有開啟容器採集",
+    "failed": "容器讀取失敗：{{reason}}",
+    "unknown": "還沒有收到這台機器的容器資訊",
+    "none": "沒有容器",
+    "dash": "—",
+    "more": "+{{count}}",
+    "columns": {
+      "name": "名稱",
+      "image": "映象",
+      "state": "狀態",
+      "started": "啟動時間",
+      "ports": "埠"
+    },
+    "state": {
+      "running": "執行中",
+      "created": "已建立",
+      "exited": "已退出",
+      "paused": "已暫停",
+      "restarting": "重啟中",
+      "dead": "已失效",
+      "unknown": "狀態未知"
+    },
+    "reason": {
+      "runtime_not_found": "沒找到容器執行時",
+      "command_failed": "命令執行失敗",
+      "read_failed": "讀取失敗",
+      "parse_failed": "解析失敗",
+      "unsupported_os": "作業系統不支援",
+      "unknown": "原因未知"
+    },
+    "showAll": "顯示全部 {{count}} 個",
+    "showLess": "收起"
+  },
   "tabs": {
     "label": "裝置類型",
     "hosts": "主機"
@@ -123,6 +166,43 @@
       "cleanDirsHint": "逗號分隔。安裝指令碼會給 Edge 這些目錄的讀寫許可權，只能清理它們之下的檔案。",
       "certTargets": "證書巡檢可連線的地址",
       "certTargetsHint": "host:port，逗號分隔。本機地址總是允許；其餘不在清單裡的不會去連線。"
+    },
+    "kube": {
+      "nodes": "節點數上限",
+      "nodesPlaceholder": "要裝的節點數（含控制面節點）",
+      "socket": "容器執行時套接字",
+      "socketHint": "填了才採集容器，也就等於讓 Edge 能訪問該執行時。",
+      "commandLabel": "Kubernetes 安裝命令",
+      "generate": "生成令牌",
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
+      "privilegeTitle": "這個 DaemonSet 等同於節點的 root 許可權",
+      "privilegeBody": "Pod 以 root 執行在節點的網路和程序名稱空間裡；填了容器執行時套接字，等於讓它能訪問該節點的容器執行時。",
+      "download": "下載清單",
+      "downloading": "正在下載",
+      "token": "令牌",
+      "copyToken": "複製令牌",
+      "tokenCopied": "令牌已複製",
+      "tokenHint": "執行第二條命令後貼上令牌，再按 Ctrl+D。"
+    },
+    "tokens": {
+      "title": "註冊令牌",
+      "label": "未用完的註冊令牌",
+      "createdBy": "建立人",
+      "createdAt": "建立時間",
+      "used": "已用 / 上限",
+      "expiresAt": "到期時間",
+      "revoke": "撤銷",
+      "revokeTitle": "撤銷這個令牌？",
+      "revokeConsequence": "撤銷後，還沒註冊的機器不能再用它接入；已經接入的機器不受影響。",
+      "revokeConfirm": "撤銷",
+      "revokePending": "正在撤銷",
+      "revoked": "令牌已撤銷",
+      "loadFailed": "令牌列表讀取失敗：{{reason}}"
+    },
+    "methods": {
+      "label": "接入方式",
+      "host": "主機",
+      "kubernetes": "Kubernetes"
     }
   },
   "errors": {
@@ -134,6 +214,12 @@
     "arch_unsupported": "只提供 amd64 和 arm64 兩種 Linux 架構的 Edge",
     "edge_binary_missing": "這個安裝包沒有附帶該架構的 Edge",
     "body_not_json": "請求體必須是 JSON",
-    "body_invalid": "請求體不是合法的 JSON"
+    "body_invalid": "請求體不是合法的 JSON",
+    "token_uses_invalid": "可用次數必須在 1 到 1000 之間",
+    "token_ttl_invalid": "有效期必須在 1 到 720 小時之間，一次性令牌不能超過 1 小時",
+    "token_not_found": "令牌不存在，可能已用完、過期或已被撤銷",
+    "daemonset_not_configured": "平台還沒有配置 Edge 映象和公開地址，請先設定環境變數 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
+    "daemonset_namespace_invalid": "名稱空間名不合法",
+    "daemonset_socket_invalid": "套接字路徑不合法"
   }
 }

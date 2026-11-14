@@ -91,10 +91,11 @@ type graph struct {
 	folded map[int64]int64
 }
 
-// build assembles the graph. With fold, interfaces disappear into their owners: an edge ending at
+// build assembles the graph. Unless containers is set, a container disappears into its host: a
+// graph of every container of every host shows nothing else. With fold, interfaces disappear into their owners: an edge ending at
 // an interface ends at the owner instead and carries the port name, and the interface's
 // belongs_to edge goes away.
-func build(snap snapshot, staleAfter func(source string) time.Duration, fold bool) *graph {
+func build(snap snapshot, staleAfter func(source string) time.Duration, fold, containers bool) *graph {
 	g := &graph{now: snap.now, nodes: map[int64]*gnode{}, adj: map[int64][]*gedge{}, folded: map[int64]int64{}}
 	isStale := func(source string, at time.Time) bool {
 		return source != string(discover.SourceManual) && at.Before(snap.now.Add(-staleAfter(source)))
@@ -123,10 +124,12 @@ func build(snap snapshot, staleAfter func(source string) time.Duration, fold boo
 	sort.Slice(g.order, func(i, j int) bool { return g.order[i] < g.order[j] })
 
 	target := func(id int64) int64 { return id }
-	if fold {
-		// An interface folds into its owner (a device or a host); interfaces are not nested.
+	if fold || !containers {
+		// An interface folds into its owner (a device or a host), a container into its host; neither is nested.
 		for _, id := range g.order {
-			if n := g.nodes[id]; n.kind() == string(discover.KindInterface) && n.row.OwnerID != 0 {
+			n := g.nodes[id]
+			gone := (fold && n.kind() == string(discover.KindInterface)) || (!containers && n.kind() == string(discover.KindContainer))
+			if gone && n.row.OwnerID != 0 {
 				g.folded[id] = n.row.OwnerID
 			}
 		}
@@ -308,6 +311,8 @@ func (g *graph) judge(data statusData) {
 			}
 		case n.kind() == string(discover.KindWorkload):
 			n.status, n.reason = workloadStatus(attrs)
+		case n.kind() == string(discover.KindContainer):
+			n.status, n.reason = containerStatus(attrs)
 		}
 	}
 	// Applications and clusters last: they summarize their services and workloads.
@@ -347,6 +352,21 @@ func workloadStatus(attrs map[string]any) (string, *reason) {
 		return statusUnknown, because("workload_"+state, nil)
 	}
 	return statusUnknown, nil
+}
+
+// containerStatus maps the runtime's state: running is ok, a container stuck restarting or dead
+// is a warning, and a stopped, created or paused one is told, not judged.
+func containerStatus(attrs map[string]any) (string, *reason) {
+	state, _ := attrs[discover.AttrContainerState].(string)
+	switch state {
+	case "running":
+		return statusOK, nil
+	case "restarting", "dead":
+		return statusWarn, because("container_state", map[string]any{"state": state})
+	case "":
+		state = "unknown"
+	}
+	return statusUnknown, because("container_state", map[string]any{"state": state})
 }
 
 // serviceStatus maps telemetry's verdict and explains it from the figures behind it, in the order

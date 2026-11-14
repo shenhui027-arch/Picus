@@ -7,6 +7,7 @@ import { useCanOperate } from '../actions/parts';
 import { DeviceTerminalScope } from '../terminal/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useRemoveDevice, type Device } from './api';
+import { ContainersPanel } from './ContainersPanel';
 import { formatAt, formatBytes } from './format';
 import { currentMetrics, DeviceStatus } from './status';
 
@@ -159,6 +160,8 @@ export function DeviceDetail({ device, now, timezone, isAdmin, onRemoved }: { de
           </ul>
         )}
       </Section>
+
+      <ContainersPanel deviceId={device.id} timezone={timezone} />
 
       <Section title={t('detail.disks')}>
         {disks.length === 0 ? <p className="text-[13px] text-dim">{missing}</p> : (

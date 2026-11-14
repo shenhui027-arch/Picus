@@ -58,8 +58,27 @@
     "notConnected": "未接入",
     "scrape": "Prometheus 抓取",
     "logsOnly": "只有日志",
-    "scrapeOk": "抓取正常",
-    "scrapeFailed": "抓取失败",
+    "liveness": {
+      "up": "存活",
+      "partial": "部分异常",
+      "down": "无响应",
+      "unknown": "未知",
+      "evidence": "判断依据",
+      "check": {
+        "scrape": { "ok": "抓取 {{instance}} 正常", "fail": "抓取 {{instance}} 失败", "unknown": "抓取 {{instance}} 无结果" },
+        "port": { "ok": "端口 {{port}} 在听", "fail": "端口 {{port}} 没有在听", "unknown": "端口 {{port}} 无法判断" },
+        "process": { "ok": "监听端口 {{port}}", "fail": "没有进程在听", "unknown": "无法判断进程" }
+      },
+      "reason": {
+        "host_unmanaged": "没有装 Edge 的主机对得上这个地址",
+        "edge_stale": "这台主机的 Edge 报告太旧",
+        "listeners_missing": "Edge 没读到监听端口",
+        "edge_unavailable": "读不到 Edge 的数据",
+        "no_matching_process": "没有监听端口的进程叫这个名字",
+        "listeners_truncated": "Edge 的监听端口列表被上限截断，查不到不代表没在听",
+        "loopback_only": "端口只监听在本机回环地址，抓取目标连不到"
+      }
+    },
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
     "sparkline": {
       "empty": "没有趋势数据",
@@ -87,6 +106,8 @@
       "metrics_stale": "调用链指标缺失或已停止更新",
       "liveness_down": "只有存活检查：抓取失败",
       "liveness_up": "只有存活检查：存活",
+      "liveness_partial": "只有存活检查：部分异常",
+      "liveness_process_seen": "只有日志，看到同名进程在监听端口，但不能据此判断存活",
       "logs_only": "只有日志，未接入调用链"
     },
     "warnings": {

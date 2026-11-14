@@ -75,6 +75,8 @@ export function reasonText(reason: Coded): string {
     }
     case 'source_unavailable':
       return tt('reason.source_unavailable', { source: codeText('statusSource', asText(params.source)) });
+    case 'container_state':
+      return codeText('containerState', asText(params.state));
     default:
       return codeText('reason', reason.code, params);
   }

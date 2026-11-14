@@ -30,17 +30,19 @@ const TokenTTL = time.Hour
 
 // Module serves /api/v1/devices.
 type Module struct {
-	store   *store
-	hub     *hub
-	auth    *auth.Service
-	log     *slog.Logger
-	edgeDir string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
-	sums    *checksums
+	store     *store
+	hub       *hub
+	auth      *auth.Service
+	log       *slog.Logger
+	edgeDir   string // where the Edge binaries for the install script are, picus-edge-linux-<arch>
+	publicURL string
+	edgeImage string
+	sums      *checksums
 }
 
-func New(pool *pgxpool.Pool, authService *auth.Service, edgeDir string, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger) *Module {
 	s := &store{pool: pool}
-	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, sums: newChecksums(edgeDir)}
+	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
 }
 
 func (m *Module) Register(r *httpapi.Router) {
@@ -48,6 +50,9 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/devices/{id}", "viewer", m.get)
 	r.Handle("DELETE /api/v1/devices/{id}", "admin", m.remove)
 	r.Handle("POST /api/v1/devices/enrollment-tokens", "admin", m.createToken)
+	r.Handle("GET /api/v1/devices/enrollment-tokens", "admin", m.activeTokens)
+	r.Handle("DELETE /api/v1/devices/enrollment-tokens/{id}", "admin", m.revokeToken)
+	r.Handle("GET /api/v1/devices/edge/daemonset.yaml", "admin", m.daemonSet)
 	// The Edge has no session: these check the enrollment token or the Edge credential themselves.
 	r.HandlePublic("POST /api/v1/devices/enroll", m.enroll)
 	r.HandlePublic("GET /api/v1/devices/tunnel", m.tunnel)
@@ -112,13 +117,70 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, user auth.User) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// A token that enrolls several machines is a key anyone holding it can use until it expires, so
+// its uses and lifetime are capped.
+const (
+	maxTokenUses = 1000
+	maxTokenTTL  = 720 * time.Hour
+)
+
 func (m *Module) createToken(w http.ResponseWriter, r *http.Request, user auth.User) {
-	token, expiresAt, err := m.store.createToken(r.Context(), user.Username, TokenTTL)
+	var body struct {
+		Uses     *int `json:"uses"`
+		TTLHours *int `json:"ttl_hours"`
+	}
+	// The body is optional: a call without one makes the classic single-use token.
+	if r.Body != nil && r.Body != http.NoBody && !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	uses, ttl := 1, TokenTTL
+	if body.Uses != nil {
+		uses = *body.Uses
+		if uses < 1 || uses > maxTokenUses {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.token_uses_invalid", "可用次数必须在 1 到 1000 之间")
+			return
+		}
+	}
+	if body.TTLHours != nil {
+		ttl = time.Duration(*body.TTLHours) * time.Hour
+		if ttl < time.Hour || ttl > maxTokenTTL || (uses == 1 && ttl > TokenTTL) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.token_ttl_invalid", "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时")
+			return
+		}
+	}
+	id, token, expiresAt, err := m.store.createToken(r.Context(), user.Username, ttl, uses)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt})
+	httpapi.WriteJSON(w, http.StatusCreated, map[string]any{"id": id, "token": token, "expires_at": expiresAt, "uses": uses})
+}
+
+func (m *Module) activeTokens(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	items, err := m.store.activeTokens(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+}
+
+func (m *Module) revokeToken(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.token_not_found", "令牌不存在，或已经用完、过期")
+		return
+	}
+	err = m.store.revokeToken(r.Context(), id, user.Username)
+	if errors.Is(err, ErrNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "devices.token_not_found", "令牌不存在，或已经用完、过期")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (m *Module) enroll(w http.ResponseWriter, r *http.Request) {

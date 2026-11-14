@@ -68,3 +68,20 @@ export function apiError(status: number, payload: unknown): ApiError {
   const params = body.params && typeof body.params === 'object' ? (body.params as Record<string, unknown>) : undefined;
   return new ApiError(status, body.error, typeof body.code === 'string' ? body.code : undefined, params);
 }
+
+/** Downloads a file the API serves with the session cookie (a plain link would not carry the login of an API route that wants one) and hands it to the browser as `filename`. */
+export async function download(path: string, filename: string): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1${path}`, { credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, '', 'network.unreachable');
+  }
+  if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

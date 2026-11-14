@@ -23,7 +23,8 @@
     "counts": "显示 {{nodes}} 个节点 · {{edges}} 条关系，共 {{total}} 个",
     "incidentOnly": "只看与当前事件有关的",
     "incidentTitle": "事件 #{{id}}：{{title}}",
-    "interfaces": "显示接口"
+    "interfaces": "显示接口",
+    "containers": "显示容器"
   },
   "chip": {
     "app": "应用",
@@ -154,6 +155,23 @@
     "workloads_unhealthy": "{{count}}/{{total}} 个工作负载异常",
     "node_not_ready": "Kubernetes 节点未就绪"
   },
+  "containerState": {
+    "running": "运行中",
+    "created": "已创建",
+    "exited": "已退出",
+    "paused": "已暂停",
+    "restarting": "反复重启",
+    "dead": "已失效",
+    "unknown": "运行时没报告状态"
+  },
+  "container": {
+    "image": "镜像",
+    "state": "状态",
+    "runtime": "运行时",
+    "pod": "Pod",
+    "ports": "端口",
+    "startedAt": "启动时间"
+  },
   "usage": {
     "item": "{{name}} {{percent}}",
     "cpu": "CPU",
@@ -201,6 +219,8 @@
     "edge_listen": "{{reporter}} 的 Edge（监听端口）",
     "edge_tcp": "{{reporter}} 的 Edge（TCP 连接）",
     "edge_lldp": "{{reporter}} 的 Edge（LLDP 邻居）",
+    "edge_runtime": "{{reporter}} 的 Edge（容器运行时）",
+    "edge_trace": "{{reporter}} 的 Edge（调用链的主机名）",
     "snmp": "{{reporter}} 的 SNMP",
     "snmp_lldp": "{{reporter}} 的 LLDP 邻居表",
     "snmp_cdp": "{{reporter}} 的 CDP 邻居表",
@@ -396,14 +416,17 @@
     "listeners": "监听端口",
     "connections": "网络连接",
     "arp": "ARP 表",
-    "lldp": "LLDP 邻居"
+    "lldp": "LLDP 邻居",
+    "containers": "容器"
   },
   "missing": {
     "unsupported_os": "操作系统不支持",
     "lldpd_not_found": "没装 lldpd",
     "command_failed": "命令执行失败",
     "read_failed": "读取失败",
-    "parse_failed": "解析失败"
+    "parse_failed": "解析失败",
+    "not_enabled": "未开启",
+    "runtime_not_found": "没找到容器运行时"
   },
   "table": {
     "interfaces": "接口表",

@@ -58,8 +58,27 @@
     "notConnected": "Not connected",
     "scrape": "Scraped by Prometheus",
     "logsOnly": "Logs only",
-    "scrapeOk": "Scrape healthy",
-    "scrapeFailed": "Scrape failing",
+    "liveness": {
+      "up": "Alive",
+      "partial": "Partly failing",
+      "down": "Not responding",
+      "unknown": "Unknown",
+      "evidence": "Evidence",
+      "check": {
+        "scrape": { "ok": "Scrape of {{instance}} succeeded", "fail": "Scrape of {{instance}} failed", "unknown": "Scrape of {{instance}} has no result" },
+        "port": { "ok": "Port {{port}} is listening", "fail": "Port {{port}} is not listening", "unknown": "Port {{port}} can't be judged" },
+        "process": { "ok": "Listening on port {{port}}", "fail": "No process is listening", "unknown": "Process can't be judged" }
+      },
+      "reason": {
+        "host_unmanaged": "No host with an Edge matches this address",
+        "edge_stale": "This host's Edge report is too old",
+        "listeners_missing": "The Edge couldn't read listening ports",
+        "edge_unavailable": "Edge data is unavailable",
+        "no_matching_process": "No listening process has this name",
+        "listeners_truncated": "The Edge's listener list was cut off at its limit, so not finding the port does not mean nothing listens",
+        "loopback_only": "The port listens only on the loopback address, so a scrape target cannot reach it"
+      }
+    },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
     "sparkline": {
       "empty": "No trend data",
@@ -87,6 +106,8 @@
       "metrics_stale": "Trace metrics missing or no longer updating",
       "liveness_down": "Liveness only: scrape failing",
       "liveness_up": "Liveness only: up",
+      "liveness_partial": "Liveness only: partly failing",
+      "liveness_process_seen": "Logs only: a process of this name is listening, which does not prove liveness",
       "logs_only": "Logs only, not traced"
     },
     "warnings": {

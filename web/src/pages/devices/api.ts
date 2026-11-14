@@ -97,12 +97,88 @@ export function useRemoveDevice() {
   });
 }
 
+export interface ContainerPort {
+  protocol: string;
+  host_ip?: string;
+  /** 0 when the port is exposed but not published. */
+  host_port: number;
+  container_port: number;
+}
+
+export interface HostContainer {
+  /** The topology node id. */
+  id: number;
+  container_id: string;
+  name: string;
+  image: string;
+  state: string;
+  runtime: string;
+  started_at: string | null;
+  /** null when the runtime does not expose ports (CRI); empty when there are none. */
+  ports: ContainerPort[] | null;
+  pod: string;
+  namespace: string;
+}
+
+/**
+ * How container collection stands on one host: `collected` (items is the full list), `not_enabled`
+ * (the owner left it off), `failed` (reason / detail say why), `unknown` (never reported, or an Edge too old).
+ */
+export interface HostContainers {
+  state: 'collected' | 'not_enabled' | 'failed' | 'unknown';
+  reason: string;
+  detail: string;
+  observed_at: string | null;
+  stale: boolean;
+  dropped: number;
+  items: HostContainer[];
+  total: number;
+}
+
+/** The containers the Edge of one device last reported, refreshed with discovery. */
+export function useHostContainers(deviceId: number) {
+  return useQuery({
+    queryKey: ['devices', deviceId, 'containers'],
+    queryFn: () => api<HostContainers>(`/topology/hosts/${deviceId}/containers`),
+    refetchInterval: 30_000,
+  });
+}
+
 export interface EnrollmentToken {
+  id: number;
   token: string;
+  expires_at: string;
+  uses: number;
+}
+
+/** Creates an enrollment token, one-time unless options ask for more uses. It is only ever returned by this call. */
+export function useCreateEnrollmentToken() {
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (options?: { uses: number; ttl_hours: number }) => api<EnrollmentToken>('/devices/enrollment-tokens', { method: 'POST', body: options ?? {} }), onSuccess: () => client.invalidateQueries({ queryKey: tokensKey }) });
+}
+
+/** An enrollment token still usable: not used up, not expired. The token itself is never listed. */
+export interface PendingToken {
+  id: number;
+  created_by: string;
+  created_at: string;
+  uses: number;
+  max_uses: number;
   expires_at: string;
 }
 
-/** Creates a one-time enrollment token. It is only ever returned by this call. */
-export function useCreateEnrollmentToken() {
-  return useMutation({ mutationFn: () => api<EnrollmentToken>('/devices/enrollment-tokens', { method: 'POST', body: {} }) });
+const tokensKey = ['devices', 'enrollment-tokens'];
+
+/** The enrollment tokens that can still be used (admin only). */
+export function usePendingTokens(enabled: boolean) {
+  return useQuery({ queryKey: tokensKey, queryFn: () => api<{ items: PendingToken[]; total: number }>('/devices/enrollment-tokens'), enabled });
+}
+
+/** Revokes a token: machines that have not enrolled with it yet can no longer do so. */
+export function useRevokeEnrollmentToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/devices/enrollment-tokens/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: tokensKey }),
+  });
 }
