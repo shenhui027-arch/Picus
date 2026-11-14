@@ -176,3 +176,14 @@ func TestCacheLimits(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 }
+
+// Files reads only the matching files of the branch: the trees, then those contents.
+func TestFilesReadsOnlyWhatMatches(t *testing.T) {
+	s, c := release(t, gitfetchtest.Options{})
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
+	commit, files, received, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20)
+	if err != nil || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" || received == 0 {
+		t.Fatalf("files: %s %+v %d %v", commit, files, received, err)
+	}
+}

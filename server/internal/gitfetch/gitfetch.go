@@ -759,7 +759,8 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 		commit = head.String()
 		tree, err := treeOf(store, head)
 		if errors.Is(err, plumbing.ErrObjectNotFound) {
-			n, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
+			var n int64
+			n, err = f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
 			received += n
 			if err != nil {
 				return err
