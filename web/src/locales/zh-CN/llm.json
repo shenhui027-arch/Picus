@@ -147,7 +147,21 @@
     "default_model_not_found": "所选模型不存在",
     "name_taken": "已有同名的提供方，请换一个名称",
     "model_exists": "这个提供方下已添加过这个模型",
-    "discover_failed": "拉取模型列表失败"
+    "discover_failed": "拉取模型列表失败",
+    "model_not_embedding": "所选模型不是向量模型",
+    "embedding_kind": "这个提供方的类型不支持向量模型",
+    "embedding_confirm_host": "发送地址需要确认：{{host}}",
+    "embedding_invalid": "向量设置不合法，请检查维度、输入上限和前缀",
+    "embedding_unavailable": "当前数据库不支持向量检索",
+    "embedding_probe_failed": "向量模型探测失败（{{reason}}）",
+    "embedding_too_large": "向量维度 {{dimensions}} 超过支持的上限",
+    "embedding_dimensions_ignored": "填的维度是 {{requested}}，模型返回的是 {{got}}，这个模型不支持指定维度",
+    "model_not_chat": "所选模型不是对话模型",
+    "capability_invalid": "用途只能是对话、向量或重排",
+    "embedding_batch_mismatch": "批量计算地址算出的向量与主地址不一致（最低相似度 {{min_cosine}}），请确认两边是同一个模型",
+    "embedding_batch_model": "批量计算地址下的模型名必须和主模型相同",
+    "model_not_rerank": "所选模型不是重排模型",
+    "rerank_probe_failed": "重排模型探测失败（{{reason}}）"
   },
   "testReasons": {
     "ok": "连接正常",
@@ -178,5 +192,72 @@
     "not_model_list": "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
   },
   "failed": "模型配置读取失败",
-  "retry": "重试"
+  "retry": "重试",
+  "capability": {
+    "label": "用途",
+    "chat": "对话",
+    "embedding": "向量",
+    "rerank": "重排"
+  },
+  "retrieval": {
+    "embedding": "向量",
+    "rerank": "重排",
+    "embeddingTip": "知识库检索用它把文字转成向量，按语义找相近内容",
+    "rerankTip": "对检索出的候选片段重新排序，让最相关的排在前面",
+    "none": "未配置",
+    "embeddingMissing": "先添加向量模型",
+    "rerankMissing": "先添加重排模型",
+    "settings": "高级设置",
+    "stop_embedding": "停用向量",
+    "stop_rerank": "停用重排",
+    "stopTitle": "停用向量检索？",
+    "stopBody": "之后的检索只用关键词。",
+    "stop": "停用",
+    "modelDisabled": "所选模型已停用，当前不会发送",
+    "moved": "地址已改为 {{host}}，未确认前不会发送",
+    "confirm": "确认",
+    "sendsTo_embedding": "知识内容会发送到 {{host}}",
+    "sendsTo_rerank": "检索的查询和候选片段会发送到 {{host}}",
+    "batchHost": "批量计算：{{host}}",
+    "dialog": {
+      "title_embedding": "确认向量模型的发送地址",
+      "title_rerank": "确认重排模型的发送地址",
+      "hostMain": "检索",
+      "hostBatch": "批量计算",
+      "sent": "会发送的内容",
+      "embedding": {
+        "text": "知识库全部片段的正文：导入的文档、事件复盘的案例、打开了「参与向量索引」的代码仓库片段",
+        "future": "以后每次导入和同步的新内容",
+        "query": "检索时输入的查询"
+      },
+      "rerank": {
+        "query": "检索时输入的查询",
+        "passages": "候选片段的正文"
+      },
+      "confirm": "确认发送"
+    },
+    "advanced": {
+      "title": "高级",
+      "dimensions": "维度",
+      "dimensionsTip": "向量的长度，留空由模型决定；只有支持指定维度的模型才能填",
+      "auto": "自动",
+      "maxInput": "输入上限",
+      "maxInputTip": "单个片段最多送多少 token，留空用模型的默认值",
+      "queryPrefix": "查询前缀",
+      "prefixTip": "部分模型要求在查询和文档前各加一段固定文字",
+      "documentPrefix": "文档前缀",
+      "batch": "批量计算地址",
+      "batchTip": "另一个提供方下同名的向量模型，只用于后台批量计算，检索仍用主模型",
+      "batchNone": "不设置"
+    }
+  },
+  "probe": {
+    "failed": "模型不可用：{{reason}}",
+    "unreachable": "连不上服务",
+    "timeout": "响应超时",
+    "server": "服务出错（{{status}}）",
+    "rate_limited": "被限流（{{status}}）",
+    "rejected": "请求被拒绝（{{status}}）",
+    "malformed": "返回的内容不是向量"
+  }
 }

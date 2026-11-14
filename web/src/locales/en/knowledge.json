@@ -12,7 +12,20 @@
     "all": "All",
     "semantic": {
       "label": "Also find similar content by meaning",
-      "unavailable": "No embedding model is configured, so only keyword search is used"
+      "unavailable": "No embedding model is configured, so only keyword search is used",
+      "on": "Semantic {{percent}}",
+      "onPlain": "Semantic",
+      "keywordOnly": "Keywords only",
+      "related": "Similar meaning",
+      "partialTip": "{{n}} passages have no vector yet; those are searched by keyword only",
+      "coverageTip": "{{percent}} of passages have a vector",
+      "reranked": "Reranked",
+      "rerank": {
+        "timeout": "Rerank timed out and was not used this time",
+        "failed": "Rerank failed and was not used this time",
+        "not_confirmed": "The rerank address has not been confirmed",
+        "key_lost": "The rerank model key cannot be used; enter it again"
+      }
     },
     "matchAny": "No document contains all the keywords. Showing documents that match some of them.",
     "matchFuzzy": "No exact match for the longer Chinese phrase. Showing documents that contain most of its words.",
@@ -162,7 +175,10 @@
     "no_text": "The file has no searchable text",
     "parse_failed": "Couldn't parse the file. Make sure it isn't corrupted.",
     "save_failed": "Couldn't save the document because of a server error. Try again later.",
-    "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path."
+    "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path.",
+    "index_not_ready": "The vector index is not ready yet",
+    "index_no_rollback": "There is no earlier index to go back to",
+    "index_action_unknown": "That action is not supported"
   },
   "repos": {
     "title": "Code repositories",
@@ -243,7 +259,98 @@
       "testOk": "Connected",
       "cancel": "Cancel",
       "save": "Save",
-      "saving": "Checking and saving"
+      "saving": "Checking and saving",
+      "vector": "Vector indexing",
+      "vectorWarn": "This repository’s code passages are sent to the vector model’s service",
+      "vectorWarnHost": "This repository’s code passages are sent to {{host}}"
+    },
+    "vector": "Vector"
+  },
+  "semantic": {
+    "reason": {
+      "not_configured": "No vector model is set",
+      "extension_missing": "The database has no vector extension",
+      "extension_create_failed": "The vector extension could not be created",
+      "not_confirmed": "The vector model address has not been confirmed",
+      "key_lost": "The vector model key cannot be used; enter it again",
+      "model_unreachable": "Cannot reach the vector model",
+      "model_changed": "The vector model changed; the new index is not active yet",
+      "timeout": "Vector search timed out",
+      "query_failed": "Vector search failed",
+      "disabled_by_request": "Semantic search is turned off"
+    }
+  },
+  "index": {
+    "title": "Vector index",
+    "coverage": "Coverage",
+    "state": {
+      "off": "Not set",
+      "unavailable": "Unavailable",
+      "building": "Building",
+      "partial": "Partial {{percent}}",
+      "ready": "Ready"
+    },
+    "off": "No vector model is set; search uses keywords only",
+    "toSettings": "Model settings",
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyFailed": "Could not copy",
+    "batch": "batch {{host}}",
+    "unreachable": "Vector model unreachable since {{time}}",
+    "counts": {
+      "indexed": "Indexed",
+      "pending": "Pending",
+      "retrying": "Retrying",
+      "gave_up": "Gave up",
+      "truncated": "Truncated",
+      "excluded": "Excluded"
+    },
+    "source": {
+      "imported": "Imported documents",
+      "case": "Incident write-ups"
+    },
+    "columns": {
+      "source": "Source"
+    },
+    "repoOff": "off",
+    "errors": "Recent errors",
+    "times": "{{n}} times",
+    "dimensions": "{{n}} dims",
+    "space": {
+      "active": "Active",
+      "building": "Building"
+    },
+    "rollbackUntil": "Can switch back until {{time}}",
+    "actions": "Vector index actions",
+    "action": {
+      "retry": "Retry failed items",
+      "recheck": "Re-check extension",
+      "check": "Check now",
+      "rebuild": "Rebuild index",
+      "switch": "Switch",
+      "rollback": "Switch back"
+    },
+    "done": {
+      "retry": "Retry scheduled",
+      "recheck": "Checked again",
+      "check": "Check started"
+    },
+    "confirm": {
+      "rebuild": {
+        "title": "Rebuild the vector index?",
+        "body": "Every passage is sent again to {{host}}.",
+        "confirm": "Rebuild"
+      },
+      "switch": {
+        "title": "Switch to the new index?",
+        "body": "Switching changes every search result.",
+        "confirm": "Switch"
+      },
+      "rollback": {
+        "title": "Switch back to the old index?",
+        "body": "Switching back changes every search result.",
+        "confirm": "Switch back"
+      }
     }
   }
 }

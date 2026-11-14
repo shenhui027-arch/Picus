@@ -8,6 +8,7 @@ import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinne
 import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
+import { VectorIndexPanel } from './VectorIndexPanel';
 
 const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 
@@ -59,7 +60,12 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
 
   return (
     <Tr>
-      <Td className={`${td} font-semibold`}>{repo.name}</Td>
+      <Td className={`${td} font-semibold`}>
+        <span className="flex items-center gap-2">
+          {repo.name}
+          {repo.vector_enabled && <StatusPill tone="accent">{t('repos.vector')}</StatusPill>}
+        </span>
+      </Td>
       <Td className={td}>
         <span className="block break-all font-mono text-xs leading-5 text-fg">{repo.url}</span>
         <span className="flex items-center gap-1 text-xs leading-[18px] text-dim">
@@ -159,6 +165,8 @@ export function ReposPage() {
           </>
         }
       />
+
+      <VectorIndexPanel />
 
       <Panel className="overflow-x-auto">
         {repos.isError ? (

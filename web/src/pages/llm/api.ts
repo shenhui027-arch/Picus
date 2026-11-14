@@ -4,7 +4,10 @@ import { api, ApiError } from '../../lib/api';
 
 export type Kind = 'anthropic' | 'openai';
 export type Purpose = 'chat' | 'investigation';
-export type Defaults = Record<Purpose, number | null>;
+/** What a model is for: talking, turning text into vectors, or re-ordering search candidates. */
+export type Capability = 'chat' | 'embedding' | 'rerank';
+export const capabilities: Capability[] = ['chat', 'embedding', 'rerank'];
+export type Defaults = Record<Purpose, number | null> & { embedding?: number | null };
 
 /** A starting point offered when a provider is added. */
 export interface Preset {
@@ -30,6 +33,10 @@ export interface Model {
   context_window: number;
   /** Whether the model takes a reasoning effort. */
   reasoning: boolean;
+  capability: Capability;
+  /** Vector length of an embedding model; 0 means detected when it is set up. */
+  dimensions: number;
+  max_input_tokens: number;
 }
 
 /** A configured provider; the key itself never comes back, only whether one is stored. */
@@ -85,6 +92,8 @@ export interface Discovered {
   known: boolean;
   context_window: number;
   reasoning: boolean;
+  /** The server's guess from the model's name; the admin confirms it. */
+  suggested_capability: Capability;
 }
 
 export interface ModelPatch {
@@ -101,6 +110,8 @@ export interface ChatModel {
   enabled: boolean;
   context_window: number;
   reasoning: boolean;
+  /** Absent from older servers, which only had chat models. */
+  capability?: Capability;
   /** Display name of the provider. */
   provider: string;
 }
@@ -114,7 +125,11 @@ const llmKey = ['llm'];
 
 /** The usable models and the default for each purpose; for any signed-in user (the chat box's model picker). */
 export function useChatModels() {
-  return useQuery({ queryKey: [...llmKey, 'models'], queryFn: () => api<ChatModelList>('/llm/models'), retry: false });
+  return useQuery({ queryKey: [...llmKey, 'models'], queryFn: () => api<ChatModelList>('/llm/models'),
+    retry: false,
+    // Vector and rerank models are never offered for talking.
+    select: (data): ChatModelList => ({ ...data, items: data.items.filter(model => !model.capability || model.capability === 'chat') }),
+  });
 }
 
 export function usePresets() {
@@ -154,7 +169,7 @@ export const useDeleteProvider = () => useLlmMutation((id: number) => api<void>(
 export const useTestProvider = () => useLlmMutation((id: number) => api<Provider>(`/llm/providers/${id}/test`, { method: 'POST', body: {} }));
 
 export const useAddModels = () =>
-  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean }[] }) =>
+  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; capability?: Capability }[] }) =>
     api<{ items: Model[] }>(`/llm/providers/${providerId}/models`, { method: 'POST', body: { models } }));
 
 export const useUpdateModel = () => useLlmMutation(({ id, ...patch }: ModelPatch & { id: number }) => api<Model>(`/llm/models/${id}`, { method: 'PUT', body: patch }));
@@ -162,7 +177,80 @@ export const useUpdateModel = () => useLlmMutation(({ id, ...patch }: ModelPatch
 export const useDeleteModel = () => useLlmMutation((id: number) => api<void>(`/llm/models/${id}`, { method: 'DELETE' }));
 
 /** Replaces both defaults at once, as the endpoint does. */
-export const useSetDefaults = () => useLlmMutation((defaults: Defaults) => api<{ defaults: Defaults }>('/llm/defaults', { method: 'PUT', body: defaults }));
+export const useSetDefaults = () =>
+  useLlmMutation((defaults: Record<Purpose, number | null>) => api<{ defaults: Defaults }>('/llm/defaults', { method: 'PUT', body: { chat: defaults.chat, investigation: defaults.investigation } }));
+
+/** The vector model the knowledge base is indexed with, and where its text goes. */
+export interface EmbeddingConfig {
+  model_id: number | null;
+  model: string;
+  model_name: string;
+  provider_id: number | null;
+  provider: string;
+  /** Where knowledge text is sent; the admin has to confirm it. */
+  host: string;
+  confirmed_host: string;
+  /** The address changed since it was confirmed: nothing is sent until it is confirmed again. */
+  needs_confirm: boolean;
+  enabled: boolean;
+  dimensions: number;
+  max_input_tokens: number;
+  query_prefix: string;
+  document_prefix: string;
+  /** A same-named model at another provider, used only for background batch work. */
+  batch_model_id: number | null;
+  batch_host: string;
+  batch_confirmed_host: string;
+  batch_needs_confirm: boolean;
+}
+
+export interface EmbeddingInput {
+  model_id: number | null;
+  confirm_host: string;
+  dimensions: number;
+  max_input_tokens: number;
+  query_prefix: string;
+  document_prefix: string;
+  batch_model_id: number | null;
+  batch_confirm_host: string;
+}
+
+/** The rerank model: same idea, and what it is sent is the query and the candidate passages. */
+export type RerankConfig = Pick<EmbeddingConfig, 'model_id' | 'model' | 'model_name' | 'provider_id' | 'provider' | 'host' | 'confirmed_host' | 'needs_confirm' | 'enabled'>;
+
+export function useEmbedding() {
+  return useQuery({ queryKey: [...llmKey, 'embedding'], queryFn: () => api<EmbeddingConfig>('/llm/embedding'), retry: false });
+}
+
+export function useRerank() {
+  return useQuery({ queryKey: [...llmKey, 'rerank'], queryFn: () => api<RerankConfig>('/llm/rerank'), retry: false });
+}
+
+/** Saving a vector or rerank model also changes what the knowledge base shows, so its queries are refreshed too. */
+export function useSaveEmbedding() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number }>('/llm/embedding', { method: 'PUT', body: input }),
+    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
+  });
+}
+
+export function useSaveRerank() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { model_id: number | null; confirm_host: string }) => api<RerankConfig>('/llm/rerank', { method: 'PUT', body: input }),
+    onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
+  });
+}
+
+/** A failed vector or rerank save in words; a probe failure names why the model could not be used. */
+export function retrievalError(t: TFunction<'llm'>, error: Error): string {
+  if (error instanceof ApiError && (error.code === 'llm.embedding_probe_failed' || error.code === 'llm.rerank_probe_failed') && typeof error.details?.reason === 'string') {
+    const reason = t(`probe.${error.details.reason}`, { status: error.details.status, defaultValue: error.details.reason });
+    return t('probe.failed', { reason });
+  }
+  return error.message;
+}
 
 /** The request body that changes only `patch` of a saved provider (the stored key is kept). */
 export function providerInput(provider: Provider, patch: Partial<ProviderInput> = {}): ProviderInput & { id: number } {

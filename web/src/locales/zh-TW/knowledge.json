@@ -12,7 +12,20 @@
     "all": "全部",
     "semantic": {
       "label": "同時按語義找相近內容",
-      "unavailable": "未配置向量模型，只做關鍵詞檢索"
+      "unavailable": "未配置向量模型，只做關鍵詞檢索",
+      "on": "語義 {{percent}}",
+      "onPlain": "語義",
+      "keywordOnly": "僅關鍵詞",
+      "related": "語義相近",
+      "partialTip": "還有 {{n}} 個片段沒有向量，這些只按關鍵詞查",
+      "coverageTip": "{{percent}} 的片段已有向量",
+      "reranked": "已重排",
+      "rerank": {
+        "timeout": "重排超時，這次沒有用上",
+        "failed": "重排失敗，這次沒有用上",
+        "not_confirmed": "重排的傳送地址還沒有確認",
+        "key_lost": "重排模型的金鑰無法使用，請重新填寫"
+      }
     },
     "matchAny": "沒有同時包含全部關鍵詞的文件，下面是包含其中一部分關鍵詞的結果。",
     "matchFuzzy": "較長的中文詞沒有原樣出現，下面是包含其中大部分字詞的近似結果。",
@@ -162,7 +175,10 @@
     "no_text": "檔案裡沒有可檢索的文字",
     "parse_failed": "檔案解析失敗，請確認檔案沒有損壞",
     "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試",
-    "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入"
+    "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入",
+    "index_not_ready": "向量索引還沒有準備好",
+    "index_no_rollback": "沒有可以切回的舊索引",
+    "index_action_unknown": "不支援這個操作"
   },
   "repos": {
     "title": "程式碼倉庫",
@@ -243,7 +259,98 @@
       "testOk": "連線成功",
       "cancel": "取消",
       "save": "儲存",
-      "saving": "正在檢查並儲存"
+      "saving": "正在檢查並儲存",
+      "vector": "參與向量索引",
+      "vectorWarn": "這個倉庫的程式碼片段會發送到向量模型的服務",
+      "vectorWarnHost": "這個倉庫的程式碼片段會發送到 {{host}}"
+    },
+    "vector": "向量"
+  },
+  "semantic": {
+    "reason": {
+      "not_configured": "沒有配置向量模型",
+      "extension_missing": "資料庫缺少向量擴充套件",
+      "extension_create_failed": "資料庫的向量擴充套件建立失敗",
+      "not_confirmed": "向量模型的傳送地址還沒有確認",
+      "key_lost": "向量模型的金鑰無法使用，請重新填寫",
+      "model_unreachable": "連不上向量模型",
+      "model_changed": "向量模型已更換，新索引還沒有切換",
+      "timeout": "向量檢索超時",
+      "query_failed": "向量檢索失敗",
+      "disabled_by_request": "已關閉語義檢索"
+    }
+  },
+  "index": {
+    "title": "向量索引",
+    "coverage": "覆蓋率",
+    "state": {
+      "off": "未配置",
+      "unavailable": "不可用",
+      "building": "首次建立中",
+      "partial": "部分覆蓋 {{percent}}",
+      "ready": "就緒"
+    },
+    "off": "沒有配置向量模型，只用關鍵詞檢索",
+    "toSettings": "去模型設定",
+    "copy": "複製",
+    "copied": "已複製",
+    "copyFailed": "複製失敗",
+    "batch": "批次 {{host}}",
+    "unreachable": "自 {{time}} 起連不上向量模型",
+    "counts": {
+      "indexed": "已索引",
+      "pending": "待處理",
+      "retrying": "重試中",
+      "gave_up": "已放棄",
+      "truncated": "截斷",
+      "excluded": "不參與"
+    },
+    "source": {
+      "imported": "匯入的文件",
+      "case": "事件復盤"
+    },
+    "columns": {
+      "source": "來源"
+    },
+    "repoOff": "未參與",
+    "errors": "最近的錯誤",
+    "times": "{{n}} 次",
+    "dimensions": "{{n}} 維",
+    "space": {
+      "active": "當前",
+      "building": "新建中"
+    },
+    "rollbackUntil": "可切回至 {{time}}",
+    "actions": "向量索引操作",
+    "action": {
+      "retry": "重試失敗項",
+      "recheck": "重新檢測擴充套件",
+      "check": "立即巡檢",
+      "rebuild": "重建索引",
+      "switch": "切換",
+      "rollback": "切回"
+    },
+    "done": {
+      "retry": "已安排重試",
+      "recheck": "已重新檢測",
+      "check": "已開始巡檢"
+    },
+    "confirm": {
+      "rebuild": {
+        "title": "重建向量索引？",
+        "body": "會把全部片段重新發送一遍到 {{host}}。",
+        "confirm": "重建"
+      },
+      "switch": {
+        "title": "切換到新索引？",
+        "body": "切換會改變所有檢索結果。",
+        "confirm": "切換"
+      },
+      "rollback": {
+        "title": "切回舊索引？",
+        "body": "切回會改變所有檢索結果。",
+        "confirm": "切回"
+      }
     }
   }
 }
