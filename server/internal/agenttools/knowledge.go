@@ -138,8 +138,11 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		out.Note = "知识库里没有包含这些关键词的文档。这是关键词匹配，可以换近义词或更短的词再试。"
 		return result(out, "没有匹配的文档")
 	}
-	if resp.Match == "any" {
+	switch resp.Match {
+	case "any":
 		out.Note = "没有文档同时包含全部关键词，下面是包含部分关键词的文档。"
+	case "fuzzy":
+		out.Note = "较长的中文词没有原样出现，下面是包含其中大部分字词的近似匹配，相关性要自己判断。"
 	}
 	return result(out, fmt.Sprintf("%d 篇文档匹配，返回 %d 篇", resp.Total, len(resp.Items)))
 }

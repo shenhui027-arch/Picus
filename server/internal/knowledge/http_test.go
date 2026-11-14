@@ -760,4 +760,28 @@ func TestAllKeywordsMayBeInDifferentChunks(t *testing.T) {
 	if response.Match != "any" || response.Total != 4 || response.Items[3].Document.Path != "one.md" {
 		t.Fatalf("any: match %s, total %d, %+v", response.Match, response.Total, response.Items)
 	}
+
+	// Every keyword is somewhere, none holds all three: only documents holding two of them stay.
+	response, _ = env.search(q("rebalance 部署拓扑 集群"))
+	paths = []string{}
+	for _, item := range response.Items {
+		paths = append(paths, item.Document.Path)
+	}
+	if response.Match != "any" || response.Total != 2 || !containsFold(paths, "apart.md") || !containsFold(paths, "kafka-consumer-lag-手册.pdf") {
+		t.Fatalf("floor: match %s, %v", response.Match, paths)
+	}
+}
+
+func TestLongChineseKeywordFallsBackToPairs(t *testing.T) {
+	env := newTestEnv(t)
+	env.upload("operator", sampleDocs, nil)
+
+	response, _ := env.search(q("磁盘写满了"))
+	if response.Match != "fuzzy" || response.Total != 1 || response.Items[0].Document.Path != "sop/linux-disk-full.md" || len(response.Items[0].TitleHighlights) == 0 {
+		t.Fatalf("fuzzy: %+v", response)
+	}
+	// Three characters are meant as written.
+	if response, _ = env.search(q("磁盘满")); response.Total != 0 {
+		t.Fatalf("short keyword: %+v", response)
+	}
 }

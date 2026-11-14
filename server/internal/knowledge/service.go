@@ -200,13 +200,17 @@ type SearchResult struct {
 	IgnoredKeywords int `json:"ignored_keywords"`
 }
 
-// search finds the documents holding every keyword somewhere, in any of their chunks, or the
-// documents holding at least one keyword when none holds them all; those come most keywords
-// first. docType filters the items; facets count every type regardless. Ranking and counting look
+// search finds the documents holding every keyword somewhere, in any of their chunks, or, when
+// none holds them all, the documents holding at least half of the keywords found anywhere; those
+// come most keywords first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
 func (m *Module) search(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (SearchResult, error) {
-	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
-	page, err := m.store.rankDocuments(ctx, q, docType, repoID, limit, offset)
+	km, err := m.keywordMatch(ctx, q)
+	if err != nil {
+		return SearchResult{}, err
+	}
+	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: km.terms, IgnoredKeywords: q.ignored}
+	page, err := m.store.rankDocuments(ctx, km, docType, repoID, limit, offset)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -214,8 +218,11 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, repo
 	for docType, count := range page.facets {
 		result.Facets[docType] = count
 	}
-	if !page.complete && len(page.facets) > 0 {
+	switch {
+	case !page.complete && len(page.facets) > 0:
 		result.Match = "any"
+	case page.complete && km.fuzzy:
+		result.Match = "fuzzy"
 	}
 	if len(page.hits) == 0 {
 		return result, nil
@@ -227,9 +234,9 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, repo
 	// With one keyword every matching chunk covers the same number of keywords; skip counting them.
 	var coverage []string
 	if len(q.phrases) >= 2 {
-		coverage = q.phrases
+		coverage = km.phrases
 	}
-	chunks, err := m.store.bestChunks(ctx, q.all, q.any, coverage, ids)
+	chunks, err := m.store.bestChunks(ctx, km.all, km.any, coverage, ids)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -238,19 +245,42 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, repo
 		if !ok { // deleted between the two queries
 			continue
 		}
-		text, highlights := snippet(c.content, q.terms)
+		text, highlights := snippet(c.content, km.terms)
 		result.Items = append(result.Items, SearchHit{
 			Document:          m.present(c.document),
 			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section, StartLine: c.startLine, EndLine: c.endLine},
 			Snippet:           text,
 			Highlights:        highlights,
-			TitleHighlights:   highlight(c.document.Title, q.terms),
-			HeadingHighlights: highlight(c.heading, q.terms),
+			TitleHighlights:   highlight(c.document.Title, km.terms),
+			HeadingHighlights: highlight(c.heading, km.terms),
 			MoreHits:          c.moreHits,
 			Score:             h.score,
 		})
 	}
 	return result, nil
+}
+
+// keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run
+// and no chunk holds it as a phrase, by its pairs (match "fuzzy").
+func (m *Module) keywordMatch(ctx context.Context, q searchQuery) (keywordMatch, error) {
+	fuzzy := make([]bool, len(q.phrases))
+	var probe []string
+	var at []int
+	for i, f := range q.fuzzy {
+		if len(f.atoms) > 0 {
+			probe, at = append(probe, q.phrases[i]), append(at, i)
+		}
+	}
+	if len(probe) > 0 {
+		unmatched, err := m.store.unmatched(ctx, probe)
+		if err != nil {
+			return keywordMatch{}, err
+		}
+		for j, i := range at {
+			fuzzy[i] = unmatched[j]
+		}
+	}
+	return q.match(fuzzy), nil
 }
 
 func typeCounts() map[string]int {

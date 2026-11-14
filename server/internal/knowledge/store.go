@@ -259,11 +259,17 @@ type rankedPage struct {
 	complete bool // some document holds every keyword; otherwise the hits hold only some
 }
 
-func (s *store) rankDocuments(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (rankedPage, error) {
-	keywords := `1`
-	if len(q.phrases) > 1 {
-		keywords = `bit_count(bit_or((SELECT sum(1 << (p.n - 1)::int)::int
-			FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))::bit(32))`
+// A document holds a keyword when any of its chunks holds it, and a chunk holds a keyword when
+// enough of the keyword's atoms match it (see keywordMatch); mask marks the keywords a document
+// holds, as bits. Documents whose chunks hold too few atoms of a fuzzy keyword hold none and drop
+// out. When no document holds every keyword, the documents holding at least half of those found
+// anywhere stay (see partialFloor).
+func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, repoID int64, limit, offset int) (rankedPage, error) {
+	mask := `1`
+	if len(km.phrases) > 1 || km.fuzzy {
+		mask = `coalesce(bit_or((SELECT sum(1 << (h.k - 1))::int
+			FROM (SELECT a.k, count(*) AS n FROM unnest(q.atoms, q.atom_keyword) AS a(t, k) WHERE c.tsv @@ a.t GROUP BY a.k) h
+			WHERE h.n >= q.need[h.k])), 0)`
 	}
 
 	var page rankedPage
@@ -273,29 +279,34 @@ func (s *store) rankDocuments(ctx context.Context, q searchQuery, docType string
 		WITH matched AS (
 			SELECT c.document_id, d.doc_type, d.updated_at,
 			       max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)) AS score,
-			       `+keywords+` AS keywords
+			       `+mask+` AS mask
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
-			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS phrases, $2::tsquery AS any_q) q
-			 WHERE c.tsv @@ q.any_q AND ($3::bigint = 0 OR d.repo_id = $3)
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q) q
+			 WHERE c.tsv @@ q.any_q AND ($5::bigint = 0 OR d.repo_id = $5)
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
+		), held AS (
+			SELECT *, bit_count(mask::bit(32)) AS keywords FROM matched WHERE mask <> 0
 		), coverage AS (
-			SELECT EXISTS (SELECT 1 FROM matched WHERE keywords = $4::int) AS complete
+			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $6::int) AS complete,
+			       coalesce(bit_count(bit_or(mask)::bit(32)), 0) AS found
+			  FROM held
 		), kept AS (
-			SELECT * FROM matched WHERE keywords = $4 OR NOT (SELECT complete FROM coverage)
+			SELECT * FROM held, coverage
+			 WHERE keywords = $6 OR NOT complete AND keywords * 2 >= found
 		), filtered AS (
-			SELECT * FROM kept WHERE $5::text = '' OR doc_type = $5
+			SELECT * FROM kept WHERE $7::text = '' OR doc_type = $7
 		), page AS (
 			SELECT * FROM filtered
 			 ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC
-			 LIMIT $6 OFFSET $7
+			 LIMIT $8 OFFSET $9
 		)
 		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
 		       coalesce(array_agg(score ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
 		       (SELECT count(*) FROM filtered),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
-		  FROM page`, q.phrases, q.any, repoID, len(q.phrases), docType, limit, offset,
+		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, repoID, len(km.phrases), docType, limit, offset,
 	).Scan(&ids, &scores, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
@@ -305,6 +316,26 @@ func (s *store) rankDocuments(ctx context.Context, q searchQuery, docType string
 		page.hits[i] = docHit{documentID: id, score: scores[i]}
 	}
 	return page, nil
+}
+
+// unmatched reports, for each tsquery, whether no chunk matches it.
+func (s *store) unmatched(ctx context.Context, queries []string) ([]bool, error) {
+	out := make([]bool, len(queries))
+	rows, err := s.pool.Query(ctx, `
+		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
+		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c WHERE c.tsv @@ p.q)`, queries)
+	if err != nil {
+		return nil, fmt.Errorf("probe keywords: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n int
+		if err := rows.Scan(&n); err != nil {
+			return nil, fmt.Errorf("scan probe: %w", err)
+		}
+		out[n-1] = true
+	}
+	return out, rows.Err()
 }
 
 // hitChunk is the chunk a search result shows for its document.
