@@ -584,3 +584,54 @@ func TestStuckRowsAndListingPlaces(t *testing.T) {
 		t.Fatalf("listing %v", got)
 	}
 }
+
+// The Edge committed the upload and never learned how it ended: that is not a failure, the file
+// may be in place, and it uses up the window's allowance.
+func TestUploadTheEdgeCouldNotConfirm(t *testing.T) {
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.requested(alice, `"upload":true`)
+	e.expect(http.StatusOK, "POST", fmt.Sprintf("/api/v1/approvals/%d/approve", id), `{"max_transfers":1}`, bob)
+	e.devs.set(func(f *fakeDevices) { f.finishErr = &devices.FileClosed{Reason: edgeproto.FileReasonUncertain} })
+	if status, got := e.upload(alice, id, "/tmp/a", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusBadGateway || got["code"] != "terminal.transfer_uncertain" {
+		t.Fatalf("unconfirmed upload %d %v", status, got)
+	}
+	if tr := e.lastTransfer(id); tr.Result != resultUncertain || tr.Bytes != 3 {
+		t.Fatalf("unconfirmed upload %+v", tr)
+	}
+	if rows := e.audit("terminal.transfer"); len(rows) != 1 || rows[0].detail["result"] != resultUncertain || rows[0].detail["file_in_place"] != "unknown" {
+		t.Fatalf("audit %+v", rows)
+	}
+	if status, got := e.upload(alice, id, "/tmp/b", bytes.NewReader([]byte("abc")), 3, nil); status != http.StatusForbidden || got["code"] != "terminal.transfer_limit_reached" {
+		t.Fatalf("it counts: %d %v", status, got)
+	}
+}
+
+// A window ended after a listing passed its checks and before it took its place: the listing
+// must not reach the Edge.
+func TestListingOfAWindowEndedMeanwhile(t *testing.T) {
+	withoutWatcher(t)
+	e := newEnv(t, Options{})
+	alice := e.login("alice", "operator")
+	bob := e.login("bob", "operator")
+	id := e.approved(alice, bob)
+	e.devs.set(func(f *fakeDevices) {
+		f.onDevices = func() {
+			if _, ok, err := e.m.void(context.Background(), id, windowScopeChanged, actorSystem); err != nil || !ok {
+				t.Errorf("void: %v %v", ok, err)
+			}
+		}
+	})
+	if got := e.expect(http.StatusConflict, "GET", fmt.Sprintf("/api/v1/terminal/windows/%d/files", id), ``, alice); got["code"] != "terminal.window_not_active" {
+		t.Fatalf("listing %v", got)
+	}
+	e.devs.set(func(f *fakeDevices) {
+		if len(f.files) != 0 {
+			t.Errorf("the Edge was asked: %+v", f.files[0].open)
+		}
+	})
+	if n := e.m.runningTransfers(id); n != 0 {
+		t.Fatalf("%d places left taken", n)
+	}
+}

@@ -1,0 +1,52 @@
+package telemetry
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+// The baseline holds twenty lines of one error; the read of the fault window fails. Not having
+// read the error there is not the error being gone, and its zero is not a count.
+func TestLogOverviewDoesNotCallGoneWhatItCouldNotRead(t *testing.T) {
+	const faultStart, baselineStart = 1790000000, 1789990000
+	loki := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		severe := strings.Contains(q.Get("query"), `detected_level=~"`+severeLevels+`"`)
+		switch {
+		case r.URL.Path == "/loki/api/v1/query":
+			result := `[]`
+			if severe {
+				result = `[{"metric":{},"value":[1790003600,"20"]}]`
+			}
+			fmt.Fprintf(w, `{"status":"success","data":{"resultType":"vector","result":%s}}`, result)
+		case q.Get("start") == strconv.FormatInt(faultStart*1e9, 10):
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			var values []string
+			for i := 0; severe && i < 20; i++ {
+				values = append(values, fmt.Sprintf(`["%d","deadlock found on order %d"]`, int64(baselineStart+i)*1e9, 1000+i))
+			}
+			fmt.Fprintf(w, `{"status":"success","data":{"resultType":"streams","result":[{"stream":{"service_name":"pay","detected_level":"error"},"values":[%s]}]}}`,
+				strings.Join(values, ","))
+		}
+	}))
+	defer loki.Close()
+	m := newModule(closedServerURL(), loki.URL, closedServerURL())
+	rec := call(m.logOverview, "/x?query="+url.QueryEscape(`{app="shop"}`)+rangeQuery+fmt.Sprintf("&baseline=%d-%d", baselineStart, baselineStart+3600))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	templates, _ := decode(t, rec)["templates"].([]any)
+	if len(templates) != 1 {
+		t.Fatalf("templates: %s", rec.Body.String())
+	}
+	got := templates[0].(map[string]any)
+	if got["change"] != "unread" || got["count"] != float64(0) || got["estimated"] != true || got["baseline_count"] != float64(20) {
+		t.Fatalf("template: %v", got)
+	}
+}

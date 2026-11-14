@@ -140,7 +140,7 @@ func TestOneLongLineIsPagedByBytes(t *testing.T) {
 	}
 	var rebuilt strings.Builder
 	for offset := 0; ; {
-		content, _ := page(full, "E1", offset, "", readResultBytes)
+		content, _ := page(full, "E1", offset, "", readResultBytes, 6000)
 		var body struct {
 			Mode       string   `json:"mode"`
 			Total      int      `json:"total"`
@@ -159,5 +159,46 @@ func TestOneLongLineIsPagedByBytes(t *testing.T) {
 	}
 	if rebuilt.String() != full {
 		t.Fatalf("the pages do not add up to the result: %d bytes of %d", rebuilt.Len(), len(full))
+	}
+}
+
+// An object with a short array beside a long field: the array used to be the only thing
+// read_result paged over, so the field's tail past the first screen could not be read at all.
+func TestFieldsBesideAnArrayStayReachable(t *testing.T) {
+	const budget = 12 << 10
+	full := `{"items":[1,2],"report":"` + strings.Repeat("诊断文本。", 1400) + `末尾的结论：需要扩容"}`
+	text, shown, total, mode := head(full, budget)
+	if mode != "bytes" || shown == 0 || shown >= total || !strings.HasPrefix(full, text) {
+		t.Fatalf("head: mode %s, %d of %d", mode, shown, total)
+	}
+	type pageBody struct {
+		Mode       string   `json:"mode"`
+		NextOffset *int     `json:"next_offset"`
+		Items      []string `json:"items"`
+	}
+	rebuilt := text
+	for offset := shown; ; {
+		content, _ := page(full, "E1", offset, "", readResultBytes, budget)
+		var body pageBody
+		if err := json.Unmarshal([]byte(content), &body); err != nil || body.Mode != mode || len(body.Items) == 0 {
+			t.Fatalf("page at %d: %v %s", offset, err, content)
+		}
+		rebuilt += strings.Join(body.Items, "")
+		if body.NextOffset == nil {
+			break
+		}
+		offset = *body.NextOffset
+	}
+	if rebuilt != full {
+		t.Fatalf("the first screen and the pages do not add up to the result: %d bytes of %d", len(rebuilt), len(full))
+	}
+	content, _ := page(full, "E1", 0, "需要扩容", readResultBytes, budget)
+	var found pageBody
+	if err := json.Unmarshal([]byte(content), &found); err != nil || len(found.Items) != 1 {
+		t.Fatalf("contains: %v %s", err, content)
+	}
+	// When the fields beside the array fit, the array is still what is paged.
+	if _, _, _, mode := head(`{"note":"ok","items":[`+strings.Repeat(`{"line":"`+strings.Repeat("x", 500)+`"},`, 40)+`{}]}`, budget); mode != "items" {
+		t.Fatalf("small fields beside a long array: mode %s", mode)
 	}
 }
