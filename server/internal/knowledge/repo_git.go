@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -25,7 +27,7 @@ import (
 	"picus/internal/httpapi"
 )
 
-// Git is spoken read-only: this file lists references and fetches one commit, nothing else.
+// Git is spoken read-only: this file lists references and fetches one or two commits, nothing else.
 // All of it goes through one HTTP client, which sends a request only to the host of the
 // repository being read, does not follow redirects and counts what it receives.
 
@@ -102,8 +104,9 @@ func sameOrigin(a, b string) bool {
 	return errA == nil && errB == nil && origin(ua) == origin(ub)
 }
 
-// repoTarget is what to read: a validated URL and branch, and the token if there is one.
-type repoTarget struct{ url, branch, token string }
+// repoTarget is what to read: a validated URL, branch and version (a tag, or ""), and the token if
+// there is one.
+type repoTarget struct{ url, branch, version, token string }
 
 func (t repoTarget) auth() transport.AuthMethod {
 	if t.token == "" {
@@ -143,6 +146,8 @@ func (t repoTarget) fail(ctx context.Context, e *egress, err error) error {
 		code = "knowledge.repo_not_found"
 	case errors.Is(err, transport.ErrEmptyRemoteRepository), errors.Is(err, errBranchNotFound):
 		code = "knowledge.repo_branch_not_found"
+	case errors.Is(err, errVersionNotFound):
+		code = "knowledge.repo_version_not_found"
 	}
 	// A recognised reason says it all; the raw text (often a server's HTML error page) only helps
 	// when the reason is unknown.
@@ -152,24 +157,69 @@ func (t repoTarget) fail(ctx context.Context, e *egress, err error) error {
 	return &repoError{code: code, detail: detail}
 }
 
-var errBranchNotFound = errors.New("the branch does not exist")
+var (
+	errBranchNotFound  = errors.New("the branch does not exist")
+	errVersionNotFound = errors.New("the version tag does not exist")
+)
 
-// probeRepo asks the server for its references and returns the commit the branch points at.
-// It is the connectivity check, and what a sync does first to see whether anything changed.
-func probeRepo(ctx context.Context, t repoTarget) (string, error) {
+// repoRefs is what a probe found: the commit the branch points at, the commit the version tag
+// points at (annotated tags peeled; "" without a version) and the tags, newest version first.
+type repoRefs struct {
+	branch, version string
+	tags            []string
+}
+
+// code is the commit the code is indexed at.
+func (r repoRefs) code() string {
+	if r.version != "" {
+		return r.version
+	}
+	return r.branch
+}
+
+// probeRepo asks the server for its references. It is the connectivity check, and what a sync does
+// first to see whether anything changed.
+func probeRepo(ctx context.Context, t repoTarget) (repoRefs, error) {
 	ctx, e := t.egress(ctx)
 	remote := git.NewRemote(memory.NewStorage(), &gitconfig.RemoteConfig{Name: "origin", URLs: []string{t.url}})
-	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: t.auth()})
+	refs, err := remote.ListContext(ctx, &git.ListOptions{Auth: t.auth(), PeelingOption: git.AppendPeeled})
 	if err != nil {
-		return "", t.fail(ctx, e, err)
+		return repoRefs{}, t.fail(ctx, e, err)
 	}
-	want := plumbing.NewBranchReferenceName(t.branch)
+	var out repoRefs
+	tags := map[string]string{}
+	peeled := map[string]string{}
 	for _, ref := range refs {
-		if ref.Name() == want {
-			return ref.Hash().String(), nil
+		name := ref.Name()
+		switch {
+		case name == plumbing.NewBranchReferenceName(t.branch):
+			out.branch = ref.Hash().String()
+		case name.IsTag():
+			tag := name.Short()
+			if base, ok := strings.CutSuffix(tag, "^{}"); ok {
+				peeled[base] = ref.Hash().String()
+			} else {
+				tags[tag] = ref.Hash().String()
+			}
 		}
 	}
-	return "", t.fail(ctx, e, errBranchNotFound)
+	if out.branch == "" {
+		return repoRefs{}, t.fail(ctx, e, errBranchNotFound)
+	}
+	if t.version != "" {
+		if _, ok := tags[t.version]; !ok {
+			return repoRefs{}, t.fail(ctx, e, errVersionNotFound)
+		}
+		out.version = tags[t.version]
+		if commit, ok := peeled[t.version]; ok {
+			out.version = commit
+		}
+	}
+	out.tags = sortTags(slices.Collect(maps.Keys(tags)))
+	if len(out.tags) > repoTagsMax {
+		out.tags = out.tags[:repoTagsMax]
+	}
+	return out, nil
 }
 
 // repoSnapshot is the tree of one commit, read from a fetched pack without a checkout.
@@ -179,32 +229,64 @@ type repoSnapshot struct {
 	tree   *object.Tree
 }
 
-// fetchRepo fetches the branch's newest commit alone (depth 1) into dir.
-func fetchRepo(ctx context.Context, t repoTarget, dir string) (*repoSnapshot, error) {
+// fetchRepo fetches the commit the code is indexed at alone (depth 1) into dir: the version tag when
+// one is set, else the branch. With a version and notes, the branch's newest commit comes in the
+// same pack for its release notes; files the two share arrive once. notes is nil otherwise.
+func fetchRepo(ctx context.Context, t repoTarget, withNotes bool, dir string) (code, notes *repoSnapshot, err error) {
 	ctx, e := t.egress(ctx)
 	repo, err := git.Init(filesystem.NewStorage(osfs.New(dir), cache.NewObjectLRUDefault()), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if _, err := repo.CreateRemote(&gitconfig.RemoteConfig{Name: "origin", URLs: []string{t.url}}); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	ref := plumbing.NewBranchReferenceName(t.branch)
-	err = repo.FetchContext(ctx, &git.FetchOptions{
-		RemoteName: "origin", RefSpecs: []gitconfig.RefSpec{gitconfig.RefSpec("+" + ref.String() + ":" + ref.String())},
-		Depth: 1, Tags: git.NoTags, Auth: t.auth(),
-	})
+	branch := plumbing.NewBranchReferenceName(t.branch)
+	codeRef := branch
+	var specs []gitconfig.RefSpec
+	if t.version != "" {
+		codeRef = plumbing.NewTagReferenceName(t.version)
+		specs = append(specs, gitconfig.RefSpec("+"+codeRef.String()+":"+codeRef.String()))
+	}
+	if t.version == "" || withNotes {
+		specs = append(specs, gitconfig.RefSpec("+"+branch.String()+":"+branch.String()))
+	}
+	err = repo.FetchContext(ctx, &git.FetchOptions{RemoteName: "origin", RefSpecs: specs, Depth: 1, Tags: git.NoTags, Auth: t.auth()})
 	if err != nil {
 		if errors.Is(err, git.NoMatchingRefSpecError{}) {
 			err = errBranchNotFound
+			if t.version != "" {
+				err = errVersionNotFound
+			}
 		}
-		return nil, t.fail(ctx, e, err)
+		return nil, nil, t.fail(ctx, e, err)
 	}
-	head, err := repo.Reference(ref, true)
+	if code, err = snapshot(repo, codeRef); err != nil {
+		return nil, nil, err
+	}
+	if t.version != "" && withNotes {
+		if notes, err = snapshot(repo, branch); err != nil {
+			return nil, nil, err
+		}
+	}
+	return code, notes, nil
+}
+
+// snapshot reads the tree of the commit a fetched reference points at, peeling an annotated tag.
+func snapshot(repo *git.Repository, name plumbing.ReferenceName) (*repoSnapshot, error) {
+	ref, err := repo.Reference(name, true)
 	if err != nil {
 		return nil, err
 	}
-	commit, err := repo.CommitObject(head.Hash())
+	hash := ref.Hash()
+	if tag, err := repo.TagObject(hash); err == nil {
+		commit, err := tag.Commit()
+		if err != nil {
+			return nil, err
+		}
+		hash = commit.Hash
+	}
+	commit, err := repo.CommitObject(hash)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +294,7 @@ func fetchRepo(ctx context.Context, t repoTarget, dir string) (*repoSnapshot, er
 	if err != nil {
 		return nil, err
 	}
-	return &repoSnapshot{commit: head.Hash().String(), repo: repo, tree: tree}, nil
+	return &repoSnapshot{commit: hash.String(), repo: repo, tree: tree}, nil
 }
 
 // walk calls fn for every regular file of the tree with its path and blob hash, in tree order.

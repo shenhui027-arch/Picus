@@ -78,7 +78,7 @@ func (m *Module) repoLoop(ctx context.Context) {
 func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	syncCtx, cancel := context.WithTimeout(ctx, repoSyncTimeout)
 	defer cancel()
-	commit, stats, err := m.runSync(syncCtx, row)
+	result, err := m.runSync(syncCtx, row)
 	m.wakeIndexer()
 	if ctx.Err() != nil {
 		return
@@ -93,111 +93,152 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	}
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer finishCancel()
-	if err := m.store.finishSync(finishCtx, row.ID, commit, stats, err); err != nil {
+	if err := m.store.finishSync(finishCtx, row.ID, result, err); err != nil {
 		m.log.Error("finish repository sync", "id", row.ID, "error", err)
 	}
 }
 
-func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats RepoStats, err error) {
+// repoSyncResult is what a finished sync indexed: the code at commit (the tip of version, or of the
+// branch when version is ""), the release notes at notesCommit (with a version set and notes paths).
+type repoSyncResult struct {
+	commit, notesCommit, version string
+	stats                        RepoStats
+}
+
+func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResult, err error) {
+	result.version = row.Version
 	var token string
 	if len(row.tokenSealed) > 0 {
 		plaintext, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
 		if err != nil {
-			return "", stats, err
+			return result, err
 		}
 		token = string(plaintext)
 	}
-	target := repoTarget{url: row.URL, branch: row.Branch, token: token}
-	tip, err := probeRepo(ctx, target)
+	target := repoTarget{url: row.URL, branch: row.Branch, version: row.Version, token: token}
+	refs, err := probeRepo(ctx, target)
 	if err != nil {
-		return "", stats, err
+		return result, err
 	}
-	if tip == row.LastCommit && tip != "" && row.chunkerVersion == repoChunkerVersion {
-		return tip, row.Stats, nil
+	rules := newRepoRules(row.Repo)
+	withNotes := len(rules.notesPaths) > 0
+	notesTip := ""
+	if withNotes {
+		notesTip = refs.branch
+	}
+	if refs.code() == row.LastCommit && notesTip == row.NotesCommit && row.LastCommit != "" && row.chunkerVersion == repoChunkerVersion {
+		result.commit, result.notesCommit, result.stats = row.LastCommit, row.NotesCommit, row.Stats
+		return result, nil
 	}
 	dir, err := os.MkdirTemp("", "picus-repo-*")
 	if err != nil {
-		return "", stats, err
+		return result, err
 	}
 	defer os.RemoveAll(dir)
-	snap, err := fetchRepo(ctx, target, dir)
+	code, notes, err := fetchRepo(ctx, target, withNotes, dir)
 	if err != nil {
-		return "", stats, err
+		return result, err
 	}
 	existing, err := m.store.repoFiles(ctx, row.ID)
 	if err != nil {
-		return "", stats, err
+		return result, err
 	}
-	rules := newRepoRules(row.Repo)
+	stats := &result.stats
 	kept := map[string]bool{}
+	var notesKept []string
 	limitHit := errors.New("repository index limit reached")
-	err = snap.walk(func(filePath, blob string) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !utf8.ValidString(filePath) || hasControl(filePath) || !rules.match(filePath) {
-			return nil
-		}
+	index := func(snap *repoSnapshot, filePath, blob string) (bool, error) {
 		if stats.Files >= repoFilesMax {
 			stats.LimitsHit = append(stats.LimitsHit, "files")
-			return limitHit
+			return false, limitHit
 		}
 		// A file is kept only when its content and the way it was cut are both current, so a sync
-		// cut short after an upgrade keeps the files it already cut again.
+		// cut short after an upgrade keeps the files it already cut again, and a switch of version
+		// cuts only the files that differ.
 		if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
 			if stats.Chunks+old.chunks > repoChunksMax {
 				stats.LimitsHit = append(stats.LimitsHit, "chunks")
-				return limitHit
+				return false, limitHit
 			}
 			kept[filePath] = true
 			stats.Files++
 			stats.Chunks += old.chunks
 			stats.countChunker(filePath, old.chunkedBy)
-			return nil
+			return true, nil
 		}
 		data, _, err := snap.read(blob, repoFileMax)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if data == nil {
 			stats.SkippedLarge++
-			return nil
+			return false, nil
 		}
 		text, ok := repoText(data)
 		if !ok {
 			stats.SkippedBinary++
-			return nil
+			return false, nil
 		}
 		split, err := m.splitRepoFile(ctx, filePath, text)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if split.longLine {
 			stats.SkippedLongLines++
-			return nil
+			return false, nil
 		}
 		if len(split.chunks) == 0 {
-			return nil
+			return false, nil
 		}
 		if stats.Chunks+len(split.chunks) > repoChunksMax {
 			stats.LimitsHit = append(stats.LimitsHit, "chunks")
-			return limitHit
+			return false, limitHit
 		}
 		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, split); err != nil {
 			if errors.Is(err, errRepoPathTaken) {
 				stats.SkippedConflict++
-				return nil
+				return false, nil
 			}
-			return err
+			return false, err
 		}
 		kept[filePath] = true
 		stats.Files++
 		stats.Chunks += len(split.chunks)
 		stats.countChunker(filePath, split.chunkedBy)
-		return nil
-	})
+		return true, nil
+	}
+	valid := func(filePath string) bool { return utf8.ValidString(filePath) && !hasControl(filePath) }
+	// Release notes come first: they are few, and describe the releases after the one in use.
+	if notes != nil {
+		err = notes.walk(func(filePath, blob string) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !valid(filePath) || !rules.notes(filePath) {
+				return nil
+			}
+			indexed, err := index(notes, filePath, blob)
+			if indexed {
+				stats.NotesFiles++
+				notesKept = append(notesKept, filePath)
+			}
+			return err
+		})
+	}
+	if err == nil {
+		err = code.walk(func(filePath, blob string) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !valid(filePath) || rules.notes(filePath) || !rules.match(filePath) {
+				return nil
+			}
+			_, err := index(code, filePath, blob)
+			return err
+		})
+	}
 	if err != nil && !errors.Is(err, limitHit) {
-		return "", stats, err
+		return result, err
 	}
 	var removed []int64
 	for filePath, file := range existing {
@@ -205,8 +246,12 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			removed = append(removed, file.id)
 		}
 	}
-	if err := m.store.finishFiles(ctx, row.ID, removed, snap.commit); err != nil {
-		return "", stats, err
+	result.commit = code.commit
+	if notes != nil {
+		result.notesCommit = notes.commit
 	}
-	return snap.commit, stats, nil
+	if err := m.store.finishFiles(ctx, row.ID, removed, result.commit, notesKept, result.notesCommit); err != nil {
+		return result, err
+	}
+	return result, nil
 }

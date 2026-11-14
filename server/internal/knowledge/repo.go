@@ -57,12 +57,29 @@ var defaultRepoExcludes = []string{
 	".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*",
 }
 
+// defaultRepoNotesPaths are the release notes read from the branch when a version is set, in the
+// syntax of the exclude rules. They describe releases after the one in use, which its tag cannot.
+var defaultRepoNotesPaths = []string{"CHANGELOG*", "CHANGES*", "RELEASE*NOTES*", "release_notes", "release-notes", "releases"}
+
+// repoTagsMax caps the tags a check lists for choosing the version in use.
+const repoTagsMax = 1000
+
 // Repo is a repository source as the API shows it. The token never leaves the server.
 type Repo struct {
-	ID              int64    `json:"id"`
-	Name            string   `json:"name"`
-	URL             string   `json:"url"`
-	Branch          string   `json:"branch"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	// Version is the tag of the release in use: the code is indexed at it instead of the branch,
+	// and only files matching NotesPaths (release notes) are read from the branch. "" follows the
+	// branch.
+	Version    string   `json:"version"`
+	NotesPaths []string `json:"notes_paths"`
+	// IndexedVersion is the Version the last finished sync indexed (LastCommit is its commit), and
+	// NotesCommit the branch commit its release notes came from: while a changed version waits for
+	// its sync, they still describe the index as it is.
+	IndexedVersion  string   `json:"indexed_version"`
+	NotesCommit     string   `json:"notes_commit"`
 	HasToken        bool     `json:"has_token"`
 	IncludePaths    []string `json:"include_paths"`
 	ExcludePaths    []string `json:"exclude_paths"`
@@ -100,6 +117,8 @@ type RepoStats struct {
 	LineFiles         int      `json:"line_files"`
 	SyntaxFailed      int      `json:"syntax_failed"`
 	SyntaxFailedPaths []string `json:"syntax_failed_paths"`
+	// NotesFiles are the indexed files read from the branch as release notes, with a version set.
+	NotesFiles int `json:"notes_files"`
 	// LimitsHit names the limits that cut the index short: "files", "chunks".
 	LimitsHit []string `json:"limits_hit"`
 }
@@ -140,6 +159,8 @@ func (s RepoStats) json() []byte {
 // repoInput is a create or update request after validation.
 type repoInput struct {
 	name, url, branch    string
+	version              string
+	notesPaths           []string
 	token                string // empty keeps the stored one on update
 	clearToken           bool
 	includePaths         []string
@@ -150,8 +171,16 @@ type repoInput struct {
 	vectorEnabledOmitted bool
 }
 
+// changesIndex reports whether the update makes a different set of files or commits: the next sync
+// then compares every file again (unchanged blobs are kept, not cut again).
+func (in repoInput) changesIndex(old repoRow) bool {
+	return in.url != old.URL || in.branch != old.Branch || in.version != old.Version || !slices.Equal(in.notesPaths, old.NotesPaths) ||
+		!slices.Equal(in.includePaths, old.IncludePaths) || !slices.Equal(in.excludePaths, old.ExcludePaths) || !slices.Equal(in.extensions, old.Extensions)
+}
+
 func (in repoInput) onlyVectorChanged(old repoRow) bool {
 	return in.vectorEnabled != old.VectorEnabled && in.name == old.Name && in.url == old.URL && in.branch == old.Branch &&
+		in.version == old.Version && slices.Equal(in.notesPaths, old.NotesPaths) &&
 		in.token == "" && !in.clearToken && in.intervalMinutes == old.IntervalMinutes &&
 		slices.Equal(in.includePaths, old.IncludePaths) && slices.Equal(in.excludePaths, old.ExcludePaths) &&
 		slices.Equal(in.extensions, old.Extensions)

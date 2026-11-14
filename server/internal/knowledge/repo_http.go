@@ -29,6 +29,8 @@ type repoRequest struct {
 	Name            string   `json:"name"`
 	URL             string   `json:"url"`
 	Branch          string   `json:"branch"`
+	Version         string   `json:"version"`
+	NotesPaths      []string `json:"notes_paths"`
 	Token           string   `json:"token"`
 	ClearToken      bool     `json:"clear_token"`
 	IncludePaths    []string `json:"include_paths"`
@@ -40,7 +42,7 @@ type repoRequest struct {
 
 func (req repoRequest) input() (repoInput, error) {
 	in := repoInput{
-		name: strings.TrimSpace(req.Name), url: req.URL, branch: req.Branch,
+		name: strings.TrimSpace(req.Name), url: req.URL, branch: req.Branch, version: strings.TrimSpace(req.Version),
 		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60,
 		vectorEnabledOmitted: req.VectorEnabled == nil,
 	}
@@ -50,7 +52,7 @@ func (req repoRequest) input() (repoInput, error) {
 	if n := utf8.RuneCountInString(in.name); n == 0 || n > 100 || hasControl(in.name) {
 		return repoInput{}, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符")
 	}
-	if err := validateRepoTarget(in.url, in.branch); err != nil {
+	if err := validateRepoTarget(in.url, in.branch, in.version); err != nil {
 		return repoInput{}, err
 	}
 	if len(in.token) > 1000 || hasControl(in.token) {
@@ -62,7 +64,13 @@ func (req repoRequest) input() (repoInput, error) {
 	if req.Extensions == nil {
 		req.Extensions = defaultRepoExtensions
 	}
+	if req.NotesPaths == nil {
+		req.NotesPaths = defaultRepoNotesPaths
+	}
 	var err error
+	if in.notesPaths, err = normalizeRepoRules(req.NotesPaths, false); err != nil {
+		return repoInput{}, err
+	}
 	if in.includePaths, err = normalizeRepoRules(req.IncludePaths, false); err != nil {
 		return repoInput{}, err
 	}
@@ -84,15 +92,26 @@ func (req repoRequest) input() (repoInput, error) {
 	return in, nil
 }
 
-func validateRepoTarget(rawURL, branch string) error {
+// validateRepoTarget checks an address, a branch and a version ("" for none).
+func validateRepoTarget(rawURL, branch, version string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || len(rawURL) > 500 || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || strings.ContainsAny(rawURL, "?#") {
 		return userErrorCode("knowledge.repo_url_invalid", "只支持不超过 500 字符的 http(s) 地址，不能带查询串或片段；令牌请填在令牌栏而不是地址里")
 	}
-	if branch == "" || utf8.RuneCountInString(branch) > 200 || hasControl(branch) || strings.IndexFunc(branch, unicode.IsSpace) >= 0 || strings.ContainsAny(branch, `\:?*[^~`) || strings.Contains(branch, "..") || strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") {
+	if !validRefName(branch) {
 		return userErrorCode("knowledge.repo_branch_invalid", "分支名须为不超过 200 个字的有效名称，不能含空白、控制字符、\\ : ? * [ ^ ~ 或 ..，不能以 - 或 / 开头或以 / 结尾")
 	}
+	if version != "" && !validRefName(version) {
+		return userErrorCode("knowledge.repo_version_invalid", "版本须为不超过 200 个字的有效标签名，不能含空白、控制字符、\\ : ? * [ ^ ~ 或 ..，不能以 - 或 / 开头或以 / 结尾")
+	}
 	return nil
+}
+
+// validRefName is a branch or tag name Git accepts, a little stricter.
+func validRefName(name string) bool {
+	return name != "" && utf8.RuneCountInString(name) <= 200 && !hasControl(name) && strings.IndexFunc(name, unicode.IsSpace) < 0 &&
+		!strings.ContainsAny(name, `\:?*[^~`) && !strings.Contains(name, "..") &&
+		!strings.HasPrefix(name, "-") && !strings.HasPrefix(name, "/") && !strings.HasSuffix(name, "/")
 }
 
 func normalizeRepoRules(values []string, extensions bool) ([]string, error) {
@@ -169,7 +188,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{
 		"items": items, "total": len(items),
-		"defaults": map[string]any{"extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes, "interval_minutes": 60},
+		"defaults": map[string]any{"extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes, "notes_paths": defaultRepoNotesPaths, "interval_minutes": 60},
 		"limits": map[string]any{
 			"file_bytes": repoFileMax, "files": repoFilesMax, "chunks": repoChunksMax,
 			"transfer_bytes": repoTransferMax, "timeout_seconds": int(repoSyncTimeout / time.Second),
@@ -179,15 +198,17 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 
 func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	var req struct {
-		ID     int64  `json:"id"`
-		URL    string `json:"url"`
-		Branch string `json:"branch"`
-		Token  string `json:"token"`
+		ID      int64  `json:"id"`
+		URL     string `json:"url"`
+		Branch  string `json:"branch"`
+		Version string `json:"version"`
+		Token   string `json:"token"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
 	}
-	if err := validateRepoTarget(req.URL, req.Branch); err != nil {
+	req.Version = strings.TrimSpace(req.Version)
+	if err := validateRepoTarget(req.URL, req.Branch, req.Version); err != nil {
 		m.writeRepoError(w, r, err)
 		return
 	}
@@ -205,7 +226,7 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.writeRepoError(w, r, err)
 		return
 	}
-	commit, err := checkRepoTarget(r.Context(), repoTarget{url: req.URL, branch: req.Branch, token: token})
+	refs, err := checkRepoTarget(r.Context(), repoTarget{url: req.URL, branch: req.Branch, version: req.Version, token: token})
 	if err != nil {
 		failure := &repoError{code: "knowledge.repo_unreachable"}
 		var re *repoError
@@ -215,10 +236,12 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "code": failure.code, "detail": failure.detail})
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "commit": commit})
+	// commit is what the code would be indexed at; tags, newest version first, are the choices of
+	// version.
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "commit": refs.code(), "branch_commit": refs.branch, "tags": refs.tags})
 }
 
-func checkRepoTarget(ctx context.Context, target repoTarget) (string, error) {
+func checkRepoTarget(ctx context.Context, target repoTarget) (repoRefs, error) {
 	ctx, cancel := context.WithTimeout(ctx, repoCheckTimeout)
 	defer cancel()
 	return probeRepo(ctx, target)
@@ -277,7 +300,7 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 		return repoInput{}, nil, false
 	}
 	in.clearToken = clearStored
-	if _, err = checkRepoTarget(r.Context(), repoTarget{url: in.url, branch: in.branch, token: token}); err != nil {
+	if _, err = checkRepoTarget(r.Context(), repoTarget{url: in.url, branch: in.branch, version: in.version, token: token}); err != nil {
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
 	}
@@ -402,6 +425,8 @@ func repoCheckMessage(code string) string {
 		return "仓库不存在或没有访问权限"
 	case "knowledge.repo_branch_not_found":
 		return "分支不存在"
+	case "knowledge.repo_version_not_found":
+		return "版本标签不存在"
 	case "knowledge.repo_redirected":
 		return "服务器要求跳转到别的地址，已拒绝，请填写最终地址"
 	case "knowledge.repo_timeout":
