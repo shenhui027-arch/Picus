@@ -6,7 +6,7 @@ package knowledge
 //
 //	CHUNKEVAL_DOCS      the repository: the development corpus (the documents of TestRetrievalEval)
 //	                    and the repository's own code
-//	CHUNKEVAL_HOLDOUT   optional: the held-out set ($HOLDOUT, with set/corpus and raw/doris-pdf);
+//	CHUNKEVAL_HOLDOUT   optional: the held-out set ($HOLDOUT, with set/corpus and set/pdf);
 //	                    reported as totals only, never as examples
 //	CHUNKEVAL_TOKENIZE  optional: a llama.cpp server with the bge tokenizer, for real token counts
 //	CHUNKEVAL_OUT       where the JSON goes
@@ -263,7 +263,7 @@ func TestChunkIntegrity(t *testing.T) {
 			measure("留出集-"+strings.SplitN(filepath.ToSlash(rel), "/", 2)[0], filepath.ToSlash(rel), "markdown", b, true)
 			return nil
 		})
-		pdfs, _ := filepath.Glob(filepath.Join(holdout, "raw", "doris-pdf", "*.pdf"))
+		pdfs, _ := filepath.Glob(filepath.Join(holdout, "set", "pdf", "*.pdf")) // split by build.sh to what an import takes
 		for _, p := range pdfs {
 			b, _ := os.ReadFile(p)
 			measure("留出集-PDF", filepath.Base(p), "pdf", b, true)
