@@ -60,6 +60,33 @@ type queryFilter struct {
 	value string
 	re    *regexp.Regexp
 	line  bool
+	// anyOf, when set, makes this a label filter expression: it holds when every filter of one of
+	// its groups does (`a or (b and c)`).
+	anyOf [][]queryFilter
+}
+
+func (f queryFilter) holds(line Line, labels map[string]string) bool {
+	if f.anyOf != nil {
+		for _, group := range f.anyOf {
+			if allHold(group, line, labels) {
+				return true
+			}
+		}
+		return false
+	}
+	if f.line {
+		return f.matches(line.Text)
+	}
+	return f.matches(labels[f.label])
+}
+
+func allHold(filters []queryFilter, line Line, labels map[string]string) bool {
+	for _, f := range filters {
+		if !f.holds(line, labels) {
+			return false
+		}
+	}
+	return true
 }
 
 func (f queryFilter) matches(value string) bool {
@@ -90,16 +117,7 @@ type parsedQuery struct {
 }
 
 func (q parsedQuery) matches(line Line, labels map[string]string) bool {
-	for _, f := range q.filters {
-		value := labels[f.label]
-		if f.line {
-			value = line.Text
-		}
-		if !f.matches(value) {
-			return false
-		}
-	}
-	return true
+	return allHold(q.filters, line, labels)
 }
 
 type queryParser struct {
@@ -250,17 +268,50 @@ func (p *queryParser) logQuery() ([]queryFilter, error) {
 			if err = p.need("|", "stage"); err != nil {
 				return nil, err
 			}
-			var label string
-			label, err = p.identifier()
-			if err == nil {
-				f, err = p.filter(label, false)
-			}
+			f, err = p.labelExpression()
 		}
 		if err != nil {
 			return nil, err
 		}
 		filters = append(filters, f)
 	}
+}
+
+// labelExpression reads label filters joined by `and` and `or`, with parentheses; `and` binds tighter.
+func (p *queryParser) labelExpression() (queryFilter, error) {
+	var groups [][]queryFilter
+	for {
+		var group []queryFilter
+		for {
+			var f queryFilter
+			var err error
+			if p.take("(") {
+				if f, err = p.labelExpression(); err == nil {
+					err = p.need(")", "label filter")
+				}
+			} else {
+				var label string
+				if label, err = p.identifier(); err == nil {
+					f, err = p.filter(label, false)
+				}
+			}
+			if err != nil {
+				return f, err
+			}
+			group = append(group, f)
+			if !p.take("and") {
+				break
+			}
+		}
+		groups = append(groups, group)
+		if !p.take("or") {
+			break
+		}
+	}
+	if len(groups) == 1 && len(groups[0]) == 1 {
+		return groups[0][0], nil
+	}
+	return queryFilter{anyOf: groups}, nil
 }
 
 func parseQuery(text string) (parsedQuery, error) {
