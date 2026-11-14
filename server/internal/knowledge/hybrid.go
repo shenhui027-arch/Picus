@@ -293,12 +293,13 @@ func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
 }
 
 // Reranking scores the first rerankCandidates fused documents, as Open WebUI reranks its top 10.
-// Cross-encoders such as bge-reranker-v2-m3 take 512 tokens for the query and the passage together,
-// and a service like llama.cpp refuses a longer pair outright, so each passage is cut to fit.
-// On a CPU each candidate costs about half a second (measured), which is why there are few.
+// The passage is the whole chunk, as Open WebUI and Dify send it; chunks stop at maxChunkRunes
+// (about 1200 tokens). Hosted services cut a longer passage themselves (Cohere at 4096 tokens,
+// Jina at the model's limit), but llama.cpp refuses one longer than its batch, so the passage is
+// still capped as a guard. bge-reranker-v2-m3 takes 8192 tokens.
 const (
 	rerankCandidates    = 10
-	rerankPassageTokens = 300
+	rerankPassageTokens = 2048
 )
 
 func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
