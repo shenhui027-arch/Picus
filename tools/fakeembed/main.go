@@ -39,14 +39,20 @@ func envOr(key, def string) string {
 }
 
 // server answers /v1/embeddings and /v1/models. POST /control {"fail": status, "retry_after": "s"}
-// makes every later embeddings request fail that way (status 0 turns it off); GET /stats tells how
-// many requests and inputs arrived, which shows that unchanged content is not sent again.
+// makes every later embeddings request fail that way (status 0 turns it off); "slow_match" and
+// "slow_ms" hold back a request with an input containing that text (a service too slow for one
+// passage); "keep_tokens" counts each input as at most that many tokens (a service that keeps only
+// the start, as Ollama does past its context). GET /stats tells how many requests and inputs
+// arrived, which shows that unchanged content is not sent again.
 type server struct {
 	dims int
 
 	mu         sync.Mutex
 	fail       int
 	retryAfter string
+	slowMatch  string
+	slowMS     int
+	keepTokens int
 	requests   int
 	inputs     int
 }
@@ -62,6 +68,9 @@ func (s *server) handler() http.Handler {
 		var body struct {
 			Fail       int    `json:"fail"`
 			RetryAfter string `json:"retry_after"`
+			SlowMatch  string `json:"slow_match"`
+			SlowMS     int    `json:"slow_ms"`
+			KeepTokens int    `json:"keep_tokens"`
 		}
 		if json.NewDecoder(r.Body).Decode(&body) != nil {
 			http.Error(w, "bad control body", http.StatusBadRequest)
@@ -69,6 +78,7 @@ func (s *server) handler() http.Handler {
 		}
 		s.mu.Lock()
 		s.fail, s.retryAfter = body.Fail, body.RetryAfter
+		s.slowMatch, s.slowMS, s.keepTokens = body.SlowMatch, body.SlowMS, body.KeepTokens
 		s.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -101,7 +111,7 @@ func (s *server) embeddings(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.requests++
 	s.inputs += len(texts)
-	fail, retryAfter := s.fail, s.retryAfter
+	fail, retryAfter, slowMatch, slowMS, keep := s.fail, s.retryAfter, s.slowMatch, s.slowMS, s.keepTokens
 	s.mu.Unlock()
 	if fail != 0 {
 		if retryAfter != "" {
@@ -112,6 +122,16 @@ func (s *server) embeddings(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(`{"error":{"message":"fakeembed: failure injected by /control"}}`))
 		return
 	}
+	for _, t := range texts {
+		if slowMatch != "" && strings.Contains(t, slowMatch) {
+			select {
+			case <-time.After(time.Duration(slowMS) * time.Millisecond):
+			case <-r.Context().Done():
+				return
+			}
+			break
+		}
+	}
 	seed := uint32(1)
 	if strings.HasSuffix(body.Model, "-b") {
 		seed = 2 // "another model": unrelated vectors for the same text
@@ -120,7 +140,11 @@ func (s *server) embeddings(w http.ResponseWriter, r *http.Request) {
 	tokens := 0
 	for i, t := range texts {
 		data[i] = map[string]any{"object": "embedding", "index": i, "embedding": vector(t, s.dims, seed)}
-		tokens += len([]rune(t))
+		n := len([]rune(t))
+		if keep > 0 {
+			n = min(n, keep)
+		}
+		tokens += n
 	}
 	writeJSON(w, map[string]any{"object": "list", "model": body.Model, "data": data,
 		"usage": map[string]int{"prompt_tokens": tokens, "total_tokens": tokens}})

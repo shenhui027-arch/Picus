@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -391,5 +392,23 @@ func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
 	_ = env.pool.QueryRow(ctx, `SELECT chunker_version FROM knowledge_repos`).Scan(&version)
 	if firstChunk("a.go") != a || firstChunk("b.go") == b || version != repoChunkerVersion {
 		t.Fatalf("a.go cut again: %v, b.go cut again: %v, source version %d", firstChunk("a.go") != a, firstChunk("b.go") != b, version)
+	}
+}
+
+// A server refusing the token (403) or not knowing the repository (404) is told apart from one that
+// cannot be reached, as a 401 is (TestStoredTokenStaysWithItsServer covers that one).
+func TestRepositoryRefusalsAreClassified(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusForbidden:           "knowledge.repo_auth_failed",
+		http.StatusNotFound:            "knowledge.repo_not_found",
+		http.StatusInternalServerError: "knowledge.repo_unreachable",
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		_, err := probeRepo(t.Context(), repoTarget{url: srv.URL + "/orders.git", branch: "main", token: "secret-token"})
+		srv.Close()
+		var failure *repoError
+		if !errors.As(err, &failure) || failure.code != want || strings.Contains(failure.detail, "secret-token") {
+			t.Errorf("%d: %v, want %s", status, err, want)
+		}
 	}
 }

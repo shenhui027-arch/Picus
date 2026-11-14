@@ -331,8 +331,8 @@ func (s *Service) setEmbedding(ctx context.Context, actor string, in embeddingRe
 		_, err = tx.Exec(ctx, `DELETE FROM llm_defaults WHERE purpose = 'embedding'`)
 	} else {
 		_, err = tx.Exec(ctx, `UPDATE llm_models SET dimensions = $2, max_input_tokens = $3,
-			query_prefix = $4, document_prefix = $5, updated_at = now() WHERE id = $1`,
-			*in.ModelID, in.Dimensions, in.MaxInputTokens, in.QueryPrefix, in.DocumentPrefix)
+			query_prefix = $4, document_prefix = $5, input_limit_source = $6, updated_at = now() WHERE id = $1`,
+			*in.ModelID, in.Dimensions, in.MaxInputTokens, in.QueryPrefix, in.DocumentPrefix, in.inputLimitSource)
 		if err == nil {
 			_, err = tx.Exec(ctx, `INSERT INTO llm_defaults (purpose, model_id, confirmed_host, batch_model_id, batch_confirmed_host)
 				VALUES ('embedding', $1, $2, $3, $4)

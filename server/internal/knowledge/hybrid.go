@@ -472,7 +472,8 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		}
 	}
 	for _, h := range vectors {
-		if _, exists := chunks[h.documentID]; !exists {
+		// For a title-only keyword hit the nearest passage by meaning is a better stand-in than the first.
+		if c, exists := chunks[h.documentID]; !exists || c.standIn {
 			chunks[h.documentID] = h.chunk
 		}
 	}

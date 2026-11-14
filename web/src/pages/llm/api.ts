@@ -195,6 +195,8 @@ export interface EmbeddingConfig {
   enabled: boolean;
   dimensions: number;
   max_input_tokens: number;
+  /** Where the input limit comes from; empty when none is known yet. */
+  input_limit_source: InputLimitSource | '';
   query_prefix: string;
   document_prefix: string;
   /** A same-named model at another provider, used only for background batch work. */
@@ -221,8 +223,8 @@ export interface EmbeddingInput {
 /** The rerank model: same idea, and what it is sent is the query and the candidate passages. */
 export type RerankConfig = Pick<EmbeddingConfig, 'model_id' | 'model' | 'model_name' | 'provider_id' | 'provider' | 'host' | 'confirmed_host' | 'needs_confirm' | 'enabled'>;
 
-export function useEmbedding() {
-  return useQuery({ queryKey: [...llmKey, 'embedding'], queryFn: () => api<EmbeddingConfig>('/llm/embedding'), retry: false });
+export function useEmbedding(enabled = true) {
+  return useQuery({ queryKey: [...llmKey, 'embedding'], queryFn: () => api<EmbeddingConfig>('/llm/embedding'), retry: false, enabled });
 }
 
 export function useRerank() {
@@ -233,7 +235,7 @@ export function useRerank() {
 export function useSaveEmbedding() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number; input_limit_source?: InputLimitSource }>('/llm/embedding', { method: 'PUT', body: input }),
+    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number }>('/llm/embedding', { method: 'PUT', body: input }),
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
   });
 }
@@ -252,9 +254,10 @@ export function retrievalError(t: TFunction<'llm'>, error: Error): string {
     const reason = t(`probe.${error.details.reason}`, { status: error.details.status, defaultValue: error.details.reason });
     return t('probe.failed', { reason });
   }
-  // The same code has two sentences: a model too small for any passage, or a service whose context length can be raised.
+  // The same code has three sentences: every probe was refused (no measured limit), a model too small for any passage, or a service whose context length can be raised.
   if (error instanceof ApiError && error.code === 'llm.embedding_input_too_small') {
-    return t('errors.embedding_input_too_small', { ...error.details, context: error.details?.kind === 'model' ? 'model' : undefined });
+    const measured = Number(error.details?.measured) > 0;
+    return t('errors.embedding_input_too_small', { ...error.details, context: !measured ? 'rejected' : error.details?.kind === 'model' ? 'model' : undefined });
   }
   return error.message;
 }

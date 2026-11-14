@@ -148,24 +148,30 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 		t.Fatalf("model keeping 512 tokens: %d %s", status, raw)
 	}
 	// A service that refuses long inputs (rather than cutting them) is probed with shorter ones; it
-	// is usable when a chunk fits, and refused when none of the probes does.
+	// is usable when a chunk fits, and refused when none of the probes does. What was accepted is a
+	// lower bound of its limit, not a measurement, and is kept as such.
 	a.setLimit(0)
-	a.setReject(5000) // the probes are 13588, 9164, 6952 and 4740 characters: the last one fits
+	a.setReject(5000) // the probes are 13588, 9164, 6952 and 4424 characters: the last one fits
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
 	mustStatus(t, http.StatusOK, status, raw)
-	if got := decode[map[string]any](t, raw); got["input_limit_source"] != "measured" || got["measured_input_tokens"].(float64) < 1800 {
+	if got := decode[map[string]any](t, raw); got["input_limit_source"] != "lower_bound" || got["measured_input_tokens"].(float64) < 1800 {
 		t.Fatalf("service refusing over 5000 tokens: %s", raw)
+	}
+	if status, raw = api(t, "admin", "GET", "/api/v1/llm/embedding", nil); !strings.Contains(string(raw), `"input_limit_source":"lower_bound"`) {
+		t.Fatalf("the limit's source was not kept: %d %s", status, raw)
 	}
 	a.setReject(1000)
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") {
-		t.Fatalf("service refusing over 1000 tokens: %d %s", status, raw)
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") ||
+		!strings.Contains(string(raw), `"rejected_above"`) || strings.Contains(string(raw), `"measured"`) {
+		t.Fatalf("service refusing every probe: %d %s", status, raw)
 	}
 	a.setReject(0)
 	a.setLimit(2047) // Ollama's bge-m3: 2045 tokens of text and 2 special tokens
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
 	mustStatus(t, http.StatusOK, status, raw)
-	if got := decode[map[string]any](t, raw); got["detected_dimensions"] != float64(8) || got["measured_input_tokens"] != float64(2045) || !a.sawKey("sk-first-host") {
+	if got := decode[map[string]any](t, raw); got["detected_dimensions"] != float64(8) || got["measured_input_tokens"] != float64(2045) ||
+		got["input_limit_source"] != "measured" || !a.sawKey("sk-first-host") {
 		t.Fatalf("set: %s", raw)
 	}
 	if _, err := testService.Embedding(t.Context()); err != nil {
@@ -231,4 +237,19 @@ func countAudit(t *testing.T, action string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// A confirmed host is compared as the browser shows it: an internationalized name in its ASCII
+// (punycode) form, default ports dropped. ASCII names stay as written, underscores included.
+func TestHostOfMatchesTheBrowser(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://嵌入.例子.中国:443/v1":      "https://xn--y5qy30a.xn--fsqu00a.xn--fiqs8s",
+		"http://Embed.Example:8080/v1": "http://embed.example:8080",
+		"http://[::1]:80/v1":           "http://[::1]",
+		"http://ollama_gpu:11434/v1":   "http://ollama_gpu:11434",
+	} {
+		if got := hostOf(in); got != want {
+			t.Errorf("hostOf(%q) = %q, want %q", in, got, want)
+		}
+	}
 }
