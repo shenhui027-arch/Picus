@@ -7,7 +7,7 @@
    "commit": "a685d14cf5128bb30e2bf935c3983decd772d885",
    "license": "Apache-2.0",
    "license_sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14",
-   "fetched": "2026-11-14T11:56:23.749Z",
+   "fetched": "2026-11-14T12:30:41.075Z",
    "files": [
     {
      "path": "LICENSE",
@@ -613,7 +613,7 @@
    "commit": "d88939bfbe7ffa368a62dcc1ff477b1c19fa9674",
    "license": "Apache-2.0",
    "license_sha256": "cb5e8e7e5f4a3988e1063c142c60dc2df75605f4c46515e776e3aca6df976e14",
-   "fetched": "2026-11-14T11:56:23.755Z",
+   "fetched": "2026-11-14T12:30:41.082Z",
    "files": [
     {
      "path": "LICENSE",
@@ -669,7 +669,7 @@
    "commit": "fedaf1da7472eba5acabe1df277694613f14432e",
    "license": "Apache-2.0",
    "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-   "fetched": "2026-11-14T11:56:23.899Z",
+   "fetched": "2026-11-14T12:30:41.214Z",
    "files": [
     {
      "path": "LICENSE",
@@ -2290,7 +2290,7 @@
    "commit": "27a588b0a4ae03966ecaa1355277b001e3eee84d",
    "license": "Apache-2.0",
    "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-   "fetched": "2026-11-14T11:56:23.917Z",
+   "fetched": "2026-11-14T12:30:41.221Z",
    "files": [
     {
      "path": "LICENSE",
@@ -2391,7 +2391,7 @@
    "commit": "201bce08e7bdef6636398150cb9268b786739fd1",
    "license": "Apache-2.0",
    "license_sha256": "c8fa34b0ac604b7adecb8c1907d60a57d8e4365c08fe6cf5b5e9b226d62ec15b",
-   "fetched": "2026-11-14T11:56:23.945Z",
+   "fetched": "2026-11-14T12:30:41.275Z",
    "files": [
     {
      "path": "LICENSE",
@@ -2907,7 +2907,7 @@
    "commit": "a3630231339a95694e946147eb1601a336951094",
    "license": "Apache-2.0",
    "license_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
-   "fetched": "2026-11-14T11:56:25.440Z",
+   "fetched": "2026-11-14T12:30:42.525Z",
    "files": [
     {
      "path": "LICENSE",
@@ -19563,7 +19563,7 @@
    "commit": "64d831f4f389ad652eb9b180fd4fd5f9c794b5b0",
    "license": "Apache-2.0",
    "license_sha256": "f314c26b97520df58cc9f29f30dc1f65f3e0235365b6dce0e3b6adc388958aeb",
-   "fetched": "2026-11-14T11:56:25.497Z",
+   "fetched": "2026-11-14T12:30:42.706Z",
    "files": [
     {
      "path": "LICENSE",
@@ -21489,7 +21489,7 @@
    "commit": "c27cf64964fb05a84a94e0502ba85603b3f24a20",
    "license": "Apache-2.0",
    "license_sha256": "f4a547d70186da2b44aa9ffee4055873f7cf503659fb0cf3d2044ff3a955e2d7",
-   "fetched": "2026-11-14T11:56:25.548Z",
+   "fetched": "2026-11-14T12:30:42.827Z",
    "files": [
     {
      "path": "LICENSE",
@@ -23055,7 +23055,7 @@
    "commit": "4a11f3afefc13df19bc41c643d8d3f8ae3174093",
    "license": "Apache-2.0",
    "license_sha256": "eab657549ca38deef2c26116700a74ee700d29cf22640439d1154f79a046375e",
-   "fetched": "2026-11-14T11:56:25.549Z",
+   "fetched": "2026-11-14T12:30:42.829Z",
    "files": [
     {
      "path": "LICENSE",
@@ -23071,6 +23071,19 @@
      "path": "docs/document/content/faq/_index.en.md",
      "sha256": "bb563066015eaa234a6f5b34159f1d6f8c8fc56bbc0486da6edb10d9fd47beae",
      "bytes": 22237
+    }
+   ]
+  },
+  {
+   "id": "doris-pdf",
+   "url": "https://apache-doris-releases.oss-accelerate.aliyuncs.com/archived-docs/apache-doris-2.1-zh-CN.pdf",
+   "license": "Apache-2.0",
+   "fetched": "2026-11-14T12:30:42.829Z",
+   "files": [
+    {
+     "path": "apache-doris-2.1-zh-CN.pdf",
+     "sha256": "701cefc3876af7462f63514f024abca0a935cc927e612d8284fa169d52aca511",
+     "bytes": 103799446
     }
    ]
   }

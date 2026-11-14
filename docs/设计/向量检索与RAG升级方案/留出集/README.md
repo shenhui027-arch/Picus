@@ -9,7 +9,7 @@
 | S1 英文·告警 → Runbook | kube-prometheus 告警规则的 summary + description（去掉告警名，模板变量换成固定示例值）；OpenShift cluster-monitoring-operator 的规则（每个 runbook 至多一条） | 告警作者写的 `runbook_url` 指向的页；同名告警两边都有页面时都算对；链接指向不存在的页的告警丢弃 | prometheus-operator runbooks、OpenShift runbooks（Apache-2.0） |
 | S2 中英·Apache FAQ | FAQ 的问题标题（APISIX、DolphinScheduler、ShardingSphere、Doris 的中文，APISIX、Doris 的英文） | 这个问题下面的答案段 | 答案段单独成文、**问题标题不进语料**；三个项目其余的中文文档作干扰（Apache-2.0） |
 | S4 中文·夜莺告警处置 | 规则名加 note（夜莺作者写的） | 同一条规则的 `annotations.action`；与 kube-prometheus 同名的告警，S1 的 runbook 也算对（跨语言子集 `s4-cross`） | 每条规则的 action 单独成文，不含名称和 note；三种采集方式的同一条规则去重（Apache-2.0） |
-| PDF（只算切片完整性） | — | — | Doris 2.1 中文 PDF（Apache-2.0） |
+| PDF（只算切片完整性） | — | — | Doris 2.1 中文 PDF（Apache-2.0，约 99 MB），地址是 Doris 官网归档页给的下载链接 |
 
 另有不计分的上限对照 `s1-with-name`（查询带上告警名，通常就是 runbook 的标题），只用来估计泄题的程度。报错原文型的问题（`exact`）和开发集已覆盖的主题（`overlap_topic`）分开汇总。
 
@@ -27,7 +27,7 @@
 ## 重新生成
 
 ```bash
-HOLDOUT=/c/rt/corpus/chunking-holdout DORIS_PDF_URL=<doris.apache.org/archived-docs 上 2.1 中文 PDF 的地址> bash fetch.sh
+HOLDOUT=/c/rt/corpus/chunking-holdout DORIS_PDF_URL=https://apache-doris-releases.oss-accelerate.aliyuncs.com/archived-docs/apache-doris-2.1-zh-CN.pdf bash fetch.sh
 HOLDOUT=/c/rt/corpus/chunking-holdout bash build.sh   # 需要 Docker
 ```
 
@@ -39,6 +39,7 @@ HOLDOUT=/c/rt/corpus/chunking-holdout bash build.sh   # 需要 Docker
 2. Doris 2.1 中文 PDF 未下载。原因：`doris.apache.org/archived-docs`（以及 `/zh-CN/archived-docs/`）上 2.1 中文 PDF 的链接指向 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 `doris.apache.org` / `apache.org` 域名下，按执行约定不下载；`manifest.json` 里因此没有 `doris-pdf` 一项，PDF 子项（只算切片完整性）暂缺。
 3. `build/main.go`：Doris 的 `load-faq.md`（中英两份）改为「每个三级标题都是问题」（`allLevel` 3）。原因：首次构造时这一页产出 0 题。它的结构是三个二级分类标题、下面 16 个三级条目标题，条目标题写成报错/现象的标题而不是问句，`questions()` 的问句判断一条也匹配不上。其余 Doris FAQ 页的条目同样是三级标题（安装、数据、SQL、BI 四页的三级标题全部被问句判断选中，改不改结果一样），所以只对这一页按层级取。未改的结构差异：`lakehouse-faq.md` 的条目是二级分类下的有序列表项而不是标题，`correctness-faq.md` 是一张表格，两页仍产出 0 题。
 4. `fetch.sh`：稀疏规则里的 `LICENSE` 改为 `/LICENSE`（只取仓库根目录的许可证；原来会匹配 vendor 目录下的同名文件，openshift-cmo 多取了 314 个），并在 Git Bash 里不让它被转换成 Windows 路径；`build.sh` 用 `pwd -W` 取 Docker 能挂载的路径（工作树在 `%TEMP%` 下时 `pwd` 返回 `/tmp/...`，挂进去是空目录）。只影响取数的范围和运行方式，重新构造后两个哈希不变。
+5. Doris 2.1 中文 PDF（第 2 条）改为下载：官网归档页（`doris.apache.org/archived-docs`）给的下载地址是 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 apache.org 域名下；用户确认接受官网给的这个地址（2026-11-14）。103,799,446 字节，SHA-256 `701cefc3876af7462f63514f024abca0a935cc927e612d8284fa169d52aca511`，已记入 `manifest.json`。
 
 ## 快照
 
