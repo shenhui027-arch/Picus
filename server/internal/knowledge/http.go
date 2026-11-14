@@ -39,6 +39,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
 	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
 	m.registerRepos(r)
+	m.registerSymbols(r)
 }
 
 func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user auth.User) {

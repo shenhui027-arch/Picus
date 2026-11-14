@@ -1,0 +1,269 @@
+package knowledge
+
+// One-off evaluation of code repository search: cut by lines versus cut by syntax tree, the same
+// queries, the same search route, scored on what a caller gets back (the ranked files and the one
+// chunk shown for each). run.sh copies this file into the package, runs it and removes it.
+
+import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type codeEvalQuery struct {
+	Repo string `json:"repo"`
+	Set  string `json:"set"`
+	Kind string `json:"kind"`
+	Q    string `json:"q"`
+	Gold []struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+	} `json:"gold"`
+}
+
+type codeEvalResult struct {
+	Mode    string `json:"mode"`
+	Repo    string `json:"repo"`
+	Kind    string `json:"kind"`
+	Q       string `json:"q"`
+	Total   int    `json:"total"`
+	Match   string `json:"match"`
+	Rank    int    `json:"rank"` // of the first gold file in the top 10, 0 = not there
+	Heading string `json:"heading,omitempty"`
+	Lines   string `json:"lines,omitempty"`
+	// Covers: the chunk shown for the gold file holds the gold line (queries with a line only).
+	Covers bool     `json:"covers"`
+	Top    []string `json:"top"`
+}
+
+type codeEvalRepo struct {
+	Mode          string         `json:"mode"`
+	Repo          string         `json:"repo"`
+	Files         int            `json:"files"`
+	Chunks        int            `json:"chunks"`
+	ChunkedBy     map[string]int `json:"chunked_by"`
+	Failed        []string       `json:"failed,omitempty"`
+	SplitMS       int64          `json:"split_ms"`
+	SlowestFileMS int64          `json:"slowest_file_ms"`
+	SlowestFile   string         `json:"slowest_file"`
+}
+
+type codeEvalTruth struct {
+	Repo string `json:"repo"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Def  struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+	} `json:"def"`
+	Refs []struct {
+		Path string `json:"path"`
+		Line int    `json:"line"`
+	} `json:"refs"`
+}
+
+// codeEvalSymbol is one declaration of the truth looked up by name: how many definitions the
+// index returns and whether the true one is among them; how many reference lines it returns
+// (at most 200) and how many of those are true uses.
+type codeEvalSymbol struct {
+	Repo          string `json:"repo"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"`
+	Defs          int    `json:"defs"`
+	DefHit        bool   `json:"def_hit"`
+	TruthRefs     int    `json:"truth_refs"`
+	Refs          int    `json:"refs"`
+	RefsRight     int    `json:"refs_right"`
+	RefsTruncated bool   `json:"refs_truncated,omitempty"`
+}
+
+func TestCodeEval(t *testing.T) {
+	clones, set := os.Getenv("CODEEVAL_CLONES"), os.Getenv("CODEEVAL_SET")
+	if clones == "" || set == "" {
+		t.Skip("CODEEVAL_CLONES and CODEEVAL_SET not set")
+	}
+	data, err := os.ReadFile(os.Getenv("CODEEVAL_QUERIES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all []codeEvalQuery
+	if err := json.Unmarshal(data, &all); err != nil {
+		t.Fatal(err)
+	}
+	queries := slices.DeleteFunc(all, func(q codeEvalQuery) bool { return q.Set != set })
+	var repos []string
+	for _, q := range queries {
+		if !slices.Contains(repos, q.Repo) {
+			repos = append(repos, q.Repo)
+		}
+	}
+
+	env := newTestEnv(t)
+	ctx := t.Context()
+	rules := newRepoRules(Repo{Extensions: defaultRepoExtensions, ExcludePaths: defaultRepoExcludes})
+	var results []codeEvalResult
+	var repoStats []codeEvalRepo
+	for _, mode := range []string{"lines", "syntax"} {
+		if _, err := env.pool.Exec(ctx, `TRUNCATE knowledge_repos, knowledge_chunks, knowledge_documents RESTART IDENTITY CASCADE`); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range repos {
+			var row repoRow
+			if err := env.pool.QueryRow(ctx, `INSERT INTO knowledge_repos (name, url, branch, created_by) VALUES ($1, 'https://example.invalid', 'main', 'eval') RETURNING id`, name).Scan(&row.ID); err != nil {
+				t.Fatal(err)
+			}
+			row.Name, row.CreatedBy = name, "eval"
+			st := codeEvalRepo{Mode: mode, Repo: name, ChunkedBy: map[string]int{}}
+			root := filepath.Join(clones, name)
+			err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				rel := filepath.ToSlash(strings.TrimPrefix(p, root+string(filepath.Separator)))
+				if d.IsDir() {
+					if d.Name() == ".git" {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if !rules.match(rel) {
+					return nil
+				}
+				raw, err := os.ReadFile(p)
+				if err != nil || len(raw) > repoFileMax {
+					return err
+				}
+				text, ok := repoText(raw)
+				if !ok {
+					return nil
+				}
+				started := time.Now()
+				var split repoSplit
+				if mode == "lines" {
+					split.chunks, split.longLine = lineChunks(text)
+					split.chunkedBy = chunkedByLines
+				} else {
+					split = splitText(rel, text)
+				}
+				took := time.Since(started).Milliseconds()
+				st.SplitMS += took
+				if took > st.SlowestFileMS {
+					st.SlowestFileMS, st.SlowestFile = took, rel
+				}
+				if split.longLine || len(split.chunks) == 0 {
+					return nil
+				}
+				sum := sha1.Sum(raw)
+				if err := env.module.store.saveRepoFile(ctx, row, "HEAD", rel, hex.EncodeToString(sum[:]), text, split); err != nil {
+					return err
+				}
+				st.Files++
+				st.Chunks += len(split.chunks)
+				st.ChunkedBy[split.chunkedBy]++
+				if split.chunkedBy == chunkedBySyntaxFailed {
+					st.Failed = append(st.Failed, rel)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			repoStats = append(repoStats, st)
+		}
+
+		for _, q := range queries {
+			r := codeEvalResult{Mode: mode, Repo: q.Repo, Kind: q.Kind, Q: q.Q}
+			// Every source at once, as the agent searches (search_knowledge has no source filter).
+			params := url.Values{"q": {q.Q}, "type": {"code"}, "page_size": {"10"}}
+			rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+params.Encode(), nil, "")
+			if rec.Code != http.StatusOK {
+				t.Logf("%s %q: %d %s", mode, q.Q, rec.Code, rec.Body.String())
+				results = append(results, r)
+				continue
+			}
+			var resp searchResponse
+			decode(t, rec, &resp)
+			r.Total, r.Match = resp.Total, resp.Match
+			for i, item := range resp.Items {
+				lines := ""
+				if item.Chunk.StartLine != nil {
+					lines = fmt.Sprintf("L%d-L%d", *item.Chunk.StartLine, *item.Chunk.EndLine)
+				}
+				r.Top = append(r.Top, item.Document.RepoPath+" "+lines+" § "+item.Chunk.Heading)
+				if r.Rank != 0 {
+					continue
+				}
+				for _, g := range q.Gold {
+					if g.Path != item.Document.RepoPath {
+						continue
+					}
+					r.Rank, r.Heading, r.Lines = i+1, item.Chunk.Heading, lines
+					if g.Line > 0 && item.Chunk.StartLine != nil && *item.Chunk.StartLine <= g.Line && g.Line <= *item.Chunk.EndLine {
+						r.Covers = true
+					}
+				}
+			}
+			results = append(results, r)
+		}
+	}
+
+	// The symbol tools against compiler-made truth (truth/symbol-truth.json), on the syntax index
+	// still in the database: the same routes the agent's find_definition and find_references call.
+	var symbols []codeEvalSymbol
+	if data, err := os.ReadFile(os.Getenv("CODEEVAL_TRUTH")); err == nil {
+		var truth []codeEvalTruth
+		if err := json.Unmarshal(data, &truth); err != nil {
+			t.Fatal(err)
+		}
+		ids := map[string]int64{}
+		for _, name := range repos {
+			var id int64
+			_ = env.pool.QueryRow(ctx, `SELECT id FROM knowledge_repos WHERE name = $1`, name).Scan(&id)
+			ids[name] = id
+		}
+		for _, tr := range truth {
+			if ids[tr.Repo] == 0 {
+				continue
+			}
+			s := codeEvalSymbol{Repo: tr.Repo, Name: tr.Name, Kind: tr.Kind, TruthRefs: len(tr.Refs)}
+			params := url.Values{"name": {tr.Name}, "repo": {fmt.Sprint(ids[tr.Repo])}, "limit": {"50"}}
+			var defs definitionsResponse
+			decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/symbols/definitions?"+params.Encode(), nil, ""), &defs)
+			s.Defs = defs.Total
+			for _, d := range defs.Items {
+				if d.Path == tr.Def.Path && d.StartLine <= tr.Def.Line && tr.Def.Line <= d.EndLine {
+					s.DefHit = true
+				}
+			}
+			params.Set("limit", "200")
+			var refs referencesResponse
+			decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/symbols/references?"+params.Encode(), nil, ""), &refs)
+			s.Refs, s.RefsTruncated = len(refs.Items), refs.Total > len(refs.Items)
+			want := map[string]bool{}
+			for _, r := range tr.Refs {
+				want[fmt.Sprintf("%s:%d", r.Path, r.Line)] = true
+			}
+			for _, r := range refs.Items {
+				if want[fmt.Sprintf("%s:%d", r.Path, r.Line)] {
+					s.RefsRight++
+				}
+			}
+			symbols = append(symbols, s)
+		}
+	}
+
+	out, _ := json.MarshalIndent(map[string]any{"set": set, "repos": repoStats, "results": results, "symbols": symbols}, "", " ")
+	if err := os.WriteFile(os.Getenv("CODEEVAL_OUT"), out, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}

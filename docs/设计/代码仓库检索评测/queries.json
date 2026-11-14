@@ -1,0 +1,4031 @@
+[
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "middleware.ClientIPFromXFFTrustedProxies numTrustedProxies must be 1",
+  "gold": [
+   {
+    "path": "middleware/client_ip.go",
+    "line": 184
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "missing required Article fields",
+  "gold": [
+   {
+    "path": "_examples/rest/main.go",
+    "line": 331
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "the encoding can not be empty",
+  "gold": [
+   {
+    "path": "middleware/compress.go",
+    "line": 170
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "middleware.ClientIPFromXFF at least one trusted IP prefix is required use ClientIPFromXFFTrustedProxies 1 to trust any peer",
+  "gold": [
+   {
+    "path": "middleware/client_ip.go",
+    "line": 123
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "user not found",
+  "gold": [
+   {
+    "path": "_examples/rest/main.go",
+    "line": 519
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "reverse for i len lines 2 1 i 0 i decorate for i line range lines for _ l range lines fmt.Fprintf buf",
+  "gold": [
+   {
+    "path": "middleware/recoverer.go",
+    "line": 92
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "chi wildcard must be the last pattern in a route otherwise use a",
+  "gold": [
+   {
+    "path": "tree.go",
+    "line": 745
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "chi replacing missing child",
+  "gold": [
+   {
+    "path": "tree.go",
+    "line": 337
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "chi route param closing delimiter is missing",
+  "gold": [
+   {
+    "path": "tree.go",
+    "line": 769
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "chi middleware http.Pusher is unavailable on the writer",
+  "gold": [
+   {
+    "path": "middleware/compress.go",
+    "line": 384
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "chi middleware Throttle expects limit 0",
+  "gold": [
+   {
+    "path": "middleware/throttle.go",
+    "line": 49
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "not a func call line",
+  "gold": [
+   {
+    "path": "middleware/recoverer.go",
+    "line": 135
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "middleware.Sunset sunsetAt must not be zero",
+  "gold": [
+   {
+    "path": "middleware/sunset.go",
+    "line": 24
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "Resource not found",
+  "gold": [
+   {
+    "path": "_examples/versions/data/errors.go",
+    "line": 13
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "error",
+  "q": "FileServer does not permit any URL parameters",
+  "gold": [
+   {
+    "path": "_examples/fileserver/main.go",
+    "line": 50
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "MethodNotAllowedHandler",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 421
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "NewUserPayloadResponse",
+  "gold": [
+   {
+    "path": "_examples/rest/main.go",
+    "line": 295
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "endpoints",
+  "gold": [
+   {
+    "path": "tree.go",
+    "line": 126
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "GetClientIPAddr",
+  "gold": [
+   {
+    "path": "middleware/client_ip.go",
+    "line": 244
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ClientIPFromHeader",
+  "gold": [
+   {
+    "path": "middleware/client_ip.go",
+    "line": 60
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "RouteContext",
+  "gold": [
+   {
+    "path": "context.go",
+    "line": 25
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "NextRequestID",
+  "gold": [
+   {
+    "path": "middleware/request_id.go",
+    "line": 94
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ReadFrom",
+  "gold": [
+   {
+    "path": "middleware/wrap_writer.go",
+    "line": 211
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "WrapResponseWriter",
+  "gold": [
+   {
+    "path": "middleware/wrap_writer.go",
+    "line": 48
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ChainHandler",
+  "gold": [
+   {
+    "path": "chain.go",
+    "line": 24
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "NewMux",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 52
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "NoCache",
+  "gold": [
+   {
+    "path": "middleware/nocache.go",
+    "line": 40
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "LogFormatter",
+  "gold": [
+   {
+    "path": "middleware/logger.go",
+    "line": 63
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "HeaderRoute",
+  "gold": [
+   {
+    "path": "middleware/route_headers.go",
+    "line": 110
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "ident",
+  "q": "NewRouteContext",
+  "gold": [
+   {
+    "path": "context.go",
+    "line": 31
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix(middleware): reject catch-all compress wildcards \"/*\" and \"*/*\"",
+  "gold": [
+   {
+    "path": "middleware/compress.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix typos in comments and variable names",
+  "gold": [
+   {
+    "path": "_examples/versions/main.go"
+   },
+   {
+    "path": "context.go"
+   },
+   {
+    "path": "middleware/compress.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix comments and messages for users routes in todos-resource",
+  "gold": [
+   {
+    "path": "_examples/todos-resource/users.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix typo",
+  "gold": [
+   {
+    "path": "middleware/request_id.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fixed incorrect comment about routing",
+  "gold": [
+   {
+    "path": "chi.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Panic for invalid content-type wildcard",
+  "gold": [
+   {
+    "path": "middleware/compress.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "middleware: fix typo in RealIP doc",
+  "gold": [
+   {
+    "path": "middleware/realip.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "middleware: document printPrettyStack and harden NoColor panic test",
+  "gold": [
+   {
+    "path": "middleware/recoverer.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "middleware: fix broken comment on go doc",
+  "gold": [
+   {
+    "path": "middleware/logger.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix:",
+  "gold": [
+   {
+    "path": "context.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "middleware: fixes  to preserve query params after RedirectSlashes",
+  "gold": [
+   {
+    "path": "middleware/strip.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "middleware.WrapResponseWriter fix superfluous WriteHeader call",
+  "gold": [
+   {
+    "path": "middleware/wrap_writer.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix a typo in maybe middleware doc",
+  "gold": [
+   {
+    "path": "middleware/maybe.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix `Mux.Find` not correctly handling nested routes",
+  "gold": [
+   {
+    "path": "mux.go"
+   }
+  ]
+ },
+ {
+  "repo": "go-chi_chi",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fixes a regression for wildcard param checking",
+  "gold": [
+   {
+    "path": "tree.go"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "max-age must be integer",
+  "gold": [
+   {
+    "path": "src/requests/cookies.py",
+    "line": 539
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Missing dependencies for SOCKS support",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py",
+    "line": 67
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Invalid leading whitespace reserved character s or return",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 1116
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "cannot encode objects that are not 2-tuples",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 365
+   },
+   {
+    "path": "src/requests/utils.py",
+    "line": 399
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Data must not be a string",
+  "gold": [
+   {
+    "path": "src/requests/models.py",
+    "line": 197
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Auth hooks must be callable",
+  "gold": [
+   {
+    "path": "src/requests/auth.py",
+    "line": 82
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "No connection adapters were found for",
+  "gold": [
+   {
+    "path": "src/requests/sessions.py",
+    "line": 881
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Invalid timeout Pass a connect read timeout tuple",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py",
+    "line": 686
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "You can only merge into CookieJar",
+  "gold": [
+   {
+    "path": "src/requests/cookies.py",
+    "line": 614
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "An error occurred when rewinding request body for redirect",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 1151
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Invalid URL No host supplied",
+  "gold": [
+   {
+    "path": "src/requests/models.py",
+    "line": 522
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Unable to rewind request body for redirect",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 1155
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "object has no attribute",
+  "gold": [
+   {
+    "path": "src/requests/structures.py",
+    "line": 114
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "chunk_size must be an int it is instead a",
+  "gold": [
+   {
+    "path": "src/requests/models.py",
+    "line": 963
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "error",
+  "q": "Streamed bodies and files are mutually exclusive",
+  "gold": [
+   {
+    "path": "src/requests/models.py",
+    "line": 623
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "build_response",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py",
+    "line": 365
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "HTTPError",
+  "gold": [
+   {
+    "path": "src/requests/exceptions.py",
+    "line": 66
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "get_policy",
+  "gold": [
+   {
+    "path": "src/requests/cookies.py",
+    "line": 474
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "get_auth_from_url",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 1070
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "handle_401",
+  "gold": [
+   {
+    "path": "src/requests/auth.py",
+    "line": 273
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "StreamConsumedError",
+  "gold": [
+   {
+    "path": "src/requests/exceptions.py",
+    "line": 138
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "dotted_netmask",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 741
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "is_ipv4_address",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 752
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "rebuild_method",
+  "gold": [
+   {
+    "path": "src/requests/sessions.py",
+    "line": 370
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "get_cookie_header",
+  "gold": [
+   {
+    "path": "src/requests/cookies.py",
+    "line": 153
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "dispatch_hook",
+  "gold": [
+   {
+    "path": "src/requests/hooks.py",
+    "line": 32
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "sha512_utf8",
+  "gold": [
+   {
+    "path": "src/requests/auth.py",
+    "line": 200
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "build_connection_pool_key_attributes",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py",
+    "line": 403
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ConnectTimeout",
+  "gold": [
+   {
+    "path": "src/requests/exceptions.py",
+    "line": 91
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "ident",
+  "q": "atomic_open",
+  "gold": [
+   {
+    "path": "src/requests/utils.py",
+    "line": 329
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix intersphinx_mapping config for Python standard library",
+  "gold": [
+   {
+    "path": "docs/conf.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix broken link",
+  "gold": [
+   {
+    "path": "docs/conf.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix dead links to kenreitz.org",
+  "gold": [
+   {
+    "path": "docs/conf.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix missing space in error message",
+  "gold": [
+   {
+    "path": "src/requests/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix cosmetic header validity parsing regex",
+  "gold": [
+   {
+    "path": "src/requests/_internal_utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Add more tests to prevent regression of CVE 2024 47081",
+  "gold": [
+   {
+    "path": "src/requests/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix typo in documentation for verify",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix the proxy_bypass_registry function all returning true in some cases.",
+  "gold": [
+   {
+    "path": "src/requests/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix remaining typos",
+  "gold": [
+   {
+    "path": "src/requests/adapters.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix `prepare_body` stream detection for `__getattr__`-based file wrappers",
+  "gold": [
+   {
+    "path": "src/requests/models.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix empty netrc entry usage",
+  "gold": [
+   {
+    "path": "src/requests/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix: Remove '<4' from python_requires",
+  "gold": [
+   {
+    "path": "setup.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix docstring typo: a -> as",
+  "gold": [
+   {
+    "path": "src/requests/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix mutability issues with headers input types",
+  "gold": [
+   {
+    "path": "src/requests/_types.py"
+   },
+   {
+    "path": "src/requests/models.py"
+   },
+   {
+    "path": "src/requests/sessions.py"
+   }
+  ]
+ },
+ {
+  "repo": "psf_requests",
+  "set": "dev",
+  "kind": "commit",
+  "q": "sessions: fix hooks type",
+  "gold": [
+   {
+    "path": "src/requests/_types.py"
+   },
+   {
+    "path": "src/requests/sessions.py"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "path argument is required to res.sendFile",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 383
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "Invalid status code Status code must be an integer",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 68
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "Content-Type cannot be set to an Array",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 680
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "cookieParser secret required for signed cookies",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 754
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "name must be a string to req.get",
+  "gold": [
+   {
+    "path": "lib/request.js",
+    "line": 70
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "Failed to lookup view",
+  "gold": [
+   {
+    "path": "lib/application.js",
+    "line": 562
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "unknown value for query parser function",
+  "gold": [
+   {
+    "path": "lib/utils.js",
+    "line": 180
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "cannot find user",
+  "gold": [
+   {
+    "path": "examples/route-separation/user.js",
+    "line": 20
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "path must be absolute or specify root to res.sendFile",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 397
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "path must be a string to res.sendFile",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 387
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "unknown value for etag function",
+  "gold": [
+   {
+    "path": "lib/utils.js",
+    "line": 148
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "name argument is required to req.get",
+  "gold": [
+   {
+    "path": "lib/request.js",
+    "line": 66
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "app.use requires a middleware function",
+  "gold": [
+   {
+    "path": "lib/application.js",
+    "line": 213
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "No default engine was specified and no extension was provided",
+  "gold": [
+   {
+    "path": "lib/view.js",
+    "line": 61
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "error",
+  "q": "callback function required",
+  "gold": [
+   {
+    "path": "lib/application.js",
+    "line": 296
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "User",
+  "gold": [
+   {
+    "path": "examples/view-locals/user.js",
+    "line": 7
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "andRestrictToSelf",
+  "gold": [
+   {
+    "path": "examples/route-middleware/index.js",
+    "line": 36
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ondirectory",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 939
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "loadUser",
+  "gold": [
+   {
+    "path": "examples/route-middleware/index.js",
+    "line": 25
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "createETagGenerator",
+  "gold": [
+   {
+    "path": "lib/utils.js",
+    "line": 249
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "createApplication",
+  "gold": [
+   {
+    "path": "lib/express.js",
+    "line": 36
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "tryStat",
+  "gold": [
+   {
+    "path": "lib/view.js",
+    "line": 197
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "defineGetter",
+  "gold": [
+   {
+    "path": "lib/request.js",
+    "line": 521
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "logerror",
+  "gold": [
+   {
+    "path": "lib/application.js",
+    "line": 615
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "list",
+  "gold": [
+   {
+    "path": "examples/online/index.js",
+    "line": 40
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "onerror",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 949
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "users",
+  "gold": [
+   {
+    "path": "examples/view-locals/index.js",
+    "line": 56
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "count2",
+  "gold": [
+   {
+    "path": "examples/view-locals/index.js",
+    "line": 86
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "stringify",
+  "gold": [
+   {
+    "path": "lib/response.js",
+    "line": 1026
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "ident",
+  "q": "format",
+  "gold": [
+   {
+    "path": "examples/content-negotiation/index.js",
+    "line": 33
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix(buffer): use node:buffer instead of safe-buffer",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   },
+   {
+    "path": "lib/utils.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix typos and a stale API reference in lib comments",
+  "gold": [
+   {
+    "path": "lib/request.js"
+   },
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix handling of undefined when \"json escape\" is enabled",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix: Remove `utils-merge` dependency - use spread syntax instead",
+  "gold": [
+   {
+    "path": "lib/application.js"
+   },
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix typo in res.is JSDoc",
+  "gold": [
+   {
+    "path": "lib/request.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix(res.send): preserve ETag generation with Transfer-Encoding",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix JSDoc for req.accepts() return value and parameter format",
+  "gold": [
+   {
+    "path": "lib/request.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix pass-through typos",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix typo in jsdoc comment",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix behavior of null/undefined as \"maxAge\" in res.cookie",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Allow passing non-strings to res.location with new encoding handling checks fixes",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix typos in jsdoc",
+  "gold": [
+   {
+    "path": "lib/application.js"
+   },
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix(res.send): add Content-Length header only if Transfer-Encoding is not present",
+  "gold": [
+   {
+    "path": "lib/response.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "fix: search example to support Redis v4+ and Express 4/5",
+  "gold": [
+   {
+    "path": "examples/search/index.js"
+   }
+  ]
+ },
+ {
+  "repo": "expressjs_express",
+  "set": "dev",
+  "kind": "commit",
+  "q": "docs: fix incomplete JSDoc comment",
+  "gold": [
+   {
+    "path": "lib/utils.js"
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "Unexpected type mirror",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/TypeName.java",
+    "line": 325
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "Unexpected type nesting",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/ClassName.java",
+    "line": 245
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "cannot override method with modifiers",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/MethodSpec.java",
+    "line": 216
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "expected type but was",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeBlock.java",
+    "line": 360
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "expected name but was",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeBlock.java",
+    "line": 344
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "Cannot override method on final class",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/MethodSpec.java",
+    "line": 209
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "error",
+  "q": "unexpected parameter modifier",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/ParameterSpec.java",
+    "line": 191
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "popTypeVariables",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeWriter.java",
+    "line": 216
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "CodeWriter",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeWriter.java",
+    "line": 44
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "FieldSpec",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/FieldSpec.java",
+    "line": 32
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "bestGuess",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/ClassName.java",
+    "line": 194
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "addArgument",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeBlock.java",
+    "line": 318
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "isBoxedPrimitive",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/TypeName.java",
+    "line": 149
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "popPackage",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeWriter.java",
+    "line": 126
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "fillAlwaysQualifiedNames",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/JavaFile.java",
+    "line": 80
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "argToName",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeBlock.java",
+    "line": 338
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "clone",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/NameAllocator.java",
+    "line": 162
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "ParameterizedTypeName",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/ParameterizedTypeName.java",
+    "line": 31
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "addComment",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/MethodSpec.java",
+    "line": 453
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "isConstructor",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/MethodSpec.java",
+    "line": 161
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "emitComment",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeWriter.java",
+    "line": 142
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "ident",
+  "q": "clear",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeBlock.java",
+    "line": 427
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix boxing and unboxing of annotated primitives",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/TypeName.java"
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Fix an issue where ClassName could not handle classes in the default (empty) package",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/ClassName.java"
+   }
+  ]
+ },
+ {
+  "repo": "square_javapoet",
+  "set": "dev",
+  "kind": "commit",
+  "q": "Hardcoded line separator bug",
+  "gold": [
+   {
+    "path": "src/main/java/com/squareup/javapoet/CodeWriter.java"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route doesn t have a path",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 681
+   },
+   {
+    "path": "route.go",
+    "line": 706
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux path must start with a slash got",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 253
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route does not have a path",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 720
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "no matching route was found",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 22
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "method is not allowed",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 20
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux number of parameters must be multiple of 2 got",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 566
+   },
+   {
+    "path": "route.go",
+    "line": 469
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux unbalanced braces in",
+  "gold": [
+   {
+    "path": "regexp.go",
+    "line": 312
+   },
+   {
+    "path": "regexp.go",
+    "line": 317
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "skip this router",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 403
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route doesn t have queries",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 735
+   },
+   {
+    "path": "route.go",
+    "line": 754
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route doesn t have methods",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 776
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux variable doesn t match expected",
+  "gold": [
+   {
+    "path": "regexp.go",
+    "line": 231
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route already has name can t set",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 214
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux route doesn t have a host",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 653
+   },
+   {
+    "path": "route.go",
+    "line": 789
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux missing route variable",
+  "gold": [
+   {
+    "path": "regexp.go",
+    "line": 217
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "error",
+  "q": "mux duplicated route variable",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 554
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GetMetadataValueOr",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 165
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "copyRouteConf",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 113
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GetName",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 225
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GetPathTemplate",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 701
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "Vars",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 466
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "CurrentRoute",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 477
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "buildVars",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 823
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "WalkFunc",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 408
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "UseEncodedPath",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 304
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GetHandlerWithMiddlewares",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 196
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "routeConf",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 82
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "HandleFunc",
+  "gold": [
+   {
+    "path": "mux.go",
+    "line": 335
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "HeadersRegexp",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 338
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "URLPath",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 676
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GetHandler",
+  "gold": [
+   {
+    "path": "route.go",
+    "line": 190
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix gorilla: Fixed handling of invalid query params",
+  "gold": [
+   {
+    "path": "route.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix nil panic in authentication middleware example",
+  "gold": [
+   {
+    "path": "doc.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix: regression in vars extract for wildcard host",
+  "gold": [
+   {
+    "path": "regexp.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "[BUG] Inconsistent HTTP status code on query mismatch",
+  "gold": [
+   {
+    "path": "route.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fixed processing of multiple queries for the same path",
+  "gold": [
+   {
+    "path": "route.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "chore: fix function name in comment",
+  "gold": [
+   {
+    "path": "mux.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix the CORSMethodMiddleware bug with subrouters",
+  "gold": [
+   {
+    "path": "middleware.go"
+   }
+  ]
+ },
+ {
+  "repo": "gorilla_mux",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Updated comments and some consistency fixes",
+  "gold": [
+   {
+    "path": "middleware.go"
+   },
+   {
+    "path": "route.go"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Should be a positive even integer",
+  "gold": [
+   {
+    "path": "examples/validation/validation.py",
+    "line": 8
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "name is required with prompt True",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 3167
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "maps to multiple installed",
+  "gold": [
+   {
+    "path": "src/click/decorators.py",
+    "line": 522
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Could not find binary reader for input stream",
+  "gold": [
+   {
+    "path": "src/click/testing.py",
+    "line": 245
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "capture is not supported on Windows Use sys",
+  "gold": [
+   {
+    "path": "src/click/testing.py",
+    "line": 402
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Was not able to determine binary stream for sys.stderr",
+  "gold": [
+   {
+    "path": "src/click/_compat.py",
+    "line": 336
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Secondary flag is not valid for non-boolean flag",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 3341
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Managed to invoke callback without a context",
+  "gold": [
+   {
+    "path": "src/click/decorators.py",
+    "line": 83
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "cannot read odd number of bytes from UTF-16-LE encoded console",
+  "gold": [
+   {
+    "path": "src/click/_winconsole.py",
+    "line": 132
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Use the overwrite parameter instead",
+  "gold": [
+   {
+    "path": "src/click/_compat.py",
+    "line": 408
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Callback is not a command",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 947
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Cannot have two nargs 0",
+  "gold": [
+   {
+    "path": "src/click/parser.py",
+    "line": 96
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Expected two columns for definition list",
+  "gold": [
+   {
+    "path": "src/click/formatting.py",
+    "line": 255
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Attempted to convert a callback into a command twice",
+  "gold": [
+   {
+    "path": "src/click/decorators.py",
+    "line": 215
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "error",
+  "q": "A group in chain mode cannot have optional arguments",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 1804
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "section",
+  "gold": [
+   {
+    "path": "src/click/formatting.py",
+    "line": 283
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "_write_opts",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 3554
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "abort",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 842
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "Editor",
+  "gold": [
+   {
+    "path": "src/click/_termui_impl.py",
+    "line": 681
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "hidden_prompt_func",
+  "gold": [
+   {
+    "path": "src/click/termui.py",
+    "line": 79
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "forward",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 936
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "IntParamType",
+  "gold": [
+   {
+    "path": "src/click/types.py",
+    "line": 707
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "format_pos",
+  "gold": [
+   {
+    "path": "src/click/_termui_impl.py",
+    "line": 195
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "_resolve_pager_command",
+  "gold": [
+   {
+    "path": "src/click/_termui_impl.py",
+    "line": 423
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "split_envvar_value",
+  "gold": [
+   {
+    "path": "src/click/types.py",
+    "line": 205
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "Parameter",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 2232
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "get_help_extra",
+  "gold": [
+   {
+    "path": "src/click/core.py",
+    "line": 3599
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "make_pass_decorator",
+  "gold": [
+   {
+    "path": "src/click/decorators.py",
+    "line": 47
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "_is_binary_reader",
+  "gold": [
+   {
+    "path": "src/click/_compat.py",
+    "line": 154
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "mine_remove",
+  "gold": [
+   {
+    "path": "examples/naval/naval.py",
+    "line": 70
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix is_bool_flag being set to True even if is_flag is False",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix colored output on Windows",
+  "gold": [
+   {
+    "path": "src/click/utils.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix mypy findings",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   },
+   {
+    "path": "src/click/decorators.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix(typing): Using correct typing for `param_hint`",
+  "gold": [
+   {
+    "path": "src/click/exceptions.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix speculative speculative empty string check",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix edit() require_save check for fast editors",
+  "gold": [
+   {
+    "path": "src/click/_termui_impl.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Add changelog entry, fix admonition and add test",
+  "gold": [
+   {
+    "path": "src/click/shell_completion.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix output when using echo_stdin",
+  "gold": [
+   {
+    "path": "src/click/testing.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix: Skip flaky pager test on macOS with free-threaded Python 3.14t",
+  "gold": [
+   {
+    "path": "src/click/_compat.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix issues previously type ignored.",
+  "gold": [
+   {
+    "path": "src/click/_compat.py"
+   },
+   {
+    "path": "src/click/_termui_impl.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix _pipepager()/_tempfilepage() to work with multi-call binaries",
+  "gold": [
+   {
+    "path": "src/click/_termui_impl.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Cleanup changes to fix flag_value bug",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `HelpFormatter.write_usage` producing spurious characters",
+  "gold": [
+   {
+    "path": "src/click/formatting.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix help text when using env vars with defaults",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   }
+  ]
+ },
+ {
+  "repo": "pallets_click",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix closing of callbacks on CLI exit",
+  "gold": [
+   {
+    "path": "src/click/core.py"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The option cannot be greater than",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 213
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The option must be a function",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 224
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The option cannot be changed from a beforeRetry hook",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 1294
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The ky.retry code option must be a string",
+  "gold": [
+   {
+    "path": "source/errors/ForceRetryError.ts",
+    "line": 30
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "retry must be a function",
+  "gold": [
+   {
+    "path": "source/utils/normalize.ts",
+    "line": 83
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The option must not be null Use undefined to clear it",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 476
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The fetch option must resolve with a Response",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 1251
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The ky.retry delay option must be a non-negative number or Infinity",
+  "gold": [
+   {
+    "path": "source/errors/ForceRetryError.ts",
+    "line": 26
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "input must be a string URL or Request",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 461
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Array search parameters must be provided in key value format",
+  "gold": [
+   {
+    "path": "source/utils/merge.ts",
+    "line": 296
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Streams are not supported in your environment ReadableStream is missing",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 654
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The ky.retry request option must be a Request",
+  "gold": [
+   {
+    "path": "source/errors/ForceRetryError.ts",
+    "line": 35
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "The maxResponseSize option must be a non-negative safe integer or Infinity",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts",
+    "line": 506
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "retry must only contain",
+  "gold": [
+   {
+    "path": "source/utils/normalize.ts",
+    "line": 69
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "error",
+  "q": "retry must be an array",
+  "gold": [
+   {
+    "path": "source/utils/normalize.ts",
+    "line": 58
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isTimeoutError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 103
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "SchemaValidationError",
+  "gold": [
+   {
+    "path": "source/errors/SchemaValidationError.ts",
+    "line": 25
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "NonError",
+  "gold": [
+   {
+    "path": "source/errors/NonError.ts",
+    "line": 8
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "newHookValue",
+  "gold": [
+   {
+    "path": "source/utils/merge.ts",
+    "line": 198
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isHTTPError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 59
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "abortHandler",
+  "gold": [
+   {
+    "path": "source/utils/delay.ts",
+    "line": 19
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "TimeoutError",
+  "gold": [
+   {
+    "path": "source/errors/TimeoutError.ts",
+    "line": 7
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isKyError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 36
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "RetryMarker",
+  "gold": [
+   {
+    "path": "source/core/constants.ts",
+    "line": 162
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isNetworkError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 81
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "delay",
+  "gold": [
+   {
+    "path": "source/utils/delay.ts",
+    "line": 9
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isResponseSizeError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 153
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "timeout",
+  "gold": [
+   {
+    "path": "source/utils/timeout.ts",
+    "line": 11
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "isForceRetryError",
+  "gold": [
+   {
+    "path": "source/utils/type-guards.ts",
+    "line": 130
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "HTTPError",
+  "gold": [
+   {
+    "path": "source/errors/HTTPError.ts",
+    "line": 15
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix request types for use with Node.js",
+  "gold": [
+   {
+    "path": "source/types/request.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix timeout to apply to total operation including retries",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix Firefox compatibility for the `onDownloadProgress` option",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   },
+   {
+    "path": "source/core/constants.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix support with environments that add support for custom `fetch` options",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   },
+   {
+    "path": "source/core/constants.ts"
+   },
+   {
+    "path": "source/types/options.ts"
+   },
+   {
+    "path": "source/utils/options.ts"
+   },
+   {
+    "path": "source/utils/timeout.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix copying response body with 204 status code when using `onDownloadProgress`",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix FormData `content-type` boundary regeneration when retrying in hooks",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `signal` merging when using both instance and request options",
+  "gold": [
+   {
+    "path": "source/utils/merge.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `shouldRetry` type rejecting functions that return nothing",
+  "gold": [
+   {
+    "path": "source/types/retry.ts"
+   },
+   {
+    "path": "test-d/normalized-options.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix missing type dependency",
+  "gold": [
+   {
+    "path": "source/types/request.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix Next.js edge runtime `next` option support",
+  "gold": [
+   {
+    "path": "source/core/constants.ts"
+   },
+   {
+    "path": "source/utils/options.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix compatibility with Cloudflare Workers",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   },
+   {
+    "path": "source/types/options.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix race condition issue with `.json()`",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix stale array entries when merging JSON objects",
+  "gold": [
+   {
+    "path": "source/utils/merge.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `init` hook mutations to nested `json` and `context` values leaking across requests",
+  "gold": [
+   {
+    "path": "source/core/Ky.ts"
+   },
+   {
+    "path": "source/utils/merge.ts"
+   }
+  ]
+ },
+ {
+  "repo": "sindresorhus_ky",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix merging of searchParams in create()/extend()",
+  "gold": [
+   {
+    "path": "source/utils/merge.ts"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Unexpected value type",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonPrimitive.java",
+    "line": 167
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Delegate is already set",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/Gson.java",
+    "line": 1244
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Struct contains a NaN or Infinite number value which has no JSON representation",
+  "gold": [
+   {
+    "path": "proto/src/main/java/com/google/gson/protobuf/StructTypeAdapter.java",
+    "line": 68
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "String contains non-ASCII characters",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/JsonTreeReader.java",
+    "line": 439
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "At most one lower bound is supported",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/GsonTypes.java",
+    "line": 627
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Expected an int but was",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+    "line": 1424
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+    "line": 1460
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+    "line": 1466
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Cannot override built-in adapter for",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+    "line": 754
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Already wrote a name expecting a value",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+    "line": 502
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Gson instance has FieldNamingPolicy that is not supported by",
+  "gold": [
+   {
+    "path": "proto/src/main/java/com/google/gson/protobuf/LegacyProtoTypeAdapterFactory.java",
+    "line": 147
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "JSON must have only one top-level value",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+    "line": 810
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "rawType must be of type Class but was",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/reflect/TypeToken.java",
+    "line": 393
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Element must be non-null",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/NonNullElementWrapperList.java",
+    "line": 55
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Attempted to serialize java.lang.Class",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java",
+    "line": 73
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "UnsafeAllocator is used for non-instantiable type",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/UnsafeAllocator.java",
+    "line": 41
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "error",
+  "q": "Unknown scope value",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+    "line": 1812
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "EnumTypeAdapter",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/EnumTypeAdapter.java",
+    "line": 35
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "getUpperBounds",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/GsonTypes.java",
+    "line": 652
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "Feed",
+  "gold": [
+   {
+    "path": "metrics/src/main/java/com/google/gson/metrics/ParseBenchmark.java",
+    "line": 375
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "getIntValue",
+  "gold": [
+   {
+    "path": "metrics/src/main/java/com/google/gson/metrics/BagOfPrimitives.java",
+    "line": 43
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "TypeToken",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/reflect/TypeToken.java",
+    "line": 54
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "locationString",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/JsonTreeReader.java",
+    "line": 423
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "disableJdkUnsafe",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+    "line": 884
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "enableComplexMapKeySerialization",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+    "line": 360
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "setLongSerializationPolicy",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+    "line": 401
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "DoubleAdapter",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/TypeAdapters.java",
+    "line": 490
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "NonNullElementWrapperList",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/NonNullElementWrapperList.java",
+    "line": 34
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "buildUnsupportedTypeException",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/reflect/TypeToken.java",
+    "line": 312
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "GsonBindParser",
+  "gold": [
+   {
+    "path": "metrics/src/main/java/com/google/gson/metrics/ParseBenchmark.java",
+    "line": 279
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "getCustSerializedEnumValue",
+  "gold": [
+   {
+    "path": "proto/src/main/java/com/google/gson/protobuf/ProtoTypeAdapter.java",
+    "line": 380
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "ident",
+  "q": "BagOfPrimitives",
+  "gold": [
+   {
+    "path": "metrics/src/main/java/com/google/gson/metrics/BagOfPrimitives.java",
+    "line": 25
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix: Include location info in NumberFormatException from JsonReader",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix malformed JsonElement.getAsBigDecimal() javadoc",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonElement.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix warnings",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonArray.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix JsonReader.hasNext() returning true at end of document",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/JsonTreeReader.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/stream/JsonReader.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix : Gson.toJson creates CharSequence which does not implement toString",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/Streams.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix TypeAdapterRuntimeTypeWrapper not detecting reflective TreeTypeAdapter and FutureTypeAdapter",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/Gson.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/SerializationDelegatingTypeAdapter.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/TreeTypeAdapter.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/TypeAdapterRuntimeTypeWrapper.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `RuntimeTypeAdapterFactory` depending on internal `Streams` class",
+  "gold": [
+   {
+    "path": "extras/src/main/java/com/google/gson/typeadapters/RuntimeTypeAdapterFactory.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `FieldNamingPolicy.upperCaseFirstLetter` uppercasing non-letter",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/FieldNamingPolicy.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix non-threadsafe creation of adapter for type with cyclic dependency",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/Gson.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonDeserializer.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonSerializer.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/TypeAdapter.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix typo in GsonBuilder Javadoc",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/GsonBuilder.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix `Gson.getDelegateAdapter` not working properly for `JsonAdapter`",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/Gson.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/InstanceCreator.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/JsonAdapterAnnotationTypeAdapterFactory.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/internal/bind/TreeTypeAdapter.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Make JsonElement conversion methods more consistent and fix javadoc",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonArray.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonElement.java"
+   },
+   {
+    "path": "gson/src/main/java/com/google/gson/JsonPrimitive.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix RuntimeTypeAdapterFactory",
+  "gold": [
+   {
+    "path": "extras/src/main/java/com/google/gson/typeadapters/RuntimeTypeAdapterFactory.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "fix(proto): cap bitFieldXXX_ index to prevent OOM in LegacyProtoTypeAdapterFactory",
+  "gold": [
+   {
+    "path": "proto/src/main/java/com/google/gson/protobuf/LegacyProtoTypeAdapterFactory.java"
+   }
+  ]
+ },
+ {
+  "repo": "google_gson",
+  "set": "holdout",
+  "kind": "commit",
+  "q": "Fix LongSerializationPolicy null handling being inconsistent with Gson",
+  "gold": [
+   {
+    "path": "gson/src/main/java/com/google/gson/LongSerializationPolicy.java"
+   }
+  ]
+ }
+]

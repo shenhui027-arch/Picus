@@ -188,6 +188,16 @@
     "files_other": "{{count, number}} 个文件",
     "chunks_one": "{{count, number}} 个片段",
     "chunks_other": "{{count, number}} 个片段",
+    "chunkedBy": {
+      "syntax_one": "按语法树切：{{count, number}} 个文件",
+      "syntax_other": "按语法树切：{{count, number}} 个文件",
+      "markdown_one": "按标题切：{{count, number}} 个文件",
+      "markdown_other": "按标题切：{{count, number}} 个文件",
+      "lines_one": "按行切：{{count, number}} 个文件",
+      "lines_other": "按行切：{{count, number}} 个文件",
+      "failed_one": "解析失败、改按行切：{{count, number}} 个文件",
+      "failed_other": "解析失败、改按行切：{{count, number}} 个文件"
+    },
     "skipped": {
       "limit_files": "文件数达到上限 {{count, number}}，其余文件没有索引",
       "limit_chunks": "片段数达到上限 {{count, number}}，其余内容没有索引",
@@ -244,6 +254,31 @@
       "cancel": "取消",
       "save": "保存",
       "saving": "正在检查并保存"
+    }
+  },
+  "symbols": {
+    "title": "符号",
+    "filter": "筛选符号",
+    "noMatch": "没有匹配的符号",
+    "back": "返回符号列表",
+    "byName": "按名字匹配，不做类型解析：同名的不同符号会一起列出，同名的局部变量也可能算作引用。只覆盖按语法树切片的文件。",
+    "definitions": "定义",
+    "references": "引用",
+    "sameNameNote": "按名字匹配，可能混有同名的其他符号",
+    "noDefinitions": "没有找到定义",
+    "noReferences": "没有找到引用",
+    "moreReferences_one": "还有 {{count, number}} 处没有列出",
+    "moreReferences_other": "还有 {{count, number}} 处没有列出",
+    "kind": {
+      "function": "函数",
+      "method": "方法",
+      "class": "类",
+      "interface": "接口",
+      "struct": "结构体",
+      "type": "类型",
+      "enum": "枚举",
+      "const": "常量",
+      "var": "变量"
     }
   }
 }
