@@ -756,7 +756,23 @@ func (out *rcaAnomaliesOutput) fit() error {
 			}
 			stage++
 		default:
-			return userError("保留告警、异常和缺失对象后仍超过 4096 字节，请缩小 service 范围后重试")
+			// Still too large with every row at its shortest: give up whole objects from the end of
+			// each list (they are ordered most relevant first), edges before resources before
+			// services, never the alerting service. A partial answer that says what it left out
+			// serves the model better than none.
+			switch {
+			case len(out.Edges) > 0:
+				out.Edges = out.Edges[:len(out.Edges)-1]
+			case len(out.Resources) > 0:
+				out.Resources = out.Resources[:len(out.Resources)-1]
+			case len(out.Services) > 1 && out.Services[len(out.Services)-1].Service != out.alert:
+				out.Services = out.Services[:len(out.Services)-1]
+			case len(out.Services) > 1:
+				out.Services = append(out.Services[:len(out.Services)-2], out.Services[len(out.Services)-1])
+			default:
+				return userError("只保留告警服务仍超过 4096 字节，请缩小时间范围后重试")
+			}
+			omitted++
 		}
 	}
 }

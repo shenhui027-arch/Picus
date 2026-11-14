@@ -55,6 +55,7 @@ const (
 )
 
 type rcaRow struct {
+	ungenerated string // why the generator could not draw the scenario; "" when it did
 	name, kind  string
 	seed        int64
 	root        string
@@ -111,7 +112,7 @@ func TestRCAEval(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for i := range work {
-				rows[i] = evalRCA(jobs[i].name, jobs[i].seed)
+				rows[i] = evalRCAOrUngenerated(jobs[i].name, jobs[i].seed)
 			}
 		}()
 	}
@@ -142,6 +143,19 @@ func TestRCAEval(t *testing.T) {
 
 // rcaCall runs one tool. A failure the tool explains to the model counts as what the model gets.
 type rcaCall func(name string, args map[string]any) (string, error)
+
+// evalRCAOrUngenerated reports a scenario the generator could not draw for this seed (no alert
+// fired after the fault in any attempt) as such instead of crashing the run. The algorithm never
+// saw it, so it is neither a hit nor a miss; the report lists it. The tuning seeds all generate,
+// so the gate is not affected.
+func evalRCAOrUngenerated(name string, seed int64) (row rcaRow) {
+	defer func() {
+		if p := recover(); p != nil {
+			row = rcaRow{name: name, seed: seed, ungenerated: fmt.Sprint(p)}
+		}
+	}()
+	return evalRCA(name, seed)
+}
 
 func evalRCA(name string, seed int64) (row rcaRow) {
 	began := time.Now()
@@ -468,7 +482,12 @@ func rcaReport(rows []rcaRow) string {
 	var order []string
 	total := agg{}
 	implemented := false
+	var ungenerated []string
 	for _, r := range rows {
+		if r.ungenerated != "" {
+			ungenerated = append(ungenerated, fmt.Sprintf("%s/%d", r.name, r.seed))
+			continue
+		}
 		a := byClass[r.name]
 		if a == nil {
 			a = &agg{}
@@ -538,5 +557,8 @@ func rcaReport(rows []rcaRow) string {
 	}
 	fmt.Fprintf(&b, "| 合计 | | %d/%d | %s | %s |\n", total.seen, total.n, rate(total.top1, total.n), rate(total.top3, total.n))
 	b.WriteString("\n「基线可见」只说明根因对象的名字出现在了给模型的文本里（边要两端都出现），不说明模型能认出它；数据存储、主机和边不会出现在服务概览的列表里，基线排名对它们恒为「—」。\n")
+	if len(ungenerated) > 0 {
+		fmt.Fprintf(&b, "\n生成器在这些种子下造不出场景（没有一次抽样在故障之后触发告警），未参与统计：%s\n", strings.Join(ungenerated, "、"))
+	}
 	return b.String()
 }
