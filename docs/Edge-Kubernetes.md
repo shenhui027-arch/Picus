@@ -1,11 +1,13 @@
 # 在 Kubernetes 里部署 Edge
 
-Edge 以 DaemonSet 运行，每个节点一个，只读采集节点自己的资源，只主动连出到 Picus，不开任何入站端口。控制台「Edge 设置」里的「Kubernetes」页签会按你填的参数生成安装命令。
+Edge 以 DaemonSet 运行，每个节点一个，采集节点自己的资源，只主动连出到 Picus，不开任何入站端口。控制台「Edge 代理」设置页的「Kubernetes」页签会生成令牌和清单。
+
+**先读权限一节：这个 Pod 等同于节点 root。**
 
 ## 前提
 
-- 集群每个节点都能访问 Picus 的地址（Edge 只出不进）。
-- 节点拉得到 Edge 镜像。仓库里的 `deploy/Dockerfile` 有 `edge` 构建目标，自己构建并推到你的镜像仓库：
+- 平台已配置两个环境变量：`PICUS_PUBLIC_URL`（节点访问 Picus 用的地址）和 `PICUS_EDGE_IMAGE`（Edge 镜像）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。
+- 集群每个节点都能访问 `PICUS_PUBLIC_URL`（Edge 只出不进），并拉得到 Edge 镜像。仓库里的 `deploy/Dockerfile` 有 `edge` 构建目标，自己构建并推到你的镜像仓库：
 
   ```bash
   docker build -f deploy/Dockerfile --target edge -t <仓库>/picus-edge:<版本> .
@@ -15,34 +17,52 @@ Edge 以 DaemonSet 运行，每个节点一个，只读采集节点自己的资�
   镜像要和平台版本相近；私有仓库自行配置拉取凭据。
 - 有权限创建命名空间、Secret、DaemonSet 的 `kubectl`。
 
+## 不要与主机版 Edge 混装
+
+同一个节点上已经用安装脚本装过 Edge 时，不要再装 DaemonSet：会出现两台设备、重复上报。DaemonSet 的设备凭据放在节点的 `/var/lib/picus-edge-k8s`，与主机版 Edge 的 `/var/lib/picus-edge` 相互独立，互不覆盖。
+
 ## 安装
 
-在控制台「Edge 设置」的「Kubernetes」页签里填 Edge 镜像、节点数上限，点「生成令牌」，复制命令。等价于三步：
+1. 在控制台「Edge 代理」设置页的「Kubernetes」页签填节点数上限（含控制面节点，没填合法数字不能生成令牌），需要容器采集时填容器运行时套接字。
+2. 点「生成令牌」，再点「下载清单」，得到 `picus-edge.yaml`。清单接口需要管理员登录，所以不能再 `kubectl apply -f <URL>`，要先在控制台下载。
+3. 执行三条命令：
 
-```bash
-kubectl create namespace picus-edge
-kubectl -n picus-edge create secret generic picus-edge-enroll --from-literal=token=<令牌>
-kubectl apply -f "https://<平台>/api/v1/devices/edge/daemonset.yaml?server=https%3A%2F%2F<平台>&image=<镜像>"
-```
+   ```bash
+   kubectl create namespace picus-edge
+   kubectl -n picus-edge create secret generic picus-edge-enroll --from-file=token=/dev/stdin
+   kubectl apply -f picus-edge.yaml
+   ```
 
-- 令牌可用次数等于节点数上限，24 小时内有效；每个节点注册一次用掉一次。
-- 清单由平台按参数生成，不含任何秘密，可以先 `curl` 下来审阅。参数：`server`（平台地址，必填）、`image`（必填）、`namespace`（默认 `picus-edge`；改了之后上面的 `kubectl` 命令里的命名空间也要同步改）、`container_socket`（可选，见下）。
-- 几十秒后，节点会出现在控制台的资源页。
+   第二条从标准输入读令牌（不进 shell 历史）：执行后粘贴控制台里显示的令牌，再按 Ctrl+D。
+4. 几十秒后，节点会出现在控制台的资源页。
 
-## 清单里的权限为什么需要
+清单由平台按配置生成，不含任何秘密，可以先审阅。接口参数：`namespace`（默认 `picus-edge`；改了之后上面命令里的命名空间也要同步改）、`container_socket`（可选，见下）。
 
-| 项 | 原因 |
+## 令牌
+
+- 令牌可用次数等于填的节点数上限，24 小时内有效；每个节点注册一次用掉一次。
+- `tolerations: Exists` 会让控制面节点和带污点的节点也装上，节点数上限要把它们算进去，否则后面的节点会因次数用完而注册失败。
+- 令牌在有效期内、次数用完前一直有效，并留在 Secret 里。装完后可以在控制台「Edge 代理」设置页的「注册令牌」里撤销，也可以删掉 Secret。撤销只影响还没注册的机器，已经接入的不受影响。
+- 在页签里点「重新生成」会先作废上一个令牌，再创建新的。
+
+## 权限：这个 Pod 等同于节点 root
+
+uid 0 + `hostPID` + `SYS_PTRACE` + `DAC_READ_SEARCH` 可以经 `/proc/<pid>/root` 读到节点上的文件，包括 kubelet 的证书、其它 Pod 挂载的 Secret。Edge 进程本身就是边界：它只做只读采集，但装它等于信任这个镜像和平台。
+
+| 项 | 为哪项采集需要 |
 |---|---|
-| 不建 Role / ClusterRole，不挂 ServiceAccount 令牌 | Edge 不调用 Kubernetes API，零权限就够。集群资源由控制台「Kubernetes」模块自己的只读清单负责 |
+| 不建 Role / ClusterRole，不挂 ServiceAccount 令牌 | Edge 不调用 Kubernetes API，不需要集群权限。集群资源由控制台「Kubernetes」模块自己的只读清单负责 |
 | 没有 Service、hostPort、containerPort | Edge 只主动外连，不接收任何连接 |
-| `hostNetwork: true` | 看到节点自己的网卡、监听端口和连接；这不会打开端口 |
-| `hostPID: true` | 把监听端口对应到节点上的进程名 |
-| 以 root 运行 | 读取其他用户进程的套接字归属，以及容器运行时的套接字 |
-| `SYS_PTRACE`、`DAC_READ_SEARCH` | 读取其他进程的信息与文件；其余能力全部去掉，不开 `privileged`，禁止提权，根文件系统只读，seccomp 用 RuntimeDefault |
-| hostPath `/var/lib/picus-edge`（可写） | 各节点保存自己的设备凭据（0600），Pod 重建后不用重新注册 |
+| `hostNetwork: true` | 节点自己的监听端口、连接、网卡；这不会打开端口 |
+| `hostPID: true` + `SYS_PTRACE` + `DAC_READ_SEARCH` | 把监听端口对应到其它用户、其它进程的进程名。去掉它们端口仍会上报，只是进程名为空，服务页按进程名的判断会失效 |
+| 以 root 运行 | 读容器运行时的套接字，以及上面这些 |
+| 不开 `privileged`，禁止提权，其余能力全部去掉，根文件系统只读，seccomp 用 RuntimeDefault | 收窄攻击面，不改变上面说的等同 root 的事实 |
+| hostPath `/var/lib/picus-edge-k8s`（可写） | 各节点保存自己的设备凭据（0600），Pod 重建后不用重新注册 |
 | hostPath `/etc/os-release`（只读） | 报告节点自己的操作系统，而不是镜像的 |
 | tolerations `Exists` | 控制面节点、有污点的节点也安装 |
 | 命名空间带 `pod-security.kubernetes.io/enforce: privileged` | 上面几项会被 Pod Security 的 baseline 和 restricted 级别拒绝 |
+
+这三项是否都需要，在一台跑着 80 个进程的 Linux 机器上实测过（root、宿主进程命名空间、去掉全部能力后逐项加回）：两项能力都不给时只能读到 1 个进程的套接字归属；只给 `SYS_PTRACE` 是 33 个（只有 root 的进程）；只给 `DAC_READ_SEARCH` 是 1 个；两项都给才是全部。所以都保留。
 
 ## 开启容器采集（可选）
 
@@ -51,20 +71,24 @@ kubectl apply -f "https://<平台>/api/v1/devices/edge/daemonset.yaml?server=htt
 - 设置 `PICUS_EDGE_COLLECT_CONTAINERS=true` 与 `PICUS_EDGE_CONTAINER_SOCKET`；
 - 把套接字所在目录只读挂进同一路径（挂目录而不是文件，运行时重启后套接字换了也能连上）。套接字直接放在 `/run` 或 `/var/run` 下时（如 `/var/run/docker.sock`）只挂这一个套接字文件，免得把节点上其它套接字一并带进来；这种情况下运行时重启后要重建 Edge 的 Pod。
 
-含义：这等于让 Edge 能访问该运行时。套接字不能直接放在根目录下。
+含义：挂进来的是套接字所在目录时，目录里的其它套接字也能被连接（只读挂载不限制连接套接字），这等于让 Edge 能访问该节点的容器运行时。套接字不能直接放在根目录下。
+
+## 主机版 Edge 开启容器采集
+
+安装脚本暂时没有这个参数。在 systemd 单元的环境里加 `PICUS_EDGE_COLLECT_CONTAINERS=true`（可选 `PICUS_EDGE_CONTAINER_SOCKET=<路径>`），并让 Edge 的运行用户能读写该套接字，然后 `systemctl daemon-reload && systemctl restart` 该单元。含义同上：这等于让 Edge 能访问该机器的容器运行时。
 
 ## 凭据放在哪里
 
-- 注册令牌：Kubernetes Secret `picus-edge-enroll`，清单只引用它（`optional`），不写进清单正文。节点注册完以后可以删掉 Secret，Pod 不受影响。
-- 设备凭据：各节点的 `/var/lib/picus-edge`，权限 0600，只有该节点的 Edge 持有。
+- 注册令牌：Kubernetes Secret `picus-edge-enroll`，清单只引用它（`optional`），不写进清单正文。
+- 设备凭据：各节点的 `/var/lib/picus-edge-k8s`，权限 0600，只有该节点的 Edge 持有。
 - 平台只存令牌和设备凭据的哈希。
 
 ## 新增节点
 
-新节点加入集群后，DaemonSet 会自动在上面起 Pod。若 Secret 已删除，或令牌过期、次数已用完，先在控制台重新生成令牌，再更新 Secret：
+新节点加入集群后，DaemonSet 会自动在上面起 Pod。若 Secret 已删除、令牌已撤销、过期或次数已用完，先在控制台重新生成令牌（会作废上一个），再更新 Secret：
 
 ```bash
-kubectl -n picus-edge create secret generic picus-edge-enroll --from-literal=token=<新令牌> --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n picus-edge create secret generic picus-edge-enroll --from-file=token=/dev/stdin --dry-run=client -o yaml | kubectl apply -f -
 kubectl -n picus-edge rollout restart daemonset/picus-edge
 ```
 
@@ -72,16 +96,17 @@ kubectl -n picus-edge rollout restart daemonset/picus-edge
 
 ## 升级
 
-改镜像参数后重新 `kubectl apply -f` 同一个地址。滚动更新，同一时间最多一个节点的 Edge 重启。
+改 `PICUS_EDGE_IMAGE` 后重新下载清单，再 `kubectl apply -f picus-edge.yaml`。滚动更新，同一时间最多一个节点的 Edge 重启。
 
 ## 卸载
 
-1. 删除工作负载：`kubectl delete -f "<安装时的清单地址>"`，或直接 `kubectl delete namespace picus-edge`（连同 Secret 一起删）。
-2. 每个节点上删除 `/var/lib/picus-edge`，设备凭据随之清除。
+1. 删除工作负载：`kubectl delete -f picus-edge.yaml`，或直接 `kubectl delete namespace picus-edge`（连同 Secret 一起删）。
+2. 每个节点上只删除 `/var/lib/picus-edge-k8s`，设备凭据随之清除。**不要删 `/var/lib/picus-edge`**，那是主机版 Edge 的目录。
 3. 在控制台资源页移除这些设备，平台侧的凭据立即作废。
-4. 若 Secret 在别的命名空间或单独保留，一并删除：`kubectl -n picus-edge delete secret picus-edge-enroll`。
+4. 在控制台「注册令牌」里撤销还没用完的令牌；Secret 在别的命名空间或单独保留时一并删除：`kubectl -n picus-edge delete secret picus-edge-enroll`。
 
 ## 已知限制
 
 - 磁盘信息是容器视角：Edge 看到的是自己容器的挂载，不是节点的全部磁盘。
-- 没有在真实集群上验证。清单只做了静态校验（能按 Kubernetes 类型严格解码、安全属性成立）。
+- 监听端口列表有上限，超出被截断时服务页会标明「查不到不代表没在听」；只监听在回环地址的端口，抓取目标连不到。
+- 没有在真实集群上验证，只在一次性的 k3s 单节点容器里装过。清单另外做了静态校验（能按 Kubernetes 类型严格解码、安全属性成立）。

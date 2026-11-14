@@ -12,6 +12,7 @@ import (
 	"strings"
 	"text/template"
 
+	"picus/internal/auth"
 	"picus/internal/httpapi"
 )
 
@@ -74,7 +75,7 @@ func RenderDaemonSet(p DaemonSetParams) ([]byte, error) {
 		"Server":          quote(strings.TrimRight(p.Server, "/")),
 		"Insecure":        server.Scheme == "http",
 		"Image":           quote(p.Image),
-		"Namespace":       p.Namespace,
+		"Namespace":       quote(p.Namespace),
 		"Containers":      p.Socket != "",
 		"Socket":          quote(p.Socket),
 		"SocketMount":     quote(socketMount),
@@ -83,9 +84,13 @@ func RenderDaemonSet(p DaemonSetParams) ([]byte, error) {
 	return out.Bytes(), err
 }
 
-func (m *Module) daemonSet(w http.ResponseWriter, r *http.Request) {
+func (m *Module) daemonSet(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	if m.publicURL == "" || m.edgeImage == "" {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "devices.daemonset_not_configured", "生成清单前，需要先在平台上配置 PICUS_PUBLIC_URL（对外地址）和 PICUS_EDGE_IMAGE（Edge 镜像）")
+		return
+	}
 	q := r.URL.Query()
-	manifest, err := RenderDaemonSet(DaemonSetParams{Server: q.Get("server"), Image: q.Get("image"), Namespace: q.Get("namespace"), Socket: q.Get("container_socket")})
+	manifest, err := RenderDaemonSet(DaemonSetParams{Server: m.publicURL, Image: m.edgeImage, Namespace: q.Get("namespace"), Socket: q.Get("container_socket")})
 	switch {
 	case errors.Is(err, errDaemonSetServer):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "devices.daemonset_server_invalid", "server 必须是 http:// 或 https:// 开头的平台地址")
@@ -99,7 +104,8 @@ func (m *Module) daemonSet(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(m.log, w, r, err)
 	default:
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Content-Disposition", `attachment; filename="picus-edge.yaml"`)
+		w.Header().Set("Cache-Control", "no-store")
 		_, _ = w.Write(manifest)
 	}
 }

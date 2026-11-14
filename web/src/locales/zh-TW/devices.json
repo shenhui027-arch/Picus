@@ -8,6 +8,8 @@
     "dropped_one": "容器太多，另有 {{count}} 個沒有列出",
     "dropped_other": "容器太多，另有 {{count}} 個沒有列出",
     "stale": "資料已過期",
+    "lastResult": "下面是 {{time}} 採集到的結果",
+    "lastResultUndated": "下面是上次採集到的結果",
     "observedAt": "最後上報於 {{time}}",
     "notEnabled": "這台機器沒有開啟容器採集",
     "failed": "容器讀取失敗：{{reason}}",
@@ -166,13 +168,36 @@
       "certTargetsHint": "host:port，逗號分隔。本機地址總是允許；其餘不在清單裡的不會去連線。"
     },
     "kube": {
-      "image": "Edge 映象",
       "nodes": "節點數上限",
+      "nodesPlaceholder": "要裝的節點數（含控制面節點）",
       "socket": "容器執行時套接字",
       "socketHint": "填了才採集容器，也就等於讓 Edge 能訪問該執行時。",
       "commandLabel": "Kubernetes 安裝命令",
       "generate": "生成令牌",
-      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。"
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
+      "privilegeTitle": "這個 DaemonSet 等同於節點的 root 許可權",
+      "privilegeBody": "Pod 以 root 執行在節點的網路和程序名稱空間裡；填了容器執行時套接字，等於讓它能訪問該節點的容器執行時。",
+      "download": "下載清單",
+      "downloading": "正在下載",
+      "token": "令牌",
+      "copyToken": "複製令牌",
+      "tokenCopied": "令牌已複製",
+      "tokenHint": "執行第二條命令後貼上令牌，再按 Ctrl+D。"
+    },
+    "tokens": {
+      "title": "註冊令牌",
+      "label": "未用完的註冊令牌",
+      "createdBy": "建立人",
+      "createdAt": "建立時間",
+      "used": "已用 / 上限",
+      "expiresAt": "到期時間",
+      "revoke": "撤銷",
+      "revokeTitle": "撤銷這個令牌？",
+      "revokeConsequence": "撤銷後，還沒註冊的機器不能再用它接入；已經接入的機器不受影響。",
+      "revokeConfirm": "撤銷",
+      "revokePending": "正在撤銷",
+      "revoked": "令牌已撤銷",
+      "loadFailed": "令牌列表讀取失敗：{{reason}}"
     },
     "methods": {
       "label": "接入方式",
@@ -192,8 +217,8 @@
     "body_invalid": "請求體不是合法的 JSON",
     "token_uses_invalid": "可用次數必須在 1 到 1000 之間",
     "token_ttl_invalid": "有效期必須在 1 到 720 小時之間，一次性令牌不能超過 1 小時",
-    "daemonset_server_invalid": "平台地址不合法",
-    "daemonset_image_invalid": "映象引用不合法",
+    "token_not_found": "令牌不存在，可能已用完、過期或已被撤銷",
+    "daemonset_not_configured": "平台還沒有配置 Edge 映象和公開地址，請先設定環境變數 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
     "daemonset_namespace_invalid": "名稱空間名不合法",
     "daemonset_socket_invalid": "套接字路徑不合法"
   }

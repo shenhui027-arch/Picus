@@ -36,8 +36,8 @@ func ContainersState(seen edgeproto.HostObservation) (state, reason, detail stri
 }
 
 // hostContainers makes a node for each container the Edge listed, running on the host, and ties
-// the traced services whose host.name is one of those containers (its short id, its name or its
-// pod) to it. It records the collection state on the host either way.
+// the traced services whose host.name is one of those containers (its short id or its pod name)
+// to it. It records the collection state on the host either way.
 func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, services []ServiceHost) {
 	state, reason, detail := ContainersState(seen)
 	if state != ContainersCollected {
@@ -65,7 +65,7 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 		}
 		b.node(Node{Ref: ref, Kind: KindContainer, Key: c.ID, Owner: self.Ref, Name: name, Attrs: attrs})
 		b.edge(ref, self.Ref, RunsOn, map[string]any{"via": "runtime"})
-		names := []string{strings.ToLower(c.ID[:min(len(c.ID), containerIDPrefix)]), strings.ToLower(c.Name), strings.ToLower(c.Pod)}
+		names := []string{strings.ToLower(c.ID[:min(len(c.ID), containerIDPrefix)]), strings.ToLower(c.Pod)}
 		for _, n := range names {
 			if n != "" && !slices.Contains(byHostName[n], ref) {
 				byHostName[n] = append(byHostName[n], ref)
@@ -89,11 +89,11 @@ func hostContainers(b *builder, self *Node, seen edgeproto.HostObservation, serv
 }
 
 // ContainerHostNames are the names a process inside one of these containers may report as its
-// host.name: the short id, the container name and the pod name, lower case.
+// host.name: the short id and the pod name, lower case.
 func ContainerHostNames(containers []edgeproto.Container) []string {
 	var out []string
 	for _, c := range containers {
-		for _, n := range []string{c.ID[:min(len(c.ID), containerIDPrefix)], c.Name, c.Pod} {
+		for _, n := range []string{c.ID[:min(len(c.ID), containerIDPrefix)], c.Pod} {
 			if n = strings.ToLower(strings.TrimSpace(n)); n != "" {
 				out = append(out, n)
 			}

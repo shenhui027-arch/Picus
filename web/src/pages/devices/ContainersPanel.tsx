@@ -30,8 +30,8 @@ function Ports({ ports }: { ports: ContainerPort[] | null }) {
   );
 }
 
-/** The one sentence for a host without a list: collection off, failed, never reported, or nothing running. */
-function Empty({ data }: { data: HostContainers }) {
+/** The one sentence for how collection stands when it did not succeed (off, failed, never reported), or that nothing is running. */
+function StateLine({ data }: { data: HostContainers }) {
   const { t } = useTranslation('devices');
   const line = 'text-[13px] leading-5';
   switch (data.state) {
@@ -85,7 +85,12 @@ export function ContainersPanel({ deviceId, timezone }: { deviceId: number; time
           <Button size="sm" onClick={() => void query.refetch()}>{t('list.retry')}</Button>
         </div>
       )}
-      {data && all.length === 0 && <Empty data={data} />}
+      {data && (data.state !== 'collected' || all.length === 0) && <StateLine data={data} />}
+      {data && data.state !== 'collected' && all.length > 0 && (
+        <p className="text-[13px] leading-5 text-muted">
+          {data.observed_at ? t('containers.lastResult', { time: formatAt(data.observed_at, timezone) }) : t('containers.lastResultUndated')}
+        </p>
+      )}
       {data && items.length > 0 && (
         <div className="ui-reveal -mx-4 overflow-x-auto">
           <Table aria-label={t('containers.title')} className="min-w-[540px]">
@@ -109,7 +114,7 @@ export function ContainersPanel({ deviceId, timezone }: { deviceId: number; time
                     <span title={item.image} className="block truncate font-mono text-xs text-muted">{item.image || t('containers.dash')}</span>
                   </Td>
                   <Td>
-                    <StatusPill tone={stateTone[item.state] ?? 'neutral'}>
+                    <StatusPill tone={data.state === 'collected' ? (stateTone[item.state] ?? 'neutral') : 'neutral'}>
                       {t(`containers.state.${knownStates.includes(item.state) ? item.state : 'unknown'}`)}
                     </StatusPill>
                   </Td>

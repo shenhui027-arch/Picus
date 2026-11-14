@@ -21,11 +21,13 @@ type HostSockets struct {
 	ObservedAt time.Time // when the Edge last reported
 	Fresh      bool      // false: the report is too old to judge from (Edge offline or discovery stalled)
 	Listeners  []Socket  // nil: the Edge could not read them
+	Truncated  bool      // the Edge's listener list was capped
 }
 
 // Socket is one listening socket.
 type Socket struct {
 	Protocol string
+	Address  string // bound IP address
 	Port     int
 	Process  string // empty when the Edge may not see the owner
 }
@@ -67,11 +69,13 @@ const (
 	checkFail    = "fail"
 	checkUnknown = "unknown"
 
-	reasonHostUnmanaged    = "host_unmanaged"
-	reasonEdgeStale        = "edge_stale"
-	reasonListenersMissing = "listeners_missing"
-	reasonEdgeUnavailable  = "edge_unavailable"
-	reasonNoProcess        = "no_matching_process"
+	reasonHostUnmanaged      = "host_unmanaged"
+	reasonEdgeStale          = "edge_stale"
+	reasonListenersMissing   = "listeners_missing"
+	reasonListenersTruncated = "listeners_truncated"
+	reasonLoopbackOnly       = "loopback_only"
+	reasonEdgeUnavailable    = "edge_unavailable"
+	reasonNoProcess          = "no_matching_process"
 )
 
 // livenessCheck is one piece of evidence behind a service's liveness.
@@ -143,12 +147,24 @@ func (v *socketView) portCheck(instance, host string, port int) livenessCheck {
 		return c
 	}
 	c.Host, c.State = h.Host, checkFail
+	loopback := false
 	for _, l := range h.Listeners {
 		if l.Protocol == "tcp" && l.Port == port {
+			if net.ParseIP(l.Address).IsLoopback() {
+				loopback = true
+				continue
+			}
 			c.State = checkOK
 			if c.Process == "" {
 				c.Process = l.Process
 			}
+		}
+	}
+	if c.State != checkOK {
+		if loopback {
+			c.Reason = reasonLoopbackOnly
+		} else if h.Truncated {
+			c.State, c.Reason = checkUnknown, reasonListenersTruncated
 		}
 	}
 	return c
@@ -184,19 +200,24 @@ func (v *socketView) judgeScrape(instances []instanceUp) (string, []livenessChec
 	return "down", capChecks(checks)
 }
 
-// judgeProcess is the liveness of a service seen only in logs: is a process of its name listening
-// on a machine whose Edge reported recently. Edges report only listening processes, so a service
-// that listens nowhere cannot be told from one that is not running: no match is unknown, not down.
-func (v *socketView) judgeProcess(name string) (string, []livenessCheck) {
+// judgeProcess lists same-name listening processes on freshly observed machines. Log-only
+// services have no known host, so even a match cannot establish the service's liveness.
+func (v *socketView) judgeProcess(name string) (string, []livenessCheck, bool) {
 	if v.unavailable {
-		return "unknown", []livenessCheck{{Kind: checkProcess, State: checkUnknown, Reason: reasonEdgeUnavailable}}
+		return "unknown", []livenessCheck{{Kind: checkProcess, State: checkUnknown, Reason: reasonEdgeUnavailable}}, false
 	}
 	want := strings.ToLower(name)
 	var checks []livenessCheck
+	fresh, listenersRead := false, false
 	for _, h := range v.hosts {
 		if !h.Fresh {
 			continue
 		}
+		fresh = true
+		if h.Listeners == nil {
+			continue
+		}
+		listenersRead = true
 		seen := map[int]bool{}
 		for _, l := range h.Listeners {
 			if l.Process != "" && strings.ToLower(l.Process) == want && !seen[l.Port] {
@@ -205,10 +226,19 @@ func (v *socketView) judgeProcess(name string) (string, []livenessCheck) {
 			}
 		}
 	}
-	if len(checks) == 0 {
-		return "unknown", []livenessCheck{{Kind: checkProcess, State: checkUnknown, Reason: reasonNoProcess}}
+	if len(checks) > 0 {
+		return "unknown", capChecks(checks), true
 	}
-	return "up", capChecks(checks)
+	reason := reasonNoProcess
+	switch {
+	case len(v.hosts) == 0:
+		reason = reasonHostUnmanaged
+	case !fresh:
+		reason = reasonEdgeStale
+	case !listenersRead:
+		reason = reasonListenersMissing
+	}
+	return "unknown", []livenessCheck{{Kind: checkProcess, State: checkUnknown, Reason: reason}}, false
 }
 
 // capChecks keeps the first maxChecks, failures first, then unknowns.

@@ -90,8 +90,15 @@ func TestCollectContainers(t *testing.T) {
 	for i := range many {
 		many[i] = edgeproto.Container{ID: fmt.Sprint(i), Name: strings.Repeat("é", 200), State: "exited"}
 	}
-	kept, dropped := capContainers(many)
+	kept, dropped := capContainers(many, edgeproto.MaxContainersBytes)
 	if len(kept)+dropped != len(many) || len(kept) > edgeproto.MaxContainers || dropped < 7 || len(kept[0].Name) > edgeproto.MaxContainerString {
 		t.Errorf("caps: kept %d, dropped %d, name %d bytes", len(kept), dropped, len(kept[0].Name))
+	}
+	// The other sections can leave the containers little or nothing of the frame.
+	if kept, dropped := capContainers(many[:20], 2000); len(kept) == 0 || len(kept) >= 20 || len(kept)+dropped != 20 {
+		t.Errorf("small budget: kept %d, dropped %d", len(kept), dropped)
+	}
+	if kept, dropped := capContainers(many[:20], 0); len(kept) != 0 || dropped != 20 {
+		t.Errorf("no budget: kept %d, dropped %d", len(kept), dropped)
 	}
 }

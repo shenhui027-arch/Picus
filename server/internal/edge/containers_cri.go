@@ -25,7 +25,11 @@ import (
 
 // criContainers lists the containers of the CRI runtime behind socket.
 func criContainers(ctx context.Context, socket string) ([]edgeproto.Container, error) {
-	conn, err := grpc.NewClient("unix://"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(
+		"unix://"+socket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20)),
+	)
 	if err != nil {
 		return nil, err
 	}

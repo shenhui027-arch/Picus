@@ -74,7 +74,9 @@
         "edge_stale": "这台主机的 Edge 报告太旧",
         "listeners_missing": "Edge 没读到监听端口",
         "edge_unavailable": "读不到 Edge 的数据",
-        "no_matching_process": "没有监听端口的进程叫这个名字"
+        "no_matching_process": "没有监听端口的进程叫这个名字",
+        "listeners_truncated": "Edge 的监听端口列表被上限截断，查不到不代表没在听",
+        "loopback_only": "端口只监听在本机回环地址，抓取目标连不到"
       }
     },
     "instancesHint": "实例数来自调用链上报的 service.instance.id",
@@ -105,7 +107,7 @@
       "liveness_down": "只有存活检查：抓取失败",
       "liveness_up": "只有存活检查：存活",
       "liveness_partial": "只有存活检查：部分异常",
-      "liveness_process_up": "只有日志，进程在监听端口",
+      "liveness_process_seen": "只有日志，看到同名进程在监听端口，但不能据此判断存活",
       "logs_only": "只有日志，未接入调用链"
     },
     "warnings": {

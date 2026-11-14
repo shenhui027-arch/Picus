@@ -7,6 +7,7 @@ import { Button, EmptyState, InfoTip, Input, Panel, Switch, Tabs, TabsContent, T
 import { Expand } from '../mcp/parts';
 import { useCreateEnrollmentToken, useDevices } from './api';
 import { formatAt } from './format';
+import { EnrollmentTokens } from './EnrollmentTokens';
 import { KubernetesInstall } from './KubernetesInstall';
 
 /** What the machine's owner lets the platform do there; all off unless set here. Each becomes an install flag. */
@@ -127,6 +128,8 @@ export function EdgeSection() {
           <TabsContent value="kubernetes" className="pt-0"><KubernetesInstall /></TabsContent>
         </Tabs>
       </Panel>
+
+      {isAdmin && <EnrollmentTokens />}
 
       <Panel title={t('edge.enrolledTitle')} actions={<Link to="/devices" className="motion-fast text-[13px] font-semibold text-accent-fg transition-colors hover:text-accent-text">{t('edge.viewAll')}</Link>}>
         {devices.isPending && (

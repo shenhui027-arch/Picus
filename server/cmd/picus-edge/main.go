@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"picus/internal/actioncatalog"
@@ -98,6 +99,7 @@ func run(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
+	*token = strings.TrimSpace(*token)
 	if !ok1 || !ok2 {
 		fmt.Fprintln(os.Stderr, "PICUS_EDGE_TERMINAL_MAX_FILE_MB 和 PICUS_EDGE_TERMINAL_MAX_WINDOW_MB 必须是整数")
 		return exitUsage

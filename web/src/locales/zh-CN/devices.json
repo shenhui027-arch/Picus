@@ -8,6 +8,8 @@
     "dropped_one": "容器太多，另有 {{count}} 个没有列出",
     "dropped_other": "容器太多，另有 {{count}} 个没有列出",
     "stale": "数据已过期",
+    "lastResult": "下面是 {{time}} 采集到的结果",
+    "lastResultUndated": "下面是上次采集到的结果",
     "observedAt": "最后上报于 {{time}}",
     "notEnabled": "这台机器没有开启容器采集",
     "failed": "容器读取失败：{{reason}}",
@@ -166,13 +168,36 @@
       "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。"
     },
     "kube": {
-      "image": "Edge 镜像",
       "nodes": "节点数上限",
+      "nodesPlaceholder": "要装的节点数（含控制面节点）",
       "socket": "容器运行时套接字",
       "socketHint": "填了才采集容器，也就等于让 Edge 能访问该运行时。",
       "commandLabel": "Kubernetes 安装命令",
       "generate": "生成令牌",
-      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。"
+      "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
+      "privilegeTitle": "这个 DaemonSet 等同于节点的 root 权限",
+      "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里；填了容器运行时套接字，等于让它能访问该节点的容器运行时。",
+      "download": "下载清单",
+      "downloading": "正在下载",
+      "token": "令牌",
+      "copyToken": "复制令牌",
+      "tokenCopied": "令牌已复制",
+      "tokenHint": "执行第二条命令后粘贴令牌，再按 Ctrl+D。"
+    },
+    "tokens": {
+      "title": "注册令牌",
+      "label": "未用完的注册令牌",
+      "createdBy": "创建人",
+      "createdAt": "创建时间",
+      "used": "已用 / 上限",
+      "expiresAt": "到期时间",
+      "revoke": "撤销",
+      "revokeTitle": "撤销这个令牌？",
+      "revokeConsequence": "撤销后，还没注册的机器不能再用它接入；已经接入的机器不受影响。",
+      "revokeConfirm": "撤销",
+      "revokePending": "正在撤销",
+      "revoked": "令牌已撤销",
+      "loadFailed": "令牌列表读取失败：{{reason}}"
     },
     "methods": {
       "label": "接入方式",
@@ -192,8 +217,8 @@
     "body_invalid": "请求体不是合法的 JSON",
     "token_uses_invalid": "可用次数必须在 1 到 1000 之间",
     "token_ttl_invalid": "有效期必须在 1 到 720 小时之间，一次性令牌不能超过 1 小时",
-    "daemonset_server_invalid": "平台地址不合法",
-    "daemonset_image_invalid": "镜像引用不合法",
+    "token_not_found": "令牌不存在，可能已用完、过期或已被撤销",
+    "daemonset_not_configured": "平台还没有配置 Edge 镜像和公开地址，请先设置环境变量 PICUS_PUBLIC_URL 和 PICUS_EDGE_IMAGE",
     "daemonset_namespace_invalid": "命名空间名不合法",
     "daemonset_socket_invalid": "套接字路径不合法"
   }

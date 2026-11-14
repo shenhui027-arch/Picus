@@ -41,8 +41,8 @@ const (
 var lldpcliDirs = []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin", "/usr/local/sbin", "/usr/local/bin"}
 
 // CollectTopology reads this machine's listeners, connections, ARP table, LLDP neighbors and, when
-// the owner allows it, containers under
-// one overall deadline.
+// the owner allows it, containers under one overall deadline. The encoded result does not exceed
+// edgeproto.MaxObservationBytes.
 func CollectTopology(ctx context.Context, containers ContainerConfig) edgeproto.HostObservation {
 	ctx, cancel := context.WithTimeout(ctx, observeDeadline)
 	defer cancel()

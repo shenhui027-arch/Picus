@@ -145,6 +145,7 @@ export function useHostContainers(deviceId: number) {
 }
 
 export interface EnrollmentToken {
+  id: number;
   token: string;
   expires_at: string;
   uses: number;
@@ -152,5 +153,32 @@ export interface EnrollmentToken {
 
 /** Creates an enrollment token, one-time unless options ask for more uses. It is only ever returned by this call. */
 export function useCreateEnrollmentToken() {
-  return useMutation({ mutationFn: (options?: { uses: number; ttl_hours: number }) => api<EnrollmentToken>('/devices/enrollment-tokens', { method: 'POST', body: options ?? {} }) });
+  const client = useQueryClient();
+  return useMutation({ mutationFn: (options?: { uses: number; ttl_hours: number }) => api<EnrollmentToken>('/devices/enrollment-tokens', { method: 'POST', body: options ?? {} }), onSuccess: () => client.invalidateQueries({ queryKey: tokensKey }) });
+}
+
+/** An enrollment token still usable: not used up, not expired. The token itself is never listed. */
+export interface PendingToken {
+  id: number;
+  created_by: string;
+  created_at: string;
+  uses: number;
+  max_uses: number;
+  expires_at: string;
+}
+
+const tokensKey = ['devices', 'enrollment-tokens'];
+
+/** The enrollment tokens that can still be used (admin only). */
+export function usePendingTokens(enabled: boolean) {
+  return useQuery({ queryKey: tokensKey, queryFn: () => api<{ items: PendingToken[]; total: number }>('/devices/enrollment-tokens'), enabled });
+}
+
+/** Revokes a token: machines that have not enrolled with it yet can no longer do so. */
+export function useRevokeEnrollmentToken() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<void>(`/devices/enrollment-tokens/${id}`, { method: 'DELETE' }),
+    onSuccess: () => client.invalidateQueries({ queryKey: tokensKey }),
+  });
 }

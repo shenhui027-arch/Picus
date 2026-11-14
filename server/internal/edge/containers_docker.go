@@ -51,7 +51,7 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 		if resp.StatusCode != http.StatusOK {
 			return fmt.Errorf("%d %s", resp.StatusCode, path)
 		}
-		return json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(result)
+		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result)
 	}
 	var version struct {
 		Components []struct {
@@ -68,24 +68,42 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 			break
 		}
 	}
-	var listed []struct {
-		ID    string   `json:"Id"`
-		Names []string `json:"Names"`
-		Image string   `json:"Image"`
-		State string   `json:"State"`
-		Ports []struct {
-			IP          string `json:"IP"`
-			PrivatePort uint16 `json:"PrivatePort"`
-			PublicPort  uint16 `json:"PublicPort"`
-			Type        string `json:"Type"`
-		} `json:"Ports"`
-		Labels map[string]string `json:"Labels"`
-	}
-	if err := get("/containers/json?all=1", &listed); err != nil {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json?all=1", nil)
+	if err != nil {
 		return nil, err
 	}
-	list := make([]edgeproto.Container, 0, len(listed))
-	for _, item := range listed {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%d /containers/json?all=1", resp.StatusCode)
+	}
+	body := &io.LimitedReader{R: resp.Body, N: (64 << 20) + 1}
+	dec := json.NewDecoder(body)
+	token, err := dec.Token()
+	if err == nil && token != json.Delim('[') {
+		err = fmt.Errorf("expected container list")
+	}
+	list := []edgeproto.Container{}
+	for err == nil && dec.More() {
+		var item struct {
+			ID    string   `json:"Id"`
+			Names []string `json:"Names"`
+			Image string   `json:"Image"`
+			State string   `json:"State"`
+			Ports []struct {
+				IP          string `json:"IP"`
+				PrivatePort uint16 `json:"PrivatePort"`
+				PublicPort  uint16 `json:"PublicPort"`
+				Type        string `json:"Type"`
+			} `json:"Ports"`
+			Labels map[string]string `json:"Labels"`
+		}
+		if err = dec.Decode(&item); err != nil {
+			break
+		}
 		if item.Labels["io.kubernetes.docker.type"] == "podsandbox" {
 			continue
 		}
@@ -114,6 +132,18 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 			ID: item.ID, Name: name, Image: item.Image, Runtime: runtimeName, State: state,
 			Ports: ports, Pod: item.Labels["io.kubernetes.pod.name"], Namespace: item.Labels["io.kubernetes.pod.namespace"],
 		})
+	}
+	if err == nil {
+		_, err = dec.Token()
+	}
+	if err == nil {
+		_, err = io.Copy(io.Discard, body)
+	}
+	if body.N == 0 {
+		return nil, fmt.Errorf("容器列表超过 64 MiB")
+	}
+	if err != nil {
+		return nil, err
 	}
 	sortContainers(list)
 	for i := 0; i < len(list) && i < edgeproto.MaxContainers; i++ {

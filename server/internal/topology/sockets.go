@@ -10,23 +10,18 @@ import (
 )
 
 // HostSockets tells telemetry what each machine running an Edge last reported as listening, for
-// judging services that have no traces. It reads the stored graph: the listeners attribute of the
-// managed host nodes, and when their Edge last reported.
+// judging services that have no traces. It reads managed host nodes and when their Edge last reported.
 func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, error) {
-	snap, err := m.store.load(ctx)
+	hosts, err := m.store.hostSockets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var hosts []nodeRow
-	var ids []int64
-	for _, n := range snap.nodes {
-		if n.Kind == string(discover.KindHost) && attrInt(n.Attrs, discover.AttrDeviceID) > 0 {
-			hosts = append(hosts, n)
-			ids = append(ids, n.ID)
-		}
-	}
 	if len(hosts) == 0 {
 		return nil, nil
+	}
+	ids := make([]int64, 0, len(hosts))
+	for _, n := range hosts {
+		ids = append(ids, n.ID)
 	}
 	aliases, err := m.store.aliases(ctx, ids)
 	if err != nil {
@@ -43,12 +38,11 @@ func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, erro
 	out := make([]telemetry.HostSockets, 0, len(hosts))
 	for _, n := range hosts {
 		h := telemetry.HostSockets{DeviceID: attrInt(n.Attrs, discover.AttrDeviceID), Host: n.Name}
-		for _, s := range n.Sources {
-			if s.Source == string(discover.SourceEdge) {
-				h.ObservedAt = s.LastSeen
-			}
+		if n.ObservedAt != nil {
+			h.ObservedAt = *n.ObservedAt
 		}
-		h.Fresh = !h.ObservedAt.IsZero() && snap.now.Sub(h.ObservedAt) <= staleAfter
+		h.Fresh = !h.ObservedAt.IsZero() && n.Now.Sub(h.ObservedAt) <= staleAfter
+		h.Truncated, _ = n.Attrs[discover.AttrListenersTruncated].(bool)
 		h.Names = append(names[n.ID], strings.ToLower(n.Name))
 		if ips, ok := n.Attrs[discover.AttrIPs].([]any); ok {
 			for _, v := range ips {
@@ -59,13 +53,15 @@ func (m *Module) HostSockets(ctx context.Context) ([]telemetry.HostSockets, erro
 		}
 		slices.Sort(h.Names)
 		h.Names = slices.Compact(h.Names)
-		if raw, ok := n.Attrs["listeners"].([]any); ok {
+		missing, _ := n.Attrs[discover.AttrListenersMissing].(bool)
+		if raw, ok := n.Attrs["listeners"].([]any); ok && !missing {
 			h.Listeners = make([]telemetry.Socket, 0, len(raw))
 			for _, v := range raw {
 				l, _ := v.(map[string]any)
 				protocol, _ := l["protocol"].(string)
+				address, _ := l["address"].(string)
 				process, _ := l["process"].(string)
-				h.Listeners = append(h.Listeners, telemetry.Socket{Protocol: protocol, Port: int(attrInt(l, "port")), Process: process})
+				h.Listeners = append(h.Listeners, telemetry.Socket{Protocol: protocol, Address: address, Port: int(attrInt(l, "port")), Process: process})
 			}
 		}
 		out = append(out, h)

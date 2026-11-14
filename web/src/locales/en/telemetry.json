@@ -74,7 +74,9 @@
         "edge_stale": "This host's Edge report is too old",
         "listeners_missing": "The Edge couldn't read listening ports",
         "edge_unavailable": "Edge data is unavailable",
-        "no_matching_process": "No listening process has this name"
+        "no_matching_process": "No listening process has this name",
+        "listeners_truncated": "The Edge's listener list was cut off at its limit, so not finding the port does not mean nothing listens",
+        "loopback_only": "The port listens only on the loopback address, so a scrape target cannot reach it"
       }
     },
     "instancesHint": "Instance count comes from the service.instance.id reported with traces",
@@ -105,7 +107,7 @@
       "liveness_down": "Liveness only: scrape failing",
       "liveness_up": "Liveness only: up",
       "liveness_partial": "Liveness only: partly failing",
-      "liveness_process_up": "Logs only, process is listening",
+      "liveness_process_seen": "Logs only: a process of this name is listening, which does not prove liveness",
       "logs_only": "Logs only, not traced"
     },
     "warnings": {

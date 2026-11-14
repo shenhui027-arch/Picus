@@ -413,8 +413,8 @@ func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
 	loki := lokiFixture(200, demoLabelValues)
 	defer loki.Close()
 	hostA := HostSockets{DeviceID: 1, Host: "host-a", Names: []string{"host-a"}, Fresh: true,
-		Listeners: []Socket{{"tcp", 80, "nginx"}, {"tcp", 8080, "java"}, {"tcp", 7000, "Cron-Runner"}}}
-	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", 9200, "legacy-exporter"}}}
+		Listeners: []Socket{{"tcp", "0.0.0.0", 80, "nginx"}, {"tcp", "::", 8080, "java"}, {"tcp", "127.0.0.1", 7000, "Cron-Runner"}}}
+	hostB := HostSockets{DeviceID: 2, Host: "host-b", Names: []string{"host-b"}, Fresh: true, Listeners: []Socket{{"tcp", "10.0.0.2", 9200, "legacy-exporter"}}}
 
 	run := func(s Sockets) map[string]serviceResult {
 		m := newModule(prom.URL, loki.URL, "")
@@ -439,10 +439,24 @@ func TestUntracedLivenessUsesEdgeSockets(t *testing.T) {
 	check(got["node"], "up",
 		livenessCheck{Kind: "port", State: "fail", Instance: "host-a:9100", Host: "host-a", Port: 9100},
 		livenessCheck{Kind: "scrape", State: "ok", Instance: "host-a:9100"})
-	// A process of the service's name is listening: up, case-insensitively.
-	check(got["cron-runner"], "up", livenessCheck{Kind: "process", State: "ok", Host: "host-a", Port: 7000, Process: "Cron-Runner"})
+	// A process of the service's name is listening somewhere: evidence, but not proof that this
+	// service is the one running, so it stays unknown.
+	check(got["cron-runner"], "unknown", livenessCheck{Kind: "process", State: "ok", Host: "host-a", Port: 7000, Process: "Cron-Runner"})
 	// Edges list only listening processes, so no match says nothing about a service that does not listen.
 	check(got["demo-worker"], "unknown", livenessCheck{Kind: "process", State: "unknown", Reason: "no_matching_process"})
+
+	// A port bound to loopback only cannot be what the scrape reaches; a port absent from a list
+	// that was cut short may still be listening.
+	loopback, cut := hostB, hostA
+	loopback.Listeners = []Socket{{"tcp", "127.0.0.1", 9200, "legacy-exporter"}}
+	cut.Truncated = true
+	got = run(fakeSockets{hosts: []HostSockets{cut, loopback}})
+	check(got["legacy"], "down",
+		livenessCheck{Kind: "scrape", State: "fail", Instance: "HOST-B:9200"},
+		livenessCheck{Kind: "port", State: "fail", Instance: "HOST-B:9200", Host: "host-b", Port: 9200, Reason: "loopback_only"})
+	check(got["node"], "up",
+		livenessCheck{Kind: "port", State: "unknown", Instance: "host-a:9100", Host: "host-a", Port: 9100, Reason: "listeners_truncated"},
+		livenessCheck{Kind: "scrape", State: "ok", Instance: "host-a:9100"})
 
 	// A stale report cannot show the process is gone, and a missing listener list cannot show it either.
 	hostB.Fresh = false

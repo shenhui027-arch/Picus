@@ -1,7 +1,10 @@
-# Picus Edge as a DaemonSet: one read-only agent per node. The Edge only dials out to the platform;
-# nothing here opens a port (no Service, no hostPort, no containerPort).
+# Picus Edge as a DaemonSet: one Edge per node. This Pod runs as root in the node's network and
+# process namespaces with SYS_PTRACE and DAC_READ_SEARCH. It is effectively node root: it can read
+# node files through /proc. The Edge process itself is the boundary; it only performs read-only
+# collection. Enabling container collection grants access to the node's container runtime.
+# The Edge only dials out to the platform; nothing here opens a port (no Service, no hostPort, no containerPort).
 # The enrollment token is not in this file. Create the Secret first:
-#   kubectl -n {{.Namespace}} create secret generic picus-edge-enroll --from-literal=token=<token>
+#   kubectl -n {{.Namespace}} create secret generic picus-edge-enroll --from-file=token=/dev/stdin
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -42,9 +45,10 @@ spec:
     spec:
       serviceAccountName: picus-edge
       automountServiceAccountToken: false
-      # The node's own listening ports, connections and process names are only visible from the
-      # host namespaces. This opens no port: the Edge only connects outwards.
+      # hostNetwork exposes the node's own listening ports, connections and network interfaces.
       hostNetwork: true
+      # With SYS_PTRACE and DAC_READ_SEARCH, hostPID resolves process names for listeners owned by
+      # other users and processes. Without them ports are still reported, with empty process names.
       hostPID: true
       dnsPolicy: ClusterFirstWithHostNet
       terminationGracePeriodSeconds: 30
@@ -84,6 +88,8 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+              # With hostPID, these resolve listening ports to process names across users and processes.
+              # Without them ports are still reported, with empty process names.
               add: ["SYS_PTRACE", "DAC_READ_SEARCH"]
             seccompProfile:
               type: RuntimeDefault
@@ -106,9 +112,11 @@ spec:
 {{- end}}
       volumes:
         # Each node keeps its own device credential here (mode 0600), so a recreated Pod does not enroll again.
+        # The install-script Edge uses /var/lib/picus-edge on the host. Sharing it would give the Pod
+        # that Edge's credential, making both Edges use the same device and displace each other's tunnel.
         - name: state
           hostPath:
-            path: /var/lib/picus-edge
+            path: /var/lib/picus-edge-k8s
             type: DirectoryOrCreate
         - name: os-release
           hostPath:

@@ -47,7 +47,7 @@ export interface LivenessCheck {
   port?: number;
   process?: string;
   /** Why the state is unknown, as a code. */
-  reason?: 'host_unmanaged' | 'edge_stale' | 'listeners_missing' | 'edge_unavailable' | 'no_matching_process';
+  reason?: 'host_unmanaged' | 'edge_stale' | 'listeners_missing' | 'edge_unavailable' | 'no_matching_process' | 'listeners_truncated' | 'loopback_only';
 }
 
 export interface ServicesResult {

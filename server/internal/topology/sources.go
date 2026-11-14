@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
@@ -688,9 +689,49 @@ func capHost(seen *edgeproto.HostObservation) {
 	seen.Connections = seen.Connections[:min(len(seen.Connections), edgeproto.MaxConnections)]
 	seen.ARP = seen.ARP[:min(len(seen.ARP), edgeproto.MaxARPEntries)]
 	seen.LLDP = seen.LLDP[:min(len(seen.LLDP), edgeproto.MaxSNMPNeighbors)]
-	seen.Containers = seen.Containers[:min(len(seen.Containers), edgeproto.MaxContainers)]
-	for i := range seen.Containers {
-		seen.Containers[i].Ports = seen.Containers[i].Ports[:min(len(seen.Containers[i].Ports), edgeproto.MaxContainerPorts)]
+	capString := func(s string, limit int) string {
+		if len(s) <= limit {
+			return s
+		}
+		for !utf8.RuneStart(s[limit]) {
+			limit--
+		}
+		return s[:limit]
+	}
+	containers := seen.Containers[:0]
+	dropped := 0
+	for _, c := range seen.Containers {
+		if c.ID == "" || len(c.ID) > 128 || len(containers) == edgeproto.MaxContainers {
+			dropped++
+			continue
+		}
+		c.Name = capString(c.Name, edgeproto.MaxContainerString)
+		c.Image = capString(c.Image, edgeproto.MaxContainerString)
+		c.Runtime = capString(c.Runtime, edgeproto.MaxContainerString)
+		c.Pod = capString(c.Pod, edgeproto.MaxContainerString)
+		c.Namespace = capString(c.Namespace, edgeproto.MaxContainerString)
+		switch c.State {
+		case "running", "created", "exited", "paused", "restarting", "dead", "unknown":
+		default:
+			c.State = "unknown"
+		}
+		c.Ports = c.Ports[:min(len(c.Ports), edgeproto.MaxContainerPorts)]
+		for i := range c.Ports {
+			switch c.Ports[i].Protocol {
+			case "tcp", "udp", "sctp":
+			default:
+				c.Ports[i].Protocol = ""
+			}
+			c.Ports[i].HostIP = capString(c.Ports[i].HostIP, 64)
+		}
+		containers = append(containers, c)
+	}
+	seen.Containers = containers
+	if dropped > 0 {
+		if seen.Truncated == nil {
+			seen.Truncated = map[string]int{}
+		}
+		seen.Truncated["containers"] += dropped
 	}
 }
 

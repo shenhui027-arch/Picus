@@ -159,6 +159,9 @@ const (
 	AttrKubeReady      = "kube_ready"      // bool: the Kubernetes node's Ready condition, on a host
 	AttrWorkloadStatus = "workload_status" // healthy, degraded, down, idle; Job and CronJob states (see package kube)
 
+	AttrListenersMissing   = "listeners_missing"   // bool: this observation could not read the listening sockets
+	AttrListenersTruncated = "listeners_truncated" // bool: the listening sockets were capped
+
 	// On a host running an Edge: {"state": Containers*, then "count" and "dropped" when collected,
 	// "reason" and "detail" otherwise}.
 	AttrContainers = "containers"

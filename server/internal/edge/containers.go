@@ -74,7 +74,10 @@ func (c *collector) containers(ctx context.Context, cfg ContainerConfig) {
 		c.missing("containers", edgeproto.MissingReadFailed+": "+err.Error())
 		return
 	}
-	kept, dropped := capContainers(list)
+	data, _ := json.Marshal(c.obs)
+	used := len(data)
+	budget := min(edgeproto.MaxContainersBytes, edgeproto.MaxObservationBytes-used)
+	kept, dropped := capContainers(list, budget)
 	c.obs.Containers = kept
 	c.truncated("containers", dropped)
 }
@@ -99,11 +102,14 @@ func listContainers(ctx context.Context, socket string) ([]edgeproto.Container, 
 
 // capContainers orders running containers first, then by name, and applies the caps of
 // edgeproto: MaxContainers, MaxContainerPorts per container, MaxContainerString bytes per string
-// (cut on a UTF-8 boundary) and MaxContainersBytes for the encoded list. dropped is how many
+// (cut on a UTF-8 boundary) and budget bytes for the encoded list. dropped is how many
 // containers were left out.
-func capContainers(list []edgeproto.Container) (kept []edgeproto.Container, dropped int) {
+func capContainers(list []edgeproto.Container, budget int) (kept []edgeproto.Container, dropped int) {
 	if list == nil {
 		list = []edgeproto.Container{}
+	}
+	if budget <= 0 {
+		return list[:0], len(list)
 	}
 	sortContainers(list)
 	for i := range list {
@@ -121,12 +127,12 @@ func capContainers(list []edgeproto.Container) (kept []edgeproto.Container, drop
 	if len(kept) > edgeproto.MaxContainers {
 		kept = kept[:edgeproto.MaxContainers]
 	}
-	if data, _ := json.Marshal(kept); len(data) > edgeproto.MaxContainersBytes {
+	if data, _ := json.Marshal(kept); len(data) > budget {
 		low, high := 0, len(kept)-1
 		for low < high {
 			mid := (low + high + 1) / 2
 			data, _ := json.Marshal(kept[:mid])
-			if len(data) <= edgeproto.MaxContainersBytes {
+			if len(data) <= budget {
 				low = mid
 			} else {
 				high = mid - 1

@@ -42,7 +42,11 @@ const (
 	MaxContainerString = 255 // bytes of a container's name, image, pod and namespace
 	// MaxContainersBytes bounds the encoded containers section, so the whole answer fits one frame
 	// next to the other sections; entries are dropped from the end until it does.
-	MaxContainersBytes   = 256 << 10
+	MaxContainersBytes = 256 << 10
+	// MaxObservationBytes bounds the whole encoded HostObservation, well under the tunnel's 1 MiB
+	// frame limit: a frame over that limit closes the tunnel. The containers section gets what the
+	// other sections leave of it, at most MaxContainersBytes.
+	MaxObservationBytes  = 900 << 10
 	MaxProbeAddresses    = 1024 // addresses one snmp.probe call expands to (a /22)
 	MaxSNMPInterfaces    = 1024
 	MaxSNMPAddresses     = 1024

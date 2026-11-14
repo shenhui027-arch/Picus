@@ -127,6 +127,28 @@ func (s *store) aliases(ctx context.Context, ids []int64) ([]aliasRow, error) {
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[aliasRow])
 }
 
+type hostSocketsRow struct {
+	ID         int64
+	Name       string
+	Attrs      map[string]any
+	ObservedAt *time.Time
+	Now        time.Time
+}
+
+// hostSockets reads managed hosts with their Edge sighting and the database clock.
+func (s *store) hostSockets(ctx context.Context) ([]hostSocketsRow, error) {
+	rows, err := s.pool.Query(ctx,
+		`SELECT n.id, n.name, n.attrs, s.last_seen_at, now()
+		   FROM topology_nodes n
+		   LEFT JOIN topology_node_sources s ON s.node_id = n.id AND s.source = 'edge'
+		  WHERE n.kind = 'host' AND n.owner_id IS NULL AND n.attrs ? 'device_id'
+		  ORDER BY n.id`)
+	if err != nil {
+		return nil, fmt.Errorf("load host sockets: %w", err)
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[hostSocketsRow])
+}
+
 // createNode adds a node a person entered; it never goes stale.
 func (s *store) createNode(ctx context.Context, actor, kind, name string, attrs map[string]any) (int64, error) {
 	var id int64

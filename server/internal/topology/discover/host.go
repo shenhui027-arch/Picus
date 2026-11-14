@@ -72,7 +72,7 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 		}
 	}
 
-	hostListeners(b, host, self, seen.Listeners)
+	hostListeners(b, host, self, seen)
 
 	// Connections, folded per (initiator, acceptor) pair of machines.
 	public := map[netip.Addr]bool{}
@@ -145,11 +145,13 @@ func FromHost(host ManagedHost, seen edgeproto.HostObservation, services []Servi
 
 // hostListeners records every listening socket on the host node and makes a middleware node for
 // each one whose process is recognized.
-func hostListeners(b *builder, host ManagedHost, self *Node, listeners []edgeproto.Listener) {
-	if listeners == nil {
+func hostListeners(b *builder, host ManagedHost, self *Node, seen edgeproto.HostObservation) {
+	self.Attrs[AttrListenersMissing] = seen.Listeners == nil
+	self.Attrs[AttrListenersTruncated] = seen.Truncated["listeners"] > 0
+	if seen.Listeners == nil {
 		return // not read: the attribute stays as it was rather than becoming "nothing listens"
 	}
-	ls := slices.Clone(listeners)
+	ls := slices.Clone(seen.Listeners)
 	slices.SortFunc(ls, func(x, y edgeproto.Listener) int {
 		return cmp.Or(strings.Compare(x.Protocol, y.Protocol), cmp.Compare(x.Port, y.Port),
 			strings.Compare(x.Address, y.Address), strings.Compare(x.Process, y.Process))

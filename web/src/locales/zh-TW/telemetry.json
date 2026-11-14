@@ -86,7 +86,9 @@
         "edge_stale": "這台主機的 Edge 報告太舊",
         "listeners_missing": "Edge 沒讀到監聽埠",
         "edge_unavailable": "讀不到 Edge 的資料",
-        "no_matching_process": "沒有監聽埠的程序叫這個名字"
+        "no_matching_process": "沒有監聽埠的程序叫這個名字",
+        "listeners_truncated": "Edge 的監聽埠列表被上限截斷，查不到不代表沒在聽",
+        "loopback_only": "埠只監聽在本機迴環地址，抓取目標連不到"
       }
     },
     "instancesHint": "例項數來自呼叫鏈上報的 service.instance.id",
@@ -117,7 +119,7 @@
       "liveness_down": "只有存活檢查：抓取失敗",
       "liveness_up": "只有存活檢查：存活",
       "liveness_partial": "只有存活檢查：部分異常",
-      "liveness_process_up": "只有日誌，程序在監聽埠",
+      "liveness_process_seen": "只有日誌，看到同名程序在監聽埠，但不能據此判斷存活",
       "logs_only": "只有日誌，未接入呼叫鏈"
     },
     "warnings": {

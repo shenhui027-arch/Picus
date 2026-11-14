@@ -132,7 +132,7 @@ func (m *Module) Services(ctx context.Context) ([]ServiceState, error) {
 	ctx, cancel := context.WithTimeout(ctx, m.timeout)
 	defer cancel()
 	end := m.now()
-	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-time.Hour), end: end})
+	data, err := m.fetchServices(ctx, prom, timeRange{start: end.Add(-time.Hour), end: end}, false)
 	if err != nil {
 		return nil, m.upstream(prometheusSource, err)
 	}

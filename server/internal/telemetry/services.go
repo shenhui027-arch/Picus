@@ -229,7 +229,7 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), m.timeout)
 	defer cancel()
-	data, err := m.fetchServices(ctx, prom, tr)
+	data, err := m.fetchServices(ctx, prom, tr, true)
 	if err != nil {
 		m.fail(w, r, prometheusSource, err)
 		return
@@ -248,14 +248,14 @@ func (m *Module) services(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	httpapi.WriteJSON(w, http.StatusOK, body)
 }
 
-func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (*fetched, error) {
+func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange, withSockets bool) (*fetched, error) {
 	k := serverKinds
 	win := promDuration(int(rateWindow.Seconds()))
 	trendStep := max(60, (tr.seconds()+29)/30)
 	trendWindow := promDuration(max(trendStep, 120))
 	errSel := k + `,status_code="STATUS_CODE_ERROR"`
 
-	data := &fetched{end: tr.end}
+	data := &fetched{end: tr.end, socketsErr: errNoSockets}
 	group, ctx := errgroup.WithContext(ctx)
 
 	instant := func(query string, handle func(model.Vector)) {
@@ -320,10 +320,12 @@ func (m *Module) fetchServices(ctx context.Context, prom v1.API, tr timeRange) (
 	trend(fmt.Sprintf(`sum by (service, service_namespace, deployment_environment) (rate(traces_spanmetrics_calls_total{%s}[%s]))`, k, trendWindow), &data.trendTotal)
 
 	// The Edges' sockets only refine liveness, so their failure must not fail the request either.
-	group.Go(func() error {
-		data.sockets, data.socketsErr = m.readSockets(ctx)
-		return nil
-	})
+	if withSockets {
+		group.Go(func() error {
+			data.sockets, data.socketsErr = m.readSockets(ctx)
+			return nil
+		})
+	}
 	// Loki only adds log-only services, so its failures must not fail the request.
 	group.Go(func() error {
 		names, err := m.lokiLabelValues(ctx, "service_name", tr)
@@ -569,10 +571,10 @@ func (m *Module) assembleServices(data *fetched) ([]serviceItem, []cause) {
 			if data.demoNames[name] {
 				environment = demoEnvironment
 			}
-			liveness, checks := sockets.judgeProcess(name)
+			liveness, checks, seen := sockets.judgeProcess(name)
 			reason := cause{text: "只有日志，未接入调用链", code: "logs_only"}
-			if liveness == "up" {
-				reason = cause{text: "只有日志，进程在监听端口", code: "liveness_process_up"}
+			if seen {
+				reason = cause{text: "只有日志；在装了 Edge 的主机上看到同名进程在监听，但无法确认就是这个服务", code: "liveness_process_seen"}
 			}
 			item := untraced(name, "logs", reason, liveness, environment)
 			item.Checks = checks
