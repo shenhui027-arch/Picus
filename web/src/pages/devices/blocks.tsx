@@ -116,3 +116,13 @@ export function LivenessBadge({ liveness, reason }: { liveness: Liveness; reason
 }
 
 export const livenessReason = (reason: string, t: ReturnType<typeof useTranslation>['t']) => t(`middleware.livenessReason.${reason}`, { defaultValue: reason });
+
+/** What a powerful switch hands over, in one line under it while it is on. */
+export function Consequence({ children }: { children: string }) {
+  return (
+    <p className="ui-reveal flex items-start gap-1.5 text-xs leading-5 text-warn">
+      <TriangleAlert size={13} aria-hidden className="mt-[3px] shrink-0" />
+      {children}
+    </p>
+  );
+}

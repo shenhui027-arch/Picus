@@ -14,6 +14,7 @@ import (
 
 	"picus/internal/actions"
 	"picus/internal/auth"
+	"picus/internal/devices"
 	"picus/internal/terminal"
 	"picus/internal/workflows"
 )
@@ -103,6 +104,15 @@ func TestChangesAreCutToTheCallersRoleAndSurviveAFailedSource(t *testing.T) {
 	}
 }
 
+// deviceEvents has no Edge events; the feed reads only them from devices.
+type deviceEvents struct{}
+
+func (deviceEvents) Devices(context.Context) ([]devices.Device, error) { return nil, nil }
+
+func (deviceEvents) Events(context.Context, int64, time.Time, int) ([]devices.Event, error) {
+	return nil, nil
+}
+
 type deviceActions struct{ Actions }
 
 func (deviceActions) ExecutedOn(_ context.Context, deviceID int64, _ time.Time, _ int) ([]actions.Request, error) {
@@ -126,6 +136,7 @@ func TestDeviceChangesAreNarrowedToTheDevice(t *testing.T) {
 	now := time.Now()
 	m := New(Deps{
 		Actions:  deviceActions{},
+		Devices:  deviceEvents{},
 		Terminal: deviceTerminal{},
 		Audit: fakeAudit{log: []auth.AuditEntry{
 			{At: now, Actor: "edge:db-01", Action: "device.enroll", Target: "device/5 db-01 from 10.0.0.5, token use 1 of 1"},

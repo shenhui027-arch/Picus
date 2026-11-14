@@ -70,7 +70,6 @@
   "scope": {
     "upload": "Upload",
     "download": "Download",
-    "terminal": "Terminal",
     "noTransfer": "No file transfer",
     "maxFile": "File ≤ {{size}}",
     "maxWindow": "Window ≤ {{size}}",

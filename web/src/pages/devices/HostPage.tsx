@@ -8,14 +8,13 @@ import { AskAssistant, Button, EmptyState, IconButton, Page } from '../../ui';
 import { useCanOperate } from '../actions/parts';
 import { ChangesPanel } from '../home/ChangesPanel';
 import { rangeToIso, TimeRangePicker, useTimeRange } from '../telemetry/common';
-import { DeviceTerminalScope } from '../terminal/parts';
 import { RequestTerminal } from '../terminal/RequestDialog';
 import { useDevices, useHostChanges, type Device } from './api';
 import { Crumbs } from './blocks';
 import { ContainersPanel } from './ContainersPanel';
 import { HostLogs } from './HostLogs';
 import { HostMetrics } from './HostMetrics';
-import { DisksSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
+import { DisksSection, EdgeGrantsSection, HostFactsSection, hostNameOf, hostSummary, InterfacesSection, RemoveDevice, UsageSection } from './HostSections';
 import { HostWorkloads } from './HostWorkloads';
 import { RelatedIncidents } from './RelatedIncidents';
 import { DeviceStatus } from './status';
@@ -86,7 +85,6 @@ function Host({ device, now }: { device: Device; now: string }) {
             {canOperate && <RequestTerminal device={device} />}
           </div>
         </header>
-        <DeviceTerminalScope terminal={device.facts.terminal} />
       </div>
 
       <div className="page-enter grid items-start gap-4 min-[1180px]:grid-cols-[minmax(0,1fr)_380px]">
@@ -104,6 +102,7 @@ function Host({ device, now }: { device: Device; now: string }) {
           <section aria-label={t('detail.host')} className={`${card} flex flex-col gap-3.5 p-4`}>
             <UsageSection device={device} now={now} timezone={timezone} />
             <HostFactsSection device={device} timezone={timezone} />
+            <EdgeGrantsSection device={device} />
             <InterfacesSection device={device} />
             <DisksSection device={device} />
             {isAdmin && <RemoveDevice device={device} onRemoved={() => navigate('/devices', { replace: true })} />}

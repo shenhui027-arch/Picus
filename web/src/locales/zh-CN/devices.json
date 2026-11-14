@@ -111,8 +111,7 @@
     "cores_other": "{{count}} 核",
     "memory": "{{size}} 内存",
     "disks_one": "{{count}} 块磁盘",
-    "disks_other": "{{count}} 块磁盘",
-    "edge": "Edge {{version}}"
+    "disks_other": "{{count}} 块磁盘"
   },
   "info": {
     "os": "操作系统",
@@ -142,7 +141,7 @@
   "edge": {
     "enrollTitle": "接入新机器",
     "requirement": "安装脚本支持使用 systemd 的 Linux（x86_64、aarch64）",
-    "tokenPlaceholder": "[一次性令牌]",
+    "tokenPlaceholder": "{一次性令牌}",
     "commandLabel": "安装命令",
     "insecureTitle": "这个平台现在通过 HTTP 提供",
     "insecureBody": "Edge 的凭据和上报的数据会明文传输，同一网络里的人可以冒充这台机器。只应在可信内网里使用，正式使用请先配置 HTTPS。",
@@ -159,7 +158,7 @@
     "summary_one": "共 {{count}} 台，在线 {{online}} 台",
     "summary_other": "共 {{count}} 台，在线 {{online}} 台",
     "grants": {
-      "toggle": "开启动作与证书巡检（可选）",
+      "toggle": "授权范围（可选）",
       "actions": "允许执行经审批的动作",
       "actionsHint": "默认不开，Edge 只读。开了也只执行在平台上经另一位运维批准的动作，且只限下面列出的服务和目录。",
       "units": "可重启的服务",
@@ -167,7 +166,24 @@
       "cleanDirs": "可清理的目录",
       "cleanDirsHint": "逗号分隔。安装脚本会给 Edge 这些目录的读写权限，只能清理它们之下的文件。",
       "certTargets": "证书巡检可连接的地址",
-      "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。"
+      "certTargetsHint": "host:port，逗号分隔。本机地址总是允许；其余不在清单里的不会去连接。",
+      "actionsShort": "动作",
+      "terminal": "允许远程终端",
+      "terminalShort": "终端",
+      "terminalConsequence": "经平台审批的人可以在这台机器上以该用户执行任意命令。",
+      "terminalUser": "终端用户",
+      "terminalUserHint": "shell 以这个系统用户运行。root 或等同 root 的组需要另外打开右侧的开关。",
+      "userPlaceholder": "{用户}",
+      "upload": "允许上传",
+      "download": "允许下载",
+      "terminalRoot": "允许 root",
+      "terminalRootHint": "终端用户是 root 或属于 docker、wheel 等等同 root 的组时必须打开，否则安装脚本会停下。",
+      "containers": "采集容器",
+      "containersShort": "容器",
+      "containersConsequence": "Edge 能访问容器运行时：对 Docker 来说等同 root。",
+      "socket": "容器运行时套接字",
+      "socketHint": "留空时依次查找 Docker、Podman、containerd、k3s、CRI-O 的常见位置。",
+      "socketPlaceholder": "自动查找"
     },
     "kube": {
       "nodes": "节点数上限",
@@ -178,13 +194,14 @@
       "generate": "生成令牌",
       "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，离开页面后不再显示。",
       "privilegeTitle": "这个 DaemonSet 等同于节点的 root 权限",
-      "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里；填了容器运行时套接字，等于让它能访问该节点的容器运行时。",
+      "privilegeBody": "Pod 以 root 运行在节点的网络和进程命名空间里。",
       "download": "下载清单",
       "downloading": "正在下载",
       "token": "令牌",
       "copyToken": "复制令牌",
       "tokenCopied": "令牌已复制",
-      "tokenHint": "执行第二条命令后粘贴令牌，再按 Ctrl+D。"
+      "tokenHint": "执行第二条命令后粘贴令牌，再按 Ctrl+D。",
+      "socketConsequence": "等于让 Edge 能访问该节点的容器运行时：对 Docker 来说等同 root。"
     },
     "tokens": {
       "title": "注册令牌",
@@ -291,7 +308,7 @@
     }
   },
   "changes": {
-    "hint": "最近 7 天：在这台主机上执行的动作、接入记录、你有权查看的终端时间窗。Edge 上线下线和授权范围的变化目前没有历史记录。"
+    "hint": "最近 7 天：在这台主机上执行的动作、接入记录、Edge 上线下线与授权范围的变化、你有权查看的终端时间窗。"
   },
   "middleware": {
     "searchLabel": "搜索数据库与中间件",
@@ -355,5 +372,20 @@
       "logsNone": "不知道它在哪台主机上",
       "topology": "在拓扑中查看"
     }
+  },
+  "grants": {
+    "title": "Edge",
+    "version": "版本",
+    "versionDiffers": "与平台不同",
+    "versionDiffersHint": "平台是 {{platform}}。在这台机器上重新运行安装脚本即可升级。",
+    "unknown": "未知",
+    "on": "开启",
+    "off": "未开启",
+    "actions": "动作",
+    "terminal": "远程终端",
+    "containers": "容器采集",
+    "privileged": "等同 root",
+    "noRuntime": "运行时未应答",
+    "noSocket": "未找到套接字"
   }
 }

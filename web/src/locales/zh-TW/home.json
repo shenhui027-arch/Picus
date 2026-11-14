@@ -117,7 +117,8 @@
       "action": "執行的操作",
       "workflow": "工作流執行",
       "config": "配置變更",
-      "terminal": "終端時間窗"
+      "terminal": "終端時間窗",
+      "edge": "Edge 記錄"
     },
     "sourcesFailed": "讀取失敗：{{sources}}",
     "workflow": {
@@ -188,6 +189,16 @@
       "window": "開了遠端終端",
       "active": "進行中",
       "ended": "已結束"
+    },
+    "edge": {
+      "online": "Edge 上線",
+      "offline": "Edge 離線",
+      "scope": "授權範圍變化",
+      "grants": {
+        "actions": "動作",
+        "terminal": "遠端終端",
+        "containers": "容器採集"
+      }
     }
   },
   "components": {

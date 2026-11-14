@@ -23,6 +23,23 @@ import (
 //
 // CRI does not tell port mappings, so Ports stays nil.
 
+func criRuntimeName(ctx context.Context, socket string) (string, error) {
+	conn, err := grpc.NewClient(
+		"unix://"+socket,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(64<<20)),
+	)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	version, err := runtimeapi.NewRuntimeServiceClient(conn).Version(ctx, &runtimeapi.VersionRequest{})
+	if err != nil {
+		return "", err
+	}
+	return strings.ToLower(version.RuntimeName), nil
+}
+
 // criContainers lists the containers of the CRI runtime behind socket.
 func criContainers(ctx context.Context, socket string) ([]edgeproto.Container, error) {
 	conn, err := grpc.NewClient(
