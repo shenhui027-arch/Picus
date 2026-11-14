@@ -5,10 +5,11 @@
 -- approved call is executed and never returned by the API.
 ALTER TABLE action_requests ADD COLUMN external JSONB;
 ALTER TABLE action_requests ADD COLUMN external_arguments JSONB;
--- The server's annotations changed the kind of an enabled tool; it was disabled until an
--- administrator enables it again.
-ALTER TABLE mcp_tools ADD COLUMN kind_changed BOOLEAN NOT NULL DEFAULT FALSE;
+-- Why an enabled tool was switched off for an administrator to enable again:
+-- 'kind' = the server's annotations changed its kind,
+-- 'server' = the server's address, command or transport changed.
+ALTER TABLE mcp_tools ADD COLUMN reconfirm TEXT NOT NULL DEFAULT '' CHECK (reconfirm IN ('', 'kind', 'server'));
 -- +goose Down
-ALTER TABLE mcp_tools DROP COLUMN kind_changed;
+ALTER TABLE mcp_tools DROP COLUMN reconfirm;
 ALTER TABLE action_requests DROP COLUMN external_arguments;
 ALTER TABLE action_requests DROP COLUMN external;

@@ -389,6 +389,7 @@
     "call": "Will call",
     "arguments": "Arguments",
     "argsHidden": "Read-only accounts cannot see the arguments",
+    "credentialHidden": "[service credential] marks the service's own credential, hidden here; the real value is sent.",
     "consequence": "Once approved, the platform calls the external service once with the arguments above. This cannot be undone.",
     "context": "Context when proposed"
   }

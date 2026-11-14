@@ -91,7 +91,16 @@
     },
     "enable": "启用工具 {{name}}",
     "needsApproval": "需审批",
-    "kindChanged": "分类已变化，需重新启用",
+    "reconfirm": {
+      "wasWrite": "原为写工具，已改称只读",
+      "nowWrite": "已改为写工具，需重新启用",
+      "server": "服务已更换，需重新启用"
+    },
+    "confirmRelabel": {
+      "title": "按只读启用 {{name}}？",
+      "text": "外部服务把它从写工具改称只读。启用后 AI 助手可以不经审批直接调用它，请确认它确实不会改动任何东西。",
+      "action": "按只读启用"
+    },
     "confirmWrite": {
       "title": "启用 {{name}}？",
       "text": "启用后，智能体可以提出调用它的请求；每次调用都要另一位成员批准后才执行。",
@@ -182,6 +191,7 @@
   "omitted_other": "{{count}} 个工具因超出工具定义总量预算，没有提供给模型",
   "errors": {
     "not_found": "记录不存在",
+    "tool_kind_stale": "这个工具的分类刚刚变了，请刷新后再操作",
     "stdio_disabled": "本机进程方式默认关闭：开启后等同允许管理员在平台进程所在的容器里执行任意命令。确实需要时在部署配置里设置 PICUS_MCP_ALLOW_STDIO=true 后重启",
     "credentials_lost": "保存的凭据用当前主密钥解不开，请重新填写",
     "server_disabled": "服务已停用，请先启用再连接",

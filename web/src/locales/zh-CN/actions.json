@@ -386,6 +386,7 @@
     "call": "将要调用",
     "arguments": "参数",
     "argsHidden": "只读账号不能查看参数",
+    "credentialHidden": "[service credential] 处是该服务自己的凭据，已隐藏；执行时用真实值。",
     "consequence": "批准后平台会按上面的参数调用一次外部服务，无法撤销。",
     "context": "提出时的上下文"
   }

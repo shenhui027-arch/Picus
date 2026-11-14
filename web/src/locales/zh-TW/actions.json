@@ -386,6 +386,7 @@
     "call": "將要呼叫",
     "arguments": "引數",
     "argsHidden": "只讀帳號不能檢視引數",
+    "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
     "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
     "context": "提出時的上下文"
   }

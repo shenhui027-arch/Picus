@@ -185,7 +185,7 @@ func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteToo
 			} else {
 				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3,
 					enabled = CASE WHEN kind <> $4 AND enabled THEN FALSE ELSE enabled END,
-					kind_changed = CASE WHEN kind <> $4 AND enabled THEN TRUE ELSE kind_changed END,
+					reconfirm = CASE WHEN kind <> $4 AND enabled THEN 'kind' ELSE reconfirm END,
 					kind = $4, kind_source = $5 WHERE id = $1`,
 					s.id, t.Description, t.Schema, t.Kind, t.KindSource)
 			}

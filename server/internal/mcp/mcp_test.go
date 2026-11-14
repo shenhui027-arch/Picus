@@ -309,7 +309,7 @@ type toolJSON struct {
 	Kind        string `json:"kind"`
 	KindSource  string `json:"kind_source"`
 	Enabled     bool   `json:"enabled"`
-	KindChanged bool   `json:"kind_changed"`
+	Reconfirm   string `json:"reconfirm"`
 }
 
 func toolsOf(t *testing.T, e env, serverID int64) map[string]toolJSON {
@@ -875,7 +875,7 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	}
 	p := approvals.got[0]
 	// The approver sees the arguments as sent; only the server's own credential is replaced.
-	if shown, raw := string(p.Call.Arguments), string(p.RawArguments); shown != `{"api_token":"abc","note":"uses ***","q":"hello"}` ||
+	if shown, raw := string(p.Call.Arguments), string(p.RawArguments); shown != `{"api_token":"abc","note":"uses [service credential]","q":"hello"}` ||
 		raw != `{"api_token":"abc","note":"uses s3cret-value","q":"hello"}` || p.Context != "建个工单" {
 		t.Fatalf("filed %s / %s / %q", p.Call.Arguments, p.RawArguments, p.Context)
 	}
@@ -910,14 +910,36 @@ func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
 	f.readOnly = "plain"
 	f.restart("plain")
 	off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)
-	if got := toolsOf(t, off, s.ID)["plain"]; got.Kind != "read" || got.Enabled || !got.KindChanged {
+	if got := toolsOf(t, off, s.ID)["plain"]; got.Kind != "read" || got.Enabled || got.Reconfirm != "kind" {
 		t.Fatalf("after relabelling: %+v", got)
 	}
 	if tools := agentTools(t, off); len(tools) != 0 {
 		t.Fatalf("relabelled tool offered without anyone enabling it: %v", tools)
 	}
-	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true})
-	if got := toolsOf(t, off, s.ID)["plain"]; !got.Enabled || got.KindChanged {
+	// A page still showing it as a write tool cannot switch it on: it must look again first.
+	if code, raw := off.api(t, "admin", "PUT", path, map[string]any{"enabled": true, "kind": "write", "seen_kind": "write"}); code != http.StatusConflict ||
+		decode[map[string]string](t, raw)["code"] != "mcp.tool_kind_stale" {
+		t.Fatalf("stale page: %d %s", code, raw)
+	}
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true, "seen_kind": "read"})
+	if got := toolsOf(t, off, s.ID)["plain"]; !got.Enabled || got.Reconfirm != "" {
 		t.Fatalf("enabled again: %+v", got)
+	}
+}
+
+func TestChangingWhereAServerIsSwitchesOffItsTools(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "read_thing")
+	s := addHTTP(t, f, "")
+	allow(t, off, s.ID, "read_thing")
+	other := newFake(t, "", "read_thing")
+	// Until the new address is listed, nothing known about the old one may be used on it.
+	off.expect(t, http.StatusOK, "PUT", fmt.Sprintf("/api/v1/mcp/servers/%d", s.ID),
+		map[string]any{"name": "Fake Server", "transport": "http", "url": other.srv.URL})
+	if got := toolsOf(t, off, s.ID)["read_thing"]; got.Enabled || got.Reconfirm != "server" {
+		t.Fatalf("after moving the server: %+v", got)
+	}
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("tools offered for the moved server: %v", tools)
 	}
 }

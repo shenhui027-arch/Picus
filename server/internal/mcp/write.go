@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -25,6 +26,8 @@ const MaxWriteProposals = 3
 
 // maxArgumentBytes bounds the arguments of a write call kept for approval.
 const maxArgumentBytes = 32 << 10
+
+const credentialMark = "[service credential]"
 
 // WriteTools builds one reply's write tools. Calling one only files an approval request.
 func (m *Module) WriteTools(ctx context.Context, origin actions.Origin, ask string) ([]agent.Tool, error) {
@@ -94,7 +97,7 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	}
 	req, existing, err := m.approvals.ProposeMCPCall(ctx, actions.MCPProposal{
 		Call: actions.MCPCall{ServerID: serverID, Server: server, Tool: name, Description: description,
-			Arguments: scrubStrings(value, cfg.Creds.values()), DefinitionHash: definitionHash(description, schema)},
+			Arguments: scrubStrings(value, cfg.Creds.authValues()), DefinitionHash: definitionHash(description, schema)},
 		RawArguments: canonical, Context: ask,
 	}, origin)
 	var refusal *actions.Error
@@ -118,16 +121,23 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 }
 
 // scrubStrings is the arguments as the approver sees them: every string (key or value) with the
-// server's own credential values replaced. It works on the decoded value, so an escaped character
+// server's authentication values replaced. It works on the decoded value, so an escaped character
 // in a credential still matches and the result stays valid JSON.
 func scrubStrings(value any, secrets []string) json.RawMessage {
+	secrets = slices.Clone(secrets)
+	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, len(secrets)*2)
+	for _, secret := range secrets {
+		pairs = append(pairs, secret, credentialMark)
+	}
+	replacer := strings.NewReplacer(pairs...)
 	var walk func(any) any
 	walk = func(v any) any {
 		switch v := v.(type) {
 		case map[string]any:
 			out := make(map[string]any, len(v))
 			for k, child := range v {
-				out[scrub(k, secrets)] = walk(child)
+				out[replacer.Replace(k)] = walk(child)
 			}
 			return out
 		case []any:
@@ -137,7 +147,7 @@ func scrubStrings(value any, secrets []string) json.RawMessage {
 			}
 			return out
 		case string:
-			return scrub(v, secrets)
+			return replacer.Replace(v)
 		}
 		return v
 	}

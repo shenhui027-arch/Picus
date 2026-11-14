@@ -19,6 +19,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -38,6 +39,31 @@ func (c credentials) values() []string {
 			out = append(out, v)
 			// "Bearer abc" may be echoed back as just "abc".
 			if _, rest, ok := strings.Cut(v, " "); ok && rest != "" {
+				out = append(out, rest)
+			}
+		}
+	}
+	return out
+}
+
+// authValues limits argument redaction to authentication values of at least six characters.
+func (c credentials) authValues() []string {
+	var out []string
+	for _, group := range []map[string]string{c.Headers, c.Env} {
+		for name, value := range group {
+			name = strings.ToLower(name)
+			isAuth := name == "authorization" || name == "proxy-authorization" || name == "cookie"
+			for _, part := range []string{"token", "secret", "password", "passwd", "api-key", "api_key", "apikey", "auth", "credential", "session", "private-key", "private_key"} {
+				if strings.Contains(name, part) {
+					isAuth = true
+					break
+				}
+			}
+			if !isAuth || utf8.RuneCountInString(value) < 6 {
+				continue
+			}
+			out = append(out, value)
+			if _, rest, ok := strings.Cut(value, " "); ok && utf8.RuneCountInString(rest) >= 6 {
 				out = append(out, rest)
 			}
 		}
