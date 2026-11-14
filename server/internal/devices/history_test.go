@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"picus/internal/actioncatalog"
 	"picus/internal/edgeproto"
 	picusstore "picus/internal/store"
 )
@@ -21,7 +22,7 @@ import (
 // An Edge's history: the first hello is "online"; a tunnel that drops and comes back within the
 // grace period leaves nothing; one that stays down becomes "offline" at its last frame. The first
 // report of a grant is its baseline, a later different one is a "scope" change naming that grant,
-// at most one a minute; what the Edge found on its own (a container runtime's name) is no grant.
+// changes within a minute of each other share one row; what the Edge found on its own (a container runtime's name) is no grant.
 func TestEdgeHistory(t *testing.T) {
 	url := os.Getenv("PICUS_TEST_DATABASE_URL")
 	if url == "" {
@@ -69,8 +70,8 @@ func TestEdgeHistory(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	facts := func(terminal bool, runtime string) edgeproto.HostFacts {
-		return edgeproto.HostFacts{Hostname: "history-test", Terminal: &edgeproto.TerminalScope{Enabled: terminal, User: "ops"},
+	facts := func(actions, terminal bool, runtime string) edgeproto.HostFacts {
+		return edgeproto.HostFacts{Hostname: "history-test", Scope: &actioncatalog.Scope{Actions: actions}, Terminal: &edgeproto.TerminalScope{Enabled: terminal, User: "ops"},
 			Containers: &edgeproto.ContainerScope{Enabled: true, Socket: "/run/containerd/containerd.sock", Runtime: runtime}}
 	}
 	// history waits until the recorded events, oldest first, are want (or the deadline passes).
@@ -95,20 +96,20 @@ func TestEdgeHistory(t *testing.T) {
 
 	conn := connect()
 	send(conn, edgeproto.TypeHello, edgeproto.Hello{EdgeVersion: "1.0"})
-	send(conn, edgeproto.TypeFacts, facts(false, "containerd"))
-	send(conn, edgeproto.TypeFacts, facts(false, ""))
-	send(conn, edgeproto.TypeFacts, facts(true, ""))
-	send(conn, edgeproto.TypeFacts, facts(false, "containerd"))
-	history("online", "scopeterminal")
+	send(conn, edgeproto.TypeFacts, facts(false, false, "containerd"))
+	send(conn, edgeproto.TypeFacts, facts(false, false, ""))
+	send(conn, edgeproto.TypeFacts, facts(false, true, ""))
+	send(conn, edgeproto.TypeFacts, facts(true, true, "containerd"))
+	history("online", "scopeactions,terminal")
 
 	conn.Close(websocket.StatusNormalClosure, "")
 	conn = connect()
 	send(conn, edgeproto.TypeHello, edgeproto.Hello{EdgeVersion: "1.0"})
 	time.Sleep(3 * h.offlineGrace)
-	history("online", "scopeterminal")
+	history("online", "scopeactions,terminal")
 
 	conn.Close(websocket.StatusNormalClosure, "")
-	history("online", "scopeterminal", "offline")
+	history("online", "scopeactions,terminal", "offline")
 }
 
 // Edges left online in the history by a platform that stopped are closed once the new process
