@@ -3,27 +3,62 @@ import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { Button, EmptyState, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
+import { Badge, Button, EmptyState, InfoTip, Input, Panel, Switch, Tabs, TabsContent, TabsList, TabsTrigger, toast, WarningBanner } from '../../ui';
 import { Expand } from '../mcp/parts';
 import { useCreateEnrollmentToken, useDevices } from './api';
+import { Consequence } from './blocks';
 import { formatAt } from './format';
 import { EnrollmentTokens } from './EnrollmentTokens';
 import { KubernetesInstall } from './KubernetesInstall';
 
 /** What the machine's owner lets the platform do there; all off unless set here. Each becomes an install flag. */
-interface Grants { actions: boolean; units: string; cleanDirs: string; certTargets: string }
+interface Grants {
+  actions: boolean; units: string; cleanDirs: string; certTargets: string;
+  terminal: boolean; terminalUser: string; terminalRoot: boolean; upload: boolean; download: boolean;
+  containers: boolean; socket: string;
+}
+
+const noGrants: Grants = {
+  actions: false, units: '', cleanDirs: '', certTargets: '',
+  terminal: false, terminalUser: '', terminalRoot: false, upload: false, download: false,
+  containers: false, socket: '',
+};
 
 /** A list typed with commas or spaces, as the comma-separated value the flag takes. */
 const asList = (text: string) => text.split(/[\s,，]+/).filter(Boolean).join(',');
 /** A value safe to paste into sh: plain characters as they are, anything else single-quoted. */
 const shellWord = (value: string) => (/^[\w@%+=:,./*-]+$/.test(value) && !value.includes('*') ? value : `'${value.replaceAll("'", `'\\''`)}'`);
 
-function grantFlags(grants: Grants): string {
+/** The flags of install.sh (docs/部署.md §14); userPlaceholder stands in for a terminal user not typed yet. */
+function grantFlags(grants: Grants, userPlaceholder: string): string {
   const flags: string[] = [];
   if (grants.actions) flags.push('--allow-actions');
   const lists: [string, string][] = [['--action-units', grants.units], ['--action-clean-dirs', grants.cleanDirs], ['--inspect-cert-targets', grants.certTargets]];
   for (const [flag, text] of lists) if (asList(text)) flags.push(`${flag} ${shellWord(asList(text))}`);
+  if (grants.terminal) {
+    const user = grants.terminalUser.trim();
+    flags.push(`--allow-terminal --terminal-user ${user ? shellWord(user) : userPlaceholder}`);
+    if (grants.terminalRoot) flags.push('--terminal-allow-root');
+    if (grants.upload) flags.push('--terminal-allow-upload');
+    if (grants.download) flags.push('--terminal-allow-download');
+  }
+  if (grants.containers) {
+    flags.push('--collect-containers');
+    if (grants.socket.trim()) flags.push(`--container-socket ${shellWord(grants.socket.trim())}`);
+  }
   return flags.length ? ` ${flags.join(' ')}` : '';
+}
+
+/** One switch and its label; `hint` goes behind an info mark. */
+function Toggle({ checked, onChange, label, hint }: { checked: boolean; onChange: (checked: boolean) => void; label: string; hint?: string }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-2 text-[13px]">
+      <Switch id={id} checked={checked} onCheckedChange={onChange} />
+      <label htmlFor={id} className="font-medium">{label}</label>
+      {hint && <InfoTip>{hint}</InfoTip>}
+    </div>
+  );
 }
 
 /** The optional grants, folded away: by default an Edge only reads. */
@@ -31,33 +66,62 @@ function GrantOptions({ grants, onChange }: { grants: Grants; onChange: (grants:
   const { t } = useTranslation('devices', { keyPrefix: 'edge.grants' });
   const [open, setOpen] = useState(false);
   const panelID = useId();
-  const actionsID = useId();
-  const field = (key: 'units' | 'cleanDirs' | 'certTargets', placeholder: string) => (
+  const set = (patch: Partial<Grants>) => onChange({ ...grants, ...patch });
+  const field = (key: 'units' | 'cleanDirs' | 'certTargets' | 'terminalUser' | 'socket', placeholder: string, invalid = false) => (
     <label className="flex flex-col gap-1 text-[13px]">
-      <span className="inline-flex items-center gap-1 font-medium">{t(`${key}`)}<InfoTip>{t(`${key}Hint`)}</InfoTip></span>
-      <Input value={grants[key]} onChange={event => onChange({ ...grants, [key]: event.target.value })} placeholder={placeholder} spellCheck={false} className="font-mono" />
+      <span className="inline-flex items-center gap-1 font-medium">{t(key)}<InfoTip>{t(`${key}Hint`)}</InfoTip></span>
+      <Input value={grants[key]} onChange={event => set({ [key]: event.target.value })} placeholder={placeholder} aria-invalid={invalid} spellCheck={false} className="font-mono" />
     </label>
   );
+  const on = (['actions', 'terminal', 'containers'] as const).filter(key => grants[key]);
+  const group = 'flex flex-col gap-3 border-t border-line px-3 py-3 first:border-t-0';
+  const grid = 'ui-reveal grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3';
   return (
     <div className="flex flex-col">
-      <button
-        type="button" aria-expanded={open} aria-controls={panelID} onClick={() => setOpen(!open)}
-        className="motion-fast inline-flex w-fit items-center gap-1 rounded-md text-[13px] font-medium text-muted transition-colors hover:text-fg"
-      >
-        <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
-        {t('toggle')}
-      </button>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button" aria-expanded={open} aria-controls={panelID} onClick={() => setOpen(!open)}
+          className="motion-fast inline-flex w-fit items-center gap-1 rounded-md text-[13px] font-medium text-muted transition-colors hover:text-fg"
+        >
+          <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+          {t('toggle')}
+        </button>
+        {!open && on.map(key => <span key={key} className="ui-reveal"><Badge tone={key === 'actions' ? 'accent' : 'warn'}>{t(`${key}Short`)}</Badge></span>)}
+      </div>
       <Expand open={open} id={panelID}>
-        <div className="mt-2 flex flex-col gap-3 rounded-lg border border-line px-3 py-3">
-          <div className="flex items-center gap-2 text-[13px]">
-            <Switch id={actionsID} checked={grants.actions} onCheckedChange={actions => onChange({ ...grants, actions })} />
-            <label htmlFor={actionsID} className="font-medium">{t('actions')}</label>
-            <InfoTip>{t('actionsHint')}</InfoTip>
+        <div className="mt-2 flex flex-col rounded-lg border border-line">
+          <div className={group}>
+            <Toggle checked={grants.actions} onChange={actions => set({ actions })} label={t('actions')} hint={t('actionsHint')} />
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
+              {field('units', 'nginx.service,app-*')}
+              {field('cleanDirs', '/var/log/app')}
+              {field('certTargets', 'example.com:443')}
+            </div>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-3">
-            {field('units', 'nginx.service,app-*')}
-            {field('cleanDirs', '/var/log/app')}
-            {field('certTargets', 'example.com:443')}
+          <div className={group}>
+            <Toggle checked={grants.terminal} onChange={terminal => set({ terminal })} label={t('terminal')} />
+            {grants.terminal && (
+              <>
+                <Consequence>{t('terminalConsequence')}</Consequence>
+                <div className={`${grid} items-end`}>
+                  {field('terminalUser', 'ops', !grants.terminalUser.trim())}
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-1.5">
+                    <Toggle checked={grants.upload} onChange={upload => set({ upload })} label={t('upload')} />
+                    <Toggle checked={grants.download} onChange={download => set({ download })} label={t('download')} />
+                    <Toggle checked={grants.terminalRoot} onChange={terminalRoot => set({ terminalRoot })} label={t('terminalRoot')} hint={t('terminalRootHint')} />
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+          <div className={group}>
+            <Toggle checked={grants.containers} onChange={containers => set({ containers })} label={t('containers')} />
+            {grants.containers && (
+              <>
+                <Consequence>{t('containersConsequence')}</Consequence>
+                <div className={grid}>{field('socket', t('socketPlaceholder'))}</div>
+              </>
+            )}
           </div>
         </div>
       </Expand>
@@ -74,13 +138,14 @@ export function EdgeSection() {
   const devices = useDevices();
   const create = useCreateEnrollmentToken();
   const [copyFailed, setCopyFailed] = useState(false);
-  const [grants, setGrants] = useState<Grants>({ actions: false, units: '', cleanDirs: '', certTargets: '' });
+  const [grants, setGrants] = useState<Grants>(noGrants);
   const isAdmin = me.data?.role === 'admin';
   // The token lives in the mutation result only: never in the URL, storage or logs.
   const issued = create.data;
   const origin = window.location.origin;
   const insecure = window.location.protocol === 'http:';
-  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? t('edge.tokenPlaceholder')}${insecure ? ' --insecure' : ''}${grantFlags(grants)}`;
+  const command = `curl -fsSL ${origin}/api/v1/devices/edge/install.sh | sudo sh -s -- --server ${origin} --token ${issued?.token ?? t('edge.tokenPlaceholder')}${insecure ? ' --insecure' : ''}${grantFlags(grants, t('edge.grants.userPlaceholder'))}`;
+  const incomplete = grants.terminal && !grants.terminalUser.trim();
 
   const copyCommand = async () => {
     try {
@@ -120,7 +185,7 @@ export function EdgeSection() {
               {isAdmin && (
                 <div className="flex flex-wrap gap-2">
                   <Button variant="primary" disabled={create.isPending} onClick={generate}>{create.isPending ? t('edge.generating') : issued ? t('edge.regenerate') : t('edge.generate')}</Button>
-                  {issued && <Button onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
+                  {issued && <Button disabled={incomplete} onClick={() => void copyCommand()}>{t('edge.copy')}</Button>}
                 </div>
               )}
             </div>

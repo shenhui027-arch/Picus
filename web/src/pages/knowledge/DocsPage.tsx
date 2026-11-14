@@ -320,8 +320,11 @@ function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted
   const { t } = useTranslation('knowledge');
   const reasonText = useReasonText();
   const used = semantic.used;
+  const unreliable = semantic.unreliable === true;
   const lines: string[] = [];
-  if (!used) {
+  if (unreliable) {
+    lines.push(reasonText('fingerprint_mismatch'));
+  } else if (!used) {
     lines.push(reasonText(semantic.reason || (wanted ? '' : 'disabled_by_request')));
   } else if (semantic.state === 'partial' || semantic.state === 'building') {
     lines.push(t('docs.semantic.partialTip', { n: semantic.pending }));
@@ -334,7 +337,7 @@ function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted
   const label = used ? (semantic.coverage !== null ? t('docs.semantic.on', { percent: percent(semantic.coverage) }) : t('docs.semantic.onPlain')) : t('docs.semantic.keywordOnly');
   const content = lines.filter(Boolean);
   const mark = (
-    <span tabIndex={0} className={`motion-fast inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors ${used ? 'border-accent/50 text-accent-fg' : 'border-line-strong text-muted'}`}>
+    <span tabIndex={0} className={`motion-fast inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors ${unreliable ? 'border-warn/50 text-warn' : used ? 'border-accent/50 text-accent-fg' : 'border-line-strong text-muted'}`}>
       {label}
       {semantic.reranked && <span className="text-dim">· {t('docs.semantic.reranked')}</span>}
     </span>

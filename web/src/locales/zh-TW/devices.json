@@ -111,8 +111,7 @@
     "cores_other": "{{count}} 核",
     "memory": "{{size}} 記憶體",
     "disks_one": "{{count}} 塊磁碟",
-    "disks_other": "{{count}} 塊磁碟",
-    "edge": "Edge {{version}}"
+    "disks_other": "{{count}} 塊磁碟"
   },
   "info": {
     "os": "作業系統",
@@ -142,7 +141,7 @@
   "edge": {
     "enrollTitle": "接入新機器",
     "requirement": "安裝指令碼支援使用 systemd 的 Linux（x86_64、aarch64）",
-    "tokenPlaceholder": "[一次性令牌]",
+    "tokenPlaceholder": "{一次性令牌}",
     "commandLabel": "安裝命令",
     "insecureTitle": "這個平台現在通過 HTTP 提供",
     "insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先配置 HTTPS。",
@@ -159,7 +158,7 @@
     "summary_one": "共 {{count}} 台，線上 {{online}} 台",
     "summary_other": "共 {{count}} 台，線上 {{online}} 台",
     "grants": {
-      "toggle": "開啟動作與證書巡檢（可選）",
+      "toggle": "授權範圍（可選）",
       "actions": "允許執行經審批的動作",
       "actionsHint": "預設不開，Edge 只讀。開了也只執行在平台上經另一位運維批准的動作，且只限下面列出的服務和目錄。",
       "units": "可重啟的服務",
@@ -167,7 +166,24 @@
       "cleanDirs": "可清理的目錄",
       "cleanDirsHint": "逗號分隔。安裝指令碼會給 Edge 這些目錄的讀寫許可權，只能清理它們之下的檔案。",
       "certTargets": "證書巡檢可連線的地址",
-      "certTargetsHint": "host:port，逗號分隔。本機地址總是允許；其餘不在清單裡的不會去連線。"
+      "certTargetsHint": "host:port，逗號分隔。本機地址總是允許；其餘不在清單裡的不會去連線。",
+      "actionsShort": "動作",
+      "terminal": "允許遠端終端",
+      "terminalShort": "終端",
+      "terminalConsequence": "經平台審批的人可以在這台機器上以該使用者執行任意命令。",
+      "terminalUser": "終端使用者",
+      "terminalUserHint": "shell 以這個系統使用者執行。root 或等同 root 的組需要另外開啟右側的開關。",
+      "userPlaceholder": "{使用者}",
+      "upload": "允許上傳",
+      "download": "允許下載",
+      "terminalRoot": "允許 root",
+      "terminalRootHint": "終端使用者是 root 或屬於 docker、wheel 等等同 root 的組時必須開啟，否則安裝指令碼會停下。",
+      "containers": "採集容器",
+      "containersShort": "容器",
+      "containersConsequence": "Edge 能訪問容器執行時：對 Docker 來說等同 root。",
+      "socket": "容器執行時套接字",
+      "socketHint": "留空時依次查詢 Docker、Podman、containerd、k3s、CRI-O 的常見位置。",
+      "socketPlaceholder": "自動查詢"
     },
     "kube": {
       "nodes": "節點數上限",
@@ -178,13 +194,14 @@
       "generate": "生成令牌",
       "tokenNote": "令牌可用 {{count}} 次，{{time}} 前有效，離開頁面後不再顯示。",
       "privilegeTitle": "這個 DaemonSet 等同於節點的 root 許可權",
-      "privilegeBody": "Pod 以 root 執行在節點的網路和程序名稱空間裡；填了容器執行時套接字，等於讓它能訪問該節點的容器執行時。",
+      "privilegeBody": "Pod 以 root 執行在節點的網路和程序名稱空間裡。",
       "download": "下載清單",
       "downloading": "正在下載",
       "token": "令牌",
       "copyToken": "複製令牌",
       "tokenCopied": "令牌已複製",
-      "tokenHint": "執行第二條命令後貼上令牌，再按 Ctrl+D。"
+      "tokenHint": "執行第二條命令後貼上令牌，再按 Ctrl+D。",
+      "socketConsequence": "等於讓 Edge 能訪問該節點的容器執行時：對 Docker 來說等同 root。"
     },
     "tokens": {
       "title": "註冊令牌",
@@ -281,17 +298,20 @@
       "host": "按事件標籤裡的主機名、地址、裝置對應到這台主機，或對應到執行在它上面的服務與中介軟體。",
       "middleware": "按事件標籤對應到這個例項本身、它所在的主機，或依賴它的服務。",
       "recent_one": "「最近」是 {{count}} 天內恢復或關閉的。",
-      "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。"
+      "recent_other": "「最近」是 {{count}} 天內恢復或關閉的。",
+      "service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的物件。"
     },
     "notInTopology": "拓撲裡還沒有這台主機，無法對應事件",
     "via": {
       "runs_on": "經 {{name}}",
       "host": "經所在主機 {{name}}",
-      "dependent": "經依賴它的 {{name}}"
+      "dependent": "經依賴它的 {{name}}",
+      "service_host": "經所在主機 {{name}}",
+      "dependency": "經依賴 {{name}}"
     }
   },
   "changes": {
-    "hint": "最近 7 天：在這台主機上執行的動作、接入記錄、你有權檢視的終端時間窗。Edge 上線下線和授權範圍的變化目前沒有歷史記錄。"
+    "hint": "最近 7 天：在這台主機上執行的動作、接入記錄、Edge 上線下線與授權範圍的變化、你有權檢視的終端時間窗。"
   },
   "middleware": {
     "searchLabel": "搜尋資料庫與中介軟體",
@@ -354,6 +374,58 @@
       "logs": "所在主機的日誌",
       "logsNone": "不知道它在哪台主機上",
       "topology": "在拓撲中檢視"
-    }
+    },
+    "from": "來自 {{source}}",
+    "peerFromTraces": "呼叫鏈給出的地址",
+    "tracedAs": "呼叫鏈裡的名稱",
+    "joinedBy": "按 {{endpoint}} 對應到這裡"
+  },
+  "grants": {
+    "title": "Edge",
+    "version": "版本",
+    "versionDiffers": "與平台不同",
+    "versionDiffersHint": "平台是 {{platform}}。在這台機器上重新執行安裝指令碼即可升級。",
+    "unknown": "未知",
+    "on": "開啟",
+    "off": "未開啟",
+    "actions": "動作",
+    "terminal": "遠端終端",
+    "containers": "容器採集",
+    "privileged": "等同 root",
+    "noRuntime": "執行時未應答",
+    "noSocket": "未找到套接字"
+  },
+  "service": {
+    "list": "服務",
+    "notFound": "找不到這個服務，可能已從拓撲裡移除",
+    "backToList": "返回服務列表",
+    "loadFailed": "服務讀取失敗：{{reason}}",
+    "missing": "缺失",
+    "noFigures": "指標裡沒有這個服務的資料，數字顯示為缺失",
+    "perSecond": "{{value}}/s",
+    "figures": {
+      "instances": "例項",
+      "rps": "請求",
+      "errorRate": "錯誤率",
+      "p99": "P99 延遲"
+    },
+    "status": "狀態與依據",
+    "identity": "名稱空間 · 環境",
+    "application": "所屬應用",
+    "dependencies": "上下游",
+    "upstream": "呼叫它的",
+    "downstream": "它呼叫或依賴的",
+    "noDependencies": "拓撲裡沒有它的上下游",
+    "runsOn": "執行位置",
+    "noHost": "沒有來源說明它執行在哪台主機上",
+    "noManagedHost": "它執行的主機都沒有裝 Edge，沒有可對應的變更",
+    "changesHint": "它執行的主機上的變更（動作、配置、終端時間窗）。",
+    "jump": {
+      "logs": "日誌",
+      "traces": "呼叫鏈",
+      "metricsNone": "沒有呼叫鏈資料，沒有可看的呼叫指標",
+      "tracesNone": "沒有呼叫鏈資料"
+    },
+    "callerOnly": "呼叫鏈裡只有它發出的呼叫，沒有它處理的請求，無法判定"
   }
 }

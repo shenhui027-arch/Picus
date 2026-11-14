@@ -54,9 +54,9 @@ function Group({ label, items, arrived }: { label: string; items: RelatedInciden
 
 /**
  * The incidents tied to one asset, open ones first. `path` is the asset's API path ("hosts/3",
- * "middleware/12"); `scope` picks the words for how incidents are tied to it ("host" or "middleware").
+ * "middleware/12", "services/7"); `scope` picks the words for how incidents are tied to it.
  */
-export function RelatedIncidents({ path, scope, className }: { path: string; scope: 'host' | 'middleware'; className?: string }) {
+export function RelatedIncidents({ path, scope, className }: { path: string; scope: 'host' | 'middleware' | 'service'; className?: string }) {
   const { t } = useTranslation('devices');
   const query = useRelatedIncidents(path);
   const { data } = query;

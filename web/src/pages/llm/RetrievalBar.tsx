@@ -214,7 +214,10 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
       saveEmbedding.mutate(input, {
         onSuccess: data => {
           onClose();
-          if (data.measured_input_tokens) toast({ title: t('retrieval.measured', { n: data.measured_input_tokens }), tone: 'ok' });
+          const n = data.input_limit_source === 'assumed' ? data.max_input_tokens : data.measured_input_tokens || data.max_input_tokens;
+          if (data.input_limit_source === 'assumed') toast({ title: n ? t('retrieval.assumed', { n }) : t('retrieval.assumedPlain'), tone: 'warn' });
+          else if (data.input_limit_source === 'lower_bound' && n) toast({ title: t('retrieval.lowerBound', { n }), tone: 'ok' });
+          else if (data.measured_input_tokens) toast({ title: t('retrieval.measured', { n: data.measured_input_tokens }), tone: 'ok' });
         },
       });
     } else {

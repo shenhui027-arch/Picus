@@ -25,6 +25,12 @@ func (indexArgs) Kind() string { return "knowledge.index" }
 type indexWorker struct{ m *Module }
 
 func (m *Module) UseEmbeddings(models EmbeddingSource, queue *jobs.Queue, cfg IndexConfig) {
+	if cfg.RequestTimeout <= 0 {
+		cfg.RequestTimeout = 20 * time.Second
+	}
+	if cfg.RoundTimeout <= 0 {
+		cfg.RoundTimeout = 45 * time.Second
+	}
 	m.models, m.queue, m.indexConfig = models, queue, cfg
 	m.adaptiveBatch.Store(int64(max(1, cfg.Batch)))
 	jobs.AddWorker[indexArgs](queue, indexWorker{m: m})

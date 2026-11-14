@@ -289,7 +289,8 @@
       "query_failed": "向量检索失败",
       "disabled_by_request": "已关闭语义检索",
       "building": "向量索引还在首次建立，暂时没有可用的向量",
-      "extension_too_old": "pgvector 版本过旧"
+      "extension_too_old": "pgvector 版本过旧",
+      "fingerprint_mismatch": "向量服务的输出与建索引时不一致，语义结果可能不可靠"
     }
   },
   "index": {
@@ -370,8 +371,9 @@
       }
     },
     "tooOld": "pgvector 版本过旧（当前 {{version}}，需要 {{required}} 以上）",
-    "mismatch": "嵌入服务返回的向量与建索引时不一致（最低余弦 {{cosine}}），检索照常使用",
-    "mismatchPlain": "嵌入服务返回的向量与建索引时不一致，检索照常使用"
+    "mismatch": "待处理：嵌入服务返回的向量与建索引时不一致（最低余弦 {{cosine}}）。在你接受或重建之前，新内容不会写入向量索引，检索结果会标为可能不可靠",
+    "mismatchPlain": "待处理：嵌入服务返回的向量与建索引时不一致。在你接受或重建之前，新内容不会写入向量索引，检索结果会标为可能不可靠",
+    "packageTooOld": "数据库里安装的 pgvector 软件包版本过旧（可用 {{version}}，需要 {{required}} 以上），请升级数据库服务器上的 pgvector 包后再创建扩展"
   },
   "symbols": {
     "title": "符号",

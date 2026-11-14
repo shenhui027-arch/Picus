@@ -39,6 +39,7 @@ const (
 type (
 	Devices interface {
 		Devices(ctx context.Context) ([]devices.Device, error)
+		Events(ctx context.Context, deviceID int64, since time.Time, limit int) ([]devices.Event, error)
 	}
 	Kube interface {
 		// Summaries is one entry per connected cluster; an unreadable cluster carries its reason.

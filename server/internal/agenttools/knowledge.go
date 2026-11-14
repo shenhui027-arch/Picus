@@ -120,6 +120,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		IgnoredKeywords int      `json:"ignored_keywords"`
 		Semantic        struct {
 			Used         bool     `json:"used"`
+			Unreliable   bool     `json:"unreliable"`
 			Coverage     *float64 `json:"coverage"`
 			Reason       string   `json:"reason"`
 			Reranked     bool     `json:"reranked"`
@@ -187,6 +188,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	} else if coverage := resp.Semantic.Coverage; coverage != nil && *coverage < 1 {
 		notes = append(notes, fmt.Sprintf("向量只覆盖了 %d%% 的片段，其余只按关键词查。", int(*coverage*100)))
 	}
+	if resp.Semantic.Unreliable {
+		notes = append(notes, "向量服务的输出与建索引时不一致，向量一路的结果可能不可靠，以关键词命中为准。")
+	}
 	if !resp.Semantic.Reranked && resp.Semantic.RerankReason != "" && resp.Semantic.RerankReason != "not_configured" {
 		notes = append(notes, "本次没有重排，因为"+knowledgeRerankReason(resp.Semantic.RerankReason)+"。")
 	}
@@ -223,6 +227,8 @@ func knowledgeSemanticReason(reason string) string {
 		return "向量模型暂时无法访问"
 	case "model_changed":
 		return "向量模型配置已变更，索引尚未就绪"
+	case "fingerprint_mismatch":
+		return "向量服务的输出与建索引时不一致"
 	case "timeout":
 		return "计算查询向量超时"
 	case "query_failed":

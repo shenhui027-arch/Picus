@@ -126,7 +126,7 @@ export function VectorIndexPanel() {
           </p>
         ) : (
           <>
-            {!data.extension.available && data.extension.command && <ExtensionHint extension={data.extension} />}
+            {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
             {main && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
@@ -217,14 +217,15 @@ function ExtensionHint({ extension }: { extension: VectorIndex['extension'] }) {
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
       {reason && <p className="text-[13px] font-semibold text-warn">{reason === 'extension_too_old' ? t('index.tooOld', { version: extension.version ?? '?', required: extension.required ?? '?' }) : reasonText(reason)}</p>}
-      <div className="flex items-start gap-2">
+      {extension.package_too_old && <p className="text-[13px] leading-5 text-fg">{t('index.packageTooOld', { version: extension.version ?? '?', required: extension.required ?? '?' })}</p>}
+      {command && <div className="flex items-start gap-2">
         <code className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-fg">{command}</code>
         <Tooltip content={t('index.copy')}>
           <button type="button" aria-label={t('index.copy')} onClick={copy} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
             <Copy size={14} aria-hidden />
           </button>
         </Tooltip>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -317,7 +318,18 @@ function ErrorList({ errors, timezone }: { errors: VectorIndex['errors']; timezo
     <ul className="ui-reveal mt-2 flex flex-col">
       {errors.map(item => (
         <li key={item.error} className="flex items-start gap-3 border-t border-panel-2 py-2 first:border-t-0">
-          <span className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-bad-text">{item.error}</span>
+          <div className="min-w-0 flex-1">
+            <span className="break-all font-mono text-xs leading-5 text-bad-text">{item.error}</span>
+            {item.documents && item.documents.length > 0 && (
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {item.documents.map(doc => (
+                  <li key={doc.id} className="min-w-0 truncate text-xs">
+                    <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{doc.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
           <span className="shrink-0 text-xs tabular-nums text-muted">{t('index.times', { n: item.count })}</span>
           <Ago at={item.last_at} timezone={timezone} className="w-16 shrink-0 text-right text-xs tabular-nums text-dim" />
         </li>

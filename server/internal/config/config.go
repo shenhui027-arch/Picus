@@ -61,6 +61,8 @@ type IndexConfig struct {
 	Batch           int
 	Concurrency     int
 	TokensPerMinute int
+	RequestTimeout  time.Duration
+	RoundTimeout    time.Duration
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -164,7 +166,7 @@ func Load() (Config, error) {
 		into          *int
 	}{
 		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
-		// lower the batch if a round cannot finish within 45 seconds.
+		// lower the batch when a request times out but the service still answers a short probe.
 		{"PICUS_KNOWLEDGE_EMBED_BATCH", "16", 1, 128, &cfg.KnowledgeIndex.Batch},
 		{"PICUS_KNOWLEDGE_EMBED_CONCURRENCY", "1", 1, 4, &cfg.KnowledgeIndex.Concurrency},
 		{"PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE", "0", 0, 0, &cfg.KnowledgeIndex.TokensPerMinute},

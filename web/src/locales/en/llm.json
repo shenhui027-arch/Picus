@@ -162,7 +162,8 @@
     "embedding_batch_model": "The model at the batch address must have the same name as the main one",
     "model_not_rerank": "The chosen model is not a rerank model",
     "rerank_probe_failed": "The rerank model check failed ({{reason}})",
-    "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or the model’s num_ctx)."
+    "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or num_ctx; llama.cpp: -c).",
+    "embedding_input_too_small_model": "This model only accepts about {{measured}} tokens, which cannot hold one knowledge passage (about {{required}}). Use a model with a longer input, such as bge-m3."
   },
   "testReasons": {
     "ok": "Connected",
@@ -249,10 +250,13 @@
       "prefixTip": "Some models need a fixed phrase in front of queries and documents",
       "documentPrefix": "Document prefix",
       "batch": "Batch address",
-      "batchTip": "The same-named vector model at another provider, used only for background batch work. Search still uses the main model",
+      "batchTip": "The same-named vector model at another provider, used only for background batch work. Search still uses the main model. Model names must match on both sides (Ollama treats bge-m3 and bge-m3:latest as the same)",
       "batchNone": "None"
     },
-    "measured": "Measured input limit: {{n}} tokens"
+    "measured": "Measured input limit: {{n}} tokens",
+    "lowerBound": "Input limit is at least {{n}} tokens",
+    "assumed": "The service does not report token counts, so the input limit could not be measured; {{n}} is assumed",
+    "assumedPlain": "The service does not report token counts, so the input limit could not be measured"
   },
   "probe": {
     "failed": "The model cannot be used: {{reason}}",

@@ -20,10 +20,11 @@ import (
 // character and, like Ollama, keeps only the first limit of an input when limit is set.
 type embedService struct {
 	*httptest.Server
-	seed  uint32
-	limit int
-	mu    sync.Mutex
-	auths []string
+	seed   uint32
+	limit  int // keeps only the first limit tokens of an input, as Ollama does past its context
+	reject int // refuses an input longer than this with a 400, as llama.cpp does past its context
+	mu     sync.Mutex
+	auths  []string
 }
 
 func newEmbedService(t *testing.T, seed uint32) *embedService {
@@ -31,7 +32,7 @@ func newEmbedService(t *testing.T, seed uint32) *embedService {
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
-		limit := s.limit
+		limit, reject := s.limit, s.reject
 		s.mu.Unlock()
 		var body struct {
 			Input     []string `json:"input"`
@@ -58,6 +59,13 @@ func newEmbedService(t *testing.T, seed uint32) *embedService {
 		}
 		data := []map[string]any{}
 		tokens := 0
+		for _, text := range body.Input {
+			if reject > 0 && utf8.RuneCountInString(text) > reject {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"message": "input is too large to process"}})
+				return
+			}
+		}
 		for i, text := range body.Input {
 			if runes := []rune(text); limit > 0 && len(runes) > limit {
 				text = string(runes[:limit])
@@ -81,6 +89,12 @@ func (s *embedService) setLimit(n int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.limit = n
+}
+
+func (s *embedService) setReject(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reject = n
 }
 
 // host is the origin the admin confirms: scheme, host and port.
@@ -124,9 +138,30 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 	// is measured when the model is set, and refused when a whole chunk would not fit.
 	a.setLimit(1000)
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
-	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") {
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") || !strings.Contains(string(raw), `"kind":"service"`) {
 		t.Fatalf("service keeping 1000 tokens: %d %s", status, raw)
 	}
+	// A model that only ever takes 512 tokens cannot hold a chunk: the admin needs another model.
+	a.setLimit(512)
+	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), `"kind":"model"`) {
+		t.Fatalf("model keeping 512 tokens: %d %s", status, raw)
+	}
+	// A service that refuses long inputs (rather than cutting them) is probed with shorter ones; it
+	// is usable when a chunk fits, and refused when none of the probes does.
+	a.setLimit(0)
+	a.setReject(5000) // the probes are 13588, 9164, 6952 and 4740 characters: the last one fits
+	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
+	mustStatus(t, http.StatusOK, status, raw)
+	if got := decode[map[string]any](t, raw); got["input_limit_source"] != "measured" || got["measured_input_tokens"].(float64) < 1800 {
+		t.Fatalf("service refusing over 5000 tokens: %s", raw)
+	}
+	a.setReject(1000)
+	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") {
+		t.Fatalf("service refusing over 1000 tokens: %d %s", status, raw)
+	}
+	a.setReject(0)
 	a.setLimit(2047) // Ollama's bge-m3: 2045 tokens of text and 2 special tokens
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
 	mustStatus(t, http.StatusOK, status, raw)
@@ -165,7 +200,7 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 	}
 	gpu := newEmbedService(t, 1)
 	pGPU := newProvider(t, &fakeProvider{Server: gpu.Server}, nil)
-	batch := newModel(t, pGPU, map[string]any{"model": "bge-m3", "capability": "embedding"})
+	batch := newModel(t, pGPU, map[string]any{"model": "bge-m3:latest", "capability": "embedding"}) // Ollama's alias of the same name
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": b.host(), "batch_model_id": batch.ID, "batch_confirm_host": gpu.host()})
 	mustStatus(t, http.StatusOK, status, raw)
 	if cfg, err := testService.Embedding(t.Context()); err != nil || cfg.BatchEmbedder == nil || cfg.BatchHost != gpu.host() {
@@ -184,7 +219,7 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 	if err != nil || len(scores) != 2 || scores[1] <= scores[0] {
 		t.Fatalf("rerank: %v %v", scores, err)
 	}
-	if n := countAudit(t, "llm.embedding.set") + countAudit(t, "llm.rerank.set"); n != 4 {
+	if n := countAudit(t, "llm.embedding.set") + countAudit(t, "llm.rerank.set"); n != 5 {
 		t.Fatalf("%d audit rows for the settings", n)
 	}
 }

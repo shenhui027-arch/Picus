@@ -301,25 +301,30 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	}
 	cfg.Embedder = NewOpenAIEmbedder(baseURL, cfg.Model, key, cfg.RequestDimensions)
 	if dimensions == nil && batchID != nil {
-		var batchURL string
+		var batchURL, batchModel string
 		var batchSealed []byte
 		err := s.pool.QueryRow(ctx, `
-			SELECT p.base_url, p.api_key FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
-			 WHERE m.id = $1 AND m.model = $2 AND m.provider_id <> $3 AND m.capability = 'embedding'
-			   AND m.enabled AND p.enabled AND p.kind = 'openai'`, *batchID, cfg.Model, providerID).
-			Scan(&batchURL, &batchSealed)
+			SELECT p.base_url, p.api_key, m.model FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
+			 WHERE m.id = $1 AND m.provider_id <> $2 AND m.capability = 'embedding'
+			   AND m.enabled AND p.enabled AND p.kind = 'openai'`, *batchID, providerID).
+			Scan(&batchURL, &batchSealed, &batchModel)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return EmbeddingConfig{}, fmt.Errorf("load batch embedding model: %w", err)
 		}
-		if err == nil && hostOf(batchURL) == batchConfirmedHost {
+		if err == nil && ModelNameKey(batchModel) == ModelNameKey(cfg.Model) && hostOf(batchURL) == batchConfirmedHost {
 			// The query model remains usable when only the optional batch key was lost.
 			if batchKey, err := s.openKey(batchSealed); err == nil {
 				cfg.BatchHost = hostOf(batchURL)
-				cfg.BatchEmbedder = NewOpenAIEmbedder(batchURL, cfg.Model, batchKey, cfg.RequestDimensions)
+				cfg.BatchEmbedder = NewOpenAIEmbedder(batchURL, batchModel, batchKey, cfg.RequestDimensions)
 			}
 		}
 	}
 	return cfg, nil
+}
+
+// ModelNameKey treats Ollama's omitted latest tag as equivalent without conflating model origins.
+func ModelNameKey(name string) string {
+	return strings.TrimSuffix(strings.TrimSpace(name), ":latest")
 }
 
 // hostOf includes the scheme so switching to plaintext requires fresh confirmation. Default

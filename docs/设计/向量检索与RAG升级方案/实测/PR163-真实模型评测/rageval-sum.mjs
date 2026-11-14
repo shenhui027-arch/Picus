@@ -1,6 +1,6 @@
 // Recomputes the numbers in PR #163's evaluation table from a rageval result file.
-//   node rageval-sum.mjs rageval-out.json                    the table and the per-query ranks
-//   node rageval-sum.mjs rageval-out.json "<query>" [run]    what the reranker was sent for one query
+//   node rageval-sum.mjs rageval-结果.json                    the table and the per-query ranks
+//   node rageval-sum.mjs rageval-结果.json "<query>" [run]    what the reranker was sent for one query
 // Same definitions as TestRetrievalEval (server/internal/knowledge/rageval_test.go):
 // rank = position of the first answer in the top 10 (0 = none); answerable = queries with a topic.
 import fs from 'node:fs';

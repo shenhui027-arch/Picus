@@ -60,6 +60,10 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/assets/middleware", "viewer", m.middlewareList)
 	r.Handle("GET /api/v1/assets/middleware/{id}", "viewer", m.middlewareDetail)
 	r.Handle("GET /api/v1/assets/middleware/{id}/incidents", "viewer", m.middlewareIncidents)
+	r.Handle("GET /api/v1/assets/services", "viewer", m.services)
+	r.Handle("GET /api/v1/assets/services/{id}", "viewer", m.service)
+	r.Handle("GET /api/v1/assets/services/{id}/incidents", "viewer", m.serviceIncidents)
+	r.Handle("GET /api/v1/assets/services/{id}/changes", "viewer", m.serviceChanges)
 }
 
 // The states of an answer about a host.

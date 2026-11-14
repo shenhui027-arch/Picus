@@ -133,9 +133,9 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		bad("embedding_invalid", "维度必须在 0 到 4000 之间，输入上限必须在 0 到 1000000 之间，查询和文档前缀各不超过 200 个字")
 		return
 	}
-	var batchURL, batchKey string
+	var batchURL, batchKey, batchModel string
 	if body.BatchModelID != nil {
-		var batchCapability, batchKind, batchModel string
+		var batchCapability, batchKind string
 		var batchProviderID int64
 		var batchEnabled bool
 		var batchSealed []byte
@@ -150,7 +150,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		case err != nil:
 			httpapi.Fail(s.log, w, r, err)
 			return
-		case batchCapability != CapabilityEmbedding || batchModel != model || batchProviderID == providerID:
+		case batchCapability != CapabilityEmbedding || ModelNameKey(batchModel) != ModelNameKey(model) || batchProviderID == providerID:
 			bad("embedding_batch_model", "批量模型必须是另一个提供方下模型名相同的向量模型")
 			return
 		case batchKind != KindOpenAI:
@@ -207,7 +207,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	var batchEmbedder Embedder
 	if body.BatchModelID != nil {
-		batchEmbedder = NewOpenAIEmbedder(batchURL, model, batchKey, body.Dimensions)
+		batchEmbedder = NewOpenAIEmbedder(batchURL, batchModel, batchKey, body.Dimensions)
 		batchVectors, _, err := batchEmbedder.Embed(ctx, probes)
 		if err != nil {
 			embeddingProbeFailed(w, err)
@@ -226,25 +226,44 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	if limit == 0 {
 		limit = DefaultMaxInputTokens
 	}
-	maxInputTokens, measured, err := embeddingInputLimit(ctx, embedder, limit)
+	maxInputTokens, measured, source, err := embeddingInputLimit(ctx, embedder, limit)
 	if err != nil {
 		embeddingProbeFailed(w, err)
 		return
 	}
 	body.MaxInputTokens = maxInputTokens
+	modelTooSmall := maxInputTokens <= 600 && source != "" && source != "assumed"
 	if batchEmbedder != nil {
-		batchLimit, batchMeasured, err := embeddingInputLimit(ctx, batchEmbedder, limit)
+		batchLimit, batchMeasured, batchSource, err := embeddingInputLimit(ctx, batchEmbedder, limit)
 		if err != nil {
 			embeddingProbeFailed(w, err)
 			return
+		}
+		if batchLimit < body.MaxInputTokens {
+			modelTooSmall = batchLimit <= 600 && batchSource != "" && batchSource != "assumed"
+		} else if batchLimit == body.MaxInputTokens {
+			modelTooSmall = modelTooSmall || batchLimit <= 600 && batchSource != "" && batchSource != "assumed"
+		}
+		if source == "assumed" || batchSource == "assumed" {
+			source = "assumed"
+		} else if batchLimit < body.MaxInputTokens || batchLimit == body.MaxInputTokens && batchSource == "measured" {
+			source = batchSource
 		}
 		body.MaxInputTokens = min(body.MaxInputTokens, batchLimit)
 		measured = min(measured, batchMeasured)
 	}
 	if body.MaxInputTokens < MinEmbeddingInputTokens {
+		kind := "service"
+		message := fmt.Sprintf("当前输入上限为 %d 个 token，知识片段连同标题最长约 %d 个；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）", body.MaxInputTokens, MinEmbeddingInputTokens)
+		if body.MaxInputTokens == 0 {
+			message = "服务拒绝了约 2000 token 及以上的输入，无法确认它能完整接收约 1800 token 的知识片段；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx；llama.cpp：-c）"
+		}
+		if modelTooSmall {
+			kind = "model"
+			message = fmt.Sprintf("这个模型的输入上限约为 %d 个 token，装不下一个约 %d token 的知识片段；请换用支持更长输入的模型", body.MaxInputTokens, MinEmbeddingInputTokens)
+		}
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_input_too_small",
-			fmt.Sprintf("这个服务实际只接受 %d 个 token，知识片段连同标题最长约 %d 个；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx）", body.MaxInputTokens, MinEmbeddingInputTokens),
-			map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens})
+			message, map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens, "kind": kind})
 		return
 	}
 	if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body)) {
@@ -257,35 +276,50 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		embeddingView
-		DetectedDimensions  int `json:"detected_dimensions"`
-		MeasuredInputTokens int `json:"measured_input_tokens"`
-	}{view, detected, measured})
+		DetectedDimensions  int    `json:"detected_dimensions"`
+		MeasuredInputTokens int    `json:"measured_input_tokens"`
+		InputLimitSource    string `json:"input_limit_source"`
+	}{view, detected, measured, source})
 }
 
-// embeddingInputLimit compares two long requests because a successful answer can still silently
-// truncate its input. The fixed texts are repeated to about 3000 and 6000 estimated tokens.
-func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (limit, measured int, err error) {
+// embeddingInputLimit tries shorter texts after HTTP rejection because a service that rejects
+// oversized inputs can still hold whole chunks. Equal usage on accepted lengths reveals truncation.
+func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (limit, measured int, source string, err error) {
 	text := strings.Join(ProbeTexts, "\n") + "\n"
-	var counts [2]int
-	for i := range counts {
-		_, counts[i], err = embedder.Embed(ctx, []string{strings.Repeat(text, 20*(i+1))})
+	firstUsage := 0
+	longerRejected := false
+	// Repeating the fixed ~140-token block makes the 6000/4000/3000/2000-token probes comparable.
+	for _, repetitions := range []int{43, 29, 22, 15} {
+		var usage int
+		_, usage, err = embedder.Embed(ctx, []string{strings.Repeat(text, repetitions)})
 		if err != nil {
-			return 0, 0, err
+			var failure *EmbedError
+			if errors.As(err, &failure) && failure.Status >= 400 && failure.Status < 600 {
+				longerRejected = longerRejected || firstUsage == 0
+				continue
+			}
+			return 0, 0, "", err
 		}
+		if usage <= 0 {
+			return fallback, 0, "assumed", nil
+		}
+		if firstUsage == 0 {
+			firstUsage = usage
+			// Two special tokens belong to the request, not to the chunk's input allowance.
+			limit = max(0, usage-2)
+			measured, source = limit, "lower_bound"
+			if longerRejected {
+				return limit, measured, "measured", nil
+			}
+			continue
+		}
+		if usage == firstUsage {
+			source = "measured"
+		}
+		return limit, measured, source, nil
 	}
-	if counts[0] <= 0 || counts[1] <= 0 {
-		return fallback, 0, nil
-	}
-	if counts[0] == counts[1] {
-		// Two special tokens belong to the request, not to the chunk's input allowance.
-		limit = max(0, counts[0]-2)
-		return limit, limit, nil
-	}
-	if counts[1] > counts[0] {
-		// Growth establishes a measured lower bound, not the service's maximum capacity.
-		return fallback, max(0, counts[1]-2), nil
-	}
-	return fallback, 0, nil
+	// No accepted length leaves the capacity unknown; zero makes the caller reject that setup.
+	return limit, measured, source, nil
 }
 
 func embeddingCosine(a, b []float32) float64 {

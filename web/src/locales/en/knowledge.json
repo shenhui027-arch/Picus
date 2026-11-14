@@ -289,7 +289,8 @@
       "query_failed": "Vector search failed",
       "disabled_by_request": "Semantic search is turned off",
       "building": "The first vector index is still being built",
-      "extension_too_old": "pgvector is too old"
+      "extension_too_old": "pgvector is too old",
+      "fingerprint_mismatch": "The vector service output differs from when the index was built; semantic results may be unreliable"
     }
   },
   "index": {
@@ -370,8 +371,9 @@
       }
     },
     "tooOld": "pgvector is too old (current {{version}}, {{required}} or later needed)",
-    "mismatch": "The embedding service returns different vectors than when the index was built (lowest cosine {{cosine}}). Search keeps using the index.",
-    "mismatchPlain": "The embedding service returns different vectors than when the index was built. Search keeps using the index."
+    "mismatch": "Pending: the embedding service returns different vectors than when the index was built (lowest cosine {{cosine}}). Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
+    "mismatchPlain": "Pending: the embedding service returns different vectors than when the index was built. Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
+    "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension"
   },
   "symbols": {
     "title": "Symbols",

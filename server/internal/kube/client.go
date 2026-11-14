@@ -310,6 +310,8 @@ func (m *Module) build(r row, creds credentials) (*clusterClient, error) {
 		if err != nil {
 			return nil, err
 		}
+		// An address nobody answers fails in dialTimeout, not after the whole requestTimeout.
+		cfg.Dial = (&net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}).DialContext
 		cfg.BearerToken = creds.Token
 		cfg.TLSClientConfig = rest.TLSClientConfig{
 			Insecure: creds.Insecure,

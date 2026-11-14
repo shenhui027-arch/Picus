@@ -13,11 +13,12 @@ const requiredVectorVersion = "0.8.0"
 
 // vectorSupport stays separate from migrations so keyword search works without pgvector.
 type vectorSupport struct {
-	Available bool   `json:"available"`
-	Reason    string `json:"reason,omitempty"`
-	Version   string `json:"version,omitempty"`
-	Required  string `json:"required,omitempty"`
-	Command   string `json:"command,omitempty"`
+	Available     bool   `json:"available"`
+	Reason        string `json:"reason,omitempty"`
+	Version       string `json:"version,omitempty"`
+	Required      string `json:"required,omitempty"`
+	Command       string `json:"command,omitempty"`
+	PackageTooOld bool   `json:"package_too_old,omitempty"`
 }
 
 func (m *Module) DetectVector(ctx context.Context) vectorSupport {
@@ -40,7 +41,7 @@ func (m *Module) DetectVector(ctx context.Context) vectorSupport {
 		support.Version = availableVersion
 		if !vectorVersionAtLeast(support.Version, requiredVectorVersion) {
 			support.Reason = "extension_too_old"
-			support.Command = "请升级数据库中的 pgvector 包至 0.8.0 或更高版本，再执行 CREATE EXTENSION vector;"
+			support.Command, support.PackageTooOld = "", true
 			return support
 		}
 		if _, err := m.store.pool.Exec(ctx, `CREATE EXTENSION IF NOT EXISTS vector`); err != nil {
@@ -54,6 +55,9 @@ func (m *Module) DetectVector(ctx context.Context) vectorSupport {
 	}
 	if !vectorVersionAtLeast(support.Version, requiredVectorVersion) {
 		support.Reason, support.Command = "extension_too_old", "ALTER EXTENSION vector UPDATE;"
+		if availableVersion != "" && !vectorVersionAtLeast(availableVersion, requiredVectorVersion) {
+			support.Command, support.PackageTooOld = "", true
+		}
 		return support
 	}
 	support.Available, support.Reason, support.Command = true, "", ""
@@ -101,7 +105,7 @@ func (m *Module) VectorGuard(context.Context) error {
 		if support.Command == "ALTER EXTENSION vector UPDATE;" {
 			return fmt.Errorf("数据库的 pgvector 版本为 %s，至少需要 %s；请让数据库管理员执行 %s 后重新检测", support.Version, support.Required, support.Command)
 		}
-		return fmt.Errorf("数据库可安装的 pgvector 版本为 %s，至少需要 %s；%s", support.Version, support.Required, support.Command)
+		return fmt.Errorf("数据库的 pgvector 版本为 %s，至少需要 %s；请先升级数据库中的 pgvector 包后重新检测", support.Version, support.Required)
 	}
 	return errors.New("数据库的 pgvector 扩展尚不可用，请让数据库管理员执行 CREATE EXTENSION vector; 后重新检测")
 }

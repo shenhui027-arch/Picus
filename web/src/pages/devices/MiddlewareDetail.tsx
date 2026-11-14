@@ -1,18 +1,19 @@
 import { ChartLine, GitBranch, ScrollText, Waypoints } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Link, useParams } from 'react-router';
+import { Link, Navigate, useParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { AskAssistant, Badge, Button, EmptyState, Page, Tooltip } from '../../ui';
 import { HomePanel } from '../home/parts';
-import { hostLogQuery, logsHref, metricsHref, serverCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useTimezone } from '../incidents/time';
-import { useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
+import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
 import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
+import { nodeHref } from './HostWorkloads';
 import { RelatedIncidents } from './RelatedIncidents';
 
 /** `/devices/middleware/:id`: one database or middleware instance; the id is its topology node. */
@@ -22,6 +23,8 @@ export function MiddlewareDetail() {
   const query = useMiddlewareInstance(id);
   const crumbs = [{ label: t('title'), to: '/devices' }, { label: t('tabs.middleware'), to: '/devices/middleware' }];
 
+  // A traced instance joined to the one an Edge found answers as that one: show it under its own id.
+  if (query.data && query.data.instance.id !== id) return <Navigate to={`/devices/middleware/${query.data.instance.id}`} replace />;
   if (query.data) return <Instance key={id} instance={query.data.instance} now={query.data.now} crumbs={crumbs} />;
   const missing = query.error instanceof ApiError && query.error.status === 404;
   return (
@@ -53,30 +56,56 @@ function Fact({ label, children, missing = false }: { label: string; children: R
   );
 }
 
+/** Which source a fact of a joined instance comes from. */
+function Origin({ instance, fact }: { instance: MiddlewareInstance; fact: 'host' | 'liveness' | 'dependents' | 'calls' }) {
+  const { t } = useTranslation('devices');
+  const source = instance.origins?.[fact];
+  if (!source) return null;
+  return <span className="whitespace-nowrap text-xs text-dim">{t('middleware.from', { source: sourceText(source) })}</span>;
+}
+
+
 function Overview({ instance, now }: { instance: MiddlewareInstance; now: string }) {
   const { t } = useTranslation(['devices', 'topology']);
   const timezone = useTimezone();
   const none = t('middleware.none');
   const sources = (instance.sources ?? []).map(sourceText);
-  const endpoint = instance.address || (instance.port > 0 ? `:${instance.port}` : '');
+  const peer = (instance.peer_endpoints ?? []).map(endpointText).join(', ');
+  const endpoint = instance.address || (instance.port > 0 ? `:${instance.port}` : '') || peer;
+  const joined = instance.joined ?? [];
   return (
     <HomePanel title={t('middleware.overview')}>
       <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-2 px-4 py-3.5 text-[13px] leading-5">
         <Fact label={t('middleware.columns.type')}><TypeChip node={instance} /></Fact>
         <Fact label={t('middleware.endpoint')} missing={!endpoint}>
           {endpoint ? <span className="font-mono text-xs">{endpoint}{instance.protocol && <span className="ml-1.5 text-dim">{instance.protocol}</span>}</span> : t('middleware.noAddress')}
+          {!instance.address && peer && <span className="ml-2 text-xs text-dim">{t('middleware.peerFromTraces')}</span>}
         </Fact>
+        {joined.length > 0 && (
+          <Fact label={t('middleware.tracedAs')}>
+            <span className="flex flex-col gap-0.5">
+              {joined.map(item => (
+                <span key={item.id} className="flex flex-wrap items-center gap-x-2">
+                  <span className="font-mono text-xs">{item.name}</span>
+                  <span className="text-xs text-dim">{t('middleware.joinedBy', { endpoint: (item.peer_endpoints ?? []).map(endpointText).join(', ') })}</span>
+                </span>
+              ))}
+            </span>
+          </Fact>
+        )}
         <Fact label={t('middleware.process')} missing={!instance.process}>{instance.process ? <span className="font-mono text-xs">{instance.process}</span> : none}</Fact>
         <Fact label={t('middleware.columns.liveness')}>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <LivenessBadge liveness={instance.liveness} reason="" />
             {instance.liveness_reason && <span className="text-muted">{livenessReason(instance.liveness_reason, t)}</span>}
+            <Origin instance={instance} fact="liveness" />
           </span>
         </Fact>
         <Fact label={t('middleware.calls')}>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <NodeStatus status={instance.status} />
             {instance.reason && <span className="text-muted">{reasonText(instance.reason)}</span>}
+            <Origin instance={instance} fact="calls" />
           </span>
         </Fact>
         <Fact label={t('middleware.columns.sources')} missing={sources.length === 0}>{sources.length ? sources.join(t('topology:list.separator')) : none}</Fact>
@@ -97,7 +126,7 @@ function HostBlock({ instance }: { instance: MiddlewareInstance }) {
   const { t } = useTranslation(['devices', 'topology']);
   const { host } = instance;
   return (
-    <HomePanel title={t('middleware.host')}>
+    <HomePanel title={t('middleware.host')} action={<Origin instance={instance} fact="host" />}>
       {host ? (
         <Link
           to={host.device_id ? `/devices/hosts/${host.device_id}` : `/topology?node=${host.id}`}
@@ -120,14 +149,14 @@ function Dependents({ instance }: { instance: MiddlewareInstance }) {
   const { t } = useTranslation(['devices', 'topology']);
   const items = instance.dependents ?? [];
   return (
-    <HomePanel title={t('middleware.columns.dependents')} hint={t('middleware.dependentsHint')} count={items.length}>
+    <HomePanel title={t('middleware.columns.dependents')} hint={t('middleware.dependentsHint')} count={items.length} action={<Origin instance={instance} fact="dependents" />}>
       {items.length === 0 ? (
         <Missing>{(instance.sources ?? []).includes('traces') ? t('middleware.noDependents') : t('middleware.noDependentsUntraced')}</Missing>
       ) : (
         <ul>
           {items.map(service => (
             <li key={service.id} className="flex items-center gap-2 border-t border-panel-2 py-1.5 pl-4 pr-2 text-[13px] first:border-t-0">
-              <Link to={`/topology?node=${service.id}`} className="motion-fast min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg transition-colors hover:text-accent-fg">{service.name}</Link>
+              <Link to={nodeHref(service)} className="motion-fast min-w-0 flex-1 truncate font-mono text-xs font-medium text-fg transition-colors hover:text-accent-fg">{service.name}</Link>
               {service.stale && <Badge tone="warn">{t('middleware.stale')}</Badge>}
               <NodeStatus status={service.status} />
               <span className="flex shrink-0 items-center">
@@ -150,9 +179,13 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   // Logs carry the hostname the machine reports, which only its device record knows; a host without an Edge goes by its node name.
   const device = instance.host?.device_id ? devices.data?.items.find(item => item.id === instance.host?.device_id) : undefined;
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
+  // The service graph names the instance as the traces do: by the joined traced names, or its own, each with its address.
+  // The service graph knows the instance by its traced name in its callers' environment; a joined one by the names of the traced nodes it stands for.
+  const joined = instance.joined ?? [];
+  const targets = (joined.length > 0 ? joined : [instance]).map(item => ({ name: item.name, environment: item.environment }));
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced ? metricsHref(serverCallsQuery(instance.name)) : null} reason={t('middleware.jump.metricsNone')}>
+      <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
       <JumpLink to={hostName ? logsHref(hostLogQuery(hostName)) : null} reason={t('middleware.jump.logsNone')}>
@@ -198,3 +231,4 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
     </Page>
   );
 }
+

@@ -34,12 +34,26 @@ export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=
 
 export const serviceLogQuery = (service: string) => `{service_name=${quoted(service)}}`;
 
-/** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". */
-export const serviceCallsQuery = (service: string) =>
-  `sum by (status_code) (rate(traces_spanmetrics_calls_total{service=${quoted(service)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`;
+/** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
+export function serviceCallsQuery(service: string, namespace = '', environment = ''): string {
+  const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');
+  return `sum by (status_code) (rate(traces_spanmetrics_calls_total{service=${quoted(service)}${identity},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`;
+}
 
 /** Requests into something the service graph sees as a server (a database, a cache, an external system), by caller. */
 export const serverCallsQuery = (name: string) => `sum by (client) (rate(traces_service_graph_request_total{server=${quoted(name)}}[5m]))`;
+
+/** One name the service graph knows an instance by, and the environment of its callers when known. */
+export interface ServerTarget { name: string; environment?: string }
+
+/** Requests into one instance, by caller: every name it goes by, each in its callers' environment. */
+export function instanceCallsQuery(targets: ServerTarget[]): string {
+  const series = targets.map(target => {
+    const environment = target.environment ? `,client_deployment_environment=${quoted(target.environment)}` : '';
+    return `rate(traces_service_graph_request_total{server=${quoted(target.name)}${environment}}[5m])`;
+  });
+  return `sum by (client) (${series.join(' or ')})`;
+}
 
 /** CPU use of one machine, the way the metrics page's CPU panel measures it. */
 export const hostCpuQuery = (host: string) =>

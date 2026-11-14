@@ -204,6 +204,9 @@ export interface EmbeddingConfig {
   batch_needs_confirm: boolean;
 }
 
+/** How the input limit came about: measured exactly, only known to be at least this much, or assumed because the service reports no token counts. */
+export type InputLimitSource = 'measured' | 'lower_bound' | 'assumed';
+
 export interface EmbeddingInput {
   model_id: number | null;
   confirm_host: string;
@@ -230,7 +233,7 @@ export function useRerank() {
 export function useSaveEmbedding() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number }>('/llm/embedding', { method: 'PUT', body: input }),
+    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number; input_limit_source?: InputLimitSource }>('/llm/embedding', { method: 'PUT', body: input }),
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
   });
 }
@@ -248,6 +251,10 @@ export function retrievalError(t: TFunction<'llm'>, error: Error): string {
   if (error instanceof ApiError && (error.code === 'llm.embedding_probe_failed' || error.code === 'llm.rerank_probe_failed') && typeof error.details?.reason === 'string') {
     const reason = t(`probe.${error.details.reason}`, { status: error.details.status, defaultValue: error.details.reason });
     return t('probe.failed', { reason });
+  }
+  // The same code has two sentences: a model too small for any passage, or a service whose context length can be raised.
+  if (error instanceof ApiError && error.code === 'llm.embedding_input_too_small') {
+    return t('errors.embedding_input_too_small', { ...error.details, context: error.details?.kind === 'model' ? 'model' : undefined });
   }
   return error.message;
 }

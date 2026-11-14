@@ -112,6 +112,17 @@ func TestPodHealth(t *testing.T) {
 		Waiting: &corev1.ContainerStateWaiting{Reason: "ImagePullBackOff"}}})
 	pulling.Status.Phase = corev1.PodPending
 
+	// What a real cluster showed for an image it cannot pull before the back-off starts.
+	pullFailed := basePod(corev1.ContainerStatus{Name: "app", State: corev1.ContainerState{
+		Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: "failed to pull and unpack image"}}})
+	pullFailed.Status.Phase = corev1.PodPending
+
+	// Not scheduled (FailedScheduling: Insufficient cpu): no node, no container status yet.
+	unscheduled := basePod()
+	unscheduled.Spec.NodeName = ""
+	unscheduled.Status.Phase = corev1.PodPending
+	unscheduled.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: "Unschedulable"}}
+
 	creating := basePod(corev1.ContainerStatus{Name: "app", State: corev1.ContainerState{
 		Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}}})
 	creating.Status.Phase = corev1.PodPending
@@ -133,6 +144,8 @@ func TestPodHealth(t *testing.T) {
 		{"not ready", basePod(running(false)), "warn"},
 		{"crashloop", crashing, "error"},
 		{"image pull", pulling, "error"},
+		{"image pull failed", pullFailed, "error"},
+		{"unscheduled", unscheduled, "warn"},
 		{"failed", failed, "error"},
 		{"creating", creating, "warn"},
 		{"init", initializing, "warn"},

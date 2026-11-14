@@ -262,7 +262,6 @@
     "relations": "Relations",
     "noRelations": "No relations found yet",
     "deviceDetail": "Device details",
-    "serviceMonitor": "Service metrics",
     "serviceLogs": "Logs",
     "serviceTraces": "Traces",
     "delete": "Delete node",
@@ -276,7 +275,8 @@
     "clearSelection": "Clear selection",
     "kubeWorkload": "View in cluster",
     "metrics": "Metrics",
-    "middlewareDetail": "Instance page"
+    "middlewareDetail": "Instance page",
+    "serviceDetail": "Service details"
   },
   "impactCount": {
     "service_one": "{{count}} service",

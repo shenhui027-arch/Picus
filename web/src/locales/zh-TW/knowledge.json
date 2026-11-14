@@ -289,7 +289,8 @@
       "query_failed": "向量檢索失敗",
       "disabled_by_request": "已關閉語義檢索",
       "building": "向量索引還在首次建立，暫時沒有可用的向量",
-      "extension_too_old": "pgvector 版本過舊"
+      "extension_too_old": "pgvector 版本過舊",
+      "fingerprint_mismatch": "向量服務的輸出與建索引時不一致，語義結果可能不可靠"
     }
   },
   "index": {
@@ -370,8 +371,9 @@
       }
     },
     "tooOld": "pgvector 版本過舊（當前 {{version}}，需要 {{required}} 以上）",
-    "mismatch": "嵌入服務返回的向量與建索引時不一致（最低餘弦 {{cosine}}），檢索照常使用",
-    "mismatchPlain": "嵌入服務返回的向量與建索引時不一致，檢索照常使用"
+    "mismatch": "待處理：嵌入服務返回的向量與建索引時不一致（最低餘弦 {{cosine}}）。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
+    "mismatchPlain": "待處理：嵌入服務返回的向量與建索引時不一致。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
+    "packageTooOld": "資料庫裡安裝的 pgvector 軟體包版本過舊（可用 {{version}}，需要 {{required}} 以上），請升級資料庫伺服器上的 pgvector 包後再建立擴充套件"
   },
   "symbols": {
     "title": "符號",

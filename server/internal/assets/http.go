@@ -140,6 +140,9 @@ func (m *Module) middlewareIncidents(w http.ResponseWriter, r *http.Request, _ a
 	for _, dependent := range instance.Dependents {
 		targets[dependent.ID] = matchDependent
 	}
+	for _, joined := range instance.Joined {
+		targets[joined.ID] = matchDirect // the same instance, as the traces name it
+	}
 	body, err := m.related(r.Context(), graph, targets)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
