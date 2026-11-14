@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { CheckCircle2, ChevronRight } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea } from '../../ui';
@@ -120,6 +120,14 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
     );
   }
 
+  // Editing a source checks it at once, which lists its tags for the version select.
+  const checkedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!repo || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    test();
+  });
+
   function submit(event: FormEvent) {
     event.preventDefault();
     save.mutate(
@@ -170,7 +178,7 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
           <Field label={<span className="inline-flex items-center gap-1">{t('repos.form.version')}<InfoTip>{t('repos.form.versionTip')}</InfoTip></span>} error={fieldError('version')}>
             {control => (
               <Select value={version || followBranch} onValueChange={value => connection(setVersion)(value === followBranch ? '' : value)}>
-                <SelectTrigger {...control} className="font-mono text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger {...control} className={version ? 'font-mono text-xs' : ''}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={followBranch}>{t('repos.form.versionBranch')}</SelectItem>
                   {versions.map(tag => <SelectItem key={tag} value={tag}>{tag}</SelectItem>)}
