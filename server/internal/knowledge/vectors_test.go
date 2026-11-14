@@ -491,6 +491,12 @@ func TestModelChangeBuildsBesideAndSwitchesBack(t *testing.T) {
 	if e.space("active").ID != first.ID {
 		t.Fatal("rollback did not restore the first space")
 	}
+	// Rolling back rebuilds nothing: both spaces are complete.
+	sent := len(e.fake.Inputs())
+	e.indexAll()
+	if n := len(e.fake.Inputs()) - sent; n != 0 {
+		t.Fatalf("%d inputs sent after the rollback", n)
+	}
 	if n := e.count(`SELECT count(*) FROM audit_log WHERE action IN ('knowledge.index.switch', 'knowledge.index.rollback')`); n != 2 {
 		t.Fatalf("%d audit rows for switch and rollback", n)
 	}
@@ -681,8 +687,20 @@ func TestMaintenanceRepairs(t *testing.T) {
 	if _, err := e.pool.Exec(ctx, `INSERT INTO knowledge_embeddings (space_id, embed_key, embedding) VALUES ($1, '\xdeadbeef', $2)`, sp.ID, make([]float32, sp.Dimensions)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.module.maintainWithActor(ctx, "admin"); err != nil {
+	// A chunk whose text no longer gives its key (edited behind the indexer's back) is counted by
+	// the spot check, and only counted: its vector stays until the content is saved again.
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_chunks SET content = content || '。'
+		WHERE id = (SELECT min(c.id) FROM knowledge_chunks c JOIN knowledge_embeddings v ON v.embed_key = c.embed_key
+		 WHERE cardinality(v.embedding) = $1)`, sp.Dimensions); err != nil {
+		t.Fatal(err)
+	}
+	vectors := e.count(`SELECT count(*) FROM knowledge_embeddings`)
+	check, err := e.module.maintainWithActor(ctx, "admin")
+	if err != nil {
 		t.Fatalf("check: %v", err)
+	}
+	if check.KeyMismatches != 1 || !check.IndexQueued {
+		t.Fatalf("check: %+v", check)
 	}
 	e.buildIndexes() // the check queues the build; its own job runs it
 	if e.orphans() != 0 || e.count(`SELECT count(*) FROM pg_indexes WHERE indexname = $1`, fmt.Sprintf("knowledge_embeddings_space_%d", sp.ID)) != 1 {
@@ -690,6 +708,9 @@ func TestMaintenanceRepairs(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE array_length(embedding, 1) <> $1`, sp.Dimensions) != 0 {
 		t.Fatal("vectors of the wrong size left")
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embeddings`); n != vectors-2 { // the orphan and the wrong size
+		t.Fatalf("%d vectors after the check, want %d", n, vectors-2)
 	}
 }
 
