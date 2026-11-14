@@ -177,7 +177,7 @@ type searchResponse struct {
 	Match    string         `json:"match"`
 	Terms    []string       `json:"terms"`
 	TookMS   int            `json:"took_ms"`
-	Semantic semanticInfo `json:"semantic"`
+	Semantic semanticInfo   `json:"semantic"`
 }
 
 func (e *testEnv) search(params string) (searchResponse, *httptest.ResponseRecorder) {

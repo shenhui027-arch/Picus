@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"picus/internal/auth"
+	"picus/internal/config"
 	"picus/internal/jobs"
 	"picus/internal/llm"
 	"picus/internal/llm/llmtest"
@@ -548,5 +549,33 @@ func TestMaintenanceRepairs(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE array_length(embedding, 1) <> $1`, sp.Dimensions) != 0 {
 		t.Fatal("vectors of the wrong size left")
+	}
+}
+
+// Pending work is found from the content, so a restart (a new module on the same database) carries
+// on where the last round stopped and sends nothing twice.
+func TestIndexingResumesAfterRestart(t *testing.T) {
+	e := newVectorEnv(t)
+	e.module.indexConfig.Batch = 2
+	e.upload("operator", sampleDocs, nil)
+	if more, err := e.module.indexRound(t.Context()); err != nil || !more {
+		t.Fatalf("first round: more %v, %v", more, err)
+	}
+	restarted := New(e.pool, nil, config.Config{SiteTimezone: "Asia/Shanghai"}, discardLog())
+	restarted.parser = e.module.parser
+	restarted.DetectVector(t.Context())
+	restarted.UseEmbeddings(e.models, jobs.New(e.pool, discardLog()), IndexConfig{Batch: 2, Concurrency: 1})
+	e.module = restarted
+	e.indexAll()
+	keys := e.count(`SELECT count(DISTINCT embed_key) FROM knowledge_chunks WHERE embed_key IS NOT NULL`)
+	sent := map[string]bool{}
+	for _, input := range e.fake.Inputs() {
+		if sent[input] {
+			t.Fatalf("sent twice: %q", input)
+		}
+		sent[input] = true
+	}
+	if e.count(`SELECT count(*) FROM knowledge_embeddings`) != keys {
+		t.Fatal("not every chunk got its vector after the restart")
 	}
 }

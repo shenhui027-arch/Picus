@@ -52,9 +52,9 @@ type Module struct {
 	tokenUsage            []embeddingTokenUsage
 	tokenRetryAt          time.Time
 
-	repoWake     chan struct{}
-	repoCancel   context.CancelFunc
-	repoDone     chan struct{}
+	repoWake   chan struct{}
+	repoCancel context.CancelFunc
+	repoDone   chan struct{}
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.

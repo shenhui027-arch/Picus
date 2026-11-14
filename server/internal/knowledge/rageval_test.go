@@ -33,18 +33,18 @@ type devQuery struct {
 }
 
 var devTopics = map[string][]string{
-	"mysqlconn": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md"},
-	"mysqlparam": {"samples/mysql-parameter-handbook.md"},
-	"disk":      {"samples/linux-disk-full.md", "sop/linux-disk-full.md"},
-	"redis":     {"samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
-	"k8s":       {"samples/k8s-node-notready.md", "k8s-handbook.md"},
-	"tls":       {"samples/tls-cert-renewal.md"},
-	"kafka":     {"samples/kafka-consumer-lag.md"},
-	"case":      {"samples/case-20260817-order-db-slow-query.md"},
-	"dbchange":  {"samples/db-change-checklist.md"},
-	"mysqlconn+case": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/case-20260817-order-db-slow-query.md"},
+	"mysqlconn":       {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md"},
+	"mysqlparam":      {"samples/mysql-parameter-handbook.md"},
+	"disk":            {"samples/linux-disk-full.md", "sop/linux-disk-full.md"},
+	"redis":           {"samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
+	"k8s":             {"samples/k8s-node-notready.md", "k8s-handbook.md"},
+	"tls":             {"samples/tls-cert-renewal.md"},
+	"kafka":           {"samples/kafka-consumer-lag.md"},
+	"case":            {"samples/case-20260817-order-db-slow-query.md"},
+	"dbchange":        {"samples/db-change-checklist.md"},
+	"mysqlconn+case":  {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/case-20260817-order-db-slow-query.md"},
 	"mysqlconn+param": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/mysql-parameter-handbook.md"},
-	"k8s+redis": {"samples/k8s-node-notready.md", "k8s-handbook.md", "samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
+	"k8s+redis":       {"samples/k8s-node-notready.md", "k8s-handbook.md", "samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
 }
 var devQueries = []devQuery{
 	// A 原词
@@ -116,10 +116,10 @@ var devQueries = []devQuery{
 }
 
 type evalRun struct {
-	Ranks   map[string]int `json:"ranks"`   // query -> rank of the first answer in the top 10, 0 = none
-	Counts  map[string]int `json:"counts"`  // query -> number of results
+	Ranks   map[string]int     `json:"ranks"`  // query -> rank of the first answer in the top 10, 0 = none
+	Counts  map[string]int     `json:"counts"` // query -> number of results
 	NDCG    map[string]float64 `json:"ndcg"`
-	Latency []int64        `json:"latency_ms"`
+	Latency []int64            `json:"latency_ms"`
 }
 
 func TestRetrievalEval(t *testing.T) {
