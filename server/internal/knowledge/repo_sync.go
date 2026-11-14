@@ -9,7 +9,9 @@ import (
 	"unicode/utf8"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 
+	"picus/internal/gitfetch"
 	"picus/internal/secrets"
 )
 
@@ -154,7 +156,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	stats := &result.stats
 	kept := map[string]bool{}
 	var notesKept []string
-	index := func(snap *repoSnapshot, filePath, blob string) (bool, error) {
+	// index indexes one file of commit; read returns its content, or nil when it is too large.
+	index := func(commit, filePath, blob string, read func() ([]byte, error)) (bool, error) {
 		if stats.Files >= repoFilesMax {
 			stats.LimitsHit = append(stats.LimitsHit, "files")
 			return false, errRepoLimit
@@ -173,7 +176,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 			stats.countChunker(filePath, old.chunkedBy)
 			return true, nil
 		}
-		data, _, err := snap.read(blob, repoFileMax)
+		data, err := read()
 		if err != nil {
 			return false, err
 		}
@@ -201,7 +204,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 			stats.LimitsHit = append(stats.LimitsHit, "chunks")
 			return false, errRepoLimit
 		}
-		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, split); err != nil {
+		if err := m.store.saveRepoFile(ctx, row, commit, filePath, blob, text, split); err != nil {
 			if errors.Is(err, errRepoPathTaken) {
 				stats.SkippedConflict++
 				return false, nil
@@ -222,7 +225,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 		if !valid(filePath) || rules.notes(filePath) || !rules.match(filePath) {
 			return nil
 		}
-		_, err := index(code, filePath, blob)
+		_, err := index(code.commit, filePath, blob, code.reader(blob))
 		return err
 	})
 	if err != nil && !errors.Is(err, errRepoLimit) {
@@ -238,8 +241,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	case err != nil: // the code filled the index limits: none left for notes
 		stats.NotesError = "knowledge.repo_index_limit"
 	default:
-		result.notesCommit, notesDone = m.indexNotes(ctx, target, repo, rules, stats, func(snap *repoSnapshot, filePath, blob string) error {
-			indexed, err := index(snap, filePath, blob)
+		result.notesCommit, notesDone = m.indexNotes(ctx, row.ID, target, repo, rules, stats, func(commit, filePath, blob string, read func() ([]byte, error)) error {
+			indexed, err := index(commit, filePath, blob, read)
 			if indexed {
 				stats.NotesFiles++
 				notesKept = append(notesKept, filePath)
@@ -272,25 +275,45 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	return result, nil
 }
 
-// indexNotes fetches the branch's newest commit and indexes its release notes with index. It
-// returns that commit and whether it went through to the end; a failure is recorded in
+// indexNotes reads the branch's newest commit and indexes its release notes with index. With
+// version history at hand (gitfetch) it fetches the commit's trees and then only the notes' contents;
+// a server that cannot serve that, or no history cache, falls back to fetching the branch's tree
+// whole. It returns that commit and whether it went through to the end; a failure is recorded in
 // stats.NotesError (an error code), never returned.
-func (m *Module) indexNotes(ctx context.Context, target repoTarget, repo *git.Repository, rules repoRules, stats *RepoStats,
-	index func(snap *repoSnapshot, filePath, blob string) error, valid func(string) bool) (string, bool) {
-	notes, err := fetchBranch(ctx, target, repo)
-	if err == nil {
-		err = notes.walk(func(filePath, blob string) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
+func (m *Module) indexNotes(ctx context.Context, id int64, target repoTarget, repo *git.Repository, rules repoRules, stats *RepoStats,
+	index func(commit, filePath, blob string, read func() ([]byte, error)) error, valid func(string) bool) (string, bool) {
+	match := func(filePath string) bool { return valid(filePath) && rules.notes(filePath) }
+	var commit string
+	err := gitfetch.ErrUnsupported
+	if m.history != nil {
+		var files []gitfetch.File
+		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
+		commit, files, _, err = m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
+		for _, file := range files {
+			if err != nil {
+				break
 			}
-			if !valid(filePath) || !rules.notes(filePath) {
-				return nil
-			}
-			return index(notes, filePath, blob)
-		})
+			err = index(commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
+		}
+	}
+	if errors.Is(err, gitfetch.ErrUnsupported) {
+		var notes *repoSnapshot
+		notes, err = fetchBranch(ctx, target, repo)
+		if err == nil {
+			commit = notes.commit
+			err = notes.walk(func(filePath, blob string) error {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				if !match(filePath) {
+					return nil
+				}
+				return index(notes.commit, filePath, blob, notes.reader(blob))
+			})
+		}
 	}
 	if err == nil {
-		return notes.commit, true
+		return commit, true
 	}
 	var re *repoError
 	switch {

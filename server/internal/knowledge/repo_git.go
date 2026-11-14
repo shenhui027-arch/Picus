@@ -256,3 +256,11 @@ func (s *repoSnapshot) read(blob string, limit int64) ([]byte, int64, error) {
 	data, err := io.ReadAll(io.LimitReader(r, limit))
 	return data, b.Size, err
 }
+
+// reader returns a function reading a file's content, nil when it is larger than repoFileMax.
+func (s *repoSnapshot) reader(blob string) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		data, _, err := s.read(blob, repoFileMax)
+		return data, err
+	}
+}

@@ -730,3 +730,113 @@ func describeChange(change *object.Change) Change {
 		return Change{Path: change.To.Name, Action: "modify"}
 	}
 }
+
+// File is one file of a commit read by Files. Data is nil when the file is larger than the limit.
+type File struct {
+	Path, Blob string
+	Size       int64
+	Data       []byte
+}
+
+// Files reads the files of ref's newest commit that match, without the rest of the tree's content:
+// the commit's trees first (depth 1, filter=blob:none), then only the matching files' contents by
+// hash. For a release notes path in a large repository it is a few megabytes instead of a checkout.
+// It returns the commit, the files in tree order and the bytes received.
+func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64) (string, []File, int64, error) {
+	var commit string
+	var files []File
+	var received int64
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) error {
+		session, adv, err := f.session(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		head, err := resolveRef(advertisedRefs(adv), ref)
+		if err != nil {
+			return err
+		}
+		commit = head.String()
+		tree, err := treeOf(store, head)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			n, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
+			received += n
+			if err != nil {
+				return err
+			}
+			tree, err = treeOf(store, head)
+		}
+		if err != nil {
+			return err
+		}
+		var missing []plumbing.Hash
+		walker := object.NewTreeWalker(tree, true, nil)
+		defer walker.Close()
+		for {
+			name, entry, err := walker.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if (entry.Mode != filemode.Regular && entry.Mode != filemode.Executable) || !match(name) {
+				continue
+			}
+			files = append(files, File{Path: name, Blob: entry.Hash.String()})
+			if errors.Is(store.HasEncodedObject(entry.Hash), plumbing.ErrObjectNotFound) {
+				missing = append(missing, entry.Hash)
+			}
+		}
+		if len(missing) > 0 {
+			n, err := f.fetchObjects(ctx, src, store, missing, nil, "")
+			received += n
+			if err != nil {
+				return err
+			}
+		}
+		for i := range files {
+			blob, err := object.GetBlob(store, plumbing.NewHash(files[i].Blob))
+			if err != nil {
+				return err
+			}
+			files[i].Size = blob.Size
+			if blob.Size > limit {
+				continue
+			}
+			r, err := blob.Reader()
+			if err != nil {
+				return err
+			}
+			files[i].Data, err = io.ReadAll(r)
+			r.Close()
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return commit, files, received, fetchError(src, nil, err)
+}
+
+// treeOf is the tree of a cached commit, with every subtree present (a commit fetched with tree:0
+// has none; one fetched with blob:none has them all).
+func treeOf(store *filesystem.Storage, hash plumbing.Hash) (*object.Tree, error) {
+	commit, err := object.GetCommit(store, hash)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, err
+	}
+	walker := object.NewTreeWalker(tree, true, nil)
+	defer walker.Close()
+	for {
+		if _, _, err := walker.Next(); errors.Is(err, io.EOF) {
+			return tree, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
+}
