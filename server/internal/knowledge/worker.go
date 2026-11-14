@@ -339,6 +339,9 @@ func (p *parser) parseRepo(ctx context.Context, filePath, text string) (repoSpli
 	if err != nil {
 		return repoSplit{}, err
 	}
+	if resp.Repo == nil {
+		return repoSplit{}, errors.New("parse worker answered without a repository file")
+	}
 	return resp.Repo.split(), nil
 }
 

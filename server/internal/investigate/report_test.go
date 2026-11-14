@@ -112,8 +112,8 @@ func TestCheckCandidates(t *testing.T) {
 	// The two calls number different objects C1: the earlier C1 is db-a, the last C1 is api (the
 	// object of the base arguments).
 	steps := append(slices.Clone(runSteps),
-		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("db-a", "cache", "db-b")},
-		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("api", "db-a")},
+		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("db-a", "cache", "db-b", "queue")},
+		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("api", "db-a", "web-gateway→member-svc")},
 	)
 	cases := []struct {
 		name string
@@ -121,11 +121,14 @@ func TestCheckCandidates(t *testing.T) {
 		want string
 	}{
 		{"chosen from the last result, challenged", map[string]any{"candidate": "C1", "refutation": "查了 E3 的调用链，没有推翻", "ruled_out": []map[string]string{{"candidate": "C2", "reason": "名次靠后"}}}, ""},
-		{"only an earlier result had it", map[string]any{"candidate": "C3", "refutation": "查过"}, "最后一次成功的 get_rca_candidates"},
+		{"only an earlier result had it", map[string]any{"candidate": "C4", "refutation": "查过"}, "最后一次成功的 get_rca_candidates"},
 		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out"},
 		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空"},
 		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object"},
 		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, ""},
+		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "与 object"},
+		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, ""},
+		{"an edge written with spaces and ->", map[string]any{"candidate": "C3", "object": "web-gateway -> member-svc", "refutation": "查过"}, ""},
 	}
 	for _, c := range cases {
 		err := check(args(c.over), steps)
