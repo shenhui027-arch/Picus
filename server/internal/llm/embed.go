@@ -33,8 +33,14 @@ const (
 
 	// DefaultMaxInputTokens is assumed for an embedding model whose input limit is not known.
 	DefaultMaxInputTokens = 8192
+	// MinEmbeddingInputTokens reserves about 1800 tokens for a 1500-character chunk with its
+	// title and heading path, so a complete chunk fits without truncation.
+	MinEmbeddingInputTokens = 1800
 	// MaxEmbeddingDimensions is the largest vector the HNSW index takes (halfvec).
 	MaxEmbeddingDimensions = 4000
+	// SameModelMinCosine allows hardware and quantization drift: the same model measured at least
+	// 0.9999 across them, while different models were far below 0.9.
+	SameModelMinCosine = 0.99
 
 	// maxEmbedResponseBytes bounds one /embeddings answer.
 	maxEmbedResponseBytes = 64 << 20
@@ -316,14 +322,23 @@ func (s *Service) embeddingModel(ctx context.Context, id int64, dimensions *int)
 	return cfg, nil
 }
 
-// hostOf is the host (with port when the address has one) of a provider address, as shown to the
-// admin and compared with the confirmed host. The address was checked when saved.
+// hostOf includes the scheme so switching to plaintext requires fresh confirmation. Default
+// ports are omitted because spelling out the same endpoint must not require another confirmation.
 func hostOf(baseURL string) string {
 	u, err := url.Parse(baseURL)
-	if err != nil {
+	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
-	return strings.ToLower(u.Host) // host names are case-insensitive; the console compares the same way
+	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
+	if scheme == "http" && port == "80" || scheme == "https" && port == "443" {
+		port = ""
+	}
+	if port != "" {
+		host = net.JoinHostPort(host, port)
+	} else if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	return scheme + "://" + host
 }
 
 // EmbeddingGuard reports, before an embedding default is set, whether vectors can be stored at all

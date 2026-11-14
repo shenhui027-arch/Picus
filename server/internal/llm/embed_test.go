@@ -11,14 +11,17 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 )
 
 // embedService answers /v1/embeddings with vectors that depend on the text and seed (a different
 // seed is a different model under the same name) and /v1/rerank with 1 for documents holding the
-// query, else 0. It records the Authorization header of every request.
+// query, else 0. It records the Authorization header of every request. It counts one token per
+// character and, like Ollama, keeps only the first limit of an input when limit is set.
 type embedService struct {
 	*httptest.Server
 	seed  uint32
+	limit int
 	mu    sync.Mutex
 	auths []string
 }
@@ -28,6 +31,7 @@ func newEmbedService(t *testing.T, seed uint32) *embedService {
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.auths = append(s.auths, r.Header.Get("Authorization"))
+		limit := s.limit
 		s.mu.Unlock()
 		var body struct {
 			Input     []string `json:"input"`
@@ -53,7 +57,12 @@ func newEmbedService(t *testing.T, seed uint32) *embedService {
 			return
 		}
 		data := []map[string]any{}
+		tokens := 0
 		for i, text := range body.Input {
+			if runes := []rune(text); limit > 0 && len(runes) > limit {
+				text = string(runes[:limit])
+			}
+			tokens += utf8.RuneCountInString(text)
 			v := make([]float32, 8)
 			for k := range v {
 				h := fnv.New32a()
@@ -62,15 +71,22 @@ func newEmbedService(t *testing.T, seed uint32) *embedService {
 			}
 			data = append(data, map[string]any{"index": i, "embedding": v})
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "usage": map[string]int{"prompt_tokens": 1}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "usage": map[string]int{"prompt_tokens": tokens}})
 	}))
 	t.Cleanup(s.Close)
 	return s
 }
 
+func (s *embedService) setLimit(n int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.limit = n
+}
+
+// host is the origin the admin confirms: scheme, host and port.
 func (s *embedService) host() string {
 	u, _ := url.Parse(s.URL)
-	return u.Host
+	return u.Scheme + "://" + u.Host
 }
 
 func (s *embedService) sawKey(key string) bool {
@@ -98,9 +114,23 @@ func TestEmbeddingAndRerankSettings(t *testing.T) {
 	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_confirm_host") {
 		t.Fatalf("unconfirmed host: %d %s", status, raw)
 	}
+	// The scheme is part of what is confirmed: the same host and port over another scheme is not.
+	bare, _ := url.Parse(a.URL)
+	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": "https://" + bare.Host})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_confirm_host") {
+		t.Fatalf("host confirmed over another scheme: %d %s", status, raw)
+	}
+	// A service that silently keeps only the start of a long input (as Ollama does past its context)
+	// is measured when the model is set, and refused when a whole chunk would not fit.
+	a.setLimit(1000)
+	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
+	if status != http.StatusBadRequest || !strings.Contains(string(raw), "llm.embedding_input_too_small") {
+		t.Fatalf("service keeping 1000 tokens: %d %s", status, raw)
+	}
+	a.setLimit(2047) // Ollama's bge-m3: 2045 tokens of text and 2 special tokens
 	status, raw = put(map[string]any{"model_id": model.ID, "confirm_host": a.host()})
 	mustStatus(t, http.StatusOK, status, raw)
-	if got := decode[map[string]any](t, raw); got["detected_dimensions"] != float64(8) || !a.sawKey("sk-first-host") {
+	if got := decode[map[string]any](t, raw); got["detected_dimensions"] != float64(8) || got["measured_input_tokens"] != float64(2045) || !a.sawKey("sk-first-host") {
 		t.Fatalf("set: %s", raw)
 	}
 	if _, err := testService.Embedding(t.Context()); err != nil {

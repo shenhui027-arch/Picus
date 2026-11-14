@@ -128,6 +128,9 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if err != nil {
 		return repoRow{}, fmt.Errorf("lock repository source: %w", err)
 	}
+	if in.vectorEnabledOmitted {
+		in.vectorEnabled = old.VectorEnabled
+	}
 	sealed := old.tokenSealed
 	if in.clearToken {
 		sealed = nil
@@ -142,7 +145,9 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
-			last_commit = $10, vector_enabled = $11, sync_requested = r.sync_requested OR $12, updated_at = now()
+			last_commit = $10, vector_enabled = $11,
+			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
+			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
 		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, commit,
 		in.vectorEnabled, !in.onlyVectorChanged(old)))

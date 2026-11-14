@@ -10,7 +10,7 @@ import { useIndexAction, useVectorIndex, type IndexAction, type IndexCounts, typ
 import { RowsSkeleton, useKnowledgeAccess } from './common';
 
 const stateTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
-const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'gave_up', 'truncated', 'excluded'];
+const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'];
 const sourceCountKeys = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'] as const;
 
 export const percent = (value: number) => formatNumber(Math.min(Math.max(value, 0), 1), { style: 'percent', maximumFractionDigits: 0 });
@@ -38,7 +38,7 @@ function Coverage({ value, className = '' }: { value: number; className?: string
 function Counts({ counts }: { counts: IndexCounts }) {
   const { t } = useTranslation('knowledge');
   return (
-    <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-6">
+    <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-5">
       {countKeys.map(key => (
         <div key={key} className="min-w-0">
           <dt className="truncate text-xs text-dim">{t(`index.counts.${key}`)}</dt>
@@ -126,15 +126,18 @@ export function VectorIndexPanel() {
           </p>
         ) : (
           <>
-            {!data.extension.available && data.extension.command && <ExtensionHint reason={data.extension.reason} command={data.extension.command} />}
+            {!data.extension.available && data.extension.command && <ExtensionHint extension={data.extension} />}
             {main && (
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
-                <span className="min-w-0 truncate text-xs text-dim">{main.host}{main.batch_host && ` · ${t('index.batch', { host: main.batch_host })}`}</span>
+                {(main.host || main.batch_host) && <span className="min-w-0 truncate text-xs text-dim">{[main.host, main.batch_host && t('index.batch', { host: main.batch_host })].filter(Boolean).join(' · ')}</span>}
                 <Coverage value={main.coverage} className="min-w-[200px] flex-1" />
               </div>
             )}
             {main && <Counts counts={main.counts} />}
+            {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
+              <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
+            ))}
             {main?.unreachable_since && (
               <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
             )}
@@ -204,15 +207,16 @@ function StateLabel({ data, main, reasonText }: { data: VectorIndex; main: Index
 }
 
 /** What a DBA has to run when the database has no vector extension; one click copies it. */
-function ExtensionHint({ reason, command }: { reason?: string; command: string }) {
+function ExtensionHint({ extension }: { extension: VectorIndex['extension'] }) {
   const { t } = useTranslation('knowledge');
   const reasonText = useReasonText();
+  const { reason, command = '' } = extension;
   const copy = () => {
     navigator.clipboard.writeText(command).then(() => toast({ title: t('index.copied'), tone: 'ok' }), () => toast({ title: t('index.copyFailed'), tone: 'bad' }));
   };
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
-      {reason && <p className="text-[13px] font-semibold text-warn">{reasonText(reason)}</p>}
+      {reason && <p className="text-[13px] font-semibold text-warn">{reason === 'extension_too_old' ? t('index.tooOld', { version: extension.version ?? '?', required: extension.required ?? '?' }) : reasonText(reason)}</p>}
       <div className="flex items-start gap-2">
         <code className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-fg">{command}</code>
         <Tooltip content={t('index.copy')}>
@@ -221,6 +225,25 @@ function ExtensionHint({ reason, command }: { reason?: string; command: string }
           </button>
         </Tooltip>
       </div>
+    </div>
+  );
+}
+
+/** The service's vectors no longer match the ones the index was built with: search keeps working; an admin takes the new output as the truth or rebuilds. */
+function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: IndexSpace; admin: boolean; busy: boolean; onAccept: () => void; onRebuild: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const cosine = space.fingerprint_min_cosine;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
+      <p className="min-w-0 flex-1 text-[13px] leading-5 text-warn">
+        {cosine === null ? t('index.mismatchPlain') : t('index.mismatch', { cosine: formatNumber(cosine, { minimumFractionDigits: 3, maximumFractionDigits: 4 }) })}
+      </p>
+      {admin && (
+        <div className="flex gap-2">
+          <Button size="sm" disabled={busy} onClick={onAccept}>{t('index.action.accept')}</Button>
+          <Button size="sm" disabled={busy} onClick={onRebuild}>{t('index.action.rebuild')}</Button>
+        </div>
+      )}
     </div>
   );
 }

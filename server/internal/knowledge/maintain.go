@@ -30,6 +30,12 @@ type checkResult struct {
 	KeyMismatches int64     `json:"key_mismatches"`
 }
 
+// Disabled sources retain reusable vectors for the same window as retired spaces.
+func retainsVectors() string {
+	return `(` + participates() + ` OR EXISTS (SELECT 1 FROM knowledge_repos r
+		WHERE r.id = d.repo_id AND r.vector_disabled_at > $2))`
+}
+
 func (m *Module) maintain(ctx context.Context) (checkResult, error) {
 	return m.maintainWithActor(ctx, "")
 }
@@ -64,7 +70,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 		tag, err := tx.Exec(ctx, `
 			DELETE FROM knowledge_embeddings e WHERE e.space_id = $1
 			 AND NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-			                 WHERE c.embed_key = e.embed_key AND `+participates()+`)`, sp.ID)
+			                 WHERE c.embed_key = e.embed_key AND `+retainsVectors()+`)`, sp.ID, result.At.Add(-rollbackWindow))
 		if err != nil {
 			return result, fmt.Errorf("collect unused vectors: %w", err)
 		}

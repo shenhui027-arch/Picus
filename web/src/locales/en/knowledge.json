@@ -288,7 +288,8 @@
       "timeout": "Vector search timed out",
       "query_failed": "Vector search failed",
       "disabled_by_request": "Semantic search is turned off",
-      "building": "The first vector index is still being built"
+      "building": "The first vector index is still being built",
+      "extension_too_old": "pgvector is too old"
     }
   },
   "index": {
@@ -313,7 +314,6 @@
       "pending": "Pending",
       "retrying": "Retrying",
       "gave_up": "Gave up",
-      "truncated": "Truncated",
       "excluded": "Excluded"
     },
     "source": {
@@ -339,7 +339,8 @@
       "check": "Check now",
       "rebuild": "Rebuild index",
       "switch": "Switch",
-      "rollback": "Switch back"
+      "rollback": "Switch back",
+      "accept": "Accept"
     },
     "done": {
       "retry": "Retry scheduled",
@@ -361,8 +362,16 @@
         "title": "Switch back to the old index?",
         "body": "Switching back changes every search result.",
         "confirm": "Switch back"
+      },
+      "accept": {
+        "title": "Accept the service’s output?",
+        "body": "The current output of the service is taken as the truth; nothing is rebuilt.",
+        "confirm": "Accept"
       }
-    }
+    },
+    "tooOld": "pgvector is too old (current {{version}}, {{required}} or later needed)",
+    "mismatch": "The embedding service returns different vectors than when the index was built (lowest cosine {{cosine}}). Search keeps using the index.",
+    "mismatchPlain": "The embedding service returns different vectors than when the index was built. Search keeps using the index."
   },
   "symbols": {
     "title": "Symbols",

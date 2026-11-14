@@ -3,8 +3,9 @@
 -- REAL[], and the knowledge module creates the extension and one HNSW index per space at run time
 -- when the database has it. Without it the tables stay empty and search is keyword-only.
 
--- A space is one snapshot of the embedding model's configuration: a change of model, address,
--- dimensions or input format is a new space. At most one is active (searched); besides it, one may
+-- A space is one snapshot of the embedding model's configuration: a change of model,
+-- dimensions or input format is a new space. Origins can change after a matching fingerprint probe.
+-- At most one is active (searched); besides it, one may
 -- be building (a new model being filled in) or retired (the one switched away from, kept to switch
 -- back to for 7 days).
 CREATE TABLE knowledge_embedding_spaces (
@@ -19,12 +20,14 @@ CREATE TABLE knowledge_embedding_spaces (
     document_prefix      TEXT NOT NULL DEFAULT '',
     input_version        INTEGER NOT NULL,      -- how the text sent for a chunk is put together
     fingerprint          REAL[] NOT NULL,       -- vectors of fixed probe texts, concatenated
-    state                TEXT NOT NULL CHECK (state IN ('building', 'active', 'retired', 'mismatched')),
+    state                TEXT NOT NULL CHECK (state IN ('building', 'active', 'retired')),
     created_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
     indexed_at           TIMESTAMPTZ,           -- the HNSW index was built
     activated_at         TIMESTAMPTZ,
     retired_at           TIMESTAMPTZ,
     checked_at           TIMESTAMPTZ,           -- last fingerprint check
+    fingerprint_mismatch_at TIMESTAMPTZ,        -- a mismatch is reported, never an automatic deletion
+    fingerprint_min_cosine  REAL,
     paused_until         TIMESTAMPTZ,           -- the service asked to wait (429) or cannot be reached
     unreachable_since    TIMESTAMPTZ,
     embedded_tokens      BIGINT NOT NULL DEFAULT 0,
@@ -45,7 +48,6 @@ CREATE TABLE knowledge_embeddings (
     space_id   BIGINT NOT NULL REFERENCES knowledge_embedding_spaces (id) ON DELETE CASCADE,
     embed_key  BYTEA NOT NULL,
     embedding  REAL[] NOT NULL,
-    truncated  BOOLEAN NOT NULL DEFAULT FALSE, -- only the start of the text fit the model's input
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (space_id, embed_key)
 );
@@ -58,6 +60,7 @@ CREATE TABLE knowledge_embedding_failures (
     last_error      TEXT NOT NULL,
     next_attempt_at TIMESTAMPTZ NOT NULL,
     gave_up         BOOLEAN NOT NULL DEFAULT FALSE,
+    too_long        BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (space_id, embed_key)
 );
 CREATE INDEX knowledge_embedding_failures_embed_key ON knowledge_embedding_failures (embed_key);
@@ -74,10 +77,12 @@ CREATE INDEX knowledge_chunks_embed_key ON knowledge_chunks (embed_key) WHERE em
 ALTER TABLE knowledge_documents ADD COLUMN chunker_version INTEGER NOT NULL DEFAULT 0;
 
 -- Repository code can contain credentials, so sending it to an embedding service is opt-in.
-ALTER TABLE knowledge_repos ADD COLUMN vector_enabled BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE knowledge_repos
+    ADD COLUMN vector_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN vector_disabled_at TIMESTAMPTZ;
 
 -- +goose Down
-ALTER TABLE knowledge_repos DROP COLUMN vector_enabled;
+ALTER TABLE knowledge_repos DROP COLUMN vector_enabled, DROP COLUMN vector_disabled_at;
 ALTER TABLE knowledge_documents DROP COLUMN chunker_version;
 DROP INDEX knowledge_chunks_embed_key;
 ALTER TABLE knowledge_chunks DROP COLUMN heading_path, DROP COLUMN embed_key;

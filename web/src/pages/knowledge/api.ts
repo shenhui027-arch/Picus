@@ -363,14 +363,13 @@ export function useSyncRepo() {
   });
 }
 
-export type SpaceState = 'active' | 'building' | 'retired' | 'mismatched';
+export type SpaceState = 'active' | 'building' | 'retired';
 
 export interface IndexCounts {
   indexed: number;
   pending: number;
   retrying: number;
   gave_up: number;
-  truncated: number;
   excluded: number;
 }
 
@@ -397,6 +396,11 @@ export interface IndexSpace {
   paused_until: string | null;
   last_check: null | { at: string; collected: number; bad_dimensions: number; index_rebuilt: boolean; key_mismatches: number };
   can_switch: boolean;
+  /** Whether this space is still being filled; a retired or unused one is not. */
+  fillable: boolean;
+  /** Set when the embedding service's vectors no longer match the ones the index was built with; search keeps using the index. */
+  fingerprint_mismatch_at: string | null;
+  fingerprint_min_cosine: number | null;
 }
 
 export interface IndexSource {
@@ -411,20 +415,20 @@ export interface IndexSource {
 export interface VectorIndex {
   state: IndexState;
   reason: string;
-  extension: { available: boolean; reason?: 'extension_missing' | 'extension_create_failed'; version?: string; command?: string };
+  extension: { available: boolean; reason?: 'extension_missing' | 'extension_create_failed' | 'extension_too_old'; version?: string; required?: string; command?: string };
   spaces: IndexSpace[];
   sources: IndexSource[];
   errors: { error: string; count: number; last_at: string }[];
 }
 
-export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'switch' | 'rollback';
+export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'accept' | 'switch' | 'rollback';
 
-/** The vector index: polled every 5 seconds while anything is waiting to be indexed, else every minute. */
+/** The vector index: polled every 5 seconds while a space still being filled has anything waiting to be indexed, else every minute. */
 export function useVectorIndex() {
   return useQuery({
     queryKey: ['knowledge', 'index'],
     queryFn: () => api<VectorIndex>('/knowledge/index'),
-    refetchInterval: query => (query.state.data?.spaces.some(space => space.counts.pending > 0 || space.counts.retrying > 0) ? 5000 : 60_000),
+    refetchInterval: query => (query.state.data?.spaces.some(space => space.fillable && (space.counts.pending > 0 || space.counts.retrying > 0)) ? 5000 : 60_000),
     placeholderData: keepPreviousData,
   });
 }

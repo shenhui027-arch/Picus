@@ -47,6 +47,9 @@ type Module struct {
 	box          *secrets.Box
 
 	batchUnavailableUntil atomic.Int64
+	adaptiveBatch         atomic.Int64
+	batchFingerprintMu    sync.Mutex
+	batchCheckedUntil     map[string]time.Time
 	indexFailure          atomic.Pointer[indexError]
 	tokenMu               sync.Mutex
 	tokenUsage            []embeddingTokenUsage

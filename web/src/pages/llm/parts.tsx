@@ -22,10 +22,18 @@ export function StatusDot({ status, className = '' }: { status: ProviderStatus; 
   return <span aria-hidden className={`motion-base inline-block size-2 shrink-0 rounded-full transition-colors ${dotStyles[status]} ${className}`} />;
 }
 
-/** Host (with the port, as written) of a provider's address: where text sent to its models ends up. Empty when there is no address. */
+/**
+ * Scheme, host and port of a provider's address, normalized as the server does (lower case, no
+ * default port 80 / 443), so what the admin confirms matches what the server compares: where text
+ * sent to its models ends up. Empty when there is no valid address.
+ */
 export function hostOf(baseUrl: string): string {
-  const match = /^[a-z][a-z0-9+.-]*:\/\/(?:[^/?#@]*@)?([^/?#]+)/i.exec(baseUrl.trim());
-  return match ? match[1].toLowerCase() : '';
+  try {
+    const url = new URL(baseUrl.trim());
+    return url.host ? `${url.protocol}//${url.host}`.toLowerCase() : '';
+  } catch {
+    return '';
+  }
 }
 
 /** Chat, vector or rerank: the choice made when a model is added. */

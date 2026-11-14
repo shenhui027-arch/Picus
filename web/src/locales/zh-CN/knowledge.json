@@ -288,7 +288,8 @@
       "timeout": "向量检索超时",
       "query_failed": "向量检索失败",
       "disabled_by_request": "已关闭语义检索",
-      "building": "向量索引还在首次建立，暂时没有可用的向量"
+      "building": "向量索引还在首次建立，暂时没有可用的向量",
+      "extension_too_old": "pgvector 版本过旧"
     }
   },
   "index": {
@@ -313,7 +314,6 @@
       "pending": "待处理",
       "retrying": "重试中",
       "gave_up": "已放弃",
-      "truncated": "截断",
       "excluded": "不参与"
     },
     "source": {
@@ -339,7 +339,8 @@
       "check": "立即巡检",
       "rebuild": "重建索引",
       "switch": "切换",
-      "rollback": "切回"
+      "rollback": "切回",
+      "accept": "接受"
     },
     "done": {
       "retry": "已安排重试",
@@ -361,8 +362,16 @@
         "title": "切回旧索引？",
         "body": "切回会改变所有检索结果。",
         "confirm": "切回"
+      },
+      "accept": {
+        "title": "接受当前服务的输出？",
+        "body": "以当前服务的输出为准，不重建。",
+        "confirm": "接受"
       }
-    }
+    },
+    "tooOld": "pgvector 版本过旧（当前 {{version}}，需要 {{required}} 以上）",
+    "mismatch": "嵌入服务返回的向量与建索引时不一致（最低余弦 {{cosine}}），检索照常使用",
+    "mismatchPlain": "嵌入服务返回的向量与建索引时不一致，检索照常使用"
   },
   "symbols": {
     "title": "符号",

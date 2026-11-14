@@ -11,6 +11,9 @@ package knowledge
 // the results, so they are a development set, not a report of quality either (方案 2.7).
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -19,6 +22,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -116,12 +120,49 @@ var devQueries = []devQuery{
 }
 
 type evalRun struct {
-	Ranks   map[string]int     `json:"ranks"`  // query -> rank of the first answer in the top 10, 0 = none
-	Counts  map[string]int     `json:"counts"` // query -> number of results
-	NDCG    map[string]float64 `json:"ndcg"`
-	Latency []int64            `json:"latency_ms"`
+	Ranks   map[string]int      `json:"ranks"`  // query -> rank of the first answer in the top 10, 0 = none
+	Counts  map[string]int      `json:"counts"` // query -> number of results
+	NDCG    map[string]float64  `json:"ndcg"`
+	Top10   map[string][]string `json:"top10"` // query -> document paths, in result order
+	Latency []int64             `json:"latency_ms"`
 	// Reranked counts the queries the reranker actually reordered (it may time out or refuse).
 	Reranked int `json:"reranked"`
+	// Rerank is what the reranker was sent for each query and what it answered.
+	Rerank map[string]rerankCall `json:"rerank,omitempty"`
+}
+
+// rerankCall is one request to the reranker: the passages in the order sent (ids into the report's
+// passages) and the score of each.
+type rerankCall struct {
+	Passages []string  `json:"passages"`
+	Scores   []float64 `json:"scores"`
+}
+
+// recordingReranker keeps what the reranker was asked and answered, so the report can show why it
+// ordered results the way it did.
+type recordingReranker struct {
+	inner    llm.Reranker
+	mu       sync.Mutex
+	calls    map[string]rerankCall
+	passages map[string]string // id (first 12 hex digits of the text's SHA-256) -> text
+}
+
+func (r *recordingReranker) Rerank(ctx context.Context, query string, documents []string) ([]float64, error) {
+	scores, err := r.inner.Rerank(ctx, query, documents)
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	call := rerankCall{Scores: scores}
+	for _, doc := range documents {
+		sum := sha256.Sum256([]byte(doc))
+		id := hex.EncodeToString(sum[:6])
+		r.passages[id] = doc
+		call.Passages = append(call.Passages, id)
+	}
+	r.calls[query] = call
+	return scores, nil
 }
 
 func TestRetrievalEval(t *testing.T) {
@@ -178,8 +219,14 @@ func TestRetrievalEval(t *testing.T) {
 	indexSeconds := time.Since(started).Seconds()
 	chunks := e.count(`SELECT count(DISTINCT embed_key) FROM knowledge_chunks WHERE embed_key IS NOT NULL`)
 
+	var recorder *recordingReranker
 	run := func(params string) evalRun {
-		r := evalRun{Ranks: map[string]int{}, Counts: map[string]int{}, NDCG: map[string]float64{}}
+		r := evalRun{Ranks: map[string]int{}, Counts: map[string]int{}, NDCG: map[string]float64{}, Top10: map[string][]string{}}
+		if recorder != nil {
+			recorder.mu.Lock()
+			recorder.calls = map[string]rerankCall{}
+			recorder.mu.Unlock()
+		}
 		for _, dq := range devQueries {
 			gold := map[string]bool{}
 			for _, p := range devTopics[dq.Topic] {
@@ -194,6 +241,7 @@ func TestRetrievalEval(t *testing.T) {
 			}
 			dcg, idcg := 0.0, 0.0
 			for i, item := range resp.Items {
+				r.Top10[dq.Q] = append(r.Top10[dq.Q], item.Document.Path)
 				if gold[item.Document.Path] {
 					if r.Ranks[dq.Q] == 0 {
 						r.Ranks[dq.Q] = i + 1
@@ -208,13 +256,19 @@ func TestRetrievalEval(t *testing.T) {
 				r.NDCG[dq.Q] = dcg / idcg
 			}
 		}
+		if recorder != nil {
+			recorder.mu.Lock()
+			r.Rerank = recorder.calls
+			recorder.mu.Unlock()
+		}
 		return r
 	}
 	runs := map[string]evalRun{"keyword": run("&semantic=false"), "hybrid": run("")}
 	if base := os.Getenv("RAGEVAL_RERANK_URL"); base != "" {
 		model := os.Getenv("RAGEVAL_RERANK_MODEL")
+		recorder = &recordingReranker{inner: llm.NewJinaReranker(base, model, os.Getenv("RAGEVAL_RERANK_KEY")), passages: map[string]string{}}
 		e.models.mu.Lock()
-		e.models.rerank = &llm.RerankConfig{ModelID: 2, Model: model, Reranker: llm.NewJinaReranker(base, model, os.Getenv("RAGEVAL_RERANK_KEY"))}
+		e.models.rerank = &llm.RerankConfig{ModelID: 2, Model: model, Reranker: recorder}
 		e.models.mu.Unlock()
 		runs["hybrid+rerank"] = run("")
 		runs["keyword+rerank"] = run("&semantic=false")
@@ -289,7 +343,11 @@ func TestRetrievalEval(t *testing.T) {
 	}
 	t.Log("\n" + report.String())
 	if out := os.Getenv("RAGEVAL_OUT"); out != "" {
-		raw, _ := json.MarshalIndent(map[string]any{"embedding": label, "chunks": chunks, "index_seconds": indexSeconds, "queries": devQueries, "runs": runs}, "", " ")
+		result := map[string]any{"embedding": label, "chunks": chunks, "index_seconds": indexSeconds, "queries": devQueries, "topics": devTopics, "runs": runs}
+		if recorder != nil {
+			result["passages"] = recorder.passages
+		}
+		raw, _ := json.MarshalIndent(result, "", " ")
 		if err := os.WriteFile(out+".json", raw, 0o644); err != nil {
 			t.Fatal(err)
 		}

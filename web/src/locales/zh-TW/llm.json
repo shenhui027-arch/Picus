@@ -161,7 +161,8 @@
     "embedding_batch_mismatch": "批次計算地址算出的向量與主地址不一致（最低相似度 {{min_cosine}}），請確認兩邊是同一個模型",
     "embedding_batch_model": "批次計算地址下的模型名必須和主模型相同",
     "model_not_rerank": "所選模型不是重排模型",
-    "rerank_probe_failed": "重排模型探測失敗（{{reason}}）"
+    "rerank_probe_failed": "重排模型探測失敗（{{reason}}）",
+    "embedding_input_too_small": "這個服務實際只接受 {{measured}} 個 token，知識片段連同標題最長約 {{required}} 個；請調大服務的上下文長度（Ollama：OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx）"
   },
   "testReasons": {
     "ok": "連線正常",
@@ -226,13 +227,13 @@
       "hostBatch": "批次計算",
       "sent": "會發送的內容",
       "embedding": {
-        "text": "知識庫全部片段的正文：匯入的文件、事件復盤的案例、打開了「參與向量索引」的程式碼倉庫片段",
+        "text": "知識片段的文件標題、章節路徑和正文（匯入的文件、事件復盤的案例、打開了「參與向量索引」的程式碼倉庫片段；程式碼片段還帶檔案路徑和函式 / 類型名）",
         "future": "以後每次匯入和同步的新內容",
         "query": "檢索時輸入的查詢"
       },
       "rerank": {
         "query": "檢索時輸入的查詢",
-        "passages": "候選片段的正文"
+        "passages": "候選片段的標題、章節路徑和正文"
       },
       "confirm": "確認傳送",
       "previous": "新模型建完並切換之前，檢索和新匯入的內容仍會發送到原來的 {{host}}；要立即停止，停用原模型"
@@ -250,7 +251,8 @@
       "batch": "批次計算地址",
       "batchTip": "另一個提供方下同名的向量模型，只用於後台批次計算，檢索仍用主模型",
       "batchNone": "不設定"
-    }
+    },
+    "measured": "實測輸入上限 {{n}} token"
   },
   "probe": {
     "failed": "模型不可用：{{reason}}",

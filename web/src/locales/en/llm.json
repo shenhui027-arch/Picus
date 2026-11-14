@@ -161,7 +161,8 @@
     "embedding_batch_mismatch": "The batch address returns different vectors than the main one (lowest similarity {{min_cosine}}); make sure both serve the same model",
     "embedding_batch_model": "The model at the batch address must have the same name as the main one",
     "model_not_rerank": "The chosen model is not a rerank model",
-    "rerank_probe_failed": "The rerank model check failed ({{reason}})"
+    "rerank_probe_failed": "The rerank model check failed ({{reason}})",
+    "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or the model’s num_ctx)."
   },
   "testReasons": {
     "ok": "Connected",
@@ -226,13 +227,13 @@
       "hostBatch": "Batch",
       "sent": "What is sent",
       "embedding": {
-        "text": "The text of every passage in the knowledge base: imported documents, incident write-ups, and passages of repositories with “Vector indexing” on",
+        "text": "The document title, section path and text of every knowledge passage: imported documents, incident write-ups, and passages of repositories with “Vector indexing” on (code passages also carry the file path and function / type name)",
         "future": "New content from every later import and sync",
         "query": "The queries typed when searching"
       },
       "rerank": {
         "query": "The queries typed when searching",
-        "passages": "The text of the candidate passages"
+        "passages": "The title, section path and text of the candidate passages"
       },
       "confirm": "Confirm and send",
       "previous": "Until the new model is built and switched to, searches and newly imported content still go to {{host}}. Disable the old model to stop that now."
@@ -250,7 +251,8 @@
       "batch": "Batch address",
       "batchTip": "The same-named vector model at another provider, used only for background batch work. Search still uses the main model",
       "batchNone": "None"
-    }
+    },
+    "measured": "Measured input limit: {{n}} tokens"
   },
   "probe": {
     "failed": "The model cannot be used: {{reason}}",

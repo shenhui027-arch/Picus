@@ -139,14 +139,15 @@ func (s RepoStats) json() []byte {
 
 // repoInput is a create or update request after validation.
 type repoInput struct {
-	name, url, branch string
-	token             string // empty keeps the stored one on update
-	clearToken        bool
-	includePaths      []string
-	excludePaths      []string
-	extensions        []string
-	intervalMinutes   int
-	vectorEnabled     bool
+	name, url, branch    string
+	token                string // empty keeps the stored one on update
+	clearToken           bool
+	includePaths         []string
+	excludePaths         []string
+	extensions           []string
+	intervalMinutes      int
+	vectorEnabled        bool
+	vectorEnabledOmitted bool
 }
 
 func (in repoInput) onlyVectorChanged(old repoRow) bool {

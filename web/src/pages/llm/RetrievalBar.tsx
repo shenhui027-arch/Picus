@@ -211,7 +211,12 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
         batch_model_id: batchId,
         batch_confirm_host: batchHost,
       };
-      saveEmbedding.mutate(input, done);
+      saveEmbedding.mutate(input, {
+        onSuccess: data => {
+          onClose();
+          if (data.measured_input_tokens) toast({ title: t('retrieval.measured', { n: data.measured_input_tokens }), tone: 'ok' });
+        },
+      });
     } else {
       saveRerank.mutate({ model_id: modelId, confirm_host: host }, done);
     }

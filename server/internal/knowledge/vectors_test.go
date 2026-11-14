@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -340,6 +341,45 @@ func TestRepositoryVectorSwitch(t *testing.T) {
 		t.Fatalf("moving the function down a line sent %q", sent)
 	}
 
+	// A change that does not mention the switch leaves it on. Switched off, the vectors are kept for
+	// the rollback window, so switching back within it costs nothing; after it they are collected.
+	put := func(body string) {
+		t.Helper()
+		if rec := e.do("admin", http.MethodPut, "/api/v1/knowledge/repos/"+itoa(repo.ID), strings.NewReader(body), "application/json"); rec.Code != http.StatusOK {
+			t.Fatalf("update repository: %d %s", rec.Code, rec.Body.String())
+		}
+	}
+	// (Any change but the switch alone re-checks the Git service, which this test does not reach,
+	// so the update without the field goes through the same input and store path directly.)
+	omitted, err := repoRequest{Name: "orders", URL: "https://git.example.com/orders.git", Branch: "main"}.input()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.module.store.updateRepo(ctx, repo.ID, omitted, nil, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	if e.count(`SELECT count(*) FROM knowledge_repos WHERE id = $1 AND vector_enabled`, repo.ID) != 1 {
+		t.Fatal("an update without vector_enabled switched vectors off")
+	}
+	repoVectors := func() int {
+		return e.count(`SELECT count(*) FROM knowledge_embeddings v WHERE EXISTS (SELECT 1 FROM knowledge_chunks c
+			JOIN knowledge_documents d ON d.id = c.document_id WHERE c.embed_key = v.embed_key AND d.repo_id = $1)`, repo.ID)
+	}
+	kept := repoVectors()
+	put(`{"name":"orders","url":"https://git.example.com/orders.git","branch":"main","vector_enabled":false}`)
+	if code := e.action("check", "{}"); code != http.StatusOK {
+		t.Fatalf("check: %d", code)
+	}
+	if kept == 0 || repoVectors() != kept {
+		t.Fatalf("switched off: %d of %d vectors kept within the window", repoVectors(), kept)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_repos SET vector_disabled_at = now() - interval '8 days'`); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.action("check", "{}"); code != http.StatusOK || repoVectors() != 0 {
+		t.Fatalf("after the window: check %d, %d vectors left", code, repoVectors())
+	}
+
 	if rec := e.do("admin", http.MethodDelete, "/api/v1/knowledge/repos/"+itoa(repo.ID), nil, ""); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete repository: %d", rec.Code)
 	}
@@ -377,6 +417,30 @@ func TestModelChangeBuildsBesideAndSwitchesBack(t *testing.T) {
 	}
 	if r := e.hybrid(q("连接数打满")); r.Semantic.Model != "fake-embed-b" || !r.Semantic.Used {
 		t.Fatalf("search after the switch: %+v", r.Semantic)
+	}
+	// Only a space still being filled is counted (and polled); a viewer sees no hosts or errors.
+	for _, user := range []string{"admin", "viewer"} {
+		var status struct {
+			Spaces []struct {
+				ID       int64       `json:"id"`
+				Host     string      `json:"host"`
+				Fillable bool        `json:"fillable"`
+				Counts   indexCounts `json:"counts"`
+			} `json:"spaces"`
+			Errors []any `json:"errors"`
+		}
+		decode(t, e.do(user, http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+		for _, sp := range status.Spaces {
+			if sp.ID == first.ID && (sp.Fillable || sp.Counts.Pending != 0) {
+				t.Fatalf("the retired space is counted as filled: %+v", sp)
+			}
+			if (user == "viewer") != (sp.Host == "") {
+				t.Fatalf("%s sees host %q", user, sp.Host)
+			}
+		}
+		if user == "viewer" && len(status.Errors) != 0 {
+			t.Fatalf("a viewer sees the service errors: %v", status.Errors)
+		}
 	}
 	if code := e.action("rollback", fmt.Sprintf(`{"space_id":%d}`, first.ID)); code != http.StatusOK {
 		t.Fatalf("rollback: %d", code)
@@ -416,10 +480,12 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 			return -1, ""
 		case "busy":
 			return http.StatusTooManyRequests, "120"
-		case "poison":
+		case "overloaded": // every request, the health probe included: the service, not the content
+			return http.StatusServiceUnavailable, ""
+		case "poison": // a 500 for one input while the service answers others
 			for _, text := range texts {
 				if strings.Contains(text, "inode") {
-					return http.StatusBadRequest, ""
+					return http.StatusInternalServerError, ""
 				}
 			}
 		}
@@ -434,7 +500,7 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, m := range []string{"down", "busy"} {
+	for _, m := range []string{"down", "busy", "overloaded"} {
 		mode = m
 		if _, err := e.module.indexRound(t.Context()); err != nil {
 			t.Fatal(err)
@@ -608,5 +674,108 @@ func TestIndexingResumesAfterRestart(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM knowledge_embeddings`) != keys {
 		t.Fatal("not every chunk got its vector after the restart")
+	}
+}
+
+// The same model at another address (a GPU, a moved service) keeps the space and its vectors. A
+// service whose vectors drift is flagged for the admin, not deleted, and stays searched; accepting
+// it clears the flag.
+func TestFingerprintDriftKeepsTheSpace(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	first := e.space("active")
+
+	moved := llmtest.NewFakeEmbeddings(t, 32)
+	e.models.use(moved, 7, "fake-embed")
+	e.indexAll()
+	if sp := e.space("active"); sp.ID != first.ID || e.count(`SELECT count(*) FROM knowledge_embedding_spaces`) != 1 {
+		t.Fatal("the same model at another address built another space")
+	}
+
+	moved.Seed = 99 // the service now answers with other vectors under the same name
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET checked_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	sp := e.space("active")
+	if sp.ID != first.ID || sp.FingerprintMismatchAt == nil || sp.FingerprintMinCosine == nil || *sp.FingerprintMinCosine >= llm.SameModelMinCosine {
+		t.Fatalf("drift not flagged on the kept space: %+v", sp)
+	}
+	if r := e.hybrid(q("连接数打满")); !r.Semantic.Used {
+		t.Fatalf("the flagged space stopped being searched: %+v", r.Semantic)
+	}
+	if code := e.action("accept", fmt.Sprintf(`{"space_id":%d}`, sp.ID)); code != http.StatusOK {
+		t.Fatalf("accept: %d", code)
+	}
+	if sp := e.space("active"); sp.FingerprintMismatchAt != nil || e.count(`SELECT count(*) FROM audit_log WHERE action = 'knowledge.index.accept'`) != 1 {
+		t.Fatalf("accept left the flag or no audit: %+v", sp)
+	}
+}
+
+// A batch the service cannot finish within a round is halved, and what was finished is kept: a
+// slow service slows indexing down but never stops it.
+func TestSlowBatchesShrink(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	e.upload("operator", sampleDocs[1:], nil)
+	before := e.count(`SELECT count(*) FROM knowledge_embeddings`)
+	e.fake.Fail = func(_ string, texts []string) (int, string) {
+		if len(texts) > 2 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		return 0, ""
+	}
+	for range 8 {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // a round shorter than a batch of four
+		_, err := e.module.indexRound(ctx)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The batch was halved (it grows back after quick successes) and indexing went on.
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE last_error LIKE '%已自动减为每批%'`) != 1 ||
+		e.count(`SELECT count(*) FROM knowledge_embeddings`) <= before {
+		t.Fatalf("no halving or no progress: vectors %d -> %d", before, e.count(`SELECT count(*) FROM knowledge_embeddings`))
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_failures`); n != 0 {
+		t.Fatalf("%d inputs blamed for the service being slow", n)
+	}
+}
+
+// An input longer than the model takes is not cut (its vector would miss the end of what search
+// shows): it is given up with the reason, and tried again when the model takes more.
+func TestTooLongInputsAreRefused(t *testing.T) {
+	e := newVectorEnv(t)
+	e.models.mu.Lock()
+	e.models.cfg.MaxInputTokens = 60
+	e.models.mu.Unlock()
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND gave_up`) == 0 || e.count(`SELECT count(*) FROM knowledge_embeddings`) == 0 {
+		t.Fatal("expected some chunks refused as too long and the rest embedded")
+	}
+	for _, input := range e.fake.Inputs() {
+		if estimateTokens(input) > 60 {
+			t.Fatalf("an input over the limit was sent: %d tokens", estimateTokens(input))
+		}
+	}
+	e.models.mu.Lock()
+	e.models.cfg.MaxInputTokens = llm.DefaultMaxInputTokens
+	e.models.mu.Unlock()
+	e.indexAll()
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_failures`); n != 0 {
+		t.Fatalf("%d refusals left after the limit grew", n)
+	}
+}
+
+// halfvec needs pgvector 0.7 and filtered HNSW scans 0.8; an older extension is reported, not used.
+func TestVectorVersion(t *testing.T) {
+	for version, ok := range map[string]bool{"0.7.4": false, "0.8.0": true, "0.8.1": true, "0.10.0": true, "1.0": true, "0.8": true, "0.5.1": false} {
+		if vectorVersionAtLeast(version, "0.8.0") != ok {
+			t.Errorf("%s at least 0.8.0: want %v", version, ok)
+		}
 	}
 }

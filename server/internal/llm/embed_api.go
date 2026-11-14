@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -182,13 +184,14 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), testTimeout)
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	probes := ProbeTexts[:1]
 	if body.BatchModelID != nil {
 		probes = ProbeTexts
 	}
-	vectors, _, err := NewOpenAIEmbedder(baseURL, model, key, body.Dimensions).Embed(ctx, probes)
+	embedder := NewOpenAIEmbedder(baseURL, model, key, body.Dimensions)
+	vectors, _, err := embedder.Embed(ctx, probes)
 	if err != nil {
 		embeddingProbeFailed(w, err)
 		return
@@ -202,8 +205,10 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_dimensions_ignored", "模型返回的维度与要求不同，请确认服务支持缩短维度", map[string]any{"requested": body.Dimensions, "got": detected})
 		return
 	}
+	var batchEmbedder Embedder
 	if body.BatchModelID != nil {
-		batchVectors, _, err := NewOpenAIEmbedder(batchURL, model, batchKey, body.Dimensions).Embed(ctx, probes)
+		batchEmbedder = NewOpenAIEmbedder(batchURL, model, batchKey, body.Dimensions)
+		batchVectors, _, err := batchEmbedder.Embed(ctx, probes)
 		if err != nil {
 			embeddingProbeFailed(w, err)
 			return
@@ -212,10 +217,35 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 		for i := range vectors {
 			minCosine = math.Min(minCosine, embeddingCosine(vectors[i], batchVectors[i]))
 		}
-		if minCosine < 0.999 {
+		if minCosine < SameModelMinCosine {
 			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_batch_mismatch", "批量服务与查询服务返回的向量不一致，请确认模型及参数相同", map[string]any{"min_cosine": minCosine})
 			return
 		}
+	}
+	limit := body.MaxInputTokens
+	if limit == 0 {
+		limit = DefaultMaxInputTokens
+	}
+	maxInputTokens, measured, err := embeddingInputLimit(ctx, embedder, limit)
+	if err != nil {
+		embeddingProbeFailed(w, err)
+		return
+	}
+	body.MaxInputTokens = maxInputTokens
+	if batchEmbedder != nil {
+		batchLimit, batchMeasured, err := embeddingInputLimit(ctx, batchEmbedder, limit)
+		if err != nil {
+			embeddingProbeFailed(w, err)
+			return
+		}
+		body.MaxInputTokens = min(body.MaxInputTokens, batchLimit)
+		measured = min(measured, batchMeasured)
+	}
+	if body.MaxInputTokens < MinEmbeddingInputTokens {
+		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_input_too_small",
+			fmt.Sprintf("这个服务实际只接受 %d 个 token，知识片段连同标题最长约 %d 个；请调大服务的上下文长度（Ollama：设置 OLLAMA_CONTEXT_LENGTH 或模型的 num_ctx）", body.MaxInputTokens, MinEmbeddingInputTokens),
+			map[string]any{"measured": body.MaxInputTokens, "required": MinEmbeddingInputTokens})
+		return
 	}
 	if s.failed(w, r, s.setEmbedding(r.Context(), user.Username, body)) {
 		return
@@ -227,8 +257,35 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		embeddingView
-		DetectedDimensions int `json:"detected_dimensions"`
-	}{view, detected})
+		DetectedDimensions  int `json:"detected_dimensions"`
+		MeasuredInputTokens int `json:"measured_input_tokens"`
+	}{view, detected, measured})
+}
+
+// embeddingInputLimit compares two long requests because a successful answer can still silently
+// truncate its input. The fixed texts are repeated to about 3000 and 6000 estimated tokens.
+func embeddingInputLimit(ctx context.Context, embedder Embedder, fallback int) (limit, measured int, err error) {
+	text := strings.Join(ProbeTexts, "\n") + "\n"
+	var counts [2]int
+	for i := range counts {
+		_, counts[i], err = embedder.Embed(ctx, []string{strings.Repeat(text, 20*(i+1))})
+		if err != nil {
+			return 0, 0, err
+		}
+	}
+	if counts[0] <= 0 || counts[1] <= 0 {
+		return fallback, 0, nil
+	}
+	if counts[0] == counts[1] {
+		// Two special tokens belong to the request, not to the chunk's input allowance.
+		limit = max(0, counts[0]-2)
+		return limit, limit, nil
+	}
+	if counts[1] > counts[0] {
+		// Growth establishes a measured lower bound, not the service's maximum capacity.
+		return fallback, max(0, counts[1]-2), nil
+	}
+	return fallback, 0, nil
 }
 
 func embeddingCosine(a, b []float32) float64 {

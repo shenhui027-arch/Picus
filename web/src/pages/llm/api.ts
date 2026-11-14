@@ -230,7 +230,7 @@ export function useRerank() {
 export function useSaveEmbedding() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number }>('/llm/embedding', { method: 'PUT', body: input }),
+    mutationFn: (input: EmbeddingInput) => api<EmbeddingConfig & { detected_dimensions?: number; measured_input_tokens?: number }>('/llm/embedding', { method: 'PUT', body: input }),
     onSettled: () => Promise.all([client.invalidateQueries({ queryKey: llmKey }), client.invalidateQueries({ queryKey: ['knowledge'] })]),
   });
 }

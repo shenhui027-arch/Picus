@@ -22,43 +22,45 @@ const (
 )
 
 type embeddingSpace struct {
-	ID                int64           `json:"id"`
-	ModelID           *int64          `json:"-"`
-	Host              string          `json:"host"`
-	Model             string          `json:"model"`
-	Dimensions        int             `json:"dimensions"`
-	RequestDimensions int             `json:"-"`
-	MaxInputTokens    int             `json:"-"`
-	QueryPrefix       string          `json:"-"`
-	DocumentPrefix    string          `json:"-"`
-	InputVersion      int             `json:"-"`
-	Fingerprint       []float32       `json:"-"`
-	State             string          `json:"state"`
-	CreatedAt         time.Time       `json:"created_at"`
-	IndexedAt         *time.Time      `json:"-"`
-	ActivatedAt       *time.Time      `json:"activated_at"`
-	RetiredAt         *time.Time      `json:"retired_at"`
-	CheckedAt         *time.Time      `json:"-"`
-	PausedUntil       *time.Time      `json:"paused_until"`
-	UnreachableSince  *time.Time      `json:"unreachable_since"`
-	Tokens            int64           `json:"tokens"`
-	Requests          int64           `json:"requests"`
-	LastError         string          `json:"last_error"`
-	LastErrorAt       *time.Time      `json:"last_error_at"`
-	LastCheck         json.RawMessage `json:"last_check"`
+	ID                    int64           `json:"id"`
+	ModelID               *int64          `json:"-"`
+	Host                  string          `json:"host"`
+	Model                 string          `json:"model"`
+	Dimensions            int             `json:"dimensions"`
+	RequestDimensions     int             `json:"-"`
+	MaxInputTokens        int             `json:"-"`
+	QueryPrefix           string          `json:"-"`
+	DocumentPrefix        string          `json:"-"`
+	InputVersion          int             `json:"-"`
+	Fingerprint           []float32       `json:"-"`
+	State                 string          `json:"state"`
+	CreatedAt             time.Time       `json:"created_at"`
+	IndexedAt             *time.Time      `json:"-"`
+	ActivatedAt           *time.Time      `json:"activated_at"`
+	RetiredAt             *time.Time      `json:"retired_at"`
+	CheckedAt             *time.Time      `json:"-"`
+	FingerprintMismatchAt *time.Time      `json:"fingerprint_mismatch_at"`
+	FingerprintMinCosine  *float32        `json:"fingerprint_min_cosine"`
+	PausedUntil           *time.Time      `json:"paused_until"`
+	UnreachableSince      *time.Time      `json:"unreachable_since"`
+	Tokens                int64           `json:"tokens"`
+	Requests              int64           `json:"requests"`
+	LastError             string          `json:"last_error"`
+	LastErrorAt           *time.Time      `json:"last_error_at"`
+	LastCheck             json.RawMessage `json:"last_check"`
 }
 
 const spaceColumns = `id, model_id, provider_host, model, dimensions, request_dimensions,
 	max_input_tokens, query_prefix, document_prefix, input_version, fingerprint, state,
 	created_at, indexed_at, activated_at, retired_at, checked_at, paused_until, unreachable_since,
-	embedded_tokens, requests, last_error, last_error_at, last_check`
+	embedded_tokens, requests, last_error, last_error_at, last_check, fingerprint_mismatch_at, fingerprint_min_cosine`
 
 func scanSpace(row pgx.Row) (embeddingSpace, error) {
 	var sp embeddingSpace
 	err := row.Scan(&sp.ID, &sp.ModelID, &sp.Host, &sp.Model, &sp.Dimensions, &sp.RequestDimensions,
 		&sp.MaxInputTokens, &sp.QueryPrefix, &sp.DocumentPrefix, &sp.InputVersion, &sp.Fingerprint, &sp.State,
 		&sp.CreatedAt, &sp.IndexedAt, &sp.ActivatedAt, &sp.RetiredAt, &sp.CheckedAt, &sp.PausedUntil, &sp.UnreachableSince,
-		&sp.Tokens, &sp.Requests, &sp.LastError, &sp.LastErrorAt, &sp.LastCheck)
+		&sp.Tokens, &sp.Requests, &sp.LastError, &sp.LastErrorAt, &sp.LastCheck, &sp.FingerprintMismatchAt, &sp.FingerprintMinCosine)
 	return sp, err
 }
 
@@ -80,9 +82,12 @@ func (m *Module) loadSpaces(ctx context.Context) ([]embeddingSpace, error) {
 }
 
 func sameSnapshot(sp embeddingSpace, cfg llm.EmbeddingConfig) bool {
-	return sp.ModelID != nil && *sp.ModelID == cfg.ModelID && sp.Model == cfg.Model && sp.Host == cfg.Host &&
-		sp.RequestDimensions == cfg.RequestDimensions && sp.MaxInputTokens == cfg.MaxInputTokens &&
+	return sp.Model == cfg.Model && sp.RequestDimensions == cfg.RequestDimensions &&
 		sp.QueryPrefix == cfg.QueryPrefix && sp.DocumentPrefix == cfg.DocumentPrefix && sp.InputVersion == inputVersion
+}
+
+func sameProvider(sp embeddingSpace, cfg llm.EmbeddingConfig) bool {
+	return sp.ModelID != nil && *sp.ModelID == cfg.ModelID && sp.Host == cfg.Host
 }
 
 // The lock belongs to one checked-out session, not a transaction or a pooled Exec.
@@ -215,12 +220,12 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 	for i := range spaces {
 		sp := &spaces[i]
 		switch sp.State {
-		case "mismatched":
-			if err := m.deleteSpace(ctx, sp.ID); err != nil {
+		case "building":
+			matches, err := m.reconcileSnapshot(ctx, sp, cfg)
+			if err != nil {
 				return err
 			}
-		case "building":
-			if sameSnapshot(*sp, cfg) {
+			if matches {
 				building = sp
 			}
 		case "retired":
@@ -229,10 +234,23 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 				if err := m.deleteSpace(ctx, sp.ID); err != nil {
 					return err
 				}
-			} else if matches {
+			} else if matches && building == nil {
+				matches, err = m.reconcileSnapshot(ctx, sp, cfg)
+				if err != nil {
+					return err
+				}
 				// The space just rolled back from: complete already, kept to switch to again, not rebuilt.
-				building = sp
+				if matches {
+					building = sp
+				}
 			}
+		}
+	}
+	activeMatches := false
+	if active != nil && (building == nil || sameProvider(*active, cfg)) {
+		activeMatches, err = m.reconcileSnapshot(ctx, active, cfg)
+		if err != nil {
+			return err
 		}
 	}
 	if active == nil && building != nil {
@@ -246,8 +264,9 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 		}
 		building.State = "active"
 		active, building = building, nil
+		activeMatches = true
 	}
-	if active != nil && (sameSnapshot(*active, cfg) || building != nil) {
+	if active != nil && (activeMatches || building != nil) {
 		// A crash between inserting a space and creating its index is repaired before filling it.
 		for _, sp := range spaces {
 			if (sp.State == "active" || sp.State == "building") && sp.IndexedAt == nil {
@@ -264,6 +283,60 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 	}
 	_, err = m.createSpace(ctx, cfg, state, "")
 	return err
+}
+
+func (m *Module) reconcileSnapshot(ctx context.Context, sp *embeddingSpace, cfg llm.EmbeddingConfig) (bool, error) {
+	if !sameSnapshot(*sp, cfg) {
+		return false, nil
+	}
+	providerChanged := !sameProvider(*sp, cfg)
+	if providerChanged {
+		// An origin is provenance, but its vectors must match before it can fill an existing space.
+		fingerprint, dimensions, err := probeFingerprint(ctx, cfg)
+		if err != nil {
+			return false, err
+		}
+		if fingerprintMinCosine(*sp, fingerprint, dimensions) < llm.SameModelMinCosine {
+			return false, nil
+		}
+	}
+	limitChanged := sp.MaxInputTokens != cfg.MaxInputTokens
+	if !providerChanged && !limitChanged {
+		return true, nil
+	}
+	tx, err := m.store.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces
+		SET provider_host = $2, model_id = $3, max_input_tokens = $4,
+		    checked_at = CASE WHEN $5 THEN now() ELSE checked_at END,
+		    paused_until = CASE WHEN $5 THEN NULL ELSE paused_until END,
+		    unreachable_since = CASE WHEN $5 THEN NULL ELSE unreachable_since END,
+		    fingerprint_mismatch_at = CASE WHEN $5 THEN NULL ELSE fingerprint_mismatch_at END,
+		    fingerprint_min_cosine = CASE WHEN $5 THEN NULL ELSE fingerprint_min_cosine END,
+		    last_error_at = CASE WHEN $5 AND last_error = 'fingerprint_mismatch' THEN NULL ELSE last_error_at END,
+		    last_error = CASE WHEN $5 AND last_error = 'fingerprint_mismatch' THEN '' ELSE last_error END
+		WHERE id = $1`, sp.ID, cfg.Host, cfg.ModelID, cfg.MaxInputTokens, providerChanged); err != nil {
+		return false, err
+	}
+	if limitChanged {
+		if _, err := tx.Exec(ctx, `DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND too_long`, sp.ID); err != nil {
+			return false, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	sp.Host, sp.ModelID, sp.MaxInputTokens = cfg.Host, &cfg.ModelID, cfg.MaxInputTokens
+	if providerChanged {
+		now := m.now()
+		sp.CheckedAt = &now
+		sp.PausedUntil, sp.UnreachableSince = nil, nil
+		sp.FingerprintMismatchAt, sp.FingerprintMinCosine = nil, nil
+	}
+	return true, nil
 }
 
 // The probe precedes replacement so a failed service never discards a usable rollback space.
@@ -327,38 +400,94 @@ func (m *Module) checkFingerprint(ctx context.Context, sp embeddingSpace, cfg ll
 		if errors.As(err, &failure) {
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if recordErr := m.recordSpaceFailure(recordCtx, sp.ID, indexServiceFailure(failure), false); recordErr != nil {
+			failure = indexServiceFailure(failure)
+			if failure.Kind == llm.EmbedServer || failure.Kind == llm.EmbedMalformed || failure.Kind == llm.EmbedTimeout {
+				copy := *failure
+				copy.Kind = llm.EmbedUnreachable
+				failure = &copy
+			}
+			if recordErr := m.recordSpaceFailure(recordCtx, sp.ID, failure, false); recordErr != nil {
 				return false, recordErr
 			}
 		}
 		return false, err
 	}
-	matched := dimensions == sp.Dimensions && len(fingerprint) == len(sp.Fingerprint)
-	if matched {
-		for offset := 0; offset < len(fingerprint); offset += dimensions {
-			var cosine float64
-			for i := 0; i < dimensions; i++ {
-				cosine += float64(fingerprint[offset+i]) * float64(sp.Fingerprint[offset+i])
-			}
-			if cosine < 0.999 {
-				matched = false
-				break
-			}
-		}
-	}
+	minimum := fingerprintMinCosine(sp, fingerprint, dimensions)
+	matched := minimum >= llm.SameModelMinCosine
 	if !matched {
 		_, err = m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces
-			SET state = 'mismatched', checked_at = now(), last_error = 'model_changed', last_error_at = now()
-			WHERE id = $1`, sp.ID)
+			SET checked_at = now(), fingerprint_mismatch_at = COALESCE(fingerprint_mismatch_at, now()),
+			    fingerprint_min_cosine = $2, last_error = 'fingerprint_mismatch', last_error_at = now(),
+			    unreachable_since = NULL, paused_until = NULL WHERE id = $1`, sp.ID, minimum)
+	} else {
+		_, err = m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET checked_at = now(),
+			fingerprint_mismatch_at = NULL, fingerprint_min_cosine = NULL,
+			last_error_at = CASE WHEN last_error = 'fingerprint_mismatch' THEN NULL ELSE last_error_at END,
+			last_error = CASE WHEN last_error = 'fingerprint_mismatch' THEN '' ELSE last_error END,
+			unreachable_since = NULL, paused_until = NULL WHERE id = $1`, sp.ID)
+	}
+	if err != nil {
 		return false, err
 	}
-	_, err = m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET checked_at = now(),
-		unreachable_since = NULL, paused_until = NULL WHERE id = $1`, sp.ID)
-	return true, err
+	return matched, m.checkBatchFingerprint(ctx, sp, cfg, true)
+}
+
+func fingerprintMinCosine(sp embeddingSpace, fingerprint []float32, dimensions int) float64 {
+	if dimensions != sp.Dimensions || len(fingerprint) != len(sp.Fingerprint) {
+		return -1
+	}
+	minimum := 1.0
+	for offset := 0; offset < len(fingerprint); offset += dimensions {
+		var cosine float64
+		for i := 0; i < dimensions; i++ {
+			cosine += float64(fingerprint[offset+i]) * float64(sp.Fingerprint[offset+i])
+		}
+		minimum = math.Min(minimum, cosine)
+	}
+	return minimum
+}
+
+func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, cfg llm.EmbeddingConfig, force bool) error {
+	if cfg.BatchEmbedder == nil {
+		return nil
+	}
+	m.batchFingerprintMu.Lock()
+	defer m.batchFingerprintMu.Unlock()
+	now := m.now()
+	unavailableUntil := m.batchUnavailableUntil.Load()
+	// Rechecks can bypass a successful probe cache, but must preserve the full quarantine window.
+	if now.UnixNano() < unavailableUntil {
+		return nil
+	}
+	key := fmt.Sprintf("%d:%s", sp.ID, cfg.BatchHost)
+	if !force && unavailableUntil == 0 && now.Before(m.batchCheckedUntil[key]) {
+		return nil
+	}
+	batch := cfg
+	batch.Embedder = cfg.BatchEmbedder
+	fingerprint, dimensions, err := probeFingerprint(ctx, batch)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err != nil {
+		m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+		return m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址")
+	}
+	minimum := fingerprintMinCosine(sp, fingerprint, dimensions)
+	if minimum < llm.SameModelMinCosine {
+		m.batchUnavailableUntil.Store(m.now().Add(fingerprintEvery).UnixNano())
+		return m.recordSpaceError(recordCtx, sp.ID,
+			fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址，请检查批量地址上的模型", minimum))
+	}
+	m.batchUnavailableUntil.Store(0)
+	if m.batchCheckedUntil == nil {
+		m.batchCheckedUntil = make(map[string]time.Time)
+	}
+	m.batchCheckedUntil[key] = m.now().Add(fingerprintEvery)
+	return nil
 }
 
 func (m *Module) configForSpace(ctx context.Context, sp embeddingSpace, current llm.EmbeddingConfig) (llm.EmbeddingConfig, error) {
-	if sameSnapshot(sp, current) {
+	if sameSnapshot(sp, current) && sameProvider(sp, current) {
 		return current, nil
 	}
 	// Until switching, searches and new content use the host confirmed when this space's model
@@ -374,6 +503,74 @@ func (m *Module) configForSpace(ctx context.Context, sp embeddingSpace, current 
 		return llm.EmbeddingConfig{}, userErrorCode("knowledge.index_model_changed", "原空间的模型或主机已经变化，无法确认它的指纹")
 	}
 	return cfg, nil
+}
+
+func (m *Module) acceptFingerprint(ctx context.Context, actor string, id int64) error {
+	conn, _, err := m.lockIndex(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer m.unlockIndex(conn)
+	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
+	defer cancel()
+	sp, err := scanSpace(m.store.pool.QueryRow(ctx, `SELECT `+spaceColumns+` FROM knowledge_embedding_spaces WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return userErrorCode("knowledge.index_not_ready", "索引空间不存在")
+	}
+	if err != nil {
+		return err
+	}
+	if m.models == nil {
+		return userErrorCode("knowledge.index_not_configured", "请先配置向量模型")
+	}
+	cfg, err := m.models.Embedding(ctx)
+	if err != nil {
+		return err
+	}
+	if !sameSnapshot(sp, cfg) {
+		return userErrorCode("knowledge.index_model_changed", "这个空间与当前向量配置不一致，请重建空间")
+	}
+	fingerprint, dimensions, err := probeFingerprint(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	if dimensions != sp.Dimensions {
+		return userErrorCode("knowledge.index_model_changed", "模型维度已经变化，请重建空间")
+	}
+	tx, err := m.store.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET fingerprint = $2,
+		provider_host = $3, model_id = $4, max_input_tokens = $5, checked_at = now(),
+		fingerprint_mismatch_at = NULL, fingerprint_min_cosine = NULL,
+		last_error = '', last_error_at = NULL, paused_until = NULL, unreachable_since = NULL WHERE id = $1`,
+		id, fingerprint, cfg.Host, cfg.ModelID, cfg.MaxInputTokens); err != nil {
+		return err
+	}
+	if sp.MaxInputTokens != cfg.MaxInputTokens {
+		if _, err := tx.Exec(ctx, `DELETE FROM knowledge_embedding_failures WHERE space_id = $1 AND too_long`, id); err != nil {
+			return err
+		}
+	}
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.index.accept", fmt.Sprintf("space=%d host=%s", id, cfg.Host)); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
+	// Query vectors cached under the accepted space may still belong to the previous fingerprint.
+	m.queryVectors.mu.Lock()
+	m.queryVectors.entries = nil
+	m.queryVectors.recent.Init()
+	m.queryVectors.mu.Unlock()
+	m.batchFingerprintMu.Lock()
+	m.batchCheckedUntil = nil
+	m.batchFingerprintMu.Unlock()
+	m.searchStatus.Store(nil)
+	sp.Fingerprint = fingerprint
+	return m.checkBatchFingerprint(ctx, sp, cfg, true)
 }
 
 func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64) error {

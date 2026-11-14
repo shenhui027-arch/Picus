@@ -26,6 +26,7 @@ type indexWorker struct{ m *Module }
 
 func (m *Module) UseEmbeddings(models EmbeddingSource, queue *jobs.Queue, cfg IndexConfig) {
 	m.models, m.queue, m.indexConfig = models, queue, cfg
+	m.adaptiveBatch.Store(int64(max(1, cfg.Batch)))
 	jobs.AddWorker[indexArgs](queue, indexWorker{m: m})
 	jobs.AddWorker[rechunkArgs](queue, rechunkWorker{m: m})
 	jobs.AddWorker[maintainArgs](queue, maintainWorker{m: m})
@@ -64,7 +65,7 @@ func (w indexWorker) Work(ctx context.Context, _ *jobs.Job[indexArgs]) error {
 	}
 	var paused *time.Time
 	for _, sp := range spaces {
-		if (sp.State == "active" || sp.State == "building") && sp.PausedUntil != nil && sp.PausedUntil.After(time.Now()) &&
+		if (sp.State == "active" || sp.State == "building") && sp.PausedUntil != nil && sp.PausedUntil.After(w.m.now()) &&
 			(paused == nil || sp.PausedUntil.Before(*paused)) {
 			paused = sp.PausedUntil
 		}

@@ -35,13 +35,17 @@ type repoRequest struct {
 	ExcludePaths    []string `json:"exclude_paths"`
 	Extensions      []string `json:"extensions"`
 	IntervalMinutes *int     `json:"interval_minutes"`
-	VectorEnabled   bool     `json:"vector_enabled"`
+	VectorEnabled   *bool    `json:"vector_enabled"`
 }
 
 func (req repoRequest) input() (repoInput, error) {
 	in := repoInput{
 		name: strings.TrimSpace(req.Name), url: req.URL, branch: req.Branch,
-		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60, vectorEnabled: req.VectorEnabled,
+		token: strings.TrimSpace(req.Token), clearToken: req.ClearToken, intervalMinutes: 60,
+		vectorEnabledOmitted: req.VectorEnabled == nil,
+	}
+	if req.VectorEnabled != nil {
+		in.vectorEnabled = *req.VectorEnabled
 	}
 	if n := utf8.RuneCountInString(in.name); n == 0 || n > 100 || hasControl(in.name) {
 		return repoInput{}, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符")
@@ -260,6 +264,9 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 	if err != nil {
 		m.writeRepoError(w, r, err)
 		return repoInput{}, nil, false
+	}
+	if in.vectorEnabledOmitted {
+		in.vectorEnabled = row.VectorEnabled
 	}
 	if in.onlyVectorChanged(row) {
 		return in, nil, true

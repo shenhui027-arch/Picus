@@ -13,12 +13,11 @@ import (
 )
 
 type indexCounts struct {
-	Indexed   int64 `json:"indexed"`
-	Pending   int64 `json:"pending"`
-	Retrying  int64 `json:"retrying"`
-	GaveUp    int64 `json:"gave_up"`
-	Truncated int64 `json:"truncated"`
-	Excluded  int64 `json:"excluded"`
+	Indexed  int64 `json:"indexed"`
+	Pending  int64 `json:"pending"`
+	Retrying int64 `json:"retrying"`
+	GaveUp   int64 `json:"gave_up"`
+	Excluded int64 `json:"excluded"`
 }
 
 func (c indexCounts) coverage() float64 {
@@ -37,6 +36,7 @@ func (c indexCounts) canSwitch() bool {
 type indexSpace struct {
 	embeddingSpace
 	BatchHost     string      `json:"batch_host"`
+	Fillable      bool        `json:"fillable"`
 	RollbackUntil *time.Time  `json:"rollback_until"`
 	Counts        indexCounts `json:"counts"`
 	Coverage      float64     `json:"coverage"`
@@ -87,19 +87,18 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 		         (f.embed_key IS NULL OR (NOT f.gave_up AND f.next_attempt_at <= now()))),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND NOT f.gave_up AND f.next_attempt_at > now()),
 		       count(*) FILTER (WHERE e.embed_key IS NULL AND f.gave_up),
-		       count(*) FILTER (WHERE e.embed_key IS NOT NULL AND e.truncated),
 		       (SELECT count(*) FROM scoped WHERE embed_key IS NULL OR NOT participates)
 		  FROM keys k
 		  LEFT JOIN knowledge_embeddings e ON e.space_id = $1 AND e.embed_key = k.embed_key
 		  LEFT JOIN knowledge_embedding_failures f ON f.space_id = $1 AND f.embed_key = k.embed_key`,
-		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.GaveUp, &counts.Truncated, &counts.Excluded)
+		id, source, repoID).Scan(&counts.Indexed, &counts.Pending, &counts.Retrying, &counts.GaveUp, &counts.Excluded)
 	if err != nil {
 		return indexCounts{}, fmt.Errorf("count embedding coverage: %w", err)
 	}
 	return counts, nil
 }
 
-func (m *Module) indexSources(ctx context.Context, activeID int64) ([]indexSource, error) {
+func (m *Module) indexSources(ctx context.Context, activeID int64, fillable bool) ([]indexSource, error) {
 	sources := []indexSource{{Source: "imported"}, {Source: "case"}}
 	rows, err := m.store.pool.Query(ctx, `SELECT id, name, vector_enabled FROM knowledge_repos ORDER BY id`)
 	if err != nil {
@@ -126,9 +125,19 @@ func (m *Module) indexSources(ctx context.Context, activeID int64) ([]indexSourc
 		if sources[i].RepoID != nil {
 			id = *sources[i].RepoID
 		}
-		counts, err := m.sourceCounts(ctx, activeID, sources[i].Source, id)
+		var counts indexCounts
+		if fillable {
+			counts, err = m.sourceCounts(ctx, activeID, sources[i].Source, id)
+		} else if activeID != 0 {
+			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings e WHERE e.space_id = $1
+				AND EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+				            WHERE c.embed_key = e.embed_key AND
+				              (($2 = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
+				               OR ($2 = 'case' AND d.incident_id IS NOT NULL) OR ($2 = 'repo' AND d.repo_id = $3)))`,
+				activeID, sources[i].Source, id).Scan(&counts.Indexed)
+		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("count index source: %w", err)
 		}
 		sources[i].Counts, sources[i].Coverage = counts, counts.coverage()
 	}
@@ -147,22 +156,32 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		return status, err
 	}
 	var active *indexSpace
-	var mismatched bool
+	var cfg llm.EmbeddingConfig
+	var configErr error
+	if m.models != nil {
+		cfg, configErr = m.models.Embedding(ctx)
+	}
 	for _, sp := range spaces {
-		counts, err := m.spaceCounts(ctx, sp.ID)
+		fillable := false
+		if m.models != nil && configErr == nil {
+			_, fillable = m.embedderFor(ctx, sp, cfg)
+		}
+		var counts indexCounts
+		if fillable {
+			counts, err = m.spaceCounts(ctx, sp.ID)
+		} else {
+			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings WHERE space_id = $1`, sp.ID).Scan(&counts.Indexed)
+		}
 		if err != nil {
 			return status, err
 		}
-		item := indexSpace{embeddingSpace: sp, Counts: counts, Coverage: counts.coverage(),
-			CanSwitch: sp.State == "building" && sp.IndexedAt != nil && counts.canSwitch()}
+		item := indexSpace{embeddingSpace: sp, Fillable: fillable, Counts: counts, Coverage: counts.coverage(),
+			CanSwitch: fillable && sp.State == "building" && sp.IndexedAt != nil && counts.canSwitch()}
 		if sp.State == "retired" && sp.RetiredAt != nil {
-			until := sp.RetiredAt.Add(7 * 24 * time.Hour)
+			until := sp.RetiredAt.Add(rollbackWindow)
 			item.RollbackUntil = &until
 		}
 		status.Spaces = append(status.Spaces, item)
-		if sp.State == "mismatched" {
-			mismatched = true
-		}
 	}
 	var activeID int64
 	for i := range status.Spaces {
@@ -172,13 +191,14 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			break
 		}
 	}
-	status.Sources, err = m.indexSources(ctx, activeID)
+	status.Sources, err = m.indexSources(ctx, activeID, active != nil && active.Fillable)
 	if err != nil {
 		return status, err
 	}
 	rows, err := m.store.pool.Query(ctx, `
 		SELECT f.last_error, count(*),
-		       max(f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, f.attempts - 1)))
+		       max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE
+		         f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, f.attempts - 1)) END)
 		  FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
 		 WHERE s.state IN ('active', 'building') GROUP BY f.last_error
 		 ORDER BY 3 DESC NULLS LAST, 2 DESC, f.last_error LIMIT 20`)
@@ -205,36 +225,33 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if m.models == nil {
 		return status, nil
 	}
-	cfg, err := m.models.Embedding(ctx)
-	if err == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
+	if configErr == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
 		for i := range status.Spaces {
 			sp := &status.Spaces[i]
-			if (sp.State == "active" || sp.State == "building") && sameSnapshot(sp.embeddingSpace, cfg) {
+			if sp.Fillable && sameSnapshot(sp.embeddingSpace, cfg) && sameProvider(sp.embeddingSpace, cfg) {
 				sp.BatchHost = cfg.BatchHost
 			}
 		}
 	}
 	activeModelChanged := false
-	if err == nil && active != nil && !sameSnapshot(active.embeddingSpace, cfg) {
+	if configErr == nil && active != nil && (!sameSnapshot(active.embeddingSpace, cfg) || !sameProvider(active.embeddingSpace, cfg)) {
 		_, ownErr := m.configForSpace(ctx, active.embeddingSpace, cfg)
 		activeModelChanged = ownErr != nil
 	}
 	switch {
-	case errors.Is(err, llm.ErrNoModel):
+	case errors.Is(configErr, llm.ErrNoModel):
 		return status, nil
-	case err != nil && !errors.Is(err, llm.ErrHostNotConfirmed) && !errors.Is(err, llm.ErrKeyLost):
-		return status, err
+	case configErr != nil && !errors.Is(configErr, llm.ErrHostNotConfirmed) && !errors.Is(configErr, llm.ErrKeyLost):
+		return status, configErr
 	case !status.Extension.Available:
 		status.State, status.Reason = "unavailable", status.Extension.Reason
-	case errors.Is(err, llm.ErrHostNotConfirmed):
+	case errors.Is(configErr, llm.ErrHostNotConfirmed):
 		status.State, status.Reason = "unavailable", "not_confirmed"
-	case errors.Is(err, llm.ErrKeyLost):
+	case errors.Is(configErr, llm.ErrKeyLost):
 		status.State, status.Reason = "unavailable", "key_lost"
 	case len(spaces) == 0 && initialFailure != nil:
 		status.State, status.Reason = "unavailable", "model_unreachable"
 	case activeModelChanged:
-		status.State, status.Reason = "unavailable", "model_changed"
-	case active == nil && mismatched:
 		status.State, status.Reason = "unavailable", "model_changed"
 	case active == nil || active.ActivatedAt == nil:
 		status.State = "building"
@@ -246,11 +263,18 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	return status, nil
 }
 
-func (m *Module) getIndex(w http.ResponseWriter, r *http.Request, _ auth.User) {
+func (m *Module) getIndex(w http.ResponseWriter, r *http.Request, user auth.User) {
 	status, err := m.indexStatus(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
+	}
+	if !user.Can("admin") {
+		for i := range status.Spaces {
+			sp := &status.Spaces[i]
+			sp.Host, sp.BatchHost, sp.LastError, sp.LastErrorAt = "", "", "", nil
+		}
+		status.Errors = []indexError{}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, status)
 }
@@ -258,7 +282,7 @@ func (m *Module) getIndex(w http.ResponseWriter, r *http.Request, _ auth.User) {
 func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.User) {
 	action := r.PathValue("action")
 	switch action {
-	case "retry", "recheck", "check", "rebuild", "switch", "rollback":
+	case "retry", "recheck", "check", "rebuild", "switch", "rollback", "accept":
 	default:
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.index_action_unknown", "没有这个索引操作")
 		return
@@ -266,11 +290,12 @@ func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.U
 	var body struct {
 		SpaceID *int64 `json:"space_id"`
 	}
-	if action == "retry" || action == "switch" || action == "rollback" {
-		if (action != "retry" || r.ContentLength != 0) && !httpapi.ReadJSON(w, r, &body) {
+	spaceRequired := action == "switch" || action == "rollback" || action == "accept"
+	if action == "retry" || spaceRequired {
+		if (spaceRequired || r.ContentLength != 0) && !httpapi.ReadJSON(w, r, &body) {
 			return
 		}
-		if body.SpaceID != nil && *body.SpaceID <= 0 || (action == "switch" || action == "rollback") && body.SpaceID == nil {
+		if body.SpaceID != nil && *body.SpaceID <= 0 || spaceRequired && body.SpaceID == nil {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.index_space_invalid", "请选择有效的索引空间")
 			return
 		}
@@ -293,6 +318,8 @@ func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.U
 		err = m.switchSpace(ctx, user.Username, *body.SpaceID)
 	case "rollback":
 		err = m.rollbackSpace(ctx, user.Username, *body.SpaceID)
+	case "accept":
+		err = m.acceptFingerprint(ctx, user.Username, *body.SpaceID)
 	}
 	if err != nil {
 		var problem *userError
