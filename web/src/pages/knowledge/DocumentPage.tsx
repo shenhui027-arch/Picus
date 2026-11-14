@@ -1,14 +1,18 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel } from '../../ui';
-import { fileUrl, useDocument } from './api';
+import { fileUrl, shortCommit, useDocument } from './api';
+import { parseLines } from './CodeView';
 import { actionLink, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { DocumentBody } from './DocumentBody';
 
-/** The full text of one document. `?section=N` scrolls to the Nth heading (or the Nth block of a plain-text file). */
+/**
+ * The full text of one document. `?section=N` scrolls to the Nth heading (or the Nth block of a
+ * plain-text file); for a repository file, `?lines=10-48` marks those lines and scrolls to them.
+ */
 export function DocumentPage() {
   const { t } = useTranslation('knowledge');
   const id = Number(useParams().id);
@@ -22,6 +26,12 @@ export function DocumentPage() {
 
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
+  const linesParam = params.get('lines');
+  const target = useMemo(() => {
+    const lines = parseLines(linesParam);
+    if (lines) return { section: -1, ordinal: -1, lines };
+    return section === null ? undefined : { section, ordinal: section };
+  }, [linesParam, section]);
 
   const back = <Link to="/knowledge" className={actionLink}>{t('document.backToList')}</Link>;
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
@@ -46,6 +56,7 @@ export function DocumentPage() {
       </Page>
     );
   }
+  const code = data.type === 'code';
 
   return (
     <Page>
@@ -58,16 +69,22 @@ export function DocumentPage() {
               <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>
             )}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
-            {canDelete && <Button onClick={() => setDeleting(true)}>{t('document.delete')}</Button>}
+            {canDelete && !code && <Button onClick={() => setDeleting(true)}>{t('document.delete')}</Button>}
           </div>
         }
       />
       <Panel className="px-5 py-[18px]">
         {/* Document metadata: facts about this file, not explanation. */}
-        <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
-          {[t(`type.${data.type}`), data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
-        </p>
-        <DocumentBody doc={data} target={section === null ? undefined : { section, ordinal: section }} />
+        {code ? (
+          <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
+            {data.source} · <span className="font-mono text-xs">{data.repo_path}</span> · <span title={data.repo_commit} className="font-mono text-xs">{shortCommit(data.repo_commit)}</span> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
+          </p>
+        ) : (
+          <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
+            {[t(`type.${data.type}`), data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
+          </p>
+        )}
+        <DocumentBody doc={data} target={target} />
       </Panel>
       {deleting && <DeleteDialog doc={data} onClose={() => setDeleting(false)} onDeleted={() => navigate('/knowledge')} />}
     </Page>

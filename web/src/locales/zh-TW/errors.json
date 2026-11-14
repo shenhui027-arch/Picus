@@ -185,5 +185,29 @@
     "label_value_too_long": "標籤「{{name}}」的值不能超過 {{max}} 位元組",
     "annotation_too_long": "「{{field}}」不能超過 {{max}} 位元組",
     "too_many_rules": "自定義規則最多 {{max}} 條"
+  },
+  "knowledge": {
+    "repo_name_invalid": "名稱不能為空，不能含控制字元，也不能太長",
+    "repo_url_invalid": "倉庫地址無效，請填寫 https:// 開頭的地址",
+    "repo_branch_invalid": "分支名無效",
+    "repo_rules_invalid": "納入或排除的路徑寫法有誤",
+    "repo_extensions_required": "請至少填寫一種檔案類型",
+    "repo_interval_invalid": "同步間隔無效",
+    "repo_token_invalid": "訪問令牌格式無效",
+    "repo_token_needs_https": "令牌只能通過 https 傳送；http 地址只能接入不需要令牌的倉庫",
+    "repo_not_found": "倉庫不存在或沒有訪問許可權",
+    "repo_source_not_found": "這個倉庫來源已不存在",
+    "repo_name_taken": "這個名稱已被另一個來源使用",
+    "repo_limit": "程式碼倉庫來源已達數量上限",
+    "secrets_unavailable": "伺服器未配置加密主金鑰，無法儲存訪問令牌",
+    "repo_document": "程式碼倉庫裡的檔案隨同步更新，不能單獨刪除；要刪除請移除整個來源",
+    "invalid_repo_filter": "來源篩選必須是一個程式碼倉庫來源的編號",
+    "repo_auth_failed": "認證失敗，請檢查訪問令牌",
+    "repo_branch_not_found": "分支不存在",
+    "repo_redirected": "伺服器要求跳轉到別的地址，已拒絕，請填寫最終地址",
+    "repo_timeout": "連線超時",
+    "repo_too_large": "倉庫超過傳輸上限",
+    "repo_unreachable": "無法連線倉庫",
+    "repo_sync_failed": "同步失敗，伺服器內部錯誤"
   }
 }
