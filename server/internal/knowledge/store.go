@@ -13,7 +13,10 @@ import (
 	"picus/internal/auth"
 )
 
-var errNotFound = errors.New("document not found")
+var (
+	errNotFound     = errors.New("document not found")
+	errRepoDocument = errors.New("document belongs to a repository source")
+)
 
 type store struct {
 	pool *pgxpool.Pool
@@ -37,14 +40,18 @@ type Document struct {
 	// IncidentID is the incident a case was written from; nil for every other document.
 	IncidentID  *int64 `json:"incident_id"`
 	CaseVersion *int64 `json:"-"`
+	RepoID      *int64 `json:"repo_id"`
+	RepoPath    string `json:"repo_path"`
+	RepoCommit  string `json:"repo_commit"`
 }
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
-	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version`
+	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
+	d.repo_id, d.repo_path, d.repo_commit`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
-		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion}
+		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit}
 }
 
 // newDocument is a parsed upload ready to be stored.
@@ -126,15 +133,16 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 
 // list returns one page of documents, newest update first. q matches title, path and owner
 // as a case-insensitive substring.
-func (s *store) list(ctx context.Context, docType, q string, limit, offset int) ([]Document, int, error) {
+func (s *store) list(ctx context.Context, docType, q string, repoID int64, limit, offset int) ([]Document, int, error) {
 	const filter = `($1 = '' OR d.doc_type = $1)
-		AND ($2 = '' OR strpos(lower(d.title), lower($2)) > 0 OR strpos(lower(d.path), lower($2)) > 0 OR strpos(lower(d.owner), lower($2)) > 0)`
+		AND ($2 = '' OR strpos(lower(d.title), lower($2)) > 0 OR strpos(lower(d.path), lower($2)) > 0 OR strpos(lower(d.owner), lower($2)) > 0)
+		AND ($3::bigint = 0 OR d.repo_id = $3)`
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents d WHERE `+filter, docType, q).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents d WHERE `+filter, docType, q, repoID).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count documents: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE `+filter+`
-		ORDER BY d.updated_at DESC, d.id DESC LIMIT $3 OFFSET $4`, docType, q, limit, offset)
+		ORDER BY d.updated_at DESC, d.id DESC LIMIT $4 OFFSET $5`, docType, q, repoID, limit, offset)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list documents: %w", err)
 	}
@@ -157,10 +165,12 @@ func collectDocuments(rows pgx.Rows) ([]Document, error) {
 
 // Section is one stored chunk as the document detail shows it.
 type Section struct {
-	Ordinal int    `json:"ordinal"`
-	Heading string `json:"heading"`
-	Section int    `json:"section"`
-	Content string `json:"content"`
+	Ordinal   int    `json:"ordinal"`
+	Heading   string `json:"heading"`
+	Section   int    `json:"section"`
+	Content   string `json:"content"`
+	StartLine *int   `json:"start_line"`
+	EndLine   *int   `json:"end_line"`
 }
 
 func (s *store) document(ctx context.Context, id int64) (Document, string, []Section, error) {
@@ -174,7 +184,7 @@ func (s *store) document(ctx context.Context, id int64) (Document, string, []Sec
 	if err != nil {
 		return Document{}, "", nil, fmt.Errorf("load document: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT ordinal, heading, section, content FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, id)
+	rows, err := s.pool.Query(ctx, `SELECT ordinal, heading, section, content, start_line, end_line FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, id)
 	if err != nil {
 		return Document{}, "", nil, fmt.Errorf("load sections: %w", err)
 	}
@@ -182,7 +192,7 @@ func (s *store) document(ctx context.Context, id int64) (Document, string, []Sec
 	sections := []Section{}
 	for rows.Next() {
 		var sec Section
-		if err := rows.Scan(&sec.Ordinal, &sec.Heading, &sec.Section, &sec.Content); err != nil {
+		if err := rows.Scan(&sec.Ordinal, &sec.Heading, &sec.Section, &sec.Content, &sec.StartLine, &sec.EndLine); err != nil {
 			return Document{}, "", nil, fmt.Errorf("scan section: %w", err)
 		}
 		sections = append(sections, sec)
@@ -211,11 +221,18 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	}
 	defer tx.Rollback(ctx)
 	var path string
-	err = tx.QueryRow(ctx, `DELETE FROM knowledge_documents WHERE id = $1 RETURNING path`, id).Scan(&path)
+	var repoID *int64
+	err = tx.QueryRow(ctx, `SELECT path, repo_id FROM knowledge_documents WHERE id = $1 FOR UPDATE`, id).Scan(&path, &repoID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
 	if err != nil {
+		return fmt.Errorf("load document for deletion: %w", err)
+	}
+	if repoID != nil {
+		return errRepoDocument
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM knowledge_documents WHERE id = $1`, id); err != nil {
 		return fmt.Errorf("delete document: %w", err)
 	}
 	if err := auth.AuditIn(ctx, tx, actor, "knowledge.document.delete", path); err != nil {
@@ -231,6 +248,7 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 type docHit struct {
 	documentID int64
 	docType    string
+	repoID     *int64
 	updatedAt  time.Time
 	score      float32 // the best rank among the document's matching chunks
 	keywords   int     // distinct keywords found anywhere in the document
@@ -242,11 +260,11 @@ type docHit struct {
 // The weights rank the look-ahead into the next chunk (C, see chunkVector) below the body.
 func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, $1::tsquery, 1)), 1
+		SELECT c.document_id, d.doc_type, d.repo_id, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, $1::tsquery, 1)), 1
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
 		 WHERE c.tsv @@ $1::tsquery
-		 GROUP BY c.document_id, d.doc_type, d.updated_at`, tsquery)
+		 GROUP BY c.document_id, d.doc_type, d.repo_id, d.updated_at`, tsquery)
 	if err != nil {
 		return nil, fmt.Errorf("search chunks: %w", err)
 	}
@@ -260,14 +278,14 @@ func (s *store) matchDocuments(ctx context.Context, tsquery string) ([]docHit, e
 // One pass over the chunks matching any keyword marks which keywords each holds, as bits.
 func (s *store) matchKeywords(ctx context.Context, phrases []string, anyQuery string) ([]docHit, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT c.document_id, d.doc_type, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)),
+		SELECT c.document_id, d.doc_type, d.repo_id, d.updated_at, max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)),
 		       bit_or((SELECT sum(1 << (p.n - 1)::int)::int
 		                 FROM unnest(q.phrases) WITH ORDINALITY AS p(k, n) WHERE c.tsv @@ p.k))
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
 		 CROSS JOIN (SELECT $1::text[]::tsquery[] AS phrases, $2::tsquery AS any_q) q
 		 WHERE c.tsv @@ q.any_q
-		 GROUP BY c.document_id, d.doc_type, d.updated_at`, phrases, anyQuery)
+		 GROUP BY c.document_id, d.doc_type, d.repo_id, d.updated_at`, phrases, anyQuery)
 	if err != nil {
 		return nil, fmt.Errorf("search keywords: %w", err)
 	}
@@ -283,7 +301,7 @@ func collectHits(rows pgx.Rows) ([]docHit, error) {
 	var hits []docHit
 	for rows.Next() {
 		var h docHit
-		if err := rows.Scan(&h.documentID, &h.docType, &h.updatedAt, &h.score, &h.keywords); err != nil {
+		if err := rows.Scan(&h.documentID, &h.docType, &h.repoID, &h.updatedAt, &h.score, &h.keywords); err != nil {
 			return nil, fmt.Errorf("scan hit: %w", err)
 		}
 		hits = append(hits, h)
@@ -300,6 +318,8 @@ type hitChunk struct {
 	section  int
 	content  string
 	moreHits int // other chunks whose heading or body holds a keyword
+
+	startLine, endLine *int
 }
 
 // bestChunks is the second phase of a search: for each document of the page, the chunk to show.
@@ -316,7 +336,7 @@ type hitChunk struct {
 // likewise only count chunks whose heading or body holds a keyword.
 func (s *store) bestChunks(ctx context.Context, allQuery, anyQuery string, phrases []string, documentIDs []int64) (map[int64]hitChunk, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT DISTINCT ON (c.document_id) `+documentColumns+`, c.id, c.ordinal, c.heading, c.section, c.content,
+		SELECT DISTINCT ON (c.document_id) `+documentColumns+`, c.id, c.ordinal, c.heading, c.section, c.content, c.start_line, c.end_line,
 		       count(*) FILTER (WHERE b.hit) OVER (PARTITION BY c.document_id), b.hit
 		  FROM knowledge_chunks c
 		  JOIN knowledge_documents d ON d.id = c.document_id
@@ -336,7 +356,7 @@ func (s *store) bestChunks(ctx context.Context, allQuery, anyQuery string, phras
 	for rows.Next() {
 		var c hitChunk
 		var bestInBody bool
-		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.section, &c.content, &c.moreHits, &bestInBody)...); err != nil {
+		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.section, &c.content, &c.startLine, &c.endLine, &c.moreHits, &bestInBody)...); err != nil {
 			return nil, fmt.Errorf("scan best chunk: %w", err)
 		}
 		if bestInBody {
@@ -358,7 +378,7 @@ type stats struct {
 func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (stats, error) {
 	st := stats{byType: map[string]int{}}
 	err := s.pool.QueryRow(ctx, `
-		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2), max(imported_at),
+		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2 AND repo_id IS NULL), max(imported_at),
 		       (SELECT count(*) FROM knowledge_chunks)
 		  FROM knowledge_documents`, weekStart, staleBefore,
 	).Scan(&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt, &st.chunks)

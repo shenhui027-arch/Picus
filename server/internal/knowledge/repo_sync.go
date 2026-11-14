@@ -1,0 +1,192 @@
+package knowledge
+
+import (
+	"context"
+	"errors"
+	"os"
+	"time"
+	"unicode/utf8"
+
+	"picus/internal/secrets"
+)
+
+// StartRepoSync starts the repository sync loop with the credential box.
+func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
+	m.box = box
+	if err := m.store.resetSyncing(ctx); err != nil {
+		m.log.Error("reset repository syncs", "error", err)
+	}
+	loopCtx, cancel := context.WithCancel(ctx)
+	m.repoCancel, m.repoDone = cancel, make(chan struct{})
+	go func() {
+		defer close(m.repoDone)
+		m.repoLoop(loopCtx)
+	}()
+	m.wakeRepoSync()
+}
+
+func (m *Module) Stop(ctx context.Context) {
+	if m.repoCancel == nil {
+		return
+	}
+	m.repoCancel()
+	select {
+	case <-m.repoDone:
+	case <-ctx.Done():
+	}
+}
+
+func (m *Module) wakeRepoSync() {
+	select {
+	case m.repoWake <- struct{}{}:
+	default:
+	}
+}
+
+func (m *Module) repoLoop(ctx context.Context) {
+	ticker := time.NewTicker(repoPollInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		case <-m.repoWake:
+		}
+		for ctx.Err() == nil {
+			row, ok, err := m.store.claimRepo(ctx)
+			if err != nil {
+				m.log.Error("claim repository sync", "error", err)
+				break
+			}
+			if !ok {
+				break
+			}
+			m.syncRepo(ctx, row)
+		}
+	}
+}
+
+func (m *Module) syncRepo(ctx context.Context, row repoRow) {
+	syncCtx, cancel := context.WithTimeout(ctx, repoSyncTimeout)
+	defer cancel()
+	commit, stats, err := m.runSync(syncCtx, row)
+	if ctx.Err() != nil {
+		return
+	}
+	var syncErr *repoError
+	isRepoError := errors.As(err, &syncErr)
+	if err != nil && !isRepoError {
+		m.log.Error("sync repository", "id", row.ID, "error", err)
+	}
+	if errors.Is(syncCtx.Err(), context.DeadlineExceeded) && !isRepoError {
+		err = &repoError{code: "knowledge.repo_timeout"}
+	}
+	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer finishCancel()
+	if err := m.store.finishSync(finishCtx, row.ID, commit, stats, err); err != nil {
+		m.log.Error("finish repository sync", "id", row.ID, "error", err)
+	}
+}
+
+func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats RepoStats, err error) {
+	var token string
+	if len(row.tokenSealed) > 0 {
+		plaintext, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
+		if err != nil {
+			return "", stats, err
+		}
+		token = string(plaintext)
+	}
+	target := repoTarget{url: row.URL, branch: row.Branch, token: token}
+	tip, err := probeRepo(ctx, target)
+	if err != nil {
+		return "", stats, err
+	}
+	if tip == row.LastCommit && tip != "" {
+		return tip, row.Stats, nil
+	}
+	dir, err := os.MkdirTemp("", "picus-repo-*")
+	if err != nil {
+		return "", stats, err
+	}
+	defer os.RemoveAll(dir)
+	snap, err := fetchRepo(ctx, target, dir)
+	if err != nil {
+		return "", stats, err
+	}
+	existing, err := m.store.repoFiles(ctx, row.ID)
+	if err != nil {
+		return "", stats, err
+	}
+	rules := newRepoRules(row.Repo)
+	kept := map[string]bool{}
+	limitHit := errors.New("repository index limit reached")
+	err = snap.walk(func(filePath, blob string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !utf8.ValidString(filePath) || hasControl(filePath) || !rules.match(filePath) {
+			return nil
+		}
+		if stats.Files >= repoFilesMax {
+			stats.LimitsHit = append(stats.LimitsHit, "files")
+			return limitHit
+		}
+		if old := existing[filePath]; old.blob == blob {
+			if stats.Chunks+old.chunks > repoChunksMax {
+				stats.LimitsHit = append(stats.LimitsHit, "chunks")
+				return limitHit
+			}
+			kept[filePath] = true
+			stats.Files++
+			stats.Chunks += old.chunks
+			return nil
+		}
+		data, _, err := snap.read(blob, repoFileMax)
+		if err != nil {
+			return err
+		}
+		if data == nil {
+			stats.SkippedLarge++
+			return nil
+		}
+		text, ok := repoText(data)
+		if !ok {
+			stats.SkippedBinary++
+			return nil
+		}
+		chunks, longLine := lineChunks(text)
+		if longLine {
+			stats.SkippedLongLines++
+			return nil
+		}
+		if len(chunks) == 0 {
+			return nil
+		}
+		if stats.Chunks+len(chunks) > repoChunksMax {
+			stats.LimitsHit = append(stats.LimitsHit, "chunks")
+			return limitHit
+		}
+		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, chunks); err != nil {
+			return err
+		}
+		kept[filePath] = true
+		stats.Files++
+		stats.Chunks += len(chunks)
+		return nil
+	})
+	if err != nil && !errors.Is(err, limitHit) {
+		return "", stats, err
+	}
+	var removed []int64
+	for filePath, file := range existing {
+		if !kept[filePath] {
+			removed = append(removed, file.id)
+		}
+	}
+	if err := m.store.deleteRepoFiles(ctx, row.ID, removed); err != nil {
+		return "", stats, err
+	}
+	return snap.commit, stats, nil
+}

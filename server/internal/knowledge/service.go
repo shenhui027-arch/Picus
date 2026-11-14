@@ -17,6 +17,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/secrets"
 )
 
 const (
@@ -43,6 +44,10 @@ type Module struct {
 	log         *slog.Logger
 	embedder    Embedder
 	now         func() time.Time
+	box         *secrets.Box
+	repoWake    chan struct{}
+	repoCancel  context.CancelFunc
+	repoDone    chan struct{}
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -55,7 +60,7 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	}
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
-		loc: loc, log: log, now: time.Now,
+		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1),
 	}
 }
 
@@ -161,7 +166,7 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 func (m *Module) present(d Document) Document {
 	d.UpdatedAt = d.UpdatedAt.In(m.loc).Truncate(time.Second)
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
-	d.NeedsReview = d.UpdatedAt.Before(m.now().Add(-reviewAfter))
+	d.NeedsReview = d.RepoID == nil && d.UpdatedAt.Before(m.now().Add(-reviewAfter))
 	return d
 }
 
@@ -178,10 +183,12 @@ type SearchHit struct {
 }
 
 type ChunkRef struct {
-	ID      int64  `json:"id"`
-	Ordinal int    `json:"ordinal"`
-	Heading string `json:"heading"`
-	Section int    `json:"section"`
+	ID        int64  `json:"id"`
+	Ordinal   int    `json:"ordinal"`
+	Heading   string `json:"heading"`
+	Section   int    `json:"section"`
+	StartLine *int   `json:"start_line"`
+	EndLine   *int   `json:"end_line"`
 }
 
 type SearchResult struct {
@@ -198,7 +205,7 @@ type SearchResult struct {
 // documents holding at least one keyword when none holds them all; those come most keywords
 // first. docType filters the items; facets count every type regardless. Ranking and counting look
 // at every matching document; the chunk to show is picked for the page's documents only.
-func (m *Module) search(ctx context.Context, q searchQuery, docType string, limit, offset int) (SearchResult, error) {
+func (m *Module) search(ctx context.Context, q searchQuery, docType string, repoID int64, limit, offset int) (SearchResult, error) {
 	result := SearchResult{Items: []SearchHit{}, Facets: typeCounts(), Match: "all", Terms: q.terms, IgnoredKeywords: q.ignored}
 	var hits []docHit
 	var err error
@@ -225,9 +232,10 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 	var filtered []docHit
 	for _, h := range hits {
 		result.Facets[h.docType]++
-		if docType == "" || h.docType == docType {
-			filtered = append(filtered, h)
+		if docType != "" && h.docType != docType || repoID != 0 && (h.repoID == nil || *h.repoID != repoID) {
+			continue
 		}
+		filtered = append(filtered, h)
 	}
 	result.Total = len(filtered)
 	sort.Slice(filtered, func(i, j int) bool {
@@ -268,7 +276,7 @@ func (m *Module) search(ctx context.Context, q searchQuery, docType string, limi
 		text, highlights := snippet(c.content, q.terms)
 		result.Items = append(result.Items, SearchHit{
 			Document:          m.present(c.document),
-			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section},
+			Chunk:             ChunkRef{ID: c.id, Ordinal: c.ordinal, Heading: c.heading, Section: c.section, StartLine: c.startLine, EndLine: c.endLine},
 			Snippet:           text,
 			Highlights:        highlights,
 			TitleHighlights:   highlight(c.document.Title, q.terms),
