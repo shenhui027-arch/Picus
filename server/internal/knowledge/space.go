@@ -491,7 +491,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		if err != nil {
 			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
 		}
-		message := fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址并清除上次检查通过后写入的 %d 条向量，将按主地址重算，请检查批量地址上的模型", minimum, tag.RowsAffected())
+		message := fmt.Sprintf("批量地址返回的向量与主地址不一致（最低余弦 %.6f），已停用批量地址并清除上次检查通过后写入的 %d 条向量，将按主地址重算，请检查批量地址上的模型和量化（Q4 及以下与 F16 不算同一个）", minimum, tag.RowsAffected())
 		if _, err := tx.Exec(recordCtx, `UPDATE knowledge_embedding_spaces
 			SET last_error = $2, last_error_at = now() WHERE id = $1`, sp.ID, message); err != nil {
 			return err

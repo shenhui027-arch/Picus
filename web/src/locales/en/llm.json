@@ -158,7 +158,7 @@
     "embedding_dimensions_ignored": "Dimensions {{requested}} were asked for but the model returned {{got}}; it does not take a dimension setting",
     "model_not_chat": "The chosen model is not a chat model",
     "capability_invalid": "Purpose must be chat, vector or rerank",
-    "embedding_batch_mismatch": "The batch address returns different vectors than the main one (lowest similarity {{min_cosine}}); make sure both serve the same model",
+    "embedding_batch_mismatch": "The batch address returns vectors that differ from the primary address (lowest similarity {{min_cosine}}). Make sure both run the same model at the same quantization (Q8 and F16 count as the same, Q4 and below do not).",
     "embedding_batch_model": "The model at the batch address must have the same name as the main one",
     "model_not_rerank": "The chosen model is not a rerank model",
     "rerank_probe_failed": "The rerank model check failed ({{reason}})",

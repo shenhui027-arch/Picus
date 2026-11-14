@@ -158,7 +158,7 @@
     "embedding_dimensions_ignored": "填的维度是 {{requested}}，模型返回的是 {{got}}，这个模型不支持指定维度",
     "model_not_chat": "所选模型不是对话模型",
     "capability_invalid": "用途只能是对话、向量或重排",
-    "embedding_batch_mismatch": "批量计算地址算出的向量与主地址不一致（最低相似度 {{min_cosine}}），请确认两边是同一个模型",
+    "embedding_batch_mismatch": "批量计算地址算出的向量与主地址不一致（最低相似度 {{min_cosine}}），请确认两边是同一个模型、同样的量化（Q8 与 F16 视为相同，Q4 及以下不同）",
     "embedding_batch_model": "批量计算地址下的模型名必须和主模型相同",
     "model_not_rerank": "所选模型不是重排模型",
     "rerank_probe_failed": "重排模型探测失败（{{reason}}）",

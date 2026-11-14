@@ -43,8 +43,13 @@ const (
 	MinEmbeddingInputTokens = 1800
 	// MaxEmbeddingDimensions is the largest vector the HNSW index takes (halfvec).
 	MaxEmbeddingDimensions = 4000
-	// SameModelMinCosine allows hardware and quantization drift: the same model measured at least
-	// 0.9999 across them, while different models were far below 0.9.
+	// SameModelMinCosine is how close a service's vectors must stay to be filed in the same space.
+	// Measured on the development corpus with bge-m3 (docs/设计/向量检索与RAG升级方案/实测/量化):
+	// CPU against GPU, and Ollama against llama.cpp, at least 0.99992; F16 against Q8_0 at least
+	// 0.9975; F16 against Q4_K_M 0.944-0.979; another 1024-dimension model (mxbai-embed-large)
+	// -0.11-0.06. Q4 and below therefore count as another model: the space is flagged, and the
+	// admin accepts it (mixing F16 and Q4 kept the development results) or rebuilds. A looser bound
+	// would also let through what lies between, untested (fine-tunes of the same base model).
 	SameModelMinCosine = 0.99
 
 	// maxEmbedResponseBytes bounds one /embeddings answer.

@@ -372,8 +372,8 @@
       }
     },
     "tooOld": "pgvector is too old (current {{version}}, {{required}} or later needed)",
-    "mismatch": "Pending: the embedding service returns different vectors than when the index was built (lowest cosine {{cosine}}). Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
-    "mismatchPlain": "Pending: the embedding service returns different vectors than when the index was built. Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
+    "mismatch": "Pending: the embedding service returns vectors that differ from those the index was built with (lowest cosine {{cosine}}). Until you accept or rebuild, new content is not added to the vector index and results are marked as possibly unreliable. The same model at Q4 or a lower quantization does this too: mixing them changed search results little when measured, so accept if only the quantization changed; rebuild if the model changed.",
+    "mismatchPlain": "Pending: the embedding service returns vectors that differ from those the index was built with. Until you accept or rebuild, new content is not added to the vector index and results are marked as possibly unreliable. The same model at Q4 or a lower quantization does this too: mixing them changed search results little when measured, so accept if only the quantization changed; rebuild if the model changed.",
     "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension",
     "slowTip": "The embedding service is too slow for these passages. They are retried automatically and not given up on.",
     "check": {

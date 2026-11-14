@@ -228,7 +228,7 @@ func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 			minCosine = math.Min(minCosine, embeddingCosine(vectors[i], batchVectors[i]))
 		}
 		if minCosine < SameModelMinCosine {
-			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_batch_mismatch", "批量服务与查询服务返回的向量不一致，请确认模型及参数相同", map[string]any{"min_cosine": minCosine})
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_batch_mismatch", "批量服务与查询服务返回的向量不一致，请确认模型、参数和量化相同（Q8 与 F16 视为相同，Q4 及以下不同）", map[string]any{"min_cosine": minCosine})
 			return
 		}
 	}
