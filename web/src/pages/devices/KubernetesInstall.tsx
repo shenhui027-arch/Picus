@@ -4,6 +4,7 @@ import { download } from '../../lib/api';
 import { useMe, useSystemInfo } from '../../lib/session';
 import { Button, InfoTip, Input, Spinner, toast, WarningBanner } from '../../ui';
 import { useCreateEnrollmentToken, useRevokeEnrollmentToken } from './api';
+import { Consequence } from './blocks';
 import { formatAt } from './format';
 
 const command = [
@@ -74,6 +75,7 @@ export function KubernetesInstall() {
           <Input value={socket} onChange={event => setSocket(event.target.value)} placeholder="/run/containerd/containerd.sock" spellCheck={false} className="font-mono" />
         </label>
       </div>
+      {socket.trim() && <Consequence>{t('socketConsequence')}</Consequence>}
       <pre tabIndex={0} aria-label={t('commandLabel')} className="whitespace-pre-wrap break-all rounded-lg border border-line bg-code-bg px-3 py-2.5 font-mono text-xs leading-5 text-code-fg">{command}</pre>
       {issued && (
         <div className="ui-reveal flex flex-col gap-1.5">

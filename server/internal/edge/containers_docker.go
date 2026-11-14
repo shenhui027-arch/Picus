@@ -26,47 +26,11 @@ import (
 // dockerContainers lists the containers of the Docker-compatible engine behind socket. The pause
 // containers Kubernetes keeps per pod (label io.kubernetes.docker.type=podsandbox) are left out.
 func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container, error) {
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
-		},
-	}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{
-		Transport: transport,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
-	get := func(path string, result any) error {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
-		if err != nil {
-			return err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%d %s", resp.StatusCode, path)
-		}
-		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result)
-	}
-	var version struct {
-		Components []struct {
-			Name string `json:"Name"`
-		} `json:"Components"`
-	}
-	if err := get("/version", &version); err != nil {
+	client := newDockerClient(socket)
+	defer client.CloseIdleConnections()
+	runtimeName, err := dockerEngineName(ctx, client)
+	if err != nil {
 		return nil, err
-	}
-	runtimeName := "docker"
-	for _, component := range version.Components {
-		if component.Name == "Podman Engine" {
-			runtimeName = "podman"
-			break
-		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker/containers/json?all=1", nil)
 	if err != nil {
@@ -155,7 +119,7 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 				StartedAt string `json:"StartedAt"`
 			} `json:"State"`
 		}
-		if err := get("/containers/"+url.PathEscape(list[i].ID)+"/json", &detail); err != nil {
+		if err := dockerGet(ctx, client, "/containers/"+url.PathEscape(list[i].ID)+"/json", &detail); err != nil {
 			continue
 		}
 		if startedAt, err := time.Parse(time.RFC3339Nano, detail.State.StartedAt); err == nil && !startedAt.IsZero() {
@@ -163,4 +127,56 @@ func dockerContainers(ctx context.Context, socket string) ([]edgeproto.Container
 		}
 	}
 	return list, nil
+}
+
+func dockerRuntimeName(ctx context.Context, socket string) (string, error) {
+	client := newDockerClient(socket)
+	defer client.CloseIdleConnections()
+	return dockerEngineName(ctx, client)
+}
+
+func dockerEngineName(ctx context.Context, client *http.Client) (string, error) {
+	var version struct {
+		Components []struct {
+			Name string `json:"Name"`
+		} `json:"Components"`
+	}
+	if err := dockerGet(ctx, client, "/version", &version); err != nil {
+		return "", err
+	}
+	for _, component := range version.Components {
+		if component.Name == "Podman Engine" {
+			return "podman", nil
+		}
+	}
+	return "docker", nil
+}
+
+func newDockerClient(socket string) *http.Client {
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+			},
+		},
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+}
+
+func dockerGet(ctx context.Context, client *http.Client, path string, result any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://docker"+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%d %s", resp.StatusCode, path)
+	}
+	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(result)
 }

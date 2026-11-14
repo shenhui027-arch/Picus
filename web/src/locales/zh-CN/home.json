@@ -117,7 +117,8 @@
       "action": "执行的操作",
       "workflow": "工作流运行",
       "config": "配置变更",
-      "terminal": "终端时间窗"
+      "terminal": "终端时间窗",
+      "edge": "Edge 记录"
     },
     "sourcesFailed": "读取失败：{{sources}}",
     "workflow": {
@@ -188,6 +189,16 @@
       "window": "开了远程终端",
       "active": "进行中",
       "ended": "已结束"
+    },
+    "edge": {
+      "online": "Edge 上线",
+      "offline": "Edge 离线",
+      "scope": "授权范围变化",
+      "grants": {
+        "actions": "动作",
+        "terminal": "远程终端",
+        "containers": "容器采集"
+      }
     }
   },
   "components": {

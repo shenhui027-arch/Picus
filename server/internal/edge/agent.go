@@ -291,6 +291,7 @@ func (a *Agent) sendLoop(ctx context.Context, t *tunnel, readErr <-chan error) e
 			facts.KubeAPI = a.Kube.APIURL
 		}
 		facts.Terminal = a.Terminal.scope()
+		facts.Containers = a.Containers.scope(ctx)
 		return t.write(ctx, edgeproto.TypeFacts, "", facts)
 	}
 	sendHeartbeat := func() error {
