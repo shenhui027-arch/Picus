@@ -38,16 +38,16 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
   } else if (state === 'answered') {
     icon = <CircleCheck size={14} aria-hidden className={`text-ok ${wasOpen.current ? 'chat-pop' : ''}`} />;
     line = (
-      <p className="m-0 flex min-w-0 flex-1 items-baseline gap-2 text-[13px] leading-5">
-        <span className="shrink-0 text-fg">{t('question.chosen', { label: chosen })}</span>
-        <span className="min-w-0 truncate text-dim">{question.text}</span>
+      <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+        <span className="min-w-0 break-words text-fg">{t('question.chosen', { label: chosen })}</span>
+        <span className="min-w-0 max-w-full truncate text-dim">{question.text}</span>
       </p>
     );
   } else {
     icon = <CircleSlash size={14} aria-hidden className="text-dim" />;
     line = (
-      <p className="m-0 flex min-w-0 flex-1 items-baseline gap-2 text-[13px] leading-5">
-        <span className="min-w-0 truncate text-muted">{question.text}</span>
+      <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+        <span className="min-w-0 max-w-full truncate text-muted">{question.text}</span>
         <span className="shrink-0 text-dim">{t(state === 'expired' ? 'question.expired' : 'question.skipped')}</span>
       </p>
     );
