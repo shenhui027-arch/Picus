@@ -1,0 +1,85 @@
+package rca
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+var t0 = time.Date(2026, 11, 13, 9, 0, 0, 0, time.UTC)
+
+// series builds a 15 s grid of n points from f, with a little deterministic jitter so the
+// baseline has a spread.
+func series(n int, f func(i int) float64) Series {
+	s := Series{Start: t0, Step: 15 * time.Second, Values: make([]float64, n)}
+	for i := range s.Values {
+		s.Values[i] = f(i) * (1 + 0.03*math.Sin(float64(i)*1.7))
+	}
+	return s
+}
+
+// The end-to-end judgement lives in agenttools.TestRCAEval; these pin the contracts that a
+// tuning pass must not quietly break.
+func TestOnsetContracts(t *testing.T) {
+	opt := DefaultOnsetOptions()
+	const n, at = 320, 260 // 80 minutes; the step begins at minute 65
+	step := series(n, func(i int) float64 {
+		if i >= at {
+			return 0.9
+		}
+		return 0.2
+	})
+
+	if got := DetectOnset(MetricLatency, Series{Start: t0, Step: 15 * time.Second, Values: []float64{math.NaN(), math.NaN()}}, opt); got.Status != StatusMissing {
+		t.Errorf("all points missing: %s, want missing (missing data is never normal)", got.Status)
+	}
+
+	got := DetectOnset(MetricLatency, step, opt)
+	truth := step.At(at)
+	if got.Status != StatusAnomalous || got.Direction != "up" {
+		t.Fatalf("a fourfold latency step: %+v", got)
+	}
+	if got.Start.After(truth) || got.End.Before(truth.Add(-step.Step)) {
+		t.Errorf("onset interval %s..%s does not hold the step at %s", got.Start, got.End, truth)
+	}
+
+	// A failure counter does not exist before its first failure: with requests flowing, no
+	// failed sample means zero failures, and the rate is judged, not reported missing.
+	total := series(n, func(int) float64 { return 300 })
+	failed := Series{Start: t0, Step: total.Step, Values: make([]float64, n)}
+	for i := range failed.Values {
+		failed.Values[i] = math.NaN()
+		if i >= at {
+			failed.Values[i] = 60
+		}
+	}
+	if got := DetectErrorRateOnset(failed, total, opt); got.Status != StatusAnomalous {
+		t.Errorf("failures appearing where there were none: %s (%s), want anomalous", got.Status, got.Why)
+	}
+}
+
+func TestTerminalErrorOfATimedOutCallBelongsToTheCallee(t *testing.T) {
+	span := func(id, parent, service, kind string, failed bool, peer string) Span {
+		return Span{ID: id, Parent: parent, Service: service, Name: service + "-op", Kind: kind, Start: t0,
+			Duration: time.Second, Error: failed, Message: "timeout", Peer: peer}
+	}
+	// gateway → order-api; order-api's client call to stock-svc times out while stock-svc's own
+	// server span finishes cleanly. The failure is the call to stock-svc, not order-api itself.
+	trace := Trace{ID: "t1", Spans: []Span{
+		span("a", "", "gateway", "server", true, ""),
+		span("b", "a", "gateway", "client", true, "order-api"),
+		span("c", "b", "order-api", "server", true, ""),
+		span("d", "c", "order-api", "client", true, "stock-svc"),
+		span("e", "d", "stock-svc", "server", false, ""),
+	}}
+	errs := TerminalErrors(trace)
+	var counted []TerminalError
+	for _, e := range errs {
+		if !e.Side {
+			counted = append(counted, e)
+		}
+	}
+	if len(counted) != 1 || counted[0].Object() != "stock-svc" {
+		t.Fatalf("terminal errors %+v, want one, on stock-svc", errs)
+	}
+}

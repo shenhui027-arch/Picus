@@ -414,6 +414,41 @@ type logRouteTemplate struct {
 	Samples           []logRouteSample `json:"samples"`
 }
 
+type logRouteOverview struct {
+	Lines struct {
+		Fault    logClassCounts `json:"fault"`
+		Baseline logClassCounts `json:"baseline"`
+	} `json:"lines"`
+	Templates []logRouteTemplate `json:"templates"`
+	Rest      struct {
+		Templates int   `json:"templates"`
+		Lines     int64 `json:"lines"`
+	} `json:"rest"`
+	Unmerged []struct {
+		Service       string           `json:"service"`
+		Level         string           `json:"level"`
+		Count         int64            `json:"count"`
+		BaselineCount int64            `json:"baseline_count"`
+		Query         string           `json:"query"`
+		Sample        logRouteSample   `json:"sample"`
+		Singles       []logRouteSample `json:"singles"`
+	} `json:"unmerged"`
+	Scan struct {
+		Queries                int         `json:"queries"`
+		LinesRead              int         `json:"lines_read"`
+		SevereComplete         bool        `json:"severe_complete"`
+		OtherSampled           bool        `json:"other_sampled"`
+		BaselineSevereComplete bool        `json:"baseline_severe_complete"`
+		BaselineOtherSampled   bool        `json:"baseline_other_sampled"`
+		Peeled                 []logPeeled `json:"peeled"`
+		LimitsHit              []string    `json:"limits_hit"`
+		Failed                 []struct {
+			Query string `json:"query"`
+			Error string `json:"error"`
+		} `json:"failed"`
+	} `json:"scan"`
+}
+
 type logClassCounts struct {
 	Severe int64 `json:"severe"`
 	Other  int64 `json:"other"`
@@ -515,6 +550,26 @@ func logWarnPlus(level string) bool {
 	return false
 }
 
+// Both overviews and RCA register the complete template set before reducing the model output.
+func (t *toolset) readLogOverview(ctx context.Context, user auth.User, fault window, scope logScope, baseline []logpattern.Span) (logRouteOverview, error) {
+	pairs := make([]string, 0, len(baseline))
+	for _, s := range baseline {
+		pairs = append(pairs, fmt.Sprintf("%d-%d", s.Start.Unix(), s.End.Unix()))
+	}
+	q := url.Values{"query": {scope.Selector}, "baseline": {strings.Join(pairs, ",")}}
+	fault.values(q)
+	var resp logRouteOverview
+	if err := t.get(ctx, user, "/api/v1/telemetry/logs/overview", q, &resp); err != nil {
+		return resp, err
+	}
+	runID, _ := agent.RunID(ctx)
+	stamp := t.now()
+	for _, item := range resp.Templates {
+		t.templates.put(templateKey{runID: runID, id: item.ID}, templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
+	}
+	return resp, nil
+}
+
 func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
 		scopeArgs
@@ -544,47 +599,8 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		return agent.ToolResult{}, err
 	}
 	blind = append(blind, baselineBlind...)
-	pairs := make([]string, 0, len(baseline))
-	for _, s := range baseline {
-		pairs = append(pairs, fmt.Sprintf("%d-%d", s.Start.Unix(), s.End.Unix()))
-	}
-	q := url.Values{"query": {scope.Selector}, "baseline": {strings.Join(pairs, ",")}}
-	fault.values(q)
-	var resp struct {
-		Lines struct {
-			Fault    logClassCounts `json:"fault"`
-			Baseline logClassCounts `json:"baseline"`
-		} `json:"lines"`
-		Templates []logRouteTemplate `json:"templates"`
-		Rest      struct {
-			Templates int   `json:"templates"`
-			Lines     int64 `json:"lines"`
-		} `json:"rest"`
-		Unmerged []struct {
-			Service       string           `json:"service"`
-			Level         string           `json:"level"`
-			Count         int64            `json:"count"`
-			BaselineCount int64            `json:"baseline_count"`
-			Query         string           `json:"query"`
-			Sample        logRouteSample   `json:"sample"`
-			Singles       []logRouteSample `json:"singles"`
-		} `json:"unmerged"`
-		Scan struct {
-			Queries                int         `json:"queries"`
-			LinesRead              int         `json:"lines_read"`
-			SevereComplete         bool        `json:"severe_complete"`
-			OtherSampled           bool        `json:"other_sampled"`
-			BaselineSevereComplete bool        `json:"baseline_severe_complete"`
-			BaselineOtherSampled   bool        `json:"baseline_other_sampled"`
-			Peeled                 []logPeeled `json:"peeled"`
-			LimitsHit              []string    `json:"limits_hit"`
-			Failed                 []struct {
-				Query string `json:"query"`
-				Error string `json:"error"`
-			} `json:"failed"`
-		} `json:"scan"`
-	}
-	if err := t.get(ctx, user, "/api/v1/telemetry/logs/overview", q, &resp); err != nil {
+	resp, err := t.readLogOverview(ctx, user, fault, scope, baseline)
+	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	out := logOverviewOutput{
@@ -613,16 +629,10 @@ func (t *toolset) runLogOverview(ctx context.Context, user auth.User, raw json.R
 		}
 	}
 	changes := make(map[string]int)
-	stamp := t.now()
-	runID, inRun := agent.RunID(ctx)
-	if !inRun {
-		runID = 0
-	}
 	for i, item := range resp.Templates {
 		if item.Change != "steady" {
 			changes[item.Change]++
 		}
-		t.templates.put(templateKey{runID: runID, id: item.ID}, templateEntry{query: item.Query, text: item.Template, fault: fault, baseline: baseline, inserted: stamp})
 		if !selected[i] {
 			out.Others.Templates++
 			out.Others.Lines += item.Count

@@ -165,5 +165,73 @@
     },
     "lines_one": "{{mark}}{{count}} line / baseline {{baseline}}",
     "lines_other": "{{mark}}{{count}} lines / baseline {{baseline}}"
+  },
+  "rca": {
+    "title": "Root-cause candidates",
+    "unknown": "Unknown",
+    "missing": "Missing",
+    "selected": "Chosen",
+    "ruledOut": "Ruled out in report",
+    "noAnomaly": "No significant anomaly found",
+    "noCandidates": "No candidates to list",
+    "firstFailure": "First failure",
+    "onset": "Onset",
+    "supports": "For",
+    "against": "Against",
+    "refutation": "Refutation attempt",
+    "affected": "Affected",
+    "excluded": "Set aside by ranking",
+    "blindSpots": "Blind spots",
+    "copyQuery": "Copy query",
+    "openTrace": "Open trace {{id}}",
+    "slow": "Slow",
+    "normalCount_one": "{{count}} normal",
+    "normalCount_other": "{{count}} normal",
+    "share": "{{share}} of failing traces (normally {{normal}}) · {{count}}",
+    "median": "median {{slow}} ms (normally {{normal}})",
+    "kind": {
+      "service": "Service",
+      "datastore": "Datastore",
+      "host": "Host",
+      "edge": "Edge"
+    },
+    "change": {
+      "instances": "Instances changed",
+      "saturation": "Saturated",
+      "traffic": "Traffic changed",
+      "unavailable": "Unavailable",
+      "unknown": "Change unknown"
+    },
+    "signal": {
+      "strength": "Strength",
+      "trace": "Traces",
+      "order": "Order",
+      "change": "Changes",
+      "log": "Logs",
+      "topology": "Topology",
+      "time": "Time"
+    },
+    "rule": {
+      "symptom": "Symptom only",
+      "unrelated": "Unrelated",
+      "too_late": "Too late",
+      "baseline": "Normal baseline"
+    },
+    "metric": {
+      "anomalous": "Anomalous",
+      "normal": "Normal",
+      "missing": "Missing",
+      "insufficient": "Insufficient data"
+    },
+    "direction": {
+      "up": "Up",
+      "down": "Down"
+    },
+    "shape": {
+      "spike": "Spike",
+      "step": "Step",
+      "ramp": "Ramp",
+      "recovered": "Recovered"
+    }
   }
 }

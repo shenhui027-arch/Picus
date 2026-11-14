@@ -1,0 +1,1577 @@
+package agenttools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"picus/internal/agent"
+	"picus/internal/auth"
+	"picus/internal/rca"
+	"picus/internal/telemetry"
+)
+
+const (
+	// Keep each brief below its model-facing contract, including caveats about omitted evidence.
+	rcaAnomaliesLimit  = 4096
+	rcaTracesLimit     = 6144
+	rcaCandidatesLimit = 8192
+	// Match the log overview's default and widest fault window so all three sources can be compared.
+	rcaDefaultMinutes = 30
+	rcaMaxMinutes     = 360
+	// Without an explicit alert time, use two minutes after the fault window starts.
+	rcaAlertLead = 2 * time.Minute
+	// Long diagnostic prose yields to evidence identities when a brief reaches its byte limit.
+	rcaBriefRunes = 120
+	// Compact wording leaves room for three candidates and their protected evidence in 8 KiB.
+	rcaCompactRunes = 64
+	// Two source links per location keep drill-down possible within the brief's byte budget.
+	rcaTraceExamples = 2
+	// Keep the reviewable top three and enough evidence to support and challenge each one.
+	rcaProtectedCandidates = 3
+	rcaProtectedSupports   = 2
+	rcaProtectedAgainst    = 1
+	rcaNote                = "分数只用于排序，不是概率；这是起点不是结论，需要结合证据由人确认。"
+)
+
+const rcaSchema = `{"type":"object","additionalProperties":false,"properties":{
+    "service":{"type":"string","description":"告警服务，可省；给出时沿服务图检查上下游依赖。"},
+    "alert_at":{"type":"string","description":"告警触发时刻，RFC3339；调查开场由系统填入，自己调用时可以照抄开场预取结果里的值，不知道就省略。"},
+    "start":{"type":"string","description":"故障窗开始，RFC3339，通常是告警前 2 分钟；与 lookback_minutes 二选一。"},
+    "end":{"type":"string","description":"故障窗结束，RFC3339，默认现在；恢复后可给恢复时刻。"},
+    "lookback_minutes":{"type":"integer","minimum":1,"maximum":360,"default":30}
+}}`
+
+type rcaArgs struct {
+	Service string `json:"service"`
+	AlertAt string `json:"alert_at"`
+	timeArgs
+	alertAt time.Time
+}
+
+func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, error) {
+	var a rcaArgs
+	if err := decodeArgs(raw, &a); err != nil {
+		return a, window{}, nil, err
+	}
+	w, err := t.logWindow(a.timeArgs, rcaDefaultMinutes, rcaMaxMinutes)
+	if err != nil {
+		return a, w, nil, err
+	}
+	if w.end.Sub(w.start) > time.Duration(rcaMaxMinutes)*time.Minute {
+		return a, w, nil, userError("故障时间窗不能超过 6 小时，请缩短或分段查看")
+	}
+	a.alertAt = w.start.Add(rcaAlertLead)
+	if a.AlertAt != "" {
+		a.alertAt, err = parseTime("alert_at", a.AlertAt)
+		if err != nil {
+			return a, w, nil, err
+		}
+	}
+	if a.alertAt.Before(w.start) {
+		a.alertAt = w.start
+	}
+	if a.alertAt.After(w.end) {
+		a.alertAt = w.end
+	}
+	q := url.Values{}
+	if a.Service != "" {
+		q.Set("service", a.Service)
+	}
+	if a.AlertAt != "" {
+		q.Set("alert_at", strconv.FormatInt(a.alertAt.Unix(), 10))
+	}
+	w.values(q)
+	return a, w, q, nil
+}
+
+func (t *toolset) serviceAnomalies() agent.Tool {
+	return tool("service_anomalies", "比较告警服务及其上下游依赖在故障前后的指标：请求量、错误率、P99、边与资源的异常起点区间、形状和状态变化。缺数据列为 missing；预算不足先缩短基线，保留故障窗。先用它找何处先变化，再用调用链或日志补查。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runServiceAnomalies)
+}
+
+func (t *toolset) traceErrorSummary() agent.Tool {
+	return tool("trace_error_summary", "汇总故障窗内分片抽样的出错和慢调用链，与避开异常回溯区间的等长基线比较：终止错误的位置及占比，以及自耗时集中的位置。baseline 给出实际对照窗，缺少基线时对照未知。旁支单列，不计作根因支持；每处保留至多两个调用链编号，可用 get_trace 补查。sampling、incomplete、missing 说明覆盖范围，未采到不等于正常。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runTraceErrorSummary)
+}
+
+func (t *toolset) getRCACandidates() agent.Tool {
+	return tool("get_rca_candidates", "从告警服务出发，合并指标异常起点、调用链终止错误与自耗时、受影响范围的日志模板，按确定性规则列出根因候选、各信号名次、支持与反证、被排除对象和盲区。任何一路不可用都列为未知，不当作正常。候选的 template_ids 可直接交给本次运行的 log_samples，trace_ids 可交给 get_trace。先尝试推翻首位候选，再决定结论。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runRCACandidates)
+}
+
+type rcaMetricOutput struct {
+	Metric      string   `json:"metric"`
+	Status      string   `json:"status"`
+	Source      string   `json:"source,omitempty"`
+	Direction   string   `json:"direction,omitempty"`
+	OnsetStart  any      `json:"onset_start,omitempty"`
+	OnsetEnd    any      `json:"onset_end,omitempty"`
+	DetectedAt  any      `json:"detected_at,omitempty"`
+	RecoveredAt any      `json:"recovered_at,omitempty"`
+	Shape       string   `json:"shape,omitempty"`
+	Baseline    any      `json:"baseline,omitempty"`
+	Peak        any      `json:"peak,omitempty"`
+	Score       any      `json:"score,omitempty"`
+	Quality     []string `json:"quality,omitempty"`
+	recurring   bool
+}
+
+type rcaServiceOutput struct {
+	Service string            `json:"service"`
+	Kind    string            `json:"kind"`
+	Status  string            `json:"status"`
+	Metrics []rcaMetricOutput `json:"metrics,omitempty"`
+}
+
+type rcaResourceOutput struct {
+	Object  string            `json:"object"`
+	Kind    string            `json:"kind"`
+	Status  string            `json:"status"`
+	Metrics []rcaMetricOutput `json:"metrics,omitempty"`
+}
+
+type rcaEdgeOutput struct {
+	Object  string            `json:"object"`
+	Metrics []rcaMetricOutput `json:"metrics"`
+}
+
+type rcaChangeOutput struct {
+	Kind   string     `json:"kind"`
+	What   string     `json:"what,omitempty"`
+	At     *windowOut `json:"at,omitempty"`
+	Detail string     `json:"detail,omitempty"`
+}
+
+type rcaObjectChange struct {
+	Object string `json:"object"`
+	rcaChangeOutput
+}
+
+type rcaBudgetOutput struct {
+	telemetry.RCABudget
+	Baseline windowOut `json:"baseline"`
+}
+
+type rcaAnomaliesOutput struct {
+	Window        windowOut           `json:"window"`
+	AlertAt       string              `json:"alert_at"`
+	Baseline      windowOut           `json:"baseline"`
+	StepSeconds   int                 `json:"step_seconds"`
+	Services      []rcaServiceOutput  `json:"services"`
+	Edges         []rcaEdgeOutput     `json:"edges"`
+	Resources     []rcaResourceOutput `json:"resources"`
+	Changes       []rcaObjectChange   `json:"changes"`
+	Normal        []string            `json:"normal,omitempty"`
+	NormalOmitted int                 `json:"normal_omitted,omitempty"`
+	Missing       []string            `json:"missing"`
+	Budget        *rcaBudgetOutput    `json:"budget,omitempty"`
+	Incomplete    []string            `json:"incomplete"`
+	Note          string              `json:"note"`
+	alert         string
+}
+
+func (t *toolset) rcaTime(at time.Time) any {
+	if at.IsZero() {
+		return nil
+	}
+	return t.formatTime(at)
+}
+
+func (t *toolset) rcaMetric(m telemetry.RCAMetric) rcaMetricOutput {
+	o := m.Onset.Value()
+	out := rcaMetricOutput{
+		Metric: m.Metric, Status: o.Status, Source: m.Source, Direction: o.Direction,
+		OnsetStart: t.rcaTime(o.Start), OnsetEnd: t.rcaTime(o.End), DetectedAt: t.rcaTime(o.DetectedAt),
+		RecoveredAt: t.rcaTime(o.RecoveredAt),
+		Shape:       o.Shape, Baseline: numberPtr(m.Onset.Baseline), Peak: numberPtr(m.Onset.Peak),
+		Score: numberPtr(m.Onset.Score), Quality: []string{}, recurring: o.Quality.Recurring,
+	}
+	if o.Status != rca.StatusAnomalous {
+		out.Score = nil
+	}
+	if o.Quality.ScaleFloored {
+		out.Quality = append(out.Quality, "尺度触底")
+	}
+	if o.Quality.Contaminated {
+		out.Quality = append(out.Quality, "基线含异常点")
+	}
+	if o.Quality.Recurring && o.Why == "" {
+		out.Quality = append(out.Quality, "基线里已有同样的模式")
+	}
+	if o.Quality.MissingRatio > 0 {
+		out.Quality = append(out.Quality, fmt.Sprintf("缺点比例 %v", number(o.Quality.MissingRatio)))
+	}
+	if o.Quality.LowVolume {
+		out.Quality = append(out.Quality, "请求量不足")
+	}
+	if o.Why != "" {
+		out.Quality = append(out.Quality, o.Why)
+	}
+	return out
+}
+
+func (t *toolset) rcaChange(c rca.Change) rcaChangeOutput {
+	out := rcaChangeOutput{Kind: c.Kind, What: c.What, Detail: c.Detail}
+	if out.Kind == "" {
+		out.Kind = rca.ChangeUnknown
+	}
+	if !c.At.Start.IsZero() && !c.At.End.IsZero() {
+		out.At = &windowOut{t.formatTime(c.At.Start), t.formatTime(c.At.End)}
+	}
+	return out
+}
+
+// Normal objects take one row; recurring baseline patterns keep their explanation so ordinary operation is not mistaken for a new incident.
+func (t *toolset) rcaMetrics(metrics []telemetry.RCAMetric) (string, []rcaMetricOutput) {
+	status := rca.StatusNormal
+	out := []rcaMetricOutput{}
+	for _, m := range metrics {
+		if m.Onset.Status == rca.StatusAnomalous {
+			status = rca.StatusAnomalous
+		} else if status != rca.StatusAnomalous && m.Onset.Status != rca.StatusNormal {
+			status = m.Onset.Status
+		}
+		if m.Onset.Status != rca.StatusNormal || m.Source == "callers" || m.Onset.Quality.Recurring {
+			out = append(out, t.rcaMetric(m))
+		}
+	}
+	if len(metrics) == 0 {
+		status = rca.StatusMissing
+	}
+	return status, out
+}
+
+func rcaHasRecurring(metrics []rcaMetricOutput) bool {
+	for _, metric := range metrics {
+		if metric.recurring {
+			return true
+		}
+	}
+	return false
+}
+
+// Merge trace-observed calls before choosing the scope: a missing graph edge must not hide metrics.
+func rcaMergeTraceScope(metrics *telemetry.RCAAnomaliesResponse, traces telemetry.RCATracesResponse, alert string) {
+	index := map[string]int{}
+	for i := range metrics.Services {
+		index[metrics.Services[i].Name] = i
+	}
+	traced := map[string]bool{}
+	for _, name := range traces.Services {
+		traced[name] = true
+	}
+	ensure := func(name, connection string) {
+		if name == "" {
+			return
+		}
+		i, ok := index[name]
+		if !ok {
+			i = len(metrics.Services)
+			index[name] = i
+			metrics.Services = append(metrics.Services, telemetry.RCAObject{Name: name, Kind: rca.KindService,
+				Metrics: []telemetry.RCAMetric{}, Missing: []string{"metrics", "traces"}})
+		}
+		obj := &metrics.Services[i]
+		if connection == "database" || connection == "messaging_system" {
+			obj.Kind = rca.KindDatastore
+			obj.Missing = nil
+			known := false
+			for _, metric := range obj.Metrics {
+				known = known || metric.Onset.Status == rca.StatusNormal || metric.Onset.Status == rca.StatusAnomalous
+			}
+			if !known {
+				obj.Missing = []string{"metrics"}
+			}
+		} else if traced[name] {
+			missing := obj.Missing[:0]
+			for _, what := range obj.Missing {
+				if what != "traces" {
+					missing = append(missing, what)
+				}
+			}
+			obj.Missing = missing
+		}
+	}
+	for _, name := range traces.Services {
+		ensure(name, "")
+	}
+	edges := map[string]bool{}
+	for _, edge := range metrics.Edges {
+		edges[rca.EdgeName(edge.Client, edge.Server)] = true
+	}
+	for _, call := range traces.Calls {
+		ensure(call.Client, "")
+		ensure(call.Server, call.ConnectionType)
+		name := rca.EdgeName(call.Client, call.Server)
+		if !edges[name] {
+			metrics.Edges = append(metrics.Edges, telemetry.RCAEdge{Client: call.Client, Server: call.Server, ConnectionType: call.ConnectionType})
+			edges[name] = true
+		}
+	}
+	resources := metrics.Resources[:0]
+	for _, obj := range metrics.Resources {
+		if i, ok := index[obj.Name]; ok && metrics.Services[i].Kind == rca.KindDatastore {
+			continue
+		}
+		resources = append(resources, obj)
+	}
+	metrics.Resources = resources
+	if alert == "" {
+		return
+	}
+	ensure(alert, "")
+	closure := func(reverse bool) map[string]bool {
+		seen := map[string]bool{alert: true}
+		queue := []string{alert}
+		for len(queue) > 0 {
+			name := queue[0]
+			queue = queue[1:]
+			for _, edge := range metrics.Edges {
+				from, to := edge.Client, edge.Server
+				if reverse {
+					from, to = to, from
+				}
+				if from == name && !seen[to] {
+					seen[to] = true
+					queue = append(queue, to)
+				}
+			}
+		}
+		return seen
+	}
+	down, up := closure(false), closure(true)
+	inScope, hosts := map[string]bool{}, map[string]bool{}
+	metrics.Downstream, metrics.Upstream = []string{}, []string{}
+	for name := range down {
+		inScope[name] = true
+		metrics.Downstream = append(metrics.Downstream, name)
+	}
+	for name := range up {
+		inScope[name] = true
+		metrics.Upstream = append(metrics.Upstream, name)
+	}
+	sort.Strings(metrics.Downstream)
+	sort.Strings(metrics.Upstream)
+	services := metrics.Services[:0]
+	for _, obj := range metrics.Services {
+		if inScope[obj.Name] {
+			services = append(services, obj)
+			for _, host := range metrics.Hosts[obj.Name] {
+				hosts[host] = true
+			}
+		}
+	}
+	metrics.Services = services
+	resources = metrics.Resources[:0]
+	for _, obj := range metrics.Resources {
+		if inScope[obj.Name] || hosts[obj.Name] {
+			resources = append(resources, obj)
+		}
+	}
+	metrics.Resources = resources
+	scopedEdges := metrics.Edges[:0]
+	for _, edge := range metrics.Edges {
+		if inScope[edge.Client] && inScope[edge.Server] {
+			scopedEdges = append(scopedEdges, edge)
+		}
+	}
+	metrics.Edges = scopedEdges
+	affected := metrics.Affected[:0]
+	for _, name := range metrics.Affected {
+		if inScope[name] || hosts[name] {
+			affected = append(affected, name)
+		}
+	}
+	metrics.Affected = affected
+}
+
+// Read metrics first so the trace control window can end before any anomalous onset in scope.
+func (t *toolset) rcaObservations(ctx context.Context, user auth.User, fault window, q url.Values) (telemetry.RCAAnomaliesResponse, telemetry.RCATracesResponse, error, error) {
+	var metrics telemetry.RCAAnomaliesResponse
+	var traces telemetry.RCATracesResponse
+	metricQuery := url.Values{}
+	fault.values(metricQuery)
+	if service := q.Get("service"); service != "" {
+		metricQuery.Set("service", service)
+	}
+	metricErr := t.get(ctx, user, "/api/v1/telemetry/rca/anomalies", metricQuery, &metrics)
+	traceQuery := url.Values{}
+	for key, values := range q {
+		traceQuery[key] = append([]string(nil), values...)
+	}
+	if metricErr == nil {
+		if earliest := rcaEarliestOnset(metrics, q.Get("service")); !earliest.IsZero() {
+			traceQuery.Set("baseline_end", earliest.Format(time.RFC3339Nano))
+		}
+	}
+	traceErr := t.get(ctx, user, "/api/v1/telemetry/rca/traces", traceQuery, &traces)
+	return metrics, traces, metricErr, traceErr
+}
+
+func rcaCallDistances(edges []telemetry.RCAEdge, alert string, reverse bool) map[string]int {
+	distance := map[string]int{}
+	if alert == "" {
+		return distance
+	}
+	distance[alert] = 0
+	queue := []string{alert}
+	for len(queue) > 0 {
+		name := queue[0]
+		queue = queue[1:]
+		for _, edge := range edges {
+			from, to := edge.Client, edge.Server
+			if reverse {
+				from, to = to, from
+			}
+			if _, seen := distance[to]; from == name && !seen {
+				distance[to] = distance[name] + 1
+				queue = append(queue, to)
+			}
+		}
+	}
+	return distance
+}
+
+func rcaEarliestOnset(metrics telemetry.RCAAnomaliesResponse, alert string) time.Time {
+	scope := map[string]bool{}
+	if alert != "" {
+		for _, reverse := range []bool{false, true} {
+			for name := range rcaCallDistances(metrics.Edges, alert, reverse) {
+				scope[name] = true
+			}
+		}
+		for service, hosts := range metrics.Hosts {
+			if scope[service] {
+				for _, host := range hosts {
+					scope[host] = true
+				}
+			}
+		}
+	}
+	var earliest time.Time
+	consider := func(rows []telemetry.RCAMetric) {
+		for _, row := range rows {
+			o := row.Onset
+			if o.Status != rca.StatusAnomalous || o.Start.IsZero() {
+				continue
+			}
+			if earliest.IsZero() || o.Start.Before(earliest) {
+				earliest = o.Start
+			}
+		}
+	}
+	for _, obj := range append(append([]telemetry.RCAObject{}, metrics.Services...), metrics.Resources...) {
+		if alert == "" || scope[obj.Name] {
+			consider(obj.Metrics)
+		}
+	}
+	for _, edge := range metrics.Edges {
+		if alert == "" || scope[edge.Client] && scope[edge.Server] {
+			consider(edge.Metrics)
+		}
+	}
+	return earliest
+}
+
+func rcaMissingMetrics(missing []string) bool {
+	for _, name := range missing {
+		if name == "metrics" {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	a, fault, q, err := t.rcaRequest(raw)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	resp, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
+	if metricErr != nil {
+		return agent.ToolResult{}, metricErr
+	}
+	hostResourcesKnown := false
+	for _, obj := range resp.Resources {
+		if obj.Kind == rca.KindHost {
+			for _, metric := range obj.Metrics {
+				hostResourcesKnown = hostResourcesKnown || metric.Onset.Status == rca.StatusNormal || metric.Onset.Status == rca.StatusAnomalous
+			}
+		}
+	}
+	rcaMergeTraceScope(&resp, traces, a.Service)
+	if traceErr != nil {
+		resp.Missing = append(resp.Missing, "调用链拓扑不可用："+traceErr.Error())
+	}
+	out := rcaAnomaliesOutput{
+		Window:      windowOut{t.formatTime(resp.Window.Start), t.formatTime(resp.Window.End)},
+		AlertAt:     t.formatTime(a.alertAt),
+		Baseline:    windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
+		StepSeconds: resp.Budget.StepSeconds, Budget: &rcaBudgetOutput{resp.Budget, windowOut{t.formatTime(resp.Budget.Baseline.Start), t.formatTime(resp.Budget.Baseline.End)}},
+		Services: []rcaServiceOutput{}, Edges: []rcaEdgeOutput{}, Resources: []rcaResourceOutput{},
+		Changes: []rcaObjectChange{}, Missing: append([]string{}, resp.Missing...), Incomplete: []string{}, Note: rcaNote,
+		alert: a.Service,
+	}
+	if !hostResourcesKnown {
+		out.Missing = append(out.Missing, "主机资源指标整体缺失")
+	}
+	for _, obj := range resp.Services {
+		status, metrics := t.rcaMetrics(obj.Metrics)
+		if obj.Kind == rca.KindService && rcaMissingMetrics(obj.Missing) {
+			// Caller measurements cannot establish whether the callee's own spans are normal.
+			ownMetrics := map[string]bool{"error_rate": true, "p99": true, "rps": true}
+			kept := metrics[:0]
+			for _, row := range metrics {
+				if row.Source != "" || !ownMetrics[row.Metric] {
+					kept = append(kept, row)
+				}
+			}
+			metrics = kept
+			for _, name := range []string{"error_rate", "p99", "rps"} {
+				metrics = append(metrics, rcaMetricOutput{Metric: name, Status: rca.StatusMissing})
+			}
+			if status != rca.StatusAnomalous {
+				status = rca.StatusMissing
+			}
+		} else if rcaMissingMetrics(obj.Missing) && status != rca.StatusAnomalous {
+			status = rca.StatusMissing
+		}
+		for _, missing := range obj.Missing {
+			if missing != "metrics" {
+				out.Missing = append(out.Missing, obj.Name+" 的调用链数据缺失")
+			}
+		}
+		if len(obj.Changes) > 0 {
+			status = rca.StatusAnomalous
+		}
+		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
+			out.Normal = append(out.Normal, obj.Name)
+		} else {
+			out.Services = append(out.Services, rcaServiceOutput{obj.Name, obj.Kind, status, metrics})
+		}
+		for _, c := range obj.Changes {
+			out.Changes = append(out.Changes, rcaObjectChange{obj.Name, t.rcaChange(c)})
+		}
+	}
+	// Protect the alert and measured changes before gaps; normal objects share one name list.
+	sort.SliceStable(out.Services, func(i, j int) bool {
+		a, b := out.Services[i], out.Services[j]
+		priority := func(row rcaServiceOutput) int {
+			if row.Service == out.alert {
+				return 0
+			}
+			switch row.Status {
+			case rca.StatusAnomalous:
+				return 1
+			case rca.StatusMissing:
+				return 2
+			case rca.StatusInsufficient:
+				return 3
+			default:
+				return 4
+			}
+		}
+		if priority(a) != priority(b) {
+			return priority(a) < priority(b)
+		}
+		first := func(ms []rcaMetricOutput) time.Time {
+			var earliest time.Time
+			for _, m := range ms {
+				if m.Status != rca.StatusAnomalous || m.Shape == rca.ShapeSpike || m.Shape == rca.ShapeIntermittent {
+					continue
+				}
+				value, _ := m.OnsetStart.(string)
+				at, _ := time.Parse(time.RFC3339, value)
+				if earliest.IsZero() || at.Before(earliest) {
+					earliest = at
+				}
+			}
+			return earliest
+		}
+		left, right := first(a.Metrics), first(b.Metrics)
+		if left.IsZero() != right.IsZero() {
+			return !left.IsZero()
+		}
+		if !left.Equal(right) {
+			return left.Before(right)
+		}
+		return a.Service < b.Service
+	})
+	for _, edge := range resp.Edges {
+		_, metrics := t.rcaMetrics(edge.Metrics)
+		anomalous := []rcaMetricOutput{}
+		for _, m := range metrics {
+			if m.Status == rca.StatusAnomalous || m.recurring {
+				anomalous = append(anomalous, m)
+			}
+		}
+		if len(anomalous) > 0 {
+			out.Edges = append(out.Edges, rcaEdgeOutput{rca.EdgeName(edge.Client, edge.Server), anomalous})
+		}
+	}
+	for _, obj := range resp.Resources {
+		if obj.Kind == rca.KindHost && !hostResourcesKnown {
+			continue
+		}
+		status, metrics := t.rcaMetrics(obj.Metrics)
+		if len(obj.Changes) > 0 {
+			status = rca.StatusAnomalous
+		}
+		if status == rca.StatusNormal && !rcaHasRecurring(metrics) {
+			out.Normal = append(out.Normal, obj.Name)
+		} else {
+			out.Resources = append(out.Resources, rcaResourceOutput{obj.Name, obj.Kind, status, metrics})
+		}
+		for _, c := range obj.Changes {
+			out.Changes = append(out.Changes, rcaObjectChange{obj.Name, t.rcaChange(c)})
+		}
+	}
+	seenNormal := map[string]bool{}
+	for _, row := range out.Services {
+		seenNormal[row.Service] = true
+	}
+	for _, row := range out.Resources {
+		seenNormal[row.Object] = true
+	}
+	normal := out.Normal[:0]
+	for _, name := range out.Normal {
+		if !seenNormal[name] {
+			seenNormal[name] = true
+			normal = append(normal, name)
+		}
+	}
+	out.Normal = normal
+	sort.Strings(out.Normal)
+	out.Missing = rcaCompactBlindSpots(out.Missing)
+	if err := out.fit(); err != nil {
+		return agent.ToolResult{}, err
+	}
+	return result(out, fmt.Sprintf("%d 个服务的指标起点与状态变化", len(resp.Services)))
+}
+
+// Keep an anomalous representative and every missing own span metric on a service.
+func rcaMetricSummary(rows []rcaMetricOutput, service bool) []rcaMetricOutput {
+	keep := map[int]bool{}
+	anomalous, other, callers := -1, -1, -1
+	for i, row := range rows {
+		if row.Status == rca.StatusMissing && row.Source == "" && service &&
+			(row.Metric == "error_rate" || row.Metric == "p99" || row.Metric == "rps") {
+			keep[i] = true
+		}
+		if row.Status == rca.StatusAnomalous && anomalous < 0 {
+			anomalous = i
+		} else if row.Source == "callers" && callers < 0 {
+			callers = i
+		} else if (row.Status != rca.StatusNormal || row.recurring) && other < 0 {
+			other = i
+		}
+	}
+	if anomalous >= 0 {
+		keep[anomalous] = true
+	} else if callers >= 0 {
+		keep[callers] = true
+	} else if len(keep) == 0 && other >= 0 {
+		keep[other] = true
+	}
+	out := make([]rcaMetricOutput, 0, len(keep))
+	for i, row := range rows {
+		if keep[i] {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func (out *rcaAnomaliesOutput) fit() error {
+	omitted := 0
+	baseIncomplete := append([]string(nil), out.Incomplete...)
+	visit := func(fn func(*rcaMetricOutput)) {
+		for i := range out.Services {
+			for j := range out.Services[i].Metrics {
+				fn(&out.Services[i].Metrics[j])
+			}
+		}
+		for i := range out.Resources {
+			for j := range out.Resources[i].Metrics {
+				fn(&out.Resources[i].Metrics[j])
+			}
+		}
+		for i := range out.Edges {
+			for j := range out.Edges[i].Metrics {
+				fn(&out.Edges[i].Metrics[j])
+			}
+		}
+	}
+	for stage := 0; ; {
+		if omitted > 0 {
+			out.Incomplete = append(append([]string{}, baseIncomplete...), fmt.Sprintf("输出大小受限，已压缩或省略 %d 项明细；保留全部异常、缺失对象和异常边，正常名单省略数见 normal_omitted，可缩小 service 范围补查。", omitted))
+		}
+		size, err := logJSONSize(out)
+		if err != nil || size <= rcaAnomaliesLimit {
+			return err
+		}
+		switch stage {
+		case 0:
+			visit(func(m *rcaMetricOutput) {
+				m.DetectedAt, m.Baseline, m.Peak, m.Score = nil, nil, nil, nil
+				if m.recurring {
+					m.Quality = []string{"基线里已有同样的模式"}
+				} else if m.Status != rca.StatusInsufficient {
+					m.Quality = nil
+				}
+			})
+			for i := range out.Changes {
+				out.Changes[i].Detail = clip(out.Changes[i].Detail, rcaCompactRunes)
+				out.Changes[i].What = clip(out.Changes[i].What, rcaCompactRunes)
+			}
+			if out.Budget != nil {
+				for _, note := range out.Budget.Incomplete {
+					baseIncomplete = append(baseIncomplete, clip(note, rcaBriefRunes))
+				}
+				out.Budget = nil
+			}
+			omitted++
+			stage++
+		case 1:
+			for i := range out.Services {
+				before := len(out.Services[i].Metrics)
+				out.Services[i].Metrics = rcaMetricSummary(out.Services[i].Metrics, true)
+				omitted += before - len(out.Services[i].Metrics)
+			}
+			for i := range out.Resources {
+				before := len(out.Resources[i].Metrics)
+				out.Resources[i].Metrics = rcaMetricSummary(out.Resources[i].Metrics, false)
+				omitted += before - len(out.Resources[i].Metrics)
+			}
+			for i := range out.Edges {
+				before := len(out.Edges[i].Metrics)
+				out.Edges[i].Metrics = rcaMetricSummary(out.Edges[i].Metrics, false)
+				omitted += before - len(out.Edges[i].Metrics)
+			}
+			stage++
+		case 2:
+			// Names and missing rows outlive optional numeric and time detail.
+			visit(func(m *rcaMetricOutput) { m.OnsetEnd, m.RecoveredAt = nil, nil })
+			for i := range out.Changes {
+				out.Changes[i].Detail = ""
+				out.Changes[i].What = ""
+			}
+			if len(out.Normal) > 0 {
+				kept := []string{}
+				for _, name := range out.Normal {
+					if name == out.alert {
+						kept = append(kept, name)
+					}
+				}
+				out.NormalOmitted += len(out.Normal) - len(kept)
+				omitted += len(out.Normal) - len(kept)
+				out.Normal = kept
+			}
+			stage++
+		case 3:
+			visit(func(m *rcaMetricOutput) {
+				m.OnsetStart, m.Direction = nil, ""
+			})
+			for i := range out.Changes {
+				out.Changes[i].At = nil
+			}
+			stage++
+		default:
+			// Still too large with every row at its shortest: give up whole objects from the end of
+			// each list (they are ordered most relevant first), edges before resources before
+			// services, never the alerting service. A partial answer that says what it left out
+			// serves the model better than none.
+			switch {
+			case len(out.Edges) > 0:
+				out.Edges = out.Edges[:len(out.Edges)-1]
+			case len(out.Resources) > 0:
+				out.Resources = out.Resources[:len(out.Resources)-1]
+			case len(out.Services) > 1 && out.Services[len(out.Services)-1].Service != out.alert:
+				out.Services = out.Services[:len(out.Services)-1]
+			case len(out.Services) > 1:
+				out.Services = append(out.Services[:len(out.Services)-2], out.Services[len(out.Services)-1])
+			default:
+				return userError("只保留告警服务仍超过 4096 字节，请缩小时间范围后重试")
+			}
+			omitted++
+		}
+	}
+}
+
+type rcaErrorOutput struct {
+	Service     string   `json:"service"`
+	Operation   string   `json:"operation"`
+	Peer        string   `json:"peer"`
+	Message     string   `json:"message"`
+	Share       any      `json:"share"`
+	NormalShare any      `json:"normal_share"`
+	NormalKnown bool     `json:"normal_known"`
+	Traces      int      `json:"traces"`
+	TraceIDs    []string `json:"trace_ids"`
+}
+
+type rcaSlowOutput struct {
+	Service        string   `json:"service"`
+	Operation      string   `json:"operation"`
+	Peer           string   `json:"peer"`
+	SlowMedianMS   any      `json:"slow_median_ms"`
+	NormalMedianMS any      `json:"normal_median_ms"`
+	NormalKnown    bool     `json:"normal_known"`
+	Share          any      `json:"share"`
+	TraceIDs       []string `json:"trace_ids"`
+}
+
+type rcaTracesOutput struct {
+	Baseline     windowOut        `json:"baseline"`
+	AlertAt      string           `json:"alert_at"`
+	Sampling     map[string]any   `json:"sampling"`
+	Locations    []rcaErrorOutput `json:"locations"`
+	Slow         []rcaSlowOutput  `json:"slow"`
+	SideBranches []rcaErrorOutput `json:"side_branches"`
+	Incomplete   []string         `json:"incomplete"`
+	Missing      []string         `json:"missing"`
+	Note         string           `json:"note"`
+}
+
+func rcaExampleIDs(ids []string) []string {
+	return append([]string{}, ids[:min(rcaTraceExamples, len(ids))]...)
+}
+
+func rcaErrorRows(rows []rca.ErrorStat) []rcaErrorOutput {
+	out := make([]rcaErrorOutput, 0, len(rows))
+	for _, row := range rows {
+		var normalShare any
+		if row.NormalKnown {
+			normalShare = number(row.NormalShare)
+		}
+		out = append(out, rcaErrorOutput{row.Service, row.Operation, row.Peer, row.Message, number(row.Share), normalShare, row.NormalKnown, row.Traces, rcaExampleIDs(row.TraceIDs)})
+	}
+	return out
+}
+
+func (t *toolset) runTraceErrorSummary(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	a, _, q, err := t.rcaRequest(raw)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	var resp telemetry.RCATracesResponse
+	if err := t.get(ctx, user, "/api/v1/telemetry/rca/traces", q, &resp); err != nil {
+		return agent.ToolResult{}, err
+	}
+	s := resp.Sampling
+	out := rcaTracesOutput{
+		Baseline: windowOut{t.formatTime(resp.Baseline.Start), t.formatTime(resp.Baseline.End)},
+		AlertAt:  t.formatTime(a.alertAt),
+		Sampling: map[string]any{"rule": s.Rule, "slow_rule": s.SlowRule, "slow_threshold_ms": numberPtr(s.SlowThresholdMS),
+			"slices": s.Slices, "searches": s.Searches, "fetched": s.Fetched, "bytes_read": s.BytesRead, "limits": s.Limits,
+			"failed": resp.Failed, "slow": resp.Slow, "normal": resp.Normal},
+		Locations: rcaErrorRows(resp.Errors), SideBranches: rcaErrorRows(resp.Sides), Slow: []rcaSlowOutput{},
+		Incomplete: append([]string{}, resp.Incomplete...), Missing: append([]string{}, resp.Missing...), Note: rcaNote,
+	}
+	for _, row := range resp.Slows {
+		var normal any
+		if row.NormalKnown {
+			normal = number(float64(row.NormalMedian) / float64(time.Millisecond))
+		}
+		out.Slow = append(out.Slow, rcaSlowOutput{row.Service, row.Operation, row.Peer, number(float64(row.SlowMedian) / float64(time.Millisecond)), normal, row.NormalKnown, number(row.Share), rcaExampleIDs(row.TraceIDs)})
+	}
+	if err := out.fit(); err != nil {
+		return agent.ToolResult{}, err
+	}
+	return result(out, fmt.Sprintf("抽样 %d 条出错、%d 条慢调用链，%d 条故障前基线对照", resp.Failed, resp.Slow, resp.Normal))
+}
+
+func (out *rcaTracesOutput) fit() error {
+	const notice = "输出大小受限，已按旁支、过长操作与错误文字、靠后汇总和诊断明细的顺序缩减；可缩小 service 或时间范围补查。"
+	shrunk := false
+	for stage := 0; ; {
+		size, err := logJSONSize(out)
+		if err != nil || size <= rcaTracesLimit {
+			return err
+		}
+		if !shrunk {
+			out.Incomplete = append(out.Incomplete, notice)
+			shrunk = true
+		}
+		switch stage {
+		case 0:
+			if len(out.SideBranches) > 0 {
+				out.SideBranches = out.SideBranches[:len(out.SideBranches)-1]
+			} else {
+				stage++
+			}
+		case 1:
+			for i := range out.Locations {
+				out.Locations[i].Message = clip(out.Locations[i].Message, rcaBriefRunes)
+				out.Locations[i].Operation = clip(out.Locations[i].Operation, rcaBriefRunes)
+			}
+			for i := range out.Slow {
+				out.Slow[i].Operation = clip(out.Slow[i].Operation, rcaBriefRunes)
+			}
+			stage++
+		case 2:
+			if len(out.Slow) > 1 {
+				out.Slow = out.Slow[:len(out.Slow)-1]
+			} else if len(out.Locations) > 1 {
+				out.Locations = out.Locations[:len(out.Locations)-1]
+			} else {
+				stage++
+			}
+		case 3:
+			if len(out.Incomplete) > 1 {
+				out.Incomplete = append(out.Incomplete[:len(out.Incomplete)-2], notice)
+			} else if len(out.Missing) > 1 {
+				out.Missing = out.Missing[:len(out.Missing)-1]
+			} else {
+				stage++
+			}
+		case 4:
+			for i := range out.Missing {
+				out.Missing[i] = clip(out.Missing[i], rcaBriefRunes)
+			}
+			stage++
+		case 5:
+			if len(out.Slow) > 0 {
+				out.Slow = out.Slow[:0]
+			} else if len(out.Locations) > 0 {
+				out.Locations = out.Locations[:0]
+			} else {
+				stage++
+			}
+		default:
+			return userError("调用链汇总超过 6144 字节，请缩小范围后重试")
+		}
+	}
+}
+
+type rcaEvidenceOutput struct {
+	Signal      string   `json:"signal"`
+	Text        string   `json:"text"`
+	TraceIDs    []string `json:"trace_ids,omitempty"`
+	TemplateIDs []string `json:"template_ids,omitempty"`
+	Query       string   `json:"query,omitempty"`
+}
+
+type rcaLocationOutput struct {
+	Service   string `json:"service"`
+	Operation string `json:"operation"`
+	Peer      string `json:"peer"`
+}
+
+type rcaCandidateOnset struct {
+	Start  any    `json:"start"`
+	End    any    `json:"end"`
+	Metric string `json:"metric"`
+}
+
+type rcaCandidateOutput struct {
+	ID             string              `json:"id"`
+	Object         string              `json:"object"`
+	Kind           string              `json:"kind"`
+	Change         rcaChangeOutput     `json:"change"`
+	FirstFailure   *rcaLocationOutput  `json:"first_failure,omitempty"`
+	Onset          *rcaCandidateOnset  `json:"onset,omitempty"`
+	Ranks          map[string]any      `json:"ranks"`
+	NeutralSignals []string            `json:"neutral_signals,omitempty"`
+	Supports       []rcaEvidenceOutput `json:"supports"`
+	Against        []string            `json:"against"`
+}
+
+type rcaExcludedOutput struct {
+	Object string `json:"object"`
+	Kind   string `json:"kind"`
+	Rule   string `json:"rule"`
+	Reason string `json:"reason"`
+}
+
+type rcaCandidatesOutput struct {
+	Verdict      string               `json:"verdict"`
+	AlertService string               `json:"alert_service"`
+	AlertAt      string               `json:"alert_at"`
+	Window       windowOut            `json:"window"`
+	Candidates   []rcaCandidateOutput `json:"candidates"`
+	Affected     []string             `json:"affected"`
+	Excluded     []rcaExcludedOutput  `json:"excluded"`
+	BlindSpots   []string             `json:"blind_spots"`
+	Note         string               `json:"note"`
+}
+
+func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	a, fault, q, err := t.rcaRequest(raw)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
+	rcaMergeTraceScope(&metrics, traces, a.Service)
+	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
+	index := map[string]int{}
+	object := func(name, kind string) *rca.ObjectSignals {
+		if i, ok := index[name]; ok {
+			if kind == rca.KindDatastore {
+				in.Objects[i].Kind = kind
+			}
+			return &in.Objects[i]
+		}
+		index[name] = len(in.Objects)
+		in.Objects = append(in.Objects, rca.ObjectSignals{Name: name, Kind: kind})
+		return &in.Objects[len(in.Objects)-1]
+	}
+	if a.Service != "" {
+		object(a.Service, rca.KindService)
+	}
+	if metricErr != nil {
+		in.Unchecked = append(in.Unchecked, "指标不可用："+metricErr.Error())
+	} else {
+		for _, source := range append(append([]telemetry.RCAObject{}, metrics.Services...), metrics.Resources...) {
+			o := object(source.Name, source.Kind)
+			o.Kind, o.Hosts, o.Changes = source.Kind, source.Hosts, append(o.Changes, source.Changes...)
+			o.Missing = append(o.Missing, source.Missing...)
+			for _, m := range source.Metrics {
+				o.Onsets = append(o.Onsets, rca.MetricOnset{Metric: m.Metric, Kind: m.Kind, Onset: m.Onset.Value(), Query: m.Query,
+					Source: m.Source, ExtraFailures: m.ExtraFailures})
+			}
+		}
+		for service, hosts := range metrics.Hosts {
+			if i, ok := index[service]; ok {
+				in.Objects[i].Hosts = append([]string(nil), hosts...)
+			}
+		}
+		for _, edge := range metrics.Edges {
+			e := rca.CallEdge{Client: edge.Client, Server: edge.Server}
+			for _, m := range edge.Metrics {
+				e.Onsets = append(e.Onsets, rca.MetricOnset{Metric: m.Metric, Kind: m.Kind, Onset: m.Onset.Value(), Query: m.Query,
+					Source: m.Source, ExtraFailures: m.ExtraFailures})
+			}
+			in.Edges = append(in.Edges, e)
+		}
+		if len(metrics.Missing) > 0 {
+			in.Unchecked = append(in.Unchecked, "指标："+strings.Join(metrics.Missing, "；"))
+		}
+		if len(metrics.Budget.Incomplete) > 0 {
+			in.Unchecked = append(in.Unchecked, "指标预算未覆盖完整范围："+strings.Join(metrics.Budget.Incomplete, "；"))
+		}
+	}
+	if traceErr != nil {
+		in.Unchecked = append(in.Unchecked, "调用链不可用："+traceErr.Error())
+	} else {
+		in.TraceObjects = append([]string{}, traces.FaultObjects...)
+		in.TraceSamples = traces.FaultSamples
+		in.ErrorTraceSamples, in.SlowTraceSamples = traces.Failed, traces.Slow
+		if len(traces.Missing) > 0 {
+			in.Unchecked = append(in.Unchecked, "调用链："+strings.Join(traces.Missing, "；"))
+		}
+		if len(traces.Incomplete) > 0 {
+			in.Unchecked = append(in.Unchecked, "调用链抽样未读全："+strings.Join(traces.Incomplete, "；"))
+		}
+		for _, name := range traces.Services {
+			o := object(name, rca.KindService)
+			if o.Errors == nil {
+				o.Errors, o.Slows = []rca.ErrorStat{}, []rca.SlowStat{}
+			}
+		}
+		for _, call := range traces.Calls {
+			object(call.Client, rca.KindService)
+			kind := rca.KindService
+			if call.ConnectionType == "database" || call.ConnectionType == "messaging_system" {
+				kind = rca.KindDatastore
+			}
+			object(call.Server, kind)
+			found := false
+			for _, edge := range in.Edges {
+				found = found || edge.Client == call.Client && edge.Server == call.Server
+			}
+			if !found {
+				in.Edges = append(in.Edges, rca.CallEdge{Client: call.Client, Server: call.Server})
+			}
+		}
+		for _, row := range traces.Errors {
+			kind := rca.KindService
+			if row.ConnectionType == "database" || row.ConnectionType == "messaging_system" {
+				kind = rca.KindDatastore
+			}
+			o := object(row.Location.Object(), kind)
+			o.Errors = append(o.Errors, row)
+		}
+		for _, row := range traces.Slows {
+			kind := rca.KindService
+			if row.ConnectionType == "database" || row.ConnectionType == "messaging_system" {
+				kind = rca.KindDatastore
+			}
+			o := object(row.Location.Object(), kind)
+			o.Slows = append(o.Slows, row)
+		}
+		// Handled failures may explain retries but cannot support a terminal root cause.
+		for _, row := range traces.Sides {
+			kind := rca.KindService
+			if row.ConnectionType == "database" || row.ConnectionType == "messaging_system" {
+				kind = rca.KindDatastore
+			}
+			o := object(row.Location.Object(), kind)
+			o.Sides = append(o.Sides, row)
+		}
+	}
+
+	// Affected hosts select their services' logs, never a service_name equal to a host name.
+	scope := logScope{How: "affected_services", Services: []string{}}
+	selected := map[string]bool{}
+	addService := func(name string) {
+		if name != "" && !selected[name] {
+			selected[name] = true
+			scope.Services = append(scope.Services, name)
+		}
+	}
+	affected := map[string]bool{}
+	for _, name := range metrics.Affected {
+		affected[name] = true
+	}
+	for _, service := range metrics.Services {
+		included := affected[service.Name]
+		for _, host := range metrics.Hosts[service.Name] {
+			included = included || affected[host]
+		}
+		if included {
+			addService(service.Name)
+		}
+	}
+	for _, row := range traces.Errors {
+		addService(row.Service)
+	}
+	for _, row := range traces.Slows {
+		addService(row.Service)
+	}
+	if metricErr == nil && len(scope.Services) == 0 {
+		// Without a measured anomaly, logs may be the first visible change in the known closure.
+		for _, service := range metrics.Services {
+			addService(service.Name)
+		}
+	}
+	if metricErr != nil {
+		if a.Service != "" {
+			fallback, blind := t.overviewScope(ctx, user, scopeArgs{Service: a.Service})
+			for _, name := range fallback.Services {
+				addService(name)
+			}
+			for _, note := range blind {
+				in.Unchecked = append(in.Unchecked, "日志范围："+note)
+			}
+		} else {
+			for _, obj := range in.Objects {
+				if obj.Kind == rca.KindService {
+					addService(obj.Name)
+				}
+			}
+		}
+	}
+	if len(scope.Services) > 0 {
+		scope.Selector = logSelector(scope.Services)
+	} else {
+		scope.Selector = `{service_name=~".+"}`
+	}
+	baseline, _, blind, baselineErr := t.overviewBaseline(ctx, user, fault, scope, "", "")
+	for _, note := range blind {
+		in.Unchecked = append(in.Unchecked, "日志基线："+note)
+	}
+	var logs logRouteOverview
+	logErr := baselineErr
+	if logErr == nil {
+		logs, logErr = t.readLogOverview(ctx, user, fault, scope, baseline)
+	}
+	if logErr != nil {
+		in.Unchecked = append(in.Unchecked, "日志不可用："+logErr.Error())
+	} else {
+		if !logs.Scan.SevereComplete {
+			in.Unchecked = append(in.Unchecked, "日志：warn 及以上没有读全，未返回的模板未知")
+		}
+		if !logs.Scan.BaselineSevereComplete {
+			in.Unchecked = append(in.Unchecked, "日志：基线 warn 及以上没有读全，模板的新颖度可能未知")
+		}
+		if len(logs.Scan.Failed) > 0 {
+			in.Unchecked = append(in.Unchecked, fmt.Sprintf("日志：%d 次查询失败", len(logs.Scan.Failed)))
+		}
+		if len(logs.Scan.LimitsHit) > 0 {
+			in.Unchecked = append(in.Unchecked, "日志预算未读全："+strings.Join(logs.Scan.LimitsHit, "、"))
+		}
+		if logs.Lines.Fault.Severe+logs.Lines.Fault.Other == 0 {
+			in.Unchecked = append(in.Unchecked, "日志：故障窗没有取到日志，不能据此判断正常")
+		}
+		for _, row := range logs.Templates {
+			o := object(row.Service, rca.KindService)
+			if row.Count > 0 && o.Templates == nil {
+				o.Templates = []rca.LogSignal{}
+			}
+			if !logWarnPlus(row.Level) || (row.Change != "new" && row.Change != "surge") {
+				continue
+			}
+			var at time.Time
+			if ns, err := strconv.ParseInt(row.FirstNS, 10, 64); err == nil {
+				at = time.Unix(0, ns)
+			}
+			o.Templates = append(o.Templates, rca.LogSignal{ID: row.ID, Change: row.Change, Level: row.Level, Lines: int(row.Count), FirstSeen: at, Text: row.Template})
+		}
+		for _, row := range logs.Unmerged {
+			if row.Count > 0 {
+				o := object(row.Service, rca.KindService)
+				if o.Templates == nil {
+					o.Templates = []rca.LogSignal{}
+				}
+			}
+			if len(row.Singles) > 0 {
+				in.Unchecked = append(in.Unchecked, "日志："+row.Service+" 有不可归并的单次原文，候选排序未把它当作模板；可用 log_overview 补查")
+			}
+		}
+	}
+	for i := range in.Objects {
+		o := &in.Objects[i]
+		known := false
+		for _, m := range o.Onsets {
+			known = known || m.Onset.Status == rca.StatusNormal || m.Onset.Status == rca.StatusAnomalous
+		}
+		if !known && !rcaMissingMetrics(o.Missing) {
+			o.Missing = append(o.Missing, "metrics")
+		}
+		if o.Kind == rca.KindService && (traceErr != nil || traces.Normal == 0 || o.Errors == nil && o.Slows == nil) {
+			o.Missing = append(o.Missing, "traces")
+		}
+		if o.Kind == rca.KindService && (logErr != nil || o.Templates == nil) {
+			o.Missing = append(o.Missing, "logs")
+		}
+	}
+	answer := rca.Rank(in)
+	out := t.rcaCandidates(answer, in, fault)
+	if err := out.fit(); err != nil {
+		return agent.ToolResult{}, err
+	}
+	return result(out, fmt.Sprintf("%d 个根因候选，%d 项盲区；排序是调查起点", len(out.Candidates), len(out.BlindSpots)))
+}
+
+func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) rcaCandidatesOutput {
+	out := rcaCandidatesOutput{
+		Verdict: answer.Verdict, AlertService: in.Alert, AlertAt: t.formatTime(in.AlertAt), Window: windowOut{t.formatTime(fault.start), t.formatTime(fault.end)},
+		Candidates: []rcaCandidateOutput{}, Affected: append([]string{}, answer.Affected...), Excluded: []rcaExcludedOutput{},
+		BlindSpots: []string{}, Note: rcaNote,
+	}
+	if answer.Note != "" {
+		out.Note += " " + answer.Note
+	}
+	seen := map[string]bool{}
+	for _, note := range append(append([]string{}, in.Unchecked...), answer.BlindSpots...) {
+		if !seen[note] {
+			out.BlindSpots = append(out.BlindSpots, note)
+			seen[note] = true
+		}
+	}
+	for i, c := range answer.Candidates {
+		row := rcaCandidateOutput{
+			ID: fmt.Sprintf("C%d", i+1), Object: c.Object, Kind: c.Kind, Change: t.rcaChange(c.Change),
+			Ranks:    map[string]any{"strength": nil, "trace": nil, "order": nil, "change": nil, "log": nil},
+			Supports: []rcaEvidenceOutput{}, Against: []string{},
+		}
+		if c.FirstFailure != nil {
+			row.FirstFailure = &rcaLocationOutput{c.FirstFailure.Service, c.FirstFailure.Operation, c.FirstFailure.Peer}
+		}
+		if c.Onset != nil {
+			metric := "missing"
+			for _, obj := range in.Objects {
+				if obj.Name != c.Object {
+					continue
+				}
+				for _, m := range obj.Onsets {
+					if m.Onset.Status == rca.StatusAnomalous && m.Onset.Start.Equal(c.Onset.Start) && m.Onset.End.Equal(c.Onset.End) {
+						metric = m.Metric
+						break
+					}
+				}
+			}
+			if c.Kind == rca.KindEdge || metric == "missing" {
+				for _, edge := range in.Edges {
+					if rca.EdgeName(edge.Client, edge.Server) != c.Object && edge.Server != c.Object {
+						continue
+					}
+					for _, m := range edge.Onsets {
+						if m.Onset.Status == rca.StatusAnomalous && m.Onset.Start.Equal(c.Onset.Start) && m.Onset.End.Equal(c.Onset.End) {
+							metric = m.Metric
+							break
+						}
+					}
+				}
+			}
+			row.Onset = &rcaCandidateOnset{t.rcaTime(c.Onset.Start), t.rcaTime(c.Onset.End), metric}
+		}
+		for _, rank := range c.Ranks {
+			if rank.Rank > 0 {
+				row.Ranks[rank.Signal] = rank.Rank
+			}
+			if rank.Neutral {
+				row.NeutralSignals = append(row.NeutralSignals, rank.Signal)
+			}
+		}
+		supports, supportLayer := rcaEvidenceWithoutLayer(c.Supports)
+		rankOf := func(signal string) float64 {
+			for _, rank := range c.Ranks {
+				if rank.Signal == signal && !rank.Neutral {
+					return rank.Rank
+				}
+			}
+			return float64(rca.MaxCandidates + 1)
+		}
+		priority := func(e rca.Evidence) int {
+			if (e.Signal == "strength" || e.Signal == "trace") && e.Strength > 0 {
+				return 0
+			}
+			switch e.Signal {
+			case "change":
+				return 1
+			case "log":
+				return 2
+			case "trace":
+				return 4
+			default:
+				return 3
+			}
+		}
+		sort.SliceStable(supports, func(i, j int) bool {
+			a, b := supports[i], supports[j]
+			if priority(a) != priority(b) {
+				return priority(a) < priority(b)
+			}
+			if a.Signal != b.Signal && rankOf(a.Signal) != rankOf(b.Signal) {
+				return rankOf(a.Signal) < rankOf(b.Signal)
+			}
+			return a.Strength > b.Strength
+		})
+		if supportLayer != "" {
+			if len(supports) == 0 {
+				supports = append(supports, rca.Evidence{Signal: "change", Text: supportLayer})
+			} else {
+				supports[0].Text = supportLayer + supports[0].Text
+			}
+		}
+		for _, e := range supports {
+			row.Supports = append(row.Supports, rcaEvidenceOutput{e.Signal, e.Text, rcaExampleIDs(e.TraceIDs), append([]string{}, e.TemplateIDs...), e.Query})
+		}
+		against, againstLayer := rcaEvidenceWithoutLayer(c.Against)
+		againstPriority := func(signal string) int {
+			switch signal {
+			case "time":
+				return 0
+			case "topology", "trace":
+				return 1
+			case "order":
+				return 2
+			case "strength":
+				return 3
+			default:
+				return 4
+			}
+		}
+		sort.SliceStable(against, func(i, j int) bool {
+			return againstPriority(against[i].Signal) < againstPriority(against[j].Signal)
+		})
+		if againstLayer != "" {
+			if len(against) == 0 {
+				against = append(against, rca.Evidence{Signal: "change", Text: againstLayer})
+			} else {
+				against[0].Text = againstLayer + against[0].Text
+			}
+		}
+		for _, e := range against {
+			row.Against = append(row.Against, e.Text)
+		}
+		out.Candidates = append(out.Candidates, row)
+	}
+	for _, e := range answer.Excluded {
+		out.Excluded = append(out.Excluded, rcaExcludedOutput{e.Object, e.Kind, e.Rule, e.Reason})
+	}
+	return out
+}
+
+// Layer metadata prefixes real evidence without consuming a protected evidence slot.
+func rcaEvidenceWithoutLayer(rows []rca.Evidence) ([]rca.Evidence, string) {
+	kept := make([]rca.Evidence, 0, len(rows))
+	layer := ""
+	for _, row := range rows {
+		if row.Signal == "change" && strings.HasPrefix(row.Text, "状态变化优先：") {
+			layer = "状态变化优先：变化不晚于依赖它的对象的症状；"
+		} else if row.Signal == "change" && strings.HasPrefix(row.Text, "未见状态变化：") {
+			layer = "未见状态变化：排在有状态变化的候选之后；"
+		} else {
+			kept = append(kept, row)
+		}
+	}
+	return kept, layer
+}
+
+func rcaCompactBlindSpots(notes []string) []string {
+	groups := map[string][]string{}
+	groupNames := map[string]map[string]bool{}
+	seen := map[string]bool{}
+	var other []string
+	for _, note := range notes {
+		if note == "" || seen[note] {
+			continue
+		}
+		seen[note] = true
+		grouped := false
+		for _, category := range []string{"指标", "调用链", "日志"} {
+			name, _, ok := strings.Cut(note, " 的"+category)
+			if !ok || name == "" {
+				continue
+			}
+			if groupNames[category] == nil {
+				groupNames[category] = map[string]bool{}
+			}
+			if !groupNames[category][name] {
+				groups[category] = append(groups[category], name)
+				groupNames[category][name] = true
+			}
+			grouped = true
+			break
+		}
+		if !grouped {
+			other = append(other, note)
+		}
+	}
+	var out []string
+	for _, category := range []string{"指标", "调用链", "日志"} {
+		names := groups[category]
+		if len(names) == 0 {
+			continue
+		}
+		out = append(out, category+"数据缺失或不足："+strings.Join(names, "、"))
+	}
+	return append(out, other...)
+}
+
+func (out *rcaCandidatesOutput) fit() error {
+	baseNote := out.Note
+	var reduced []string
+	record := func(what string) {
+		for _, item := range reduced {
+			if item == what {
+				return
+			}
+		}
+		reduced = append(reduced, what)
+		out.Note = baseNote + " 输出已合并、缩减或省略：" + strings.Join(reduced, "、") + "；保留现有前三候选及其最强支持和反证，原文编号可用于补查。"
+	}
+	before := strings.Join(out.BlindSpots, "\n")
+	out.BlindSpots = rcaCompactBlindSpots(out.BlindSpots)
+	if strings.Join(out.BlindSpots, "\n") != before {
+		record("按对象和种类合并盲区")
+	}
+	shorten := func(limit int) bool {
+		changed := false
+		cut := func(text string) string {
+			value := clip(text, limit)
+			changed = changed || value != text
+			return value
+		}
+		for i := range out.Candidates {
+			c := &out.Candidates[i]
+			c.Change.What = cut(c.Change.What)
+			c.Change.Detail = cut(c.Change.Detail)
+			if c.FirstFailure != nil {
+				c.FirstFailure.Operation = cut(c.FirstFailure.Operation)
+			}
+			for j := range c.Supports {
+				c.Supports[j].Text = cut(c.Supports[j].Text)
+			}
+			for j := range c.Against {
+				c.Against[j] = cut(c.Against[j])
+			}
+		}
+		return changed
+	}
+	for stage := 0; ; {
+		size, err := logJSONSize(out)
+		if err != nil || size <= rcaCandidatesLimit {
+			return err
+		}
+		switch stage {
+		case 0:
+			if len(out.Excluded) > 0 {
+				out.Excluded = out.Excluded[:len(out.Excluded)-1]
+				record("排除项明细")
+			} else {
+				stage++
+			}
+		case 1:
+			if len(out.Affected) > 0 {
+				out.Affected = out.Affected[:len(out.Affected)-1]
+				record("部分受影响对象")
+			} else {
+				stage++
+			}
+		case 2:
+			for i := range out.Candidates {
+				for j := range out.Candidates[i].Supports {
+					if out.Candidates[i].Supports[j].Query != "" {
+						out.Candidates[i].Supports[j].Query = ""
+						record("重现查询")
+					}
+				}
+			}
+			stage++
+		case 3:
+			removed := false
+			for i := len(out.Candidates) - 1; i >= rcaProtectedCandidates; i-- {
+				c := &out.Candidates[i]
+				if len(c.Against) > 0 {
+					c.Against = c.Against[:len(c.Against)-1]
+					removed = true
+				} else if len(c.Supports) > 1 {
+					c.Supports = c.Supports[:len(c.Supports)-1]
+					removed = true
+				}
+				if removed {
+					record("第三名之后候选的部分证据")
+					break
+				}
+			}
+			if !removed {
+				stage++
+			}
+		case 4:
+			if shorten(rcaBriefRunes) {
+				record("过长证据文字")
+			}
+			stage++
+		case 5:
+			removed := false
+			for i := min(rcaProtectedCandidates, len(out.Candidates)) - 1; i >= 0; i-- {
+				c := &out.Candidates[i]
+				if len(c.Against) > rcaProtectedAgainst {
+					c.Against = c.Against[:len(c.Against)-1]
+					removed = true
+				} else if len(c.Supports) > rcaProtectedSupports {
+					c.Supports = c.Supports[:len(c.Supports)-1]
+					removed = true
+				}
+				if removed {
+					record("前三候选保护条数之外的证据")
+					break
+				}
+			}
+			if !removed {
+				stage++
+			}
+		case 6:
+			if len(out.Candidates) > rcaProtectedCandidates {
+				out.Candidates = out.Candidates[:len(out.Candidates)-1]
+				record("第三名之后的候选")
+			} else {
+				stage++
+			}
+		case 7:
+			if shorten(rcaCompactRunes) {
+				record("证据的长文字细节")
+			}
+			stage++
+		default:
+			return userError("保留前三候选及必要证据后仍超过 8192 字节，请缩小服务或时间范围后重试")
+		}
+	}
+}

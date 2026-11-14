@@ -1,0 +1,361 @@
+import type { TFunction } from 'i18next';
+import { ChevronRight } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatClock } from '../../lib/format';
+import { Badge, type Tone } from '../../ui';
+import type { Step } from '../assistant/types';
+import { useTimezone } from '../incidents/time';
+import { CopyButton, Expand } from '../mcp/parts';
+import type { Report } from './api';
+import { parseResult } from './LogEvidence';
+
+interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
+
+interface Candidate {
+  id?: string;
+  object?: string;
+  kind?: string;
+  change?: { kind?: string; what?: string; at?: string; detail?: string };
+  first_failure?: { service?: string; operation?: string; peer?: string };
+  onset?: { start?: string; end?: string; metric?: string };
+  ranks?: Record<string, number | null | undefined>;
+  neutral_signals?: string[]; // signals unknown for this candidate: their rank is a placeholder
+  supports?: (Support | string)[];
+  against?: (Support | string)[];
+}
+
+interface CandidatesData {
+  verdict?: string;
+  alert_service?: string;
+  candidates?: Candidate[];
+  affected?: string[];
+  excluded?: { object?: string; kind?: string; rule?: string; reason?: string }[];
+  blind_spots?: string[];
+  note?: string;
+}
+
+interface AnomalyMetric {
+  metric?: string;
+  status?: string;
+  direction?: string;
+  onset_start?: string;
+  shape?: string;
+  baseline?: number;
+  peak?: number;
+}
+
+interface AnomaliesData {
+  services?: { service?: string; kind?: string; metrics?: AnomalyMetric[] }[];
+  edges?: { edge?: string; metrics?: AnomalyMetric[] }[];
+  missing?: unknown[];
+}
+
+interface Place { service?: string; operation?: string; peer?: string }
+
+interface TracesData {
+  locations?: (Place & { message?: string; share?: number; normal_share?: number; traces?: number; trace_ids?: string[] })[];
+  slow?: (Place & { slow_median_ms?: number; normal_median_ms?: number; share?: number; trace_ids?: string[] })[];
+  missing?: unknown[];
+  incomplete?: unknown[];
+}
+
+type Translate = TFunction<'investigate', 'rca'>;
+
+const rankSignals = ['strength', 'trace', 'order', 'change', 'log'] as const;
+const metricTone: Record<string, Tone> = { anomalous: 'bad', normal: 'ok', missing: 'warn', insufficient: 'warn' };
+
+/** Any list entry as one line of text; the server may hand back strings or small objects. */
+const line = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value));
+
+const placeText = (place: Place | undefined) => (place?.service ? `${place.service}${place.operation ? ` · ${place.operation}` : ''}${place.peer ? ` → ${place.peer}` : ''}` : null);
+
+function useAt() {
+  const timezone = useTimezone();
+  return (iso: string | undefined) => {
+    if (!iso) return null;
+    return Number.isNaN(Date.parse(iso)) ? iso : formatClock(iso, timezone);
+  };
+}
+
+function Mono({ children }: { children: ReactNode }) {
+  return <span className="font-mono text-xs text-code-fg">{children}</span>;
+}
+
+/** Each id opens the trace page on that trace. */
+function TraceLinks({ ids }: { ids: string[] | undefined }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  if (!ids?.length) return null;
+  return (
+    <>
+      {ids.map(id => (
+        <Link key={id} to={`/traces?trace=${encodeURIComponent(id)}`} target="_blank" aria-label={t('openTrace', { id })} className="font-mono text-[11px] text-accent-fg hover:underline">{id.slice(0, 8)}</Link>
+      ))}
+    </>
+  );
+}
+
+function Fold({ title, count, children }: { title: string; count: number; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-col gap-1">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="inline-flex w-fit items-center gap-1 text-[13px] font-medium text-accent-fg hover:underline">
+        <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+        {title}<span className="font-normal text-dim">· {count}</span>
+      </button>
+      <Expand open={open}><div className="ml-[18px] border-l border-line pl-3">{children}</div></Expand>
+    </div>
+  );
+}
+
+function Evidence({ item, against }: { item: Support; against: boolean }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  return (
+    <li className="flex items-start gap-2 text-xs leading-5">
+      <Badge tone={against ? 'warn' : 'neutral'}>{against ? t('against') : t('supports')}</Badge>
+      {item.signal && <span className="shrink-0 text-dim">{t(`signal.${item.signal}`, { defaultValue: item.signal })}</span>}
+      <span className="min-w-0 flex-1 break-words">
+        {item.text}
+        {item.trace_ids && item.trace_ids.length > 0 && <span className="ml-1.5 inline-flex flex-wrap gap-x-1.5"><TraceLinks ids={item.trace_ids} /></span>}
+        {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-[11px] text-dim">{id}</span>)}
+        {item.query && <span className="ml-1 inline-flex align-middle"><CopyButton text={item.query} label={t('copyQuery')} showText={false} /></span>}
+      </span>
+    </li>
+  );
+}
+
+function changeText(candidate: Candidate, t: Translate): string | null {
+  const change = candidate.change;
+  if (!change || (!change.kind && !change.what)) return null;
+  const kind = change.kind ? t(`change.${change.kind}`, { defaultValue: change.kind }) : '';
+  return [kind, change.what].filter(Boolean).join(' · ');
+}
+
+function CandidateRow({ index, candidate, selected, reason }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const at = useAt();
+  const [open, setOpen] = useState(selected);
+  const firstText = placeText(candidate.first_failure);
+  const change = changeText(candidate, t);
+  const onset = at(candidate.onset?.start);
+  // Evidence is cut to bare sentences when the tool output runs out of room.
+  const asSupport = (item: Support | string): Support => typeof item === 'string' ? { text: item } : item;
+  // The same sentence can arrive more than once, and the report's own reason is shown above already.
+  const unique = (items: Support[]) => items.filter((item, i) => item.text !== reason && items.findIndex(other => other.text === item.text) === i);
+  const supports = unique((candidate.supports ?? []).map(asSupport));
+  const against = unique((candidate.against ?? []).map(asSupport));
+  const neutral = new Set(candidate.neutral_signals ?? []);
+  return (
+    <li className="flex flex-col gap-1.5">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="motion-fast flex w-full items-start gap-2.5 rounded text-left transition-colors hover:bg-panel-2/60">
+        <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
+        <Mono>{candidate.object ?? t('unknown')}</Mono>
+        {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
+        <span className={`min-w-0 flex-1 break-words ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
+        {selected && <Badge tone="ok">{t('selected')}</Badge>}
+        {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
+        <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
+      </button>
+      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}</p>}
+      <Expand open={open}>
+        <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
+          <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
+            <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
+            {onset && <span>{t('onset')} <Mono>{onset}</Mono></span>}
+          </p>
+          <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
+            {rankSignals.map(signal => {
+              const rank = candidate.ranks?.[signal];
+              return <span key={signal}>{t(`signal.${signal}`)} <span className="tabular-nums text-code-fg">{typeof rank === 'number' && !neutral.has(signal) ? rank : t('unknown')}</span></span>;
+            })}
+          </p>
+          {supports.length + against.length > 0 && (
+            <ul className="m-0 flex list-none flex-col gap-1 p-0">
+              {supports.map((item, i) => <Evidence key={`s${i}`} item={item} against={false} />)}
+              {against.map((item, i) => <Evidence key={`a${i}`} item={item} against />)}
+            </ul>
+          )}
+        </div>
+      </Expand>
+    </li>
+  );
+}
+
+/** A long line shows its first two lines until clicked. */
+function Line({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return <li onClick={() => setOpen(value => !value)} className={open ? 'cursor-pointer' : 'line-clamp-2 cursor-pointer'}>{text}</li>;
+}
+
+function Lines({ items }: { items: string[] }) {
+  return <ul className="m-0 flex list-disc flex-col gap-0.5 pl-5 text-xs text-muted">{items.map((text, i) => <Line key={i} text={text} />)}</ul>;
+}
+
+/** The three folds under the candidates: how far it reaches, what was ruled out, what could not be seen. */
+function Sections({ data }: { data: CandidatesData }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const affected = data.affected ?? [];
+  const excluded = data.excluded ?? [];
+  const blind = data.blind_spots ?? [];
+  return (
+    <div className="flex flex-col gap-1.5">
+      {affected.length > 0 && <Fold title={t('affected')} count={affected.length}><p className="m-0 flex flex-wrap gap-x-3 gap-y-0.5">{affected.map(name => <Mono key={name}>{name}</Mono>)}</p></Fold>}
+      {excluded.length > 0 && (
+        <Fold title={t('excluded')} count={excluded.length}>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs">
+            {excluded.map((item, i) => (
+              <li key={i} className="flex items-start gap-2">
+                <Mono>{item.object}</Mono>
+                {item.rule && <Badge>{t(`rule.${item.rule}`, { defaultValue: item.rule })}</Badge>}
+                <span className="min-w-0 flex-1 text-muted">{item.reason}</span>
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
+      {blind.length > 0 && <Fold title={t('blindSpots')} count={blind.length}><Lines items={blind} /></Fold>}
+    </div>
+  );
+}
+
+/** The newest successful candidates step of an investigation, parsed; null when there is none. */
+function useCandidates(steps: Step[] | undefined): CandidatesData | null {
+  return useMemo(() => {
+    const step = [...(steps ?? [])].reverse().find(item => item.name === 'get_rca_candidates' && item.status === 'ok' && item.result);
+    return step ? parseResult<CandidatesData>(step.result) : null;
+  }, [steps]);
+}
+
+/** In the report body, under the root cause: the ranked candidates, which one the report chose, and what was ruled out. */
+export function RcaCandidates({ report, steps, headingClass }: { report: Report; steps: Step[] | undefined; headingClass: string }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const data = useCandidates(steps);
+  if (!data) return null;
+  const candidates = data.candidates ?? [];
+  const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
+  const none = data.verdict === 'no_anomaly' || candidates.length === 0;
+  return (
+    <div className="flex flex-col gap-2">
+      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{t('title')}</h3>
+      {none ? (
+        <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
+      ) : (
+        <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
+          {candidates.map((candidate, index) => (
+            <CandidateRow
+              key={candidate.id ?? index} index={index} candidate={candidate}
+              selected={!!report.candidate && candidate.id === report.candidate}
+              reason={candidate.id !== undefined ? ruledOut.get(candidate.id) : undefined}
+            />
+          ))}
+        </ol>
+      )}
+      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}</p>}
+      <Sections data={data} />
+    </div>
+  );
+}
+
+function MetricRow({ name, metric }: { name?: string; metric: AnomalyMetric }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const at = useAt();
+  const status = metric.status ?? 'missing';
+  const onset = at(metric.onset_start);
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs leading-[22px]">
+      {name && <Mono>{name}</Mono>}
+      <span className="text-muted">{metric.metric ?? t('unknown')}</span>
+      <Badge tone={metricTone[status] ?? 'neutral'}>{t(`metric.${status}`, { defaultValue: status })}</Badge>
+      {status === 'anomalous' && (
+        <>
+          {metric.direction && <span aria-label={t(`direction.${metric.direction}`, { defaultValue: metric.direction })} className="text-muted">{metric.direction === 'down' ? '↓' : '↑'}</span>}
+          {metric.shape && <span className="text-dim">{t(`shape.${metric.shape}`, { defaultValue: metric.shape })}</span>}
+          {onset && <span className="text-dim">{onset}</span>}
+          {metric.baseline !== undefined && metric.peak !== undefined && <span className="font-mono tabular-nums text-muted">{metric.baseline} → {metric.peak}</span>}
+        </>
+      )}
+    </li>
+  );
+}
+
+function Anomalies({ data }: { data: AnomaliesData }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const groups = [
+    ...(data.services ?? []).map(item => ({ name: item.service ?? '', metrics: item.metrics })),
+    ...(data.edges ?? []).map(item => ({ name: item.edge ?? '', metrics: item.metrics })),
+  ];
+  const rows: { name: string; metric: AnomalyMetric }[] = [];
+  let normal = 0;
+  for (const group of groups) {
+    for (const metric of group.metrics ?? []) {
+      if (metric.status === 'normal') normal += 1;
+      else rows.push({ name: group.name, metric });
+    }
+  }
+  const missing = (data.missing ?? []).map(line);
+  return (
+    <div className="flex flex-col gap-1.5">
+      {rows.length > 0 && <ul className="m-0 flex list-none flex-col gap-0.5 p-0">{rows.map((row, i) => <MetricRow key={i} name={row.name} metric={row.metric} />)}</ul>}
+      {normal > 0 && <p className="m-0 text-xs text-dim">{t('normalCount', { count: normal })}</p>}
+      {missing.length > 0 && <Lines items={missing} />}
+    </div>
+  );
+}
+
+function Traces({ data }: { data: TracesData }) {
+  const { t, i18n } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const percent = (value: number | undefined) => (value === undefined ? t('missing') : new Intl.NumberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 }).format(value));
+  const notes = [...(data.missing ?? []), ...(data.incomplete ?? [])].map(line);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <ul className="m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
+        {(data.locations ?? []).map((item, i) => (
+          <li key={`l${i}`} className="flex flex-wrap items-start gap-x-2 gap-y-0.5">
+            <Mono>{placeText(item) ?? t('unknown')}</Mono>
+            {item.message && <span className="min-w-0 break-all text-muted">{item.message}</span>}
+            <span className="tabular-nums text-dim">{t('share', { share: percent(item.share), normal: percent(item.normal_share), count: item.traces ?? 0 })}</span>
+            <TraceLinks ids={item.trace_ids} />
+          </li>
+        ))}
+        {(data.slow ?? []).map((item, i) => (
+          <li key={`s${i}`} className="flex flex-wrap items-start gap-x-2 gap-y-0.5">
+            <Badge tone="warn">{t('slow')}</Badge>
+            <Mono>{placeText(item) ?? t('unknown')}</Mono>
+            <span className="tabular-nums text-dim">{t('median', { slow: item.slow_median_ms ?? t('missing'), normal: item.normal_median_ms ?? t('missing') })}</span>
+            <TraceLinks ids={item.trace_ids} />
+          </li>
+        ))}
+      </ul>
+      {notes.length > 0 && <Lines items={notes} />}
+    </div>
+  );
+}
+
+function CandidateSummary({ data }: { data: CandidatesData }) {
+  const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const candidates = data.candidates ?? [];
+  if (data.verdict === 'no_anomaly' || candidates.length === 0) return <p className="m-0 text-xs text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>;
+  return (
+    <ol className="m-0 flex list-none flex-col gap-1 p-0 text-xs leading-[22px]">
+      {candidates.map((item, i) => (
+        <li key={item.id ?? i} className="flex items-start gap-2">
+          <span className="shrink-0 font-mono text-dim">{item.id ?? i + 1}</span>
+          <Mono>{item.object ?? t('unknown')}</Mono>
+          {item.kind && <Badge>{t(`kind.${item.kind}`, { defaultValue: item.kind })}</Badge>}
+          <span className="min-w-0 flex-1 break-words text-muted">{changeText(item, t) ?? t('unknown')}</span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+/** For the three root-cause tools, a compact view of what they found, shown inside the step that ran them. */
+export function RcaEvidence({ step }: { step: Step }) {
+  const known = step.name === 'get_rca_candidates' || step.name === 'service_anomalies' || step.name === 'trace_error_summary';
+  const data = useMemo(() => (step.status === 'ok' && known && step.result ? parseResult<CandidatesData & AnomaliesData & TracesData>(step.result) : null), [step.status, step.result, known]);
+  if (!data) return null;
+  if (step.name === 'get_rca_candidates') return <CandidateSummary data={data} />;
+  if (step.name === 'service_anomalies') return <Anomalies data={data} />;
+  return <Traces data={data} />;
+}

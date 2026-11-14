@@ -39,6 +39,7 @@ func (s *service) pick() *inst { return s.insts[rand.IntN(len(s.insts))] }
 type world struct {
 	checkout, order, cart, inventory, payment, report, legacy *service
 	all                                                       []*service
+	fault                                                     string
 }
 
 func newWorld(ctx context.Context, endpoint string) (*world, error) {

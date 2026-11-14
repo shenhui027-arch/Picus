@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -37,6 +39,9 @@ type Report struct {
 	ModelName      string     `json:"model_name"`
 	RunID          *int64     `json:"run_id"`
 	RootCause      string     `json:"root_cause"`
+	Candidate      string     `json:"candidate"`
+	Refutation     string     `json:"refutation"`
+	RuledOut       []RuledOut `json:"ruled_out"`
 	Object         string     `json:"object"`
 	WindowStart    *time.Time `json:"window_start"`
 	WindowEnd      *time.Time `json:"window_end"`
@@ -61,6 +66,12 @@ type Evidence struct {
 	Finding string `json:"finding"`
 }
 
+// RuledOut records why a candidate was not selected.
+type RuledOut struct {
+	Candidate string `json:"candidate"`
+	Reason    string `json:"reason"`
+}
+
 // Action is a suggested next step. Nothing is ever carried out by the investigation itself.
 type Action struct {
 	Kind    string `json:"kind"` // readonly | approval | ticket
@@ -75,22 +86,28 @@ const (
 	maxEvidence = 20
 	maxGaps     = 10
 	maxActions  = 8
+	maxRuledOut = 5
 
-	maxRootCause = 300
-	maxObject    = 200
-	maxFinding   = 500
-	maxGap       = 300
-	maxTitle     = 200
-	maxCommand   = 1000
+	maxRootCause      = 300
+	maxObject         = 200
+	maxFinding        = 500
+	maxGap            = 300
+	maxTitle          = 200
+	maxCommand        = 1000
+	maxRefutation     = 500
+	maxRuledOutReason = 300
 )
 
 // submission is the arguments of submit_report.
 type submission struct {
-	Conclusion  string `json:"conclusion"`
-	RootCause   string `json:"root_cause"`
-	Object      string `json:"object"`
-	WindowStart string `json:"window_start"`
-	WindowEnd   string `json:"window_end"`
+	Conclusion  string     `json:"conclusion"`
+	RootCause   string     `json:"root_cause"`
+	Candidate   string     `json:"candidate"`
+	Refutation  string     `json:"refutation"`
+	RuledOut    []RuledOut `json:"ruled_out"`
+	Object      string     `json:"object"`
+	WindowStart string     `json:"window_start"`
+	WindowEnd   string     `json:"window_end"`
 	Evidence    []struct {
 		Ref     string `json:"ref"`
 		Finding string `json:"finding"`
@@ -104,9 +121,12 @@ const submitName = "submit_report"
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
 - conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。
+- candidate：选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。
+- refutation：为推翻排第一的候选查了什么、有没有推翻，最多 500 字；本次运行有成功的 get_rca_candidates 且 verdict 为 candidates 时，conclusion 为 root_cause 就必须填写。
+- ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里最后一次成功的 get_rca_candidates 结果。
 - object：涉及的对象（服务、主机、设备、数据库等）。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
-- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。
+- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。
 - gaps：没查到、工具失败或没能确认的部分。
 - actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
 
@@ -117,6 +137,11 @@ var submitSchema = json.RawMessage(`{
   "properties": {
     "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"]},
     "root_cause": {"type": "string"},
+    "candidate": {"type": "string", "description": "选中的候选编号，如 C1；根因不在候选里或没有候选时留空串"},
+    "refutation": {"type": "string", "maxLength": 500, "description": "为推翻排第一的候选查了什么、有没有推翻"},
+    "ruled_out": {"type": "array", "maxItems": 5, "items": {
+      "type": "object", "additionalProperties": false, "required": ["candidate", "reason"],
+      "properties": {"candidate": {"type": "string"}, "reason": {"type": "string", "maxLength": 300}}}},
     "object": {"type": "string"},
     "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
     "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
@@ -148,6 +173,28 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 		}
 	}
 	return byRef, refs
+}
+
+var (
+	candidateIDPattern      = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"`)
+	candidateVerdictPattern = regexp.MustCompile(`"verdict"\s*:\s*"candidates"`)
+	candidateObjectPattern  = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"\s*,\s*"object"\s*:\s*"([^"]*)"`)
+	reportIDPattern         = regexp.MustCompile(`C[0-9]+|T-[0-9a-f]{6}`)
+)
+
+// mentionedIDs finds candidate and template IDs delimited by non-alphanumeric characters.
+func mentionedIDs(s string) []string {
+	isAlnum := func(c byte) bool {
+		return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+	}
+	var ids []string
+	for _, match := range reportIDPattern.FindAllStringIndex(s, -1) {
+		if match[0] > 0 && isAlnum(s[match[0]-1]) || match[1] < len(s) && isAlnum(s[match[1]]) {
+			continue
+		}
+		ids = append(ids, s[match[0]:match[1]])
+	}
+	return ids
 }
 
 // check is the Check of submit_report. Every problem found is listed, so the model can fix them
@@ -185,6 +232,53 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	tooLong("root_cause ", in.RootCause, maxRootCause)
 	tooLong("object ", in.Object, maxObject)
+	tooLong("refutation ", in.Refutation, maxRefutation)
+
+	// Candidate IDs are numbered per result, so C1 of one call and C1 of a later call may be
+	// different objects. Only the last successful result counts, as on the report page.
+	var candidates []string
+	objects := map[string]string{} // candidate ID -> its object, in the last result
+	hasCandidates := false
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
+			continue
+		}
+		hasCandidates = candidateVerdictPattern.MatchString(s.Result)
+		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
+			if !slices.Contains(candidates, match[1]) {
+				candidates = append(candidates, match[1])
+			}
+		}
+		for _, match := range candidateObjectPattern.FindAllStringSubmatch(s.Result, -1) {
+			objects[match[1]] = match[2]
+		}
+		break
+	}
+	available := strings.Join(candidates, "、")
+	if available == "" {
+		available = "无"
+	}
+	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
+		bad("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
+	}
+	// A model that read C1 off an earlier call means that call's object; the ID alone cannot tell.
+	// Naming the object the last result gives that ID is what makes the choice unambiguous.
+	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !strings.Contains(in.Object, object) {
+		bad("candidate %s 在最后一次 get_rca_candidates 结果里是 %s，与 object %q 不一致；请按最后一次结果选编号，或把 object 写成所选候选的对象", in.Candidate, object, in.Object)
+	}
+	if hasCandidates && in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
+		bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")
+	}
+	if len(in.RuledOut) > maxRuledOut {
+		bad("ruled_out 最多 %d 条", maxRuledOut)
+	}
+	for i, r := range in.RuledOut {
+		if !slices.Contains(candidates, r.Candidate) {
+			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
+		}
+		tooLong(fmt.Sprintf("第 %d 条 ruled_out 的 reason ", i+1), r.Reason, maxRuledOutReason)
+	}
 
 	start, okStart := parseWindow(in.WindowStart)
 	end, okEnd := parseWindow(in.WindowEnd)
@@ -208,8 +302,15 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			bad("第 %d 条依据的 finding 为空", i+1)
 		}
 		tooLong(fmt.Sprintf("第 %d 条依据的 finding ", i+1), e.Finding, maxFinding)
-		if _, ok := byRef[e.Ref]; !ok {
+		if step, ok := byRef[e.Ref]; !ok {
 			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
+		} else {
+			ids := mentionedIDs(step.Result)
+			for _, id := range mentionedIDs(e.Finding) {
+				if !slices.Contains(ids, id) {
+					bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
+				}
+			}
 		}
 	}
 	if len(unknown) > 0 {
@@ -265,6 +366,9 @@ type outcome struct {
 	reasonCode  string
 	reason      string
 	rootCause   string
+	candidate   string
+	refutation  string
+	ruledOut    []RuledOut
 	object      string
 	windowStart *time.Time
 	windowEnd   *time.Time
@@ -317,7 +421,14 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	var in submission
 	_ = json.Unmarshal(res.Final, &in) // it passed check
 	byRef, _ := citable(steps)
-	out := outcome{object: in.Object, gaps: append([]string{}, in.Gaps...), actions: append([]Action{}, in.Actions...)}
+	out := outcome{
+		candidate:  in.Candidate,
+		refutation: in.Refutation,
+		ruledOut:   append([]RuledOut{}, in.RuledOut...),
+		object:     in.Object,
+		gaps:       append([]string{}, in.Gaps...),
+		actions:    append([]Action{}, in.Actions...),
+	}
 	out.windowStart, _ = parseWindow(in.WindowStart)
 	out.windowEnd, _ = parseWindow(in.WindowEnd)
 	for _, e := range in.Evidence {
