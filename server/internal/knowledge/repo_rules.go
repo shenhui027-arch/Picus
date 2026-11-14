@@ -41,7 +41,7 @@ func (r repoRules) match(filePath string) bool {
 			continue
 		}
 		for _, segment := range segments {
-			if matched, _ := path.Match(rule, segment); matched {
+			if matched, _ := path.Match(strings.ToLower(rule), strings.ToLower(segment)); matched {
 				return false
 			}
 		}

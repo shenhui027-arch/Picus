@@ -185,6 +185,8 @@ func (s *store) deleteRepo(ctx context.Context, id int64, actor string) error {
 	return nil
 }
 
+// requestSync queues a sync that compares every file again even when the branch has not moved:
+// what kept a file out (a conflicting document, say) may be gone since.
 func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -192,7 +194,7 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 	}
 	defer tx.Rollback(ctx)
 	var name string
-	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true WHERE id = $1 RETURNING name`, id).Scan(&name)
+	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, last_commit = '' WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoNotFound
 	}
