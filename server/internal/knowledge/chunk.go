@@ -40,9 +40,15 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 // markdownChunks cuts Markdown at every heading that sits directly in the document: a chunk is the
 // heading and the blocks up to the next one. It also returns the first level-1 heading.
+//
+// Every chunk carries the lines of its section in body (from 1): from the heading's line to the
+// last non-blank line before the next top-level heading; the text before the first heading runs
+// from its first non-blank line. The pieces of a long section all carry the section's lines.
 func markdownChunks(body string) ([]chunk, string) {
 	src := []byte(body)
 	doc := markdown.Parser().Parse(text.NewReader(src))
+	lines := newLineIndex(body)
+	sourceLines := strings.Split(body, "\n")
 
 	// Count every heading in document order, nested ones included, the way the console's
 	// renderer numbers them.
@@ -59,21 +65,42 @@ func markdownChunks(body string) ([]chunk, string) {
 	})
 
 	var chunks []chunk
-	current := chunk{section: -1}
+	current := chunk{section: -1, startLine: 1}
 	var blocks []string
-	flush := func(always bool) {
+	flush := func(endLine int, always bool) {
+		startLine := current.startLine
+		if current.section < 0 {
+			for startLine <= endLine && strings.TrimSpace(sourceLines[startLine-1]) == "" {
+				startLine++
+			}
+		}
+		for endLine >= startLine && strings.TrimSpace(sourceLines[endLine-1]) == "" {
+			endLine--
+		}
 		pieces := packBlocks(blocks, maxChunkRunes, blockSep)
 		if len(pieces) == 0 && always {
 			pieces = []piece{{}}
 		}
 		for i, p := range pieces {
-			chunks = append(chunks, chunk{heading: current.heading, level: current.level, section: current.section, content: p.text, continues: i > 0, glue: p.glue})
+			chunks = append(chunks, chunk{heading: current.heading, level: current.level, section: current.section, content: p.text, continues: i > 0, glue: p.glue, startLine: startLine, endLine: endLine})
 		}
 	}
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
 		if h, ok := n.(*ast.Heading); ok {
-			flush(current.section >= 0)
-			current = chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n]}
+			startLine := 1
+			if current.section >= 0 {
+				startLine = current.startLine + 1
+			}
+			if h.Lines().Len() > 0 {
+				startLine = lines.line(h.Lines().At(0).Start)
+			} else {
+				// An empty heading ("#" alone) has no text to place it by: it is the next line of only #.
+				for startLine < len(sourceLines) && (strings.TrimSpace(sourceLines[startLine-1]) == "" || strings.Trim(strings.TrimSpace(sourceLines[startLine-1]), "#") != "") {
+					startLine++
+				}
+			}
+			flush(startLine-1, current.section >= 0)
+			current = chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}
 			blocks = nil
 			continue
 		}
@@ -81,7 +108,7 @@ func markdownChunks(body string) ([]chunk, string) {
 			blocks = append(blocks, block)
 		}
 	}
-	flush(current.section >= 0)
+	flush(len(sourceLines), current.section >= 0)
 	return chunks, firstH1
 }
 

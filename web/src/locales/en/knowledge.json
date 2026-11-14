@@ -204,6 +204,16 @@
     "files_other": "{{count, number}} files",
     "chunks_one": "{{count, number}} chunk",
     "chunks_other": "{{count, number}} chunks",
+    "chunkedBy": {
+      "syntax_one": "Cut by syntax tree: {{count, number}} file",
+      "syntax_other": "Cut by syntax tree: {{count, number}} files",
+      "markdown_one": "Cut by headings: {{count, number}} file",
+      "markdown_other": "Cut by headings: {{count, number}} files",
+      "lines_one": "Cut by lines: {{count, number}} file",
+      "lines_other": "Cut by lines: {{count, number}} files",
+      "failed_one": "Did not parse, cut by lines: {{count, number}} file",
+      "failed_other": "Did not parse, cut by lines: {{count, number}} files"
+    },
     "skipped": {
       "limit_files": "Reached the limit of {{count, number}} files; the rest were not indexed",
       "limit_chunks": "Reached the limit of {{count, number}} chunks; the rest was not indexed",
@@ -352,6 +362,31 @@
         "body": "Switching back changes every search result.",
         "confirm": "Switch back"
       }
+    }
+  },
+  "symbols": {
+    "title": "Symbols",
+    "filter": "Filter symbols",
+    "noMatch": "No matching symbols",
+    "back": "Back to symbols",
+    "byName": "Matched by name, without type resolution: different symbols with the same name are listed together, and a local variable of the same name may count as a reference. Only files cut by syntax tree are covered.",
+    "definitions": "Definitions",
+    "references": "References",
+    "sameNameNote": "Matched by name; may include other symbols with the same name",
+    "noDefinitions": "No definition found",
+    "noReferences": "No references found",
+    "moreReferences_one": "{{count, number}} more not shown",
+    "moreReferences_other": "{{count, number}} more not shown",
+    "kind": {
+      "function": "Function",
+      "method": "Method",
+      "class": "Class",
+      "interface": "Interface",
+      "struct": "Struct",
+      "type": "Type",
+      "enum": "Enum",
+      "const": "Constant",
+      "var": "Variable"
     }
   }
 }

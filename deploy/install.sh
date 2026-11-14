@@ -500,7 +500,7 @@ cmd_install() {
   say "Picus $VERSION 安装完成。"
   say "  访问地址：$(access_url)"
   [ -n "$NO_OBS" ] || say "  Grafana：http://$(bind_host "$gp"):${gp##*:}（账号 admin，密码是 .env 里的 GRAFANA_ADMIN_PASSWORD）"
-  say "  初始账号 admin，初始密码为产品默认初始密码（见 docs/部署.md「首次登录」），首次登录会要求修改；如在 .env 里设了 PICUS_ADMIN_PASSWORD 则以它为准。"
+  say "  初始账号 admin，初始密码为产品默认初始密码（见 docs/部署.md「首次登录」），首次登录会提示修改（可以跳过）；如在 .env 里设了 PICUS_ADMIN_PASSWORD 则以它为准。"
   say "  配置文件：$DIR/.env。请另行备份其中的 PICUS_SECRET_KEY：没有它就解不开平台里加密保存的凭据。"
   say ""
   say "下一步：在控制台「设置 → Edge 代理」生成一次性令牌，在被管机器上执行页面给出的安装命令。"

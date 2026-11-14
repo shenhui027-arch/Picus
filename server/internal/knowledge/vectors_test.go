@@ -281,9 +281,10 @@ func TestRepositoryVectorSwitch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := "func releaseConnections(pool *Pool) {\n\t// 归还连接池里的空闲连接\n\tpool.Drain()\n}\n"
-	chunks, _ := lineChunks(text)
-	if err := e.module.store.saveRepoFile(ctx, repo, "c1", "pool/release.go", "b1", text, chunks); err != nil {
+	text := "package pool\n\nfunc releaseConnections(pool *Pool) {\n\t// 归还连接池里的空闲连接\n\tpool.Drain()\n}\n"
+	// Cut by lines first, as a file is when its index predates syntax-tree cutting.
+	byLines, _ := lineChunks(text)
+	if err := e.module.store.saveRepoFile(ctx, repo, "c1", "pool/release.go", "b1", text, repoSplit{chunks: byLines, chunkedBy: chunkedByLines}); err != nil {
 		t.Fatal(err)
 	}
 	e.indexAll()
@@ -307,6 +308,36 @@ func TestRepositoryVectorSwitch(t *testing.T) {
 	}
 	if r := e.hybrid(q("归还空闲连接") + "&source=repo:" + itoa(repo.ID)); !strings.Contains(r.via(repoPathPrefix+itoa(repo.ID)+"/pool/release.go"), "vector") {
 		t.Fatalf("repository chunk not found by vector: %+v", r)
+	}
+
+	// Cut again at its declarations (the cutting rules changed): the chunks are new, so are their
+	// vectors, led by the symbol path; the vectors of the line chunks go with them.
+	split := splitText("pool/release.go", text)
+	if split.chunkedBy != chunkedBySyntax {
+		t.Fatalf("release.go cut by %s", split.chunkedBy)
+	}
+	before := len(e.fake.Inputs())
+	if err := e.module.store.saveRepoFile(ctx, repo, "c2", "pool/release.go", "b1", text, split); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	recut := e.fake.Inputs()[before:]
+	if len(recut) == 0 || !strings.HasPrefix(recut[0], "pool/release.go › releaseConnections\n") {
+		t.Fatalf("re-cut file sent %q, want it led by its symbol path", recut)
+	}
+	if n := e.orphans(); n != 0 {
+		t.Fatalf("%d vectors of the line chunks left", n)
+	}
+
+	// A blank line above moves the function down a line; its text and path are the same, so is its vector.
+	before = len(e.fake.Inputs())
+	moved := "\n" + text
+	if err := e.module.store.saveRepoFile(ctx, repo, "c3", "pool/release.go", "b2", moved, splitText("pool/release.go", moved)); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	if sent := e.fake.Inputs()[before:]; len(sent) != 0 {
+		t.Fatalf("moving the function down a line sent %q", sent)
 	}
 
 	if rec := e.do("admin", http.MethodDelete, "/api/v1/knowledge/repos/"+itoa(repo.ID), nil, ""); rec.Code != http.StatusNoContent {

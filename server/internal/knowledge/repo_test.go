@@ -212,7 +212,8 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 
 	synced := env.waitSynced()
-	if synced.Status != "partial" || synced.Stats.Files != 3 || synced.Stats.SkippedBinary != 1 || synced.Stats.SkippedConflict != 1 || synced.LastSyncedAt == nil {
+	if synced.Status != "partial" || synced.Stats.Files != 3 || synced.Stats.SkippedBinary != 1 || synced.Stats.SkippedConflict != 1 || synced.LastSyncedAt == nil ||
+		synced.Stats.SyntaxFiles != 1 || synced.Stats.MarkdownFiles != 1 || synced.Stats.LineFiles != 1 {
 		t.Fatalf("first sync: %+v", synced)
 	}
 	var body string
@@ -226,7 +227,7 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 	hit := result.Items[0]
 	if hit.Document.RepoPath != "internal/pool/pool.go" || hit.Document.RepoCommit != synced.LastCommit || hit.Document.Source != "gateway" ||
-		hit.Chunk.StartLine == nil || *hit.Chunk.StartLine != 1 || *hit.Chunk.EndLine != 4 || len(hit.Highlights) == 0 {
+		hit.Chunk.StartLine == nil || *hit.Chunk.StartLine != 1 || *hit.Chunk.EndLine != 4 || hit.Chunk.Heading != "ErrPoolExhausted" || len(hit.Highlights) == 0 {
 		t.Fatalf("hit: %+v chunk %+v", hit.Document, hit.Chunk)
 	}
 	unchanged := hit.Document
@@ -239,7 +240,9 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
 		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
 	}
-	if synced = env.waitSynced(); synced.Status != "partial" || synced.LastCommit != tip || synced.Stats.Files != 2 || synced.Documents != 2 {
+	// The unchanged file is not cut again, and still counts as cut by syntax.
+	if synced = env.waitSynced(); synced.Status != "partial" || synced.LastCommit != tip || synced.Stats.Files != 2 || synced.Documents != 2 ||
+		synced.Stats.SyntaxFiles != 1 || synced.Stats.MarkdownFiles != 1 || synced.Stats.LineFiles != 0 {
 		t.Fatalf("second sync: %+v", synced)
 	}
 	if result, _ := env.search(q("slowquerylog")); result.Total != 1 || result.Items[0].Document.RepoCommit != tip {
@@ -321,5 +324,32 @@ func TestDefaultRulesLeaveOutSecrets(t *testing.T) {
 		if rules.match(file) {
 			t.Errorf("%s indexed", file)
 		}
+	}
+}
+
+// A file that holds the parser (unclosed parentheses make it slow beyond any limit of its own)
+// is cut by lines once its worker runs out of time, and the sync goes on to the end.
+func TestPathologicalFileDoesNotHoldTheSync(t *testing.T) {
+	env := newTestEnv(t)
+	env.module.parser.repoTimeout = 2 * time.Second
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	server.commit(map[string]*string{
+		"web/stuck.js":                     str("x = " + strings.Repeat("(\n", 60000)),
+		"srv/server.go":                    str("package srv\n\nfunc Start() {}\n"),
+		".github/pull_request_template.md": str("<!--\nDescribe the change.\n-->\n"),
+	})
+	body, _ := json.Marshal(map[string]any{"name": "web", "url": web.URL + "/web.git", "branch": "master"})
+	started := time.Now()
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	if took := time.Since(started); took > 15*time.Second {
+		t.Fatalf("the sync took %s", took)
+	}
+	if synced.Status != "ok" || synced.Stats.Files != 3 || synced.Stats.SyntaxFiles != 1 || synced.Stats.SyntaxFailed != 1 ||
+		synced.Stats.LineFiles != 1 || len(synced.Stats.SyntaxFailedPaths) != 1 || synced.Stats.SyntaxFailedPaths[0] != "web/stuck.js" {
+		t.Fatalf("sync: %+v", synced)
 	}
 }

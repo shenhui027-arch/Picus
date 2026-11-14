@@ -19,6 +19,8 @@ const (
 	incidentsList = "GET /api/v1/incidents"
 	incidentByID  = "GET /api/v1/incidents/{id}"
 	knowledgeFind = "GET /api/v1/knowledge/search"
+	symbolDefs    = "GET /api/v1/knowledge/symbols/definitions"
+	symbolRefs    = "GET /api/v1/knowledge/symbols/references"
 )
 
 const deviceJSON = `{"id":3,"name":"web-01","status":"online","health":"warn","warnings":["磁盘"],"primary_ip":"10.0.0.5","edge_version":"1.2.0",
@@ -145,6 +147,8 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
 		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`},
+		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
+		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
 		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
 		"query_kube": {
 			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,
@@ -190,6 +194,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		traceSearch: ok(`{"items":[]}`), traceByID: ok(traceBody(nil)), servicesAPI: ok(`{"items":[],"window_seconds":300}`),
 		devicesList: ok(`{"items":[]}`), deviceByID: ok(`{"device":` + deviceJSON + `}`), incidentsList: ok(`{"items":[],"total":0}`),
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
+		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
 	}
 	f := newFake(all)
 	tools := Builtin(f.handler(), nil, func() time.Time { return testNow })
@@ -197,6 +202,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
+		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
 	}
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
@@ -208,8 +214,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 8 {
-		t.Fatalf("%d calls reached the modules, want 8", len(seen))
+	if len(seen) != 10 {
+		t.Fatalf("%d calls reached the modules, want 10", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {

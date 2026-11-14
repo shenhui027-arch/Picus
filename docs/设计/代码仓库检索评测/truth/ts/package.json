@@ -1,0 +1,7 @@
+{
+  "name": "truth-ts",
+  "private": true,
+  "type": "module",
+  "description": "符号真值（TS/JS）生成脚本，仅用于评测；typescript 装在 C:/rt/code-eval/ts-tools，通过 TS_TOOLS 环境变量引用",
+  "devDependencies": { "typescript": "5" }
+}

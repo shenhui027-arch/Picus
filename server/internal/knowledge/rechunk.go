@@ -116,6 +116,7 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 }
 
 // Code chunk boundaries belong to repository syncing; backfill only adds their embedding input.
+// A code chunk's heading is its symbol path (or empty when cut by lines), which is its heading path.
 func (s *store) rekeyRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, title string) error {
 	rows, err := tx.Query(ctx, `SELECT id, heading, content, start_line, end_line
 		FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, docID)
@@ -132,7 +133,7 @@ func (s *store) rekeyRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, tit
 			rows.Close()
 			return fmt.Errorf("scan repository chunk for rechunk: %w", err)
 		}
-		headingPath := codeHeadingPath(c)
+		headingPath := c.heading
 		ids = append(ids, id)
 		paths = append(paths, headingPath)
 		keys = append(keys, embedKey(title, headingPath, c.content))

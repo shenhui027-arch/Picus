@@ -32,14 +32,18 @@ const (
 )
 
 // workerRequest is the first line a worker reads; the file's bytes follow until end of input.
+// Format "repo" asks for a repository file cut by splitText, its text being the bytes.
 type workerRequest struct {
 	Path   string `json:"path"`
 	Format string `json:"format"`
 }
 
+const repoFormat = "repo"
+
 // workerResponse is what a worker writes: the parsed file, or why it could not be parsed.
 type workerResponse struct {
 	File    *parsedFile `json:"file,omitempty"`
+	Repo    *parsedRepo `json:"repo,omitempty"`    // for repoFormat
 	Error   string      `json:"error,omitempty"`   // a userError's message, shown as is
 	Failure string      `json:"failure,omitempty"` // an unexpected error, logged
 }
@@ -64,6 +68,66 @@ type parsedChunk struct {
 	Glue      string `json:"glue,omitempty"`
 }
 
+// parsedRepo is a repoSplit on the wire.
+type parsedRepo struct {
+	Chunks    []parsedRepoChunk  `json:"chunks"`
+	ChunkedBy string             `json:"chunked_by"`
+	Symbols   []parsedRepoSymbol `json:"symbols"`
+	Refs      []parsedRepoRef    `json:"refs"`
+	LongLine  bool               `json:"long_line"`
+}
+
+type parsedRepoChunk struct {
+	parsedChunk
+	StartLine int `json:"start_line"`
+	EndLine   int `json:"end_line"`
+}
+
+type parsedRepoSymbol struct {
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Parent    string `json:"parent"`
+	Container string `json:"container"`
+	StartLine int    `json:"start_line"`
+	EndLine   int    `json:"end_line"`
+}
+
+type parsedRepoRef struct {
+	Name string `json:"name"`
+	Line int    `json:"line"`
+}
+
+func toParsedRepo(split repoSplit) parsedRepo {
+	r := parsedRepo{ChunkedBy: split.chunkedBy, LongLine: split.longLine}
+	for _, c := range split.chunks {
+		r.Chunks = append(r.Chunks, parsedRepoChunk{
+			parsedChunk: parsedChunk{Heading: c.heading, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue},
+			StartLine:   c.startLine, EndLine: c.endLine,
+		})
+	}
+	for _, s := range split.symbols {
+		r.Symbols = append(r.Symbols, parsedRepoSymbol{Name: s.name, Kind: s.kind, Parent: s.parent, Container: s.container, StartLine: s.startLine, EndLine: s.endLine})
+	}
+	for _, ref := range split.refs {
+		r.Refs = append(r.Refs, parsedRepoRef{Name: ref.name, Line: ref.line})
+	}
+	return r
+}
+
+func (r parsedRepo) split() repoSplit {
+	split := repoSplit{chunkedBy: r.ChunkedBy, longLine: r.LongLine}
+	for _, c := range r.Chunks {
+		split.chunks = append(split.chunks, chunk{heading: c.Heading, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine})
+	}
+	for _, s := range r.Symbols {
+		split.symbols = append(split.symbols, symbol{name: s.Name, kind: s.Kind, parent: s.Parent, container: s.Container, startLine: s.StartLine, endLine: s.EndLine})
+	}
+	for _, ref := range r.Refs {
+		split.refs = append(split.refs, symbolRef{name: ref.Name, line: ref.Line})
+	}
+	return split
+}
+
 // RunParseWorker is the parse worker's main: it reads a workerRequest line and the file from
 // stdin, parses the file and writes a workerResponse to stdout. It returns the exit code.
 func RunParseWorker(stdin io.Reader, stdout io.Writer) int {
@@ -84,15 +148,20 @@ func RunParseWorker(stdin io.Reader, stdout io.Writer) int {
 		return 1
 	}
 	var resp workerResponse
-	file, err := parseFile(req.Path, req.Format, data)
-	var ue *userError
-	switch {
-	case err == nil:
-		resp.File = &file
-	case errors.As(err, &ue):
-		resp.Error = ue.message
-	default:
-		resp.Failure = err.Error()
+	if req.Format == repoFormat {
+		repo := toParsedRepo(splitText(req.Path, string(data)))
+		resp.Repo = &repo
+	} else {
+		file, err := parseFile(req.Path, req.Format, data)
+		var ue *userError
+		switch {
+		case err == nil:
+			resp.File = &file
+		case errors.As(err, &ue):
+			resp.Error = ue.message
+		default:
+			resp.Failure = err.Error()
+		}
 	}
 	if err := json.NewEncoder(stdout).Encode(resp); err != nil {
 		fmt.Fprintln(os.Stderr, "parse worker: write result:", err)
@@ -172,10 +241,11 @@ func searchable(chunks []chunk) bool {
 
 // parser runs parse workers.
 type parser struct {
-	command []string // program and arguments of a worker
-	env     []string // a worker's whole environment
-	timeout time.Duration
-	log     *slog.Logger
+	command     []string // program and arguments of a worker
+	env         []string // a worker's whole environment
+	timeout     time.Duration
+	repoTimeout time.Duration // for a repository file (parseRepo)
+	log         *slog.Logger
 }
 
 func newParser(log *slog.Logger) *parser {
@@ -184,17 +254,27 @@ func newParser(log *slog.Logger) *parser {
 		log.Error("find own executable for parse workers", "error", err)
 	}
 	// The worker gets no environment: it needs none, and the server's holds secrets.
-	return &parser{command: []string{exe, ParseWorkerCommand}, env: []string{}, timeout: parseTimeout, log: log}
+	return &parser{command: []string{exe, ParseWorkerCommand}, env: []string{}, timeout: parseTimeout, repoTimeout: repoParseTimeout, log: log}
 }
 
 // parse runs one worker on a file. A failure the user can act on is a *userError; when ctx ends
 // first, the error is ctx's.
 func (p *parser) parse(ctx context.Context, filePath, format string, data []byte) (parsedFile, error) {
-	runCtx, cancel := context.WithTimeout(ctx, p.timeout)
+	resp, err := p.runWorker(ctx, filePath, format, data, p.timeout)
+	if err != nil {
+		return parsedFile{}, err
+	}
+	return *resp.File, nil
+}
+
+// runWorker runs one worker on a file within timeout. A failure the user can act on is a
+// *userError; when ctx ends first, the error is ctx's.
+func (p *parser) runWorker(ctx context.Context, filePath, format string, data []byte, timeout time.Duration) (workerResponse, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	header, err := json.Marshal(workerRequest{Path: filePath, Format: format})
 	if err != nil {
-		return parsedFile{}, err
+		return workerResponse{}, err
 	}
 	cmd := exec.CommandContext(runCtx, p.command[0], p.command[1:]...)
 	cmd.Env = p.env
@@ -216,37 +296,50 @@ func (p *parser) parse(ctx context.Context, filePath, format string, data []byte
 	}
 	switch {
 	case ctx.Err() != nil:
-		return parsedFile{}, ctx.Err()
+		return workerResponse{}, ctx.Err()
 	case stdout.exceeded:
 		logFailure("output over limit")
-		return parsedFile{}, userErrorf("解析结果超过 %d MiB，文件内容过多，请拆分后再导入", maxWorkerOutput>>20)
+		return workerResponse{}, userErrorf("解析结果超过 %d MiB，文件内容过多，请拆分后再导入", maxWorkerOutput>>20)
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
 		logFailure("timeout")
-		return parsedFile{}, userErrorf("解析超过 %d 秒，文件可能过大或结构异常", int(p.timeout.Seconds()))
+		return workerResponse{}, userErrorf("解析超过 %d 秒，文件可能过大或结构异常", int(timeout.Seconds()))
 	case runErr != nil && cmd.ProcessState == nil:
 		p.log.Error("start parse worker", "command", p.command[0], "error", runErr)
-		return parsedFile{}, userErrorf("服务器无法启动文件解析进程，请联系管理员")
+		return workerResponse{}, userErrorf("服务器无法启动文件解析进程，请联系管理员")
 	case runErr != nil:
 		if diagnosis := stderr.String(); strings.Contains(diagnosis, "out of memory") || strings.Contains(diagnosis, "cannot allocate memory") {
 			logFailure("memory limit")
-			return parsedFile{}, userErrorf("解析时内存超过上限（%d GiB），文件可能过大或结构异常", workerMemoryLimit>>30)
+			return workerResponse{}, userErrorf("解析时内存超过上限（%d GiB），文件可能过大或结构异常", workerMemoryLimit>>30)
 		}
 		logFailure("crashed")
-		return parsedFile{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
+		return workerResponse{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
 	}
 	var resp workerResponse
-	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil || (resp.File == nil && resp.Error == "" && resp.Failure == "") {
+	if err := json.Unmarshal(stdout.Bytes(), &resp); err != nil || (resp.File == nil && resp.Repo == nil && resp.Error == "" && resp.Failure == "") {
 		logFailure("invalid output")
-		return parsedFile{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
+		return workerResponse{}, userErrorf("文件解析失败，文件可能已损坏或结构异常")
 	}
 	switch {
 	case resp.Error != "":
-		return parsedFile{}, userErrorf("%s", resp.Error)
+		return workerResponse{}, userErrorf("%s", resp.Error)
 	case resp.Failure != "":
 		p.log.Warn("parse knowledge file", "path", filePath, "error", resp.Failure)
-		return parsedFile{}, userErrorf("文件解析失败，请确认文件没有损坏")
+		return workerResponse{}, userErrorf("文件解析失败，请确认文件没有损坏")
 	}
-	return *resp.File, nil
+	return resp, nil
+}
+
+// parseRepo runs one worker that cuts a repository file with splitText, within p.repoTimeout and
+// the worker's memory limit. It shares the running, limits and failure handling of parse (factor
+// them out rather than copy them): any failure of the worker (time or memory limit, crash, output
+// over its limit or unreadable) is logged as parse logs it and returned as an error the caller
+// treats as "cut by lines instead"; when ctx ends first, the error is ctx's.
+func (p *parser) parseRepo(ctx context.Context, filePath, text string) (repoSplit, error) {
+	resp, err := p.runWorker(ctx, filePath, repoFormat, []byte(text), p.repoTimeout)
+	if err != nil {
+		return repoSplit{}, err
+	}
+	return resp.Repo.split(), nil
 }
 
 // cappedBuffer keeps at most limit bytes. Past that it drops the rest, and when overflow is set

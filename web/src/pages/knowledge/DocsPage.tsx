@@ -241,7 +241,12 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
       <span className={code ? 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs leading-[18px] text-muted' : 'text-[13px] leading-5 text-muted'}><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
       {code ? (
-        <span className="font-mono text-xs leading-[18px] text-dim">
+        <span className="break-all font-mono text-xs leading-[18px] text-dim">
+          {hit.chunk.heading && (
+            <span className="text-muted">
+              <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /> ·{' '}
+            </span>
+          )}
           {hit.chunk.start_line != null && <>{t('docs.lineRange', { start: hit.chunk.start_line, end: hit.chunk.end_line ?? hit.chunk.start_line })} · </>}
           <span title={document.repo_commit}>{shortCommit(document.repo_commit)}</span>
         </span>

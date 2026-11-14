@@ -6,7 +6,7 @@ Edge 以 DaemonSet 运行，每个节点一个，采集节点自己的资源，�
 
 ## 前提
 
-- 平台已配置两个环境变量：`PICUS_PUBLIC_URL`（节点访问 Picus 用的地址）和 `PICUS_EDGE_IMAGE`（Edge 镜像）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。
+- 平台已配置两个环境变量：`PICUS_PUBLIC_URL`（节点访问 Picus 用的地址）和 `PICUS_EDGE_IMAGE`（Edge 镜像），写在安装目录的 `.env` 里（见 [部署.md](部署.md) 第 16 节）。没配置时下载清单会返回 409（`devices.daemonset_not_configured`）。`PICUS_PUBLIC_URL` 要用节点和集群 DNS 都能解析的名字或 IP；它是 `http://` 时清单会让 Edge 以明文连接，凭据和上报数据明文传输，只应在可信内网里这样用。
 - 集群每个节点都能访问 `PICUS_PUBLIC_URL`（Edge 只出不进），并拉得到 Edge 镜像。仓库里的 `deploy/Dockerfile` 有 `edge` 构建目标，自己构建并推到你的镜像仓库：
 
   ```bash

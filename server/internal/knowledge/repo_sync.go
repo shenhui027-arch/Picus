@@ -112,7 +112,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 	if err != nil {
 		return "", stats, err
 	}
-	if tip == row.LastCommit && tip != "" {
+	if tip == row.LastCommit && tip != "" && row.chunkerVersion == repoChunkerVersion {
 		return tip, row.Stats, nil
 	}
 	dir, err := os.MkdirTemp("", "picus-repo-*")
@@ -142,7 +142,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			stats.LimitsHit = append(stats.LimitsHit, "files")
 			return limitHit
 		}
-		if old := existing[filePath]; old.blob == blob {
+		// A file is kept only when its content and the way files are cut are both unchanged.
+		if old := existing[filePath]; old.blob == blob && row.chunkerVersion == repoChunkerVersion {
 			if stats.Chunks+old.chunks > repoChunksMax {
 				stats.LimitsHit = append(stats.LimitsHit, "chunks")
 				return limitHit
@@ -150,6 +151,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			kept[filePath] = true
 			stats.Files++
 			stats.Chunks += old.chunks
+			stats.countChunker(filePath, old.chunkedBy)
 			return nil
 		}
 		data, _, err := snap.read(blob, repoFileMax)
@@ -165,19 +167,22 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			stats.SkippedBinary++
 			return nil
 		}
-		chunks, longLine := lineChunks(text)
-		if longLine {
+		split, err := m.splitRepoFile(ctx, filePath, text)
+		if err != nil {
+			return err
+		}
+		if split.longLine {
 			stats.SkippedLongLines++
 			return nil
 		}
-		if len(chunks) == 0 {
+		if len(split.chunks) == 0 {
 			return nil
 		}
-		if stats.Chunks+len(chunks) > repoChunksMax {
+		if stats.Chunks+len(split.chunks) > repoChunksMax {
 			stats.LimitsHit = append(stats.LimitsHit, "chunks")
 			return limitHit
 		}
-		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, chunks); err != nil {
+		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, split); err != nil {
 			if errors.Is(err, errRepoPathTaken) {
 				stats.SkippedConflict++
 				return nil
@@ -186,7 +191,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 		}
 		kept[filePath] = true
 		stats.Files++
-		stats.Chunks += len(chunks)
+		stats.Chunks += len(split.chunks)
+		stats.countChunker(filePath, split.chunkedBy)
 		return nil
 	})
 	if err != nil && !errors.Is(err, limitHit) {

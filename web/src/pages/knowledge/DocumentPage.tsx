@@ -8,17 +8,19 @@ import { parseLines } from './CodeView';
 import { actionLink, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { DocumentBody } from './DocumentBody';
+import { SymbolsPane } from './SymbolsPane';
 
 /**
  * The full text of one document. `?section=N` scrolls to the Nth heading (or the Nth block of a
- * plain-text file); for a repository file, `?lines=10-48` marks those lines and scrolls to them.
+ * plain-text file); for a repository file, `?lines=10-48` marks those lines and scrolls to them,
+ * and `?symbol=Name` opens that name in the symbols pane.
  */
 export function DocumentPage() {
   const { t } = useTranslation('knowledge');
   const id = Number(useParams().id);
   const validId = Number.isInteger(id) && id > 0;
   const doc = useDocument(validId ? id : null);
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const date = useDateFormat();
   const { canDelete } = useKnowledgeAccess();
   const navigate = useNavigate();
@@ -32,6 +34,18 @@ export function DocumentPage() {
     if (lines) return { section: -1, ordinal: -1, lines };
     return section === null ? undefined : { section, ordinal: section };
   }, [linesParam, section]);
+
+  const symbol = params.get('symbol');
+  const openSymbol = (name: string | null) =>
+    setParams(
+      current => {
+        const next = new URLSearchParams(current);
+        if (name === null) next.delete('symbol');
+        else next.set('symbol', name);
+        return next;
+      },
+      { replace: true },
+    );
 
   const back = <Link to="/knowledge" className={actionLink}>{t('document.backToList')}</Link>;
   if (!validId || (doc.error instanceof ApiError && doc.error.status === 404)) {
@@ -84,7 +98,14 @@ export function DocumentPage() {
             {[t(`type.${data.type}`), data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
           </p>
         )}
-        <DocumentBody doc={data} target={target} />
+        {code ? (
+          <div className="grid gap-4 lg:items-start lg:has-[>aside]:grid-cols-[minmax(0,1fr)_300px]">
+            <DocumentBody doc={data} target={target} onWord={openSymbol} />
+            <SymbolsPane doc={data} symbol={symbol} onSymbol={openSymbol} />
+          </div>
+        ) : (
+          <DocumentBody doc={data} target={target} />
+        )}
       </Panel>
       {deleting && <DeleteDialog doc={data} onClose={() => setDeleting(false)} onDeleted={() => navigate('/knowledge')} />}
     </Page>

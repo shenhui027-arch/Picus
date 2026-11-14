@@ -21,8 +21,11 @@ const (
 
 // headingPaths gives each chunk the chain of headings above it and its own heading, outermost
 // first, joined by headingSeparator. A Markdown heading's level decides what it nests under; a
-// chunk without a level (text, PDF pages) has its own heading only. The document title is not part
-// of it (embedInput puts the title first), nor is a level-1 heading that repeats the title.
+// chunk without a level (text, PDF pages) has its own heading only, and so does a code chunk, whose
+// heading is already its symbol path ("Server › Start"; empty when cut by lines). Line numbers are
+// left out: they shift with every edit above a chunk, which would make it look new. The document
+// title is not part of it (embedInput puts the title, a file's path, first), nor is a level-1
+// heading that repeats the title.
 func headingPaths(title string, chunks []chunk) []string {
 	paths := make([]string, len(chunks))
 	var stack []chunk // the open headings, by increasing level
@@ -44,14 +47,6 @@ func headingPaths(title string, chunks []chunk) []string {
 		paths[i] = strings.Join(parts, headingSeparator)
 	}
 	return paths
-}
-
-func codeHeadingPath(c chunk) string {
-	lines := "L" + strconv.Itoa(c.startLine) + "–" + strconv.Itoa(c.endLine)
-	if c.heading != "" {
-		return c.heading + headingSeparator + lines
-	}
-	return lines
 }
 
 // embedInput is the text sent to the embedding model for a chunk: the document title and the

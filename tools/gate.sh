@@ -30,7 +30,7 @@ start_test_db() {
 
 go_in_docker() {
   MSYS_NO_PATHCONV=1 docker run --rm --network "$GATE_NET" -e PICUS_TEST_DATABASE_URL="$TEST_DB_URL" -v "$ROOT/server:/src" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build \
-    -w /src -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.24-alpine sh -c "$1"
+    -w /src -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS="-buildvcs=false -tags=$(cat "$ROOT/server/build.tags")" golang:1.24-alpine sh -c "$1"
 }
 
 # Scans every commit reachable from HEAD, so run the gate after committing. The scan reads history,
@@ -66,6 +66,17 @@ check_licenses() {
       files=$(find "$dir" -maxdepth 1 -type f \( -iname "licen[cs]e*" -o -iname "copying*" \))
       if [ -z "$files" ]; then echo "$mod: no license file"; bad=1
       elif grep -qiE "Mozilla|GNU|Affero|Eclipse|Server Side|Business Source" $files; then echo "$mod: license not allowed"; bad=1; fi
+    done
+    exit $bad
+  }' || return 1
+  # A module under an allowed license can still carry files under another one (gotreesitter ships GPL
+  # and MPL grammars): no Go file compiled into the binaries may declare a copyleft SPDX license.
+  go_in_docker 'go list -deps -f "{{if .Module}}{{if not .Module.Main}}{{.Dir}} {{join .GoFiles \" \"}}{{end}}{{end}}" ./cmd/picus ./cmd/picus-edge | {
+    bad=0
+    while read -r dir files; do
+      for f in $files; do
+        if head -20 "$dir/$f" | grep -qE "SPDX-License-Identifier:.*(GPL|MPL|EPL|SSPL|BUSL)"; then echo "$dir/$f: copyleft file compiled in"; bad=1; fi
+      done
     done
     exit $bad
   }' || return 1

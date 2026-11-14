@@ -40,6 +40,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/index", "viewer", m.getIndex)
 	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
+	m.registerSymbols(r)
 }
 
 func (m *Module) importDocuments(w http.ResponseWriter, r *http.Request, user auth.User) {

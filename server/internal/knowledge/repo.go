@@ -14,10 +14,15 @@ const (
 	repoFileMax      = 512 << 10        // a larger file is skipped
 	repoLineMaxRunes = 2000             // a file with a longer line is skipped: minified or generated
 	repoFilesMax     = 5000             // files indexed per repository
-	repoChunksMax    = 50000            // chunks indexed per repository
+	repoChunksMax    = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
 	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
 	repoCheckTimeout = 15 * time.Second // the connectivity check
 	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
+	repoParseTimeout = 10 * time.Second // a parse worker cutting one repository file by syntax
+	// repoChunkerVersion is the version of how files are cut. Raise it with any change that cuts
+	// files differently (a parser, a grammar, the declaration tables, chunk sizes): each source then
+	// cuts every file again at its next sync, those the parser failed on included.
+	repoChunkerVersion = 1
 
 	maxRepos          = 50
 	maxRepoRules      = 100 // entries in each of the three rule lists
@@ -86,8 +91,34 @@ type RepoStats struct {
 	SkippedLongLines int `json:"skipped_long_lines"`
 	SkippedBinary    int `json:"skipped_binary"`   // matched the rules but is not text
 	SkippedConflict  int `json:"skipped_conflict"` // path belongs to another indexed document
+	// How the indexed files were cut (see the chunkedBy constants). SyntaxFailed files have a
+	// parser but did not parse within its limits and were cut by lines; SyntaxFailedPaths names
+	// the first repoFailedPathsMax of them.
+	SyntaxFiles       int      `json:"syntax_files"`
+	MarkdownFiles     int      `json:"markdown_files"`
+	LineFiles         int      `json:"line_files"`
+	SyntaxFailed      int      `json:"syntax_failed"`
+	SyntaxFailedPaths []string `json:"syntax_failed_paths"`
 	// LimitsHit names the limits that cut the index short: "files", "chunks".
 	LimitsHit []string `json:"limits_hit"`
+}
+
+const repoFailedPathsMax = 20
+
+func (s *RepoStats) countChunker(filePath, chunkedBy string) {
+	switch chunkedBy {
+	case chunkedBySyntax:
+		s.SyntaxFiles++
+	case chunkedByMarkdown:
+		s.MarkdownFiles++
+	case chunkedByLines:
+		s.LineFiles++
+	case chunkedBySyntaxFailed:
+		s.SyntaxFailed++
+		if len(s.SyntaxFailedPaths) < repoFailedPathsMax {
+			s.SyntaxFailedPaths = append(s.SyntaxFailedPaths, filePath)
+		}
+	}
 }
 
 func (s RepoStats) partial() bool {
@@ -97,6 +128,9 @@ func (s RepoStats) partial() bool {
 func (s RepoStats) json() []byte {
 	if s.LimitsHit == nil {
 		s.LimitsHit = []string{}
+	}
+	if s.SyntaxFailedPaths == nil {
+		s.SyntaxFailedPaths = []string{}
 	}
 	data, _ := json.Marshal(s)
 	return data
@@ -124,7 +158,8 @@ func (in repoInput) onlyVectorChanged(old repoRow) bool {
 // repoRow is a source as the sync loop reads it.
 type repoRow struct {
 	Repo
-	tokenSealed []byte
+	tokenSealed    []byte
+	chunkerVersion int // the repoChunkerVersion its index was built with
 }
 
 // repoError is a sync or check failure with a stable code ("knowledge.repo_<name>") and a
