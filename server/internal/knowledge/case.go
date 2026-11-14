@@ -40,6 +40,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	if err != nil {
 		return Document{}, err
 	}
+	m.wakeIndexer()
 	return m.present(stored), nil
 }
 

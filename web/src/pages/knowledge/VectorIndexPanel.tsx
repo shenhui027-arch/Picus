@@ -1,0 +1,339 @@
+import type { TFunction } from 'i18next';
+import { ChevronRight, Copy, MoreHorizontal } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
+import { formatDateTime, formatNumber } from '../../lib/format';
+import { useSystemInfo } from '../../lib/session';
+import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Panel, StatusPill, Swap, toast, Tooltip, type Tone } from '../../ui';
+import { useIndexAction, useVectorIndex, type IndexAction, type IndexCounts, type IndexSource, type IndexSpace, type IndexState, type VectorIndex } from './api';
+import { RowsSkeleton, useKnowledgeAccess } from './common';
+
+const stateTone: Record<IndexState, Tone> = { off: 'neutral', unavailable: 'bad', building: 'info', partial: 'warn', ready: 'ok' };
+const countKeys: (keyof IndexCounts)[] = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'];
+const sourceCountKeys = ['indexed', 'pending', 'retrying', 'gave_up', 'excluded'] as const;
+
+export const percent = (value: number) => formatNumber(Math.min(Math.max(value, 0), 1), { style: 'percent', maximumFractionDigits: 0 });
+
+/** A reason code in words (search results use the same codes); an unknown code is shown as it is. */
+export function useReasonText() {
+  const { t } = useTranslation('knowledge');
+  return (code: string) => (code ? t(`semantic.reason.${code}`, { defaultValue: code }) : '');
+}
+
+/** How much of the knowledge base has a vector: a bar that grows by transform, so a refresh never jumps. */
+function Coverage({ value, className = '' }: { value: number; className?: string }) {
+  const { t } = useTranslation('knowledge');
+  const clamped = Math.min(Math.max(value, 0), 1);
+  return (
+    <span className={`flex items-center gap-2 ${className}`}>
+      <span role="progressbar" aria-label={t('index.coverage')} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(clamped * 100)} className="h-1.5 min-w-16 flex-1 overflow-hidden rounded-full bg-panel-2">
+        <span className="motion-slow block h-full origin-left rounded-full bg-accent transition-transform" style={{ transform: `scaleX(${clamped})` }} />
+      </span>
+      <span className="w-9 shrink-0 text-right text-xs tabular-nums text-muted">{percent(clamped)}</span>
+    </span>
+  );
+}
+
+function Counts({ counts }: { counts: IndexCounts }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <dl className="grid grid-cols-3 gap-x-4 gap-y-2 sm:grid-cols-5">
+      {countKeys.map(key => (
+        <div key={key} className="min-w-0">
+          <dt className="truncate text-xs text-dim">{t(`index.counts.${key}`)}</dt>
+          <dd className={`text-base font-semibold tabular-nums ${key === 'gave_up' && counts[key] > 0 ? 'text-bad-text' : key === 'retrying' && counts[key] > 0 ? 'text-warn' : ''}`}>{formatNumber(counts[key])}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+function sourceName(t: TFunction<'knowledge'>, source: IndexSource): string {
+  return source.source === 'repo' ? (source.name ?? `#${source.repo_id}`) : t(`index.source.${source.source}`);
+}
+
+/** The vector index: its state, how far along it is, what is left out, and what to do about it. Admins also get the actions. */
+export function VectorIndexPanel() {
+  const { t } = useTranslation('knowledge');
+  const { canManageRepos: admin } = useKnowledgeAccess();
+  const timezone = useSystemInfo().data?.site.timezone;
+  const index = useVectorIndex();
+  const run = useIndexAction();
+  const reasonText = useReasonText();
+  const [confirming, setConfirming] = useState<{ action: IndexAction; space?: IndexSpace } | null>(null);
+  const [showErrors, setShowErrors] = useState(false);
+  // The dialog keeps its words while it fades out.
+  const [shown, setShown] = useState<{ action: IndexAction; host: string }>({ action: 'rebuild', host: '' });
+
+  const data = index.data;
+  if (index.isError && !data) return <Panel title={t('index.title')}><EmptyState tone="bad" title={index.error.message} action={<Button onClick={() => index.refetch()}>{t('retry')}</Button>} /></Panel>;
+  if (!data) return <Panel title={t('index.title')}><RowsSkeleton rows={3} /></Panel>;
+
+  const active = data.spaces.find(space => space.state === 'active');
+  const building = data.spaces.find(space => space.state === 'building');
+  const retired = data.spaces.find(space => space.state === 'retired' && space.rollback_until && new Date(space.rollback_until).getTime() > Date.now());
+  const main = active ?? building ?? data.spaces[0];
+  const side = active && building ? building : undefined;
+
+  const ask = (action: IndexAction, space?: IndexSpace) => {
+    setShown({ action, host: (space ?? main)?.host ?? '' });
+    setConfirming({ action, space });
+  };
+  const submit = (action: IndexAction, space?: IndexSpace) => {
+    run.mutate({ action, space_id: space?.id }, {
+      onSuccess: () => {
+        setConfirming(null);
+        if (action === 'retry' || action === 'recheck' || action === 'check') toast({ title: t(`index.done.${action}`), tone: 'ok' });
+      },
+      onError: error => {
+        setConfirming(null);
+        toast({ title: error.message, tone: 'bad' });
+      },
+    });
+  };
+
+  const menu = admin && data.state !== 'off' && (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button size="sm" aria-label={t('index.actions')} disabled={run.isPending} className="w-7 !px-0"><MoreHorizontal size={16} aria-hidden /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>
+        <DropdownMenuItem onSelect={() => submit('retry')}>{t('index.action.retry')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => submit('recheck')}>{t('index.action.recheck')}</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => submit('check')}>{t('index.action.check')}</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem tone="danger" onSelect={() => ask('rebuild', main)}>{t('index.action.rebuild')}</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+
+  return (
+    <Panel
+      title={t('index.title')}
+      actions={
+        <>
+          <StateLabel data={data} main={main} reasonText={reasonText} />
+          {menu}
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4 px-4 py-4">
+        {data.state === 'off' ? (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+            {t('index.off')}
+            {admin && <Link to="/settings/models" className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.toSettings')}</Link>}
+          </p>
+        ) : (
+          <>
+            {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
+            {main && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
+                {(main.host || main.batch_host) && <span className="min-w-0 truncate text-xs text-dim">{[main.host, main.batch_host && t('index.batch', { host: main.batch_host })].filter(Boolean).join(' · ')}</span>}
+                <Coverage value={main.coverage} className="min-w-[200px] flex-1" />
+              </div>
+            )}
+            {main && <Counts counts={main.counts} />}
+            {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
+              <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
+            ))}
+            {main?.unreachable_since && (
+              <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+            )}
+          </>
+        )}
+
+        {side && active && (
+          <div className="ui-reveal grid gap-3 sm:grid-cols-2">
+            <SpaceCard space={active} label={t('index.space.active')} timezone={timezone} />
+            <SpaceCard
+              space={side}
+              label={t('index.space.building')}
+              timezone={timezone}
+              action={admin && side.can_switch && <Button size="sm" variant="primary" disabled={run.isPending} onClick={() => ask('switch', side)}>{t('index.action.switch')}</Button>}
+            />
+          </div>
+        )}
+
+        {admin && retired?.rollback_until && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-bg px-3 py-2 text-[13px]">
+            <span className="min-w-0 flex-1 text-muted">
+              <span className="font-mono text-fg">{retired.model}</span> · {t('index.rollbackUntil', { time: formatDateTime(retired.rollback_until, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}
+            </span>
+            <Button size="sm" disabled={run.isPending} onClick={() => ask('rollback', retired)}>{t('index.action.rollback')}</Button>
+          </div>
+        )}
+      </div>
+
+      {data.state !== 'off' && data.sources.length > 0 && <Sources sources={data.sources} />}
+
+      {data.errors.length > 0 && (
+        <div className="border-t border-panel-2 px-4 py-3">
+          <button type="button" aria-expanded={showErrors} onClick={() => setShowErrors(!showErrors)} className="motion-fast -mx-1 flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[13px] font-medium transition-colors hover:bg-panel-2">
+            <ChevronRight size={14} aria-hidden className={`motion-fast transition-transform ${showErrors ? 'rotate-90' : ''}`} />
+            {t('index.errors')}
+            <span className="font-normal tabular-nums text-dim">{data.errors.length}</span>
+          </button>
+          {showErrors && <ErrorList errors={data.errors.slice(0, 20)} timezone={timezone} />}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirming !== null}
+        onOpenChange={open => !open && !run.isPending && setConfirming(null)}
+        title={t(`index.confirm.${shown.action}.title`)}
+        confirm={t(`index.confirm.${shown.action}.confirm`)}
+        tone={shown.action === 'rebuild' ? 'danger' : 'primary'}
+        pending={run.isPending}
+        onConfirm={() => confirming && submit(confirming.action, confirming.space)}
+      >
+        {t(`index.confirm.${shown.action}.body`, { host: shown.host })}
+      </ConfirmDialog>
+    </Panel>
+  );
+}
+
+function StateLabel({ data, main, reasonText }: { data: VectorIndex; main: IndexSpace | undefined; reasonText: (code: string) => string }) {
+  const { t } = useTranslation('knowledge');
+  const label = data.state === 'partial' && main ? t('index.state.partial', { percent: percent(main.coverage) }) : t(`index.state.${data.state}`);
+  const reason = data.state === 'unavailable' ? reasonText(data.reason || data.extension.reason || '') : '';
+  return (
+    <span className="flex items-center gap-1.5 text-xs font-normal">
+      <Swap token={data.state}><StatusPill tone={stateTone[data.state]}>{label}</StatusPill></Swap>
+      {reason && <span className="min-w-0 truncate text-bad-text">{reason}</span>}
+    </span>
+  );
+}
+
+/** What a DBA has to run when the database has no vector extension; one click copies it. */
+function ExtensionHint({ extension }: { extension: VectorIndex['extension'] }) {
+  const { t } = useTranslation('knowledge');
+  const reasonText = useReasonText();
+  const { reason, command = '' } = extension;
+  const copy = () => {
+    navigator.clipboard.writeText(command).then(() => toast({ title: t('index.copied'), tone: 'ok' }), () => toast({ title: t('index.copyFailed'), tone: 'bad' }));
+  };
+  return (
+    <div className="flex flex-col gap-1.5 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
+      {reason && <p className="text-[13px] font-semibold text-warn">{reason === 'extension_too_old' ? t('index.tooOld', { version: extension.version ?? '?', required: extension.required ?? '?' }) : reasonText(reason)}</p>}
+      {extension.package_too_old && <p className="text-[13px] leading-5 text-fg">{t('index.packageTooOld', { version: extension.version ?? '?', required: extension.required ?? '?' })}</p>}
+      {command && <div className="flex items-start gap-2">
+        <code className="min-w-0 flex-1 break-all font-mono text-xs leading-5 text-fg">{command}</code>
+        <Tooltip content={t('index.copy')}>
+          <button type="button" aria-label={t('index.copy')} onClick={copy} className="motion-fast grid size-6 shrink-0 place-items-center rounded-md text-muted transition-colors hover:bg-panel-2 hover:text-fg">
+            <Copy size={14} aria-hidden />
+          </button>
+        </Tooltip>
+      </div>}
+    </div>
+  );
+}
+
+/** The service's vectors no longer match the ones the index was built with: search keeps working; an admin takes the new output as the truth or rebuilds. */
+function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: IndexSpace; admin: boolean; busy: boolean; onAccept: () => void; onRebuild: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const cosine = space.fingerprint_min_cosine;
+  return (
+    <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5">
+      <p className="min-w-0 flex-1 text-[13px] leading-5 text-warn">
+        {cosine === null ? t('index.mismatchPlain') : t('index.mismatch', { cosine: formatNumber(cosine, { minimumFractionDigits: 3, maximumFractionDigits: 4 }) })}
+      </p>
+      {admin && (
+        <div className="flex gap-2">
+          <Button size="sm" disabled={busy} onClick={onAccept}>{t('index.action.accept')}</Button>
+          <Button size="sm" disabled={busy} onClick={onRebuild}>{t('index.action.rebuild')}</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** One of the two sets of vectors while a model change is under way. */
+function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; label: string; timezone: string | undefined; action?: ReactNode }) {
+  const { t } = useTranslation('knowledge');
+  const { counts } = space;
+  return (
+    <section className="flex min-w-0 flex-col gap-2 rounded-lg border border-line bg-bg px-3 py-3">
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold text-dim">{label}</span>
+        <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
+      </div>
+      <Coverage value={space.coverage} />
+      <p className="flex flex-wrap gap-x-3 text-xs tabular-nums text-muted">
+        <span>{t('index.dimensions', { n: space.dimensions })}</span>
+        <span>{t('index.counts.indexed')} {formatNumber(counts.indexed)}</span>
+        <span>{t('index.counts.pending')} {formatNumber(counts.pending)}</span>
+        {counts.gave_up > 0 && <span className="text-bad-text">{t('index.counts.gave_up')} {formatNumber(counts.gave_up)}</span>}
+      </p>
+      {space.last_error && (
+        <p className="break-all font-mono text-[11px] leading-4 text-bad-text">
+          {space.last_error}
+          {space.last_error_at && <> · <Ago at={space.last_error_at} timezone={timezone} className="whitespace-nowrap" /></>}
+        </p>
+      )}
+      {action && <div className="flex justify-end">{action}</div>}
+    </section>
+  );
+}
+
+/** The index by source: imported documents, case write-ups and each repository. */
+function Sources({ sources }: { sources: IndexSource[] }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <div className="overflow-x-auto border-t border-panel-2">
+      <table className="w-full min-w-[560px] border-collapse text-[13px] leading-5">
+        <thead className="text-left text-xs text-muted">
+          <tr>
+            <th scope="col" className="py-2 pl-4 pr-2 font-medium">{t('index.columns.source')}</th>
+            <th scope="col" className="w-[200px] px-2 py-2 font-medium">{t('index.coverage')}</th>
+            {sourceCountKeys.map(key => <th key={key} scope="col" className="px-2 py-2 text-right font-medium last:pr-4">{t(`index.counts.${key}`)}</th>)}
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {sources.map(source => {
+            const off = source.source === 'repo' && source.vector_enabled === false;
+            return (
+              <tr key={`${source.source}-${source.repo_id ?? ''}`} className="border-t border-panel-2">
+                <td className="py-2 pl-4 pr-2">
+                  <span className="flex items-center gap-2">
+                    {sourceName(t, source)}
+                    {off && <span className="text-xs text-dim">{t('index.repoOff')}</span>}
+                  </span>
+                </td>
+                <td className="px-2 py-2">{off ? <span className="text-dim">—</span> : <Coverage value={source.coverage} />}</td>
+                {sourceCountKeys.map(key => <td key={key} className="px-2 py-2 text-right last:pr-4">{source.counts[key] > 0 ? formatNumber(source.counts[key]) : <span className="text-dim">0</span>}</td>)}
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function ErrorList({ errors, timezone }: { errors: VectorIndex['errors']; timezone: string | undefined }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <ul className="ui-reveal mt-2 flex flex-col">
+      {errors.map(item => (
+        <li key={item.error} className="flex items-start gap-3 border-t border-panel-2 py-2 first:border-t-0">
+          <div className="min-w-0 flex-1">
+            <span className="break-all font-mono text-xs leading-5 text-bad-text">{item.error}</span>
+            {item.documents && item.documents.length > 0 && (
+              <ul className="mt-1 flex flex-col gap-0.5">
+                {item.documents.map(doc => (
+                  <li key={doc.id} className="min-w-0 truncate text-xs">
+                    <Link to={`/knowledge/documents/${doc.id}`} className="motion-fast text-accent-fg no-underline transition-colors hover:text-accent-text">{doc.title}</Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          <span className="shrink-0 text-xs tabular-nums text-muted">{t('index.times', { n: item.count })}</span>
+          <Ago at={item.last_at} timezone={timezone} className="w-16 shrink-0 text-right text-xs tabular-nums text-dim" />
+        </li>
+      ))}
+    </ul>
+  );
+}

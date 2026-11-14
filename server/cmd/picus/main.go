@@ -151,6 +151,9 @@ func run(log *slog.Logger) error {
 	if err := llmService.Backfill(ctx); err != nil {
 		return err
 	}
+	knowledgeModule.UseEmbeddings(llmService, queue, cfg.KnowledgeIndex)
+	knowledgeModule.DetectVector(ctx)
+	llmService.SetEmbeddingHooks(knowledgeModule.VectorGuard, knowledgeModule.WakeIndexer)
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)

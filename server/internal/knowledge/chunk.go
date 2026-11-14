@@ -23,9 +23,11 @@ const (
 
 // chunk is one searchable piece of a document.
 type chunk struct {
-	heading string
-	section int // index of the heading among all headings of the Markdown, -1 when none
-	content string
+	heading     string
+	level       int
+	section     int // index of the heading among all headings of the Markdown, -1 when none
+	content     string
+	headingPath string
 	// continues is set when the text runs on from the chunk before (a long section, page or text
 	// cut in pieces), glue being what stood between them; the chunk before indexes the start of
 	// this one too, so a phrase across the cut is found.
@@ -80,7 +82,7 @@ func markdownChunks(body string) ([]chunk, string) {
 			pieces = []piece{{}}
 		}
 		for i, p := range pieces {
-			chunks = append(chunks, chunk{heading: current.heading, section: current.section, content: p.text, continues: i > 0, glue: p.glue, startLine: startLine, endLine: endLine})
+			chunks = append(chunks, chunk{heading: current.heading, level: current.level, section: current.section, content: p.text, continues: i > 0, glue: p.glue, startLine: startLine, endLine: endLine})
 		}
 	}
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
@@ -98,7 +100,7 @@ func markdownChunks(body string) ([]chunk, string) {
 				}
 			}
 			flush(startLine-1, current.section >= 0)
-			current = chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), section: index[n], startLine: startLine}
+			current = chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}
 			blocks = nil
 			continue
 		}

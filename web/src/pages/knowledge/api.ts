@@ -54,13 +54,34 @@ export type Highlights = [number, number][];
 
 export interface SearchHit {
   document: KnowledgeDocument;
-  chunk: { id: number; ordinal: number; heading: string; section: number; start_line: number | null; end_line: number | null };
+  chunk: { id: number; ordinal: number; heading: string; heading_path?: string; section: number; start_line: number | null; end_line: number | null };
   snippet: string;
   highlights: Highlights;
   title_highlights: Highlights;
   heading_highlights: Highlights;
   more_hits: number;
   score: number;
+  /** Which routes found it; a hit only the vector route found has no highlights. */
+  via: SearchRoute[];
+}
+
+export type SearchRoute = 'keyword' | 'vector';
+export type IndexState = 'off' | 'unavailable' | 'building' | 'partial' | 'ready';
+export type RerankReason = 'not_configured' | 'timeout' | 'failed' | 'not_confirmed' | 'key_lost';
+
+/** How the vector route took part in one search. */
+export interface SearchSemantic {
+  state: IndexState;
+  used: boolean;
+  /** Share of passages that have a vector, 0 to 1; null when not known. */
+  coverage: number | null;
+  pending: number;
+  model: string;
+  reason: string;
+  /** The vector service's output no longer matches the index (reason 'fingerprint_mismatch'): results may be unreliable. */
+  unreliable?: boolean;
+  reranked: boolean;
+  rerank_reason: RerankReason | '';
 }
 
 export interface SearchResponse {
@@ -72,7 +93,7 @@ export interface SearchResponse {
   ignored_keywords: number;
   terms: string[];
   took_ms: number;
-  semantic: { available: boolean; used: boolean; note: string };
+  semantic: SearchSemantic;
 }
 
 export interface KnowledgeStats {
@@ -82,7 +103,6 @@ export interface KnowledgeStats {
   chunks: number;
   needs_review: number;
   last_imported_at: string | null;
-  semantic: { available: boolean };
 }
 
 export interface ImportItem {
@@ -135,9 +155,11 @@ export function useDocument(id: number | null) {
 
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
 export function useSearch(params: { q: string; type: DocType | ''; repo: number | ''; semantic: boolean }) {
+  // The server's default is semantic on; only turning it off is sent.
+  const { semantic, ...rest } = params;
   return useInfiniteQuery({
     queryKey: ['knowledge', 'search', params],
-    queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...params, page: pageParam, page_size: searchPageSize })}`),
+    queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...rest, semantic: semantic ? undefined : 'false', page: pageParam, page_size: searchPageSize })}`),
     initialPageParam: 1,
     getNextPageParam: (last, all) => (last.items.length > 0 && all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.length + 1 : undefined),
     enabled: params.q.trim() !== '',
@@ -209,6 +231,8 @@ export interface Repo {
   extensions: string[];
   /** 0 = synced by hand only. */
   interval_minutes: number;
+  /** Whether this repository's code passages are sent to the vector model. */
+  vector_enabled: boolean;
   status: RepoStatus;
   last_commit: string;
   /** The last sync that succeeded. */
@@ -277,6 +301,7 @@ export interface RepoInput {
   exclude_paths: string[];
   extensions: string[];
   interval_minutes: number;
+  vector_enabled: boolean;
 }
 
 export type RepoCheck = { ok: true; commit: string } | { ok: false; code: string; detail: string };
@@ -336,6 +361,88 @@ export function useSyncRepo() {
     mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/sync`, { method: 'POST' }),
     onSuccess: repo => {
       client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
+    },
+  });
+}
+
+export type SpaceState = 'active' | 'building' | 'retired';
+
+export interface IndexCounts {
+  indexed: number;
+  pending: number;
+  retrying: number;
+  gave_up: number;
+  excluded: number;
+}
+
+/** One set of vectors made with one model; a model change builds a second one beside the active one. */
+export interface IndexSpace {
+  id: number;
+  state: SpaceState;
+  model: string;
+  host: string;
+  dimensions: number;
+  batch_host: string;
+  created_at: string;
+  activated_at: string | null;
+  retired_at: string | null;
+  rollback_until: string | null;
+  counts: IndexCounts;
+  coverage: number;
+  tokens: number;
+  requests: number;
+  tokens_24h: number | null;
+  last_error: string;
+  last_error_at: string | null;
+  unreachable_since: string | null;
+  paused_until: string | null;
+  last_check: null | { at: string; collected: number; bad_dimensions: number; index_rebuilt: boolean; key_mismatches: number };
+  can_switch: boolean;
+  /** Whether this space is still being filled; a retired or unused one is not. */
+  fillable: boolean;
+  /** Set when the embedding service's vectors no longer match the ones the index was built with; search keeps using the index. */
+  fingerprint_mismatch_at: string | null;
+  fingerprint_min_cosine: number | null;
+}
+
+export interface IndexSource {
+  source: 'imported' | 'case' | 'repo';
+  repo_id?: number;
+  name?: string;
+  vector_enabled?: boolean;
+  counts: IndexCounts;
+  coverage: number;
+}
+
+export interface VectorIndex {
+  state: IndexState;
+  reason: string;
+  extension: { available: boolean; reason?: 'extension_missing' | 'extension_create_failed' | 'extension_too_old'; version?: string; required?: string; command?: string; package_too_old?: boolean };
+  spaces: IndexSpace[];
+  sources: IndexSource[];
+  errors: { error: string; count: number; last_at: string; documents?: { id: number; title: string }[] }[];
+}
+
+export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'accept' | 'switch' | 'rollback';
+
+/** The vector index: polled every 5 seconds while a space still being filled has anything waiting to be indexed, else every minute. */
+export function useVectorIndex() {
+  return useQuery({
+    queryKey: ['knowledge', 'index'],
+    queryFn: () => api<VectorIndex>('/knowledge/index'),
+    refetchInterval: query => (query.state.data?.spaces.some(space => space.fillable && (space.counts.pending > 0 || space.counts.retrying > 0)) ? 5000 : 60_000),
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useIndexAction() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ action, space_id }: { action: IndexAction; space_id?: number }) => api<VectorIndex>(`/knowledge/index/${action}`, { method: 'POST', body: space_id === undefined ? {} : { space_id } }),
+    onSuccess: data => {
+      client.setQueryData(['knowledge', 'index'], data);
+      // Switching or rolling back changes what searches return.
+      void client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => query.queryKey[1] !== 'index' });
     },
   });
 }

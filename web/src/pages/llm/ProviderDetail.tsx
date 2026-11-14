@@ -9,9 +9,10 @@ import {
 } from '../../ui';
 import {
   formatTokens, providerInput, reasonText, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
-  type Defaults, type Model, type Provider, type Purpose,
+  type Capability, type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
+import { CapabilitySelect } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
@@ -352,10 +353,11 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
   const { t } = useTranslation('llm');
   const add = useAddModels();
   const [model, setModel] = useState('');
+  const [capability, setCapability] = useState<Capability>('chat');
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!model.trim()) return;
-    add.mutate({ providerId, models: [{ model: model.trim() }] }, { onSuccess: onClose });
+    add.mutate({ providerId, models: [{ model: model.trim(), capability }] }, { onSuccess: onClose });
   };
   return (
     <form onSubmit={submit} className="ui-reveal flex flex-col gap-1.5">
@@ -371,6 +373,7 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
           maxLength={200}
           className="font-mono"
         />
+        <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} className="!h-7" />
         <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || add.isPending}>
           {add.isPending && <Spinner size={13} />}
           {t('models.add')}
@@ -416,6 +419,7 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
         {model.name !== model.model && <span className="truncate text-xs text-dim" title={model.name}>{model.name}</span>}
         {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
         {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+        {model.capability !== 'chat' && <Badge tone="info">{t(`capability.${model.capability}`)}</Badge>}
       </div>
       {model.reasoning && (
         <Tooltip content={t('models.reasoning')}>
@@ -439,13 +443,17 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
-          <DropdownMenuItem disabled={!usable && !isDefault('chat')} onSelect={() => toggleDefault('chat')}>
-            {isDefault('chat') ? t('models.unsetChat') : t('models.setChat')}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!usable && !isDefault('investigation')} onSelect={() => toggleDefault('investigation')}>
-            {isDefault('investigation') ? t('models.unsetInvestigation') : t('models.setInvestigation')}
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
+          {model.capability === 'chat' && (
+            <>
+              <DropdownMenuItem disabled={!usable && !isDefault('chat')} onSelect={() => toggleDefault('chat')}>
+                {isDefault('chat') ? t('models.unsetChat') : t('models.setChat')}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={!usable && !isDefault('investigation')} onSelect={() => toggleDefault('investigation')}>
+                {isDefault('investigation') ? t('models.unsetInvestigation') : t('models.setInvestigation')}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
           <DropdownMenuItem onSelect={onEdit}>{t('models.edit')}</DropdownMenuItem>
           <DropdownMenuItem tone="danger" onSelect={onDelete}>{t('models.delete')}</DropdownMenuItem>
         </DropdownMenuContent>

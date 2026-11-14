@@ -2,12 +2,32 @@ import { Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, EmptyState, InfoTip, Page, PageHeader, Switch } from '../../ui';
-import { docTypes, documentLink, fileUrl, shortCommit, useDocument, useKnowledgeStats, useRepos, useSearch, type DocType, type SearchHit } from './api';
+import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
+import { docTypes, documentLink, fileUrl, shortCommit, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type DocType, type SearchHit, type SearchSemantic } from './api';
 import { actionLink, Highlighted, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
 import { RepoFilter } from './RepoFilter';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
+import { percent, useReasonText } from './VectorIndexPanel';
+
+const semanticKey = 'picus.docs.semantic';
+
+/** The remembered choice of the semantic switch; on unless it was turned off. */
+function readSemanticWanted(): boolean {
+  try {
+    return localStorage.getItem(semanticKey) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function rememberSemanticWanted(value: boolean) {
+  try {
+    localStorage.setItem(semanticKey, value ? 'on' : 'off');
+  } catch {
+    // Not remembered; the choice still holds for this visit.
+  }
+}
 
 function isDocType(value: string | null): value is DocType {
   return docTypes.some(type => type === value);
@@ -35,7 +55,7 @@ export function DocsPage() {
   const repo: number | '' = Number.isInteger(repoParam) && repoParam > 0 ? repoParam : '';
 
   const [input, setInput] = useState(q);
-  const [semanticWanted, setSemanticWanted] = useState(true);
+  const [semanticWanted, setSemanticWanted] = useState(readSemanticWanted);
   const [importing, setImporting] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const currentQ = useRef(q);
@@ -43,11 +63,20 @@ export function DocsPage() {
 
   const stats = useKnowledgeStats();
   const { canImport } = useKnowledgeAccess();
-  const semanticAvailable = stats.data?.semantic.available === true;
-  const semantic = semanticAvailable && semanticWanted;
+  const index = useVectorIndex();
   const repos = useRepos();
-  const search = useSearch({ q, type, repo, semantic });
+  // The switch is dead while there is nothing to search with; the search then says why.
+  const indexState = index.data?.state;
+  const semanticAvailable = indexState !== undefined && indexState !== 'off' && indexState !== 'unavailable';
+  const semantic = semanticAvailable && semanticWanted;
+  const search = useSearch({ q, type, repo, semantic: semanticAvailable ? semanticWanted : true });
   const first = search.data?.pages[0];
+  const reasonText = useReasonText();
+  const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
+  const chooseSemantic = (value: boolean) => {
+    setSemanticWanted(value);
+    rememberSemanticWanted(value);
+  };
 
   useEffect(() => inputRef.current?.focus(), []);
 
@@ -119,9 +148,10 @@ export function DocsPage() {
         ))}
         {repos.data && repos.data.items.length > 0 && <RepoFilter repos={repos.data.items} value={repo} onChange={chooseRepo} />}
         <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
-          <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={setSemanticWanted} />
+          {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
+          <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
           <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
-          {stats.data && !semanticAvailable && <InfoTip>{t('docs.semantic.unavailable')}</InfoTip>}
+          {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
         </div>
       </div>
 
@@ -192,6 +222,10 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
   const date = useDateFormat();
   const { document } = hit;
   const code = document.type === 'code';
+  const onlyVector = (hit.via?.length ?? 0) > 0 && !hit.via.includes('keyword');
+  // heading_path is "A › B › heading"; the parents lead in, the heading keeps its highlights.
+  const { heading, heading_path: headingPath = '' } = hit.chunk;
+  const parents = heading && headingPath.endsWith(heading) ? headingPath.slice(0, -heading.length) : '';
   return (
     <Link
       to={to}
@@ -200,6 +234,8 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
     >
       <span className="flex items-center gap-2 text-xs leading-[18px]">
         <TypeBadge type={document.type} strong={selected} />
+        {document.needs_review && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
+        {onlyVector && <span className="shrink-0 rounded bg-info-soft px-1.5 text-xs font-semibold text-info">{t('docs.semantic.related')}</span>}
         <span className="text-muted">{code ? document.source : [document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
       </span>
       <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
@@ -217,7 +253,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       ) : (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
           {document.path}
-          {hit.chunk.heading && <> · <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /></>}
+          {heading && <> · {parents}<Highlighted text={heading} ranges={hit.heading_highlights} /></>}
         </span>
       )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
@@ -276,5 +312,37 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
     <article aria-label={t('docs.preview')} className="sticky top-5 flex max-h-[calc(100vh-2.5rem)] min-w-0 flex-[1.3_1_480px] flex-col overflow-hidden rounded-[10px] border border-line bg-panel">
       {content}
     </article>
+  );
+}
+
+/** One small mark above the results: how the semantic route took part, with the reason or the coverage on hover. */
+function SemanticStatus({ semantic, wanted }: { semantic: SearchSemantic; wanted: boolean }) {
+  const { t } = useTranslation('knowledge');
+  const reasonText = useReasonText();
+  const used = semantic.used;
+  const unreliable = semantic.unreliable === true;
+  const lines: string[] = [];
+  if (unreliable) {
+    lines.push(reasonText('fingerprint_mismatch'));
+  } else if (!used) {
+    lines.push(reasonText(semantic.reason || (wanted ? '' : 'disabled_by_request')));
+  } else if (semantic.state === 'partial' || semantic.state === 'building') {
+    lines.push(t('docs.semantic.partialTip', { n: semantic.pending }));
+  } else if (semantic.coverage !== null) {
+    lines.push(t('docs.semantic.coverageTip', { percent: percent(semantic.coverage) }));
+  }
+  if (!semantic.reranked && semantic.rerank_reason && semantic.rerank_reason !== 'not_configured') {
+    lines.push(t(`docs.semantic.rerank.${semantic.rerank_reason}`, { defaultValue: semantic.rerank_reason }));
+  }
+  const label = used ? (semantic.coverage !== null ? t('docs.semantic.on', { percent: percent(semantic.coverage) }) : t('docs.semantic.onPlain')) : t('docs.semantic.keywordOnly');
+  const content = lines.filter(Boolean);
+  const mark = (
+    <span tabIndex={0} className={`motion-fast inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors ${unreliable ? 'border-warn/50 text-warn' : used ? 'border-accent/50 text-accent-fg' : 'border-line-strong text-muted'}`}>
+      {label}
+      {semantic.reranked && <span className="text-dim">· {t('docs.semantic.reranked')}</span>}
+    </span>
+  );
+  return content.length === 0 ? mark : (
+    <Tooltip content={<span className="flex flex-col gap-0.5">{content.map(line => <span key={line}>{line}</span>)}</span>}>{mark}</Tooltip>
   );
 }

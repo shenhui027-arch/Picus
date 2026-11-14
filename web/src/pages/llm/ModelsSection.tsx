@@ -9,6 +9,7 @@ import {
 import { useChatModels, useProviders, useSetDefaults, type Defaults, type Provider, type Purpose } from './api';
 import { AddProviderDialog } from './dialogs';
 import { ProviderDetail } from './ProviderDetail';
+import { RetrievalBar } from './RetrievalBar';
 import { statusOf, StatusDot } from './parts';
 
 /** Settings → Models. Admins configure providers and their models; everybody else sees what can be used. */
@@ -45,6 +46,7 @@ function ProvidersView() {
   return (
     <div className="@container flex max-w-[1120px] flex-col gap-4">
       <DefaultsBar items={items} defaults={defaults} onAdd={() => setAdding(true)} />
+      <RetrievalBar items={items} />
       <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <ProviderList items={items} selectedId={selected?.id} onSelect={select} onAdd={() => setAdding(true)} />
         {selected ? (
@@ -135,7 +137,7 @@ function DefaultsBar({ items, defaults, onAdd }: { items: Provider[]; defaults: 
   const { t } = useTranslation('llm');
   const groups = items
     .filter(p => p.enabled)
-    .map(p => ({ provider: p, models: p.models.filter(m => m.enabled) }))
+    .map(p => ({ provider: p, models: p.models.filter(m => m.enabled && m.capability === 'chat') }))
     .filter(g => g.models.length > 0);
   return (
     <div className="flex min-h-[54px] flex-wrap items-center gap-x-6 gap-y-2 rounded-[10px] border border-line bg-panel px-4 py-2.5">

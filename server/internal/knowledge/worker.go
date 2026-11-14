@@ -61,6 +61,7 @@ type parsedFile struct {
 
 type parsedChunk struct {
 	Heading   string `json:"heading"`
+	Level     int    `json:"level"`
 	Section   int    `json:"section"`
 	Content   string `json:"content"`
 	Continues bool   `json:"continues,omitempty"`
@@ -224,7 +225,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	}
 	file.Chunks = make([]parsedChunk, len(chunks))
 	for i, c := range chunks {
-		file.Chunks[i] = parsedChunk{Heading: c.heading, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue}
+		file.Chunks[i] = parsedChunk{Heading: c.heading, Level: c.level, Section: c.section, Content: c.content, Continues: c.continues, Glue: c.glue}
 	}
 	return file, nil
 }

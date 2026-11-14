@@ -26,6 +26,7 @@ const (
 	// fuzzyMinRunes is the CJK run length from which a keyword that matches nowhere as a phrase
 	// falls back to its character pairs (see fuzzyForm).
 	fuzzyMinRunes = 4
+	maxFuzzyAtoms = 32
 )
 
 // narrowRune maps a full-width form to its half-width one. Search compares text after this and
@@ -366,9 +367,8 @@ func phrase(units []unit) string {
 	return "(" + b.String() + ")"
 }
 
-// fuzzyForm is a keyword taken apart for the pair fallback: every CJK pair and every other unit
-// is an atom, and a chunk holds the keyword when it holds at least half of the atoms, wherever
-// they are. 数据库连接满了怎么办 then finds a chunk on 数据库连接数打满, which the phrase cannot.
+// Fallback atoms omit single characters and bare numbers so incidental matches cannot lower
+// the proportion needed to hold a keyword.
 type fuzzyForm struct {
 	atoms []string // tsquery of each atom
 	terms []string // highlight term of each atom
@@ -388,16 +388,17 @@ func fuzzyOf(units []unit) fuzzyForm {
 	}
 	for _, u := range units {
 		switch {
-		case !u.cjk:
+		case !u.cjk && utf8.RuneCountInString(u.text) > 1 && strings.IndexFunc(u.text, func(r rune) bool { return !unicode.IsDigit(r) }) >= 0:
 			add(u.text, quoteLexeme(u.text)+":*")
-		case len(u.runes) == 1:
-			add(u.text, quoteLexeme(u.text))
-		default:
+		case u.cjk && len(u.runes) > 1:
 			for k := 0; k+1 < len(u.runes); k++ {
 				pair := string(u.runes[k : k+2])
 				add(pair, quoteLexeme(pair))
 			}
 		}
+	}
+	if len(f.atoms) < 2 {
+		return fuzzyForm{}
 	}
 	return f
 }
@@ -408,7 +409,7 @@ func fuzzyOf(units []unit) fuzzyForm {
 type keywordMatch struct {
 	atoms             []string
 	atomKeyword, need []int32
-	phrases           []string // one tsquery per keyword, for picking the chunk to show
+	phrases           []string // one tsquery per keyword
 	all, any          string
 	terms             []string // highlight terms, the pairs of fuzzy keywords included
 	fuzzy             bool     // some keyword fell back to its pairs
@@ -416,14 +417,18 @@ type keywordMatch struct {
 
 // match builds the keyword match with the keywords marked in fuzzy searched by their pairs.
 func (q searchQuery) match(fuzzy []bool) keywordMatch {
-	m := keywordMatch{terms: q.terms}
+	m := keywordMatch{terms: slices.Clone(q.terms)}
+	used := 0
 	for i, p := range q.phrases {
 		k := int32(i + 1)
-		if !fuzzy[i] {
+		f := q.fuzzy[i]
+		n := min(len(f.atoms), maxFuzzyAtoms-used)
+		if !fuzzy[i] || n < 2 {
 			m.atoms, m.atomKeyword, m.need, m.phrases = append(m.atoms, p), append(m.atomKeyword, k), append(m.need, 1), append(m.phrases, p)
 			continue
 		}
-		f := q.fuzzy[i]
+		f.atoms, f.terms = f.atoms[:n], f.terms[:n]
+		used += n
 		for j, a := range f.atoms {
 			m.atoms, m.atomKeyword = append(m.atoms, a), append(m.atomKeyword, k)
 			if !slices.Contains(m.terms, f.terms[j]) {

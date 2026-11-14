@@ -15,34 +15,37 @@ import (
 
 const (
 	defaultKnowledgeLimit = 5
-	maxSnippetRunes       = 400
+	maxKnowledgeLimit     = 8
+	maxSnippetRunes       = 300
 )
 
 const knowledgeSchema = `{
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "query": {"type": "string", "description": "关键词，用空格分隔多个词（文档需包含全部词，没有这样的文档时退而求其次）。是关键词检索，不是语义检索，请用文档里可能出现的原词，例如服务名、报错关键字。"},
+    "query": {"type": "string", "description": "可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。"},
     "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual", "code"], "description": "只在这类文档里找：sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册、code 代码仓库里的文件。不填则不限。"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 10, "description": "最多返回多少篇文档，默认 5，上限 10。"}
+    "source": {"type": "string", "description": "只在指定来源里找：imported 为导入文档，case 为历史案例，也可以填写代码仓库的名字。不填则不限。"},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"}
   },
   "required": ["query"]
 }`
 
 func (t *toolset) searchKnowledge() agent.Tool {
 	return tool("search_knowledge",
-		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里按关键词检索。每篇匹配的文档返回标题、类型、来源路径、更新时间、命中的章节标题和最相关的一段摘录，并给出总命中数。"+
+		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题和最相关的一段摘录，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
-			"参数：query 必填（关键词，空格分隔）；type 可选；limit 默认 5，上限 10。"+
-			"这是关键词匹配：没有命中只说明文档里没有这些词，不代表知识库里没有相关内容，可以换近义词或更短的词再试。每条命中带 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
+			"参数：query 必填；type、source 可选；limit 默认 5，上限 8。"+
+			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
 }
 
 func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 	var a struct {
-		Query string `json:"query"`
-		Type  string `json:"type"`
-		Limit *int   `json:"limit"`
+		Query  string `json:"query"`
+		Type   string `json:"type"`
+		Source string `json:"source"`
+		Limit  *int   `json:"limit"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
@@ -52,9 +55,37 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if a.Limit != nil {
 		limit = *a.Limit
 	}
-	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}}
+	if limit < 1 || limit > maxKnowledgeLimit {
+		return agent.ToolResult{}, userError("limit 必须在 1 到 %d 之间", maxKnowledgeLimit)
+	}
+	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}, "wait_ms": {"5000"}}
 	if a.Type != "" {
 		q.Set("type", a.Type)
+	}
+	if source := strings.TrimSpace(a.Source); source != "" {
+		if source != "imported" && source != "case" {
+			var repos struct {
+				Items []struct {
+					ID   int64  `json:"id"`
+					Name string `json:"name"`
+				} `json:"items"`
+			}
+			if err := t.get(ctx, user, "/api/v1/knowledge/repos", nil, &repos); err != nil {
+				return agent.ToolResult{}, err
+			}
+			var repoID int64
+			for _, repo := range repos.Items {
+				if repo.Name == source {
+					repoID = repo.ID
+					break
+				}
+			}
+			if repoID == 0 {
+				return agent.ToolResult{}, userError("没有名为 %q 的代码仓库", source)
+			}
+			source = "repo:" + strconv.FormatInt(repoID, 10)
+		}
+		q.Set("source", source)
 	}
 	var resp struct {
 		Items []struct {
@@ -72,39 +103,54 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				RepoCommit  string    `json:"repo_commit"`
 			} `json:"document"`
 			Chunk struct {
-				Heading   string `json:"heading"`
-				Section   int    `json:"section"`
-				StartLine *int   `json:"start_line"`
-				EndLine   *int   `json:"end_line"`
+				Ordinal     int    `json:"ordinal"`
+				Heading     string `json:"heading"`
+				HeadingPath string `json:"heading_path"`
+				Section     int    `json:"section"`
+				StartLine   *int   `json:"start_line"`
+				EndLine     *int   `json:"end_line"`
 			} `json:"chunk"`
-			Snippet  string `json:"snippet"`
-			MoreHits int    `json:"more_hits"`
+			Snippet  string   `json:"snippet"`
+			MoreHits int      `json:"more_hits"`
+			Via      []string `json:"via"`
 		} `json:"items"`
 		Total           int      `json:"total"`
 		Match           string   `json:"match"`
 		Terms           []string `json:"terms"`
 		IgnoredKeywords int      `json:"ignored_keywords"`
+		Semantic        struct {
+			Used         bool     `json:"used"`
+			Unreliable   bool     `json:"unreliable"`
+			Coverage     *float64 `json:"coverage"`
+			Reason       string   `json:"reason"`
+			Reranked     bool     `json:"reranked"`
+			RerankReason string   `json:"rerank_reason"`
+		} `json:"semantic"`
 	}
 	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
 
 	type hit struct {
-		DocumentID  int64  `json:"document_id"`
-		Title       string `json:"title"`
-		Type        string `json:"type"`
-		Path        string `json:"path,omitempty"`
-		Source      string `json:"source,omitempty"`
-		UpdatedAt   string `json:"updated_at"`
-		NeedsReview bool   `json:"needs_review,omitempty"`
-		IncidentID  *int64 `json:"incident_id,omitempty"`
-		Heading     string `json:"heading,omitempty"`
-		Snippet     string `json:"snippet"`
-		MoreHits    int    `json:"more_hits_in_document,omitempty"`
-		Repo        string `json:"repo,omitempty"`
-		Commit      string `json:"commit,omitempty"`
-		Lines       string `json:"lines,omitempty"`
-		Link        string `json:"link"`
+		DocumentID  int64    `json:"document_id"`
+		Ref         string   `json:"ref"`
+		Title       string   `json:"title"`
+		Type        string   `json:"type"`
+		Path        string   `json:"path,omitempty"`
+		Source      string   `json:"source,omitempty"`
+		UpdatedAt   string   `json:"updated_at"`
+		AgeDays     int      `json:"age_days"`
+		NeedsReview bool     `json:"needs_review,omitempty"`
+		IncidentID  *int64   `json:"incident_id,omitempty"`
+		Heading     string   `json:"heading,omitempty"`
+		HeadingPath string   `json:"heading_path"`
+		Via         []string `json:"via"`
+		Snippet     string   `json:"snippet"`
+		MoreHits    int      `json:"more_hits_in_document,omitempty"`
+		Repo        string   `json:"repo,omitempty"`
+		Commit      string   `json:"commit,omitempty"`
+		Lines       string   `json:"lines,omitempty"`
+		Link        string   `json:"link"`
 	}
 	out := struct {
 		Query           string   `json:"query"`
@@ -116,11 +162,13 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Hits            []hit    `json:"hits"`
 		Note            string   `json:"note,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
+	now := t.now()
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
-			DocumentID: d.ID, Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source, UpdatedAt: t.formatTime(d.UpdatedAt),
-			NeedsReview: d.NeedsReview, IncidentID: d.IncidentID, Heading: item.Chunk.Heading, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
+			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d", d.ID, item.Chunk.Ordinal), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source, UpdatedAt: t.formatTime(d.UpdatedAt),
+			AgeDays: max(0, int(now.Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
+			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
 			Link: fmt.Sprintf("/knowledge/documents/%d", d.ID),
 		}
 		if d.RepoID != nil {
@@ -134,15 +182,75 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		}
 		out.Hits = append(out.Hits, h)
 	}
+	var notes []string
+	if !resp.Semantic.Used {
+		notes = append(notes, "本次只做了关键词检索，因为"+knowledgeSemanticReason(resp.Semantic.Reason)+"。")
+	} else if coverage := resp.Semantic.Coverage; coverage != nil && *coverage < 1 {
+		notes = append(notes, fmt.Sprintf("向量只覆盖了 %d%% 的片段，其余只按关键词查。", int(*coverage*100)))
+	}
+	if resp.Semantic.Unreliable {
+		notes = append(notes, "向量服务的输出与建索引时不一致，向量一路的结果可能不可靠，以关键词命中为准。")
+	}
+	if !resp.Semantic.Reranked && resp.Semantic.RerankReason != "" && resp.Semantic.RerankReason != "not_configured" {
+		notes = append(notes, "本次没有重排，因为"+knowledgeRerankReason(resp.Semantic.RerankReason)+"。")
+	}
 	if len(resp.Items) == 0 {
-		out.Note = "知识库里没有包含这些关键词的文档。这是关键词匹配，可以换近义词或更短的词再试。"
+		notes = append(notes, "知识库里没有匹配的文档，可以换一种描述或用更短的关键词再试。")
+	} else {
+		switch resp.Match {
+		case "any":
+			notes = append(notes, "没有文档同时包含全部关键词，下面是包含部分关键词的文档。")
+		case "fuzzy":
+			notes = append(notes, "较长的中文词没有原样出现，下面是包含其中大部分字词的近似匹配，相关性要自己判断。")
+		}
+	}
+	out.Note = strings.Join(notes, " ")
+	if len(resp.Items) == 0 {
 		return result(out, "没有匹配的文档")
 	}
-	switch resp.Match {
-	case "any":
-		out.Note = "没有文档同时包含全部关键词，下面是包含部分关键词的文档。"
-	case "fuzzy":
-		out.Note = "较长的中文词没有原样出现，下面是包含其中大部分字词的近似匹配，相关性要自己判断。"
-	}
 	return result(out, fmt.Sprintf("%d 篇文档匹配，返回 %d 篇", resp.Total, len(resp.Items)))
+}
+
+func knowledgeSemanticReason(reason string) string {
+	switch reason {
+	case "not_configured":
+		return "未配置向量模型"
+	case "extension_missing":
+		return "数据库未安装向量扩展"
+	case "extension_create_failed":
+		return "数据库向量扩展创建失败"
+	case "not_confirmed":
+		return "向量模型主机尚未确认"
+	case "key_lost":
+		return "向量模型的密钥不可用"
+	case "model_unreachable":
+		return "向量模型暂时无法访问"
+	case "model_changed":
+		return "向量模型配置已变更，索引尚未就绪"
+	case "fingerprint_mismatch":
+		return "向量服务的输出与建索引时不一致"
+	case "timeout":
+		return "计算查询向量超时"
+	case "query_failed":
+		return "向量查询失败"
+	case "disabled_by_request":
+		return "本次请求关闭了向量检索"
+	default:
+		return "向量检索暂不可用"
+	}
+}
+
+func knowledgeRerankReason(reason string) string {
+	switch reason {
+	case "timeout":
+		return "重排超时"
+	case "failed":
+		return "重排服务调用失败"
+	case "not_confirmed":
+		return "重排模型主机尚未确认"
+	case "key_lost":
+		return "重排模型的密钥不可用"
+	default:
+		return "重排暂不可用"
+	}
 }
