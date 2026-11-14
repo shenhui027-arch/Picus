@@ -292,15 +292,24 @@ func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
 	return cfg, ""
 }
 
+// Reranking scores the first rerankCandidates fused documents, as Open WebUI reranks its top 10.
+// Cross-encoders such as bge-reranker-v2-m3 take 512 tokens for the query and the passage together,
+// and a service like llama.cpp refuses a longer pair outright, so each passage is cut to fit.
+// On a CPU each candidate costs about half a second (measured), which is why there are few.
+const (
+	rerankCandidates    = 10
+	rerankPassageTokens = 300
+)
+
 func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query string, order []int64, chunks map[int64]hitChunk) (bool, string) {
 	if len(order) == 0 {
 		return false, ""
 	}
-	head := order[:min(20, len(order))]
+	head := order[:min(rerankCandidates, len(order))]
 	documents := make([]string, len(head))
 	for i, id := range head {
 		c := chunks[id]
-		documents[i] = truncateRunes(embedInput(c.document.Title, c.headingPath, c.content), 1000)
+		documents[i], _ = fitInput(embedInput(c.document.Title, c.headingPath, c.content), rerankPassageTokens)
 	}
 	scores, err := cfg.Reranker.Rerank(ctx, query, documents)
 	if err != nil {
@@ -427,12 +436,12 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	fused := fuse(keyword, vectors)
 	result.Total = len(fused)
 	from, to := min(offset, len(fused)), min(offset+limit, len(fused))
-	needed := make(map[int64]bool, limit+20)
+	needed := make(map[int64]bool, limit+rerankCandidates)
 	for _, h := range fused[from:to] {
 		needed[h.documentID] = true
 	}
 	if info.RerankReason == "" {
-		for _, h := range fused[:min(20, len(fused))] {
+		for _, h := range fused[:min(rerankCandidates, len(fused))] {
 			needed[h.documentID] = true
 		}
 	}
@@ -482,7 +491,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	return result, info, nil
 }
 
-// With no vector route, keep SQL pagination. Optional reranking needs only the first 20
+// With no vector route, keep SQL pagination. Optional reranking needs only the first rerankCandidates
 // documents; pages beyond that prefix keep their original SQL order.
 func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, rerank llm.RerankConfig, info *semanticInfo) (SearchResult, error) {
 	if info.RerankReason != "" {
@@ -492,7 +501,7 @@ func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q se
 	if err != nil {
 		return SearchResult{}, err
 	}
-	result, chunks, err := m.keywordPage(ctx, q, km, docType, scope, 20, 0)
+	result, chunks, err := m.keywordPage(ctx, q, km, docType, scope, rerankCandidates, 0)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -502,8 +511,8 @@ func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q se
 		order[i], items[item.Document.ID] = item.Document.ID, item
 	}
 	var tailItems []SearchHit
-	if offset+limit > 20 {
-		tailOffset := max(20, offset)
+	if offset+limit > rerankCandidates {
+		tailOffset := max(rerankCandidates, offset)
 		tail, _, err := m.keywordPage(ctx, q, km, docType, scope, offset+limit-tailOffset, tailOffset)
 		if err != nil {
 			return SearchResult{}, err
