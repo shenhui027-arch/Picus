@@ -41,11 +41,41 @@ func (r repoRules) match(filePath string) bool {
 }
 
 // notes reports whether a file is release notes, read from the branch while the code is indexed at
-// the version in use. The exclude rules still apply; include paths and file types do not, since
-// notes are often a CHANGELOG without an extension at the top of the repository.
+// the version in use. A notes rule is anchored at the top of the repository: a glob over as many
+// path segments as it has, matching that file or everything under that directory ("releases" is
+// releases/… at the top, not pkg/releases/…). Only documents count, by extension or none at all (a
+// CHANGELOG), so source code is never taken from the branch. The exclude rules still apply; include
+// paths and the source's file types do not.
 func (r repoRules) notes(filePath string) bool {
-	return len(r.notesPaths) > 0 && matchesAny(r.notesPaths, filePath) && !matchesAny(r.exclude, filePath)
+	if len(r.notesPaths) == 0 || matchesAny(r.exclude, filePath) {
+		return false
+	}
+	ext := strings.TrimPrefix(strings.ToLower(path.Ext(path.Base(filePath))), ".")
+	if ext != "" && !notesExtensions[ext] {
+		return false
+	}
+	segments := strings.Split(strings.ToLower(filePath), "/")
+	for _, rule := range r.notesPaths {
+		ruleSegments := strings.Split(strings.ToLower(rule), "/")
+		if len(ruleSegments) > len(segments) {
+			continue
+		}
+		matched := true
+		for i, part := range ruleSegments {
+			if ok, _ := path.Match(part, segments[i]); !ok {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
+
+// notesExtensions are the document types release notes are read as.
+var notesExtensions = map[string]bool{"md": true, "markdown": true, "txt": true, "rst": true, "adoc": true}
 
 // matchesAny matches a path against rules: one with a slash is a path prefix, one without is a glob
 // matched, ignoring case, against every segment.

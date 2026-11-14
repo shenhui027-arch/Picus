@@ -206,6 +206,8 @@
     "repo_branch_not_found": "The branch does not exist",
     "repo_version_not_found": "The version tag does not exist",
     "repo_version_invalid": "The version tag name is not valid",
+    "repo_version_not_commit": "The version tag does not point at a commit",
+    "repo_index_limit": "The index limit was reached",
     "repo_redirected": "The server redirected to another address, which was refused; enter the final address",
     "repo_timeout": "Connection timed out",
     "repo_too_large": "The repository exceeds the transfer limit",

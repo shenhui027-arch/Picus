@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/memfs"
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
@@ -34,6 +36,8 @@ type gitServer struct {
 	token string
 	// sawToken is set once a request carried credentials.
 	sawToken atomic.Bool
+	// refuse, when set, fails the fetches that want this commit.
+	refuse atomic.Value // string
 }
 
 func (g *gitServer) Load(*transport.Endpoint) (storer.Storer, error) { return g.repo.Storer, nil }
@@ -64,8 +68,15 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Real servers advertise what an annotated tag points at ("^{}"); go-git's does not.
 		for name, hash := range refs.References {
-			if tag, err := g.repo.TagObject(hash); err == nil {
-				refs.Peeled[name] = tag.Target
+			for peeled := hash; ; {
+				tag, err := g.repo.TagObject(peeled)
+				if err != nil {
+					if peeled != hash {
+						refs.Peeled[name] = peeled
+					}
+					break
+				}
+				peeled = tag.Target
 			}
 		}
 		refs.Prefix = [][]byte{[]byte("# service=git-upload-pack"), pktline.Flush}
@@ -75,6 +86,10 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		request := packp.NewUploadPackRequest()
 		if err := request.Decode(r.Body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if refuse, _ := g.refuse.Load().(string); refuse != "" && slices.Contains(request.Wants, plumbing.NewHash(refuse)) {
+			http.Error(w, "refused by the test", http.StatusInternalServerError)
 			return
 		}
 		// go-git's server cannot cut history; real Git servers can. Serve the whole history and

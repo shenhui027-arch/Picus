@@ -226,7 +226,8 @@
       "conflict_one": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
       "conflict_other": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
       "binary_one": "{{count, number}} 个二进制文件不索引",
-      "binary_other": "{{count, number}} 个二进制文件不索引"
+      "binary_other": "{{count, number}} 个二进制文件不索引",
+      "notes": "发布说明这次没读到：{{reason}}（代码索引不受影响）"
     },
     "syncNow": "立即同步",
     "edit": "编辑",
@@ -270,7 +271,7 @@
       "exclude": "排除",
       "extensions": "文件类型",
       "notes": "发布说明路径",
-      "notesTip": "这些文件从分支读取，其余按在用版本读取",
+      "notesTip": "从仓库根目录算起的路径或目录，只收文档；从分支读取，其余按在用版本读取",
       "test": "测试连接",
       "testing": "正在连接",
       "testOk": "连接成功",
@@ -283,7 +284,8 @@
     },
     "vector": "向量",
     "version": "在用版本",
-    "movingTo": "待切换到 {{version}}"
+    "movingTo": "待切换到 {{version}}",
+    "switchIncomplete": "切换未完成：{{version}}"
   },
   "semantic": {
     "reason": {

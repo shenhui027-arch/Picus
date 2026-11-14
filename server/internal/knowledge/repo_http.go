@@ -233,7 +233,12 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		if errors.As(err, &re) {
 			failure = re
 		}
-		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "code": failure.code, "detail": failure.detail})
+		// A version missing on the server still lists the tags, to choose another.
+		tags := refs.tags
+		if tags == nil {
+			tags = []string{}
+		}
+		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": false, "code": failure.code, "detail": failure.detail, "tags": tags})
 		return
 	}
 	// commit is what the code would be indexed at; tags, newest version first, are the choices of
@@ -427,6 +432,8 @@ func repoCheckMessage(code string) string {
 		return "分支不存在"
 	case "knowledge.repo_version_not_found":
 		return "版本标签不存在"
+	case "knowledge.repo_version_not_commit":
+		return "版本标签没有指向提交"
 	case "knowledge.repo_redirected":
 		return "服务器要求跳转到别的地址，已拒绝，请填写最终地址"
 	case "knowledge.repo_timeout":

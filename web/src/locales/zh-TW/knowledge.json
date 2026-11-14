@@ -226,7 +226,8 @@
       "conflict_one": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
       "conflict_other": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
       "binary_one": "{{count, number}} 個二進位制檔案不索引",
-      "binary_other": "{{count, number}} 個二進位制檔案不索引"
+      "binary_other": "{{count, number}} 個二進位制檔案不索引",
+      "notes": "釋出說明這次沒讀到：{{reason}}（程式碼索引不受影響）"
     },
     "syncNow": "立即同步",
     "edit": "編輯",
@@ -270,7 +271,7 @@
       "exclude": "排除",
       "extensions": "檔案類型",
       "notes": "釋出說明路徑",
-      "notesTip": "這些檔案從分支讀取，其餘按在用版本讀取",
+      "notesTip": "從倉庫根目錄算起的路徑或目錄，只收文件；從分支讀取，其餘按在用版本讀取",
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
@@ -283,7 +284,8 @@
     },
     "vector": "向量",
     "version": "在用版本",
-    "movingTo": "待切換到 {{version}}"
+    "movingTo": "待切換到 {{version}}",
+    "switchIncomplete": "切換未完成：{{version}}"
   },
   "semantic": {
     "reason": {
