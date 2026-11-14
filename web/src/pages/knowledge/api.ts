@@ -54,7 +54,7 @@ export type Highlights = [number, number][];
 
 export interface SearchHit {
   document: KnowledgeDocument;
-  chunk: { id: number; ordinal: number; heading: string; heading_path?: string[]; section: number; start_line: number | null; end_line: number | null };
+  chunk: { id: number; ordinal: number; heading: string; heading_path?: string; section: number; start_line: number | null; end_line: number | null };
   snippet: string;
   highlights: Highlights;
   title_highlights: Highlights;

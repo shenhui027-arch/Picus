@@ -223,7 +223,9 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
   const { document } = hit;
   const code = document.type === 'code';
   const onlyVector = (hit.via?.length ?? 0) > 0 && !hit.via.includes('keyword');
-  const headingPath = hit.chunk.heading_path ?? [];
+  // heading_path is "A › B › heading"; the parents lead in, the heading keeps its highlights.
+  const { heading, heading_path: headingPath = '' } = hit.chunk;
+  const parents = heading && headingPath.endsWith(heading) ? headingPath.slice(0, -heading.length) : '';
   return (
     <Link
       to={to}
@@ -246,7 +248,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       ) : (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
           {document.path}
-          {headingPath.length > 1 ? <> · {headingPath.join(' › ')}</> : hit.chunk.heading && <> · <Highlighted text={hit.chunk.heading} ranges={hit.heading_highlights} /></>}
+          {heading && <> · {parents}<Highlighted text={heading} ranges={hit.heading_highlights} /></>}
         </span>
       )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
