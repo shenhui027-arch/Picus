@@ -28,20 +28,14 @@ func NewJinaReranker(baseURL, model, key string) Reranker {
 }
 
 func (r *jinaReranker) Rerank(ctx context.Context, query string, documents []string) ([]float64, error) {
-	if len(documents) == 0 {
-		return []float64{}, nil
-	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	body, err := json.Marshal(struct {
+	body, _ := json.Marshal(struct {
 		Model     string   `json:"model"`
 		Query     string   `json:"query"`
 		Documents []string `json:"documents"`
 		TopN      int      `json:"top_n"`
 	}{r.model, query, documents, len(documents)})
-	if err != nil {
-		return nil, &EmbedError{Kind: EmbedRejected, Detail: "request could not be encoded"}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(r.baseURL, "/")+"/rerank", bytes.NewReader(body))
 	if err != nil {
 		return nil, &EmbedError{Kind: EmbedUnreachable, Detail: "invalid rerank endpoint"}

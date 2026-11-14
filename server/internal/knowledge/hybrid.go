@@ -276,16 +276,11 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 	return hits, facets
 }
 
-type rerankSource interface {
-	Rerank(context.Context) (llm.RerankConfig, error)
-}
-
 func (m *Module) rerankConfig(ctx context.Context) (llm.RerankConfig, string) {
-	source, ok := m.models.(rerankSource)
-	if !ok {
+	if m.models == nil {
 		return llm.RerankConfig{}, "not_configured"
 	}
-	cfg, err := source.Rerank(ctx)
+	cfg, err := m.models.Rerank(ctx)
 	if err != nil {
 		reason := modelErrorReason(err)
 		if reason == "query_failed" {
@@ -301,11 +296,11 @@ func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query st
 	if len(order) == 0 {
 		return false, ""
 	}
-	head := order[:min(50, len(order))]
+	head := order[:min(20, len(order))]
 	documents := make([]string, len(head))
 	for i, id := range head {
 		c := chunks[id]
-		documents[i] = truncateRunes(embedInput(c.document.Title, c.headingPath, c.content), 2000)
+		documents[i] = truncateRunes(embedInput(c.document.Title, c.headingPath, c.content), 1000)
 	}
 	scores, err := cfg.Reranker.Rerank(ctx, query, documents)
 	if err != nil {
@@ -381,18 +376,18 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		return SearchResult{}, semanticInfo{}, err
 	}
 	info := semanticStatus(status)
-	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
-	defer cancel()
-	rerank, rerankReason := m.rerankConfig(waitCtx)
+	rerank, rerankReason := m.rerankConfig(ctx)
 	info.RerankReason = rerankReason
+	waitCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
 	var vectors, vectorFacets []vectorHit
 	if semantic {
 		vectors, vectorFacets = m.semanticCandidates(waitCtx, query, docType, scope, status, &info)
 	} else {
 		info.Reason = "disabled_by_request"
 	}
+	cancel()
 	if !info.Used {
-		result, err := m.keywordOnly(ctx, waitCtx, query, q, docType, scope, limit, offset, rerank, &info)
+		result, err := m.keywordOnly(ctx, waitMS, query, q, docType, scope, limit, offset, rerank, &info)
 		return result, info, err
 	}
 
@@ -412,7 +407,7 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	} else if page.complete && km.fuzzy {
 		result.Match = "fuzzy"
 	}
-	byType := make(map[int64]string, len(page.hits)+len(vectorFacets))
+	byType := make(map[int64]string, len(page.hits)+len(vectorFacets)+len(vectors))
 	keyword := make([]docHit, 0, len(page.hits))
 	for _, h := range page.hits {
 		byType[h.documentID] = h.docType
@@ -423,18 +418,21 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	for _, h := range vectorFacets {
 		byType[h.documentID] = h.docType
 	}
+	for _, h := range vectors {
+		byType[h.documentID] = h.docType
+	}
 	for _, t := range byType {
 		result.Facets[t]++
 	}
 	fused := fuse(keyword, vectors)
 	result.Total = len(fused)
 	from, to := min(offset, len(fused)), min(offset+limit, len(fused))
-	needed := make(map[int64]bool, limit+50)
+	needed := make(map[int64]bool, limit+20)
 	for _, h := range fused[from:to] {
 		needed[h.documentID] = true
 	}
 	if info.RerankReason == "" {
-		for _, h := range fused[:min(50, len(fused))] {
+		for _, h := range fused[:min(20, len(fused))] {
 			needed[h.documentID] = true
 		}
 	}
@@ -462,7 +460,9 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 		order[i], byID[h.documentID] = h.documentID, h
 	}
 	if info.RerankReason == "" {
-		info.Reranked, info.RerankReason = m.rerankOrder(waitCtx, rerank, query, order, chunks)
+		rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
+		info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+		cancel()
 	}
 	for _, id := range order[from:to] {
 		c, ok := chunks[id]
@@ -482,9 +482,9 @@ func (m *Module) hybridSearch(ctx context.Context, query string, q searchQuery, 
 	return result, info, nil
 }
 
-// With no vector route, keep SQL pagination. Optional reranking needs only the first 50
+// With no vector route, keep SQL pagination. Optional reranking needs only the first 20
 // documents; pages beyond that prefix keep their original SQL order.
-func (m *Module) keywordOnly(ctx, waitCtx context.Context, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, rerank llm.RerankConfig, info *semanticInfo) (SearchResult, error) {
+func (m *Module) keywordOnly(ctx context.Context, waitMS int, query string, q searchQuery, docType string, scope sourceScope, limit, offset int, rerank llm.RerankConfig, info *semanticInfo) (SearchResult, error) {
 	if info.RerankReason != "" {
 		return m.search(ctx, q, docType, scope, limit, offset)
 	}
@@ -492,7 +492,7 @@ func (m *Module) keywordOnly(ctx, waitCtx context.Context, query string, q searc
 	if err != nil {
 		return SearchResult{}, err
 	}
-	result, chunks, err := m.keywordPage(ctx, q, km, docType, scope, 50, 0)
+	result, chunks, err := m.keywordPage(ctx, q, km, docType, scope, 20, 0)
 	if err != nil {
 		return SearchResult{}, err
 	}
@@ -501,19 +501,23 @@ func (m *Module) keywordOnly(ctx, waitCtx context.Context, query string, q searc
 	for i, item := range result.Items {
 		order[i], items[item.Document.ID] = item.Document.ID, item
 	}
-	info.Reranked, info.RerankReason = m.rerankOrder(waitCtx, rerank, query, order, chunks)
+	var tailItems []SearchHit
+	if offset+limit > 20 {
+		tailOffset := max(20, offset)
+		tail, _, err := m.keywordPage(ctx, q, km, docType, scope, offset+limit-tailOffset, tailOffset)
+		if err != nil {
+			return SearchResult{}, err
+		}
+		tailItems = tail.Items
+	}
+	rerankCtx, cancel := context.WithTimeout(ctx, time.Duration(waitMS)*time.Millisecond)
+	info.Reranked, info.RerankReason = m.rerankOrder(rerankCtx, rerank, query, order, chunks)
+	cancel()
 	result.Items = []SearchHit{}
 	from, to := min(offset, len(order)), min(offset+limit, len(order))
 	for _, id := range order[from:to] {
 		result.Items = append(result.Items, items[id])
 	}
-	if offset+limit > 50 {
-		tailOffset := max(50, offset)
-		tail, _, err := m.keywordPage(ctx, q, km, docType, scope, offset+limit-tailOffset, tailOffset)
-		if err != nil {
-			return SearchResult{}, err
-		}
-		result.Items = append(result.Items, tail.Items...)
-	}
+	result.Items = append(result.Items, tailItems...)
 	return result, nil
 }

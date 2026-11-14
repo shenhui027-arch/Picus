@@ -1,8 +1,9 @@
 package llm
 
 // Embedding models: one OpenAI-compatible POST {base_url}/embeddings client, and the embedding
-// default as the knowledge base reads it. Sending knowledge to an embedding service sends it out of
-// the platform, so the default carries the host the admin confirmed sending it to (see Embedding).
+// default as the knowledge base reads it. Existing spaces keep using the host confirmed when their
+// model became the default until the new space is ready. Disable the original model to immediately
+// stop sending knowledge to its host.
 
 import (
 	"bytes"
@@ -120,15 +121,12 @@ func NewOpenAIEmbedder(baseURL, model, key string, dimensions int) Embedder {
 func (e *openAIEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, int, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	body, err := json.Marshal(struct {
+	body, _ := json.Marshal(struct {
 		Model          string   `json:"model"`
 		Input          []string `json:"input"`
 		EncodingFormat string   `json:"encoding_format"`
 		Dimensions     int      `json:"dimensions,omitempty"`
 	}{e.model, texts, "float", e.dimensions})
-	if err != nil {
-		return nil, 0, &EmbedError{Kind: EmbedRejected, Detail: "request could not be encoded"}
-	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(e.baseURL, "/")+"/embeddings", bytes.NewReader(body))
 	if err != nil {
 		return nil, 0, &EmbedError{Kind: EmbedUnreachable, Detail: "invalid embedding endpoint"}
@@ -232,7 +230,8 @@ func embedFailure(ctx context.Context, err error, fallback EmbedErrorKind) error
 type EmbeddingConfig struct {
 	ModelID int64
 	Model   string // the name sent to the service
-	// Host is the host of the provider's address, which is also the host the admin confirmed.
+	// Host is the provider's current host. Existing spaces compare it with the host confirmed
+	// when their model became the default.
 	Host string
 	// RequestDimensions is sent as "dimensions" when not 0.
 	RequestDimensions int
@@ -251,8 +250,9 @@ func (s *Service) Embedding(ctx context.Context) (EmbeddingConfig, error) {
 	return s.embeddingModel(ctx, 0, nil)
 }
 
-// EmbeddingModel is for fingerprint probes of an existing space. Callers must match its host and
-// model to that space before sending the fixed ProbeTexts; knowledge uses only Embedding.
+// EmbeddingModel loads the model of an existing space for indexing, retrieval and fingerprint
+// probes. Callers must match its host and model to that space; the host was confirmed when its
+// model became the default. Disabling that model stops knowledge from being sent to its host.
 func (s *Service) EmbeddingModel(ctx context.Context, id int64, dimensions int) (EmbeddingConfig, error) {
 	return s.embeddingModel(ctx, id, &dimensions)
 }
@@ -323,7 +323,7 @@ func hostOf(baseURL string) string {
 	if err != nil {
 		return ""
 	}
-	return u.Host
+	return strings.ToLower(u.Host) // host names are case-insensitive; the console compares the same way
 }
 
 // EmbeddingGuard reports, before an embedding default is set, whether vectors can be stored at all

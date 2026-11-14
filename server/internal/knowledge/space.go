@@ -86,16 +86,30 @@ func sameSnapshot(sp embeddingSpace, cfg llm.EmbeddingConfig) bool {
 }
 
 // The lock belongs to one checked-out session, not a transaction or a pooled Exec.
-func (m *Module) lockIndex(ctx context.Context) (*pgxpool.Conn, bool, error) {
-	conn, err := m.store.pool.Acquire(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	var locked bool
-	if err := conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, indexLockKey).Scan(&locked); err != nil {
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (m *Module) lockIndex(ctx context.Context, wait bool) (*pgxpool.Conn, bool, error) {
+	if wait {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 50*time.Second)
 		defer cancel()
-		_ = conn.Hijack().Close(closeCtx)
+	}
+	conn, err := m.store.pool.Acquire(ctx)
+	locked := true
+	if err == nil {
+		if wait {
+			_, err = conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, indexLockKey)
+		} else {
+			err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, indexLockKey).Scan(&locked)
+		}
+		if err != nil {
+			closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = conn.Hijack().Close(closeCtx)
+		}
+	}
+	if err != nil {
+		if wait && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return nil, false, userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
+		}
 		return nil, false, err
 	}
 	if !locked {
@@ -120,9 +134,6 @@ func (m *Module) unlockIndex(conn *pgxpool.Conn) {
 func normalizeVector(vector []float32) bool {
 	var norm float64
 	for _, x := range vector {
-		if math.IsNaN(float64(x)) || math.IsInf(float64(x), 0) {
-			return false
-		}
 		norm += float64(x) * float64(x)
 	}
 	if norm == 0 {
@@ -156,14 +167,10 @@ func probeFingerprint(ctx context.Context, cfg llm.EmbeddingConfig) ([]float32, 
 	return fingerprint, dimensions, nil
 }
 
-func vectorIndexSQL(sp embeddingSpace, concurrently bool) string {
-	concurrent := ""
-	if concurrently {
-		concurrent = " CONCURRENTLY"
-	}
-	return fmt.Sprintf(`CREATE INDEX%s IF NOT EXISTS knowledge_embeddings_space_%d
+func vectorIndexSQL(sp embeddingSpace) string {
+	return fmt.Sprintf(`CREATE INDEX CONCURRENTLY IF NOT EXISTS knowledge_embeddings_space_%d
 		ON knowledge_embeddings USING hnsw ((embedding::halfvec(%d)) halfvec_cosine_ops)
-		WITH (m = 16, ef_construction = 64) WHERE space_id = %d`, concurrent, sp.ID, sp.Dimensions, sp.ID)
+		WITH (m = 16, ef_construction = 64) WHERE space_id = %d`, sp.ID, sp.Dimensions, sp.ID)
 }
 
 func (m *Module) createVectorIndex(ctx context.Context, sp embeddingSpace) error {
@@ -173,7 +180,7 @@ func (m *Module) createVectorIndex(ctx context.Context, sp embeddingSpace) error
 			return err
 		}
 	}
-	if _, err := m.store.pool.Exec(ctx, vectorIndexSQL(sp, true)); err != nil {
+	if _, err := m.store.pool.Exec(ctx, vectorIndexSQL(sp)); err != nil {
 		return fmt.Errorf("create embedding index: %w", err)
 	}
 	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET indexed_at = now() WHERE id = $1`, sp.ID)
@@ -200,24 +207,45 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 	}
 	var active, building *embeddingSpace
 	for i := range spaces {
+		if spaces[i].State == "active" {
+			active = &spaces[i]
+			break
+		}
+	}
+	for i := range spaces {
 		sp := &spaces[i]
 		switch sp.State {
-		case "active":
-			active = sp
+		case "mismatched":
+			if err := m.deleteSpace(ctx, sp.ID); err != nil {
+				return err
+			}
 		case "building":
 			if sameSnapshot(*sp, cfg) {
 				building = sp
 			}
 		case "retired":
-			if sp.RetiredAt != nil && !sp.RetiredAt.Add(rollbackWindow).After(m.now()) {
+			matches := sameSnapshot(*sp, cfg)
+			if sp.RetiredAt != nil && !sp.RetiredAt.Add(rollbackWindow).After(m.now()) && (active != nil || !matches) {
 				if err := m.deleteSpace(ctx, sp.ID); err != nil {
 					return err
 				}
-			} else if sameSnapshot(*sp, cfg) {
+			} else if matches {
 				// The space just rolled back from: complete already, kept to switch to again, not rebuilt.
 				building = sp
 			}
 		}
+	}
+	if active == nil && building != nil {
+		counts, err := m.spaceCounts(ctx, building.ID)
+		if err != nil {
+			return err
+		}
+		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET state = 'active', retired_at = NULL,
+			activated_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, building.ID, counts.coverage() == 1); err != nil {
+			return err
+		}
+		building.State = "active"
+		active, building = building, nil
 	}
 	if active != nil && (sameSnapshot(*active, cfg) || building != nil) {
 		// A crash between inserting a space and creating its index is repaired before filling it.
@@ -299,7 +327,7 @@ func (m *Module) checkFingerprint(ctx context.Context, sp embeddingSpace, cfg ll
 		if errors.As(err, &failure) {
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			if recordErr := m.recordSpaceFailure(recordCtx, sp.ID, failure, false); recordErr != nil {
+			if recordErr := m.recordSpaceFailure(recordCtx, sp.ID, indexServiceFailure(failure), false); recordErr != nil {
 				return false, recordErr
 			}
 		}
@@ -333,14 +361,12 @@ func (m *Module) configForSpace(ctx context.Context, sp embeddingSpace, current 
 	if sameSnapshot(sp, current) {
 		return current, nil
 	}
-	// Only fixed, public probes use a previous model. Knowledge still uses the confirmed default.
-	source, ok := m.models.(interface {
-		EmbeddingModel(context.Context, int64, int) (llm.EmbeddingConfig, error)
-	})
-	if !ok || sp.ModelID == nil {
+	// Until switching, searches and new content use the host confirmed when this space's model
+	// became the default. Disable that model to stop sending knowledge to its host immediately.
+	if sp.ModelID == nil {
 		return llm.EmbeddingConfig{}, userErrorCode("knowledge.index_model_changed", "无法检查原空间的模型，请确认原模型仍然可用")
 	}
-	cfg, err := source.EmbeddingModel(ctx, *sp.ModelID, sp.RequestDimensions)
+	cfg, err := m.models.EmbeddingModel(ctx, *sp.ModelID, sp.RequestDimensions)
 	if err != nil {
 		return llm.EmbeddingConfig{}, err
 	}
@@ -351,27 +377,21 @@ func (m *Module) configForSpace(ctx context.Context, sp embeddingSpace, current 
 }
 
 func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64) error {
-	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
-	defer cancel()
-	conn, locked, err := m.lockIndex(ctx)
+	conn, _, err := m.lockIndex(ctx, true)
 	if err != nil {
 		return err
 	}
-	if !locked {
-		return userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
-	}
 	defer m.unlockIndex(conn)
+	ctx, cancel := context.WithTimeout(ctx, 55*time.Second)
+	defer cancel()
 	spaces, err := m.loadSpaces(ctx)
 	if err != nil {
 		return err
 	}
-	var building, active *embeddingSpace
+	var building *embeddingSpace
 	for i := range spaces {
 		if spaces[i].ID == buildingID && spaces[i].State == "building" {
 			building = &spaces[i]
-		}
-		if spaces[i].State == "active" {
-			active = &spaces[i]
 		}
 	}
 	if building == nil || building.IndexedAt == nil {
@@ -388,21 +408,16 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if err != nil {
 		return err
 	}
-	for _, sp := range []*embeddingSpace{building, active} {
-		if sp == nil {
-			continue
-		}
-		cfg, err := m.configForSpace(ctx, *sp, current)
-		if err != nil {
-			return err
-		}
-		matched, err := m.checkFingerprint(ctx, *sp, cfg)
-		if err != nil {
-			return err
-		}
-		if !matched {
-			return userErrorCode("knowledge.index_model_changed", "模型指纹已经变化，请重建空间后再切换")
-		}
+	cfg, err := m.configForSpace(ctx, *building, current)
+	if err != nil {
+		return err
+	}
+	matched, err := m.checkFingerprint(ctx, *building, cfg)
+	if err != nil {
+		return err
+	}
+	if !matched {
+		return userErrorCode("knowledge.index_model_changed", "模型指纹已经变化，请重建空间后再切换")
 	}
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
@@ -422,16 +437,13 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 }
 
 func (m *Module) rollbackSpace(ctx context.Context, actor string, retiredID int64) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	conn, locked, err := m.lockIndex(ctx)
+	conn, _, err := m.lockIndex(ctx, true)
 	if err != nil {
 		return err
 	}
-	if !locked {
-		return userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
-	}
 	defer m.unlockIndex(conn)
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -459,6 +471,11 @@ func (m *Module) rollbackSpace(ctx context.Context, actor string, retiredID int6
 }
 
 func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
+	conn, _, err := m.lockIndex(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer m.unlockIndex(conn)
 	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
 	defer cancel()
 	if err := m.VectorGuard(ctx); err != nil {
@@ -471,14 +488,6 @@ func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
 	if err != nil {
 		return err
 	}
-	conn, locked, err := m.lockIndex(ctx)
-	if err != nil {
-		return err
-	}
-	if !locked {
-		return userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
-	}
-	defer m.unlockIndex(conn)
 	spaces, err := m.loadSpaces(ctx)
 	if err != nil {
 		return err

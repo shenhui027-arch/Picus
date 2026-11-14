@@ -76,26 +76,29 @@ func embedKey(title, headingPath, content string) []byte {
 }
 
 // estimateTokens is a rough token count for multilingual tokenizers: a CJK character is about one
-// token, a Latin word about 1.3, other punctuation about half. It only decides where an input too
-// long for the model is cut and how requests are packed; the service counts the real tokens.
+// token, a run of other letters or digits max(1.3, length/4), other punctuation about half. It only
+// decides where an input too long for the model is cut and how requests are packed; the service
+// counts the real tokens.
 func estimateTokens(s string) int {
-	n, inWord := 0.0, false
+	n, wordLength := 0.0, 0
 	for _, r := range s {
+		if !isCJK(r) && (unicode.IsLetter(r) || unicode.IsDigit(r)) {
+			wordLength++
+			continue
+		}
+		if wordLength > 0 {
+			n += max(1.3, float64(wordLength)/4)
+			wordLength = 0
+		}
 		switch {
 		case isCJK(r):
 			n++
-			inWord = false
-		case unicode.IsLetter(r) || unicode.IsDigit(r):
-			if !inWord {
-				n += 1.3
-			}
-			inWord = true
-		case unicode.IsSpace(r):
-			inWord = false
-		default:
+		case !unicode.IsSpace(r):
 			n += 0.5
-			inWord = false
 		}
+	}
+	if wordLength > 0 {
+		n += max(1.3, float64(wordLength)/4)
 	}
 	return int(n + 0.5)
 }

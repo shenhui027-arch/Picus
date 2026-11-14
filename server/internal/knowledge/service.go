@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"path"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +45,13 @@ type Module struct {
 	queryVectors queryVectorCache
 	now          func() time.Time
 	box          *secrets.Box
+
+	batchUnavailableUntil atomic.Int64
+	indexFailure          atomic.Pointer[indexError]
+	tokenMu               sync.Mutex
+	tokenUsage            []embeddingTokenUsage
+	tokenRetryAt          time.Time
+
 	repoWake     chan struct{}
 	repoCancel   context.CancelFunc
 	repoDone     chan struct{}

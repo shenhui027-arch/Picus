@@ -163,7 +163,9 @@ func Load() (Config, error) {
 		min, max      int
 		into          *int
 	}{
-		{"PICUS_KNOWLEDGE_EMBED_BATCH", "32", 1, 128, &cfg.KnowledgeIndex.Batch},
+		// CPU bge-m3 handles about one input per second: start at batch 16, concurrency 1;
+		// lower the batch if a round cannot finish within 45 seconds.
+		{"PICUS_KNOWLEDGE_EMBED_BATCH", "16", 1, 128, &cfg.KnowledgeIndex.Batch},
 		{"PICUS_KNOWLEDGE_EMBED_CONCURRENCY", "1", 1, 4, &cfg.KnowledgeIndex.Concurrency},
 		{"PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE", "0", 0, 0, &cfg.KnowledgeIndex.TokensPerMinute},
 	} {

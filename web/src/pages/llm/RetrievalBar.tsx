@@ -236,6 +236,9 @@ function ConfirmSendDialog({ kind, modelId, items, embedding, onClose }: { kind:
             <ul className="flex list-disc flex-col gap-1 pl-5 text-[13px] leading-5 text-muted marker:text-dim">
               {(kind === 'embedding' ? ['text', 'future', 'query'] : ['query', 'passages']).map(item => <li key={item}>{t(`retrieval.dialog.${kind}.${item}`)}</li>)}
             </ul>
+            {kind === 'embedding' && embedding?.model_id != null && embedding.model_id !== modelId && embedding.host && (
+              <p className="text-[13px] leading-5 text-warn">{t('retrieval.dialog.previous', { host: embedding.host })}</p>
+            )}
           </div>
 
           {kind === 'embedding' && (

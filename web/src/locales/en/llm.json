@@ -234,7 +234,8 @@
         "query": "The queries typed when searching",
         "passages": "The text of the candidate passages"
       },
-      "confirm": "Confirm and send"
+      "confirm": "Confirm and send",
+      "previous": "Until the new model is built and switched to, searches and newly imported content still go to {{host}}. Disable the old model to stop that now."
     },
     "advanced": {
       "title": "Advanced",

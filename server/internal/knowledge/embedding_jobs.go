@@ -12,6 +12,8 @@ import (
 // EmbeddingSource is the embedding default; *llm.Service is one.
 type EmbeddingSource interface {
 	Embedding(ctx context.Context) (llm.EmbeddingConfig, error)
+	EmbeddingModel(ctx context.Context, id int64, dimensions int) (llm.EmbeddingConfig, error)
+	Rerank(ctx context.Context) (llm.RerankConfig, error)
 }
 
 type IndexConfig = config.IndexConfig
@@ -52,7 +54,6 @@ func (m *Module) wakeIndexer() {
 }
 
 func (w indexWorker) Work(ctx context.Context, _ *jobs.Job[indexArgs]) error {
-	started := time.Now()
 	more, err := w.m.indexRound(ctx)
 	if err != nil {
 		return err
@@ -72,12 +73,15 @@ func (w indexWorker) Work(ctx context.Context, _ *jobs.Job[indexArgs]) error {
 		return nil
 	}
 	var at time.Time
-	if !more && paused != nil {
+	if more {
+		w.m.tokenMu.Lock()
+		retryAt := w.m.tokenRetryAt
+		w.m.tokenMu.Unlock()
+		if retryAt.After(w.m.now()) {
+			at = retryAt
+		}
+	} else if paused != nil {
 		at = *paused
-	}
-	// Without a delay, immediately queuing another round would bypass the per-minute budget.
-	if w.m.indexConfig.TokensPerMinute > 0 && at.Before(started.Add(time.Minute)) {
-		at = started.Add(time.Minute)
 	}
 	return w.m.queue.Insert(ctx, indexArgs{}, &jobs.InsertOpts{ScheduledAt: at})
 }

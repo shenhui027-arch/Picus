@@ -49,6 +49,7 @@ CREATE TABLE knowledge_embeddings (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (space_id, embed_key)
 );
+CREATE INDEX knowledge_embeddings_embed_key ON knowledge_embeddings (embed_key);
 
 CREATE TABLE knowledge_embedding_failures (
     space_id        BIGINT NOT NULL REFERENCES knowledge_embedding_spaces (id) ON DELETE CASCADE,
@@ -59,6 +60,7 @@ CREATE TABLE knowledge_embedding_failures (
     gave_up         BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (space_id, embed_key)
 );
+CREATE INDEX knowledge_embedding_failures_embed_key ON knowledge_embedding_failures (embed_key);
 
 -- heading_path is the chain of headings above a chunk (document title excluded), " › " between;
 -- embed_key is NULL for a chunk with no text of its own, which is not embedded.

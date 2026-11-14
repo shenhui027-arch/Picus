@@ -12,7 +12,7 @@ import (
 	"picus/internal/llm"
 )
 
-const indexRoundTimeout = 40 * time.Second
+const indexRoundTimeout = 45 * time.Second
 
 func participates() string {
 	return `(d.repo_id IS NULL OR EXISTS (SELECT 1 FROM knowledge_repos r WHERE r.id = d.repo_id AND r.vector_enabled))`
@@ -23,6 +23,50 @@ type embeddingInput struct {
 	text      string
 	tokens    int
 	truncated bool
+}
+
+type embeddingTokenUsage struct {
+	at     time.Time
+	tokens int
+}
+
+func (m *Module) reserveEmbeddingTokens(tokens int) bool {
+	m.tokenMu.Lock()
+	defer m.tokenMu.Unlock()
+	now := m.now()
+	cutoff := now.Add(-time.Minute)
+	for len(m.tokenUsage) > 0 && !m.tokenUsage[0].at.After(cutoff) {
+		m.tokenUsage = m.tokenUsage[1:]
+	}
+	used := 0
+	for _, usage := range m.tokenUsage {
+		used += usage.tokens
+	}
+	if m.indexConfig.TokensPerMinute > 0 && used+tokens > m.indexConfig.TokensPerMinute {
+		m.tokenRetryAt = now.Add(time.Minute)
+		if len(m.tokenUsage) > 0 {
+			m.tokenRetryAt = m.tokenUsage[0].at.Add(time.Minute)
+		}
+		return false
+	}
+	m.tokenRetryAt = time.Time{}
+	m.tokenUsage = append(m.tokenUsage, embeddingTokenUsage{at: now, tokens: tokens})
+	return true
+}
+
+func (m *Module) noteIndexFailure(err error) {
+	kind, status := fmt.Sprintf("%T", err), 0
+	var failure *llm.EmbedError
+	if errors.As(err, &failure) {
+		kind, status = failure.Kind.String(), failure.Status
+	}
+	message := "embedding " + kind
+	if status != 0 {
+		message += fmt.Sprintf(" (%d)", status)
+	}
+	now := m.now()
+	m.indexFailure.Store(&indexError{Error: message, Count: 1, LastAt: &now})
+	m.log.Error("knowledge embedding space creation or probe failed", "kind", kind, "status", status)
 }
 
 // indexRound discovers its work from content, so a lost wakeup or a repeated job is harmless.
@@ -36,18 +80,20 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, nil
 	}
-	conn, locked, err := m.lockIndex(ctx)
+	conn, locked, err := m.lockIndex(ctx, false)
 	if err != nil || !locked {
 		return false, err
 	}
 	defer m.unlockIndex(conn)
 	if err := m.reconcileSpaces(ctx, cfg); err != nil {
+		m.noteIndexFailure(err)
 		var embedErr *llm.EmbedError
 		if errors.As(err, &embedErr) {
 			return false, nil
 		}
 		return false, err
 	}
+	m.indexFailure.Store(nil)
 	spaces, err := m.loadSpaces(ctx)
 	if err != nil {
 		return false, err
@@ -60,6 +106,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		if sp.CheckedAt == nil || m.now().Sub(*sp.CheckedAt) >= fingerprintEvery {
 			matches, err := m.checkFingerprint(ctx, sp, cfg)
 			if err != nil {
+				m.noteIndexFailure(err)
 				var embedErr *llm.EmbedError
 				if errors.As(err, &embedErr) {
 					return false, nil
@@ -73,6 +120,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	}
 	var selected *embeddingSpace
 	var embedder llm.Embedder
+	var fallback llm.Embedder
 	for _, state := range []string{"active", "building"} {
 		for i := range spaces {
 			sp := &spaces[i]
@@ -87,13 +135,11 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if sp.State == "active" && sp.ActivatedAt == nil && counts.coverage() == 1 {
-				if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET activated_at = now() WHERE id = $1 AND activated_at IS NULL`, sp.ID); err != nil {
-					return false, err
-				}
-			}
 			if counts.Pending > 0 {
 				selected, embedder = sp, spEmbedder
+				if spEmbedder == cfg.BatchEmbedder {
+					fallback = cfg.Embedder
+				}
 				break
 			}
 		}
@@ -101,13 +147,14 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			break
 		}
 	}
-	if selected == nil {
-		return false, nil
-	}
-	sp := *selected
-	inputs, err := m.pendingInputs(ctx, sp, m.indexConfig.Batch*m.indexConfig.Concurrency*4)
-	if err != nil {
-		return false, err
+	var sp embeddingSpace
+	var inputs []embeddingInput
+	if selected != nil {
+		sp = *selected
+		inputs, err = m.pendingInputs(ctx, sp, m.indexConfig.Batch*m.indexConfig.Concurrency)
+		if err != nil {
+			return false, err
+		}
 	}
 	var batches [][]embeddingInput
 	for len(inputs) > 0 {
@@ -123,15 +170,17 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		inputs = inputs[n:]
 	}
 	var mu sync.Mutex
-	spent := 0
 	stopped := false
 	reserve := func(tokens int) bool {
 		mu.Lock()
 		defer mu.Unlock()
-		if stopped || ctx.Err() != nil || (m.indexConfig.TokensPerMinute > 0 && spent >= m.indexConfig.TokensPerMinute) {
+		if stopped || ctx.Err() != nil {
 			return false
 		}
-		spent += tokens
+		if !m.reserveEmbeddingTokens(tokens) {
+			stopped = true
+			return false
+		}
 		return true
 	}
 	for i := 0; i < len(batches) && ctx.Err() == nil; i += m.indexConfig.Concurrency {
@@ -142,7 +191,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			wg.Add(1)
 			go func(batch []embeddingInput) {
 				defer wg.Done()
-				paused, err := m.embedBatch(ctx, sp, embedder, batch, reserve)
+				paused, err := m.embedBatch(ctx, sp, embedder, fallback, batch, reserve)
 				mu.Lock()
 				defer mu.Unlock()
 				if paused || err != nil {
@@ -158,7 +207,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			return false, batchErr
 		}
 		mu.Lock()
-		stop := stopped || (m.indexConfig.TokensPerMinute > 0 && spent >= m.indexConfig.TokensPerMinute)
+		stop := stopped
 		mu.Unlock()
 		if stop {
 			break
@@ -201,7 +250,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 // A space neither applies to, or whose model is no longer usable, is not filled.
 func (m *Module) embedderFor(ctx context.Context, sp embeddingSpace, cfg llm.EmbeddingConfig) (llm.Embedder, bool) {
 	if sameSnapshot(sp, cfg) {
-		if cfg.BatchEmbedder != nil {
+		if cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
 			return cfg.BatchEmbedder, true
 		}
 		return cfg.Embedder, true
@@ -218,15 +267,20 @@ func (m *Module) embedderFor(ctx context.Context, sp embeddingSpace, cfg llm.Emb
 
 func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int) ([]embeddingInput, error) {
 	rows, err := m.store.pool.Query(ctx, `
-		SELECT k.embed_key, k.title, k.heading_path, k.content FROM (
-		  SELECT DISTINCT ON (c.embed_key) c.embed_key, d.title, c.heading_path, c.content, d.imported_at
+		SELECT k.embed_key, input.title, input.heading_path, input.content FROM (
+		  SELECT c.embed_key, max(d.imported_at) AS imported_at
 		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
 		   WHERE c.embed_key IS NOT NULL AND `+participates()+`
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e WHERE e.space_id = $1 AND e.embed_key = c.embed_key)
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embedding_failures f WHERE f.space_id = $1 AND f.embed_key = c.embed_key
 		                       AND (f.gave_up OR f.next_attempt_at > now()))
-		   ORDER BY c.embed_key, d.imported_at DESC) k
-		ORDER BY k.imported_at DESC LIMIT $2`, sp.ID, limit)
+		   GROUP BY c.embed_key ORDER BY max(d.imported_at) DESC, c.embed_key LIMIT $2) k
+		CROSS JOIN LATERAL (
+		  SELECT d.title, c.heading_path, c.content
+		    FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+		   WHERE c.embed_key = k.embed_key AND `+participates()+`
+		   LIMIT 1) input
+		ORDER BY k.imported_at DESC, k.embed_key`, sp.ID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("load pending embeddings: %w", err)
 	}
@@ -246,7 +300,10 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 	return inputs, rows.Err()
 }
 
-func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder llm.Embedder, inputs []embeddingInput, reserve func(int) bool) (bool, error) {
+func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fallback llm.Embedder, inputs []embeddingInput, reserve func(int) bool) (bool, error) {
+	if fallback != nil && m.now().UnixNano() < m.batchUnavailableUntil.Load() {
+		embedder, fallback = fallback, nil
+	}
 	texts := make([]string, len(inputs))
 	estimated := 0
 	for i, input := range inputs {
@@ -256,48 +313,51 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder llm
 	if !reserve(estimated) {
 		return false, nil
 	}
-	requestCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	vectors, tokens, err := embedder.Embed(requestCtx, texts)
-	cancel()
+	// The round's deadline is also each request's remaining budget.
+	vectors, tokens, err := embedder.Embed(ctx, texts)
+	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer recordCancel()
+	if ctx.Err() != nil {
+		return true, m.recordSpaceError(recordCtx, sp.ID,
+			fmt.Sprintf("一批 %d 条在 45 秒内没有算完，请调小 PICUS_KNOWLEDGE_EMBED_BATCH", len(inputs)))
+	}
 	if errors.Is(err, context.Canceled) {
 		return false, nil
 	}
 	var embedErr *llm.EmbedError
+	errors.As(err, &embedErr)
 	dimensionMismatch := false
-	if err != nil && !errors.As(err, &embedErr) {
-		kind := llm.EmbedServer
-		if errors.Is(err, context.DeadlineExceeded) {
-			kind = llm.EmbedTimeout
+	if embedErr != nil && embedErr.Kind == llm.EmbedUnreachable && fallback != nil {
+		m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+		if err := m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址"); err != nil {
+			return true, err
 		}
-		embedErr = &llm.EmbedError{Kind: kind}
+		return m.embedBatch(ctx, sp, fallback, nil, inputs, reserve)
 	}
 	if err == nil {
-		if len(vectors) != len(inputs) {
-			embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "vector count does not match input count"}
-		} else {
-			for _, vector := range vectors {
-				if len(vector) != sp.Dimensions {
-					dimensionMismatch = true
-					embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "vector dimensions do not match the space"}
-					break
-				}
-				if !normalizeVector(vector) {
-					embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "vector cannot be normalized"}
-					break
-				}
+		for _, vector := range vectors {
+			if len(vector) != sp.Dimensions {
+				dimensionMismatch = true
+				embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "vector dimensions do not match the space"}
+				break
+			}
+			if !normalizeVector(vector) {
+				embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "vector cannot be normalized"}
+				break
 			}
 		}
 	}
+	if embedErr != nil {
+		embedErr = indexServiceFailure(embedErr)
+	}
 	if embedErr != nil && embedErr.Kind == llm.EmbedRejected && len(inputs) > 1 {
 		mid := len(inputs) / 2
-		paused, err := m.embedBatch(ctx, sp, embedder, inputs[:mid], reserve)
+		paused, err := m.embedBatch(ctx, sp, embedder, fallback, inputs[:mid], reserve)
 		if paused || err != nil {
 			return paused, err
 		}
-		return m.embedBatch(ctx, sp, embedder, inputs[mid:], reserve)
+		return m.embedBatch(ctx, sp, embedder, fallback, inputs[mid:], reserve)
 	}
-	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer recordCancel()
 	if embedErr != nil {
 		if embedErr.Kind == llm.EmbedUnreachable || embedErr.Kind == llm.EmbedRateLimited {
 			return true, m.recordSpaceFailure(recordCtx, sp.ID, embedErr, dimensionMismatch)
@@ -305,6 +365,27 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder llm
 		return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, dimensionMismatch)
 	}
 	return false, m.saveEmbeddings(recordCtx, sp.ID, inputs, vectors, tokens)
+}
+
+func indexServiceFailure(failure *llm.EmbedError) *llm.EmbedError {
+	if failure.Kind == llm.EmbedRejected {
+		switch failure.Status {
+		case 401, 403, 404, 405, 407:
+		default:
+			if failure.Status < 300 || failure.Status >= 400 {
+				return failure
+			}
+		}
+		copy := *failure
+		copy.Kind = llm.EmbedUnreachable
+		return &copy
+	}
+	return failure
+}
+
+func (m *Module) recordSpaceError(ctx context.Context, spaceID int64, message string) error {
+	_, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, spaceID, message)
+	return err
 }
 
 func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []embeddingInput, vectors [][]float32, tokens int) error {

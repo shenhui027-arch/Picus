@@ -295,6 +295,10 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	started := time.Now()
 	query := r.URL.Query()
+	if utf8.RuneCountInString(query.Get("q")) > 1000 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.query_too_long", "查询太长，最多 1000 字")
+		return
+	}
 	q, ok := parseQuery(query.Get("q"))
 	if !ok {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.query_required", "请输入关键词")

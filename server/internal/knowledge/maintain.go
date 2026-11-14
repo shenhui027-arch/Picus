@@ -35,20 +35,17 @@ func (m *Module) maintain(ctx context.Context) (checkResult, error) {
 }
 
 func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResult, error) {
-	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
-	defer cancel()
 	result := checkResult{At: m.now()}
-	conn, locked, err := m.lockIndex(ctx)
+	conn, locked, err := m.lockIndex(ctx, actor != "")
 	if err != nil {
 		return result, err
 	}
 	if !locked {
-		if actor != "" {
-			return result, userErrorCode("knowledge.index_busy", "索引任务正在运行，请稍后重试")
-		}
 		return result, nil
 	}
 	defer m.unlockIndex(conn)
+	ctx, cancel := context.WithTimeout(ctx, 40*time.Second)
+	defer cancel()
 	spaces, err := m.loadSpaces(ctx)
 	if err != nil {
 		return result, err
@@ -58,6 +55,7 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 		return result, fmt.Errorf("begin index maintenance: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	var rebuild []embeddingSpace
 	for _, sp := range spaces {
 		if sp.State != "active" && sp.State != "building" {
 			continue
@@ -88,17 +86,8 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 			return result, fmt.Errorf("inspect vector index: %w", err)
 		}
 		if !valid {
-			if _, err := tx.Exec(ctx, fmt.Sprintf("DROP INDEX IF EXISTS knowledge_embeddings_space_%d", sp.ID)); err != nil {
-				return result, fmt.Errorf("drop invalid vector index: %w", err)
-			}
-			// A maintenance repair shares the cleanup and its audit transaction, so it cannot use CONCURRENTLY.
-			if _, err := tx.Exec(ctx, vectorIndexSQL(sp, false)); err != nil {
-				return result, fmt.Errorf("rebuild vector index: %w", err)
-			}
-			if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET indexed_at = now() WHERE id = $1`, sp.ID); err != nil {
-				return result, fmt.Errorf("record repaired vector index: %w", err)
-			}
-			check.IndexRebuilt = true
+			sp.IndexedAt = nil
+			rebuild = append(rebuild, sp)
 		}
 		rows, err := tx.Query(ctx, `
 			SELECT d.title, c.heading_path, c.content, c.embed_key
@@ -128,12 +117,12 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 		if err != nil {
 			return result, fmt.Errorf("encode index maintenance: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2 WHERE id = $1`, sp.ID, raw); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_check = $2,
+			indexed_at = CASE WHEN $3 THEN NULL ELSE indexed_at END WHERE id = $1`, sp.ID, raw, !valid); err != nil {
 			return result, fmt.Errorf("record index maintenance: %w", err)
 		}
 		result.Collected += check.Collected
 		result.BadDimensions += check.BadDimensions
-		result.IndexRebuilt = result.IndexRebuilt || check.IndexRebuilt
 		result.KeyMismatches += check.KeyMismatches
 	}
 	if actor != "" {
@@ -143,6 +132,17 @@ func (m *Module) maintainWithActor(ctx context.Context, actor string) (checkResu
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return result, fmt.Errorf("commit index maintenance: %w", err)
+	}
+	for _, sp := range rebuild {
+		// Concurrent DDL runs after the cleanup and audit transaction has committed.
+		if err := m.createVectorIndex(ctx, sp); err != nil {
+			return result, fmt.Errorf("rebuild vector index: %w", err)
+		}
+		result.IndexRebuilt = true
+		if _, err := conn.Exec(ctx, `UPDATE knowledge_embedding_spaces
+			SET last_check = jsonb_set(last_check, '{index_rebuilt}', 'true') WHERE id = $1`, sp.ID); err != nil {
+			return result, fmt.Errorf("record repaired vector index: %w", err)
+		}
 	}
 	return result, nil
 }

@@ -198,17 +198,26 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		return status, fmt.Errorf("list embedding errors: %w", err)
 	}
 	rows.Close()
+	initialFailure := m.indexFailure.Load()
+	if len(spaces) == 0 && initialFailure != nil {
+		status.Errors = append([]indexError{*initialFailure}, status.Errors...)
+	}
 	if m.models == nil {
 		return status, nil
 	}
 	cfg, err := m.models.Embedding(ctx)
-	if err == nil && cfg.BatchEmbedder != nil {
+	if err == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
 		for i := range status.Spaces {
 			sp := &status.Spaces[i]
 			if (sp.State == "active" || sp.State == "building") && sameSnapshot(sp.embeddingSpace, cfg) {
 				sp.BatchHost = cfg.BatchHost
 			}
 		}
+	}
+	activeModelChanged := false
+	if err == nil && active != nil && !sameSnapshot(active.embeddingSpace, cfg) {
+		_, ownErr := m.configForSpace(ctx, active.embeddingSpace, cfg)
+		activeModelChanged = ownErr != nil
 	}
 	switch {
 	case errors.Is(err, llm.ErrNoModel):
@@ -221,12 +230,12 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		status.State, status.Reason = "unavailable", "not_confirmed"
 	case errors.Is(err, llm.ErrKeyLost):
 		status.State, status.Reason = "unavailable", "key_lost"
+	case len(spaces) == 0 && initialFailure != nil:
+		status.State, status.Reason = "unavailable", "model_unreachable"
+	case activeModelChanged:
+		status.State, status.Reason = "unavailable", "model_changed"
 	case active == nil && mismatched:
 		status.State, status.Reason = "unavailable", "model_changed"
-	case active != nil && active.PausedUntil != nil && active.PausedUntil.After(m.now()) && active.UnreachableSince != nil:
-		status.State, status.Reason = "unavailable", "model_unreachable"
-	case active != nil && active.PausedUntil != nil && active.PausedUntil.After(m.now()):
-		status.State, status.Reason = "unavailable", "rate_limited"
 	case active == nil || active.ActivatedAt == nil:
 		status.State = "building"
 	case active.Coverage < 1:
@@ -325,6 +334,11 @@ func (m *Module) indexAction(w http.ResponseWriter, r *http.Request, user auth.U
 }
 
 func (m *Module) retryIndex(ctx context.Context, actor string, id *int64) error {
+	conn, _, err := m.lockIndex(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer m.unlockIndex(conn)
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin embedding retry: %w", err)
