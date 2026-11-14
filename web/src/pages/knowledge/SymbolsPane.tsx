@@ -148,6 +148,7 @@ function Lookup({ doc, name, onBack }: { doc: DocumentDetail; name: string; onBa
       </div>
 
       <SectionTitle title={t('symbols.definitions')} count={definitions.data?.total} />
+      {(definitions.data?.total ?? 0) > 1 && <p className="m-0 px-2 text-xs text-dim">{t('symbols.sameNameNote')}</p>}
       <LookupState query={definitions} empty={defs.length === 0 ? t('symbols.noDefinitions') : null} />
       <ul className="m-0 flex list-none flex-col p-0">
         {defs.map(def => (
