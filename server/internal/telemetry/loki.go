@@ -18,6 +18,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/logpattern"
 )
 
 const (
@@ -203,13 +204,23 @@ func (s *byTimeDesc) Swap(i, j int) {
 	s.ns[i], s.ns[j] = s.ns[j], s.ns[i]
 }
 
+// logLevel is Loki's detected_level, or, when Loki could not tell, the level the line was sent
+// with: an OTLP log carrying severityText but no severityNumber lands with severity_text set and
+// detected_level "unknown".
 func logLevel(labels map[string]string) string {
-	for _, key := range []string{"detected_level", "level", "severity_text"} {
+	detected := strings.ToLower(labels[levelLabel])
+	if detected != "" && detected != logpattern.LevelUnknown {
+		return detected
+	}
+	for _, key := range []string{"level", textLevelLabel} {
 		if value := labels[key]; value != "" {
+			if level := logpattern.NormalizeLevel(value); level != logpattern.LevelUnknown {
+				return level
+			}
 			return strings.ToLower(value)
 		}
 	}
-	return ""
+	return detected
 }
 
 // levelRank orders the volume series from most to least severe; unknown levels and "" go last.

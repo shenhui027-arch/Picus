@@ -77,3 +77,23 @@ func TestGroupKeysAreUnambiguous(t *testing.T) {
 		}
 	}
 }
+
+// An alert whose startsAt lies in the future opens an incident started when it was received; the
+// reported startsAt stays on the alert.
+func TestFutureStartsAtStartsTheIncidentOnReceipt(t *testing.T) {
+	e := newEnv(t, testToken)
+	future := time.Now().Add(time.Hour).Truncate(time.Microsecond)
+	before := time.Now()
+	e.mustSend(firing("Clock", "fp1", future))
+	inc := e.only()
+	if inc.StartedAt.Before(before.Add(-time.Second)) || inc.StartedAt.After(time.Now()) {
+		t.Fatalf("started at %v, want the time of receipt", inc.StartedAt)
+	}
+	var reported time.Time
+	if err := e.pool.QueryRow(context.Background(), `SELECT starts_at FROM incident_alerts WHERE incident_id = $1`, inc.ID).Scan(&reported); err != nil {
+		t.Fatal(err)
+	}
+	if !reported.Equal(future) {
+		t.Fatalf("alert starts_at %v, want %v", reported, future)
+	}
+}
