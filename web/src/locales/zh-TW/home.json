@@ -193,7 +193,7 @@
     "edge": {
       "online": "Edge 上線",
       "offline": "Edge 離線",
-      "scope": "授權範圍變化：",
+      "scope": "授權範圍變化",
       "grants": {
         "actions": "動作",
         "terminal": "遠端終端",

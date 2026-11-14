@@ -193,7 +193,7 @@
     "edge": {
       "online": "Edge 上线",
       "offline": "Edge 离线",
-      "scope": "授权范围变化：",
+      "scope": "授权范围变化",
       "grants": {
         "actions": "动作",
         "terminal": "远程终端",

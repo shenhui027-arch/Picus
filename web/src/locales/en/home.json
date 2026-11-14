@@ -193,7 +193,7 @@
     "edge": {
       "online": "Edge came online",
       "offline": "Edge went offline",
-      "scope": "Grants changed:",
+      "scope": "Grants changed",
       "grants": {
         "actions": "actions",
         "terminal": "remote terminal",
