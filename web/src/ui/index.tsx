@@ -10,6 +10,7 @@ import { Badge, type Tone } from './Badge';
 export { Badge, type Tone } from './Badge';
 export { Button } from './Button';
 export { ToggleChips, type ChipOption } from './Chips';
+export { Count } from './Count';
 export { ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';
 export { Drawer, useKept } from './Drawer';
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
