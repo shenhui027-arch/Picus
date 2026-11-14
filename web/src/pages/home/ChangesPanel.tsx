@@ -21,6 +21,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['datasource.', () => '/settings/datasources'],
   ['workflow.', id => (id > 0 ? `/workflows/${id}` : '/workflows')],
   ['inspection.task.', id => (id > 0 ? `/inspections?task=${id}` : '/inspections')],
+  ['alertrule.', () => '/alert-rules'],
   ['device.', id => (id > 0 ? `/devices?id=${id}` : '/devices')],
   ['kube.cluster.', () => '/settings/kubernetes'],
   ['llm.', () => '/settings/models'],

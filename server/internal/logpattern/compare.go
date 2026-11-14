@@ -39,6 +39,9 @@ func rankWith(templates []*Template, seconds [2]float64, opts RankOptions) []Ran
 			if template.Estimated[Baseline] {
 				n = float64(template.Seen[Baseline])
 			}
+			if opts.FaultUnread[templateClass(template)] {
+				item.Change, novelty = ChangeUnread, 0.5
+			}
 		default:
 			if seconds[Fault] > 0 && seconds[Baseline] > 0 {
 				item.RateRatio = (f / seconds[Fault]) / (b / seconds[Baseline])

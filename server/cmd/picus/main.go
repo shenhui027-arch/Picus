@@ -16,6 +16,7 @@ import (
 	"picus/internal/actions"
 	"picus/internal/agent"
 	"picus/internal/agenttools"
+	"picus/internal/alertrules"
 	"picus/internal/assistant"
 	"picus/internal/auth"
 	"picus/internal/config"
@@ -99,6 +100,9 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	telemetryModule.UseSources(sources)
+	alertRulesModule := alertrules.New(pool, telemetryModule, incidentService, cfg, log)
+	alertRulesModule.UseSources(sources)
+	alertRulesModule.Sync(ctx)
 	devicesModule := devices.New(pool, authService, cfg.EdgeDir, log)
 	knowledgeModule := knowledge.New(pool, authService, cfg, log)
 	kubeModule := kube.New(pool, secretBox, devicesModule, log)
@@ -227,6 +231,7 @@ func run(log *slog.Logger) error {
 		imbotModule,
 		terminalModule,
 		homeModule,
+		alertRulesModule,
 	}
 	// Every request and tunnel runs under serveCtx. It outlives the stop signal so that work in
 	// flight can finish, and is cancelled when the grace period ends, so that nothing still running

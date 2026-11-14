@@ -31,6 +31,9 @@
       "traces": {
         "label": "Traces"
       },
+      "alertRules": {
+        "label": "Alert rules"
+      },
       "incidents": {
         "label": "Alerts & incidents"
       },
