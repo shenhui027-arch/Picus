@@ -230,8 +230,7 @@ func (s *store) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 
 // prune deletes the automatic edges not seen for olderThan, and the automatic nodes no source has
 // seen for as long that nobody manages: machines only heard of, machines only a cluster reported,
-// the workloads and clusters of the kube source, the containers of a host, and the middleware only
-// traces named (a peer no longer called, or one now known under another key). Manual nodes and edges stay.
+// the workloads and clusters of the kube source, and the containers of a host. Manual nodes and edges stay.
 func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edges int64, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx,
@@ -247,8 +246,6 @@ func (s *store) prune(ctx context.Context, olderThan time.Duration) (nodes, edge
 			   AND ((n.owner_id IS NULL
 			         AND ((n.attrs->'discovered' = 'true'::jsonb AND n.key LIKE 'auto:%')
 			              OR n.kind IN ('workload', 'cluster')
-			              OR (n.kind = 'middleware'
-			                  AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'traces'))
 			              OR (n.kind = 'host' AND (n.key LIKE 'auto:%' OR n.key LIKE 'kube:%')
 			                  AND EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id)
 			                  AND NOT EXISTS (SELECT 1 FROM topology_node_sources s WHERE s.node_id = n.id AND s.source <> 'kube'))))

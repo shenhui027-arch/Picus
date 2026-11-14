@@ -247,7 +247,6 @@ func (m *Module) middlewareList(w http.ResponseWriter, r *http.Request, _ auth.U
 		matches := strings.Contains(strings.ToLower(instance.Name), q) ||
 			strings.Contains(strings.ToLower(instance.Subtype), q) ||
 			strings.Contains(strings.ToLower(instance.Address), q) ||
-			strings.Contains(instance.PeerAddress, q) ||
 			(instance.Host != nil && strings.Contains(strings.ToLower(instance.Host.Name), q))
 		if matches {
 			items = append(items, instance)

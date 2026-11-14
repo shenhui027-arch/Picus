@@ -373,20 +373,12 @@
       "metricsNone": "No trace data, so there are no call metrics to show",
       "logs": "Host logs",
       "logsNone": "Which host it runs on is not known",
-      "topology": "View in topology",
-      "metricsByName": "Counted by name; may include other instances with the same name",
-      "metricsAllCallers": "Counted by name and address, across all callers"
+      "topology": "View in topology"
     },
     "from": "from {{source}}",
-    "peerFromTraces": "address from traces",
+    "peerFromTraces": "addresses from traces",
     "tracedAs": "Name in traces",
-    "joinedBy": "matched by {{endpoint}}",
-    "noHostLocal": "{{host}} reaches it at a local address; which machine it runs on is unknown",
-    "indistinct": "Indistinct",
-    "indistinctHint": "{{service}} reaches it at a local address from pods, containers or several machines, so this may be several instances",
-    "localTo": "local to {{host}}",
-    "byName": "By name",
-    "byNameHint": "This address only resolves inside a cluster or private network, so within an environment it counts as one instance by name"
+    "joinedBy": "matched by {{endpoint}}"
   },
   "grants": {
     "title": "Edge",

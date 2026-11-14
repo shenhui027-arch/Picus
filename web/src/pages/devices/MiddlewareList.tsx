@@ -6,9 +6,8 @@ import { formatAgo } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Badge, Button, EmptyState, Input, Page, Pagination, Table, TBody, Td, Th, THead, Tooltip, Tr } from '../../ui';
 import { siteTime, typeName } from '../topology/format';
-import { middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
+import { endpointText, middlewarePageSize, useMiddlewareList, type AssetNode, type MiddlewareInstance } from './api';
 import { LivenessBadge, Rows, sourceText } from './blocks';
-import { Locality, peerEndpoint } from './MiddlewareDetail';
 import { ResourcesHeader } from './ResourcesHeader';
 
 const debounceMs = 300;
@@ -38,14 +37,12 @@ function Row({ item, now, timezone }: { item: MiddlewareInstance; now: string; t
   const to = `/devices/middleware/${item.id}`;
   const hostTo = item.host ? (item.host.device_id ? `/devices/hosts/${item.host.device_id}` : `/topology?node=${item.host.id}`) : '';
   const sources = (item.sources ?? []).map(sourceText);
+  const peers = (item.peer_endpoints ?? []).map(endpointText).join(', ');
   return (
     <Tr onClick={() => navigate(to)} className="motion-fast transition-colors">
       <Td className="max-w-[240px]">
         <Link to={to} onClick={event => event.stopPropagation()} className="block truncate font-mono text-xs font-medium text-fg">{item.name}</Link>
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className={`truncate font-mono text-xs ${item.address || item.peer_address ? 'text-muted' : 'text-dim'}`}>{item.address || peerEndpoint(item.peer_address, item.peer_port) || t('middleware.noAddress')}</span>
-          <Locality instance={item} inline />
-        </span>
+        <span className={`block truncate font-mono text-xs ${item.address || peers ? 'text-muted' : 'text-dim'}`}>{item.address || peers || t('middleware.noAddress')}</span>
       </Td>
       <Td className="whitespace-nowrap text-muted">{typeName(item.kind, item.subtype)}</Td>
       <Td className="max-w-[180px]">

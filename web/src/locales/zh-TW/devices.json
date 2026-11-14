@@ -373,20 +373,12 @@
       "metricsNone": "沒有呼叫鏈資料，沒有可看的呼叫指標",
       "logs": "所在主機的日誌",
       "logsNone": "不知道它在哪台主機上",
-      "topology": "在拓撲中檢視",
-      "metricsByName": "按名字統計，可能包含同名的其他例項",
-      "metricsAllCallers": "按名字和地址統計，包含所有呼叫方"
+      "topology": "在拓撲中檢視"
     },
     "from": "來自 {{source}}",
     "peerFromTraces": "呼叫鏈給出的地址",
     "tracedAs": "呼叫鏈裡的名稱",
-    "joinedBy": "按 {{endpoint}} 對應到這裡",
-    "noHostLocal": "呼叫方 {{host}} 用本機地址訪問它，不知道它在哪台主機上",
-    "indistinct": "無法區分",
-    "indistinctHint": "{{service}} 用本機地址訪問它，又不知道是從哪台機器發出的（在 Pod、容器或多台機器上執行），可能是多個例項",
-    "localTo": "{{host}} 本機",
-    "byName": "按名字識別",
-    "byNameHint": "這個地址只在叢集或內部網路裡能解析，同一環境裡按名字認作一個例項"
+    "joinedBy": "按 {{endpoint}} 對應到這裡"
   },
   "grants": {
     "title": "Edge",

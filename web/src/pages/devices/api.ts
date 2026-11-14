@@ -252,19 +252,23 @@ export interface MiddlewareInstance extends AssetNode {
   liveness_reason: string;
   sources: string[] | null;
   last_seen_at: string | null;
-  /** The server.address and port the calls carried, for an instance known from traces only; "" and 0 when they did not. */
-  peer_address: string;
-  peer_port: number;
-  /** Set when that address only means something where the caller is: one instance per calling machine, or none told apart. */
-  locality: '' | 'network' | 'caller_host' | 'indistinct';
-  caller_host: string;
-  /** With `indistinct`: the calling service the instance is told apart by. */
-  caller_service: string;
-  /** Instances known from traces that this Edge-found one stands for: their calls named this host's address and port. */
-  joined: (AssetNode & { peer_address: string; peer_port: number })[] | null;
+/** The deployment.environment of the callers of an instance known from traces; "" otherwise. */
+  environment: string;
+  /** The server.address and port its calls carried, as reported; empty when none did. */
+  peer_endpoints: PeerEndpoint[] | null;
+  /** Instances known from traces that this Edge-found one stands for: every call to them named this host's address and port. */
+  joined: (AssetNode & { environment: string; peer_endpoints: PeerEndpoint[] | null })[] | null;
   /** Which source each fact comes from, when `joined` is not empty. */
   origins?: Partial<Record<'host' | 'liveness' | 'dependents' | 'calls', string>>;
 }
+
+export interface PeerEndpoint {
+  address: string;
+  port: number;
+}
+
+/** "address:port", as the traces named it. */
+export const endpointText = ({ address, port }: PeerEndpoint) => (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address);
 
 export interface MiddlewareList {
   items: MiddlewareInstance[] | null;

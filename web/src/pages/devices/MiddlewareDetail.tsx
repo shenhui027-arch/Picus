@@ -7,10 +7,10 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { AskAssistant, Badge, Button, EmptyState, Page, Tooltip } from '../../ui';
 import { HomePanel } from '../home/parts';
-import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref, type ServerTarget } from '../telemetry/links';
+import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useTimezone } from '../incidents/time';
-import { useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
+import { endpointText, useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
 import { Crumbs, IconLink, JumpLink, livenessReason, LivenessBadge, Missing, NodeStatus, sourceText, TypeChip } from './blocks';
 import { hostNameOf } from './HostSections';
 import { nodeHref } from './HostWorkloads';
@@ -64,15 +64,13 @@ function Origin({ instance, fact }: { instance: MiddlewareInstance; fact: 'host'
   return <span className="whitespace-nowrap text-xs text-dim">{t('middleware.from', { source: sourceText(source) })}</span>;
 }
 
-/** "address:port" as the traces named it. */
-export const peerEndpoint = (address: string, port: number) => (address ? (port > 0 ? `${address.includes(':') ? `[${address}]` : address}:${port}` : address) : '');
 
 function Overview({ instance, now }: { instance: MiddlewareInstance; now: string }) {
   const { t } = useTranslation(['devices', 'topology']);
   const timezone = useTimezone();
   const none = t('middleware.none');
   const sources = (instance.sources ?? []).map(sourceText);
-  const peer = peerEndpoint(instance.peer_address, instance.peer_port);
+  const peer = (instance.peer_endpoints ?? []).map(endpointText).join(', ');
   const endpoint = instance.address || (instance.port > 0 ? `:${instance.port}` : '') || peer;
   const joined = instance.joined ?? [];
   return (
@@ -89,7 +87,7 @@ function Overview({ instance, now }: { instance: MiddlewareInstance; now: string
               {joined.map(item => (
                 <span key={item.id} className="flex flex-wrap items-center gap-x-2">
                   <span className="font-mono text-xs">{item.name}</span>
-                  <span className="text-xs text-dim">{t('middleware.joinedBy', { endpoint: peerEndpoint(item.peer_address, item.peer_port) })}</span>
+                  <span className="text-xs text-dim">{t('middleware.joinedBy', { endpoint: (item.peer_endpoints ?? []).map(endpointText).join(', ') })}</span>
                 </span>
               ))}
             </span>
@@ -141,11 +139,7 @@ function HostBlock({ instance }: { instance: MiddlewareInstance }) {
           <NodeStatus status={host.status} />
         </Link>
       ) : (
-        <Missing>
-          {instance.locality === 'caller_host'
-            ? t('middleware.noHostLocal', { host: instance.caller_host })
-            : instance.locality === 'indistinct' ? t('middleware.indistinctHint', { service: instance.caller_service }) : t('middleware.noHost')}
-        </Missing>
+        <Missing>{t('middleware.noHost')}</Missing>
       )}
     </HomePanel>
   );
@@ -186,15 +180,12 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   const device = instance.host?.device_id ? devices.data?.items.find(item => item.id === instance.host?.device_id) : undefined;
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
   // The service graph names the instance as the traces do: by the joined traced names, or its own, each with its address.
-  const own: ServerTarget = { name: instance.name, address: instance.peer_address, port: instance.peer_port, client: instance.locality === 'indistinct' ? instance.caller_service : undefined };
-  const joined = (instance.joined ?? []).map(item => ({ name: item.name, address: item.peer_address, port: item.peer_port }));
-  const targets = instance.host ? joined : [own, ...joined];
-  const metricsHint = targets.some(target => !target.address)
-    ? t('middleware.jump.metricsByName')
-    : instance.locality === 'caller_host' || instance.locality === 'network' ? t('middleware.jump.metricsAllCallers') : undefined;
+  // The service graph knows the instance by its traced name in its callers' environment; a joined one by the names of the traced nodes it stands for.
+  const joined = instance.joined ?? [];
+  const targets = (joined.length > 0 ? joined : [instance]).map(item => ({ name: item.name, environment: item.environment }));
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')} hint={metricsHint}>
+      <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
       <JumpLink to={hostName ? logsHref(hostLogQuery(hostName)) : null} reason={t('middleware.jump.logsNone')}>
@@ -221,7 +212,6 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
             <h1 className="min-w-0 break-all font-mono text-xl font-semibold leading-7">{instance.name}</h1>
             <TypeChip node={instance} />
             <LivenessBadge liveness={instance.liveness} reason={instance.liveness_reason} />
-            <Locality instance={instance} />
             <AskAssistant subject={subject} />
           </div>
           <Jumps instance={instance} />
@@ -242,31 +232,3 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
   );
 }
 
-/**
- * An instance whose callers used an address that only means something where each caller is. As a
- * badge beside a title; `inline` words it as text, for a table row that keeps its height.
- */
-export function Locality({ instance, inline = false }: { instance: Pick<MiddlewareInstance, 'locality' | 'caller_host' | 'caller_service'>; inline?: boolean }) {
-  const { t } = useTranslation('devices');
-  if (instance.locality === 'indistinct') {
-    return (
-      <Tooltip content={t('middleware.indistinctHint', { service: instance.caller_service })}>
-        <span tabIndex={0} className="inline-flex shrink-0 cursor-help rounded outline-offset-2">
-          {inline ? <span className="text-xs font-medium text-warn">{t('middleware.indistinct')}</span> : <Badge tone="warn">{t('middleware.indistinct')}</Badge>}
-        </span>
-      </Tooltip>
-    );
-  }
-  if (instance.locality === 'network') {
-    return (
-      <Tooltip content={t('middleware.byNameHint')}>
-        <span tabIndex={0} className="inline-flex shrink-0 cursor-help rounded outline-offset-2">
-          {inline ? <span className="text-xs text-dim">{t('middleware.byName')}</span> : <Badge>{t('middleware.byName')}</Badge>}
-        </span>
-      </Tooltip>
-    );
-  }
-  if (instance.locality !== 'caller_host') return null;
-  const text = t('middleware.localTo', { host: instance.caller_host });
-  return inline ? <span className="shrink-0 truncate text-xs text-dim">{text}</span> : <Badge>{text}</Badge>;
-}

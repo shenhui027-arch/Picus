@@ -97,9 +97,11 @@ func (m *Module) serviceChanges(w http.ResponseWriter, r *http.Request, user aut
 		return
 	}
 	var devices []int64
+	var hosts []string
 	for _, relation := range detail.Hosts {
 		if relation.Node.DeviceID != 0 {
 			devices = append(devices, relation.Node.DeviceID)
+			hosts = append(hosts, relation.Node.Name)
 		}
 	}
 	body := serviceChangesResponse{State: stateNoManagedHost, ChangeFeed: home.ChangeFeed{Items: []home.Change{}, Sources: []home.Source{}}}
@@ -120,8 +122,14 @@ func (m *Module) serviceChanges(w http.ResponseWriter, r *http.Request, user aut
 	wg.Wait()
 	failed := map[string]bool{}
 	var names []string
-	for _, feed := range feeds {
-		body.Items = append(body.Items, feed.Items...)
+	for i, feed := range feeds {
+		for _, change := range feed.Items {
+			// One machine's feed leaves its own Edge events unnamed; here they come from several.
+			if change.Kind == home.ChangeEdge && change.Subject == "" {
+				change.Subject = hosts[i]
+			}
+			body.Items = append(body.Items, change)
+		}
 		for _, source := range feed.Sources {
 			if _, known := failed[source.Name]; !known {
 				names = append(names, source.Name)

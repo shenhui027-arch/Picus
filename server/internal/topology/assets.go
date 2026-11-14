@@ -64,15 +64,11 @@ type MiddlewareInstance struct {
 	Protocol string `json:"protocol"`
 	Port     int    `json:"port"`
 	Process  string `json:"process"`
-	// PeerAddress and PeerPort are the server.address and server.port the calls carried, for an
-	// instance known only from traces ("" and 0 when they did not). Locality is set when that
-	// address does not mean the same everywhere (discover.LocalityNetwork; LocalityCallerHost with
-	// CallerHost; LocalityIndistinct with CallerService).
-	PeerAddress   string `json:"peer_address"`
-	PeerPort      int    `json:"peer_port"`
-	Locality      string `json:"locality"`
-	CallerHost    string `json:"caller_host"`
-	CallerService string `json:"caller_service"`
+	// Environment is the deployment.environment of the callers of an instance known from traces.
+	// PeerEndpoints are the server.address and server.port its calls carried, as Tempo reported
+	// them; empty when none did.
+	Environment   string         `json:"environment"`
+	PeerEndpoints []PeerEndpoint `json:"peer_endpoints"`
 	// Host is the machine it runs on (its runs_on edge), nil when no source says.
 	Host *AssetNode `json:"host"`
 	// Dependents are the nodes with a depends_on edge to it, by name.
@@ -94,11 +90,18 @@ type MiddlewareInstance struct {
 	Origins map[string]string `json:"origins,omitempty"`
 }
 
-// JoinedInstance is a traced instance folded into an Edge-found one, with the address that ties them.
+// PeerEndpoint is one server.address and server.port a traced instance was called at.
+type PeerEndpoint struct {
+	Address string `json:"address"`
+	Port    int    `json:"port"`
+}
+
+// JoinedInstance is a traced instance shown as an Edge-found one, with the addresses that tie them
+// and the environment of its callers.
 type JoinedInstance struct {
 	AssetNode
-	PeerAddress string `json:"peer_address"`
-	PeerPort    int    `json:"peer_port"`
+	Environment   string         `json:"environment"`
+	PeerEndpoints []PeerEndpoint `json:"peer_endpoints"`
 }
 
 // ServiceEntry is a service node with its identity.
@@ -250,20 +253,19 @@ func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {
 	return newAssets(g, aliases, telemetry.PortChecker(hosts, err), data), nil
 }
 
-// joinTraced ties a middleware node known only from traces to the instance an Edge found
-// listening, only when the calls leave no doubt which one it is:
+// joinTraced shows a middleware node known only from traces as the instance an Edge found
+// listening, only when every call leaves no doubt which one it is. It only changes what the
+// resource pages show; nothing is stored:
 //
-//	the traced node's calls carried server.address and server.port, and the address means the
-//	  same everywhere (no discover.AttrLocality: not loopback, not a short or cluster-internal name);
-//	the address is an IP alias, or a host name alias, of exactly one host;
-//	that host's Edge found a tcp listener on that port recognized as middleware, and still sees it
-//	  (a stale listener is an instance that has stopped);
-//	both have the same subtype (a call without db.system is "database" and matches nothing);
+//	every call to it carried server.address and server.port (discover.AttrPeerUnaddressed is false);
+//	every address is an IP alias or a host name alias of exactly one host, the same host for all,
+//	  and every port is the same; an address that only means something where the caller is
+//	  (peerScoped) never counts, nor does one no host has as an alias (a pod IP, a service VIP);
+//	that host's Edge still sees a tcp listener on that port, recognized as the same middleware
+//	  (a call without db.system is "database" and matches nothing);
 //	exactly one Edge-found instance passes all of the above.
 //
-// Traced nodes whose addresses are aliases of the same single host (its IP and its DNS name) with
-// the same port and subtype, but where no Edge sees a listener, are one instance too: they are
-// folded into the lowest id. Anything short of that leaves each shown on its own.
+// Anything short of that leaves both shown on their own.
 func (a *Assets) joinTraced() {
 	a.absorbed, a.joined = map[int64]int64{}, map[int64][]int64{}
 	type alias struct{ kind, value string }
@@ -277,9 +279,8 @@ func (a *Assets) joinTraced() {
 		}
 	}
 	type socket struct {
-		host    int64
-		port    int
-		subtype any
+		host int64
+		port int
 	}
 	listening := map[socket][]int64{}
 	for _, id := range a.g.order {
@@ -289,44 +290,80 @@ func (a *Assets) joinTraced() {
 		}
 		protocol, raw, _ := strings.Cut(n.row.Key, "/")
 		if port, err := strconv.Atoi(raw); err == nil && protocol == "tcp" {
-			key := socket{n.row.OwnerID, port, n.row.Attrs[discover.AttrSubtype]}
+			key := socket{n.row.OwnerID, port}
 			listening[key] = append(listening[key], id)
 		}
 	}
-	unheard := map[socket]int64{} // a host's socket no Edge sees -> the first traced node naming it
-	join := func(id, into int64) {
-		a.absorbed[id] = into
-		a.joined[into] = append(a.joined[into], id)
-	}
 	for _, id := range a.g.order {
 		n := a.g.nodes[id]
-		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID != 0 {
+		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID != 0 || n.row.Attrs[discover.AttrPeerUnaddressed] != false {
 			continue
 		}
-		address, _ := n.row.Attrs[discover.AttrPeerAddress].(string)
-		port := int(attrInt(n.row.Attrs, discover.AttrPeerPort))
-		_, local := n.row.Attrs[discover.AttrLocality]
-		if address == "" || port == 0 || local {
+		var target socket
+		for _, endpoint := range peerEndpoints(n.row.Attrs) {
+			kind, address, ok := peerAlias(endpoint.Address)
+			hosts := hostsBy[alias{kind, address}]
+			if !ok || endpoint.Port <= 0 || len(hosts) != 1 || (target != socket{} && target != socket{hosts[0], endpoint.Port}) {
+				target = socket{}
+				break
+			}
+			target = socket{hosts[0], endpoint.Port}
+		}
+		if target == (socket{}) {
 			continue
 		}
-		kind := string(discover.AliasHostname)
-		if _, err := netip.ParseAddr(address); err == nil {
-			kind = string(discover.AliasIP)
+		var found []int64
+		for _, candidate := range listening[target] {
+			if a.g.nodes[candidate].row.Attrs[discover.AttrSubtype] == n.row.Attrs[discover.AttrSubtype] {
+				found = append(found, candidate)
+			}
 		}
-		hosts := hostsBy[alias{kind, address}]
-		if len(hosts) != 1 {
-			continue
-		}
-		key := socket{hosts[0], port, n.row.Attrs[discover.AttrSubtype]}
-		switch found := listening[key]; {
-		case len(found) == 1:
-			join(id, found[0])
-		case len(found) == 0 && unheard[key] == 0:
-			unheard[key] = id
-		case len(found) == 0:
-			join(id, unheard[key])
+		if len(found) == 1 {
+			a.absorbed[id] = found[0]
+			a.joined[found[0]] = append(a.joined[found[0]], id)
 		}
 	}
+}
+
+// dockerBridge is Docker's default bridge network: the same addresses exist on every Docker host.
+var dockerBridge = netip.MustParsePrefix("172.17.0.0/16")
+
+// clusterSuffixes are domains that only resolve inside a cluster or a private network.
+var clusterSuffixes = []string{".svc", ".cluster.local", ".internal", ".local", ".localdomain", ".localhost"}
+
+// peerAlias is the alias a server.address can name a host by: an IP or a host name, normalized as
+// aliases are. ok is false for an address that only means something where the caller is: loopback,
+// unspecified, link-local, Docker's default bridge, localhost, a single-label name (a compose or
+// Kubernetes service), a cluster or internal domain.
+func peerAlias(raw string) (kind, address string, ok bool) {
+	s := strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(raw), "[]")), ".")
+	if ip, err := netip.ParseAddr(s); err == nil {
+		ip = ip.Unmap()
+		scoped := ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || dockerBridge.Contains(ip)
+		return string(discover.AliasIP), ip.String(), !scoped
+	}
+	if s == "localhost" || !strings.Contains(s, ".") {
+		return "", "", false
+	}
+	for _, suffix := range clusterSuffixes {
+		if strings.HasSuffix(s, suffix) {
+			return "", "", false
+		}
+	}
+	return string(discover.AliasHostname), s, true
+}
+
+// peerEndpoints reads discover.AttrPeerEndpoints as stored.
+func peerEndpoints(attrs map[string]any) []PeerEndpoint {
+	items := []PeerEndpoint{}
+	list, _ := attrs[discover.AttrPeerEndpoints].([]any)
+	for _, item := range list {
+		if m, ok := item.(map[string]any); ok {
+			address, _ := m["address"].(string)
+			items = append(items, PeerEndpoint{Address: address, Port: int(attrInt(m, "port"))})
+		}
+	}
+	return items
 }
 
 // Now is the database time the graph was read at.
@@ -415,11 +452,10 @@ func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
 		seen[dependent.ID] = true
 	}
 	// Whether it is being called is the traced nodes' to say; the worst of them stands.
-	edgeFound := a.g.nodes[id].row.OwnerID != 0
 	for i, tracedID := range a.joined[id] {
 		traced, _ := a.middleware(tracedID)
-		instance.Joined = append(instance.Joined, JoinedInstance{AssetNode: traced.AssetNode, PeerAddress: traced.PeerAddress, PeerPort: traced.PeerPort})
-		if (i == 0 && edgeFound) || worse(traced.Status, instance.Status) {
+		instance.Joined = append(instance.Joined, JoinedInstance{AssetNode: traced.AssetNode, Environment: traced.Environment, PeerEndpoints: traced.PeerEndpoints})
+		if i == 0 || worse(traced.Status, instance.Status) {
 			instance.Status, instance.Reason = traced.Status, traced.Reason
 		}
 		for _, dependent := range traced.Dependents {
@@ -440,11 +476,9 @@ func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
 	sort.SliceStable(instance.Dependents, func(i, j int) bool {
 		return instance.Dependents[i].Name < instance.Dependents[j].Name
 	})
-	if edgeFound {
-		instance.Origins = map[string]string{
-			"host": string(discover.SourceEdge), "liveness": string(discover.SourceEdge),
-			"dependents": string(discover.SourceTraces), "calls": string(discover.SourceTraces),
-		}
+	instance.Origins = map[string]string{
+		"host": string(discover.SourceEdge), "liveness": string(discover.SourceEdge),
+		"dependents": string(discover.SourceTraces), "calls": string(discover.SourceTraces),
 	}
 	return instance, true
 }
@@ -468,11 +502,10 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 		Sources: slices.Clone(n.sources), LastSeenAt: n.lastSeen,
 	}
 	instance.Address, _ = n.row.Attrs[discover.AttrAddress].(string)
-	instance.PeerAddress, _ = n.row.Attrs[discover.AttrPeerAddress].(string)
-	instance.PeerPort = int(attrInt(n.row.Attrs, discover.AttrPeerPort))
-	instance.Locality, _ = n.row.Attrs[discover.AttrLocality].(string)
-	instance.CallerHost, _ = n.row.Attrs[discover.AttrCallerHost].(string)
-	instance.CallerService, _ = n.row.Attrs[discover.AttrCallerService].(string)
+	if n.row.OwnerID == 0 {
+		instance.Environment, _ = n.row.Attrs[discover.AttrEnvironment].(string)
+	}
+	instance.PeerEndpoints = peerEndpoints(n.row.Attrs)
 	if n.row.OwnerID != 0 {
 		if protocol, raw, ok := strings.Cut(n.row.Key, "/"); ok && protocol != "" {
 			if port, err := strconv.Atoi(raw); err == nil {
