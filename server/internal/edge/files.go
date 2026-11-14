@@ -560,7 +560,10 @@ func (s *fileStream) work() (res fileResult) {
 		}()
 		go func() {
 			defer helpers.Done()
-			_, reason := readStatus(br)
+			st, reason := readStatus(br)
+			if reason != "" && st.Error == "" && s.commit.Load() == commitGiven {
+				reason = edgeproto.FileReasonUncertain
+			}
 			if reason == "" {
 				if s.commit.Load() != commitGiven {
 					reason = edgeproto.FileReasonIO // "in place" before it was told to commit
@@ -587,9 +590,9 @@ func (s *fileStream) work() (res fileResult) {
 				return finish(r)
 			case <-t.C:
 				// No final status in time: the helper is killed, and the file may or may not be in
-				// place. The server treats a failed result after EOF as uncertain.
+				// place. Report the unknown outcome explicitly as uncertain.
 				m.log.Warn("committed upload gave no final status; the file may or may not be in place", "stream", s.id, "path", s.path)
-				return ended(edgeproto.FileReasonIO)
+				return ended(edgeproto.FileReasonUncertain)
 			}
 		}
 		// giveUp ends the stream for reason r unless the commit was already given.
