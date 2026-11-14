@@ -359,7 +359,7 @@ func auditDetail(r Request, extra map[string]any) map[string]any {
 	}
 	detail := map[string]any{"device": r.DeviceName, "device_id": r.DeviceID, "action": r.Action, "params": params}
 	if r.MCP != nil {
-		detail = map[string]any{"action": r.Action, "server": r.MCP.Server, "tool": r.MCP.Tool, "arguments": r.MCP.Arguments}
+		detail = map[string]any{"action": r.Action, "server": r.MCP.Server, "tool": r.MCP.Tool, "arguments": maskArguments(r.MCP.Arguments)}
 	}
 	for k, v := range extra {
 		detail[k] = v
@@ -515,6 +515,9 @@ func (m *Module) cancel(ctx context.Context, id int64, user auth.User) (Request,
 	if refusal != nil {
 		return Request{}, refusal
 	}
+	if req.Action == ActionMCPCall {
+		m.notifyMCP(ctx, id)
+	}
 	return req, nil
 }
 
@@ -534,6 +537,7 @@ func collectEnded(rows pgx.Rows) ([]Request, error) {
 // run (a second person decided them) and requests already decided keep their record; an open
 // terminal window of the account is ended by package terminal, which watches its owners. It runs
 // inside the transaction that disables the account; register it with auth.Service.OnUserDisabled.
+// No conversation notice is sent because the disabled requester can no longer read it.
 func WithdrawRequestsOf(ctx context.Context, tx pgx.Tx, actor, username string) error {
 	rows, err := tx.Query(ctx,
 		`UPDATE action_requests SET status = 'cancelled', decided_by = $2, decided_at = now(), error_code = 'requester_disabled'

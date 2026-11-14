@@ -91,6 +91,7 @@
     },
     "enable": "啟用工具 {{name}}",
     "needsApproval": "需審批",
+    "kindChanged": "分類已變化，需重新啟用",
     "confirmWrite": {
       "title": "啟用 {{name}}？",
       "text": "啟用後，智慧體可以提出呼叫它的請求；每次呼叫都要另一位成員批准後才執行。",

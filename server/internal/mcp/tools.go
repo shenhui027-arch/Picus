@@ -20,8 +20,8 @@ import (
 
 const maxAgentToolName = 64
 
-// maxToolDefinitionBytes is how much of the model's context the external tools' definitions
-// (name + description + schema, together) may take; the tools past it are not offered.
+// maxToolDefinitionBytes is how much of the model's context each kind of external tools'
+// definitions (name + description + schema, together) may take; later tools of that kind are omitted.
 const maxToolDefinitionBytes = 32 << 10
 
 // slugOf makes the part of a tool name that stands for the server.
@@ -102,9 +102,9 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 }
 
 // external builds enabled read and write tools (stdio only when allowed), ordered by server id
-// then tool name, with a shared name set and definition budget, adding up
+// then tool name, with a shared name set and separate read and write definition budgets, adding up
 // len(Name)+len(Description)+len(Schema) of each built agent.Tool; once a tool would take the total
-// past maxToolDefinitionBytes it and every later one are left out. omitted counts the tools left
+// past maxToolDefinitionBytes it and every later one of its kind are left out. omitted counts the tools left
 // out per server id (GET /servers shows it as omitted_tools).
 func (m *Module) external(ctx context.Context) (read []agent.Tool, write []writeTool, omitted map[int64]int, err error) {
 	omitted = map[int64]int{}
@@ -118,7 +118,7 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 	}
 	defer rows.Close()
 	taken := map[string]bool{}
-	definitionBytes := 0
+	definitionBytes := map[string]int{}
 	for rows.Next() {
 		var serverID, toolID int64
 		var server, name, description, kind string
@@ -142,8 +142,8 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；另一位有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, description)
 			t.Run = nil
 		}
-		definitionBytes += len(t.Name) + len(t.Description) + len(t.Schema)
-		if definitionBytes > maxToolDefinitionBytes {
+		definitionBytes[kind] += len(t.Name) + len(t.Description) + len(t.Schema)
+		if definitionBytes[kind] > maxToolDefinitionBytes {
 			omitted[serverID]++
 			continue
 		}

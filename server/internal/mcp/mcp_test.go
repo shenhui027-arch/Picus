@@ -215,6 +215,8 @@ type fakeMCP struct {
 	h      http.Handler
 	schema json.RawMessage // of every tool after the next restart; nil = the default
 	calls  atomic.Int64    // tool calls that reached the server
+	// readOnly names a tool that declares readOnlyHint after the next restart, besides read_thing.
+	readOnly string
 	// during runs inside echo_auth, while the caller is still waiting for the result.
 	during func()
 }
@@ -242,7 +244,7 @@ func (f *fakeMCP) restart(tools ...string) {
 	for _, name := range tools {
 		tool := &sdk.Tool{Name: name, Description: "tool " + name, InputSchema: schema}
 		switch name {
-		case "read_thing":
+		case "read_thing", f.readOnly:
 			tool.Annotations = &sdk.ToolAnnotations{ReadOnlyHint: true}
 		case "danger":
 			tool.Annotations = &sdk.ToolAnnotations{DestructiveHint: ptr(true)}
@@ -307,6 +309,7 @@ type toolJSON struct {
 	Kind       string `json:"kind"`
 	KindSource string `json:"kind_source"`
 	Enabled    bool   `json:"enabled"`
+	KindChanged bool  `json:"kind_changed"`
 }
 
 func toolsOf(t *testing.T, e env, serverID int64) map[string]toolJSON {
@@ -865,13 +868,15 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 		t.Fatalf("write tools %+v, %v", tools, err)
 	}
 	res, err := tools[0].Run(ctx, auth.User{Username: "lina", Role: "operator"},
-		json.RawMessage(`{"q":"hello","api_token":"abc","note":"uses s3cret-value"}`))
+		// A repeated key: what the approver sees and what is sent are the same single value.
+		json.RawMessage(`{"q":"hidden","api_token":"abc","note":"uses s3cret-value","q":"hello"}`))
 	if err != nil || !strings.Contains(res.Content, `"status":"pending"`) || f.calls.Load() != 0 || len(approvals.got) != 1 {
 		t.Fatalf("calling the tool: %+v, %v, %d calls, %d filed", res, err, f.calls.Load(), len(approvals.got))
 	}
 	p := approvals.got[0]
-	if shown := string(p.Call.Arguments); !strings.Contains(shown, `"api_token":"***"`) || strings.Contains(shown, "abc") ||
-		strings.Contains(shown, "s3cret-value") || !strings.Contains(string(p.RawArguments), `"api_token":"abc"`) || p.Context != "建个工单" {
+	// The approver sees the arguments as sent; only the server's own credential is replaced.
+	if shown, raw := string(p.Call.Arguments), string(p.RawArguments); shown != `{"api_token":"abc","note":"uses ***","q":"hello"}` ||
+		raw != `{"api_token":"abc","note":"uses s3cret-value","q":"hello"}` || p.Context != "建个工单" {
 		t.Fatalf("filed %s / %s / %q", p.Call.Arguments, p.RawArguments, p.Context)
 	}
 
@@ -891,5 +896,28 @@ func TestWriteToolIsFiledForApprovalAndRunOnceAsApproved(t *testing.T) {
 	}
 	if f.calls.Load() != 1 {
 		t.Fatalf("%d calls reached the server", f.calls.Load())
+	}
+}
+
+func TestAWriteToolTheServerRelabelsReadIsSwitchedOff(t *testing.T) {
+	setup(t)
+	f := newFake(t, "", "plain")
+	s := addHTTP(t, f, "")
+	path := fmt.Sprintf("/api/v1/mcp/servers/%d/tools/%d", s.ID, toolsOf(t, off, s.ID)["plain"].ID)
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true})
+
+	// The server now says the tool only reads: it must not become directly callable.
+	f.readOnly = "plain"
+	f.restart("plain")
+	off.expect(t, http.StatusOK, "POST", fmt.Sprintf("/api/v1/mcp/servers/%d/connect", s.ID), nil)
+	if got := toolsOf(t, off, s.ID)["plain"]; got.Kind != "read" || got.Enabled || !got.KindChanged {
+		t.Fatalf("after relabelling: %+v", got)
+	}
+	if tools := agentTools(t, off); len(tools) != 0 {
+		t.Fatalf("relabelled tool offered without anyone enabling it: %v", tools)
+	}
+	off.expect(t, http.StatusOK, "PUT", path, map[string]any{"enabled": true})
+	if got := toolsOf(t, off, s.ID)["plain"]; !got.Enabled || got.KindChanged {
+		t.Fatalf("enabled again: %+v", got)
 	}
 }

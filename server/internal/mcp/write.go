@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -78,21 +77,25 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	if len(args) > maxArgumentBytes {
 		return agent.ToolResult{}, &agent.UserError{Message: "工具参数最多 32 KiB"}
 	}
-	var object map[string]json.RawMessage
-	if err := json.Unmarshal(args, &object); err != nil || object == nil {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.UseNumber()
+	err = decoder.Decode(&value)
+	if _, ok := value.(map[string]any); err != nil || !ok {
 		return agent.ToolResult{}, &agent.UserError{Message: "工具参数必须是 JSON 对象"}
 	}
-	var compact bytes.Buffer
-	_ = json.Compact(&compact, args)
-	args = json.RawMessage(compact.Bytes())
+	canonical, err := json.Marshal(value)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
 	cfg, err := m.loadConfig(ctx, serverID)
 	if err != nil {
 		return agent.ToolResult{}, err
 	}
 	req, existing, err := m.approvals.ProposeMCPCall(ctx, actions.MCPProposal{
 		Call: actions.MCPCall{ServerID: serverID, Server: server, Tool: name, Description: description,
-			Arguments: maskArguments(args, cfg.Creds.values()), SchemaHash: schemaHash(schema)},
-		RawArguments: args, Context: ask,
+			Arguments: scrubStrings(value, cfg.Creds.values()), DefinitionHash: definitionHash(description, schema)},
+		RawArguments: canonical, Context: ask,
 	}, origin)
 	var refusal *actions.Error
 	if errors.As(err, &refusal) {
@@ -114,43 +117,39 @@ func (m *Module) propose(ctx context.Context, toolID int64, args json.RawMessage
 	return agent.ToolResult{Content: string(content), Summary: summary}, err
 }
 
-var credentialKey = regexp.MustCompile(`(?i)(password|passwd|secret|token|api[\s_-]*key|authorization|credential|private[\s_-]*key|cookie)`)
-
-// maskArguments masks credential fields at any depth and scrubs secrets from every string value.
-func maskArguments(args json.RawMessage, secrets []string) json.RawMessage {
-	var value any
-	d := json.NewDecoder(bytes.NewReader(args))
-	d.UseNumber()
-	_ = d.Decode(&value)
-	var mask func(any) any
-	mask = func(v any) any {
+// scrubStrings is the arguments as the approver sees them: every string (key or value) with the
+// server's own credential values replaced. It works on the decoded value, so an escaped character
+// in a credential still matches and the result stays valid JSON.
+func scrubStrings(value any, secrets []string) json.RawMessage {
+	var walk func(any) any
+	walk = func(v any) any {
 		switch v := v.(type) {
 		case map[string]any:
+			out := make(map[string]any, len(v))
 			for k, child := range v {
-				if credentialKey.MatchString(k) {
-					v[k] = "***"
-				} else {
-					v[k] = mask(child)
-				}
+				out[scrub(k, secrets)] = walk(child)
 			}
+			return out
 		case []any:
+			out := make([]any, len(v))
 			for i, child := range v {
-				v[i] = mask(child)
+				out[i] = walk(child)
 			}
+			return out
 		case string:
 			return scrub(v, secrets)
 		}
 		return v
 	}
-	raw, _ := json.Marshal(mask(value))
+	raw, _ := json.Marshal(walk(value))
 	return raw
 }
 
-// schemaHash compares schemas independent of object key order and JSON formatting.
-func schemaHash(schema json.RawMessage) string {
+// definitionHash compares descriptions and schemas independent of object key order and JSON formatting.
+func definitionHash(description string, schema json.RawMessage) string {
 	var value any
 	_ = json.Unmarshal(schema, &value)
-	canonical, _ := json.Marshal(value)
+	canonical, _ := json.Marshal(map[string]any{"description": description, "schema": value})
 	sum := sha256.Sum256(canonical)
 	return hex.EncodeToString(sum[:])
 }
@@ -210,8 +209,8 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 			continue
 		}
 		found = true
-		if schemaHash(t.Schema) != call.SchemaHash {
-			return failed("tool_changed", "工具的参数结构在批准后发生了变化，没有执行")
+		if definitionHash(t.Description, t.Schema) != call.DefinitionHash {
+			return failed("tool_changed", "提出时的工具定义（名称、描述、参数结构）与外部服务现在提供的不同，没有执行")
 		}
 		break
 	}
@@ -220,6 +219,9 @@ func (m *Module) ExecuteApproved(ctx context.Context, call actions.MCPCall, rawA
 	}
 	// Never retry this call: a missing answer does not mean the write did not happen.
 	res, err := cs.CallTool(ctx, &sdk.CallToolParams{Name: call.Tool, Arguments: rawArguments})
+	if err != nil && ctx.Err() != nil {
+		return actions.MCPOutcome{Status: actions.StatusUnknown, Code: "no_answer", Text: scrub(err.Error(), secrets)}
+	}
 	if rpc := serverAnswer(err); rpc != nil {
 		return failed("refused", scrub(rpc.Message, secrets))
 	}
@@ -259,6 +261,8 @@ func ResultNote(req actions.Request) string {
 		status = "已拒绝，未执行；原因：" + req.DecisionNote
 	case actions.StatusExpired:
 		status = "已过期，未执行"
+	case actions.StatusCancelled:
+		status = "已撤回，未执行"
 	}
 	note := fmt.Sprintf("外部工具调用 #%d · 服务「%s」· 工具「%s」· %s · 审批人：%s。",
 		req.ID, req.MCP.Server, req.MCP.Tool, status, decider)

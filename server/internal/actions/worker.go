@@ -79,7 +79,7 @@ func (w expireWorker) Work(ctx context.Context, _ *jobs.Job[expireArgs]) error {
 // the request from approved to running; a repeat that finds it running cannot know whether the
 // steps ran, and records the outcome as unknown instead of running it again.
 func (m *Module) execute(ctx context.Context, id int64) error {
-	req, claimed, changed, err := m.claim(ctx, id)
+	req, rawArguments, claimed, changed, err := m.claim(ctx, id)
 	if err != nil || !claimed {
 		if err == nil && changed && req.Action == ActionMCPCall {
 			m.notifyMCP(ctx, id)
@@ -90,13 +90,9 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 	defer cancel()
 	var o outcome
 	if req.Action == ActionMCPCall {
-		var raw json.RawMessage
-		if err := m.pool.QueryRow(callCtx, `SELECT external_arguments FROM action_requests WHERE id = $1`, id).Scan(&raw); err != nil {
-			return fmt.Errorf("read approved mcp arguments: %w", err)
-		}
 		result := MCPOutcome{Status: StatusFailed, Code: "no_executor", Text: "外部工具执行器未配置，没有执行"}
 		if m.mcp != nil {
-			result = m.mcp.ExecuteApproved(callCtx, *req.MCP, raw)
+			result = m.mcp.ExecuteApproved(callCtx, *req.MCP, rawArguments)
 		}
 		o = outcome{status: result.Status, errorCode: result.Code, errorText: clean(result.Text, maxErrorText),
 			output: clean(result.Output, maxOutput)}
@@ -123,11 +119,13 @@ func (m *Module) execute(ctx context.Context, id int64) error {
 }
 
 // claim decides, under the request's row lock, what this attempt does. An approved request still
-// inside its window is moved to running and claimed is true: the caller executes it.
+// inside its window is moved to running and claimed is true: the caller executes it with the
+// external arguments read in the same transaction for an MCP call.
 // One past its window expires; one found running (left by an attempt that died) gets an unknown
 // outcome and changed is true; anything else is left alone. Each change commits with its audit row.
-func (m *Module) claim(ctx context.Context, id int64) (Request, bool, bool, error) {
+func (m *Module) claim(ctx context.Context, id int64) (Request, json.RawMessage, bool, bool, error) {
 	var req Request
+	var rawArguments json.RawMessage
 	var claimed, changed bool
 	err := pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		var err error
@@ -153,10 +151,14 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, bool, bool, erro
 				return auth.AuditDetailIn(ctx, tx, actorSystem, "action.expire", target(id),
 					auditDetail(req, map[string]any{"reason": reasonExecuteDeadline, "requested_by": req.RequestedBy, "approved_by": req.DecidedBy}))
 			}
-			// One action at a time per device. The lock makes "nothing is running there" and the
-			// claim one step, so two requests for a device cannot both pass the check.
-			// (Two statements: the second must see what was committed while the first waited.)
-			if req.Action != ActionMCPCall {
+			if req.Action == ActionMCPCall {
+				if err := tx.QueryRow(ctx, `SELECT external_arguments FROM action_requests WHERE id = $1`, id).Scan(&rawArguments); err != nil {
+					return fmt.Errorf("read approved mcp arguments: %w", err)
+				}
+			} else {
+				// One action at a time per device. The lock makes "nothing is running there" and the
+				// claim one step, so two requests for a device cannot both pass the check.
+				// (Two statements: the second must see what was committed while the first waited.)
 				if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('picus.action.device', $1))`, req.DeviceID); err != nil {
 					return fmt.Errorf("lock device: %w", err)
 				}
@@ -182,7 +184,7 @@ func (m *Module) claim(ctx context.Context, id int64) (Request, bool, bool, erro
 		}
 		return nil
 	})
-	return req, claimed, changed, err
+	return req, rawArguments, claimed, changed, err
 }
 
 // record writes the outcome and its audit record together.
@@ -216,7 +218,7 @@ func (m *Module) notifyMCP(ctx context.Context, id int64) {
 		return
 	}
 	switch req.Status {
-	case StatusSucceeded, StatusFailed, StatusUnknown, StatusExpired, StatusRejected:
+	case StatusSucceeded, StatusFailed, StatusUnknown, StatusExpired, StatusRejected, StatusCancelled:
 		m.onMCPResult(ctx, req)
 	}
 }

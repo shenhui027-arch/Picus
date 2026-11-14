@@ -63,6 +63,10 @@ type Message struct {
 	Steps     *[]agent.Step `json:"steps,omitempty"`
 }
 
+func isNotice(m Message) bool {
+	return m.Role == "assistant" && m.RunID == nil && m.ModelName == ""
+}
+
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
 const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at`
 
@@ -173,6 +177,7 @@ func finishReply(ctx context.Context, q db, conversationID int64, m Message, tru
 
 // PostNotice appends a complete platform-written assistant message and bumps the conversation.
 // The next turn carries it in history like any other reply.
+// A notice has role assistant, no run_id and an empty model_name; retries recognize it by these fields.
 func (m *Module) PostNotice(ctx context.Context, conversationID int64, content string) error {
 	return pgx.BeginFunc(ctx, m.pool, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)

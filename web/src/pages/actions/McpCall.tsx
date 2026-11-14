@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { SectionTitle } from './parts';
 import type { McpCall } from './api';
 
-/** The arguments exactly as they will be sent: formatted JSON, never folded or cut; a value the server masked stays `***`. */
+/** The arguments as they will be sent, formatted, never folded or cut; only text equal to the service's own credentials shows as `***`. */
 export function McpArguments({ call, className = '' }: { call: McpCall; className?: string }) {
   const { t } = useTranslation('actions', { keyPrefix: 'mcp' });
   if (call.arguments === null || call.arguments === undefined) {

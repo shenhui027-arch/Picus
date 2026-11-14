@@ -892,7 +892,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 
 	p := MCPProposal{
 		Call: MCPCall{ServerID: 4, Server: "工单系统", Tool: "create_ticket", Description: "建工单",
-			Arguments: json.RawMessage(`{"api_token":"***","title":"磁盘告警"}`), SchemaHash: "h"},
+			Arguments: json.RawMessage(`{"api_token":"tok-shown","title":"磁盘告警"}`), DefinitionHash: "h"},
 		RawArguments: json.RawMessage(`{"api_token":"tok-real","title":"磁盘告警"}`), Context: "帮我建个工单",
 	}
 	origin := Origin{Kind: OriginConversation, ID: 12, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
@@ -907,9 +907,9 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 		t.Fatal("proposing made the call")
 	}
 
-	// The approver sees the masked arguments; the real ones never leave through the API.
+	// The approver sees the arguments filed for display; the stored ones never leave through the API.
 	shown := e.do("GET", "/api/v1/approvals/1", "", carol).Body.String()
-	if !strings.Contains(shown, `"server":"工单系统"`) || !strings.Contains(shown, `"api_token":"***"`) || strings.Contains(shown, "tok-real") {
+	if !strings.Contains(shown, `"server":"工单系统"`) || !strings.Contains(shown, `"api_token":"tok-shown"`) || strings.Contains(shown, "tok-real") {
 		t.Fatalf("approver's view %s", shown)
 	}
 	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") {
@@ -940,7 +940,7 @@ func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
 		t.Fatalf("the conversation was told %+v", told)
 	}
 	if got := e.auditDetailOf("action.result"); got["server"] != "工单系统" || got["tool"] != "create_ticket" ||
-		got["approved_by"] != "carol" || strings.Contains(fmt.Sprint(got), "tok-real") {
+		got["approved_by"] != "carol" || strings.Contains(fmt.Sprint(got), "tok-") {
 		t.Fatalf("result detail %v", got)
 	}
 }

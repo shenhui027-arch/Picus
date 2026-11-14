@@ -116,6 +116,7 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
             <span className={`motion-base text-xs leading-[18px] transition-colors ${expanded ? 'text-[13px] leading-5 text-fg' : 'truncate text-dim'}`}>{summaryOf(tool.description) || t('noDescription')}</span>
           </span>
         </button>
+        {tool.kind_changed && !shown.enabled && <Badge tone="bad">{t('kindChanged')}</Badge>}
         {write && <Badge tone="warn">{t('needsApproval')}</Badge>}
         <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>
         {enable}

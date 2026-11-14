@@ -94,6 +94,7 @@
     },
     "enable": "Enable tool {{name}}",
     "needsApproval": "Needs approval",
+    "kindChanged": "Kind changed, enable again",
     "confirmWrite": {
       "title": "Enable {{name}}?",
       "text": "Once enabled, the agent can propose calls to it; every call runs only after another member approves it.",

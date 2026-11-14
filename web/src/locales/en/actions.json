@@ -222,7 +222,7 @@
       "server_disabled": "This external service is disabled; nothing was called.",
       "tool_disabled": "This tool is disabled; nothing was called.",
       "tool_gone": "The service no longer offers this tool; nothing was called.",
-      "tool_changed": "The tool's parameters changed after approval; nothing was called. Propose it again.",
+      "tool_changed": "The tool's definition (name, description, parameters) differs from when it was proposed; nothing was called. Propose it again. Only these three are compared; the platform cannot promise the service behaves the same.",
       "unreachable": "The external service could not be reached; nothing was called.",
       "refused": "The external service refused the call.",
       "tool_error": "The tool returned an error.",

@@ -40,7 +40,7 @@ export interface McpCall {
   description: string;
   /** The full arguments; values that look like credentials are already `***`. Null for viewers. */
   arguments: unknown;
-  schema_hash: string;
+  definition_hash: string;
 }
 
 /** An action someone asked to run on a device, and where it is on its way from request to result. */

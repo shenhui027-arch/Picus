@@ -41,6 +41,8 @@ export interface McpTool {
   kind: ToolKind;
   kind_source: KindSource;
   enabled: boolean;
+  /** The server re-labelled an enabled tool read or write; it was switched off until enabled again. */
+  kind_changed: boolean;
   last_called_at: string | null;
   /** The JSON Schema of the arguments; servers built before it was returned leave it out. */
   schema?: unknown;

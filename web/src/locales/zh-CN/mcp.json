@@ -91,6 +91,7 @@
     },
     "enable": "启用工具 {{name}}",
     "needsApproval": "需审批",
+    "kindChanged": "分类已变化，需重新启用",
     "confirmWrite": {
       "title": "启用 {{name}}？",
       "text": "启用后，智能体可以提出调用它的请求；每次调用都要另一位成员批准后才执行。",

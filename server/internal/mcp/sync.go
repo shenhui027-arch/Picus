@@ -153,7 +153,7 @@ func (m *Module) connect(ctx context.Context, actor string, id int64) error {
 
 // syncTools makes the stored tools match the server's list. The kind and enabled flag an
 // administrator set are kept; a kind from annotations follows the server, disabling a tool
-// that changes from read to write until an administrator explicitly enables it.
+// whose kind changes in either direction until an administrator explicitly enables it.
 func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteTool) error {
 	rows, err := tx.Query(ctx, `SELECT id, name, kind_source FROM mcp_tools WHERE server_id = $1 FOR UPDATE`, serverID)
 	if err != nil {
@@ -184,7 +184,8 @@ func syncTools(ctx context.Context, tx pgx.Tx, serverID int64, tools []remoteToo
 				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3 WHERE id = $1`, s.id, t.Description, t.Schema)
 			} else {
 				_, err = tx.Exec(ctx, `UPDATE mcp_tools SET description = $2, input_schema = $3,
-					enabled = CASE WHEN kind = 'read' AND $4 = 'write' THEN FALSE ELSE enabled END,
+					enabled = CASE WHEN kind <> $4 AND enabled THEN FALSE ELSE enabled END,
+					kind_changed = CASE WHEN kind <> $4 AND enabled THEN TRUE ELSE kind_changed END,
 					kind = $4, kind_source = $5 WHERE id = $1`,
 					s.id, t.Description, t.Schema, t.Kind, t.KindSource)
 			}

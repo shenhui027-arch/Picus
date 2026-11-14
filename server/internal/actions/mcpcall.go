@@ -1,10 +1,12 @@
 package actions
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -18,14 +20,14 @@ import (
 // actioncatalog and has no device (device_id 0).
 const ActionMCPCall = "mcp.call"
 
-// MCPCall is what an approver sees. Arguments are masked for display.
+// MCPCall is what an approver sees. Only the external server's own credentials are scrubbed.
 type MCPCall struct {
-	ServerID    int64           `json:"server_id"`
-	Server      string          `json:"server"`
-	Tool        string          `json:"tool"`
-	Description string          `json:"description"`
-	Arguments   json.RawMessage `json:"arguments"`
-	SchemaHash  string          `json:"schema_hash"`
+	ServerID       int64           `json:"server_id"`
+	Server         string          `json:"server"`
+	Tool           string          `json:"tool"`
+	Description    string          `json:"description"`
+	Arguments      json.RawMessage `json:"arguments"`
+	DefinitionHash string          `json:"definition_hash"`
 }
 
 // MCPProposal keeps the display separate from the exact arguments sent on approval. Context is
@@ -121,6 +123,36 @@ func (m *Module) ProposeMCPCall(ctx context.Context, p MCPProposal, o Origin) (R
 		return auth.AuditDetailIn(ctx, tx, req.RequestedBy, "action.request", target(req.ID), detail)
 	})
 	return req, existing, err
+}
+
+var credentialKey = regexp.MustCompile(`(?i)(password|passwd|secret|token|api[\s_-]*key|authorization|credential|private[\s_-]*key|cookie)`)
+
+// maskArguments masks credential fields at any depth for audit records only.
+func maskArguments(args json.RawMessage) json.RawMessage {
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(args))
+	decoder.UseNumber()
+	_ = decoder.Decode(&value)
+	var mask func(any) any
+	mask = func(v any) any {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, child := range v {
+				if credentialKey.MatchString(k) {
+					v[k] = "***"
+				} else {
+					v[k] = mask(child)
+				}
+			}
+		case []any:
+			for i, child := range v {
+				v[i] = mask(child)
+			}
+		}
+		return v
+	}
+	raw, _ := json.Marshal(mask(value))
+	return raw
 }
 
 // ConsoleOnly reports whether the full request must be reviewed at the console.
