@@ -31,10 +31,10 @@ export function KubeDrawer({ cluster }: { cluster: number }) {
   const drawer = useDrawer();
   const subject = useKept(drawer.subject);
   const token = subject ? `${subject.type}:${subjectValue(subject)}` : '';
-  const clusterName = useClusters().data?.items?.find(item => item.id === cluster)?.name ?? String(cluster);
+  const clusterName = useClusters().data?.items?.find(item => item.id === cluster)?.name;
   // Workloads and pods are what the assistant can look into; the other kinds declare nothing.
   const open = drawer.subject;
-  const dockSubject: PageSubject | null = open && (open.type === 'workload' || open.type === 'pod')
+  const dockSubject: PageSubject | null = clusterName && open && (open.type === 'workload' || open.type === 'pod')
     ? { kind: 'kube_workload', id: `${clusterName}/${open.namespace}/${open.type === 'pod' ? 'Pod' : open.kind}/${open.name}`, name: open.name }
     : null;
   usePageSubject(dockSubject);
@@ -50,9 +50,10 @@ export function KubeDrawer({ cluster }: { cluster: number }) {
           {subject.type !== 'node' && <span>{t('drawer.inNamespace', { namespace: subject.namespace })}</span>}
         </Swap>
       )}
-      actions={(
+      actions={(dockSubject || drawer.canGoBack) && (
         <>
-          {dockSubject && <AskAssistant subject={dockSubject} />}
+          {/* The drawer is modal and would cover the assistant: close it first; the asked object is kept. */}
+          {dockSubject && <AskAssistant subject={dockSubject} onAsk={drawer.close} />}
           {drawer.canGoBack && (
             <IconButton label={t('drawer.back')} onClick={drawer.back} className="size-8">
               <ArrowLeft size={16} aria-hidden />

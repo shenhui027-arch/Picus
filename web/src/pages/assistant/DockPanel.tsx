@@ -2,24 +2,21 @@ import { Check, History, Maximize2, Sparkles, SquarePen, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
-import { assistantDock, useAssistantDock } from '../../lib/assistantDock';
+import { assistantDock, dockStorageKey, useAssistantDock } from '../../lib/assistantDock';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, IconButton, Tooltip } from '../../ui';
 import { Chat } from './Chat';
 import { useConversations } from './api';
 
-// The drawer's conversation is its own, not the URL's; kept for the tab so a reload finds it again.
-const storageKey = 'picus.assistant.dock';
-
 function readStored(): string | undefined {
   try {
-    return sessionStorage.getItem(storageKey) ?? undefined;
+    return sessionStorage.getItem(dockStorageKey) ?? undefined;
   } catch {
     return undefined;
   }
 }
 
 /** One compact row: the title, then recent, new, open as a page and close. Rename and delete live on the page. */
-function DockHeader({ id, title, onOpen, onClose }: { id: string | undefined; title: string; onOpen: (id: string | undefined) => void; onClose: () => void }) {
+function DockHeader({ id, title, busy, onOpen, onClose }: { id: string | undefined; title: string; busy: boolean; onOpen: (id: string | undefined) => void; onClose: () => void }) {
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   const recent = useConversations(8);
@@ -59,6 +56,7 @@ function DockHeader({ id, title, onOpen, onClose }: { id: string | undefined; ti
       </IconButton>
       <IconButton
         label={t('drawer.expand')}
+        disabled={busy}
         onClick={() => {
           onClose();
           navigate(id === undefined ? '/assistant' : `/assistant/${id}`);
@@ -81,8 +79,8 @@ export function DockPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
   useEffect(() => {
     try {
-      if (id === undefined) sessionStorage.removeItem(storageKey);
-      else sessionStorage.setItem(storageKey, id);
+      if (id === undefined) sessionStorage.removeItem(dockStorageKey);
+      else sessionStorage.setItem(dockStorageKey, id);
     } catch {
       // Storage off (private mode, blocked): the drawer just starts blank next time.
     }
@@ -105,7 +103,7 @@ export function DockPanel({ open, onClose }: { open: boolean; onClose: () => voi
       onDismissSubject={assistantDock.dismissSubject}
       prompt={prompt}
       inputRef={inputRef}
-      header={({ id, title }) => <DockHeader id={id} title={title} onOpen={setId} onClose={onClose} />}
+      header={({ id, title, busy }) => <DockHeader id={id} title={title} busy={busy} onOpen={setId} onClose={onClose} />}
     />
   );
 }

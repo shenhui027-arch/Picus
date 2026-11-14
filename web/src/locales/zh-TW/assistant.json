@@ -151,6 +151,7 @@
   },
   "subject": {
     "remove": "不帶上這個物件",
+    "tooLong": "查詢太長，不會隨訊息帶上",
     "range": "{{from}} – {{to}}",
     "kinds": {
       "service": "服務",

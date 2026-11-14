@@ -68,6 +68,7 @@ export interface ChatHeader {
   id: string | undefined;
   title: string;
   onBeforeDelete: () => void;
+  busy: boolean;
 }
 
 export interface ChatProps {
@@ -117,9 +118,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // Keeps the element of a sent message the same from the moment it is sent to the server's copy.
   const keysRef = useRef(new Map<number, string>());
   const sentCount = useRef(0);
-  // What the last message sent from here carried, so a retry of its reply is about the same object
+  // What each reply's request carried, by assistant message id, so a retry is about the same object
   // even after the reader moved on to another page.
-  const sentContextRef = useRef<{ convId: string; context: ReplyContext | undefined } | null>(null);
+  const contextsRef = useRef(new Map<number, ReplyContext | undefined>());
   // Messages newer than this rise in; what a conversation opens with does not.
   const enterRef = useRef<{ id: string | undefined; after: number } | null>(null);
   const [earlier, setEarlier] = useState<{ convId: string; messages: Message[]; hasMore: boolean } | null>(null);
@@ -247,9 +248,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     let convId = id;
     let started = false;
     const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
-    const sent = sentContextRef.current;
-    const context = text === null && sent && sent.convId === id ? sent.context
-      : subject ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
+    const context: ReplyContext | undefined = text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
+      : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;
     try {
       if (convId === undefined) {
@@ -261,13 +261,13 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onOpen(convId);
       }
       const target = convId;
-      if (text !== null) sentContextRef.current = { convId: target, context };
       targetRef.current = target;
       const onEvent = (event: StreamEvent) => {
         if (event.type === 'start') {
           started = true;
           if (text !== null) keysRef.current.set(event.user_message.id, `${key}-u`);
           keysRef.current.set(event.assistant_message.id, `${key}-a`);
+          contextsRef.current.set(event.assistant_message.id, context);
           void client.invalidateQueries({ queryKey: conversationsKey });
         }
         pacer.push(event);
@@ -338,7 +338,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   return (
     // A size container: the welcome grid and the input's toolbar fit the width they are given, not the window's.
     <div className="@container flex h-full flex-col">
-      {header({ id, title, onBeforeDelete: () => abortRef.current?.abort() })}
+      {header({ id, title, busy, onBeforeDelete: () => abortRef.current?.abort() })}
       <div className="relative min-h-0 flex-1">
         <div
           ref={scrollRef}

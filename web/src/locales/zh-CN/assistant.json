@@ -151,6 +151,7 @@
   },
   "subject": {
     "remove": "不带上这个对象",
+    "tooLong": "查询太长，不会随消息带上",
     "range": "{{from}} – {{to}}",
     "kinds": {
       "service": "服务",

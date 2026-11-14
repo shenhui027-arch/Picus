@@ -26,6 +26,10 @@
   "network": {
     "unreachable": "Can't reach the server. Check your network connection and try again."
   },
+  "assistant": {
+    "busy": "The previous reply is still being written",
+    "context_invalid": "The page object is invalid. Remove it and try again."
+  },
   "workflows": {
     "not_found": "This workflow does not exist or was deleted",
     "run_not_found": "This run does not exist",

@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 
 /**
  * The assistant drawer's state, shared between the shell (which draws the drawer) and the pages
@@ -18,6 +18,8 @@ export interface PageSubject {
   name: string;
   /** The time window the page is showing, as ISO timestamps. */
   range?: { from: string; to: string };
+  /** Set by the store when `id` is longer than the server takes: the chip says so and no message carries the object. */
+  tooLong?: boolean;
 }
 
 export interface DockState {
@@ -28,33 +30,51 @@ export interface DockState {
   prompt: { seq: number; text: string } | null;
 }
 
-/** The server's limits on a subject; longer values are cut here rather than refused there. */
+/** The drawer's conversation id is kept for the tab under this key (see DockPanel). */
+export const dockStorageKey = 'picus.assistant.dock';
+
+/** The server's limits on a subject. */
 const maxId = 2000;
 const maxName = 200;
 
-function clip(subject: PageSubject): PageSubject {
-  return { ...subject, id: subject.id.slice(0, maxId), name: subject.name.slice(0, maxName) };
+interface Entry {
+  /** Kind and the whole id: what makes two declarations the same object. */
+  key: string;
+  subject: PageSubject;
 }
 
-const keyOf = (subject: PageSubject | null) => (subject ? `${subject.kind}\n${subject.id}` : '');
+const keyOf = (kind: string, id: string) => `${kind}
+${id}`;
+
+/** A name is cut to fit; an id is not (half a query is a different query), so an over-long one marks the object unsendable. */
+function entryOf(subject: PageSubject): Entry {
+  const tooLong = subject.id.length > maxId;
+  return {
+    key: keyOf(subject.kind, subject.id),
+    subject: { kind: subject.kind, id: tooLong ? subject.id.slice(0, maxName) : subject.id, name: (subject.name || subject.id).slice(0, maxName), range: subject.range, ...(tooLong ? { tooLong } : {}) },
+  };
+}
 
 // Pages register in mount order; the last one still mounted is what the reader is looking at
 // (a detail panel over a list wins over the list).
-let registered: { token: symbol; subject: PageSubject }[] = [];
-let asked: PageSubject | null = null;
+let registered: (Entry & { token: symbol })[] = [];
+let asked: Entry | null = null;
 let dismissed = '';
 let open = false;
 let prompt: DockState['prompt'] = null;
 let seq = 0;
+let shownKey = '';
 let snapshot: DockState = { open, subject: null, prompt };
 const listeners = new Set<() => void>();
 
 function publish() {
-  const candidate = asked ?? registered[registered.length - 1]?.subject ?? null;
-  const subject = candidate && keyOf(candidate) !== dismissed ? candidate : null;
-  const same = snapshot.open === open && snapshot.prompt === prompt && keyOf(snapshot.subject) === keyOf(subject) && snapshot.subject?.name === subject?.name
+  const candidate = asked ?? registered[registered.length - 1] ?? null;
+  const entry = candidate && candidate.key !== dismissed ? candidate : null;
+  const subject = entry?.subject ?? null;
+  const same = snapshot.open === open && snapshot.prompt === prompt && shownKey === (entry?.key ?? '') && snapshot.subject?.name === subject?.name
     && snapshot.subject?.range?.from === subject?.range?.from && snapshot.subject?.range?.to === subject?.range?.to;
   if (same) return;
+  shownKey = entry?.key ?? '';
   snapshot = { open, subject, prompt };
   listeners.forEach(listener => listener());
 }
@@ -84,7 +104,7 @@ export const assistantDock = {
   },
   /** Removes the object from what the next messages carry, until the reader looks at another one. */
   dismissSubject() {
-    dismissed = keyOf(snapshot.subject);
+    dismissed = shownKey;
     asked = null;
     publish();
   },
@@ -92,6 +112,19 @@ export const assistantDock = {
   clearAsked() {
     if (asked === null) return;
     asked = null;
+    publish();
+  },
+  /** Signing out: the next person starts with a closed drawer and no conversation in it. What pages declare stays theirs to undo. */
+  reset() {
+    open = false;
+    asked = null;
+    dismissed = '';
+    prompt = null;
+    try {
+      sessionStorage.removeItem(dockStorageKey);
+    } catch {
+      // Storage off: nothing was kept.
+    }
     publish();
   },
 };
@@ -102,7 +135,7 @@ export const assistantDock = {
  */
 export function askAssistant(options: { subject?: PageSubject; question?: string } = {}) {
   if (options.subject) {
-    asked = clip(options.subject);
+    asked = entryOf(options.subject);
     dismissed = '';
   }
   if (options.question) prompt = { seq: ++seq, text: options.question };
@@ -112,7 +145,7 @@ export function askAssistant(options: { subject?: PageSubject; question?: string
 
 /**
  * Declares the object this page (or panel) is showing for as long as it is mounted; pass null while
- * there is none. A new object clears an earlier "remove".
+ * there is none. A new object clears an earlier "remove" and an earlier quick question about another one.
  */
 export function usePageSubject(subject: PageSubject | null | undefined) {
   const kind = subject?.kind;
@@ -120,17 +153,34 @@ export function usePageSubject(subject: PageSubject | null | undefined) {
   const name = subject?.name;
   const from = subject?.range?.from;
   const to = subject?.range?.to;
+  const tokenRef = useRef<symbol | null>(null);
+  // Registering and leaving follow the object alone. Its name and time range change while the reader
+  // stays on it (a refresh, a poll, another language); that must not look like leaving and coming back.
   useEffect(() => {
     if (kind === undefined || id === undefined || id === '') return;
-    const entry = { token: Symbol('subject'), subject: clip({ kind, id, name: name || id, range: from && to ? { from, to } : undefined }) };
-    registered = [...registered, entry];
-    if (dismissed !== keyOf(entry.subject)) dismissed = '';
+    const token = Symbol('subject');
+    const entry = entryOf({ kind, id, name: '' });
+    tokenRef.current = token;
+    registered = [...registered, { ...entry, token }];
+    if (dismissed !== entry.key) dismissed = '';
+    // Another object is in front now: what was asked about before is no longer what the reader sees.
+    if (asked && asked.key !== entry.key) asked = null;
     publish();
     return () => {
-      registered = registered.filter(item => item.token !== entry.token);
+      tokenRef.current = null;
+      registered = registered.filter(item => item.token !== token);
       // Coming back to the object later starts fresh: the "remove" was about this visit.
-      if (dismissed === keyOf(entry.subject)) dismissed = '';
+      if (dismissed === entry.key) dismissed = '';
       publish();
     };
+  }, [kind, id]);
+  useEffect(() => {
+    const token = tokenRef.current;
+    if (token === null || kind === undefined || id === undefined) return;
+    const next = entryOf({ kind, id, name: name ?? '', range: from && to ? { from, to } : undefined });
+    registered = registered.map(item => (item.token === token ? { ...next, token } : item));
+    // A quick question about this same object follows the page's window, too.
+    if (asked && asked.key === next.key) asked = next;
+    publish();
   }, [kind, id, name, from, to]);
 }

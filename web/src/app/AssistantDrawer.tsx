@@ -68,6 +68,8 @@ export function AssistantDrawer() {
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (event.isComposing || event.shiftKey || event.altKey || (event.key.toLowerCase() !== 'i' && event.code !== 'KeyI')) return;
+      // A modal dialog is open (Radix locks the page's pointer events): the shortcut is not for the page behind it.
+      if (document.body.style.pointerEvents === 'none') return;
       if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
       event.preventDefault();
       // On the assistant page the shortcut goes to the page's own input.
@@ -108,7 +110,7 @@ export function AssistantDrawer() {
         data-state={open ? 'open' : 'closed'}
         onKeyDown={event => {
           // Escape that an open menu, popover or tooltip took is theirs.
-          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return;
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
           event.preventDefault();
           assistantDock.close();
         }}

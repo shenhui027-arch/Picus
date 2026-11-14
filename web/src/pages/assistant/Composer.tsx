@@ -172,6 +172,7 @@ function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDi
   const shown = subject !== null;
   const Icon = kept ? subjectIcons[kept.kind] : null;
   const kind = kept ? t(`subject.kinds.${kept.kind}`) : '';
+  const tooLong = kept?.tooLong ? t('subject.tooLong') : '';
   const range = kept?.range ? t('subject.range', { from: formatRecent(kept.range.from, timezone), to: formatRecent(kept.range.to, timezone) }) : '';
   return (
     <div className="chat-fold" data-open={shown} inert={!shown}>
@@ -181,8 +182,8 @@ function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDi
             <span
               key={`${kept.kind} ${kept.id}`}
               role="group"
-              aria-label={`${kind}: ${kept.name}`}
-              className="ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4"
+              aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
+              className="ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/40 text-warn' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4"
             >
               <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
               <Tooltip
@@ -190,6 +191,7 @@ function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDi
                   <span className="flex flex-col gap-0.5">
                     <span className="break-all">{kept.name}</span>
                     {range && <span className="text-muted">{range}</span>}
+                    {tooLong && <span>{tooLong}</span>}
                   </span>
                 }
               >
@@ -292,7 +294,16 @@ export function Composer({
             if (event.target === event.currentTarget) inputRef.current?.focus();
           }}
         >
-          <SubjectChip subject={subject} onDismiss={onDismissSubject} />
+          <SubjectChip
+            subject={subject}
+            onDismiss={
+              onDismissSubject &&
+              (() => {
+                onDismissSubject();
+                inputRef.current?.focus();
+              })
+            }
+          />
           {missing && (
             <p role="status" className="m-0 px-4 pt-3 text-[13px] leading-5 text-warn">
               {isAdmin ? (

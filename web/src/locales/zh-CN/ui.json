@@ -10,5 +10,5 @@
   "toast": { "close": "关闭通知", "label": "通知（{hotkey}）" },
   "select": { "placeholder": "请选择" },
   "tags": { "remove": "移除 {{word}}" },
-  "assistant": { "ask": "问 Picus" }
+  "assistant": { "ask": "问 Picus", "askAbout": "就 {{name}} 问 Picus" }
 }

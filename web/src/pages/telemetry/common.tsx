@@ -247,6 +247,10 @@ export function GrafanaLink({ source, query, range, compact = false, size = 'md'
 }
 
 /** A time range in Unix seconds as the ISO window the assistant takes. */
-export function rangeToIso(range: TimeRange): { from: string; to: string } {
-  return { from: new Date(range.start * 1000).toISOString(), to: new Date(range.end * 1000).toISOString() };
+export function rangeToIso(range: TimeRange): { from: string; to: string } | undefined {
+  // toISOString throws on an invalid date, which would blank the page.
+  const from = new Date(range.start * 1000);
+  const to = new Date(range.end * 1000);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) return undefined;
+  return { from: from.toISOString(), to: to.toISOString() };
 }

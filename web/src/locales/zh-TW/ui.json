@@ -21,6 +21,7 @@
     "remove": "移除 {{word}}"
   },
   "assistant": {
-    "ask": "問 Picus"
+    "ask": "問 Picus",
+    "askAbout": "就 {{name}} 問 Picus"
   }
 }

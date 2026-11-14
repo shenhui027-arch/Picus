@@ -26,6 +26,10 @@
   "network": {
     "unreachable": "连不上服务器，请检查网络后重试"
   },
+  "assistant": {
+    "busy": "上一条回复还在生成中",
+    "context_invalid": "页面对象无效，请去掉对象后重试"
+  },
   "workflows": {
     "not_found": "这个工作流不存在或已被删除",
     "run_not_found": "这次运行不存在",

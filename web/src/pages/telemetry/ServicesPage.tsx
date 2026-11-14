@@ -247,7 +247,7 @@ export function ServicesPage() {
                             query={`sum(rate(traces_spanmetrics_calls_total{service=${JSON.stringify(service.name)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`} />
                         )}
                         {/* Beside the name, not at the row's end: the table scrolls sideways on narrow screens. */}
-                        <span className="-my-1 opacity-0 motion-fast transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                        <span className="-my-1 [@media(hover:hover)]:opacity-0 motion-fast transition-opacity [@media(hover:hover)]:focus-within:opacity-100 [@media(hover:hover)]:group-hover:opacity-100">
                           <AskAssistant subject={{ kind: 'service', id: service.name, name: service.name, range: rangeToIso(range) }} />
                         </span>
                       </div>
