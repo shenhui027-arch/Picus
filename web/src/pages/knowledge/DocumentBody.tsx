@@ -15,9 +15,9 @@ export interface BodyTarget {
  * The text of a document: Markdown and Word files render as Markdown, repository files as code
  * with line numbers, text and PDF files as their blocks in order. Matches of `terms` are marked
  * and `target` is scrolled into view, inside `scroller` when given (a scrolling panel), otherwise
- * in whatever scrolls the page.
+ * in whatever scrolls the page. `onWord` gets the identifier clicked in a repository file.
  */
-export function DocumentBody({ doc, terms = [], target, scroller }: { doc: DocumentDetail; terms?: string[]; target?: BodyTarget | null; scroller?: RefObject<HTMLElement | null> }) {
+export function DocumentBody({ doc, terms = [], target, scroller, onWord }: { doc: DocumentDetail; terms?: string[]; target?: BodyTarget | null; scroller?: RefObject<HTMLElement | null>; onWord?: (word: string) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const code = doc.type === 'code';
   const markdown = doc.format === 'markdown' || doc.format === 'docx';
@@ -34,7 +34,7 @@ export function DocumentBody({ doc, terms = [], target, scroller }: { doc: Docum
     }
   }, [doc.id, doc.body, code, markdown, target?.section, target?.ordinal, scroller]);
 
-  if (code) return <CodeView body={doc.body} lines={target?.lines} terms={terms} scroller={scroller} />;
+  if (code) return <CodeView body={doc.body} lines={target?.lines} terms={terms} scroller={scroller} onWord={onWord} />;
   if (markdown) {
     return (
       <div ref={root}>

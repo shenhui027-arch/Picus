@@ -216,7 +216,22 @@ export interface Repo {
   last_attempt_at: string | null;
   error_code: string;
   error_detail: string;
-  stats: { files: number; chunks: number; skipped_large: number; skipped_long_lines: number; skipped_conflict: number; skipped_binary: number; limits_hit: ('files' | 'chunks')[] };
+  stats: {
+    files: number;
+    chunks: number;
+    skipped_large: number;
+    skipped_long_lines: number;
+    skipped_conflict: number;
+    skipped_binary: number;
+    limits_hit: ('files' | 'chunks')[];
+    /** How the indexed files were cut: at declarations, at headings, by lines; syntax_failed have a parser but did not parse and were cut by lines. */
+    syntax_files: number;
+    markdown_files: number;
+    line_files: number;
+    syntax_failed: number;
+    /** The first of the syntax_failed files. */
+    syntax_failed_paths: string[];
+  };
   documents: number;
   created_by: string;
   created_at: string;
@@ -323,4 +338,62 @@ export function useSyncRepo() {
       client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
     },
   });
+}
+
+export type SymbolKind = 'function' | 'method' | 'class' | 'interface' | 'struct' | 'type' | 'enum' | 'const' | 'var';
+
+/** A declaration in a repository file, found by its syntax tree. */
+export interface CodeSymbol {
+  name: string;
+  kind: SymbolKind;
+  /** Symbol path of the enclosing declaration ("Server", "Outer › Inner"); empty at file level. */
+  container: string;
+  document_id: number;
+  repo_id: number;
+  repo: string;
+  path: string;
+  commit: string;
+  start_line: number;
+  end_line: number;
+  /** The declaration's line that holds its name. */
+  signature: string;
+}
+
+/** One line that uses a name; `in` is the symbol path of the declaration around it. */
+export interface SymbolReference {
+  document_id: number;
+  repo_id: number;
+  repo: string;
+  path: string;
+  commit: string;
+  line: number;
+  text: string;
+  in: string;
+}
+
+export const referencesShown = 100;
+
+/** The declarations of one repository file, in line order. */
+export function useDocumentSymbols(id: number | null) {
+  return useQuery({
+    queryKey: ['knowledge', 'document', id, 'symbols'],
+    queryFn: () => api<{ items: CodeSymbol[] }>(`/knowledge/documents/${id}/symbols`),
+    enabled: id !== null,
+  });
+}
+
+/** Where a name is declared and where it is used, in one source; matched by name only. Idle while `name` is null. */
+export function useSymbolLookup(name: string | null, repo: number | null) {
+  const params = { name: name ?? '', repo: repo ?? undefined };
+  const definitions = useQuery({
+    queryKey: ['knowledge', 'symbols', 'definitions', params],
+    queryFn: () => api<{ items: CodeSymbol[]; total: number }>(`/knowledge/symbols/definitions${query({ ...params, limit: 50 })}`),
+    enabled: name !== null,
+  });
+  const references = useQuery({
+    queryKey: ['knowledge', 'symbols', 'references', params],
+    queryFn: () => api<{ items: SymbolReference[]; total: number; files: number }>(`/knowledge/symbols/references${query({ ...params, limit: referencesShown })}`),
+    enabled: name !== null,
+  });
+  return { definitions, references };
 }

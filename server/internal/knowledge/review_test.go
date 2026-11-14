@@ -187,7 +187,7 @@ func TestMigrationsNeedNoVectorExtension(t *testing.T) {
 	var extensions, tables int
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM pg_extension WHERE extname = 'vector'`).Scan(&extensions)
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM information_schema.tables WHERE table_name LIKE 'knowledge_%'`).Scan(&tables)
-	if extensions != 0 || tables != 3 {
+	if extensions != 0 || tables != 5 {
 		t.Errorf("vector extension installed %d times, %d knowledge tables", extensions, tables)
 	}
 }
