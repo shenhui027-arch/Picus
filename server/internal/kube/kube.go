@@ -41,6 +41,7 @@ const (
 	maxObjects     = 5000             // of one resource in one list
 	listChunk      = 250              // objects asked for per request; small enough for a tunnel frame through an Edge
 	requestTimeout = 20 * time.Second // one request to an API server
+	dialTimeout    = 5 * time.Second  // connecting to a direct cluster's API address
 	viewTimeout    = 45 * time.Second // everything one console request needs
 	testTimeout    = 15 * time.Second
 	// edgeParallel is the requests in flight through one Edge, shared by all its clusters
