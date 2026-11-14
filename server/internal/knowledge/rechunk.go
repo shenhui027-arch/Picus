@@ -36,15 +36,38 @@ func (w rechunkWorker) Work(ctx context.Context, _ *jobs.Job[rechunkArgs]) error
 		return ctx.Err()
 	}
 	w.m.wakeIndexer()
+	skipped, next := w.m.rechunkSchedule()
 	var more bool
 	if err := w.m.store.pool.QueryRow(ctx, `SELECT EXISTS (
-		SELECT 1 FROM knowledge_documents WHERE chunker_version < $1)`, chunkerVersion).Scan(&more); err != nil {
+		SELECT 1 FROM knowledge_documents WHERE chunker_version < $1 AND id <> ALL($2::bigint[]))`, chunkerVersion, skipped).Scan(&more); err != nil {
 		return fmt.Errorf("check remaining rechunks: %w", err)
 	}
 	if more {
 		return w.m.queue.Insert(ctx, rechunkArgs{}, nil)
 	}
+	if !next.IsZero() {
+		return w.m.queue.Insert(ctx, rechunkArgs{}, &jobs.InsertOpts{ScheduledAt: next})
+	}
 	return nil
+}
+
+// Retry times live in memory so restarting also gives previously broken originals another chance.
+func (m *Module) rechunkSchedule() ([]int64, time.Time) {
+	m.rechunkMu.Lock()
+	defer m.rechunkMu.Unlock()
+	skipped := []int64{}
+	var next time.Time
+	for id, at := range m.rechunkRetryAt {
+		if !at.After(m.now()) {
+			delete(m.rechunkRetryAt, id)
+			continue
+		}
+		skipped = append(skipped, id)
+		if next.IsZero() || at.Before(next) {
+			next = at
+		}
+	}
+	return skipped, next
 }
 
 // File parsing runs outside the transaction; the locked row must still be the original we read.
@@ -53,9 +76,10 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	var filePath, format, sha, repoPath, title string
 	var original []byte
 	var repoID *int64
+	skipped, _ := m.rechunkSchedule()
 	err := m.store.pool.QueryRow(ctx, `
 		SELECT id, path, format, original, sha256, repo_id, repo_path, title FROM knowledge_documents
-		WHERE chunker_version < $1 ORDER BY id LIMIT 1`, chunkerVersion).
+		WHERE chunker_version < $1 AND id <> ALL($2::bigint[]) ORDER BY id LIMIT 1`, chunkerVersion, skipped).
 		Scan(&id, &filePath, &format, &original, &sha, &repoID, &repoPath, &title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -116,12 +140,32 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 			return true, err
 		}
 	}
-	// A broken original is left searchable as before and is not retried on every startup.
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $2 WHERE id = $1`, id, chunkerVersion); err != nil {
-		return true, fmt.Errorf("mark document rechunked: %w", err)
+	var failures int
+	if parseErr != nil {
+		// Three independent attempts bound a permanently broken original without discarding its chunks.
+		if err := tx.QueryRow(ctx, `UPDATE knowledge_documents
+			SET rechunk_failures = rechunk_failures + 1,
+			    chunker_version = CASE WHEN rechunk_failures + 1 >= 3 THEN $2 ELSE chunker_version END
+			WHERE id = $1 RETURNING rechunk_failures`, id, chunkerVersion).Scan(&failures); err != nil {
+			return true, fmt.Errorf("record document rechunk failure: %w", err)
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $2, rechunk_failures = 0 WHERE id = $1`, id, chunkerVersion); err != nil {
+			return true, fmt.Errorf("mark document rechunked: %w", err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return true, fmt.Errorf("commit rechunk: %w", err)
 	}
+	m.rechunkMu.Lock()
+	if failures > 0 && failures < 3 {
+		if m.rechunkRetryAt == nil {
+			m.rechunkRetryAt = make(map[int64]time.Time)
+		}
+		m.rechunkRetryAt[id] = m.now().Add(24 * time.Hour)
+	} else {
+		delete(m.rechunkRetryAt, id)
+	}
+	m.rechunkMu.Unlock()
 	return true, nil
 }

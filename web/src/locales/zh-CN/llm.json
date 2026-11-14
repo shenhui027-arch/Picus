@@ -158,11 +158,12 @@
     "embedding_dimensions_ignored": "填的维度是 {{requested}}，模型返回的是 {{got}}，这个模型不支持指定维度",
     "model_not_chat": "所选模型不是对话模型",
     "capability_invalid": "用途只能是对话、向量或重排",
-    "embedding_batch_mismatch": "批量计算地址算出的向量与主地址不一致（最低相似度 {{min_cosine}}），请确认两边是同一个模型",
+    "embedding_batch_mismatch": "批量计算地址算出的向量与主地址不一致（最低相似度 {{min_cosine}}），请确认两边是同一个模型、同样的量化（Q8 与 F16 视为相同，Q4 及以下不同）",
     "embedding_batch_model": "批量计算地址下的模型名必须和主模型相同",
     "model_not_rerank": "所选模型不是重排模型",
     "rerank_probe_failed": "重排模型探测失败（{{reason}}）",
     "embedding_input_too_small": "这个服务实际只接受 {{measured}} 个 token，知识片段连同标题最长约 {{required}} 个；请调大服务的上下文长度（Ollama：OLLAMA_CONTEXT_LENGTH 或 num_ctx；llama.cpp：-c）",
+    "embedding_input_too_small_rejected": "这个服务拒绝了约 {{rejected_above}} token 及以上的输入，装不下一个知识片段（约 {{required}} 个）；请调大服务的上下文长度（Ollama：OLLAMA_CONTEXT_LENGTH 或 num_ctx；llama.cpp：-c）",
     "embedding_input_too_small_model": "这个模型只能接受约 {{measured}} 个 token，装不下一个知识片段（约 {{required}} 个），需要换用输入更长的模型（如 bge-m3）"
   },
   "testReasons": {
@@ -256,6 +257,12 @@
     "measured": "实测输入上限 {{n}} token",
     "lowerBound": "输入上限至少 {{n}} token",
     "assumed": "服务没有报告 token 数，无法测得输入上限，按 {{n}} 处理",
+    "limit": {
+      "measured": "输入上限 {{n}} token（实测）",
+      "lowerBound": "输入上限至少 {{n}} token",
+      "assumed": "输入上限按 {{n}} token（服务未报告，无法测得）",
+      "assumedPlain": "输入上限未知（服务未报告，无法测得）"
+    },
     "assumedPlain": "服务没有报告 token 数，无法测得输入上限"
   },
   "probe": {

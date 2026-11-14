@@ -12,5 +12,5 @@ server/internal/web/dist/*
 data/
 bin/
 dist/
-rageval-out.*
-chunkeval-out.*
+rageval-out*
+chunkeval-out*

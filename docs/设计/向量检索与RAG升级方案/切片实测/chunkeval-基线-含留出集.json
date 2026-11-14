@@ -4,7 +4,7 @@
    "Group": "开发集-产品文档",
    "File": "product/docs/开发约定.md",
    "Kind": "list_cut",
-   "Before": "一个模块一个包：server/internal/\u003c模块\u003e/。",
+   "Before": "一个模块一个包：server/internal/<模块>/。",
    "After": "测试测行为：对着 httptest 和真实 PostgreS"
   },
   {
@@ -18,7 +18,7 @@
    "Group": "开发集-产品文档",
    "File": "product/docs/设计/AI排障算法评估与升级方案/调研/异常起点.md",
    "Kind": "table_cut",
-   "Before": "稳健 z（修正 z 分数） | M = 0.6745·(x − 中位数)/MAD， | M | \u003e 3.5 标为潜在离群点（Iglewicz \u0026 Hoaglin 的建议）。0.6745 = 1/1.4826，使 MAD 在正态下等价于标准差。已核实",
+   "Before": "稳健 z（修正 z 分数） | M = 0.6745·(x − 中位数)/MAD， | M | > 3.5 标为潜在离群点（Iglewicz & Hoaglin 的建议）。0.6745 = 1/1.4826，使 MAD 在正态下等价于标准差。已核实",
    "After": "STL 残差 | 分解趋势+季节+残差，对残差做稳健 z（未在本次核实） | 需要至少两个季节周期；你只有 60 分钟，无季节性，不适用 | 未查到"
   },
   {
@@ -80,9 +80,16 @@
   {
    "Group": "开发集-PDF",
    "File": "testdata/word-zh.pdf",
-   "Kind": "page_break_cut",
+   "Kind": "mid_sentence",
    "Before": "log/messages 中的报错\n3. 确认磁盘与内存压力",
    "After": "备份恢复演练\n每季度演练一次，数据库备份文件保存在 /dat"
+  },
+  {
+   "Group": "开发集-代码",
+   "File": "server/cmd/picus/main.go",
+   "Kind": "code_mid_statement",
+   "Before": "sion=...\".\nvar version = \"dev\"",
+   "After": "func main() {\n\t// The knowledg"
   },
   {
    "Group": "开发集-代码",
@@ -95,15 +102,29 @@
    "Group": "开发集-代码",
    "File": "server/cmd/picus-edge/main.go",
    "Kind": "code_mid_statement",
-   "Before": "r terminal edge.TerminalConfig",
-   "After": "if cmd == \"run\" {\n\t\tvar err er"
+   "Before": "verflow.\nconst maxMB = 1 << 30",
+   "After": "func run(args []string) int {\n"
   },
   {
    "Group": "开发集-代码",
-   "File": "server/internal/actioncatalog/catalog_test.go",
-   "Kind": "code_mid_statement",
-   "Before": "e cleaned is the Edge's Scope.",
-   "After": "{name: \"cleanup\", action: \"fil"
+   "File": "server/internal/assistant/chat.go",
+   "Kind": "code_mid_line",
+   "Before": "var kept []entry",
+   "After": "// newest first"
+  },
+  {
+   "Group": "开发集-代码",
+   "File": "server/internal/edge/snmp/oids.go",
+   "Kind": "code_mid_line",
+   "Before": "oidIpNetToMediaPhysAddress = \".1.3.6.1.2.1.4.22.1.2\"",
+   "After": "// ipNetToMediaPhysAddress"
+  },
+  {
+   "Group": "开发集-代码",
+   "File": "server/internal/edge/snmp/oids.go",
+   "Kind": "code_mid_line",
+   "Before": "oidLldpRemManAddrIfSubtype = \".1.0.8802.1.1.2.1.4.2.1.3\"",
+   "After": "// lldpRemManAddrIfSubtype"
   }
  ],
  "groups": {
@@ -111,8 +132,8 @@
    "Docs": 4,
    "Chunks": 8,
    "Empty": 0,
-   "Short": 1,
-   "ShortWhole": 0,
+   "Short": 0,
+   "ShortWhole": 1,
    "TokensP10P50P90Max": [
     38,
     77,
@@ -129,13 +150,14 @@
    "OverEmbed": 0,
    "OverRerank": 0,
    "RerankTokensCut": 0,
-   "Cuts": 4,
+   "Cuts": 2,
+   "MidSentenceCuts": 1,
    "MidLineCuts": 0,
-   "MidSentenceCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {},
    "IntroApart": 0,
-   "PageBreaks": 1,
-   "PageBreaksCut": 1,
+   "PageBreaks": 0,
+   "PageBreaksCut": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
@@ -164,8 +186,9 @@
    "OverRerank": 0,
    "RerankTokensCut": 0,
    "Cuts": 0,
-   "MidLineCuts": 0,
    "MidSentenceCuts": 0,
+   "MidLineCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {
     "code": {
      "Total": 1,
@@ -197,14 +220,14 @@
    "ParseErrors": 0
   },
   "开发集-产品文档": {
-   "Docs": 27,
-   "Chunks": 261,
+   "Docs": 28,
+   "Chunks": 270,
    "Empty": 7,
    "Short": 2,
    "ShortWhole": 13,
    "TokensP10P50P90Max": [
-    89,
-    450,
+    91,
+    444,
     955,
     1291
    ],
@@ -214,31 +237,32 @@
     897,
     1116
    ],
-   "OverCap": 126,
+   "OverCap": 130,
    "OverEmbed": 0,
-   "OverRerank": 118,
-   "RerankTokensCut": 35788,
-   "Cuts": 85,
-   "MidLineCuts": 0,
+   "OverRerank": 122,
+   "RerankTokensCut": 36888,
+   "Cuts": 0,
    "MidSentenceCuts": 0,
+   "MidLineCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {
     "code": {
-     "Total": 13,
+     "Total": 28,
      "Cut": 0,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 126,
+     "Total": 134,
      "Cut": 2,
      "HeaderMissing": 0
     },
     "ordered_list": {
-     "Total": 20,
+     "Total": 21,
      "Cut": 5,
      "HeaderMissing": 0
     },
     "table": {
-     "Total": 57,
+     "Total": 61,
      "Cut": 8,
      "HeaderMissing": 32
     }
@@ -252,11 +276,11 @@
    "ParseErrors": 0
   },
   "开发集-代码": {
-   "Docs": 716,
-   "Chunks": 8373,
+   "Docs": 721,
+   "Chunks": 8510,
    "Empty": 0,
-   "Short": 649,
-   "ShortWhole": 401,
+   "Short": 642,
+   "ShortWhole": 419,
    "TokensP10P50P90Max": [
     61,
     223,
@@ -269,19 +293,20 @@
     0,
     0
    ],
-   "OverCap": 610,
+   "OverCap": 619,
    "OverEmbed": 0,
-   "OverRerank": 162,
-   "RerankTokensCut": 7183,
-   "Cuts": 0,
-   "MidLineCuts": 0,
+   "OverRerank": 165,
+   "RerankTokensCut": 7222,
+   "Cuts": 7789,
    "MidSentenceCuts": 0,
+   "MidLineCuts": 109,
+   "MergedAcrossSections": 0,
    "Elements": {},
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
-   "CodeCuts": 2573,
-   "CodeCutsMidStmt": 920,
+   "CodeCuts": 7789,
+   "CodeCutsMidStmt": 1057,
    "Unmatched": 0,
    "ParseErrors": 0
   },
@@ -308,21 +333,22 @@
    "OverRerank": 1,
    "RerankTokensCut": 132,
    "Cuts": 0,
-   "MidLineCuts": 0,
    "MidSentenceCuts": 0,
+   "MidLineCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {
     "code": {
-     "Total": 62,
+     "Total": 82,
      "Cut": 0,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 19,
+     "Total": 20,
      "Cut": 0,
      "HeaderMissing": 0
     },
     "ordered_list": {
-     "Total": 26,
+     "Total": 27,
      "Cut": 0,
      "HeaderMissing": 0
     },
@@ -344,8 +370,8 @@
    "Docs": 35,
    "Chunks": 4154,
    "Empty": 0,
-   "Short": 336,
-   "ShortWhole": 0,
+   "Short": 135,
+   "ShortWhole": 201,
    "TokensP10P50P90Max": [
     89,
     367,
@@ -362,16 +388,17 @@
    "OverEmbed": 0,
    "OverRerank": 1211,
    "RerankTokensCut": 144137,
-   "Cuts": 4119,
+   "Cuts": 672,
+   "MidSentenceCuts": 636,
    "MidLineCuts": 0,
-   "MidSentenceCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {},
    "IntroApart": 0,
-   "PageBreaks": 3420,
-   "PageBreaksCut": 3279,
+   "PageBreaks": 1896,
+   "PageBreaksCut": 1266,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
-   "Unmatched": 0,
+   "Unmatched": 477,
    "ParseErrors": 0
   },
   "留出集-s1": {
@@ -396,22 +423,23 @@
    "OverEmbed": 0,
    "OverRerank": 8,
    "RerankTokensCut": 374,
-   "Cuts": 79,
+   "Cuts": 15,
+   "MidSentenceCuts": 8,
    "MidLineCuts": 0,
-   "MidSentenceCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {
     "code": {
-     "Total": 226,
-     "Cut": 22,
+     "Total": 649,
+     "Cut": 20,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 352,
-     "Cut": 6,
+     "Total": 395,
+     "Cut": 5,
      "HeaderMissing": 0
     },
     "ordered_list": {
-     "Total": 172,
+     "Total": 211,
      "Cut": 11,
      "HeaderMissing": 0
     },
@@ -421,10 +449,10 @@
      "HeaderMissing": 0
     }
    },
-   "IntroApart": 45,
+   "IntroApart": 62,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
-   "CodeCuts": 0,
+   "CodeCuts": 7,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
    "ParseErrors": 0
@@ -451,37 +479,38 @@
    "OverEmbed": 0,
    "OverRerank": 1392,
    "RerankTokensCut": 160354,
-   "Cuts": 2207,
+   "Cuts": 614,
+   "MidSentenceCuts": 2,
    "MidLineCuts": 3,
-   "MidSentenceCuts": 3,
+   "MergedAcrossSections": 61,
    "Elements": {
     "code": {
-     "Total": 8661,
-     "Cut": 604,
+     "Total": 13333,
+     "Cut": 572,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 3420,
-     "Cut": 108,
+     "Total": 4153,
+     "Cut": 107,
      "HeaderMissing": 0
     },
     "ordered_list": {
-     "Total": 1045,
+     "Total": 2015,
      "Cut": 47,
      "HeaderMissing": 0
     },
     "table": {
      "Total": 3070,
-     "Cut": 106,
+     "Cut": 104,
      "HeaderMissing": 112
     }
    },
-   "IntroApart": 716,
+   "IntroApart": 734,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
-   "CodeCuts": 0,
+   "CodeCuts": 612,
    "CodeCutsMidStmt": 0,
-   "Unmatched": 14,
+   "Unmatched": 16,
    "ParseErrors": 5
   },
   "留出集-s4": {
@@ -507,8 +536,9 @@
    "OverRerank": 0,
    "RerankTokensCut": 0,
    "Cuts": 0,
-   "MidLineCuts": 0,
    "MidSentenceCuts": 0,
+   "MidLineCuts": 0,
+   "MergedAcrossSections": 0,
    "Elements": {
     "ordered_list": {
      "Total": 743,

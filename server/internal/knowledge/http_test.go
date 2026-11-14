@@ -778,3 +778,21 @@ func TestLongChineseKeywordFallsBackToPairs(t *testing.T) {
 		t.Fatalf("short keyword: %+v", response)
 	}
 }
+
+// A document with every keyword in one section comes before one that holds them in separate short
+// sections, although each short section scores higher on its own.
+func TestSearchPrefersKeywordsTogether(t *testing.T) {
+	env := newTestEnv(t)
+	filler := strings.Repeat("unrelated words fill this paragraph so it runs long. ", 40)
+	imported := env.upload("operator", []testFile{
+		{"scattered.md", "# Notes\n\n## Pool\n\nconnection pool\n\n## Exhausted\n\nexhausted\n"},
+		{"together.md", "# Incident\n\n## What happened\n\n" + filler + "The connection pool was exhausted. " + filler + "\n"},
+	}, map[string]string{"type": "runbook"})
+	if imported.Imported != 2 {
+		t.Fatalf("import: %+v", imported)
+	}
+	response, _ := env.search(q("connection pool exhausted") + "&semantic=false")
+	if len(response.Items) != 2 || response.Items[0].Document.Path != "together.md" {
+		t.Fatalf("want together.md first, got %+v", response.Items)
+	}
+}

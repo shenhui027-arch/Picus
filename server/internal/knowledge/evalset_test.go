@@ -5,9 +5,13 @@ package knowledge
 // Runs only when RAGEVAL_SET names the set's directory (corpus/ and queries.jsonl), through
 // tools/rageval.sh:
 //
-//	RAGEVAL_SPLIT=smoke   the visible 10%: per-query ranks are written (by id) to check the pipeline
+//	RAGEVAL_SPLIT=dev     the visible 10% (the held-out set's development subset; "smoke" in the
+//	                      data): per-query ranks are written (by id) to check the pipeline
 //	RAGEVAL_SPLIT=sealed  the other 90%: totals per source, subset and language only; no query text
 //	                      is ever logged or written, and a failure names no query
+//
+// The set must be the one recorded in the repository (留出集/snapshot.json): results are only
+// comparable on the same queries and corpus.
 //
 // Embeddings are configured as for TestRetrievalEval (RAGEVAL_EMBED_*); RAGEVAL_BATCH_URL, when set,
 // embeds the documents (the same model on a GPU, as the batch address does in production) while
@@ -15,6 +19,8 @@ package knowledge
 
 import (
 	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"math"
@@ -22,6 +28,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -81,9 +88,10 @@ func TestRetrievalEvalSet(t *testing.T) {
 		t.Skip("RAGEVAL_SET not set")
 	}
 	split := os.Getenv("RAGEVAL_SPLIT")
-	if split != "smoke" && split != "sealed" {
-		t.Fatal("RAGEVAL_SPLIT must be smoke or sealed")
+	if split != "dev" && split != "sealed" {
+		t.Fatal("RAGEVAL_SPLIT must be dev or sealed")
 	}
+	checkSetSnapshot(t, dir)
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"
 	if base := os.Getenv("RAGEVAL_EMBED_URL"); base != "" {
@@ -133,6 +141,22 @@ func TestRetrievalEvalSet(t *testing.T) {
 		}
 	}
 	indexSeconds := time.Since(started).Seconds()
+	// Answers whose document is cut into several chunks are where chunking shows in a document
+	// ranking; most of S4's are single chunks, so the totals alone barely move with the chunker.
+	chunksOf := map[string]int{}
+	rows, err := e.pool.Query(t.Context(), `SELECT d.path, count(*) FROM knowledge_documents d JOIN knowledge_chunks c ON c.document_id = d.id GROUP BY d.path`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var path string
+		var n int
+		if err := rows.Scan(&path, &n); err != nil {
+			t.Fatal(err)
+		}
+		chunksOf[path] = n
+	}
+	rows.Close()
 
 	var queries []setQuery
 	f, err := os.Open(filepath.Join(dir, "queries.jsonl"))
@@ -143,7 +167,7 @@ func TestRetrievalEvalSet(t *testing.T) {
 	scanner.Buffer(make([]byte, 1<<20), 1<<20)
 	for scanner.Scan() {
 		var q setQuery
-		if json.Unmarshal(scanner.Bytes(), &q) == nil && q.Smoke == (split == "smoke") {
+		if json.Unmarshal(scanner.Bytes(), &q) == nil && q.Smoke == (split == "dev") {
 			queries = append(queries, q)
 		}
 	}
@@ -170,7 +194,7 @@ func TestRetrievalEvalSet(t *testing.T) {
 		specs = append(specs, evalRunSpec{"hybrid+rerank", ""}, evalRunSpec{"keyword+rerank", "&semantic=false"})
 	}
 	totals := map[string]map[string]*setTotals{} // run -> group -> totals
-	perQuery := map[string]map[string]int{}      // smoke only: query id -> run -> rank
+	perQuery := map[string]map[string]int{}      // dev only: query id -> run -> rank
 	for _, spec := range specs {
 		name := spec.name
 		if strings.HasSuffix(name, "+rerank") {
@@ -205,7 +229,13 @@ func TestRetrievalEvalSet(t *testing.T) {
 			}
 			groups := []string{query.Source + "/" + query.Subset + "/" + query.Lang}
 			if query.Scored {
-				groups = append(groups, "全部（计分）", query.Lang+"（计分）")
+				groups = append(groups, "全部（计分）", query.Lang+"（计分）", query.Source+"（计分）")
+				for _, a := range query.Answers {
+					if chunksOf[a] > 1 {
+						groups = append(groups, "答案文档多片（计分）")
+						break
+					}
+				}
 				if query.Exact {
 					groups = append(groups, "报错原文型")
 				}
@@ -221,7 +251,7 @@ func TestRetrievalEvalSet(t *testing.T) {
 				}
 				totals[name][g].add(rank, resp.Total, ndcg)
 			}
-			if split == "smoke" {
+			if split == "dev" {
 				if perQuery[query.ID] == nil {
 					perQuery[query.ID] = map[string]int{}
 				}
@@ -235,7 +265,7 @@ func TestRetrievalEvalSet(t *testing.T) {
 
 	result := map[string]any{"split": split, "embedding": label, "documents": len(files), "queries": len(queries),
 		"index_seconds": math.Round(indexSeconds), "totals": totals}
-	if split == "smoke" {
+	if split == "dev" {
 		result["per_query_ranks"] = perQuery
 	}
 	raw, _ := json.MarshalIndent(result, "", " ")
@@ -244,5 +274,42 @@ func TestRetrievalEvalSet(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("%s", raw) // totals only for the sealed split; ids and ranks for the smoke split
+	t.Logf("%s", raw) // totals only for the sealed split; ids and ranks for the dev split
+}
+
+// checkSetSnapshot refuses a set whose queries or corpus differ from the snapshot the build recorded
+// in the repository, hashed the way build/main.go hashes them.
+func checkSetSnapshot(t *testing.T, dir string) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(os.Getenv("RAGEVAL_DOCS"), "docs", "设计", "向量检索与RAG升级方案", "留出集", "snapshot.json"))
+	if err != nil {
+		t.Fatalf("snapshot.json: %v", err)
+	}
+	var snap struct {
+		Queries string `json:"queries_sha256"`
+		Corpus  string `json:"corpus_sha256"`
+	}
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	queries, err := os.ReadFile(filepath.Join(dir, "queries.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	corpus := filepath.Join(dir, "corpus")
+	_ = filepath.WalkDir(corpus, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(corpus, p)
+		b, _ := os.ReadFile(p)
+		lines = append(lines, filepath.ToSlash(rel)+"\t"+sum(b))
+		return nil
+	})
+	sort.Strings(lines)
+	if sum(queries) != snap.Queries || sum([]byte(strings.Join(lines, "\n"))) != snap.Corpus {
+		t.Fatal("the set differs from 留出集/snapshot.json: rebuild it with fetch.sh and build.sh")
+	}
 }

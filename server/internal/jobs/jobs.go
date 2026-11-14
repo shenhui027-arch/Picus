@@ -57,6 +57,7 @@ type Job[T Args] struct {
 //	NextRetry(job *Job[T]) time.Time
 //
 // to choose when a failed attempt is retried; the zero time means the default backoff.
+// A Timeout() time.Duration method also extends both the context and the lease for long DDL.
 type Worker[T Args] interface {
 	Work(ctx context.Context, job *Job[T]) error
 }
@@ -93,6 +94,7 @@ type Queue struct {
 	pool     *pgxpool.Pool
 	log      *slog.Logger
 	handlers map[string]handler // by kind; filled before Start
+	timeouts map[string]time.Duration
 	periodic []periodicJob
 
 	stopLoops  context.CancelFunc // ends the dispatcher and the periodic tickers; nil before Start
@@ -103,12 +105,17 @@ type Queue struct {
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Queue {
-	return &Queue{pool: pool, log: log, handlers: map[string]handler{}, slots: make(chan struct{}, maxWorkers)}
+	return &Queue{pool: pool, log: log, handlers: map[string]handler{}, timeouts: map[string]time.Duration{}, slots: make(chan struct{}, maxWorkers)}
 }
 
 // AddWorker registers the worker for T's kind. Call it before Start.
 func AddWorker[T Args](q *Queue, worker Worker[T]) {
 	var args T
+	if timed, ok := worker.(interface{ Timeout() time.Duration }); ok {
+		if timeout := timed.Timeout(); timeout > 0 {
+			q.timeouts[args.Kind()] = timeout
+		}
+	}
 	q.handlers[args.Kind()] = func(ctx context.Context, r row) (time.Time, error) {
 		job := &Job[T]{ID: r.id, Attempt: r.attempt, MaxAttempts: r.maxAttempts}
 		if err := json.Unmarshal(r.args, &job.Args); err != nil {
@@ -272,10 +279,15 @@ func (q *Queue) dispatch(loopCtx, jobsCtx context.Context) {
 
 // take claims up to n due jobs: it counts the attempt and moves run_at to the end of the lease.
 func (q *Queue) take(ctx context.Context, n int) ([]row, error) {
+	leases := make(map[string]float64, len(q.timeouts))
+	for kind, timeout := range q.timeouts {
+		leases[kind] = (timeout + leaseMargin).Seconds()
+	}
 	rows, err := q.pool.Query(ctx,
-		`UPDATE jobs SET attempt = attempt + 1, run_at = now() + make_interval(secs => $2)
+		`UPDATE jobs SET attempt = attempt + 1,
+		 run_at = now() + make_interval(secs => COALESCE(($3::jsonb ->> kind)::double precision, $2))
 		 WHERE id IN (SELECT id FROM jobs WHERE run_at <= now() ORDER BY run_at, id LIMIT $1 FOR UPDATE SKIP LOCKED)
-		 RETURNING id, kind, args, attempt, max_attempts`, n, (jobTimeout + leaseMargin).Seconds())
+		 RETURNING id, kind, args, attempt, max_attempts`, n, (jobTimeout + leaseMargin).Seconds(), leases)
 	if err != nil {
 		return nil, err
 	}
@@ -312,7 +324,11 @@ func (q *Queue) run(ctx context.Context, r row) {
 			attemptErr = errors.New("no worker for kind")
 			return
 		}
-		attemptCtx, cancel := context.WithTimeout(ctx, jobTimeout)
+		timeout := jobTimeout
+		if configured := q.timeouts[r.kind]; configured > 0 {
+			timeout = configured
+		}
+		attemptCtx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		retryAt, attemptErr = h(attemptCtx, r)
 	}()

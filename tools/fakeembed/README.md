@@ -7,7 +7,7 @@
 - `GET /v1/models`：列出 `fake-embed` 和 `fake-embed-b` 两个「模型」。同一段文字在两个模型下的向量互不相关，用来演示换模型。
 - `POST /v1/embeddings`：`{"model", "input": [...]}`，返回每条输入的向量和 `usage`。
 - `POST /v1/rerank`：Jina / Cohere 风格的重排（`{"model","query","documents","top_n"}` → `results[{index, relevance_score}]`），分数是查询的字符片段在文档里出现的比例——同样只认字面。
-- `POST /control`：`{"fail": 503, "retry_after": "30"}` 让之后的每个嵌入请求都按这个状态码失败（`fail: 0` 恢复），用来演示服务出错、限流时索引器的处理。
+- `POST /control`：`{"fail": 503, "retry_after": "30"}` 让之后的每个嵌入请求都按这个状态码失败（`fail: 0` 恢复），用来演示服务出错、限流时索引器的处理。`{"slow_match": "某段文字", "slow_ms": 60000}` 让含这段文字的请求拖这么久才回（演示「服务慢」）；`{"keep_tokens": 2047}` 让每条输入的 token 数最多报这么多（像 Ollama 超出上下文后只留开头，演示「实测」的输入上限）。每次调用都整体替换这些设置。
 - `GET /stats`：收到的请求数和输入条数。用来看「重新导入没改过的文档，嵌入请求数是 0」「只改一节，只发那一节」。
 
 运行：`go run . -listen :8090`（或环境变量 `FAKEEMBED_LISTEN`），`-dims` 改维度。在 Picus 的模型设置里加一个 OpenAI 兼容的提供方，

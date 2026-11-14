@@ -54,6 +54,8 @@ type Module struct {
 	tokenMu               sync.Mutex
 	tokenUsage            []embeddingTokenUsage
 	tokenRetryAt          time.Time
+	rechunkMu             sync.Mutex
+	rechunkRetryAt        map[int64]time.Time
 
 	repoWake   chan struct{}
 	repoCancel context.CancelFunc

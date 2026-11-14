@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -82,7 +83,8 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 			title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format, source = EXCLUDED.source,
 			owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
-			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version
+			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version,
+			rechunk_failures = 0
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
 		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
@@ -291,6 +293,10 @@ type rankedPage struct {
 // holds, as bits. Documents whose chunks hold too few atoms of a fuzzy keyword hold none and drop
 // out. When no document holds every keyword, the documents holding at least half of those found
 // anywhere stay.
+//
+// Among documents holding as many keywords, one with a single chunk holding them all (cohesive)
+// comes first: an error message found whole in one function beats a file whose short chunks each
+// hold a few of its words and score higher on their own. The score shown is unchanged.
 func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, scope sourceScope, limit *int, offset int) (rankedPage, error) {
 	mask := `1`
 	if len(km.phrases) > 1 || km.fuzzy {
@@ -307,10 +313,11 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		WITH matched AS (
 			SELECT c.document_id, d.doc_type, d.updated_at,
 			       max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)) AS score,
+			       bool_or(c.tsv @@ q.all_q) AS cohesive,
 			       `+mask+` AS mask
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
-			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q) q
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $11::tsquery AS all_q) q
 			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+`
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
@@ -326,16 +333,16 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			SELECT * FROM kept WHERE $8::text = '' OR doc_type = $8
 		), page AS (
 			SELECT * FROM filtered
-			 ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC
+			 ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC
 			 LIMIT $9 OFFSET $10
 		)
-		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
-		       coalesce(array_agg(score ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
-		       coalesce(array_agg(doc_type ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
+		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
+		       coalesce(array_agg(score ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
+		       coalesce(array_agg(doc_type ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
 		       (SELECT count(*) FROM filtered),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
-		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset,
+		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset, km.all,
 	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
@@ -378,6 +385,9 @@ type hitChunk struct {
 	section     int
 	content     string
 	moreHits    int // other chunks whose heading or body holds a keyword
+	// standIn: the keywords matched only a heading with no text under it; this is the document's
+	// first passage with text, standing for it.
+	standIn bool
 
 	startLine, endLine *int
 }
@@ -402,7 +412,7 @@ func (s *store) bestChunks(ctx context.Context, km keywordMatch, documentIDs []i
 		     SELECT a.k FROM unnest(q.atoms, q.atom_keyword) AS a(t, k)
 		      WHERE c.tsv @@ a.t GROUP BY a.k HAVING count(*) >= q.need[a.k]) held) whole
 		 WHERE c.document_id = ANY($6) AND c.tsv @@ q.any_q AND whole.covered > 0
-		 ORDER BY c.document_id, b.covered DESC, whole.covered = cardinality(q.need) DESC,
+		 ORDER BY c.document_id, b.covered DESC, (c.content = '') ASC, whole.covered = cardinality(q.need) DESC,
 		          ts_rank('{1, 0, 0.05, 0}', c.tsv, q.all_q, 1) DESC,
 		          ts_rank('{1, 0, 0.05, 0}', c.tsv, q.any_q, 1) DESC, c.ordinal`,
 		km.all, km.any, km.atoms, km.atomKeyword, km.need, documentIDs)
@@ -419,6 +429,53 @@ func (s *store) bestChunks(ctx context.Context, km keywordMatch, documentIDs []i
 		}
 		if bestInBody {
 			c.moreHits--
+		}
+		out[c.document.ID] = c
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// A match on the title (or a heading) alone picks a heading with no text under it: what search
+	// shows and what rerank scores is then only "Title ›". The document's first passage with text
+	// stands for it instead.
+	var empty []int64
+	for id, c := range out {
+		if strings.TrimSpace(c.content) == "" {
+			empty = append(empty, id)
+		}
+	}
+	if len(empty) == 0 {
+		return out, nil
+	}
+	bodies, err := s.firstBodyChunks(ctx, empty)
+	if err != nil {
+		return nil, err
+	}
+	for id, c := range bodies {
+		c.moreHits, c.standIn = out[id].moreHits, true
+		out[id] = c
+	}
+	return out, nil
+}
+
+func (s *store) firstBodyChunks(ctx context.Context, documentIDs []int64) (map[int64]hitChunk, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT ON (c.document_id) `+documentColumns+`,
+		       c.id, c.ordinal, c.heading, c.heading_path, c.section, c.content, c.start_line, c.end_line
+		  FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+		 WHERE c.document_id = ANY($1) AND c.content <> ''
+		 ORDER BY c.document_id, c.ordinal`, documentIDs)
+	if err != nil {
+		return nil, fmt.Errorf("pick first body chunks: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]hitChunk{}
+	for rows.Next() {
+		var c hitChunk
+		if err := rows.Scan(append(documentFields(&c.document), &c.id, &c.ordinal, &c.heading, &c.headingPath,
+			&c.section, &c.content, &c.startLine, &c.endLine)...); err != nil {
+			return nil, fmt.Errorf("scan first body chunk: %w", err)
 		}
 		out[c.document.ID] = c
 	}
