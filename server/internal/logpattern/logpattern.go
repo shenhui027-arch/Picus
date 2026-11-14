@@ -174,6 +174,9 @@ const (
 // ChangeUnseen cannot claim novelty because the baseline of its class was not fully read.
 const ChangeUnseen = "unseen"
 
+// ChangeUnread cannot claim absence because the fault window of its class was not fully read.
+const ChangeUnread = "unread"
+
 // Ranked is a template with its verdict.
 type Ranked struct {
 	*Template
@@ -198,6 +201,9 @@ type RankOptions struct {
 	// BaselineUnread prevents claiming novelty when a class was sampled or not fully read:
 	// index 0 is not SevereLike, index 1 is SevereLike.
 	BaselineUnread [2]bool
+	// FaultUnread prevents claiming disappearance when a class was sampled or not fully read:
+	// index 0 is not SevereLike, index 1 is SevereLike.
+	FaultUnread [2]bool
 }
 
 // RankWith accounts for unread baseline lines so absence is not mistaken for novelty.

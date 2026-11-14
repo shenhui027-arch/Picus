@@ -20,21 +20,24 @@ func parse(raw string) []Token {
 		text = stripLogfmt(text)
 	}
 	start, verb := sqlStart(text)
-	var tokens []Token
+	c := collapsed{tokens: make([]Token, 0, MaxTokens+1)}
 	if start >= 0 {
 		end := sqlEnd(text, start)
-		tokens = tokenize(text[:start]+verb, false)
-		tokens = append(tokens, Token{Text: Wildcard, Wild: true})
-		tail := tokenize(text[end:], false)
-		if len(tail) > 0 {
-			// The separator belongs to the suffix, including its original attachment to SQL.
-			tail[0].Glue = end > 0 && !spaceAt(text, end)
-		}
-		tokens = append(tokens, tail...)
+		tokenize(text[:start]+verb, false, c.add)
+		c.add(Token{Text: Wildcard, Wild: true})
+		first := true
+		tokenize(text[end:], false, func(token Token) bool {
+			if first {
+				// The separator belongs to the suffix, including its original attachment to SQL.
+				token.Glue = end > 0 && !spaceAt(text, end)
+				first = false
+			}
+			return c.add(token)
+		})
 	} else {
-		tokens = tokenize(text, false)
+		tokenize(text, false, c.add)
 	}
-	tokens = collapseWildcards(tokens)
+	tokens := c.tokens
 	if len(tokens) > MaxTokens {
 		tokens = tokens[:MaxTokens]
 	}
@@ -258,8 +261,8 @@ func sqlEnd(text string, start int) int {
 	return len(text)
 }
 
-func tokenize(text string, template bool) []Token {
-	tokens := make([]Token, 0, MaxTokens)
+func tokenize(text string, template bool, emit func(Token) bool) {
+	produced := false
 	spaced := true
 	httpSeen, httpStatusSeen := false, false
 	for i := 0; i < len(text); {
@@ -269,10 +272,13 @@ func tokenize(text string, template bool) []Token {
 			i += size
 			continue
 		}
-		glue := len(tokens) > 0 && !spaced
+		glue := produced && !spaced
 		spaced = false
 		if template && strings.HasPrefix(text[i:], Wildcard) {
-			tokens = append(tokens, Token{Text: Wildcard, Wild: true, Glue: glue})
+			if !emit(Token{Text: Wildcard, Wild: true, Glue: glue}) {
+				return
+			}
+			produced = true
 			i += len(Wildcard)
 			continue
 		}
@@ -334,27 +340,56 @@ func tokenize(text string, template bool) []Token {
 		if wild {
 			word = Wildcard
 		}
-		tokens = append(tokens, Token{Text: word, Wild: wild, Glue: glue})
+		if !emit(Token{Text: word, Wild: wild, Glue: glue}) {
+			return
+		}
+		produced = true
 	}
-	return tokens
 }
+
+// The window is strictly larger than the longest key ("exited with code", 16 bytes)
+// plus one rune, so a truncated suffix cannot match a key at its start.
+const numericKeyWindow = 32
 
 func numericKey(prefix string, keys ...string) bool {
 	prefix = strings.TrimRightFunc(prefix, func(r rune) bool {
 		return unicode.IsSpace(r) || r == '=' || r == ':' || r == '"' || r == '\''
 	})
 	// Whitespace within a phrase is immaterial, but punctuation inside it is not.
-	prefix = strings.Join(strings.Fields(prefix), " ")
+	var suffix [numericKeyWindow + utf8.UTFMax]byte
+	n := len(suffix)
+	for i := len(prefix); i > 0 && len(suffix)-n < numericKeyWindow; {
+		r, size := utf8.DecodeLastRuneInString(prefix[:i])
+		i -= size
+		if unicode.IsSpace(r) {
+			for i > 0 {
+				r, size = utf8.DecodeLastRuneInString(prefix[:i])
+				if !unicode.IsSpace(r) {
+					break
+				}
+				i -= size
+			}
+			if i == 0 {
+				break
+			}
+			n--
+			suffix[n] = ' '
+			continue
+		}
+		n -= size
+		copy(suffix[n:], prefix[i:i+size])
+	}
+	tail := suffix[n:]
 	for _, key := range keys {
-		start := len(prefix) - len(key)
-		if start < 0 || !strings.EqualFold(prefix[start:], key) {
+		start := len(tail) - len(key)
+		if start < 0 || !strings.EqualFold(string(tail[start:]), key) {
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(key)
 		if start == 0 || unicode.Is(unicode.Han, first) {
 			return true
 		}
-		before, _ := utf8.DecodeLastRuneInString(prefix[:start])
+		before, _ := utf8.DecodeLastRune(tail[:start])
 		if !unicode.IsLetter(before) && !unicode.IsDigit(before) && before != '_' {
 			return true
 		}
@@ -385,25 +420,28 @@ func variableWord(word string) bool {
 	return hex
 }
 
-func collapseWildcards(tokens []Token) []Token {
-	result := tokens[:0]
-	for _, token := range tokens {
-		if token.Wild && len(result) > 0 {
-			last := result[len(result)-1]
-			if last.Wild {
-				continue
-			}
-			if token.Glue && last.Glue && len(result) > 1 && result[len(result)-2].Wild {
-				switch last.Text {
-				case ":", "/", ".", "-", ",":
-					result = result[:len(result)-1]
-					continue
-				}
+type collapsed struct{ tokens []Token }
+
+func (c *collapsed) add(token Token) bool {
+	// Only the last token can be removed, so MaxTokens+1 fixes the first MaxTokens.
+	if len(c.tokens) > MaxTokens {
+		return false
+	}
+	if token.Wild && len(c.tokens) > 0 {
+		last := c.tokens[len(c.tokens)-1]
+		if last.Wild {
+			return true
+		}
+		if token.Glue && last.Glue && len(c.tokens) > 1 && c.tokens[len(c.tokens)-2].Wild {
+			switch last.Text {
+			case ":", "/", ".", "-", ",":
+				c.tokens = c.tokens[:len(c.tokens)-1]
+				return true
 			}
 		}
-		result = append(result, token)
 	}
-	return result
+	c.tokens = append(c.tokens, token)
+	return len(c.tokens) <= MaxTokens
 }
 
 func content(token Token) bool {
@@ -444,7 +482,12 @@ func parseTemplate(text string) []Token {
 	if text == "<empty>" {
 		return []Token{{Text: text}}
 	}
-	return tokenize(text, true)
+	tokens := make([]Token, 0, MaxTokens)
+	tokenize(text, true, func(token Token) bool {
+		tokens = append(tokens, token)
+		return true
+	})
+	return tokens
 }
 
 func matches(template []Token, raw string) bool {
