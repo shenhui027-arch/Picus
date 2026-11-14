@@ -291,6 +291,10 @@ type rankedPage struct {
 // holds, as bits. Documents whose chunks hold too few atoms of a fuzzy keyword hold none and drop
 // out. When no document holds every keyword, the documents holding at least half of those found
 // anywhere stay.
+//
+// Among documents holding as many keywords, one with a single chunk holding them all (cohesive)
+// comes first: an error message found whole in one function beats a file whose short chunks each
+// hold a few of its words and score higher on their own. The score shown is unchanged.
 func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType string, scope sourceScope, limit *int, offset int) (rankedPage, error) {
 	mask := `1`
 	if len(km.phrases) > 1 || km.fuzzy {
@@ -307,10 +311,11 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		WITH matched AS (
 			SELECT c.document_id, d.doc_type, d.updated_at,
 			       max(ts_rank('{0.1, 0.05, 0.4, 1}', c.tsv, q.any_q, 1)) AS score,
+			       bool_or(c.tsv @@ q.all_q) AS cohesive,
 			       `+mask+` AS mask
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
-			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q) q
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $11::tsquery AS all_q) q
 			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+`
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
@@ -326,16 +331,16 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			SELECT * FROM kept WHERE $8::text = '' OR doc_type = $8
 		), page AS (
 			SELECT * FROM filtered
-			 ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC
+			 ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC
 			 LIMIT $9 OFFSET $10
 		)
-		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
-		       coalesce(array_agg(score ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
-		       coalesce(array_agg(doc_type ORDER BY keywords DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
+		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
+		       coalesce(array_agg(score ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
+		       coalesce(array_agg(doc_type ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::text[]),
 		       (SELECT count(*) FROM filtered),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
-		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset,
+		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset, km.all,
 	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
