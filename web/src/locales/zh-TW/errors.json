@@ -26,6 +26,10 @@
   "network": {
     "unreachable": "連不上伺服器，請檢查網路後重試"
   },
+  "assistant": {
+    "busy": "上一條回覆還在生成中",
+    "context_invalid": "頁面物件無效，請去掉物件後重試"
+  },
   "workflows": {
     "not_found": "這個工作流不存在或已被刪除",
     "run_not_found": "這次執行不存在",

@@ -2,9 +2,10 @@ import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { usePageSubject } from '../../lib/assistantDock';
 import { formatNumber } from '../../lib/format';
 import { Button, EmptyState, InfoTip, Input, PageHeader, StatusPill, Tooltip, type Tone } from '../../ui';
-import { errorMessage, GrafanaLink, Skeleton, TimeRangePicker, formatTime, rangePresets, useSiteTimezone, useTimeRange, type TimeRange } from './common';
+import { errorMessage, GrafanaLink, Skeleton, TimeRangePicker, formatTime, rangePresets, rangeToIso, useSiteTimezone, useTimeRange, type TimeRange } from './common';
 import { fetchFacets, fetchLogs, fetchVolume, logLimit, type LogLine, type VolumeResult } from './logsApi';
 
 const defaultQuery = '{service_name=~".+"}';
@@ -273,6 +274,8 @@ export function LogsPage() {
   const fixed = useMemo(() => fixedRange(fromParam, toParam), [fromParam, toParam]);
   const { range, seconds, setSeconds, refresh } = useTimeRange(initialSeconds(params.get('range')), fixed);
   const [draft, setDraft] = useState(applied);
+  const subjectRange = useMemo(() => rangeToIso(range), [range]);
+  usePageSubject(applied.trim() ? { kind: 'log_query', id: applied, name: applied, range: subjectRange } : null);
 
   // Arriving from another page with `?q=` (or going back) replaces whatever was being typed.
   useEffect(() => setDraft(applied), [applied]);

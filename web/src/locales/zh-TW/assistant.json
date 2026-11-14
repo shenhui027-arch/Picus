@@ -142,5 +142,25 @@
   },
   "notices": {
     "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們"
+  },
+  "drawer": {
+    "recent": "最近會話",
+    "noRecent": "還沒有會話",
+    "expand": "在獨立頁面開啟",
+    "close": "關閉"
+  },
+  "subject": {
+    "remove": "不帶上這個物件",
+    "tooLong": "查詢太長，不會隨訊息帶上",
+    "range": "{{from}} – {{to}}",
+    "kinds": {
+      "service": "服務",
+      "incident": "事件",
+      "device": "裝置",
+      "topology_node": "拓撲節點",
+      "kube_workload": "工作負載",
+      "log_query": "日誌查詢",
+      "metric_query": "指標查詢"
+    }
   }
 }

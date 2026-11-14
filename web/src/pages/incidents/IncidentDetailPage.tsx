@@ -1,11 +1,12 @@
 import { ChevronLeft } from 'lucide-react';
-import { useState, type ReactElement, type ReactNode } from 'react';
+import { useMemo, useState, type ReactElement, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
+import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
+import { AskAssistant, Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
@@ -97,6 +98,16 @@ export function IncidentDetailPage() {
   const { id = '' } = useParams();
   const detail = useIncident(id);
   const timezone = useTimezone();
+  const incidentData = detail.data?.incident;
+  // The window runs from half an hour before the incident to its end (or now while it is open).
+  const subject = useMemo<PageSubject | null>(() => {
+    if (!incidentData) return null;
+    const started = Date.parse(incidentData.started_at);
+    const ended = Date.parse(incidentData.resolved_at ?? incidentData.closed_at ?? '') || Date.now();
+    const range = Number.isNaN(started) ? undefined : { from: new Date(started - 30 * 60_000).toISOString(), to: new Date(Math.max(ended, started)).toISOString() };
+    return { kind: 'incident', id: String(incidentData.id), name: incidentTitle(incidentData, t), range };
+  }, [incidentData, t]);
+  usePageSubject(subject);
 
   if (detail.isPending) {
     return (
@@ -146,6 +157,7 @@ export function IncidentDetailPage() {
           </div>
         </div>
         <Actions incident={incident} />
+        {subject && <AskAssistant variant="button" subject={subject} />}
       </header>
 
       <Sections incident={incident}>

@@ -98,5 +98,9 @@
     "hoursMinutes": "{{hours}} h {{minutes}} min",
     "days": "{{days}} d",
     "daysHours": "{{days}} d {{hours}} h"
+  },
+  "assistantDock": {
+    "entry": "Ask Picus",
+    "label": "Picus assistant"
   }
 }
