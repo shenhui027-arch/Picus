@@ -46,9 +46,15 @@ func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeD
 	m := &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
 	jobs.AddWorker[purgeArgs](queue, purgeWorker{s: s})
 	queue.AddPeriodic(purgeInterval, purgeArgs{})
+	return m
+}
+
+// Listening is called once the platform accepts connections. Edges get the grace period from then
+// on to reconnect before those that stay away are recorded offline (hub.sweepOffline); counting
+// from New would eat into it with whatever start-up does in between.
+func (m *Module) Listening() {
 	m.hub.serving.Add(1)
 	go m.hub.sweepOffline()
-	return m
 }
 
 func (m *Module) Register(r *httpapi.Router) {

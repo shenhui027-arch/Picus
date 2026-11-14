@@ -299,8 +299,8 @@ func (s *store) saveHello(ctx context.Context, id int64, hello edgeproto.Hello) 
 	return tx.Commit(ctx)
 }
 
-// An Edge that flips its reported grants faster than this, faulty or hostile, gets at most one
-// history row a minute; the facts themselves are still saved.
+// Grant changes closer together than this share one history row, so an Edge that flips its
+// reported grants, faulty or hostile, writes at most one row a minute and loses none of them.
 const scopeEventGap = time.Minute
 
 func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFacts) error {
@@ -330,10 +330,17 @@ func (s *store) saveFacts(ctx context.Context, id int64, facts edgeproto.HostFac
 		return err
 	}
 	if changed := changedGrants(old, facts); len(changed) > 0 {
-		if _, err := tx.Exec(ctx, `INSERT INTO device_events (device_id, kind, changed)
-			SELECT $1, 'scope', $2 WHERE NOT EXISTS (
-				SELECT 1 FROM device_events WHERE device_id = $1 AND kind = 'scope'
-					AND at > now() - make_interval(secs => $3))`, id, changed, scopeEventGap.Seconds()); err != nil {
+		// Within scopeEventGap of the last scope row the change joins that row instead of adding
+		// one: every grant that changed stays in the history, a flapping Edge still writes one row.
+		if _, err := tx.Exec(ctx, `WITH merged AS (
+				UPDATE device_events SET at = now(), changed = ARRAY(
+					SELECT g FROM unnest(changed || $2::text[]) AS g GROUP BY g
+					ORDER BY array_position(ARRAY['actions', 'terminal', 'containers'], g))
+				WHERE id = (SELECT id FROM device_events WHERE device_id = $1 AND kind = 'scope'
+					AND at > now() - make_interval(secs => $3) ORDER BY at DESC, id DESC LIMIT 1)
+				RETURNING id)
+			INSERT INTO device_events (device_id, kind, changed)
+			SELECT $1, 'scope', $2 WHERE NOT EXISTS (SELECT 1 FROM merged)`, id, changed, scopeEventGap.Seconds()); err != nil {
 			return err
 		}
 	}
