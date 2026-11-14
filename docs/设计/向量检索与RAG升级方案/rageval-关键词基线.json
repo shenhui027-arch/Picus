@@ -1,0 +1,961 @@
+{
+  "chunk_stats": {
+    "all": {
+      "chunks": 280,
+      "code_like": 84,
+      "empty": 11,
+      "max": 1498,
+      "mean": 544,
+      "over1000": 58,
+      "over1400": 23,
+      "over512tok": 67,
+      "p10": 68,
+      "p50": 389,
+      "p90": 1327,
+      "tok_max": 1202,
+      "tok_p50": 214,
+      "tok_p90": 894,
+      "under200": 77,
+      "under50": 6,
+      "with_table_rows": 80
+    },
+    "product": {
+      "chunks": 152,
+      "code_like": 15,
+      "empty": 1,
+      "max": 1498,
+      "mean": 744,
+      "over1000": 57,
+      "over1400": 23,
+      "over512tok": 67,
+      "p10": 106,
+      "p50": 678,
+      "p90": 1436,
+      "tok_max": 1202,
+      "tok_p50": 423,
+      "tok_p90": 962,
+      "under200": 26,
+      "under50": 3,
+      "with_table_rows": 32
+    },
+    "samples": {
+      "chunks": 105,
+      "code_like": 61,
+      "empty": 7,
+      "max": 1143,
+      "mean": 352,
+      "over1000": 1,
+      "over1400": 0,
+      "over512tok": 0,
+      "p10": 80,
+      "p50": 325,
+      "p90": 681,
+      "tok_max": 484,
+      "tok_p50": 162,
+      "tok_p90": 327,
+      "under200": 30,
+      "under50": 0,
+      "with_table_rows": 45
+    },
+    "testdata-docx": {
+      "chunks": 4,
+      "code_like": 2,
+      "empty": 0,
+      "max": 119,
+      "mean": 95,
+      "over1000": 0,
+      "over1400": 0,
+      "over512tok": 0,
+      "p10": 33,
+      "p50": 118,
+      "p90": 119,
+      "tok_max": 82,
+      "tok_p50": 66,
+      "tok_p90": 82,
+      "under200": 4,
+      "under50": 1,
+      "with_table_rows": 1
+    },
+    "testdata-pdf": {
+      "chunks": 8,
+      "code_like": 3,
+      "empty": 0,
+      "max": 744,
+      "mean": 204,
+      "over1000": 0,
+      "over1400": 0,
+      "over512tok": 0,
+      "p10": 62,
+      "p50": 127,
+      "p90": 744,
+      "tok_max": 355,
+      "tok_p50": 66,
+      "tok_p90": 355,
+      "under200": 6,
+      "under50": 0,
+      "with_table_rows": 0
+    },
+    "tests": {
+      "chunks": 11,
+      "code_like": 3,
+      "empty": 3,
+      "max": 88,
+      "mean": 37,
+      "over1000": 0,
+      "over1400": 0,
+      "over512tok": 0,
+      "p10": 0,
+      "p50": 52,
+      "p90": 62,
+      "tok_max": 55,
+      "tok_p50": 23,
+      "tok_p90": 40,
+      "under200": 11,
+      "under50": 2,
+      "with_table_rows": 2
+    }
+  },
+  "documents": 34,
+  "queries": [
+    {
+      "cat": "A原词",
+      "q": "Too many connections",
+      "topic": "mysqlconn",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "runbooks/mysql-connections-exhausted.md § 1. 现象",
+        "samples/mysql-connections-exhausted.md § MySQL 连接数打满的排查与处置"
+      ],
+      "gold_heading": "1. 现象",
+      "gold_snippet": "应用日志大量出现 Too many connections，监控上的连接数打满，接近 max_connections 上限。"
+    },
+    {
+      "cat": "A原词",
+      "q": "max_connections",
+      "topic": "mysqlconn+param",
+      "total": 6,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/mysql-connections-exhausted.md § 2. 先确认连接数与上限",
+        "runbooks/mysql-connections-exhausted.md § 3. 参数",
+        "testdata/sample.docx § 1.1 常用命令",
+        "samples/mysql-parameter-handbook.md § 8. 常见修改的回滚办法",
+        "testdata/edge-zh.pdf § 第 1 页",
+        "samples/case-20260817-order-db-slow-query.md § 8. 经验教训"
+      ],
+      "gold_heading": "2. 先确认连接数与上限",
+      "gold_snippet": "……5 SHOW GLOBAL VARIABLES LIKE 'max_connections'; SHOW GLOBAL STATUS LIKE 'Threads_connected'; SHOW GLOBAL STATUS LIKE 'Threads_running'; SHOW GLOBAL STATUS LIKE ……"
+    },
+    {
+      "cat": "A原词",
+      "q": "innodb_buffer_pool_size",
+      "topic": "mysqlparam",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/mysql-parameter-handbook.md § 8. 常见修改的回滚办法",
+        "samples/mysql-connections-exhausted.md § 7. 为什么不要直接重启"
+      ],
+      "gold_heading": "8. 常见修改的回滚办法",
+      "gold_snippet": "……_queries_not_using_indexes 调整 innodb_buffer_pool_size | SET GLOBAL innodb_buffer_pool_size = \u003c旧值\u003e;，观察 Innodb_buffer_pool_resize_status 误改 innodb_flush_log_at_tr……"
+    },
+    {
+      "cat": "A原词",
+      "q": "lsof +L1",
+      "topic": "disk",
+      "total": 1,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/linux-disk-full.md § 5. 已删除但仍被占用的文件（lsof +L1）"
+      ],
+      "gold_heading": "5. 已删除但仍被占用的文件（lsof +L1）",
+      "gold_snippet": "……因是进程仍持有该文件的句柄，空间要到进程关闭文件才会释放。 lsof +L1 | grep -i deleted lsof -nP +L1 | awk '$7 \u003e 100000000 {print $1, $2, $7, $9}' 输出中的 SIZE/OFF 列即占用大小，PID 为持有进程。 处置选项，按风险从低到高……"
+    },
+    {
+      "cat": "A原词",
+      "q": "mem_fragmentation_ratio",
+      "topic": "redis",
+      "total": 1,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/redis-memory-alert.md § 8. 验证与升级"
+      ],
+      "gold_heading": "8. 验证与升级",
+      "gold_snippet": "……on 中 master_repl_offset 差距收敛。 应用错误日志中不再出现 OOM command not allowed。 升级：30 分钟内无法让使用率低于 90%，或出现 swap（mem_fragmentation_ratio \u003c 1），升级给数据库组值班工程师；涉及切换主从的操作需数据库组负责人批准。"
+    },
+    {
+      "cat": "A原词",
+      "q": "NotReady kubelet",
+      "topic": "k8s",
+      "total": 3,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/k8s-node-notready.md § 5. 证书过期",
+        "k8s-handbook.md § 节点 NotReady",
+        "testdata/word-zh.pdf § 第 1 页"
+      ],
+      "gold_heading": "5. 证书过期",
+      "gold_snippet": "……erts check-expiration 在工作节点检查 kubelet 证书： openssl x509 -in /var/lib/kubelet/pki/kubelet-client-current.pem -noout -dates 处置： 控制面证书过期：kubeadm certs renew all，然后重……"
+    },
+    {
+      "cat": "A原词",
+      "q": "certbot renew",
+      "topic": "tls",
+      "total": 1,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/tls-cert-renewal.md § 4.1 自动签发：certbot renew"
+      ],
+      "gold_heading": "4.1 自动签发：certbot renew",
+      "gold_snippet": "……CME 服务（内部 ACME 或允许的公共 CA）的域名。 certbot certificates certbot renew --dry-run certbot renew --cert-name api.example.internal --deploy-hook \"nginx -t \u0026\u0026 nginx -s re……"
+    },
+    {
+      "cat": "A原词",
+      "q": "1040",
+      "topic": "mysqlconn",
+      "total": 1,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/mysql-connections-exhausted.md § MySQL 连接数打满的排查与处置"
+      ],
+      "gold_heading": "MySQL 连接数打满的排查与处置",
+      "gold_snippet": "本文适用于 MySQL 5.7 / 8.0 主从架构。当应用报 Too many connections（错误码 1040），或监控告警 mysql_threads_connected / max_connections \u003e 85% 时，按本文执行。"
+    },
+    {
+      "cat": "A原词",
+      "q": "LAG rebalance",
+      "topic": "kafka",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/kafka-consumer-lag.md § 8. 验证与升级",
+        "testdata/edge-pandoc-zh.pdf § 第 1 页"
+      ],
+      "gold_heading": "8. 验证与升级",
+      "gold_snippet": "验证项： --describe 显示总 LAG 单调下降，估算清零时间：LAG / (消费速率 - 生产速率)。 消费组状态为 Stable，且 10 分钟内无新增 rebalance。 下游错误率、延迟恢复正常。 死信 topic 中的消息已有人跟进处理。 升级：LAG 清零预计超过 retention.ms 的一半……"
+    },
+    {
+      "cat": "A原词",
+      "q": "10.20.1.11",
+      "topic": "mysqlconn",
+      "total": 3,
+      "match": "all",
+      "rank": 3,
+      "top": [
+        "samples/case-20260817-order-db-slow-query.md § 1. 概要",
+        "samples/db-change-checklist.md § 4.1 选择工具",
+        "samples/mysql-connections-exhausted.md § 2. 先确认连接数与上限"
+      ],
+      "gold_heading": "2. 先确认连接数与上限",
+      "gold_snippet": "……用保留连接登录（运维账号应具备该权限）： mysql -h 10.20.1.11 -P 3306 -u ops_admin -p --connect-timeout=5 SHOW GLOBAL VARIABLES LIKE 'max_connections'; SHOW GLOBAL STATUS LIKE 'Thre……"
+    },
+    {
+      "cat": "A原词",
+      "q": "SET PERSIST",
+      "topic": "mysqlparam",
+      "total": 3,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/mysql-parameter-handbook.md § 8. 常见修改的回滚办法",
+        "samples/mysql-connections-exhausted.md § 6. 临时调高 max_connections",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 3. Elastic"
+      ],
+      "gold_heading": "8. 常见修改的回滚办法",
+      "gold_snippet": "……| 回滚命令 临时调高 max_connections | SET GLOBAL max_connections = \u003c旧值\u003e; 并 RESET PERSIST max_connections; 调整 long_query_time 排查慢查询 | SET GLOBAL long_query_time = 1; 并关闭……"
+    },
+    {
+      "cat": "B口语整句",
+      "q": "数据库连接满了怎么办",
+      "topic": "mysqlconn",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "磁盘满了",
+      "topic": "disk",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "redis 内存快满了",
+      "topic": "redis",
+      "total": 8,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "cases/2026-08-redis-memory.md § 经过",
+        "samples/redis-memory-alert.md § 6. 过期策略检查",
+        "testdata/edge-zh.pdf § 第 2 页",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 二、v1.2 是怎么做的",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 一、Coroot（重点）",
+        "samples/linux-disk-full.md § 1. 现象与影响",
+        "samples/kafka-consumer-lag.md § 5. 下游慢",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 2. Drain / Drain3 与后续改进"
+      ],
+      "gold_heading": "经过",
+      "gold_snippet": "凌晨 Redis内存使用率持续升高，先看实例内存redis-cli info memory 的输出，排查到大 key。"
+    },
+    {
+      "cat": "B口语整句",
+      "q": "证书快过期了怎么换",
+      "topic": "tls",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "节点挂了",
+      "topic": "k8s",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "消息堆积消费不过来",
+      "topic": "kafka",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "下单接口超时",
+      "topic": "case",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "删了文件空间没释放",
+      "topic": "disk",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "B口语整句",
+      "q": "pod 一直被驱逐",
+      "topic": "k8s",
+      "total": 6,
+      "match": "any",
+      "rank": 2,
+      "top": [
+        "product/docs/Edge-Kubernetes.md § 在 Kubernetes 里部署 Edge",
+        "samples/k8s-node-notready.md § 2. 第一步：看节点与 Conditions",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 2. k8sgpt（Apache-2.0）",
+        "product/docs/蓝图.md § 5. 拓扑模型",
+        "product/docs/验收/codex-后端审查-第四轮.md § ",
+        "product/docs/验收/codex-后端审查-第三轮.md § "
+      ],
+      "gold_heading": "2. 第一步：看节点与 Conditions",
+      "gold_snippet": "……sure | False | 节点可用内存低于驱逐阈值 | Pod 未设 limit、内存泄漏 DiskPressure | False | 磁盘或 inode 低于阈值（默认 nodefs.available\u003c10%） | 镜像、日志占满 PIDPressure | False | 进程数接近上限 | fork 炸弹……"
+    },
+    {
+      "cat": "C同义",
+      "q": "MySQL 连接耗尽",
+      "topic": "mysqlconn",
+      "total": 2,
+      "match": "all",
+      "rank": 0,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.8 分期",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 九、评测集与指标"
+      ]
+    },
+    {
+      "cat": "C同义",
+      "q": "硬盘空间不足",
+      "topic": "disk",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "C同义",
+      "q": "缓存内存超限",
+      "topic": "redis",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "C同义",
+      "q": "SSL 证书更新",
+      "topic": "tls",
+      "total": 2,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "samples/tls-cert-renewal.md § 8. 续期后检查与回滚",
+        "product/docs/部署.md § 12. TLS"
+      ],
+      "gold_heading": "8. 续期后检查与回滚",
+      "gold_snippet": "……CA 信任库的老客户端。 监控中的证书到期探针（probe_ssl_earliest_cert_expiry）已刷新。 在 CMDB 更新证书到期日。 回滚步骤（出现握手失败、链不完整等问题时，10 分钟内执行）： cp -a /etc/nginx/ssl/backup/$ts/* /etc/nginx/ssl/ ng……"
+    },
+    {
+      "cat": "C同义",
+      "q": "Kafka 消费延迟",
+      "topic": "kafka",
+      "total": 3,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "samples/kafka-consumer-lag.md § 3. 分区数与消费者数",
+        "testdata/edge-pandoc-zh.pdf § 第 1 页",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 2. Drain / Drain3 与后续改进"
+      ],
+      "gold_heading": "3. 分区数与消费者数",
+      "gold_snippet": "一个分区在同一消费组内同时只会被一个消费者消费。 kafka-topics.sh --bootstrap-server 10.40.1.11:9092 --describe --topic order-events 判断规则： 消费者数量 \u003e 分区数：多余的消费者空闲，加实例没有任何效果。 消费者数量 \u003c 分区数：一个……"
+    },
+    {
+      "cat": "C同义",
+      "q": "数据库上线变更流程",
+      "topic": "dbchange",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "D缩写",
+      "q": "k8s 节点不可用",
+      "topic": "k8s",
+      "total": 6,
+      "match": "any",
+      "rank": 0,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 2. k8sgpt（Apache-2.0）",
+        "product/docs/Edge-Kubernetes.md § 凭据放在哪里",
+        "product/docs/蓝图.md § 5. 拓扑模型",
+        "product/docs/开发约定.md § 1. 先找现成的，再动手",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 五、商业产品公开文档中的做法",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 结论"
+      ]
+    },
+    {
+      "cat": "D缩写",
+      "q": "OOM",
+      "topic": "k8s+redis",
+      "total": 6,
+      "match": "all",
+      "rank": 3,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 3. Grafana Sift / mcp-grafana",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 五、商业产品公开文档中的做法",
+        "samples/redis-memory-alert.md § 1. 现象与影响",
+        "samples/mysql-connections-exhausted.md § 6. 临时调高 max_connections",
+        "product/docs/验收/codex-后端审查-第三轮.md § ",
+        "product/docs/验收/codex-后端审查-第四轮.md § "
+      ],
+      "gold_heading": "1. 现象与影响",
+      "gold_snippet": "内存使用率持续上升并接近 maxmemory。 写命令返回 OOM command not allowed when used memory \u003e 'maxmemory'（策略为 noeviction 时）。 命中率下降、响应变慢（正在大量淘汰 key，或发生了 swap）。 主机层面可能触发系统 OOM killer，……"
+    },
+    {
+      "cat": "D缩写",
+      "q": "DDL",
+      "topic": "dbchange",
+      "total": 3,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/db-change-checklist.md § 4.2 锁等待评估",
+        "samples/mysql-parameter-handbook.md § 6. 表与文件相关",
+        "samples/mysql-connections-exhausted.md § 3.2 找慢查询堆积"
+      ],
+      "gold_heading": "4.2 锁等待评估",
+      "gold_snippet": "DDL 开始和结束时都需要短暂获取元数据锁（MDL）。如果表上有长事务，DDL 会排队，并阻塞之后所有对该表的查询。 SELECT trx_id, trx_started, TIMESTAMPDIFF(SECOND, trx_started, NOW()) AS age_s, trx_mysql_thread_id F……"
+    },
+    {
+      "cat": "D缩写",
+      "q": "Kubernetes",
+      "topic": "k8s",
+      "total": 11,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "k8s-handbook.md § Kubernetes 运维手册",
+        "samples/k8s-node-notready.md § 2. 第一步：看节点与 Conditions",
+        "product/docs/Edge-Kubernetes.md § 权限：这个 Pod 等同于节点 root",
+        "samples/tls-cert-renewal.md § TLS 证书续期操作步骤",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.3 指标与调用链",
+        "testdata/word-zh.pdf § 第 1 页",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 1. HolmesGPT（Robusta，CNCF Sandbox，2025-10 入选，Apache-2.0）",
+        "product/docs/验收/codex-后端审查-第三轮.md § ",
+        "product/docs/开发约定.md § 1. 先找现成的，再动手",
+        "product/docs/验收/codex-后端审查-第四轮.md § "
+      ],
+      "gold_heading": "Kubernetes 运维手册"
+    },
+    {
+      "cat": "E中英混用",
+      "q": "redis 大key 怎么查",
+      "topic": "redis",
+      "total": 8,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "samples/redis-memory-alert.md § 4.4 处置大 key",
+        "cases/2026-08-redis-memory.md § 经过",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 二、v1.2 是怎么做的",
+        "testdata/edge-zh.pdf § 第 2 页",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 一、Coroot（重点）",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 2. Drain / Drain3 与后续改进",
+        "samples/linux-disk-full.md § 1. 现象与影响",
+        "samples/kafka-consumer-lag.md § 5. 下游慢"
+      ],
+      "gold_heading": "4.4 处置大 key",
+      "gold_snippet": "禁止直接 DEL 大 key（会阻塞），改用 UNLINK 异步删除：redis-cli UNLINK big:hash:example。 大 Hash / 大 List 分批删除：循环 HSCAN + HDEL（每批 500 个）。 通知业务拆分大 key，例如按用户 ID 取模拆成多个小 Hash。 阈值建议：St……"
+    },
+    {
+      "cat": "E中英混用",
+      "q": "kafka rebalance 频繁",
+      "topic": "kafka",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/kafka-consumer-lag.md § 2. 查看 LAG",
+        "testdata/edge-pandoc-zh.pdf § 第 1 页"
+      ],
+      "gold_heading": "2. 查看 LAG",
+      "gold_snippet": "…… - | 该分区没有被分配消费者 | 消费者数量不足或正在 rebalance CURRENT-OFFSET 不再增长 | 消费者卡住 | 查线程栈与下游 查看消费组状态： kafka-consumer-groups.sh --bootstrap-server 10.40.1.11:9092 --describe --……"
+    },
+    {
+      "cat": "E中英混用",
+      "q": "mysql 慢查询 kill",
+      "topic": "mysqlconn+case",
+      "total": 4,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/case-20260817-order-db-slow-query.md § 8. 经验教训",
+        "samples/mysql-connections-exhausted.md § 3.2 找慢查询堆积",
+        "runbooks/mysql-connections-exhausted.md § 2. 先判断是谁占住了连接",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 九、评测集与指标"
+      ],
+      "gold_heading": "8. 经验教训",
+      "gold_snippet": "慢查询与连接打满是同一件事的两个侧面：先看 Threads_running，再看 SHOW PROCESSLIST。 新增 SQL 必须在接近生产规模的数据上验证，不能只看功能正确。 非实时业务（报表、导出）不应占用交易主库，应走从库或数仓。 终止问题查询的同时必须切断查询来源，否则会不断重来。 保留一个不受 max_……"
+    },
+    {
+      "cat": "E中英混用",
+      "q": "nginx reload 证书",
+      "topic": "tls",
+      "total": 1,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/tls-cert-renewal.md § 8. 续期后检查与回滚"
+      ],
+      "gold_heading": "8. 续期后检查与回滚",
+      "gold_snippet": "……est_cert_expiry）已刷新。 在 CMDB 更新证书到期日。 回滚步骤（出现握手失败、链不完整等问题时，10 分钟内执行）： cp -a /etc/nginx/ssl/backup/$ts/* /etc/nginx/ssl/ nginx -t \u0026\u0026 nginx -s reload 回滚后在工单中记录失败原因……"
+    },
+    {
+      "cat": "F错别字",
+      "q": "msyql 连接数",
+      "topic": "mysqlconn",
+      "total": 9,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "runbooks/mysql-connections-exhausted.md § 1. 现象",
+        "samples/mysql-connections-exhausted.md § 3.1 按来源和状态聚合",
+        "testdata/sample.docx § 1. 先判断是谁占住了连接",
+        "samples/case-20260817-order-db-slow-query.md § 9. 参考文档",
+        "samples/mysql-parameter-handbook.md § 2. 连接相关",
+        "testdata/edge-zh.pdf § 第 1 页",
+        "samples/kafka-consumer-lag.md § 5. 下游慢",
+        "samples/db-change-checklist.md § 7. 上线后 15 分钟观察与回滚阈值",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.3 指标与调用链"
+      ],
+      "gold_heading": "1. 现象",
+      "gold_snippet": "应用日志大量出现 Too many connections，监控上的连接数打满，接近 max_connections 上限。"
+    },
+    {
+      "cat": "F错别字",
+      "q": "kubelte 重启",
+      "topic": "k8s",
+      "total": 15,
+      "match": "any",
+      "rank": 5,
+      "top": [
+        "samples/mysql-connections-exhausted.md § 7. 为什么不要直接重启",
+        "samples/redis-memory-alert.md § 5. 内存碎片：mem_fragmentation_ratio",
+        "samples/mysql-parameter-handbook.md § 1. 使用说明",
+        "product/docs/Edge-Kubernetes.md § 升级",
+        "samples/k8s-node-notready.md § 4.3 NetworkUnavailable",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.3 指标与调用链",
+        "samples/tls-cert-renewal.md § 7.1 手动更新 Secret",
+        "samples/linux-disk-full.md § 5. 已删除但仍被占用的文件（lsof +L1）",
+        "samples/case-20260817-order-db-slow-query.md § 5. 做得好的地方",
+        "product/docs/验收/codex-后端审查-第四轮.md § "
+      ],
+      "gold_heading": "4.3 NetworkUnavailable",
+      "gold_snippet": "kubectl -n kube-system get pods -o wide | grep -E 'calico|flannel|cilium' ls /etc/cni/net.d/ ip route | head CNI Pod 异常时，查看其日志后删除该 Pod 让 DaemonSet 重建，不要直接重启节点。"
+    },
+    {
+      "cat": "F错别字",
+      "q": "磁盘写慢",
+      "topic": "disk",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "F错别字",
+      "q": "证书续其",
+      "topic": "tls",
+      "total": 0,
+      "match": "all",
+      "rank": 0,
+      "top": null
+    },
+    {
+      "cat": "F错别字",
+      "q": "redis 内纯",
+      "topic": "redis",
+      "total": 8,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "cases/2026-08-redis-memory.md § Redis 内存告警复盘",
+        "samples/redis-memory-alert.md § 4.3 按前缀统计（SCAN）",
+        "testdata/edge-zh.pdf § 第 2 页",
+        "samples/linux-disk-full.md § 1. 现象与影响",
+        "samples/kafka-consumer-lag.md § 5. 下游慢",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 二、v1.2 是怎么做的",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 2. Drain / Drain3 与后续改进",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 一、Coroot（重点）"
+      ],
+      "gold_heading": "Redis 内存告警复盘"
+    },
+    {
+      "cat": "G跨语言",
+      "q": "disk full",
+      "topic": "disk",
+      "total": 8,
+      "match": "any",
+      "rank": 3,
+      "top": [
+        "samples/k8s-node-notready.md § 4.1 DiskPressure",
+        "samples/tls-cert-renewal.md § 7.1 手动更新 Secret",
+        "samples/linux-disk-full.md § Linux 磁盘写满的排查与清理",
+        "product/docs/部署.md § 12. TLS",
+        "runbooks/mysql-connections-exhausted.md § 2. 先判断是谁占住了连接",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 二、RCAEval 基准",
+        "samples/mysql-connections-exhausted.md § 3.2 找慢查询堆积",
+        "samples/case-20260817-order-db-slow-query.md § 3. 时间线"
+      ],
+      "gold_heading": "Linux 磁盘写满的排查与清理",
+      "gold_snippet": "适用于 CentOS / Rocky / Ubuntu 物理机与虚拟机。当监控告警 disk_used_percent \u003e 85%、应用报 No space left on device，或写日志、写临时文件失败时，按本文处置。"
+    },
+    {
+      "cat": "G跨语言",
+      "q": "certificate renewal",
+      "topic": "tls",
+      "total": 3,
+      "match": "any",
+      "rank": 1,
+      "top": [
+        "samples/tls-cert-renewal.md § 7.2 cert-manager 自动续期",
+        "product/docs/部署.md § 12. TLS",
+        "samples/k8s-node-notready.md § 5. 证书过期"
+      ],
+      "gold_heading": "7.2 cert-manager 自动续期",
+      "gold_snippet": "kubectl get certificate -A kubectl -n prod describe certificate api-example-tls kubectl -n prod get certificaterequest,order,challenge Ready=True 且 Not After 日期……"
+    },
+    {
+      "cat": "G跨语言",
+      "q": "consumer lag",
+      "topic": "kafka",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/kafka-consumer-lag.md § 1. 现象与影响",
+        "testdata/edge-pandoc-zh.pdf § 第 1 页"
+      ],
+      "gold_heading": "1. 现象与影响",
+      "gold_snippet": "某个 consumer group 的 LAG 持续增长或居高不下。 业务侧表现为消息处理延迟、状态不同步、通知迟到。 若积压时间超过 topic 的 retention.ms，未消费的消息会被删除，造成数据丢失。 先估算风险窗口： 剩余安全时间 = retention.ms 对应时长 - 当前最老未消费消息的年龄 注……"
+    },
+    {
+      "cat": "G跨语言",
+      "q": "node not ready",
+      "topic": "k8s",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/k8s-node-notready.md § Kubernetes 节点 NotReady 处理",
+        "samples/tls-cert-renewal.md § 7.2 cert-manager 自动续期"
+      ],
+      "gold_heading": "Kubernetes 节点 NotReady 处理",
+      "gold_snippet": "……ubernetes 1.26 及以上集群，容器运行时为 containerd。当告警 kube_node_status_condition{condition=\"Ready\",status=\"true\"} == 0 持续 2 分钟以上，或 kubectl get nodes 显示节点 NotReady 时，按本文处理。"
+    },
+    {
+      "cat": "G跨语言",
+      "q": "database connection pool exhausted",
+      "topic": "mysqlconn+case",
+      "total": 10,
+      "match": "any",
+      "rank": 2,
+      "top": [
+        "samples/mysql-parameter-handbook.md § 1. 使用说明",
+        "samples/mysql-connections-exhausted.md § 1. 现象与影响",
+        "samples/case-20260817-order-db-slow-query.md § 3. 时间线",
+        "runbooks/mysql-connections-exhausted.md § 3. 参数",
+        "product/docs/开发约定.md § 2. 服务端（Go）",
+        "product/docs/验收/codex-后端审查-20261112.md § ",
+        "testdata/sample.docx § 1.1 常用命令",
+        "testdata/edge-zh.pdf § 第 1 页",
+        "product/docs/部署.md § 12. TLS",
+        "samples/db-change-checklist.md § 4.1 选择工具"
+      ],
+      "gold_heading": "1. 现象与影响",
+      "gold_snippet": "…… ERROR 1040 (08004): Too many connections 或连接池报 Timeout waiting for connection from pool。 监控面板中 Threads_connected 曲线贴近 max_connections 的水平线。 登录数据库本身变慢，普通账号无法登录，……"
+    },
+    {
+      "cat": "H告警原文",
+      "q": "主机 10.0.3.7 磁盘 /data 空间不足",
+      "topic": "disk",
+      "total": 25,
+      "match": "any",
+      "rank": 4,
+      "top": [
+        "samples/mysql-parameter-handbook.md § 5. 慢查询与日志",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 八、四个打分信号的外部依据与权重起步",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.4 候选根因的确定性排序",
+        "samples/linux-disk-full.md § 2. 第一步：确认哪个分区满了",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 4. Datadog / New Relic / Splunk / Sumo Logic",
+        "product/docs/Edge-Kubernetes.md § 卸载",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 3. Grafana Sift / mcp-grafana",
+        "product/docs/部署.md § 3. 在线安装",
+        "samples/tls-cert-renewal.md § 7.1 手动更新 Secret",
+        "samples/db-change-checklist.md § 5. 变更前检查单"
+      ],
+      "gold_heading": "2. 第一步：确认哪个分区满了",
+      "gold_snippet": "……1.0G 98% / /dev/vdb1 500G 210G 290G 42% /data 要点： 关注 Use% 最高的挂载点，后续只在这个挂载点内排查。 Avail 可能小于 Size - Used，因为 ext4 默认为 root 预留 5% 空间（见第 8 节）。 同时看 df -i（第 3 节），两者都要看。"
+    },
+    {
+      "cat": "H告警原文",
+      "q": "主机 10.0.3.7 的 /data inode 不足",
+      "topic": "disk",
+      "total": 34,
+      "match": "any",
+      "rank": 4,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 4. 厂商公开的调查流程",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 二、v1.2 是怎么做的",
+        "samples/redis-memory-alert.md § 2. 先看内存全貌：INFO memory",
+        "samples/linux-disk-full.md § 1. 现象与影响",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 4. Datadog / New Relic / Splunk / Sumo Logic",
+        "samples/tls-cert-renewal.md § TLS 证书续期操作步骤",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 八、四个打分信号的外部依据与权重起步",
+        "samples/k8s-node-notready.md § 6. cordon 与 drain 的安全做法",
+        "product/docs/开发约定.md § 1. 先找现成的，再动手",
+        "product/docs/部署.md § 3. 在线安装"
+      ],
+      "gold_heading": "1. 现象与影响",
+      "gold_snippet": "……。 注意：df -h 显示还有空间，但仍报同样错误，通常是 inode 耗尽（见第 3 节）。 影响：根分区写满会使 sshd、cron、journald 异常，严重时无法登录；数据分区写满会直接导致业务写入失败。 注意：清理的第一原则是\"先确认再删除\"。不要在不清楚文件用途时直接 rm -rf，尤其不要动 /var/……"
+    },
+    {
+      "cat": "H告警原文",
+      "q": "主机 10.0.3.7 磁盘 /var 即将写满",
+      "topic": "disk",
+      "total": 24,
+      "match": "any",
+      "rank": 3,
+      "top": [
+        "samples/mysql-parameter-handbook.md § 5. 慢查询与日志",
+        "product/docs/Edge-Kubernetes.md § 不要与主机版 Edge 混装",
+        "sop/linux-disk-full.md § Linux 磁盘写满处置",
+        "samples/linux-disk-full.md § Linux 磁盘写满的排查与清理",
+        "testdata/edge-zh.pdf § 第 3 页",
+        "testdata/word-zh.pdf § 第 1 页",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.4 候选根因的确定性排序",
+        "samples/k8s-node-notready.md § 4.1 DiskPressure",
+        "product/docs/验收/codex-后端审查-第四轮.md § ",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 九、评测集与指标"
+      ],
+      "gold_heading": "Linux 磁盘写满处置",
+      "gold_snippet": "磁盘使用率超过 90% 时按本流程排查。"
+    },
+    {
+      "cat": "H告警原文",
+      "q": "服务 order-api 延迟升高",
+      "topic": "case",
+      "total": 2,
+      "match": "all",
+      "rank": 0,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案.md § 3.2 v2 现状的量化",
+        "product/docs/设计/AI排障算法评估与升级方案/README.md § 文件"
+      ]
+    },
+    {
+      "cat": "H告警原文",
+      "q": "服务 order-api 错误率升高",
+      "topic": "case",
+      "total": 2,
+      "match": "all",
+      "rank": 2,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案.md § 3.2 v2 现状的量化",
+        "samples/case-20260817-order-db-slow-query.md § 1. 概要"
+      ],
+      "gold_heading": "1. 概要",
+      "gold_snippet": "……-08-17（周一） 故障等级 | P2 影响系统 | 订单服务 order-api、订单库 order_db（MySQL 主库 10.20.1.11） 故障时长 | 14 分钟（14:06 至 14:20） 直接原因 | 新上线的报表查询缺少索引，触发全表扫描，占满 MySQL 连接 根本原因 | 报表查询未经数据库……"
+    },
+    {
+      "cat": "I智能体关键词",
+      "q": "mysql 连接数 打满",
+      "topic": "mysqlconn",
+      "total": 6,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "runbooks/mysql-connections-exhausted.md § MySQL 连接数打满",
+        "samples/mysql-connections-exhausted.md § 2. 先确认连接数与上限",
+        "testdata/sample.docx § MySQL 连接数打满的排查与处置",
+        "samples/case-20260817-order-db-slow-query.md § 9. 参考文档",
+        "testdata/edge-zh.pdf § 第 1 页",
+        "samples/kafka-consumer-lag.md § 5. 下游慢"
+      ],
+      "gold_heading": "MySQL 连接数打满"
+    },
+    {
+      "cat": "I智能体关键词",
+      "q": "磁盘 inode",
+      "topic": "disk",
+      "total": 3,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "sop/linux-disk-full.md § 定位大文件",
+        "samples/linux-disk-full.md § 3. inode 耗尽",
+        "samples/k8s-node-notready.md § 2. 第一步：看节点与 Conditions"
+      ],
+      "gold_heading": "定位大文件",
+      "gold_snippet": "df -h du -sh /var/log/* | sort -h 日志目录 /var/log 往往是元凶；inode 耗尽时 df -i 能看出来。旧版独有词只在第一版里。"
+    },
+    {
+      "cat": "I智能体关键词",
+      "q": "redis 内存 淘汰",
+      "topic": "redis",
+      "total": 5,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "cases/2026-08-redis-memory.md § 经过",
+        "samples/redis-memory-alert.md § 1. 现象与影响",
+        "testdata/edge-zh.pdf § 第 2 页",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 二、v1.2 是怎么做的",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 你的设计里与通行做法相比明显欠缺或有风险的点"
+      ],
+      "gold_heading": "经过",
+      "gold_snippet": "凌晨 Redis内存使用率持续升高，先看实例内存redis-cli info memory 的输出，排查到大 key。"
+    },
+    {
+      "cat": "I智能体关键词",
+      "q": "order-api 超时 慢查询",
+      "topic": "case",
+      "total": 2,
+      "match": "all",
+      "rank": 1,
+      "top": [
+        "samples/case-20260817-order-db-slow-query.md § 4.2 为什么连接会被打满",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.3 指标与调用链"
+      ],
+      "gold_heading": "4.2 为什么连接会被打满",
+      "gold_snippet": "……oolSize=50，三个实例合计 150 个连接，几分钟内全部被慢查询占用。 慢查询占用大量 CPU 与 IO，同时让 order-api 的正常短查询变慢，连接释放变慢，order-api 为了等待需要更多连接，进一步推高连接数。 主库 max_connections=500，除去应用常态约 120，几乎没有缓冲。"
+    },
+    {
+      "cat": "J负例",
+      "q": "交换机端口 down",
+      "topic": "",
+      "total": 2,
+      "match": "any",
+      "rank": 0,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案/README.md § 重跑",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/异常起点.md § 推荐方案（60 分钟，15–60 秒间隔，请求量/错误率/P99）"
+      ]
+    },
+    {
+      "cat": "J负例",
+      "q": "elasticsearch 集群变红",
+      "topic": "",
+      "total": 5,
+      "match": "any",
+      "rank": 0,
+      "top": [
+        "product/docs/设计/AI排障算法评估与升级方案/调研/智能体工具设计.md § 1. HolmesGPT（Robusta，CNCF Sandbox，2025-10 入选，Apache-2.0）",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/日志模式.md § 3. Elastic",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/确定性根因定位.md § 九、评测集与指标",
+        "product/docs/设计/AI排障算法评估与升级方案/调研/异常起点.md § 3. 开源与厂商做法",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 3.4 成熟项目怎么做，借鉴什么"
+      ]
+    },
+    {
+      "cat": "J负例",
+      "q": "主机 10.0.3.7 内存使用率过高",
+      "topic": "",
+      "total": 13,
+      "match": "any",
+      "rank": 0,
+      "top": [
+        "samples/redis-memory-alert.md § 1. 现象与影响",
+        "product/docs/Edge-Kubernetes.md § 不要与主机版 Edge 混装",
+        "product/docs/验收/codex-后端审查-第四轮.md § ",
+        "product/docs/验收/codex-后端审查-第三轮.md § ",
+        "product/docs/设计/AI排障算法评估与升级方案.md § 4.3 指标与调用链",
+        "samples/tls-cert-renewal.md § TLS 证书续期操作步骤",
+        "product/docs/验收/codex-后端审查-20261113.md § ",
+        "samples/mysql-parameter-handbook.md § 5. 慢查询与日志",
+        "product/docs/开发约定.md § 1. 先找现成的，再动手",
+        "product/docs/蓝图.md § 3. 架构"
+      ]
+    }
+  ],
+  "short_samples": [
+    "samples/case-20260817-order-db-slow-query.md § 4. 根因分析 =\u003e ",
+    "samples/db-change-checklist.md § 4. 变更前：大表 DDL 与锁等待评估 =\u003e ",
+    "samples/k8s-node-notready.md § 4. 按 Condition 分别处置 =\u003e ",
+    "samples/mysql-connections-exhausted.md § 3. 找出是谁占住了连接 =\u003e ",
+    "samples/redis-memory-alert.md § 4. 排查大 key 与内存分布 =\u003e ",
+    "samples/tls-cert-renewal.md § 4. 获取新证书 =\u003e ",
+    "samples/tls-cert-renewal.md § 7. Kubernetes 中的证书 =\u003e "
+  ],
+  "table_samples": [
+    "samples/case-20260817-order-db-slow-query.md § 1. 概要 =\u003e 项目 | 内容\n\n故障日期 | 2026-08-17（周一）\n\n故障等级 | P2\n\n影响系统 | 订单服务 order-api、订单库 order_db（MySQL 主库 10.20.1.11）\n\n故障时长 | 14 分钟（14:06 至 14:20）\n\n直接原因 | 新上线的报表查询缺少索引，触发全表扫描，占满 MySQL 连接\n\n根本原因 | 报表查询未经数据库组评审，且错误地连接了主库而非只读从库\n\n处置方式 | 回滚报表服务发布、补充联合索引",
+    "samples/case-20260817-order-db-slow-query.md § 3. 时间线 =\u003e 所有时间均为 2026-08-17，北京时间。\n\n时间 | 事件\n\n13:50 | 数据分析团队通过发布流程上线新版 report-service，其中新增\"近 30 日各渠道订单汇总\"查询\n\n14:02 | 报表定时任务第一次触发，查询开始执行，t_order 约 4200 万行\n\n14:03 | 主库 Threads_running 从 12 上升至 60，CPU 使用率 55% 升至 90%\n\n14:06 | Threads_connected 开始快速上升，3 分钟内从 120 增长到 500（max_connections=500），告警 Threads_connected \u003e 85…",
+    "samples/case-20260817-order-db-slow-query.md § 7. 改进项 =\u003e 编号 | 改进项 | 负责角色 | 截止日期 | 状态\n\nA1 | 报表类查询全部迁移到只读从库，禁止报表账号连接主库 | 数据分析负责人 | 2026-09-05 | 已完成\n\nA2 | 为 report_ro 账号设置 MAX_USER_CONNECTIONS 20，并设置语句超时 max_execution_time=60000 | 数据库组 | 2026-08-28 | 已完成\n\nA3 | 发布流程新增\"新增 SQL 评审\"环节，涉及 1000 万行以上表必须附 EXPLAIN | 交易组 | 2026-09-15 | 已完成\n\nA4 | 报表定时任务增加互斥保护（上次未完成则跳过） …"
+  ]
+}
