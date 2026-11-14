@@ -443,6 +443,7 @@ func rcaHasFault(s rca.Series, fault timeRange) bool {
 }
 
 // rcaLatencyOnset requires minimum tail sampling in each rate window; it cannot correct coarse histogram interpolation.
+// A histogram rate window repeats the same slow-request burst, so intermittent evidence must discount its smoothing tail.
 func rcaLatencyOnset(s, requests rca.Series, rateWindowSeconds int, fault timeRange, options rca.OnsetOptions) rca.Onset {
 	s.Values = append([]float64(nil), s.Values...)
 	lowVolume, lowFault := false, false
@@ -458,6 +459,7 @@ func rcaLatencyOnset(s, requests rca.Series, rateWindowSeconds int, fault timeRa
 			lowFault = lowFault || !at.Before(fault.start) && at.Before(fault.end)
 		}
 	}
+	options.Smoothing = time.Duration(rateWindowSeconds) * time.Second
 	onset := rca.DetectOnset(rca.MetricLatency, s, options)
 	if onset.Status == rca.StatusMissing || onset.Status == rca.StatusInsufficient {
 		onset.Baseline, onset.Peak = math.NaN(), math.NaN()
@@ -948,10 +950,12 @@ func rcaMetricChange(row RCAMetric, bounded bool, fault timeRange) *rca.Change {
 	return &rca.Change{Kind: kind, What: row.Metric, At: rca.Window{Start: o.Start, End: o.End}, Detail: detail, Query: row.Query}
 }
 
+// Rolling deployments and restarts often precede an alert; old instances disappearing in the same lookback suggest replacement rather than expansion.
 func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRange, step int) ([]RCAInstance, []rca.Change) {
 	instances, changes := []RCAInstance{}, []rca.Change{}
-	previous, fresh := []string{}, []string{}
-	var first time.Time
+	previous, fresh := []time.Time{}, []string{}
+	lookback := fault.start.Add(-rca.DefaultOnsetOptions().Backtrack)
+	var first, latest time.Time
 	for _, stream := range query.matrix {
 		if string(stream.Metric["service"]) != name {
 			continue
@@ -961,23 +965,30 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 			continue
 		}
 		grid := rcaGrid(stream, span, step)
-		var at time.Time
+		var at, last time.Time
 		for i, value := range grid.Values {
 			if rcaFinite(value) {
-				at = grid.At(i)
-				break
+				if at.IsZero() {
+					at = grid.At(i)
+				}
+				if grid.At(i).Before(fault.end) {
+					last = grid.At(i)
+				}
 			}
 		}
 		if at.IsZero() {
 			continue
 		}
 		instances = append(instances, RCAInstance{ID: id, FirstSeen: at})
-		if at.Before(fault.start) {
-			previous = append(previous, id)
+		if at.Before(lookback) {
+			previous = append(previous, last)
 		} else if at.Before(fault.end) {
 			fresh = append(fresh, id)
 			if first.IsZero() || at.Before(first) {
 				first = at
+			}
+			if last.After(latest) {
+				latest = last
 			}
 		}
 	}
@@ -987,12 +998,23 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 		}
 		return instances[i].FirstSeen.Before(instances[j].FirstSeen)
 	})
-	sort.Strings(previous)
 	sort.Strings(fresh)
 	if len(previous) > 0 && len(fresh) > 0 {
+		retired := 0
+		for _, last := range previous {
+			if !last.Before(lookback) && last.Before(latest) {
+				retired++
+			}
+		}
+		detail := fmt.Sprintf("回溯期前有 %d 个实例，回溯期及故障窗内首次观测到 %d 个新实例", len(previous), len(fresh))
+		if retired > 0 {
+			detail += fmt.Sprintf("，其中 %d 个旧实例停止上报，可能是实例更替", retired)
+		} else {
+			detail += "；旧实例未见同期消失，可能是扩容"
+		}
 		changes = append(changes, rca.Change{Kind: rca.ChangeInstances, What: strings.Join(fresh, "、"),
 			At:     rca.Window{Start: first.Add(-time.Duration(step) * time.Second), End: first},
-			Detail: fmt.Sprintf("基线中有 %d 个实例，故障窗首次观测到 %d 个新实例；可能是更替或扩容", len(previous), len(fresh)), Query: query.query})
+			Detail: detail, Query: query.query})
 	}
 	return instances, changes
 }

@@ -46,9 +46,10 @@ type Location struct {
 	Operation      string
 	Peer           string
 	ConnectionType string // "database" or "messaging_system" only when span attributes establish it
+	Gap            bool   `json:"Gap,omitempty"` // client wait not covered by the matched server span
 }
 
-// Object is the peer for a failed call or an uninstrumented remote wait, else the service.
+// Object is the remote peer for a call location, otherwise the service.
 func (l Location) Object() string {
 	if l.Peer != "" {
 		return l.Peer
@@ -156,6 +157,7 @@ type SelfTime struct {
 // trace keeps only the gap between the two (the network and the queue in front of the callee); a
 // client span with no server span in the trace keeps all of its time, and that time belongs to
 // the peer. Duplicate client wrappers share that time rather than counting it twice.
+// Wait not covered by an observed server span belongs between caller and callee, not to either service's own work.
 func SelfTimes(t Trace) []SelfTime {
 	g := traceLinks(t)
 	duplicates := make([][]int, len(t.Spans))
@@ -191,8 +193,7 @@ func SelfTimes(t Trace) []SelfTime {
 		self := max(0, span.Duration) - traceCovered(t, span, children)
 		location := g.location(t, i)
 		if len(g.servers[i]) > 0 {
-			// The call failed at its peer, but the uncovered client wait is not server self time.
-			location = Location{Service: span.Service, Operation: span.Name}
+			location = Location{Service: span.Service, Operation: span.Name, Peer: t.Spans[g.servers[i][0]].Service, Gap: true}
 		}
 		result = append(result, SelfTime{Location: location, Self: max(0, self)})
 	}
@@ -605,6 +606,9 @@ func traceLocationLess(a, b Location) bool {
 	}
 	if a.Peer != b.Peer {
 		return a.Peer < b.Peer
+	}
+	if a.Gap != b.Gap {
+		return !a.Gap
 	}
 	return a.ConnectionType < b.ConnectionType
 }
