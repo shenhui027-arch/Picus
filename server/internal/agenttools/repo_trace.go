@@ -1,7 +1,14 @@
 package agenttools
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"strings"
+
 	"picus/internal/agent"
+	"picus/internal/auth"
 )
 
 // traceVersions: GET /api/v1/knowledge/repos/{id}/trace. Args: repo (required), direction ("back"
@@ -24,4 +31,108 @@ import (
 // to the file and function, then trace_versions back on the line in use, then forward for the fix
 // and the smallest upgrade; a commit is a candidate cause only with the version and the evidence
 // (file or function changed, PR or issue in the message), and a person confirms it.
-func (t *toolset) traceVersions() agent.Tool { panic("TODO") }
+func (t *toolset) traceVersions() agent.Tool {
+	return tool("trace_versions",
+		"从代码仓库的在用版本逐个区间追溯问题的引入和修复。"+
+			"调查顺序：先用 repo_versions 确认在用版本，再用报错原文做 search_knowledge 检索，用 find_definition、find_references 定位文件和函数；"+
+			"然后用 trace_versions 向 back 追溯在用发布线的问题引入，再向 forward 找修复和最小升级版本。"+
+			"参数：repo 必填，填来源名；开始时 direction 必填，只能为 back 或 forward，path、keyword、symbol 至少一项。"+
+			"path 是文件或目录前缀；keyword 最多 200 字，提交说明须包含所有词且不区分大小写；symbol 最多 200 字，按原样匹配 diff 增删行。"+
+			"keyword、symbol 不能含控制字符；各条件按或匹配，并列出命中依据。symbol 每区间最多检查 5 个提交，有 path 时选改过该路径的提交，否则选说明中提到 symbol 的提交。"+
+			"继续时传 repo 和 cursor，direction 和筛选条件从游标读取，其余参数忽略。每次查看站点配置的区间数，默认 5，最多 40；每区间按时间从新到旧列出最多 10 个命中，其余计入 more_hits。"+
+			"stop：batch 表示本轮结束，可用 cursor 继续；end 表示计划走完；line_start 表示向后已到 x.y.0；limit_intervals、limit_bytes、limit_time 分别表示整个追溯达到 40 个区间、64 MB、10 分钟上限，不能继续。"+
+			"batch 时与用户对话必须先询问继续更多区间、直到找到原因或停止；无人值守调查在此停止，把范围、找到和未找到的证据及 cursor 写进报告，供控制台继续。"+
+			"命中提交只有结合在用版本、文件或函数改动、说明中的 PR 或 issue 才能作为原因候选，结论由人确认。"+
+			historyNote,
+		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，必填。"},"direction":{"type":"string","enum":["back","forward"],"description":"开始时必填：back 查问题引入，forward 查修复。"},"path":{"type":"string","description":"文件路径或目录前缀，开始时与 keyword、symbol 至少填一项。"},"keyword":{"type":"string","description":"提交说明须包含的所有词，不区分大小写；最多 200 字，不能含控制字符。"},"symbol":{"type":"string","description":"在 diff 增删行中按原样查找的函数或符号；最多 200 字，不能含控制字符。"},"cursor":{"type":"string","description":"上一轮返回的游标；填写时只需 repo，其余参数忽略。"}},"required":["repo"]}`,
+		t.runTraceVersions)
+}
+
+func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+	var a struct {
+		Repo      string `json:"repo"`
+		Direction string `json:"direction"`
+		Path      string `json:"path"`
+		Keyword   string `json:"keyword"`
+		Symbol    string `json:"symbol"`
+		Cursor    string `json:"cursor"`
+	}
+	if err := decodeArgs(raw, &a); err != nil {
+		return agent.ToolResult{}, err
+	}
+	id, err := t.repoID(ctx, user, a.Repo)
+	if err != nil {
+		return agent.ToolResult{}, err
+	}
+	query := url.Values{
+		"direction": {a.Direction}, "path": {a.Path}, "keyword": {a.Keyword},
+		"symbol": {a.Symbol}, "cursor": {a.Cursor},
+	}
+	var out struct {
+		Repo      string `json:"repo"`
+		Direction string `json:"direction"`
+		InUse     string `json:"in_use"`
+		Intervals []struct {
+			From      string `json:"from"`
+			To        string `json:"to"`
+			Line      string `json:"line"`
+			Commits   int    `json:"commits"`
+			Linear    bool   `json:"linear"`
+			Truncated bool   `json:"truncated"`
+			Hits      []struct {
+				Hash    string   `json:"hash"`
+				Title   string   `json:"title"`
+				Author  string   `json:"author"`
+				Time    string   `json:"time"`
+				Matched []string `json:"matched"`
+				Files   []string `json:"files,omitempty"`
+				Refs    []string `json:"refs,omitempty"`
+			} `json:"hits"`
+			MoreHits int    `json:"more_hits"`
+			Note     string `json:"note,omitempty"`
+		} `json:"intervals"`
+		Looked     int    `json:"looked"`
+		Planned    int    `json:"planned"`
+		Bytes      int64  `json:"bytes"`
+		ElapsedMs  int64  `json:"elapsed_ms"`
+		Stop       string `json:"stop"`
+		StopReason string `json:"stop_reason"`
+		Cursor     string `json:"cursor,omitempty"`
+		Note       string `json:"note"`
+		NextStep   string `json:"next_step"`
+	}
+	if err := t.get(ctx, user, fmt.Sprintf("/api/v1/knowledge/repos/%d/trace", id), query, &out); err != nil {
+		return agent.ToolResult{}, err
+	}
+	out.Repo, out.Note = a.Repo, historyNote
+	for i := range out.Intervals {
+		interval := &out.Intervals[i]
+		if interval.Truncated {
+			interval.Note += "区间取数或 diff 已截断，提交数只涵盖已取得的历史，未命中不代表不存在。"
+		}
+		if !interval.Linear {
+			interval.Note += "起始版本未确认是目标版本的祖先；这些是目标可达而起始不可达的提交，不能直接当作线性升级新增。"
+		}
+	}
+	switch out.Stop {
+	case "batch":
+		out.StopReason = "本轮区间已看完，可用游标继续"
+		out.NextStep = "与用户对话时，先询问继续更多区间、持续追溯直到找到原因，还是停止；收到答复后再用 cursor 继续。无人值守调查到此停止，在报告中写明已追溯范围、找到和未找到的证据及 cursor，供控制台继续。"
+	case "end":
+		out.StopReason = "追溯计划已走完"
+	case "line_start":
+		out.StopReason = "已回溯到在用发布线的 x.y.0"
+	case "limit_intervals":
+		out.StopReason = "整个追溯已达到 40 个区间上限，不能继续"
+	case "limit_bytes":
+		out.StopReason = "整个追溯已达到 64 MB 取数上限，不能继续"
+	case "limit_time":
+		out.StopReason = "整个追溯已达到 10 分钟用时上限，不能继续"
+	}
+	if out.Stop == "end" || out.Stop == "line_start" {
+		out.NextStep = "说明已追溯范围和未找到的证据；命中提交仍是候选，结合在用版本、文件或函数改动、PR 或 issue 证据交由人确认。"
+	} else if strings.HasPrefix(out.Stop, "limit_") {
+		out.NextStep = "说明追溯停在哪个区间、找到和未找到的证据，以及已达到硬上限且不能继续；已有原因候选交由人确认。"
+	}
+	return result(out, fmt.Sprintf("%s 从在用版本 %s 向 %s 追溯 %d 个区间，累计 %d/%d：%s", a.Repo, out.InUse, out.Direction, len(out.Intervals), out.Looked, out.Planned, out.StopReason))
+}

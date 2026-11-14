@@ -54,6 +54,7 @@ type Config struct {
 	PrometheusReloadURL string
 
 	KnowledgeIndex IndexConfig
+	TraceIntervals int // release intervals read by one trace call
 }
 
 // IndexConfig bounds the work sent to the embedding service by one indexing round.
@@ -170,6 +171,7 @@ func Load() (Config, error) {
 		{"PICUS_KNOWLEDGE_EMBED_BATCH", "16", 1, 128, &cfg.KnowledgeIndex.Batch},
 		{"PICUS_KNOWLEDGE_EMBED_CONCURRENCY", "1", 1, 4, &cfg.KnowledgeIndex.Concurrency},
 		{"PICUS_KNOWLEDGE_EMBED_TOKENS_PER_MINUTE", "0", 0, 0, &cfg.KnowledgeIndex.TokensPerMinute},
+		{"PICUS_TRACE_INTERVALS", "5", 1, 40, &cfg.TraceIntervals},
 	} {
 		value, err := strconv.Atoi(env(n.key, n.fallback))
 		if err != nil || value < n.min || (n.max != 0 && value > n.max) {

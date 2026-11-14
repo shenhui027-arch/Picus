@@ -2,11 +2,21 @@ package knowledge
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"net/http"
+	"regexp"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
+	"picus/internal/httpapi"
 )
 
 // Version tracing: starting at the version in use, walk release intervals one after another,
@@ -48,7 +58,12 @@ type traceState struct {
 	Path      string    `json:"p,omitempty"`
 	Keyword   string    `json:"k,omitempty"`
 	Symbol    string    `json:"s,omitempty"`
-	// Done is how many intervals of the plan (tracePlan) were looked at; the next call starts there.
+	// Version is the version in use the trace started from, and Last the To of the last interval
+	// looked at: the next call finds its place in the plan by Last, and refuses to go on when the
+	// version in use changed or that interval is no longer in the plan (its tags moved). Done
+	// counts the intervals looked at, for the limit.
+	Version string        `json:"v"`
+	Last    string        `json:"l,omitempty"`
 	Done    int           `json:"n"`
 	Bytes   int64         `json:"b"`
 	Elapsed time.Duration `json:"t"`
@@ -67,7 +82,62 @@ type traceStep struct {
 // releases upward from its x.y.0 (from the newest release of the line before it). Releases only;
 // pre-releases when the version in use is one. A version in use that is not a semantic version
 // gives an empty plan (the caller says to trace between two named references instead).
-func tracePlan(direction, inUse string, tags, branches []string) []traceStep { panic("TODO") }
+func tracePlan(direction, inUse string, tags, branches []string) []traceStep {
+	plan := []traceStep{}
+	use := parseSemver(inUse)
+	if !use.ok {
+		return plan
+	}
+	releases := []string{}
+	for _, tag := range tags {
+		v := parseSemver(tag)
+		if v.ok && (v.pre == "" || use.pre != "") {
+			releases = append(releases, tag)
+		}
+	}
+	sortTags(releases)
+	beforeLine := func(version semver) string {
+		for _, tag := range releases {
+			v := parseSemver(tag)
+			if v.major < version.major || v.major == version.major && v.minor < version.minor {
+				return tag
+			}
+		}
+		return ""
+	}
+	versions := mapVersions(inUse, releases, branches)
+	if direction == "back" {
+		to := inUse
+		for _, from := range versions.Previous {
+			v := parseSemver(to)
+			if v.patch == 0 && v.pre == "" {
+				break
+			}
+			plan = append(plan, traceStep{From: from, To: to, Line: use.line()})
+			to = from
+		}
+		return append(plan, traceStep{From: beforeLine(use), To: to, Line: use.line()})
+	}
+	from := inUse
+	for _, to := range versions.Next {
+		plan = append(plan, traceStep{From: from, To: to, Line: use.line()})
+		from = to
+	}
+	if versions.LineBranch != "" {
+		plan = append(plan, traceStep{From: from, To: versions.LineBranch, Line: use.line()})
+	}
+	for _, line := range versions.NewerLines {
+		from = beforeLine(parseSemver(line.Latest))
+		for i := len(releases) - 1; i >= 0; i-- {
+			to := releases[i]
+			if parseSemver(to).line() == line.Line {
+				plan = append(plan, traceStep{From: from, To: to, Line: line.Line})
+				from = to
+			}
+		}
+	}
+	return plan
+}
 
 // TraceHit is a commit of an interval that matches the trace.
 type TraceHit struct {
@@ -111,10 +181,89 @@ type TraceResult struct {
 	Cursor string `json:"cursor,omitempty"`
 }
 
+// MarshalJSON presents the whole trace's elapsed time in milliseconds.
+func (r TraceResult) MarshalJSON() ([]byte, error) {
+	type result TraceResult
+	return json.Marshal(struct {
+		result
+		ElapsedMs int64 `json:"elapsed_ms"`
+	}{result: result(r), ElapsedMs: r.Elapsed.Milliseconds()})
+}
+
 // traceRoutes: GET /api/v1/knowledge/repos/{id}/trace?direction=&path=&keyword=&symbol=&cursor=.
 // With a cursor, direction and the filters come from it (others given are ignored). At least one
 // of path, keyword, symbol is required to start.
-func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth.User) { panic("TODO") }
+func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := repoID(w, r)
+	if !ok {
+		return
+	}
+	query := r.URL.Query()
+	cursor := query.Get("cursor")
+	var state traceState
+	if cursor != "" {
+		var err error
+		state, _, err = m.openCursor(r.Context(), cursor, id, user)
+		if err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+	} else {
+		state.Direction = query.Get("direction")
+		if state.Direction != "back" && state.Direction != "forward" {
+			m.writeHistoryError(w, r, userErrorCode("knowledge.trace_direction_invalid", "direction 须为 back 或 forward"))
+			return
+		}
+		paths, err := normalizeRepoRules([]string{query.Get("path")}, false)
+		if err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+		if len(paths) > 0 {
+			state.Path = paths[0]
+		}
+		for _, field := range []struct {
+			name string
+			into *string
+		}{{"keyword", &state.Keyword}, {"symbol", &state.Symbol}} {
+			value := query.Get(field.name)
+			if utf8.RuneCountInString(value) > 200 || hasControl(value) {
+				m.writeHistoryError(w, r, userErrorCode("knowledge.trace_filter_invalid", "%s 最多 200 个字，且不能含控制字符", field.name))
+				return
+			}
+			*field.into = strings.TrimSpace(value)
+		}
+		if state.Path == "" && state.Keyword == "" && state.Symbol == "" {
+			m.writeHistoryError(w, r, userErrorCode("knowledge.trace_filter_required", "开始追溯须至少填写 path、keyword、symbol 中的一项"))
+			return
+		}
+	}
+	row, src, err := m.historySource(r.Context(), id)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if err := m.ensureHistory(r.Context(), row, src, false); err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if cursor == "" {
+		state.Repo, state.URLHash = id, traceURLHash(row.URL)
+		state.User, state.Expires = user.Username, m.now().Add(traceCursorTTL)
+	}
+	out, state, err := m.runTrace(r.Context(), row, src, state, m.traceIntervals)
+	if err != nil {
+		m.writeHistoryError(w, r, err)
+		return
+	}
+	if out.Stop == "batch" {
+		if out.Cursor, err = m.sealCursor(state); err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
 
 // runTrace looks at the plan's intervals from state.Done on, up to the batch size, within the hard
 // limits, and returns what it found with the updated state. A commit matches when the message
@@ -123,12 +272,233 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 // containing symbol (looked for in at most traceDiffsPerStep commits per interval that matched by
 // path, or, without a path, by naming the symbol in the message).
 func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source, state traceState, batch int) (TraceResult, traceState, error) {
-	panic("TODO")
+	started, elapsed := time.Now(), state.Elapsed
+	if !parseSemver(row.Version).ok {
+		return TraceResult{}, state, userErrorCode("knowledge.trace_version_required", "追溯需要来源设置语义化的在用版本")
+	}
+	refs, _, err := m.history.Refs(ctx, src)
+	if err != nil {
+		return TraceResult{}, state, err
+	}
+	tags, branches := historyRefNames(refs)
+	if state.Version == "" {
+		state.Version = row.Version
+	} else if state.Version != row.Version {
+		return TraceResult{}, state, userErrorCode("knowledge.trace_version_changed", "追溯开始后在用版本改了，请重新开始追溯")
+	}
+	plan := tracePlan(state.Direction, row.Version, tags, branches)
+	pos := 0
+	if state.Last != "" {
+		pos = slices.IndexFunc(plan, func(step traceStep) bool { return step.To == state.Last }) + 1
+		if pos == 0 {
+			return TraceResult{}, state, userErrorCode("knowledge.trace_plan_changed", "追溯开始后版本标签变了，请重新开始追溯")
+		}
+	}
+	out := TraceResult{Direction: state.Direction, InUse: row.Version, Intervals: []TraceInterval{}, Planned: len(plan)}
+	words := strings.Fields(strings.ToLower(state.Keyword))
+	rules := newRepoRules(row.Repo)
+	include := func(p string) bool {
+		return (rules.match(p) || rules.notes(p)) && !matchesAny(historySecrets, p)
+	}
+	budgetReached := func() bool {
+		return state.Bytes >= traceMaxBytes || elapsed+time.Since(started) >= traceMaxDuration
+	}
+	for {
+		state.Elapsed = elapsed + time.Since(started)
+		switch {
+		case pos >= len(plan):
+			out.Stop = "end"
+			if state.Direction == "back" && len(plan) > 0 {
+				last := parseSemver(plan[len(plan)-1].To)
+				if last.patch == 0 && last.pre == "" {
+					out.Stop = "line_start"
+				}
+			}
+		case state.Done >= traceMaxIntervals:
+			out.Stop = "limit_intervals"
+		case state.Bytes >= traceMaxBytes:
+			out.Stop = "limit_bytes"
+		case state.Elapsed >= traceMaxDuration:
+			out.Stop = "limit_time"
+		case len(out.Intervals) >= batch:
+			out.Stop = "batch"
+		}
+		if out.Stop != "" {
+			break
+		}
+		step := plan[pos]
+		fromRef, toRef := "", "refs/tags/"+step.To
+		if step.From != "" {
+			fromRef = "refs/tags/" + step.From
+		}
+		if !parseSemver(step.To).ok {
+			toRef = "refs/heads/" + step.To
+		}
+		interval, err := m.history.Interval(ctx, src, fromRef, toRef)
+		state.Bytes += interval.Bytes
+		if err != nil {
+			return TraceResult{}, state, err
+		}
+		item := TraceInterval{
+			From: step.From, To: step.To, Line: step.Line, Commits: len(interval.Commits),
+			Linear: interval.Linear, Truncated: interval.Truncated, Hits: []TraceHit{},
+		}
+		var changes map[string][]gitfetch.Change
+		if state.Path != "" {
+			if budgetReached() {
+				item.Truncated = true
+			} else {
+				hashes := make([]string, len(interval.Commits))
+				for i, c := range interval.Commits {
+					hashes[i] = c.Hash
+				}
+				// Changes does not report bytes; only Interval and Diff enter the byte total.
+				changes, err = m.history.Changes(ctx, src, hashes)
+				if err != nil {
+					return TraceResult{}, state, err
+				}
+			}
+		}
+		diffs := 0
+		for _, c := range interval.Commits {
+			matched := []string{}
+			message, keywordMatch := strings.ToLower(c.Message), len(words) > 0
+			for _, word := range words {
+				if !strings.Contains(message, word) {
+					keywordMatch = false
+					break
+				}
+			}
+			if keywordMatch {
+				matched = append(matched, "keyword")
+			}
+			files := []string{}
+			if state.Path != "" {
+				for _, change := range changes[c.Hash] {
+					p := change.Path
+					if !tracePathMatch(p, state.Path) {
+						p = change.From
+					}
+					if tracePathMatch(p, state.Path) {
+						files = append(files, p)
+					}
+				}
+				if len(files) > 0 {
+					matched = append(matched, "path")
+				}
+			}
+			if state.Symbol != "" && diffs < traceDiffsPerStep && (len(files) > 0 || state.Path == "" && strings.Contains(c.Message, state.Symbol)) {
+				if budgetReached() {
+					item.Truncated = true
+				} else {
+					diff, err := m.history.Diff(ctx, src, c.Hash, include)
+					state.Bytes += diff.Bytes
+					if err != nil {
+						return TraceResult{}, state, err
+					}
+					diffs++
+					item.Truncated = item.Truncated || diff.Truncated
+					for _, file := range diff.Files {
+						if tracePatchMatch(file.Patch, state.Symbol) {
+							matched = append(matched, "symbol")
+							break
+						}
+					}
+				}
+			}
+			if len(matched) == 0 {
+				continue
+			}
+			if len(item.Hits) == traceHitsPerStep {
+				item.MoreHits++
+				continue
+			}
+			title, _, _ := strings.Cut(c.Message, "\n")
+			hit := TraceHit{
+				Hash: c.Hash, Title: strings.TrimSuffix(title, "\r"), Author: c.Author, Time: c.When,
+				Matched: matched, Files: files[:min(10, len(files))],
+			}
+			for _, ref := range traceRefs.FindAllString(c.Message, -1) {
+				if !slices.Contains(hit.Refs, ref) {
+					hit.Refs = append(hit.Refs, ref)
+				}
+			}
+			item.Hits = append(item.Hits, hit)
+		}
+		pos++
+		state.Done++
+		state.Last = step.To
+		out.Intervals = append(out.Intervals, item)
+	}
+	out.Looked, out.Bytes, out.Elapsed = state.Done, state.Bytes, state.Elapsed
+	return out, state, nil
 }
 
 // sealCursor and openCursor turn a state into a cursor and back, checking expiry, user and source.
-func (m *Module) sealCursor(state traceState) (string, error) { panic("TODO") }
+func (m *Module) sealCursor(state traceState) (string, error) {
+	plaintext, err := json.Marshal(state)
+	if err != nil {
+		return "", err
+	}
+	sealed, err := m.box.Seal(traceCursorPurpose, plaintext)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(sealed), nil
+}
 
 func (m *Module) openCursor(ctx context.Context, cursor string, id int64, user auth.User) (traceState, repoRow, error) {
-	panic("TODO")
+	invalid := userErrorCode("knowledge.trace_cursor_invalid", "追溯游标无效")
+	sealed, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil {
+		return traceState{}, repoRow{}, invalid
+	}
+	plaintext, err := m.box.Open(traceCursorPurpose, sealed)
+	if err != nil {
+		return traceState{}, repoRow{}, invalid
+	}
+	var state traceState
+	if err := json.Unmarshal(plaintext, &state); err != nil || state.Repo != id {
+		return traceState{}, repoRow{}, invalid
+	}
+	if !m.now().Before(state.Expires) {
+		return traceState{}, repoRow{}, userErrorCode("knowledge.trace_cursor_expired", "追溯游标已过期，请重新开始追溯")
+	}
+	row, err := m.store.repo(ctx, id)
+	if errors.Is(err, errRepoNotFound) {
+		return traceState{}, repoRow{}, userErrorCode("knowledge.trace_source_gone", "追溯的来源已删除")
+	}
+	if err != nil {
+		return traceState{}, repoRow{}, err
+	}
+	if traceURLHash(row.URL) != state.URLHash {
+		return traceState{}, repoRow{}, userErrorCode("knowledge.trace_source_moved", "追溯的来源已改地址，请重新开始追溯")
+	}
+	if state.User != user.Username && state.User != investigatorUser {
+		return traceState{}, repoRow{}, userErrorCode("knowledge.trace_cursor_foreign", "这个追溯是别人发起的，不能继续")
+	}
+	return state, row, nil
 }
+
+func traceURLHash(rawURL string) string {
+	sum := sha256.Sum256([]byte(rawURL))
+	return hex.EncodeToString(sum[:])
+}
+
+func tracePathMatch(file, prefix string) bool {
+	return file == prefix || strings.HasPrefix(file, prefix+"/")
+}
+
+func tracePatchMatch(patch, symbol string) bool {
+	inHunk := false
+	for line := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+		} else if inHunk && len(line) > 0 && (line[0] == '+' || line[0] == '-') && strings.Contains(line[1:], symbol) {
+			return true
+		}
+	}
+	return false
+}
+
+var traceRefs = regexp.MustCompile(`#[0-9]+`)

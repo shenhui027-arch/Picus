@@ -47,6 +47,7 @@ func (m *Module) historyRoutes(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/repos/{id}/versions", "viewer", m.repoVersions)
 	r.Handle("GET /api/v1/knowledge/repos/{id}/versions/commits", "viewer", m.versionCommits)
 	r.Handle("GET /api/v1/knowledge/repos/{id}/commits/{hash}", "viewer", m.commitDetail)
+	r.Handle("GET /api/v1/knowledge/repos/{id}/trace", "viewer", m.traceVersions)
 	r.Handle("POST /api/v1/knowledge/repos/{id}/history/check", "admin", m.checkHistory)
 }
 
