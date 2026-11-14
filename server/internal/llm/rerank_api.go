@@ -13,15 +13,15 @@ import (
 )
 
 type rerankView struct {
-	ModelID *int64 `json:"model_id"`
-	Model string `json:"model"`
-	ModelName string `json:"model_name"`
-	ProviderID int64 `json:"provider_id"`
-	Provider string `json:"provider"`
-	Host string `json:"host"`
+	ModelID       *int64 `json:"model_id"`
+	Model         string `json:"model"`
+	ModelName     string `json:"model_name"`
+	ProviderID    int64  `json:"provider_id"`
+	Provider      string `json:"provider"`
+	Host          string `json:"host"`
 	ConfirmedHost string `json:"confirmed_host"`
-	NeedsConfirm bool `json:"needs_confirm"`
-	Enabled bool `json:"enabled"`
+	NeedsConfirm  bool   `json:"needs_confirm"`
+	Enabled       bool   `json:"enabled"`
 }
 
 func (s *Service) rerankSettings(ctx context.Context) (rerankView, error) {
@@ -55,7 +55,7 @@ func (s *Service) getRerankHandler(w http.ResponseWriter, r *http.Request, user 
 
 func (s *Service) setRerankHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
-		ModelID *int64 `json:"model_id"`
+		ModelID     *int64 `json:"model_id"`
 		ConfirmHost string `json:"confirm_host"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {

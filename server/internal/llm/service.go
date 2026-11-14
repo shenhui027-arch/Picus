@@ -30,7 +30,7 @@ var (
 	errDisabled    = errors.New("model is disabled")
 	errNotChat     = errors.New("model is not a chat model")
 	// ErrKeyLost lets the knowledge status report a lost master key without opening it elsewhere.
-	ErrKeyLost     = errors.New("stored key cannot be opened")
+	ErrKeyLost = errors.New("stored key cannot be opened")
 )
 
 // Querier is what the reads need; pgxpool.Pool and pgx.Tx both satisfy it.

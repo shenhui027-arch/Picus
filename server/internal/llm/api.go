@@ -267,10 +267,10 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 		return
 	}
 	type item struct {
-		Model         string `json:"model"`
-		Known         bool   `json:"known"` // already added
-		ContextWindow int    `json:"context_window"`
-		Reasoning     bool   `json:"reasoning"`
+		Model               string `json:"model"`
+		Known               bool   `json:"known"` // already added
+		ContextWindow       int    `json:"context_window"`
+		Reasoning           bool   `json:"reasoning"`
 		SuggestedCapability string `json:"suggested_capability"`
 	}
 	items := make([]item, len(found))

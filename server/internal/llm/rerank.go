@@ -34,10 +34,10 @@ func (r *jinaReranker) Rerank(ctx context.Context, query string, documents []str
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	body, err := json.Marshal(struct {
-		Model string `json:"model"`
-		Query string `json:"query"`
+		Model     string   `json:"model"`
+		Query     string   `json:"query"`
 		Documents []string `json:"documents"`
-		TopN int `json:"top_n"`
+		TopN      int      `json:"top_n"`
 	}{r.model, query, documents, len(documents)})
 	if err != nil {
 		return nil, &EmbedError{Kind: EmbedRejected, Detail: "request could not be encoded"}
@@ -75,7 +75,7 @@ func (r *jinaReranker) Rerank(ctx context.Context, query string, documents []str
 	}
 	var answer struct {
 		Results []struct {
-			Index *int `json:"index"`
+			Index          *int     `json:"index"`
 			RelevanceScore *float64 `json:"relevance_score"`
 		} `json:"results"`
 	}
@@ -98,9 +98,9 @@ func (r *jinaReranker) Rerank(ctx context.Context, query string, documents []str
 }
 
 type RerankConfig struct {
-	ModelID int64
+	ModelID     int64
 	Model, Host string
-	Reranker Reranker
+	Reranker    Reranker
 }
 
 // Rerank resolves the optional reranking default without sending any knowledge.

@@ -368,14 +368,14 @@ func (s *store) unmatched(ctx context.Context, queries []string, scope sourceSco
 
 // hitChunk is the chunk a search result shows for its document.
 type hitChunk struct {
-	document Document
-	id       int64
-	ordinal  int
-	heading  string
+	document    Document
+	id          int64
+	ordinal     int
+	heading     string
 	headingPath string
-	section  int
-	content  string
-	moreHits int // other chunks whose heading or body holds a keyword
+	section     int
+	content     string
+	moreHits    int // other chunks whose heading or body holds a keyword
 
 	startLine, endLine *int
 }

@@ -31,22 +31,22 @@ const maxConcurrentImports = 2
 
 // Module serves the knowledge base API.
 type Module struct {
-	store       *store
-	parser      *parser
-	importSlots chan struct{}
-	loc         *time.Location
-	log         *slog.Logger
-	models      EmbeddingSource
-	queue       *jobs.Queue
-	indexConfig IndexConfig
-	vector      atomic.Pointer[vectorSupport]
+	store        *store
+	parser       *parser
+	importSlots  chan struct{}
+	loc          *time.Location
+	log          *slog.Logger
+	models       EmbeddingSource
+	queue        *jobs.Queue
+	indexConfig  IndexConfig
+	vector       atomic.Pointer[vectorSupport]
 	searchStatus atomic.Pointer[cachedIndexStatus]
 	queryVectors queryVectorCache
-	now         func() time.Time
-	box         *secrets.Box
-	repoWake    chan struct{}
-	repoCancel  context.CancelFunc
-	repoDone    chan struct{}
+	now          func() time.Time
+	box          *secrets.Box
+	repoWake     chan struct{}
+	repoCancel   context.CancelFunc
+	repoDone     chan struct{}
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -187,13 +187,13 @@ type SearchHit struct {
 }
 
 type ChunkRef struct {
-	ID        int64  `json:"id"`
-	Ordinal   int    `json:"ordinal"`
-	Heading   string `json:"heading"`
+	ID          int64  `json:"id"`
+	Ordinal     int    `json:"ordinal"`
+	Heading     string `json:"heading"`
 	HeadingPath string `json:"heading_path"`
-	Section   int    `json:"section"`
-	StartLine *int   `json:"start_line"`
-	EndLine   *int   `json:"end_line"`
+	Section     int    `json:"section"`
+	StartLine   *int   `json:"start_line"`
+	EndLine     *int   `json:"end_line"`
 }
 
 type SearchResult struct {

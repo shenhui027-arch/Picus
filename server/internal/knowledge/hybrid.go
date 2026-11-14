@@ -320,9 +320,9 @@ func (m *Module) rerankOrder(ctx context.Context, cfg llm.RerankConfig, query st
 }
 
 type fusedHit struct {
-	documentID             int64
+	documentID              int64
 	keywordRank, vectorRank int
-	score                  float64
+	score                   float64
 }
 
 func fuse(keyword []docHit, vectors []vectorHit) []fusedHit {

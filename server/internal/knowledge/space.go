@@ -22,30 +22,30 @@ const (
 )
 
 type embeddingSpace struct {
-	ID                  int64           `json:"id"`
-	ModelID             *int64          `json:"-"`
-	Host                string          `json:"host"`
-	Model               string          `json:"model"`
-	Dimensions          int             `json:"dimensions"`
-	RequestDimensions   int             `json:"-"`
-	MaxInputTokens      int             `json:"-"`
-	QueryPrefix         string          `json:"-"`
-	DocumentPrefix      string          `json:"-"`
-	InputVersion        int             `json:"-"`
-	Fingerprint         []float32       `json:"-"`
-	State               string          `json:"state"`
-	CreatedAt           time.Time       `json:"created_at"`
-	IndexedAt           *time.Time      `json:"-"`
-	ActivatedAt         *time.Time      `json:"activated_at"`
-	RetiredAt           *time.Time      `json:"retired_at"`
-	CheckedAt           *time.Time      `json:"-"`
-	PausedUntil         *time.Time      `json:"paused_until"`
-	UnreachableSince    *time.Time      `json:"unreachable_since"`
-	Tokens              int64           `json:"tokens"`
-	Requests            int64           `json:"requests"`
-	LastError           string          `json:"last_error"`
-	LastErrorAt         *time.Time      `json:"last_error_at"`
-	LastCheck           json.RawMessage `json:"last_check"`
+	ID                int64           `json:"id"`
+	ModelID           *int64          `json:"-"`
+	Host              string          `json:"host"`
+	Model             string          `json:"model"`
+	Dimensions        int             `json:"dimensions"`
+	RequestDimensions int             `json:"-"`
+	MaxInputTokens    int             `json:"-"`
+	QueryPrefix       string          `json:"-"`
+	DocumentPrefix    string          `json:"-"`
+	InputVersion      int             `json:"-"`
+	Fingerprint       []float32       `json:"-"`
+	State             string          `json:"state"`
+	CreatedAt         time.Time       `json:"created_at"`
+	IndexedAt         *time.Time      `json:"-"`
+	ActivatedAt       *time.Time      `json:"activated_at"`
+	RetiredAt         *time.Time      `json:"retired_at"`
+	CheckedAt         *time.Time      `json:"-"`
+	PausedUntil       *time.Time      `json:"paused_until"`
+	UnreachableSince  *time.Time      `json:"unreachable_since"`
+	Tokens            int64           `json:"tokens"`
+	Requests          int64           `json:"requests"`
+	LastError         string          `json:"last_error"`
+	LastErrorAt       *time.Time      `json:"last_error_at"`
+	LastCheck         json.RawMessage `json:"last_check"`
 }
 
 const spaceColumns = `id, model_id, provider_host, model, dimensions, request_dimensions,

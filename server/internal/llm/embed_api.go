@@ -15,17 +15,17 @@ import (
 )
 
 type embeddingView struct {
-	ModelID        *int64 `json:"model_id"`
-	Model          string `json:"model"`
-	ModelName      string `json:"model_name"`
-	ProviderID     int64  `json:"provider_id"`
-	Provider       string `json:"provider"`
-	Host           string `json:"host"`
-	ConfirmedHost  string `json:"confirmed_host"`
-	NeedsConfirm   bool   `json:"needs_confirm"`
-	Enabled        bool   `json:"enabled"`
-	Dimensions     int    `json:"dimensions"`
-	MaxInputTokens int    `json:"max_input_tokens"`
+	ModelID            *int64 `json:"model_id"`
+	Model              string `json:"model"`
+	ModelName          string `json:"model_name"`
+	ProviderID         int64  `json:"provider_id"`
+	Provider           string `json:"provider"`
+	Host               string `json:"host"`
+	ConfirmedHost      string `json:"confirmed_host"`
+	NeedsConfirm       bool   `json:"needs_confirm"`
+	Enabled            bool   `json:"enabled"`
+	Dimensions         int    `json:"dimensions"`
+	MaxInputTokens     int    `json:"max_input_tokens"`
 	QueryPrefix        string `json:"query_prefix"`
 	DocumentPrefix     string `json:"document_prefix"`
 	BatchModelID       *int64 `json:"batch_model_id"`
@@ -71,14 +71,14 @@ func (s *Service) getEmbeddingHandler(w http.ResponseWriter, r *http.Request, us
 }
 
 type embeddingRequest struct {
-		ModelID        *int64 `json:"model_id"`
-		ConfirmHost    string `json:"confirm_host"`
-		Dimensions     int    `json:"dimensions"`
-		MaxInputTokens int    `json:"max_input_tokens"`
-		QueryPrefix    string `json:"query_prefix"`
-		DocumentPrefix string `json:"document_prefix"`
-		BatchModelID   *int64 `json:"batch_model_id"`
-		BatchConfirmHost string `json:"batch_confirm_host"`
+	ModelID          *int64 `json:"model_id"`
+	ConfirmHost      string `json:"confirm_host"`
+	Dimensions       int    `json:"dimensions"`
+	MaxInputTokens   int    `json:"max_input_tokens"`
+	QueryPrefix      string `json:"query_prefix"`
+	DocumentPrefix   string `json:"document_prefix"`
+	BatchModelID     *int64 `json:"batch_model_id"`
+	BatchConfirmHost string `json:"batch_confirm_host"`
 }
 
 func (s *Service) setEmbeddingHandler(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -245,7 +245,7 @@ func embeddingCosine(a, b []float32) float64 {
 	if normA == 0 || normB == 0 {
 		return 0
 	}
-	return dot / math.Sqrt(normA * normB)
+	return dot / math.Sqrt(normA*normB)
 }
 
 func embeddingProbeFailed(w http.ResponseWriter, err error) {

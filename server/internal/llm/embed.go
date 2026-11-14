@@ -28,7 +28,7 @@ const (
 
 	// PurposeEmbedding is the default model the knowledge base embeds with.
 	PurposeEmbedding = "embedding"
-	PurposeRerank = "rerank"
+	PurposeRerank    = "rerank"
 
 	// DefaultMaxInputTokens is assumed for an embedding model whose input limit is not known.
 	DefaultMaxInputTokens = 8192
@@ -109,7 +109,7 @@ type Embedder interface {
 // total_tokens) is the token count.
 type openAIEmbedder struct {
 	baseURL, model, key string
-	dimensions         int
+	dimensions          int
 }
 
 // NewOpenAIEmbedder also lets fixed fingerprint probes use the same transport as indexing.

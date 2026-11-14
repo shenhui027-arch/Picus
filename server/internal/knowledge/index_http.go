@@ -63,9 +63,9 @@ type indexStatus struct {
 	State     string        `json:"state"`
 	Reason    string        `json:"reason"`
 	Extension vectorSupport `json:"extension"`
-	Spaces    []indexSpace   `json:"spaces"`
-	Sources   []indexSource  `json:"sources"`
-	Errors    []indexError   `json:"errors"`
+	Spaces    []indexSpace  `json:"spaces"`
+	Sources   []indexSource `json:"sources"`
+	Errors    []indexError  `json:"errors"`
 }
 
 func (m *Module) spaceCounts(ctx context.Context, id int64) (indexCounts, error) {
