@@ -124,20 +124,22 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 	}
 	n := len(chunks)
 	ordinals, sections := make([]int32, n), make([]int32, n)
+	starts, ends := make([]int32, n), make([]int32, n)
 	headings, contents, vectors, paths := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	keys := make([][]byte, n)
 	for i, c := range chunks {
 		ordinals[i], sections[i] = int32(i), int32(c.section)
+		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
 		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
-		vectors[i] = chunkVector(title, c.heading, c.content, continuation(chunks, i))
+		vectors[i] = chunkVector(title, firstNonEmpty(c.headingPath, c.heading), c.content, continuation(chunks, i))
 		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `
-		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, heading_path, embed_key)
-		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key
-		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bytea[])
-		    AS u(ordinal, heading, section, content, tsv, heading_path, embed_key)`,
-		docID, ordinals, headings, sections, contents, vectors, paths, keys)
+		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, heading_path, embed_key, start_line, end_line)
+		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key, u.start_line, u.end_line
+		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bytea[], $9::int[], $10::int[])
+		    AS u(ordinal, heading, section, content, tsv, heading_path, embed_key, start_line, end_line)`,
+		docID, ordinals, headings, sections, contents, vectors, paths, keys, starts, ends)
 	if err != nil {
 		return fmt.Errorf("insert chunks: %w", err)
 	}

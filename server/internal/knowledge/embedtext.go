@@ -14,7 +14,7 @@ const (
 	inputVersion = 1
 	// chunkerVersion is the version of the chunking rules. Changing how files are cut into chunks
 	// (chunk.go) means raising it: documents cut by older rules are cut again in the background.
-	chunkerVersion = 1
+	chunkerVersion = 2
 
 	headingSeparator = " › "
 )
@@ -47,6 +47,21 @@ func headingPaths(title string, chunks []chunk) []string {
 		paths[i] = strings.Join(parts, headingSeparator)
 	}
 	return paths
+}
+
+func finishChunks(title string, chunks []chunk) []chunk {
+	for i, path := range headingPaths(title, chunks) {
+		chunks[i].headingPath = path
+	}
+	out := chunks[:0]
+	for i, c := range chunks {
+		// The empty parent is needed above to build paths, but contributes no searchable body.
+		if c.content == "" && c.section >= 0 && i+1 < len(chunks) && chunks[i+1].level > c.level {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
 }
 
 // embedInput is the text sent to the embedding model for a chunk: the document title and the

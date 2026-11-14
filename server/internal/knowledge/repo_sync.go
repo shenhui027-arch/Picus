@@ -112,7 +112,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 	if err != nil {
 		return "", stats, err
 	}
-	if tip == row.LastCommit && tip != "" && row.chunkerVersion == repoChunkerVersion {
+	if tip == row.LastCommit && tip != "" {
 		return tip, row.Stats, nil
 	}
 	dir, err := os.MkdirTemp("", "picus-repo-*")
@@ -142,9 +142,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 			stats.LimitsHit = append(stats.LimitsHit, "files")
 			return limitHit
 		}
-		// A file is kept only when its content and the way it was cut are both current, so a sync
-		// cut short after an upgrade keeps the files it already cut again.
-		if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
+		if old := existing[filePath]; old.blob == blob {
 			if stats.Chunks+old.chunks > repoChunksMax {
 				stats.LimitsHit = append(stats.LimitsHit, "chunks")
 				return limitHit
@@ -179,7 +177,9 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 		if len(split.chunks) == 0 {
 			return nil
 		}
-		if stats.Chunks+len(split.chunks) > repoChunksMax {
+		// Count the final pieces without consuming the empty parents needed by the save's paths.
+		chunkCount := len(finishChunks(truncateRunes(filePath, maxTitleRunes), append([]chunk(nil), split.chunks...)))
+		if stats.Chunks+chunkCount > repoChunksMax {
 			stats.LimitsHit = append(stats.LimitsHit, "chunks")
 			return limitHit
 		}
@@ -192,7 +192,7 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (commit string, stats
 		}
 		kept[filePath] = true
 		stats.Files++
-		stats.Chunks += len(split.chunks)
+		stats.Chunks += chunkCount
 		stats.countChunker(filePath, split.chunkedBy)
 		return nil
 	})

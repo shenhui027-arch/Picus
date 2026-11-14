@@ -246,15 +246,15 @@ func (v tsvector) String() string {
 }
 
 // chunkVector builds the tsvector literal of one chunk: the document title (weight A), the
-// section heading (weight B) and the body (weight D), with gaps so a phrase cannot span two parts.
+// full heading path (weight B) and the body (weight D), with gaps so a phrase cannot span two parts.
 // next is the start of the following chunk when the text runs on into it (see continuation). It is
 // indexed right after the body, so a word or phrase cut by the chunk boundary still matches, with
 // weight C, which the choice of a document's best chunk and its count of other hits leave out:
 // the words there are the next chunk's hits. A word across the cut counts here, by its start.
-func chunkVector(title, heading, content, next string) string {
+func chunkVector(title, headingPath, content, next string) string {
 	v := tsvector{}
 	last := v.add(title, 1, 'A')
-	last = v.add(heading, last+segmentGap, 'B')
+	last = v.add(headingPath, last+segmentGap, 'B')
 	bodyRunes := utf8.RuneCountInString(content)
 	v.addWeighted(content+next, last+segmentGap, func(offset int) byte {
 		if offset >= bodyRunes {

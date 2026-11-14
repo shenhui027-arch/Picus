@@ -47,16 +47,16 @@ func (w rechunkWorker) Work(ctx context.Context, _ *jobs.Job[rechunkArgs]) error
 	return nil
 }
 
-// Parsing runs outside the transaction; the locked row must still be the original we read.
+// File parsing runs outside the transaction; the locked row must still be the original we read.
 func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	var id int64
-	var filePath, format, sha string
+	var filePath, format, sha, repoPath, title string
 	var original []byte
 	var repoID *int64
 	err := m.store.pool.QueryRow(ctx, `
-		SELECT id, path, format, original, sha256, repo_id FROM knowledge_documents
+		SELECT id, path, format, original, sha256, repo_id, repo_path, title FROM knowledge_documents
 		WHERE chunker_version < $1 ORDER BY id LIMIT 1`, chunkerVersion).
-		Scan(&id, &filePath, &format, &original, &sha, &repoID)
+		Scan(&id, &filePath, &format, &original, &sha, &repoID, &repoPath, &title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -64,6 +64,8 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("load document for rechunk: %w", err)
 	}
 	var file parsedFile
+	var split repoSplit
+	var chunks []chunk
 	var parseErr error
 	if repoID == nil {
 		file, parseErr = m.parser.parse(ctx, filePath, format, original)
@@ -72,6 +74,20 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		}
 		if parseErr != nil {
 			m.log.Warn("parse knowledge document for rechunk", "id", id, "error", parseErr)
+		} else {
+			chunks = make([]chunk, len(file.Chunks))
+			for i, c := range file.Chunks {
+				chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine}
+			}
+			if format == "markdown" || format == "docx" {
+				chunks, _ = markdownChunks(file.Body, title)
+			}
+			chunks = finishChunks(title, chunks)
+		}
+	} else {
+		split = splitText(repoPath, string(original))
+		if ctx.Err() != nil {
+			return true, ctx.Err()
 		}
 	}
 	tx, err := m.store.pool.Begin(ctx)
@@ -79,9 +95,8 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("begin rechunk: %w", err)
 	}
 	defer tx.Rollback(ctx)
-	var title string
 	err = tx.QueryRow(ctx, `SELECT title FROM knowledge_documents
-		WHERE id = $1 AND sha256 = $2 AND chunker_version < $3 FOR UPDATE`, id, sha, chunkerVersion).Scan(&title)
+		WHERE id = $1 AND sha256 = $2 AND chunker_version < $3 AND title = $4 FOR UPDATE`, id, sha, chunkerVersion, title).Scan(&title)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return true, nil
 	}
@@ -90,17 +105,13 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case repoID != nil:
-		if err := m.store.rekeyRepoChunks(ctx, tx, id, title); err != nil {
+		if err := m.store.replaceRepoChunks(ctx, tx, id, title, split); err != nil {
 			return true, err
 		}
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_chunker = $2 WHERE id = $1`, id, split.chunkedBy); err != nil {
+			return true, fmt.Errorf("mark repository chunker: %w", err)
+		}
 	case parseErr == nil:
-		chunks := make([]chunk, len(file.Chunks))
-		for i, c := range file.Chunks {
-			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
-		}
-		for i, headingPath := range headingPaths(title, chunks) {
-			chunks[i].headingPath = headingPath
-		}
 		if err := m.store.replaceChunks(ctx, tx, id, title, chunks); err != nil {
 			return true, err
 		}
@@ -113,39 +124,4 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		return true, fmt.Errorf("commit rechunk: %w", err)
 	}
 	return true, nil
-}
-
-// Code chunk boundaries belong to repository syncing; backfill only adds their embedding input.
-// A code chunk's heading is its symbol path (or empty when cut by lines), which is its heading path.
-func (s *store) rekeyRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, title string) error {
-	rows, err := tx.Query(ctx, `SELECT id, heading, content, start_line, end_line
-		FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, docID)
-	if err != nil {
-		return fmt.Errorf("load repository chunks for rechunk: %w", err)
-	}
-	var ids []int64
-	var paths []string
-	var keys [][]byte
-	for rows.Next() {
-		var id int64
-		var c chunk
-		if err := rows.Scan(&id, &c.heading, &c.content, &c.startLine, &c.endLine); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan repository chunk for rechunk: %w", err)
-		}
-		headingPath := c.heading
-		ids = append(ids, id)
-		paths = append(paths, headingPath)
-		keys = append(keys, embedKey(title, headingPath, c.content))
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read repository chunks for rechunk: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_chunks c SET heading_path = u.heading_path, embed_key = u.embed_key
-		FROM unnest($2::bigint[], $3::text[], $4::bytea[]) AS u(id, heading_path, embed_key)
-		WHERE c.document_id = $1 AND c.id = u.id`, docID, ids, paths, keys); err != nil {
-		return fmt.Errorf("rekey repository chunks: %w", err)
-	}
-	return nil
 }

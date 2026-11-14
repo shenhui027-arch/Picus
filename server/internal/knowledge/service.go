@@ -118,11 +118,9 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	}
 	doc.chunks = make([]chunk, len(file.Chunks))
 	for i, c := range file.Chunks {
-		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine}
 	}
-	for i, headingPath := range headingPaths(doc.title, doc.chunks) {
-		doc.chunks[i].headingPath = headingPath
-	}
+	doc.chunks = finishChunks(doc.title, doc.chunks)
 	return doc, nil
 }
 
