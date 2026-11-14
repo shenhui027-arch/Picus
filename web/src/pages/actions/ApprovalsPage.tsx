@@ -8,7 +8,7 @@ import { pageSize, useApproval, useApprovals, type ActionRequest, type Scope } f
 import { ApprovalDrawer } from './ApprovalDrawer';
 import { ProposeDialog } from './ProposeDialog';
 import { TerminalSummary } from '../terminal/parts';
-import { isTerminal, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
+import { isMcp, isTerminal, riskOf, RiskBadge, SourceTag, StatusBadge, useActionName, useCanOperate, useParamSummary, useRequester } from './parts';
 
 const scopes: Scope[] = ['todo', 'mine', 'all'];
 
@@ -28,9 +28,10 @@ function Row({ request, selected, onOpen }: { request: ActionRequest; selected: 
         <span className="block truncate font-medium text-fg">{name(request.action)}</span>
         {isTerminal(request)
           ? <span className="block truncate text-xs text-dim"><TerminalSummary params={request.params} /></span>
+          : isMcp(request) ? request.mcp && <span className="block truncate font-mono text-xs text-dim">{request.mcp.tool}</span>
           : summary && <span className="block truncate text-xs text-dim">{summary}</span>}
       </Td>
-      <Td className="w-[18%] max-w-0 truncate text-muted">{request.device_name}</Td>
+      <Td className="w-[18%] max-w-0 truncate text-muted">{isMcp(request) ? request.mcp?.server : request.device_name}</Td>
       <Td className="w-[20%] whitespace-nowrap">
         <span className="block text-fg">{requester(request)}</span>
         <SourceTag request={request} />

@@ -868,3 +868,79 @@ func TestApproverLimitsTransfers(t *testing.T) {
 		t.Fatalf("decided from IM: %+v", e.request(4))
 	}
 }
+
+// fakeMCPExecutor records the calls it is asked to make and answers each with outcome.
+type fakeMCPExecutor struct {
+	calls   []string // the raw arguments of each call
+	outcome MCPOutcome
+}
+
+func (f *fakeMCPExecutor) ExecuteApproved(_ context.Context, _ MCPCall, raw json.RawMessage) MCPOutcome {
+	f.calls = append(f.calls, string(raw))
+	return f.outcome
+}
+
+func TestExternalWriteCallRunsOnceAfterSomeoneElseApproves(t *testing.T) {
+	e := newEnv(t)
+	alice := e.login("alice", "operator")
+	carol := e.login("carol", "operator")
+	viewer := e.login("vic", "viewer")
+	exec := &fakeMCPExecutor{outcome: MCPOutcome{Status: StatusSucceeded, Output: "已创建工单 TKT-1"}}
+	e.module.UseMCP(exec)
+	var told []Request
+	e.module.OnMCPResult(func(_ context.Context, r Request) { told = append(told, r) })
+
+	p := MCPProposal{
+		Call: MCPCall{ServerID: 4, Server: "工单系统", Tool: "create_ticket", Description: "建工单",
+			Arguments: json.RawMessage(`{"api_token":"tok-shown","title":"磁盘告警"}`), DefinitionHash: "h"},
+		RawArguments: json.RawMessage(`{"api_token":"tok-real","title":"磁盘告警"}`), Context: "帮我建个工单",
+	}
+	origin := Origin{Kind: OriginConversation, ID: 12, OnBehalfOf: "alice", OnBehalfOfID: e.userID("alice")}
+	req, existing, err := e.module.ProposeMCPCall(context.Background(), p, origin)
+	if err != nil || existing || req.Status != StatusPending || req.Action != ActionMCPCall || req.RequestedBy != "alice" || !ConsoleOnly(req) {
+		t.Fatalf("proposed %+v existing=%v err=%v", req, existing, err)
+	}
+	if again, existing, err := e.module.ProposeMCPCall(context.Background(), p, origin); err != nil || !existing || again.ID != req.ID {
+		t.Fatalf("the same call was filed twice: %+v existing=%v err=%v", again, existing, err)
+	}
+	if len(exec.calls) != 0 {
+		t.Fatal("proposing made the call")
+	}
+
+	// The approver sees the arguments filed for display; the stored ones never leave through the API.
+	shown := e.do("GET", "/api/v1/approvals/1", "", carol).Body.String()
+	if !strings.Contains(shown, `"server":"工单系统"`) || !strings.Contains(shown, `"api_token":"tok-shown"`) || strings.Contains(shown, "tok-real") {
+		t.Fatalf("approver's view %s", shown)
+	}
+	if hidden := e.do("GET", "/api/v1/approvals/1", "", viewer).Body.String(); strings.Contains(hidden, "磁盘告警") || strings.Contains(hidden, "帮我建个工单") {
+		t.Fatalf("viewer sees the arguments: %s", hidden)
+	}
+	if got := e.expect(http.StatusForbidden, "POST", "/api/v1/approvals/1/approve", `{}`, alice); got["code"] != "actions.self_approval" {
+		t.Fatalf("self approval: %v", got)
+	}
+	if _, err := e.module.Decide(context.Background(), 1, auth.User{ID: e.userID("carol"), Username: "carol", Role: "operator"}, true, ""); err == nil {
+		t.Fatal("an external call was decided outside the console")
+	}
+	e.expect(http.StatusOK, "POST", "/api/v1/approvals/1/approve", `{}`, carol)
+
+	// The job runs twice, as a repeated job would: one call, with the arguments stored at proposal.
+	for range 2 {
+		if err := e.module.execute(context.Background(), 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(exec.calls) != 1 || exec.calls[0] != `{"title": "磁盘告警", "api_token": "tok-real"}` && exec.calls[0] != `{"api_token": "tok-real", "title": "磁盘告警"}` {
+		t.Fatalf("calls %q", exec.calls)
+	}
+	done := e.request(1)
+	if done.Status != StatusSucceeded || done.Output != "已创建工单 TKT-1" {
+		t.Fatalf("after run %+v", done)
+	}
+	if len(told) != 1 || told[0].Status != StatusSucceeded || told[0].OriginID == nil || *told[0].OriginID != 12 {
+		t.Fatalf("the conversation was told %+v", told)
+	}
+	if got := e.auditDetailOf("action.result"); got["server"] != "工单系统" || got["tool"] != "create_ticket" ||
+		got["approved_by"] != "carol" || strings.Contains(fmt.Sprint(got), "tok-") {
+		t.Fatalf("result detail %v", got)
+	}
+}

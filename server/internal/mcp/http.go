@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -51,6 +53,7 @@ type Tool struct {
 	Kind         string     `json:"kind"`
 	KindSource   string     `json:"kind_source"`
 	Enabled      bool       `json:"enabled"`
+	Reconfirm    string     `json:"reconfirm"`
 	LastCalledAt *time.Time `json:"last_called_at"`
 	// Schema is the JSON Schema of the tool's arguments, as the server declared it.
 	Schema json.RawMessage `json:"schema"`
@@ -134,7 +137,7 @@ func (m *Module) listServers(w http.ResponseWriter, r *http.Request, _ auth.User
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	_, omitted, err := m.external(r.Context())
+	_, _, omitted, err := m.external(r.Context())
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -278,7 +281,10 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 	}
 	defer tx.Rollback(r.Context())
 	var sealed []byte
-	err = tx.QueryRow(r.Context(), `SELECT credentials FROM mcp_servers WHERE id = $1 FOR UPDATE`, id).Scan(&sealed)
+	var oldTransport, oldURL, oldCommand string
+	var oldArgs []string
+	err = tx.QueryRow(r.Context(), `SELECT credentials, transport, url, command, args FROM mcp_servers WHERE id = $1 FOR UPDATE`, id).
+		Scan(&sealed, &oldTransport, &oldURL, &oldCommand, &oldArgs)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
 		return
@@ -288,15 +294,21 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 		return
 	}
 	var creds credentials
-	if sealed != nil && !b.ClearCredentials {
-		plain, openErr := m.box.Open(secretPurpose, sealed)
+	var openErr error
+	if sealed != nil {
+		var plain []byte
+		plain, openErr = m.box.Open(secretPurpose, sealed)
 		if openErr == nil {
 			openErr = json.Unmarshal(plain, &creds)
 		}
-		if openErr != nil && (b.Headers == nil && b.Env == nil) {
+		if openErr != nil && !b.ClearCredentials && b.Headers == nil && b.Env == nil {
 			httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.credentials_lost", "保存的凭据用当前主密钥解不开，请重新填写")
 			return
 		}
+	}
+	oldEnv := maps.Clone(creds.Env)
+	if b.ClearCredentials {
+		creds = credentials{}
 	}
 	// Omitted means keep; the credentials of the other transport do not apply any more.
 	if b.Transport == "http" {
@@ -318,8 +330,16 @@ func (m *Module) updateServer(w http.ResponseWriter, r *http.Request, user auth.
 			  WHERE id = $1`, id, b.Name, b.Transport, b.URL, b.Command, b.Args, sealed, has, b.Enabled)
 		err = nameTaken(err)
 	}
+	var toolsDisabled int64
+	if err == nil && (oldTransport != b.Transport || oldURL != b.URL || oldCommand != b.Command || !slices.Equal(oldArgs, b.Args) ||
+		openErr != nil || !maps.Equal(oldEnv, creds.Env)) {
+		var tag pgconn.CommandTag
+		tag, err = tx.Exec(r.Context(), `UPDATE mcp_tools SET enabled = FALSE, reconfirm = 'server' WHERE server_id = $1 AND enabled`, id)
+		toolsDisabled = tag.RowsAffected()
+	}
 	if err == nil {
-		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.server.update", fmt.Sprintf("mcp_server:%d transport:%s command:%q", id, b.Transport, b.Command))
+		err = auth.AuditDetailIn(r.Context(), tx, user.Username, "mcp.server.update", fmt.Sprintf("mcp_server:%d transport:%s command:%q", id, b.Transport, b.Command),
+			map[string]any{"tools_disabled": toolsDisabled})
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -430,7 +450,7 @@ func (m *Module) listTools(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	rows, err := m.pool.Query(r.Context(),
-		`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at, input_schema
+		`SELECT id, server_id, name, description, kind, kind_source, enabled, reconfirm, last_called_at, input_schema
 		   FROM mcp_tools WHERE server_id = $1 ORDER BY id`, id)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
@@ -454,10 +474,16 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	var b struct {
-		Enabled *bool  `json:"enabled"`
-		Kind    string `json:"kind"`
+		Enabled       *bool   `json:"enabled"`
+		Kind          string  `json:"kind"`
+		SeenKind      string  `json:"seen_kind"`
+		SeenReconfirm *string `json:"seen_reconfirm"`
 	}
 	if !httpapi.ReadJSON(w, r, &b) {
+		return
+	}
+	if b.Enabled != nil && *b.Enabled && (b.SeenKind == "" || b.SeenReconfirm == nil) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "mcp.seen_state_required", "启用工具时要带上页面看到的分类和状态")
 		return
 	}
 	if b.Kind != "" && b.Kind != "read" && b.Kind != "write" {
@@ -470,10 +496,15 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		return
 	}
 	defer tx.Rollback(r.Context())
-	var oldKind string
-	err = tx.QueryRow(r.Context(), `SELECT kind FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind)
+	var oldKind, oldReconfirm string
+	err = tx.QueryRow(r.Context(), `SELECT kind, reconfirm FROM mcp_tools WHERE id = $1 AND server_id = $2 FOR UPDATE`, toolID, serverID).Scan(&oldKind, &oldReconfirm)
 	if errors.Is(err, pgx.ErrNoRows) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "mcp.not_found", "记录不存在")
+		return
+	}
+	if err == nil && (b.SeenKind != "" && b.SeenKind != oldKind ||
+		b.SeenReconfirm != nil && *b.SeenReconfirm != oldReconfirm) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.tool_kind_stale", "这个工具的状态刚刚变了，请刷新后再操作")
 		return
 	}
 	newKind := oldKind
@@ -481,17 +512,19 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 		newKind = b.Kind
 	}
 	if err == nil {
-		if b.Enabled != nil && *b.Enabled && newKind == "write" {
-			httpapi.WriteErrorCode(w, http.StatusConflict, "mcp.write_not_callable", "标为写的工具要等审批功能上线后才能启用")
-			return
+		if oldKind == "read" && newKind == "write" && b.Enabled == nil {
+			disabled := false
+			b.Enabled = &disabled
 		}
 		// A changed kind is the administrator's decision and survives every refresh.
-		_, err = tx.Exec(r.Context(),
-			`UPDATE mcp_tools SET enabled = COALESCE($2::boolean, enabled), kind = $3,
-			        kind_source = CASE WHEN $3 <> $4 THEN 'manual' ELSE kind_source END WHERE id = $1`, toolID, b.Enabled, newKind, oldKind)
-	}
-	if err == nil {
-		err = auth.AuditIn(r.Context(), tx, user.Username, "mcp.tool.update", fmt.Sprintf("mcp_tool:%d kind:%s->%s", toolID, oldKind, newKind))
+		var enabled bool
+		err = tx.QueryRow(r.Context(),
+			`UPDATE mcp_tools SET enabled = COALESCE($2::boolean, enabled), kind = $3, reconfirm = '',
+			        kind_source = CASE WHEN $3 <> $4 THEN 'manual' ELSE kind_source END WHERE id = $1 RETURNING enabled`, toolID, b.Enabled, newKind, oldKind).Scan(&enabled)
+		if err == nil {
+			err = auth.AuditDetailIn(r.Context(), tx, user.Username, "mcp.tool.update", fmt.Sprintf("mcp_tool:%d kind:%s->%s", toolID, oldKind, newKind),
+				map[string]any{"tool_id": toolID, "kind_from": oldKind, "kind_to": newKind, "enabled": enabled})
+		}
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
@@ -500,7 +533,7 @@ func (m *Module) updateTool(w http.ResponseWriter, r *http.Request, user auth.Us
 	if err == nil {
 		var rows pgx.Rows
 		if rows, err = m.pool.Query(r.Context(),
-			`SELECT id, server_id, name, description, kind, kind_source, enabled, last_called_at, input_schema FROM mcp_tools WHERE id = $1`, toolID); err == nil {
+			`SELECT id, server_id, name, description, kind, kind_source, enabled, reconfirm, last_called_at, input_schema FROM mcp_tools WHERE id = $1`, toolID); err == nil {
 			t, err = pgx.CollectOneRow(rows, pgx.RowToStructByPos[Tool])
 		}
 	}

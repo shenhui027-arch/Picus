@@ -18,7 +18,7 @@
     "failed": "審批列表沒有加載出來",
     "status": "狀態",
     "action": "動作",
-    "device": "裝置",
+    "device": "目標",
     "requester": "發起人",
     "risk": "風險",
     "time": "時間"
@@ -74,6 +74,13 @@
         "name": "遠端終端",
         "impact": "登入後可執行任意命令",
         "undo": "已執行的命令無法撤銷；會話與錄製可在「遠端終端」頁檢視"
+      }
+    },
+    "mcp": {
+      "call": {
+        "name": "外部工具",
+        "impact": "平台會用上面的引數呼叫一次外部服務，它可能因此改動自己的資料",
+        "undo": "無法撤銷；是否可恢復取決於外部服務"
       }
     }
   },
@@ -142,7 +149,8 @@
     },
     "run": {
       "title": "執行",
-      "terminalTitle": "會話"
+      "terminalTitle": "會話",
+      "mcpTitle": "呼叫"
     },
     "result": {
       "title": "結果"
@@ -187,6 +195,13 @@
         "device_removed": "裝置已移除",
         "scope_changed": "裝置設定已變"
       }
+    },
+    "mcp": {
+      "afterApproval": "批准後呼叫外部服務",
+      "queued": "排隊等待呼叫",
+      "sent": "已發給外部服務",
+      "ran": "已呼叫",
+      "notSent": "沒有發出"
     }
   },
   "failure": {
@@ -198,14 +213,29 @@
     "unknown": "執行失敗。",
     "unknownTitle": "請求已發給裝置但沒有收到結果，可能已執行，請到機器上確認。",
     "no_answer": "裝置在回答之前斷開或超時，平台沒有收到執行結果。",
-    "execute_deadline": "批准後超過執行截止時間仍未能開始，已作廢，沒有執行。"
+    "execute_deadline": "批准後超過執行截止時間仍未能開始，已作廢，沒有執行。",
+    "mcp": {
+      "unknownTitle": "已向外部服務發出呼叫但沒有收到應答，可能已執行，請到外部服務確認。",
+      "no_answer": "外部服務在回答之前斷開或超時，平台沒有收到結果。",
+      "interrupted": "呼叫過程中平台中斷，結果未知；為避免重複執行，沒有重試。",
+      "server_disabled": "這個外部服務已停用，沒有呼叫。",
+      "tool_disabled": "這個工具已被停用，沒有呼叫。",
+      "tool_gone": "外部服務不再提供這個工具，沒有呼叫。",
+      "tool_changed": "提出時的工具定義（名稱、描述、引數結構）與外部服務現在提供的不同，沒有呼叫；請重新發起。平台只比較這三項，不保證外部服務的行為不變。",
+      "unreachable": "連不上外部服務，沒有呼叫。",
+      "refused": "外部服務拒絕了這次呼叫。",
+      "tool_error": "工具返回了錯誤。",
+      "no_executor": "平台當前沒有可用的執行器，沒有呼叫。",
+      "server_changed": "提出後這個外部服務的地址、命令或連線方式改了，沒有呼叫；請重新發起。"
+    }
   },
   "output": {
     "title": "執行輸出",
     "truncated": "已截斷",
     "truncatedMark": "… 輸出過長，後面的部分沒有保留",
     "hidden": "只讀帳號不能檢視執行輸出",
-    "terminalTitle": "會話"
+    "terminalTitle": "會話",
+    "mcpTitle": "返回內容"
   },
   "approve": {
     "title": "批准並執行「{{name}}」？",
@@ -222,7 +252,9 @@
     "limited": "限制",
     "limitInvalid": "填 1 到 10000 的整數",
     "terminalConfirm": "批准",
-    "terminalDone": "已批准，時間窗已開始"
+    "terminalDone": "已批准，時間窗已開始",
+    "mcpTitle": "批准呼叫 {{tool}}？",
+    "mcpConsequence": "批准後平台會按下面的引數呼叫一次 {{server}} 的 {{tool}}，無法撤銷。"
   },
   "reject": {
     "title": "拒絕「{{name}}」",
@@ -311,7 +343,8 @@
     "self_approval": "不能批准自己發起的申請",
     "note_required": "請寫明拒絕原因",
     "cannot_cancel": "只有發起人或管理員可以撤回",
-    "not_allowed_on_device": "這台機器的開放範圍不允許這個動作"
+    "not_allowed_on_device": "這台機器的開放範圍不允許這個動作",
+    "console_only": "這類請求只能在控制台審批"
   },
   "builtin": {
     "cleanup": {
@@ -349,5 +382,14 @@
     "succeeded": "已到期",
     "failed": "沒能開啟",
     "endedEarly": "提前結束"
+  },
+  "mcp": {
+    "call": "將要呼叫",
+    "arguments": "引數",
+    "argsHidden": "只讀帳號不能檢視引數",
+    "contextHidden": "只讀帳號不能檢視提出時的上下文",
+    "credentialHidden": "[service credential] 處是該服務自己的憑據，已隱藏；執行時用真實值。",
+    "consequence": "批准後平台會按上面的引數呼叫一次外部服務，無法撤銷。",
+    "context": "提出時的上下文"
   }
 }

@@ -345,7 +345,7 @@ func (m *Module) pushApprovals(ctx context.Context) error {
 	}
 	var lastErr error
 	for _, req := range requests {
-		if req.Action == actions.ActionTerminal {
+		if actions.ConsoleOnly(req) {
 			continue
 		}
 		for _, b := range bindings {
@@ -499,7 +499,7 @@ func (m *Module) syncCard(ctx context.Context, id int64) error {
 		if err != nil {
 			return m.cardAttemptFailed(ctx, item.ID, err)
 		}
-		if req.Action == actions.ActionTerminal {
+		if actions.ConsoleOnly(req) {
 			return m.recordCardState(ctx, item.ID, item.State, true)
 		}
 		c, state, final = m.approvalCard(req, cfg.Language)

@@ -10,7 +10,8 @@ import { clockText, useNow } from '../terminal/clock';
 import { TerminalAsk, TerminalWho } from '../terminal/parts';
 import { useWorkflowRun } from '../workflows/api';
 import { inFlight, useApprove, useCancel, useReject, type ActionRequest } from './api';
-import { endedEarly, isTerminal,onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
+import { McpArguments, McpCallBlock } from './McpCall';
+import { endedEarly, isMcp, isTerminal, onBehalfOf, riskOf, RiskBadge, SectionTitle, SourceTag, StatusBadge, StepsBlock, useActionName, useCanOperate, useRequester } from './parts';
 
 type StepState = 'done' | 'now' | 'bad' | 'warn' | 'stop' | 'todo';
 /** A step says what happened on one line and when (or how long) on the next. */
@@ -32,9 +33,13 @@ function useSteps(request: ActionRequest): Step[] {
   const missedDeadline = status === 'expired' && request.error_code === 'execute_deadline';
   const requester = useRequester();
   const span = request.started_at && request.finished_at ? t('took', { span: formatSpan(Date.parse(request.finished_at) - Date.parse(request.started_at)) }) : '';
-  const neverStarted = status === 'failed' && !request.started_at;
   const decider = request.decided_by_name || request.decided_by;
   const terminal = isTerminal(request);
+  // A call to an external service words the run steps for it; the rest is shared.
+  const mcp = isMcp(request);
+  // An external call stopped by the checks made just before it (tool gone or changed, service off or unreachable) was never sent.
+  const neverStarted = status === 'failed' && (!request.started_at || (mcp && notCalled.has(request.error_code)));
+  const tm = (key: string) => (mcp ? t(`mcp.${key}`, { defaultValue: t(key) }) : t(key));
   // A window cut short keeps its approval; it is cancelled only to close the request, and says why.
   const early = endedEarly(request);
 
@@ -54,8 +59,8 @@ function useSteps(request: ActionRequest): Step[] {
       key: 'run',
       state: missedDeadline ? 'bad' : early ? 'done' : stopped(status) ? 'stop' : inFlight(status) ? 'now' : status === 'unknown' ? 'warn' : ran ? (neverStarted ? 'bad' : 'done') : 'todo',
       what: terminal ? (missedDeadline ? t('deadlinePassed') : inFlight(status) ? t('terminal.active') : early ? t('terminal.endedEarly') : ran ? (neverStarted ? t('terminal.notOpened') : t('terminal.ran')) : stopped(status) ? t('terminal.skipped') : t('terminal.afterApproval'))
-        : missedDeadline ? t('deadlinePassed') : status === 'approved' ? t('queued') : status === 'running' ? t('running') : status === 'unknown' ? t('sent')
-        : ran ? (neverStarted ? t('notSent') : t('ran')) : stopped(status) ? t('skipped') : t('afterApproval'),
+        : missedDeadline ? t('deadlinePassed') : status === 'approved' ? tm('queued') : status === 'running' ? t('running') : status === 'unknown' ? tm('sent')
+        : ran ? (neverStarted ? tm('notSent') : tm('ran')) : stopped(status) ? t('skipped') : tm('afterApproval'),
       when: missedDeadline ? at(request.execute_by) : terminal && !early && status === 'approved' ? '' : at(request.started_at),
     },
     {
@@ -70,6 +75,8 @@ function useSteps(request: ActionRequest): Step[] {
     },
   ];
 }
+
+const notCalled = new Set(['server_disabled', 'server_changed', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
 
 const stepStyles: Record<StepState, string> = {
   done: 'border-ok-line',
@@ -101,7 +108,7 @@ function Steps({ request }: { request: ActionRequest }) {
           <span className="flex items-center gap-1.5 text-[13px] font-medium">
             <span className="grid size-4 place-items-center"><StepIcon state={step.state} spinning={step.key === 'run' && request.status === 'running'} /></span>
             <span className="tabular-nums text-dim">{index + 1}</span>
-            {t(step.key === 'run' && isTerminal(request) ? 'run.terminalTitle' : `${step.key}.title`)}
+            {t(step.key === 'run' && isTerminal(request) ? 'run.terminalTitle' : step.key === 'run' && isMcp(request) ? 'run.mcpTitle' : `${step.key}.title`)}
           </span>
           <Swap token={`${step.what}|${step.when}`} className="flex min-h-8 flex-col pl-[22px] text-xs leading-4">
             <span className="break-words text-muted">{step.what}</span>
@@ -133,12 +140,20 @@ function useRefusal(): (code: string) => string {
   };
 }
 
-interface Outcome { tone: 'bad' | 'warn' | 'neutral'; title?: string; text: string }
+interface Outcome { tone: 'bad' | 'warn' | 'neutral'; title?: string; text: string; detail?: string }
 
 /** How a run ended when it did not simply succeed: failed (and why), result unknown, or never started in time. */
 function useOutcome(request: ActionRequest): Outcome | null {
   const { t } = useTranslation('actions', { keyPrefix: 'failure' });
   const refusal = useRefusal();
+  if (isMcp(request)) {
+    const code = request.error_code;
+    const text = (key: string, fallback: string) => t(`mcp.${key}`, { defaultValue: fallback });
+    if (request.status === 'unknown') return { tone: 'warn', title: t('mcp.unknownTitle'), text: text(code === 'interrupted' ? 'interrupted' : 'no_answer', t('interrupted')) };
+    if (request.status === 'expired' && code === 'execute_deadline') return { tone: 'neutral', text: t('execute_deadline') };
+    if (request.status !== 'failed') return null;
+    return { tone: 'bad', text: text(code, t('unknown')), detail: request.error_text || undefined };
+  }
   if (request.status === 'unknown') {
     return { tone: 'warn', title: t('unknownTitle'), text: t(request.error_code === 'interrupted' ? 'interrupted' : 'no_answer') };
   }
@@ -165,6 +180,7 @@ function Output({ request }: { request: ActionRequest }) {
   const box = useRef<HTMLPreElement>(null);
   const outcome = useOutcome(request);
   const terminal = isTerminal(request);
+  const mcp = isMcp(request);
   useEffect(() => {
     const element = box.current;
     if (element && inFlight(request.status)) element.scrollTop = element.scrollHeight;
@@ -174,13 +190,14 @@ function Output({ request }: { request: ActionRequest }) {
   if ((!request.started_at && !outcome) || (terminal && !outcome)) return null;
   return (
     <section className="ui-reveal">
-      <SectionTitle aside={request.output_truncated && <span className="text-xs text-warn">{t('truncated')}</span>}>{t(terminal ? 'terminalTitle' : 'title')}</SectionTitle>
+      <SectionTitle aside={request.output_truncated && <span className="text-xs text-warn">{t('truncated')}</span>}>{t(terminal ? 'terminalTitle' : mcp ? 'mcpTitle' : 'title')}</SectionTitle>
       {outcome && (
         <div role="alert" className={`mb-2 flex gap-2 rounded-lg border px-3 py-2 text-[13px] leading-5 ${outcomeStyles[outcome.tone]}`}>
           {outcome.tone === 'warn' && <TriangleAlert size={15} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
           <div className="min-w-0">
             {outcome.title && <p className="m-0 font-semibold">{outcome.title}</p>}
             <p className={`m-0 ${outcome.title ? 'text-muted' : ''}`}>{outcome.text}</p>
+            {outcome.detail && <p className="m-0 mt-1 whitespace-pre-wrap break-words font-mono text-xs text-muted">{outcome.detail}</p>}
           </div>
         </div>
       )}
@@ -188,11 +205,11 @@ function Output({ request }: { request: ActionRequest }) {
       {!terminal && !request.output_hidden && (request.output || request.status === 'running') && (
         <pre
           ref={box} tabIndex={0} aria-label={t('title')}
-          className="m-0 max-h-[360px] overflow-auto rounded-lg border border-line bg-code-bg px-3.5 py-3 font-mono text-xs leading-5 whitespace-pre text-code-fg"
+          className={`m-0 max-h-[360px] overflow-auto rounded-lg border border-line bg-code-bg px-3.5 py-3 font-mono text-xs leading-5 text-code-fg ${mcp ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'}`}
         >
           {/* The Edge starts each command's output with a "$ argv" line; those read as headings. */}
           {request.output.replace(/\n$/, '').split('\n').map((line, index) => (
-            <span key={index} className={line.startsWith('$ ') ? 'text-accent-text' : undefined}>{line}{'\n'}</span>
+            <span key={index} className={!mcp && line.startsWith('$ ') ? 'text-accent-text' : undefined}>{line}{'\n'}</span>
           ))}
           {request.status === 'running' && <span aria-hidden className="inline-flex gap-1 align-middle text-dim"><span className="chat-dot" /><span className="chat-dot" /><span className="chat-dot" /></span>}
           {request.output_truncated && <span className="mt-1 block text-warn">{t('truncatedMark')}</span>}
@@ -207,6 +224,7 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const name = useActionName()(request.action);
   const approve = useApprove(request.id);
   const terminal = isTerminal(request);
+  const call = request.mcp;
   const [note, setNote] = useState('');
   // Recording is the approver's call, on by default; the requester never sees a choice.
   const [record, setRecord] = useState(true);
@@ -218,8 +236,9 @@ function ApproveDialog({ request, open, onClose }: { request: ActionRequest; ope
   const limitBad = limited && !(Number.isInteger(limitValue) && limitValue >= 1 && limitValue <= 10000);
   return (
     <Dialog open={open} onOpenChange={next => { if (!next) onClose(); }}>
-      <DialogContent size="lg" title={terminal ? t('terminalTitle') : t('title', { name })} description={terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, duration: formatDuration((Number(request.params.minutes) || 60) * 60_000) }) : t('consequence', { device: request.device_name })}>
-        {!terminal && <StepsBlock steps={request.steps} />}
+      <DialogContent size="lg" title={terminal ? t('terminalTitle') : call ? t('mcpTitle', { tool: call.tool }) : t('title', { name })} description={call ? t('mcpConsequence', { server: call.server, tool: call.tool }) : terminal ? t('terminalConsequence', { device: request.device_name, requester: request.requested_by_name || request.requested_by, duration: formatDuration((Number(request.params.minutes) || 60) * 60_000) }) : t('consequence', { device: request.device_name })}>
+        {!terminal && !call && <StepsBlock steps={request.steps} />}
+        {call && <McpArguments call={call} className="max-h-[240px]" />}
         {terminal && <TerminalWho user={request.params.user} shell={request.params.shell} privileged={request.params.privileged === 'true'} />}
         {terminal && <TerminalAsk params={request.params} />}
         {terminal && <label className="flex items-center gap-2.5 text-[13px]"><Switch checked={record} onCheckedChange={setRecord} />{t('record')}</label>}
@@ -317,6 +336,7 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   const open = onOpen;
   const navigate = useNavigate();
   const terminal = isTerminal(request);
+  const { t: tm } = useTranslation('actions', { keyPrefix: 'mcp' });
   // The requester cannot approve their own request; viewers cannot decide at all.
   const blocked = !request.can_decide && (canOperate ? t('needsOther') : t('readOnly'));
 
@@ -331,7 +351,7 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
               : request.status === 'unknown' ? <CircleHelp size={14} aria-hidden className="text-warn" />
                 : <X size={14} aria-hidden className={request.status === 'failed' ? 'text-bad' : 'text-dim'} />}
           <span className="text-muted">{terminal ? t(endedEarly(request) ? 'afterTerminal.endedEarly' : `afterTerminal.${request.status}`, { defaultValue: t(`after.${request.status}`) }) : t(`after.${request.status}`)}</span>
-          {request.status === 'approved' && !terminal && <InfoTip>{td('queuedHint')}</InfoTip>}
+          {request.status === 'approved' && !terminal && !isMcp(request) && <InfoTip>{td('queuedHint')}</InfoTip>}
         </Swap>
         {/* Approved but not started yet: it can still be withdrawn. */}
         {request.status === 'approved' && request.can_cancel && <Button variant="ghost" onClick={() => open('cancel')}>{t('cancel')}</Button>}
@@ -343,7 +363,7 @@ function Footer({ request, onOpen }: { request: ActionRequest; onOpen: (which: D
   return (
     <>
       {request.can_cancel && <Button variant="ghost" onClick={() => open('cancel')}>{t('cancel')}</Button>}
-      <span className="flex-1" />
+      {request.can_decide && isMcp(request) ? <span className="min-w-0 flex-1 text-xs leading-4 text-muted">{tm('consequence')}</span> : <span className="flex-1" />}
       {request.can_decide ? (
         <>
           <Button variant="danger" onClick={() => open('reject')}>{t('reject')}</Button>
@@ -408,6 +428,7 @@ function Body({ request }: { request: ActionRequest }) {
   const ai = request.source === 'ai';
   const behalf = onBehalfOf(request);
   const terminal = isTerminal(request);
+  const call = request.mcp;
   const now = useNow(1000);
   const deadline = request.execute_by ? Date.parse(request.execute_by) : null;
   return (
@@ -422,6 +443,8 @@ function Body({ request }: { request: ActionRequest }) {
             <TerminalAsk className="mt-2" params={request.params} />
           </div>
         </div>
+      ) : call ? (
+        <McpCallBlock call={call} />
       ) : (
         <section>
           <SectionTitle>{t('drawer.commands')}</SectionTitle>
@@ -430,7 +453,7 @@ function Body({ request }: { request: ActionRequest }) {
       )}
 
       <dl className="m-0 grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-2.5">
-        <Fact label={t(terminal ? 'drawer.device' : 'drawer.where')}>{terminal ? request.device_name : t('drawer.whereText', { device: request.device_name })}</Fact>
+        {!call && <Fact label={t(terminal ? 'drawer.device' : 'drawer.where')}>{terminal ? request.device_name : t('drawer.whereText', { device: request.device_name })}</Fact>}
         {terminal ? (
           <>
             <Fact label={t('drawer.duration')}>{formatDuration((Number(request.params.minutes) || 0) * 60_000)}</Fact>
@@ -453,10 +476,12 @@ function Body({ request }: { request: ActionRequest }) {
         {ai ? (
           <div className="rounded-lg border border-mark bg-selected px-3.5 py-3">
             <h3 className="m-0 mb-1 flex items-center gap-1.5 text-[13px] font-semibold">
-              <Bot size={14} aria-hidden className="text-accent-fg" />{t('drawer.aiReason')}
+              <Bot size={14} aria-hidden className="text-accent-fg" />{t(call ? 'mcp.context' : 'drawer.aiReason')}
               <span className="ml-auto text-xs font-medium text-accent-text">{t('drawer.aiCandidate')}</span>
             </h3>
-            <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>
+            {request.reason_hidden
+              ? <p className="m-0 text-[13px] leading-[22px] text-dim">{t('mcp.contextHidden')}</p>
+              : <p className="m-0 whitespace-pre-line text-[13px] leading-[22px] text-code-fg">{request.reason}</p>}
             <AiOrigin request={request} />
             {behalf && <p className="m-0 mt-1 text-xs text-muted">{t('drawer.onBehalf', { name: behalf })}</p>}
           </div>

@@ -62,6 +62,8 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
   const timezone = useTimezone();
   const update = useUpdateTool(serverID, tool.id);
   const [confirming, setConfirming] = useState(false);
+  const [confirmingWrite, setConfirmingWrite] = useState(false);
+  const [confirmingRelabel, setConfirmingRelabel] = useState(false);
   const panelID = useId();
   const row = useRef<HTMLLIElement>(null);
 
@@ -82,17 +84,27 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
   // While a change is on its way, show where it is going, so the switch answers at once.
   const shown = update.isPending ? { ...tool, ...update.variables } : tool;
   const write = shown.kind === 'write';
+  // The server stopped calling this tool a write tool: enabling it lets the agent call it without approval.
+  const nowRead = tool.reconfirm === 'kind' && tool.kind === 'read';
+  const save = (input: { enabled: boolean; kind: ToolKind }, onSuccess?: () => void) => update.mutate({ ...input, seen_kind: tool.kind, seen_reconfirm: tool.reconfirm }, { onSuccess });
 
   function pick(kind: ToolKind) {
     // Marking a write tool read-only lets the agent call it directly, so it needs a deliberate second step.
     if (kind === 'read') setConfirming(true);
-    else update.mutate({ enabled: tool.enabled, kind });
+    // A tool that becomes a write tool starts disabled (the server does the same), so it needs its own deliberate enabling.
+    else save({ enabled: false, kind });
   }
 
   const enable = (
     <Switch
-      checked={shown.enabled && !write} aria-label={t('enable', { name: tool.name })} disabled={!admin || write}
-      onCheckedChange={enabled => { if (!update.isPending) update.mutate({ enabled, kind: tool.kind }); }}
+      checked={shown.enabled} aria-label={t('enable', { name: tool.name })} disabled={!admin}
+      onCheckedChange={enabled => {
+        if (update.isPending) return;
+        // Allowing a write tool decides about every later call, so it is asked about.
+        if (enabled && write) setConfirmingWrite(true);
+        else if (enabled && nowRead) setConfirmingRelabel(true);
+        else save({ enabled, kind: tool.kind });
+      }}
     />
   );
 
@@ -109,8 +121,10 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
             <span className={`motion-base text-xs leading-[18px] transition-colors ${expanded ? 'text-[13px] leading-5 text-fg' : 'truncate text-dim'}`}>{summaryOf(tool.description) || t('noDescription')}</span>
           </span>
         </button>
+        {tool.reconfirm && !shown.enabled && <Badge tone="bad">{t(tool.reconfirm === 'server' ? 'reconfirm.server' : nowRead ? 'reconfirm.wasWrite' : 'reconfirm.nowWrite')}</Badge>}
+        {write && <Badge tone="warn">{t('needsApproval')}</Badge>}
         <Badge tone={write ? 'warn' : 'neutral'}>{write ? t('kind.write') : t('kind.read')}</Badge>
-        {write ? <Tooltip content={t('writeBlocked')}><span className="inline-flex [&>button]:pointer-events-none">{enable}</span></Tooltip> : enable}
+        {enable}
       </div>
       <Expand open={expanded} id={panelID}>
         <div role="region" aria-label={t('details', { name: tool.name })} className="flex flex-col gap-4 pb-5 pl-[42px] pr-5 pt-1">
@@ -130,9 +144,19 @@ function ToolRow({ serverID, tool, admin, expanded, onToggle }: { serverID: numb
         </div>
       </Expand>
       <Confirm
+        open={confirmingWrite} title={t('confirmWrite.title', { name: tool.name })} text={t('confirmWrite.text')} confirmLabel={t('confirmWrite.action')} cancelLabel={tc('cancel')} pending={update.isPending} error={update.isError ? update.error.message : undefined}
+        onClose={() => setConfirmingWrite(false)}
+        onConfirm={() => save({ enabled: true, kind: tool.kind }, () => setConfirmingWrite(false))}
+      />
+      <Confirm
+        open={confirmingRelabel} title={t('confirmRelabel.title', { name: tool.name })} text={t('confirmRelabel.text')} confirmLabel={t('confirmRelabel.action')} cancelLabel={tc('cancel')} pending={update.isPending} error={update.isError ? update.error.message : undefined}
+        onClose={() => setConfirmingRelabel(false)}
+        onConfirm={() => save({ enabled: true, kind: 'read' }, () => setConfirmingRelabel(false))}
+      />
+      <Confirm
         open={confirming} title={t('confirmRead.title', { name: tool.name })} text={t('confirmRead.text')} confirmLabel={t('confirmRead.action')} cancelLabel={tc('cancel')} pending={update.isPending}
         onClose={() => setConfirming(false)}
-        onConfirm={() => update.mutate({ enabled: tool.enabled, kind: 'read' }, { onSuccess: () => setConfirming(false) })}
+        onConfirm={() => save({ enabled: tool.enabled, kind: 'read' }, () => setConfirming(false))}
       />
     </li>
   );

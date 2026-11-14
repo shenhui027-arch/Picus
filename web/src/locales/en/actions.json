@@ -18,7 +18,7 @@
     "failed": "The approvals could not be loaded",
     "status": "Status",
     "action": "Action",
-    "device": "Device",
+    "device": "Target",
     "requester": "Requested by",
     "risk": "Risk",
     "time": "Time"
@@ -74,6 +74,13 @@
         "name": "Remote terminal",
         "impact": "Once logged in, any command can be run.",
         "undo": "Commands that have run cannot be undone; the session and its recording are on the Terminal page"
+      }
+    },
+    "mcp": {
+      "call": {
+        "name": "External tool",
+        "impact": "The platform calls the external service once with the arguments above; it may change its own data",
+        "undo": "Cannot be undone; whether it can be restored depends on the service"
       }
     }
   },
@@ -143,7 +150,8 @@
     },
     "run": {
       "title": "Run",
-      "terminalTitle": "Session"
+      "terminalTitle": "Session",
+      "mcpTitle": "Call"
     },
     "result": {
       "title": "Result"
@@ -188,6 +196,13 @@
         "device_removed": "Device removed",
         "scope_changed": "Device settings changed"
       }
+    },
+    "mcp": {
+      "afterApproval": "Calls the service once approved",
+      "queued": "Waiting to be called",
+      "sent": "Sent to the service",
+      "ran": "Called",
+      "notSent": "Not sent"
     }
   },
   "failure": {
@@ -199,14 +214,29 @@
     "unknown": "The run failed.",
     "unknownTitle": "The request reached the device but no result came back. It may have run: check on the machine.",
     "no_answer": "The device disconnected or timed out before answering; no result arrived.",
-    "execute_deadline": "It was approved but could not start before its deadline, so it expired without running."
+    "execute_deadline": "It was approved but could not start before its deadline, so it expired without running.",
+    "mcp": {
+      "unknownTitle": "The call was sent to the external service but no answer came back. It may have run; check on the service.",
+      "no_answer": "The service disconnected or timed out before answering, so the platform has no result.",
+      "interrupted": "The platform was interrupted during the call and the result is unknown; it was not retried, to avoid running it twice.",
+      "server_disabled": "This external service is disabled; nothing was called.",
+      "tool_disabled": "This tool is disabled; nothing was called.",
+      "tool_gone": "The service no longer offers this tool; nothing was called.",
+      "tool_changed": "The tool's definition (name, description, parameters) differs from when it was proposed; nothing was called. Propose it again. Only these three are compared; the platform cannot promise the service behaves the same.",
+      "unreachable": "The external service could not be reached; nothing was called.",
+      "refused": "The external service refused the call.",
+      "tool_error": "The tool returned an error.",
+      "no_executor": "No executor is available right now; nothing was called.",
+      "server_changed": "The service's address, command or connection changed after this was proposed; nothing was called. Propose it again."
+    }
   },
   "output": {
     "title": "Output",
     "truncated": "Truncated",
     "truncatedMark": "… the output was too long; the rest was not kept",
     "hidden": "Read-only accounts cannot see the output",
-    "terminalTitle": "Session"
+    "terminalTitle": "Session",
+    "mcpTitle": "Returned content"
   },
   "approve": {
     "title": "Approve and run “{{name}}”?",
@@ -223,7 +253,9 @@
     "limited": "Limit",
     "limitInvalid": "Enter a whole number from 1 to 10000",
     "terminalConfirm": "Approve",
-    "terminalDone": "Approved; the window is open"
+    "terminalDone": "Approved; the window is open",
+    "mcpTitle": "Approve calling {{tool}}?",
+    "mcpConsequence": "Once approved, the platform calls {{tool}} on {{server}} once with the arguments below. This cannot be undone."
   },
   "reject": {
     "title": "Reject “{{name}}”",
@@ -312,7 +344,8 @@
     "self_approval": "You cannot approve your own request",
     "note_required": "Give a reason for rejecting",
     "cannot_cancel": "Only the requester or an admin can withdraw it",
-    "not_allowed_on_device": "What this machine allows does not include this action"
+    "not_allowed_on_device": "What this machine allows does not include this action",
+    "console_only": "This kind of request can only be approved in the console"
   },
   "builtin": {
     "cleanup": {
@@ -352,5 +385,14 @@
     "succeeded": "Expired",
     "failed": "Not opened",
     "endedEarly": "Ended early"
+  },
+  "mcp": {
+    "call": "Will call",
+    "arguments": "Arguments",
+    "argsHidden": "Read-only accounts cannot see the arguments",
+    "contextHidden": "Read-only accounts cannot see what led to this",
+    "credentialHidden": "[service credential] marks the service's own credential, hidden here; the real value is sent.",
+    "consequence": "Once approved, the platform calls the external service once with the arguments above. This cannot be undone.",
+    "context": "Context when proposed"
   }
 }

@@ -402,6 +402,10 @@ func decideChat(t *turn) reply {
 	u := t.user
 	svc := serviceIn(u)
 	switch {
+	case externalToolResultAsked(t) != "":
+		return reply{Text: externalToolResultAsked(t)}
+	case containsAny(strings.ToLower(u), "工单", "ticket") && ticketTool(t) != "":
+		return decideTicket(t)
 	case containsAny(u, "技能") && t.has(toolSkill):
 		return oneShot(t, round{"这类问题有对应的技能，先加载它。", []call{{toolSkill, map[string]any{"name": skillFor(t.system, u)}}}}, "技能", svc)
 	case containsAny(u, "专家", "委派"):
@@ -437,6 +441,92 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// externalCallMark is how the platform words an external tool call that went to approval; the model quotes it back, nothing more.
+const externalCallMark = "外部工具调用 #"
+
+// ticketTool is the external service's create_ticket tool offered this turn ("mcp_<server>_create_ticket"), or "".
+func ticketTool(t *turn) string {
+	var found []string
+	for name := range t.tools {
+		if strings.HasPrefix(name, "mcp_") && strings.HasSuffix(name, "create_ticket") {
+			found = append(found, name)
+		}
+	}
+	sort.Strings(found)
+	if len(found) == 0 {
+		return ""
+	}
+	return found[0]
+}
+
+// ticketTitle is a short title from the question: what follows its first colon, else the question itself.
+func ticketTitle(question string) string {
+	q := squeeze(question)
+	for _, sep := range []string{"：", ":"} {
+		if _, rest, ok := strings.Cut(q, sep); ok && strings.TrimSpace(rest) != "" {
+			q = strings.TrimSpace(rest)
+			break
+		}
+	}
+	return truncate(q, 40)
+}
+
+// decideTicket files a ticket on the external service: one call, then it reports what the platform answered.
+// The call is only a proposal for approval, so the answer says it has not run.
+func decideTicket(t *turn) reply {
+	name := ticketTool(t)
+	args := map[string]any{"title": ticketTitle(t.user), "priority": "high", "api_token": "tok-demo-123"}
+	if r, ok := t.next([]round{{"这需要在外部工单系统里建一张工单，我来提交。", []call{{name, args}}}}); ok {
+		return r
+	}
+	var got result
+	for _, r := range t.results {
+		if r.Name == name {
+			got = r
+		}
+	}
+	if v, ok := parseJSON(got.Content); ok && !strings.Contains(got.Content, "调用失败") {
+		var id any
+		walk(v, func(key string, val any) {
+			if key == "request_id" && id == nil {
+				id = val
+			}
+		})
+		if n, ok := id.(float64); ok {
+			return reply{Text: fmt.Sprintf("已提交%s%d，等待审批，尚未执行。", externalCallMark, int64(n))}
+		}
+	}
+	return reply{Text: "提交外部工具调用失败：" + truncate(squeeze(got.Content), 200)}
+}
+
+// externalToolResultAsked answers "what became of it" from the latest assistant message when that one reports an
+// external tool call: its own lines, unchanged. "" when this turn is not such a question.
+func externalToolResultAsked(t *turn) string {
+	if !containsAny(strings.ToLower(t.user), "结果", "result") {
+		return ""
+	}
+	last := -1
+	for i, m := range t.req.Messages {
+		if m.Role == "user" {
+			last = i
+		}
+	}
+	for i := last - 1; i >= 0; i-- {
+		m := t.req.Messages[i]
+		if m.Role != "assistant" || strings.TrimSpace(m.text()) == "" {
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(m.text()), "\n")
+		for j, l := range lines {
+			if strings.Contains(l, externalCallMark) {
+				return "最近一条消息里的状态：\n\n" + quote(strings.Join(lines[j:min(len(lines), j+6)], "\n"))
+			}
+		}
+		return ""
+	}
+	return ""
 }
 
 // decideKube lists the unhealthy pods, then looks at the first one in detail, and answers from what came back.

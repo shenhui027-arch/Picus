@@ -190,7 +190,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     key: message.id === -1 ? `${pending?.key}-u` : message.id === -2 ? `${pending?.key}-a` : keysRef.current.get(message.id),
   }));
   const hasMore = older ? older.hasMore : !!detail.data?.has_more;
-  const lastMessage = messages[messages.length - 1]?.message;
+  // A note the platform added afterwards (no run, no model: an external call's outcome) does not hide the reply before it.
+  const lastMessage = [...messages].reverse().find(({ message: m }) => !(m.role === 'assistant' && m.run_id === null && !m.model_name && m.id > 0))?.message;
   const retryId = !busy && lastMessage?.role === 'assistant' && retryable.has(lastMessage.status) && lastMessage.id > 0 ? lastMessage.id : null;
 
   if (enterRef.current?.id !== id) {
