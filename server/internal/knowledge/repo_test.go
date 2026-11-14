@@ -252,6 +252,17 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 		t.Fatal("the unchanged file was indexed again, or kept its old commit")
 	}
 
+	// With the conflicting document gone, a manual sync takes the file in although the branch has not moved.
+	if _, err := env.pool.Exec(ctx, `DELETE FROM knowledge_documents WHERE path = 'repos/1/config/conflict.yaml'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d %s", rec.Code, rec.Body.String())
+	}
+	if synced = env.waitSynced(); synced.Status != "ok" || synced.LastCommit != tip || synced.Stats.Files != 3 || synced.Stats.SkippedConflict != 0 {
+		t.Fatalf("manual sync after the conflict went: %+v", synced)
+	}
+
 	if rec := env.do("admin", http.MethodDelete, "/api/v1/knowledge/documents/"+itoa(unchanged.ID), nil, ""); rec.Code != http.StatusConflict {
 		t.Fatalf("a repository file was deleted on its own: %d", rec.Code)
 	}
@@ -260,7 +271,7 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	}
 	var documents, audits int
 	_ = env.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM knowledge_documents), (SELECT count(*) FROM audit_log WHERE action = 'knowledge.repo.delete')`).Scan(&documents, &audits)
-	if documents != 1 || audits != 1 {
+	if documents != 0 || audits != 1 {
 		t.Fatalf("after delete: %d documents, %d audit rows", documents, audits)
 	}
 }
@@ -294,5 +305,21 @@ func TestStoredTokenStaysWithItsServer(t *testing.T) {
 	}
 	if synced := env.waitSynced(); synced.Status != "ok" || other.sawToken.Load() {
 		t.Fatalf("after the move: %+v, token sent: %v", synced, other.sawToken.Load())
+	}
+}
+
+// By default, files that commonly hold secrets stay out of the index, whatever their case.
+func TestDefaultRulesLeaveOutSecrets(t *testing.T) {
+	rules := newRepoRules(Repo{ExcludePaths: defaultRepoExcludes, Extensions: defaultRepoExtensions})
+	for _, file := range []string{"config/app.yaml", "deploy/main.tf"} {
+		if !rules.match(file) {
+			t.Errorf("%s left out", file)
+		}
+	}
+	for _, file := range []string{".env.production.json", "config/secrets.yaml", "deploy/Secret.yml", "k8s/db-secret.yaml",
+		"config/credentials.json", "certs/server.pem", "certs/server.key", "ssh/id_rsa.pub", "infra/prod.tfvars.json"} {
+		if rules.match(file) {
+			t.Errorf("%s indexed", file)
+		}
 	}
 }

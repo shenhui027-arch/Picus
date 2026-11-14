@@ -39,12 +39,15 @@ var defaultRepoExtensions = []string{
 	"go", "py", "java", "kt", "js", "jsx", "ts", "tsx", "vue", "c", "h", "cc", "cpp", "hpp", "cs", "rs", "rb", "php", "lua", "scala", "swift", "proto", "gradle",
 }
 
-// defaultRepoExcludes leave out dependencies, build output and lock files. An entry without a
-// slash is a glob matched against every segment of the path; one with a slash is a path prefix.
+// defaultRepoExcludes leave out dependencies, build output, lock files and files that commonly hold
+// secrets (indexed text is visible to every viewer and goes into the agent context). An entry
+// without a slash is a glob matched, ignoring case, against every segment of the path; one with a
+// slash is a path prefix.
 var defaultRepoExcludes = []string{
 	"node_modules", "vendor", "third_party", ".venv", "venv", "__pycache__",
 	"dist", "build", "target", "out", "bin", "obj", "coverage", ".next", ".gradle", ".idea", ".vscode",
 	"*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.map",
+	".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*",
 }
 
 // Repo is a repository source as the API shows it. The token never leaves the server.
