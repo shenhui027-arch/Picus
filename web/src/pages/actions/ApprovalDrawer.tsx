@@ -33,11 +33,12 @@ function useSteps(request: ActionRequest): Step[] {
   const missedDeadline = status === 'expired' && request.error_code === 'execute_deadline';
   const requester = useRequester();
   const span = request.started_at && request.finished_at ? t('took', { span: formatSpan(Date.parse(request.finished_at) - Date.parse(request.started_at)) }) : '';
-  const neverStarted = status === 'failed' && !request.started_at;
   const decider = request.decided_by_name || request.decided_by;
   const terminal = isTerminal(request);
   // A call to an external service words the run steps for it; the rest is shared.
   const mcp = isMcp(request);
+  // An external call stopped by the checks made just before it (tool gone or changed, service off or unreachable) was never sent.
+  const neverStarted = status === 'failed' && (!request.started_at || (mcp && notCalled.has(request.error_code)));
   const tm = (key: string) => (mcp ? t(`mcp.${key}`, { defaultValue: t(key) }) : t(key));
   // A window cut short keeps its approval; it is cancelled only to close the request, and says why.
   const early = endedEarly(request);
@@ -74,6 +75,8 @@ function useSteps(request: ActionRequest): Step[] {
     },
   ];
 }
+
+const notCalled = new Set(['server_disabled', 'tool_disabled', 'tool_gone', 'tool_changed', 'unreachable', 'no_executor']);
 
 const stepStyles: Record<StepState, string> = {
   done: 'border-ok-line',
