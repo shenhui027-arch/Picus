@@ -186,6 +186,7 @@ type memFile struct {
 	// finishGate, when set, holds Finish (signalling finishing) until it is closed or ctx ends.
 	finishGate chan struct{}
 	finishing  chan struct{}
+	finishErr  error // what Finish answers instead of "done"
 }
 
 func (f *memFile) Read(ctx context.Context) ([]byte, error) {
@@ -252,6 +253,9 @@ func (f *memFile) Finish(ctx context.Context) (devices.FileClosed, error) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.finishErr != nil {
+		return devices.FileClosed{}, f.finishErr
+	}
 	sum := sha256.Sum256(f.written.Bytes())
 	digest := hex.EncodeToString(sum[:])
 	if f.sum != "" {
@@ -301,9 +305,19 @@ type fakeDevices struct {
 
 	finishGate chan struct{}
 	finishing  chan struct{}
+	finishErr  error
+	// onDevices runs once, at the next Devices: between a file request's checks and its place.
+	onDevices func()
 }
 
 func (f *fakeDevices) Devices(context.Context) ([]devices.Device, error) {
+	f.mu.Lock()
+	hook := f.onDevices
+	f.onDevices = nil
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.removed {
@@ -376,7 +390,7 @@ func (f *fakeDevices) OpenFile(_ context.Context, deviceID int64, open edgeproto
 	if deviceID != 3 || open.Window == "" || open.RemainingSeconds <= 0 || open.User != "ops" || open.Shell != "/bin/bash" {
 		return nil, edgeproto.FileOpened{}, fmt.Errorf("unexpected open %d %+v", deviceID, open)
 	}
-	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing}
+	file := &memFile{open: open, closed: make(chan struct{}), hold: f.hold, finishGate: f.finishGate, finishing: f.finishing, finishErr: f.finishErr}
 	opened := edgeproto.FileOpened{Path: open.Path}
 	switch open.Op {
 	case edgeproto.FileOpDownload:

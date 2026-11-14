@@ -430,3 +430,10 @@ body {
   .term-in { animation: term-in var(--motion-base) var(--ease-smooth) both; }
   .term-tab-in { animation: term-tab-in var(--motion-base) var(--ease-smooth) both; }
 }
+
+/* Home (web/src/pages/home): the dot beside "updated at" and an investigation still running breathe
+   while something is in flight; still otherwise, and still with reduced motion. */
+@keyframes home-pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.7); } }
+@media (prefers-reduced-motion: no-preference) {
+  .home-pulse { animation: home-pulse calc(var(--motion-slow) * 4) ease-in-out infinite; }
+}

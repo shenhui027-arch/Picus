@@ -85,3 +85,15 @@ func ConflictCode(err error) (string, bool) {
 func (s *Service) Timeline(ctx context.Context, id int64) ([]TimelineEntry, error) {
 	return listTimeline(ctx, s.pool, id)
 }
+
+// IncidentRef names one incident.
+type IncidentRef struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+}
+
+// OpenByAlertName returns, for each alert name, the incidents that are not closed and have an alert
+// of that name still firing: at most five per name, the newest first.
+func (s *Service) OpenByAlertName(ctx context.Context) (map[string][]IncidentRef, error) {
+	return openByAlertName(ctx, s.pool)
+}

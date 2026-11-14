@@ -85,7 +85,10 @@ func TestPDFPageTreeLimits(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			pages, err := extPDFResult(t, 5*time.Second, extBuildPDF(c.objects, ""))
+			// The deadline is there to catch a walk that never ends, not to measure speed: the
+			// cases with thousands of /Kids resolve as many objects and take seconds on a
+			// machine that is busy with other work.
+			pages, err := extPDFResult(t, 30*time.Second, extBuildPDF(c.objects, ""))
 			if c.err != "" {
 				extUserError(t, err, c.err)
 				return

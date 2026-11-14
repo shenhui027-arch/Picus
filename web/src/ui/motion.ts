@@ -5,10 +5,10 @@ import { useRef, useState } from 'react';
  * there from the start do not (no entrance animation on a whole list). Pass `undefined` while the
  * list is still loading, so the rows it loads with count as there from the start.
  */
-export function useArrivals(ids: number[] | undefined) {
-  const seen = useRef<Set<number> | null>(null);
+export function useArrivals<K extends number | string>(ids: K[] | undefined) {
+  const seen = useRef<Set<K> | null>(null);
   if (seen.current === null && ids) seen.current = new Set(ids);
-  return (id: number) => !!seen.current && !seen.current.has(id);
+  return (id: K) => !!seen.current && !seen.current.has(id);
 }
 
 /**

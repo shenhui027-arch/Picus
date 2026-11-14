@@ -16,9 +16,10 @@ const maxFullResult = 2 << 20
 const readResultBytes = 8 << 10
 
 // split cuts a tool result into the items read_result pages over. The largest top-level array
-// of an object is used when it has at least two elements; a top-level array is used as it is.
-// Other results use lines or bounded chunks so long lines remain reachable through paging.
-func split(content string) (before string, items []string, after string, mode string) {
+// of an object is used when it has at least two elements and the surrounding fields fit outside;
+// a top-level array is used as it is. Other results use lines or bounded chunks so long lines
+// remain reachable through paging. The first screen and read_result must pass the same outside.
+func split(content string, outside int) (before string, items []string, after string, mode string) {
 	text := func() (string, []string, string, string) {
 		items := strings.Split(content, "\n")
 		if items[len(items)-1] == "" {
@@ -70,7 +71,7 @@ func split(content string) (before string, items []string, after string, mode st
 				largest = len(value)
 			}
 		}
-		if largest > 0 {
+		if largest > 0 && len(before)+len(after) <= outside {
 			return before, items, after, "items"
 		}
 	}
@@ -99,7 +100,7 @@ func arrayParts(content string, start, end int) (string, []string, string) {
 // head keeps whole leading items within max, including the surrounding JSON fields.
 // A zero shown count tells the caller to fall back to a plain cut.
 func head(content string, max int) (text string, shown, total int, mode string) {
-	before, items, after, mode := split(content)
+	before, items, after, mode := split(content, max)
 	total = len(items)
 	separator := "\n"
 	switch mode {
@@ -145,8 +146,8 @@ func resultJSON(value any) string {
 }
 
 // page answers one read_result call over the full text of a result.
-func page(full string, ref string, offset int, contains string, max int) (content string, summary string) {
-	_, items, _, mode := split(full)
+func page(full string, ref string, offset int, contains string, max int, outside int) (content string, summary string) {
+	_, items, _, mode := split(full, outside)
 	body := struct {
 		Ref        string            `json:"ref"`
 		Mode       string            `json:"mode"`
@@ -277,7 +278,7 @@ func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *r
 	case !saved:
 		step.Status, step.Error = StepError, fmt.Sprintf("%s 的结果已经完整给出，没有更多内容可取。", in.Ref)
 	default:
-		content, summary := page(full, in.Ref, in.Offset, in.Contains, readResultBytes)
+		content, summary := page(full, in.Ref, in.Offset, in.Contains, readResultBytes, r.limits.MaxResultBytes)
 		step.Status, step.Summary = StepOK, summary
 		reply.Text = fmt.Sprintf(msgToolResult, step.Ref, call.Name, step.Ref, content)
 	}

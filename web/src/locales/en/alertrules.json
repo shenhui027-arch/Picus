@@ -1,0 +1,136 @@
+{
+  "title": "Alert rules",
+  "create": "New rule",
+  "retry": "Retry",
+  "loading": "Loading",
+  "loadError": "The live state of the rules could not be read; only the rules themselves are listed below",
+  "forNow": "Immediately",
+  "evalError": "This rule failed to evaluate",
+  "toggleFailed": "Could not change \"{{name}}\"",
+  "state": {
+    "firing": "Firing",
+    "pending": "Pending",
+    "inactive": "Inactive",
+    "disabled": "Disabled",
+    "unknown": "Unknown"
+  },
+  "health": {
+    "ok": "OK",
+    "err": "Error",
+    "unknown": "Unknown"
+  },
+  "level": {
+    "default": "No severity label; defaults to {{level}}"
+  },
+  "stateHint": {
+    "external": "The data source points to an external instance, so it cannot be confirmed whether this rule is still active in the platform's own Prometheus",
+    "unloaded": "Saved, but Prometheus has not loaded it yet"
+  },
+  "unsaved": {
+    "label": "Not saved",
+    "hint": "This rule is in the rules file but has no saved record. The next time any rule is saved, or the platform restarts, the file is rewritten from the saved rules."
+  },
+  "source": {
+    "builtin": "Built-in",
+    "custom": "Custom",
+    "external": "External"
+  },
+  "readonly": {
+    "label": "Read-only",
+    "not_configured": "No rules directory or reload address is configured, so rules can only be viewed",
+    "external_source": "The Prometheus data source points to an external instance, which manages its own rules",
+    "default": "Rules can only be viewed"
+  },
+  "filters": {
+    "search": "Search name or expression",
+    "state": "State",
+    "source": "Source",
+    "level": "Level",
+    "all": "All",
+    "clear": "Clear filters",
+    "states": {
+      "all": "All",
+      "firing": "Firing",
+      "pending": "Pending",
+      "inactive": "Inactive",
+      "disabled": "Disabled"
+    }
+  },
+  "columns": {
+    "state": "State",
+    "name": "Name",
+    "expr": "Expression",
+    "for": "For",
+    "level": "Level",
+    "source": "Source",
+    "actions": "Actions"
+  },
+  "list": {
+    "failed": "Alert rules could not be loaded",
+    "empty": "No alert rules yet",
+    "emptyFiltered": "No rules match"
+  },
+  "actions": {
+    "more": "More actions for \"{{name}}\"",
+    "viewInMetrics": "View in Metrics",
+    "copy": "Copy as custom",
+    "edit": "Edit",
+    "delete": "Delete",
+    "enable": "Enable",
+    "disable": "Disable"
+  },
+  "delete": {
+    "title": "Delete \"{{name}}\"?",
+    "text": "The rule will be removed from Prometheus, and alerts it has fired will resolve.",
+    "done": "Deleted \"{{name}}\""
+  },
+  "detail": {
+    "enabled": "Enabled",
+    "expr": "Expression",
+    "incidents": "Related incidents",
+    "evaluation": "Evaluation",
+    "lastEvaluation": "Last evaluated",
+    "health": "Health",
+    "labels": "Labels",
+    "annotations": "Annotations",
+    "location": "Location",
+    "group": "Group",
+    "file": "File",
+    "updated": "Last updated",
+    "pending_one": "{{count}} pending",
+    "pending_other": "{{count}} pending"
+  },
+  "editor": {
+    "title": {
+      "create": "New rule",
+      "edit": "Edit rule",
+      "copy": "Copy as custom"
+    },
+    "name": "Name",
+    "expr": "Expression",
+    "trial": "Test",
+    "trialCount_one": "{{count}} series currently match",
+    "trialCount_other": "{{count}} series currently match",
+    "trialMore_one": "{{count}} more not shown",
+    "trialMore_other": "{{count}} more not shown",
+    "for": "For",
+    "forHint": "The condition must hold this long before the alert fires; \"Immediately\" fires as soon as it holds",
+    "forNow": "Immediately",
+    "severity": "Level",
+    "severityHint": "The level the alert gets once it becomes an incident (P1 is the highest)",
+    "labels": "Labels",
+    "labelKey": "Key",
+    "labelValue": "Value",
+    "addLabel": "Add label",
+    "removeLabel": "Remove this label",
+    "summary": "Summary",
+    "description": "Description",
+    "enabled": "Enabled",
+    "copyNotice": "The built-in rule \"{{name}}\" keeps firing as usual, so after saving both rules alert at the same time. The name must differ from the built-in rule's.",
+    "required": "Required",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saved": "Saved \"{{name}}\"",
+    "created": "Created \"{{name}}\""
+  }
+}

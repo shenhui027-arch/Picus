@@ -1,0 +1,136 @@
+{
+  "title": "告警规则",
+  "create": "新建规则",
+  "retry": "重试",
+  "loading": "正在加载",
+  "loadError": "规则的运行状态没有读到，下面只列出规则本身",
+  "forNow": "立即",
+  "evalError": "这条规则评估出错",
+  "toggleFailed": "「{{name}}」没有改成功",
+  "state": {
+    "firing": "触发中",
+    "pending": "等待中",
+    "inactive": "未触发",
+    "disabled": "已停用",
+    "unknown": "未知"
+  },
+  "health": {
+    "ok": "正常",
+    "err": "出错",
+    "unknown": "未知"
+  },
+  "level": {
+    "default": "没有 severity 标签，默认归为 {{level}}"
+  },
+  "stateHint": {
+    "external": "数据源指向外部实例，无法确认这条规则是否仍在平台自带的 Prometheus 里生效",
+    "unloaded": "已保存，但 Prometheus 尚未加载"
+  },
+  "unsaved": {
+    "label": "未入库",
+    "hint": "这条规则在规则文件里，但没有保存记录。下一次保存任意规则或平台重启时，会按已保存的规则重写规则文件。"
+  },
+  "source": {
+    "builtin": "内置",
+    "custom": "自定义",
+    "external": "外部"
+  },
+  "readonly": {
+    "label": "只读",
+    "not_configured": "没有配置规则目录和重载地址，规则只能查看",
+    "external_source": "Prometheus 数据源指向外部实例，规则由它自己管理",
+    "default": "规则只能查看"
+  },
+  "filters": {
+    "search": "搜索名称或表达式",
+    "state": "状态",
+    "source": "来源",
+    "level": "级别",
+    "all": "全部",
+    "clear": "清除筛选",
+    "states": {
+      "all": "全部",
+      "firing": "触发中",
+      "pending": "等待中",
+      "inactive": "未触发",
+      "disabled": "已停用"
+    }
+  },
+  "columns": {
+    "state": "状态",
+    "name": "名称",
+    "expr": "表达式",
+    "for": "持续时间",
+    "level": "级别",
+    "source": "来源",
+    "actions": "操作"
+  },
+  "list": {
+    "failed": "告警规则没有加载出来",
+    "empty": "还没有告警规则",
+    "emptyFiltered": "没有符合条件的规则"
+  },
+  "actions": {
+    "more": "「{{name}}」的更多操作",
+    "viewInMetrics": "在指标中查看",
+    "copy": "复制为自定义",
+    "edit": "编辑",
+    "delete": "删除",
+    "enable": "启用",
+    "disable": "停用"
+  },
+  "delete": {
+    "title": "删除「{{name}}」？",
+    "text": "规则将从 Prometheus 移除，已触发的告警会恢复。",
+    "done": "已删除「{{name}}」"
+  },
+  "detail": {
+    "enabled": "启用",
+    "expr": "表达式",
+    "incidents": "关联事件",
+    "evaluation": "评估",
+    "lastEvaluation": "上次评估",
+    "health": "状态",
+    "labels": "标签",
+    "annotations": "注解",
+    "location": "位置",
+    "group": "分组",
+    "file": "文件",
+    "updated": "最近更新",
+    "pending_one": "{{count}} 条等待中",
+    "pending_other": "{{count}} 条等待中"
+  },
+  "editor": {
+    "title": {
+      "create": "新建规则",
+      "edit": "编辑规则",
+      "copy": "复制为自定义"
+    },
+    "name": "名称",
+    "expr": "表达式",
+    "trial": "试算",
+    "trialCount_one": "当前有 {{count}} 条序列满足条件",
+    "trialCount_other": "当前有 {{count}} 条序列满足条件",
+    "trialMore_one": "另有 {{count}} 条未列出",
+    "trialMore_other": "另有 {{count}} 条未列出",
+    "for": "持续时间",
+    "forHint": "条件要连续满足这么久才触发；「立即」表示一满足就触发",
+    "forNow": "立即",
+    "severity": "级别",
+    "severityHint": "决定告警转成事件后的级别（P1 最高）",
+    "labels": "标签",
+    "labelKey": "键",
+    "labelValue": "值",
+    "addLabel": "添加标签",
+    "removeLabel": "删除这个标签",
+    "summary": "摘要",
+    "description": "描述",
+    "enabled": "启用",
+    "copyNotice": "内置规则「{{name}}」仍会照常触发，保存后两条规则会同时告警；名称不能与内置规则相同。",
+    "required": "必填",
+    "cancel": "取消",
+    "save": "保存",
+    "saved": "已保存「{{name}}」",
+    "created": "已创建「{{name}}」"
+  }
+}
