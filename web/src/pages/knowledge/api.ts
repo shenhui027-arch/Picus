@@ -1,6 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { api, ApiError, apiError } from '../../lib/api';
+import type { InputLimitSource } from '../llm/api';
 
 export type DocType = 'sop' | 'runbook' | 'case' | 'manual' | 'code';
 export type DocFormat = 'markdown' | 'text' | 'docx' | 'pdf';
@@ -371,6 +372,8 @@ export interface IndexCounts {
   indexed: number;
   pending: number;
   retrying: number;
+  /** The embedding service is too slow for these passages; they are retried automatically and not given up on. */
+  slow: number;
   gave_up: number;
   excluded: number;
 }
@@ -396,13 +399,27 @@ export interface IndexSpace {
   last_error_at: string | null;
   unreachable_since: string | null;
   paused_until: string | null;
-  last_check: null | { at: string; collected: number; bad_dimensions: number; index_rebuilt: boolean; key_mismatches: number };
+  last_check: null | IndexCheck;
+  /** The input limit of the model this space was made with, and how it came about; absent or empty when unknown. */
+  max_input_tokens?: number;
+  input_limit_source?: InputLimitSource | '';
   can_switch: boolean;
   /** Whether this space is still being filled; a retired or unused one is not. */
   fillable: boolean;
   /** Set when the embedding service's vectors no longer match the ones the index was built with; search keeps using the index. */
   fingerprint_mismatch_at: string | null;
   fingerprint_min_cosine: number | null;
+}
+
+/** What one inspection did: vectors collected, wrong-sized ones removed, whether the index was rebuilt, and hash spot checks that did not match. */
+export interface IndexCheck {
+  at: string;
+  collected: number;
+  bad_dimensions: number;
+  index_rebuilt: boolean;
+  /** The index was unusable; its rebuild runs as a job of its own. */
+  index_queued?: boolean;
+  key_mismatches: number;
 }
 
 export interface IndexSource {
@@ -423,6 +440,9 @@ export interface VectorIndex {
   errors: { error: string; count: number; last_at: string; documents?: { id: number; title: string }[] }[];
 }
 
+/** The reply to an action; an inspection also carries what it did. */
+export type IndexActionResult = VectorIndex & { last_check?: IndexCheck | null };
+
 export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'accept' | 'switch' | 'rollback';
 
 /** The vector index: polled every 5 seconds while a space still being filled has anything waiting to be indexed, else every minute. */
@@ -438,7 +458,7 @@ export function useVectorIndex() {
 export function useIndexAction() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ action, space_id }: { action: IndexAction; space_id?: number }) => api<VectorIndex>(`/knowledge/index/${action}`, { method: 'POST', body: space_id === undefined ? {} : { space_id } }),
+    mutationFn: ({ action, space_id }: { action: IndexAction; space_id?: number }) => api<IndexActionResult>(`/knowledge/index/${action}`, { method: 'POST', body: space_id === undefined ? {} : { space_id } }),
     onSuccess: data => {
       client.setQueryData(['knowledge', 'index'], data);
       // Switching or rolling back changes what searches return.
