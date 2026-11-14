@@ -123,6 +123,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	}
 	for _, sp := range spaces {
 		if (sp.State != "active" && sp.State != "building") ||
+			(sp.State == "building" && (!sameSnapshot(sp, cfg) || !sameProvider(sp, cfg))) ||
 			(sp.PausedUntil != nil && sp.PausedUntil.After(m.now())) {
 			continue
 		}
@@ -140,6 +141,10 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 				}
 				return false, err
 			}
+		}
+		// Quarantine expiry must retry batch verification even when no inputs are pending.
+		if err := m.checkBatchFingerprint(ctx, sp, spaceCfg, false); err != nil {
+			return false, err
 		}
 	}
 	// Probes can change a space's mismatch or pause marker before any new vectors are written.
@@ -164,7 +169,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			if err != nil {
 				return false, err
 			}
-			if counts.Pending > 0 {
+			if counts.work() {
 				selected, embedder = sp, spEmbedder
 				if spEmbedder == cfg.BatchEmbedder {
 					fallback = cfg.Embedder
@@ -181,11 +186,6 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	batchSize := m.embeddingBatchSize()
 	if selected != nil {
 		sp = *selected
-		if fallback != nil {
-			if err := m.checkBatchFingerprint(ctx, sp, cfg, false); err != nil {
-				return false, err
-			}
-		}
 		inputs, err = m.pendingInputs(ctx, sp, batchSize*m.indexConfig.Concurrency)
 		if err != nil {
 			return false, err
@@ -267,12 +267,12 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if current.State == "active" && current.ActivatedAt == nil && counts.Pending == 0 && counts.Retrying == 0 && counts.Indexed > 0 {
+		if current.State == "active" && current.ActivatedAt == nil && counts.settled() {
 			if _, err := m.store.pool.Exec(finishCtx, `UPDATE knowledge_embedding_spaces SET activated_at = now() WHERE id = $1 AND activated_at IS NULL`, current.ID); err != nil {
 				return false, err
 			}
 		}
-		if counts.Pending > 0 && (current.PausedUntil == nil || !current.PausedUntil.After(m.now())) {
+		if counts.work() && (current.PausedUntil == nil || !current.PausedUntil.After(m.now())) {
 			more = true
 		}
 	}
@@ -311,7 +311,7 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 		   WHERE c.embed_key IS NOT NULL AND `+participates()+`
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e WHERE e.space_id = $1 AND e.embed_key = c.embed_key)
 		     AND NOT EXISTS (SELECT 1 FROM knowledge_embedding_failures f WHERE f.space_id = $1 AND f.embed_key = c.embed_key
-		                       AND (f.gave_up OR f.next_attempt_at > now()))
+		                       AND ((f.gave_up AND NOT f.slow) OR f.next_attempt_at > now()))
 		   GROUP BY c.embed_key ORDER BY max(d.imported_at) DESC, c.embed_key LIMIT $2) k
 		CROSS JOIN LATERAL (
 		  SELECT d.title, c.heading_path, c.content
@@ -371,62 +371,113 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		texts[i] = input.text
 		estimated += input.tokens
 	}
-	if !reserve(estimated) {
-		return false, nil
-	}
-	started := time.Now()
-	requestCtx, requestCancel := context.WithTimeout(ctx, m.indexConfig.RequestTimeout)
-	vectors, tokens, err := embedder.Embed(requestCtx, texts)
-	requestCancel()
-	elapsed := time.Since(started)
 	var embedErr *llm.EmbedError
-	errors.As(err, &embedErr)
 	dimensionMismatch := false
-	if err == nil {
-		embedErr, dimensionMismatch = validateEmbeddingResult(vectors, sp.Dimensions)
-		if embedErr == nil {
-			// A usable answer must survive even if the round expired while it arrived.
-			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-			defer cancel()
-			if err := m.saveEmbeddings(recordCtx, sp.ID, inputs, vectors, tokens); err != nil {
-				return false, err
-			}
-			if elapsed < 15*time.Second {
-				m.resizeEmbeddingBatch(true)
-			}
+	slow, slowRetried := false, false
+	timeout := m.indexConfig.RequestTimeout
+	for retries := 0; ; retries++ {
+		slow = false
+		if !reserve(estimated) {
 			return false, nil
 		}
-	}
-	if ctx.Err() != nil {
-		return true, nil
-	}
-	if errors.Is(err, context.Canceled) {
-		return false, nil
-	}
-	if embedErr == nil {
-		// Embedders promise *EmbedError; anything else is treated as the service failing.
-		embedErr = &llm.EmbedError{Kind: llm.EmbedServer, Detail: "嵌入请求失败"}
-	}
-	embedErr = indexServiceFailure(embedErr)
-	if !dimensionMismatch && (embedErr.Kind == llm.EmbedServer || embedErr.Kind == llm.EmbedMalformed || embedErr.Kind == llm.EmbedTimeout) {
-		// A short known-good input separates an unavailable service from a bad content batch.
-		probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), m.indexConfig.RequestTimeout)
-		probeVectors, _, probeErr := embedder.Embed(probeCtx, llm.ProbeTexts[:1])
-		cancel()
-		var probeFailure *llm.EmbedError
-		if probeErr == nil {
-			probeFailure, dimensionMismatch = validateEmbeddingResult(probeVectors, sp.Dimensions)
+		started := time.Now()
+		requestCtx, requestCancel := context.WithTimeout(ctx, timeout)
+		vectors, tokens, err := embedder.Embed(requestCtx, texts)
+		requestCancel()
+		elapsed := time.Since(started)
+		embedErr = nil
+		errors.As(err, &embedErr)
+		if err == nil {
+			if len(vectors) != len(inputs) {
+				embedErr = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "嵌入服务返回的向量数量与输入不一致"}
+			} else {
+				embedErr, dimensionMismatch = validateEmbeddingResult(vectors, sp.Dimensions)
+			}
+			if embedErr == nil {
+				// A usable answer must survive even if the round expired while it arrived.
+				recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				defer cancel()
+				if err := m.saveEmbeddings(recordCtx, sp.ID, inputs, vectors, tokens, fallback != nil); err != nil {
+					return false, err
+				}
+				if elapsed < 15*time.Second {
+					m.resizeEmbeddingBatch(true)
+				}
+				return false, nil
+			}
 		}
-		if dimensionMismatch {
-			embedErr = probeFailure
-		} else if probeErr != nil || probeFailure != nil {
-			failure := *embedErr
-			failure.Kind = llm.EmbedUnreachable
-			// A failed health probe pauses the whole space instead of retrying another host.
-			embedErr, fallback = &failure, nil
-		} else if len(inputs) > 1 {
-			m.resizeEmbeddingBatch(false)
+		if ctx.Err() != nil {
+			return true, nil
 		}
+		if errors.Is(err, context.Canceled) {
+			return false, nil
+		}
+		if embedErr == nil {
+			// Embedders promise *EmbedError; anything else is treated as the service failing.
+			embedErr = &llm.EmbedError{Kind: llm.EmbedServer, Detail: "嵌入请求失败"}
+		}
+		embedErr = indexServiceFailure(embedErr)
+		healthy := false
+		if !dimensionMismatch && (embedErr.Kind == llm.EmbedServer || embedErr.Kind == llm.EmbedMalformed || embedErr.Kind == llm.EmbedTimeout) {
+			// A short known-good input separates an unavailable service from a bad content batch.
+			probeCtx, cancel := context.WithTimeout(ctx, m.indexConfig.RequestTimeout)
+			probeVectors, _, probeErr := embedder.Embed(probeCtx, llm.ProbeTexts[:1])
+			cancel()
+			if ctx.Err() != nil {
+				return true, nil
+			}
+			var probeFailure *llm.EmbedError
+			if probeErr == nil {
+				if len(probeVectors) != 1 {
+					probeFailure = &llm.EmbedError{Kind: llm.EmbedMalformed, Detail: "嵌入服务返回的探测向量数量不正确"}
+				} else {
+					probeFailure, dimensionMismatch = validateEmbeddingResult(probeVectors, sp.Dimensions)
+				}
+			}
+			if dimensionMismatch {
+				embedErr = probeFailure
+			} else if probeErr != nil || probeFailure != nil {
+				failure := *embedErr
+				failure.Kind = llm.EmbedUnreachable
+				// Keep the primary fallback available when only the batch host failed its probe.
+				embedErr = &failure
+			} else {
+				healthy = true
+				if len(inputs) > 1 {
+					m.resizeEmbeddingBatch(false)
+				}
+			}
+		}
+		if !healthy || len(inputs) != 1 {
+			break
+		}
+		nextTimeout := m.indexConfig.RequestTimeout
+		if embedErr.Kind == llm.EmbedTimeout {
+			slow = true
+			if slowRetried || retries >= 2 {
+				break
+			}
+			nextTimeout *= 2
+		} else {
+			slow = false
+			if retries >= 2 {
+				break
+			}
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < nextTimeout+5*time.Second {
+			if slow {
+				break
+			}
+			// An incomplete retry sequence must not spend one of the content's five attempts.
+			return true, nil
+		}
+		if slow {
+			slowRetried = true
+		}
+		timeout = nextTimeout
+	}
+	if slow {
+		embedErr = &llm.EmbedError{Kind: llm.EmbedTimeout, Detail: fmt.Sprintf("嵌入服务处理这一段超过 %g 秒，服务过慢（不是内容问题），稍后自动重试", timeout.Seconds())}
 	}
 	recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer recordCancel()
@@ -438,7 +489,16 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		if err := m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址"); err != nil {
 			return true, err
 		}
-		return m.embedBatch(ctx, sp, fallback, nil, inputs, reserve)
+		// These tokens were already counted against the budget for the batch address.
+		counted := false
+		again := func(tokens int) bool {
+			if !counted {
+				counted = true
+				return true
+			}
+			return reserve(tokens)
+		}
+		return m.embedBatch(ctx, sp, fallback, nil, inputs, again)
 	}
 	if embedErr.Kind == llm.EmbedUnreachable || embedErr.Kind == llm.EmbedRateLimited {
 		return true, m.recordSpaceFailure(recordCtx, sp.ID, embedErr, false)
@@ -451,7 +511,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		}
 		return m.embedBatch(ctx, sp, embedder, fallback, inputs[mid:], reserve)
 	}
-	return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr)
+	return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow)
 }
 
 func validateEmbeddingResult(vectors [][]float32, dimensions int) (*llm.EmbedError, bool) {
@@ -487,7 +547,7 @@ func (m *Module) recordSpaceError(ctx context.Context, spaceID int64, message st
 	return err
 }
 
-func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []embeddingInput, vectors [][]float32, tokens int) error {
+func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []embeddingInput, vectors [][]float32, tokens int, viaBatch bool) error {
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -497,8 +557,10 @@ func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []emb
 	keys := make([][]byte, len(inputs))
 	for i, input := range inputs {
 		keys[i] = input.key
-		batch.Queue(`INSERT INTO knowledge_embeddings (space_id, embed_key, embedding)
-			VALUES ($1, $2, $3::real[]) ON CONFLICT DO NOTHING`, spaceID, input.key, vectors[i])
+		batch.Queue(`INSERT INTO knowledge_embeddings (space_id, embed_key, embedding, via_batch)
+			SELECT $1, $2, $3::real[], $4
+			 WHERE EXISTS (SELECT 1 FROM knowledge_chunks WHERE embed_key = $2)
+			ON CONFLICT DO NOTHING`, spaceID, input.key, vectors[i], viaBatch)
 	}
 	results := tx.SendBatch(ctx, batch)
 	if err := results.Close(); err != nil {
@@ -516,27 +578,33 @@ func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []emb
 	return tx.Commit(ctx)
 }
 
-func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs []embeddingInput, failure *llm.EmbedError) error {
+func (m *Module) recordInputFailures(ctx context.Context, spaceID int64, inputs []embeddingInput, failure *llm.EmbedError, slow bool) error {
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
+	message := failure.Error()
+	if slow {
+		message = failure.Detail
+	}
 	batch := &pgx.Batch{}
 	for _, input := range inputs {
-		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, last_error, next_attempt_at, gave_up)
-			VALUES ($1, $2, 1, $3, now() + interval '30 seconds', false)
+		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, content_attempts, last_error, next_attempt_at, gave_up, slow)
+			VALUES ($1, $2, 1, CASE WHEN $4 THEN 0 ELSE 1 END, $3, now() + interval '30 seconds', false, $4)
 			ON CONFLICT (space_id, embed_key) DO UPDATE SET
 			  attempts = knowledge_embedding_failures.attempts + 1,
+			  content_attempts = knowledge_embedding_failures.content_attempts + EXCLUDED.content_attempts,
 			  last_error = EXCLUDED.last_error,
+			  slow = EXCLUDED.slow,
 			  next_attempt_at = now() + LEAST(interval '30 minutes', interval '30 seconds' * power(2, LEAST(knowledge_embedding_failures.attempts, 6))),
-			  gave_up = knowledge_embedding_failures.attempts + 1 >= 5`, spaceID, input.key, failure.Error())
+			  gave_up = NOT EXCLUDED.slow AND knowledge_embedding_failures.content_attempts + EXCLUDED.content_attempts >= 5`, spaceID, input.key, message, slow)
 	}
 	results := tx.SendBatch(ctx, batch)
 	if err := results.Close(); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, spaceID, failure.Error()); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET last_error = $2, last_error_at = now() WHERE id = $1`, spaceID, message); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -554,7 +622,7 @@ func (m *Module) recordTooLongInputs(ctx context.Context, sp embeddingSpace, inp
 		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, last_error, next_attempt_at, gave_up, too_long)
 			VALUES ($1, $2, 1, $3, now(), true, true)
 			ON CONFLICT (space_id, embed_key) DO UPDATE SET last_error = EXCLUDED.last_error,
-			  next_attempt_at = now(), gave_up = true, too_long = true`, sp.ID, input.key, message)
+			  next_attempt_at = now(), gave_up = true, too_long = true, slow = false`, sp.ID, input.key, message)
 	}
 	if err := tx.SendBatch(ctx, batch).Close(); err != nil {
 		return err

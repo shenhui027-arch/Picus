@@ -40,7 +40,7 @@ func (s *Service) rerankSettings(ctx context.Context) (rerankView, error) {
 		return rerankView{}, fmt.Errorf("read rerank settings: %w", err)
 	}
 	view.Host = hostOf(baseURL)
-	view.NeedsConfirm = view.Host != view.ConfirmedHost
+	view.NeedsConfirm = view.Host == "" || view.Host != view.ConfirmedHost
 	return view, nil
 }
 
@@ -96,6 +96,10 @@ func (s *Service) setRerankHandler(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	host := hostOf(baseURL)
+	if host == "" {
+		bad("base_url_invalid", "接口地址必须是 http 或 https 的完整地址")
+		return
+	}
 	if body.ConfirmHost != host {
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.embedding_confirm_host", "请确认知识内容会发送到 "+host, map[string]any{"host": host})
 		return

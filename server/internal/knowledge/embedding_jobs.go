@@ -36,6 +36,7 @@ func (m *Module) UseEmbeddings(models EmbeddingSource, queue *jobs.Queue, cfg In
 	jobs.AddWorker[indexArgs](queue, indexWorker{m: m})
 	jobs.AddWorker[rechunkArgs](queue, rechunkWorker{m: m})
 	jobs.AddWorker[maintainArgs](queue, maintainWorker{m: m})
+	jobs.AddWorker[vectorIndexArgs](queue, vectorIndexWorker{m: m})
 	queue.AddPeriodic(5*time.Minute, indexArgs{})
 	queue.AddPeriodic(24*time.Hour, maintainArgs{})
 
