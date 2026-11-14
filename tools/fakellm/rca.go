@@ -1,0 +1,156 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+type rcaBrief struct {
+	Verdict string `json:"verdict"`
+	Window  struct {
+		Start string `json:"start"`
+		End   string `json:"end"`
+	} `json:"window"`
+	Candidates []rcaCandidate `json:"candidates"`
+	BlindSpots []string       `json:"blind_spots"`
+}
+
+type rcaCandidate struct {
+	ID     string `json:"id"`
+	Object string `json:"object"`
+	Change struct {
+		Kind   string `json:"kind"`
+		What   string `json:"what"`
+		Detail string `json:"detail"`
+	} `json:"change"`
+	FirstFailure *struct {
+		Service   string `json:"service"`
+		Operation string `json:"operation"`
+		Peer      string `json:"peer"`
+	} `json:"first_failure"`
+	Supports []struct {
+		TraceIDs    []string `json:"trace_ids"`
+		TemplateIDs []string `json:"template_ids"`
+	} `json:"supports"`
+	Against []string `json:"against"`
+}
+
+func parseRCACandidates(content string) (rcaBrief, bool) {
+	var brief rcaBrief
+	v, ok := parseJSON(content)
+	if !ok {
+		return brief, false
+	}
+	raw, _ := json.Marshal(v)
+	err := json.Unmarshal(raw, &brief)
+	return brief, err == nil && (brief.Verdict == "candidates" || brief.Verdict == "no_anomaly")
+}
+
+func successfulRCACandidates(results []result) (rcaBrief, bool) {
+	for _, r := range results {
+		if r.Name == toolRCACandidates && r.ok() {
+			if brief, ok := parseRCACandidates(r.Content); ok {
+				return brief, true
+			}
+		}
+	}
+	return rcaBrief{}, false
+}
+
+func (c rcaCandidate) cause() string {
+	parts := []string{c.Object}
+	var change []string
+	for _, s := range []string{c.Change.Kind, c.Change.What, c.Change.Detail} {
+		if s != "" {
+			change = append(change, s)
+		}
+	}
+	if len(change) > 0 {
+		parts = append(parts, "变化："+strings.Join(change, "，"))
+	}
+	if f := c.FirstFailure; f != nil {
+		location := strings.TrimSpace(f.Service + " " + f.Operation)
+		if f.Peer != "" {
+			location += " → " + f.Peer
+		}
+		parts = append(parts, "首个失败调用："+location)
+	}
+	return strings.Join(parts, "；") + "。"
+}
+
+func refutation(results []result) string {
+	var checks []string
+	for _, r := range results {
+		switch r.Name {
+		case toolTraceSummary, "get_trace", toolLogSamples:
+			if r.Ref != "" {
+				state := "已查看"
+				if !r.ok() {
+					state = "调用失败"
+				}
+				checks = append(checks, fmt.Sprintf("%s（%s，%s）", label(r.Name), r.Ref, state))
+			}
+		}
+	}
+	if len(checks) == 0 {
+		return "未取得可引用的补查结果，尚未推翻排第一的候选。"
+	}
+	return "为尝试推翻排第一的候选，检查了" + strings.Join(checks, "、") + "；现有结果没有推翻该候选。"
+}
+
+func serviceAnomaliesFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	services, ok := root["services"].([]any)
+	if !ok {
+		return ""
+	}
+	text := fmt.Sprintf("返回 %d 个服务的指标状态", len(services))
+	if len(services) == 0 {
+		return text
+	}
+	first, _ := services[0].(map[string]any)
+	service, _ := first["service"].(string)
+	text += "；第一项：" + service + "，" + renderScalars(first)
+	metrics, _ := first["metrics"].([]any)
+	if len(metrics) > 0 {
+		metric, _ := metrics[0].(map[string]any)
+		name, _ := metric["metric"].(string)
+		text += "；首个指标 " + name + "：" + renderScalars(metric)
+		start, _ := metric["onset_start"].(string)
+		end, _ := metric["onset_end"].(string)
+		if start != "" && end != "" {
+			text += "，异常起点区间 " + start + " 至 " + end
+		}
+	}
+	return truncate(text, 499)
+}
+
+func traceSummaryFinding(content string) string {
+	v, ok := parseJSON(content)
+	if !ok {
+		return ""
+	}
+	root, _ := v.(map[string]any)
+	locations, hasLocations := root["locations"].([]any)
+	slows, hasSlows := root["slow"].([]any)
+	if !hasLocations && !hasSlows {
+		return ""
+	}
+	text := fmt.Sprintf("本次抽样返回 %d 处终止错误、%d 处慢调用位置", len(locations), len(slows))
+	if len(locations) > 0 {
+		first, _ := locations[0].(map[string]any)
+		text += "；首个终止错误：" + renderScalars(first)
+	} else if len(slows) > 0 {
+		first, _ := slows[0].(map[string]any)
+		text += "；首个慢调用位置：" + renderScalars(first)
+	}
+	missing, _ := root["missing"].([]any)
+	incomplete, _ := root["incomplete"].([]any)
+	text += fmt.Sprintf("；缺失项 %d 项，未完成项 %d 项", len(missing), len(incomplete))
+	return truncate(text, 499)
+}

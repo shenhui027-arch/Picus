@@ -12,19 +12,22 @@ import (
 
 // Tool names of the Picus platform.
 const (
-	toolOverview    = "get_service_overview"
-	toolPromQL      = "query_promql"
-	toolLogQL       = "query_logql"
-	toolLogOverview = "log_overview"
-	toolLogSamples  = "log_samples"
-	toolIncidents   = "query_incidents"
-	toolDevices     = "query_devices"
-	toolKnowledge   = "search_knowledge"
-	toolTopology    = "get_topology"
-	toolDelegate    = "delegate_task"
-	toolSubmit      = "submit_report"
-	toolSkill       = "load_skill"
-	toolKube        = "query_kube"
+	toolOverview         = "get_service_overview"
+	toolPromQL           = "query_promql"
+	toolLogQL            = "query_logql"
+	toolLogOverview      = "log_overview"
+	toolLogSamples       = "log_samples"
+	toolRCACandidates    = "get_rca_candidates"
+	toolServiceAnomalies = "service_anomalies"
+	toolTraceSummary     = "trace_error_summary"
+	toolIncidents        = "query_incidents"
+	toolDevices          = "query_devices"
+	toolKnowledge        = "search_knowledge"
+	toolTopology         = "get_topology"
+	toolDelegate         = "delegate_task"
+	toolSubmit           = "submit_report"
+	toolSkill            = "load_skill"
+	toolKube             = "query_kube"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -256,6 +259,25 @@ func decideInvestigate(t *turn) reply {
 		}
 		plan[1].Calls = append(plan[1].Calls[:1], logs...)
 	}
+	if brief, ok := successfulRCACandidates(t.results[:t.prefetched]); ok && brief.Verdict == "candidates" && len(brief.Candidates) > 0 {
+		args := map[string]any{"service": svc, "start": brief.Window.Start, "end": brief.Window.End}
+		plan = []round{{"先查调用链错误分布，尝试推翻排第一的候选。", []call{{toolTraceSummary, args}}}}
+		var traceID, templateID string
+		for _, support := range brief.Candidates[0].Supports {
+			if traceID == "" && len(support.TraceIDs) > 0 {
+				traceID = support.TraceIDs[0]
+			}
+			if templateID == "" && len(support.TemplateIDs) > 0 {
+				templateID = support.TemplateIDs[0]
+			}
+		}
+		if traceID != "" {
+			plan = append(plan, round{"再看证据中的第一条调用链。", []call{{"get_trace", map[string]any{"trace_id": traceID}}}})
+		}
+		if templateID != "" {
+			plan = append(plan, round{"再核对证据中第一个模板的日志原文。", []call{logSamplesCall(templateID)}})
+		}
+	}
 	if t.req.Model == modelNoReport && t.anyTool && t.rounds == 0 {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
@@ -281,6 +303,10 @@ func buildReport(t *turn, svc string) map[string]any {
 	var picked logTemplate
 	logOK := false
 	var winStart, winEnd string
+	brief, hasBrief := successfulRCACandidates(t.results)
+	if hasBrief {
+		winStart, winEnd = brief.Window.Start, brief.Window.End
+	}
 	for _, r := range t.results {
 		if r.Name == toolSubmit {
 			continue
@@ -324,6 +350,12 @@ func buildReport(t *turn, svc string) map[string]any {
 	conclusion, root, object := "inconclusive", "", svc
 	top, _ := topLine(logLines)
 	switch {
+	case hasBrief && brief.Verdict == "no_anomaly":
+		gaps = append(gaps, "系统没有发现显著异常，暂时无法确定根因。")
+	case hasBrief && brief.Verdict == "candidates" && len(brief.Candidates) > 0:
+		conclusion = "root_cause"
+		root = truncate(brief.Candidates[0].cause(), 299)
+		object = brief.Candidates[0].Object
 	case len(evidence) == 0:
 		gaps = append(gaps, "没有任何一次工具调用成功，无法给出依据。")
 	case !logOK:
@@ -355,11 +387,28 @@ func buildReport(t *turn, svc string) map[string]any {
 			map[string]any{"kind": "approval", "title": "经审批后重启 " + svc + " 或回滚最近一次变更"},
 			map[string]any{"kind": "ticket", "title": "提交工单：补齐日志与指标后继续排查"})
 	}
-	return map[string]any{
+	report := map[string]any{
 		"conclusion": conclusion, "root_cause": root, "object": object,
 		"window_start": winStart, "window_end": winEnd,
 		"evidence": evidence, "gaps": gaps, "actions": actions,
 	}
+	if hasBrief {
+		report["gaps"] = append(gaps, brief.BlindSpots[:min(3, len(brief.BlindSpots))]...)
+		if brief.Verdict == "candidates" && len(brief.Candidates) > 0 {
+			report["candidate"] = brief.Candidates[0].ID
+			report["refutation"] = refutation(t.results[t.prefetched:])
+			ruledOut := []map[string]any{}
+			for _, candidate := range brief.Candidates[1:min(6, len(brief.Candidates))] {
+				reason := "名次靠后，证据弱于所选候选"
+				if len(candidate.Against) > 0 {
+					reason = truncate(candidate.Against[0], 299)
+				}
+				ruledOut = append(ruledOut, map[string]any{"candidate": candidate.ID, "reason": reason})
+			}
+			report["ruled_out"] = ruledOut
+		}
+	}
+	return report
 }
 
 // ---- expert mode ----
@@ -585,6 +634,7 @@ func delegateAnswer(t *turn) string {
 var toolLabels = map[string]string{
 	toolOverview: "服务概览", toolPromQL: "错误率指标", toolLogQL: "报错日志",
 	toolLogOverview: "日志概览", toolLogSamples: "日志原文",
+	toolRCACandidates: "根因候选", toolServiceAnomalies: "服务异常", toolTraceSummary: "调用链错误汇总",
 	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑", toolKube: "Kubernetes",
 	"query_traces": "调用链", "get_trace": "调用链详情",
 }
@@ -852,6 +902,28 @@ func finding(r result, svc string) string {
 		return fallback
 	case toolLogSamples:
 		if s := logSamplesFinding(r.Content); s != "" {
+			return s
+		}
+		return fallback
+	case toolRCACandidates:
+		if brief, ok := parseRCACandidates(r.Content); ok {
+			if brief.Verdict == "no_anomaly" {
+				return "系统没有发现显著异常"
+			}
+			if len(brief.Candidates) == 0 {
+				return "没有返回根因候选"
+			}
+			first := brief.Candidates[0]
+			return fmt.Sprintf("返回 %d 个根因候选，排第一的是 %s：%s", len(brief.Candidates), first.ID, truncate(first.cause(), 350))
+		}
+		return fallback
+	case toolServiceAnomalies:
+		if s := serviceAnomaliesFinding(r.Content); s != "" {
+			return s
+		}
+		return fallback
+	case toolTraceSummary:
+		if s := traceSummaryFinding(r.Content); s != "" {
 			return s
 		}
 		return fallback

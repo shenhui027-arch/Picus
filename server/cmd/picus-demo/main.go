@@ -61,7 +61,8 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate)
+	w.fault = env("PICUS_DEMO_FAULT", "pool")
+	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate, "fault", w.fault)
 
 	var wg sync.WaitGroup
 	wg.Add(2)

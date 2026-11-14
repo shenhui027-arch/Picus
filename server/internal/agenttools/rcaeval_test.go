@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"runtime"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -82,9 +84,22 @@ func TestRCAEval(t *testing.T) {
 		name string
 		seed int64
 	}
+	// RCAEVAL_SEEDS=6,7 runs other seeds than the ones the rules were tuned on: the held-out
+	// set, run once when the rules are final and reported apart (docs/验收/RCA第二期).
+	seeds := rcaeval.Seeds
+	if list := os.Getenv("RCAEVAL_SEEDS"); list != "" {
+		seeds = nil
+		for _, text := range strings.Split(list, ",") {
+			seed, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+			if err != nil {
+				t.Fatalf("RCAEVAL_SEEDS: %v", err)
+			}
+			seeds = append(seeds, seed)
+		}
+	}
 	var jobs []job
 	for _, name := range rcaeval.Names() {
-		for _, seed := range rcaeval.Seeds {
+		for _, seed := range seeds {
 			jobs = append(jobs, job{name, seed})
 		}
 	}
@@ -259,7 +274,6 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 			ID       string `json:"id"`
 			Object   string `json:"object"`
 			Kind     string `json:"kind"`
-			Change   string `json:"change"`
 			Supports []struct {
 				Signal      string   `json:"signal"`
 				Text        string   `json:"text"`
@@ -323,10 +337,13 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 		}
 	}
 	if len(sc.Missing) > 0 {
-		blind := strings.Join(cands.BlindSpots, "；")
+		// One blind spot has to name both what is missing and, unless a whole store is down, whose.
 		for _, m := range sc.Missing {
-			if what, _, _ := strings.Cut(m, "："); !strings.Contains(blind, what) {
-				fail("%s is missing (%s), but the blind spots do not say so: %q", what, m, blind)
+			what, _, _ := strings.Cut(m, "：")
+			if !slices.ContainsFunc(cands.BlindSpots, func(b string) bool {
+				return strings.Contains(b, what) && (sc.LokiDown || strings.Contains(b, sc.RootObject))
+			}) {
+				fail("%s is missing (%s), but no blind spot says so about %s: %q", what, m, sc.RootObject, cands.BlindSpots)
 			}
 		}
 	}
@@ -340,6 +357,7 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 				Metrics []struct {
 					Metric     string `json:"metric"`
 					Status     string `json:"status"`
+					Source     string `json:"source"`
 					OnsetStart string `json:"onset_start"`
 					OnsetEnd   string `json:"onset_end"`
 				} `json:"metrics"`
@@ -356,10 +374,16 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 			}
 			var earliest time.Time
 			for _, s := range out.Services {
-				missing, normal := false, false
+				missing := false
 				for _, m := range s.Metrics {
 					missing = missing || m.Status == "missing"
-					normal = normal || m.Status == "normal"
+					// Whatever is not missing for a service without span metrics of its own was
+					// measured by its callers, and has to say so: the model must not read it as
+					// something the service reported itself.
+					if (contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service)) && m.Status != "missing" &&
+						m.Source != "callers" && !strings.HasPrefix(m.Metric, "caller_") {
+						fail("service_anomalies shows %s of %s, which has no span metrics of its own, without saying it comes from its callers", m.Metric, s.Service)
+					}
 					if s.Service == sc.RootObject && m.Status == "anomalous" {
 						if at, err := time.Parse(time.RFC3339, m.OnsetStart); err == nil && (earliest.IsZero() || at.Before(earliest)) {
 							earliest = at
@@ -367,7 +391,9 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 					}
 				}
 				if contains(sc.NoSpanMetrics, s.Service) || contains(sc.Untraced, s.Service) {
-					if !missing || normal {
+					// Its own span metrics have to be reported missing. Rows derived from its callers'
+					// edges may well be normal: that is true and useful, not a claim about the service.
+					if !missing {
 						fail("service_anomalies does not report the missing metrics of %s as missing", s.Service)
 					}
 				}

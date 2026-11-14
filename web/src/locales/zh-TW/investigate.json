@@ -161,5 +161,72 @@
       "sampled_estimate": "其他級別抽樣估算"
     },
     "lines_other": "{{mark}}{{count}} 行 / 基線 {{baseline}}"
+  },
+  "rca": {
+    "title": "根因候選",
+    "unknown": "未知",
+    "missing": "缺失",
+    "selected": "報告選中",
+    "ruledOut": "已排除",
+    "noAnomaly": "未發現顯著異常",
+    "noCandidates": "沒有可列出的候選",
+    "firstFailure": "最先出問題",
+    "onset": "起始",
+    "supports": "支援",
+    "against": "反對",
+    "refutation": "推翻嘗試",
+    "affected": "受影響範圍",
+    "excluded": "已排除",
+    "blindSpots": "盲區",
+    "copyQuery": "複製查詢",
+    "openTrace": "開啟呼叫鏈 {{id}}",
+    "slow": "慢",
+    "normalCount_other": "{{count}} 項正常",
+    "share": "佔失敗呼叫鏈 {{share}}（平時 {{normal}}）· {{count}} 條",
+    "median": "中位 {{slow}} 毫秒（平時 {{normal}}）",
+    "kind": {
+      "service": "服務",
+      "datastore": "資料庫",
+      "host": "主機",
+      "edge": "呼叫邊"
+    },
+    "change": {
+      "instances": "例項數變化",
+      "saturation": "資源飽和",
+      "traffic": "流量變化",
+      "unavailable": "不可用",
+      "unknown": "變化未知"
+    },
+    "signal": {
+      "strength": "強度",
+      "trace": "呼叫鏈",
+      "order": "先後",
+      "change": "變更",
+      "log": "日誌",
+      "topology": "拓撲",
+      "time": "時間"
+    },
+    "rule": {
+      "symptom": "只是症狀",
+      "unrelated": "無關",
+      "too_late": "出問題太晚",
+      "baseline": "基線本就如此"
+    },
+    "metric": {
+      "anomalous": "異常",
+      "normal": "正常",
+      "missing": "缺失",
+      "insufficient": "資料不足"
+    },
+    "direction": {
+      "up": "上升",
+      "down": "下降"
+    },
+    "shape": {
+      "spike": "尖峰",
+      "step": "階躍",
+      "ramp": "爬升",
+      "recovered": "已恢復"
+    }
   }
 }

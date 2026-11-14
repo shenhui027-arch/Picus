@@ -48,7 +48,7 @@ interface SamplesData {
 }
 
 /** The JSON a log tool handed the model: after the header line, before any "not fully given" note. Null when it does not parse. */
-function parseResult<T>(result: string): T | null {
+export function parseResult<T>(result: string): T | null {
   const newline = result.indexOf('\n');
   if (newline < 0) return null;
   let body = result.slice(newline + 1);

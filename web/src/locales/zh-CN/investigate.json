@@ -161,5 +161,72 @@
       "sampled_estimate": "其他级别抽样估算"
     },
     "lines_other": "{{mark}}{{count}} 行 / 基线 {{baseline}}"
+  },
+  "rca": {
+    "title": "根因候选",
+    "unknown": "未知",
+    "missing": "缺失",
+    "selected": "报告选中",
+    "ruledOut": "已排除",
+    "noAnomaly": "未发现显著异常",
+    "noCandidates": "没有可列出的候选",
+    "firstFailure": "最先出问题",
+    "onset": "起始",
+    "supports": "支持",
+    "against": "反对",
+    "refutation": "推翻尝试",
+    "affected": "受影响范围",
+    "excluded": "已排除",
+    "blindSpots": "盲区",
+    "copyQuery": "复制查询",
+    "openTrace": "打开调用链 {{id}}",
+    "slow": "慢",
+    "normalCount_other": "{{count}} 项正常",
+    "share": "占失败调用链 {{share}}（平时 {{normal}}）· {{count}} 条",
+    "median": "中位 {{slow}} 毫秒（平时 {{normal}}）",
+    "kind": {
+      "service": "服务",
+      "datastore": "数据库",
+      "host": "主机",
+      "edge": "调用边"
+    },
+    "change": {
+      "instances": "实例数变化",
+      "saturation": "资源饱和",
+      "traffic": "流量变化",
+      "unavailable": "不可用",
+      "unknown": "变化未知"
+    },
+    "signal": {
+      "strength": "强度",
+      "trace": "调用链",
+      "order": "先后",
+      "change": "变更",
+      "log": "日志",
+      "topology": "拓扑",
+      "time": "时间"
+    },
+    "rule": {
+      "symptom": "只是症状",
+      "unrelated": "无关",
+      "too_late": "出问题太晚",
+      "baseline": "基线本就如此"
+    },
+    "metric": {
+      "anomalous": "异常",
+      "normal": "正常",
+      "missing": "缺失",
+      "insufficient": "数据不足"
+    },
+    "direction": {
+      "up": "上升",
+      "down": "下降"
+    },
+    "shape": {
+      "spike": "尖峰",
+      "step": "阶跃",
+      "ramp": "爬升",
+      "recovered": "已恢复"
+    }
   }
 }

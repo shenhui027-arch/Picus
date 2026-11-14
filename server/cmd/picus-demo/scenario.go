@@ -10,7 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// faultWindow is the first three minutes of every ten, by wall clock: order-api runs out of database connections.
+// faultWindow is the first three minutes of every ten, by wall clock.
 func faultWindow(now time.Time) bool { return now.Minute()%10 < 3 }
 
 // ingress sends rate requests per second into checkout-web until ctx ends.
@@ -69,6 +69,11 @@ func (w *world) inventoryHandler(ctx context.Context, in *inst, start time.Time)
 }
 
 func (w *world) paymentHandler(ctx context.Context, in *inst, start time.Time) result {
+	if w.fault == "payment-down" && faultWindow(time.Now()) {
+		end := start.Add(lat(2*time.Millisecond, 0.3))
+		in.log(ctx, end, otlog.SeverityError, "支付服务不可用: connection refused")
+		return result{end, 500, "connection refused"}
+	}
 	if rand.Float64() < 0.01 {
 		end := start.Add(lat(800*time.Millisecond, 0.3))
 		in.log(ctx, end, otlog.SeverityError, "支付网关超时，渠道 alipay 无响应", otlog.String("channel", "alipay"))
@@ -93,12 +98,16 @@ func (w *world) createOrder(ctx context.Context, in *inst, start time.Time) resu
 	t := w.inner(ctx, in, "校验购物车", start.Add(time.Millisecond), func(context.Context) (time.Time, string) {
 		return start.Add(time.Millisecond + lat(4*time.Millisecond, 0.3)), ""
 	})
-	if faultWindow(time.Now()) && rand.Float64() < 0.15 {
+	if w.fault == "pool" && faultWindow(time.Now()) && rand.Float64() < 0.15 {
 		return w.poolExhausted(ctx, in, t)
 	}
 	t = w.call(ctx, in, w.inventory, "POST", "/api/inventory/reserve", "/api/inventory/reserve", t, w.inventoryHandler).end
 	p := w.call(ctx, in, w.payment, "POST", "/api/payments", "/api/payments", t, w.paymentHandler)
 	if p.status >= 500 {
+		if p.err == "connection refused" {
+			in.log(ctx, p.end, otlog.SeverityError, "支付服务不可用，创建订单失败", otlog.String("upstream", "payment-api"))
+			return result{p.end, 500, p.err}
+		}
 		// A declined payment is the customer's problem, not an order-api failure.
 		in.log(ctx, p.end, otlog.SeverityWarn, "支付失败，订单未创建", otlog.String("upstream", "payment-api"))
 		return result{p.end, 402, ""}
@@ -109,9 +118,17 @@ func (w *world) createOrder(ctx context.Context, in *inst, start time.Time) resu
 	}
 	order := rand.IntN(900000) + 100000
 	end := w.inner(ctx, in, "创建订单", p.end, func(ctx context.Context) (time.Time, string) {
+		dur := lat(14*time.Millisecond, 0.5)
+		if w.fault == "mysql-slow" && faultWindow(time.Now()) {
+			dur = 1500*time.Millisecond + time.Duration(rand.Int64N(int64(2500*time.Millisecond)))
+			failed = ""
+			if dur > 2*time.Second {
+				failed = "query timeout"
+			}
+		}
 		e := w.query(ctx, in, "mysql", "mysql-orders", "orders", "INSERT orders",
 			fmt.Sprintf("INSERT INTO orders (id, user_id, amount, status) VALUES (%d, ?, ?, 'created')", order),
-			p.end.Add(time.Millisecond), lat(14*time.Millisecond, 0.5), failed)
+			p.end.Add(time.Millisecond), dur, failed)
 		if failed != "" {
 			in.log(ctx, e, otlog.SeverityError, "创建订单失败: "+failed, otlog.String("db.system", "mysql"))
 		}
@@ -125,15 +142,23 @@ func (w *world) createOrder(ctx context.Context, in *inst, start time.Time) resu
 
 func (w *world) getOrder(ctx context.Context, in *inst, start time.Time) result {
 	t := start.Add(time.Millisecond)
-	if faultWindow(time.Now()) && rand.Float64() < 0.15 {
+	if w.fault == "pool" && faultWindow(time.Now()) && rand.Float64() < 0.15 {
 		return w.poolExhausted(ctx, in, t)
 	}
 	failed := ""
 	if rand.Float64() < 0.005 {
 		failed = "Lock wait timeout exceeded; try restarting transaction"
 	}
+	dur := lat(9*time.Millisecond, 0.6)
+	if w.fault == "mysql-slow" && faultWindow(time.Now()) {
+		dur = 1500*time.Millisecond + time.Duration(rand.Int64N(int64(2500*time.Millisecond)))
+		failed = ""
+		if dur > 2*time.Second {
+			failed = "query timeout"
+		}
+	}
 	end := w.query(ctx, in, "mysql", "mysql-orders", "orders", "SELECT orders",
-		"SELECT id, user_id, amount, status, created_at FROM orders WHERE id = ?", t, lat(9*time.Millisecond, 0.6), failed)
+		"SELECT id, user_id, amount, status, created_at FROM orders WHERE id = ?", t, dur, failed)
 	if failed != "" {
 		in.log(ctx, end, otlog.SeverityError, "查询订单失败: "+failed)
 		return result{end, 500, failed}

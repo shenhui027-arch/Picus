@@ -149,6 +149,7 @@ services:
     restart: unless-stopped
     environment:
       PICUS_DEMO_OTLP_ENDPOINT: otel-collector:4317
+      PICUS_DEMO_FAULT: ${PICUS_DEMO_FAULT:-pool}
     depends_on: [otel-collector]
 
   # A stand-in managed machine for trying the Edge. In the console open Settings -> Edge agents and

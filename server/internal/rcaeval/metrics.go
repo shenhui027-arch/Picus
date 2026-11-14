@@ -401,6 +401,9 @@ func (r *recorder) finish(st *store, cat *catalog, t0ms int64, now float64, drop
 		}
 		if dropped[server.name] {
 			serverEnv, serverNS = "", "" // a service without spans is a virtual node, known only by name
+			if !g.store {
+				conn = "virtual_node" // what Tempo writes for an uninstrumented callee with enable_virtual_node_label
+			}
 		}
 		base := newLabels("client", client.name, "server", server.name, "client_service_namespace", client.namespace, "server_service_namespace", serverNS,
 			"client_deployment_environment", environment, "server_deployment_environment", serverEnv, "connection_type", conn, "job", "tempo-metrics-generator")

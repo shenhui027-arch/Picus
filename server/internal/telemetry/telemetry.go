@@ -115,6 +115,8 @@ func (m *Module) Register(r *httpapi.Router) {
 		{"/logs/volume", m.logVolume},
 		{"/logs/facets", m.logFacets},
 		{"/logs/labels", m.logLabels},
+		{"/rca/anomalies", m.rcaAnomalies},
+		{"/rca/traces", m.rcaTraces},
 		{"/traces/services", m.traceServices},
 		{"/traces/search", m.traceSearch},
 		{"/traces/{id}", m.traceByID},

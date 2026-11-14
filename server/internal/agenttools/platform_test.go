@@ -136,6 +136,9 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"log_stats":            {`{"service":"a","lookback_minutes":5}`, `{"services":["a","b"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
 		"log_overview":         {`{"service":"a","lookback_minutes":5}`, `{"services":["a"],"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00","baseline_start":"2026-11-13T08:00:00+08:00","baseline_end":"2026-11-13T08:30:00+08:00"}`, `{"selector":"{a=\"b\"}"}`},
 		"log_samples":          {`{"id":"T-0a1b2c","order":"peak","limit":5,"window":"baseline"}`},
+		"service_anomalies":    {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"trace_error_summary":  {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
+		"get_rca_candidates":   {`{"service":"a","lookback_minutes":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"query_traces":         {`{"service":"a","status":"ok","min_duration_ms":1,"lookback_minutes":5,"limit":5}`, `{"start":"2026-11-13T09:00:00+08:00","end":"2026-11-13T09:30:00+08:00"}`},
 		"get_trace":            {`{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`},
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
@@ -196,7 +199,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
 	}
 	for _, tool := range tools {
-		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") { // not backed by the fake modules here; the log tools go through the real routes in logeval_test.go
+		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
+			tool.Name == "service_anomalies" || tool.Name == "trace_error_summary" || tool.Name == "get_rca_candidates" { // not backed by the fake modules here; the log and RCA tools go through the real routes in logeval_test.go and rcaeval_test.go
 			continue
 		}
 		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {

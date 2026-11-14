@@ -15,6 +15,7 @@ import {
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
+import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 
 /** The server's own wording for why a report has no conclusion, translated when its stable reason code is known; otherwise its text as is. */
 function useReason() {
@@ -88,6 +89,7 @@ function StepDetail({ step }: { step: Step }) {
       </p>
       {args && <Block title={t('arguments')}>{args}</Block>}
       <LogEvidence step={step} />
+      <RcaEvidence step={step} />
       {step.error && <p role="alert" className="m-0 text-[13px] text-bad-text">{step.error}</p>}
       {step.result ? <Block title={t('result')}>{step.result}</Block> : <p className="m-0 text-[13px] text-dim">{t('noResult')}</p>}
     </div>
@@ -300,7 +302,8 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
 
   const [wantSteps, setWantSteps] = useState(false);
   const [showProcess, setShowProcess] = useState(false);
-  const steps = useSteps(report.id, wantSteps || showProcess, active);
+  // One steps request once the run is over feeds the root-cause candidates; expanding evidence or the process reuses it.
+  const steps = useSteps(report.id, wantSteps || showProcess || (report.run_id !== null && !active && status !== 'skipped'), active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
@@ -395,6 +398,10 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
               </p>
             )}
           </div>
+        )}
+
+        {ran && report.run_id !== null && (
+          <div className={status === 'rejected' ? 'opacity-70' : ''}><RcaCandidates report={report} steps={steps.data} headingClass={style.heading} /></div>
         )}
 
         {evidence.length > 0 && (
