@@ -224,13 +224,16 @@ func buildS2() {
 		{"dolphinscheduler", "zh", "dolphinscheduler/docs/docs/zh/faq.md", 0},
 		{"shardingsphere", "zh", "shardingsphere/docs/document/content/faq/_index.cn.md", 0},
 	}
+	// Format fix (../README.md, 格式修改登记): Doris's load-faq titles its entries as level-3 issue
+	// headings, not phrased as questions, so every level-3 heading there is a question.
+	dorisAllLevel := map[string]int{"load-faq.md": 3}
 	for _, dir := range []struct{ lang, rel string }{
 		{"zh", "doris/i18n/zh-CN/docusaurus-plugin-content-docs/current/faq"},
 		{"en", "doris/docs/faq"},
 	} {
 		walkFiles(filepath.Join(raw, dir.rel), func(rel, _ string) {
 			if strings.HasSuffix(rel, ".md") || strings.HasSuffix(rel, ".mdx") {
-				faqs = append(faqs, faqSource{"doris", dir.lang, dir.rel + "/" + rel, 0})
+				faqs = append(faqs, faqSource{"doris", dir.lang, dir.rel + "/" + rel, dorisAllLevel[path.Base(rel)]})
 			}
 		})
 	}

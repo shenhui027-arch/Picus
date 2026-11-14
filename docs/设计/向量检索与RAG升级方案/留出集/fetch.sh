@@ -16,7 +16,7 @@ SOURCES=(
   "prom-runbooks|https://github.com/prometheus-operator/runbooks|main|Apache-2.0|content/runbooks"
   "kube-prometheus|https://github.com/prometheus-operator/kube-prometheus|main|Apache-2.0|manifests/*prometheusRule.yaml"
   "openshift-runbooks|https://github.com/openshift/runbooks|master|Apache-2.0|alerts"
-  "openshift-cmo|https://github.com/openshift/cluster-monitoring-operator|master|Apache-2.0|assets/**/*rule*.yaml"
+  "openshift-cmo|https://github.com/openshift/cluster-monitoring-operator|main|Apache-2.0|assets/**/*rule*.yaml"
   "nightingale|https://github.com/ccfos/nightingale|main|Apache-2.0|integrations/*/alerts"
   "doris|https://github.com/apache/doris-website|master|Apache-2.0|i18n/zh-CN/docusaurus-plugin-content-docs/current docs"
   "apisix|https://github.com/apache/apisix|master|Apache-2.0|docs/zh/latest docs/en/latest"
@@ -32,7 +32,9 @@ for s in "${SOURCES[@]}"; do
     git clone --quiet --filter=blob:none --no-checkout --depth 1 --branch "$branch" "$url" "$dir"
   fi
   # shellcheck disable=SC2086
-  git -C "$dir" sparse-checkout set --no-cone $paths LICENSE
+  # /LICENSE: the root license only (a bare LICENSE matches every vendored one); MSYS_NO_PATHCONV keeps
+  # Git Bash from turning the leading slash into a Windows path.
+  (cd "$dir" && MSYS_NO_PATHCONV=1 git sparse-checkout set --no-cone $paths /LICENSE)
   git -C "$dir" checkout --quiet
   commit=$(git -C "$dir" rev-parse HEAD)
   test -f "$dir/LICENSE" || { echo "$id: no LICENSE file at the root" >&2; exit 1; }

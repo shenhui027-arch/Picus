@@ -35,7 +35,14 @@ HOLDOUT=/c/rt/corpus/chunking-holdout bash build.sh   # 需要 Docker
 
 ## 格式修改登记
 
-（下载后若需按格式修改构造程序，在这里逐条记录。）
+1. `fetch.sh`：`openshift-cmo`（openshift/cluster-monitoring-operator）的分支由 `master` 改为 `main`。原因：该仓库没有 `master` 分支（默认分支是 `main`），浅克隆失败。只改了分支名，取的路径不变。
+2. Doris 2.1 中文 PDF 未下载。原因：`doris.apache.org/archived-docs`（以及 `/zh-CN/archived-docs/`）上 2.1 中文 PDF 的链接指向 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 `doris.apache.org` / `apache.org` 域名下，按执行约定不下载；`manifest.json` 里因此没有 `doris-pdf` 一项，PDF 子项（只算切片完整性）暂缺。
+3. `build/main.go`：Doris 的 `load-faq.md`（中英两份）改为「每个三级标题都是问题」（`allLevel` 3）。原因：首次构造时这一页产出 0 题。它的结构是三个二级分类标题、下面 16 个三级条目标题，条目标题写成报错/现象的标题而不是问句，`questions()` 的问句判断一条也匹配不上。其余 Doris FAQ 页的条目同样是三级标题（安装、数据、SQL、BI 四页的三级标题全部被问句判断选中，改不改结果一样），所以只对这一页按层级取。未改的结构差异：`lakehouse-faq.md` 的条目是二级分类下的有序列表项而不是标题，`correctness-faq.md` 是一张表格，两页仍产出 0 题。
+4. `fetch.sh`：稀疏规则里的 `LICENSE` 改为 `/LICENSE`（只取仓库根目录的许可证；原来会匹配 vendor 目录下的同名文件，openshift-cmo 多取了 314 个），并在 Git Bash 里不让它被转换成 Windows 路径；`build.sh` 用 `pwd -W` 取 Docker 能挂载的路径（工作树在 `%TEMP%` 下时 `pwd` 返回 `/tmp/...`，挂进去是空目录）。只影响取数的范围和运行方式，重新构造后两个哈希不变。
+
+## 快照
+
+2026-11-14 构造：查询 `722ac874c144bddfd23cbf1cc0eaee47f4c5fe7f7ed8db3ed65db1b92fb9c915`，语料 `dfe0e5ad42d2d4272f96306334d1bd6b4eb5a794f0f880522f7078a64ce5ea5a`（`snapshot.json`）。计分查询 1,122 条（S1 106、S2 273、S4 743），冒烟 130 条，封存 992 条；语料 3,377 篇。下载时没有见到写给执行者的指令；APISIX 的 AI 插件文档里有提示注入的示例请求体，是产品文档的内容，已当数据处理。
 
 ## 运行记录（封存集）
 
