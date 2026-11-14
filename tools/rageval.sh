@@ -10,7 +10,7 @@
 # The addresses are seen from inside a container: use host.docker.internal for a service on this
 # machine. RAGEVAL_EMBED_KEY / RAGEVAL_RERANK_KEY are passed on when set; nothing else is read.
 # The held-out set (docs/设计/向量检索与RAG升级方案/留出集) instead: RAGEVAL_SET_HOST=<its set/ directory>
-# RAGEVAL_SPLIT=smoke|sealed; the sealed split reports totals only. RAGEVAL_BATCH_URL embeds the documents
+# RAGEVAL_SPLIT=dev|sealed (dev: the visible 10%); the sealed split reports totals only and checks the set against snapshot.json. RAGEVAL_BATCH_URL embeds the documents
 # (the same model on a GPU), queries still go to RAGEVAL_EMBED_URL.
 #
 # Needs Docker; a throwaway pgvector/pgvector:pg17 is started and removed.
@@ -20,7 +20,7 @@ TEST=TestRetrievalEval
 set_args=()
 if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
   TEST=TestRetrievalEvalSet
-  set_args=(-v "$RAGEVAL_SET_HOST:/set:ro" -e RAGEVAL_SET=/set -e RAGEVAL_SPLIT="${RAGEVAL_SPLIT:-smoke}" -e RAGEVAL_BATCH_URL="${RAGEVAL_BATCH_URL:-}")
+  set_args=(-v "$RAGEVAL_SET_HOST:/set:ro" -e RAGEVAL_SET=/set -e RAGEVAL_SPLIT="${RAGEVAL_SPLIT:-dev}" -e RAGEVAL_BATCH_URL="${RAGEVAL_BATCH_URL:-}")
 fi
 NET=picus-rageval-$$
 PG=picus-rageval-pg-$$

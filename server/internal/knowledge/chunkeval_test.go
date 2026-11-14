@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -44,17 +45,21 @@ const (
 )
 
 type chunkGroup struct {
-	Docs, Chunks, Empty       int
-	Short                     int   // pieces of a section (cut by length) with less than shortChunkTokens
-	ShortWhole                int   // whole sections that are that short: units of meaning, reported apart
-	Tokens                    []int `json:"-"`
-	TokensP10P50P90Max        [4]int
-	RealTokensP50P90Max       [4]int `json:",omitempty"`
-	OverCap, OverEmbed        int    // by real tokens when a tokenizer is given, else by estimate
-	OverRerank                int
-	RerankTokensCut           int // tokens of passages the reranker never sees
-	Cuts, MidLineCuts         int // cuts between consecutive chunks of one section, and those inside a line
-	MidSentenceCuts           int
+	Docs, Chunks, Empty int
+	Short               int   // pieces of a section (cut by length) with less than shortChunkTokens
+	ShortWhole          int   // whole sections that are that short: units of meaning, reported apart
+	Tokens              []int `json:"-"`
+	TokensP10P50P90Max  [4]int
+	RealTokensP50P90Max [4]int `json:",omitempty"`
+	OverCap, OverEmbed  int    // by real tokens when a tokenizer is given, else by estimate
+	OverRerank          int
+	RerankTokensCut     int // tokens of passages the reranker never sees
+	// Cuts are judged by the source alone, not by the chunker's own marks: a cut whose two sides
+	// run on in a paragraph of prose, a code block or a code file was made inside it.
+	Cuts                      int // cuts inside a paragraph, a code block or a code file
+	MidSentenceCuts           int // of those in prose, not at the end of a sentence
+	MidLineCuts               int // of those in code, inside a line
+	MergedAcrossSections      int // chunks holding another section's heading as a line: merged across sections
 	Elements                  map[string]*elementCount
 	IntroApart                int
 	PageBreaks, PageBreaksCut int // paragraphs across a page break, and those whose halves are in two chunks
@@ -108,26 +113,42 @@ func TestChunkIntegrity(t *testing.T) {
 		}
 		title := firstNonEmpty(parsed.Title, filepath.Base(file))
 		measureChunks(g, title, chunks, tokenizer)
-		for i := 1; i < len(chunks); i++ {
-			if !chunks[i].continues {
-				continue
-			}
-			g.Cuts++
-			midLine := !strings.Contains(chunks[i].glue, "\n")
-			if midLine {
-				g.MidLineCuts++
-			}
-			if midLine && !ceEndsSentence(chunks[i-1].content) {
-				g.MidSentenceCuts++
-				example(sealed, chunkExample{name, file, "mid_sentence", ceTail(chunks[i-1].content), ceHead(chunks[i].content)})
-			}
-		}
 		normalized := make([]string, len(chunks))
 		for i, c := range chunks {
 			normalized[i] = ceNormalize(c.content)
 		}
+		var sources []ceSource
+		var pages [][]string
 		switch format {
 		case "markdown", "docx":
+			sources = markdownSources(parsed.Body)
+		case "pdf":
+			raw, err := pdfPages(data)
+			if err != nil {
+				return
+			}
+			pages = cleanPages(raw)
+			var all []string
+			for _, p := range pages {
+				all = append(all, p...)
+			}
+			sources = []ceSource{{kind: "prose", text: ceNormalize(strings.Join(all, " "))}}
+		}
+		measureCuts(g, sources, chunks, func(kind, before, after string) {
+			example(sealed, chunkExample{name, file, kind, before, after})
+		})
+		switch format {
+		case "markdown", "docx":
+			headings := markdownHeadings(parsed.Body)
+			for _, c := range chunks {
+				for _, line := range strings.Split(c.content, "\n") {
+					if line = ceNormalize(line); line != "" && line != ceNormalize(c.heading) && headings[line] {
+						g.MergedAcrossSections++
+						example(sealed, chunkExample{name, file, "merged_across_sections", c.heading, line})
+						break
+					}
+				}
+			}
 			// Elements come in document order, and so do the chunks: each element is looked for from
 			// where the one before it was found, so a repeated header or command line is not taken
 			// from an earlier chunk.
@@ -179,26 +200,44 @@ func TestChunkIntegrity(t *testing.T) {
 				}
 			}
 		case "pdf":
-			pages, err := pdfPages(data)
-			if err != nil {
-				return
-			}
-			var kept []string
-			for _, p := range pages {
-				if p = strings.TrimSpace(p); p != "" {
-					kept = append(kept, p)
+			// A paragraph runs across a page break when, with running headers, footers and page
+			// numbers taken away, the page does not end a sentence, its last line is a full one, and
+			// the next page does not open a new block (a heading, a numbered or bulleted item).
+			full, cursor := ceFullLine(pages), 0
+			for i := 0; i+1 < len(pages); i++ {
+				prev, next := pages[i], pages[i+1]
+				if len(prev) == 0 || len(next) == 0 {
+					continue
 				}
-			}
-			for i := 0; i+1 < len(kept); i++ {
-				if ceEndsSentence(kept[i]) {
+				last, first := prev[len(prev)-1], next[0]
+				if ceEndsSentence(last) || utf8.RuneCountInString(last) < full || ceBlockStart.MatchString(first) {
 					continue
 				}
 				g.PageBreaks++
-				tail, head := ceNormalize(ceTail(kept[i])), ceNormalize(ceHead(kept[i+1]))
-				a, b := ceFind(normalized, tail, 0), ceFind(normalized, head, 0)
-				if a >= 0 && b >= 0 && a != b {
+				// Looked for by the last and first text lines themselves: a window over several lines could
+				// straddle a furniture line that was taken away here but is still in the chunk.
+				tail, head := ceNormalize(ceTail(last)), ceNormalize(ceHead(first))
+				// In document order: the start of the next page from where the last one was found, and
+				// the end of this page in the nearest chunk up to it (text repeated further on cannot
+				// pull the search ahead). A side not found is counted, not guessed.
+				b := ceFind(normalized, head, cursor)
+				a := -1
+				for k := b; k >= cursor && k >= 0; k-- {
+					at := strings.Index(normalized[k], tail)
+					// In the same chunk as the next page's start only when it comes before it.
+					if at >= 0 && (k < b || at < strings.Index(normalized[b], head)) {
+						a = k
+						break
+					}
+				}
+				if a < 0 || b < 0 {
+					g.Unmatched++
+					continue
+				}
+				cursor = b
+				if a != b {
 					g.PageBreaksCut++
-					example(sealed, chunkExample{name, file, "page_break_cut", ceTail(kept[i]), ceHead(kept[i+1])})
+					example(sealed, chunkExample{name, file, "page_break_cut", tail, head})
 				}
 			}
 		}
@@ -235,18 +274,9 @@ func TestChunkIntegrity(t *testing.T) {
 			g := group("开发集-代码")
 			g.Docs++
 			measureChunks(g, rel, split.chunks, "")
-			for i := 1; i < len(split.chunks); i++ {
-				if !split.chunks[i].continues {
-					continue
-				}
-				g.CodeCuts++
-				lines := strings.Split(strings.TrimRight(split.chunks[i-1].content, "\n"), "\n")
-				last := strings.TrimSpace(lines[len(lines)-1])
-				if last != "" && !strings.HasSuffix(last, "}") && !strings.HasSuffix(last, ";") && !strings.HasSuffix(last, ")") {
-					g.CodeCutsMidStmt++
-					example(false, chunkExample{"开发集-代码", rel, "code_mid_statement", ceTail(split.chunks[i-1].content), ceHead(split.chunks[i].content)})
-				}
-			}
+			measureCuts(g, []ceSource{codeSource(string(b), true)}, split.chunks, func(kind, before, after string) {
+				example(false, chunkExample{"开发集-代码", rel, kind, before, after})
+			})
 			return nil
 		})
 	}
@@ -299,7 +329,12 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 			continue
 		}
 		if estimateTokens(c.content) < shortChunkTokens {
-			if c.continues || (i+1 < len(chunks) && chunks[i+1].continues) {
+			// A short chunk with a neighbour under the same heading is a piece cut off a section; one
+			// alone under its heading is the whole section.
+			sameHeading := func(j int) bool {
+				return j >= 0 && j < len(chunks) && chunks[j].heading == c.heading && chunks[j].level == c.level
+			}
+			if sameHeading(i-1) || sameHeading(i+1) {
 				g.Short++
 			} else {
 				g.ShortWhole++
@@ -383,7 +418,8 @@ func markdownElements(body string) []sourceElement {
 			}
 			return ast.WalkContinue, nil
 		}
-		if len(el.units) > 1 {
+		// A single-row table or one-item list cannot be cut, but its lead-in can still be parted from it.
+		if len(el.units) > 0 {
 			if p, ok := previous.(*ast.Paragraph); ok && p.NextSibling() == n {
 				if lead := strings.TrimSpace(inlineText(p, src)); strings.HasSuffix(lead, "：") || strings.HasSuffix(lead, ":") {
 					el.intro = ceNormalize(ceTail(lead))
@@ -394,6 +430,169 @@ func markdownElements(body string) []sourceElement {
 		return ast.WalkSkipChildren, nil
 	})
 	return out
+}
+
+// ceSource is a stretch of the source a cut can fall inside: a paragraph of prose, or code (a code
+// block or a whole code file) with its lines.
+type ceSource struct {
+	kind       string // prose, code
+	text       string // normalized
+	lines      []string
+	statements bool // a code file: a cut should also end a statement (shell in a code block need not)
+}
+
+// markdownSources lists a Markdown body's paragraphs (in lists and quotes too) and code blocks, as
+// the chunks render them.
+func markdownSources(body string) []ceSource {
+	src := []byte(body)
+	var out []ceSource
+	_ = ast.Walk(markdown.Parser().Parse(text.NewReader(src)), func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		switch n.(type) {
+		case *ast.Paragraph, *ast.TextBlock:
+			if t := ceNormalize(inlineText(n, src)); t != "" {
+				out = append(out, ceSource{kind: "prose", text: t})
+			}
+			return ast.WalkSkipChildren, nil
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			out = append(out, codeSource(blockText(n, src), false))
+			return ast.WalkSkipChildren, nil
+		case *east.Table:
+			return ast.WalkSkipChildren, nil // rows are elements, checked on their own
+		}
+		return ast.WalkContinue, nil
+	})
+	return out
+}
+
+func codeSource(code string, statements bool) ceSource {
+	s := ceSource{kind: "code", text: ceNormalize(code), statements: statements}
+	for _, line := range strings.Split(code, "\n") {
+		if line = ceNormalize(line); line != "" {
+			s.lines = append(s.lines, line)
+		}
+	}
+	return s
+}
+
+// markdownHeadings is the set of a body's section headings: those directly in the document (one in
+// a list or a quote is part of that block's text, not a section).
+func markdownHeadings(body string) map[string]bool {
+	src := []byte(body)
+	out := map[string]bool{}
+	for n := markdown.Parser().Parse(text.NewReader(src)).FirstChild(); n != nil; n = n.NextSibling() {
+		if h, ok := n.(*ast.Heading); ok {
+			if t := ceNormalize(inlineText(h, src)); utf8.RuneCountInString(t) >= 4 {
+				out[t] = true
+			}
+		}
+	}
+	return out
+}
+
+// measureCuts looks at every pair of consecutive chunks: when the end of one and the start of the
+// next run on in a stretch of the source, the cut was made inside it. In prose it should fall at the
+// end of a sentence; in code at the end of a line and of a statement.
+func measureCuts(g *chunkGroup, sources []ceSource, chunks []chunk, example func(kind, before, after string)) {
+	for i := 0; i+1 < len(chunks); i++ {
+		a, b := chunks[i].content, chunks[i+1].content
+		tail, head := ceNormalize(ceTail(a)), ceNormalize(ceHead(b))
+		if tail == "" || head == "" {
+			continue
+		}
+		for _, s := range sources {
+			if !strings.Contains(s.text, tail+" "+head) && !strings.Contains(s.text, tail+head) {
+				continue
+			}
+			g.Cuts++
+			switch s.kind {
+			case "prose":
+				if !ceEndsSentence(tail) {
+					g.MidSentenceCuts++
+					example("mid_sentence", ceTail(a), ceHead(b))
+				}
+			case "code":
+				g.CodeCuts++
+				lines := strings.Split(strings.TrimRight(a, "\n"), "\n")
+				last := ceNormalize(lines[len(lines)-1])
+				first := ceNormalize(strings.SplitN(strings.TrimLeft(b, "\n"), "\n", 2)[0])
+				for _, line := range s.lines {
+					// Cut inside a line: the line is exactly the end of one chunk and the start of the next.
+					if last != "" && first != "" && (line == last+first || line == last+" "+first) {
+						g.MidLineCuts++
+						example("code_mid_line", last, first)
+						break
+					}
+				}
+				if s.statements && last != "" && !strings.HasSuffix(last, "}") && !strings.HasSuffix(last, ";") && !strings.HasSuffix(last, ")") {
+					g.CodeCutsMidStmt++
+					example("code_mid_statement", ceTail(a), ceHead(b))
+				}
+			}
+			break
+		}
+	}
+}
+
+var (
+	cePageNumber = regexp.MustCompile(`^[-–—\s]*(第\s*)?([0-9]+|[ivxlc]+|[IVXLC]+)(\s*页)?(\s*/\s*[0-9]+)?[-–—\s]*$`)
+	// ceBlockStart: a line that opens a block of its own (a heading, a numbered or bulleted item).
+	ceBlockStart = regexp.MustCompile(`^(第[一二三四五六七八九十百零0-9]+[章节条部分篇]|[0-9]+(\.[0-9]+)*[.、)）\s]|[（(][0-9一二三四五六七八九十]+[)）]|[一二三四五六七八九十]+、|[•·●○■□▪◆◇►\-–—*])`)
+	ceDigits     = regexp.MustCompile(`[0-9]+`)
+)
+
+// cleanPages splits PDF pages into lines without running headers, footers and page numbers: a
+// line (digits ignored) among the first or last two of at least a third of the pages repeats as
+// furniture, not text.
+func cleanPages(pages []string) [][]string {
+	split := make([][]string, len(pages))
+	seen := map[string]int{}
+	for i, p := range pages {
+		for _, line := range strings.Split(p, "\n") {
+			if line = ceNormalize(line); line != "" {
+				split[i] = append(split[i], line)
+			}
+		}
+		edge := map[string]bool{}
+		for k, line := range split[i] {
+			if k < 2 || k >= len(split[i])-2 {
+				edge[ceDigits.ReplaceAllString(line, "#")] = true
+			}
+		}
+		for key := range edge {
+			seen[key]++
+		}
+	}
+	out := make([][]string, len(pages))
+	for i, lines := range split {
+		for k, line := range lines {
+			edge := k < 2 || k >= len(lines)-2
+			// Only at the top or bottom of a page: a lone number further in is a table cell.
+			if edge && (cePageNumber.MatchString(line) || len(pages) >= 3 && seen[ceDigits.ReplaceAllString(line, "#")]*3 >= len(pages)) {
+				continue
+			}
+			out[i] = append(out[i], line)
+		}
+	}
+	return out
+}
+
+// ceFullLine is the length a page's last line reaches when its paragraph goes on: 60% of the
+// document's median line.
+func ceFullLine(pages [][]string) int {
+	var lengths []int
+	for _, p := range pages {
+		for _, line := range p {
+			lengths = append(lengths, utf8.RuneCountInString(line))
+		}
+	}
+	if len(lengths) == 0 {
+		return 0
+	}
+	sort.Ints(lengths)
+	return lengths[len(lengths)/2] * 6 / 10
 }
 
 func ceFind(chunks []string, unit string, from int) int {
