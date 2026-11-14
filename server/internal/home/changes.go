@@ -51,7 +51,8 @@ type Change struct {
 	Actor     string `json:"actor"`
 	ActorName string `json:"actor_name"`
 	// ID opens the source. action: the request id. workflow: the run id. config: the numeric id of the
-	// audit target when it has one, else 0. terminal: the window id.
+	// audit target when it has one, else 0 (for a postmortem, its incident's id: the postmortem lives on
+	// the incident's page). terminal: the window id.
 	ID int64 `json:"id"`
 	// ParentID is the workflow id of a workflow run, else 0.
 	ParentID int64 `json:"parent_id"`
@@ -125,6 +126,8 @@ var configChanges = map[string]configChange{
 	"topology.node.delete":         {"viewer"},
 	"topology.edge.create":         {"viewer"},
 	"topology.edge.delete":         {"viewer"},
+	"postmortem.create":            {"viewer"},
+	"postmortem.confirm":           {"viewer"},
 }
 
 func (m *Module) changes(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -293,6 +296,9 @@ func configSubject(entry auth.AuditEntry) (string, int64) {
 		name = rest
 	case "topology_node": // topology_node/1 kind name
 		_, name, _ = strings.Cut(rest, " ")
+	case "postmortem": // postmortem:1 incident:7
+		_, incident, _ := strings.Cut(rest, ":")
+		id, _ = strconv.ParseInt(incident, 10, 64)
 	}
 	return name, id
 }

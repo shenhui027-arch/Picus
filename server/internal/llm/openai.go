@@ -201,7 +201,7 @@ func openAIFailure(ctx context.Context, err error, key string) error {
 	if errors.As(err, &apiErr) {
 		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, err)
 	}
-	return err
+	return hideKey(err, key)
 }
 
 func openAIStop(reason string) string {
