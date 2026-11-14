@@ -164,10 +164,10 @@ func rcaQueries(scrape int) []rcaMetricQuery {
 		{id: "requests", query: service(serverKinds)},
 		{id: "failures", query: service(serverKinds + `,status_code="STATUS_CODE_ERROR"`)},
 		{id: "p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (service, le) (rate(traces_spanmetrics_latency_bucket{%s}[%s])))`, serverKinds, win)},
-		{id: "edge_requests", query: fmt.Sprintf(`sum by (client, server, connection_type) (rate(traces_service_graph_request_total[%s]))`, win)},
-		{id: "edge_failures", query: fmt.Sprintf(`sum by (client, server, connection_type) (rate(traces_service_graph_request_failed_total[%s]))`, win)},
-		{id: "client_p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, win)},
-		{id: "server_p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, le) (rate(traces_service_graph_request_server_seconds_bucket[%s])))`, win)},
+		{id: "edge_requests", query: fmt.Sprintf(`sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_total[%s]))`, win)},
+		{id: "edge_failures", query: fmt.Sprintf(`sum by (client, server, connection_type, virtual_node) (rate(traces_service_graph_request_failed_total[%s]))`, win)},
+		{id: "client_p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, win)},
+		{id: "server_p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (client, server, virtual_node, le) (rate(traces_service_graph_request_server_seconds_bucket[%s])))`, win)},
 		{id: "incoming_requests", query: fmt.Sprintf(`sum by (server) (rate(traces_service_graph_request_total[%s]))`, win)},
 		{id: "incoming_failures", query: fmt.Sprintf(`sum by (server) (rate(traces_service_graph_request_failed_total[%s]))`, win)},
 		{id: "incoming_p99", query: fmt.Sprintf(`histogram_quantile(0.99, sum by (server, le) (rate(traces_service_graph_request_client_seconds_bucket[%s])))`, win)},
@@ -478,6 +478,11 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 				name = string(stream.Metric["service_name"])
 			}
 			client, server := string(stream.Metric["client"]), string(stream.Metric["server"])
+			// Tempo stands in a client named "user" (virtual_node="client") for requests that enter
+			// the system from outside: it is no object of the system and has nothing to measure.
+			if stream.Metric["virtual_node"] == "client" {
+				continue
+			}
 			if client != "" && server != "" {
 				name = rca.EdgeName(client, server)
 				edge := edges[name]

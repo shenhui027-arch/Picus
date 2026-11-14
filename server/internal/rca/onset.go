@@ -602,12 +602,16 @@ func onsetInitial(kind MetricKind, s Series, values []float64, opt OnsetOptions)
 		result.Status, result.Why = StatusMissing, "时段内没有指标样本"
 		return result, 0, 0, 0
 	}
-	baseEnd := len(values) / 2
+	// The baseline is the first half of the window, kept clear of the onset search. A system that
+	// came up recently, or a service that started reporting recently, has no history there: then
+	// whatever it has before the onset search is the baseline.
 	searchStart := onsetSearchStart(s, opt)
-	if searchStart < baseEnd {
-		baseEnd = searchStart
-	}
+	baseEnd := min(len(values)/2, searchStart)
 	center, scale, clean, floored, contaminated := onsetReference(kind, values[:baseEnd], opt)
+	if time.Duration(len(clean))*s.Step < opt.MinBaseline && searchStart > baseEnd {
+		baseEnd = searchStart
+		center, scale, clean, floored, contaminated = onsetReference(kind, values[:baseEnd], opt)
+	}
 	result.Quality.ScaleFloored, result.Quality.Contaminated = floored, contaminated
 	if s.Step <= 0 || time.Duration(len(clean))*s.Step < opt.MinBaseline {
 		result.Status, result.Why = StatusInsufficient, "可用基线不足，无法判断异常"
