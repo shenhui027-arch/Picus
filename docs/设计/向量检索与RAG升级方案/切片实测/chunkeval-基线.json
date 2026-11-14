@@ -112,6 +112,7 @@
    "Chunks": 8,
    "Empty": 0,
    "Short": 1,
+   "ShortWhole": 0,
    "TokensP10P50P90Max": [
     38,
     77,
@@ -144,7 +145,8 @@
    "Docs": 1,
    "Chunks": 4,
    "Empty": 0,
-   "Short": 2,
+   "Short": 0,
+   "ShortWhole": 2,
    "TokensP10P50P90Max": [
     32,
     81,
@@ -198,7 +200,8 @@
    "Docs": 27,
    "Chunks": 261,
    "Empty": 7,
-   "Short": 15,
+   "Short": 2,
+   "ShortWhole": 13,
    "TokensP10P50P90Max": [
     89,
     450,
@@ -250,9 +253,10 @@
   },
   "开发集-代码": {
    "Docs": 716,
-   "Chunks": 8372,
+   "Chunks": 8373,
    "Empty": 0,
-   "Short": 1050,
+   "Short": 649,
+   "ShortWhole": 401,
    "TokensP10P50P90Max": [
     61,
     223,
@@ -285,7 +289,8 @@
    "Docs": 13,
    "Chunks": 116,
    "Empty": 10,
-   "Short": 15,
+   "Short": 0,
+   "ShortWhole": 15,
    "TokensP10P50P90Max": [
     64,
     187,

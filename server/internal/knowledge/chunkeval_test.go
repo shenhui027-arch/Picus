@@ -44,22 +44,24 @@ const (
 )
 
 type chunkGroup struct {
-	Docs, Chunks, Empty, Short int
-	Tokens                     []int `json:"-"`
-	TokensP10P50P90Max         [4]int
-	RealTokensP50P90Max        [4]int `json:",omitempty"`
-	OverCap, OverEmbed         int    // by real tokens when a tokenizer is given, else by estimate
-	OverRerank                 int
-	RerankTokensCut            int // tokens of passages the reranker never sees
-	Cuts, MidLineCuts          int // cuts between consecutive chunks of one section, and those inside a line
-	MidSentenceCuts            int
-	Elements                   map[string]*elementCount
-	IntroApart                 int
-	PageBreaks, PageBreaksCut  int // paragraphs across a page break, and those whose halves are in two chunks
-	CodeCuts, CodeCutsMidStmt  int
-	Unmatched                  int // element parts not found in any chunk (the chunker rewrote them)
-	ParseErrors                int
-	real                       []int
+	Docs, Chunks, Empty       int
+	Short                     int   // pieces of a section (cut by length) with less than shortChunkTokens
+	ShortWhole                int   // whole sections that are that short: units of meaning, reported apart
+	Tokens                    []int `json:"-"`
+	TokensP10P50P90Max        [4]int
+	RealTokensP50P90Max       [4]int `json:",omitempty"`
+	OverCap, OverEmbed        int    // by real tokens when a tokenizer is given, else by estimate
+	OverRerank                int
+	RerankTokensCut           int // tokens of passages the reranker never sees
+	Cuts, MidLineCuts         int // cuts between consecutive chunks of one section, and those inside a line
+	MidSentenceCuts           int
+	Elements                  map[string]*elementCount
+	IntroApart                int
+	PageBreaks, PageBreaksCut int // paragraphs across a page break, and those whose halves are in two chunks
+	CodeCuts, CodeCutsMidStmt int
+	Unmatched                 int // element parts not found in any chunk (the chunker rewrote them)
+	ParseErrors               int
+	real                      []int
 }
 
 type elementCount struct{ Total, Cut, HeaderMissing int }
@@ -297,7 +299,11 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 			continue
 		}
 		if estimateTokens(c.content) < shortChunkTokens {
-			g.Short++
+			if c.continues || (i+1 < len(chunks) && chunks[i+1].continues) {
+				g.Short++
+			} else {
+				g.ShortWhole++
+			}
 		}
 		input := embedInput(title, paths[i], c.content)
 		tokens := estimateTokens(input)

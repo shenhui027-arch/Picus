@@ -4,7 +4,7 @@ import fs from 'node:fs';
 
 const [a, b] = process.argv.slice(2).map(f => JSON.parse(fs.readFileSync(f, 'utf8')).groups);
 const rows = [
-  ['片段', g => g.Chunks], ['只有标题', g => g.Empty], ['碎片（< 60 token）', g => g.Short],
+  ['片段', g => g.Chunks], ['只有标题', g => g.Empty], ['切出来的碎片（< 60 token）', g => g.Short], ['整节过短', g => g.ShortWhole ?? '—'],
   ['token P50', g => g.TokensP10P50P90Max[1]], ['token P90', g => g.TokensP10P50P90Max[2]], ['token 最大', g => g.TokensP10P50P90Max[3]],
   ['超过 450', g => g.OverCap], ['超过嵌入实测上限', g => g.OverEmbed], ['超过重排 512', g => g.OverRerank],
   ['重排看不到的 token', g => g.RerankTokensCut],
