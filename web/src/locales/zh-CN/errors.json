@@ -204,6 +204,8 @@
     "invalid_repo_filter": "来源筛选必须是一个代码仓库来源的编号",
     "repo_auth_failed": "认证失败，请检查访问令牌",
     "repo_branch_not_found": "分支不存在",
+    "repo_version_not_found": "版本标签不存在",
+    "repo_version_invalid": "版本标签名无效",
     "repo_redirected": "服务器要求跳转到别的地址，已拒绝，请填写最终地址",
     "repo_timeout": "连接超时",
     "repo_too_large": "仓库超过传输上限",

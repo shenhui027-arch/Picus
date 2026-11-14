@@ -191,7 +191,7 @@
       "status": "Status",
       "lastSynced": "Last synced",
       "indexed": "Indexed",
-      "commit": "Commit"
+      "commit": "Indexed at"
     },
     "status": {
       "pending": "Waiting",
@@ -212,7 +212,9 @@
       "lines_one": "Cut by lines: {{count, number}} file",
       "lines_other": "Cut by lines: {{count, number}} files",
       "failed_one": "Did not parse, cut by lines: {{count, number}} file",
-      "failed_other": "Did not parse, cut by lines: {{count, number}} files"
+      "failed_other": "Did not parse, cut by lines: {{count, number}} files",
+      "notes_one": "Release notes (from the branch): {{count, number}} file",
+      "notes_other": "Release notes (from the branch): {{count, number}} files"
     },
     "skipped": {
       "limit_files": "Reached the limit of {{count, number}} files; the rest were not indexed",
@@ -247,6 +249,9 @@
       "editTitle": "Edit \"{{name}}\"",
       "url": "Repository URL (HTTPS)",
       "branch": "Branch",
+      "version": "Version in use",
+      "versionTip": "Code is indexed at this tag; test the connection to list the tags",
+      "versionBranch": "Follow the branch",
       "token": "Access token",
       "tokenTip": "Needed for private repositories; read access is enough",
       "tokenKeep": "Saved; leave empty to keep it",
@@ -264,6 +269,8 @@
       "listTip": "One per line, or separated by commas",
       "exclude": "Exclude",
       "extensions": "File types",
+      "notes": "Release notes",
+      "notesTip": "Read from the branch; everything else from the version in use",
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
@@ -274,7 +281,9 @@
       "vectorWarn": "This repository’s code passages are sent to the vector model’s service",
       "vectorWarnHost": "This repository’s code passages are sent to {{host}}"
     },
-    "vector": "Vector"
+    "vector": "Vector",
+    "version": "Version in use",
+    "movingTo": "Switching to {{version}}"
   },
   "semantic": {
     "reason": {

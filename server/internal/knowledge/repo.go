@@ -171,10 +171,11 @@ type repoInput struct {
 	vectorEnabledOmitted bool
 }
 
-// changesIndex reports whether the update makes a different set of files or commits: the next sync
-// then compares every file again (unchanged blobs are kept, not cut again).
+// changesIndex reports whether the update selects files differently: the next sync then compares
+// every file again (unchanged blobs are kept, not cut again). A change of version needs no such
+// mark: the sync sees the indexed version differ, and the list keeps showing the index as it is.
 func (in repoInput) changesIndex(old repoRow) bool {
-	return in.url != old.URL || in.branch != old.Branch || in.version != old.Version || !slices.Equal(in.notesPaths, old.NotesPaths) ||
+	return in.url != old.URL || in.branch != old.Branch || !slices.Equal(in.notesPaths, old.NotesPaths) ||
 		!slices.Equal(in.includePaths, old.IncludePaths) || !slices.Equal(in.excludePaths, old.ExcludePaths) || !slices.Equal(in.extensions, old.Extensions)
 }
 

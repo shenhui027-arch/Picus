@@ -126,7 +126,8 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	if withNotes {
 		notesTip = refs.branch
 	}
-	if refs.code() == row.LastCommit && notesTip == row.NotesCommit && row.LastCommit != "" && row.chunkerVersion == repoChunkerVersion {
+	if refs.code() == row.LastCommit && notesTip == row.NotesCommit && row.IndexedVersion == row.Version && row.LastCommit != "" &&
+		row.chunkerVersion == repoChunkerVersion {
 		result.commit, result.notesCommit, result.stats = row.LastCommit, row.NotesCommit, row.Stats
 		return result, nil
 	}

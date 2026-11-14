@@ -226,6 +226,12 @@ export interface Repo {
   name: string;
   url: string;
   branch: string;
+  /** The tag of the release in use: code is indexed at it, release notes (notes_paths) at the branch. '' follows the branch. */
+  version: string;
+  notes_paths: string[];
+  /** The version the index holds (last_commit is its commit); differs from version until a change of it has synced. */
+  indexed_version: string;
+  notes_commit: string;
   has_token: boolean;
   include_paths: string[];
   exclude_paths: string[];
@@ -256,6 +262,8 @@ export interface Repo {
     syntax_failed: number;
     /** The first of the syntax_failed files. */
     syntax_failed_paths: string[];
+    /** Release notes read from the branch, with a version in use. */
+    notes_files: number;
   };
   documents: number;
   created_by: string;
@@ -277,6 +285,7 @@ export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status'>;
 export interface RepoDefaults {
   extensions: string[];
   exclude_paths: string[];
+  notes_paths: string[];
   interval_minutes: number;
 }
 
@@ -296,6 +305,8 @@ export interface RepoInput {
   name: string;
   url: string;
   branch: string;
+  version: string;
+  notes_paths: string[];
   token?: string;
   clear_token?: boolean;
   include_paths: string[];
@@ -305,7 +316,8 @@ export interface RepoInput {
   vector_enabled: boolean;
 }
 
-export type RepoCheck = { ok: true; commit: string } | { ok: false; code: string; detail: string };
+/** commit is what the code would be indexed at; tags are the versions to choose from, newest first. */
+export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string };
 
 /** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
 function invalidateIndexed(client: QueryClient) {
@@ -335,7 +347,7 @@ export function useRepos() {
 }
 
 export function useCheckRepo() {
-  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
+  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; version?: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
 }
 
 /** Creates a source (`id` null) or updates one. */

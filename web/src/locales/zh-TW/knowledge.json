@@ -191,7 +191,7 @@
       "status": "狀態",
       "lastSynced": "上次成功",
       "indexed": "已索引",
-      "commit": "提交"
+      "commit": "索引於"
     },
     "status": {
       "pending": "待同步",
@@ -212,7 +212,9 @@
       "lines_one": "按行切：{{count, number}} 個檔案",
       "lines_other": "按行切：{{count, number}} 個檔案",
       "failed_one": "解析失敗、改按行切：{{count, number}} 個檔案",
-      "failed_other": "解析失敗、改按行切：{{count, number}} 個檔案"
+      "failed_other": "解析失敗、改按行切：{{count, number}} 個檔案",
+      "notes_one": "釋出說明（取自分支）：{{count, number}} 個檔案",
+      "notes_other": "釋出說明（取自分支）：{{count, number}} 個檔案"
     },
     "skipped": {
       "limit_files": "檔案數達到上限 {{count, number}}，其餘檔案沒有索引",
@@ -247,6 +249,9 @@
       "editTitle": "編輯「{{name}}」",
       "url": "倉庫地址（HTTPS）",
       "branch": "分支",
+      "version": "在用版本",
+      "versionTip": "程式碼按這個標籤索引；測試連線後列出全部標籤",
+      "versionBranch": "跟隨分支",
       "token": "訪問令牌",
       "tokenTip": "私有倉庫需要，只需讀取許可權",
       "tokenKeep": "已儲存，留空不修改",
@@ -264,6 +269,8 @@
       "listTip": "每行一項，也可以用逗號分隔",
       "exclude": "排除",
       "extensions": "檔案類型",
+      "notes": "釋出說明路徑",
+      "notesTip": "這些檔案從分支讀取，其餘按在用版本讀取",
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
@@ -274,7 +281,9 @@
       "vectorWarn": "這個倉庫的程式碼片段會發送到向量模型的服務",
       "vectorWarnHost": "這個倉庫的程式碼片段會發送到 {{host}}"
     },
-    "vector": "向量"
+    "vector": "向量",
+    "version": "在用版本",
+    "movingTo": "待切換到 {{version}}"
   },
   "semantic": {
     "reason": {

@@ -62,6 +62,12 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// Real servers advertise what an annotated tag points at ("^{}"); go-git's does not.
+		for name, hash := range refs.References {
+			if tag, err := g.repo.TagObject(hash); err == nil {
+				refs.Peeled[name] = tag.Target
+			}
+		}
 		refs.Prefix = [][]byte{[]byte("# service=git-upload-pack"), pktline.Flush}
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 		_ = refs.Encode(w)
