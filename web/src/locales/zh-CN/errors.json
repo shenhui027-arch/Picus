@@ -144,5 +144,29 @@
   "actions": {
     "terminal_not_requester": "只有申请人本人能打开这个终端",
     "terminal_not_approved": "这个申请还没有获批，或已经打开过"
+  },
+  "alertrules": {
+    "name_required": "请填写规则名称",
+    "name_invalid": "名称只能包含字母、数字、下划线和冒号，且不能以数字开头",
+    "name_taken": "已经有同名的规则",
+    "expr_required": "请填写表达式",
+    "expr_invalid": "表达式有误：{{detail}}",
+    "for_invalid": "请填写 90s、5m、1h 这样的时长，或留空",
+    "severity_invalid": "这个级别不在支持的范围内",
+    "label_invalid": "「{{name}}」不是合法的标签名",
+    "rule_invalid": "Prometheus 不接受这条规则：{{detail}}",
+    "not_found": "这条规则不存在或已被删除",
+    "readonly": "这里不能修改规则",
+    "write_failed": "规则没有写入成功：{{detail}}",
+    "reload_failed": "规则没有生效，已回到上一份：{{detail}}",
+    "name_conflict": "与内置规则同名，请换一个名称",
+    "not_loaded": "Prometheus 已重载，但没有加载平台写入的规则文件（应有 {{expected}} 条，实际 {{loaded}} 条）；请检查它的 rule_files 是否包含规则目录",
+    "restore_failed": "规则没有保存（{{detail}}）。没能把规则文件恢复成上一份，它与已保存的规则不一致",
+    "restore_reload_failed": "规则没有保存（{{detail}}）。规则文件已回到上一份，但 Prometheus 没有重新加载；在下次重载之前，它加载的规则可能与已保存的不一致",
+    "expr_too_long": "表达式不能超过 {{max}} 字节",
+    "too_many_labels": "标签最多 {{max}} 个",
+    "label_value_too_long": "标签「{{name}}」的值不能超过 {{max}} 字节",
+    "annotation_too_long": "「{{field}}」不能超过 {{max}} 字节",
+    "too_many_rules": "自定义规则最多 {{max}} 条"
   }
 }

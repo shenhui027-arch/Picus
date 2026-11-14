@@ -183,21 +183,21 @@ function SubjectChip({ subject, onDismiss }: { subject: PageSubject | null; onDi
               key={`${kept.kind} ${kept.id}`}
               role="group"
               aria-label={`${kind}: ${kept.name}${tooLong ? `. ${tooLong}` : ''}`}
-              className="ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/40 text-warn' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4"
+              className={`ui-swap inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border ${tooLong ? 'border-warn/50' : 'border-line'} bg-panel-2/70 pl-2 pr-0.5 text-xs leading-4`}
             >
-              <Icon size={13} aria-hidden className="shrink-0 text-accent-fg" />
+              <Icon size={13} aria-hidden className={`shrink-0 ${tooLong ? 'text-warn' : 'text-accent-fg'}`} />
               <Tooltip
                 content={
                   <span className="flex flex-col gap-0.5">
                     <span className="break-all">{kept.name}</span>
                     {range && <span className="text-muted">{range}</span>}
-                    {tooLong && <span>{tooLong}</span>}
+                    {tooLong && <span className="text-warn">{tooLong}</span>}
                   </span>
                 }
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span className="shrink-0 text-dim">{kind}</span>
-                  <span className={`truncate text-fg ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
+                  <span className={`truncate ${tooLong ? 'text-dim line-through' : 'text-fg'} ${codeKinds.has(kept.kind) ? 'font-mono text-[11.5px]' : 'font-medium'}`}>{kept.name}</span>
                 </span>
               </Tooltip>
               {onDismiss && (
