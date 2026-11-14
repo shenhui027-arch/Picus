@@ -16,7 +16,7 @@ const (
 	repoFilesMax     = 5000             // files indexed per repository
 	repoChunksMax    = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
 	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
-	repoCheckTimeout = 15 * time.Second // the connectivity check
+	repoCheckTimeout = 30 * time.Second // the connectivity check; listing a large repository's references takes seconds
 	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
 	repoParseTimeout = 10 * time.Second // a parse worker cutting one repository file by syntax
 	// repoChunkerVersion is the version of how files are cut. Raise it with any change that cuts
