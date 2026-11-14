@@ -896,6 +896,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	peeled := make([]overviewPeeled, 0)
 	severeComplete, otherSampled := true, false
 	baselineSevereComplete, baselineOtherSampled := true, false
+	faultSevereComplete, faultOtherSampled := true, false
 	for i, result := range fetched {
 		entries = append(entries, result.entries...)
 		peeled = append(peeled, result.peeled...)
@@ -904,11 +905,17 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 			if jobs[i].window == logpattern.Baseline {
 				baselineSevereComplete = baselineSevereComplete && result.complete
 			}
+			if jobs[i].window == logpattern.Fault {
+				faultSevereComplete = faultSevereComplete && result.complete
+			}
 		} else {
 			sampled := result.sampled || !result.complete
 			otherSampled = otherSampled || sampled
 			if jobs[i].window == logpattern.Baseline {
 				baselineOtherSampled = baselineOtherSampled || sampled
+			}
+			if jobs[i].window == logpattern.Fault {
+				faultOtherSampled = faultOtherSampled || sampled
 			}
 		}
 	}
@@ -958,6 +965,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 	seconds := [2]float64{baselineSeconds, fault.end.Sub(fault.start).Seconds()}
 	ranked := logpattern.RankWith(miner.Templates(), seconds, logpattern.RankOptions{
 		BaselineUnread: [2]bool{body.Scan.BaselineOtherSampled, !body.Scan.BaselineSevereComplete},
+		FaultUnread:    [2]bool{faultOtherSampled, !faultSevereComplete},
 	})
 	for i, rankedTemplate := range ranked {
 		template := rankedTemplate.Template
@@ -974,7 +982,7 @@ func (m *Module) logOverview(w http.ResponseWriter, r *http.Request, _ auth.User
 		body.Templates = append(body.Templates, overviewTemplate{
 			ID: template.ID(), Change: rankedTemplate.Change, Level: template.Level, Service: template.Service,
 			Template: template.Text(), Count: count, BaselineCount: int64(math.Round(template.Count[logpattern.Baseline])),
-			Estimated: template.Estimated[logpattern.Fault], BaselineEstimated: template.Estimated[logpattern.Baseline],
+			Estimated: template.Estimated[logpattern.Fault] || rankedTemplate.Change == logpattern.ChangeUnread, BaselineEstimated: template.Estimated[logpattern.Baseline],
 			RateRatio: math.Round(rankedTemplate.RateRatio*10) / 10,
 			FirstNS:   strconv.FormatInt(template.FirstNS, 10), LastNS: strconv.FormatInt(template.LastNS, 10),
 			Query:   overviewTemplateQuery(selector, template.Service, template.Anchor(), templateLevels[template]),

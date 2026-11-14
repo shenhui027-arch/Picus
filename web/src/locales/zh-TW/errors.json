@@ -140,5 +140,29 @@
   "actions": {
     "terminal_not_requester": "只有申請人本人能開啟這個終端",
     "terminal_not_approved": "這個申請還沒有獲批，或已經開啟過"
+  },
+  "alertrules": {
+    "name_required": "請填寫規則名稱",
+    "name_invalid": "名稱只能包含字母、數字、下劃線和冒號，且不能以數字開頭",
+    "name_taken": "已經有同名的規則",
+    "expr_required": "請填寫表示式",
+    "expr_invalid": "表示式有誤：{{detail}}",
+    "for_invalid": "請填寫 90s、5m、1h 這樣的時長，或留空",
+    "severity_invalid": "這個級別不在支援的範圍內",
+    "label_invalid": "「{{name}}」不是合法的標籤名",
+    "rule_invalid": "Prometheus 不接受這條規則：{{detail}}",
+    "not_found": "這條規則不存在或已被刪除",
+    "readonly": "這裡不能修改規則",
+    "write_failed": "規則沒有寫入成功：{{detail}}",
+    "reload_failed": "規則沒有生效，已回到上一份：{{detail}}",
+    "name_conflict": "與內建規則同名，請換一個名稱",
+    "not_loaded": "Prometheus 已過載，但沒有載入平台寫入的規則檔案（應有 {{expected}} 條，實際 {{loaded}} 條）；請檢查它的 rule_files 是否包含規則目錄",
+    "restore_failed": "規則沒有儲存（{{detail}}）。沒能把規則檔案恢復成上一份，它與已儲存的規則不一致",
+    "restore_reload_failed": "規則沒有儲存（{{detail}}）。規則檔案已回到上一份，但 Prometheus 沒有重新載入；在下次過載之前，它載入的規則可能與已儲存的不一致",
+    "expr_too_long": "表示式不能超過 {{max}} 位元組",
+    "too_many_labels": "標籤最多 {{max}} 個",
+    "label_value_too_long": "標籤「{{name}}」的值不能超過 {{max}} 位元組",
+    "annotation_too_long": "「{{field}}」不能超過 {{max}} 位元組",
+    "too_many_rules": "自定義規則最多 {{max}} 條"
   }
 }

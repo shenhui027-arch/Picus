@@ -150,7 +150,8 @@
       "surge": "突增",
       "gone": "消失",
       "steady": "無明顯變化",
-      "unseen": "基線未讀全"
+      "unseen": "基線未讀全",
+      "unread": "故障窗未讀全"
     },
     "warnPlus": {
       "complete": "警告及以上已讀全",

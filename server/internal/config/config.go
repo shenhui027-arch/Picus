@@ -46,6 +46,11 @@ type Config struct {
 	TerminalIdleTimeout            time.Duration
 	TerminalRecordingMaxMB         int
 	TerminalRecordingRetentionDays int
+
+	// Custom alert rules: the server writes them into RulesDir, which Prometheus loads, and asks
+	// Prometheus to reload at PrometheusReloadURL. Rules are editable only with both set.
+	RulesDir            string
+	PrometheusReloadURL string
 }
 
 // Component is one part of the bundled observability stack and the path that reports its readiness.
@@ -92,6 +97,9 @@ func Load() (Config, error) {
 		PublicURL:         strings.TrimRight(os.Getenv("PICUS_PUBLIC_URL"), "/"),
 		MCPAllowStdio:     os.Getenv("PICUS_MCP_ALLOW_STDIO") == "true",
 		IMBotAllowHTTP:    os.Getenv("PICUS_IMBOT_ALLOW_HTTP") == "true",
+
+		RulesDir:            os.Getenv("PICUS_RULES_DIR"),
+		PrometheusReloadURL: os.Getenv("PICUS_PROMETHEUS_RELOAD_URL"),
 		Components: []Component{
 			{Name: "Prometheus", Role: "指标与告警规则", URL: os.Getenv("PICUS_PROMETHEUS_URL"), ReadyPath: "/-/ready"},
 			{Name: "Loki", Role: "日志", URL: os.Getenv("PICUS_LOKI_URL"), ReadyPath: "/ready"},

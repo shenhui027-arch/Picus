@@ -25,6 +25,28 @@ docker compose -f deploy/compose.yaml --env-file deploy/.env up -d --build
 当前进度：M1 骨架（登录、控制台框架、一键栈）。蓝图与里程碑见 [docs/蓝图.md](docs/蓝图.md)，
 界面原型见 [docs/原型/](docs/原型/)，开发约定见 [AGENTS.md](AGENTS.md)。
 
+## 告警规则
+
+平台自带的规则在 `deploy/config/rules/`，控制台里只读；在控制台新建的规则由 picus 写成一份规则文件
+`picus-custom.yml`，放进 picus 与 Prometheus 共享的具名卷 `prometheus-rules`（picus 挂在 `/rules` 读写，Prometheus 挂在
+`/etc/prometheus/rules-custom` 只读），再请 Prometheus 重载；重载失败时文件退回上一份、改动不保存。这需要两项配置和一个启动参数，
+一键栈里都已配好：
+
+| 配置 | 作用 |
+|---|---|
+| `PICUS_RULES_DIR` | picus 写规则文件的目录（一键栈里是 `/rules`） |
+| `PICUS_PROMETHEUS_RELOAD_URL` | Prometheus 的重载地址，如 `http://prometheus:9090/-/reload`；Prometheus 要带 `--web.enable-lifecycle` 启动 |
+
+两项都配了、并且「设置 → 数据源」里 Prometheus 的地址与重载地址是同一个主机时，规则才可编辑。没配齐，或者数据源改指向你自己的
+Prometheus，规则就只读：控制台照常列出那边加载的规则和状态，但不写文件、不重载；要在自己的 Prometheus 上加规则，请在它那边管理。
+
+用自己的 `prometheus.yml` 时，`rule_files` 里要包含 `/etc/prometheus/rules-custom/*.yml`；没有的话 picus 在保存时会发现规则没被加载，
+拒绝保存并说明原因。
+
+**`--web.enable-lifecycle` 的暴露面：** 这个参数同时打开了 `POST /-/reload` 和 `POST /-/quit`，Prometheus 本身不对它们做认证。
+一键栈里 Prometheus 的端口不映射到宿主机，只有 compose 网络里的容器够得着——也就是说，这个网络里的任何一个容器都能让 Prometheus
+重载或退出（退出后会被 `restart: unless-stopped` 拉起）。不要把 Prometheus 的 9090 端口映射出去；要把它暴露给别的网络时，请在前面加带认证的反向代理。
+
 ## 被管机器上开启动作
 
 Edge 默认只读：不重启服务、不删文件，证书检查只拨本机回环地址。平台上经人审批的动作能做到哪一步，由机器的主人在 Edge 上决定，

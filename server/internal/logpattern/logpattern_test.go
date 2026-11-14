@@ -340,3 +340,27 @@ func TestRankDoesNotCallNewWhatTheBaselineCouldNotShow(t *testing.T) {
 		t.Fatalf("ranked: got %q, want %q", got, want)
 	}
 }
+
+// A long line of short numbers used to cost a pass over everything before each number, and a
+// long line of words was cut to MaxTokens only after all of it had been kept.
+func TestParseWorkDoesNotGrowWithTheLineBeforeEachToken(t *testing.T) {
+	var tokens []Token
+	numbers := strings.Repeat("1 ", 100000)
+	allocs := testing.AllocsPerRun(1, func() { tokens = Parse(numbers) })
+	if len(tokens) != 1 || !tokens[0].Wild {
+		t.Fatalf("numbers: %d tokens", len(tokens))
+	}
+	// The old code allocated twice per number; what is left does not depend on the line's length.
+	if allocs > 16 {
+		t.Fatalf("numbers: %.0f allocations for one line", allocs)
+	}
+	words := strings.Repeat("alpha beta ", 100000)
+	allocs = testing.AllocsPerRun(1, func() { tokens = Parse(words) })
+	if len(tokens) != MaxTokens || allocs > 16 {
+		t.Fatalf("words: %d tokens, %.0f allocations", len(tokens), allocs)
+	}
+	// White space inside a key phrase is as immaterial as before.
+	if got := Display(Parse("worker exited   with \t code 137")); got != "worker exited with code 137" {
+		t.Fatalf("exit code: %q", got)
+	}
+}

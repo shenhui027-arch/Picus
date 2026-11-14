@@ -542,11 +542,13 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, user auth.User) 
 	closed, err := stream.Finish(finishCtx)
 	var refused *devices.FileClosed
 	switch {
-	case errors.As(err, &refused):
-		fail(refused.Reason) // the Edge said how it failed; nothing was put in place
+	case errors.As(err, &refused) && refused.Reason != edgeproto.FileReasonUncertain:
+		// The Edge said how it failed; nothing was put in place. Older Edges report a lost
+		// final status as io_error, which remains a failure.
+		fail(refused.Reason)
 		return
 	case err != nil:
-		// No answer: the file may or may not be in place.
+		// No answer, or the Edge committed and never learned the outcome: the file may or may not be in place.
 		tr.record(resultUncertain, n, "", map[string]any{"file_in_place": "unknown"})
 		writeTransferError(w, resultUncertain)
 		return
@@ -592,8 +594,31 @@ func (m *Module) files(w http.ResponseWriter, r *http.Request, user auth.User) {
 	defer m.wg.Done()
 	base, cancelCause := context.WithCancelCause(r.Context())
 	defer cancelCause(nil)
-	lw, lt, why := m.reserveTransfer(win, cancelCause)
-	if lw == nil {
+	var lw *liveWindow
+	var lt *liveTransfer
+	why := ""
+	// Invalidation commits under the same row lock: it either happens first and is seen here,
+	// or happens later and finds the cancellation handle registered here.
+	err = pgx.BeginFunc(r.Context(), m.pool, func(tx pgx.Tx) error {
+		active, _, _, err := transferAllowance(r.Context(), tx, win.ID)
+		if err != nil {
+			return err
+		}
+		if !active {
+			why = reasonWindowNotActive
+		} else {
+			lw, lt, why = m.reserveTransfer(win, cancelCause)
+		}
+		return nil
+	})
+	if err != nil {
+		m.log.Error("reserve terminal listing", "window", win.ID, "error", err)
+		why = resultEdgeError
+	}
+	if why != "" {
+		if lw != nil {
+			m.transferGone(lw, lt)
+		}
 		writeTransferError(w, why)
 		return
 	}
