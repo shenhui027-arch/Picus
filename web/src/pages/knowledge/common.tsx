@@ -1,5 +1,6 @@
 import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { errorText } from '../../lib/api';
 import { formatDateTime } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
 import type { DocType, Highlights } from './api';
@@ -57,7 +58,23 @@ export function useDateFormat() {
 /** What the signed-in user may do with documents. */
 export function useKnowledgeAccess() {
   const role = useMe().data?.role;
-  return { canImport: role === 'operator' || role === 'admin', canDelete: role === 'admin' };
+  return { canImport: role === 'operator' || role === 'admin', canDelete: role === 'admin', canManageRepos: role === 'admin' };
+}
+
+/**
+ * Why a repository could not be reached or synced: the reason code in words, then the server's
+ * own wording (`detail`, may be empty) in small mono type. Codes come with or without the
+ * `knowledge.` prefix.
+ */
+export function RepoReason({ code, detail, className = '' }: { code: string; detail?: string; className?: string }) {
+  useTranslation(); // re-render on a change of language
+  const full = code === '' ?'knowledge.repo_sync_failed' : code.includes('.') ? code : `knowledge.${code}`;
+  return (
+    <span className={`break-words ${className}`}>
+      {errorText(full, null, code)}
+      {detail && <span className="ml-1.5 break-all font-mono text-[11px] opacity-75">{detail}</span>}
+    </span>
+  );
 }
 
 /** The small label for a document type. `strong` is for the selected row of a result list. */

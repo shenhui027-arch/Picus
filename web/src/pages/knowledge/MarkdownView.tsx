@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router';
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { SKIP, visit } from 'unist-util-visit';
@@ -52,6 +53,19 @@ function ImagePlaceholder({ src, alt }: { src: unknown; alt?: string }) {
   return <span className="break-all text-muted">{t('image', { name: alt ? `${alt} (${String(src ?? '')})` : String(src ?? '') })}</span>;
 }
 
+/**
+ * A path inside the console: one leading slash, and nothing a browser strips or rewrites while
+ * parsing (whitespace, control characters, backslashes) that could turn it into `//other.host`.
+ */
+function isConsolePath(href: string): boolean {
+  if (!href.startsWith('/') || href.startsWith('//') || /[\s\\\u0000-\u001f\u007f]/.test(href)) return false;
+  try {
+    return new URL(href, window.location.origin).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
+
 const components: Components = {
   h1: ({ node, ...props }) => <h2 {...props} className="mt-1 scroll-mt-2 text-base font-semibold leading-6" />,
   h2: ({ node, ...props }) => <h3 {...props} className="mt-1 scroll-mt-2 text-[15px] font-semibold leading-6" />,
@@ -75,7 +89,13 @@ const components: Components = {
   th: ({ node, ...props }) => <th {...props} className="border border-line px-2.5 py-1.5 whitespace-nowrap text-left font-medium text-dim" />,
   td: ({ node, ...props }) => <td {...props} className="border border-line min-w-[4.5em] px-2.5 py-1.5 align-top" />,
   blockquote: ({ node, ...props }) => <blockquote {...props} className="m-0 flex flex-col gap-2 rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn" />,
-  a: ({ node, ...props }) => <a {...props} target="_blank" rel="noreferrer noopener" className="text-accent-fg hover:underline" />,
+  // A link inside the console (a path such as /knowledge/documents/12?lines=10-48, which answers and reports cite) moves within the app; any other opens a new tab.
+  a: ({ node, href, ...props }) =>
+    href && isConsolePath(href) ? (
+      <Link {...props} to={href} className="text-accent-fg hover:underline" />
+    ) : (
+      <a {...props} href={href} target="_blank" rel="noreferrer noopener" className="text-accent-fg hover:underline" />
+    ),
   img: ({ src, alt }) =>
     typeof src === 'string' && src.toLowerCase().startsWith('data:image/') ? (
       <img src={src} alt={alt} className="max-w-full" />

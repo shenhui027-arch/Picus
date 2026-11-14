@@ -17,6 +17,7 @@ var docTypes = []struct{ code, name string }{
 	{"runbook", "Runbook"},
 	{"case", "历史案例"},
 	{"manual", "产品手册"},
+	{"code", "代码仓库"},
 }
 
 const docTypeChoices = "sop（SOP）、runbook（Runbook）、case（历史案例）、manual（产品手册）"
@@ -25,7 +26,7 @@ const docTypeChoices = "sop（SOP）、runbook（Runbook）、case（历史案�
 func parseDocType(value string) (string, error) {
 	value = strings.TrimSpace(value)
 	for _, t := range docTypes {
-		if strings.EqualFold(value, t.code) || strings.EqualFold(value, t.name) {
+		if t.code != "code" && (strings.EqualFold(value, t.code) || strings.EqualFold(value, t.name)) {
 			return t.code, nil
 		}
 	}
