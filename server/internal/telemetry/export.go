@@ -50,10 +50,8 @@ type GraphEdge struct {
 	ConnectionType    string
 	VirtualNode       string
 	DBSystem          string
-	// ClientHost is the caller's host.name; ServerAddress and ServerPort the server.address and
-	// server.port of its client span (tempo.yaml lists them as service graph dimensions). Port 0:
-	// absent or not a number.
-	ClientHost    string
+	// ServerAddress and ServerPort are the server.address and server.port of the client span
+	// (tempo.yaml lists them as service graph dimensions). Port 0: absent or not a number.
 	ServerAddress string
 	ServerPort    int
 	Rate          float64 // calls per second
@@ -171,16 +169,16 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 	defer cancel()
 	type key struct {
 		client, clientNamespace, clientEnvironment, server, serverNamespace, serverEnvironment, connectionType, virtualNode, dbSystem,
-		clientHost, serverAddress, serverPort string
+		serverAddress, serverPort string
 	}
 	keyOf := func(s *model.Sample) key {
 		l := func(name model.LabelName) string { return string(s.Metric[name]) }
 		return key{l("client"), l("client_service_namespace"), l("client_deployment_environment"),
 			l("server"), l("server_service_namespace"), l("server_deployment_environment"),
 			l("connection_type"), l("virtual_node"), l("client_db_system"),
-			l("client_host_name"), l("client_server_address"), l("client_server_port")}
+			l("client_server_address"), l("client_server_port")}
 	}
-	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system, client_host_name, client_server_address, client_server_port) (rate(%s[5m]))`
+	const by = `sum by (client, client_service_namespace, client_deployment_environment, server, server_service_namespace, server_deployment_environment, connection_type, virtual_node, client_db_system, client_server_address, client_server_port) (rate(%s[5m]))`
 	at := m.now()
 	var total, failed model.Vector
 	group, gctx := errgroup.WithContext(ctx)
@@ -214,7 +212,7 @@ func (m *Module) ServiceGraph(ctx context.Context) ([]GraphEdge, error) {
 		out = append(out, GraphEdge{Client: k.client, ClientNamespace: k.clientNamespace, ClientEnvironment: k.clientEnvironment,
 			Server: k.server, ServerNamespace: k.serverNamespace, ServerEnvironment: k.serverEnvironment,
 			ConnectionType: k.connectionType, VirtualNode: k.virtualNode, DBSystem: k.dbSystem,
-			ClientHost: k.clientHost, ServerAddress: k.serverAddress, ServerPort: port, Rate: rate, FailedRate: failedRate[k]})
+			ServerAddress: k.serverAddress, ServerPort: port, Rate: rate, FailedRate: failedRate[k]})
 	}
 	return out, nil
 }

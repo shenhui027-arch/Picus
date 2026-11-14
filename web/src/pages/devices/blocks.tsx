@@ -74,8 +74,9 @@ export function IconLink({ to, label, children }: { to: string; label: string; c
 
 const jumpLink = 'motion-fast inline-flex h-[34px] shrink-0 items-center gap-1.5 rounded-lg border border-line-strong px-3 text-[13px] font-medium transition-colors';
 
-/** A way to another page; without `to` it is shown disabled with `reason` on hover, never as a link that leads nowhere. */
-export function JumpLink({ to, reason, children }: { to: string | null; reason?: string; children: ReactNode }) {
+/** A way to another page; without `to` it is shown disabled with `reason` on hover, never as a link that leads nowhere. `hint` says on hover what an enabled one shows. */
+export function JumpLink({ to, reason, hint, children }: { to: string | null; reason?: string; hint?: string; children: ReactNode }) {
+  if (to && hint) return <Tooltip content={hint}><Link to={to} className={cx(jumpLink, 'bg-panel text-fg hover:bg-panel-2')}>{children}</Link></Tooltip>;
   if (to) return <Link to={to} className={cx(jumpLink, 'bg-panel text-fg hover:bg-panel-2')}>{children}</Link>;
   return (
     <Tooltip content={reason}>

@@ -356,7 +356,9 @@
       "metricsNone": "没有调用链数据，没有可看的调用指标",
       "logs": "所在主机的日志",
       "logsNone": "不知道它在哪台主机上",
-      "topology": "在拓扑中查看"
+      "topology": "在拓扑中查看",
+      "metricsByName": "按名字统计，可能包含同名的其他实例",
+      "metricsAllCallers": "按名字和地址统计，包含所有调用方"
     },
     "from": "来自 {{source}}",
     "peerFromTraces": "调用链给出的地址",
@@ -364,8 +366,10 @@
     "joinedBy": "按 {{endpoint}} 对应到这里",
     "noHostLocal": "调用方 {{host}} 用本机地址访问它，不知道它在哪台主机上",
     "indistinct": "无法区分",
-    "indistinctHint": "调用方用本机地址或短名访问，又没有上报自己的主机名，可能是多个实例",
-    "localTo": "{{host}} 本机"
+    "indistinctHint": "{{service}} 用本机地址访问它，又不知道是从哪台机器发出的（在 Pod、容器或多台机器上运行），可能是多个实例",
+    "localTo": "{{host}} 本机",
+    "byName": "按名字识别",
+    "byNameHint": "这个地址只在集群或内部网络里能解析，同一环境里按名字认作一个实例"
   },
   "service": {
     "list": "服务",
@@ -397,6 +401,7 @@
       "traces": "调用链",
       "metricsNone": "没有调用链数据，没有可看的调用指标",
       "tracesNone": "没有调用链数据"
-    }
+    },
+    "callerOnly": "调用链里只有它发出的调用，没有它处理的请求，无法判定"
   }
 }

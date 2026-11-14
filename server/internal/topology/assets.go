@@ -66,12 +66,13 @@ type MiddlewareInstance struct {
 	Process  string `json:"process"`
 	// PeerAddress and PeerPort are the server.address and server.port the calls carried, for an
 	// instance known only from traces ("" and 0 when they did not). Locality is set when that
-	// address only means something where the caller is (discover.LocalityCallerHost, with
-	// CallerHost; discover.LocalityIndistinct).
-	PeerAddress string `json:"peer_address"`
-	PeerPort    int    `json:"peer_port"`
-	Locality    string `json:"locality"`
-	CallerHost  string `json:"caller_host"`
+	// address does not mean the same everywhere (discover.LocalityNetwork; LocalityCallerHost with
+	// CallerHost; LocalityIndistinct with CallerService).
+	PeerAddress   string `json:"peer_address"`
+	PeerPort      int    `json:"peer_port"`
+	Locality      string `json:"locality"`
+	CallerHost    string `json:"caller_host"`
+	CallerService string `json:"caller_service"`
 	// Host is the machine it runs on (its runs_on edge), nil when no source says.
 	Host *AssetNode `json:"host"`
 	// Dependents are the nodes with a depends_on edge to it, by name.
@@ -84,12 +85,12 @@ type MiddlewareInstance struct {
 	LivenessReason string     `json:"liveness_reason"`
 	Sources        []string   `json:"sources"`
 	LastSeenAt     *time.Time `json:"last_seen_at"`
-	// Joined are the instances known only from traces that this one, found by an Edge, stands for
-	// (see joinTraced). Their dependents are this instance's, and Status and Reason (whether it is
-	// being called successfully) are the first one's.
+	// Joined are the instances known only from traces that this one stands for (see joinTraced).
+	// Their dependents are this instance's, and Status and Reason (whether it is being called
+	// successfully) are the worst of theirs.
 	Joined []JoinedInstance `json:"joined"`
-	// Origins says which source each fact comes from when Joined is not empty: host, liveness ->
-	// "edge"; dependents, calls -> "traces".
+	// Origins says which source each fact comes from when this instance was found by an Edge and
+	// Joined is not empty: host, liveness -> "edge"; dependents, calls -> "traces".
 	Origins map[string]string `json:"origins,omitempty"`
 }
 
@@ -252,14 +253,17 @@ func (m *Module) loadAssets(ctx context.Context) (*Assets, error) {
 // joinTraced ties a middleware node known only from traces to the instance an Edge found
 // listening, only when the calls leave no doubt which one it is:
 //
-//	the traced node's calls carried server.address and server.port, and the address is routable
-//	  (no discover.AttrLocality: not loopback, not a single-label name);
-//	the address is an IP alias, or a host name alias, of a host;
-//	that host's Edge found a tcp listener on that port recognized as middleware;
+//	the traced node's calls carried server.address and server.port, and the address means the
+//	  same everywhere (no discover.AttrLocality: not loopback, not a short or cluster-internal name);
+//	the address is an IP alias, or a host name alias, of exactly one host;
+//	that host's Edge found a tcp listener on that port recognized as middleware, and still sees it
+//	  (a stale listener is an instance that has stopped);
 //	both have the same subtype (a call without db.system is "database" and matches nothing);
 //	exactly one Edge-found instance passes all of the above.
 //
-// Anything short of that leaves both shown on their own.
+// Traced nodes whose addresses are aliases of the same single host (its IP and its DNS name) with
+// the same port and subtype, but where no Edge sees a listener, are one instance too: they are
+// folded into the lowest id. Anything short of that leaves each shown on its own.
 func (a *Assets) joinTraced() {
 	a.absorbed, a.joined = map[int64]int64{}, map[int64][]int64{}
 	type alias struct{ kind, value string }
@@ -273,20 +277,26 @@ func (a *Assets) joinTraced() {
 		}
 	}
 	type socket struct {
-		host int64
-		port int
+		host    int64
+		port    int
+		subtype any
 	}
 	listening := map[socket][]int64{}
 	for _, id := range a.g.order {
 		n := a.g.nodes[id]
-		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID == 0 {
+		if n.kind() != string(discover.KindMiddleware) || n.row.OwnerID == 0 || n.stale {
 			continue
 		}
 		protocol, raw, _ := strings.Cut(n.row.Key, "/")
 		if port, err := strconv.Atoi(raw); err == nil && protocol == "tcp" {
-			key := socket{n.row.OwnerID, port}
+			key := socket{n.row.OwnerID, port, n.row.Attrs[discover.AttrSubtype]}
 			listening[key] = append(listening[key], id)
 		}
+	}
+	unheard := map[socket]int64{} // a host's socket no Edge sees -> the first traced node naming it
+	join := func(id, into int64) {
+		a.absorbed[id] = into
+		a.joined[into] = append(a.joined[into], id)
 	}
 	for _, id := range a.g.order {
 		n := a.g.nodes[id]
@@ -303,17 +313,18 @@ func (a *Assets) joinTraced() {
 		if _, err := netip.ParseAddr(address); err == nil {
 			kind = string(discover.AliasIP)
 		}
-		var found []int64
-		for _, host := range hostsBy[alias{kind, address}] {
-			for _, candidate := range listening[socket{host, port}] {
-				if a.g.nodes[candidate].row.Attrs[discover.AttrSubtype] == n.row.Attrs[discover.AttrSubtype] {
-					found = append(found, candidate)
-				}
-			}
+		hosts := hostsBy[alias{kind, address}]
+		if len(hosts) != 1 {
+			continue
 		}
-		if len(found) == 1 {
-			a.absorbed[id] = found[0]
-			a.joined[found[0]] = append(a.joined[found[0]], id)
+		key := socket{hosts[0], port, n.row.Attrs[discover.AttrSubtype]}
+		switch found := listening[key]; {
+		case len(found) == 1:
+			join(id, found[0])
+		case len(found) == 0 && unheard[key] == 0:
+			unheard[key] = id
+		case len(found) == 0:
+			join(id, unheard[key])
 		}
 	}
 }
@@ -403,10 +414,12 @@ func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
 	for _, dependent := range instance.Dependents {
 		seen[dependent.ID] = true
 	}
+	// Whether it is being called is the traced nodes' to say; the worst of them stands.
+	edgeFound := a.g.nodes[id].row.OwnerID != 0
 	for i, tracedID := range a.joined[id] {
 		traced, _ := a.middleware(tracedID)
 		instance.Joined = append(instance.Joined, JoinedInstance{AssetNode: traced.AssetNode, PeerAddress: traced.PeerAddress, PeerPort: traced.PeerPort})
-		if i == 0 {
+		if (i == 0 && edgeFound) || worse(traced.Status, instance.Status) {
 			instance.Status, instance.Reason = traced.Status, traced.Reason
 		}
 		for _, dependent := range traced.Dependents {
@@ -427,11 +440,20 @@ func (a *Assets) MiddlewareByID(id int64) (MiddlewareInstance, bool) {
 	sort.SliceStable(instance.Dependents, func(i, j int) bool {
 		return instance.Dependents[i].Name < instance.Dependents[j].Name
 	})
-	instance.Origins = map[string]string{
-		"host": string(discover.SourceEdge), "liveness": string(discover.SourceEdge),
-		"dependents": string(discover.SourceTraces), "calls": string(discover.SourceTraces),
+	if edgeFound {
+		instance.Origins = map[string]string{
+			"host": string(discover.SourceEdge), "liveness": string(discover.SourceEdge),
+			"dependents": string(discover.SourceTraces), "calls": string(discover.SourceTraces),
+		}
 	}
 	return instance, true
+}
+
+// worse says whether call status x is worse than y: bad, then warn, then ok; unknown (no recent
+// calls) only beats nothing.
+func worse(x, y string) bool {
+	rank := map[string]int{statusBad: 3, statusWarn: 2, statusOK: 1}
+	return rank[x] > rank[y]
 }
 
 // middleware is one middleware node on its own.
@@ -450,6 +472,7 @@ func (a *Assets) middleware(id int64) (MiddlewareInstance, bool) {
 	instance.PeerPort = int(attrInt(n.row.Attrs, discover.AttrPeerPort))
 	instance.Locality, _ = n.row.Attrs[discover.AttrLocality].(string)
 	instance.CallerHost, _ = n.row.Attrs[discover.AttrCallerHost].(string)
+	instance.CallerService, _ = n.row.Attrs[discover.AttrCallerService].(string)
 	if n.row.OwnerID != 0 {
 		if protocol, raw, ok := strings.Cut(n.row.Key, "/"); ok && protocol != "" {
 			if port, err := strconv.Atoi(raw); err == nil {
@@ -562,11 +585,17 @@ func (a *Assets) ServiceByID(id int64) (ServiceDetail, bool) {
 		case relation.Relation == relationCalls && !out:
 			detail.Upstream = append(detail.Upstream, relation)
 		case (relation.Relation == relationCalls || relation.Relation == relationDependsOn) && out:
-			// A traced instance joined to an Edge-found one is shown as that instance, judged by its calls.
+			// A joined traced node is shown as the instance it is part of, once, judged by the worst call.
 			if into, ok := a.absorbed[relation.Node.ID]; ok {
 				status, reason := relation.Node.Status, relation.Node.Reason
 				relation.Node, _ = a.Node(into)
 				relation.Node.Status, relation.Node.Reason = status, reason
+			}
+			if i := slices.IndexFunc(detail.Downstream, func(r AssetRelation) bool { return r.Node.ID == relation.Node.ID }); i >= 0 {
+				if worse(relation.Node.Status, detail.Downstream[i].Node.Status) {
+					detail.Downstream[i].Node.Status, detail.Downstream[i].Node.Reason = relation.Node.Status, relation.Node.Reason
+				}
+				continue
 			}
 			detail.Downstream = append(detail.Downstream, relation)
 		}

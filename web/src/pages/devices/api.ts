@@ -254,8 +254,10 @@ export interface MiddlewareInstance extends AssetNode {
   peer_address: string;
   peer_port: number;
   /** Set when that address only means something where the caller is: one instance per calling machine, or none told apart. */
-  locality: '' | 'caller_host' | 'indistinct';
+  locality: '' | 'network' | 'caller_host' | 'indistinct';
   caller_host: string;
+  /** With `indistinct`: the calling service the instance is told apart by. */
+  caller_service: string;
   /** Instances known from traces that this Edge-found one stands for: their calls named this host's address and port. */
   joined: (AssetNode & { peer_address: string; peer_port: number })[] | null;
   /** Which source each fact comes from, when `joined` is not empty. */

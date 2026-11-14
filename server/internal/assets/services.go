@@ -60,6 +60,12 @@ func (m *Module) serviceIncidents(w http.ResponseWriter, r *http.Request, _ auth
 	targets := map[int64]string{}
 	for _, relation := range detail.Downstream {
 		targets[relation.Node.ID] = matchDependency
+		// A joined instance is also named by the traces' names for it.
+		if instance, ok := graph.MiddlewareByID(relation.Node.ID); ok {
+			for _, joined := range instance.Joined {
+				targets[joined.ID] = matchDependency
+			}
+		}
 	}
 	for _, relation := range detail.Hosts {
 		targets[relation.Node.ID] = matchServiceHost

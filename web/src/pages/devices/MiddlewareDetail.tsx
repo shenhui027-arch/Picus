@@ -7,7 +7,7 @@ import { usePageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { AskAssistant, Badge, Button, EmptyState, Page, Tooltip } from '../../ui';
 import { HomePanel } from '../home/parts';
-import { hostLogQuery, logsHref, metricsHref, serverCallsQuery, serviceLogQuery, tracesHref } from '../telemetry/links';
+import { hostLogQuery, instanceCallsQuery, logsHref, metricsHref, serviceLogQuery, tracesHref, type ServerTarget } from '../telemetry/links';
 import { reasonText, siteTime } from '../topology/format';
 import { useTimezone } from '../incidents/time';
 import { useDevices, useMiddlewareInstance, type MiddlewareInstance } from './api';
@@ -144,7 +144,7 @@ function HostBlock({ instance }: { instance: MiddlewareInstance }) {
         <Missing>
           {instance.locality === 'caller_host'
             ? t('middleware.noHostLocal', { host: instance.caller_host })
-            : instance.locality === 'indistinct' ? t('middleware.indistinctHint') : t('middleware.noHost')}
+            : instance.locality === 'indistinct' ? t('middleware.indistinctHint', { service: instance.caller_service }) : t('middleware.noHost')}
         </Missing>
       )}
     </HomePanel>
@@ -185,10 +185,16 @@ function Jumps({ instance }: { instance: MiddlewareInstance }) {
   // Logs carry the hostname the machine reports, which only its device record knows; a host without an Edge goes by its node name.
   const device = instance.host?.device_id ? devices.data?.items.find(item => item.id === instance.host?.device_id) : undefined;
   const hostName = instance.host ? (device ? hostNameOf(device) : instance.host.name) : '';
+  // The service graph names the instance as the traces do: by the joined traced names, or its own, each with its address.
+  const own: ServerTarget = { name: instance.name, address: instance.peer_address, port: instance.peer_port, client: instance.locality === 'indistinct' ? instance.caller_service : undefined };
+  const joined = (instance.joined ?? []).map(item => ({ name: item.name, address: item.peer_address, port: item.peer_port }));
+  const targets = instance.host ? joined : [own, ...joined];
+  const metricsHint = targets.some(target => !target.address)
+    ? t('middleware.jump.metricsByName')
+    : instance.locality === 'caller_host' || instance.locality === 'network' ? t('middleware.jump.metricsAllCallers') : undefined;
   return (
     <div className="flex flex-wrap gap-2">
-      {/* The service graph names the server as the traces do: for a joined instance, the traced one's name. */}
-      <JumpLink to={traced ? metricsHref(serverCallsQuery(instance.joined?.[0]?.name ?? instance.name)) : null} reason={t('middleware.jump.metricsNone')}>
+      <JumpLink to={traced ? metricsHref(instanceCallsQuery(targets)) : null} reason={t('middleware.jump.metricsNone')} hint={metricsHint}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
       <JumpLink to={hostName ? logsHref(hostLogQuery(hostName)) : null} reason={t('middleware.jump.logsNone')}>
@@ -240,13 +246,22 @@ function Instance({ instance, now, crumbs }: { instance: MiddlewareInstance; now
  * An instance whose callers used an address that only means something where each caller is. As a
  * badge beside a title; `inline` words it as text, for a table row that keeps its height.
  */
-export function Locality({ instance, inline = false }: { instance: Pick<MiddlewareInstance, 'locality' | 'caller_host'>; inline?: boolean }) {
+export function Locality({ instance, inline = false }: { instance: Pick<MiddlewareInstance, 'locality' | 'caller_host' | 'caller_service'>; inline?: boolean }) {
   const { t } = useTranslation('devices');
   if (instance.locality === 'indistinct') {
     return (
-      <Tooltip content={t('middleware.indistinctHint')}>
+      <Tooltip content={t('middleware.indistinctHint', { service: instance.caller_service })}>
         <span tabIndex={0} className="inline-flex shrink-0 cursor-help rounded outline-offset-2">
           {inline ? <span className="text-xs font-medium text-warn">{t('middleware.indistinct')}</span> : <Badge tone="warn">{t('middleware.indistinct')}</Badge>}
+        </span>
+      </Tooltip>
+    );
+  }
+  if (instance.locality === 'network') {
+    return (
+      <Tooltip content={t('middleware.byNameHint')}>
+        <span tabIndex={0} className="inline-flex shrink-0 cursor-help rounded outline-offset-2">
+          {inline ? <span className="text-xs text-dim">{t('middleware.byName')}</span> : <Badge>{t('middleware.byName')}</Badge>}
         </span>
       </Tooltip>
     );

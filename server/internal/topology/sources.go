@@ -15,6 +15,7 @@ import (
 	"picus/internal/devices"
 	"picus/internal/edgeproto"
 	"picus/internal/kube"
+	"picus/internal/telemetry"
 	"picus/internal/topology/discover"
 )
 
@@ -218,18 +219,29 @@ func (m *Module) runTraces(ctx context.Context) {
 			g.Calls = append(g.Calls, discover.Call{Client: c.Client, ClientNamespace: c.ClientNamespace, ClientEnvironment: c.ClientEnvironment,
 				Server: c.Server, ServerNamespace: c.ServerNamespace, ServerEnvironment: c.ServerEnvironment,
 				ConnectionType: c.ConnectionType, VirtualNode: c.VirtualNode, DBSystem: c.DBSystem,
-				ClientHost: c.ClientHost, ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate})
+				ServerAddress: c.ServerAddress, ServerPort: c.ServerPort, Rate: c.Rate, FailedRate: c.FailedRate})
 		}
-		pods := m.podNames()
-		for _, h := range hosts {
-			if pods[strings.ToLower(strings.TrimSpace(h.Host))] {
-				continue // a pod or a container: the kube and Edge sources tie it, it is not a machine
+		g.Hosts = machineHosts(hosts, m.podNames())
+		if list, err := m.devices.Devices(ctx); err == nil { // without it no service is placed on a machine
+			for _, d := range list {
+				g.Machines = append(g.Machines, d.Name, d.Facts.Hostname)
 			}
-			g.Hosts = append(g.Hosts, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
 		}
 		result, _, err := m.applyObservation(ctx, discover.FromServiceGraph(g))
 		return result, err
 	})
+}
+
+// machineHosts keeps the hosts that are machines: a pod or a container (pods, from podNames) is
+// tied by the kube and Edge sources, and its name changes with every rollout.
+func machineHosts(hosts []telemetry.ServiceHost, pods map[string]bool) []discover.ServiceHost {
+	var out []discover.ServiceHost
+	for _, h := range hosts {
+		if !pods[strings.ToLower(strings.TrimSpace(h.Host))] {
+			out = append(out, discover.ServiceHost{Service: h.Service, Namespace: h.Namespace, Environment: h.Environment, Host: h.Host})
+		}
+	}
+	return out
 }
 
 // podNames is the set of pod names the kube source last read, over every cluster, and of the

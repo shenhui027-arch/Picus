@@ -428,3 +428,23 @@ func TestKubeNodeIdentity(t *testing.T) {
 		})
 	}
 }
+
+// A middleware node only traces named goes once traces stop naming it, as after its key changed;
+// one an Edge also saw, or traces still name, stays.
+func TestPruneForgetsOldTracedMiddleware(t *testing.T) {
+	e := setup(t)
+	mw := func(key string) discover.Node {
+		return discover.Node{Ref: key, Kind: discover.KindMiddleware, Key: key, Name: key}
+	}
+	e.apply(obs(discover.SourceTraces, []discover.Node{mw("prod/old"), mw("prod/both"), mw("prod/old/10.0.0.5:3306")}))
+	e.apply(obs(discover.SourceEdge, []discover.Node{mw("prod/both")}))
+	e.exec(`UPDATE topology_node_sources SET last_seen_at = now() - interval '8 days'
+	        WHERE node_id IN (SELECT id FROM topology_nodes WHERE key IN ('prod/old', 'prod/both'))`)
+	if _, _, err := e.mod.store.prune(context.Background(), pruneAfter); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.count(`SELECT count(*) FROM topology_nodes WHERE kind = 'middleware' AND key <> 'prod/old'`); got != 2 ||
+		e.count(`SELECT count(*) FROM topology_nodes WHERE key = 'prod/old'`) != 0 {
+		t.Errorf("middleware left: %d of the two that stay, want both and not the old key", got)
+	}
+}

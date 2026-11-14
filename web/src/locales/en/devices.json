@@ -356,7 +356,9 @@
       "metricsNone": "No trace data, so there are no call metrics to show",
       "logs": "Host logs",
       "logsNone": "Which host it runs on is not known",
-      "topology": "View in topology"
+      "topology": "View in topology",
+      "metricsByName": "Counted by name; may include other instances with the same name",
+      "metricsAllCallers": "Counted by name and address, across all callers"
     },
     "from": "from {{source}}",
     "peerFromTraces": "address from traces",
@@ -364,8 +366,10 @@
     "joinedBy": "matched by {{endpoint}}",
     "noHostLocal": "{{host}} reaches it at a local address; which machine it runs on is unknown",
     "indistinct": "Indistinct",
-    "indistinctHint": "Callers use a local address or short name and report no host name, so this may be several instances",
-    "localTo": "local to {{host}}"
+    "indistinctHint": "{{service}} reaches it at a local address from pods, containers or several machines, so this may be several instances",
+    "localTo": "local to {{host}}",
+    "byName": "By name",
+    "byNameHint": "This address only resolves inside a cluster or private network, so within an environment it counts as one instance by name"
   },
   "service": {
     "list": "Services",
@@ -397,6 +401,7 @@
       "traces": "Traces",
       "metricsNone": "No trace data, so no call metrics",
       "tracesNone": "No trace data"
-    }
+    },
+    "callerOnly": "Traces only show the calls it makes, not requests it serves, so no verdict"
   }
 }

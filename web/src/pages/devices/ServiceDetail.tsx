@@ -74,6 +74,8 @@ function Overview({ service, now }: { service: Service; now: string }) {
   const sources = (service.sources ?? []).map(sourceText);
   const identity = [service.namespace, service.environment].filter(Boolean).join(' · ');
   const rate = figures?.rps ?? null;
+  // In the traces only as a caller: its own requests are not traced, so there is no verdict to give.
+  const callerOnly = service.reason?.code === 'not_traced' && (service.sources ?? []).includes('traces');
   return (
     <HomePanel title={t('middleware.overview')} hint={figures ? undefined : t('service.noFigures')}>
       <dl className="grid grid-cols-2 gap-2 px-4 pt-3.5 @[560px]:grid-cols-4">
@@ -86,7 +88,7 @@ function Overview({ service, now }: { service: Service; now: string }) {
         <Fact label={t('service.status')}>
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <NodeStatus status={service.status} />
-            {service.reason && <span className="text-muted">{reasonText(service.reason)}</span>}
+            {service.reason && <span className="text-muted">{callerOnly ? t('service.callerOnly') : reasonText(service.reason)}</span>}
           </span>
         </Fact>
         <Fact label={t('service.identity')} missing={!identity}>{identity ? <span className="font-mono text-xs">{identity}</span> : none}</Fact>
@@ -182,7 +184,7 @@ function Jumps({ service }: { service: Service }) {
   const traced = (service.sources ?? []).includes('traces');
   return (
     <div className="flex flex-wrap gap-2">
-      <JumpLink to={traced ? metricsHref(serviceCallsQuery(service.name)) : null} reason={t('service.jump.metricsNone')}>
+      <JumpLink to={traced ? metricsHref(serviceCallsQuery(service.name, service.namespace, service.environment)) : null} reason={t('service.jump.metricsNone')}>
         <ChartLine size={14} aria-hidden />{t('middleware.jump.metrics')}
       </JumpLink>
       <JumpLink to={logsHref(serviceLogQuery(service.name))}>

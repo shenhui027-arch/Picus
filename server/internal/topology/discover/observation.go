@@ -154,10 +154,11 @@ const (
 	AttrDiscovered  = "discovered"  // true on a machine nobody manages: found only through others' reports
 
 	// On a middleware node found from traces whose calls carried server.address (see peerIdentity).
-	AttrPeerAddress = "peer_address" // the address, an IP or a name
-	AttrPeerPort    = "peer_port"    // server.port, absent when the calls did not carry it
-	AttrLocality    = "locality"     // LocalityCallerHost or LocalityIndistinct; absent for a routable address
-	AttrCallerHost  = "caller_host"  // with LocalityCallerHost: the caller's host.name
+	AttrPeerAddress   = "peer_address"   // the address, an IP or a name
+	AttrPeerPort      = "peer_port"      // server.port, absent when the calls did not carry it
+	AttrLocality      = "locality"       // LocalityNetwork, LocalityCallerHost or LocalityIndistinct; absent otherwise
+	AttrCallerHost    = "caller_host"    // with LocalityCallerHost: the machine the calling service runs on
+	AttrCallerService = "caller_service" // with LocalityIndistinct: the calling service's name
 
 	AttrKubeClusterID  = "kube_cluster_id" // id in package kube, on a cluster and its workloads
 	AttrKubeCluster    = "kube_cluster"    // the cluster's name, on a workload

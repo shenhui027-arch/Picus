@@ -30,9 +30,8 @@ type Call struct {
 	ConnectionType string
 	VirtualNode    string
 	DBSystem       string // db.system of the client span ("mysql", "redis"), "" when unknown
-	// ClientHost is the host.name the calling instance reported; ServerAddress and ServerPort are
-	// the server.address and server.port of its client span. "" and 0 when the series does not say.
-	ClientHost    string
+	// ServerAddress and ServerPort are the server.address and server.port of the client span; ""
+	// and 0 when the series does not say.
 	ServerAddress string
 	ServerPort    int
 	Rate          float64 // calls per second
@@ -52,6 +51,9 @@ type ServiceGraph struct {
 	Services []Service
 	Calls    []Call
 	Hosts    []ServiceHost
+	// Machines are the host names of the machines running an Edge. Only these tell which machine a
+	// service runs on when a call names a peer on the caller's own machine (see peerIdentity).
+	Machines []string
 }
 
 func keySegment(s string) string {
@@ -109,6 +111,24 @@ func FromServiceGraph(g ServiceGraph) Observation {
 		return Service{Name: name, Namespace: namespace, Environment: environment}, true
 	}
 
+	// machines are, per service, the machines running an Edge it reported spans from.
+	managed := map[string]bool{}
+	for _, name := range g.Machines {
+		if host, ok := normHostname(name); ok {
+			managed[host] = true
+		}
+	}
+	machines := map[Service][]string{}
+	for _, h := range g.Hosts {
+		s := Service{Name: h.Service, Namespace: h.Namespace, Environment: h.Environment}
+		if matches := byName[h.Service]; h.Namespace == "" && h.Environment == "" && len(matches) == 1 {
+			s = matches[0]
+		}
+		if host, ok := normHostname(h.Host); ok && managed[host] && !slices.Contains(machines[s], host) {
+			machines[s] = append(machines[s], host)
+		}
+	}
+
 	// service adds the node of a service and returns its Ref.
 	service := func(s Service) string {
 		key := ServiceKey(s.Namespace, s.Environment, s.Name)
@@ -155,7 +175,7 @@ func FromServiceGraph(g ServiceGraph) Observation {
 					subtype = "messaging"
 				}
 			}
-			key, attrs := peerIdentity(from.Environment, c)
+			key, attrs := peerIdentity(from, machines[from], c)
 			attrs[AttrSubtype] = subtype
 			to := "mw:" + key
 			n := b.node(Node{Ref: to, Kind: KindMiddleware, Key: key, Name: c.Server, Attrs: attrs})
@@ -208,34 +228,46 @@ func FromServiceGraph(g ServiceGraph) Observation {
 
 // Where a database or messaging peer of a call is, as far as the call says (see peerIdentity).
 const (
-	// LocalityCallerHost: the address only means something on the caller's machine or network
-	// (localhost, a loopback or unspecified address, a single-label name such as a compose
-	// service); the instance is told apart by the caller's host.name.
+	// LocalityNetwork: a name that only resolves inside a network (a single-label name such as a
+	// compose or Kubernetes service, a cluster or internal domain). Within one environment it
+	// names one backend, so the instance is told apart by the name, never by who calls it.
+	LocalityNetwork = "network"
+	// LocalityCallerHost: an address on the caller's own machine (loopback, unspecified, link-local,
+	// Docker's default bridge), from a service that runs on one machine; told apart by that machine.
 	LocalityCallerHost = "caller_host"
-	// LocalityIndistinct: such an address from a caller that did not report its host.name. Every
-	// such call to the same peer name and address lands on one node, which may stand for several
-	// instances.
+	// LocalityIndistinct: the same kind of address from a service on several machines, in pods or
+	// containers, or on no known machine. Which machine a call came from is not known, so the
+	// node is one per calling service and may stand for several instances.
 	LocalityIndistinct = "indistinct"
 )
 
-// peerIdentity is the key and attributes of the middleware node a database or messaging call
-// names. The peer name alone (peer.service, db.name or db.system, whichever Tempo used) does not
-// say which instance it is, so the address the client span carried refines it:
+// dockerBridge is Docker's default bridge network: the same addresses exist on every Docker host.
+var dockerBridge = netip.MustParsePrefix("172.17.0.0/16")
+
+// networkSuffixes are domains that only resolve inside a cluster or a private network.
+var networkSuffixes = []string{".svc", ".cluster.local", ".internal", ".local", ".localdomain"}
+
+// peerIdentity is the key and attributes of the middleware node a database or messaging call from
+// service from names. The peer name alone (peer.service, db.name or db.system, whichever Tempo
+// used) does not say which instance it is, so the address the client span carried refines it.
+// machines are the machines running an Edge that from reported spans from:
 //
-//	server.address                          node key                     attributes
-//	absent                                  env/name                     (none)
-//	IP (not loopback) or dotted name        env/name/address[:port]      peer_address, peer_port
-//	loopback, unspecified, localhost or     env/name/@caller/address...  + locality=caller_host, caller_host
-//	  a single-label name; caller known
-//	the same, caller's host.name unknown    env/name/@/address[:port]    + locality=indistinct
+//	server.address                               node key                        locality
+//	absent                                       env/name (as before)            -
+//	IP or dotted name not below                  env/name/address[:port]         -
+//	single-label, *.svc, *.cluster.local,        env/name/address[:port]         network
+//	  *.internal, *.local, *.localdomain
+//	loopback, 0.0.0.0, link-local, 172.17/16,    env/name/@machine/address...    caller_host
+//	  localhost; from runs on one Edge machine
+//	the same, any other caller                   env/name/@service/address...    indistinct
 //
-// Only the second row can later be tied to an instance an Edge found (package topology): the
-// others do not say which machine the instance is on.
-func peerIdentity(environment string, c Call) (string, map[string]any) {
+// Only the second row can later be tied to an instance an Edge found (package topology). No row
+// depends on a pod or container name, so a rolling deployment makes no new node.
+func peerIdentity(from Service, machines []string, c Call) (string, map[string]any) {
 	attrs := map[string]any{}
-	address, local, ok := peerAddress(c.ServerAddress)
+	address, locality, ok := peerAddress(c.ServerAddress)
 	if !ok {
-		return joinKey(environment, c.Server), attrs
+		return joinKey(from.Environment, c.Server), attrs
 	}
 	endpoint := address
 	if c.ServerPort > 0 && c.ServerPort <= 65535 {
@@ -243,28 +275,45 @@ func peerIdentity(environment string, c Call) (string, map[string]any) {
 		attrs[AttrPeerPort] = c.ServerPort
 	}
 	attrs[AttrPeerAddress] = address
-	if !local {
-		return joinKey(environment, c.Server, endpoint), attrs
+	switch {
+	case locality == "":
+		return joinKey(from.Environment, c.Server, endpoint), attrs
+	case locality == LocalityNetwork:
+		attrs[AttrLocality] = locality
+		return joinKey(from.Environment, c.Server, endpoint), attrs
+	case len(machines) == 1:
+		attrs[AttrLocality], attrs[AttrCallerHost] = LocalityCallerHost, machines[0]
+		return joinKey(from.Environment, c.Server, "@"+machines[0], endpoint), attrs
 	}
-	if host, ok := normHostname(c.ClientHost); ok {
-		attrs[AttrLocality], attrs[AttrCallerHost] = LocalityCallerHost, host
-		return joinKey(environment, c.Server, "@"+host, endpoint), attrs
-	}
-	attrs[AttrLocality] = LocalityIndistinct
-	return joinKey(environment, c.Server, "@", endpoint), attrs
+	attrs[AttrLocality], attrs[AttrCallerService] = LocalityIndistinct, from.Name
+	return joinKey(from.Environment, c.Server, "@"+ServiceKey(from.Namespace, from.Environment, from.Name), endpoint), attrs
 }
 
-// peerAddress normalizes a server.address: an IP in canonical form, a name in lower case without a
-// trailing dot. local is set when the address only means something where the caller is.
-func peerAddress(s string) (address string, local, ok bool) {
+// peerAddress normalizes a server.address (an IP in canonical form, a name in lower case without a
+// trailing dot) and says where it means something: "" everywhere, LocalityNetwork inside a
+// network, LocalityCallerHost on the caller's machine.
+func peerAddress(s string) (address, locality string, ok bool) {
 	s = strings.TrimSuffix(strings.ToLower(strings.Trim(strings.TrimSpace(s), "[]")), ".")
 	if s == "" {
-		return "", false, false
+		return "", "", false
 	}
 	if a, err := netip.ParseAddr(s); err == nil {
 		a = a.Unmap()
-		return a.String(), a.IsLoopback() || a.IsUnspecified(), true
+		if a.IsLoopback() || a.IsUnspecified() || a.IsLinkLocalUnicast() || dockerBridge.Contains(a) {
+			return a.String(), LocalityCallerHost, true
+		}
+		return a.String(), "", true
 	}
-	_, named := normHostname(s)
-	return s, !named || !strings.Contains(s, ".") || strings.HasSuffix(s, ".localhost"), true
+	if _, named := normHostname(s); !named || strings.HasSuffix(s, ".localhost") {
+		return s, LocalityCallerHost, true
+	}
+	if !strings.Contains(s, ".") {
+		return s, LocalityNetwork, true
+	}
+	for _, suffix := range networkSuffixes {
+		if strings.HasSuffix(s, suffix) {
+			return s, LocalityNetwork, true
+		}
+	}
+	return s, "", true
 }

@@ -34,12 +34,29 @@ export const hostLogQuery = (host: string) => `{service_name=~".+"} | host_name=
 
 export const serviceLogQuery = (service: string) => `{service_name=${quoted(service)}}`;
 
-/** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". */
-export const serviceCallsQuery = (service: string) =>
-  `sum by (status_code) (rate(traces_spanmetrics_calls_total{service=${quoted(service)},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`;
+/** Calls a service handled, by outcome; the span kinds are the ones the services page counts as "handled". A namespace or environment narrows it to that identity. */
+export function serviceCallsQuery(service: string, namespace = '', environment = ''): string {
+  const identity = [namespace && `service_namespace=${quoted(namespace)}`, environment && `deployment_environment=${quoted(environment)}`].filter(Boolean).map(label => `,${label}`).join('');
+  return `sum by (status_code) (rate(traces_spanmetrics_calls_total{service=${quoted(service)}${identity},span_kind=~"SPAN_KIND_SERVER|SPAN_KIND_CONSUMER"}[5m]))`;
+}
 
 /** Requests into something the service graph sees as a server (a database, a cache, an external system), by caller. */
 export const serverCallsQuery = (name: string) => `sum by (client) (rate(traces_service_graph_request_total{server=${quoted(name)}}[5m]))`;
+
+/** One way the service graph names an instance: the server name, and the address, port and caller when known. */
+export interface ServerTarget { name: string; address?: string; port?: number; client?: string }
+
+/** Requests into one instance, by caller: every name it goes by, each narrowed to its address, port and caller when known. */
+export function instanceCallsQuery(targets: ServerTarget[]): string {
+  const series = targets.map(target => {
+    const labels = [`server=${quoted(target.name)}`];
+    if (target.address) labels.push(`client_server_address=${quoted(target.address)}`);
+    if (target.port) labels.push(`client_server_port=${quoted(String(target.port))}`);
+    if (target.client) labels.push(`client=${quoted(target.client)}`);
+    return `rate(traces_service_graph_request_total{${labels.join(',')}}[5m])`;
+  });
+  return `sum by (client) (${series.join(' or ')})`;
+}
 
 /** CPU use of one machine, the way the metrics page's CPU panel measures it. */
 export const hostCpuQuery = (host: string) =>
