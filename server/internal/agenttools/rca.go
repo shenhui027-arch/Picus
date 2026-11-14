@@ -1370,10 +1370,10 @@ func rcaEvidenceWithoutLayer(rows []rca.Evidence) ([]rca.Evidence, string) {
 	kept := make([]rca.Evidence, 0, len(rows))
 	layer := ""
 	for _, row := range rows {
-		if row.Signal == "change" && strings.HasPrefix(row.Text, "第一层：") {
-			layer = "第一层：因果状态变化不晚于依赖症状；"
-		} else if row.Signal == "change" && strings.HasPrefix(row.Text, "第二层：") {
-			layer = "第二层：未见满足因果时序的状态变化；"
+		if row.Signal == "change" && strings.HasPrefix(row.Text, "状态变化优先：") {
+			layer = "状态变化优先：变化不晚于依赖它的对象的症状；"
+		} else if row.Signal == "change" && strings.HasPrefix(row.Text, "未见状态变化：") {
+			layer = "未见状态变化：排在有状态变化的候选之后；"
 		} else {
 			kept = append(kept, row)
 		}

@@ -21,8 +21,9 @@ interface Candidate {
   first_failure?: { service?: string; operation?: string; peer?: string };
   onset?: { start?: string; end?: string; metric?: string };
   ranks?: Record<string, number | null | undefined>;
-  supports?: Support[];
-  against?: Support[];
+  neutral_signals?: string[]; // signals unknown for this candidate: their rank is a placeholder
+  supports?: (Support | string)[];
+  against?: (Support | string)[];
 }
 
 interface CandidatesData {
@@ -138,8 +139,11 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
   const firstText = placeText(candidate.first_failure);
   const change = changeText(candidate, t);
   const onset = at(candidate.onset?.start);
-  const supports = candidate.supports ?? [];
-  const against = candidate.against ?? [];
+  // Evidence is cut to bare sentences when the tool output runs out of room.
+  const asSupport = (item: Support | string): Support => typeof item === 'string' ? { text: item } : item;
+  const supports = (candidate.supports ?? []).map(asSupport);
+  const against = (candidate.against ?? []).map(asSupport);
+  const neutral = new Set(candidate.neutral_signals ?? []);
   return (
     <li className="flex flex-col gap-1.5">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="motion-fast flex w-full items-start gap-2.5 rounded text-left transition-colors hover:bg-panel-2/60">
@@ -161,7 +165,7 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
           <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
             {rankSignals.map(signal => {
               const rank = candidate.ranks?.[signal];
-              return <span key={signal}>{t(`signal.${signal}`)} <span className="tabular-nums text-code-fg">{typeof rank === 'number' ? rank : t('unknown')}</span></span>;
+              return <span key={signal}>{t(`signal.${signal}`)} <span className="tabular-nums text-code-fg">{typeof rank === 'number' && !neutral.has(signal) ? rank : t('unknown')}</span></span>;
             })}
           </p>
           {supports.length + against.length > 0 && (

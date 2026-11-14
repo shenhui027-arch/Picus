@@ -1178,13 +1178,13 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSy
 			item.causal = true
 		}
 		if item.causal {
-			text := "第一层：观察到实例更替、资源饱和或不可用，变化不晚于依赖症状；层内先看样本足够的同类调用链主证据，再按各信号名次排序"
+			text := "状态变化优先：观察到实例更替、资源饱和或不可用，且不晚于依赖它的对象出现症状，排在只有症状的候选之前"
 			if alertFallback {
-				text = "第一层：观察到实例更替、资源饱和或不可用，变化在告警症状回溯范围内且不晚于已知症状或告警时间；持续症状起点未知，需复核时间关系；层内先看样本足够的同类调用链主证据，再按各信号名次排序"
+				text = "状态变化优先：观察到实例更替、资源饱和或不可用，且不晚于告警；症状的持续起点未知，时间先后需要复核"
 			}
 			item.candidate.Supports = append(item.candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: text})
 		} else {
-			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "第二层：未观察到在时间上能解释依赖症状的因果类状态变化；层内先看样本足够的同类调用链主证据，再按各信号名次排序；流量上升不进入第一层"})
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "change", Text: "未见状态变化：没有观察到能在时间上解释症状的实例更替、资源饱和或不可用（流量上升不算），排在有状态变化的候选之后"})
 		}
 	}
 }

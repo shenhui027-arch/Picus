@@ -61,7 +61,11 @@ func successfulRCACandidates(results []result) (rcaBrief, bool) {
 func (c rcaCandidate) cause() string {
 	parts := []string{c.Object}
 	var change []string
-	for _, s := range []string{c.Change.Kind, c.Change.What, c.Change.Detail} {
+	kind := c.Change.Kind
+	if kind == "unknown" { // the candidate says no change of state was seen: not a cause to quote
+		kind = ""
+	}
+	for _, s := range []string{kind, c.Change.What, c.Change.Detail} {
 		if s != "" {
 			change = append(change, s)
 		}
