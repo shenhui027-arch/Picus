@@ -1,0 +1,353 @@
+{
+ "chunks": 372,
+ "queries": 56,
+ "embed_ms": {
+  "cpu": 297620,
+  "gpu": 33603
+ },
+ "chunk_cosine": {
+  "min": 0.9999197975343062,
+  "p001": 0.9999197975343062,
+  "p01": 0.9999470308575161,
+  "p05": 0.9999736194778938,
+  "p50": 0.9999917216944461
+ },
+ "query_cosine_min": 0.9999903937271846,
+ "batch_vs_single_min_cosine": {
+  "cpu": 0.9999999999999987,
+  "gpu": 0.9999999999999991
+ },
+ "configs": {
+  "cpu_docs_cpu_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_docs_in_order": 56,
+   "same_top10_doc_set": 56,
+   "same_top50_chunks_in_order": 56,
+   "max_score_diff_at_same_rank": 0,
+   "differing_queries": []
+  },
+  "gpu_docs_cpu_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_docs_in_order": 50,
+   "same_top10_doc_set": 56,
+   "same_top50_chunks_in_order": 0,
+   "max_score_diff_at_same_rank": 0.00125,
+   "differing_queries": [
+    {
+     "q": "innodb_buffer_pool_size",
+     "base": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/redis-memory-alert.md"
+     ],
+     "got": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/redis-memory-alert.md"
+     ]
+    },
+    {
+     "q": "lsof +L1",
+     "base": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ],
+     "got": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ]
+    },
+    {
+     "q": "证书快过期了怎么换",
+     "base": [
+      "样例文档/k8s-node-notready.md",
+      "样例文档/tls-cert-renewal.md",
+      "样例文档/redis-memory-alert.md",
+      "docs/Edge-Kubernetes.md",
+      "docs/设计/AI排障算法评估与升级方案.md"
+     ],
+     "got": [
+      "样例文档/k8s-node-notready.md",
+      "样例文档/tls-cert-renewal.md",
+      "样例文档/redis-memory-alert.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/Edge-Kubernetes.md"
+     ]
+    },
+    {
+     "q": "redis 内存 淘汰",
+     "base": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ],
+     "got": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ]
+    },
+    {
+     "q": "交换机端口 down",
+     "base": [
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/验收/RCA第二期/评测-调参种子1-3.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/使用手册.md",
+      "docs/验收/codex-后端审查-第三轮.md"
+     ],
+     "got": [
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/验收/RCA第二期/评测-调参种子1-3.md",
+      "docs/使用手册.md",
+      "docs/验收/codex-后端审查-第三轮.md"
+     ]
+    }
+   ]
+  },
+  "cpu_docs_gpu_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_docs_in_order": 55,
+   "same_top10_doc_set": 56,
+   "same_top50_chunks_in_order": 31,
+   "max_score_diff_at_same_rank": 0.000449,
+   "differing_queries": [
+    {
+     "q": "order-api 超时 慢查询",
+     "base": [
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/kafka-consumer-lag.md",
+      "样例文档/mysql-parameter-handbook.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "样例文档/mysql-connections-exhausted.md"
+     ],
+     "got": [
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/kafka-consumer-lag.md",
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ]
+    }
+   ]
+  },
+  "mixed_docs_cpu_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_docs_in_order": 50,
+   "same_top10_doc_set": 56,
+   "same_top50_chunks_in_order": 5,
+   "max_score_diff_at_same_rank": 0.00125,
+   "differing_queries": [
+    {
+     "q": "innodb_buffer_pool_size",
+     "base": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/redis-memory-alert.md"
+     ],
+     "got": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/redis-memory-alert.md"
+     ]
+    },
+    {
+     "q": "lsof +L1",
+     "base": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ],
+     "got": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ]
+    },
+    {
+     "q": "1040",
+     "base": [
+      "样例文档/mysql-connections-exhausted.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/验收/RCA第二期/评测-已看过种子7-9.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/蓝图.md"
+     ],
+     "got": [
+      "样例文档/mysql-connections-exhausted.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/验收/RCA第二期/评测-已看过种子7-9.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/蓝图.md"
+     ]
+    },
+    {
+     "q": "磁盘写慢",
+     "base": [
+      "样例文档/linux-disk-full.md",
+      "样例文档/kafka-consumer-lag.md",
+      "样例文档/mysql-parameter-handbook.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "测试样例/sop/linux-disk-full.md"
+     ],
+     "got": [
+      "样例文档/linux-disk-full.md",
+      "样例文档/kafka-consumer-lag.md",
+      "样例文档/mysql-parameter-handbook.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "测试样例/sop/linux-disk-full.md"
+     ]
+    },
+    {
+     "q": "redis 内存 淘汰",
+     "base": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ],
+     "got": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ]
+    }
+   ]
+  },
+  "gpu_docs_gpu_query": {
+   "answerable": 53,
+   "top1": 43,
+   "top5": 52,
+   "mrr10": 0.8931,
+   "same_top10_docs_in_order": 49,
+   "same_top10_doc_set": 56,
+   "same_top50_chunks_in_order": 1,
+   "max_score_diff_at_same_rank": 0.00123,
+   "differing_queries": [
+    {
+     "q": "innodb_buffer_pool_size",
+     "base": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/redis-memory-alert.md"
+     ],
+     "got": [
+      "样例文档/mysql-parameter-handbook.md",
+      "样例文档/mysql-connections-exhausted.md",
+      "样例文档/case-20260817-order-db-slow-query.md",
+      "样例文档/linux-disk-full.md",
+      "样例文档/redis-memory-alert.md"
+     ]
+    },
+    {
+     "q": "lsof +L1",
+     "base": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ],
+     "got": [
+      "样例文档/linux-disk-full.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/设计/AI排障算法评估与升级方案/README.md",
+      "docs/验收/codex-后端审查-20261113.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md"
+     ]
+    },
+    {
+     "q": "证书快过期了怎么换",
+     "base": [
+      "样例文档/k8s-node-notready.md",
+      "样例文档/tls-cert-renewal.md",
+      "样例文档/redis-memory-alert.md",
+      "docs/Edge-Kubernetes.md",
+      "docs/设计/AI排障算法评估与升级方案.md"
+     ],
+     "got": [
+      "样例文档/k8s-node-notready.md",
+      "样例文档/tls-cert-renewal.md",
+      "样例文档/redis-memory-alert.md",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/Edge-Kubernetes.md"
+     ]
+    },
+    {
+     "q": "消息堆积消费不过来",
+     "base": [
+      "样例文档/kafka-consumer-lag.md",
+      "edge-pandoc-zh.pdf",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/验收/RCA第二期/评测基线-算法未实现.md"
+     ],
+     "got": [
+      "样例文档/kafka-consumer-lag.md",
+      "edge-pandoc-zh.pdf",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md",
+      "docs/验收/RCA第二期/评测-已看过种子4-6.md",
+      "docs/验收/RCA第二期/评测基线-算法未实现.md"
+     ]
+    },
+    {
+     "q": "redis 内存 淘汰",
+     "base": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ],
+     "got": [
+      "测试样例/cases/2026-08-redis-memory.md",
+      "样例文档/redis-memory-alert.md",
+      "edge-zh.pdf",
+      "docs/设计/AI排障算法评估与升级方案.md",
+      "docs/验收/RCA第二期/评测-留出种子10-12.md"
+     ]
+    }
+   ]
+  }
+ }
+}

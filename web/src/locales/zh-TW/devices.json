@@ -111,8 +111,7 @@
     "cores_other": "{{count}} 核",
     "memory": "{{size}} 記憶體",
     "disks_one": "{{count}} 塊磁碟",
-    "disks_other": "{{count}} 塊磁碟",
-    "edge": "Edge {{version}}"
+    "disks_other": "{{count}} 塊磁碟"
   },
   "info": {
     "os": "作業系統",
@@ -142,7 +141,7 @@
   "edge": {
     "enrollTitle": "接入新機器",
     "requirement": "安裝指令碼支援使用 systemd 的 Linux（x86_64、aarch64）",
-    "tokenPlaceholder": "[一次性令牌]",
+    "tokenPlaceholder": "{一次性令牌}",
     "commandLabel": "安裝命令",
     "insecureTitle": "這個平台現在通過 HTTP 提供",
     "insecureBody": "Edge 的憑據和上報的資料會明文傳輸，同一網路裡的人可以冒充這台機器。只應在可信內網裡使用，正式使用請先配置 HTTPS。",
@@ -174,7 +173,7 @@
       "terminalConsequence": "經平台審批的人可以在這台機器上以該使用者執行任意命令。",
       "terminalUser": "終端使用者",
       "terminalUserHint": "shell 以這個系統使用者執行。root 或等同 root 的組需要另外開啟右側的開關。",
-      "userPlaceholder": "[使用者]",
+      "userPlaceholder": "{使用者}",
       "upload": "允許上傳",
       "download": "允許下載",
       "terminalRoot": "允許 root",

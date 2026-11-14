@@ -23,6 +23,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/edgeproto"
 	"picus/internal/httpapi"
+	"picus/internal/jobs"
 )
 
 // TokenTTL is how long an enrollment token can be used.
@@ -40,9 +41,14 @@ type Module struct {
 	sums      *checksums
 }
 
-func New(pool *pgxpool.Pool, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger) *Module {
+func New(pool *pgxpool.Pool, queue *jobs.Queue, authService *auth.Service, edgeDir, publicURL, edgeImage string, log *slog.Logger) *Module {
 	s := &store{pool: pool}
-	return &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
+	m := &Module{store: s, hub: newHub(s, log), auth: authService, log: log, edgeDir: edgeDir, publicURL: publicURL, edgeImage: edgeImage, sums: newChecksums(edgeDir)}
+	jobs.AddWorker[purgeArgs](queue, purgeWorker{s: s})
+	queue.AddPeriodic(purgeInterval, purgeArgs{})
+	m.hub.serving.Add(1)
+	go m.hub.sweepOffline()
+	return m
 }
 
 func (m *Module) Register(r *httpapi.Router) {

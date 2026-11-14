@@ -185,6 +185,36 @@ func (h *hub) offlineAfterGrace(deviceID int64) {
 	}
 }
 
+// Give Edges time to reconnect before closing history left online by the previous process.
+func (h *hub) sweepOffline() {
+	defer h.serving.Done()
+	timer := time.NewTimer(h.offlineGrace)
+	defer timer.Stop()
+	select {
+	case <-h.ctx.Done():
+		return
+	case <-timer.C:
+	}
+	ctx, cancel := context.WithTimeout(h.ctx, tunnelDBTimeout)
+	defer cancel()
+	ids, err := h.store.onlineDevices(ctx)
+	if err != nil {
+		h.log.Error("record edge offline", "error", err)
+		return
+	}
+	for _, id := range ids {
+		h.mu.Lock()
+		back := h.sessions[id] != nil
+		h.mu.Unlock()
+		if back {
+			continue
+		}
+		if err := h.store.markOffline(ctx, id, h.offlineGrace); err != nil {
+			h.log.Error("record edge offline", "device", id, "error", err)
+		}
+	}
+}
+
 // errBadFrame marks an error caused by what the Edge sent: a frame that does not decode or fails validation.
 var errBadFrame = errors.New("bad frame")
 

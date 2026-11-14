@@ -59,16 +59,16 @@ func (c ContainerConfig) scope(ctx context.Context) *edgeproto.ContainerScope {
 		return &edgeproto.ContainerScope{}
 	}
 	if runtime.GOOS != "linux" {
-		return &edgeproto.ContainerScope{Enabled: true}
+		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}
 	}
 	socket := resolveSocket(c)
 	if socket == "" {
-		return &edgeproto.ContainerScope{Enabled: true}
+		return &edgeproto.ContainerScope{Enabled: true, Configured: c.Socket}
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	name, _ := runtimeName(ctx, socket) // topology.observe reports read failures.
-	return &edgeproto.ContainerScope{Enabled: true, Socket: socket, Runtime: name}
+	return &edgeproto.ContainerScope{Enabled: true, Socket: socket, Configured: c.Socket, Runtime: name}
 }
 
 // containers fills obs.Containers, or says in obs.Missing["containers"] why it could not:

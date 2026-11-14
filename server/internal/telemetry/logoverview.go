@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,8 +24,9 @@ import (
 )
 
 const (
-	levelLabel   = "detected_level"
-	serviceLabel = "service_name"
+	levelLabel     = "detected_level"
+	textLevelLabel = "severity_text" // where Loki keeps an OTLP log's severityText
+	serviceLabel   = "service_name"
 	// Level classes as Loki line pipelines. Severe is warn and above as the store labels it; known
 	// is every level the store can label; suspect is a line with no known level whose text reads
 	// like a problem, which is treated as severe so a rare error is not lost in a sample.
@@ -508,13 +510,39 @@ type overviewClass struct {
 	severe   bool
 }
 
+// textLevelAliases spells each level the ways senders write it in severity_text.
+var textLevelAliases = map[string]string{
+	logpattern.LevelFatal: "fatal|critical|crit|emerg|alert|panic",
+	logpattern.LevelError: "error|err",
+	logpattern.LevelWarn:  "warn|warning",
+	logpattern.LevelInfo:  "info|information|notice",
+	logpattern.LevelDebug: "debug",
+	logpattern.LevelTrace: "trace",
+}
+
+// textLevels matches severity_text in any case against the spellings of the given levels.
+func textLevels(levels ...string) string {
+	spellings := make([]string, 0, len(levels))
+	for _, level := range levels {
+		spellings = append(spellings, textLevelAliases[level])
+	}
+	return strconv.Quote("(?i)" + strings.Join(spellings, "|"))
+}
+
+// overviewClasses splits lines by level. A line Loki gave no known level is classed by the
+// severity_text it was sent with, and only without one of those by its text.
 func overviewClasses() []overviewClass {
-	known := severeLevels + "|" + lowLevels
+	unresolved := " | " + levelLabel + "!~" + strconv.Quote(severeLevels+"|"+lowLevels)
+	severeText := textLevels(logpattern.LevelFatal, logpattern.LevelError, logpattern.LevelWarn)
+	lowText := textLevels(logpattern.LevelInfo, logpattern.LevelDebug, logpattern.LevelTrace)
+	noText := unresolved + " | " + textLevelLabel + "!~" + textLevels(logpattern.LevelFatal, logpattern.LevelError, logpattern.LevelWarn, logpattern.LevelInfo, logpattern.LevelDebug, logpattern.LevelTrace)
 	return []overviewClass{
 		{" | " + levelLabel + "=~" + strconv.Quote(severeLevels), true},
 		{" | " + levelLabel + "=~" + strconv.Quote(lowLevels), false},
-		{" |~ " + strconv.Quote(logpattern.SuspectPattern) + " | " + levelLabel + "!~" + strconv.Quote(known), true},
-		{" !~ " + strconv.Quote(logpattern.SuspectPattern) + " | " + levelLabel + "!~" + strconv.Quote(known), false},
+		{unresolved + " | " + textLevelLabel + "=~" + severeText, true},
+		{unresolved + " | " + textLevelLabel + "=~" + lowText, false},
+		{" |~ " + strconv.Quote(logpattern.SuspectPattern) + noText, true},
+		{" !~ " + strconv.Quote(logpattern.SuspectPattern) + noText, false},
 	}
 }
 
@@ -763,15 +791,20 @@ func overviewLevelFilter(levels map[string]bool) string {
 		return ""
 	}
 	alternatives := make([]string, 0, len(levels))
+	normalized := make([]string, 0, len(levels))
 	for level := range levels {
 		// An inferred template level cannot select lines whose store label was unknown.
-		if logpattern.NormalizeLevel(level) == logpattern.LevelUnknown {
+		canonical := logpattern.NormalizeLevel(level)
+		if canonical == logpattern.LevelUnknown {
 			return ""
 		}
 		alternatives = append(alternatives, level)
+		normalized = append(normalized, canonical)
 	}
 	sort.Strings(alternatives)
-	return " | " + levelLabel + "=~" + strconv.Quote(strings.Join(alternatives, "|"))
+	sort.Strings(normalized)
+	return " | " + levelLabel + "=~" + strconv.Quote(strings.Join(alternatives, "|")) +
+		" or (" + levelLabel + "!~" + strconv.Quote(severeLevels+"|"+lowLevels) + " and " + textLevelLabel + "=~" + textLevels(slices.Compact(normalized)...) + ")"
 }
 
 func overviewSelectorMatcher(selector, matcher string) string {

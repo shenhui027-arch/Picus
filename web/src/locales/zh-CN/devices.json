@@ -111,8 +111,7 @@
     "cores_other": "{{count}} 核",
     "memory": "{{size}} 内存",
     "disks_one": "{{count}} 块磁盘",
-    "disks_other": "{{count}} 块磁盘",
-    "edge": "Edge {{version}}"
+    "disks_other": "{{count}} 块磁盘"
   },
   "info": {
     "os": "操作系统",
@@ -142,7 +141,7 @@
   "edge": {
     "enrollTitle": "接入新机器",
     "requirement": "安装脚本支持使用 systemd 的 Linux（x86_64、aarch64）",
-    "tokenPlaceholder": "[一次性令牌]",
+    "tokenPlaceholder": "{一次性令牌}",
     "commandLabel": "安装命令",
     "insecureTitle": "这个平台现在通过 HTTP 提供",
     "insecureBody": "Edge 的凭据和上报的数据会明文传输，同一网络里的人可以冒充这台机器。只应在可信内网里使用，正式使用请先配置 HTTPS。",
@@ -174,7 +173,7 @@
       "terminalConsequence": "经平台审批的人可以在这台机器上以该用户执行任意命令。",
       "terminalUser": "终端用户",
       "terminalUserHint": "shell 以这个系统用户运行。root 或等同 root 的组需要另外打开右侧的开关。",
-      "userPlaceholder": "[用户]",
+      "userPlaceholder": "{用户}",
       "upload": "允许上传",
       "download": "允许下载",
       "terminalRoot": "允许 root",

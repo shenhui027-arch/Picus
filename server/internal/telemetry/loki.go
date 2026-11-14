@@ -18,6 +18,7 @@ import (
 	"picus/internal/auth"
 	"picus/internal/config"
 	"picus/internal/httpapi"
+	"picus/internal/logpattern"
 )
 
 const (
@@ -203,13 +204,23 @@ func (s *byTimeDesc) Swap(i, j int) {
 	s.ns[i], s.ns[j] = s.ns[j], s.ns[i]
 }
 
+// logLevel is Loki's detected_level, or, when Loki could not tell, the level the line was sent
+// with: an OTLP log carrying severityText but no severityNumber lands with severity_text set and
+// detected_level "unknown".
 func logLevel(labels map[string]string) string {
-	for _, key := range []string{"detected_level", "level", "severity_text"} {
+	detected := strings.ToLower(labels[levelLabel])
+	if detected != "" && detected != logpattern.LevelUnknown {
+		return detected
+	}
+	for _, key := range []string{"level", textLevelLabel} {
 		if value := labels[key]; value != "" {
+			if level := logpattern.NormalizeLevel(value); level != logpattern.LevelUnknown {
+				return level
+			}
 			return strings.ToLower(value)
 		}
 	}
-	return ""
+	return detected
 }
 
 // levelRank orders the volume series from most to least severe; unknown levels and "" go last.
@@ -252,7 +263,7 @@ func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	// A point at t counts (t-step, t], so the first evaluation is one step in: starting at the range
 	// start would add a bucket of logs from before the range.
 	resultType, raw, err := m.lokiGet(ctx, "/loki/api/v1/query_range", url.Values{
-		"query": {fmt.Sprintf("sum by (detected_level) (count_over_time((%s)[%ds]))", query, step)},
+		"query": {fmt.Sprintf("sum by (%s, %s) (count_over_time((%s)[%ds]))", levelLabel, textLevelLabel, query, step)},
 		"start": {nanos(tr.start.Add(time.Duration(step) * time.Second))},
 		"end":   {nanos(tr.end)},
 		"step":  {strconv.Itoa(step)},
@@ -274,23 +285,36 @@ func (m *Module) logVolume(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.fail(w, r, lokiSource, err)
 		return
 	}
-	items := make([]volumeItem, 0, len(series))
+	// Series of detected_level and severity_text that name the same level are one level here.
+	levels := map[string]map[int64]float64{}
 	var count float64
 	for _, s := range series {
-		item := volumeItem{Level: strings.ToLower(s.Metric["detected_level"]), Points: make([]point, 0, len(s.Values))}
+		level := logLevel(s.Metric)
+		if levels[level] == nil {
+			levels[level] = map[int64]float64{}
+		}
 		for _, v := range s.Values {
 			p, ok := samplePoint(v)
 			if !ok {
 				m.fail(w, r, lokiSource, &badResponseError{fmt.Errorf("unreadable sample %v", v)})
 				return
 			}
-			item.Points = append(item.Points, p)
+			levels[level][p.ms] += p.value
 			if !math.IsNaN(p.value) {
 				count += p.value
 			}
 		}
+	}
+	items := make([]volumeItem, 0, len(levels))
+	for level, values := range levels {
+		item := volumeItem{Level: level, Points: make([]point, 0, len(values))}
+		for ms, value := range values {
+			item.Points = append(item.Points, point{ms, value})
+		}
+		sort.Slice(item.Points, func(i, j int) bool { return item.Points[i].ms < item.Points[j].ms })
 		items = append(items, item)
 	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Level < items[j].Level })
 	sort.SliceStable(items, func(i, j int) bool { return levelRank(items[i].Level) < levelRank(items[j].Level) })
 	body := list(items)
 	body["step"] = step

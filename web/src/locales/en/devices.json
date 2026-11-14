@@ -111,8 +111,7 @@
     "cores_other": "{{count}} cores",
     "memory": "{{size}} memory",
     "disks_one": "{{count}} disk",
-    "disks_other": "{{count}} disks",
-    "edge": "Edge {{version}}"
+    "disks_other": "{{count}} disks"
   },
   "info": {
     "os": "Operating system",
@@ -142,7 +141,7 @@
   "edge": {
     "enrollTitle": "Add a machine",
     "requirement": "The install script supports Linux with systemd (x86_64, aarch64)",
-    "tokenPlaceholder": "[one-time token]",
+    "tokenPlaceholder": "{one-time-token}",
     "commandLabel": "Install command",
     "insecureTitle": "This platform is being served over HTTP",
     "insecureBody": "The Edge credential and reported data travel in clear text, so anyone on the same network can impersonate this machine. Use this only on a trusted network, and set up HTTPS before real use.",
@@ -174,7 +173,7 @@
       "terminalConsequence": "Anyone approved on the platform can run any command on this machine as this user.",
       "terminalUser": "Terminal user",
       "terminalUserHint": "The shell runs as this system user. Root, or a group as good as root, also needs the switch on the right.",
-      "userPlaceholder": "[user]",
+      "userPlaceholder": "{user}",
       "upload": "Allow upload",
       "download": "Allow download",
       "terminalRoot": "Allow root",
