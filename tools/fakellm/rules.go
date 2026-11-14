@@ -776,6 +776,12 @@ func summarize(t *turn, intro, svc string) string {
 				continue
 			}
 		}
+		if r.Name == toolKnowledge {
+			if links := knowledgeLinkBullets(r); len(links) > 0 {
+				b.WriteString(strings.Join(links, "\n") + "\n")
+				continue
+			}
+		}
 		b.WriteString(fmt.Sprintf("- %s：%s（%s）\n", label(r.Name), finding(r, svc), r.Ref))
 	}
 	b.WriteString("\n这是按规则生成的回答，不是模型推理。")
@@ -1331,6 +1337,28 @@ func knowledgeHits(content string) (hits []map[string]any, ok bool) {
 		}
 	}
 	return hits, has
+}
+
+// knowledgeLinkBullets cites up to three hits as Markdown links to where they were found, the way
+// the tool asks; repository files also name their lines and repository.
+func knowledgeLinkBullets(r result) []string {
+	hits, _ := knowledgeHits(r.Content)
+	var out []string
+	for _, h := range hits {
+		title, _ := h["title"].(string)
+		link, _ := h["link"].(string)
+		if title == "" || link == "" || len(out) == 3 {
+			continue
+		}
+		where := ""
+		if lines, _ := h["lines"].(string); lines != "" {
+			repo, _ := h["repo"].(string)
+			where = fmt.Sprintf(" %s（%s）", lines, repo)
+		}
+		snippet, _ := h["snippet"].(string)
+		out = append(out, fmt.Sprintf("- [%s](%s)%s：%s（%s）", title, link, where, truncate(squeeze(snippet), 120), r.Ref))
+	}
+	return out
 }
 
 func caseHits(content string) []caseHit {
