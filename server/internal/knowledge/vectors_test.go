@@ -702,46 +702,56 @@ func TestFingerprintDriftKeepsTheSpace(t *testing.T) {
 	if sp.ID != first.ID || sp.FingerprintMismatchAt == nil || sp.FingerprintMinCosine == nil || *sp.FingerprintMinCosine >= llm.SameModelMinCosine {
 		t.Fatalf("drift not flagged on the kept space: %+v", sp)
 	}
-	if r := e.hybrid(q("连接数打满")); !r.Semantic.Used {
-		t.Fatalf("the flagged space stopped being searched: %+v", r.Semantic)
+	if r := e.hybrid(q("连接数打满")); !r.Semantic.Used || !r.Semantic.Unreliable || r.Semantic.Reason != "fingerprint_mismatch" {
+		t.Fatalf("the flagged space must still be searched, and said to be unreliable: %+v", r.Semantic)
+	}
+	// Nothing new goes into a flagged space (its vectors and the service's no longer agree)...
+	vectors := e.count(`SELECT count(*) FROM knowledge_embeddings`)
+	e.upload("operator", sampleDocs[1:2], nil)
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embeddings`) != vectors {
+		t.Fatal("vectors were written into a flagged space")
 	}
 	if code := e.action("accept", fmt.Sprintf(`{"space_id":%d}`, sp.ID)); code != http.StatusOK {
 		t.Fatalf("accept: %d", code)
+	}
+	// ...until the admin accepts the service as it is now.
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embeddings`) == vectors {
+		t.Fatal("writing did not resume after accepting")
 	}
 	if sp := e.space("active"); sp.FingerprintMismatchAt != nil || e.count(`SELECT count(*) FROM audit_log WHERE action = 'knowledge.index.accept'`) != 1 {
 		t.Fatalf("accept left the flag or no audit: %+v", sp)
 	}
 }
 
-// A batch the service cannot finish within a round is halved, and what was finished is kept: a
-// slow service slows indexing down but never stops it.
+// A batch the service is too slow for is split (and the batch size halved) once the service is
+// seen to answer: a slow service slows indexing down but neither stops it nor blames a chunk.
 func TestSlowBatchesShrink(t *testing.T) {
 	e := newVectorEnv(t)
 	e.upload("operator", sampleDocs[:1], nil)
 	e.indexAll()
 	e.upload("operator", sampleDocs[1:], nil)
-	before := e.count(`SELECT count(*) FROM knowledge_embeddings`)
+	e.module.indexConfig.RequestTimeout = 500 * time.Millisecond
+	e.module.indexConfig.RoundTimeout = 8 * time.Second
+	slow := 0
 	e.fake.Fail = func(_ string, texts []string) (int, string) {
 		if len(texts) > 2 {
-			time.Sleep(1500 * time.Millisecond)
+			slow++
+			time.Sleep(1500 * time.Millisecond) // longer than a request may take
 		}
 		return 0, ""
 	}
-	for range 8 {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second) // a round shorter than a batch of four
-		_, err := e.module.indexRound(ctx)
-		cancel()
-		if err != nil {
-			t.Fatal(err)
-		}
+	e.indexAll()
+	if slow == 0 {
+		t.Fatal("no batch was ever too slow: the test proves nothing")
 	}
-	// The batch was halved (it grows back after quick successes) and indexing went on.
-	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE last_error LIKE '%已自动减为每批%'`) != 1 ||
-		e.count(`SELECT count(*) FROM knowledge_embeddings`) <= before {
-		t.Fatalf("no halving or no progress: vectors %d -> %d", before, e.count(`SELECT count(*) FROM knowledge_embeddings`))
+	if n := e.count(`SELECT count(*) FROM knowledge_chunks c WHERE c.embed_key IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings v WHERE v.embed_key = c.embed_key)`); n != 0 {
+		t.Fatalf("%d chunks left: a slow service stopped indexing", n)
 	}
 	if n := e.count(`SELECT count(*) FROM knowledge_embedding_failures`); n != 0 {
-		t.Fatalf("%d inputs blamed for the service being slow", n)
+		t.Fatalf("%d chunks blamed for the service being slow", n)
 	}
 }
 
@@ -750,17 +760,52 @@ func TestSlowBatchesShrink(t *testing.T) {
 func TestTooLongInputsAreRefused(t *testing.T) {
 	e := newVectorEnv(t)
 	e.models.mu.Lock()
-	e.models.cfg.MaxInputTokens = 60
+	e.models.cfg.MaxInputTokens = 98 // the sample's sections take 93, 103 and 103 tokens at most
 	e.models.mu.Unlock()
 	e.upload("operator", sampleDocs[:1], nil)
 	e.indexAll()
 	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND gave_up`) == 0 || e.count(`SELECT count(*) FROM knowledge_embeddings`) == 0 {
 		t.Fatal("expected some chunks refused as too long and the rest embedded")
 	}
+	probes := map[string]bool{}
+	for _, p := range llm.ProbeTexts {
+		probes[p] = true
+	}
 	for _, input := range e.fake.Inputs() {
-		if estimateTokens(input) > 60 {
-			t.Fatalf("an input over the limit was sent: %d tokens", estimateTokens(input))
+		if !probes[input] && tokenUpperBound(input) > 98 { // the fingerprint probes are not chunks
+			t.Fatalf("an input over the limit was sent: up to %d tokens", tokenUpperBound(input))
 		}
+	}
+	// Dense text costs more tokens than its estimate: base64 and emoji are judged by a safe bound.
+	if tokenUpperBound(strings.Repeat("QmFzZTY0", 190)) < 1500 || tokenUpperBound(strings.Repeat("😀", 750)) < 1500 {
+		t.Fatal("the token bound is below what base64 or emoji cost")
+	}
+	// What was given up does not keep the space from being used, and is shown as one kind of error
+	// with the documents it concerns.
+	if sp := e.space("active"); sp.ActivatedAt == nil {
+		t.Fatal("chunks given up kept the space from becoming available")
+	}
+	var status struct {
+		Errors []struct {
+			Error     string `json:"error"`
+			Documents []struct {
+				ID    int64  `json:"id"`
+				Title string `json:"title"`
+			} `json:"documents"`
+		} `json:"errors"`
+	}
+	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+	tooLong := 0
+	for _, group := range status.Errors {
+		if strings.Contains(group.Error, "输入上限") {
+			tooLong++
+			if len(group.Documents) == 0 {
+				t.Fatalf("the too-long error names no document: %+v", group)
+			}
+		}
+	}
+	if tooLong != 1 {
+		t.Fatalf("too-long refusals in %d error groups, want 1: %+v", tooLong, status.Errors)
 	}
 	e.models.mu.Lock()
 	e.models.cfg.MaxInputTokens = llm.DefaultMaxInputTokens
@@ -777,5 +822,53 @@ func TestVectorVersion(t *testing.T) {
 		if vectorVersionAtLeast(version, "0.8.0") != ok {
 			t.Errorf("%s at least 0.8.0: want %v", version, ok)
 		}
+	}
+}
+
+// A service that takes the connection and never answers, or answers 503 round after round, pauses
+// the space: no chunk is blamed for it, and indexing goes on once the service answers again.
+func TestStalledServiceBlamesNoChunk(t *testing.T) {
+	e := newVectorEnv(t)
+	e.module.indexConfig.RequestTimeout = 300 * time.Millisecond
+	e.module.indexConfig.RoundTimeout = 8 * time.Second // must exceed a request and its margin
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	e.upload("operator", sampleDocs[1:], nil)
+	var mode string
+	e.fake.Fail = func(string, []string) (int, string) {
+		switch mode {
+		case "hang": // every request, the health probe included
+			time.Sleep(time.Second)
+		case "unavailable":
+			return http.StatusServiceUnavailable, ""
+		}
+		return 0, ""
+	}
+	sp := e.space("active")
+	for _, m := range []string{"hang", "unavailable"} {
+		mode = m
+		for range 3 {
+			if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = NULL`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.module.indexRound(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := e.count(`SELECT count(*) FROM knowledge_embedding_failures`); n != 0 {
+			t.Fatalf("%s: %d chunks blamed for the service", m, n)
+		}
+		if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND paused_until > now()`, sp.ID) != 1 {
+			t.Fatalf("%s: the space was not paused", m)
+		}
+	}
+	mode = ""
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = NULL, unreachable_since = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	e.indexAll()
+	if pending := e.count(`SELECT count(*) FROM knowledge_chunks c WHERE c.embed_key IS NOT NULL
+		AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings v WHERE v.embed_key = c.embed_key)`); pending != 0 {
+		t.Fatalf("%d chunks left after the service came back", pending)
 	}
 }

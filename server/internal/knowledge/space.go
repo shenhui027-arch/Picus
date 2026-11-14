@@ -82,7 +82,7 @@ func (m *Module) loadSpaces(ctx context.Context) ([]embeddingSpace, error) {
 }
 
 func sameSnapshot(sp embeddingSpace, cfg llm.EmbeddingConfig) bool {
-	return sp.Model == cfg.Model && sp.RequestDimensions == cfg.RequestDimensions &&
+	return llm.ModelNameKey(sp.Model) == llm.ModelNameKey(cfg.Model) && sp.RequestDimensions == cfg.RequestDimensions &&
 		sp.QueryPrefix == cfg.QueryPrefix && sp.DocumentPrefix == cfg.DocumentPrefix && sp.InputVersion == inputVersion
 }
 
@@ -259,7 +259,8 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 			return err
 		}
 		if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET state = 'active', retired_at = NULL,
-			activated_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, building.ID, counts.coverage() == 1); err != nil {
+			activated_at = CASE WHEN $2 THEN now() ELSE NULL END WHERE id = $1`, building.ID,
+			counts.Pending == 0 && counts.Retrying == 0 && counts.Indexed > 0); err != nil {
 			return err
 		}
 		building.State = "active"
@@ -429,6 +430,7 @@ func (m *Module) checkFingerprint(ctx context.Context, sp embeddingSpace, cfg ll
 	if err != nil {
 		return false, err
 	}
+	m.searchStatus.Store(nil)
 	return matched, m.checkBatchFingerprint(ctx, sp, cfg, true)
 }
 
@@ -499,7 +501,7 @@ func (m *Module) configForSpace(ctx context.Context, sp embeddingSpace, current 
 	if err != nil {
 		return llm.EmbeddingConfig{}, err
 	}
-	if cfg.Host != sp.Host || cfg.Model != sp.Model {
+	if cfg.Host != sp.Host || llm.ModelNameKey(cfg.Model) != llm.ModelNameKey(sp.Model) {
 		return llm.EmbeddingConfig{}, userErrorCode("knowledge.index_model_changed", "原空间的模型或主机已经变化，无法确认它的指纹")
 	}
 	return cfg, nil

@@ -98,6 +98,19 @@ func estimateTokens(s string) int {
 	return int(n + 0.5)
 }
 
+// tokenUpperBound keeps dense ASCII and non-BMP inputs from passing a model's input limit
+// on the rough packing estimate alone, since a service may silently truncate them.
+func tokenUpperBound(s string) int {
+	n := 0
+	for _, r := range s {
+		n++
+		if r > 0xffff {
+			n++
+		}
+	}
+	return max(estimateTokens(s), n)
+}
+
 // fitInput cuts an input to about maxTokens and reports whether it had to.
 func fitInput(input string, maxTokens int) (string, bool) {
 	if estimateTokens(input) <= maxTokens {

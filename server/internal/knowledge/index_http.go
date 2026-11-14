@@ -54,9 +54,15 @@ type indexSource struct {
 }
 
 type indexError struct {
-	Error  string     `json:"error"`
-	Count  int64      `json:"count"`
-	LastAt *time.Time `json:"last_at"`
+	Error     string               `json:"error"`
+	Count     int64                `json:"count"`
+	LastAt    *time.Time           `json:"last_at"`
+	Documents []indexErrorDocument `json:"documents"`
+}
+
+type indexErrorDocument struct {
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
 }
 
 type indexStatus struct {
@@ -98,7 +104,7 @@ func (m *Module) sourceCounts(ctx context.Context, id int64, source string, repo
 	return counts, nil
 }
 
-func (m *Module) indexSources(ctx context.Context, activeID int64, fillable bool) ([]indexSource, error) {
+func (m *Module) indexSources(ctx context.Context, activeID int64, countPending bool) ([]indexSource, error) {
 	sources := []indexSource{{Source: "imported"}, {Source: "case"}}
 	rows, err := m.store.pool.Query(ctx, `SELECT id, name, vector_enabled FROM knowledge_repos ORDER BY id`)
 	if err != nil {
@@ -126,7 +132,7 @@ func (m *Module) indexSources(ctx context.Context, activeID int64, fillable bool
 			id = *sources[i].RepoID
 		}
 		var counts indexCounts
-		if fillable {
+		if countPending {
 			counts, err = m.sourceCounts(ctx, activeID, sources[i].Source, id)
 		} else if activeID != 0 {
 			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings e WHERE e.space_id = $1
@@ -167,7 +173,8 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			_, fillable = m.embedderFor(ctx, sp, cfg)
 		}
 		var counts indexCounts
-		if fillable {
+		// A fingerprint pause must leave the backlog visible until an administrator accepts it.
+		if fillable || sp.FingerprintMismatchAt != nil && (sp.State == "active" || sp.State == "building") {
 			counts, err = m.spaceCounts(ctx, sp.ID)
 		} else {
 			err = m.store.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_embeddings WHERE space_id = $1`, sp.ID).Scan(&counts.Indexed)
@@ -191,23 +198,36 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			break
 		}
 	}
-	status.Sources, err = m.indexSources(ctx, activeID, active != nil && active.Fillable)
+	status.Sources, err = m.indexSources(ctx, activeID, active != nil && (active.Fillable || active.FingerprintMismatchAt != nil))
 	if err != nil {
 		return status, err
 	}
+	// Aggregate failures before joining chunks so repeated inputs do not inflate each error's count.
 	rows, err := m.store.pool.Query(ctx, `
-		SELECT f.last_error, count(*),
-		       max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE
-		         f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, f.attempts - 1)) END)
-		  FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
-		 WHERE s.state IN ('active', 'building') GROUP BY f.last_error
-		 ORDER BY 3 DESC NULLS LAST, 2 DESC, f.last_error LIMIT 20`)
+		WITH failures AS (
+		 SELECT f.* FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
+		  WHERE s.state IN ('active', 'building')
+		), grouped AS (
+		 SELECT f.last_error, count(*) AS count,
+		        max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE
+		          f.next_attempt_at - LEAST(interval '30 minutes', interval '30 seconds' * power(2, f.attempts - 1)) END) AS last_at
+		   FROM failures f GROUP BY f.last_error
+		  ORDER BY last_at DESC NULLS LAST, count DESC, f.last_error LIMIT 20
+		)
+		SELECT g.last_error, g.count, g.last_at,
+		       COALESCE((SELECT jsonb_agg(d ORDER BY d.id) FROM (
+		         SELECT DISTINCT d.id, d.title FROM failures f
+		           JOIN knowledge_chunks c ON c.embed_key = f.embed_key
+		           JOIN knowledge_documents d ON d.id = c.document_id
+		          WHERE f.last_error = g.last_error ORDER BY d.id LIMIT 5
+		       ) d), '[]'::jsonb)
+		  FROM grouped g ORDER BY g.last_at DESC NULLS LAST, g.count DESC, g.last_error`)
 	if err != nil {
 		return status, fmt.Errorf("list embedding errors: %w", err)
 	}
 	for rows.Next() {
 		var item indexError
-		if err := rows.Scan(&item.Error, &item.Count, &item.LastAt); err != nil {
+		if err := rows.Scan(&item.Error, &item.Count, &item.LastAt, &item.Documents); err != nil {
 			rows.Close()
 			return status, fmt.Errorf("scan embedding error: %w", err)
 		}
@@ -220,7 +240,9 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	rows.Close()
 	initialFailure := m.indexFailure.Load()
 	if len(spaces) == 0 && initialFailure != nil {
-		status.Errors = append([]indexError{*initialFailure}, status.Errors...)
+		item := *initialFailure
+		item.Documents = []indexErrorDocument{}
+		status.Errors = append([]indexError{item}, status.Errors...)
 	}
 	if m.models == nil {
 		return status, nil

@@ -78,6 +78,8 @@ export interface SearchSemantic {
   pending: number;
   model: string;
   reason: string;
+  /** The vector service's output no longer matches the index (reason 'fingerprint_mismatch'): results may be unreliable. */
+  unreliable?: boolean;
   reranked: boolean;
   rerank_reason: RerankReason | '';
 }
@@ -415,10 +417,10 @@ export interface IndexSource {
 export interface VectorIndex {
   state: IndexState;
   reason: string;
-  extension: { available: boolean; reason?: 'extension_missing' | 'extension_create_failed' | 'extension_too_old'; version?: string; required?: string; command?: string };
+  extension: { available: boolean; reason?: 'extension_missing' | 'extension_create_failed' | 'extension_too_old'; version?: string; required?: string; command?: string; package_too_old?: boolean };
   spaces: IndexSpace[];
   sources: IndexSource[];
-  errors: { error: string; count: number; last_at: string }[];
+  errors: { error: string; count: number; last_at: string; documents?: { id: number; title: string }[] }[];
 }
 
 export type IndexAction = 'retry' | 'recheck' | 'check' | 'rebuild' | 'accept' | 'switch' | 'rollback';

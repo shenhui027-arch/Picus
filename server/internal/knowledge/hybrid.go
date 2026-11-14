@@ -31,6 +31,7 @@ func (sourceScope) condition(first int) string {
 type semanticInfo struct {
 	State        string   `json:"state"`
 	Used         bool     `json:"used"`
+	Unreliable   bool     `json:"unreliable"`
 	Coverage     *float64 `json:"coverage"`
 	Pending      int      `json:"pending"`
 	Model        string   `json:"model"`
@@ -272,7 +273,12 @@ func (m *Module) semanticCandidates(ctx context.Context, query, docType string, 
 		m.log.Warn("knowledge vector query failed", "reason", info.Reason)
 		return nil, nil
 	}
-	info.Used, info.Reason = true, ""
+	info.Used, info.Unreliable = true, active.FingerprintMismatchAt != nil
+	if !info.Unreliable {
+		info.Reason = ""
+	} else if info.Reason == "" {
+		info.Reason = "fingerprint_mismatch"
+	}
 	return hits, facets
 }
 
