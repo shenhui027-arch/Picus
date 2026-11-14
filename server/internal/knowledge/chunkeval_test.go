@@ -55,21 +55,26 @@ type chunkGroup struct {
 	OverRerank          int
 	RerankTokensCut     int // tokens of passages the reranker never sees
 	// Cuts are judged by the source alone, not by the chunker's own marks: a cut whose two sides
-	// run on in a paragraph of prose, a code block or a code file was made inside it.
-	Cuts                      int // cuts inside a paragraph, a code block or a code file
-	MidSentenceCuts           int // of those in prose, not at the end of a sentence
-	MidLineCuts               int // of those in code, inside a line
-	MergedAcrossSections      int // chunks holding another section's heading as a line: merged across sections
-	Elements                  map[string]*elementCount
-	IntroApart                int
-	PageBreaks, PageBreaksCut int // paragraphs across a page break, and those whose halves are in two chunks
-	CodeCuts, CodeCutsMidStmt int
-	Unmatched                 int // element parts not found in any chunk (the chunker rewrote them)
-	ParseErrors               int
-	real                      []int
+	// run on in a paragraph of prose, a table, a code block or a code file was made inside it.
+	Cuts                 int // cuts inside a paragraph, a table, a code block or a code file
+	MidSentenceCuts      int // of those in prose, not at the end of a sentence
+	MidLineCuts          int // of those in code, inside a line
+	MergedAcrossSections int // chunks holding another section's heading as a line: merged across sections
+	UnlocatedCuts        int // cuts whose sides are not both found in the source: not judged
+	// Whole units first (切片.md 3.1): a section, table, list or code block that fits the cap must
+	// not be cut. A packer that cuts between paragraphs at a fixed length passes every other check.
+	Sections, SectionsCutThatFit int
+	Elements                     map[string]*elementCount
+	IntroApart                   int
+	PageBreaks, PageBreaksCut    int // paragraphs across a page break, and those whose halves are in two chunks
+	CodeCuts, CodeCutsMidStmt    int
+	Unmatched                    int // element parts not found in any chunk (the chunker rewrote them)
+	ParseErrors                  int
+	real                         []int
 }
 
-type elementCount struct{ Total, Cut, HeaderMissing int }
+// elementCount: CutThatFit counts elements cut although the whole of them fits the cap.
+type elementCount struct{ Total, Cut, CutThatFit, HeaderMissing int }
 
 type chunkExample struct{ Group, File, Kind, Before, After string }
 
@@ -139,6 +144,27 @@ func TestChunkIntegrity(t *testing.T) {
 		})
 		switch format {
 		case "markdown", "docx":
+			// A section that fits the cap with its title is one chunk; found by its heading, in order.
+			cursor := 0
+			for _, s := range markdownSections(parsed.Body) {
+				g.Sections++
+				j := cursor
+				for j < len(chunks) && chunks[j].heading != s.heading {
+					j++
+				}
+				n := 0
+				for j < len(chunks) && chunks[j].heading == s.heading {
+					j, n = j+1, n+1
+				}
+				if n == 0 {
+					continue // not found (a heading rewritten or cut short): the cursor stays
+				}
+				cursor = j
+				if n > 1 && estimateTokens(embedInput(title, s.heading, s.body)) <= chunkTokenCap {
+					g.SectionsCutThatFit++
+					example(sealed, chunkExample{name, file, "section_cut_that_fit", s.heading, ceHead(s.body)})
+				}
+			}
 			headings := markdownHeadings(parsed.Body)
 			for _, c := range chunks {
 				for _, line := range strings.Split(c.content, "\n") {
@@ -188,6 +214,10 @@ func TestChunkIntegrity(t *testing.T) {
 				if len(at) > 1 {
 					count.Cut++
 					example(sealed, chunkExample{name, file, el.kind + "_cut", units[0], units[len(units)-1]})
+					if el.tokens <= chunkTokenCap {
+						count.CutThatFit++
+						example(sealed, chunkExample{name, file, el.kind + "_cut_that_fit", units[0], units[len(units)-1]})
+					}
 				}
 				if el.intro != "" && first >= 0 {
 					if i := ceFind(normalized, el.intro, docCursor); i >= 0 && i != first {
@@ -367,6 +397,7 @@ type sourceElement struct {
 	units  []string
 	header string // a table's first row
 	intro  string // the end of a lead-in paragraph ("…如下：") right before it
+	tokens int    // the whole element's estimated tokens: whether it fits the cap
 }
 
 // markdownElements lists the tables, lists and code blocks of a Markdown body with the text of
@@ -418,6 +449,7 @@ func markdownElements(body string) []sourceElement {
 			}
 			return ast.WalkContinue, nil
 		}
+		el.tokens = estimateTokens(blockText(n, src))
 		// A single-row table or one-item list cannot be cut, but its lead-in can still be parted from it.
 		if len(el.units) > 0 {
 			if p, ok := previous.(*ast.Paragraph); ok && p.NextSibling() == n {
@@ -460,7 +492,10 @@ func markdownSources(body string) []ceSource {
 			out = append(out, codeSource(blockText(n, src), false))
 			return ast.WalkSkipChildren, nil
 		case *east.Table:
-			return ast.WalkSkipChildren, nil // rows are elements, checked on their own
+			// Rows are elements, checked on their own; the table is here only so that a cut in it is
+			// located (it is not prose or code).
+			out = append(out, ceSource{kind: "table", text: ceNormalize(blockText(n, src))})
+			return ast.WalkSkipChildren, nil
 		}
 		return ast.WalkContinue, nil
 	})
@@ -498,14 +533,18 @@ func markdownHeadings(body string) map[string]bool {
 func measureCuts(g *chunkGroup, sources []ceSource, chunks []chunk, example func(kind, before, after string)) {
 	for i := 0; i+1 < len(chunks); i++ {
 		a, b := chunks[i].content, chunks[i+1].content
-		tail, head := ceNormalize(ceTail(a)), ceNormalize(ceHead(b))
+		// The last paragraph of one and the first of the next: a window across a paragraph break
+		// would match no single stretch of the source.
+		tail, head := ceNormalize(ceTail(ceLastSegment(a))), ceNormalize(ceHead(ceFirstSegment(b)))
 		if tail == "" || head == "" {
 			continue
 		}
+		inside := false
 		for _, s := range sources {
 			if !strings.Contains(s.text, tail+" "+head) && !strings.Contains(s.text, tail+head) {
 				continue
 			}
+			inside = true
 			g.Cuts++
 			switch s.kind {
 			case "prose":
@@ -526,14 +565,78 @@ func measureCuts(g *chunkGroup, sources []ceSource, chunks []chunk, example func
 						break
 					}
 				}
-				if s.statements && last != "" && !strings.HasSuffix(last, "}") && !strings.HasSuffix(last, ";") && !strings.HasSuffix(last, ")") {
+				if s.statements && ceStatementOpen(last) {
 					g.CodeCutsMidStmt++
 					example("code_mid_statement", ceTail(a), ceHead(b))
 				}
 			}
 			break
 		}
+		if !inside && (!ceInAny(sources, tail) || !ceInAny(sources, head)) {
+			g.UnlocatedCuts++
+			example("unlocated_cut", tail, head)
+		}
 	}
+}
+
+func ceInAny(sources []ceSource, s string) bool {
+	for _, src := range sources {
+		if strings.Contains(src.text, s) {
+			return true
+		}
+	}
+	return false
+}
+
+func ceLastSegment(s string) string {
+	parts := blankLines.Split(strings.TrimSpace(s), -1)
+	return parts[len(parts)-1]
+}
+
+func ceFirstSegment(s string) string {
+	return blankLines.Split(strings.TrimSpace(s), 2)[0]
+}
+
+// ceStatementOpen: a code line that leaves its statement open, by its last token. Go ends a
+// statement at a line end after an identifier, a literal, a closing bracket, ++ or -- (its
+// automatic semicolons), TypeScript and JavaScript the same way or with ";": what is left open is a
+// line ending in an opening bracket, a comma, an operator or a dot.
+func ceStatementOpen(line string) bool {
+	line = strings.TrimSpace(line)
+	if line == "" || strings.HasPrefix(line, "//") || strings.HasSuffix(line, "++") || strings.HasSuffix(line, "--") {
+		return false
+	}
+	r, _ := utf8.DecodeLastRuneInString(line)
+	return strings.ContainsRune("{([,=+-*/%&|^!<>?:.\\", r)
+}
+
+// ceSection is a top-level heading and the text of the blocks up to the next one (the text before
+// the first heading has none).
+type ceSection struct{ heading, body string }
+
+func markdownSections(body string) []ceSection {
+	src := []byte(body)
+	var out []ceSection
+	cur := ceSection{}
+	var parts []string
+	flush := func() {
+		cur.body = strings.Join(parts, blockSep)
+		if cur.heading != "" || strings.TrimSpace(cur.body) != "" {
+			out = append(out, cur)
+		}
+	}
+	for n := markdown.Parser().Parse(text.NewReader(src)).FirstChild(); n != nil; n = n.NextSibling() {
+		if h, ok := n.(*ast.Heading); ok {
+			flush()
+			cur, parts = ceSection{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes)}, nil
+			continue
+		}
+		if t := strings.TrimSpace(blockText(n, src)); t != "" {
+			parts = append(parts, t)
+		}
+	}
+	flush()
+	return out
 }
 
 var (
