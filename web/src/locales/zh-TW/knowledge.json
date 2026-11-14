@@ -314,6 +314,7 @@
       "indexed": "已索引",
       "pending": "待處理",
       "retrying": "重試中",
+      "slow": "服務慢",
       "gave_up": "已放棄",
       "excluded": "不參與"
     },
@@ -346,7 +347,7 @@
     "done": {
       "retry": "已安排重試",
       "recheck": "已重新檢測",
-      "check": "已開始巡檢"
+      "check": "巡檢完成"
     },
     "confirm": {
       "rebuild": {
@@ -373,7 +374,17 @@
     "tooOld": "pgvector 版本過舊（當前 {{version}}，需要 {{required}} 以上）",
     "mismatch": "待處理：嵌入服務返回的向量與建索引時不一致（最低餘弦 {{cosine}}）。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
     "mismatchPlain": "待處理：嵌入服務返回的向量與建索引時不一致。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
-    "packageTooOld": "資料庫裡安裝的 pgvector 軟體包版本過舊（可用 {{version}}，需要 {{required}} 以上），請升級資料庫伺服器上的 pgvector 包後再建立擴充套件"
+    "packageTooOld": "資料庫裡安裝的 pgvector 軟體包版本過舊（可用 {{version}}，需要 {{required}} 以上），請升級資料庫伺服器上的 pgvector 包後再建立擴充套件",
+    "slowTip": "嵌入服務處理這些片段太慢，會自動重試，不算放棄。",
+    "check": {
+      "collected": "回收 {{n}} 個",
+      "badDimensions": "維度不對刪除 {{n}} 個",
+      "rebuilt": "索引已重建",
+      "notRebuilt": "索引正常",
+      "queued": "索引失效，已排隊重建",
+      "keyMismatches": "雜湊抽樣不符 {{n}} 個",
+      "separator": "，"
+    }
   },
   "symbols": {
     "title": "符號",

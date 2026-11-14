@@ -163,6 +163,7 @@
     "model_not_rerank": "The chosen model is not a rerank model",
     "rerank_probe_failed": "The rerank model check failed ({{reason}})",
     "embedding_input_too_small": "This service only accepts {{measured}} tokens, but a knowledge passage with its title can reach about {{required}}. Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or num_ctx; llama.cpp: -c).",
+    "embedding_input_too_small_rejected": "This service rejected inputs of about {{rejected_above}} tokens and above, which cannot hold one knowledge passage (about {{required}}). Raise the service’s context length (Ollama: OLLAMA_CONTEXT_LENGTH or num_ctx; llama.cpp: -c).",
     "embedding_input_too_small_model": "This model only accepts about {{measured}} tokens, which cannot hold one knowledge passage (about {{required}}). Use a model with a longer input, such as bge-m3."
   },
   "testReasons": {
@@ -256,6 +257,12 @@
     "measured": "Measured input limit: {{n}} tokens",
     "lowerBound": "Input limit is at least {{n}} tokens",
     "assumed": "The service does not report token counts, so the input limit could not be measured; {{n}} is assumed",
+    "limit": {
+      "measured": "Input limit {{n}} tokens (measured)",
+      "lowerBound": "Input limit at least {{n}} tokens",
+      "assumed": "Input limit assumed at {{n}} tokens (the service does not report it, so it cannot be measured)",
+      "assumedPlain": "Input limit unknown (the service does not report it, so it cannot be measured)"
+    },
     "assumedPlain": "The service does not report token counts, so the input limit could not be measured"
   },
   "probe": {

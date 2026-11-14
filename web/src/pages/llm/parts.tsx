@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../../ui';
-import { capabilities, type Capability, type Provider } from './api';
+import { capabilities, type Capability, type InputLimitSource, type Provider } from './api';
 
 export type ProviderStatus = 'untested' | 'ok' | 'failed' | 'disabled';
 
@@ -49,4 +49,14 @@ export function CapabilitySelect({ value, onChange, label, className = '' }: { v
       </SelectContent>
     </Select>
   );
+}
+
+/** Where the vector input limit comes from, always on screen: measured, a lower bound, or assumed (warning). Nothing when unknown. */
+export function InputLimit({ source, tokens, className = '' }: { source: InputLimitSource | '' | undefined; tokens: number | undefined; className?: string }) {
+  const { t } = useTranslation('llm');
+  if (!source) return null;
+  const n = tokens ?? 0;
+  const text = source === 'assumed' ? (n ? t('retrieval.limit.assumed', { n }) : t('retrieval.limit.assumedPlain')) : n ? t(`retrieval.limit.${source}`, { n }) : '';
+  if (!text) return null;
+  return <span className={`min-w-0 break-words text-xs ${source === 'assumed' ? 'text-warn' : 'text-dim'} ${className}`}>{text}</span>;
 }

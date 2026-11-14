@@ -314,6 +314,7 @@
       "indexed": "Indexed",
       "pending": "Pending",
       "retrying": "Retrying",
+      "slow": "Service slow",
       "gave_up": "Gave up",
       "excluded": "Excluded"
     },
@@ -346,7 +347,7 @@
     "done": {
       "retry": "Retry scheduled",
       "recheck": "Checked again",
-      "check": "Check started"
+      "check": "Inspection finished"
     },
     "confirm": {
       "rebuild": {
@@ -373,7 +374,17 @@
     "tooOld": "pgvector is too old (current {{version}}, {{required}} or later needed)",
     "mismatch": "Pending: the embedding service returns different vectors than when the index was built (lowest cosine {{cosine}}). Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
     "mismatchPlain": "Pending: the embedding service returns different vectors than when the index was built. Until you accept or rebuild, new content is not written to the vector index and search results are marked possibly unreliable.",
-    "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension"
+    "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension",
+    "slowTip": "The embedding service is too slow for these passages. They are retried automatically and not given up on.",
+    "check": {
+      "collected": "Reclaimed {{n}}",
+      "badDimensions": "Removed {{n}} with wrong dimensions",
+      "rebuilt": "index rebuilt",
+      "notRebuilt": "index healthy",
+      "queued": "index unusable, rebuild queued",
+      "keyMismatches": "{{n}} hash samples did not match",
+      "separator": ", "
+    }
   },
   "symbols": {
     "title": "Symbols",
