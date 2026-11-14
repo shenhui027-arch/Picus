@@ -123,7 +123,7 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 		if content == "" {
 			continue
 		}
-		b := block{kind: blockParagraph}
+		b := block{kind: packParagraph}
 		b.startLine, b.endLine = blockLines(n, src, lines)
 		_ = ast.Walk(n, func(child ast.Node, entering bool) (ast.WalkStatus, error) {
 			if code, ok := child.(*ast.CodeSpan); ok && entering {
@@ -140,14 +140,14 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 		})
 		switch n.(type) {
 		case *ast.List:
-			b.kind, b.sep = blockList, blockSep
+			b.kind, b.sep = packList, blockSep
 			for item := n.FirstChild(); item != nil; item = item.NextSibling() {
 				if text := strings.TrimSpace(blockText(item, src)); text != "" {
 					b.units = append(b.units, text)
 				}
 			}
 		case *east.Table:
-			b.kind, b.sep = blockTable, "\n"
+			b.kind, b.sep = packTable, "\n"
 			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
 				text := strings.TrimSpace(blockText(row, src))
 				if _, header := row.(*east.TableHeader); header {
@@ -157,7 +157,7 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 				}
 			}
 		case *ast.FencedCodeBlock, *ast.CodeBlock:
-			b.kind = blockCode
+			b.kind = packCode
 			start := 0
 			for _, blank := range blankLines.FindAllStringIndex(content, -1) {
 				b.units = append(b.units, content[start:blank[1]])
@@ -168,7 +168,7 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 			}
 		default:
 			if _, quote := n.(*ast.Blockquote); quote {
-				b.kind = blockQuote
+				b.kind = packQuote
 			} else {
 				b.intro = strings.HasSuffix(content, "：") || strings.HasSuffix(content, ":")
 			}
@@ -315,9 +315,9 @@ func pageChunks(pages []string) []chunk {
 
 // piece is a cut of a longer text; glue is the text that stood between it and the piece before.
 type piece struct {
-	text, glue string
+	text, glue         string
 	startLine, endLine int
-	longLines int
+	longLines          int
 }
 
 // packBlocks joins consecutive blocks into pieces of at most limit runes, splitting a block that

@@ -14,11 +14,11 @@ const (
 type blockKind uint8
 
 const (
-	blockParagraph blockKind = iota
-	blockList
-	blockTable
-	blockCode
-	blockQuote
+	packParagraph blockKind = iota
+	packList
+	packTable
+	packCode
+	packQuote
 )
 
 type block struct {
@@ -61,7 +61,7 @@ func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 					p.startLine = b.startLine
 				}
 				p.endLine = b.endLine
-				if b.kind == blockCode {
+				if b.kind == packCode {
 					for _, line := range strings.Split(s, "\n") {
 						if strings.TrimSpace(line) != "" && chunkTokens(line) > budget {
 							p.longLines++
@@ -125,7 +125,7 @@ func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 		repeatIntro := intro
 		if intro != "" && chunkTokens(intro) > budget {
 			// Only the final part ends in the introducer; earlier sentences can stand on their own.
-			lead := block{kind: blockParagraph, units: sentencesProtected(intro, introCode), startLine: introStart, endLine: introEnd, code: introCode}
+			lead := block{kind: packParagraph, units: sentencesProtected(intro, introCode), startLine: introStart, endLine: introEnd, code: introCode}
 			parts, n := packBlock(lead, budget, "", "", introStart)
 			forced += n
 			if len(parts) > 0 {
@@ -186,7 +186,7 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 	firstPrefix, repeatPrefix := "", ""
 	if intro != "" {
 		firstPrefix = intro + blockSep
-		if b.kind == blockList {
+		if b.kind == packList {
 			rs := []rune(repeatIntro)
 			repeatPrefix = string(rs[max(0, len(rs)-30):]) + blockSep
 		}
@@ -243,16 +243,16 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 		if !hasContent && oversize && level < 2 {
 			var smaller []string
 			nextLevel := 2
-			if b.kind == blockCode && level == 0 {
+			if b.kind == packCode && level == 0 {
 				smaller = strings.SplitAfter(unit, "\n")
 				nextLevel = 1
-			} else if b.kind != blockCode && b.kind != blockTable {
+			} else if b.kind != packCode && b.kind != packTable {
 				remaining := budget - chunkTokens(prefix)
 				if prefix != "" {
 					remaining-- // Independent rounding must not make a prefixed fragment exceed the cap.
 				}
 				if remaining > 0 {
-					if b.kind == blockList && level == 0 {
+					if b.kind == packList && level == 0 {
 						smaller = sentencesProtected(unit, b.code)
 						nextLevel = 1
 					}
@@ -281,7 +281,7 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 		raw.WriteString(unit)
 		hasUnits = true
 		hasContent = hasContent || strings.TrimSpace(unit) != ""
-		if b.kind == blockCode && oversize && chunkTokens(unit) > budget && (level > 0 || !strings.Contains(unit, "\n")) {
+		if b.kind == packCode && oversize && chunkTokens(unit) > budget && (level > 0 || !strings.Contains(unit, "\n")) {
 			longLines++
 		}
 		if oversize && hasContent {
