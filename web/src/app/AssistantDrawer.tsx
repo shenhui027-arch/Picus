@@ -1,0 +1,128 @@
+import { Sparkles } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router';
+import { assistantDock, useAssistantDock } from '../lib/assistantDock';
+
+// The conversation view loads with the first opening, not with the shell.
+const DockPanel = lazy(() => import('../pages/assistant/DockPanel').then(module => ({ default: module.DockPanel })));
+
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent);
+const shortcut = isMac ? 'Meta+I' : 'Control+I';
+
+/** The assistant page is the assistant: there the drawer stays shut and its entry hidden, so one conversation is not open twice. */
+function onAssistantPage(pathname: string) {
+  return pathname === '/assistant' || pathname.startsWith('/assistant/');
+}
+
+/** The sidebar's way in: a quiet input-like bar with the shortcut on its right. */
+export function AssistantEntry() {
+  const { t } = useTranslation();
+  const { open } = useAssistantDock();
+  const { pathname } = useLocation();
+  if (onAssistantPage(pathname)) return null;
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      aria-keyshortcuts={shortcut}
+      onClick={() => assistantDock.toggle()}
+      className="group flex h-8 shrink-0 items-center gap-2 rounded-lg border border-line bg-panel/50 pl-2.5 pr-1.5 text-left text-[13px] text-dim motion-fast transition-colors hover:border-line-strong hover:bg-panel hover:text-muted aria-expanded:border-accent-fg/30 aria-expanded:bg-accent-soft aria-expanded:text-accent-text"
+    >
+      <Sparkles size={14} aria-hidden className="shrink-0 text-accent-fg" />
+      <span className="min-w-0 flex-1 truncate">{t('assistantDock.entry')}</span>
+      <kbd aria-hidden className="rounded border border-line bg-bg/60 px-1 font-mono text-[10.5px] leading-4 text-dim motion-fast transition-colors group-aria-expanded:border-accent-fg/25 group-aria-expanded:text-accent-text">
+        {isMac ? '⌘' : 'Ctrl'} I
+      </kbd>
+    </button>
+  );
+}
+
+/**
+ * The assistant beside the page, non-modal: no backdrop, no scroll lock, no focus trap. From 1600px
+ * it is a column of the shell's row (the page gives up its width once); below that it floats over
+ * the page's right edge. Once opened it stays mounted, so closing it or changing pages neither stops
+ * a reply being written nor loses the draft.
+ */
+export function AssistantDrawer() {
+  const { t } = useTranslation();
+  const { open } = useAssistantDock();
+  const { pathname } = useLocation();
+  const onPage = onAssistantPage(pathname);
+  const [mounted, setMounted] = useState(open);
+  // Stays true while the panel slides out; the column collapses after that.
+  const [shown, setShown] = useState(open);
+  if (open && !mounted) setMounted(true);
+  if (open && !shown) setShown(true);
+  const asideRef = useRef<HTMLElement>(null);
+  const returnRef = useRef<HTMLElement | null>(null);
+  const onPageRef = useRef(onPage);
+  onPageRef.current = onPage;
+
+  // A quick question's object belongs to the page it was asked on.
+  useEffect(() => assistantDock.clearAsked(), [pathname]);
+  useEffect(() => {
+    if (onPage) assistantDock.close();
+  }, [onPage]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.isComposing || event.shiftKey || event.altKey || (event.key.toLowerCase() !== 'i' && event.code !== 'KeyI')) return;
+      // A modal dialog is open (Radix locks the page's pointer events): the shortcut is not for the page behind it.
+      if (document.body.style.pointerEvents === 'none') return;
+      if (!(isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey)) return;
+      event.preventDefault();
+      // On the assistant page the shortcut goes to the page's own input.
+      if (onPageRef.current) document.querySelector<HTMLTextAreaElement>('main textarea')?.focus();
+      else assistantDock.toggle();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Before the inert panel drops focus (which happens at the next rendering update), remember where
+  // focus came from on opening, and give it back on closing if it was inside.
+  useLayoutEffect(() => {
+    const aside = asideRef.current;
+    const active = document.activeElement;
+    if (open) {
+      if (active instanceof HTMLElement && !aside?.contains(active)) returnRef.current = active;
+    } else if (aside && active instanceof HTMLElement && aside.contains(active)) {
+      const target = returnRef.current;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+      else active.blur();
+    }
+  }, [open]);
+
+  if (!mounted) return null;
+  return (
+    <div
+      // Clips the panel while it slides; the left inset leaves room for the floating shadow.
+      className={`fixed inset-y-0 right-0 z-40 w-[min(440px,100vw)] [clip-path:inset(0_0_0_-64px)] dock:relative dock:z-auto dock:w-[440px] dock:shrink-0 dock:[clip-path:inset(0)] ${shown ? '' : 'invisible dock:w-0'}`}
+    >
+      <aside
+        ref={asideRef}
+        role="complementary"
+        aria-label={t('assistantDock.label')}
+        inert={!open}
+        tabIndex={-1}
+        data-quiet-focus
+        data-state={open ? 'open' : 'closed'}
+        onKeyDown={event => {
+          // Escape that an open menu, popover or tooltip took is theirs.
+          if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229) return;
+          event.preventDefault();
+          assistantDock.close();
+        }}
+        onAnimationEnd={event => {
+          if (event.target === event.currentTarget && event.animationName.startsWith('dock-out')) setShown(false);
+        }}
+        className="assistant-dock flex h-full w-[min(440px,100vw)] flex-col border-l border-panel-2 bg-bg outline-none max-dock:shadow-2xl max-dock:shadow-black/60 dock:w-[440px]"
+      >
+        <Suspense fallback={null}>
+          <DockPanel open={open} onClose={() => assistantDock.close()} />
+        </Suspense>
+      </aside>
+    </div>
+  );
+}

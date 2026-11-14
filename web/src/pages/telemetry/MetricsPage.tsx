@@ -3,8 +3,9 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
+import { usePageSubject } from '../../lib/assistantDock';
 import { Button, EmptyState, IconButton, InfoTip, PageHeader } from '../../ui';
-import { errorMessage, FilterSelect, GrafanaLink, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
+import { errorMessage, FilterSelect, GrafanaLink, rangeToIso, Skeleton, TimeRangePicker, useAutoRefresh, useTimeRange, type TimeRange } from './common';
 import { fetchHosts, fetchPanels, fetchRange, type MetricPanel, type RangeSeries } from './metricsApi';
 import { TimeSeriesChart } from './TimeSeriesChart';
 
@@ -93,6 +94,9 @@ export function MetricsPage() {
     next.delete('query');
     setParams(next, { replace: true });
   };
+  // What the reader is looking at: the query they opened, else the host they picked (the panels are fixed).
+  const watched = adhoc || (host ? `{host_name=${JSON.stringify(host)}}` : '');
+  usePageSubject(watched ? { kind: 'metric_query', id: watched, name: adhoc || host, range: rangeToIso(range) } : null);
 
   useAutoRefresh(refresh, refreshSeconds);
 

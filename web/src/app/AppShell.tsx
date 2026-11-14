@@ -5,6 +5,7 @@ import { languages, type Language } from '../i18n';
 import { RecentConversations } from '../pages/assistant/RecentConversations';
 import { useLogout, useSystemInfo, type User } from '../lib/session';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui';
+import { AssistantDrawer, AssistantEntry } from './AssistantDrawer';
 import { navGroups, settingsItem, type NavItem } from './nav';
 import { PicusMark } from './PicusMark';
 
@@ -24,7 +25,7 @@ function NavEntry({ item }: { item: NavItem }) {
   );
 }
 
-/** The console frame: the grouped sidebar on the left, the current page on the right. */
+/** The console frame: the grouped sidebar on the left, the current page in the middle, the assistant drawer on the right when open. */
 export function AppShell({ user }: { user: User }) {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
@@ -62,6 +63,7 @@ export function AppShell({ user }: { user: User }) {
             <DropdownMenuItem onSelect={() => logout.mutate()}>{t('logout')}</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <AssistantEntry />
         <div className="flex flex-col gap-px">
           {navGroups.map(group => (
             <div key={group.key ?? 'top'} className="flex flex-col gap-px">
@@ -87,6 +89,7 @@ export function AppShell({ user }: { user: User }) {
           <div key={section} className="page-enter h-full"><Outlet /></div>
         </main>
       </div>
+      <AssistantDrawer />
     </div>
   );
 }

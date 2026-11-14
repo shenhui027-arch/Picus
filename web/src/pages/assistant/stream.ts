@@ -8,6 +8,17 @@ export interface ReplyOptions {
   use_knowledge: boolean;
   reasoning: Reasoning;
   language: string;
+  /** What the reader is looking at, so the model knows what "this" is. */
+  context?: ReplyContext;
+}
+
+/** The page subject as the server takes it: the time range flattened into `from` / `to`. */
+export interface ReplyContext {
+  kind: string;
+  id: string;
+  name: string;
+  from?: string;
+  to?: string;
 }
 
 const eventTypes = new Set(['start', 'text', 'step_start', 'step_end', 'notice', 'done']);

@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from './api';
+import { assistantDock } from './assistantDock';
 
 export interface User {
   id: number;
@@ -71,6 +72,8 @@ export function useLogout() {
     onSuccess: () => {
       client.setQueryData(meKey, null);
       sessionStorage.removeItem(skipStorage);
+      // The drawer's conversation belongs to the account that just left.
+      assistantDock.reset();
       client.removeQueries({ predicate: query => query.queryKey[0] !== meKey[0] });
     },
   });
