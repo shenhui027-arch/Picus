@@ -122,6 +122,31 @@ func (ev *evaluator) eval(e pExpr, t int64) (any, error) {
 			return out, nil
 		}
 		return nil, fmt.Errorf("unary minus needs a scalar or an instant vector, got %s", typeName(v))
+	case *subquery:
+		step := int64(x.step * 1000)
+		var out mat
+		index := map[string]int{}
+		for at := (t - int64(x.rng*1000)) / step * step; at <= t; at += step {
+			if at <= t-int64(x.rng*1000) {
+				continue
+			}
+			v, err := ev.instant(x.e, at, "a subquery")
+			if err != nil {
+				return nil, err
+			}
+			for _, s := range v {
+				key := s.lbls.key()
+				i, ok := index[key]
+				if !ok {
+					i = len(out)
+					index[key] = i
+					out = append(out, mSeries{lbls: s.lbls})
+				}
+				out[i].ts = append(out[i].ts, at)
+				out[i].vals = append(out[i].vals, s.v)
+			}
+		}
+		return out, nil
 	case *funcCall:
 		return ev.call(x, t)
 	case *aggregation:
@@ -194,17 +219,26 @@ func (ev *evaluator) call(f *funcCall, t int64) (any, error) {
 		if err := want(1); err != nil {
 			return nil, err
 		}
-		sel, ok := f.args[0].(*selector)
-		if !ok || sel.rng == 0 {
+		// A range selector, or a subquery (whose points sit on its own grid, with no offset).
+		var offset, rng float64
+		switch arg := f.args[0].(type) {
+		case *selector:
+			if arg.rng == 0 {
+				return nil, fmt.Errorf("%s: expected a range vector selector such as metric[5m]", f.name)
+			}
+			offset, rng = arg.offset, arg.rng
+		case *subquery:
+			rng = arg.rng
+		default:
 			return nil, fmt.Errorf("%s: expected a range vector selector such as metric[5m]", f.name)
 		}
-		v, err := ev.eval(sel, t)
+		v, err := ev.eval(f.args[0], t)
 		if err != nil {
 			return nil, err
 		}
 		var out vec
 		for _, s := range v.(mat) {
-			value, ok := overTime(f.name, s, t-int64(sel.offset*1000), sel.rng)
+			value, ok := overTime(f.name, s, t-int64(offset*1000), rng)
 			if !ok {
 				continue
 			}

@@ -2,6 +2,7 @@ package investigate
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -97,20 +98,22 @@ func TestCheck(t *testing.T) {
 // per call, and the report page shows the last one), and a root cause chosen while candidates
 // were given has to say how the first one was challenged.
 func TestCheckCandidates(t *testing.T) {
-	result := func(ids ...string) string {
+	result := func(objects ...string) string {
 		var b strings.Builder
 		b.WriteString(`[E9] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[`)
-		for i, id := range ids {
+		for i, object := range objects {
 			if i > 0 {
 				b.WriteString(",")
 			}
-			b.WriteString(`{"id":"` + id + `","object":"x"}`)
+			fmt.Fprintf(&b, `{"id":"C%d","object":"%s"}`, i+1, object)
 		}
 		return b.String() + "]}"
 	}
+	// The two calls number different objects C1: the earlier C1 is db-a, the last C1 is api (the
+	// object of the base arguments).
 	steps := append(slices.Clone(runSteps),
-		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("C1", "C2", "C3")},
-		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("C1", "C2")},
+		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("db-a", "cache", "db-b")},
+		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("api", "db-a")},
 	)
 	cases := []struct {
 		name string
@@ -121,6 +124,8 @@ func TestCheckCandidates(t *testing.T) {
 		{"only an earlier result had it", map[string]any{"candidate": "C3", "refutation": "查过"}, "最后一次成功的 get_rca_candidates"},
 		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out"},
 		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空"},
+		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object"},
+		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, ""},
 	}
 	for _, c := range cases {
 		err := check(args(c.over), steps)

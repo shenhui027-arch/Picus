@@ -83,6 +83,9 @@ func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, 
 	if a.Service != "" {
 		q.Set("service", a.Service)
 	}
+	if a.AlertAt != "" {
+		q.Set("alert_at", strconv.FormatInt(a.alertAt.Unix(), 10))
+	}
 	w.values(q)
 	return a, w, q, nil
 }

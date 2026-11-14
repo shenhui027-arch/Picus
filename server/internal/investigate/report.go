@@ -178,6 +178,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 var (
 	candidateIDPattern      = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"`)
 	candidateVerdictPattern = regexp.MustCompile(`"verdict"\s*:\s*"candidates"`)
+	candidateObjectPattern  = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"\s*,\s*"object"\s*:\s*"([^"]*)"`)
 	reportIDPattern         = regexp.MustCompile(`C[0-9]+|T-[0-9a-f]{6}`)
 )
 
@@ -236,6 +237,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	// Candidate IDs are numbered per result, so C1 of one call and C1 of a later call may be
 	// different objects. Only the last successful result counts, as on the report page.
 	var candidates []string
+	objects := map[string]string{} // candidate ID -> its object, in the last result
 	hasCandidates := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := steps[i]
@@ -248,6 +250,9 @@ func check(args json.RawMessage, steps []agent.Step) error {
 				candidates = append(candidates, match[1])
 			}
 		}
+		for _, match := range candidateObjectPattern.FindAllStringSubmatch(s.Result, -1) {
+			objects[match[1]] = match[2]
+		}
 		break
 	}
 	available := strings.Join(candidates, "、")
@@ -256,6 +261,11 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
 		bad("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
+	}
+	// A model that read C1 off an earlier call means that call's object; the ID alone cannot tell.
+	// Naming the object the last result gives that ID is what makes the choice unambiguous.
+	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !strings.Contains(in.Object, object) {
+		bad("candidate %s 在最后一次 get_rca_candidates 结果里是 %s，与 object %q 不一致；请按最后一次结果选编号，或把 object 写成所选候选的对象", in.Candidate, object, in.Object)
 	}
 	if hasCandidates && in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
 		bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")

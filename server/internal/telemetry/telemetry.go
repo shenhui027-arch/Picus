@@ -31,12 +31,17 @@ type Module struct {
 	timeout time.Duration
 	maxBody int64 // largest upstream response accepted, in bytes
 	now     func() time.Time
+	loc     *time.Location
 	sockets Sockets // what the Edges see listening; nil when not connected
 }
 
 // UseSources makes the module follow the data source settings instead of the environment, so an
 // address saved in the console is used by the next request.
 func (m *Module) UseSources(r interface{ Source(string) config.Component }) { m.source = r.Source }
+
+// SetLocation sets the site's time zone for incident times written for the model.
+// Call it before serving requests; without it, times are written in UTC.
+func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
 
 func New(cfg config.Config, log *slog.Logger) *Module {
 	return &Module{source: cfg.Component, log: log, timeout: upstreamTimeout, maxBody: defaultMaxBody, now: time.Now}

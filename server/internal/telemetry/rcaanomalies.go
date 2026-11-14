@@ -33,7 +33,8 @@ const (
 	// One hundred requests give P99's one-percent tail at least one observation; this is only a resolution floor.
 	rcaP99MinRequests = 100
 	// Ten minutes exposes slow scrape cadences without reading the full detection baseline.
-	rcaScrapeProbeSeconds = 600
+	rcaScrapeProbeSeconds   = 600
+	rcaDefaultScrapeSeconds = 15
 	// Below half the limit, an upward resource deviation is not evidence of capacity pressure.
 	rcaSaturationMinShare = 0.5
 )
@@ -221,14 +222,21 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	group := new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
+	// Align the raw count with the timestamp subquery grid (5 s: timestamp() returns sample times, so the grid only has to be finer than any interval worth detecting).
+	probeAt := fault.start.Truncate(5 * time.Second)
 	for i := range families {
 		group.Go(func() error {
 			family := &families[i]
-			// Aggregation keeps the response constant-sized even when the family has many series.
-			probe, warnings, probeErr := prom.Query(ctx, fmt.Sprintf(`max(count_over_time(%s[%s]))`, family.selector, promDuration(rcaScrapeProbeSeconds)), fault.start)
+			window := promDuration(rcaScrapeProbeSeconds)
+			count := fmt.Sprintf(`count_over_time(%s[%s])`, family.selector, window)
+			// Exclude lookback samples outside the raw count's window. The observed span divided
+			// by count minus one does not assume the window is full; max keeps the slowest series.
+			timestamps := fmt.Sprintf(`(timestamp(%s) > %d)[%s:5s]`, family.selector, probeAt.Unix()-rcaScrapeProbeSeconds, window)
+			query := fmt.Sprintf(`max(((max_over_time(%s) - min_over_time(%s)) / (%s - 1)) and (%s >= 3))`, timestamps, timestamps, count, count)
+			probe, warnings, probeErr := prom.Query(ctx, query, probeAt)
 			family.err, family.warnings = probeErr, []string(warnings)
-			if vector, ok := probe.(model.Vector); ok && len(vector) > 0 && vector[0].Value > 0 {
-				family.scrape = int(math.Ceil(float64(rcaScrapeProbeSeconds) / float64(vector[0].Value)))
+			if vector, ok := probe.(model.Vector); ok && len(vector) > 0 && rcaFinite(float64(vector[0].Value)) && vector[0].Value > 0 {
+				family.scrape = int(math.Ceil(float64(vector[0].Value)))
 			}
 			return nil
 		})
@@ -237,22 +245,34 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	scrapes := map[string]int{}
 	scrape := 0
 	var probeNotes, probeMissing []string
+	var firstProbeErr error
+	probeFailures := 0
 	for _, family := range families {
 		for _, warning := range family.warnings {
 			probeNotes = append(probeNotes, family.name+"采样间隔："+warning)
 		}
 		if family.err != nil {
-			probeMissing = append(probeMissing, family.name+"采样间隔探测失败，已跳过该指标族："+m.upstream(prometheusSource, family.err).Error())
+			if firstProbeErr == nil {
+				firstProbeErr = family.err
+			}
+			probeFailures++
+			note := family.name + "采样间隔探测失败，已跳过该指标族：" + m.upstream(prometheusSource, family.err).Error()
+			probeNotes = append(probeNotes, note)
+			probeMissing = append(probeMissing, note)
 			continue
 		}
 		if family.scrape == 0 {
-			probeMissing = append(probeMissing, family.name+"没有样本，已跳过该指标族")
-			continue
+			family.scrape = rcaDefaultScrapeSeconds
+			probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测没有结果或样本不足 3 个，已回退到默认 %d 秒并继续查询", family.name, rcaDefaultScrapeSeconds))
 		}
 		scrapes[family.id] = family.scrape
 		if scrape == 0 || family.scrape < scrape {
 			scrape = family.scrape
 		}
+	}
+	if probeFailures == len(families) {
+		m.fail(w, r, prometheusSource, firstProbeErr)
+		return
 	}
 	step := max(rcaMinStepSeconds, scrape, (fault.seconds()+rcaMaxSeriesPoints-2)/(rcaMaxSeriesPoints-1))
 	capacity := time.Duration(rcaMaxSeriesPoints-1)*time.Duration(step)*time.Second - fault.end.Sub(fault.start)
@@ -801,7 +821,11 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			}
 		}
 	}
-	rcaTrafficChanges(body, fault)
+	loc := m.loc
+	if loc == nil {
+		loc = time.UTC
+	}
+	rcaTrafficChanges(body, timeRange{start: fault.start.In(loc), end: fault.end.In(loc)})
 	affected := map[string]bool{}
 	for _, object := range append(append([]RCAObject(nil), body.Services...), body.Resources...) {
 		for _, row := range object.Metrics {

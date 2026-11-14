@@ -99,6 +99,9 @@ func TestPromQLEvaluator(t *testing.T) {
 		{"rate is increase per second", `rate(req_total{svc="a",code="500"}[2m])`, 8, map[string]float64{"code=500,svc=a": 65 * 120.0 / 105 / 120}},
 		{"rate without a reset", `rate(req_total{svc="b"}[1m])`, 8, map[string]float64{"code=200,svc=b": 2}},
 		{"irate after a reset", `irate(req_total{svc="a",code="500"}[1m])`, 4, map[string]float64{"code=500,svc=a": 5.0 / 15}},
+		// The grid sits on absolute multiples of the step, as in Prometheus: fixT0 is not one, so the
+		// last grid point before sample 8 sees sample 7.
+		{"subquery: newest sample time over the last minute", `max_over_time(timestamp(temp{svc="a"})[1m:15s])`, 8, map[string]float64{"svc=a": float64(fixT0)/1000 + 105}},
 		{"delta of a gauge", `delta(temp{svc="a"}[1m])`, 8, map[string]float64{"svc=a": (6 - 2) * 60.0 / 45}},
 		{"sum by", `sum by (svc) (rate(req_total[1m]))`, 8, map[string]float64{"svc=a": 2/3.0 + 2/3.0, "svc=b": 2}},
 		{"sum by written after", `sum(rate(req_total[1m])) by (svc)`, 8, map[string]float64{"svc=a": 4 / 3.0, "svc=b": 2}},
@@ -186,7 +189,6 @@ func sortedKeys(m map[string]string) []string {
 func TestPromQLRejectsWhatItCannotDo(t *testing.T) {
 	st := fixStore()
 	for _, q := range []string{
-		`rate(req_total[5m:1m])`,
 		`max_over_time(rate(req_total[1m])[5m:])`,
 		`quantile(0.9, temp)`,
 		`label_replace(temp, "x", "$1", "svc", "(.*)")`,
@@ -251,8 +253,8 @@ func TestPrometheusHTTP(t *testing.T) {
 	}
 
 	// What it cannot evaluate is a 400 in Prometheus' error shape, which the client reports.
-	if _, _, err := papi.Query(ctx, `rate(req_total[5m:1m])`, at); err == nil || !strings.Contains(err.Error(), "subquer") {
-		t.Fatalf("subquery error = %v", err)
+	if _, _, err := papi.Query(ctx, `max_over_time(req_total[5m:])`, at); err == nil || !strings.Contains(err.Error(), "subquery step") {
+		t.Fatalf("subquery without a step: error = %v", err)
 	}
 	resp, err := http.Get(server.URL + "/api/v1/query?" + url.Values{"query": {"stddev(temp)"}, "time": {strconv.FormatInt(at.Unix(), 10)}}.Encode())
 	if err != nil {

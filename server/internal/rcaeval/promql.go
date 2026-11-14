@@ -220,6 +220,13 @@ type selector struct {
 	offset   float64
 }
 
+// subquery is expr[range:step]: the inner expression evaluated at every multiple of step in
+// (t-range, t], giving a range vector, the way Prometheus evaluates subqueries.
+type subquery struct {
+	e         pExpr
+	rng, step float64 // seconds
+}
+
 type funcCall struct {
 	name string
 	args []pExpr
@@ -392,8 +399,17 @@ func (p *parser) postfix() (pExpr, error) {
 			if d.kind != tDuration {
 				return nil, fmt.Errorf("unexpected %s at position %d, expected a duration like 5m", describe(d), d.pos)
 			}
-			if c := p.peek(); c.kind == tColon || c.kind == tIdent && strings.HasPrefix(c.text, ":") {
-				return nil, fmt.Errorf("subqueries are not supported by this stand-in")
+			if c := p.peek(); c.kind == tColon {
+				p.next()
+				step, err := p.expect(tDuration, "a subquery step like 5s (this stand-in has no default step)")
+				if err != nil {
+					return nil, err
+				}
+				if _, err := p.expect(tRBrack, "]"); err != nil {
+					return nil, err
+				}
+				e = &subquery{e: e, rng: d.num, step: step.num}
+				continue
 			}
 			if _, err := p.expect(tRBrack, "]"); err != nil {
 				return nil, err
@@ -446,9 +462,6 @@ func (p *parser) primary() (pExpr, error) {
 		}
 		if _, err := p.expect(tRParen, ")"); err != nil {
 			return nil, err
-		}
-		if n := p.peek(); n.kind == tLBrack {
-			return nil, fmt.Errorf("subqueries are not supported by this stand-in")
 		}
 		return e, nil
 	case tLBrace:
