@@ -31,6 +31,9 @@
       "traces": {
         "label": "调用链"
       },
+      "alertRules": {
+        "label": "告警规则"
+      },
       "incidents": {
         "label": "告警与事件"
       },

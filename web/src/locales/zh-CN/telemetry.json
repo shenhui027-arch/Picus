@@ -127,6 +127,8 @@
     "hostmetricsHint": "主机指标采集默认关闭：用 deploy/compose.hostmetrics.yaml 启用后这里会有数据；被管主机的指标将由 Edge 上报。",
     "noPanels": "还没有指标面板",
     "noData": "这段时间没有数据",
+    "queryTitle": "查询",
+    "queryClose": "关闭查询",
     "chartLabel_one": "{{title}}，{{count}} 条曲线",
     "chartLabel_other": "{{title}}，{{count}} 条曲线",
     "panels": {

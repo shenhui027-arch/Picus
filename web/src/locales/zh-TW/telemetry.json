@@ -139,6 +139,8 @@
     "hostmetricsHint": "主機指標採集預設關閉：用 deploy/compose.hostmetrics.yaml 啟用後這裡會有資料；被管主機的指標將由 Edge 上報。",
     "noPanels": "還沒有指標面板",
     "noData": "這段時間沒有資料",
+    "queryTitle": "查詢",
+    "queryClose": "關閉查詢",
     "chartLabel_one": "{{title}}，{{count}} 條曲線",
     "chartLabel_other": "{{title}}，{{count}} 條曲線",
     "panels": {
