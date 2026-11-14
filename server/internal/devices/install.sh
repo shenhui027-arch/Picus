@@ -259,13 +259,21 @@ if [ -n "$COLLECT_CONTAINERS" ]; then
       exit 2
     fi
   fi
+  case "$CONTAINER_SOCKET" in
+    *'
+'*) echo "容器运行时套接字路径不能包含换行符。" >&2; exit 2 ;;
+  esac
   if ! printf '%s\n' "$CONTAINER_SOCKET" | LC_ALL=C grep -Eq '^/[A-Za-z0-9._/@+-]+$' || [ ! -S "$CONTAINER_SOCKET" ]; then
     echo "容器运行时套接字不存在或路径不正确：$CONTAINER_SOCKET" >&2
     exit 2
   fi
-  CONTAINER_GROUP=$(stat -c %G "$CONTAINER_SOCKET")
-  if [ "$(stat -c %g "$CONTAINER_SOCKET")" = 0 ]; then
+  if [ "$(stat -L -c %g "$CONTAINER_SOCKET")" = 0 ]; then
     echo "套接字 $CONTAINER_SOCKET 只对 root 组开放，以 picus-edge 运行的 Edge 连不上；先把它交给一个专用的组（如 docker）。" >&2
+    exit 2
+  fi
+  CONTAINER_GROUP=$(stat -L -c %G "$CONTAINER_SOCKET")
+  if [ "$CONTAINER_GROUP" = UNKNOWN ]; then
+    echo "套接字 $CONTAINER_SOCKET 的属组（gid $(stat -L -c %g "$CONTAINER_SOCKET")）在 /etc/group 里没有名字，无法写进 systemd 单元；先给这个组起名或把套接字交给一个有名字的组。" >&2
     exit 2
   fi
 fi
@@ -401,11 +409,13 @@ if [ -n "$ACTION_CLEAN_DIRS" ]; then
 fi
 
 GROUPS_LINE=""
+CONTAINERS_NOTE=""
 if [ -n "$COLLECT_CONTAINERS" ]; then
   EXEC_ARGS="$EXEC_ARGS --collect-containers --container-socket \"$CONTAINER_SOCKET\""
   GROUPS_LINE="# Container collection: the runtime socket's group, which can usually do anything the runtime can.
 SupplementaryGroups=$CONTAINER_GROUP
 "
+  CONTAINERS_NOTE="容器采集已开启：picus-edge 加入了套接字 $CONTAINER_SOCKET 的属组 $CONTAINER_GROUP，能使用这个套接字的进程通常拥有容器运行时的全部权限（Docker 即等同 root）。要关闭，不带 --collect-containers 重新运行安装脚本。"
 fi
 
 LIMITS=""
@@ -492,3 +502,4 @@ systemctl enable picus-edge.service
 systemctl restart picus-edge.service
 echo "完成。这台机器很快会出现在控制台的「全部设备」里。"
 [ -z "$TERMINAL_NOTE" ] || printf '%s\n' "$TERMINAL_NOTE"
+[ -z "$CONTAINERS_NOTE" ] || printf '%s\n' "$CONTAINERS_NOTE"

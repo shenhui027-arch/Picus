@@ -33,7 +33,7 @@ const configPages: [prefix: string, page: (id: number) => string | null][] = [
   ['topology.', () => '/topology'],
   ['imbot.', () => '/settings/imbot'],
   ['investigation.settings', () => '/settings/investigation'],
-  ['postmortem.', id => `/incidents/${id}?tab=postmortem`],
+  ['postmortem.', id => (id > 0 ? `/incidents/${id}?tab=postmortem` : '/incidents')],
 ];
 
 /** Settings sections only admins can open, by path ("/settings/kubernetes"). */
