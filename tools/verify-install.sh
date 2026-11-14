@@ -38,9 +38,10 @@ in_b() { docker exec $ID-b sh -c "$1"; }
 must_fail() { if "$@"; then echo "expected a failure: $*"; exit 1; fi; }
 
 say "build two release packages (the second has one more migration) and the offline bundle"
-tools/release.sh "$VERSION" --bundle
+# Without path conversion the Windows docker client cannot open the image file release.sh loads.
+env -u MSYS_NO_PATHCONV tools/release.sh "$VERSION" --bundle
 printf -- '-- +goose Up\nCREATE TABLE verify_install_next (id INT);\n\n-- +goose Down\nDROP TABLE verify_install_next;\n' > "$MIGRATION"
-tools/release.sh "$NEXT"
+env -u MSYS_NO_PATHCONV tools/release.sh "$NEXT"
 rm -f "$MIGRATION"
 ARCH=$(docker info --format '{{.Architecture}}' | sed 's/x86_64/amd64/; s/aarch64/arm64/')
 PKG=/dist/picus-$VERSION-linux-$ARCH

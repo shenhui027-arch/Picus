@@ -38,6 +38,7 @@ echo "$V" > "$OUT/VERSION"
 docker save "picus/picus:$V" | gzip > "$OUT/images/picus-$V.tar.gz"
 # install.sh checks these before installing. They catch a damaged or edited copy; they are not a signature.
 # Git Bash marks binary mode with " *", which busybox sha256sum -c may not read: keep the plain form.
+# shellcheck disable=SC2094  # find leaves SHA256SUMS out, so the file being written is never read
 (cd "$OUT" && find . -type f ! -name SHA256SUMS | sed 's#^\./##' | LC_ALL=C sort | xargs sha256sum | sed 's/ \*/  /' > SHA256SUMS)
 tar -C dist -czf "dist/$NAME.tar.gz" "$NAME"
 echo "发布包：dist/$NAME.tar.gz"
