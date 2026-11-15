@@ -474,14 +474,14 @@ func traceResumes(steps []agent.Step) []TraceResume {
 		if step.Kind != agent.StepTool || step.Status != agent.StepOK || step.Name != "trace_versions" {
 			continue
 		}
-		repo, direction, cursor, looked, planned, ok := agenttools.TraceResume(step.Result)
+		repo, direction, cursor, expires, looked, planned, ok := agenttools.TraceResume(step.Result)
 		key := [2]string{repo, direction}
 		if repo == "" || direction == "" || seen[key] {
 			continue
 		}
 		seen[key] = true
 		if ok {
-			resumes = append(resumes, TraceResume{Repo: repo, Direction: direction, Cursor: cursor, Looked: looked, Planned: planned})
+			resumes = append(resumes, TraceResume{Repo: repo, Direction: direction, Cursor: cursor, ExpiresAt: expires, Looked: looked, Planned: planned})
 		}
 	}
 	slices.Reverse(resumes)

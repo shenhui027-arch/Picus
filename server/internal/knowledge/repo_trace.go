@@ -204,6 +204,8 @@ type TraceResult struct {
 	// plan is done), "line_start" (back at x.y.0), "limit_intervals", "limit_bytes", "limit_time".
 	Stop   string `json:"stop"`
 	Cursor string `json:"cursor,omitempty"`
+	// CursorExpires is when Cursor stops being accepted.
+	CursorExpires *time.Time `json:"cursor_expires_at,omitempty"`
 	// UntilFound: the person chose to go on until the cause is found. Ask, at a batch's end when
 	// going on needs an answer: the options of the question to ask, ids fixed (more, until_found,
 	// stop), labels to put in the conversation's language.
@@ -344,6 +346,7 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 			m.writeHistoryError(w, r, err)
 			return
 		}
+		out.CursorExpires = &state.Expires
 	}
 	if out.Stop == "batch" {
 		state.NeedsAnswer = !state.UntilFound
@@ -358,6 +361,7 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 			m.writeHistoryError(w, r, err)
 			return
 		}
+		out.CursorExpires = &state.Expires
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
@@ -388,7 +392,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 	if state.Last != "" {
 		pos = slices.IndexFunc(plan, func(step traceStep) bool { return step.To == state.Last }) + 1
 		if pos == 0 || traceSeen(refs, state.Version, plan[:pos]) != state.Seen {
-			return TraceResult{}, state, userErrorCode("knowledge.trace_plan_changed", "追溯开始后版本标签变了，请重新开始追溯")
+			return TraceResult{}, state, userErrorCode("knowledge.trace_plan_changed", "追溯开始后版本或分支所指的提交变了，请重新开始追溯")
 		}
 	}
 	out := TraceResult{Direction: state.Direction, InUse: row.Version, Intervals: []TraceInterval{}, Planned: len(plan)}

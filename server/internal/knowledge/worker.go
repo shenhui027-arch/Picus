@@ -147,6 +147,10 @@ func RunParseWorker(stdin io.Reader, stdout io.Writer) int {
 		fmt.Fprintln(os.Stderr, "parse worker: read file:", err)
 		return 1
 	}
+	if len(data) > maxFileBytes {
+		fmt.Fprintln(os.Stderr, "parse worker: file exceeds size limit")
+		return 1
+	}
 	var resp workerResponse
 	if req.Format == repoFormat {
 		repo := toParsedRepo(splitText(req.Path, string(data)))

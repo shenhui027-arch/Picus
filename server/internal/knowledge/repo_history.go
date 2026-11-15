@@ -41,9 +41,11 @@ var historyLimits = gitfetch.DefaultLimits
 // History is a source's history availability as the API shows it.
 type History struct {
 	// Status: "" not checked yet, "ok", "unsupported" (Detail names what the server lacks) or
-	// "failed" (the check could not reach the server; Detail is the reason code).
+	// "failed" (the check could not reach the server; Detail is the reason code), or
+	// "unavailable" with Reason "offline" for a source carried in a pack.
 	Status    string     `json:"status"`
 	Detail    string     `json:"detail"`
+	Reason    string     `json:"reason,omitempty"`
 	CheckedAt *time.Time `json:"checked_at"`
 }
 
@@ -86,12 +88,15 @@ func (m *Module) startHistory(ctx context.Context) {
 
 // historySource loads a source and opens its token: what gitfetch needs, plus the row.
 func (m *Module) historySource(ctx context.Context, id int64) (repoRow, gitfetch.Source, error) {
-	if m.history == nil {
-		return repoRow{}, gitfetch.Source{}, userErrorCode("knowledge.history_unavailable", "版本追溯不可用：服务端没有可用的缓存目录")
-	}
 	row, err := m.store.repo(ctx, id)
 	if err != nil {
 		return repoRow{}, gitfetch.Source{}, err
+	}
+	if row.Offline {
+		return row, gitfetch.Source{}, userErrorCode("knowledge.repo_offline", "离线来源，没有可连接的 Git 服务")
+	}
+	if m.history == nil {
+		return repoRow{}, gitfetch.Source{}, userErrorCode("knowledge.history_unavailable", "版本追溯不可用：服务端没有可用的缓存目录")
 	}
 	src := gitfetch.Source{ID: row.ID, URL: row.URL}
 	if len(row.tokenSealed) > 0 {

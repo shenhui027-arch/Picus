@@ -20,6 +20,7 @@ var (
 	// errAttrsNotEditable: repository files and incident cases take their attributes from their source.
 	errAttrsNotEditable = errors.New("document attributes are not editable")
 	errDocumentChanged  = errors.New("document changed")
+	errPackConflict     = errors.New("document belongs to another origin")
 	errChunkNotFound    = errors.New("chunk not found")
 	errInvalidFrom      = errors.New("invalid section position")
 )
@@ -30,20 +31,21 @@ type store struct {
 
 // Document is a knowledge document as lists, imports and search results show it.
 type Document struct {
-	ID          int64     `json:"id"`
-	Version     string    `json:"version"`
-	Title       string    `json:"title"`
-	Type        string    `json:"type"`
-	Format      string    `json:"format"`
-	Source      string    `json:"source"`
-	Owner       string    `json:"owner"`
-	Path        string    `json:"path"`
-	SizeBytes   int       `json:"size_bytes"`
-	Chunks      int       `json:"chunks"`
-	UpdatedAt   time.Time `json:"updated_at"`
-	ImportedAt  time.Time `json:"imported_at"`
-	ImportedBy  string    `json:"imported_by"`
-	NeedsReview bool      `json:"needs_review"`
+	ID           int64     `json:"id"`
+	Version      string    `json:"version"`
+	Title        string    `json:"title"`
+	Type         string    `json:"type"`
+	Format       string    `json:"format"`
+	Source       string    `json:"source"`
+	Owner        string    `json:"owner"`
+	Path         string    `json:"path"`
+	SizeBytes    int       `json:"size_bytes"`
+	Chunks       int       `json:"chunks"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	ImportedAt   time.Time `json:"imported_at"`
+	ImportedBy   string    `json:"imported_by"`
+	ImportedFrom string    `json:"imported_from"`
+	NeedsReview  bool      `json:"needs_review"`
 	// IncidentID is the incident a case was written from; nil for every other document.
 	IncidentID  *int64 `json:"incident_id"`
 	CaseVersion *int64 `json:"-"`
@@ -60,18 +62,19 @@ type Document struct {
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
 	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
 	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
-	left(d.sha256, 12) || '.' || d.chunker_version::text`
+	left(d.sha256, 12) || '.' || d.chunker_version::text || CASE WHEN d.repo_id IS NOT NULL THEN '.' || d.repo_chunker_version::text ELSE '' END, d.imported_from`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
 		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit,
-		&d.Service, &d.Environment, &d.VerifiedAt, &d.Version}
+		&d.Service, &d.Environment, &d.VerifiedAt, &d.Version, &d.ImportedFrom}
 }
 
 // newDocument is a parsed upload ready to be stored.
 type newDocument struct {
 	title, docType, format, source, owner, path, body, sha256, importedBy string
 	service, environment                                                  string
+	importedFrom                                                          string
 	verifiedAt                                                            *string // YYYY-MM-DD
 	original                                                              []byte
 	incidentID                                                            *int64
@@ -107,13 +110,14 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version,
-			service, environment, verified_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::date)
+			service, environment, verified_at, imported_from)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::date, $20)
 		ON CONFLICT (path) DO UPDATE SET
 			title = EXCLUDED.title, format = EXCLUDED.format, source = EXCLUDED.source,
 			body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
 			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version,
+			imported_from = EXCLUDED.imported_from,
 			rechunk_failures = 0,
 			doc_type = CASE WHEN `+keepEdited("type")+` THEN knowledge_documents.doc_type ELSE EXCLUDED.doc_type END,
 			owner = CASE WHEN `+keepEdited("owner")+` THEN knowledge_documents.owner ELSE EXCLUDED.owner END,
@@ -121,11 +125,16 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 			environment = CASE WHEN `+keepEdited("environment")+` THEN knowledge_documents.environment ELSE EXCLUDED.environment END,
 			verified_at = CASE WHEN `+keepEdited("verified_at")+` THEN knowledge_documents.verified_at ELSE EXCLUDED.verified_at END,
 			attrs_edited = ARRAY(SELECT a FROM unnest(knowledge_documents.attrs_edited) AS a WHERE a <> ALL($19::text[]))
+		WHERE $20 = '' OR (knowledge_documents.imported_from = $20 AND knowledge_documents.repo_id IS NULL
+			AND knowledge_documents.incident_id IS NULL AND knowledge_documents.doc_type <> 'case')
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
 		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
-		doc.service, doc.environment, doc.verifiedAt, fileAttrs,
+		doc.service, doc.environment, doc.verifiedAt, fileAttrs, doc.importedFrom,
 	).Scan(&id, &replaced)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Document{}, false, errPackConflict
+	}
 	if err != nil {
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)
 	}
@@ -335,6 +344,10 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 		Scan(&first, &out.SectionRunes); err != nil {
 		return out, fmt.Errorf("measure section: %w", err)
 	}
+	// Every chunk after the section's first is preceded by sectionSeparator, written with the chunk's
+	// start: on the page that starts the chunk, and only when the separator and the chunk's first
+	// character fit. So pages put end to end are the section, with no rule for the reader to apply.
+	sectionFirst := first
 	if from != nil {
 		first = *from
 	}
@@ -356,10 +369,9 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 				out.StartLine, out.EndLine = c.StartLine, c.EndLine
 			}
 		}
-		// Chunks of one page are set apart by a blank line, as the section reads; a page that starts
-		// inside a chunk takes its text verbatim from the offset, so nothing is lost or repeated.
-		if !start {
-			if content.Len()+len(sectionSeparator) >= maxBytes {
+		if offset == 0 && c.Ordinal != sectionFirst {
+			_, size := utf8.DecodeRuneInString(c.Content)
+			if content.Len()+len(sectionSeparator)+size > maxBytes {
 				zero := 0
 				out.NextFrom, out.NextOffset = &c.Ordinal, &zero
 				break
@@ -382,7 +394,7 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 		if next == nil {
 			break
 		}
-		if content.Len() == maxBytes {
+		if content.Len() >= maxBytes {
 			zero := 0
 			out.NextFrom, out.NextOffset = next, &zero
 			break
@@ -412,6 +424,11 @@ func (s *store) original(ctx context.Context, id int64) (data []byte, path, form
 // remove deletes a document and its chunks, and records the deletion by actor in the audit log
 // in the same transaction.
 func (s *store) remove(ctx context.Context, id int64, actor string) error {
+	return s.removeFrom(ctx, id, actor, "")
+}
+
+// Mirror deletion checks ownership under the same lock as the normal delete.
+func (s *store) removeFrom(ctx context.Context, id int64, actor, origin string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin delete: %w", err)
@@ -419,7 +436,8 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	defer tx.Rollback(ctx)
 	var path string
 	var repoID *int64
-	err = tx.QueryRow(ctx, `SELECT path, repo_id FROM knowledge_documents WHERE id = $1 FOR UPDATE`, id).Scan(&path, &repoID)
+	var importedFrom string
+	err = tx.QueryRow(ctx, `SELECT path, repo_id, imported_from FROM knowledge_documents WHERE id = $1 FOR UPDATE`, id).Scan(&path, &repoID, &importedFrom)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errNotFound
 	}
@@ -428,6 +446,9 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	}
 	if repoID != nil {
 		return errRepoDocument
+	}
+	if origin != "" && importedFrom != origin {
+		return errPackConflict
 	}
 	rows, err := tx.Query(ctx, `SELECT embed_key FROM knowledge_chunks WHERE document_id = $1`, id)
 	if err != nil {

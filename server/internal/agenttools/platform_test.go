@@ -229,7 +229,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`, `{"query":"a","repo":"core"}`},
 		"read_knowledge":       {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
 		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
 		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
@@ -339,7 +339,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 		t.Fatal("trace resume fields must precede in_use")
 	}
 	for _, text := range []string{res.Content, "[E4] " + res.Content[:cut]} {
-		repo, direction, cursor, looked, planned, ok := TraceResume(text)
+		repo, direction, cursor, _, looked, planned, ok := TraceResume(text)
 		if !ok || repo != "pool" || direction != "back" || cursor != "c" || looked != 5 || planned != 7 {
 			t.Fatalf("resume = %q %q %q %d/%d %v", repo, direction, cursor, looked, planned, ok)
 		}
@@ -349,7 +349,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 		strings.Replace(res.Content, `"cursor":"c"`, `"cursor":""`, 1),
 		res.Content[:strings.Index(res.Content, `,"planned"`)],
 	} {
-		if _, _, _, _, _, ok := TraceResume(text); ok {
+		if _, _, _, _, _, _, ok := TraceResume(text); ok {
 			t.Fatalf("unusable resume accepted: %s", text)
 		}
 	}

@@ -83,6 +83,8 @@ type TraceResume struct {
 	Repo      string `json:"repo"`
 	Direction string `json:"direction"`
 	Cursor    string `json:"cursor"`
+	// ExpiresAt is when the cursor stops being accepted (RFC3339); the console hides it after.
+	ExpiresAt string `json:"expires_at,omitempty"`
 	Looked    int    `json:"looked"`
 	Planned   int    `json:"planned"`
 }

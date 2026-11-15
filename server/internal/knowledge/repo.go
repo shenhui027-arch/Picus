@@ -82,10 +82,11 @@ const repoTagsMax = 1000
 
 // Repo is a repository source as the API shows it. The token never leaves the server.
 type Repo struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	URL    string `json:"url"`
-	Branch string `json:"branch"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	URL     string `json:"url"`
+	Branch  string `json:"branch"`
+	Offline bool   `json:"offline"`
 	// Version is the tag of the release in use: the code is indexed at it instead of the branch,
 	// and only files matching NotesPaths (release notes) are read from the branch. "" follows the
 	// branch.
