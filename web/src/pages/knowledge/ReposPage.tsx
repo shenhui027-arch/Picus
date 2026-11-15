@@ -9,7 +9,6 @@ import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinne
 import { shortCommit, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
-import { VectorIndexPanel } from './VectorIndexPanel';
 
 const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
 
@@ -235,8 +234,6 @@ export function ReposPage() {
           </>
         }
       />
-
-      <VectorIndexPanel />
 
       <Panel className="overflow-x-auto">
         {repos.isError ? (

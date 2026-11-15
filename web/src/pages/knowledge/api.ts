@@ -424,6 +424,11 @@ export interface IndexSpace {
   max_input_tokens?: number;
   input_limit_source?: InputLimitSource | '';
   can_switch: boolean;
+  /** Why a building space that is indexed cannot be switched to yet: still being embedded or retried, or too many chunks left out. */
+  switch_block?: 'pending' | 'left_out';
+  /** With switch_block "left_out": chunks left out and how many may be, as the server decides. */
+  switch_left_out?: number;
+  switch_allowed?: number;
   /** Whether this space is still being filled; a retired or unused one is not. */
   fillable: boolean;
   /** Set when the embedding service's vectors no longer match the ones the index was built with; search keeps using the index. */
@@ -440,6 +445,8 @@ export interface IndexCheck {
   /** The index was unusable; its rebuild runs as a job of its own. */
   index_queued?: boolean;
   key_mismatches: number;
+  /** The inspection ran out of time; the rest is checked next time. */
+  incomplete?: boolean;
 }
 
 export interface IndexSource {
