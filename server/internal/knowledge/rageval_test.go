@@ -50,6 +50,7 @@ var devTopics = map[string][]string{
 	"mysqlconn+param": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/mysql-parameter-handbook.md"},
 	"k8s+redis":       {"samples/k8s-node-notready.md", "k8s-handbook.md", "samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
 }
+
 // filteredQueries name a condition (an environment, a service) that two documents on the same
 // subject differ by. Each is run without the filter and with it: the first tells how often the
 // condition in the words alone finds the right one, the second what the filter adds.
