@@ -12,7 +12,7 @@
     "all": "全部",
     "semantic": {
       "label": "同时按语义找相近内容",
-      "unavailable": "未配置向量模型，只做关键词检索",
+      "unavailable": "关键词检索（基础模式）",
       "on": "语义 {{percent}}",
       "onPlain": "语义",
       "keywordOnly": "仅关键词",
@@ -35,6 +35,10 @@
       "noneNoAccess": "还没有导入文档，请联系有操作权限的同事导入",
       "start": "输入关键词开始查找",
       "noResults": "没有找到包含「{{q}}」的文档",
+      "semantic": {
+        "timeout": "语义检索没有及时响应，这次只按关键词查找",
+        "query_failed": "语义检索失败，这次只按关键词查找"
+      },
       "clearType": "清除筛选",
       "pickOne": "点选一条结果，在这里预览"
     },
@@ -177,6 +181,8 @@
     "save_failed": "保存失败，服务器内部错误，请稍后重试",
     "reserved_path": "cases/incident- 开头的路径留给事件复盘生成的案例，请换一个路径后再导入",
     "index_not_ready": "向量索引还没有准备好",
+    "index_switch_pending": "还有片段在等待计算或重试，算完才能切换",
+    "index_switch_left_out": "有 {{left_out}} 个片段已放弃或服务过慢（最多允许 {{allowed}} 个），请先点「重试失败项」，或检查嵌入服务",
     "index_no_rollback": "没有可以切回的旧索引",
     "index_action_unknown": "不支持这个操作"
   },
@@ -303,7 +309,7 @@
   },
   "semantic": {
     "reason": {
-      "not_configured": "没有配置向量模型",
+      "not_configured": "关键词检索（基础模式），未配置向量模型",
       "extension_missing": "数据库缺少向量扩展",
       "extension_create_failed": "数据库的向量扩展创建失败",
       "not_confirmed": "向量模型的发送地址还没有确认",
@@ -328,8 +334,8 @@
       "partial": "部分覆盖 {{percent}}",
       "ready": "就绪"
     },
-    "off": "没有配置向量模型，只用关键词检索",
-    "toSettings": "去模型设置",
+    "off": "关键词检索（基础模式）。有 GPU 的环境可以配置向量模型，加上按意思检索",
+    "toSettings": "配置向量模型",
     "copy": "复制",
     "copied": "已复制",
     "copyFailed": "复制失败",
@@ -401,6 +407,10 @@
     "mismatchPlain": "待处理：嵌入服务返回的向量与建索引时不一致。可能是换了模型，也可能是同一个模型换成了 Q4 或更低的量化。建议换回 Q8 或全精度，或者重建索引；确知原因、愿意新旧向量混用时也可以接受。在你接受或重建之前，新内容不会写入向量索引，检索结果会标为可能不可靠",
     "packageTooOld": "数据库里安装的 pgvector 软件包版本过旧（可用 {{version}}，需要 {{required}} 以上），请升级数据库服务器上的 pgvector 包后再创建扩展",
     "slowTip": "嵌入服务处理这些片段太慢，会自动重试，不算放弃。",
+    "switchBlock": {
+      "pending": "仍在生成向量或等待重试，暂不能切换",
+      "left_out": "有 {{n}} 个片段已放弃或太慢（最多允许 {{allowed}} 个），请先点「重试失败项」"
+    },
     "check": {
       "collected": "回收 {{n}} 个",
       "badDimensions": "维度不对删除 {{n}} 个",
@@ -408,6 +418,7 @@
       "notRebuilt": "索引正常",
       "queued": "索引失效，已排队重建",
       "keyMismatches": "哈希抽样不符 {{n}} 个",
+      "incomplete": "巡检超时，其余部分下次再查",
       "separator": "，"
     }
   },

@@ -101,10 +101,10 @@ func snippet(content string, terms []string) (string, []span) {
 	}
 	end := min(len(rs), start+snippetRunes)
 	text := string(rs[start:end])
-	if start > 0 {
+	if start > 0 && !strings.HasPrefix(text, "…") && !strings.HasPrefix(text, "...") {
 		text = ellipsis + text
 	}
-	if end < len(rs) {
+	if end < len(rs) && !strings.HasSuffix(text, "…") && !strings.HasSuffix(text, "...") {
 		text += ellipsis
 	}
 	return text, highlight(text, terms)

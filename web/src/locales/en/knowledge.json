@@ -12,7 +12,7 @@
     "all": "All",
     "semantic": {
       "label": "Also find similar content by meaning",
-      "unavailable": "No embedding model is configured, so only keyword search is used",
+      "unavailable": "Keyword search (base mode)",
       "on": "Semantic {{percent}}",
       "onPlain": "Semantic",
       "keywordOnly": "Keywords only",
@@ -35,6 +35,10 @@
       "noneNoAccess": "No documents yet. Ask an operator to import some.",
       "start": "Enter keywords to start searching",
       "noResults": "No documents contain \"{{q}}\"",
+      "semantic": {
+        "timeout": "Semantic search did not answer in time; only keywords were searched",
+        "query_failed": "Semantic search failed; only keywords were searched"
+      },
       "clearType": "Clear filters",
       "pickOne": "Select a result to preview it here"
     },
@@ -177,6 +181,8 @@
     "save_failed": "Couldn't save the document because of a server error. Try again later.",
     "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path.",
     "index_not_ready": "The vector index is not ready yet",
+    "index_switch_pending": "Some chunks are still waiting to be embedded or retried; switch once they are done.",
+    "index_switch_left_out": "{{left_out}} chunks were given up or are too slow for the service (at most {{allowed}} allowed). Use \"Retry failed items\" first, or check the embedding service.",
     "index_no_rollback": "There is no earlier index to go back to",
     "index_action_unknown": "That action is not supported"
   },
@@ -303,7 +309,7 @@
   },
   "semantic": {
     "reason": {
-      "not_configured": "No vector model is set",
+      "not_configured": "Keyword search (base mode); no vector model is set",
       "extension_missing": "The database has no vector extension",
       "extension_create_failed": "The vector extension could not be created",
       "not_confirmed": "The vector model address has not been confirmed",
@@ -328,8 +334,8 @@
       "partial": "Partial {{percent}}",
       "ready": "Ready"
     },
-    "off": "No vector model is set; search uses keywords only",
-    "toSettings": "Model settings",
+    "off": "Keyword search (base mode). Where a GPU is available, a vector model adds search by meaning",
+    "toSettings": "Set up a vector model",
     "copy": "Copy",
     "copied": "Copied",
     "copyFailed": "Could not copy",
@@ -401,6 +407,10 @@
     "mismatchPlain": "Pending: the embedding service returns vectors that differ from those the index was built with. The model may have changed, or the same model may now run at Q4 or a lower quantization. Switch back to Q8 or full precision, or rebuild the index; accept only if you know the cause and want old and new vectors mixed. Until you accept or rebuild, new content is not added to the vector index and results are marked as possibly unreliable.",
     "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension",
     "slowTip": "The embedding service is too slow for these passages. They are retried automatically and not given up on.",
+    "switchBlock": {
+      "pending": "Still embedding or retrying; cannot switch yet",
+      "left_out": "{{n}} chunks were given up or are too slow (at most {{allowed}} allowed). Use \"Retry failed items\" first."
+    },
     "check": {
       "collected": "Reclaimed {{n}}",
       "badDimensions": "Removed {{n}} with wrong dimensions",
@@ -408,6 +418,7 @@
       "notRebuilt": "index healthy",
       "queued": "index unusable, rebuild queued",
       "keyMismatches": "{{n}} hash samples did not match",
+      "incomplete": "Inspection ran out of time; the rest is checked next time",
       "separator": ", "
     }
   },
