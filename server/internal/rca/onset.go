@@ -51,13 +51,18 @@ type Onset struct {
 	Quality  Quality
 	Why      string  // one short Chinese sentence for Insufficient / Missing or a recurring baseline pattern
 	Episodes []Onset // all episode verdicts; entries never contain nested Episodes
+
+	Earlier    []time.Time   // starts of comparable earlier episodes, in ascending order
+	Known      []Window      // judgeable sampling intervals across the series; only the summary carries them
+	Step       time.Duration // preserve sampling when comparing episode histories
+	RateWindow time.Duration // preserve smoothing lag when comparing episode histories
 }
 
 // Quality says how far the baseline can be trusted.
 type Quality struct {
 	ScaleFloored bool    // the spread of the baseline was below the floor, so the floor was the scale
 	Contaminated bool    // the baseline itself held outliers that were set aside
-	Recurring    bool    // the detected stretch repeats a pattern already present in the baseline
+	Recurring    bool    // the detected stretch repeats a pattern already present before it
 	MissingRatio float64 // share of grid points without a sample
 	LowVolume    bool    // too few requests for an error rate or latency quantile to mean much
 }
@@ -99,10 +104,8 @@ const (
 	onsetIntermittentBaseShare = 0.05 // More than five percent abnormal baseline time is an existing pattern, not a new intermittent fault.
 	onsetIntermittentRatio     = 3    // Require several times the baseline duty cycle to separate recurrence from ordinary tail noise.
 	onsetIntermittentShareGap  = 0.05 // A five-percentage-point increase remains meaningful even when the baseline duty cycle is zero.
+	onsetRecurringPeak         = 0.5  // Half the current deviation still marks the same failure at a lighter load; a smaller bump is background.
 	onsetRecurringRuns         = 2    // Two baseline stretches establish repetition instead of relying on one historical glitch.
-	onsetRecurringDuration     = 0.5  // A factor-of-two duration allowance tolerates scrape alignment and ordinary task variation.
-	onsetRecurringPeak         = 0.5  // A factor-of-two deviation allowance recognizes comparable severity without requiring exact amplitudes.
-	onsetRecurringPeriodRatio  = 2    // Allow task jitter up to a factor of two between successive recurrence intervals.
 )
 
 // DefaultOnsetOptions returns the starting values.
@@ -184,7 +187,7 @@ func DetectErrorRateOnset(failed, total Series, opt OnsetOptions) Onset {
 	}
 	var baseFailed, baseTotal float64
 	for i := 0; i < baseEnd; i++ {
-		// Binomial evidence includes every original baseline request, including robust outliers.
+		// Include every original baseline request; excluding elevated periods biases its error rate downward.
 		baseFailed += failures[i]
 		baseTotal += counts[i]
 	}
@@ -271,8 +274,9 @@ type onsetEpisode struct {
 type onsetRun struct{ first, end, direction int }
 
 // A past episode cannot explain a later alert; retain every episode and choose an incident-overlapping summary only after scanning.
-// Qualified intermittent detections in the reference period remain routine tail noise even when later merging crosses the baseline boundary.
+// Repetition contaminates the reference period; it does not make a detected failure healthy.
 func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []float64, baseEnd int, center, scale, baseUpper float64, result Onset, opt OnsetOptions) Onset {
+	result.Known = onsetKnown(s, values, counts, opt)
 	threshold := opt.Threshold * scale
 	runs := onsetRuns(kind, values, center, threshold)
 	var episodes []onsetEpisode
@@ -318,8 +322,11 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 	}
 	for _, episode := range append(episodes, onsetMergeEpisodes(values, accepted)...) {
 		verdict := onsetResult(kind, s, values, counts, episode, result.Quality, opt)
-		if onsetRecurring(values, s.Step, all, episode, baseEnd, center, opt) {
-			verdict.Status, verdict.Quality.Recurring, verdict.Why = StatusNormal, true, "基线里已有同样的模式"
+		if earlier := onsetRecurring(values, s, all, episode, center, opt); len(earlier) > 0 {
+			verdict.Earlier = earlier
+			verdict.Quality.Recurring, verdict.Quality.Contaminated = true, true
+			// Earlier episodes may fall inside the fault window, so recurrence does not imply baseline-only history.
+			verdict.Why = "此前也出现过同样的异常，不是这次才开始的"
 		}
 		result.Episodes = append(result.Episodes, verdict)
 	}
@@ -503,30 +510,66 @@ func onsetEpisodeShare(values []float64, episodes []onsetEpisode, first, end, di
 	return float64(abnormal) / float64(observed)
 }
 
-// Regular, independent historical episodes suggest scheduled work; a fault continuing out of the baseline is not a recurrence.
-func onsetRecurring(values []float64, step time.Duration, episodes []onsetEpisode, detected onsetEpisode, baseEnd int, center float64, opt OnsetOptions) bool {
+// Comparable independent failures establish recurrence, not health; an unrecovered fault is still one episode.
+// Every episode recovered at least opt.Sustain before this onset counts as history, wherever it falls in the baseline.
+// Load and recovery change the duration of each episode, and a mild one in between can go
+// undetected, so no regular interval is required. Severity is: only earlier failures at least
+// onsetRecurringPeak of this one are the same failure happening before; a small background bump is
+// not, and must not later be taken as proof that the alerting object shrugged this failure off.
+// Recurrence only annotates the anomaly; it never turns it into health.
+// Sustained and intermittent labels reflect episode splitting, so they do not distinguish failure patterns.
+func onsetRecurring(values []float64, s Series, episodes []onsetEpisode, detected onsetEpisode, center float64, opt OnsetOptions) []time.Time {
 	var starts []int
 	peak := float64(detected.direction) * (values[detected.peak] - center)
 	for _, episode := range episodes {
-		if episode.direction != detected.direction || episode.intermittent != detected.intermittent || !onsetIndependent(episode, detected, baseEnd, step, opt) {
-			continue
-		}
-		if float64(episode.end-episode.first) >= onsetRecurringDuration*float64(detected.end-detected.first) &&
+		if episode.direction == detected.direction && time.Duration(detected.first-episode.end)*s.Step >= opt.Sustain &&
 			float64(episode.direction)*(values[episode.peak]-center) >= onsetRecurringPeak*peak {
 			starts = append(starts, episode.first)
 		}
 	}
 	if len(starts) < onsetRecurringRuns {
-		return false
+		return nil
 	}
 	sort.Ints(starts)
-	starts = append(starts, detected.first)
-	shortest, longest := len(values), 0
-	for i := 1; i < len(starts); i++ {
-		gap := starts[i] - starts[i-1]
-		shortest, longest = min(shortest, gap), max(longest, gap)
+	earlier := make([]time.Time, len(starts))
+	for i, start := range starts {
+		earlier[i] = s.At(start)
 	}
-	return shortest > 0 && float64(longest) <= onsetRecurringPeriodRatio*float64(shortest)
+	return earlier
+}
+
+// Absence of a failure is evidence only where continuous samples and request volume could have detected it.
+// Low traffic may need longer than the sustain floor to collect enough requests, just as incident detection does.
+func onsetKnown(s Series, values, counts []float64, opt OnsetOptions) []Window {
+	points := int((opt.Sustain + s.Step - 1) / s.Step)
+	var known []Window
+	var total float64
+	first := 0
+	for i, value := range values {
+		if !onsetFinite(value) {
+			first, total = i+1, 0
+			continue
+		}
+		if counts != nil {
+			total += counts[i]
+		}
+		for i-first+1 > points && (counts == nil || total-counts[first] >= opt.MinRequests) {
+			if counts != nil {
+				total -= counts[first]
+			}
+			first++
+		}
+		if i-first+1 < points || counts != nil && total < opt.MinRequests {
+			continue
+		}
+		start, end := s.At(first), s.At(i+1)
+		if len(known) > 0 && !start.After(known[len(known)-1].End) {
+			known[len(known)-1].End = end
+		} else {
+			known = append(known, Window{Start: start, End: end})
+		}
+	}
+	return known
 }
 
 // Only a full observed recovery separates historical work from the same incident continuing out of the baseline.
@@ -577,6 +620,7 @@ func onsetSelect(s Series, result Onset, opt OnsetOptions) Onset {
 		}
 	}
 	selected.Episodes = result.Episodes
+	selected.Known = result.Known
 	return selected
 }
 
@@ -600,7 +644,7 @@ func onsetRaw(kind MetricKind, value float64) float64 {
 }
 
 func onsetInitial(kind MetricKind, s Series, values []float64, opt OnsetOptions) (Onset, int, float64, float64) {
-	result := Onset{Status: StatusNormal}
+	result := Onset{Status: StatusNormal, Step: s.Step, RateWindow: s.RateWindow}
 	valid := 0
 	for _, value := range values {
 		if onsetFinite(value) {
@@ -654,6 +698,8 @@ func onsetFloor(kind MetricKind, center float64) float64 {
 	return math.Max(floor, math.Abs(center)*onsetMedianShare)
 }
 
+// Keep the median reference: lowering the center or scale can turn threshold jitter into false failures.
+// Failures occupying over half the baseline can remain hidden; do not lower the reference to compensate.
 func onsetReference(kind MetricKind, values []float64, opt OnsetOptions) (float64, float64, []float64, bool, bool) {
 	clean := make([]float64, 0, len(values))
 	for _, value := range values {
@@ -770,7 +816,7 @@ func onsetResult(kind MetricKind, s Series, values, weights []float64, episode o
 	quality.ScaleFloored, quality.Contaminated = floored, quality.Contaminated || contaminated
 	result := Onset{
 		Status: StatusAnomalous, Start: s.At(split - 1), End: s.At(split), DetectedAt: s.At(detected),
-		Baseline: onsetRaw(kind, center), Quality: quality, Direction: "up",
+		Baseline: onsetRaw(kind, center), Quality: quality, Direction: "up", Step: s.Step, RateWindow: s.RateWindow,
 	}
 	if direction < 0 {
 		result.Direction = "down"

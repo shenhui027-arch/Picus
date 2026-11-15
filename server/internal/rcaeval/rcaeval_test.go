@@ -24,6 +24,12 @@ func TestScenarios(t *testing.T) {
 				began := time.Now()
 				sc := Build(name, seed, testEnd)
 				checkScenario(t, &sc)
+				if name == "c27" || name == "c28" || name == "c30" {
+					checkRecurring(t, &sc)
+				}
+				if name == "c29" {
+					checkSpike(t, &sc)
+				}
 				notes[sc.Note+"|"+sc.RootObject] = true
 				t.Logf("[%s] %s/%d root=%s(%s,%s) alert=%s +%s now=+%s lines=%d traces=%d series=%d symptoms=%v noise=%v %s",
 					time.Since(began).Round(time.Millisecond), name, seed, sc.RootObject, sc.RootKind, sc.Change, sc.AlertService,
@@ -72,7 +78,7 @@ func checkScenario(t *testing.T, sc *Scenario) {
 
 	// The root: it exists, and a parameter of it really changed inside the fault window.
 	if sc.RootObject == "" {
-		if sc.Name != "c26" {
+		if sc.Name != "c26" && sc.Name != "c29" {
 			fail("no root")
 		}
 		for _, f := range sc.Faults {
@@ -190,6 +196,161 @@ func checkScenario(t *testing.T, sc *Scenario) {
 	}
 	if len(sc.Lines) == 0 || sc.TraceCount() == 0 {
 		fail("no logs or no traces")
+	}
+}
+
+// Every seed of the recurring-spike false alarm can be generated, the jitter alternating between
+// the alerting service and a service it depends on.
+func TestRecurringSpikeSeeds(t *testing.T) {
+	for seed := int64(1); seed <= 15; seed++ {
+		t.Run(string(rune('a'+seed-1)), func(t *testing.T) {
+			t.Parallel()
+			sc := Build("c29", seed, testEnd)
+			checkScenario(t, &sc)
+			checkSpike(t, &sc)
+			t.Logf("c29/%d alert=%s noise=%v %s", seed, sc.AlertService, sc.Noise, sc.Note)
+		})
+	}
+}
+
+// Every seed of the recurring fault investigated just after its latest episode ended can be generated.
+func TestRecurringResolvedSeeds(t *testing.T) {
+	for seed := int64(1); seed <= 15; seed++ {
+		t.Run(string(rune('a'+seed-1)), func(t *testing.T) {
+			t.Parallel()
+			sc := Build("c30", seed, testEnd)
+			checkScenario(t, &sc)
+			checkRecurring(t, &sc)
+			t.Logf("c30/%d root=%s alert=%s +%s resolved=+%s now=+%s %s", seed, sc.RootObject, sc.AlertService,
+				sc.AlertAt.Sub(sc.FaultAt).Round(time.Second), sc.ResolvedAt.Sub(sc.FaultAt).Round(time.Second),
+				sc.Now.Sub(sc.ResolvedAt).Round(time.Second), sc.Note)
+		})
+	}
+}
+
+// checkSpike: nothing is a root, the only change is a periodic slowdown of the alerting service or
+// of something it calls, present all through the data, and the alert fired on one of its spikes.
+func checkSpike(t *testing.T, sc *Scenario) {
+	t.Helper()
+	fail := func(format string, args ...any) {
+		t.Errorf("%s/%d: "+format, append([]any{sc.Name, sc.Seed}, args...)...)
+	}
+	if sc.RootObject != "" || sc.RootKind != "" || len(sc.Faults) != 1 || len(sc.Noise) != 1 {
+		fail("want no root and exactly one noise fault, got root %q faults %d noise %v", sc.RootObject, len(sc.Faults), sc.Noise)
+		return
+	}
+	f := sc.Faults[0]
+	if f.Root || f.Target != sc.Noise[0] || f.Shape != "intermittent" {
+		fail("the jitter fault %+v", f)
+	}
+	reach := map[string]bool{sc.AlertService: true}
+	for grew := true; grew; {
+		grew = false
+		for _, e := range sc.Edges {
+			if reach[e.From] && !reach[e.To] && !e.Fallback && e.Prob >= 0.5 {
+				reach[e.To], grew = true, true
+			}
+		}
+	}
+	if !reach[f.Target] {
+		fail("%s is not on the critical call path of %s", f.Target, sc.AlertService)
+	}
+	if (sc.Seed%2 == 1) != (f.Target == sc.AlertService) {
+		fail("seed %d jitters %s, alert on %s", sc.Seed, f.Target, sc.AlertService)
+	}
+	before, on := 0, false
+	for _, b := range f.Bursts {
+		if d := b[1].Sub(b[0]); d < 30*time.Second || d > 100*time.Second {
+			fail("a spike lasts %s", d)
+		}
+		if b[0].Before(sc.FaultAt) {
+			before++
+		}
+		if b[0].Before(sc.AlertAt) && b[1].After(sc.AlertAt.Add(-4*time.Minute-sc.Lag-sc.Step)) {
+			on = true
+		}
+	}
+	if before < 3 {
+		fail("%d spikes in the baseline", before)
+	}
+	if !on {
+		fail("the alert at %s is not on a spike", sc.AlertAt)
+	}
+	if d := sc.Now.Sub(sc.AlertAt); d < 30*time.Second || d > 120*time.Second {
+		fail("investigation %s after the alert", d)
+	}
+}
+
+// checkRecurring: the earlier episodes of a root that comes back lie where the class says, and
+// were over well before the current one began.
+func checkRecurring(t *testing.T, sc *Scenario) {
+	t.Helper()
+	fail := func(format string, args ...any) {
+		t.Errorf("%s/%d: "+format, append([]any{sc.Name, sc.Seed}, args...)...)
+	}
+	var earlier [][2]time.Time
+	for _, f := range sc.Faults {
+		switch {
+		case !f.Root:
+		case f.Shape == "intermittent":
+			for _, b := range f.Bursts {
+				if b[0].Before(sc.FaultAt) {
+					earlier = append(earlier, b)
+				}
+			}
+		case f.Start.Before(sc.FaultAt):
+			earlier = append(earlier, [2]time.Time{f.Start, f.End})
+		}
+	}
+	for _, b := range earlier {
+		if b[1].IsZero() || b[1].After(sc.FaultAt.Add(-2*time.Minute)) {
+			fail("an earlier episode %s–%s is not over well before the current one at %s", b[0], b[1], sc.FaultAt)
+		}
+	}
+	switch sc.Name {
+	case "c27", "c30":
+		if sc.Name == "c30" {
+			var latest [][2]time.Time
+			for _, f := range sc.Faults {
+				for _, b := range f.Bursts {
+					if f.Root && !b[0].Before(sc.FaultAt) {
+						latest = append(latest, b)
+					}
+				}
+			}
+			if len(latest) != 1 {
+				fail("%d latest episodes, want 1", len(latest))
+			} else {
+				b := latest[0]
+				if d := b[1].Sub(b[0]); d < 90*time.Second || d > 375*time.Second {
+					fail("the latest episode lasts %s", d)
+				}
+				if !sc.ResolvedAt.Equal(b[1]) {
+					fail("resolved at %s, the latest episode ends at %s", sc.ResolvedAt, b[1])
+				}
+				if !sc.AlertAt.Before(b[1]) {
+					fail("the alert at %s is not in the latest episode ending %s", sc.AlertAt, b[1])
+				}
+				if d := sc.Now.Sub(b[1]); d < 30*time.Second || d > 60*time.Second {
+					fail("investigation %s after the latest episode ended, want 30 to 60s", d)
+				}
+			}
+		}
+		k := 0
+		for _, b := range earlier {
+			if !b[0].Before(sc.Now.Add(-70 * time.Minute)) {
+				k++
+			}
+		}
+		if k < 3 {
+			fail("%d earlier episodes in the 70 minutes before now, want at least 3", k)
+		}
+	case "c28":
+		if len(earlier) != 1 {
+			fail("%d earlier episodes, want 1", len(earlier))
+		} else if since := sc.Now.Sub(earlier[0][0]); since < 25*time.Minute || since > 55*time.Minute {
+			fail("the earlier episode began %s before now, want 25 to 55 minutes", since)
+		}
 	}
 }
 
