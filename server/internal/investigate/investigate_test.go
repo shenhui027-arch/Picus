@@ -899,3 +899,30 @@ func TestUnreadableEvidenceGivesNoRootCause(t *testing.T) {
 		t.Fatalf("report = %+v", r)
 	}
 }
+
+// A report is written in the language of the person who asked for it; an automatic one, or a request
+// that names none, in the deployment's language.
+func TestReportLanguage(t *testing.T) {
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	defer testModule.SetLanguage(agent.DefaultLanguage)
+	testModule.SetLanguage("zh-TW")
+	incidentID := fire(t, "critical")
+	settled(t, incidentID)
+	runPath := fmt.Sprintf("/api/v1/investigations/incident/%d/run", incidentID)
+	if status, body := api(t, "operator", "POST", runPath, map[string]any{"language": "fr"}); status != http.StatusBadRequest {
+		t.Fatalf("unknown language: %d %s", status, body)
+	}
+	for _, language := range []string{"en", ""} {
+		if status, body := api(t, "operator", "POST", runPath, map[string]any{"language": language}); status != http.StatusCreated {
+			t.Fatalf("run in %q: %d %s", language, status, body)
+		}
+		settled(t, incidentID)
+	}
+	requests := model.Requests()
+	for i, want := range []string{agent.AnswerLanguage("zh-TW"), agent.AnswerLanguage("en"), agent.AnswerLanguage("zh-TW")} {
+		if i >= len(requests) || !strings.Contains(requests[i].System, want) {
+			t.Fatalf("request %d does not ask for %q", i, want)
+		}
+	}
+}

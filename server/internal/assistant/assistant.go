@@ -48,6 +48,7 @@ type Module struct {
 
 	// pingEvery is how often an idle stream gets a comment line, so proxies keep it open.
 	pingEvery time.Duration
+	language  string // of replies whose request names none: the deployment's report language
 }
 
 var (
@@ -62,8 +63,11 @@ func (m *Module) Stop(ctx context.Context) {
 }
 
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, log *slog.Logger) *Module {
-	return &Module{pool: pool, models: models, runner: runner, toolbox: toolbox, log: log, pingEvery: 15 * time.Second}
+	return &Module{pool: pool, models: models, runner: runner, toolbox: toolbox, log: log, pingEvery: 15 * time.Second, language: agent.DefaultLanguage}
 }
+
+// SetLanguage sets the language of replies whose request named none.
+func (m *Module) SetLanguage(language string) { m.language = language }
 
 // SetActionProposals gives replies to operators approval tools built for the conversation, person
 // and current message. They are not in the shared toolbox: each reply gets its own set, carrying

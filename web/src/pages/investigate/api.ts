@@ -1,4 +1,5 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import i18n from '../../i18n';
 import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
 
@@ -138,8 +139,9 @@ function useInvestigateMutation<Input>(request: (input: Input) => Promise<unknow
 }
 
 /** Starts an investigation, or a new analysis of an incident that already has one. */
+/** Starts an investigation by hand; the model writes the report in the language of the person who started it. */
 export function useRunInvestigation(incidentId: string | number) {
-  return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: {} }));
+  return useInvestigateMutation(() => api<Report>(`/investigations/incident/${incidentId}/run`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }));
 }
 
 export function useReview(reportId: number, decision: 'confirm' | 'reject') {

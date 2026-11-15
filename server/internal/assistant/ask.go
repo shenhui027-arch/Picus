@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 )
 
@@ -54,10 +55,10 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 			return AskResult{}, ErrNotFound
 		}
 	}
-	language, ok := languages[req.Language]
-	if !ok {
-		language = languages["zh-CN"]
+	if !agent.KnownLanguage(req.Language) {
+		req.Language = m.language
 	}
+	language := agent.AnswerLanguage(req.Language)
 	client, model, err := m.pickModel(ctx, nil)
 	if err != nil {
 		return AskResult{}, err

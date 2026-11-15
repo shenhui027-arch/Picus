@@ -46,14 +46,14 @@ func loadSettings(ctx context.Context, db llm.Querier) (Settings, error) {
 
 const reportColumns = `id, incident_id, trigger, requested_by, status, reason_code, reason, model_name, run_id,
 	root_cause, candidate, refutation, ruled_out, object, window_start, window_end, evidence, gaps, actions, tool_calls, duration_ms,
-	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note`
+	created_at, started_at, finished_at, reviewed_by_name, reviewed_at, review_note, language`
 
 func scanReport(row pgx.Row) (Report, error) {
 	var r Report
 	var ruledOut, evidence, gaps, actions []byte
 	err := row.Scan(&r.ID, &r.IncidentID, &r.Trigger, &r.RequestedBy, &r.Status, &r.ReasonCode, &r.Reason, &r.ModelName, &r.RunID,
 		&r.RootCause, &r.Candidate, &r.Refutation, &ruledOut, &r.Object, &r.WindowStart, &r.WindowEnd, &evidence, &gaps, &actions, &r.ToolCalls, &r.DurationMS,
-		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote)
+		&r.CreatedAt, &r.StartedAt, &r.FinishedAt, &r.ReviewedByName, &r.ReviewedAt, &r.ReviewNote, &r.Language)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, errNotFound
 	}
@@ -83,13 +83,14 @@ type newReport struct {
 	status      string
 	reasonCode  string
 	reason      string
+	language    string // what the report is to be written in
 }
 
 func insertReport(ctx context.Context, tx pgx.Tx, n newReport) (Report, error) {
 	r, err := scanReport(tx.QueryRow(ctx,
-		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING `+reportColumns,
-		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason))
+		`INSERT INTO investigation_reports (incident_id, trigger, requested_by, status, reason_code, reason, language)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING `+reportColumns,
+		n.incidentID, n.trigger, n.requestedBy, n.status, n.reasonCode, n.reason, n.language))
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return r, errBusy

@@ -170,7 +170,20 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 
-	report, err := m.startManual(ctx, user, incidentID)
+	// The language of the person who asked; a request that names none (an older console, an API call) gets the deployment's.
+	var body struct {
+		Language string `json:"language"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	if body.Language == "" {
+		body.Language = m.language
+	} else if !agent.KnownLanguage(body.Language) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.language_invalid", "language 只能是 zh-CN、zh-TW 或 en")
+		return
+	}
+	report, err := m.startManual(ctx, user, incidentID, body.Language)
 	if errors.Is(err, errBusy) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "investigate.busy", "这个事件已有一次调查在排队或进行中")
 		return
@@ -182,13 +195,13 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 	httpapi.WriteJSON(w, http.StatusCreated, report)
 }
 
-func (m *Module) startManual(ctx context.Context, user auth.User, incidentID int64) (Report, error) {
+func (m *Module) startManual(ctx context.Context, user auth.User, incidentID int64, language string) (Report, error) {
 	tx, err := m.pool.Begin(ctx)
 	if err != nil {
 		return Report{}, err
 	}
 	defer tx.Rollback(ctx) //nolint:errcheck // a no-op after commit
-	report, err := insertReport(ctx, tx, newReport{incidentID: incidentID, trigger: "manual", requestedBy: user.Username, status: StatusQueued})
+	report, err := insertReport(ctx, tx, newReport{incidentID: incidentID, trigger: "manual", requestedBy: user.Username, status: StatusQueued, language: language})
 	if err != nil {
 		return report, err
 	}

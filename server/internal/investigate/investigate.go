@@ -60,6 +60,7 @@ type Module struct {
 	log       *slog.Logger
 	limits    agent.Limits
 	loc       *time.Location
+	language  string // of automatic investigations, and of manual ones that named none
 	booted    time.Time
 	proposals func(reportID int64, requestedBy string) agent.Tool
 
@@ -77,7 +78,7 @@ type Module struct {
 func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox, api http.Handler, queue *jobs.Queue, log *slog.Logger) *Module {
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
-		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(),
+		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -99,6 +100,9 @@ func (m *Module) Stop(ctx context.Context) {
 // SetLocation sets the time zone in which the incident's times are written for the model (the
 // site's time zone). Call it before the queue starts.
 func (m *Module) SetLocation(loc *time.Location) { m.loc = loc }
+
+// SetLanguage sets the language reports are written in when no person asked for one.
+func (m *Module) SetLanguage(language string) { m.language = language }
 
 // SetActionProposals sets the proposal tool builder. Call it before the queue starts.
 func (m *Module) SetActionProposals(build func(reportID int64, requestedBy string) agent.Tool) {
@@ -151,6 +155,7 @@ func (m *Module) onChange(ctx context.Context, tx pgx.Tx, change incidents.Chang
 			n.reasonCode, n.reason = "no_model", "还没有配置事件调查用的默认模型，所以没有自动调查。配置后可以点「发起调查」"
 		}
 	}
+	n.language = m.language
 	report, err := insertReport(ctx, tx, n)
 	if err != nil {
 		return err
@@ -369,6 +374,10 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		m.log.Warn("tool source unavailable for investigation", "report", reportID, "error", p)
 	}
 
+	language := m.language
+	if report, err := getReport(ctx, m.pool, reportID); err == nil && agent.KnownLanguage(report.Language) {
+		language = report.Language
+	}
 	var recorded bool
 	res, err := m.runner.Run(ctx, agent.Request{
 		Kind:          agent.KindInvestigation,
@@ -376,7 +385,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		Model:         client,
 		ModelName:     model.Name,
 		ContextWindow: model.ContextWindow,
-		Instructions:  joinNonEmpty(promptInvestigation, notes),
+		Instructions:  joinNonEmpty(promptInvestigation, notes, agent.AnswerLanguage(language)),
 		History:       []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
 		Prefetch:      opening(detail.Incident, tools, started, m.loc),
 		Tools:         tools,
