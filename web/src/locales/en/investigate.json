@@ -173,7 +173,7 @@
     "leadsTitle": "Leads",
     "insufficientBaseline": "Only {{have}} min of history ({{need}} needed): leads only",
     "elevated": "Error rate high all along (baseline)",
-    "recurring": "Recurring",
+    "recurring": "Recurring · {{count}} before",
     "recurringEarlier": "Seen before at",
     "recurringNote": "So it did not start this time; the root cause still rests on this run's evidence.",
     "selected": "Chosen",

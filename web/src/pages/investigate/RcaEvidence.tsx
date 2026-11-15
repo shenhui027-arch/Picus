@@ -157,7 +157,7 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
         <Mono>{candidate.object ?? t('unknown')}</Mono>
         {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
         <span className={`min-w-0 flex-1 break-words ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
-        {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring')}</Badge>}
+        {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>}
         {selected && <Badge tone="ok">{t('selected')}</Badge>}
         {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
         <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />

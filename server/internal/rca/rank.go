@@ -1096,7 +1096,11 @@ func rankAlertGate(in Input) string {
 		}
 		known = true
 		for _, onset := range rankOnsetEpisodes(metric.Onset) {
-			if onset.Direction == "up" && rankOngoing(onset, in.Fault) && rankEpisodeInFault(onset, in.Fault) {
+			// A recurring episode passes even when it is short and already over: an alert that fired
+			// on the latest round of a failure seen before is that failure, and the investigation
+			// often starts just after the round ended. Whether a recurring spike is harmless is for
+			// the reader to judge; the candidate says how often it happened before.
+			if onset.Direction == "up" && (rankOngoing(onset, in.Fault) || onset.Quality.Recurring) && rankEpisodeInFault(onset, in.Fault) {
 				return ""
 			}
 		}

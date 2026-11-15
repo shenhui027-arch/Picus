@@ -150,7 +150,7 @@ func TestRCAEval(t *testing.T) {
 		for _, p := range r.problems {
 			t.Errorf("%s/%d: %s", r.name, r.seed, p)
 		}
-		if (r.name == "c27" || r.name == "c28") && r.implemented {
+		if (r.name == "c27" || r.name == "c28" || r.name == "c29" || r.name == "c30") && r.implemented {
 			t.Logf("%s/%d: 根因 %s 排名 %d，verdict %q", r.name, r.seed, r.root, r.candRank, r.verdict)
 		}
 	}
@@ -348,18 +348,29 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 			row.symptomsTop3++
 		}
 	}
-	if sc.RootObject == "" {
+	if sc.Name == "c29" {
+		// A periodic spike that did cross the alert's threshold: the algorithm cannot know it is
+		// harmless. Either answer is right: nothing significant, or the object that keeps spiking
+		// first and marked as recurring. Anything else first, or no recurring mark, is a miss.
+		if cands.Verdict != "no_anomaly" || len(cands.Candidates) != 0 {
+			if len(cands.Candidates) == 0 || !contains(sc.Noise, cands.Candidates[0].Object) {
+				fail("the alert comes from the periodic spikes of %v, but the first candidate is not it (verdict %q, %d candidates)", sc.Noise, cands.Verdict, len(cands.Candidates))
+			} else if r := cands.Candidates[0].Recurring; r == nil || len(r.Earlier) == 0 {
+				fail("the first candidate %s keeps spiking, but it is not marked as recurring", cands.Candidates[0].Object)
+			}
+		}
+	} else if sc.RootObject == "" {
 		if cands.Verdict != "no_anomaly" || len(cands.Candidates) != 0 {
 			fail("nothing changed, but the verdict is %q with %d candidates", cands.Verdict, len(cands.Candidates))
 		}
 	} else if row.candRank == 0 || row.candRank > rcaTopN {
 		fail("the root %s (%s) is ranked %d, want within the first %d", sc.RootObject, sc.RootKind, row.candRank, rcaTopN)
 	}
-	if len(cands.Candidates) > 0 && contains(sc.Noise, cands.Candidates[0].Object) {
+	if sc.Name != "c29" && len(cands.Candidates) > 0 && contains(sc.Noise, cands.Candidates[0].Object) {
 		fail("the noise %s is ranked first", cands.Candidates[0].Object)
 	}
 	row.verdict = cands.Verdict
-	if (name == "c27" || name == "c28") && cands.Verdict != "candidates" {
+	if (name == "c27" || name == "c28" || name == "c30") && cands.Verdict != "candidates" {
 		fail("the root fault is on again, but the verdict is %q", cands.Verdict)
 	}
 	// A root that keeps coming back (c27): its candidate says so, with times of earlier episodes of
