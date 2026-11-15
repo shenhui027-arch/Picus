@@ -40,6 +40,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
 	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
+	r.Handle("GET /api/v1/knowledge/links/unresolved", "operator", m.unresolvedLinks)
 	r.Handle("GET /api/v1/knowledge/index", "viewer", m.getIndex)
 	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
@@ -225,7 +226,8 @@ func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User
 	m.writeDocument(w, r, id)
 }
 
-// writeDocument answers with the document detail: the document, its body and its sections.
+// writeDocument answers with the document detail: the document, its body, its sections, its
+// links and the documents linking to it.
 func (m *Module) writeDocument(w http.ResponseWriter, r *http.Request, id int64) {
 	doc, body, sections, err := m.store.document(r.Context(), id)
 	if errors.Is(err, errNotFound) {
@@ -236,11 +238,31 @@ func (m *Module) writeDocument(w http.ResponseWriter, r *http.Request, id int64)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	links, backlinks, err := m.store.links(r.Context(), id)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		Document
-		Body     string    `json:"body"`
-		Sections []Section `json:"sections"`
-	}{m.present(doc), body, sections})
+		Body      string         `json:"body"`
+		Sections  []Section      `json:"sections"`
+		Links     []DocumentLink `json:"links"`
+		Backlinks []Backlink     `json:"backlinks"`
+	}{m.present(doc), body, sections, links, backlinks})
+}
+
+func (m *Module) unresolvedLinks(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	page, pageSize, ok := paging(w, r.URL.Query(), 50, 200)
+	if !ok {
+		return
+	}
+	items, total, err := m.store.unresolvedLinks(r.Context(), pageSize, (page-1)*pageSize)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
 var contentTypes = map[string]string{
@@ -465,6 +487,15 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 			return
 		}
 	}
+	withNeighbors := false
+	if value := query.Get("neighbors"); value != "" {
+		var err error
+		withNeighbors, err = strconv.ParseBool(value)
+		if err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_neighbors", "neighbors 必须是布尔值")
+			return
+		}
+	}
 	page, pageSize, ok := paging(w, query, 10, searchPageMax)
 	if !ok {
 		return
@@ -478,11 +509,43 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	// A nil pointer leaves the key out, so a search without neighbors answers exactly as before.
+	var neighbors *[]Neighbor
+	if withNeighbors && page == 1 {
+		found, err := m.searchNeighbors(r, result.Items, docType, scope)
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+		neighbors = &found
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		SearchResult
-		TookMS   int64        `json:"took_ms"`
-		Semantic semanticInfo `json:"semantic"`
-	}{result, time.Since(started).Milliseconds(), info})
+		TookMS    int64        `json:"took_ms"`
+		Semantic  semanticInfo `json:"semantic"`
+		Neighbors *[]Neighbor  `json:"neighbors,omitempty"`
+	}{result, time.Since(started).Milliseconds(), info, neighbors})
+}
+
+// searchNeighbors finds the one-link neighbours of the page's first hits (the fused order's head,
+// on the first page) that are not on the page already. They are not scored and add nothing to
+// the results themselves.
+func (m *Module) searchNeighbors(r *http.Request, items []SearchHit, docType string, scope sourceScope) ([]Neighbor, error) {
+	if len(items) == 0 {
+		return []Neighbor{}, nil
+	}
+	onPage := make([]int64, len(items))
+	for i, item := range items {
+		onPage[i] = item.Document.ID
+	}
+	found, err := m.store.neighbors(r.Context(), onPage[:min(neighbourSeeds, len(onPage))], onPage, docType, scope)
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		found[i].Document = m.present(found[i].Document)
+	}
+	return found, nil
 }
 
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -513,6 +576,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		"chunks":           st.chunks,
 		"needs_review":     st.needsReview,
 		"last_imported_at": lastImported,
+		"unresolved_links": st.unresolvedLinks,
 		"semantic":         map[string]any{"state": semantic.State, "reason": semantic.Reason},
 	})
 }

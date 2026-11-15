@@ -72,6 +72,7 @@ type newDocument struct {
 	caseVersion                                                           *int64
 	updatedAt                                                             time.Time
 	chunks                                                                []chunk
+	links                                                                 []link
 	// fileAttrs names the attributes the file itself sets; they win over edits made in the console.
 	fileAttrs []string
 }
@@ -123,6 +124,9 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)
 	}
 	if err := s.replaceChunks(ctx, tx, id, doc.title, doc.chunks); err != nil {
+		return Document{}, false, err
+	}
+	if err := s.replaceLinks(ctx, tx, id, doc.path, doc.links); err != nil {
 		return Document{}, false, err
 	}
 
@@ -685,9 +689,9 @@ func (s *store) firstBodyChunks(ctx context.Context, documentIDs []int64) (map[i
 }
 
 type stats struct {
-	documents, addedSince, needsReview, chunks int
-	byType                                     map[string]int
-	lastImportedAt                             *time.Time
+	documents, addedSince, needsReview, chunks, unresolvedLinks int
+	byType                                                      map[string]int
+	lastImportedAt                                              *time.Time
 }
 
 // stats counts documents; addedSince counts imports from weekStart, needsReview documents
@@ -696,9 +700,10 @@ func (s *store) stats(ctx context.Context, weekStart, staleBefore time.Time) (st
 	st := stats{byType: map[string]int{}}
 	err := s.pool.QueryRow(ctx, `
 		SELECT count(*), count(*) FILTER (WHERE imported_at >= $1), count(*) FILTER (WHERE updated_at < $2 AND repo_id IS NULL), max(imported_at),
-		       (SELECT count(*) FROM knowledge_chunks)
+		       (SELECT count(*) FROM knowledge_chunks),
+		       (SELECT count(*) FROM knowledge_links WHERE target_id IS NULL AND NOT external)
 		  FROM knowledge_documents`, weekStart, staleBefore,
-	).Scan(&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt, &st.chunks)
+	).Scan(&st.documents, &st.addedSince, &st.needsReview, &st.lastImportedAt, &st.chunks, &st.unresolvedLinks)
 	if err != nil {
 		return stats{}, fmt.Errorf("count documents: %w", err)
 	}

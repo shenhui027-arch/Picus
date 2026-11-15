@@ -52,9 +52,42 @@ export interface DocumentSection {
   end_line: number | null;
 }
 
+/** Enough of a document to name it and link to it. */
+export type DocumentRef = Pick<KnowledgeDocument, 'id' | 'title' | 'path'>;
+
+/** A link written in a document, in the order it appears. */
+export interface OutgoingLink {
+  label: string;
+  /** As written; for an external link, its address. */
+  target: string;
+  anchor: string;
+  external: boolean;
+  /** The document it points to; null when external or not found. */
+  document: DocumentRef | null;
+}
+
+/** A document that links to this one, with the first such link in it. */
+export interface Backlink {
+  document: DocumentRef;
+  /** The section of the source document the link is in, as DocumentSection.section; -1 before the first heading. */
+  section: number;
+  heading: string;
+  label: string;
+}
+
 export interface DocumentDetail extends KnowledgeDocument {
   body: string;
   sections: DocumentSection[];
+  links: OutgoingLink[];
+  backlinks: Backlink[];
+}
+
+/** A link inside the knowledge base that points to no document. */
+export interface UnresolvedLink {
+  document: DocumentRef;
+  label: string;
+  target: string;
+  target_path: string;
 }
 
 /** Half-open [start, end) ranges counted in Unicode code points. */
@@ -111,6 +144,15 @@ export interface SearchResponse {
   terms: string[];
   took_ms: number;
   semantic: SearchSemantic;
+  /** Only when asked for, on the first page: documents one link away from the top hits. */
+  neighbors?: SearchNeighbor[];
+}
+
+/** `out`: the hit `via_document` links to it; `in`: it links to the hit. */
+export interface SearchNeighbor {
+  document: KnowledgeDocument;
+  via_document: DocumentRef;
+  direction: 'out' | 'in';
 }
 
 export interface KnowledgeStats {
@@ -120,6 +162,7 @@ export interface KnowledgeStats {
   chunks: number;
   needs_review: number;
   last_imported_at: string | null;
+  unresolved_links: number;
 }
 
 export interface ImportItem {
@@ -177,15 +220,24 @@ export function useDocument(id: number | null) {
 }
 
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
-export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; repo: number | ''; semantic: boolean }) {
-  // The server's default is semantic on; only turning it off is sent.
-  const { semantic, ...rest } = params;
+export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; repo: number | ''; semantic: boolean; neighbors: boolean }) {
+  // The server's default is semantic on; only turning it off is sent. Neighbors are off unless sent.
+  const { semantic, neighbors, ...rest } = params;
   return useInfiniteQuery({
     queryKey: ['knowledge', 'search', params],
-    queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...rest, semantic: semantic ? undefined : 'false', page: pageParam, page_size: searchPageSize })}`),
+    queryFn: ({ pageParam }) => api<SearchResponse>(`/knowledge/search${query({ ...rest, semantic: semantic ? undefined : 'false', neighbors: neighbors ? 'true' : undefined, page: pageParam, page_size: searchPageSize })}`),
     initialPageParam: 1,
     getNextPageParam: (last, all) => (last.items.length > 0 && all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.length + 1 : undefined),
     enabled: params.q.trim() !== '',
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Links inside the knowledge base that point to no document, one page at a time; operators and above. */
+export function useUnresolvedLinks(page: number) {
+  return useQuery({
+    queryKey: ['knowledge', 'links', 'unresolved', page],
+    queryFn: () => api<{ items: UnresolvedLink[]; total: number }>(`/knowledge/links/unresolved${query({ page, page_size: listPageSize })}`),
     placeholderData: keepPreviousData,
   });
 }

@@ -50,7 +50,29 @@
     "openOriginal": "開啟原文",
     "moreHits_one": "本篇另有 {{count}} 處命中",
     "moreHits_other": "本篇另有 {{count}} 處命中",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "帶出相鄰文件",
+      "title": "相鄰文件",
+      "linkedFrom": "經《{{title}}》連結",
+      "linksTo": "連結到《{{title}}》"
+    }
+  },
+  "links": {
+    "title": "連結",
+    "outgoing": "連結到",
+    "incoming": "被連結",
+    "notFound": "未找到",
+    "newWindow": "（在新視窗開啟）",
+    "showAll_one": "顯示全部 {{count, number}} 條",
+    "showAll_other": "顯示全部 {{count, number}} 條",
+    "unresolved": "未解析的連結",
+    "noneUnresolved": "沒有未解析的連結",
+    "columns": {
+      "source": "來源文件",
+      "label": "連結文字",
+      "target": "目標路徑"
+    }
   },
   "list": {
     "title": "知識庫",

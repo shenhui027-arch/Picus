@@ -50,7 +50,29 @@
     "openOriginal": "Open original",
     "moreHits_one": "{{count}} more match in this document",
     "moreHits_other": "{{count}} more matches in this document",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "Include linked documents",
+      "title": "Linked documents",
+      "linkedFrom": "Linked from “{{title}}”",
+      "linksTo": "Links to “{{title}}”"
+    }
+  },
+  "links": {
+    "title": "Links",
+    "outgoing": "Links to",
+    "incoming": "Linked from",
+    "notFound": "Not found",
+    "newWindow": " (opens in a new window)",
+    "showAll_one": "Show all {{count, number}}",
+    "showAll_other": "Show all {{count, number}}",
+    "unresolved": "Unresolved links",
+    "noneUnresolved": "No unresolved links",
+    "columns": {
+      "source": "Source document",
+      "label": "Link text",
+      "target": "Target path"
+    }
   },
   "list": {
     "title": "Knowledge base",

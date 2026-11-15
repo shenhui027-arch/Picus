@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -69,6 +70,23 @@ var filteredQueries = []filteredQuery{
 	{"消费组积压怎么处理", "service", "billing", "samples/kafka-lag-billing.md"},
 	{"积压的消息能不能跳过", "service", "billing", "samples/kafka-lag-billing.md"},
 	{"积压的消息能不能跳过", "service", "orders", "samples/kafka-lag-orders.md"},
+}
+
+// linkedQueries are worded like one document while the answer is in another that it links to, or
+// that links to it.
+type linkedQuery struct {
+	Q, Want string
+}
+
+var linkedQueries = []linkedQuery{
+	{"下单超时 数据库这一层怎么处理", "samples/hikari-pool-exhaustion.md"},
+	{"提交订单一直转圈 该调哪个参数", "samples/hikari-pool-exhaustion.md"},
+	{"冻结期内必须上线的修复怎么走", "samples/emergency-change-approval.md"},
+	{"大促前不能发布 但有安全漏洞要修", "samples/emergency-change-approval.md"},
+	{"告警升到致命之后怎么组织", "samples/major-incident-coordination.md"},
+	{"核心功能不可用时谁来指挥", "samples/major-incident-coordination.md"},
+	{"数据盘超过 85% 要不要申请扩盘", "samples/capacity-review-2026q3.md"},
+	{"证书快到期 值班交接时要做什么", "samples/oncall-handover-checklist.md"},
 }
 
 var devQueries = []devQuery{
@@ -367,6 +385,40 @@ func TestRetrievalEval(t *testing.T) {
 		fmt.Fprintf(&report, "- `%s`（%s = %s）: 不过滤=%d 过滤=%d\n", fq.Q, fq.Attr, fq.Value, plain, filtered)
 	}
 	fmt.Fprintf(&report, "\n答案排第 1 名：不过滤 %d / %d，带过滤 %d / %d\n", firstPlain, len(filteredQueries), firstFiltered, len(filteredQueries))
+	// Links: is the answer among the first 5 documents, and is it there once the documents those
+	// link to or are linked from are added (neighbors=true)?
+	fmt.Fprintln(&report, "\n跨文档关联的查询（hybrid；答案在前 5 篇里的名次，0 = 没有；邻居 = 答案是否在带出的相邻文档里）：")
+	inTop5, withNeighbors := 0, 0
+	for _, lq := range linkedQueries {
+		rec := e.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q(lq.Q)+"&page_size=5&wait_ms=5000&neighbors=true", nil, "")
+		var resp struct {
+			Items, Neighbors []struct {
+				Document struct {
+					Path string `json:"path"`
+				} `json:"document"`
+			}
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		rank, neighbor := 0, false
+		for i, item := range resp.Items {
+			if item.Document.Path == lq.Want {
+				rank = i + 1
+			}
+		}
+		for _, item := range resp.Neighbors {
+			neighbor = neighbor || item.Document.Path == lq.Want
+		}
+		if rank > 0 {
+			inTop5++
+		}
+		if rank > 0 || neighbor {
+			withNeighbors++
+		}
+		fmt.Fprintf(&report, "- `%s`: 名次=%d 邻居=%v\n", lq.Q, rank, neighbor)
+	}
+	fmt.Fprintf(&report, "\n答案在前 5 篇里：%d / %d；加上相邻文档：%d / %d\n", inTop5, len(linkedQueries), withNeighbors, len(linkedQueries))
 	t.Log("\n" + report.String())
 	if out := os.Getenv("RAGEVAL_OUT"); out != "" {
 		result := map[string]any{"embedding": label, "chunks": chunks, "index_seconds": indexSeconds, "queries": devQueries, "topics": devTopics, "runs": runs}

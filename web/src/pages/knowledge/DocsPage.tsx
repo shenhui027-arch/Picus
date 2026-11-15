@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
 import { Expand, IconButton } from '../mcp/parts';
-import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchSemantic } from './api';
+import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchNeighbor, type SearchSemantic } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { RepoFilter } from './RepoFilter';
@@ -62,7 +62,8 @@ export function DocsPage() {
   const indexState = index.data?.state;
   const semanticAvailable = indexState !== undefined && indexState !== 'off' && indexState !== 'unavailable';
   const semantic = semanticAvailable && semanticWanted;
-  const search = useSearch({ q, type, repo, ...attrs, semantic: semanticAvailable ? semanticWanted : true });
+  const neighbors = params.get('neighbors') === '1';
+  const search = useSearch({ q, type, repo, ...attrs, semantic: semanticAvailable ? semanticWanted : true, neighbors });
   const first = search.data?.pages[0];
   const reasonText = useReasonText();
   const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
@@ -104,6 +105,11 @@ export function DocsPage() {
     const seen = new Set<number>();
     return (search.data?.pages ?? []).flatMap(page => page.items).filter(hit => !seen.has(hit.document.id) && seen.add(hit.document.id));
   }, [search.data]);
+  // The server leaves out the first page's hits; a page loaded later can still hold one of them.
+  const neighborItems = useMemo(() => {
+    const hits = new Set(items.map(hit => hit.document.id));
+    return neighbors ? (first?.neighbors ?? []).filter(item => !hits.has(item.document.id)) : [];
+  }, [neighbors, first, items]);
 
   const selectedId = Number.isInteger(docParam) && docParam > 0 ? docParam : (items[0]?.document.id ?? null);
   const selectedHit = items.find(hit => hit.document.id === selectedId);
@@ -150,6 +156,8 @@ export function DocsPage() {
           <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
           <label htmlFor="docs-semantic">{t('docs.semantic.label')}</label>
           {index.data && !semanticAvailable && <InfoTip>{unavailableReason || t('docs.semantic.unavailable')}</InfoTip>}
+          <Switch id="docs-neighbors" className="ml-2" checked={neighbors} onCheckedChange={value => setParams(current => withParams(current, { neighbors: value ? '1' : '' }), { replace: true })} />
+          <label htmlFor="docs-neighbors">{t('docs.neighbors.label')}</label>
         </div>
       </div>
 
@@ -194,6 +202,7 @@ export function DocsPage() {
               </button>
             )}
             {loadMoreError && <p role="alert" className="border-t border-panel-2 px-4 py-3 text-[13px] text-bad">{loadMoreError.message}</p>}
+            {neighborItems.length > 0 && <Neighbors items={neighborItems} />}
           </section>
           <Preview id={selectedId} hit={selectedHit} terms={first?.terms ?? []} />
         </div>
@@ -286,6 +295,29 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
     </div>
+  );
+}
+
+/** Documents one link away from the top hits; not results, so they open the document page instead of the preview. */
+function Neighbors({ items }: { items: SearchNeighbor[] }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <section aria-labelledby="docs-neighbors-title" className="border-t border-line">
+      <h3 id="docs-neighbors-title" className="px-4 pb-1 pt-3 text-xs text-muted">{t('docs.neighbors.title')}</h3>
+      <ul className="m-0 list-none p-0 pb-1.5">
+        {items.map(item => (
+          <li key={item.document.id}>
+            <Link to={`/knowledge/documents/${item.document.id}`} className="motion-fast flex flex-col gap-0.5 px-4 py-2 text-fg no-underline transition-colors hover:bg-panel-2/50">
+              <span className="flex min-w-0 items-center gap-2">
+                <TypeBadge type={item.document.type} />
+                <span className={`min-w-0 truncate font-semibold ${item.document.type === 'code' ? 'font-mono text-[13px]' : 'text-sm'}`}>{item.document.title}</span>
+              </span>
+              <span className="truncate text-xs text-dim">{t(item.direction === 'out' ? 'docs.neighbors.linkedFrom' : 'docs.neighbors.linksTo', { title: item.via_document.title })}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
