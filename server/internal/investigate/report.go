@@ -478,8 +478,13 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	for _, e := range in.Evidence {
 		step := byRef[e.Ref]
 		item := Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding}
-		if step.Name == "read_knowledge" {
+		switch step.Name {
+		case "read_knowledge":
 			if title, heading, link, ok := agenttools.KnowledgeSource(step.Result); ok {
+				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+			}
+		case "search_knowledge": // its hits carry their sections: the one the finding names, else the first
+			if title, heading, link, ok := agenttools.KnowledgeHitSource(step.Result, e.Finding); ok {
 				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
 			}
 		}

@@ -17,7 +17,9 @@ const (
 	defaultKnowledgeLimit = 5
 	maxKnowledgeLimit     = 8
 	maxSnippetRunes       = 300
-	knowledgeContentBytes = 8 << 10
+	// knowledgeResultBytes is what one search result may weigh with its sections: the agent cuts a
+	// tool result at 12 KiB (agent/limits.go), and a result cut there is one the model has to page.
+	knowledgeResultBytes = 10 << 10
 )
 
 const knowledgeSchema = `{
@@ -173,7 +175,6 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		PartialRepos    []partialRepo `json:"partial_repos,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
 	now := t.now()
-	contentBytes, contentCut := 0, false
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
@@ -192,19 +193,25 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			h.Link += fmt.Sprintf("?section=%d", item.Chunk.Section)
 		}
 		if section := item.Section; d.RepoID == nil && section != nil {
-			h.ContentTruncated = section.Truncated
-			if contentBytes+len(section.Content) <= knowledgeContentBytes {
-				h.Content = section.Content
-				contentBytes += len(section.Content)
-			} else {
-				h.ContentTruncated = true
-			}
-			if h.ContentTruncated {
-				h.ReadMore = "read_knowledge ref=" + h.Ref
-				contentCut = true
-			}
+			h.Content, h.ContentTruncated = section.Content, section.Truncated
 		}
 		out.Hits = append(out.Hits, h)
+	}
+	// Sections are given up from the last hit backwards until the result fits: the best hits keep theirs.
+	for i := len(out.Hits) - 1; i >= 0; i-- {
+		if data, err := json.Marshal(out); err != nil || len(data) <= knowledgeResultBytes {
+			break
+		}
+		if h := &out.Hits[i]; h.Content != "" {
+			h.Content, h.ContentTruncated = "", true
+		}
+	}
+	contentCut := false
+	for i := range out.Hits {
+		if h := &out.Hits[i]; h.ContentTruncated {
+			h.ReadMore = "read_knowledge ref=" + h.Ref
+			contentCut = true
+		}
 	}
 	var notes []string
 	if !resp.Semantic.Used {

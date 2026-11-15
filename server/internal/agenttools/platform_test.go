@@ -161,7 +161,7 @@ func TestSearchKnowledgeReturnsSectionContent(t *testing.T) {
 }
 
 func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
-	texts := []string{strings.Repeat("甲", knowledgeContentBytes/6), strings.Repeat("乙", knowledgeContentBytes/6), "后续"}
+	texts := []string{strings.Repeat("甲", knowledgeResultBytes/6), strings.Repeat("乙", knowledgeResultBytes/6), "后续"}
 	var items []string
 	for i, text := range texts {
 		items = append(items, fmt.Sprintf(`{"document":{"id":%d,"title":"排查","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
@@ -173,11 +173,14 @@ func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
 	if len(hits) != 3 || out["total"] != float64(3) || out["returned"] != float64(3) || res.Summary != "3 篇文档匹配，返回 3 篇" {
 		t.Fatalf("counts = %v, summary = %q", out, res.Summary)
 	}
-	for i := 0; i < 2; i++ {
-		hit := asMap(t, hits[i])
-		if hit["content"] != texts[i] || hit["content_truncated"] != nil || hit["read_more"] != nil {
-			t.Fatalf("rank %d = %v", i, hit)
-		}
+	if first := asMap(t, hits[0]); first["content"] != texts[0] || first["content_truncated"] != nil || first["read_more"] != nil {
+		t.Fatalf("the best hit = %v", first)
+	}
+	if second := asMap(t, hits[1]); second["content"] != nil || second["content_truncated"] != true {
+		t.Fatalf("the second hit = %v", second)
+	}
+	if len(res.Content) > 12<<10 {
+		t.Fatalf("the result weighs %d bytes, more than the agent passes on", len(res.Content))
 	}
 	last := asMap(t, hits[2])
 	if last["content"] != nil || last["content_truncated"] != true || last["read_more"] != "read_knowledge ref=K3:2" || last["snippet"] != "匹配摘录" {

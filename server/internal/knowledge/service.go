@@ -220,8 +220,8 @@ type SectionBody struct {
 	Chunks    int    `json:"chunks"`    // chunks of the section
 	Truncated bool   `json:"truncated"` // Content is the part around the hit when the section exceeds the limit
 	// FirstOrdinal and LastOrdinal bound Content; read_knowledge uses chunk ordinals to continue.
-	FirstOrdinal int    `json:"first_ordinal"`
-	LastOrdinal  int    `json:"last_ordinal"`
+	FirstOrdinal int `json:"first_ordinal"`
+	LastOrdinal  int `json:"last_ordinal"`
 }
 
 type ChunkRef struct {
@@ -317,8 +317,8 @@ func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
 			continue
 		}
 		body := sectionBody(chunks[item.Chunk.ID], item.Chunk.Ordinal)
-		if body.Chunks == 0 { // The document changed between retrieval and this read.
-			return errNotFound
+		if body.Chunks == 0 { // the document changed between the search and this read
+			continue
 		}
 		item.Section = &body
 	}
