@@ -605,6 +605,9 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 		out := r.storeFailed(err)
 		stop = &out
 	}
+	if stop == nil && step.Status == StepOK && res.EndRun && l.parent == nil {
+		stop = &outcome{status: StatusCompleted}
+	}
 	return reply, done, stop
 }
 

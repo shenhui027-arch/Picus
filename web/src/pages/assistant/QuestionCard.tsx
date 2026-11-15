@@ -1,0 +1,75 @@
+import { CircleCheck, CircleHelp, CircleSlash } from 'lucide-react';
+import { memo, useRef } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Button } from '../../ui';
+import type { Question } from './types';
+
+/** The choice being sent for a question: shown as made at once, before the server has it. */
+export interface Answering {
+  messageId: number;
+  optionId: string;
+  label: string;
+}
+
+/**
+ * The question a reply ended with. Open, it offers its options as buttons; once answered, skipped
+ * or expired it folds into one line. Question and labels come from the model: plain text only.
+ */
+export const QuestionCard = memo(function QuestionCard({ question, answering, disabled, onAnswer }: {
+  question: Question;
+  /** The option being sent for this question, if one is. */
+  answering: Answering | null;
+  disabled: boolean;
+  onAnswer?: (optionId: string, label: string) => void;
+}) {
+  const { t } = useTranslation('assistant');
+  const chosen = answering?.label ?? question.answer?.label;
+  const state = answering ? 'answered' : question.status;
+  const open = state === 'pending';
+  // The check pops in only when the reader answers here, not when an answered card loads.
+  const wasOpen = useRef(open);
+  if (open) wasOpen.current = true;
+
+  let icon;
+  let line;
+  if (state === 'pending') {
+    icon = <CircleHelp size={14} aria-hidden className="text-accent-fg" />;
+    line = <p className="m-0 min-w-0 flex-1 whitespace-pre-wrap break-words text-[13px] leading-5 text-fg">{question.text}</p>;
+  } else if (state === 'answered') {
+    icon = <CircleCheck size={14} aria-hidden className={`text-ok ${wasOpen.current ? 'chat-pop' : ''}`} />;
+    line = (
+      <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+        <span className="min-w-0 break-words text-fg">{t('question.chosen', { label: chosen })}</span>
+        <span className="min-w-0 max-w-full truncate text-dim">{question.text}</span>
+      </p>
+    );
+  } else {
+    icon = <CircleSlash size={14} aria-hidden className="text-dim" />;
+    line = (
+      <p className="m-0 flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2 text-[13px] leading-5">
+        <span className="min-w-0 max-w-full truncate text-muted">{question.text}</span>
+        <span className="shrink-0 text-dim">{t(state === 'expired' ? 'question.expired' : 'question.skipped')}</span>
+      </p>
+    );
+  }
+
+  return (
+    <section aria-label={t('question.label')} className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel">
+      <div className="flex items-start gap-2.5 px-3 py-2">
+        <span className="grid h-5 w-4 shrink-0 place-items-center">{icon}</span>
+        {line}
+      </div>
+      <div className="chat-fold" data-open={open} inert={!open}>
+        <div>
+          <div role="group" aria-label={question.text} className="flex flex-wrap gap-2 px-3 pb-3 pl-[38px]">
+            {question.options.map(option => (
+              <Button key={option.id} size="sm" disabled={disabled || !onAnswer} onClick={() => onAnswer?.(option.id, option.label)} className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left">
+                {option.label}
+              </Button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+});

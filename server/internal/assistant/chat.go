@@ -119,6 +119,32 @@ func (m *Module) retry(w http.ResponseWriter, r *http.Request, user auth.User) {
 	})
 }
 
+type answerRequest struct {
+	MessageID int64  `json:"message_id"`
+	OptionID  string `json:"option_id"`
+	replyOptions
+}
+
+// answer takes the person's choice on the open question of a reply as their next message, and
+// streams the reply to it like send. Only the owner of the conversation can answer, and only once.
+func (m *Module) answer(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var body answerRequest
+	if !httpapi.ReadJSON(w, r, &body) || !body.check(w) {
+		return
+	}
+	if body.MessageID <= 0 || body.OptionID == "" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.answer_invalid", "message_id 和 option_id 都要填")
+		return
+	}
+	m.respond(w, r, user, id, body.replyOptions, func(ctx context.Context, modelName string) (turn, error) {
+		return m.beginAnswer(ctx, user, id, body.MessageID, body.OptionID, body.ModelID, modelName)
+	})
+}
+
 // stop cancels the reply being generated in a conversation of this user, if there is one.
 func (m *Module) stop(w http.ResponseWriter, r *http.Request, user auth.User) {
 	id, ok := pathID(w, r)
@@ -197,7 +223,14 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		// Onto a copy: the toolbox may hand out its own slice.
 		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, turn.content)...)
 	}
-	history, truncated, err := m.history(ctx, turn.prior, turn.content, model.ContextWindow)
+	// Only here, in the console, is someone there to answer.
+	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID)}
+	tools = append(tools[:len(tools):len(tools)], ask.tool())
+	content := turn.content
+	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
+		content = q.framedAnswer()
+	}
+	history, truncated, err := m.history(ctx, turn.prior, content, model.ContextWindow)
 	if err != nil {
 		// The messages are stored already; do not leave the reply "streaming" forever.
 		m.abandon(turn, ctx.Err() != nil)
@@ -226,7 +259,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
 		instructions: strings.TrimSpace(instructions + "\n\n" + languages[opts.Language]), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }})
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask})
 	if err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
@@ -257,6 +290,7 @@ type runInput struct {
 	tools        []agent.Tool
 	reasoning    string
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
+	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
 }
 
 // run answers a started turn: one agent run, whose outcome becomes the stored reply. The reply is
@@ -282,6 +316,9 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (
 		},
 	})
 	reply := m.settle(t.assistant, result, runErr, ctx.Err() != nil)
+	if in.asking != nil && reply.Status == statusComplete {
+		reply.Question = in.asking.question()
+	}
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer cancel()
 	return reply, m.save(saveCtx, t.conversation.ID, reply, in.truncated)
@@ -308,6 +345,9 @@ func (m *Module) begin(ctx context.Context, user auth.User, id int64, content st
 	return m.startTurn(ctx, user, id, modelID, modelName, "assistant.message", func(tx pgx.Tx, t *turn) error {
 		var err error
 		if t.prior, err = messages(ctx, tx, id); err != nil {
+			return err
+		}
+		if err := skipQuestions(ctx, tx, id, t.prior); err != nil {
 			return err
 		}
 		t.content = content
@@ -379,6 +419,9 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 		return t, err
 	}
 	if err := expireStale(ctx, tx, id); err != nil {
+		return t, err
+	}
+	if err := expireQuestions(ctx, tx, id); err != nil {
 		return t, err
 	}
 	var busy bool
@@ -548,18 +591,25 @@ func (m *Module) history(ctx context.Context, prior []Message, content string, w
 	}
 	type entry struct{ role, text string }
 	var kept []entry // newest first
+	answers := answeredBy(prior)
 	for i := len(prior) - 1; i >= 0; i-- {
 		msg := prior[i]
-		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming || strings.TrimSpace(msg.Content) == "") {
+		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil)) {
 			continue
 		}
 		e := entry{llm.RoleUser, msg.Content}
+		if q := answers[msg.ID]; q != nil && msg.Role == "user" {
+			e.text = q.framedAnswer()
+		}
 		if msg.Role == "assistant" {
 			note := ""
 			if msg.RunID != nil {
 				note = toolNote(byRun[*msg.RunID])
 			}
-			e = entry{llm.RoleAssistant, msg.Content + note}
+			if msg.Question != nil {
+				note += msg.Question.note()
+			}
+			e = entry{llm.RoleAssistant, strings.TrimSpace(msg.Content + note)}
 		}
 		if budget -= len(e.text); budget < 0 {
 			truncated = true

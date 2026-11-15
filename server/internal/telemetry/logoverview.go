@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"golang.org/x/sync/errgroup"
 
@@ -815,8 +816,43 @@ func overviewSelectorMatcher(selector, matcher string) string {
 	return "{" + inside + matcher + "}"
 }
 
+// overviewServiceSelector narrows the selector to one service, unless it already names exactly that service.
 func overviewServiceSelector(selector, service string) string {
-	return overviewSelectorMatcher(selector, serviceLabel+"="+strconv.Quote(service))
+	matcher := serviceLabel + "=" + strconv.Quote(service)
+	if slices.Contains(overviewMatchers(selector), matcher) {
+		return selector
+	}
+	return overviewSelectorMatcher(selector, matcher)
+}
+
+// overviewMatchers splits a selector accepted by overviewSelector into its matchers, without the
+// spaces outside quotes.
+func overviewMatchers(selector string) []string {
+	var matchers []string
+	var matcher strings.Builder
+	quoted, escaped := false, false
+	for _, ch := range selector[1 : len(selector)-1] {
+		switch {
+		case quoted:
+			if escaped {
+				escaped = false
+			} else if ch == '\\' {
+				escaped = true
+			} else if ch == '"' {
+				quoted = false
+			}
+		case ch == '"':
+			quoted = true
+		case ch == ',':
+			matchers = append(matchers, matcher.String())
+			matcher.Reset()
+			continue
+		case unicode.IsSpace(ch):
+			continue
+		}
+		matcher.WriteRune(ch)
+	}
+	return append(matchers, matcher.String())
 }
 
 func overviewTemplateQuery(selector, service, anchor string, levels map[string]bool) string {

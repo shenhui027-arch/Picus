@@ -45,6 +45,10 @@ type Tool struct {
 type ToolResult struct {
 	Content string // what the model reads: text or JSON
 	Summary string // one short line for people, e.g. "42 台主机，41 台在线"
+	// EndRun ends the run after this call, as completed with the text so far: the tool handed the
+	// turn back to the person (ask_user). Only the coordinator ends this way; calls the model asked
+	// for in the same turn after this one are not carried out.
+	EndRun bool
 }
 
 // UserError is a tool failure with a message fit to show to the model and to people.
