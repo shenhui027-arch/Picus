@@ -923,8 +923,9 @@ type File struct {
 //
 // The files are handed to visit one at a time, in tree order, and not kept: memory holds one file,
 // however many paths match (several paths may name one blob, and text compresses well, so neither
-// the transfer limit nor the file size limit bounds the total). At most maxFiles are visited; more
-// reports that others matched. An error from visit ends the reading and is returned. It returns the
+// the transfer limit nor the file size limit bounds the total). At most maxFiles are visited, and
+// more reports that others matched; maxFiles of 0 or less visits them all, leaving it to visit to
+// stop (a caller that skips some files cannot say beforehand how many it has to see). An error from visit ends the reading and is returned. It returns the
 // commit and the bytes received.
 func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64, maxFiles int, visit func(File) error) (commit string, more bool, received int64, err error) {
 	err = f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
@@ -963,7 +964,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			if (e.Mode != filemode.Regular && e.Mode != filemode.Executable) || !match(name) {
 				continue
 			}
-			if len(entries) == maxFiles {
+			if maxFiles > 0 && len(entries) == maxFiles {
 				more = true
 				break
 			}

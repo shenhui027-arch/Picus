@@ -303,10 +303,12 @@ func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, rep
 	match := func(filePath string) bool { return validRepoPath(filePath) && rules.notes(filePath) }
 	if m.history != nil {
 		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
-		// One file at a time, and no more than the notes' file limit plus one (so the limit is seen):
-		// nothing is held that would not be indexed. index stops the reading at a limit of its own.
+		// One file at a time, nothing held. Every matching file is offered: files that index leaves out
+		// (empty, binary, too large) do not count toward the notes' limit, so only index can tell when
+		// the limit is reached, and it stops the reading then (errRepoLimit). Cutting the list short
+		// here would drop the files after the cut without a word, and have them removed as gone.
 		visited := false
-		commit, _, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax, repoNotesFilesMax+1,
+		commit, _, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax, 0,
 			func(file gitfetch.File) error {
 				visited = true
 				return index(file.Commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })

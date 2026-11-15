@@ -148,3 +148,41 @@ func TestNotesFallBackWhenByPathIsTooLarge(t *testing.T) {
 		t.Fatalf("sync: %+v", synced.Stats)
 	}
 }
+
+// Release notes read by path: files that are left out (empty ones here) do not use up the notes'
+// file limit, the files after them are still read, and reaching the limit is said.
+func TestNotesByPathPastSkippedFiles(t *testing.T) {
+	env := newTestEnv(t)
+	defer func(n int) { repoNotesFilesMax = n }(repoNotesFilesMax)
+	repoNotesFilesMax = 3
+	env.startRepoSync()
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{"a.go": str("package a\n")})
+	s.Tag("1.0.0", "")
+	s.Commit("notes", map[string]*string{
+		"releases/1.md": str(""), "releases/2.md": str("# two\n"), "releases/3.md": str(""), "releases/4.md": str("# four\n"),
+		"releases/5.md": str("# five\n"), "releases/6.md": str("# six\n"),
+	})
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.0"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	if synced.Stats.NotesFiles != 3 || !slices.Contains(synced.Stats.LimitsHit, "notes_files") || synced.Status != "partial" {
+		t.Fatalf("sync: %s %+v", synced.Status, synced.Stats)
+	}
+	var paths []string
+	rows, err := env.pool.Query(t.Context(), `SELECT repo_path FROM knowledge_documents WHERE repo_path LIKE 'releases/%' ORDER BY repo_path`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p string
+		_ = rows.Scan(&p)
+		paths = append(paths, p)
+	}
+	if !slices.Equal(paths, []string{"releases/2.md", "releases/4.md", "releases/5.md"}) {
+		t.Fatalf("indexed notes: %v", paths)
+	}
+}
