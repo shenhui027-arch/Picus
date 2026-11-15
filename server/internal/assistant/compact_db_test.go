@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/llm"
@@ -231,5 +233,59 @@ func TestDeletingAConversationDeletesItsSummaries(t *testing.T) {
 	var left int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM assistant_compactions WHERE conversation_id = $1`, conv.ID).Scan(&left); err != nil || left != 0 {
 		t.Fatalf("%d summaries left (%v)", left, err)
+	}
+}
+
+// While a compaction by hand runs, a message and a second compaction are refused as waiting for it;
+// stopping the conversation cancels it, which is answered as such, and nothing is stored.
+func TestCompactByHandCanBeStopped(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Hang())
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	fillHistory(t, conv.ID, "turn", 3, 10)
+	base := fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID)
+	type result struct {
+		status int
+		body   []byte
+		err    error
+	}
+	done := make(chan result, 1)
+	go func() {
+		response, err := http.DefaultClient.Do(newRequest(context.Background(), "alice", "POST", base+"/compact", map[string]any{}))
+		if err != nil {
+			done <- result{err: err}
+			return
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		done <- result{response.StatusCode, body, err}
+	}()
+	for deadline := time.Now().Add(10 * time.Second); model.Calls() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the summary was never asked for")
+		}
+	}
+
+	for path, payload := range map[string]any{"/messages": map[string]any{"content": "hi"}, "/compact": map[string]any{}} {
+		if status, body := api(t, "alice", "POST", base+path, payload); status != http.StatusConflict ||
+			!strings.Contains(string(body), "assistant.compacting_busy") {
+			t.Fatalf("%s while compacting: %d %s", path, status, body)
+		}
+	}
+	if status, body := api(t, "alice", "POST", base+"/stop", nil); status != http.StatusNoContent {
+		t.Fatalf("stop: %d %s", status, body)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil || r.status != http.StatusConflict || !strings.Contains(string(r.body), "assistant.compact_canceled") {
+			t.Fatalf("stopped compaction: %d %s (%v)", r.status, r.body, r.err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the compaction did not end when stopped")
+	}
+	waitIdle(t)
+	if stored := storedConversation(t, conv.ID); len(stored.Compactions) != 0 || len(stored.Messages) != 6 {
+		t.Fatalf("after the stop: %d compactions, %d messages", len(stored.Compactions), len(stored.Messages))
 	}
 }

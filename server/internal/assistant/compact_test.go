@@ -225,3 +225,148 @@ func TestCompactionStartsAtTheLine(t *testing.T) {
 		}
 	}
 }
+
+// A summary is only asked for when it fits, with the user message, in what the line leaves after
+// the prefix: not when the prefix alone reaches the line, nor when the room left is smaller.
+func TestSummaryFitsAfterThePrefix(t *testing.T) {
+	lim := limits{window: 16000, line: 10904}
+	need := len(summaryHead) + len(summaryTail) + lim.summaryChars()*maxBytesPerChar
+	for _, c := range []struct {
+		name         string
+		prefix, last int
+		fits         bool
+	}{
+		{"prefix above the line", lim.line + 500, 3, false},
+		{"prefix at the line", lim.line, 3, false},
+		{"one token left", lim.line - 1, 3, false},
+		{"room just short of a summary", lim.line - 1 - need/agent.BytesPerToken, 3, false},
+		{"room for a summary", lim.line - 1 - need/agent.BytesPerToken - 10, 3, true},
+		{"room taken by the user message", lim.line - 1 - need/agent.BytesPerToken - 10, 100, false},
+		{"small prefix", 2000, 3, true},
+	} {
+		if got := lim.summaryFits(c.prefix, c.last); got != c.fits {
+			t.Errorf("%s: fits %v, want %v", c.name, got, c.fits)
+		}
+	}
+}
+
+// When the note does not fit, its list of sources goes first and the summary stays; only when the
+// summary alone does not fit either is it left out.
+func TestFitDropsTheSourcesBeforeTheSummary(t *testing.T) {
+	c := compaction{Summary: "用户目标：查连接池", Refs: compactionRefs{Objects: []string{"order-api"}, Repos: []string{"payments"}}}
+	turns := sized(50, 50)
+	whole := 0
+	for _, turn := range turns {
+		whole += turn.bytes()
+	}
+	last := "now"
+	full, bare := c.note(), c.summaryNote()
+	if !strings.Contains(full, "<consulted_sources>") || strings.Contains(bare, "<consulted_sources>") || !strings.HasPrefix(full, bare) {
+		t.Fatalf("notes %q / %q", full, bare)
+	}
+	for _, x := range []struct {
+		name               string
+		room               int
+		summary, sources   bool
+		keptTurns, trimmed bool
+	}{
+		{"everything fits", len(full) + whole + len(last), true, true, true, false},
+		{"the turns go first", len(full) + 50 + len(last), true, true, false, true},
+		{"then the sources", len(bare) + len(last), true, false, false, true},
+		{"then the summary, the room going to the turns", len(bare) + len(last) - 1, false, false, true, true},
+	} {
+		out, truncated := fit(c, turns, last, x.room)
+		text := ""
+		for _, m := range out {
+			text += m.Text + "\n"
+		}
+		if strings.Contains(text, "用户目标") != x.summary || strings.Contains(text, "order-api") != x.sources ||
+			(strings.Count(text, "x") == whole) != x.keptTurns || truncated != x.trimmed || out[len(out)-1].Role != llm.RoleUser {
+			t.Errorf("%s: truncated %v, history %q", x.name, truncated, text)
+		}
+	}
+}
+
+// A field of an unexpected shape is skipped on its own; the other fields of the call still count.
+func TestRefsSkipOnlyTheMistypedField(t *testing.T) {
+	var refs compactionRefs
+	for _, s := range []agent.Step{
+		toolStep("search_knowledge", `{"repo":"payments","service":42}`, agent.StepOK),
+		toolStep("log_overview", `{"service":{"name":"x"},"services":["cart-api",3,"order-api"]}`, agent.StepOK),
+		toolStep("version_commits", `{"repo":"payments","to":7,"from":"v1.1.0"}`, agent.StepOK),
+		toolStep("query_kube", `{"action":"get","resource":"pod","namespace":["shop"],"name":"api-1"}`, agent.StepOK),
+		toolStep("query_incidents", `{"id":"42"}`, agent.StepOK),
+		toolStep("query_incidents", `{"id":43,"status":"firing"}`, agent.StepOK),
+		toolStep("read_knowledge", `{"ref":null}`, agent.StepOK),
+		toolStep("read_knowledge", `not json`, agent.StepOK),
+	} {
+		refs.add(s)
+	}
+	want := compactionRefs{Objects: []string{"cart-api", "order-api", "pod api-1"}, Incidents: []int64{43}, Repos: []string{"payments", "payments@v1.1.0"}}
+	if !reflect.DeepEqual(refs, want) {
+		t.Fatalf("refs %+v", refs)
+	}
+}
+
+// limitsWithLine is a window (with an answer cap of 4096) whose line is at least line.
+func limitsWithLine(t *testing.T, line int) int {
+	t.Helper()
+	for window := line; window < line+20000; window++ {
+		if contextLimits(llm.Model{ContextWindow: window, MaxOutput: 4096}).line >= line {
+			return window
+		}
+	}
+	t.Fatalf("no window for line %d", line)
+	return 0
+}
+
+// When the prefix leaves no room for a summary, no summary is asked for or stored and nothing is
+// marked compacted: the reply goes on with the oldest turns left out, every time.
+func TestNoCompactionWhenNoSummaryFits(t *testing.T) {
+	setup(t)
+	prefix := replyPrefix(t)
+	for _, c := range []struct {
+		name string
+		line int
+	}{
+		{"prefix above the line", prefix - 50},
+		{"room smaller than a summary", prefix + minSummaryChars/2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			window := limitsWithLine(t, c.line)
+			lim := contextLimits(llm.Model{ContextWindow: window, MaxOutput: 4096})
+			if lim.summaryFits(prefix, len("now")) {
+				t.Fatalf("window %d: line %d, prefix %d leaves room for a summary", window, lim.line, prefix)
+			}
+			model := llmtest.NewScripted(llmtest.Text("ok"), llmtest.Text("again"))
+			testModels.set(model)
+			testModels.setLimits(window, 4096)
+			conv := newConversation(t, "alice")
+			fillHistory(t, conv.ID, "turn", 10, 400)
+			for _, content := range []string{"now", "again"} {
+				events := chat(t, "alice", conv.ID, content, nil)
+				for _, e := range events {
+					if e.Name == "notice" && strings.Contains(string(e.Data), "assistant.compacting") {
+						t.Fatalf("%s: compacting notice", content)
+					}
+				}
+				message, u := streamed(t, events)
+				if message.Status != statusComplete || !u.TruncatedHistory || u.Compaction != nil {
+					t.Fatalf("%s: reply %s, usage %+v", content, message.Status, u)
+				}
+			}
+			requests := model.Requests()
+			if len(requests) != 2 || isSummaryRequest(requests[0]) || isSummaryRequest(requests[1]) {
+				t.Fatalf("%d requests", len(requests))
+			}
+			for _, req := range requests {
+				if strings.Contains(req.Messages[0].Text, "turn 00") {
+					t.Fatalf("the oldest turn was sent: %q", req.Messages[0].Text)
+				}
+			}
+			if stored := storedConversation(t, conv.ID); len(stored.Compactions) != 0 || stored.Usage.Compaction != nil {
+				t.Fatalf("stored %+v", stored.Compactions)
+			}
+		})
+	}
+}

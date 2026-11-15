@@ -2,6 +2,7 @@ import { Check, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
+import { ApiError } from '../../lib/api';
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast, Tooltip } from '../../ui';
 import { Chat } from './Chat';
 import { useCompactConversation, useDeleteConversation, useRenameConversation } from './api';
@@ -21,7 +22,11 @@ function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string |
   const compactNow = () =>
     compact.mutate(undefined, {
       onSuccess: () => toast({ title: t('compaction.done'), tone: 'ok' }),
-      onError: error => toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
+      onError: error =>
+        // Stopped by the person: said as it is, not as a failure.
+        error instanceof ApiError && error.code === 'assistant.compact_canceled'
+          ? toast({ title: error.message, tone: 'info' })
+          : toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
     });
   // Another conversation is another title bar's state.
   useEffect(() => {

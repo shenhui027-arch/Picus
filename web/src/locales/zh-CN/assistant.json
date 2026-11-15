@@ -57,7 +57,9 @@
     "option_invalid": "没有这个选项",
     "answer_invalid": "回答缺少消息或选项",
     "nothing_to_compact": "没有可压缩的较早对话",
-    "compact_failed": "模型没有写出可用的摘要，请稍后再试"
+    "compact_failed": "模型没有写出可用的摘要，请稍后再试",
+    "compact_canceled": "压缩已取消，对话没有改动",
+    "compacting_busy": "正在压缩对话，请稍候"
   },
   "composer": {
     "label": "给助手的消息",

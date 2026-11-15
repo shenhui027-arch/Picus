@@ -57,7 +57,9 @@
     "option_invalid": "No such option",
     "answer_invalid": "The answer is missing its message or option",
     "nothing_to_compact": "There is no earlier conversation to compact",
-    "compact_failed": "The model did not write a usable summary; try again later"
+    "compact_failed": "The model did not write a usable summary; try again later",
+    "compact_canceled": "Compaction was canceled; the conversation is unchanged",
+    "compacting_busy": "The conversation is being compacted; please wait"
   },
   "composer": {
     "label": "Message to the assistant",

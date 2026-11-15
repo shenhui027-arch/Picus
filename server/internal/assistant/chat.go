@@ -196,6 +196,10 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	defer m.replies.untrack(m.replies.track(id, cancel))
 
 	turn, err := begin(ctx, model.Name)
+	if errors.Is(err, errCompacting) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.compacting_busy", "正在压缩对话，请稍候")
+		return
+	}
 	if errors.Is(err, errBusy) {
 		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.busy", "上一条回复还在生成中")
 		return
@@ -425,7 +429,7 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 		return t, err
 	}
 	if m.replies.compacting(id) {
-		return t, errBusy
+		return t, errCompacting
 	}
 	if err := expireStale(ctx, tx, id); err != nil {
 		return t, err
