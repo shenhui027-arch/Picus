@@ -190,30 +190,7 @@ func TestRetrievalEval(t *testing.T) {
 	}
 	e.module.indexConfig.Batch = 16
 
-	var files []testFile
-	samples, _ := filepath.Glob(filepath.Join(root, "docs", "样例文档", "*.md"))
-	for _, f := range samples {
-		b, _ := os.ReadFile(f)
-		files = append(files, testFile{"samples/" + filepath.Base(f), string(b)})
-	}
-	files = append(files, sampleDocs...)
-	_ = filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") || strings.Contains(p, "向量检索与RAG升级方案") {
-			return nil
-		}
-		b, _ := os.ReadFile(p)
-		if len(b) > 900_000 {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, p)
-		files = append(files, testFile{"product/" + filepath.ToSlash(rel), string(b)})
-		return nil
-	})
-	for _, f := range []string{"sample.docx", "word-zh.pdf", "edge-zh.pdf", "edge-pandoc-zh.pdf", "word-wrap-zh.pdf"} {
-		if b, err := os.ReadFile(filepath.Join("testdata", f)); err == nil {
-			files = append(files, testFile{"testdata/" + f, string(b)})
-		}
-	}
+	files := devCorpus(root)
 	for i := 0; i < len(files); i += 10 {
 		e.upload("operator", files[i:min(i+10, len(files))], map[string]string{"type": "manual"})
 	}
@@ -361,4 +338,37 @@ func TestRetrievalEval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
+
+// devCorpus is the development corpus: docs/样例文档, the test sample documents, the other Markdown
+// under docs/ as distractors (this plan's own documents excluded) and the Word and PDF test files.
+func devCorpus(root string) []testFile {
+	var files []testFile
+	samples, _ := filepath.Glob(filepath.Join(root, "docs", "样例文档", "*.md"))
+	for _, f := range samples {
+		b, _ := os.ReadFile(f)
+		files = append(files, testFile{"samples/" + filepath.Base(f), string(b)})
+	}
+	files = append(files, sampleDocs...)
+	_ = filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") ||
+			// Evaluation write-ups quote every query word for word: in the corpus they would top every
+			// query and push the answers out (they did, after #172 added one).
+			strings.Contains(p, "向量检索与RAG升级方案") || strings.Contains(p, "检索评测") || strings.Contains(p, "rageval") {
+			return nil
+		}
+		b, _ := os.ReadFile(p)
+		if len(b) > 900_000 {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, p)
+		files = append(files, testFile{"product/" + filepath.ToSlash(rel), string(b)})
+		return nil
+	})
+	for _, f := range []string{"sample.docx", "word-zh.pdf", "edge-zh.pdf", "edge-pandoc-zh.pdf", "word-wrap-zh.pdf"} {
+		if b, err := os.ReadFile(filepath.Join("testdata", f)); err == nil {
+			files = append(files, testFile{"testdata/" + f, string(b)})
+		}
+	}
+	return files
 }
