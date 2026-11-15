@@ -1035,6 +1035,13 @@ type rcaExcludedOutput struct {
 	Reason string `json:"reason"`
 }
 
+type rcaElevatedOutput struct {
+	Object   string  `json:"object"`
+	Kind     string  `json:"kind"`
+	Metric   string  `json:"metric"`
+	Baseline float64 `json:"baseline"`
+}
+
 type rcaCandidatesOutput struct {
 	Verdict                 string               `json:"verdict"`
 	BaselineMinutes         *int                 `json:"baseline_minutes,omitempty"`
@@ -1047,6 +1054,8 @@ type rcaCandidatesOutput struct {
 	Excluded                []rcaExcludedOutput  `json:"excluded"`
 	BlindSpots              []string             `json:"blind_spots"`
 	Note                    string               `json:"note"`
+	Elevated                []rcaElevatedOutput  `json:"elevated,omitempty"`
+	BaselineContaminated    bool                 `json:"baseline_contaminated,omitempty"`
 }
 
 func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
@@ -1520,7 +1529,30 @@ func (t *toolset) rcaCandidates(answer rca.Result, in rca.Input, fault window) r
 	for _, e := range answer.Excluded {
 		out.Excluded = append(out.Excluded, rcaExcludedOutput{e.Object, e.Kind, e.Rule, e.Reason})
 	}
+	for _, e := range answer.Elevated {
+		out.Elevated = append(out.Elevated, rcaElevatedOutput{e.Object, e.Kind, e.Metric, e.Baseline})
+	}
+	if len(out.Elevated) > 0 {
+		out.BaselineContaminated = true
+		out.Note += " " + rcaElevatedNote(out.Elevated)
+	}
 	return out
+}
+
+func rcaElevatedNote(rows []rcaElevatedOutput) string {
+	var details []string
+	seen := map[string]bool{}
+	for _, row := range rows {
+		if seen[row.Object] {
+			continue
+		}
+		seen[row.Object] = true
+		details = append(details, fmt.Sprintf("%s 的错误率长期偏高（基线中位数 %.1f%%）", row.Object, row.Baseline*100))
+	}
+	if len(details) == 0 {
+		return ""
+	}
+	return "与自身历史相比不显著，但 " + strings.Join(details, "、") + "，可能是故障已持续占据基线；这不是根因结论，需要看指标的历史。"
 }
 
 // Layer metadata prefixes real evidence without consuming a protected evidence slot.
@@ -1580,9 +1612,13 @@ func rcaCompactBlindSpots(notes []string) []string {
 	return append(out, other...)
 }
 
-// Retain recurrence metadata while trimming secondary evidence: repeated incidents must not look like newly observed symptoms.
+// Retain recurrence and elevated-baseline metadata while trimming secondary evidence.
 func (out *rcaCandidatesOutput) fit() error {
 	baseNote := out.Note
+	elevatedNote := rcaElevatedNote(out.Elevated)
+	if elevatedNote != "" {
+		baseNote = strings.TrimSuffix(baseNote, " "+elevatedNote)
+	}
 	insufficientBaseline := out.Verdict == rca.VerdictInsufficientBaseline
 	label := "候选"
 	if insufficientBaseline {
@@ -1597,6 +1633,9 @@ func (out *rcaCandidatesOutput) fit() error {
 		}
 		reduced = append(reduced, what)
 		out.Note = baseNote + " 输出已合并、缩减或省略：" + strings.Join(reduced, "、") + "；保留现有前三" + label + "及其最强支持和反证，原文编号可用于补查。"
+		if elevatedNote != "" {
+			out.Note += " " + elevatedNote
+		}
 	}
 	before := strings.Join(out.BlindSpots, "\n")
 	if insufficientBaseline {

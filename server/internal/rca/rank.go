@@ -135,6 +135,12 @@ type Excluded struct {
 	Reason string // one Chinese sentence
 }
 
+// Elevated is an unhealthy error-rate baseline, not evidence of a root cause.
+type Elevated struct {
+	Object, Kind, Metric string
+	Baseline             float64
+}
+
 // Verdicts of a ranking.
 const (
 	VerdictCandidates           = "candidates"
@@ -150,10 +156,17 @@ type Result struct {
 	Excluded   []Excluded
 	BlindSpots []string // what was not checked or is missing, in Chinese, for the model and the report
 	Note       string   // weak trace or log observations that cannot establish an anomaly
+	Elevated   []Elevated
 }
 
 // MaxCandidates keeps the shortlist at the five objects a reader can inspect together (§4.4).
 const MaxCandidates = 5
+
+// UnhealthyErrorRate matches the platform service health verdict: error rates at or above 5% are down.
+const UnhealthyErrorRate = 0.05
+
+// Three baseline caveats keep the no-anomaly explanation brief and leave room in the tool output.
+const rankElevatedLimit = 3
 
 // A fifth of the sample must end here, or exceed its known baseline share, to explain the alert.
 const rankTraceMinContrast = 0.2
@@ -318,6 +331,7 @@ func Rank(in Input) Result {
 	if note := rankAlertGate(in); !insufficientBaseline && note != "" {
 		if !rankAlertCausal(items, alertSymptom, in.Fault) {
 			result.Note = note
+			result.Elevated = rankElevated(in, objects, downstream)
 			return result
 		}
 		result.Note = "告警对象自身未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
@@ -328,6 +342,9 @@ func Rank(in Input) Result {
 	if len(items) == 0 {
 		if result.Note == "" {
 			result.Note = "范围内未见指标异常或有效状态变化"
+		}
+		if !insufficientBaseline {
+			result.Elevated = rankElevated(in, objects, downstream)
 		}
 		return result
 	}
@@ -433,7 +450,56 @@ func Rank(in Input) Result {
 	}
 	sort.Strings(result.Affected)
 	result.BlindSpots = rankUnique(result.BlindSpots)
+	if result.Verdict == VerdictNoAnomaly {
+		result.Elevated = rankElevated(in, objects, downstream)
+	}
 	return result
+}
+
+// Read raw observations because rankObjects only attributes anomalous edge metrics to callees.
+func rankElevated(in Input, objects map[string]ObjectSignals, downstream map[string]bool) []Elevated {
+	byMetric := map[[2]string]Elevated{}
+	collect := func(name string, metrics []MetricOnset) {
+		object := objects[name]
+		if !downstream[name] || (object.Kind != KindService && object.Kind != KindDatastore) {
+			return
+		}
+		for _, metric := range metrics {
+			baseline := metric.Onset.Baseline
+			if metric.Kind != MetricErrorRate || !(baseline >= UnhealthyErrorRate) {
+				continue
+			}
+			// Duplicate caller observations share one row; retain the highest measured baseline.
+			key := [2]string{name, metric.Metric}
+			if previous, ok := byMetric[key]; !ok || baseline > previous.Baseline {
+				byMetric[key] = Elevated{Object: name, Kind: object.Kind, Metric: metric.Metric, Baseline: baseline}
+			}
+		}
+	}
+	for _, object := range in.Objects {
+		collect(object.Name, object.Onsets)
+	}
+	for _, edge := range in.Edges {
+		collect(edge.Server, edge.Onsets)
+	}
+	var elevated []Elevated
+	for _, row := range byMetric {
+		elevated = append(elevated, row)
+	}
+	sort.Slice(elevated, func(i, j int) bool {
+		a, b := elevated[i], elevated[j]
+		if a.Baseline != b.Baseline {
+			return a.Baseline > b.Baseline
+		}
+		if a.Object != b.Object {
+			return a.Object < b.Object
+		}
+		return a.Metric < b.Metric
+	})
+	if len(elevated) > rankElevatedLimit {
+		elevated = elevated[:rankElevatedLimit]
+	}
+	return elevated
 }
 
 // The five signals vote by their own ranks; an unread signal takes a neutral middle rank.
