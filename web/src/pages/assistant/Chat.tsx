@@ -117,6 +117,11 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // The conversation on screen as of the latest render, for a send that was waiting meanwhile.
   const idRef = useRef(id);
   idRef.current = id;
+  // Counts sends; a send whose number is no longer the current one has lost the view (the reader moved on,
+  // or sent again) and must not touch what is on screen.
+  const opRef = useRef(0);
+  // The text of a first message whose conversation the reader left before it existed: back in the input of the next blank conversation.
+  const strandedRef = useRef('');
   const targetRef = useRef('');
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -145,8 +150,23 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   // Leaving the conversation a stream belongs to cancels it; the server keeps what was produced.
   useEffect(() => {
     if (sendingRef.current !== null && sendingRef.current !== id && !(sendingRef.current === 'pending' && id === undefined)) {
+      // The view is the new conversation's at once: nothing of the old send stays on it or blocks its input,
+      // however long the old request still takes.
+      opRef.current++;
       abortRef.current?.abort();
+      abortRef.current = null;
+      sendingRef.current = null;
       pacer.reset();
+      setLiveState(null);
+      setPending(null);
+      setReplacing(null);
+      setAnswering(null);
+      setBusy(false);
+    }
+    if (id === undefined && strandedRef.current) {
+      const text = strandedRef.current;
+      strandedRef.current = '';
+      setDraft(current => (current === '' ? text : current));
     }
     follow.toBottom(false);
     setEarlierError(null);
@@ -251,6 +271,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     setNoModel(false);
     setBusy(true);
     const controller = new AbortController();
+    const op = ++opRef.current;
+    const mine = () => opRef.current === op;
     abortRef.current = controller;
     sendingRef.current = id ?? 'pending';
     const key = `out-${++sentCount.current}`;
@@ -268,11 +290,15 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     try {
       if (convId === undefined) {
         convId = String((await createConversation()).id);
-        if (controller.signal.aborted || idRef.current !== undefined) {
+        if (!mine() || controller.signal.aborted || idRef.current !== undefined) {
           // The reader opened another conversation meanwhile: stay there, and leave no empty one behind.
+          // The request is let finish rather than cancelled, so that the conversation it made can be removed.
           controller.abort();
           void discardConversation(convId).catch(() => undefined);
-          if (text !== null) setDraft(current => (current === '' ? text : current));
+          if (text !== null) {
+            if (mine() && idRef.current === undefined) setDraft(current => (current === '' ? text : current));
+            else strandedRef.current = text;
+          }
           return;
         }
         // Set before moving there so the id change is not mistaken for the reader leaving.
@@ -290,16 +316,17 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
           contextsRef.current.set(event.assistant_message.id, context);
           void client.invalidateQueries({ queryKey: conversationsKey });
         }
-        pacer.push(event);
+        if (mine()) pacer.push(event);
       };
       const finished = answer
         ? await answerQuestion(target, answer.messageId, answer.optionId, options, controller.signal, onEvent)
         : text === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, text, options, controller.signal, onEvent);
+      if (!mine()) return;
       await pacer.flush();
-      if (!finished) setSendError(t('page.interrupted'));
+      if (!finished && mine()) setSendError(t('page.interrupted'));
     } catch (error) {
-      pacer.reset();
-      if (!controller.signal.aborted) {
+      if (mine()) pacer.reset();
+      if (mine() && !controller.signal.aborted) {
         if (error instanceof ApiError && error.code === replyCodes.noModel) setNoModel(true);
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
@@ -312,13 +339,16 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         // The server's copy is the truth; keep the local one on screen until it has loaded.
         await Promise.all([client.refetchQueries({ queryKey: conversationKey(convId) }), client.invalidateQueries({ queryKey: conversationsKey })]).catch(() => undefined);
       }
-      setLiveState(null);
-      setPending(null);
-      setReplacing(null);
-      setAnswering(null);
-      setBusy(false);
-      if (abortRef.current === controller) abortRef.current = null;
-      sendingRef.current = null;
+      // A send that lost the view leaves the state of whatever runs there now alone.
+      if (mine()) {
+        setLiveState(null);
+        setPending(null);
+        setReplacing(null);
+        setAnswering(null);
+        setBusy(false);
+        abortRef.current = null;
+        sendingRef.current = null;
+      }
     }
   }
 
