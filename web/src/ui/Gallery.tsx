@@ -1,7 +1,7 @@
 import { MoreHorizontal, Settings } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import {
-  Badge, Button, Count, Dialog, IconButton, Monogram, Spinner, DialogClose, DialogContent, DialogFooter, DialogTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
+  Badge, Button, Count, Dialog, IconButton, Labels, Monogram, Spinner, DialogClose, DialogContent, DialogFooter, DialogTrigger, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
   DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, Field, FilterBox, Input, Page, PageHeader, Pagination,
   Panel, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Switch, Table, TBody, Td, Th, THead,
   Tabs, TabsContent, TabsList, TabsTrigger, toast, Toaster, Tooltip, TooltipProvider, Tr, WarningBanner, type Tone,
@@ -145,6 +145,10 @@ export function Gallery() {
         <Section title="Count">
           <span className="text-2xl font-semibold"><Count value={page * 137} /></span>
           <Button size="sm" onClick={() => setPage(value => value + 1)}>换一个数</Button>
+        </Section>
+
+        <Section title="Labels">
+          <div className="w-72"><Labels labels={{ alertname: 'HighErrorRate', service: 'checkout-web', instance: 'checkout-web-7c9d5b8f6d-x2kqp.prod.svc.cluster.local:8080' }} /></div>
         </Section>
 
         <Section title="Badge / StatusPill / FilterBox">

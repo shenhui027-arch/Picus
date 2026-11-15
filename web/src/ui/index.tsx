@@ -17,6 +17,7 @@ export { Drawer, useKept } from './Drawer';
 export { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from './DropdownMenu';
 export { IconButton } from './IconButton';
 export { InfoTip } from './InfoTip';
+export { Labels } from './Labels';
 export { Field, Input, Textarea } from './Input';
 export { Monogram } from './Monogram';
 export { useArrivals, useLeaving } from './motion';

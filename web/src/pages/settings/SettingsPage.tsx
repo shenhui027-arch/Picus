@@ -1,27 +1,47 @@
-import { Suspense } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Navigate, NavLink, Route, Routes } from 'react-router';
+import { Navigate, NavLink, Route, Routes, useLocation } from 'react-router';
 import { settingsSections } from '../../app/settings';
 import { useMe } from '../../lib/session';
+import { cx } from '../../ui/cx';
 
-/** The settings page: a section list on the left, the chosen section on the right. */
+/**
+ * The settings page: a section list on the left, the chosen section on the right. Below `md`
+ * (the shell's own breakpoint) the list becomes a scrolling tab strip above the section.
+ */
 export function SettingsPage() {
   const { t } = useTranslation('settings');
   const { t: tc } = useTranslation();
   const admin = useMe().data?.role === 'admin';
   const sections = settingsSections.filter(section => admin || !section.adminOnly);
+  const nav = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+  // On the strip the chosen tab may sit past the edge; bring it into view (a no-op in the side list).
+  useEffect(() => {
+    nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'smooth' });
+  }, [pathname]);
   return (
     <div className="flex h-full flex-col">
-      <header className="border-b border-panel-2 px-7 pb-3 pt-4">
+      <header className="border-b border-panel-2 px-7 pb-3 pt-4 max-md:border-b-0 max-md:pb-2">
         <h1 className="text-xl font-semibold leading-7">{t('title')}</h1>
       </header>
-      <div className="flex min-h-0 flex-1">
-        <nav aria-label={t('categories')} className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 py-3.5 pl-5 pr-3">
+      <div className="flex min-h-0 flex-1 max-md:flex-col">
+        <nav
+          ref={nav}
+          aria-label={t('categories')}
+          className="flex w-[200px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-panel-2 py-3.5 pl-5 pr-3 max-md:w-auto max-md:flex-row max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:px-4 max-md:py-0 max-md:[scrollbar-width:none]"
+        >
           {sections.map(section => (
             <NavLink
               key={section.path}
               to={`/settings/${section.path}`}
-              className={({ isActive }) => `flex min-h-[34px] items-center rounded-lg px-2.5 text-sm ${isActive ? 'bg-[#1f1f29] font-medium text-white' : 'text-muted hover:bg-panel hover:text-fg'}`}
+              className={({ isActive }) => cx(
+                'flex min-h-[34px] items-center rounded-lg px-2.5 text-sm',
+                'max-md:motion-fast max-md:-mb-px max-md:shrink-0 max-md:whitespace-nowrap max-md:rounded-none max-md:border-b-2 max-md:px-3 max-md:transition-colors',
+                isActive
+                  ? 'bg-[#1f1f29] font-medium text-white max-md:border-accent-fg max-md:bg-transparent max-md:font-semibold max-md:text-fg'
+                  : 'text-muted hover:bg-panel hover:text-fg max-md:border-transparent max-md:hover:bg-transparent',
+              )}
             >
               {t(section.label)}
             </NavLink>

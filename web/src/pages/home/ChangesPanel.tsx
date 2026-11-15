@@ -11,7 +11,7 @@ import { useMe } from '../../lib/session';
 import { useActionName } from '../actions/parts';
 import { useTimezone } from '../incidents/time';
 import type { Change, HomeChanges } from './api';
-import { Dot, HomePanel, PanelError, panelLink, Quiet, SkeletonRows, useDepartures } from './parts';
+import { Dot, HomePanel, PanelError, panelLink, Quiet, SkeletonRows, useAuditActionName, useDepartures } from './parts';
 
 /** How many changes show before "more"; the feed holds up to 30. */
 const folded = 10;
@@ -85,6 +85,7 @@ function When({ at, timezone }: { at: string; timezone: string | undefined }) {
 function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change; here?: string; timezone: string | undefined; arrived: boolean; gone: boolean; onGone: () => void }) {
   const { t } = useTranslation(['home', 'actions', 'workflows']);
   const actionName = useActionName();
+  const auditName = useAuditActionName();
   const link = target(change, useMe().data?.role === 'admin');
   // A change that points at the page it is listed on has nowhere new to go.
   const to = link === here ? null : link;
@@ -96,9 +97,7 @@ function Row({ change, here, timezone, arrived, gone, onGone }: { change: Change
       ? t(`changes.workflow.${change.action}`, { defaultValue: t('changes.workflow.other') })
       : change.kind === 'terminal'
         ? t('changes.terminal.window')
-        : change.kind === 'edge'
-          ? t(`changes.edge.${change.action.slice('edge.'.length)}`, { defaultValue: change.action })
-          : t(`changes.config.${change.action.replaceAll('.', '_')}`, { defaultValue: change.action });
+        : auditName(change.action) ?? change.action;
   const tone = change.kind === 'edge' ? edgeTone[change.action] : statusTone[change.status];
   const status = tone && change.kind !== 'edge' && (change.kind === 'workflow'
     ? t(`workflows:runStatus.${change.status}`, { defaultValue: change.status })

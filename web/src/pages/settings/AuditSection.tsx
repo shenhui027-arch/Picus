@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { formatClock } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import {
-  Button, Drawer, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, useKept,
+  Button, Drawer, EmptyState, Input, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tooltip, Tr, useKept,
 } from '../../ui';
+import { useAuditActionName } from '../home/parts';
 import { auditPageSize, auditRanges, useAuditLog, type AuditRange, type AuditRow } from './api';
 
 /** Settings → audit log: who changed what, from where. Read only. */
@@ -69,7 +70,7 @@ export function AuditSection() {
                     <Tr key={row.id} selected={open?.id === row.id} onClick={() => setOpen(row)}>
                       <Td className="whitespace-nowrap text-muted">{formatClock(row.at, timezone, true)}</Td>
                       <Td className="max-w-0 truncate">{row.actor || <span className="text-dim">—</span>}</Td>
-                      <Td className="max-w-0 truncate font-mono text-xs">{row.action}</Td>
+                      <Td className="max-w-0 truncate"><ActionName action={row.action} /></Td>
                       <Td className="max-w-0 truncate" title={row.target}>{row.target || <span className="text-dim">—</span>}</Td>
                       <Td className="max-w-0 truncate font-mono text-xs text-muted">{row.source || <span className="font-sans text-dim">—</span>}</Td>
                     </Tr>
@@ -83,6 +84,17 @@ export function AuditSection() {
       </Panel>
       <EntryDrawer entry={open} timezone={timezone} onClose={() => setOpen(null)} />
     </div>
+  );
+}
+
+/** The action in words where the change feed has them, its code on hover (what the filter and support go by); the code alone otherwise. */
+function ActionName({ action }: { action: string }) {
+  const name = useAuditActionName()(action);
+  if (!name) return <span className="font-mono text-xs">{action}</span>;
+  return (
+    <Tooltip content={<span className="font-mono">{action}</span>}>
+      <span>{name}</span>
+    </Tooltip>
   );
 }
 
@@ -130,14 +142,15 @@ function EntryDrawer({ entry, timezone, onClose }: { entry: AuditRow | null; tim
   const { t } = useTranslation('audit');
   const kept = useKept(entry);
   const detail = Object.entries(kept?.detail ?? {});
+  const name = useAuditActionName()(kept?.action ?? '');
   return (
-    <Drawer open={!!entry} onClose={onClose} width="w-[min(480px,100vw)]" title={kept ? <span className="font-mono text-[15px]">{kept.action}</span> : ''}>
+    <Drawer open={!!entry} onClose={onClose} width="w-[min(480px,100vw)]" title={kept ? name ?? <span className="font-mono text-[15px]">{kept.action}</span> : ''}>
       {kept && (
         <div key={kept.id} className="ui-swap flex flex-col gap-5 px-5 py-4">
           <dl className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-2.5 text-[13px]">
             <dt className="text-muted">{t('columns.at')}</dt><dd className="tabular-nums">{formatClock(kept.at, timezone, true)}</dd>
             <dt className="text-muted">{t('columns.actor')}</dt><dd className="break-words">{kept.actor || '—'}</dd>
-            <dt className="text-muted">{t('columns.action')}</dt><dd className="break-all font-mono text-xs leading-5">{kept.action}</dd>
+            <dt className="text-muted">{t('columns.action')}</dt><dd>{name && <span className="block">{name}</span>}<span className={name ? 'break-all font-mono text-xs leading-5 text-muted' : 'break-all font-mono text-xs leading-5'}>{kept.action}</span></dd>
             <dt className="text-muted">{t('columns.target')}</dt><dd className="break-words">{kept.target || '—'}</dd>
             <dt className="text-muted">{t('columns.source')}</dt><dd className="break-all font-mono text-xs leading-5">{kept.source || '—'}</dd>
           </dl>
