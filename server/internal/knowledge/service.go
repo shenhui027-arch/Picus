@@ -158,6 +158,7 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine}
 	}
 	doc.chunks = finishChunks(doc.title, doc.chunks)
+	doc.links = documentLinks(filePath, file.Links)
 	return doc, nil
 }
 

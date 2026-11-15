@@ -47,7 +47,29 @@
     "preview": "文档预览",
     "moreHits_one": "本篇另有 {{count}} 处命中",
     "moreHits_other": "本篇另有 {{count}} 处命中",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "带出相邻文档",
+      "title": "相邻文档",
+      "linkedFrom": "经《{{title}}》链接",
+      "linksTo": "链接到《{{title}}》"
+    }
+  },
+  "links": {
+    "title": "链接",
+    "outgoing": "链接到",
+    "incoming": "被链接",
+    "notFound": "未找到",
+    "newWindow": "（在新窗口打开）",
+    "showAll_one": "显示全部 {{count, number}} 条",
+    "showAll_other": "显示全部 {{count, number}} 条",
+    "unresolved": "未解析的链接",
+    "noneUnresolved": "没有未解析的链接",
+    "columns": {
+      "source": "来源文档",
+      "label": "链接文字",
+      "target": "目标路径"
+    }
   },
   "list": {
     "title": "知识库",

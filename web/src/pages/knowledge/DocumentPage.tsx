@@ -9,6 +9,7 @@ import { parseLines } from './CodeView';
 import { actionLink, Revision, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { DocumentBody } from './DocumentBody';
+import { DocumentLinks } from './DocumentLinks';
 import { SymbolsPane } from './SymbolsPane';
 
 /**
@@ -114,6 +115,7 @@ export function DocumentPage() {
           <DocumentBody doc={data} target={target} />
         )}
       </Panel>
+      <DocumentLinks key={data.id} doc={data} />
       {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}
       {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate('/knowledge')} />}
     </Page>

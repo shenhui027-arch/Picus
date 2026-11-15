@@ -62,6 +62,8 @@ type parsedFile struct {
 	Environment string        `json:"environment,omitempty"`
 	Verified    string        `json:"verified,omitempty"`
 	Cuts        cutCounts     `json:"cuts"` // what the chunker could not cut at a seam (Markdown and Word)
+	// Links are taken from Markdown only: the Word converter does not keep hyperlink targets.
+	Links []parsedLink `json:"links,omitempty"`
 }
 
 type parsedChunk struct {
@@ -191,6 +193,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 		}
 		chunks, file.Title, file.Cuts = markdownChunks(file.Body, truncateRunes(meta.title, maxTitleRunes))
 		file.Title = firstNonEmpty(meta.title, file.Title)
+		file.Links = markdownLinks(file.Body)
 	case "docx":
 		body, err := docxToMarkdown(data)
 		if err != nil {
