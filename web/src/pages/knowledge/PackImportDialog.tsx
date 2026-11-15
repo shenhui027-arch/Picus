@@ -3,12 +3,12 @@ import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, Input, Spinner } from '../../ui';
-import { cancelKnowledgeImport, getKnowledgeImport, startKnowledgeImport, uploadKnowledgePack, type KnowledgeImportJob, type KnowledgeImportPlan } from './api';
+import { cancelKnowledgeImport, getKnowledgeImport, getLatestKnowledgeImport, startKnowledgeImport, uploadKnowledgePack, type KnowledgeImportJob, type KnowledgeImportPlan } from './api';
 
 function VectorPlan({ vectors }: { vectors: KnowledgeImportPlan['vectors'] }) {
   const { t } = useTranslation('knowledge');
   const reason = vectors.reason ? t(`pack.vectorReasons.${vectors.reason}`, { cosine: vectors.min_cosine.toFixed(4) }) : '';
-  return <p className="text-muted">{vectors.decision === 'adopt' ? t('pack.vectorsAdopt', { percent: Math.round(vectors.adoptable_ratio * 100) }) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}</p>;
+  return <p className="text-muted">{vectors.decision === 'adopt' ? t('pack.vectorsAdopt', { percent: Math.round(vectors.adoptable_ratio * 100) }) : vectors.decision === 'none' ? t('pack.vectorsNone') : t('pack.vectorsDiscard', { reason })}{vectors.decision === 'adopt' && reason && ` · ${reason}`}</p>;
 }
 
 function Paths({ paths }: { paths: string[] }) {
@@ -24,6 +24,7 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
   const [passphrase, setPassphrase] = useState('');
   const [snapshot, setSnapshot] = useState<KnowledgeImportJob | null>(null);
   const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState('');
   const [mirror, setMirror] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -39,6 +40,22 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
   const running = job?.state === 'running';
   const plan = job?.plan;
   const state = job?.state;
+
+  useEffect(() => {
+    let active = true;
+    void getLatestKnowledgeImport().then(async job => {
+      if (!active || !job) return;
+      await client.cancelQueries({ queryKey: ['knowledge', 'import', job.id] });
+      if (!active) return;
+      client.setQueryData(['knowledge', 'import', job.id], job);
+      setSnapshot(job);
+    }).catch(error => {
+      if (active) setError(error instanceof Error ? error.message : String(error));
+    }).finally(() => {
+      if (active) setRestoring(false);
+    });
+    return () => { active = false; };
+  }, [client]);
 
   useEffect(() => {
     if (state && state !== 'checked' && state !== 'running') void client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => query.queryKey[1] !== 'import' });
@@ -67,7 +84,7 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
 
   function close() {
     if (busy) return;
-    if (job && (checked || running)) void act(async () => {
+    if (job && checked) void act(async () => {
       try {
         return await cancelKnowledgeImport(job.id);
       } catch (error) {
@@ -86,9 +103,10 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
   return (
     <>
       <Dialog open onOpenChange={open => !open && close()}>
-        <DialogContent size="lg" title={t('pack.importTitle')} onInteractOutside={event => event.preventDefault()}>
+        <DialogContent size="lg" title={t('pack.importTitle')}>
           <div className="flex flex-col gap-3 text-[13px] leading-5" aria-live="polite">
-            {!job && (
+            {restoring && <Spinner />}
+            {!job && !restoring && (
               <>
                 <Field label={t('pack.file')}>{control => (
                   <div className="flex min-w-0 items-center gap-3">
@@ -126,14 +144,26 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
             {job && !checked && !running && (
               <div className="ui-reveal flex flex-col gap-2" role="status">
                 <p className="font-medium">{t(`pack.state.${job.state}`)}</p>
-                {job.result && <><p>{t('pack.resultDocuments', job.result)}</p><p>{t('pack.resultOther', job.result)}</p><p className="text-muted">{t('pack.resultVectors', { decision: t(`pack.vectorDecision.${job.result.vectors_decision}`) })}</p></>}
+                {job.result && <>
+                  <p>{t('pack.resultDocuments', job.result)}</p>
+                  {job.result.failures?.length ? (
+                    <details>
+                      <summary className="cursor-pointer text-bad-text">{t('pack.failurePaths', { count: job.result.failed })}</summary>
+                      <ul className="mt-2 flex max-h-32 list-none flex-col gap-1 overflow-y-auto p-0 text-xs text-muted">
+                        {job.result.failures.map(failure => <li key={failure.path} className="break-all"><span className="font-mono">{failure.path}</span> · {failure.error}</li>)}
+                      </ul>
+                    </details>
+                  ) : null}
+                  <p>{t('pack.resultOther', job.result)}</p>
+                  <p className="text-muted">{t('pack.resultVectors', { decision: t(`pack.vectorDecision.${job.result.vectors_decision}`) })}</p>
+                </>}
               </div>
             )}
             {(error || job?.error || query.error) && <p role="alert" className="ui-reveal text-bad-text">{error || job?.error || query.error?.message}</p>}
           </div>
           <DialogFooter>
-            {!job ? <><Button disabled={busy} onClick={close}>{t('pack.cancel')}</Button><Button variant="primary" disabled={busy || !file} onClick={() => file && void act(() => uploadKnowledgePack(file, passphrase))}>{busy && <Spinner />}{t(busy ? 'pack.checking' : 'pack.upload')}</Button></>
-              : <><Button disabled={busy} onClick={close}>{t(checked || running ? 'pack.cancel' : 'pack.done')}</Button>{checked && <Button variant="primary" disabled={busy} onClick={() => mirror ? setConfirming(true) : void act(() => startKnowledgeImport(job.id, false))}>{busy && <Spinner />}{t('pack.start')}</Button>}</>}
+            {!job ? <><Button disabled={busy} onClick={close}>{t('pack.cancel')}</Button><Button variant="primary" disabled={busy || restoring || !file} onClick={() => file && void act(() => uploadKnowledgePack(file, passphrase))}>{busy && <Spinner />}{t(busy ? 'pack.checking' : 'pack.upload')}</Button></>
+              : <><Button disabled={busy} onClick={close}>{t(checked ? 'pack.cancel' : running ? 'pack.close' : 'pack.done')}</Button>{running && <Button disabled={busy} onClick={() => void act(() => cancelKnowledgeImport(job.id))}>{t('pack.cancelImport')}</Button>}{checked && <Button variant="primary" disabled={busy} onClick={() => mirror ? setConfirming(true) : void act(() => startKnowledgeImport(job.id, false))}>{busy && <Spinner />}{t('pack.start')}</Button>}</>}
           </DialogFooter>
         </DialogContent>
       </Dialog>

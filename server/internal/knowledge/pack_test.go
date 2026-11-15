@@ -5,7 +5,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -231,6 +235,9 @@ func TestKnowledgePackRoundTrip(t *testing.T) {
 		t.Fatalf("import audit: %d %v", audits, err)
 	}
 	for _, role := range []string{"viewer", "operator"} {
+		if rec := b.do(role, http.MethodGet, "/api/v1/knowledge/import", nil, ""); rec.Code != http.StatusForbidden {
+			t.Fatalf("%s accessed latest import job: %d", role, rec.Code)
+		}
 		if rec := b.do(role, http.MethodGet, fmt.Sprintf("/api/v1/knowledge/import/%d", job.ID), nil, ""); rec.Code != http.StatusForbidden {
 			t.Fatalf("%s accessed import job: %d", role, rec.Code)
 		}
@@ -411,13 +418,51 @@ func packAssemble(t *testing.T, manifest packManifest, files map[string][]byte, 
 	return output.Bytes()
 }
 
+func packReplaceFile(t *testing.T, manifest *packManifest, files map[string][]byte, name string, data []byte, count int64) {
+	t.Helper()
+	sum := sha256.Sum256(data)
+	for i := range manifest.Files {
+		if manifest.Files[i].Name == name {
+			manifest.Files[i].SHA256 = hex.EncodeToString(sum[:])
+			manifest.Files[i].Bytes, manifest.Files[i].Count = int64(len(data)), count
+			files[name] = data
+			return
+		}
+	}
+	t.Fatalf("missing pack entry %q", name)
+}
+
+func TestKnowledgePackDocumentSizeLimit(t *testing.T) {
+	// Avoid base64 and tar copies of a 20 MiB original.
+	original := make([]byte, maxFileBytes+1)
+	d := packDocument{Path: "large.txt", Type: "manual", Format: "text", UpdatedAt: time.Now(), Original: original[:maxFileBytes]}
+	sum := sha256.Sum256(d.Original)
+	d.SHA256 = hex.EncodeToString(sum[:])
+	m := &Module{}
+	if err := m.validatePackDocument(d); err != nil {
+		t.Fatalf("file at limit refused: %v", err)
+	}
+	d.Original = original
+	sum = sha256.Sum256(d.Original)
+	d.SHA256 = hex.EncodeToString(sum[:])
+	var ue *userError
+	if err := m.validatePackDocument(d); !errors.As(err, &ue) || ue.code != "knowledge.pack_invalid" {
+		t.Fatalf("oversized original accepted: %v", err)
+	}
+}
+
 func TestKnowledgePackInvalid(t *testing.T) {
 	e := newPackTestEnv(t)
 	packFixtureDocuments(e)
-	data := packExportBytes(e, packExportRequest{})
+	space := packFakeSpace(t, e, []float32{1, 0, 0, 1}, "active")
+	packFillVectors(t, e, space.ID)
+	data := packExportBytes(e, packExportRequest{Vectors: true})
 	for _, test := range []struct{ name, passphrase, code string }{
 		{"hash", "", "knowledge.pack_invalid"}, {"count", "", "knowledge.pack_invalid"},
 		{"unknown", "", "knowledge.pack_invalid"}, {"duplicate", "", "knowledge.pack_invalid"},
+		{"zero vector", "", "knowledge.pack_invalid"}, {"uncompressed limit", "", "knowledge.pack_invalid"},
+		{"document limit", "", "knowledge.pack_invalid"}, {"repository file limit", "", "knowledge.pack_invalid"},
+		{"vector limit", "", "knowledge.pack_invalid"},
 		{"unsigned with passphrase", "wrong", "knowledge.pack_signature"}, {"signed without passphrase", "", "knowledge.pack_signature"},
 		{"wrong passphrase", "wrong", "knowledge.pack_signature"}, {"new format", "", "knowledge.pack_format"},
 	} {
@@ -433,6 +478,18 @@ func TestKnowledgePackInvalid(t *testing.T) {
 				extra = "../outside"
 			case "duplicate":
 				extra = "documents.jsonl"
+			case "zero vector":
+				clear(files["embeddings.bin"][sha256.Size : sha256.Size+8])
+				packReplaceFile(t, &mf, files, "embeddings.bin", files["embeddings.bin"], mf.Files[5].Count)
+			case "uncompressed limit":
+				mf.Files[0].Bytes = packUncompressedMax / 2
+				mf.Files[1].Bytes = packUncompressedMax / 2
+			case "document limit":
+				mf.Files[0].Count = packDocumentsMax + 1
+			case "repository file limit":
+				mf.Files[3].Count = packRepoFilesMax + 1
+			case "vector limit":
+				mf.Files[5].Count = packVectorsMax + 1
 			case "signed without passphrase", "wrong passphrase":
 				mf.Signature, _ = signManifest(mf, "correct")
 			case "new format":
@@ -446,6 +503,9 @@ func TestKnowledgePackInvalid(t *testing.T) {
 			if rec.Code != http.StatusBadRequest || failure.Code != test.code {
 				t.Fatalf("refusal: %d %s", rec.Code, rec.Body.String())
 			}
+			if strings.HasSuffix(test.name, "limit") && !strings.Contains(rec.Body.String(), "Max") {
+				t.Fatalf("limit not named: %s", rec.Body.String())
+			}
 			var jobs int
 			if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM knowledge_import_jobs`).Scan(&jobs); err != nil || jobs != 0 {
 				t.Fatalf("rejected job retained: %d %v", jobs, err)
@@ -455,6 +515,136 @@ func TestKnowledgePackInvalid(t *testing.T) {
 				t.Fatalf("rejected pack retained: %v %v", left, err)
 			}
 		})
+	}
+}
+
+func TestKnowledgePackCountsActualDocuments(t *testing.T) {
+	manifest := packManifest{Format: 1, PackID: strings.Repeat("a", 32), Origin: strings.Repeat("b", 32), ExportedAt: time.Now()}
+	files := map[string][]byte{}
+	for _, name := range packNames[:4] {
+		manifest.Files = append(manifest.Files, packFile{Name: name})
+		packReplaceFile(t, &manifest, files, name, nil, 0)
+	}
+	var docs bytes.Buffer
+	for i := range packDocumentsMax + 1 {
+		fmt.Fprintf(&docs, "{\"path\":\"%d.txt\"}\n", i)
+	}
+	packReplaceFile(t, &manifest, files, "documents.jsonl", docs.Bytes(), 0)
+	_, err := readPack(bytes.NewReader(packAssemble(t, manifest, files, "")), packTrust{}, packVisitor{})
+	var ue *userError
+	if !errors.As(err, &ue) || ue.code != "knowledge.pack_invalid" || !strings.Contains(ue.message, "packDocumentsMax") {
+		t.Fatalf("actual document count did not enforce the limit: %v", err)
+	}
+}
+
+func TestKnowledgePackVectorsOnlyForImportedChunks(t *testing.T) {
+	a := newPackTestEnv(t)
+	packFixtureDocuments(a)
+	space := packFakeSpace(t, a, []float32{1, 0, 0, 1}, "active")
+	packFillVectors(t, a, space.ID)
+	data := packExportBytes(a, packExportRequest{Vectors: true})
+	b := newPackTestEnv(t)
+	space = packFakeSpace(t, b, []float32{1, 0, 0, 1}, "active")
+	b.upload("admin", []testFile{{"local.md", "# 仅在目标环境\n\n保留这篇本地文档的独立内容。"}}, nil)
+	var localKey string
+	if err := b.pool.QueryRow(t.Context(), `SELECT encode(c.embed_key, 'hex') FROM knowledge_chunks c
+		JOIN knowledge_documents d ON d.id = c.document_id WHERE d.path = 'local.md' AND c.embed_key IS NOT NULL LIMIT 1`).Scan(&localKey); err != nil {
+		t.Fatal(err)
+	}
+	manifest, files := packRawFiles(t, data)
+	docs, _ := packContent(t, data, "")
+	docs[0].EmbedKeys = append(docs[0].EmbedKeys, localKey)
+	var documents, vectors bytes.Buffer
+	for _, doc := range docs {
+		if err := json.NewEncoder(&documents).Encode(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packReplaceFile(t, &manifest, files, "documents.jsonl", documents.Bytes(), int64(len(docs)))
+	vectors.Write(files["embeddings.bin"])
+	key, err := hex.DecodeString(localKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vectors.Write(key)
+	if err := binary.Write(&vectors, binary.LittleEndian, []float32{3, 4}); err != nil {
+		t.Fatal(err)
+	}
+	packReplaceFile(t, &manifest, files, "embeddings.bin", vectors.Bytes(), manifest.Files[5].Count+1)
+	data = packAssemble(t, manifest, files, "")
+	if _, err := readPack(bytes.NewReader(data), packTrust{}, packVisitor{vector: func(k []byte, v []float32) error {
+		if bytes.Equal(k, key) && (v[0] != .6 || v[1] != .8) {
+			t.Fatalf("vector not normalized: %v", v)
+		}
+		return nil
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := range 2 {
+		job := packComplete(b, packUpload(b, data, ""), false)
+		if job.Result.VectorsInserted == 0 || attempt == 1 && job.Result.Skipped != len(docs) {
+			t.Fatalf("imported chunks did not adopt vectors: %+v", job.Result)
+		}
+		var unexpected, pending int
+		if err := b.pool.QueryRow(t.Context(), `SELECT count(*) FROM knowledge_embeddings
+			WHERE space_id = $1 AND embed_key = decode($2, 'hex')`, space.ID, localKey).Scan(&unexpected); err != nil || unexpected != 0 {
+			t.Fatalf("local vector injected: %d %v", unexpected, err)
+		}
+		if err := b.pool.QueryRow(t.Context(), `SELECT count(*) FROM knowledge_chunks c
+			JOIN knowledge_documents d ON d.id = c.document_id WHERE d.imported_from = $1 AND c.embed_key IS NOT NULL
+			AND NOT EXISTS (SELECT 1 FROM knowledge_embeddings e WHERE e.space_id = $2 AND e.embed_key = c.embed_key)`, job.Origin, space.ID).Scan(&pending); err != nil || pending != 0 {
+			t.Fatalf("imported vectors missing: %d %v", pending, err)
+		}
+		if attempt == 0 {
+			if _, err := b.pool.Exec(t.Context(), `DELETE FROM knowledge_embeddings WHERE space_id = $1`, space.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func TestKnowledgePackDocumentFailuresContinue(t *testing.T) {
+	a := newPackTestEnv(t)
+	packFixtureDocuments(a)
+	data := packExportBytes(a, packExportRequest{})
+	manifest, files := packRawFiles(t, data)
+	docs, _ := packContent(t, data, "")
+	docs[0].Original = []byte{0xff, 0xfe, 'a', 0}
+	sum := sha256.Sum256(docs[0].Original)
+	docs[0].SHA256 = hex.EncodeToString(sum[:])
+	var documents bytes.Buffer
+	for _, doc := range docs {
+		if err := json.NewEncoder(&documents).Encode(doc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	packReplaceFile(t, &manifest, files, "documents.jsonl", documents.Bytes(), int64(len(docs)))
+	b := newPackTestEnv(t)
+	job := packComplete(b, packUpload(b, packAssemble(t, manifest, files, ""), ""), false)
+	if job.Result.New != 2 || job.Result.Failed != 1 || len(job.Result.Failures) != 1 ||
+		job.Result.Failures[0].Path != docs[0].Path || job.Result.Failures[0].Error == "" || job.Progress.Done != 3 {
+		t.Fatalf("document failure stopped import: %+v", job)
+	}
+	job = packComplete(b, packUpload(b, data, ""), false)
+	if job.Result.New != 1 || job.Result.Skipped != 2 || job.Result.Failed != 0 {
+		t.Fatalf("document failure was not retryable: %+v", job.Result)
+	}
+}
+
+func TestKnowledgePackDocumentFailureCap(t *testing.T) {
+	result := packImportResult{}
+	for i := range 101 {
+		if !result.failDocument(fmt.Sprintf("%d.md", i), userErrorf("无法解析")) {
+			t.Fatal("document failure not recorded")
+		}
+	}
+	if result.Failed != 101 || len(result.Failures) != 100 || result.Failures[99].Path != "99.md" {
+		t.Fatalf("failure cap: %+v", result)
+	}
+	for _, err := range []error{context.Canceled, context.DeadlineExceeded, errors.New("database unavailable")} {
+		if result.failDocument("infrastructure.md", err) {
+			t.Fatalf("infrastructure failure was swallowed: %v", err)
+		}
 	}
 }
 
@@ -551,7 +741,9 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	if err := a.module.store.finishSync(t.Context(), r.ID, repoSyncResult{commit: commit, version: "v1.0.0", stats: stats}, nil); err != nil {
 		t.Fatal(err)
 	}
-	data := packExportBytes(a, packExportRequest{Repos: []string{"app"}})
+	space := packFakeSpace(t, a, []float32{1, 0, 0, 1}, "active")
+	packFillVectors(t, a, space.ID)
+	data := packExportBytes(a, packExportRequest{Repos: []string{"app"}, Vectors: true})
 	existing, err := a.module.store.repoFiles(t.Context(), r.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -571,8 +763,10 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	if err := a.module.store.finishSync(t.Context(), r.ID, repoSyncResult{commit: nextCommit, version: "v1.1.0", stats: stats}, nil); err != nil {
 		t.Fatal(err)
 	}
-	newer := packExportBytes(a, packExportRequest{Repos: []string{"app"}})
+	packFillVectors(t, a, space.ID)
+	newer := packExportBytes(a, packExportRequest{Repos: []string{"app"}, Vectors: true})
 	b := newPackTestEnv(t)
+	space = packFakeSpace(t, b, []float32{1, 0, 0, 1}, "active")
 	job := packComplete(b, packUpload(b, data, ""), false)
 	rows, err := b.module.store.listRepos(t.Context())
 	if err != nil || len(rows) != 1 {
@@ -581,6 +775,9 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	repo := rows[0]
 	if !repo.Offline || repo.HasToken || repo.IntervalMinutes != 0 || repo.LastSyncedAt != nil || repo.LastCommit != commit || repo.Version != "v1.0.0" || job.Result.Repos != 1 {
 		t.Fatalf("offline source: %+v result=%+v", repo, job.Result)
+	}
+	if job.Result.VectorsInserted == 0 {
+		t.Fatalf("offline source vectors missing: %+v", job.Result)
 	}
 	search, _ := b.search("q=connection&type=code")
 	if search.Total != 1 || search.Items[0].Document.RepoPath != "pool.go" {
@@ -621,7 +818,10 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	if len(job.Plan.Repos) != 1 || job.Plan.Repos[0].Decision != "update" || job.Plan.Repos[0].Files != 1 {
 		t.Fatalf("offline update plan: %+v", job.Plan.Repos)
 	}
-	packComplete(b, job, false)
+	job = packComplete(b, job, false)
+	if job.Result.VectorsInserted == 0 {
+		t.Fatalf("updated offline source vectors missing: %+v", job.Result)
+	}
 	files, err := b.module.store.repoFiles(t.Context(), repo.ID)
 	if err != nil || len(files) != 1 || files["client.go"].id == 0 || files["pool.go"].id != 0 {
 		t.Fatalf("offline files not replaced: %+v %v", files, err)
@@ -638,6 +838,7 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 		t.Fatalf("offline delete: %d %s", rec.Code, rec.Body.String())
 	}
 	c := newPackTestEnv(t)
+	packFakeSpace(t, c, []float32{1, 0, 0, 1}, "active")
 	online, err := c.module.store.createRepo(t.Context(), repoInput{name: "app", url: server.URL + "/local.git", branch: "main",
 		includePaths: []string{}, excludePaths: []string{}, extensions: []string{"go"}, notesPaths: defaultRepoNotesPaths}, nil, "admin")
 	if err != nil {
@@ -650,7 +851,7 @@ func TestKnowledgePackOfflineRepo(t *testing.T) {
 	job = packComplete(c, job, false)
 	kept, err := c.module.store.repo(t.Context(), online.ID)
 	files, fileErr := c.module.store.repoFiles(t.Context(), online.ID)
-	if err != nil || fileErr != nil || kept.Offline || kept.URL != online.URL || len(files) != 0 || job.Result.Repos != 0 {
+	if err != nil || fileErr != nil || kept.Offline || kept.URL != online.URL || len(files) != 0 || job.Result.Repos != 0 || job.Result.VectorsInserted != 0 {
 		t.Fatalf("online source changed: %+v %+v %v %v", kept, job.Result, err, fileErr)
 	}
 	if fetches.Load() != 0 {
@@ -684,6 +885,12 @@ func TestKnowledgePackCancel(t *testing.T) {
 			t.Fatal("no document committed before cancellation")
 		}
 	}
+	latest := b.do("admin", http.MethodGet, "/api/v1/knowledge/import", nil, "")
+	var current packImportJob
+	decode(t, latest, &current)
+	if latest.Code != http.StatusOK || current.ID != job.ID || current.State != "running" {
+		t.Fatalf("running job not recoverable: %d %+v", latest.Code, current)
+	}
 	rec := b.do("admin", http.MethodPost, fmt.Sprintf("/api/v1/knowledge/import/%d/cancel", job.ID), nil, "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("cancel: %d %s", rec.Code, rec.Body.String())
@@ -708,11 +915,20 @@ func TestKnowledgePackJobFiles(t *testing.T) {
 	packFixtureDocuments(a)
 	data := packExportBytes(a, packExportRequest{})
 	b := newPackTestEnv(t)
+	if rec := b.do("admin", http.MethodGet, "/api/v1/knowledge/import", nil, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("empty latest job: %d %s", rec.Code, rec.Body.String())
+	}
 	expired := packUpload(b, data, "")
 	if _, err := b.pool.Exec(t.Context(), `UPDATE knowledge_import_jobs SET created_at = now() - interval '2 hours' WHERE id = $1`, expired.ID); err != nil {
 		t.Fatal(err)
 	}
 	checked := packUpload(b, data, "")
+	latest := b.do("admin", http.MethodGet, "/api/v1/knowledge/import", nil, "")
+	var current packImportJob
+	decode(t, latest, &current)
+	if latest.Code != http.StatusOK || current.ID != checked.ID || current.State != "checked" {
+		t.Fatalf("checked job not recoverable: %d %+v", latest.Code, current)
+	}
 	if rec := b.do("admin", http.MethodGet, fmt.Sprintf("/api/v1/knowledge/import/%d", expired.ID), nil, ""); rec.Code != http.StatusNotFound {
 		t.Fatalf("expired preview retained: %d %s", rec.Code, rec.Body.String())
 	}
@@ -726,18 +942,26 @@ func TestKnowledgePackJobFiles(t *testing.T) {
 	if _, err := os.Stat(b.module.packFilename(checked.ID)); !os.IsNotExist(err) {
 		t.Fatalf("cancelled preview retained: %v", err)
 	}
-	b.module.parser = testParser(t, "garbage", discardLog())
 	failed := packUpload(b, data, "")
+	if err := os.WriteFile(b.module.packFilename(failed.ID), []byte("damaged after precheck"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	packStart(b, failed.ID, false)
 	failed = packWait(b, failed.ID)
 	if failed.State != "failed" || failed.Error == "" {
 		t.Fatalf("failed job: %+v", failed)
 	}
-	if _, err := os.Stat(b.module.packFilename(failed.ID)); err != nil {
-		t.Fatalf("failed pack was not kept: %v", err)
+	if _, err := os.Stat(b.module.packFilename(failed.ID)); !os.IsNotExist(err) {
+		t.Fatalf("failed pack retained: %v", err)
 	}
-	b.module.parser = testParser(t, "parse", discardLog())
-	packComplete(b, packUpload(b, data, ""), false)
+	retry := packUpload(b, data, "")
+	if retry.ID == failed.ID {
+		t.Fatal("retry reused a failed job")
+	}
+	packComplete(b, retry, false)
+	if rec := b.do("admin", http.MethodGet, "/api/v1/knowledge/import", nil, ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != "null" {
+		t.Fatalf("terminal job returned as unfinished: %d %s", rec.Code, rec.Body.String())
+	}
 }
 
 func TestKnowledgePackExportScope(t *testing.T) {

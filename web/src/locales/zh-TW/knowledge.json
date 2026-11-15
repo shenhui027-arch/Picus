@@ -17,10 +17,13 @@
     "start": "開始匯入",
     "importing": "正在匯入",
     "cancel": "取消",
+    "close": "關閉",
+    "cancelImport": "取消匯入",
     "done": "完成",
     "failed": "操作失敗，請重試",
     "planDocuments": "新增 {{new}} · 更新 {{update}} · 相同 {{same}} · 衝突 {{conflict}}",
     "conflictPaths": "衝突 {{count}}",
+    "failurePaths": "失敗 {{count}}",
     "repoFiles": "{{count}} 個檔案",
     "repoDecision": {
       "new": "新增",
@@ -39,7 +42,7 @@
     "mirror": "映象",
     "mirrorCount": "將刪除 {{count}} 篇文件",
     "permanentDelete": "這些文件會被永久刪除，不能恢復。",
-    "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳過 {{skipped}} · 衝突 {{conflicts}}",
+    "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳過 {{skipped}} · 衝突 {{conflicts}} · 失敗 {{failed}}",
     "resultOther": "刪除 {{deleted}} · 程式碼儲存庫 {{repos}} · 採用向量 {{vectors_inserted}}",
     "resultVectors": "向量：{{decision}}",
     "vectorDecision": {

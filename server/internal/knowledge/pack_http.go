@@ -22,6 +22,7 @@ import (
 func (m *Module) registerPacks(r *httpapi.Router) {
 	r.Handle("POST /api/v1/knowledge/export", "admin", m.exportPack)
 	r.Handle("POST /api/v1/knowledge/import", "admin", m.uploadPack)
+	r.Handle("GET /api/v1/knowledge/import", "admin", m.latestPackJob)
 	r.Handle("GET /api/v1/knowledge/import/{id}", "admin", m.getPackJob)
 	r.Handle("POST /api/v1/knowledge/import/{id}/start", "admin", m.startPack)
 	r.Handle("POST /api/v1/knowledge/import/{id}/cancel", "admin", m.cancelPack)
@@ -176,6 +177,20 @@ func packJobID(r *http.Request) (int64, error) {
 		return 0, pgx.ErrNoRows
 	}
 	return id, nil
+}
+
+func (m *Module) latestPackJob(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	job, err := scanPackJob(m.store.pool.QueryRow(r.Context(), `SELECT `+packJobColumns+` FROM knowledge_import_jobs
+		WHERE file <> '' AND (state = 'running' OR (state = 'checked' AND created_at >= now() - interval '1 hour'))
+		ORDER BY (state = 'running') DESC, id DESC LIMIT 1`))
+	w.Header().Set("Cache-Control", "no-store")
+	if errors.Is(err, pgx.ErrNoRows) {
+		httpapi.WriteJSON(w, http.StatusOK, nil)
+	} else if err != nil {
+		m.writePackError(w, r, err)
+	} else {
+		httpapi.WriteJSON(w, http.StatusOK, job)
+	}
 }
 
 func (m *Module) getPackJob(w http.ResponseWriter, r *http.Request, _ auth.User) {

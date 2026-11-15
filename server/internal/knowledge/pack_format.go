@@ -19,9 +19,13 @@ import (
 )
 
 const (
-	importPackMax = int64(8 << 30)
-	packLineMax   = 64 << 20
-	manifestMax   = 64 << 10
+	importPackMax       = int64(8 << 30)
+	packUncompressedMax = int64(16 << 30)
+	packDocumentsMax    = 100000
+	packRepoFilesMax    = 200000
+	packVectorsMax      = 2000000
+	packLineMax         = 64 << 20
+	manifestMax         = 64 << 10
 )
 
 var packNames = []string{"documents.jsonl", "links.jsonl", "repos.jsonl", "repo_files.jsonl", "space.json", "embeddings.bin"}
@@ -142,6 +146,10 @@ func packInvalid() error {
 	return userErrorCode("knowledge.pack_invalid", "知识库包已损坏或内容不符合格式")
 }
 
+func packLimitInvalid(limit string) error {
+	return userErrorCode("knowledge.pack_invalid", "知识库包超过上限：%s", limit)
+}
+
 func packSignature() error {
 	return userErrorCode("knowledge.pack_signature", "知识库包的口令或签名不匹配")
 }
@@ -168,7 +176,7 @@ func regularPackEntry(h *tar.Header) bool {
 }
 
 // readPack never extracts entries. Visitors receive one bounded line or one vector at a time.
-func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, error) {
+func readPack(input io.Reader, trust packTrust, visit packVisitor) (_ packRead, resultErr error) {
 	out := packRead{keys: map[string]bool{}}
 	raw := bufio.NewReader(input)
 	gz, err := gzip.NewReader(raw)
@@ -177,7 +185,14 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 	}
 	defer gz.Close()
 	gz.Multistream(false)
-	tr := tar.NewReader(gz)
+	// Bound decompression too, including metadata tar.Reader consumes internally.
+	expanded := &io.LimitedReader{R: gz, N: packUncompressedMax + 1}
+	defer func() {
+		if expanded.N == 0 {
+			resultErr = packLimitInvalid("packUncompressedMax (16 GiB)")
+		}
+	}()
+	tr := tar.NewReader(expanded)
 	h, err := tr.Next()
 	if err != nil || h.Name != "manifest.json" || !regularPackEntry(h) || h.Size <= 0 || h.Size > manifestMax {
 		return out, packInvalid()
@@ -213,9 +228,22 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 			}
 		}
 	}
+	uncompressed := h.Size
 	for i, f := range mf.Files {
 		if f.Name != packNames[i] || f.Bytes < 0 || f.Bytes == math.MaxInt64 || f.Count < 0 || !packHex(f.SHA256, sha256.Size) {
 			return out, packInvalid()
+		}
+		if f.Bytes > packUncompressedMax-uncompressed {
+			return out, packLimitInvalid("packUncompressedMax (16 GiB)")
+		}
+		uncompressed += f.Bytes
+		switch {
+		case f.Name == "documents.jsonl" && f.Count > packDocumentsMax:
+			return out, packLimitInvalid("packDocumentsMax (100000)")
+		case f.Name == "repo_files.jsonl" && f.Count > packRepoFilesMax:
+			return out, packLimitInvalid("packRepoFilesMax (200000)")
+		case f.Name == "embeddings.bin" && f.Count > packVectorsMax:
+			return out, packLimitInvalid("packVectorsMax (2000000)")
 		}
 	}
 	docPaths, repos, filePaths := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -224,6 +252,9 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 		for _, key := range keys {
 			if !packHex(key, sha256.Size) {
 				return packInvalid()
+			}
+			if !out.keys[key] && len(out.keys) >= packVectorsMax {
+				return packLimitInvalid("packVectorsMax (2000000)")
 			}
 			out.keys[key] = true
 			out.listedKeys++
@@ -258,7 +289,8 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 			}
 			for count < f.Count {
 				key, vector := make([]byte, sha256.Size), make([]float32, sp.Dimensions)
-				if _, err = io.ReadFull(r, key); err != nil || binary.Read(r, binary.LittleEndian, vector) != nil || !finiteVector(vector) {
+				if _, err = io.ReadFull(r, key); err != nil || binary.Read(r, binary.LittleEndian, vector) != nil ||
+					!finiteVector(vector) || !normalizeVector(vector) {
 					return out, packInvalid()
 				}
 				encoded := hex.EncodeToString(key)
@@ -278,6 +310,9 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 			count, err = packLines(r, func(line []byte) error {
 				switch f.Name {
 				case "documents.jsonl":
+					if len(docPaths) >= packDocumentsMax {
+						return packLimitInvalid("packDocumentsMax (100000)")
+					}
 					var d packDocument
 					if json.Unmarshal(line, &d) != nil || docPaths[d.Path] || d.Path == "" {
 						return packInvalid()
@@ -299,6 +334,9 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 						return visit.repo(repo)
 					}
 				case "repo_files.jsonl":
+					if len(filePaths) >= packRepoFilesMax {
+						return packLimitInvalid("packRepoFilesMax (200000)")
+					}
 					var file packRepoFile
 					if json.Unmarshal(line, &file) != nil || !repos[file.Repo] || file.Path == "" || filePaths[file.Repo+"\x00"+file.Path] {
 						return packInvalid()
@@ -328,7 +366,7 @@ func readPack(input io.Reader, trust packTrust, visit packVisitor) (packRead, er
 		return out, packInvalid()
 	}
 	// Finish gzip's checksum and refuse appended archives or hidden trailing entries.
-	if n, err := io.CopyN(io.Discard, gz, 1); n != 0 || !errors.Is(err, io.EOF) {
+	if n, err := io.CopyN(io.Discard, expanded, 1); n != 0 || !errors.Is(err, io.EOF) {
 		return out, packInvalid()
 	}
 	if _, err := raw.ReadByte(); !errors.Is(err, io.EOF) {

@@ -91,7 +91,7 @@ func (m *Module) validatePackDocument(d packDocument) error {
 	format, err := formatOf(d.Path)
 	if problem != "" || filePath != d.Path || err != nil || format != d.Format || d.Type == "case" ||
 		d.UpdatedAt.IsZero() || strings.IndexByte(d.Title, 0) >= 0 || utf8.RuneCountInString(d.Title) > maxTitleRunes ||
-		!packHex(d.SHA256, sha256.Size) || len(d.Original) == 0 {
+		!packHex(d.SHA256, sha256.Size) || len(d.Original) == 0 || len(d.Original) > maxFileBytes {
 		return packInvalid()
 	}
 	if kind, err := parseDocType(d.Type); err != nil || kind != d.Type {

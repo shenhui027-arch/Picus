@@ -21,14 +21,33 @@ type packProgress struct {
 }
 
 type packImportResult struct {
-	New             int    `json:"new"`
-	Updated         int    `json:"updated"`
-	Skipped         int    `json:"skipped"`
-	Conflicts       int    `json:"conflicts"`
-	Deleted         int    `json:"deleted"`
-	Repos           int    `json:"repos"`
-	VectorsInserted int64  `json:"vectors_inserted"`
-	VectorsDecision string `json:"vectors_decision"`
+	New             int                 `json:"new"`
+	Updated         int                 `json:"updated"`
+	Skipped         int                 `json:"skipped"`
+	Conflicts       int                 `json:"conflicts"`
+	Failed          int                 `json:"failed"`
+	Deleted         int                 `json:"deleted"`
+	Repos           int                 `json:"repos"`
+	VectorsInserted int64               `json:"vectors_inserted"`
+	VectorsDecision string              `json:"vectors_decision"`
+	Failures        []packImportFailure `json:"failures"`
+}
+
+type packImportFailure struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+func (r *packImportResult) failDocument(filePath string, err error) bool {
+	var ue *userError
+	if !errors.As(err, &ue) {
+		return false
+	}
+	r.Failed++
+	if len(r.Failures) < 100 {
+		r.Failures = append(r.Failures, packImportFailure{Path: filePath, Error: ue.message})
+	}
+	return true
 }
 
 type packImportJob struct {
@@ -203,7 +222,7 @@ func (m *Module) savePackProgress(ctx context.Context, id int64, progress packPr
 
 func packResultDetail(result packImportResult) map[string]any {
 	return map[string]any{"new": result.New, "updated": result.Updated, "skipped": result.Skipped,
-		"conflicts": result.Conflicts, "deleted": result.Deleted, "repos": result.Repos,
+		"conflicts": result.Conflicts, "failed": result.Failed, "deleted": result.Deleted, "repos": result.Repos,
 		"vectors_inserted": result.VectorsInserted, "vectors_decision": result.VectorsDecision}
 }
 
@@ -256,7 +275,7 @@ func (m *Module) finishPackJob(workCtx context.Context, job packImportJob, resul
 		m.log.Error("finish knowledge import", "job", job.ID, "error", err)
 		return
 	}
-	if state == "done" || state == "cancelled" || state == "interrupted" {
+	if state == "done" || state == "failed" || state == "cancelled" || state == "interrupted" {
 		m.removePackFile(job.ID)
 	}
 	m.searchStatus.Store(nil)

@@ -19,9 +19,8 @@ func (m *Module) readJobPack(ctx context.Context, job packImportJob, visit packV
 }
 
 func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor string) (packImportResult, error) {
-	result := packImportResult{VectorsDecision: "none"}
-	// New vectors have no chunk references until later phases. Collection and model switches
-	// share this lock; deleteUnreferenced also leaves them alone while an import is running.
+	result := packImportResult{VectorsDecision: "none", Failures: []packImportFailure{}}
+	// Keep collection and model switches out until references and vectors both exist.
 	conn, _, err := m.lockIndex(ctx, true)
 	if err != nil {
 		return result, err
@@ -37,43 +36,6 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		return result, err
 	}
 	result.VectorsDecision = decision.Decision
-	if target != nil {
-		batch := &pgx.Batch{}
-		flush := func() error {
-			if batch.Len() == 0 {
-				return nil
-			}
-			replies := m.store.pool.SendBatch(ctx, batch)
-			defer replies.Close()
-			var inserted int64
-			for range batch.Len() {
-				tag, err := replies.Exec()
-				if err != nil {
-					return err
-				}
-				inserted += tag.RowsAffected()
-			}
-			if err := replies.Close(); err != nil {
-				return err
-			}
-			result.VectorsInserted += inserted
-			batch = &pgx.Batch{}
-			return nil
-		}
-		if _, err := m.readJobPack(ctx, job, packVisitor{vector: func(key []byte, vector []float32) error {
-			batch.Queue(`INSERT INTO knowledge_embeddings (space_id, embed_key, embedding) VALUES ($1, $2, $3)
-				ON CONFLICT DO NOTHING`, target.ID, key, vector)
-			if batch.Len() >= 250 {
-				return flush()
-			}
-			return ctx.Err()
-		}}); err != nil {
-			return result, err
-		}
-		if err := flush(); err != nil {
-			return result, err
-		}
-	}
 	documentSlot := false
 	releaseDocuments := func() {
 		if documentSlot {
@@ -97,6 +59,16 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		}
 		return ctx.Err()
 	}
+	failDocument := func(filePath string, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if result.failDocument(filePath, err) {
+			return advance(filePath)
+		}
+		return err
+	}
+	documentIDs, repoIDs := []int64{}, []int64{}
 	repos := map[string]*offlinePackIndex{}
 	defer func() {
 		for _, repo := range repos {
@@ -117,6 +89,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			switch packPathDecision(p, job.Origin, d.SHA256) {
 			case "same":
 				result.Skipped++
+				documentIDs = append(documentIDs, p.id)
 				return advance(d.Path)
 			case "conflict":
 				result.Conflicts++
@@ -124,21 +97,24 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 			}
 			doc, err := m.prepare(ctx, d.Path, d.Original, importDefaults{docType: d.Type, owner: d.Owner, source: d.Source}, actor)
 			if err != nil {
-				return err
+				return failDocument(d.Path, err)
 			}
 			doc.title, doc.docType, doc.owner, doc.source = d.Title, d.Type, d.Owner, d.Source
 			doc.service, doc.environment, doc.verifiedAt = d.Service, d.Environment, d.VerifiedAt
 			doc.updatedAt, doc.importedFrom = d.UpdatedAt, job.Origin
 			doc.fileAttrs = []string{"type", "owner", "service", "environment", "verified_at"}
-			_, replaced, err := m.store.save(ctx, doc)
+			stored, replaced, err := m.store.save(ctx, doc)
 			if errors.Is(err, errPackConflict) {
 				result.Conflicts++
 			} else if err != nil {
-				return err
-			} else if replaced {
-				result.Updated++
+				return failDocument(d.Path, err)
 			} else {
-				result.New++
+				documentIDs = append(documentIDs, stored.ID)
+				if replaced {
+					result.Updated++
+				} else {
+					result.New++
+				}
 			}
 			return advance(d.Path)
 		},
@@ -190,7 +166,64 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 		if err := m.store.finishOfflineRepo(ctx, repo); err != nil {
 			return result, err
 		}
+		repoIDs = append(repoIDs, repo.row.ID)
 		result.Repos++
+	}
+	if target != nil {
+		// Pack declarations do not prove ownership; use chunks saved by this job.
+		rows, err := m.store.pool.Query(ctx, `SELECT DISTINCT c.embed_key FROM knowledge_chunks c
+			JOIN knowledge_documents d ON d.id = c.document_id WHERE c.embed_key IS NOT NULL
+			AND ((d.id = ANY($1::bigint[]) AND d.imported_from = $2) OR d.repo_id = ANY($3::bigint[]))`,
+			documentIDs, job.Origin, repoIDs)
+		if err != nil {
+			return result, err
+		}
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[[]byte])
+		if err != nil {
+			return result, err
+		}
+		usedKeys := make(map[string]bool, len(keys))
+		for _, key := range keys {
+			usedKeys[string(key)] = true
+		}
+		batch := &pgx.Batch{}
+		flush := func() error {
+			if batch.Len() == 0 {
+				return nil
+			}
+			replies := m.store.pool.SendBatch(ctx, batch)
+			defer replies.Close()
+			var inserted int64
+			for range batch.Len() {
+				tag, err := replies.Exec()
+				if err != nil {
+					return err
+				}
+				inserted += tag.RowsAffected()
+			}
+			if err := replies.Close(); err != nil {
+				return err
+			}
+			result.VectorsInserted += inserted
+			batch = &pgx.Batch{}
+			return nil
+		}
+		if _, err := m.readJobPack(ctx, job, packVisitor{vector: func(key []byte, vector []float32) error {
+			if !usedKeys[string(key)] {
+				return ctx.Err()
+			}
+			batch.Queue(`INSERT INTO knowledge_embeddings (space_id, embed_key, embedding) VALUES ($1, $2, $3)
+				ON CONFLICT DO NOTHING`, target.ID, key, vector)
+			if batch.Len() >= 250 {
+				return flush()
+			}
+			return ctx.Err()
+		}}); err != nil {
+			return result, err
+		}
+		if err := flush(); err != nil {
+			return result, err
+		}
 	}
 	if job.Mirror {
 		for _, p := range job.checked.MirrorPaths {

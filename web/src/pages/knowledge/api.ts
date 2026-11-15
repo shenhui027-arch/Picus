@@ -32,7 +32,7 @@ export interface KnowledgeImportJob {
   origin: string;
   plan: KnowledgeImportPlan;
   progress: { done: number; total: number; current_path: string };
-  result?: { new: number; updated: number; skipped: number; conflicts: number; deleted: number; repos: number; vectors_inserted: number; vectors_decision: 'adopt' | 'discard' | 'none' };
+  result?: { new: number; updated: number; skipped: number; conflicts: number; failed: number; failures: { path: string; error: string }[]; deleted: number; repos: number; vectors_inserted: number; vectors_decision: 'adopt' | 'discard' | 'none' };
   error: string;
   mirror: boolean;
   created_by: string;
@@ -72,6 +72,7 @@ export async function uploadKnowledgePack(file: File, passphrase: string): Promi
 }
 
 export const getKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}`);
+export const getLatestKnowledgeImport = () => api<KnowledgeImportJob | null>('/knowledge/import');
 export const startKnowledgeImport = (id: number, mirror: boolean) => api<KnowledgeImportJob>(`/knowledge/import/${id}/start`, { method: 'POST', body: { mirror } });
 export const cancelKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}/cancel`, { method: 'POST' });
 export const renameOfflineRepo = (id: number, name: string) => api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body: { name } });
