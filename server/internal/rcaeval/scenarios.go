@@ -613,6 +613,35 @@ var recipes = map[string]recipe{
 		}
 		p.note("%s 约 %.0f 分钟前%s、持续 %.1f 分钟后恢复；本次%s", n.name, ago/60, episodeText(kind, m1), d/60, episodeText(kind, m2))
 	}},
+	"c29": {kind: "误报：告警服务或它调用路径上的依赖平时就周期性抖动（GC、定时任务、批处理），这次只是又一次同样的无害尖峰", plan: func(p *plan) {
+		// Odd seeds: the alerting entry itself jitters; even seeds: a service on its critical call path.
+		target, where := p.t.entry, "告警服务自身"
+		if p.seed%2 == 0 {
+			services, _ := p.critical()
+			if len(services) == 0 {
+				p.reject = "no critical service"
+				return
+			}
+			target, where = pick(p.r, services), "告警服务的下游依赖"
+		}
+		p.falseAlarm = true
+		// The same short slowdown again and again, through the baseline and the investigation:
+		// every gap and every length is the typical one disturbed by up to a fifth.
+		period := (5 + 10*p.r.Float64()) * 60
+		length := 30 + 70*p.r.Float64()
+		jitter := func() float64 { return 0.8 + 0.4*p.r.Float64() }
+		var bursts [][2]time.Time
+		for t := period * p.r.Float64(); t < p.horizon; t += period * jitter() {
+			d := math.Max(30, math.Min(100, length*jitter()))
+			bursts = append(bursts, [2]time.Time{p.at(t), p.at(t + d)})
+			p.spikes = append(p.spikes, [2]float64{t, t + d})
+		}
+		m := p.mag(2, 5)
+		p.add(Fault{Kind: fSlow, Target: target.name, Shape: "intermittent", Bursts: bursts, Mag: m}, 0)
+		p.noise = []string{target.name}
+		p.nowSpan = 90
+		p.note("无故障；%s %s 约每 %.1f 分钟慢一阵（×%.1f、约 %.0f 秒），入口 P99 目标值恰好设在一次尖峰之下", where, target.name, period/60, m, length)
+	}},
 }
 
 // recurringRoot picks the root of a fault that comes back, below the entry, and what goes wrong

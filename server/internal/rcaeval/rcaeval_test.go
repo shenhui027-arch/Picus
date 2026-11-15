@@ -27,6 +27,9 @@ func TestScenarios(t *testing.T) {
 				if name == "c27" || name == "c28" {
 					checkRecurring(t, &sc)
 				}
+				if name == "c29" {
+					checkSpike(t, &sc)
+				}
 				notes[sc.Note+"|"+sc.RootObject] = true
 				t.Logf("[%s] %s/%d root=%s(%s,%s) alert=%s +%s now=+%s lines=%d traces=%d series=%d symptoms=%v noise=%v %s",
 					time.Since(began).Round(time.Millisecond), name, seed, sc.RootObject, sc.RootKind, sc.Change, sc.AlertService,
@@ -75,7 +78,7 @@ func checkScenario(t *testing.T, sc *Scenario) {
 
 	// The root: it exists, and a parameter of it really changed inside the fault window.
 	if sc.RootObject == "" {
-		if sc.Name != "c26" {
+		if sc.Name != "c26" && sc.Name != "c29" {
 			fail("no root")
 		}
 		for _, f := range sc.Faults {
@@ -193,6 +196,73 @@ func checkScenario(t *testing.T, sc *Scenario) {
 	}
 	if len(sc.Lines) == 0 || sc.TraceCount() == 0 {
 		fail("no logs or no traces")
+	}
+}
+
+// Every seed of the recurring-spike false alarm can be generated, the jitter alternating between
+// the alerting service and a service it depends on.
+func TestRecurringSpikeSeeds(t *testing.T) {
+	for seed := int64(1); seed <= 15; seed++ {
+		t.Run(string(rune('a'+seed-1)), func(t *testing.T) {
+			t.Parallel()
+			sc := Build("c29", seed, testEnd)
+			checkScenario(t, &sc)
+			checkSpike(t, &sc)
+			t.Logf("c29/%d alert=%s noise=%v %s", seed, sc.AlertService, sc.Noise, sc.Note)
+		})
+	}
+}
+
+// checkSpike: nothing is a root, the only change is a periodic slowdown of the alerting service or
+// of something it calls, present all through the data, and the alert fired on one of its spikes.
+func checkSpike(t *testing.T, sc *Scenario) {
+	t.Helper()
+	fail := func(format string, args ...any) {
+		t.Errorf("%s/%d: "+format, append([]any{sc.Name, sc.Seed}, args...)...)
+	}
+	if sc.RootObject != "" || sc.RootKind != "" || len(sc.Faults) != 1 || len(sc.Noise) != 1 {
+		fail("want no root and exactly one noise fault, got root %q faults %d noise %v", sc.RootObject, len(sc.Faults), sc.Noise)
+		return
+	}
+	f := sc.Faults[0]
+	if f.Root || f.Target != sc.Noise[0] || f.Shape != "intermittent" {
+		fail("the jitter fault %+v", f)
+	}
+	reach := map[string]bool{sc.AlertService: true}
+	for grew := true; grew; {
+		grew = false
+		for _, e := range sc.Edges {
+			if reach[e.From] && !reach[e.To] && !e.Fallback && e.Prob >= 0.5 {
+				reach[e.To], grew = true, true
+			}
+		}
+	}
+	if !reach[f.Target] {
+		fail("%s is not on the critical call path of %s", f.Target, sc.AlertService)
+	}
+	if (sc.Seed%2 == 1) != (f.Target == sc.AlertService) {
+		fail("seed %d jitters %s, alert on %s", sc.Seed, f.Target, sc.AlertService)
+	}
+	before, on := 0, false
+	for _, b := range f.Bursts {
+		if d := b[1].Sub(b[0]); d < 30*time.Second || d > 100*time.Second {
+			fail("a spike lasts %s", d)
+		}
+		if b[0].Before(sc.FaultAt) {
+			before++
+		}
+		if b[0].Before(sc.AlertAt) && b[1].After(sc.AlertAt.Add(-4*time.Minute-sc.Lag-sc.Step)) {
+			on = true
+		}
+	}
+	if before < 3 {
+		fail("%d spikes in the baseline", before)
+	}
+	if !on {
+		fail("the alert at %s is not on a spike", sc.AlertAt)
+	}
+	if d := sc.Now.Sub(sc.AlertAt); d < 30*time.Second || d > 120*time.Second {
+		fail("investigation %s after the alert", d)
 	}
 }
 

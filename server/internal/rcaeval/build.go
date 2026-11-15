@@ -42,6 +42,7 @@ type plan struct {
 	noise       []string
 	missing     []string
 	falseAlarm  bool
+	spikes      [][2]float64 // a false alarm on a recurring harmless spike: the alert must fire on one of these
 	notes       []string
 	reject      string // the topology does not suit the recipe: try another attempt
 
@@ -388,6 +389,18 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		k := rec.firstFiring(cond, lo)
 		if k < 0 {
 			return Scenario{}, "false alarm did not fire"
+		}
+		if len(p.spikes) > 0 {
+			// The firing two-minute windows (from two minutes before the alert) must hold a spike.
+			at, on := rec.sampleTime(k)-lag, false
+			for _, b := range p.spikes {
+				if b[0] < at && b[1] > at-240-rec.step {
+					on = true
+				}
+			}
+			if !on {
+				return Scenario{}, "the false alarm did not fire on a spike"
+			}
 		}
 		target = &fired{t.entry, k, why[k]}
 		fires = append(fires, *target)
