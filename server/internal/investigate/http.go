@@ -174,7 +174,8 @@ func (m *Module) run(w http.ResponseWriter, r *http.Request, user auth.User) {
 	var body struct {
 		Language string `json:"language"`
 	}
-	if !httpapi.ReadJSON(w, r, &body) {
+	// No body at all is an older caller, as before this field existed.
+	if r.ContentLength != 0 && !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
 	if body.Language == "" {

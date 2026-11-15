@@ -38,6 +38,9 @@ type Incident struct {
 	ClosedAt     *time.Time        `json:"closed_at"`
 }
 
+// TimelineReopened is the system line written when a resolved incident fires again.
+const TimelineReopened = "告警再次触发，事件重开"
+
 // TimelineEntry is one line of an incident's history.
 type TimelineEntry struct {
 	ID    int64     `json:"id"`

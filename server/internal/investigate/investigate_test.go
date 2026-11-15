@@ -914,7 +914,11 @@ func TestReportLanguage(t *testing.T) {
 		t.Fatalf("unknown language: %d %s", status, body)
 	}
 	for _, language := range []string{"en", ""} {
-		if status, body := api(t, "operator", "POST", runPath, map[string]any{"language": language}); status != http.StatusCreated {
+		var payload any // no body at all: a caller from before the field existed
+		if language != "" {
+			payload = map[string]any{"language": language}
+		}
+		if status, body := api(t, "operator", "POST", runPath, payload); status != http.StatusCreated {
 			t.Fatalf("run in %q: %d %s", language, status, body)
 		}
 		settled(t, incidentID)
