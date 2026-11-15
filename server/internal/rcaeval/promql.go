@@ -252,8 +252,7 @@ type binaryExpr struct {
 }
 
 type unary struct {
-	neg bool
-	e   pExpr
+	e pExpr
 }
 
 // ---- the parser ----
@@ -379,7 +378,7 @@ func (p *parser) unaryExpr() (pExpr, error) {
 		if n, ok := e.(*numberLit); ok {
 			return &numberLit{-n.v}, nil
 		}
-		return &unary{neg: true, e: e}, nil
+		return &unary{e: e}, nil
 	}
 	return p.postfix()
 }

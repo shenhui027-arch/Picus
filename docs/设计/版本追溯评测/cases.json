@@ -1,0 +1,542 @@
+[
+ {
+  "ghsa": "GHSA-wv6g-x823-wx9m",
+  "url": "https://github.com/gruntwork-io/terragrunt",
+  "fixed": "1.1.1",
+  "range": "< 1.1.1",
+  "commit": "668891c5a2ad2996f134bb8b00098754674ea94a",
+  "published": "2026-10-15",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-xhmx-w2j4-rw3q",
+  "url": "https://github.com/projectdiscovery/nuclei",
+  "fixed": "3.10.0",
+  "range": ">= 3.0.0, < 3.10.0",
+  "commit": "9611926a9a1ca99e8ed554d1b26fbeff60e06368",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-246p-cpwv-v3jq",
+  "url": "https://github.com/labstack/echo",
+  "fixed": "5.1.0",
+  "range": "< 5.1.0",
+  "commit": "22e4b71109ef072ef011a489066ec662ca9565b2",
+  "published": "2026-10-28",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-2wvm-8mvp-22qv",
+  "url": "https://github.com/pocket-id/pocket-id",
+  "fixed": "2.9.0",
+  "range": ">= 2.6.0, <= 2.8.0",
+  "commit": "8a7577497131229badb35cb4b3a4227b1300afff",
+  "published": "2026-08-28",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-f94q-w3w8-cj67",
+  "url": "https://github.com/projectcapsule/capsule",
+  "fixed": "0.13.7",
+  "range": ">= 0.13.0, < 0.13.7",
+  "commit": "8d89d6865df6f41c7faa22fc9e807a57b01bfd0e",
+  "published": "2026-09-18",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-mf5c-hw34-4hpp",
+  "url": "https://github.com/aquaproj/aqua",
+  "fixed": "2.60.1",
+  "range": "< 2.60.1",
+  "commit": "d5b02b220188de376a661b3aabfa912202a1a59a",
+  "published": "2026-08-28",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-358w-w75h-x6rx",
+  "url": "https://github.com/gopacket/gopacket",
+  "fixed": "1.7.2",
+  "range": "<= 1.7.1",
+  "commit": "508044327cc2c065b3db753c010a027e7d1ca621",
+  "published": "2026-11-10",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-65gg-g7rw-6cpc",
+  "url": "https://github.com/TomWright/dasel",
+  "fixed": "3.11.2",
+  "range": ">= 3.0.0, < 3.11.2",
+  "commit": "eee03aec28d4a33d6138098d065b7b37b85e3c55",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-48v2-6jcm-fc99",
+  "url": "https://github.com/mtzanidakis/praktor",
+  "fixed": "0.9.1",
+  "range": "<= 0.9.0",
+  "commit": "c3731eeda01c0b3ec1dbd13cccd5a147c3182141",
+  "published": "2026-11-03",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-8q3c-rjr9-xxrp",
+  "url": "https://github.com/VictoriaMetrics/VictoriaMetrics",
+  "fixed": "1.146.0",
+  "range": ">= 1.137.0, < 1.146.0",
+  "commit": "710c920d6083327042a309e449fae4383617d817",
+  "published": "2026-09-03",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-pp88-jhwj-5qh5",
+  "url": "https://github.com/filebrowser/filebrowser",
+  "fixed": "2.63.17",
+  "range": "< 2.63.17",
+  "commit": "f30fca636c1af9ef401e9a82ff60391cb3db97e1",
+  "published": "2026-11-13",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-64f3-v33m-w89f",
+  "url": "https://github.com/lxc/incus",
+  "fixed": "7.2.0",
+  "range": "< 7.2.0",
+  "commit": "2e01078366e2653712719dec82318e51c6d21b28",
+  "published": "2026-08-28",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-992q-9gwp-7r79",
+  "url": "https://github.com/zitadel/zitadel",
+  "fixed": "4.15.3",
+  "range": "< 4.15.3",
+  "commit": "c97012f0c5dc2fe960ae6e940cbea23229f0557f",
+  "published": "2026-09-11",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-q5j5-6p94-4gwc",
+  "url": "https://github.com/qax-os/excelize",
+  "fixed": "2.11.0",
+  "range": "< 2.11.0",
+  "commit": "93f0b3caed37f21ef5079e3259c6c21dcfe68453",
+  "published": "2026-09-10",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-mrg3-qvqr-jw29",
+  "url": "https://github.com/coredns/coredns",
+  "fixed": "1.14.7",
+  "range": "<= 1.14.6",
+  "commit": "530b0a5ff2ad68cc0421f10dd93568945cc671c9",
+  "published": "2026-09-17",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-jpvm-9frm-hjcq",
+  "url": "https://github.com/projectdiscovery/nuclei",
+  "fixed": "3.10.0",
+  "range": ">= 3.0.0, < 3.10.0",
+  "commit": "ccbfb12bd01447ba25f6e755dfb2bee677736da6",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-cqxr-jxr2-85pq",
+  "url": "https://github.com/TomWright/dasel",
+  "fixed": "3.11.1",
+  "range": ">= 3.0.0, <= 3.11.0",
+  "commit": "4c91d0d02dc59ce8404709b1bfed7a6fabe62f68",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-4hq8-gpf5-8p68",
+  "url": "https://github.com/podman-container-tools/podman",
+  "fixed": "5.8.4",
+  "range": "< 5.8.4",
+  "commit": "6c431b73dbf8e4b20b778644d7a80caebdb75050",
+  "published": "2026-09-24",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-wwv9-g5x4-966q",
+  "url": "https://github.com/drakkan/sftpgo",
+  "fixed": "2.7.6",
+  "range": ">= 2.5.0, <= 2.7.5",
+  "commit": "dc8886bc079094b4ac2338df683f358b7676b5eb",
+  "published": "2026-10-15",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-3hcj-9m7p-wwm9",
+  "url": "https://github.com/gotify/server",
+  "fixed": "3.0.0",
+  "range": "< 3.0.0",
+  "commit": "a8744482c668e07a61798573ec8e17bd3f6009f9",
+  "published": "2026-10-15",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-9468-v6mj-fppw",
+  "url": "https://github.com/centrifugal/centrifugo",
+  "fixed": "6.9.0",
+  "range": "<= 6.8.4",
+  "commit": "84d38cea1dd2efa24375a148817a974c8727f4b0",
+  "published": "2026-09-02",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-fh2f-xfxc-q9cc",
+  "url": "https://github.com/bablilayoub/openhole",
+  "fixed": "0.1.2",
+  "range": "<= 0.1.1",
+  "commit": "a28c27adde2a7ed0c347b730c8707208c0f78ed3",
+  "published": "2026-07-28",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-pg59-5vwg-4jxq",
+  "url": "https://github.com/emiago/sipgo",
+  "fixed": "1.4.1",
+  "range": "<= 1.4.0",
+  "commit": "a7be60a07f48c06b3cdd5a7d35eb820b3df5736c",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-g5jq-qmqr-qrwf",
+  "url": "https://github.com/gofiber/fiber",
+  "fixed": "2.52.3",
+  "range": ">= 2.52.1, <= 2.52.2",
+  "commit": "1aac6f618b6bd3e159d2449acb4232a2170b976b",
+  "published": "2026-10-30",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-637c-6jxx-4rwm",
+  "url": "https://github.com/kedacore/keda",
+  "fixed": "2.21.0",
+  "range": "< 2.21.0",
+  "commit": "1e21cc798dedd079e696cdb45388eddc5e18365d",
+  "published": "2026-10-15",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-hjf4-fphr-2h65",
+  "url": "https://github.com/open-telemetry/opentelemetry-go",
+  "fixed": "0.21.0",
+  "range": "< 0.21.0",
+  "commit": "ba71b09e6ed272e93a669aeaec1e98b1df4cc582",
+  "published": "2026-09-29",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-q7hv-xx6h-q2x8",
+  "url": "https://github.com/external-secrets/external-secrets",
+  "fixed": "1.3.2",
+  "range": ">= 0.10.0, < 1.3.2",
+  "commit": "25aa09275861e3ed6fc5d2a1a60b9ac3df4a93ba",
+  "published": "2026-10-06",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-fmmf-xq98-g327",
+  "url": "https://github.com/go-vikunja/vikunja",
+  "fixed": "2.7.0",
+  "range": ">= 0.13.0, <= 2.6.0",
+  "commit": "60e543777b4d3ec8376f5485911cdec697e8c8ee",
+  "published": "2026-10-09",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-fx5j-qcqg-grpf",
+  "url": "https://github.com/qax-os/excelize",
+  "fixed": "2.11.0",
+  "range": "< 2.11.0",
+  "commit": "93f0b3caed37f21ef5079e3259c6c21dcfe68453",
+  "published": "2026-09-10",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-qgw5-7j4f-fg97",
+  "url": "https://github.com/projectdiscovery/nuclei",
+  "fixed": "3.10.0",
+  "range": ">= 3.0.0, < 3.10.0",
+  "commit": "638be4481d27f1bbf90f971bbf6e3023777f2089",
+  "published": "2026-09-22",
+  "split": "dev"
+ },
+ {
+  "ghsa": "GHSA-c5pq-fr2g-9jpf",
+  "url": "https://github.com/rabbitmq/amqp091-go",
+  "fixed": "1.13.0",
+  "range": "< 1.13.0",
+  "commit": "143c1ace5fa7344cee135e5c7d22970f0de68282",
+  "published": "2026-09-17",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-74hp-mggr-hv58",
+  "url": "https://github.com/sonirico/mcp-shell",
+  "fixed": "0.6.0",
+  "range": "< 0.6.0",
+  "commit": "f31377fce6ec31114e5a4398c0e5270552bce09f",
+  "published": "2026-08-25",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-h6cj-26g5-67fv",
+  "url": "https://github.com/OpenListTeam/OpenList",
+  "fixed": "4.2.3",
+  "range": "<= 4.2.2",
+  "commit": "9cc5dd969b9833c8cb4e14c338c3571dfdbe2108",
+  "published": "2026-09-03",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-xghw-p77p-3r7x",
+  "url": "https://github.com/hyperledger/fabric-ca",
+  "fixed": "1.5.21",
+  "range": "<= 1.5.20",
+  "commit": "d379df823534d56dec0166a6da8f0415e3beee24",
+  "published": "2026-08-14",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-v67p-phpq-fc8x",
+  "url": "https://github.com/traefik/traefik",
+  "fixed": "3.7.13",
+  "range": ">= 3.2.0, < 3.7.13",
+  "commit": "55bbda4f65e0f9c533c870983a767a7081126db7",
+  "published": "2026-09-10",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-298f-872v-2rcx",
+  "url": "https://github.com/oras-project/oras",
+  "fixed": "1.3.3",
+  "range": "< 1.3.3",
+  "commit": "440eb65d07a0631f131944d28e7c29d562ec17f3",
+  "published": "2026-08-28",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-vrcc-3ch7-hppw",
+  "url": "https://github.com/getkin/kin-openapi",
+  "fixed": "0.149.0",
+  "range": ">= 0.136.0, < 0.149.0",
+  "commit": "9814d1f2b212f3508bf52296aa9e248b2122a5a9",
+  "published": "2026-10-15",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-j8px-rmrx-76h9",
+  "url": "https://github.com/caddyserver/caddy",
+  "fixed": "2.11.4",
+  "range": "<= 2.11.3",
+  "commit": "176b043b0104cee3f894023cd5a598ac29e404bb",
+  "published": "2026-09-18",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-w6r9-248c-frg8",
+  "url": "https://github.com/rabbitmq/amqp091-go",
+  "fixed": "1.14.0",
+  "range": "< 1.14.0",
+  "commit": "6723e8cff8710f0a6bf5fb4af375e285052535b3",
+  "published": "2026-10-08",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-g3pg-frfm-pr2m",
+  "url": "https://github.com/openfga/openfga",
+  "fixed": "1.18.1",
+  "range": "<= 1.18.0",
+  "commit": "171806c93b86bca29e0212ceb8b6ee9c48eb9ac3",
+  "published": "2026-09-16",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-xvg2-cgv6-6h7v",
+  "url": "https://github.com/tinfoil-factory/netfoil",
+  "fixed": "0.4.0",
+  "range": "< 0.4.0",
+  "commit": "891d3513c77999a9deef9f23506807d9653ee448",
+  "published": "2026-07-29",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-5p54-whvp-x327",
+  "url": "https://github.com/anycable/anycable",
+  "fixed": "1.6.15",
+  "range": "<= 1.6.14",
+  "commit": "d2cbadec792f038f4695c84a65c0d957b0fde72c",
+  "published": "2026-09-18",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-qmcq-xw74-w667",
+  "url": "https://github.com/uniget-org/cli",
+  "fixed": "0.27.6",
+  "range": "< 0.27.6",
+  "commit": "7b4f18a9f00f0955f830c7ccf266ed0de5f9fd91",
+  "published": "2026-08-17",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-hff9-5pqw-6w9f",
+  "url": "https://github.com/imgproxy/imgproxy",
+  "fixed": "4.0.16",
+  "range": ">= 4.0.0, < 4.0.16",
+  "commit": "a821b6a4cb07a1bf2bb9077431d1c1e734d79917",
+  "published": "2026-10-30",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-f5pj-2738-996m",
+  "url": "https://github.com/sonirico/mcp-shell",
+  "fixed": "0.6.0",
+  "range": "< 0.6.0",
+  "commit": "f31377fce6ec31114e5a4398c0e5270552bce09f",
+  "published": "2026-08-25",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-x3g7-qrwc-f6c5",
+  "url": "https://github.com/alexandre-daubois/ember",
+  "fixed": "1.4.2",
+  "range": "< 1.4.2",
+  "commit": "fcb7160e58dba58d6f9b5033cc312fdedc8c9f6b",
+  "published": "2026-08-20",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-c8w2-fgvx-vhv4",
+  "url": "https://github.com/kcp-dev/kcp",
+  "fixed": "0.31.4",
+  "range": "< 0.31.4",
+  "commit": "7437cdcfec8f927d1a9bf1b2dd1e075d038e27ca",
+  "published": "2026-09-18",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-gfjv-gqf2-c888",
+  "url": "https://github.com/gardener/gardener",
+  "fixed": "1.142.6",
+  "range": "< 1.142.6",
+  "commit": "63751db97dca6cc5ee5f966d4963415de6ae5545",
+  "published": "2026-09-22",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-3c6w-j9xm-8h2h",
+  "url": "https://github.com/corazawaf/coraza",
+  "fixed": "3.8.0",
+  "range": ">= 3.0.0, < 3.8.0",
+  "commit": "cae3c7407e7b84372c207033de03f15f89bf351a",
+  "published": "2026-10-08",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-8fcf-v89g-xpg6",
+  "url": "https://github.com/traefik/traefik",
+  "fixed": "3.7.13",
+  "range": ">= 3.6.11, <= 3.7.12",
+  "commit": "ddc1bf4660b85fd61fafdd821eb8216fb1a0b130",
+  "published": "2026-09-22",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-x89h-7h96-v88f",
+  "url": "https://github.com/schollz/croc",
+  "fixed": "11.5.2",
+  "range": "< 11.5.2",
+  "commit": "25fe49b6f14db99f517e902cfef76299ad0a95a3",
+  "published": "2026-11-09",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-5gpm-rgj3-9q76",
+  "url": "https://github.com/zalando/skipper",
+  "fixed": "0.27.37",
+  "range": "< 0.27.37",
+  "commit": "2cfceabaa6ff0af65b312dcb9bcbe84691b9d507",
+  "published": "2026-09-17",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-494m-4556-wf5p",
+  "url": "https://github.com/imgproxy/imgproxy",
+  "fixed": "4.0.17",
+  "range": ">= 3.3.0, < 4.0.17",
+  "commit": "39fd9e844a8a46084161502e993d5a3c16ccf28d",
+  "published": "2026-10-30",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-w72w-9qmj-c9qm",
+  "url": "https://github.com/anycable/anycable",
+  "fixed": "1.6.15",
+  "range": "<= 1.6.14",
+  "commit": "201c67e99e463ed63bd6b345562f4c458385fcee",
+  "published": "2026-09-18",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-mmg6-4qmv-6pc8",
+  "url": "https://github.com/infracost/infracost",
+  "fixed": "0.10.45",
+  "range": "< 0.10.45",
+  "commit": "4d39331afc0e27752d16d9d91c34583e5e8487fb",
+  "published": "2026-09-08",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-mmq5-xm89-9pfg",
+  "url": "https://github.com/imgproxy/imgproxy",
+  "fixed": "4.0.16",
+  "range": ">= 3.3.0, <= 4.0.15",
+  "commit": "a821b6a4cb07a1bf2bb9077431d1c1e734d79917",
+  "published": "2026-10-30",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-74vm-87hj-r66f",
+  "url": "https://github.com/getkin/kin-openapi",
+  "fixed": "0.146.0",
+  "range": "<= 0.145.0",
+  "commit": "f5441d67f855ed34d975b3b85665764644ab1459",
+  "published": "2026-10-16",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-fpmh-frq8-7rj8",
+  "url": "https://github.com/klauspost/compress",
+  "fixed": "1.20.2",
+  "range": "<= 1.20.1",
+  "commit": "7f5d8528720c895a6106f201719f87eb030a565d",
+  "published": "2026-10-27",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-wchh-mrv2-5h4q",
+  "url": "https://github.com/mayswind/ezbookkeeping",
+  "fixed": "1.6.0",
+  "range": ">= 0.10.0, < 1.6.0",
+  "commit": "d79a5beb8037e529dc4dc64a6d22bd2d02b2e986",
+  "published": "2026-11-09",
+  "split": "holdout"
+ },
+ {
+  "ghsa": "GHSA-26w5-6g95-gj28",
+  "url": "https://github.com/runatlantis/atlantis",
+  "fixed": "0.45.0",
+  "range": ">= 0.19.8, < 0.45.0",
+  "commit": "ea4e4ceebf8b387d015fff7ed8a7fcca33279afe",
+  "published": "2026-08-21",
+  "split": "holdout"
+ }
+]

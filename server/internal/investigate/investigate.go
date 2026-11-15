@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -409,6 +410,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
+		f.gaps = append(f.gaps, traceGaps(steps)...)
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
@@ -438,4 +440,20 @@ func (m *Module) readIncident(ctx context.Context, user auth.User, id int64) (in
 		return detail, 0, fmt.Errorf("decode incident %d: %w", id, err)
 	}
 	return detail, http.StatusOK, nil
+}
+
+// traceGaps records, whatever the model wrote, each version trace that stopped at a batch's end: an
+// investigation has no one to confirm going on. The step's summary says so (the tool that writes it
+// reads it back: agenttools.TraceStoppedAtBatch).
+func traceGaps(steps []agent.Step) []string {
+	var gaps []string
+	for _, step := range steps {
+		if step.Name != "trace_versions" {
+			continue
+		}
+		if looked, ok := agenttools.TraceStoppedAtBatch(step.Summary); ok {
+			gaps = append(gaps, fmt.Sprintf("版本追溯：已追溯 %d 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯", looked))
+		}
+	}
+	return gaps
 }

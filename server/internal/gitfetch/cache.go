@@ -2,6 +2,8 @@ package gitfetch
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,9 +19,11 @@ import (
 )
 
 // Cache is the history fetched so far, one go-git object store per source in <root>/<source id>
-// (directories 0700). It is bounded: a source's store over PerSource is emptied and fetched anew
-// as needed; when all of them together pass Total, whole stores are removed, least recently used
-// first (never the one in use). Nothing of it is in the database: it is a cache, losing it costs
+// (directories 0700). PerSource and Total are thresholds for cleaning up, not hard quotas: after
+// each use, and at startup (Prune), a source's store over PerSource is emptied and fetched anew as
+// needed, and when all of them together pass Total, whole stores are removed, least recently used
+// first (never one in use). While fetches run, the cache can be over them by what those fetches
+// bring (each bounded by the step limit). Nothing of it is in the database: it is a cache, losing it costs
 // only fetching again.
 type Cache struct {
 	root      string
@@ -74,7 +78,23 @@ func (c *Cache) Prune(keep []int64) error {
 			return err
 		}
 	}
-	return nil
+	// What a crash left over the limits goes now, not at the next fetch: a store over its own limit
+	// is emptied, then the least recently used until the total fits.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, err = os.ReadDir(c.root)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		dir := filepath.Join(c.root, entry.Name())
+		if size, err := directorySize(dir); err == nil && size > c.perSource {
+			if err := os.RemoveAll(dir); err != nil {
+				return err
+			}
+		}
+	}
+	return c.trim()
 }
 
 func (c *Cache) sourceLock(id int64) *sync.Mutex {
@@ -90,13 +110,21 @@ func (c *Cache) sourceLock(id int64) *sync.Mutex {
 
 // use runs fn on a source's store, holding its lock; dir is the store's directory. Waiting for the
 // lock ends with ctx: ErrBusy.
-func (c *Cache) use(ctx context.Context, id int64, fn func(store *filesystem.Storage, dir string) error) (err error) {
-	store, dir, release, err := c.open(ctx, id)
+func (c *Cache) use(ctx context.Context, src Source, fn func(store *filesystem.Storage, dir string) error) (err error) {
+	store, dir, release, err := c.open(ctx, src)
 	if err != nil {
 		return err
 	}
 	defer func() { err = errors.Join(err, release()) }()
 	return fn(store, dir)
+}
+
+// addressFile, in a store, holds the digest of the address its objects came from.
+const addressFile = ".address"
+
+func dirExists(dir string) bool {
+	info, err := os.Stat(dir)
+	return err == nil && info.IsDir()
 }
 
 // ErrBusy: another request is reading the source's history and this one gave up waiting.
@@ -125,13 +153,29 @@ func (c *Cache) remove(name string, lock *sync.Mutex) error {
 }
 
 // open holds the source lock until release closes the store and enforces both limits.
-func (c *Cache) open(ctx context.Context, id int64) (*filesystem.Storage, string, func() error, error) {
+func (c *Cache) open(ctx context.Context, src Source) (*filesystem.Storage, string, func() error, error) {
+	id := src.ID
 	lock := c.sourceLock(id)
 	if err := lockCtx(ctx, lock); err != nil {
 		return nil, "", nil, err
 	}
 	dir := filepath.Join(c.root, strconv.FormatInt(id, 10))
+	// A store holds the objects of one address. A request that read the source before it moved (or
+	// one for the new address, after such a request) finds the other address's objects here: they
+	// are dropped, so nothing fetched from one server answers for another.
+	sum := sha256.Sum256([]byte(src.URL))
+	want := hex.EncodeToString(sum[:])
+	if have, err := os.ReadFile(filepath.Join(dir, addressFile)); (err == nil && string(have) != want) || (errors.Is(err, os.ErrNotExist) && dirExists(dir)) {
+		if err := os.RemoveAll(dir); err != nil {
+			lock.Unlock()
+			return nil, "", nil, err
+		}
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
+		lock.Unlock()
+		return nil, "", nil, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, addressFile), []byte(want), 0600); err != nil {
 		lock.Unlock()
 		return nil, "", nil, err
 	}

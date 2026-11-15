@@ -53,7 +53,7 @@ func TestLiveServers(t *testing.T) {
 			}
 			start = time.Now()
 			head := interval.Commits[0].Hash
-			changes, err := f.Changes(t.Context(), src, []string{head})
+			changes, _, err := f.Changes(t.Context(), src, []string{head})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -65,11 +65,12 @@ func TestLiveServers(t *testing.T) {
 			}
 			t.Logf("diff of %s: %d files, truncated %v, %d KB (%s)", head[:12], len(diff.Files), diff.Truncated, diff.Bytes>>10, time.Since(start).Round(time.Millisecond))
 			start = time.Now()
-			_, files, received, err := f.Files(t.Context(), src, c.branch, func(p string) bool { return strings.HasPrefix(p, c.notes) }, 512<<10)
-			if err != nil || len(files) == 0 {
-				t.Fatalf("release notes by path: %d files, %v", len(files), err)
+			files := 0
+			_, _, received, err := f.Files(t.Context(), src, c.branch, func(p string) bool { return strings.HasPrefix(p, c.notes) }, 512<<10, 500, func(gitfetch.File) error { files++; return nil })
+			if err != nil || files == 0 {
+				t.Fatalf("release notes by path: %d files, %v", files, err)
 			}
-			t.Logf("release notes %s on %s: %d files, %d KB (%s)", c.notes, c.branch, len(files), received>>10, time.Since(start).Round(time.Millisecond))
+			t.Logf("release notes %s on %s: %d files, %d KB (%s)", c.notes, c.branch, files, received>>10, time.Since(start).Round(time.Millisecond))
 			again, err := f.Interval(t.Context(), src, c.from, c.to)
 			if err != nil || again.Bytes != 0 {
 				t.Fatalf("second interval fetched %d bytes: %v", again.Bytes, err)

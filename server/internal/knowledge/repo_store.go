@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"picus/internal/auth"
+	"picus/internal/gitfetch"
 )
 
 var (
@@ -138,11 +139,18 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if in.vectorEnabledOmitted {
 		in.vectorEnabled = old.VectorEnabled
 	}
+	// Decided here, on the row as it is now under its lock: the caller chose to keep "the stored
+	// token" from a row it read before its connection check, and another save may have moved the
+	// source (and its token) to another server meanwhile. A token is kept only for the origin it
+	// was saved for; otherwise the source is saved without one.
 	sealed := old.tokenSealed
-	if in.clearToken {
+	switch {
+	case in.clearToken:
 		sealed = nil
-	} else if tokenSealed != nil {
+	case tokenSealed != nil:
 		sealed = tokenSealed
+	case !gitfetch.SameOrigin(old.URL, in.url):
+		sealed = nil
 	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
@@ -181,9 +189,11 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	return r, nil
 }
 
-func (s *store) recordHistory(ctx context.Context, id int64, status, detail string) error {
+// recordHistory stores what a capability check of the source at url found. A source moved to another
+// address meanwhile keeps its own (cleared) state: the result is not about it.
+func (s *store) recordHistory(ctx context.Context, id int64, url, status, detail string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE knowledge_repos
-		SET history_status = $2, history_detail = $3, history_checked_at = now() WHERE id = $1`, id, status, detail)
+		SET history_status = $2, history_detail = $3, history_checked_at = now() WHERE id = $1 AND url = $4`, id, status, detail, url)
 	if err != nil {
 		return fmt.Errorf("record repository history check: %w", err)
 	}

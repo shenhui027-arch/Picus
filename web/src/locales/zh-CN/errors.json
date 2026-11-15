@@ -28,7 +28,8 @@
   },
   "assistant": {
     "busy": "上一条回复还在生成中",
-    "context_invalid": "页面对象无效，请去掉对象后重试"
+    "context_invalid": "页面对象无效，请去掉对象后重试",
+    "question_expired": "这个问题已过期，请直接发消息继续"
   },
   "workflows": {
     "not_found": "这个工作流不存在或已被删除",
@@ -219,6 +220,20 @@
     "repo_sync_failed": "同步失败，服务器内部错误",
     "history_busy": "正在为这个来源取数，请稍后再试",
     "history_range_reversed": "from 须比 to 早",
-    "history_from_required": "需要显式给出起始版本（from）"
+    "history_from_required": "需要显式给出起始版本（from）",
+    "trace_cursor_expired": "追溯游标已过期，请重新开始追溯",
+    "trace_cursor_foreign": "这个追溯是别人发起的，不能继续",
+    "trace_cursor_invalid": "追溯游标无效",
+    "trace_direction_invalid": "direction 须为 back 或 forward",
+    "trace_filter_invalid": "关键词或符号最多 200 个字，且不能含控制字符",
+    "trace_filter_required": "开始追溯须至少填写路径、关键词、符号中的一项",
+    "trace_needs_answer": "继续追溯需要用户在对话里确认",
+    "trace_no_question": "这个游标不需要确认，直接继续追溯",
+    "trace_plan_changed": "追溯开始后版本标签变了，请重新开始追溯",
+    "trace_source_gone": "追溯的来源已删除",
+    "trace_source_moved": "追溯的来源已改地址，请重新开始追溯",
+    "trace_stopped": "用户选择了停止追溯",
+    "trace_version_changed": "追溯开始后在用版本改了，请重新开始追溯",
+    "trace_version_required": "追溯需要来源设置语义化的在用版本"
   }
 }

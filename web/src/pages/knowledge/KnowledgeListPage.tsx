@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
-import { docTypes, listPageSize, shortCommit, useDocumentList, useKnowledgeStats, useRepos, type DocType, type KnowledgeDocument } from './api';
-import { actionLink, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
+import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, useRepos, type DocType, type KnowledgeDocument } from './api';
+import { actionLink, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { RepoFilter } from './RepoFilter';
@@ -160,7 +160,7 @@ export function KnowledgeListPage() {
                     <Td className="py-2">
                       <Link to={`/knowledge/documents/${doc.id}`} className={`motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg ${doc.type === 'code' ? 'break-all font-mono text-[13px]' : ''}`}>{doc.title}</Link>
                       <span className="block break-all font-mono text-xs leading-[18px] text-dim">
-                        {doc.type === 'code' ? <span title={doc.repo_commit}>{shortCommit(doc.repo_commit)}</span> : doc.path}
+                        {doc.type === 'code' ? <Revision repoId={doc.repo_id} commit={doc.repo_commit} /> : doc.path}
                         {doc.incident_id != null && (
                           <> · <Link to={`/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{t('list.incident', { id: doc.incident_id })}</Link></>
                         )}

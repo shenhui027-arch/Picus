@@ -407,6 +407,23 @@
     "mismatchPlain": "待處理：嵌入服務返回的向量與建索引時不一致。可能是換了模型，也可能是同一個模型換成了 Q4 或更低的量化。建議換回 Q8 或全精度，或者重建索引；確知原因、願意新舊向量混用時也可以接受。在你接受或重建之前，新內容不會寫入向量索引，檢索結果會標為可能不可靠",
     "packageTooOld": "資料庫裡安裝的 pgvector 軟體包版本過舊（可用 {{version}}，需要 {{required}} 以上），請升級資料庫伺服器上的 pgvector 包後再建立擴充套件",
     "slowTip": "嵌入服務處理這些片段太慢，會自動重試，不算放棄。",
+    "notice": {
+      "batch_fallback": "批次地址不可用，已改用主地址",
+      "batch_cleanup_pending": "批次地址返回的向量與主地址不一致，已停用批次地址；還有向量待清除，稍後自動繼續",
+      "batch_mismatch": "批次地址返回的向量與主地址不一致，已停用批次地址並清除了 {{removed}} 條向量，按主地址重算。請檢查批次地址上的模型和量化（Q4 及以下與 F16 不算同一個）",
+      "batch_mismatch_cosine": "批次地址返回的向量與主地址不一致（最低餘弦 {{min_cosine}}），已停用批次地址並清除了 {{removed}} 條向量，按主地址重算。請檢查批次地址上的模型和量化（Q4 及以下與 F16 不算同一個）",
+      "input_too_long": "有片段超過服務的輸入上限 {{limit}} token，沒有截斷",
+      "embedding_unreachable": "連不上嵌入服務",
+      "embedding_timeout": "嵌入服務響應超時",
+      "embedding_server": "嵌入服務報錯",
+      "embedding_rate_limited": "嵌入服務限流",
+      "embedding_rejected": "嵌入服務拒絕了請求",
+      "embedding_malformed": "嵌入服務返回的不是預期的向量",
+      "embedding_failed": "嵌入請求失敗",
+      "status": "{{text}}（{{status}}）",
+      "detail": "{{text}}：{{detail}}"
+    },
+    "pausedUntil": "已暫停，{{time}} 後繼續",
     "switchBlock": {
       "pending": "仍在生成向量或等待重試，暫不能切換",
       "left_out": "有 {{n}} 個片段已放棄或太慢（最多允許 {{allowed}} 個），請先點「重試失敗項」"

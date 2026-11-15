@@ -39,8 +39,10 @@ func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool 
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.not_found", "会话不存在")
 	case errors.Is(err, errQuestionNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.question_not_found", "这条消息没有提问")
+	case errors.Is(err, errQuestionExpired):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.question_expired", "这个问题已过期，请直接发消息继续")
 	case errors.Is(err, errQuestionClosed):
-		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.question_closed", "这个问题已经回答过、被跳过或已过期")
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.question_closed", "这个问题已经回答过或被跳过")
 	case errors.Is(err, errOptionInvalid):
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.option_invalid", "没有这个选项")
 	default:
@@ -159,6 +161,9 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	use, err := m.conversationUsage(ctx, c)
 	if m.failed(w, r, err) {
 		return
+	}
+	for i := range items {
+		items[i] = items[i].public()
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore, "usage": use})
 }

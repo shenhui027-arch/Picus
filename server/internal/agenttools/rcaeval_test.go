@@ -25,7 +25,7 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the second phase (docs/设计/AI排障算法评估与升级方案.md §4.3–4.5, §4.8): 28
+// The evaluation of the troubleshooting algorithm (docs/设计/排障算法.md): 30
 // classes of simulated faults, three seeds each, served by stand-ins for Prometheus, Tempo and Loki,
 // go through the real telemetry routes and the real tools.
 //
@@ -34,10 +34,9 @@ import (
 // RCAEVAL_REPORT=<file> also writes the table as Markdown.
 //
 // Two parts. The baseline replays what a model typically asks today and measures whether the root
-// cause is even visible in what it gets. The second part judges the phase-two tools
-// (get_rca_candidates, service_anomalies, trace_error_summary) by the contract below; until they
-// exist it is reported as not implemented and does not fail. Once they exist, every assertion is
-// hard, for every scenario and seed.
+// cause is even visible in what it gets. The second part judges the tools (get_rca_candidates,
+// service_anomalies, trace_error_summary) by the contract below; every assertion is hard, for
+// every scenario and seed.
 
 const (
 	rcaResultCap  = 16 << 10 // what the engine gives the model of one result
@@ -83,7 +82,7 @@ type rcaRow struct {
 
 // rcaKnownLimits lists, one exact scenario/seed at a time (no patterns), the cases whose hard
 // assertions are known to fail, each with its reason and the known limitation it is recorded
-// under (docs/验收/RCA第二期/README.md). They run and count as misses like any other; they only
+// under (docs/验收/排障算法/README.md). They run and count as misses like any other; they only
 // do not fail the gate. The entry was added after seeing the result, on 2026-11-15.
 // verdict is the one way of failing that is tolerated for the entry: with any other verdict its
 // problems fail the gate as usual.
@@ -101,7 +100,7 @@ func TestRCAEval(t *testing.T) {
 		seed int64
 	}
 	// RCAEVAL_SEEDS=6,7 runs other seeds than the ones the rules were tuned on: the held-out
-	// set, run once when the rules are final and reported apart (docs/验收/RCA第二期).
+	// set, run once when the rules are final and reported apart (docs/验收/排障算法).
 	seeds := rcaeval.Seeds
 	if list := os.Getenv("RCAEVAL_SEEDS"); list != "" {
 		seeds = nil
@@ -303,7 +302,7 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 	row.baseSeen = mentions(given.String(), sc.RootObject)
 	row.baseQueries = [3]int{prom.Queries(), tempo.Searches() + tempo.Fetched(), loki.Queries()}
 
-	// ---- the second phase, by its contract ----
+	// ---- the tools, by their contract ----
 	if _, ok := byName["get_rca_candidates"]; !ok {
 		return row
 	}

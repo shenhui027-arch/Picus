@@ -229,6 +229,9 @@ export function SymbolsPane({ doc, symbol, onSymbol }: { doc: DocumentDetail; sy
         <Lookup doc={doc} name={symbol} onBack={() => onSymbol(null)} />
       ) : symbols.isPending ? (
         <PaneSkeleton />
+      ) : symbols.isError ? (
+        // A failed request is not a file without symbols: say so, with a retry.
+        <LookupState query={symbols} empty={null} />
       ) : (
         <Outline doc={doc} symbols={items} />
       )}

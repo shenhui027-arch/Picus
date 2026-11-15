@@ -161,11 +161,8 @@ type counter struct {
 	first, last int
 }
 
-func (c *counter) add(k int, v float64) {
-	if c.data == nil {
-		return
-	}
-	c.data[k] += v
+func (c *counter) add(k int) {
+	c.data[k]++
 	if c.first < 0 || k < c.first {
 		c.first = k
 	}
@@ -259,9 +256,9 @@ func (r *recorder) graph(e *edge, end float64, failed bool, clientDur, serverDur
 		g.failed = counter{data: make([]float64, r.nbins), first: -1}
 		r.graphs[key] = g
 	}
-	g.total.add(k, 1)
+	g.total.add(k)
 	if failed {
-		g.failed.add(k, 1)
+		g.failed.add(k)
 	}
 	g.client.observe(k, clientDur)
 	if serverDur >= 0 {
@@ -432,7 +429,7 @@ func (r *recorder) window(h *hist, k, n int) (calls, errs float64, buckets []flo
 	return buckets[nb], errs, buckets
 }
 
-// meanLatency is the mean server span duration of a service over bins [from, to].
+// stats sums server span counts, errors, and durations over bins [from, to].
 func (r *recorder) stats(h *hist, from, to int) (calls, errs, sum float64) {
 	nb := len(h.bounds)
 	for k := max(0, from); k <= to && k < r.nbins; k++ {

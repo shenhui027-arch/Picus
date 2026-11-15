@@ -132,7 +132,14 @@
     "label": "Question from the assistant",
     "chosen": "Chose: {{label}}",
     "skipped": "Not answered",
-    "expired": "Expired"
+    "expired": "Expired",
+    "trace": {
+      "back": "Traced {{done}} version intervals back from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "forward": "Traced {{done}} version intervals forward from the version in use, {{version}} (as far as {{last}}), and stopped. Continue tracing?",
+      "more": "Trace {{n}} more versions",
+      "until_found": "Keep tracing until the cause is found",
+      "stop": "Stop"
+    }
   },
   "steps": {
     "running": "Running",

@@ -50,6 +50,7 @@ func (m *Module) historyRoutes(r *httpapi.Router) {
 	r.Handle("GET /api/v1/knowledge/repos/{id}/versions", "viewer", m.repoVersions)
 	r.Handle("GET /api/v1/knowledge/repos/{id}/versions/commits", "viewer", m.versionCommits)
 	r.Handle("GET /api/v1/knowledge/repos/{id}/commits/{hash}", "viewer", m.commitDetail)
+	r.Handle("GET /api/v1/knowledge/repos/{id}/trace", "viewer", m.traceVersions)
 	r.Handle("POST /api/v1/knowledge/repos/{id}/history/check", "admin", m.checkHistory)
 }
 
@@ -130,7 +131,7 @@ func (m *Module) checkHistoryRefs(ctx context.Context, row repoRow, src gitfetch
 			status, detail = "unsupported", reason
 		}
 	}
-	if saveErr := m.store.recordHistory(ctx, row.ID, status, detail); saveErr != nil {
+	if saveErr := m.store.recordHistory(ctx, row.ID, row.URL, status, detail); saveErr != nil {
 		return nil, saveErr
 	}
 	if err != nil {
@@ -218,7 +219,10 @@ func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.U
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_from_required", "非语义化版本须同时指定 from 和 to 标签")
 		return
 	}
-	if a, b := parseSemver(from), parseSemver(to); a.ok && b.ok && a.compare(b) >= 0 {
+	// Reversed only on one release line: across lines a higher number may well be the older side (what
+	// 3.2.10 has that 3.3.1 lacks, to see whether a fix was backported); linear in the answer says
+	// whether from is an ancestor.
+	if a, b := parseSemver(from), parseSemver(to); a.ok && b.ok && a.line() == b.line() && a.compare(b) >= 0 {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_range_reversed", "from 须比 to 早：区间是 to 有而 from 没有的提交")
 		return
 	}
@@ -324,16 +328,21 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Path    string `json:"path"`
 		From    string `json:"from,omitempty"`
 		Action  string `json:"action"`
-		Added   int    `json:"added"`
-		Deleted int    `json:"deleted"`
-		Omitted bool   `json:"omitted"`
-		Binary  bool   `json:"binary"`
-		Large   bool   `json:"large"`
-		Diff    string `json:"diff,omitempty"`
+		Added   *int   `json:"added"` // null when not computed: see uncounted
+		Deleted *int   `json:"deleted"`
+		// Uncounted: why added and deleted are null (size_limit, transfer_limit, text_budget).
+		Uncounted string `json:"uncounted,omitempty"`
+		Omitted   bool   `json:"omitted"`
+		Binary    bool   `json:"binary"`
+		Large     bool   `json:"large"`
+		Diff      string `json:"diff,omitempty"`
 	}
 	files := make([]file, len(diff.Files))
 	for i, f := range diff.Files {
-		files[i] = file{f.Path, f.From, f.Action, f.Added, f.Deleted, f.Omitted, f.Binary, f.Large, f.Patch}
+		files[i] = file{Path: f.Path, From: f.From, Action: f.Action, Omitted: f.Omitted, Binary: f.Binary, Large: f.Large, Diff: f.Patch, Uncounted: f.Uncounted}
+		if f.Uncounted == "" && !f.Omitted && !f.Binary {
+			files[i].Added, files[i].Deleted = &f.Added, &f.Deleted
+		}
 	}
 	parents := append([]string{}, diff.Commit.Parents...)
 	httpapi.WriteJSON(w, http.StatusOK, struct {

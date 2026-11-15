@@ -60,6 +60,7 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 		t.repoVersions(),
 		t.versionCommits(),
 		t.commitDetail(),
+		t.traceVersions(),
 		t.getTopology(),
 		t.queryKube(),
 	}
@@ -82,6 +83,14 @@ func tool(name, description, schema string, run func(context.Context, auth.User,
 
 func userError(format string, args ...any) error {
 	return &agent.UserError{Message: fmt.Sprintf(format, args...)}
+}
+
+// knowledgeTool is tool for the tools that read the knowledge base (documents, code repositories,
+// their symbols and history): switched off together where a person turns the knowledge base off.
+func knowledgeTool(name, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+	t := tool(name, description, schema, run)
+	t.Capability = agent.CapabilityKnowledge
+	return t
 }
 
 // decodeArgs reads the arguments strictly: a misspelled name is reported to the model instead of
