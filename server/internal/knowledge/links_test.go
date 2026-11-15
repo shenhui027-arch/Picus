@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestNormalizeLinkTarget(t *testing.T) {
@@ -396,5 +397,42 @@ func TestSearchNeighbors(t *testing.T) {
 	}
 	if rec := e.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q("zebra")+"&neighbors=maybe", nil, ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("neighbors=maybe: %d", rec.Code)
+	}
+}
+
+// A link whose percent-escapes decode to bytes that are not text (a file name in another encoding,
+// a NUL), or whose target is far too long, must not make its document impossible to import: the
+// database refuses such values, and the save would roll back every time.
+func TestOddLinkTargetsDoNotBreakTheImport(t *testing.T) {
+	for target, want := range map[string]string{
+		"%CE%C4%B5%B5.md": "a/%CE%C4%B5%B5.md", // GBK bytes: kept as written
+		"a%00b.md":        "a/a%00b.md",
+		"x.md#%ff":        "a/x.md",
+		"%E6%96%87.md":    "a/文.md",
+	} {
+		got, anchor, _, ok := normalizeLinkTarget("a/doc.md", target)
+		if !ok || got != want || !utf8.ValidString(got) || !utf8.ValidString(anchor) || strings.ContainsRune(got+anchor, 0) {
+			t.Errorf("%q: path %q anchor %q ok %v, want %q", target, got, anchor, ok, want)
+		}
+	}
+	long := strings.Repeat("d/", 300) + "x.md"
+	links := documentLinks("a/doc.md", []parsedLink{
+		{Label: "长路径", Target: long},
+		{Label: "长地址", Target: "data:text/plain," + strings.Repeat("A", 5000)},
+		{Label: "正常", Target: "ok.md"},
+	})
+	if len(links) != 1 || links[0].targetPath != "a/ok.md" {
+		t.Fatalf("over-long targets kept: %+v", links)
+	}
+
+	e := newTestEnv(t)
+	body := "# 链接\n\n[文档](%CE%C4%B5%B5.md) [空](a%00b.md) [锚](x.md#%ff) [长](" + long + ") [数据](data:text/plain," + strings.Repeat("A", 5000) + ") [好](ok.md)\n"
+	doc := importedDoc(t, e.upload("operator", []testFile{{"a/doc.md", body}}, nil))
+	var stored int
+	if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM knowledge_links WHERE document_id = $1`, doc.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 4 {
+		t.Fatalf("%d links stored, want the four that fit", stored)
 	}
 }

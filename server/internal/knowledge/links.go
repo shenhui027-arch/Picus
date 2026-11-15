@@ -7,6 +7,8 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/yuin/goldmark/ast"
@@ -19,7 +21,9 @@ const (
 	// tens of thousands of rows into every save.
 	maxDocumentLinks  = 500
 	maxLinkLabelRunes = 200
-	maxBacklinks      = 100
+	// maxLinkTargetRunes bounds a target as written; a data: address can run to megabytes.
+	maxLinkTargetRunes = 2000
+	maxBacklinks       = 100
 	// Neighbours come from the first neighbourSeeds hits and are at most maxNeighbours: they are a
 	// hint for where to read next, not a second result list.
 	neighbourSeeds = 5
@@ -96,9 +100,14 @@ func documentLinks(docPath string, parsed []parsedLink) []link {
 	var out []link
 	for _, p := range parsed {
 		targetPath, anchor, external, ok := normalizeLinkTarget(docPath, p.Target)
-		if !ok {
+		// A target longer than a path or an address can be is dropped: no document is stored at
+		// such a path, and it would not fit the index on unresolved paths. So is one that is not
+		// text.
+		if !ok || utf8.RuneCountInString(targetPath) > maxPathRunes || utf8.RuneCountInString(p.Target) > maxLinkTargetRunes ||
+			!utf8.ValidString(p.Target) || strings.ContainsFunc(p.Target, unicode.IsControl) {
 			continue
 		}
+		anchor = truncateRunes(anchor, maxLinkLabelRunes)
 		out = append(out, link{section: p.Section, label: truncateRunes(p.Label, maxLinkLabelRunes), target: p.Target,
 			targetPath: targetPath, anchor: anchor, external: external})
 		if len(out) == maxDocumentLinks {
@@ -144,13 +153,16 @@ func normalizeLinkTarget(docPath, target string) (targetPath, anchor string, ext
 	return targetPath, anchor, false, true
 }
 
-// unescapeLinkPart decodes percent-encoding; a malformed escape leaves the text as written, which
-// then simply matches no document.
+// unescapeLinkPart decodes percent-encoding. What does not decode to text stays as written and
+// then simply matches no document: a malformed escape, and escapes that give bytes which are not
+// UTF-8 (a file name in another encoding) or a control character. The database refuses both, and
+// a refused link would roll back the save of its whole document.
 func unescapeLinkPart(s string) string {
-	if decoded, err := url.PathUnescape(s); err == nil {
-		return decoded
+	decoded, err := url.PathUnescape(s)
+	if err != nil || !utf8.ValidString(decoded) || strings.ContainsFunc(decoded, unicode.IsControl) {
+		return s
 	}
-	return s
+	return decoded
 }
 
 // linkFallback is the second path a target is tried at: without an extension, the Markdown file of
