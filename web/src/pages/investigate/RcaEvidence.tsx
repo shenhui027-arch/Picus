@@ -85,7 +85,7 @@ function useAt() {
 }
 
 // The server writes instants into its sentences as RFC 3339; shown as the site's clock time instead.
-const instant = /d{4}-d{2}-d{2}Td{2}:d{2}:d{2}(?:.d+)?(?:Z|[+-]d{2}:d{2})/g;
+const instant = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
 
 function useSiteTimes() {
   const at = useAt();
