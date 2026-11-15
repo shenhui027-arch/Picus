@@ -28,8 +28,13 @@ export interface Message {
   role: 'user' | 'assistant';
   content: string;
   status: MessageStatus;
+  /** The server's own wording, in Chinese; shown when the code beside it is not one this console words. */
   error: string;
   notice: string;
+  /** Stable codes of `error` and `notice`; `error_code` starting with "llm." is a model failure, worded as on the models page. */
+  error_code?: string;
+  error_params?: Record<string, string | number>;
+  notice_code?: string;
   model_name: string;
   run_id: number | null;
   created_at: string;
