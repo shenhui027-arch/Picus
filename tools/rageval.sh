@@ -12,6 +12,8 @@
 # The held-out set (docs/设计/向量检索与RAG升级方案/留出集) instead: RAGEVAL_SET_HOST=<its set/ directory>
 # RAGEVAL_SPLIT=dev|sealed (dev: the visible 10%); the sealed split reports totals only and checks the set against snapshot.json. RAGEVAL_BATCH_URL embeds the documents
 # (the same model on a GPU), queries still go to RAGEVAL_EMBED_URL.
+# RAGEVAL_RESUME_HOST=<a directory outside the repository, one per run> makes a sealed run resumable:
+# run the same command again after an interruption and it continues the same run (evalresume_test.go).
 #
 # Needs Docker; a throwaway pgvector/pgvector:pg17 is started and removed.
 set -u
@@ -21,6 +23,11 @@ set_args=()
 if [ -n "${RAGEVAL_SET_HOST:-}" ]; then
   TEST=TestRetrievalEvalSet
   set_args=(-v "$RAGEVAL_SET_HOST:/set:ro" -e RAGEVAL_SET=/set -e RAGEVAL_SPLIT="${RAGEVAL_SPLIT:-dev}" -e RAGEVAL_BATCH_URL="${RAGEVAL_BATCH_URL:-}")
+  if [ -n "${RAGEVAL_RESUME_HOST:-}" ]; then
+    mkdir -p "$RAGEVAL_RESUME_HOST" || exit 2
+    run=$(git -C "$ROOT" rev-parse --short=12 HEAD)$(git -C "$ROOT" diff --quiet HEAD -- server || echo -dirty)
+    set_args+=(-v "$RAGEVAL_RESUME_HOST:/resume" -e RAGEVAL_RESUME=/resume -e RAGEVAL_RUN="$run")
+  fi
 fi
 NET=picus-rageval-$$
 PG=picus-rageval-pg-$$
