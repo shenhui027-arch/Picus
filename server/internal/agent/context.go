@@ -75,9 +75,17 @@ func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
 	if l.estimate(parts.total()) <= window*compressAbovePercent/100 {
 		return parts
 	}
+	r.compress(l, &parts, func() bool { return l.estimate(parts.total()) < window*compressBelowPercent/100 })
+	return parts
+}
+
+// compress swaps older tool results for their one-line summaries, oldest first, until enough says
+// so or only the keepRecentResults latest are left whole, and keeps parts up to date. It reports
+// whether it swapped anything.
+func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
 	compressed := false
 	for i := 0; i < len(l.results)-keepRecentResults; i++ {
-		if l.estimate(parts.total()) < window*compressBelowPercent/100 {
+		if enough() {
 			break
 		}
 		res := &l.results[i]
@@ -98,7 +106,7 @@ func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
 		r.notified[noticeCompressed] = true
 		r.emit(Event{Type: EventNotice, Message: "较早的工具结果已压缩，以免超出模型的上下文窗口；完整结果仍可在步骤里查看。"})
 	}
-	return parts
+	return compressed
 }
 
 // noticeCompressed keys the compression notice in run.notified: once per run, whichever agent compressed.

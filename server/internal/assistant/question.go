@@ -196,8 +196,10 @@ func (a *asking) tool() agent.Tool {
 		Description: "向正在控制台对话的用户提一个问题，让他从 2 到 3 个固定选项里点选一个。调用后你这一轮回复立即结束，用户点选后作为下一条消息回到你这里，带着问题、所选项和你填的游标。" +
 			"何时用：只在继续下去需要用户拍板时用（例如追溯已到上限、是否再继续追）；能自己判断的不要问。调用前先把已经查到的情况写出来，问题里不要重复。" +
 			fmt.Sprintf("每轮回复最多问一次；连续追问超过 %d 次会被拒绝，那时请直接基于已有信息作答。", maxQuestionsInARow),
-		Schema:  json.RawMessage(askUserSchema),
-		MinRole: "viewer", Source: "builtin",
+		Brief:    "继续下去需要用户拍板时用：给用户 2 到 3 个选项点选，调用后这一轮回复结束。",
+		Resident: []string{agent.RoleAssistant},
+		Schema:   json.RawMessage(askUserSchema),
+		MinRole:  "viewer", Source: "builtin",
 		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 			q, err := parseQuestion(raw)
 			if err != nil {

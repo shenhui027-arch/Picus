@@ -73,6 +73,7 @@ func ProposeAction(proposer ActionProposer, origin actions.Origin, max int) agen
 			"unit 是 systemd 服务名；dir 是绝对路径的目录，哪些目录可以清理由每台设备的 Edge 决定，不允许时会直接告诉你。" +
 			fmt.Sprintf("何时用：证据已经指向明确的处置办法，而且它在目录里。每次最多提出 %d 个；同样的候选已在等待审批时会返回那一张，不要重复提出。", max) +
 			"提出之后要告诉用户：这只是候选，等待审批，尚未执行。",
+		Brief:   "证据已指向动作目录里的某个处置办法时用：提交一张待审批单，不执行任何东西。",
 		Schema:  json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin",
 		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {

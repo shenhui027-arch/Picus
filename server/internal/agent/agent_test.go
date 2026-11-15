@@ -475,9 +475,11 @@ func TestSpecialistHasNoAllowanceOfItsOwn(t *testing.T) {
 // A specialist that ends without a word hands the coordinator a plain statement that it gave none.
 func TestSpecialistWithoutAConclusion(t *testing.T) {
 	e := newEngine(t)
+	noWait(e)
 	model := script(
 		use("", call(delegateToolName, `{"specialist":"sre","task":"查 checkout 的错误率"}`)),
-		say(""),
+		// An empty answer is sent again maxRetries times before it stands.
+		say(""), say(""), say(""), say(""), say(""),
 		func(req llm.Request) (llm.Response, error) {
 			if back := toolMessages(req); len(back) != 1 || !strings.Contains(back[0].Text, msgNoConclusion) {
 				return llm.Response{}, fmt.Errorf("delegate result %+v", back)
@@ -486,7 +488,7 @@ func TestSpecialistWithoutAConclusion(t *testing.T) {
 		},
 	)
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: fourTools(map[string]*counter{})})
-	if res.Status != StatusCompleted || model.calls() != 3 {
+	if res.Status != StatusCompleted || model.calls() != 3+maxRetries {
 		t.Fatalf("result %+v", res)
 	}
 	if got := steps(t, e, res.RunID); got[1].Kind != StepDelegate || got[1].Status != StepOK || got[1].Summary != msgNoConclusion {

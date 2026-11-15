@@ -388,6 +388,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 	var recorded bool
 	res, err := m.runner.Run(ctx, agent.Request{
 		Kind:          agent.KindInvestigation,
+		Role:          agent.RoleInvestigation,
 		User:          investigator,
 		Model:         client,
 		ModelName:     model.Name,

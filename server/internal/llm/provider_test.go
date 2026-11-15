@@ -20,8 +20,6 @@ import (
 	"picus/internal/llm/catalog"
 )
 
-func init() { providerRetries = 0 }
-
 // capture is what a fake provider saw of the last request.
 type capture struct {
 	mu     sync.Mutex

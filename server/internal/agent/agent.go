@@ -8,8 +8,9 @@
 //   - the tools of a run are those the role of the user allows, filtered once when the run starts;
 //   - the arguments of every call are checked against the schema of what it calls before anything
 //     is carried out, and the calls of a turn cut off at the output limit are not carried out;
-//   - the total time of a run (its specialists included) is capped, as are each model turn, each
-//     tool call and the size of each tool result; a result cut short says so to the model.
+//   - the total time of a run (its specialists included) is capped, as are each tool call and the
+//     size of each tool result; a result cut short says so to the model;
+//   - a model turn that fails for a passing reason is sent again, a few times, within that time.
 //
 // There is no cap on the number of turns or calls: a run ends when the model stops calling tools,
 // when it calls the final tool and passes its check, or when the time is up.
@@ -55,7 +56,8 @@ type Tool struct {
 	// by name. No parameters or usage details; those are in Description.
 	Brief string
 	// Resident lists the roles (RoleAssistant, RoleInvestigation) whose runs get the tool in full
-	// on every turn. A run playing any other role sees only its Brief and loads it on demand.
+	// on every turn. A run playing either role without being listed here sees only the Brief and
+	// loads the tool with load_tools when it needs it; a run playing no role gets every tool in full.
 	Resident []string
 	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
 	// call; return a *UserError for failures the model should read and react to (bad query, data
@@ -91,12 +93,12 @@ type UserError struct{ Message string }
 func (e *UserError) Error() string { return e.Message }
 
 // Limits bound one run, sub-tasks included. A zero field takes the default. MaxDuration is the one
-// limit that stops a run; the others bound a single turn, call or result.
+// limit that stops a run; the others bound a single call or result. A single model call is bounded
+// by its client (llm), and one that runs out is sent again like any passing failure.
 type Limits struct {
 	MaxDuration    time.Duration // wall-clock time of the whole run, the specialists' work included
 	MaxResultBytes int           // size of one tool result as given to the model
 	ToolTimeout    time.Duration // one tool call
-	ModelTimeout   time.Duration // one model turn
 }
 
 // Run kinds.
@@ -141,8 +143,15 @@ type Request struct {
 	// History is the conversation so far, ending with the new user message.
 	History []llm.Message
 	Tools   []Tool
-	Final   *FinalTool
-	Limits  Limits
+	// Role is what the run plays (RoleAssistant, RoleInvestigation), which decides the tools the
+	// coordinator gets in full from the start (Tool.Resident); the others it loads by name. ""
+	// gives the coordinator every tool in full. Specialists always get their tools in full.
+	Role string
+	// Loaded names tools loaded earlier in the same conversation (LoadedTools): they are in full
+	// from the first turn. Names that are not loadable in this run are ignored.
+	Loaded []string
+	Final  *FinalTool
+	Limits Limits
 	// Prefetch is carried out in order before the first model turn. Empty leaves the run as it was.
 	Prefetch []Prefetch
 	// Reasoning is the thinking effort asked of the model on every turn (llm.Request.Reasoning).
@@ -262,6 +271,9 @@ const (
 	EventStepStart = "step_start" // Step holds a tool or delegate step that began
 	EventStepEnd   = "step_end"   // Step holds the same step, finished
 	EventNotice    = "notice"     // Message says a limit was hit, or that older results were compressed
+	// EventRetry: a model call failed for a passing reason and is sent again after a wait. What it
+	// had streamed (text and thinking) is void: Discard says whether there was text to take back.
+	EventRetry = "retry"
 )
 
 // Event is progress reported while a run is going.
@@ -273,4 +285,14 @@ type Event struct {
 	// ParentStepID is set on text produced by a specialist, so a viewer can keep it apart from
 	// the answer of the coordinator.
 	ParentStepID *int64 `json:"parent_step_id,omitempty"`
+	// Retry is set on EventRetry.
+	Retry *Retry `json:"retry,omitempty"`
+}
+
+// Retry describes a model call about to be sent again.
+type Retry struct {
+	Attempt int   `json:"attempt"` // 1 for the first retry
+	Max     int   `json:"max"`     // retries allowed for one turn
+	WaitMS  int64 `json:"wait_ms"` // before the call is sent again
+	Discard bool  `json:"discard"` // the failed call had streamed text, now void
 }

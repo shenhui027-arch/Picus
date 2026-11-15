@@ -177,7 +177,8 @@
     "retry": "重試"
   },
   "notices": {
-    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們"
+    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們",
+    "model_retry": "模型暫時不可用，{{seconds}} 秒後第 {{attempt}} 次重試（最多 {{max}} 次）"
   },
   "drawer": {
     "recent": "最近會話",

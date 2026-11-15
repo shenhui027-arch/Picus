@@ -96,9 +96,10 @@ func arguments(raw string) json.RawMessage {
 	return json.RawMessage(raw)
 }
 
-// providerRetries is how often the SDK retries a request answered 429 or 5xx before any output.
-// It is a variable so tests do not wait for the backoff.
-var providerRetries = 2
+// providerRetries is how often the SDK retries a request answered 429 or 5xx before any output:
+// never. The agent sends a failed turn again itself (agent/retry.go), and two layers of retries
+// would multiply each other's waits.
+const providerRetries = 0
 
 // refuseRedirect stops at the first redirect and reports it as an *Error with the redirect status.
 func refuseRedirect(req *http.Request, _ []*http.Request) error {

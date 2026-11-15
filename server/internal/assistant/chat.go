@@ -253,7 +253,13 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+	loaded, err := m.loadedTools(ctx, turn.prior)
+	if err != nil {
+		m.abandon(turn, ctx.Err() != nil)
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools, loaded: loaded,
 		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
 		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask})
 	if err != nil {
@@ -285,6 +291,7 @@ type runInput struct {
 	history      []llm.Message
 	truncated    bool // older turns were left out of history
 	tools        []agent.Tool
+	loaded       []string // tools loaded earlier in the conversation
 	reasoning    string
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
 	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
@@ -301,6 +308,8 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (
 		Instructions:  in.instructions,
 		History:       in.history,
 		Tools:         in.tools,
+		Role:          agent.RoleAssistant,
+		Loaded:        in.loaded,
 		Reasoning:     in.reasoning,
 		ContextWindow: in.model.ContextWindow,
 		OnEvent:       in.onEvent,
@@ -571,7 +580,28 @@ func forward(s *stream, e agent.Event) {
 		s.send(e.Type, map[string]any{"step": step})
 	case agent.EventNotice:
 		s.send("notice", map[string]string{"message": e.Message})
+	case agent.EventRetry:
+		s.send("retry", map[string]any{"message": e.Message, "retry": e.Retry, "parent_step_id": e.ParentStepID})
 	}
+}
+
+// loadedTools is what the earlier replies of the conversation loaded with load_tools: a tool loaded
+// once stays loaded for the rest of the conversation.
+func (m *Module) loadedTools(ctx context.Context, prior []Message) ([]string, error) {
+	var runIDs []int64
+	for _, msg := range prior {
+		if msg.RunID != nil {
+			runIDs = append(runIDs, *msg.RunID)
+		}
+	}
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	steps, err := m.runner.Summaries(ctx, runIDs)
+	if err != nil {
+		return nil, fmt.Errorf("load steps of earlier replies: %w", err)
+	}
+	return agent.LoadedTools(steps), nil
 }
 
 // history turns the earlier messages into model input, ending with the new user message. It takes
