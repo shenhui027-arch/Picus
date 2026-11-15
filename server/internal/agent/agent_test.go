@@ -1078,3 +1078,24 @@ func TestOldToolResultsAreCompressedNearTheWindow(t *testing.T) {
 		t.Fatalf("notices %v", notices)
 	}
 }
+
+// A tool that hands the turn back to the person ends the run at once, as completed: calls the model
+// asked for in the same turn after it are not carried out, and the model is not asked again.
+func TestToolCanEndTheRun(t *testing.T) {
+	e := newEngine(t)
+	var after counter
+	ask := Tool{
+		Name: "ask_user", Description: "ask", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Run: func(context.Context, auth.User, json.RawMessage) (ToolResult, error) {
+			return ToolResult{Content: "已显示给用户", Summary: "提问", EndRun: true}, nil
+		},
+	}
+	model := script(use("要继续吗？", call("ask_user", `{}`), call("query_promql", `{"query":"up"}`)), say("不该问到这一轮"))
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{ask, tool("query_promql", "viewer", &after, "1")}})
+	if res.Status != StatusCompleted || res.Text != "要继续吗？" || res.Steps != 1 || res.ToolCalls != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	if after.n() != 0 {
+		t.Fatal("a call after the hand-back was carried out")
+	}
+}

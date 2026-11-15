@@ -10,13 +10,14 @@ import (
 // (status "partial"); only the transfer limit and the timeout fail the sync, since nothing
 // can be read from a pack that did not arrive.
 const (
-	repoTransferMax  = 256 << 20        // bytes received from the Git server in one sync
-	repoFileMax      = 512 << 10        // a larger file is skipped
-	repoLineMaxRunes = 2000             // a file with a longer line is skipped: minified or generated
-	repoFilesMax     = 5000             // files indexed per repository
-	repoChunksMax    = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	repoTransferMax  = 256 << 20 // bytes received from the Git server in one sync
+	repoFileMax      = 512 << 10 // a larger file is skipped
+	repoLineMaxRunes = 2000      // a file with a longer line is skipped: minified or generated
+	repoChunksMax    = 80000     // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	// repoUnindexedMax caps the top-level folders listed as left out when a limit cut the index.
+	repoUnindexedMax = 20
 	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
-	repoCheckTimeout = 15 * time.Second // the connectivity check
+	repoCheckTimeout = 30 * time.Second // the connectivity check; listing a large repository's references takes seconds
 	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
 	repoParseTimeout = 10 * time.Second // a parse worker cutting one repository file by syntax
 	// repoChunkerVersion is the version of how files are cut. Raise it with any change that cuts
@@ -34,6 +35,15 @@ const (
 	repoTokenPurpose  = "knowledge.repo.token"
 	repoPollInterval  = 30 * time.Second // how often the sync loop looks for due repositories
 	repoErrorMaxRunes = 300
+)
+
+// Limits a test lowers. Release notes have limits of their own, apart from the code's: a repository
+// whose code fills the code limits still gets its notes, and notes never take the code's room.
+var (
+	repoFilesMax       = 5000            // code files indexed per repository
+	repoNotesFilesMax  = 500             // release notes files
+	repoNotesChunksMax = 10000           // release notes chunks
+	repoNotesTimeout   = 3 * time.Minute // reading the notes, within the sync's time
 )
 
 // defaultRepoExtensions are the file types indexed unless the administrator chooses others:
@@ -57,12 +67,31 @@ var defaultRepoExcludes = []string{
 	".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*",
 }
 
+// defaultRepoNotesPaths are the release notes read from the branch when a version is set, anchored
+// at the top of the repository (see repoRules.notes). They describe releases after the one in use,
+// which its tag cannot.
+var defaultRepoNotesPaths = []string{"CHANGELOG*", "CHANGES*", "RELEASE*NOTES*", "release_notes", "release-notes", "releases",
+	"docs/release_notes", "docs/release-notes", "docs/releases", "docs/*/release_notes", "docs/*/release-notes"}
+
+// repoTagsMax caps the tags a check lists for choosing the version in use.
+const repoTagsMax = 1000
+
 // Repo is a repository source as the API shows it. The token never leaves the server.
 type Repo struct {
-	ID              int64    `json:"id"`
-	Name            string   `json:"name"`
-	URL             string   `json:"url"`
-	Branch          string   `json:"branch"`
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	// Version is the tag of the release in use: the code is indexed at it instead of the branch,
+	// and only files matching NotesPaths (release notes) are read from the branch. "" follows the
+	// branch.
+	Version    string   `json:"version"`
+	NotesPaths []string `json:"notes_paths"`
+	// IndexedVersion is the Version the last finished sync indexed (LastCommit is its commit), and
+	// NotesCommit the branch commit its release notes came from: while a changed version waits for
+	// its sync, they still describe the index as it is.
+	IndexedVersion  string   `json:"indexed_version"`
+	NotesCommit     string   `json:"notes_commit"`
 	HasToken        bool     `json:"has_token"`
 	IncludePaths    []string `json:"include_paths"`
 	ExcludePaths    []string `json:"exclude_paths"`
@@ -100,11 +129,29 @@ type RepoStats struct {
 	LineFiles         int      `json:"line_files"`
 	SyntaxFailed      int      `json:"syntax_failed"`
 	SyntaxFailedPaths []string `json:"syntax_failed_paths"`
-	// LimitsHit names the limits that cut the index short: "files", "chunks".
-	LimitsHit []string `json:"limits_hit"`
+	// Files, Chunks and the counts above are the code's. NotesFiles and NotesChunks are the release
+	// notes read from the branch with a version set; NotesError is why they could not be read this
+	// time (an error code; the code index is not affected and the notes indexed before are kept).
+	NotesFiles  int `json:"notes_files"`
+	NotesChunks int `json:"notes_chunks"`
+	// NotesSkipped are the release notes files left out (too large, binary, a too long line, a path
+	// taken), counted apart from the code's.
+	NotesSkipped int    `json:"notes_skipped"`
+	NotesError   string `json:"notes_error"`
+	// LimitsHit names the limits that cut the index short: "files", "chunks", "notes_files",
+	// "notes_chunks". When the code's cut it, Unindexed names the top-level folders ("/" for files
+	// at the top) whose matching files were left out, the most first.
+	LimitsHit []string       `json:"limits_hit"`
+	Unindexed []UnindexedDir `json:"unindexed"`
 }
 
 const repoFailedPathsMax = 20
+
+// UnindexedDir is a top-level folder with the number of its files a limit left out of the index.
+type UnindexedDir struct {
+	Dir   string `json:"dir"`
+	Files int    `json:"files"`
+}
 
 func (s *RepoStats) countChunker(filePath, chunkedBy string) {
 	switch chunkedBy {
@@ -123,7 +170,7 @@ func (s *RepoStats) countChunker(filePath, chunkedBy string) {
 }
 
 func (s RepoStats) partial() bool {
-	return len(s.LimitsHit) > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
+	return len(s.LimitsHit) > 0 || s.NotesError != "" || s.NotesSkipped > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
 }
 
 func (s RepoStats) json() []byte {
@@ -133,6 +180,9 @@ func (s RepoStats) json() []byte {
 	if s.SyntaxFailedPaths == nil {
 		s.SyntaxFailedPaths = []string{}
 	}
+	if s.Unindexed == nil {
+		s.Unindexed = []UnindexedDir{}
+	}
 	data, _ := json.Marshal(s)
 	return data
 }
@@ -140,6 +190,8 @@ func (s RepoStats) json() []byte {
 // repoInput is a create or update request after validation.
 type repoInput struct {
 	name, url, branch    string
+	version              string
+	notesPaths           []string
 	token                string // empty keeps the stored one on update
 	clearToken           bool
 	includePaths         []string
@@ -150,8 +202,18 @@ type repoInput struct {
 	vectorEnabledOmitted bool
 }
 
+// changesIndex reports whether the update selects files differently: the next sync then compares
+// every file again (unchanged blobs are kept, not cut again). A change of version needs no such
+// mark: the sync sees the indexed version differ, and the list keeps showing the index as it is.
+func (in repoInput) changesIndex(old repoRow) bool {
+	notesMatter := in.version != "" || old.Version != ""
+	return in.url != old.URL || in.branch != old.Branch || notesMatter && !slices.Equal(in.notesPaths, old.NotesPaths) ||
+		!slices.Equal(in.includePaths, old.IncludePaths) || !slices.Equal(in.excludePaths, old.ExcludePaths) || !slices.Equal(in.extensions, old.Extensions)
+}
+
 func (in repoInput) onlyVectorChanged(old repoRow) bool {
 	return in.vectorEnabled != old.VectorEnabled && in.name == old.Name && in.url == old.URL && in.branch == old.Branch &&
+		in.version == old.Version && slices.Equal(in.notesPaths, old.NotesPaths) &&
 		in.token == "" && !in.clearToken && in.intervalMinutes == old.IntervalMinutes &&
 		slices.Equal(in.includePaths, old.IncludePaths) && slices.Equal(in.excludePaths, old.ExcludePaths) &&
 		slices.Equal(in.extensions, old.Extensions)
@@ -164,6 +226,9 @@ type repoRow struct {
 	// chunkerVersion is the repoChunkerVersion of its last finished sync: an older one makes the
 	// next sync look at every file although the branch has not moved.
 	chunkerVersion int
+	// forceCompare makes the next sync compare every file although nothing moved: what selects files
+	// changed, or an administrator asked (what kept a file out may be gone since).
+	forceCompare bool
 }
 
 // repoError is a sync or check failure with a stable code ("knowledge.repo_<name>") and a

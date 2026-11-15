@@ -1,0 +1,72 @@
+{
+ "corpus_bytes": {
+  "s1": 852053,
+  "s2": 13553885,
+  "s4": 295513
+ },
+ "corpus_docs": {
+  "s1": 402,
+  "s2": 2232,
+  "s4": 743
+ },
+ "corpus_sha256": "dfe0e5ad42d2d4272f96306334d1bd6b4eb5a794f0f880522f7078a64ce5ea5a",
+ "queries": {
+  "s1-kube-prometheus/en": {
+   "Total": 99,
+   "Smoke": 11,
+   "Sealed": 88,
+   "Exact": 0,
+   "Overlap": 15
+  },
+  "s1-openshift/en": {
+   "Total": 7,
+   "Smoke": 0,
+   "Sealed": 7,
+   "Exact": 0,
+   "Overlap": 0
+  },
+  "s1-with-name/en": {
+   "Total": 106,
+   "Smoke": 11,
+   "Sealed": 95,
+   "Exact": 0,
+   "Overlap": 16
+  },
+  "s2-faq-en/en": {
+   "Total": 95,
+   "Smoke": 8,
+   "Sealed": 87,
+   "Exact": 27,
+   "Overlap": 12
+  },
+  "s2-faq-zh/zh": {
+   "Total": 178,
+   "Smoke": 19,
+   "Sealed": 159,
+   "Exact": 29,
+   "Overlap": 19
+  },
+  "s4-cross/en": {
+   "Total": 72,
+   "Smoke": 11,
+   "Sealed": 61,
+   "Exact": 0,
+   "Overlap": 8
+  },
+  "s4-nightingale/en": {
+   "Total": 159,
+   "Smoke": 20,
+   "Sealed": 139,
+   "Exact": 0,
+   "Overlap": 56
+  },
+  "s4-nightingale/zh": {
+   "Total": 512,
+   "Smoke": 61,
+   "Sealed": 451,
+   "Exact": 0,
+   "Overlap": 135
+  }
+ },
+ "queries_sha256": "722ac874c144bddfd23cbf1cc0eaee47f4c5fe7f7ed8db3ed65db1b92fb9c915"
+}

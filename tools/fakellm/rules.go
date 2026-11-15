@@ -30,6 +30,7 @@ const (
 	toolSkill            = "load_skill"
 	toolKube             = "query_kube"
 	toolPostmortem       = "submit_postmortem_draft"
+	toolAskUser          = "ask_user"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -453,6 +454,10 @@ func decideChat(t *turn) reply {
 	u := t.user
 	svc := serviceIn(u)
 	switch {
+	case strings.Contains(u, "<question_answer>"):
+		return reply{Text: answerAck(u)}
+	case containsAny(u, "追溯") && t.has(toolAskUser):
+		return decideTraceQuestion(t)
 	case externalToolResultAsked(t) != "":
 		return reply{Text: externalToolResultAsked(t)}
 	case containsAny(strings.ToLower(u), "工单", "ticket") && ticketTool(t) != "":
@@ -492,6 +497,42 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// decideTraceQuestion asks the person whether to go on, as a version trace does when it reaches its
+// limit. The platform ends the turn on ask_user, so the plan has one round.
+func decideTraceQuestion(t *turn) reply {
+	plan := []round{{"已看完最近 5 个版本区间，还没找到引入点。", []call{{toolAskUser, map[string]any{
+		"question": "要继续往前追溯吗？",
+		"options": []map[string]string{
+			{"id": "more", "label": "再追溯 5 个版本"},
+			{"id": "until", "label": "一直追到找到原因"},
+			{"id": "stop", "label": "停止"},
+		},
+		"cursor": "fake-cursor-1",
+	}}}}}
+	if r, ok := t.next(plan); ok {
+		return r
+	}
+	return reply{Text: "没有等到回答。"}
+}
+
+// answerAck says back the option the person picked; it reads the JSON line inside <question_answer>.
+func answerAck(u string) string {
+	_, rest, _ := strings.Cut(u, "<question_answer>")
+	line, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+	var a struct {
+		OptionID string `json:"option_id"`
+		Label    string `json:"label"`
+		Cursor   string `json:"cursor"`
+	}
+	if json.Unmarshal([]byte(line), &a) != nil || a.OptionID == "" {
+		return "没有读懂这个回答。"
+	}
+	if a.OptionID == "stop" {
+		return "好的，停止追溯。"
+	}
+	return fmt.Sprintf("收到，你选了「%s」，游标 %s。我是验收用的假模型，不会真的去追溯。", a.Label, a.Cursor)
 }
 
 // externalCallMark is how the platform words an external tool call that went to approval; the model quotes it back, nothing more.

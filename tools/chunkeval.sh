@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Chunk integrity (docs/设计/向量检索与RAG升级方案/切片.md, section 5.1) on the development corpus
+# and the repository's code, and optionally on the held-out corpus (totals only). The JSON goes to
+# the repository root as chunkeval-out.json; compare two runs with tools/chunkeval-diff.mjs.
+#
+#   bash tools/chunkeval.sh
+#   CHUNKEVAL_TOKENIZE=http://host.docker.internal:11435 bash tools/chunkeval.sh      # real token counts (llama.cpp /tokenize)
+#   CHUNKEVAL_HOLDOUT_HOST=/c/rt/corpus/chunking-holdout bash tools/chunkeval.sh      # add the held-out corpus
+#
+# Needs Docker (Go runs in a container); no database.
+set -u
+ROOT=$(git rev-parse --show-toplevel) || exit 2
+holdout=()
+if [ -n "${CHUNKEVAL_HOLDOUT_HOST:-}" ]; then
+  holdout=(-v "$CHUNKEVAL_HOLDOUT_HOST:/holdout:ro" -e CHUNKEVAL_HOLDOUT=/holdout)
+fi
+MSYS_NO_PATHCONV=1 docker run --rm --add-host=host.docker.internal:host-gateway \
+  -e CHUNKEVAL_DOCS=/repo -e CHUNKEVAL_OUT=/repo/chunkeval-out.json -e CHUNKEVAL_TOKENIZE="${CHUNKEVAL_TOKENIZE:-}" "${holdout[@]}" \
+  -v "$ROOT:/repo" -v picus-gomod:/go/pkg/mod -v picus-gocache:/root/.cache/go-build -w /repo/server \
+  -e GOPROXY="${GOPROXY:-https://goproxy.cn,direct}" -e GOFLAGS=-buildvcs=false golang:1.24-alpine \
+  go test -count=1 -timeout 1h -run TestChunkIntegrity ./internal/knowledge/ 2>&1 | grep -v '^\s*chunkeval_test.go:[0-9]*: {' | tail -5
+echo "results: $ROOT/chunkeval-out.json"

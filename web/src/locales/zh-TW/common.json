@@ -8,6 +8,7 @@
   },
   "nav": {
     "label": "主導航",
+    "open": "開啟導航",
     "groups": {
       "observability": "可觀測",
       "resources": "資源",
