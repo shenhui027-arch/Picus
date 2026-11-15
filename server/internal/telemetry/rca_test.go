@@ -104,7 +104,7 @@ func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 	cases := []struct {
 		name     string
 		times    []int
-		interval int    // seconds the span family is read at; its rate window follows
+		interval int // seconds the span family is read at; its rate window follows
 		fallback bool
 		covered  [2]int // when set, the bounds of the alerting service's history_covered_seconds
 	}{
