@@ -929,3 +929,24 @@ func TestSummaryRequests(t *testing.T) {
 		}
 	}
 }
+
+// The cutoff scenario breaks a request off once, mid-stream, and answers the same request whole the
+// next time, as a retry sends it.
+func TestCutoffBreaksEachRequestOnce(t *testing.T) {
+	_, ts := testServer(t)
+	body := map[string]any{"model": modelCutoff, "stream": true, "messages": []map[string]any{{"role": "user", "content": "你好"}}}
+	b, _ := json.Marshal(body)
+	resp, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", bytes.NewReader(b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err == nil || !strings.Contains(string(got), "data: ") || strings.Contains(string(got), "[DONE]") {
+		t.Fatalf("first time: err %v, body %q", err, got)
+	}
+	status, again := post(t, ts, body)
+	if status != 200 || !strings.Contains(string(again), "[DONE]") {
+		t.Fatalf("second time: %d %q", status, again)
+	}
+}

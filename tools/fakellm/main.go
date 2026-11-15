@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -30,15 +31,19 @@ const (
 	modelReject   = "picus-fake-reject"
 	modelTruncate = "picus-fake-truncate"
 	modelGather   = "picus-fake-gather"
+	modelCutoff   = "picus-fake-cutoff"
 )
 
-var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate, modelGather}
+var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate, modelGather, modelCutoff}
 
 // server holds the few knobs tests need to override.
 type server struct {
 	chunkDelay time.Duration // pause between text pieces; 0 in tests
 	slowDelay  time.Duration
 	seq        atomic.Int64
+
+	mu  sync.Mutex
+	cut map[string]bool // requests picus-fake-cutoff has already broken off once
 }
 
 func newServer() *server {
@@ -182,11 +187,57 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		delay = s.slowDelay
 	}
 	id := fmt.Sprintf("chatcmpl-fake-%d", s.seq.Add(1))
+	if req.Model == modelCutoff && s.cutFirst(&req) {
+		s.breakOff(w, &req, rep, id)
+		return
+	}
 	if req.Stream {
 		s.stream(r.Context(), w, &req, rep, id, delay)
 		return
 	}
 	s.plain(w, &req, rep, id)
+}
+
+// cutFirst reports whether this request is seen for the first time, and remembers it: the cutoff
+// scenario breaks every request off once and answers it whole when it comes again, as a retry does.
+func (s *server) cutFirst(req *chatRequest) bool {
+	key, _ := json.Marshal(req.Messages)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cut == nil {
+		s.cut = map[string]bool{}
+	}
+	if s.cut[string(key)] {
+		return false
+	}
+	s.cut[string(key)] = true
+	return true
+}
+
+// breakOff starts the answer and drops the connection in the middle, as a crashing service or a
+// proxy that gives up does: a stream ends after its first pieces without finishing, a plain
+// response before any of it.
+func (s *server) breakOff(w http.ResponseWriter, req *chatRequest, rep reply, id string) {
+	if req.Stream {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		pieces := splitRunes(rep.Text, 4)
+		if len(pieces) == 0 {
+			pieces = []string{"……"}
+		}
+		b, _ := json.Marshal(map[string]any{"id": id, "object": "chat.completion.chunk", "created": time.Now().Unix(), "model": req.Model,
+			"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant", "content": pieces[0]}, "finish_reason": nil}}})
+		_, _ = fmt.Fprintf(w, "data: %s\n\n", b)
+		if fl != nil {
+			fl.Flush()
+		}
+	}
+	if hj, ok := w.(http.Hijacker); ok {
+		if conn, _, err := hj.Hijack(); err == nil {
+			conn.Close()
+		}
+	}
 }
 
 func argsJSON(c call, truncated bool) string {
