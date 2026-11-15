@@ -32,7 +32,7 @@ const knowledgeSchema = `{
 }`
 
 func (t *toolset) searchKnowledge() agent.Tool {
-	return tool("search_knowledge",
+	return knowledgeTool("search_knowledge",
 		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题和最相关的一段摘录，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
 			"参数：query 必填；type、source 可选；limit 默认 5，上限 8。"+
@@ -207,8 +207,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 	// A search with no hits, or with code hits, may have missed what a cut-short source left out.
 	if names := reposOf(out.Hits, func(h hit) string { return h.Repo }); len(out.Hits) == 0 || len(names) > 0 {
-		if out.PartialRepos = t.partialRepos(ctx, user, names); len(out.PartialRepos) > 0 {
-			notes = append(notes, partialNote)
+		var hint string
+		if out.PartialRepos, hint = t.partialHint(ctx, user, names); hint != "" {
+			notes = append(notes, hint)
 		}
 	}
 	out.Note = strings.Join(notes, " ")

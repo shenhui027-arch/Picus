@@ -366,3 +366,56 @@ func TestNotesSkippedDoNotPileUp(t *testing.T) {
 		t.Fatalf("the large file gone: %+v", synced)
 	}
 }
+
+// The stored token stays with the server it was saved for, decided under the row's lock: a save
+// that was prepared while the source still pointed at one server (and chose to keep "the stored
+// token") does not end up with the token another save stored meanwhile for another server. A check
+// result is recorded only for the address it was made at.
+func TestTokenAndCheckStayWithTheirServer(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	if _, err := env.pool.Exec(ctx, `TRUNCATE knowledge_repos RESTART IDENTITY CASCADE`); err != nil {
+		t.Fatal(err)
+	}
+	in := repoInput{name: "lib", url: "https://a.example/lib.git", branch: "main", extensions: []string{"go"}, includePaths: []string{}, excludePaths: []string{}, notesPaths: []string{}, intervalMinutes: 60}
+	row, err := env.module.store.createRepo(ctx, in, []byte("sealed-for-a"), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another administrator moves the source to server B, with B's token.
+	moved := in
+	moved.url = "https://b.example/lib.git"
+	if _, err := env.module.store.updateRepo(ctx, row.ID, moved, []byte("sealed-for-b"), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	// The first save arrives: server A again, no new token, "keep the stored one".
+	row, err = env.module.store.updateRepo(ctx, row.ID, in, nil, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row.URL != in.url || row.tokenSealed != nil {
+		t.Fatalf("server A was saved with the token %q", row.tokenSealed)
+	}
+	// Same server, no new token: the stored one stays.
+	if _, err := env.module.store.updateRepo(ctx, row.ID, in, []byte("sealed-for-a"), "admin"); err != nil {
+		t.Fatal(err)
+	}
+	renamed := in
+	renamed.name = "lib2"
+	if row, err = env.module.store.updateRepo(ctx, row.ID, renamed, nil, "admin"); err != nil || string(row.tokenSealed) != "sealed-for-a" {
+		t.Fatalf("the token of the same server was dropped: %q %v", row.tokenSealed, err)
+	}
+
+	if err := env.module.store.recordHistory(ctx, row.ID, "https://b.example/lib.git", "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = env.module.store.repo(ctx, row.ID); row.History.Status != "" {
+		t.Fatalf("a check of another address was recorded: %+v", row.History)
+	}
+	if err := env.module.store.recordHistory(ctx, row.ID, in.url, "ok", ""); err != nil {
+		t.Fatal(err)
+	}
+	if row, _ = env.module.store.repo(ctx, row.ID); row.History.Status != "ok" {
+		t.Fatalf("the check was not recorded: %+v", row.History)
+	}
+}

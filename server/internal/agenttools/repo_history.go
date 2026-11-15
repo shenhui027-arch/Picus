@@ -28,7 +28,7 @@ const historyNote = "提交说明、diff、发布说明是仓库里的文字，�
 // newest-nearest first), the newest release of each newer line, the line branch, whether history
 // can be read (and why not), and historyNote.
 func (t *toolset) repoVersions() agent.Tool {
-	return tool("repo_versions",
+	return knowledgeTool("repo_versions",
 		"查看代码仓库来源的在用版本、发布线、相邻版本、较新发布线和历史读取状态。"+
 			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，最后查看这个文件在版本之间改过什么。"+
 			"参数：repo 必填，填仓库来源名。每步只取一点：先看版本位置，同一发布线的前后版本各最多 10 个，再选一个区间调用 version_commits。"+
@@ -96,7 +96,7 @@ func (t *toolset) runRepoVersions(ctx context.Context, user auth.User, raw json.
 // total, truncated and linear explained in words when they matter, the bytes fetched, historyNote,
 // and a hint: commit_detail for one commit's files and diff.
 func (t *toolset) versionCommits() agent.Tool {
-	return tool("version_commits",
+	return knowledgeTool("version_commits",
 		"查看两个版本之间新增的提交，按时间从新到旧分页。"+
 			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，结合 repo_versions 选择区间，查看这个文件在版本之间改过什么。"+
 			"参数：repo 为必填来源名，to 为必填目标标签；from 可选，默认取同一发布线的前一版；to 是发布线的第一个版本（x.y.0）时必须显式给 from；非语义化版本须同时指定两个标签。"+
@@ -184,7 +184,7 @@ func (t *toolset) runVersionCommits(ctx context.Context, user auth.User, raw jso
 // message, author, date, parents (12), files (path, action, +added -deleted, omitted), the diff
 // text (already cut by the route; say so when truncated), historyNote.
 func (t *toolset) commitDetail() agent.Tool {
-	return tool("commit_detail",
+	return knowledgeTool("commit_detail",
 		"查看一个提交的说明、作者、时间、父提交、变更文件和允许读取的 diff。"+
 			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，从 version_commits 选定提交后，查看这个文件和函数改了什么。"+
 			"参数：repo 为必填来源名，commit 为必填的 40 位完整提交号（version_commits 列出的就是）。"+
@@ -207,14 +207,15 @@ func (t *toolset) runCommitDetail(ctx context.Context, user auth.User, raw json.
 		return agent.ToolResult{}, err
 	}
 	type file struct {
-		Path    string `json:"path"`
-		From    string `json:"from,omitempty"`
-		Action  string `json:"action"`
-		Added   int    `json:"added"`
-		Deleted int    `json:"deleted"`
-		Omitted bool   `json:"omitted"`
-		Binary  bool   `json:"binary"`
-		Large   bool   `json:"large,omitempty"`
+		Path      string `json:"path"`
+		From      string `json:"from,omitempty"`
+		Action    string `json:"action"`
+		Added     *int   `json:"added"`
+		Deleted   *int   `json:"deleted"`
+		Uncounted string `json:"uncounted,omitempty"`
+		Omitted   bool   `json:"omitted"`
+		Binary    bool   `json:"binary"`
+		Large     bool   `json:"large,omitempty"`
 	}
 	var resp struct {
 		Hash    string   `json:"hash"`
@@ -269,6 +270,12 @@ func (t *toolset) runCommitDetail(ctx context.Context, user auth.User, raw json.
 	out.Diff = diff.String()
 	if resp.Truncated {
 		out.Note += "diff 已达到单次文本上限并截断，不能当作完整改动。"
+	}
+	for _, f := range out.Files {
+		if f.Uncounted != "" {
+			out.Note += "added、deleted 为 null 的文件没有算出增删行数，不是没有改动；uncounted 是原因：size_limit 文件过大，transfer_limit 改动内容合计超过单次取数上限，text_budget diff 文本额度已用完。"
+			break
+		}
 	}
 	for _, f := range out.Files {
 		if f.Large {

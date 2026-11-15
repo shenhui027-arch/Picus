@@ -18,6 +18,7 @@ package gitfetch
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -25,7 +26,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,7 +40,9 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
+	"github.com/go-git/go-git/v5/storage"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/memory"
 )
 
 // Limits bound one step: a single request to the server and what is made of its answer.
@@ -130,6 +132,11 @@ type FileDiff struct {
 	Omitted        bool
 	Binary         bool
 	Large          bool // a side over Limits.DiffFileBytes: no patch
+	// Uncounted says why Added and Deleted were not computed and are not zeros that mean "no line
+	// changed": "size_limit" (the file is Large), "transfer_limit" (the changed contents together
+	// are over one step, none was fetched), "text_budget" (the diff's text was used up before this
+	// file). "" when they were counted; a file left out or binary has none either.
+	Uncounted string
 }
 
 // Diff is one commit's changes with their content.
@@ -176,7 +183,7 @@ func (f *Fetcher) Refs(ctx context.Context, src Source) ([]Ref, Capabilities, er
 // deepen-not=<from>, filter=tree:0. Commits already in the cache are not fetched again.
 func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (Interval, error) {
 	var out Interval
-	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, dir string) (err error) {
+	err := f.cache.use(ctx, src, func(store *filesystem.Storage, dir string) (err error) {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err
@@ -194,23 +201,26 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				return err
 			}
 		}
-		// The cache answers only an interval fetched whole before: other fetches (a tree for a count,
-		// a narrower interval, a diff's parent) leave boundaries that would cut it short unseen.
-		var ready bool
-		if knownInterval(dir, base, head) {
-			if out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits); err != nil || ready {
-				return err
-			}
+		// The cache answers only an interval fetched whole before, from the answer stored then.
+		if known, ok := knownInterval(dir, base, head); ok {
+			out = known
+			return nil
 		}
+		// What belongs to the interval is what the server sends for it, so the answer is read from
+		// a store of this fetch alone: the cache holds commits of other fetches (a tree for a count,
+		// another interval, a diff's parent), and "it is in the cache" is not "it is in the interval".
+		var ready bool
+		scratch := memory.NewStorage()
 		var depth packp.Depth = packp.DepthCommits(f.limits.IntervalCommits + 1)
 		if from != "" {
 			depth = packp.DepthReference(from)
 		}
-		received, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, depth, "tree:0")
+		received, err := f.upload(ctx, src, scratch, session, adv, []plumbing.Hash{head}, depth, "tree:0")
 		truncated := errors.Is(err, ErrTooLarge)
 		if truncated {
 			var retried int64
-			retried, err = f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(f.limits.IntervalCommits), "tree:0")
+			scratch = memory.NewStorage()
+			retried, err = f.upload(ctx, src, scratch, session, adv, []plumbing.Hash{head}, packp.DepthCommits(f.limits.IntervalCommits), "tree:0")
 			received += retried
 		}
 		if err != nil {
@@ -224,7 +234,7 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 		if from != "" && !truncated {
 			asked := map[plumbing.Hash]bool{}
 			for round := 0; ; round++ {
-				wants, err := boundaryParents(store, head, base, asked)
+				wants, err := boundaryParents(scratch, head, base, asked)
 				if err != nil || len(wants) == 0 {
 					break
 				}
@@ -234,7 +244,7 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				}
 				// base as a have: a parent the older version has is then sent as nothing, by GitHub
 				// and GitLab alike (GitLab answers a want of it with its history otherwise).
-				n, err := f.upload(ctx, src, store, session, adv, wants, packp.DepthReference(from), "tree:0", base)
+				n, err := f.upload(ctx, src, scratch, session, adv, wants, packp.DepthReference(from), "tree:0", base)
 				received += n
 				// Every parent asked for is the older version's: the server answers with nothing.
 				if errors.Is(err, transport.ErrEmptyUploadPackRequest) {
@@ -250,7 +260,7 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				}
 			}
 		}
-		out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits)
+		out, ready, err = readInterval(scratch, head, base, f.limits.IntervalCommits)
 		out.Bytes = received
 		out.Truncated = out.Truncated || truncated
 		if err == nil && !ready {
@@ -258,7 +268,7 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 		}
 		if err == nil && !out.Truncated {
 			// Not remembered, the interval is only fetched again next time: the answer stands.
-			if err := rememberInterval(dir, base, head); err != nil {
+			if err := rememberInterval(dir, base, head, out); err != nil {
 				slog.Warn("remember fetched interval", "source", src.ID, "error", err)
 			}
 		}
@@ -267,32 +277,43 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 	return out, fetchError(src, nil, err)
 }
 
-// The intervals fetched whole, one "base head" line each, in the source's store directory: removed
-// with the store.
-const intervalsFile = "intervals"
+// The intervals fetched whole are kept as their answers, one file each in the source's store
+// directory (removed with the store): <base>-<head>.json.
+const intervalsDir = "intervals"
 
-func knownInterval(dir string, base, head plumbing.Hash) bool {
-	data, err := os.ReadFile(filepath.Join(dir, intervalsFile))
-	return err == nil && slices.Contains(strings.Split(string(data), "\n"), base.String()+" "+head.String())
+func intervalFile(dir string, base, head plumbing.Hash) string {
+	return filepath.Join(dir, intervalsDir, base.String()+"-"+head.String()+".json")
 }
 
-func rememberInterval(dir string, base, head plumbing.Hash) error {
-	if knownInterval(dir, base, head) {
-		return nil
+func knownInterval(dir string, base, head plumbing.Hash) (Interval, bool) {
+	data, err := os.ReadFile(intervalFile(dir, base, head))
+	if err != nil {
+		return Interval{}, false
 	}
-	file, err := os.OpenFile(filepath.Join(dir, intervalsFile), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	var out Interval
+	if json.Unmarshal(data, &out) != nil {
+		return Interval{}, false
+	}
+	return out, true
+}
+
+func rememberInterval(dir string, base, head plumbing.Hash, interval Interval) error {
+	interval.Bytes = 0 // answered from the cache, nothing is received
+	data, err := json.Marshal(interval)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintln(file, base.String()+" "+head.String())
-	return errors.Join(err, file.Close())
+	if err := os.MkdirAll(filepath.Join(dir, intervalsDir), 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(intervalFile(dir, base, head), data, 0o600)
 }
 
 // Changes lists the files each commit changed, fetching their trees and their first parents'
 // (filter=blob:none) where the cache lacks them. Commits are hashes the caller got from Interval.
 func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (map[string][]Change, error) {
 	var out map[string][]Change
-	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) (err error) {
+	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) (err error) {
 		if _, err := f.ensureTrees(ctx, src, store, commits); err != nil {
 			return err
 		}
@@ -316,7 +337,7 @@ func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (ma
 // others are listed by path with Omitted set.
 func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include func(path string) bool) (Diff, error) {
 	var out Diff
-	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) (err error) {
+	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) (err error) {
 		out.Bytes, err = f.ensureTrees(ctx, src, store, []string{commit})
 		if err != nil {
 			return err
@@ -357,6 +378,11 @@ func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include f
 			// The changed files together are larger than one step: they are listed, without content.
 			if errors.Is(err, ErrTooLarge) {
 				out.Truncated = true
+				for i := range out.Files {
+					if !out.Files[i].Omitted {
+						out.Files[i].Uncounted = "transfer_limit"
+					}
+				}
 				return nil
 			}
 			if err != nil {
@@ -379,11 +405,13 @@ func (f *Fetcher) Diff(ctx context.Context, src Source, commit string, include f
 				}
 			}
 			if file.Large {
+				file.Uncounted = "size_limit"
 				continue
 			}
 			// Once the text budget is spent, the later files get no patch: none is computed.
 			if remaining == 0 {
 				out.Truncated = true
+				file.Uncounted = "text_budget"
 				continue
 			}
 			patch, err := change.PatchContext(ctx)
@@ -496,7 +524,7 @@ func (f *Fetcher) fetchObjects(ctx context.Context, src Source, store *filesyste
 
 // upload sends one upload-pack request and stores the pack it answers with. haves are commits the
 // server is told the client has, so that nothing reachable from them is sent.
-func (f *Fetcher) upload(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter, haves ...plumbing.Hash) (int64, error) {
+func (f *Fetcher) upload(ctx context.Context, src Source, store storage.Storer, session transport.UploadPackSession, adv *packp.AdvRefs, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter, haves ...plumbing.Hash) (int64, error) {
 	caps := advertisedCapabilities(adv)
 	if !adv.Capabilities.Supports(capability.AllowReachableSHA1InWant) {
 		tips := make(map[plumbing.Hash]bool)
@@ -602,7 +630,7 @@ const mergeRounds = 8
 
 // boundaryParents lists the parents, not yet asked for and not in the store, of the boundary
 // (shallow) commits reachable from head without going through base's ancestors in the store.
-func boundaryParents(store *filesystem.Storage, head, base plumbing.Hash, asked map[plumbing.Hash]bool) ([]plumbing.Hash, error) {
+func boundaryParents(store storage.Storer, head, base plumbing.Hash, asked map[plumbing.Hash]bool) ([]plumbing.Hash, error) {
 	shallow, err := store.Shallow()
 	if err != nil {
 		return nil, err
@@ -653,7 +681,7 @@ func boundaryParents(store *filesystem.Storage, head, base plumbing.Hash, asked 
 }
 
 // readInterval accepts a cached shallow boundary, but requires every other parent to be present.
-func readInterval(store *filesystem.Storage, head, base plumbing.Hash, limit int) (Interval, bool, error) {
+func readInterval(store storage.Storer, head, base plumbing.Hash, limit int) (Interval, bool, error) {
 	out := Interval{Linear: base == plumbing.ZeroHash || head == base}
 	shallow, err := store.Shallow()
 	if err != nil {
@@ -883,6 +911,7 @@ func describeChange(change *object.Change) Change {
 
 // File is one file of a commit read by Files. Data is nil when the file is larger than the limit.
 type File struct {
+	Commit     string // the commit it was read at
 	Path, Blob string
 	Size       int64
 	Data       []byte
@@ -891,12 +920,15 @@ type File struct {
 // Files reads the files of ref's newest commit that match, without the rest of the tree's content:
 // the commit's trees first (depth 1, filter=blob:none), then only the matching files' contents by
 // hash. For a release notes path in a large repository it is a few megabytes instead of a checkout.
-// It returns the commit, the files in tree order and the bytes received.
-func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64) (string, []File, int64, error) {
-	var commit string
-	var files []File
-	var received int64
-	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) error {
+//
+// The files are handed to visit one at a time, in tree order, and not kept: memory holds one file,
+// however many paths match (several paths may name one blob, and text compresses well, so neither
+// the transfer limit nor the file size limit bounds the total). At most maxFiles are visited, and
+// more reports that others matched; maxFiles of 0 or less visits them all, leaving it to visit to
+// stop (a caller that skips some files cannot say beforehand how many it has to see). An error from visit ends the reading and is returned. It returns the
+// commit and the bytes received.
+func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64, maxFiles int, visit func(File) error) (commit string, more bool, received int64, err error) {
+	err = f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err
@@ -912,23 +944,34 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 		if err != nil {
 			return err
 		}
+		type entry struct {
+			path string
+			blob plumbing.Hash
+		}
+		var entries []entry
 		var missing []plumbing.Hash
+		wanted := map[plumbing.Hash]bool{}
 		walker := object.NewTreeWalker(tree, true, nil)
 		defer walker.Close()
 		for {
-			name, entry, err := walker.Next()
+			name, e, err := walker.Next()
 			if errors.Is(err, io.EOF) {
 				break
 			}
 			if err != nil {
 				return err
 			}
-			if (entry.Mode != filemode.Regular && entry.Mode != filemode.Executable) || !match(name) {
+			if (e.Mode != filemode.Regular && e.Mode != filemode.Executable) || !match(name) {
 				continue
 			}
-			files = append(files, File{Path: name, Blob: entry.Hash.String()})
-			if errors.Is(store.HasEncodedObject(entry.Hash), plumbing.ErrObjectNotFound) {
-				missing = append(missing, entry.Hash)
+			if maxFiles > 0 && len(entries) == maxFiles {
+				more = true
+				break
+			}
+			entries = append(entries, entry{name, e.Hash})
+			if !wanted[e.Hash] && errors.Is(store.HasEncodedObject(e.Hash), plumbing.ErrObjectNotFound) {
+				wanted[e.Hash] = true
+				missing = append(missing, e.Hash)
 			}
 		}
 		if len(missing) > 0 {
@@ -938,28 +981,33 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 				return err
 			}
 		}
-		for i := range files {
-			blob, err := object.GetBlob(store, plumbing.NewHash(files[i].Blob))
+		for _, e := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			blob, err := object.GetBlob(store, e.blob)
 			if err != nil {
 				return err
 			}
-			files[i].Size = blob.Size
-			if blob.Size > limit {
-				continue
+			file := File{Commit: commit, Path: e.path, Blob: e.blob.String(), Size: blob.Size}
+			if blob.Size <= limit {
+				r, err := blob.Reader()
+				if err != nil {
+					return err
+				}
+				file.Data, err = io.ReadAll(io.LimitReader(r, limit))
+				r.Close()
+				if err != nil {
+					return err
+				}
 			}
-			r, err := blob.Reader()
-			if err != nil {
-				return err
-			}
-			files[i].Data, err = io.ReadAll(r)
-			r.Close()
-			if err != nil {
+			if err := visit(file); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
-	return commit, files, received, fetchError(src, nil, err)
+	return commit, more, received, fetchError(src, nil, err)
 }
 
 // Count counts the files of ref's newest commit that match, from its trees alone (depth 1,
@@ -968,7 +1016,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(path string) bool) (int, int64, error) {
 	var count int
 	var received int64
-	err := f.cache.use(ctx, src.ID, func(store *filesystem.Storage, _ string) error {
+	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
 			return err

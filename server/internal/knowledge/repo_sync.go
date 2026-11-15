@@ -303,19 +303,22 @@ func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, rep
 	match := func(filePath string) bool { return validRepoPath(filePath) && rules.notes(filePath) }
 	if m.history != nil {
 		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
-		commit, files, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
+		// One file at a time, nothing held. Every matching file is offered: files that index leaves out
+		// (empty, binary, too large) do not count toward the notes' limit, so only index can tell when
+		// the limit is reached, and it stops the reading then (errRepoLimit). Cutting the list short
+		// here would drop the files after the cut without a word, and have them removed as gone.
+		visited := false
+		commit, _, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax, 0,
+			func(file gitfetch.File) error {
+				visited = true
+				return index(file.Commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
+			})
 		// What reading by path cannot do (a server without partial fetch, trees or notes over one
 		// step's 8 MB or 30 seconds, the cache busy) the whole branch fetch may still do, within the
-		// sync's transfer limit and the notes' time.
-		fallBack := errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
-			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy)
+		// sync's transfer limit and the notes' time. Not once files were indexed: they are not read twice.
+		fallBack := !visited && (errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
+			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy))
 		if !fallBack {
-			for _, file := range files {
-				if err != nil {
-					break
-				}
-				err = index(commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
-			}
 			return commit, err
 		}
 	}
