@@ -44,7 +44,7 @@ func headingPaths(title string, chunks []chunk) []string {
 				parts = append(parts, h.heading)
 			}
 		}
-		paths[i] = strings.Join(parts, headingSeparator)
+		paths[i] = fitHeadingPath(title, strings.Join(parts, headingSeparator))
 	}
 	return paths
 }

@@ -58,6 +58,7 @@ type parsedFile struct {
 	Type    string        `json:"type,omitempty"`
 	Owner   string        `json:"owner,omitempty"`
 	Updated string        `json:"updated,omitempty"`
+	Cuts    cutCounts     `json:"cuts"` // what the chunker could not cut at a seam (Markdown and Word)
 }
 
 type parsedChunk struct {
@@ -184,7 +185,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 		if err := checkNesting(file.Body); err != nil {
 			return parsedFile{}, err
 		}
-		chunks, file.Title = markdownChunks(file.Body, truncateRunes(meta.title, maxTitleRunes))
+		chunks, file.Title, file.Cuts = markdownChunks(file.Body, truncateRunes(meta.title, maxTitleRunes))
 		file.Title = firstNonEmpty(meta.title, file.Title)
 	case "docx":
 		body, err := docxToMarkdown(data)
@@ -195,7 +196,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 			return parsedFile{}, err
 		}
 		file.Body = body
-		chunks, file.Title = markdownChunks(body, "")
+		chunks, file.Title, file.Cuts = markdownChunks(body, "")
 	case "pdf":
 		pages, err := pdfPages(data)
 		if err != nil {
@@ -214,7 +215,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 	if (format == "markdown" || format == "docx") && file.Title == "" {
 		// A heading-free file still embeds its file name, so that fallback must be budgeted too.
 		file.Title = truncateRunes(strings.TrimSuffix(path.Base(filePath), path.Ext(filePath)), maxTitleRunes)
-		chunks, _ = markdownChunks(file.Body, file.Title)
+		chunks, _, file.Cuts = markdownChunks(file.Body, file.Title)
 	}
 	if !searchable(chunks) {
 		if format == "pdf" {

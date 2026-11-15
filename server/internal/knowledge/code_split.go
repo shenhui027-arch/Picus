@@ -88,7 +88,7 @@ func splitText(filePath, text string) repoSplit {
 			chunks, longLine := lineChunks(text)
 			return repoSplit{chunks: chunks, chunkedBy: chunkedByLines, longLine: longLine}
 		}
-		chunks, _ := markdownChunks(text, truncateRunes(filePath, maxTitleRunes))
+		chunks, _, _ := markdownChunks(text, truncateRunes(filePath, maxTitleRunes))
 		if !searchable(chunks) {
 			chunks, longLine := lineChunks(text)
 			return repoSplit{chunks: chunks, chunkedBy: chunkedByLines, longLine: longLine}

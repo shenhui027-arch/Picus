@@ -40,7 +40,11 @@ var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
 // markdownChunks keeps headings as section boundaries so a small neighbouring section cannot
 // erase the context of a hit. Empty parents stay until finishChunks has built their paths.
-func markdownChunks(body, title string) ([]chunk, string) {
+// cutCounts are the cuts a document forced where nothing better was left: sentences cut inside a
+// clause, and lines or table rows kept whole although over the target.
+type cutCounts struct{ Forced, LongLines int }
+
+func markdownChunks(body, title string) ([]chunk, string, cutCounts) {
 	src := []byte(body)
 	doc := markdown.Parser().Parse(text.NewReader(src))
 	lines := newLineIndex(body)
@@ -95,10 +99,12 @@ func markdownChunks(body, title string) ([]chunk, string) {
 	var chunks []chunk
 	forced, longLines := 0, 0
 	for i, s := range sections {
-		budget := chunkFitTokens - chunkTokens(title+headingSeparator+paths[i]) - 2
+		// headingPaths keeps the title and path within headingPathTokens, a long title alone aside.
+		budget := max(chunkTargetTokens-chunkTokens(title+headingSeparator+paths[i])-2, headingPathTokens)
 		pieces, cuts := packSection(sectionBlocks(s.nodes, src, lines), budget)
 		forced += cuts
-		if len(pieces) == 0 && s.heading.section >= 0 {
+		// A heading with nothing under it is a chunk of its own; one without text either is nothing.
+		if len(pieces) == 0 && s.heading.section >= 0 && s.heading.heading != "" {
 			pieces = []piece{{startLine: s.heading.startLine, endLine: s.heading.startLine}}
 		}
 		for j, p := range pieces {
@@ -112,9 +118,7 @@ func markdownChunks(body, title string) ([]chunk, string) {
 			longLines += p.longLines
 		}
 	}
-	// These counts belong to this invocation; package-level counters would race across imports.
-	_, _ = forced, longLines
-	return chunks, firstH1
+	return chunks, firstH1, cutCounts{Forced: forced, LongLines: longLines}
 }
 
 func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
@@ -187,7 +191,10 @@ func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
 			} else {
 				b.intro = strings.HasSuffix(content, "：") || strings.HasSuffix(content, ":")
 			}
-			b.units = nestedUnits(content, b.codeLines, b.code)
+			b.units = sentencesProtected(content, b.code)
+			if b.kind == packQuote {
+				b.units = splitAfter(content, blankLines) // its paragraphs; cut finer as a list item is
+			}
 		}
 		blocks = append(blocks, b)
 	}

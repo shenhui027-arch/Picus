@@ -36,7 +36,7 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	if title := truncateRunes(in.Title, maxTitleRunes); title != doc.title {
 		// The confirmed case title must be the one used for both the budget and heading paths.
 		doc.title = title
-		doc.chunks, _ = markdownChunks(doc.body, title)
+		doc.chunks, _, _ = markdownChunks(doc.body, title)
 		doc.chunks = finishChunks(title, doc.chunks)
 	}
 	doc.incidentID = &in.IncidentID

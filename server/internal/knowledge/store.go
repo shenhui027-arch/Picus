@@ -142,7 +142,7 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, heading_path, embed_key, start_line, end_line)
-		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key, u.start_line, u.end_line
+		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.heading_path, u.embed_key, NULLIF(u.start_line, 0), NULLIF(u.end_line, 0)
 		  FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::text[], $8::bytea[], $9::int[], $10::int[])
 		    AS u(ordinal, heading, section, content, tsv, heading_path, embed_key, start_line, end_line)`,
 		docID, ordinals, headings, sections, contents, vectors, paths, keys, starts, ends)

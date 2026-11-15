@@ -114,13 +114,13 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	}
 	switch {
 	case repoID != nil:
-		if err := m.store.rekeyRepoChunks(ctx, tx, id, title); err != nil {
-			return true, err
-		}
+		// A repository's files are cut by its sync (repoChunkerVersion): their chunks, paths and
+		// keys are left as the sync wrote them, and only the version below moves on.
 	case parseErr == nil:
 		chunks := make([]chunk, len(file.Chunks))
 		for i, c := range file.Chunks {
-			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
+			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue,
+				startLine: c.StartLine, endLine: c.EndLine}
 		}
 		chunks = finishChunks(title, chunks)
 		if err := m.store.replaceChunks(ctx, tx, id, title, chunks); err != nil {
@@ -155,39 +155,4 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	}
 	m.rechunkMu.Unlock()
 	return true, nil
-}
-
-// Code chunk boundaries belong to repository syncing; backfill only adds their embedding input.
-// A code chunk's heading is its symbol path (or empty when cut by lines), which is its heading path.
-func (s *store) rekeyRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, title string) error {
-	rows, err := tx.Query(ctx, `SELECT id, heading, content, start_line, end_line
-		FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, docID)
-	if err != nil {
-		return fmt.Errorf("load repository chunks for rechunk: %w", err)
-	}
-	var ids []int64
-	var paths []string
-	var keys [][]byte
-	for rows.Next() {
-		var id int64
-		var c chunk
-		if err := rows.Scan(&id, &c.heading, &c.content, &c.startLine, &c.endLine); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan repository chunk for rechunk: %w", err)
-		}
-		headingPath := c.heading
-		ids = append(ids, id)
-		paths = append(paths, headingPath)
-		keys = append(keys, embedKey(title, headingPath, c.content))
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read repository chunks for rechunk: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_chunks c SET heading_path = u.heading_path, embed_key = u.embed_key
-		FROM unnest($2::bigint[], $3::text[], $4::bytea[]) AS u(id, heading_path, embed_key)
-		WHERE c.document_id = $1 AND c.id = u.id`, docID, ids, paths, keys); err != nil {
-		return fmt.Errorf("rekey repository chunks: %w", err)
-	}
-	return nil
 }

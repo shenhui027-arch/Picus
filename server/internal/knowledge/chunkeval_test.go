@@ -59,6 +59,9 @@ type chunkGroup struct {
 	// Cuts are judged by the source alone, not by the chunker's own marks: a cut whose two sides
 	// run on in a paragraph of prose, a table, a code block or a code file was made inside it.
 	Cuts                 int // cuts inside a paragraph, a table, a code block or a code file
+	OverCapLongLine      int // of the chunks over the cap, those one line alone puts there: it cannot be cut
+	ForcedCuts           int // sentences the chunker cut inside a clause, by its own count
+	LongLines            int // code lines and table rows it kept whole although over the target
 	MidSentenceCuts      int // of those in prose, not at the end of a sentence
 	MidLineCuts          int // of those in code, inside a line
 	MergedAcrossSections int // chunks holding another section's heading as a line: merged across sections
@@ -127,6 +130,8 @@ func TestChunkIntegrity(t *testing.T) {
 			return
 		}
 		g.Docs++
+		g.ForcedCuts += parsed.Cuts.Forced
+		g.LongLines += parsed.Cuts.LongLines
 		chunks := make([]chunk, len(parsed.Chunks))
 		for i, c := range parsed.Chunks {
 			chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue}
@@ -434,6 +439,15 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 		}
 		if tokens > chunkTokenCap {
 			g.OverCap++
+			longest := ""
+			for _, line := range strings.Split(c.content, "\n") {
+				if len(line) > len(longest) {
+					longest = line
+				}
+			}
+			if !ceFits(tokenizer, title, path, longest) {
+				g.OverCapLongLine++
+			}
 		}
 		if tokens > embedTokenCap {
 			g.OverEmbed++

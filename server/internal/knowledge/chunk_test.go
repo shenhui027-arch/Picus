@@ -34,7 +34,7 @@ connections，数据库
 - 第一步
 - 第二步
 `
-	chunks, firstH1 := markdownChunks(body, "")
+	chunks, firstH1, _ := markdownChunks(body, "")
 	if firstH1 != "MySQL 连接数打满" {
 		t.Fatalf("first h1 %q", firstH1)
 	}
@@ -70,15 +70,15 @@ connections，数据库
 
 // The packer (切片-第一步实现框架.md): whole units first, cut only what does not fit, and then only
 // at the units' own seams; every chunk with its title and heading path within the cap (a unit kept
-// whole stays within chunkFitTokens too).
+// whole stays within chunkWholeTokens too).
 func TestPackerKeepsUnitsWhole(t *testing.T) {
 	const title = "运维手册"
 	cut := func(t *testing.T, body string) []chunk {
 		t.Helper()
-		chunks, _ := markdownChunks(body, title)
+		chunks, _, _ := markdownChunks(body, title)
 		chunks = finishChunks(title, chunks)
 		for _, c := range chunks {
-			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkFitTokens {
+			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkWholeTokens {
 				t.Errorf("a chunk of %d tokens: %.40q", n, c.content)
 			}
 		}
@@ -271,7 +271,7 @@ func TestNestedCodeIsCutBetweenLines(t *testing.T) {
 		body.WriteString("> " + line + "\n")
 	}
 	body.WriteString("> ```\n")
-	chunks, _ := markdownChunks(body.String(), "上线")
+	chunks, _, _ := markdownChunks(body.String(), "上线")
 	if len(chunks) < 4 {
 		t.Fatalf("%d chunks: the long blocks were not cut", len(chunks))
 	}
@@ -285,3 +285,82 @@ func TestNestedCodeIsCutBetweenLines(t *testing.T) {
 		}
 	}
 }
+
+// Review of #187: what a re-cut and odd documents used to get wrong.
+func TestPackerReviewCases(t *testing.T) {
+	cut := func(body, title string) []chunk {
+		chunks, _, _ := markdownChunks(body, title)
+		return finishChunks(title, chunks)
+	}
+	// A list item far over the target is cut between its sub-items, not inside one.
+	var steps strings.Builder
+	steps.WriteString("# 巡检\n\n## 磁盘\n\n1. 逐台检查磁盘\n")
+	var items []string
+	for i := range 80 {
+		item := fmt.Sprintf("登录 node-%d，执行 df -h，确认 /data 使用率低于 80%%", i)
+		items = append(items, item)
+		steps.WriteString("   - " + item + "\n")
+	}
+	chunks := cut(steps.String(), "巡检")
+	if len(chunks) < 3 {
+		t.Fatalf("%d chunks: the long item was not cut", len(chunks))
+	}
+	for _, item := range items {
+		whole := false
+		for _, c := range chunks {
+			whole = whole || strings.Contains(c.content, item)
+		}
+		if !whole {
+			t.Errorf("a sub-item was cut: %q", item)
+		}
+	}
+
+	// An unclosed bracket does not turn the rest of the paragraph into one protected span.
+	body := "# 说明\n\n## 注意\n\n注意（重要：" + strings.Repeat("变更前必须确认备份可用。变更后观察十五分钟再离开。", 60) + "\n"
+	_, _, cuts := markdownChunks(body, "说明")
+	for _, c := range cut(body, "说明") {
+		if !strings.HasSuffix(strings.TrimSpace(c.content), "。") {
+			t.Errorf("cut inside a sentence after an unclosed bracket: %.30q", c.content[max(0, len(c.content)-60):])
+		}
+	}
+	if cuts.Forced != 0 {
+		t.Errorf("%d forced cuts in a paragraph with sentence ends", cuts.Forced)
+	}
+
+	// A long question as the heading leaves room for the answer, and the path stays bounded.
+	question := strings.Repeat("为什么升级之后消费组的位点会回退到很久以前并且重复消费？", 6)
+	body = "# 常见问题\n\n## " + question + "\n\n" + strings.Repeat("先确认位点保留时间，再核对消费组是否被重置。", 40) + "\n"
+	for _, c := range cut(body, "常见问题") {
+		if n := chunkTokens(title187(c)); n > headingPathTokens+2 {
+			t.Errorf("heading path of %d tokens", n)
+		}
+		if n := chunkTokens(c.content); n < 100 && !strings.HasSuffix(strings.TrimSpace(c.content), "。") {
+			t.Errorf("a long heading left only crumbs: %q", c.content)
+		}
+	}
+
+	// A heading with neither text nor content is no chunk.
+	for _, c := range cut("# 文档\n\n正文一段。\n\n#\n", "文档") {
+		if c.heading == "" && c.content == "" {
+			t.Error("an empty chunk for an empty heading")
+		}
+	}
+
+	// A table that fits is not cut to stay beside its lead-in.
+	var table strings.Builder
+	table.WriteString("# 参数\n\n## 列表\n\n" + strings.Repeat("下面的参数在调优时最常用到，改动之前先记录当前值，改动之后观察一个业务高峰。", 6) + "参数如下：\n\n| 参数 | 含义 | 建议 |\n|---|---|---|\n")
+	for i := range 14 {
+		table.WriteString(fmt.Sprintf("| param_%d | 第 %d 个参数的含义说明 | 建议值 %d |\n", i, i, i*10))
+	}
+	rows := 0
+	for _, c := range cut(table.String(), "参数") {
+		if strings.Contains(c.content, "param_0 |") {
+			rows = strings.Count(c.content, "param_")
+		}
+	}
+	if rows != 14 {
+		t.Errorf("the table was cut: %d of 14 rows with its first", rows)
+	}
+}
+
+func title187(c chunk) string { return "常见问题" + headingSeparator + c.headingPath }

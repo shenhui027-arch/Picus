@@ -2,20 +2,24 @@ package knowledge
 
 import (
 	"math"
+	"regexp"
 	"strings"
 	"unicode"
 )
 
 const (
-	chunkSoftTokens = 300
-	chunkHardTokens = 450
-	chunkMinTokens  = 60
-	// chunkFitTokens is the estimate a chunk may reach. chunkTokens is an estimate: on the
-	// development corpus it reads 0.86 to 1.21 times the real count (1st percentile 0.89), so a text
-	// estimated at chunkFitTokens has at most chunkHardTokens real tokens in all but the rarest
-	// case. The hard cap comes first: a unit whose real count is just under the cap may be cut
-	// although it would have fitted (切片.md 3.4).
-	chunkFitTokens = chunkHardTokens * 88 / 100
+	chunkSoftTokens   = 300
+	chunkTargetTokens = 450
+	chunkMinTokens    = 60
+	// chunkWholeTokens is the estimate up to which one unit that cannot be divided without loss (a
+	// whole section, a table, a list, a code block) stays in one piece. chunkTokens is an estimate
+	// that reads up to 1.31 times the real count on the development corpus: a unit estimated under
+	// 450 x 1.31 may well have 450 real tokens, and whole units come before length (切片.md 3.6).
+	// Several units packed into one chunk stop at chunkTargetTokens.
+	chunkWholeTokens = chunkTargetTokens * 131 / 100
+	// headingPathTokens bounds the title and heading path a chunk carries, so that a long path
+	// (a FAQ's question as its heading) cannot take the room of the text.
+	headingPathTokens = chunkTargetTokens / 3
 	// denseRun: an unbroken run of ASCII letters and digits this long is no word (a hash, base64,
 	// an id) and costs far more tokens per character.
 	denseRun = 16
@@ -99,6 +103,45 @@ func chunkTokens(s string) int {
 	return int(math.Ceil(n))
 }
 
+// splitAfter cuts s after each match of seam, keeping the seam with what precedes it.
+func splitAfter(s string, seam *regexp.Regexp) []string {
+	var parts []string
+	start := 0
+	for _, at := range seam.FindAllStringIndex(s, -1) {
+		parts = append(parts, s[start:at[1]])
+		start = at[1]
+	}
+	if start < len(s) {
+		parts = append(parts, s[start:])
+	}
+	return parts
+}
+
+// fitHeadingPath shortens a heading path that, with the title, would take more than
+// headingPathTokens: the nearest two levels stay behind an ellipsis, then the nearest one, then
+// that one cut short. The same path goes into the embedding input and the keyword index.
+func fitHeadingPath(title, path string) string {
+	fits := func(p string) bool { return chunkTokens(title+headingSeparator+p) <= headingPathTokens }
+	if fits(path) {
+		return path
+	}
+	parts := strings.Split(path, headingSeparator)
+	for keep := min(2, len(parts)); keep >= 1; keep-- {
+		short := strings.Join(parts[len(parts)-keep:], headingSeparator)
+		if keep < len(parts) {
+			short = "…" + headingSeparator + short
+		}
+		if path = short; fits(path) {
+			return path
+		}
+	}
+	runes := []rune(parts[len(parts)-1])
+	for len(runes) > 8 && !fits(string(runes)+"…") {
+		runes = runes[:len(runes)*3/4]
+	}
+	return string(runes) + "…"
+}
+
 // nestedUnits cuts the text of a list item or a quote into sentences, except the lines of the
 // code blocks inside it: each of those is a unit of its own.
 func nestedUnits(text string, codeLines map[string]bool, code []string) []string {
@@ -137,33 +180,6 @@ type packedPiece struct {
 }
 
 func packSection(blocks []block, budget int) (pieces []piece, forced int) {
-	if budget <= 0 {
-		// An exhausted title budget cannot be repaired by destroying otherwise valid source text.
-		var raw []string
-		p := packedPiece{}
-		for _, b := range blocks {
-			if s := blockContent(b); strings.TrimSpace(s) != "" {
-				raw = append(raw, s)
-				if p.startLine == 0 {
-					p.startLine = b.startLine
-				}
-				p.endLine = b.endLine
-				if b.kind == packCode {
-					for _, line := range strings.Split(s, "\n") {
-						if strings.TrimSpace(line) != "" && chunkTokens(line) > budget {
-							p.longLines++
-						}
-					}
-				}
-			}
-		}
-		p.text = strings.TrimSpace(strings.Join(raw, blockSep))
-		if p.text != "" {
-			pieces = append(pieces, p.piece)
-		}
-		return pieces, 0
-	}
-
 	// A section that fits the budget whole is one chunk. The soft target only spreads a section
 	// that does not fit over pieces of similar size; it never cuts one that fits (切片.md 3.1).
 	var parts []string
@@ -176,7 +192,7 @@ func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 	if whole == "" {
 		return nil, 0
 	}
-	if chunkTokens(whole) <= budget {
+	if chunkTokens(whole) <= budget+chunkWholeTokens-chunkTargetTokens {
 		return []piece{newPacked(whole, "", "", blocks[0].startLine, blocks[len(blocks)-1].endLine, 0).piece}, 0
 	}
 
@@ -226,6 +242,13 @@ func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 			b = blocks[i]
 		}
 		repeatIntro := intro
+		// A table or a code block that fits is not cut to keep its lead-in beside it: the lead-in
+		// goes ahead on its own. (A list is: its items read on from the lead-in.)
+		if alone := blockContent(b); intro != "" && (b.kind == packTable || b.kind == packCode) &&
+			chunkTokens(intro+blockSep+alone) > budget+chunkWholeTokens-chunkTargetTokens && chunkTokens(alone) <= budget+chunkWholeTokens-chunkTargetTokens {
+			appendParts([]packedPiece{newPacked(intro, blockSep, "", introStart, introEnd, 0)})
+			intro, repeatIntro = "", ""
+		}
 		if intro != "" && chunkTokens(intro) > budget {
 			// Only the final part ends in the introducer; earlier sentences can stand on their own.
 			lead := block{kind: packParagraph, units: sentencesProtected(intro, introCode), startLine: introStart, endLine: introEnd, code: introCode}
@@ -302,7 +325,7 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 	if strings.TrimSpace(whole) == "" {
 		return nil, 0
 	}
-	if chunkTokens(whole) <= budget || len(b.units) == 0 {
+	if chunkTokens(whole) <= budget+chunkWholeTokens-chunkTargetTokens || len(b.units) == 0 {
 		return []packedPiece{newPacked(whole, blockSep, "", start, b.endLine, 0)}, 0
 	}
 	if b.header != "" {
@@ -343,28 +366,40 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 			join = sep
 		}
 		oversize := chunkTokens(raw.String()+join+unit) > budget
-		if !hasContent && oversize && level < 2 {
+		// What does not fit is cut at the next finer seam: a code block between its lines; a list
+		// item or a quote between its paragraphs, then its lines (sub-items), then its sentences;
+		// a sentence at a clause, a space and, last, anywhere (counted). Rows and code lines stay.
+		const finest = 4
+		if !hasContent && oversize && level < finest {
 			var smaller []string
-			nextLevel := 2
-			if b.kind == packCode && level == 0 {
+			nextLevel := finest
+			nested := b.kind == packList || b.kind == packQuote
+			switch {
+			case b.kind == packCode && level == 0:
 				smaller = strings.SplitAfter(unit, "\n")
-				nextLevel = 1
-			} else if b.kind != packCode && b.kind != packTable && !b.codeLines[strings.TrimSpace(unit)] {
+			case b.kind == packCode || b.kind == packTable || b.codeLines[strings.TrimSpace(unit)]:
+			default:
 				remaining := budget - chunkTokens(prefix)
 				if prefix != "" {
 					remaining-- // Independent rounding must not make a prefixed fragment exceed the cap.
 				}
-				if remaining > 0 {
-					if b.kind == packList && level == 0 {
-						smaller = nestedUnits(unit, b.codeLines, b.code)
-						nextLevel = 1
-					}
-					if len(smaller) <= 1 {
-						var n int
-						smaller, n = splitSentenceProtected(unit, remaining, b.code)
-						forced += n
-						nextLevel = 2
-					}
+				if remaining <= 0 {
+					break
+				}
+				if nested && level < 1 {
+					smaller, nextLevel = splitAfter(unit, blankLines), 1
+				}
+				if len(smaller) <= 1 && nested && level < 2 {
+					smaller, nextLevel = strings.SplitAfter(unit, "\n"), 2
+				}
+				if len(smaller) <= 1 && nested && level < 3 {
+					smaller, nextLevel = nestedUnits(unit, b.codeLines, b.code), 3
+				}
+				if len(smaller) <= 1 {
+					var n int
+					smaller, n = splitSentenceProtected(unit, remaining, b.code)
+					forced += n
+					nextLevel = finest
 				}
 			}
 			if len(smaller) > 1 {
@@ -384,7 +419,7 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 		raw.WriteString(unit)
 		hasUnits = true
 		hasContent = hasContent || strings.TrimSpace(unit) != ""
-		if b.kind == packCode && oversize && chunkTokens(unit) > budget && (level > 0 || !strings.Contains(unit, "\n")) {
+		if (b.kind == packCode || b.kind == packTable) && oversize && chunkTokens(unit) > budget && (level > 0 || !strings.Contains(unit, "\n")) {
 			longLines++
 		}
 		if oversize && hasContent {

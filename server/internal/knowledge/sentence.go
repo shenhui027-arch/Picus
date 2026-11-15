@@ -15,6 +15,8 @@ var (
 	sentenceListNumbers   = regexp.MustCompile(`(?m)^[ \t]*(?:[0-9]+[.)](?:[ \t]+|\r?$)|[0-9一二三四五六七八九十百零〇]+[、．])`)
 )
 
+const maxProtectedBracket = 120 // runes between a pair of brackets kept as one
+
 func sentences(paragraph string) []string {
 	return sentencesProtected(paragraph, nil)
 }
@@ -241,18 +243,14 @@ func sentenceProtection(s string, code []string) ([]rune, []bool) {
 		if len(stack) > 0 && r == stack[len(stack)-1].close {
 			open := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if len(stack) == 0 {
+			// A parenthetical is kept together; a long stretch between brackets is ordinary text.
+			if len(stack) == 0 && i-open.at <= maxProtectedBracket {
 				for k := open.at; k <= i; k++ {
 					protected[k] = true
 				}
 			}
 		}
 	}
-	// An unclosed parenthesis should not turn its unfinished contents into separate sentences.
-	if len(stack) > 0 {
-		for i := stack[0].at; i < len(runes); i++ {
-			protected[i] = true
-		}
-	}
+	// An unclosed bracket protects nothing: it would keep every later sentence end from being one.
 	return runes, protected
 }
