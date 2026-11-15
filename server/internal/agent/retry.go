@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"strings"
 	"time"
@@ -49,6 +50,12 @@ func emptyAnswer(resp llm.Response, streamed int) bool {
 	return streamed == 0 && strings.TrimSpace(resp.Text) == "" && len(resp.ToolCalls) == 0 && resp.StopReason != llm.StopMaxTokens
 }
 
+// ErrEmptyAnswer is a model call that came back with neither text nor a tool call, after every retry.
+var ErrEmptyAnswer = errors.New("the model gave an empty answer")
+
+// ErrorNoAnswer is Result.ErrorReason.Code of a run that ended on ErrEmptyAnswer.
+const ErrorNoAnswer = "no_answer"
+
 // ErrorContextTooLong is Result.ErrorReason.Code of a run that ended because its request was longer
 // than the context of the model, even after older tool results were compressed.
 const ErrorContextTooLong = "llm.context_too_long"
@@ -78,12 +85,15 @@ var pause = sleep
 
 // Chat makes one model call outside a run (a conversation summary, a postmortem draft) the way a
 // turn of a run is made: a passing failure is sent again, with the same waits, within ctx. Nothing
-// is streamed. What the answer holds, an empty one included, and a request longer than the context
-// are the caller's to judge.
+// is streamed. An empty answer is not sent again but returned with ErrEmptyAnswer; what else the
+// answer holds, and a request longer than the context, are the caller's to judge.
 func Chat(ctx context.Context, client llm.Client, req llm.Request) (llm.Response, error) {
 	for retries := 0; ; retries++ {
 		resp, err := client.Chat(ctx, req, nil)
 		if err == nil {
+			if emptyAnswer(resp, 0) {
+				return resp, ErrEmptyAnswer
+			}
 			return resp, nil
 		}
 		wait, again, _ := retryWait(err, retries)

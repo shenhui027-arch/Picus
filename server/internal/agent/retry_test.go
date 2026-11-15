@@ -205,3 +205,26 @@ func TestChatOutsideARun(t *testing.T) {
 		t.Fatalf("fatal: err %v after %d calls", err, fatal.calls())
 	}
 }
+
+// An answer that stays empty through every retry fails the run; it is not taken for an answer.
+func TestEmptyAnswersFailTheRun(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	empty := func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }
+	turns := []turn{use("先查一下。", call("query_promql", `{}`))}
+	for range maxRetries + 1 {
+		turns = append(turns, empty)
+	}
+	model := script(turns...)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "{}")}})
+	if res.Status != StatusFailed || res.ErrorReason.Code != ErrorNoAnswer || model.calls() != maxRetries+2 {
+		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+	got := steps(t, e, res.RunID)
+	if last := got[len(got)-1]; last.Kind != StepModel || last.Status != StepError {
+		t.Fatalf("last step %+v", last)
+	}
+	if _, err := Chat(context.Background(), script(empty), llm.Request{}); !errors.Is(err, ErrEmptyAnswer) {
+		t.Fatalf("Chat on an empty answer: %v", err)
+	}
+}
