@@ -94,8 +94,6 @@ export interface Usage {
   parts: { system: number; tools: number; history: number; tool_results: number } | null;
   /** The latest reply had to leave older turns out. */
   truncated_history: boolean;
-  /** Older turns folded into a summary; absent or null before the first time (and from servers without it). */
-  compaction?: { count: number; upto_message_id: number; at: string; summary_tokens: number; spent_input_tokens: number; spent_output_tokens: number } | null;
 }
 
 /** '' leaves the thinking effort to the model. */

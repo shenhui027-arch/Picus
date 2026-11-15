@@ -1,7 +1,7 @@
 import { TriangleAlert } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatAgo, formatNumber } from '../../lib/format';
+import { formatNumber } from '../../lib/format';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
@@ -127,7 +127,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
                 <li key={part.key} className="flex items-center gap-2 text-xs leading-[18px]">
                   <span className={`size-2 shrink-0 rounded-sm ${part.color}`} aria-hidden />
                   <span className="text-muted">{t(`usage.parts.${part.key}`)}</span>
-                  <span className="ml-auto tabular-nums text-fg">{t('usage.approx', { value: formatNumber(usage!.parts![part.key]) })}</span>
+                  <span className="ml-auto tabular-nums text-fg" title={fullTokens(usage!.parts![part.key])}>{t('usage.approx', { value: formatTokens(usage!.parts![part.key]) })}</span>
                 </li>
               ))}
             </ul>
@@ -139,9 +139,6 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
             {capacity === 0 && <span>{t('usage.unknownWindow')}</span>}
           </div>
         )}
-        {usage?.compaction && usage.compaction.count > 0 && (
-          <p className="m-0 text-xs leading-[18px] text-dim">{t('usage.compacted', { count: usage.compaction.count, ago: formatAgo(usage.compaction.at) })}</p>
-        )}
         {usage?.truncated_history && (
           <p className="m-0 flex gap-1.5 rounded-md bg-warn-soft px-2 py-1.5 text-xs leading-[18px] text-warn">
             <TriangleAlert size={13} aria-hidden className="mt-0.5 shrink-0" />
@@ -152,10 +149,10 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
           <div className="flex items-center gap-3 border-t border-line pt-2.5 text-xs leading-[18px]">
             <span className="text-dim">{t('usage.total')}</span>
             <span className="ml-auto tabular-nums text-muted">
-              {t('usage.input')} <span className="text-fg">{formatNumber(usage.input_tokens)}</span>
+              {t('usage.input')} <span className="text-fg" title={fullTokens(usage.input_tokens)}>{formatTokens(usage.input_tokens)}</span>
             </span>
             <span className="tabular-nums text-muted">
-              {t('usage.output')} <span className="text-fg">{formatNumber(usage.output_tokens)}</span>
+              {t('usage.output')} <span className="text-fg" title={fullTokens(usage.output_tokens)}>{formatTokens(usage.output_tokens)}</span>
             </span>
           </div>
         )}

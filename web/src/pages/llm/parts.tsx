@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatTokens, fullTokens, outputPresets, parseTokens, tokenInput, tokenPresets } from '../../lib/tokens';
+import { formatTokens, fullTokens, outputPresets, readTokens, tokenInput, tokenPresets } from '../../lib/tokens';
 import { Button, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../../ui';
 import { capabilities, type Capability, type InputLimitSource, type Provider } from './api';
 
@@ -69,16 +69,18 @@ export interface ModelSpec {
   context: string;
   maxOutput: string;
   reasoning: boolean;
+  /** The counts the fields were opened with: kept exactly while their text is not changed. */
+  initial: { context: number; maxOutput: number };
 }
 
 export function specFrom(m: { context_window: number; max_output: number; reasoning: boolean }): ModelSpec {
-  return { context: tokenInput(m.context_window), maxOutput: tokenInput(m.max_output), reasoning: m.reasoning };
+  return { context: tokenInput(m.context_window), maxOutput: tokenInput(m.max_output), reasoning: m.reasoning, initial: { context: m.context_window, maxOutput: m.max_output } };
 }
 
 /** The request fields of a spec; null while a count does not read. */
 export function specValues(spec: ModelSpec): { context_window: number; max_output: number; reasoning: boolean } | null {
-  const context = parseTokens(spec.context);
-  const output = parseTokens(spec.maxOutput);
+  const context = readTokens(spec.context, spec.initial.context);
+  const output = readTokens(spec.maxOutput, spec.initial.maxOutput);
   return context === null || output === null ? null : { context_window: context, max_output: output, reasoning: spec.reasoning };
 }
 
@@ -96,8 +98,8 @@ export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: 
 }) {
   const { t } = useTranslation('llm');
   const id = useId();
-  const context = parseTokens(spec.context);
-  const output = parseTokens(spec.maxOutput);
+  const context = readTokens(spec.context, spec.initial.context);
+  const output = readTokens(spec.maxOutput, spec.initial.maxOutput);
   // The server keeps an answer cap within half the window; say so where it applies.
   const capped = !!context && !!output && output > context / 2;
   const toggle = <Switch id={`${id}-reasoning`} checked={spec.reasoning} onCheckedChange={reasoning => onChange({ ...spec, reasoning })} disabled={disabled} />;
@@ -109,6 +111,7 @@ export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: 
         label={t('edit.context')}
         tip={t('edit.contextTip')}
         value={spec.context}
+        initial={spec.initial.context}
         onChange={value => onChange({ ...spec, context: value })}
         presets={tokenPresets}
         invalidText={t('edit.contextInvalid')}
@@ -120,6 +123,7 @@ export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: 
         label={t('edit.maxOutput')}
         tip={t('edit.maxOutputTip')}
         value={spec.maxOutput}
+        initial={spec.initial.maxOutput}
         onChange={value => onChange({ ...spec, maxOutput: value })}
         presets={outputPresets}
         invalidText={t('edit.contextInvalid')}
@@ -156,8 +160,10 @@ export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: 
 }
 
 /** A token count with its unit and a row of usual sizes; compact puts the label beside the field. */
-function TokenField({ id, label, tip, value, onChange, presets, invalidText, note, compact, disabled, autoFocus }: {
+function TokenField({ id, label, tip, value, initial = 0, onChange, presets, invalidText, note, compact, disabled, autoFocus }: {
   id: string;
+  /** The count the field was opened with; its rounded writing stands for it exactly. */
+  initial?: number;
   label: string;
   tip: string;
   value: string;
@@ -170,7 +176,7 @@ function TokenField({ id, label, tip, value, onChange, presets, invalidText, not
   autoFocus?: boolean;
 }) {
   const { t } = useTranslation('llm');
-  const parsed = parseTokens(value);
+  const parsed = readTokens(value, initial);
   const invalid = parsed === null;
   const input = (
     <span className={`relative block ${compact ? 'w-[124px] shrink-0' : ''}`}>
@@ -241,7 +247,7 @@ export function ContextWindowButton({ value, onSave, saving }: { value: number; 
   const id = useId();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(tokenInput(value));
-  const parsed = parseTokens(text);
+  const parsed = readTokens(text, value);
   const save = () => {
     if (parsed === null) return;
     if (parsed === value) return setOpen(false);
@@ -261,7 +267,7 @@ export function ContextWindowButton({ value, onSave, saving }: { value: number; 
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[264px] flex-col gap-2.5">
         <form onSubmit={event => { event.preventDefault(); save(); }} className="flex flex-col gap-2.5">
-          <TokenField id={id} label={t('edit.context')} tip={t('edit.contextTip')} value={text} onChange={setText} presets={tokenPresets} invalidText={t('edit.contextInvalid')} disabled={saving} autoFocus />
+          <TokenField id={id} label={t('edit.context')} tip={t('edit.contextTip')} value={text} initial={value} onChange={setText} presets={tokenPresets} invalidText={t('edit.contextInvalid')} disabled={saving} autoFocus />
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{t('edit.cancel')}</Button>
             <Button size="sm" type="submit" variant="primary" disabled={saving || parsed === null}>{t('edit.save')}</Button>

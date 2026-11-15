@@ -1,4 +1,4 @@
-import { Brain, Check, ChevronDown, ChevronRight, Search } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Gauge, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
@@ -8,6 +8,8 @@ import type { Reasoning } from './types';
 
 /** Past this many models the menu opens on a search box. */
 const searchFrom = 7;
+/** The levels panel's width, in pixels. */
+const levelsWidth = 240;
 
 /**
  * The model the next reply uses and how hard it thinks, in one menu: a button with "model ·
@@ -29,8 +31,9 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
-  // Beside the row when there is room for both panels, else over it (a phone).
-  const [beside, setBeside] = useState(true);
+  // Where the levels open: beside the menu on whichever side has room (the menu may sit in the
+  // assistant drawer at the right edge), else over it (a phone).
+  const [place, setPlace] = useState<'right' | 'left' | 'over'>('right');
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -68,7 +71,9 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
     (panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
   }, [levelsOpen]);
   function openLevels() {
-    setBeside(window.innerWidth >= 640);
+    const menu = effortRef.current?.closest<HTMLElement>('[data-radix-popper-content-wrapper]')?.getBoundingClientRect();
+    const need = levelsWidth + 6 + 8;
+    setPlace(!menu ? 'over' : window.innerWidth - menu.right >= need ? 'right' : menu.left >= need ? 'left' : 'over');
     setLevelsOpen(true);
   }
   function closeLevels() {
@@ -122,7 +127,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
         >
           <span className="truncate">{label}</span>
           {supported && !loading && (
-            <span className={`shrink-0 font-normal ${reasoning ? 'text-accent-fg' : 'text-dim'}`}>· {reasoning ? t(`reasoning.${reasoning}`) : t('reasoning.autoShort')}</span>
+            <span className={`shrink-0 font-normal ${reasoning ? 'text-accent-fg' : 'text-dim'}`}>· {levelName(reasoning)}</span>
           )}
           <ChevronDown size={14} aria-hidden className="shrink-0 text-dim" />
         </button>
@@ -204,11 +209,6 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
                     <span className={`min-w-0 truncate ${selected ? 'font-medium text-fg' : 'text-fg'}`}>{model.name}</span>
                     {model.id === defaultId && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('model.default')}</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-dim">
-                      {model.reasoning && (
-                        <span role="img" aria-label={t('model.reasoning')} title={t('model.reasoning')}>
-                          <Brain size={12} aria-hidden />
-                        </span>
-                      )}
                       {model.context_window > 0 && <span title={t('model.window', { size: fullTokens(model.context_window) })}>{formatTokens(model.context_window)}</span>}
                       <Check size={14} aria-hidden className={`text-accent-fg ${selected ? '' : 'invisible'}`} />
                     </span>
@@ -239,16 +239,17 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
             }}
             className={`flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:cursor-not-allowed disabled:text-dim disabled:hover:bg-transparent ${levelsOpen && supported ? 'bg-panel-2' : ''}`}
           >
-            <Brain size={14} aria-hidden className={reasoning && supported ? 'text-accent-fg' : 'text-dim'} />
+            <Gauge size={14} aria-hidden className={reasoning && supported ? 'text-accent-fg' : 'text-dim'} />
             <span>{t('reasoning.label')}</span>
             <span className="ml-auto truncate text-xs text-muted">{supported ? levelName(reasoning) : ''}</span>
-            <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-fast transition-transform ${levelsOpen && supported && !beside ? '-rotate-90' : ''}`} />
+            <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-fast transition-transform ${levelsOpen && supported && place === 'over' ? '-rotate-90' : ''}`} />
           </button>
           {levelsOpen && supported && current && (
             <div
               ref={levelsRef}
               id={levelsId}
-              className={`ui-pop absolute z-10 flex w-[min(240px,calc(100vw-24px))] flex-col rounded-lg border border-line-strong bg-panel p-1 shadow-xl shadow-black/50 ${beside ? 'bottom-0 left-[calc(100%+6px)]' : 'bottom-11 right-1'}`}
+              style={place === 'over' ? undefined : { width: levelsWidth }}
+              className={`ui-pop absolute z-10 flex flex-col rounded-lg border border-line-strong bg-panel p-1 shadow-xl shadow-black/50 ${place === 'right' ? 'bottom-0 left-[calc(100%+6px)]' : place === 'left' ? 'bottom-0 right-[calc(100%+6px)]' : 'inset-x-1 bottom-11'}`}
             >
               <p className="m-0 px-2.5 pb-1.5 pt-1.5 text-xs leading-[18px] text-dim">{t('reasoning.hint')}</p>
               <div
@@ -282,9 +283,9 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
                       className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
                     >
                       <span>{levelName(level)}</span>
-                      {/* What "the model decides" comes to, when its vendor says. */}
-                      {level === '' && current.reasoning_levels.includes(current.reasoning_default as Exclude<Reasoning, ''>) && (
-                        <span className="text-xs text-dim">· {t(`reasoning.${current.reasoning_default}`)}</span>
+                      {/* The vendor's own default is what "auto" comes to: marked as in the reference. */}
+                      {level !== '' && level === current.reasoning_default && (
+                        <span className="rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('reasoning.vendorDefault')}</span>
                       )}
                       <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
                     </button>

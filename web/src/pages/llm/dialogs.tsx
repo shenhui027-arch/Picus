@@ -1,4 +1,4 @@
-import { AlertCircle, Brain, Check, Search } from 'lucide-react';
+import { AlertCircle, Check, Gauge, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
@@ -235,7 +235,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                       <span className="shrink-0 text-xs text-warn">{t('discover.unknown')}</span>
                     ) : !editing && (
                       <>
-                        {item.reasoning && <Brain size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
+                        {item.reasoning && <Gauge size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
                         {item.context_window > 0 && <span title={fullTokens(item.context_window)} className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
                       </>
                     )}
