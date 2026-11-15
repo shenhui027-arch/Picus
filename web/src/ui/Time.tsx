@@ -2,7 +2,6 @@ import { useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { formatAgo, formatDateTime } from '../lib/format';
 import { Tooltip } from './Tooltip';
 
-/** "3 分钟前", with the full moment in the site's time zone on hover. */
 // One timer for every relative time on the page: "3 seconds ago" must not stand still.
 const tickers = new Set<() => void>();
 let tick = 0, timer: ReturnType<typeof setInterval> | undefined;
@@ -15,6 +14,7 @@ function subscribeTick(onTick: () => void) {
   };
 }
 
+/** "3 分钟前", with the full moment in the site's time zone on hover. */
 export function Ago({ at, timezone, className = 'whitespace-nowrap tabular-nums text-muted' }: { at: string; timezone: string | undefined; className?: string }) {
   useSyncExternalStore(subscribeTick, () => tick);
   return (

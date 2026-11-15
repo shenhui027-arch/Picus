@@ -793,17 +793,28 @@ func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
 	if state == "building" {
 		// One build per configuration: a second rebuild continues the build under way instead of
 		// adding a space the indexer would fill as well and nothing would ever clear (a build that
-		// still matches the configuration is never abandoned). A build whose vectors no longer
-		// match the service is replaced.
+		// still matches the configuration is never abandoned). Only a build the indexer is filling
+		// is continued: one of another provider or host (same model name, other vectors: it is
+		// skipped and marked abandoned), or one whose vectors no longer match the service, is
+		// replaced.
 		for _, sp := range spaces {
 			if sp.State != "building" || !sameSnapshot(sp, cfg) {
 				continue
 			}
-			if sp.FingerprintMismatchAt == nil {
+			if sameProvider(sp, cfg) && sp.FingerprintMismatchAt == nil && sp.AbandonedAt == nil {
 				return nil
 			}
 			if err := m.deleteSpace(ctx, sp.ID); err != nil {
 				return err
+			}
+			// deleteSpace gives way when an index is being built; a new space beside the one it
+			// left would be the second build again.
+			var left bool
+			if err := m.store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_embedding_spaces WHERE id = $1)`, sp.ID).Scan(&left); err != nil {
+				return err
+			}
+			if left {
+				return userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
 			}
 		}
 	}

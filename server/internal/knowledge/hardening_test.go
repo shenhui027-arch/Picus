@@ -398,6 +398,20 @@ func TestRebuildTwiceKeepsOneBuild(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 || e.space("building").ID == old {
 		t.Fatalf("%d building spaces, the mismatched one kept: %v", n, e.space("building").ID == old)
 	}
+	// So is a build of another host under the same model name, and one the configuration moved
+	// away from: the indexer fills neither, and "continuing" it would rebuild nothing for ever.
+	for _, stale := range []string{"provider_host = 'elsewhere:11434'", "abandoned_at = now()"} {
+		old = e.space("building").ID
+		if _, err := e.pool.Exec(t.Context(), "UPDATE knowledge_embedding_spaces SET "+stale+" WHERE id = $1", old); err != nil {
+			t.Fatal(err)
+		}
+		if code := e.action("rebuild", "{}"); code != http.StatusOK {
+			t.Fatalf("rebuild: %d", code)
+		}
+		if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 || e.space("building").ID == old {
+			t.Fatalf("%s: %d building spaces, the stale one kept: %v", stale, n, e.space("building").ID == old)
+		}
+	}
 }
 
 // The check a switch makes can remove the vectors the batch address wrote since it last answered

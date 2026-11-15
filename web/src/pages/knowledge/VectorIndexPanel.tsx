@@ -275,7 +275,6 @@ function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: In
   );
 }
 
-/** One of the two sets of vectors while a model change is under way. */
 /** What the platform noted on a space (the batch address fell back, the service is rate limiting, ...), in the user's language when it has a code, and until when the space is paused. */
 function SpaceNotice({ space, timezone }: { space: IndexSpace; timezone: string | undefined }) {
   const { t } = useTranslation('knowledge');
@@ -300,6 +299,7 @@ function SpaceNotice({ space, timezone }: { space: IndexSpace; timezone: string 
   );
 }
 
+/** One of the two sets of vectors while a model change is under way. */
 function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; label: string; timezone: string | undefined; action?: ReactNode }) {
   const { t } = useTranslation('knowledge');
   const { counts } = space;
