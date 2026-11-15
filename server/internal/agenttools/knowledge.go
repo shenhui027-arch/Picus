@@ -28,7 +28,8 @@ const knowledgeSchema = `{
     "source": {"type": "string", "description": "只在指定来源里找：imported 为导入文档，case 为历史案例，也可以填写代码仓库的名字。不填则不限。"},
     "service": {"type": "string", "description": "只在属于这个服务或组件的文档里找。用户明确说了服务时才填，取值要与知识库里的一致。"},
     "environment": {"type": "string", "description": "只在属于这个环境的文档里找。用户明确说了环境时才填，取值要与知识库里的一致。"},
-    "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"}
+    "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"},
+    "neighbors": {"type": "boolean", "description": "需要顺着文档之间的链接找相关文档时才开。默认不开。"}
   },
   "required": ["query"]
 }`
@@ -37,7 +38,7 @@ func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
 		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题和最相关的一段摘录，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
-			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8。"+
+			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
 			"要看某条命中完整的一节（如完整处置步骤），用 read_knowledge 带上它的 ref。"+
 			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
@@ -51,6 +52,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Service     string `json:"service"`
 		Environment string `json:"environment"`
 		Limit       *int   `json:"limit"`
+		Neighbors   bool   `json:"neighbors"`
 	}
 	if err := decodeArgs(raw, &a); err != nil {
 		return agent.ToolResult{}, err
@@ -66,6 +68,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	q := url.Values{"q": {query}, "page_size": {strconv.Itoa(limit)}, "page": {"1"}, "wait_ms": {"5000"}}
 	if a.Type != "" {
 		q.Set("type", a.Type)
+	}
+	if a.Neighbors {
+		q.Set("neighbors", "true")
 	}
 	if service := strings.TrimSpace(a.Service); service != "" {
 		q.Set("service", service)
@@ -139,6 +144,18 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Reranked     bool     `json:"reranked"`
 			RerankReason string   `json:"rerank_reason"`
 		} `json:"semantic"`
+		Neighbors []struct {
+			Document struct {
+				ID    int64  `json:"id"`
+				Title string `json:"title"`
+				Type  string `json:"type"`
+				Path  string `json:"path"`
+			} `json:"document"`
+			ViaDocument struct {
+				Title string `json:"title"`
+			} `json:"via_document"`
+			Direction string `json:"direction"`
+		} `json:"neighbors"`
 	}
 	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
 		return agent.ToolResult{}, err
@@ -155,7 +172,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			}
 		}
 		if len(dropped) > 0 {
-			resp.Items, resp.Total = nil, 0
+			resp.Items, resp.Total, resp.Neighbors = nil, 0, nil
 			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
 				return agent.ToolResult{}, err
 			}
@@ -185,6 +202,16 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Lines       string   `json:"lines,omitempty"`
 		Link        string   `json:"link"`
 	}
+	// linked carries no snippet: a neighbour is a document to consider, not a passage that matched.
+	type linked struct {
+		DocumentID int64  `json:"document_id"`
+		Title      string `json:"title"`
+		Path       string `json:"path"`
+		Type       string `json:"type"`
+		Link       string `json:"link"`
+		ViaTitle   string `json:"via_title"`
+		Direction  string `json:"direction"`
+	}
 	out := struct {
 		Query           string        `json:"query"`
 		Terms           []string      `json:"terms,omitempty"`
@@ -193,9 +220,18 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Total           int           `json:"total"`
 		Returned        int           `json:"returned"`
 		Hits            []hit         `json:"hits"`
+		Linked          *[]linked     `json:"linked,omitempty"`
 		Note            string        `json:"note,omitempty"`
 		PartialRepos    []partialRepo `json:"partial_repos,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
+	if a.Neighbors {
+		list := []linked{}
+		for _, n := range resp.Neighbors {
+			list = append(list, linked{DocumentID: n.Document.ID, Title: n.Document.Title, Path: n.Document.Path, Type: n.Document.Type,
+				Link: fmt.Sprintf("/knowledge/documents/%d", n.Document.ID), ViaTitle: n.ViaDocument.Title, Direction: n.Direction})
+		}
+		out.Linked = &list
+	}
 	now := t.now()
 	for _, item := range resp.Items {
 		d := item.Document
@@ -246,6 +282,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		case "fuzzy":
 			notes = append(notes, "较长的中文词没有原样出现，下面是包含其中大部分字词的近似匹配，相关性要自己判断。")
 		}
+	}
+	if out.Linked != nil && len(*out.Linked) > 0 {
+		notes = append(notes, "linked 是命中文档链接到的或链接到它们的文档，没有按相关性排序。")
 	}
 	// A search with no hits, or with code hits, may have missed what a cut-short source left out.
 	if names := reposOf(out.Hits, func(h hit) string { return h.Repo }); len(out.Hits) == 0 || len(names) > 0 {

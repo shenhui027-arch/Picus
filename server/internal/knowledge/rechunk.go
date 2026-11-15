@@ -76,11 +76,12 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	var filePath, format, sha string
 	var original []byte
 	var repoID *int64
+	var isCase bool
 	skipped, _ := m.rechunkSchedule()
 	err := m.store.pool.QueryRow(ctx, `
-		SELECT id, path, format, original, sha256, repo_id FROM knowledge_documents
+		SELECT id, path, format, original, sha256, repo_id, incident_id IS NOT NULL FROM knowledge_documents
 		WHERE chunker_version < $1 AND id <> ALL($2::bigint[]) ORDER BY id LIMIT 1`, chunkerVersion, skipped).
-		Scan(&id, &filePath, &format, &original, &sha, &repoID)
+		Scan(&id, &filePath, &format, &original, &sha, &repoID, &isCase)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -124,6 +125,13 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 		}
 		chunks = finishChunks(title, chunks)
 		if err := m.store.replaceChunks(ctx, tx, id, title, chunks); err != nil {
+			return true, err
+		}
+		var links []link
+		if !isCase { // cases keep no links, as SaveCase stores them
+			links = documentLinks(filePath, file.Links)
+		}
+		if err := m.store.replaceLinks(ctx, tx, id, filePath, links); err != nil {
 			return true, err
 		}
 	}
