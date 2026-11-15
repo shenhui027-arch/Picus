@@ -10,8 +10,14 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// faultWindow is the first three minutes of every ten, by wall clock.
-func faultWindow(now time.Time) bool { return now.Minute()%10 < 3 }
+// faultEvery is how many minutes apart the faults start (PICUS_DEMO_FAULT_EVERY); each lasts the
+// first faultMinutes of its period, by wall clock. A longer period gives a longer normal stretch
+// between faults.
+var faultEvery int64 = 10
+
+const faultMinutes = 3
+
+func faultWindow(now time.Time) bool { return now.Unix()/60%faultEvery < faultMinutes }
 
 // ingress sends rate requests per second into checkout-web until ctx ends.
 func (w *world) ingress(ctx context.Context, rate float64) {
