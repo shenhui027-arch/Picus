@@ -25,13 +25,20 @@ export interface ConversationDetail {
   usage?: Usage;
 }
 
-function orderSteps(detail: ConversationDetail): ConversationDetail {
-  return { ...detail, messages: detail.messages.map(message => (message.steps ? { ...message, steps: sortSteps(message.steps) } : message)) };
+/**
+ * Orders each reply's steps, and keeps a page from opening on a user message while older ones
+ * remain: that message may be the answer to a question asked just before it, and without the
+ * question the list cannot tell an answer (which the card shows) from a message to show. It is
+ * left for the older page, which the next one is fetched before.
+ */
+function shownPage(detail: ConversationDetail): ConversationDetail {
+  const messages = detail.has_more && detail.messages.length > 1 && detail.messages[0].role === 'user' ? detail.messages.slice(1) : detail.messages;
+  return { ...detail, messages: messages.map(message => (message.steps ? { ...message, steps: sortSteps(message.steps) } : message)) };
 }
 
 /** The page of messages older than the message `before`. */
 export function fetchEarlier(id: string, before: number): Promise<ConversationDetail> {
-  return api<ConversationDetail>(`/assistant/conversations/${id}?before=${before}`).then(orderSteps);
+  return api<ConversationDetail>(`/assistant/conversations/${id}?before=${before}`).then(shownPage);
 }
 
 /** One step with its result, which lists and streams leave out. */
@@ -43,7 +50,7 @@ export function useConversation(id: string | undefined) {
   return useQuery({
     queryKey: conversationKey(id ?? ''),
     queryFn: () => api<ConversationDetail>(`/assistant/conversations/${id}`),
-    select: orderSteps,
+    select: shownPage,
     enabled: id !== undefined,
     // A reply the server is still writing (one stopped a moment ago and not yet closed, or one
     // running in another tab) is checked again until it has an end state.

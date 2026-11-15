@@ -235,7 +235,12 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const replyRef = useRef(reply);
   replyRef.current = reply;
   const retryLast = useCallback(() => void replyRef.current(null), []);
-  const answerOne = useCallback((messageId: number, optionId: string, label: string) => void replyRef.current(null, { messageId, optionId, label }), []);
+  const answerOne = useCallback((messageId: number, optionId: string, label: string) => {
+    // The card's options are done with: the reader goes on in the input (the card keeps focus when there is none).
+    const input = inputRef.current;
+    if (input && !input.disabled) input.focus({ preventScroll: true });
+    void replyRef.current(null, { messageId, optionId, label });
+  }, [inputRef]);
 
   /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
   async function reply(text: string | null, answer?: Answering) {

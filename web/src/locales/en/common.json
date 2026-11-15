@@ -8,6 +8,7 @@
   },
   "nav": {
     "label": "Main navigation",
+    "open": "Open navigation",
     "groups": {
       "observability": "Observability",
       "resources": "Resources",
