@@ -104,7 +104,7 @@ function BacklinkItem({ link }: { link: Backlink }) {
   return (
     <li className="min-w-0 break-words">
       <Link to={to} className={titleLink}>{link.document.title}</Link>
-      {link.heading && <span className="ml-1.5 text-xs text-dim">{link.heading}</span>}
+      {link.heading && link.heading !== link.document.title && <span className="ml-1.5 text-xs text-dim">{link.heading}</span>}
     </li>
   );
 }
