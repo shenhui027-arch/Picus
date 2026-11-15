@@ -844,16 +844,8 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			return err
 		}
 		commit = head.String()
-		tree, err := treeOf(store, head)
-		if errors.Is(err, plumbing.ErrObjectNotFound) {
-			var n int64
-			n, err = f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
-			received += n
-			if err != nil {
-				return err
-			}
-			tree, err = treeOf(store, head)
-		}
+		tree, n, err := f.headTree(ctx, src, store, session, adv, head)
+		received += n
 		if err != nil {
 			return err
 		}
@@ -905,6 +897,60 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 		return nil
 	})
 	return commit, files, received, fetchError(src, nil, err)
+}
+
+// Count counts the files of ref's newest commit that match, from its trees alone (depth 1,
+// filter=blob:none, no file content): what a source would index, estimated before it syncs. For
+// StarRocks that is about 700 KB.
+func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(path string) bool) (int, int64, error) {
+	var count int
+	var received int64
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) error {
+		session, adv, err := f.session(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		head, err := resolveRef(advertisedRefs(adv), ref)
+		if err != nil {
+			return err
+		}
+		tree, n, err := f.headTree(ctx, src, store, session, adv, head)
+		received += n
+		if err != nil {
+			return err
+		}
+		walker := object.NewTreeWalker(tree, true, nil)
+		defer walker.Close()
+		for {
+			name, entry, err := walker.Next()
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if (entry.Mode == filemode.Regular || entry.Mode == filemode.Executable) && match(name) {
+				count++
+			}
+		}
+	})
+	return count, received, fetchError(src, nil, err)
+}
+
+// headTree is the whole tree of commit head, fetched (depth 1, filter=blob:none) when the cache lacks
+// it; it returns the bytes received.
+func (f *Fetcher) headTree(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, head plumbing.Hash) (*object.Tree, int64, error) {
+	tree, err := treeOf(store, head)
+	if !errors.Is(err, plumbing.ErrObjectNotFound) {
+		return tree, 0, err
+	}
+	n, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
+	if err != nil {
+		return nil, n, err
+	}
+	tree, err = treeOf(store, head)
+	return tree, n, err
 }
 
 // treeOf is the tree of a cached commit, with every subtree present (a commit fetched with tree:0
