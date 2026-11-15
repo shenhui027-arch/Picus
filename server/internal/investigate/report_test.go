@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/agent"
+	"picus/internal/llm"
 )
 
 var runSteps = []agent.Step{
@@ -650,5 +651,32 @@ func TestFallbackEvidenceSkipsRepeatsAndCoversTools(t *testing.T) {
 	}
 	if !slices.Equal(got, want) || !slices.Equal(out.truncated, []string{"evidence"}) {
 		t.Fatalf("evidence %q, want %q; truncated %q", got, want, out.truncated)
+	}
+}
+
+// A run that failed on the model keeps the code and params it gave the failure, so the console words
+// it in the reader's language; its text stays beside them. A failure without a code is run_failed.
+func TestFailedRunKeepsItsReasonCode(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		res    agent.Result
+		code   string
+		params map[string]any
+	}{
+		{"no answer", agent.Result{Status: agent.StatusFailed, Error: "模型没有给出回答（已重试 4 次）",
+			ErrorReason: llm.Reason{Code: agent.ErrorNoAnswer, Params: map[string]any{agent.ParamRetries: 4}}},
+			agent.ErrorNoAnswer, map[string]any{"retries": 4}},
+		{"throttled, retried", agent.Result{Status: agent.StatusFailed, Error: "对方限流（429），请稍后重试：slow down（已重试 4 次）",
+			ErrorReason: llm.Reason{Code: "llm.rate_limited", Params: map[string]any{"status": 429, "detail": "slow down", agent.ParamRetries: 4}}},
+			"llm.rate_limited", map[string]any{"status": 429, "detail": "slow down", "retries": 4}},
+		{"asked to wait too long", agent.Result{Status: agent.StatusFailed, Error: "对方限流（429），请稍后重试（服务端要求等待 2 分钟后再试，超过了最多等待的 30 秒，没有再试）",
+			ErrorReason: llm.Reason{Code: "llm.rate_limited", Params: map[string]any{"status": 429, agent.ParamRetryAfter: int64(120), agent.ParamRetryCap: int64(30)}}},
+			"llm.rate_limited", map[string]any{"status": 429, "retry_after_s": int64(120), "retry_cap_s": int64(30)}},
+		{"no code", agent.Result{Status: agent.StatusFailed, Error: "连不上模型服务"}, "run_failed", nil},
+	} {
+		out := settle(c.res, runSteps)
+		if out.status != StatusFailed || out.reasonCode != c.code || out.reason != c.res.Error || fmt.Sprint(out.reasonParams) != fmt.Sprint(c.params) {
+			t.Errorf("%s: code %q, params %v, reason %q", c.name, out.reasonCode, out.reasonParams, out.reason)
+		}
 	}
 }

@@ -21,6 +21,20 @@ export interface Step {
   duration_ms: number;
   /** Model steps: how the turn ended and what it cost. */
   usage?: StepUsage;
+  /** Model steps: how many times the call was sent again after a passing failure or an empty answer. */
+  retries?: number;
+}
+
+/** A model call about to be sent again; mirrors `agent.Retry` on the server. */
+export interface Retry {
+  /** 1 for the first retry. */
+  attempt: number;
+  max: number;
+  wait_ms: number;
+  /** The failed call had streamed text, now void. */
+  discard?: boolean;
+  /** The call came back with nothing, rather than failing. */
+  empty?: boolean;
 }
 
 /** What one model turn cost, as the service reported it; null is not known, which is not 0. */
@@ -89,7 +103,7 @@ export type StreamEvent =
   | { type: 'step_end'; step: Step }
   | ({ type: 'notice' } & Notice)
   /** A model call failed for a passing reason and is sent again; `discard` takes back the text it had streamed. */
-  | { type: 'retry'; message: string; retry: { attempt: number; max: number; wait_ms: number; discard: boolean }; parent_step_id: number | null }
+  | { type: 'retry'; message: string; retry: Retry; parent_step_id: number | null }
   | { type: 'done'; message: Message; usage?: Usage };
 
 /** A passing remark from the server; `code` (such as "assistant.tools_unavailable") is worded under `notices`, `message` is the fallback. */

@@ -1,16 +1,14 @@
 import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
 import { Fragment, memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { TFunction } from 'i18next';
-import { reasonText } from '../llm/api';
-import { formatSpan } from '../investigate/format';
-import { formatDateTime, formatDuration } from '../../lib/format';
+import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
 import { Expand } from '../mcp/parts';
 import type { Compaction } from './api';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
+import { failureText } from './retry';
 import { ModelCalls } from './ModelCalls';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Notice, Step } from './types';
@@ -145,16 +143,6 @@ function Thinking({ text }: { text: string }) {
   );
 }
 
-/** What the retries of a failed model call came to, from its params: how many were made, or the wait the service asked for that was not waited out. */
-function retriesText(t: TFunction<'assistant'>, params: Record<string, string | number>): string {
-  const { retries, retry_after_s: asked, retry_cap_s: cap } = params;
-  // Whole minutes read as "1 分钟", not "1 分 0 秒".
-  const span = (seconds: number) => (seconds >= 60 && seconds % 60 === 0 ? formatDuration(seconds * 1000) : formatSpan(seconds * 1000));
-  if (typeof asked === 'number' && typeof cap === 'number') return t('message.retryTooLong', { asked: span(asked), max: span(cap) });
-  if (typeof retries === 'number' && retries > 0) return t('message.retried', { count: retries });
-  return '';
-}
-
 /** Failed, stopped or cut short: what happened, and a retry when this is the reply that can be retried. */
 function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void }) {
   const { t } = useTranslation('assistant');
@@ -168,12 +156,8 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
     icon = <CircleAlert size={14} className="shrink-0 text-bad" aria-hidden />;
     const code = message.error_code ?? '';
     const params = message.error_params ?? {};
-    const worded = code.startsWith('llm.')
-      ? reasonText(tLlm, { code: code.slice(4), params }, message.error)
-      : code ? t(`message.errorCodes.${code}`, { ...params, defaultValue: message.error }) : message.error;
-    // The server's own wording already says what the retries came to; a worded reason gets it from the params.
-    const retries = worded === message.error ? '' : retriesText(t, params);
-    text = t('message.failed', { error: (worded || t('message.unknown')) + retries });
+    const error = failureText(tLlm, t, code, params, message.error, known => t(`message.errorCodes.${known}`, { ...params, defaultValue: message.error }));
+    text = t('message.failed', { error: error || t('message.unknown') });
   } else if (message.status === 'limit') {
     tone = 'text-warn';
     icon = <TriangleAlert size={14} className="shrink-0" aria-hidden />;

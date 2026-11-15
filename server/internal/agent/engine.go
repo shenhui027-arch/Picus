@@ -442,11 +442,12 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	r.turns++
 	started := time.Now()
 	var (
-		resp      llm.Response
-		partial   strings.Builder
-		retries   int
-		compacted bool
-		tooLong   time.Duration // the wait the service asked for, when it was more than we wait
+		resp       llm.Response
+		partial    strings.Builder
+		retries    int
+		unanswered int // retries sent because the model came back with nothing
+		compacted  bool
+		tooLong    time.Duration // the wait the service asked for, when it was more than we wait
 	)
 	for {
 		partial.Reset()
@@ -480,9 +481,14 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			break
 		}
 		retries++
+		why := "模型暂时不可用"
+		if empty {
+			unanswered++
+			why = "模型没有给出回答"
+		}
 		r.emit(Event{Type: EventRetry, ParentStepID: l.parent,
-			Message: fmt.Sprintf("模型暂时不可用，%s后第 %d 次重试（最多 %d 次）", humanDuration(wait.Round(time.Second)), retries, maxRetries),
-			Retry:   &Retry{Attempt: retries, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0}})
+			Message: fmt.Sprintf("%s，%s后第 %d 次重试（最多 %d 次）", why, humanDuration(wait.Round(time.Second)), retries, maxRetries),
+			Retry:   &Retry{Attempt: retries, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0, Empty: empty}})
 		partial.Reset() // void, whatever comes next
 		if !r.e.wait(r.ctx, wait) {
 			err = cmp.Or(err, r.ctx.Err())
@@ -496,6 +502,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
 	step.Usage, step.Reasoning = modelUsage(resp, err), StorableReasoning(resp.Reasoning)
+	step.Retries = retries
 	if err != nil {
 		step.Text = partial.String()
 		step.Status = StepError
@@ -520,7 +527,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			// The screen words a failure from its code and params: what the retries came to goes in both.
 			switch {
 			case tooLong > 0:
-				text += fmt.Sprintf("（服务端要求等待 %s 后再试，超过了最多等待的 %s，没有再试）", humanDuration(tooLong.Round(time.Second)), humanDuration(retryCap))
+				text += fmt.Sprintf("（服务端要求等待 %s后再试，超过了最多等待的 %s，没有再试）", humanDuration(tooLong.Round(time.Second)), humanDuration(retryCap))
 				reason.Params = withParams(reason.Params, map[string]any{
 					ParamRetryAfter: int64(tooLong.Round(time.Second) / time.Second), ParamRetryCap: int64(retryCap / time.Second)})
 			case retries > 0:
@@ -550,7 +557,11 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 		step.Summary = joinSummary(step.Summary, "回答达到长度上限被截断")
 	}
 	if retries > 0 {
-		step.Summary = joinSummary(step.Summary, fmt.Sprintf("模型暂时不可用，重试了 %d 次", retries))
+		why := "模型暂时不可用"
+		if unanswered == retries {
+			why = "模型没有给出回答"
+		}
+		step.Summary = joinSummary(step.Summary, fmt.Sprintf("%s，重试了 %d 次", why, retries))
 	}
 	if err := r.end(idx, false); err != nil {
 		return resp, r.storeFailed(err), false
@@ -584,6 +595,8 @@ func joinSummary(a, b string) string {
 
 func seconds(d time.Duration) string { return fmt.Sprintf("%d 秒", int(d.Seconds())) }
 
+// humanDuration is d in Chinese, the number spaced from its unit ("2 分钟"). A Chinese word that
+// follows goes right after the unit, as in "2 分钟后", with no space between.
 func humanDuration(d time.Duration) string {
 	if d >= time.Minute && d%time.Minute == 0 {
 		return fmt.Sprintf("%d 分钟", int(d.Minutes()))

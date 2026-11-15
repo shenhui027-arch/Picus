@@ -62,6 +62,7 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	m.withRetry(&report)
 	httpapi.WriteJSON(w, http.StatusOK, report)
 }
 
@@ -95,6 +96,7 @@ func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string)
 			return
 		}
 		report = &latest
+		m.withRetry(report)
 	}
 	settings, err := loadSettings(ctx, m.pool)
 	if err != nil {

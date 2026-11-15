@@ -1003,3 +1003,101 @@ func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
 		t.Fatalf("the model was sent back: %d calls", model.Calls())
 	}
 }
+
+// A run that failed on the model leaves its code and params on the report, through the API, so the
+// console words the reason in the reader's language; a report from before keeps only its text.
+func TestModelFailureReasonKeepsItsParams(t *testing.T) {
+	setup(t, llmtest.NewScripted(call("query_promql", nil), llmtest.Fail(&llm.Error{Status: 429, Detail: "slow down", RetryAfter: 2 * time.Minute})))
+	r := settled(t, fire(t, "critical"))
+	if r.Status != StatusFailed || r.ReasonCode != "llm.rate_limited" || !strings.Contains(r.Reason, "（服务端要求等待 2 分钟后再试，超过了最多等待的 30 秒，没有再试）") ||
+		r.ReasonParams["status"] != float64(429) || r.ReasonParams["detail"] != "slow down" ||
+		r.ReasonParams["retry_after_s"] != float64(120) || r.ReasonParams["retry_cap_s"] != float64(30) {
+		t.Fatalf("report = %+v", r)
+	}
+	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", r.ID), nil)
+	if one := decode[Report](t, body); status != http.StatusOK || one.ReasonCode != "llm.rate_limited" || one.ReasonParams["retry_after_s"] != float64(120) {
+		t.Fatalf("report by id: %d %s", status, body)
+	}
+
+	var id int64
+	if err := testPool.QueryRow(context.Background(),
+		`INSERT INTO investigation_reports (incident_id, trigger, status, reason_code, reason) VALUES (434343, 'auto', 'failed', 'run_failed', '模型没有给出回答（已重试 4 次）') RETURNING id`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	status, body = api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d", id), nil)
+	if old := decode[map[string]any](t, body); status != http.StatusOK || old["reason_code"] != "run_failed" || old["reason"] != "模型没有给出回答（已重试 4 次）" ||
+		fmt.Sprint(old["reason_params"]) != "map[]" {
+		t.Fatalf("older report: %d %s", status, body)
+	}
+}
+
+// While the model call of an investigation waits to be sent again, the report says so; once the
+// call goes through the retry is gone, and the model step keeps how many times it was sent again.
+func TestRetryShowsWhileRunningAndOnTheStep(t *testing.T) {
+	setup(t, llmtest.NewScripted(llmtest.Fail(&llm.Error{Status: 503}), call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E1")))
+	incidentID := fire(t, "critical")
+	var seen *agent.Retry
+	for deadline := time.Now().Add(20 * time.Second); seen == nil && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		r := latest(t, incidentID).Report
+		if r == nil {
+			continue
+		}
+		if r.Status != StatusQueued && r.Status != StatusInvestigating {
+			break
+		}
+		seen = r.Retry
+	}
+	if seen == nil || seen.Attempt != 1 || seen.Max != 4 || seen.Empty || seen.WaitMS < 900 || seen.WaitMS > 1100 {
+		t.Fatalf("retry while running: %+v", seen)
+	}
+	r := settled(t, incidentID)
+	if r.Status != StatusPending || r.Retry != nil {
+		t.Fatalf("report = %+v", r)
+	}
+	if raw := string(must(api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/incident/%d", incidentID), nil))); strings.Contains(raw, `"retry"`) {
+		t.Fatalf("a finished report still says it retries: %s", raw)
+	}
+	_, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps", r.ID), nil)
+	var retried []int
+	for _, s := range decode[struct{ Items []agent.Step }](t, body).Items {
+		if s.Kind == agent.StepModel {
+			retried = append(retried, s.Retries)
+		}
+	}
+	if !slices.Equal(retried, []int{1, 0}) {
+		t.Fatalf("retries of the model steps: %v", retried)
+	}
+}
+
+func must(_ int, body []byte) []byte { return body }
+
+// The retry a running investigation waits for comes and goes with the events of its run, and only
+// a running report shows it.
+func TestFollowRetry(t *testing.T) {
+	m := &Module{retrying: map[int64]agent.Retry{}}
+	shown := func(status string) *agent.Retry {
+		r := Report{ID: 7, Status: status}
+		m.withRetry(&r)
+		return r.Retry
+	}
+	m.follow(7, agent.Event{Type: agent.EventRetry, Retry: &agent.Retry{Attempt: 2, Max: 4, WaitMS: 2000, Empty: true}}, false)
+	if got := shown(StatusInvestigating); got == nil || got.Attempt != 2 || !got.Empty || shown(StatusFailed) != nil {
+		t.Fatalf("retry %+v", got)
+	}
+	m.follow(7, agent.Event{Type: agent.EventNotice}, false)
+	if shown(StatusInvestigating) == nil {
+		t.Fatal("a notice took the retry away")
+	}
+	for _, kind := range []string{agent.EventText, agent.EventThinking, agent.EventStepStart} {
+		m.follow(7, agent.Event{Type: agent.EventRetry, Retry: &agent.Retry{Attempt: 1}}, false)
+		m.follow(7, agent.Event{Type: kind}, false)
+		if shown(StatusInvestigating) != nil {
+			t.Fatalf("%s left the retry", kind)
+		}
+	}
+	m.follow(7, agent.Event{Type: agent.EventRetry, Retry: &agent.Retry{Attempt: 4}}, false)
+	m.follow(7, agent.Event{}, true)
+	if shown(StatusInvestigating) != nil || len(m.retrying) != 0 {
+		t.Fatal("the end of the run left the retry")
+	}
+}

@@ -67,6 +67,9 @@ type Module struct {
 
 	mu      sync.Mutex
 	running int // investigations running in this process; the deployment is a single process
+	// retrying holds, by report, the retry the model call of a running investigation waits for.
+	// Only this process runs the investigation, and a restart ends it, so it is not stored.
+	retrying map[int64]agent.Retry
 
 	// Investigations run under ctx, outside the job that started them; Stop cancels it and waits.
 	ctx    context.Context
@@ -80,6 +83,7 @@ func New(pool *pgxpool.Pool, models Models, runner Runner, toolbox agent.Toolbox
 	m := &Module{
 		pool: pool, models: models, runner: runner, toolbox: toolbox, api: api, queue: queue, log: log,
 		limits: agent.DefaultLimits(agent.KindInvestigation), loc: time.Local, booted: time.Now(), language: agent.DefaultLanguage,
+		retrying: map[int64]agent.Retry{},
 	}
 	m.ctx, m.cancel = context.WithCancel(context.Background())
 	jobs.AddWorker(queue, worker{m: m})
@@ -298,6 +302,33 @@ func (m *Module) release() {
 	m.mu.Unlock()
 }
 
+// follow keeps what the model call of a running investigation waits for: a retry sets it, and it
+// goes as soon as the model answers (writes, thinks or starts a tool call) or the run ends (end).
+func (m *Module) follow(reportID int64, e agent.Event, end bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case end:
+		delete(m.retrying, reportID)
+	case e.Type == agent.EventRetry && e.Retry != nil:
+		m.retrying[reportID] = *e.Retry
+	case e.Type == agent.EventText || e.Type == agent.EventThinking || e.Type == agent.EventStepStart || e.Type == agent.EventStepEnd:
+		delete(m.retrying, reportID)
+	}
+}
+
+// withRetry adds to a report the retry its run waits for, if any.
+func (m *Module) withRetry(r *Report) {
+	if r == nil || r.Status != StatusInvestigating {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if retry, ok := m.retrying[r.ID]; ok {
+		r.Retry = &retry
+	}
+}
+
 func (m *Module) queueNext(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
@@ -387,6 +418,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		language = report.Language
 	}
 	var recorded bool
+	defer m.follow(reportID, agent.Event{}, true)
 	res, err := m.runner.Run(ctx, agent.Request{
 		Kind:          agent.KindInvestigation,
 		Role:          agent.RoleInvestigation,
@@ -401,6 +433,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		Final:         submitTool(language),
 		Limits:        m.limits,
 		OnEvent: func(e agent.Event) {
+			m.follow(reportID, e, false)
 			// The run is linked to its report at its first tool call, so its steps can be followed
 			// while it goes and kept as evidence if the server stops mid-run.
 			if recorded || e.Step == nil {
