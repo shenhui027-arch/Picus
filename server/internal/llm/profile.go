@@ -161,16 +161,16 @@ func (b *clientBase) replays(req Request) bool {
 	return false
 }
 
-// callTimeout is the call timeout of a client running out while the caller's context is still
+// ownTimeout is the call timeout of a client running out while the caller's context is still
 // live: worth another try, unlike a caller that gave up. It still counts as a deadline
 // (errors.Is(err, context.DeadlineExceeded)) for everything that words failures.
-type callTimeout struct{}
+type ownTimeout struct{}
 
-func (callTimeout) Error() string        { return "model call timed out" }
-func (callTimeout) Timeout() bool        { return true }
-func (callTimeout) Is(target error) bool { return target == context.DeadlineExceeded }
+func (ownTimeout) Error() string        { return "model call timed out" }
+func (ownTimeout) Timeout() bool        { return true }
+func (ownTimeout) Is(target error) bool { return target == context.DeadlineExceeded }
 
-var errCallTimeout error = callTimeout{}
+var errCallTimeout error = ownTimeout{}
 
 // timedOut tells the client's own timeout (inner ran out, outer did not) from the caller's.
 func timedOut(outer, inner context.Context, err error) error {

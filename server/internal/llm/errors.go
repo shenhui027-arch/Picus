@@ -55,28 +55,35 @@ func providerError(status int, raw, key string, header http.Header) *Error {
 	return &Error{Status: status, Detail: providerMessage(raw, key), Code: providerCode(raw, key), RetryAfter: retryAfter(header, time.Now())}
 }
 
-// providerCode digs the provider's error name out of {"error":{"code":...,"type":...}}: the code
-// when there is one (OpenAI's insufficient_quota is both), else the type (Anthropic's billing_error).
+// providerCode digs the provider's error name out of {"error":{"code":...,"type":...}}, or out of
+// the bare error object (the OpenAI SDK hands over the inner one): the code when there is one
+// (OpenAI's insufficient_quota is both), else the type (Anthropic's billing_error).
 func providerCode(raw, key string) string {
+	type named struct {
+		Code json.RawMessage `json:"code"`
+		Type string          `json:"type"`
+	}
 	var body struct {
-		Error struct {
-			Code json.RawMessage `json:"code"`
-			Type string          `json:"type"`
-		} `json:"error"`
+		named
+		Error *named `json:"error"`
 	}
 	if json.Unmarshal([]byte(raw), &body) != nil {
 		return ""
+	}
+	e := body.named
+	if body.Error != nil {
+		e = *body.Error
 	}
 	code := ""
 	var text string
 	var number json.Number
 	switch {
-	case json.Unmarshal(body.Error.Code, &text) == nil && text != "":
+	case json.Unmarshal(e.Code, &text) == nil && text != "":
 		code = text
-	case json.Unmarshal(body.Error.Code, &number) == nil && number != "":
+	case json.Unmarshal(e.Code, &number) == nil && number != "":
 		code = number.String() // some services number their errors
 	default:
-		code = body.Error.Type
+		code = e.Type
 	}
 	if key != "" {
 		code = strings.ReplaceAll(code, key, "***")

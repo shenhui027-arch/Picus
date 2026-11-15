@@ -221,7 +221,9 @@ func openAIToolStream(w http.ResponseWriter, withIDs, withUsage bool) {
 	sse(w, events...)
 }
 
-func textStream(w http.ResponseWriter) { sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]")) }
+func textStream(w http.ResponseWriter) {
+	sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]"))
+}
 
 // Both providers stream text piece by piece, collect parallel tool calls whose arguments arrive in
 // pieces, report usage, and send the conversation in the shape their API wants, a tool choice
