@@ -1,6 +1,6 @@
 // Package rcaeval is the evaluation set of the second phase of the AI troubleshooting work (root
-// cause candidates, anomaly onsets, trace error summaries; docs/设计/AI排障算法评估与升级方案.md
-// §4.3–4.5, §4.8). Nothing in the product imports it.
+// cause candidates, anomaly onsets, trace error summaries; docs/设计/排障算法.md).
+// Nothing in the product imports it.
 //
 // The set is written before the algorithm, by someone who does not know its thresholds or windows,
 // so the scenarios are not drawn as "what an anomaly should look like". A small discrete-event

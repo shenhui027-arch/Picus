@@ -73,23 +73,21 @@ func (p *plan) at(sec float64) time.Time {
 	return p.t0.Add(time.Duration(math.Round(sec*1000)) * time.Millisecond)
 }
 
-func (p *plan) add(f Fault, start float64) *Fault {
+func (p *plan) add(f Fault, start float64) {
 	f.Start = p.at(start)
 	if f.Shape == "" {
 		f.Shape = "step"
 	}
-	ff := f
-	p.faults = append(p.faults, &ff)
-	return &ff
+	p.faults = append(p.faults, &f)
 }
 
 // root adds the root fault starting at faultAt; with resolve set it ends then.
-func (p *plan) root(f Fault) *Fault {
+func (p *plan) root(f Fault) {
 	f.Root = true
 	if p.resolve > 0 {
 		f.End = p.at(p.faultAt + p.resolve)
 	}
-	return p.add(f, p.faultAt)
+	p.add(f, p.faultAt)
 }
 
 func (p *plan) setRootNode(n *node, change string) {
@@ -157,8 +155,7 @@ func (p *plan) inEdges(n *node) []*edge {
 	return out
 }
 
-// hostOf picks the host where the most critical services have an instance, after moving one more
-// critical service's instances there.
+// crowdHost picks a random host and moves instances of up to want critical services there.
 func (p *plan) crowdHost(services []*node, want int) string {
 	host := pick(p.r, p.t.hosts)
 	moved := 0

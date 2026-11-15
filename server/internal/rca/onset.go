@@ -67,7 +67,7 @@ type Quality struct {
 	LowVolume    bool    // too few requests for an error rate or latency quantile to mean much
 }
 
-// OnsetOptions are the starting values of §4.3. They are tuned on the evaluation set and none of
+// OnsetOptions are the starting values. They are tuned on the evaluation set and none of
 // them is settled; durations and counts use real units, never a number of points, so that a 15 s
 // and a 60 s scrape interval are judged alike.
 type OnsetOptions struct {
@@ -118,7 +118,7 @@ func DefaultOnsetOptions() OnsetOptions {
 
 // DetectOnset judges one series (latency, traffic, saturation) against its own earlier part.
 //
-// Steps (§4.3): prepare (logarithm for latency and traffic; NaN stays NaN), judge against the
+// Steps: prepare (logarithm for latency and traffic; NaN stays NaN), judge against the
 // first part of the series with its outliers set aside (scale = the largest of the MAD-derived
 // value, a share of the median and the floor of the kind; a deviation counts only when it lasts
 // opt.Sustain, continuously or across recurring short excursions with a duty cycle above baseline), walk back at most opt.Backtrack
@@ -595,7 +595,7 @@ func onsetSelect(s Series, result Onset, opt OnsetOptions) Onset {
 			return 0
 		}
 		p := 1
-		if episode.Status == StatusAnomalous && episode.Shape != ShapeSpike {
+		if episode.Shape != ShapeSpike {
 			p++
 			if episode.RecoveredAt.IsZero() || !episode.RecoveredAt.Before(faultEnd) {
 				p++

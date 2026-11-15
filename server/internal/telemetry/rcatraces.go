@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,8 +37,6 @@ const (
 	rcaTracePilotPerSlice = 30
 	// The pre-fault pilot P90 defines slow traces against prior behavior, not the fault's own tail.
 	rcaTraceSlowQuantile = 0.90
-	// Without an explicit alert time, use two minutes after the fault window starts.
-	rcaTraceAlertLead = 2 * time.Minute
 	// HTTP status codes below this bound are valid; 2xx/3xx prove success and 5xx prove failure.
 	rcaHTTPStatusEnd = 600
 )
@@ -180,12 +179,9 @@ func (b *rcaTempoBudget) stopped(ctx context.Context) bool {
 }
 
 func rcaTraceNote(notes *[]string, text string) {
-	for _, note := range *notes {
-		if note == text {
-			return
-		}
+	if !slices.Contains(*notes, text) {
+		*notes = append(*notes, text)
 	}
-	*notes = append(*notes, text)
 }
 
 func (body *RCATracesResponse) failure(ctx context.Context, m *Module, group string, err error) {
@@ -440,7 +436,7 @@ func (m *Module) rcaTraces(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		m.fail(w, r, tempoSource, err)
 		return
 	}
-	alertAt := fault.start.Add(rcaTraceAlertLead)
+	alertAt := fault.start.Add(rca.DefaultAlertLead)
 	if raw := r.URL.Query().Get("alert_at"); raw != "" {
 		alertAt, err = parseUnix(raw, "alert_at")
 		if err != nil {

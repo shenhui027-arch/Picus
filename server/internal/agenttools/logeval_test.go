@@ -25,7 +25,7 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the log overview (docs/设计/AI排障算法评估与升级方案.md §4.8): ten labelled
+// The evaluation of the log overview (docs/设计/排障算法.md): eighteen labelled
 // fault scenarios, served by a stand-in for Loki, go through the real telemetry routes and the
 // real tools, and the answers are scored by rule. No environment and no model are needed, so it
 // runs with the other tests on every change.

@@ -342,9 +342,7 @@ func SummarizeTraces(failed, slow, baseline []Trace, alertAt time.Time) TraceSum
 	return result
 }
 
-// TraceOrder sorts sampled trace summaries into the order they are worth reading in (ported from
-// v1.2): those with a failed span first, then those much slower than the batch's P95, then those
-// closest to the alert.
+// TraceRef is a sampled trace summary used to prioritize full trace reads.
 type TraceRef struct {
 	ID       string
 	Start    time.Time
@@ -352,6 +350,7 @@ type TraceRef struct {
 	Errors   int
 }
 
+// OrderTraces puts traces with failed spans first, then sorts by duration above the batch's P95, distance to the alert, and ID.
 func OrderTraces(refs []TraceRef, alertAt time.Time) []TraceRef {
 	result := append([]TraceRef(nil), refs...)
 	durations := make([]time.Duration, len(refs))

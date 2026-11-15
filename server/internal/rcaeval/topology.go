@@ -105,9 +105,7 @@ type topo struct {
 	entry    *node // the main entry
 	island   *node // an entry with no call relation to the main graph
 	hosts    []string
-	shape    string
 	optional *edge // a low-traffic optional call inside the main graph
-	shared   *node // shape "shared": the node both branches use
 }
 
 func (t *topo) add(n *node) *node {
@@ -268,7 +266,7 @@ var shapes = []string{"chain", "fanout", "diamond", "shared"}
 // an optional low-traffic call inside it, and an island: an entry with its own service and
 // datastore that has no call relation to the main graph.
 func newTopo(r *rand.Rand, shape string) *topo {
-	t := &topo{byName: map[string]*node{}, shape: shape}
+	t := &topo{byName: map[string]*node{}}
 	ns := namespaces[r.IntN(len(namespaces))]
 	entry := t.service(r, entryNames, ns, true)
 	entry.rps = uniform(r, 3, 8) // the spec says 4–12; lowered to keep the evaluation within its time budget
@@ -334,7 +332,6 @@ func newTopo(r *rand.Rand, shape string) *topo {
 		t.call(r, b, db, 1)
 		t.call(r, c, db, 1)
 		t.call(r, c, t.datastore(r, "redis"), 1).fallback = true
-		t.shared = db
 	}
 	// Something asynchronous-looking now and then.
 	if r.IntN(2) == 0 {

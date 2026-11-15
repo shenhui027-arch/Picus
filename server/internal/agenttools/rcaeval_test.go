@@ -25,7 +25,7 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the second phase (docs/设计/AI排障算法评估与升级方案.md §4.3–4.5, §4.8): 28
+// The evaluation of the second phase (docs/设计/排障算法.md): 30
 // classes of simulated faults, three seeds each, served by stand-ins for Prometheus, Tempo and Loki,
 // go through the real telemetry routes and the real tools.
 //
@@ -83,7 +83,7 @@ type rcaRow struct {
 
 // rcaKnownLimits lists, one exact scenario/seed at a time (no patterns), the cases whose hard
 // assertions are known to fail, each with its reason and the known limitation it is recorded
-// under (docs/验收/RCA第二期/README.md). They run and count as misses like any other; they only
+// under (docs/验收/排障算法/README.md). They run and count as misses like any other; they only
 // do not fail the gate. The entry was added after seeing the result, on 2026-11-15.
 // verdict is the one way of failing that is tolerated for the entry: with any other verdict its
 // problems fail the gate as usual.
@@ -101,7 +101,7 @@ func TestRCAEval(t *testing.T) {
 		seed int64
 	}
 	// RCAEVAL_SEEDS=6,7 runs other seeds than the ones the rules were tuned on: the held-out
-	// set, run once when the rules are final and reported apart (docs/验收/RCA第二期).
+	// set, run once when the rules are final and reported apart (docs/验收/排障算法).
 	seeds := rcaeval.Seeds
 	if list := os.Getenv("RCAEVAL_SEEDS"); list != "" {
 		seeds = nil

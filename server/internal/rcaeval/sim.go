@@ -238,11 +238,11 @@ func (s *sim) latencyMult(n *node, o op, sl *slot, inc *incarnation, t float64) 
 				mult *= 1 + (f.Mag-1)*f.level(t)
 			}
 		case fDeploy:
-			if inc != nil && inc.version == 1 && f.Effect == "slow" && opMatches(f, o) {
+			if inc.version == 1 && f.Effect == "slow" && opMatches(f, o) {
 				mult *= f.Mag
 			}
 		case fMemory:
-			if m := s.memory[sl]; m != nil && inc != nil {
+			if m := s.memory[sl]; m != nil {
 				// Garbage collection takes more and more of the time as the heap fills up.
 				if frac := m.frac(inc, t); frac > 0.75 {
 					mult *= 1 + 6*math.Min(1, (frac-0.75)/0.25)
@@ -250,9 +250,7 @@ func (s *sim) latencyMult(n *node, o op, sl *slot, inc *incarnation, t float64) 
 			}
 		}
 	}
-	if sl != nil {
-		mult *= cpuSlowdown(s.cpu(sl.host, t))
-	}
+	mult *= cpuSlowdown(s.cpu(sl.host, t))
 	return mult
 }
 
@@ -274,12 +272,12 @@ func (s *sim) ownFailure(n *node, o op, sl *slot, inc *incarnation, t float64) (
 				}
 			}
 		case fDeploy:
-			if inc != nil && inc.version == 1 && f.Effect == "error" && opMatches(f, o) && s.r.Float64() < f.Mag {
+			if inc.version == 1 && f.Effect == "error" && opMatches(f, o) && s.r.Float64() < f.Mag {
 				return true, n.bugText, "fault"
 			}
 		}
 	}
-	if sl != nil && o.write && s.disk(sl.host, t) >= s.diskFull[sl.host] {
+	if o.write && s.disk(sl.host, t) >= s.diskFull[sl.host] {
 		return true, "write /data/" + n.name + "/spool/" + strconv.Itoa(100000+s.r.IntN(900000)) + ".tmp: no space left on device", "disk"
 	}
 	return false, "", ""
@@ -338,7 +336,7 @@ func (s *sim) serve(n *node, opIdx int, start float64, parent uint64) outcome {
 		if n.parallel {
 			at = start + wait + self*0.35
 		}
-		res := s.call(e, sl, inc, at, id)
+		res := s.call(e, inc, at, id)
 		if n.parallel {
 			end = math.Max(end, res.end)
 		} else {
@@ -392,9 +390,9 @@ func peerName(o *outcome) string {
 	return "downstream"
 }
 
-func (s *sim) call(e *edge, sl *slot, inc *incarnation, t float64, parent uint64) outcome {
+func (s *sim) call(e *edge, inc *incarnation, t float64, parent uint64) outcome {
 	for attempt := 0; ; attempt++ {
-		res := s.attempt(e, sl, inc, t, parent)
+		res := s.attempt(e, inc, t, parent)
 		if !res.err || attempt >= e.retries {
 			return res
 		}
@@ -414,7 +412,7 @@ func (s *sim) edgeFaults(e *edge, t float64) (delay, loss float64) {
 	return
 }
 
-func (s *sim) attempt(e *edge, sl *slot, inc *incarnation, t float64, parent uint64) outcome {
+func (s *sim) attempt(e *edge, inc *incarnation, t float64, parent uint64) outcome {
 	from := e.from
 	clientStart := t
 	traced := !from.untraced

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +25,6 @@ const (
 	// Match the log overview's default and widest fault window so all three sources can be compared.
 	rcaDefaultMinutes = 30
 	rcaMaxMinutes     = 360
-	// Without an explicit alert time, use two minutes after the fault window starts.
-	rcaAlertLead = 2 * time.Minute
 	// Long diagnostic prose yields to evidence identities when a brief reaches its byte limit.
 	rcaBriefRunes = 120
 	// Compact wording leaves room for three candidates and their protected evidence in 8 KiB.
@@ -69,7 +68,7 @@ func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, 
 	if w.end.Sub(w.start) > time.Duration(rcaMaxMinutes)*time.Minute {
 		return a, w, nil, userError("故障时间窗不能超过 6 小时，请缩短或分段查看")
 	}
-	a.alertAt = w.start.Add(rcaAlertLead)
+	a.alertAt = w.start.Add(rca.DefaultAlertLead)
 	if a.AlertAt != "" {
 		a.alertAt, err = parseTime("alert_at", a.AlertAt)
 		if err != nil {
@@ -330,38 +329,14 @@ func rcaMergeTraceScope(metrics *telemetry.RCAAnomaliesResponse, traces telemetr
 		return
 	}
 	ensure(alert, "")
-	closure := func(reverse bool) map[string]bool {
-		seen := map[string]bool{alert: true}
-		queue := []string{alert}
-		for len(queue) > 0 {
-			name := queue[0]
-			queue = queue[1:]
-			for _, edge := range metrics.Edges {
-				from, to := edge.Client, edge.Server
-				if reverse {
-					from, to = to, from
-				}
-				if from == name && !seen[to] {
-					seen[to] = true
-					queue = append(queue, to)
-				}
-			}
-		}
-		return seen
-	}
-	down, up := closure(false), closure(true)
+	down, up := rcaCallScope(metrics.Edges, alert, false), rcaCallScope(metrics.Edges, alert, true)
 	inScope, hosts := map[string]bool{}, map[string]bool{}
-	metrics.Downstream, metrics.Upstream = []string{}, []string{}
 	for name := range down {
 		inScope[name] = true
-		metrics.Downstream = append(metrics.Downstream, name)
 	}
 	for name := range up {
 		inScope[name] = true
-		metrics.Upstream = append(metrics.Upstream, name)
 	}
-	sort.Strings(metrics.Downstream)
-	sort.Strings(metrics.Upstream)
 	services := metrics.Services[:0]
 	for _, obj := range metrics.Services {
 		if inScope[obj.Name] {
@@ -418,12 +393,12 @@ func (t *toolset) rcaObservations(ctx context.Context, user auth.User, fault win
 	return metrics, traces, metricErr, traceErr
 }
 
-func rcaCallDistances(edges []telemetry.RCAEdge, alert string, reverse bool) map[string]int {
-	distance := map[string]int{}
+func rcaCallScope(edges []telemetry.RCAEdge, alert string, reverse bool) map[string]bool {
+	seen := map[string]bool{}
 	if alert == "" {
-		return distance
+		return seen
 	}
-	distance[alert] = 0
+	seen[alert] = true
 	queue := []string{alert}
 	for len(queue) > 0 {
 		name := queue[0]
@@ -433,20 +408,20 @@ func rcaCallDistances(edges []telemetry.RCAEdge, alert string, reverse bool) map
 			if reverse {
 				from, to = to, from
 			}
-			if _, seen := distance[to]; from == name && !seen {
-				distance[to] = distance[name] + 1
+			if from == name && !seen[to] {
+				seen[to] = true
 				queue = append(queue, to)
 			}
 		}
 	}
-	return distance
+	return seen
 }
 
 func rcaEarliestOnset(metrics telemetry.RCAAnomaliesResponse, alert string) time.Time {
 	scope := map[string]bool{}
 	if alert != "" {
 		for _, reverse := range []bool{false, true} {
-			for name := range rcaCallDistances(metrics.Edges, alert, reverse) {
+			for name := range rcaCallScope(metrics.Edges, alert, reverse) {
 				scope[name] = true
 			}
 		}
@@ -483,15 +458,6 @@ func rcaEarliestOnset(metrics telemetry.RCAAnomaliesResponse, alert string) time
 	return earliest
 }
 
-func rcaMissingMetrics(missing []string) bool {
-	for _, name := range missing {
-		if name == "metrics" {
-			return true
-		}
-	}
-	return false
-}
-
 // Only complete own-span queries over a long enough baseline can establish insufficient platform history.
 func rcaAlertHistory(metrics telemetry.RCAAnomaliesResponse, alert string) (time.Duration, []string) {
 	if alert == "" {
@@ -511,7 +477,7 @@ func rcaAlertHistory(metrics telemetry.RCAAnomaliesResponse, alert string) (time
 		return -1, blind
 	}
 	for _, obj := range metrics.Services {
-		if obj.Name == alert && obj.Kind == rca.KindService && !rcaMissingMetrics(obj.Missing) {
+		if obj.Name == alert && obj.Kind == rca.KindService && !slices.Contains(obj.Missing, "metrics") {
 			return obj.HistoryCovered, nil
 		}
 	}
@@ -565,7 +531,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		if obj.Name == a.Service && rcaHasRecurring(metrics) {
 			alertRecurring = true
 		}
-		if obj.Kind == rca.KindService && rcaMissingMetrics(obj.Missing) {
+		if obj.Kind == rca.KindService && slices.Contains(obj.Missing, "metrics") {
 			// Caller measurements cannot establish whether the callee's own spans are normal.
 			ownMetrics := map[string]bool{"error_rate": true, "p99": true, "rps": true}
 			kept := metrics[:0]
@@ -581,7 +547,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 			if status != rca.StatusAnomalous {
 				status = rca.StatusMissing
 			}
-		} else if rcaMissingMetrics(obj.Missing) && status != rca.StatusAnomalous {
+		} else if slices.Contains(obj.Missing, "metrics") && status != rca.StatusAnomalous {
 			status = rca.StatusMissing
 		}
 		for _, missing := range obj.Missing {
@@ -1310,7 +1276,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 		for _, m := range o.Onsets {
 			known = known || m.Onset.Status == rca.StatusNormal || m.Onset.Status == rca.StatusAnomalous
 		}
-		if !known && !rcaMissingMetrics(o.Missing) {
+		if !known && !slices.Contains(o.Missing, "metrics") {
 			o.Missing = append(o.Missing, "metrics")
 		}
 		if o.Kind == rca.KindService && (traceErr != nil || traces.Normal == 0 || o.Errors == nil && o.Slows == nil) {
