@@ -13,7 +13,9 @@ import (
 	"unicode/utf8"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 
+	"picus/internal/gitfetch"
 	"picus/internal/secrets"
 )
 
@@ -30,6 +32,9 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	if err := m.store.resetSyncing(ctx); err != nil {
 		m.log.Error("reset repository syncs", "error", err)
 	}
+	// Version history (its cache in the data directory) is ready before the first sync, which reads
+	// release notes through it.
+	m.startHistory(ctx)
 	loopCtx, cancel := context.WithCancel(ctx)
 	m.repoCancel, m.repoDone = cancel, make(chan struct{})
 	go func() {
@@ -244,7 +249,7 @@ func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, 
 	budget := &indexBudget{files: &s.NotesFiles, chunks: &s.NotesChunks, maxFiles: repoNotesFilesMax, maxChunks: repoNotesChunksMax,
 		filesLimit: "notes_files", chunksLimit: "notes_chunks", stats: s, skipped: &s.NotesSkipped}
 	kept := map[string]bool{}
-	commit, err := m.readNotes(ctx, target, repo, rules, func(commit, filePath, blob string, read func() ([]byte, error)) error {
+	commit, err := m.readNotes(ctx, row.ID, target, repo, rules, func(commit, filePath, blob string, read func() ([]byte, error)) error {
 		indexed, err := m.indexRepoFile(ctx, row, existing, budget, commit, filePath, blob, read)
 		if indexed {
 			kept[filePath] = true
@@ -289,10 +294,31 @@ func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, 
 	result.notesCommit = commit
 }
 
-// readNotes fetches the branch's newest commit and calls index for each release notes file, in
-// tree order; it returns that commit.
-func (m *Module) readNotes(ctx context.Context, target repoTarget, repo *git.Repository, rules repoRules,
+// readNotes calls index for each release notes file of the branch's newest commit, in tree order,
+// and returns that commit. With version history at hand (gitfetch) it fetches the commit's trees and
+// then only the notes' contents; a server that cannot serve that, or no history cache, falls back to
+// fetching the branch's tree whole.
+func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, repo *git.Repository, rules repoRules,
 	index func(commit, filePath, blob string, read func() ([]byte, error)) error) (string, error) {
+	match := func(filePath string) bool { return validRepoPath(filePath) && rules.notes(filePath) }
+	if m.history != nil {
+		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
+		commit, files, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
+		// What reading by path cannot do (a server without partial fetch, trees or notes over one
+		// step's 8 MB or 30 seconds, the cache busy) the whole branch fetch may still do, within the
+		// sync's transfer limit and the notes' time.
+		fallBack := errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
+			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy)
+		if !fallBack {
+			for _, file := range files {
+				if err != nil {
+					break
+				}
+				err = index(commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
+			}
+			return commit, err
+		}
+	}
 	notes, err := fetchBranch(ctx, target, repo)
 	if err != nil {
 		return "", err
@@ -301,7 +327,7 @@ func (m *Module) readNotes(ctx context.Context, target repoTarget, repo *git.Rep
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !validRepoPath(filePath) || !rules.notes(filePath) {
+		if !match(filePath) {
 			return nil
 		}
 		return index(notes.commit, filePath, blob, notes.reader(blob))

@@ -18,6 +18,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/config"
+	"picus/internal/gitfetch"
 	"picus/internal/jobs"
 	"picus/internal/secrets"
 )
@@ -60,6 +61,10 @@ type Module struct {
 	repoWake   chan struct{}
 	repoCancel context.CancelFunc
 	repoDone   chan struct{}
+
+	dataDir      string
+	history      *gitfetch.Fetcher
+	historyCache *gitfetch.Cache
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -72,7 +77,7 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	}
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
-		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1),
+		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
 	}
 }
 

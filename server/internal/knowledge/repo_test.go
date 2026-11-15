@@ -26,6 +26,7 @@ import (
 	gitserver "github.com/go-git/go-git/v5/plumbing/transport/server"
 	"github.com/go-git/go-git/v5/storage/memory"
 
+	"picus/internal/gitfetch"
 	"picus/internal/secrets"
 )
 
@@ -175,8 +176,8 @@ func newGitServer(t *testing.T, token string) (*gitServer, *httptest.Server) {
 	}
 	server := &gitServer{t: t, repo: repo, files: files, token: token}
 	web := httptest.NewTLSServer(server)
-	installGitTransport(web.Client().Transport)
-	t.Cleanup(func() { web.Close(); installGitTransport(http.DefaultTransport) })
+	gitfetch.InstallTransport(web.Client().Transport)
+	t.Cleanup(func() { web.Close(); gitfetch.InstallTransport(http.DefaultTransport) })
 	return server, web
 }
 

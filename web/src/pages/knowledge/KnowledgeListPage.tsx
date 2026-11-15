@@ -9,6 +9,7 @@ import { actionLink, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess 
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { RepoFilter } from './RepoFilter';
+import { VectorIndexPanel } from './VectorIndexPanel';
 
 /** Repository files follow their source, so they are never flagged for review. */
 const needsReview = (doc: KnowledgeDocument) => doc.needs_review && doc.type !== 'code';
@@ -84,6 +85,8 @@ export function KnowledgeListPage() {
         <StatCard label={t('list.stats.needsReview')} tip={t('list.stats.needsReviewTip')} value={s ? formatNumber(s.needs_review) : '—'} />
         <StatCard label={t('list.stats.lastImported')} value={s?.last_imported_at ? date.dateTime(s.last_imported_at) : '—'} />
       </div>
+
+      <VectorIndexPanel />
 
       <nav aria-label={t('list.tabsLabel')} className="flex flex-wrap gap-1 border-b border-panel-2">
         <span aria-current="page" className="inline-flex min-h-10 items-center gap-1.5 border-b-2 border-accent-fg px-3 text-sm font-semibold">
