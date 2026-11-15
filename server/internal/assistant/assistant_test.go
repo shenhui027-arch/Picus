@@ -1101,7 +1101,7 @@ func TestReasoningAndLanguageReachTheModel(t *testing.T) {
 	testModels.set(model)
 	conv := newConversation(t, "alice")
 	path := fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv.ID)
-	for _, bad := range []map[string]any{{"content": "hi", "reasoning": "max"}, {"content": "hi", "language": "fr"}} {
+	for _, bad := range []map[string]any{{"content": "hi", "reasoning": "xhigh"}, {"content": "hi", "language": "fr"}} {
 		if status, raw := api(t, "alice", "POST", path, bad); status != http.StatusBadRequest {
 			t.Fatalf("%v: %d %s", bad, status, raw)
 		}
