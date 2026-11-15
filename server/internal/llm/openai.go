@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -103,6 +104,7 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 
 	var (
 		text          strings.Builder
+		reasoning     strings.Builder
 		calls         []*pendingCall
 		position      = map[int64]int{} // the index the service gave a call -> its place in calls
 		finish        string
@@ -118,6 +120,13 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 			continue
 		}
 		choice := chunk.Choices[0]
+		if d := reasoningDelta(choice.Delta); d != "" {
+			responseBytes += len(d)
+			reasoning.WriteString(d)
+			if reasoning.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
+				return Response{}, errTooLarge
+			}
+		}
 		if d := choice.Delta.Content; d != "" {
 			responseBytes += len(d)
 			text.WriteString(d)
@@ -173,6 +182,7 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		return Response{}, errTruncated
 	}
 	resp.Text = text.String()
+	resp.Reasoning = reasoning.String()
 	for i, p := range calls {
 		if p.name == "" {
 			continue
@@ -187,6 +197,20 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		resp.StopReason = StopToolUse // some services say "stop" even when they ask for tools
 	}
 	return resp, nil
+}
+
+// reasoningDelta is the piece of thinking text in a streamed chunk: reasoning_content, which
+// DeepSeek, Kimi and others send next to content and the SDK does not know.
+func reasoningDelta(delta openai.ChatCompletionChunkChoiceDelta) string {
+	field, ok := delta.JSON.ExtraFields["reasoning_content"]
+	if !ok {
+		return ""
+	}
+	var text string
+	if json.Unmarshal([]byte(field.Raw()), &text) != nil {
+		return ""
+	}
+	return text
 }
 
 func openAIFailure(ctx context.Context, err error, key string) error {
@@ -227,6 +251,9 @@ func openAIMessages(req Request) []openai.ChatCompletionMessageParamUnion {
 			msg := openai.ChatCompletionAssistantMessageParam{}
 			if m.Text != "" {
 				msg.Content.OfString = param.NewOpt(m.Text)
+			}
+			if m.Reasoning != "" {
+				msg.SetExtraFields(map[string]any{"reasoning_content": m.Reasoning})
 			}
 			for _, tc := range m.ToolCalls {
 				msg.ToolCalls = append(msg.ToolCalls, openai.ChatCompletionMessageToolCallUnionParam{

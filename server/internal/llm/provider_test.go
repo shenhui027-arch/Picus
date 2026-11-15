@@ -612,3 +612,57 @@ func TestStreamErrorEventsDoNotCarryTheKey(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
+
+// The table of known models matches a model by its exact name or a name followed by "-", so a
+// family name does not lend its numbers to a different model.
+func TestKnownModelsMatchByNameNotAnyPrefix(t *testing.T) {
+	for model, want := range map[string]capability{
+		"gpt-5":                   {model: "gpt-5", contextWindow: 400000, reasoning: true, described: true},
+		"gpt-5-mini":              {model: "gpt-5", contextWindow: 400000, reasoning: true, described: true},
+		"GPT-5.6-sol":             {model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true, described: true},
+		"gpt-4o-2024-08-06":       {model: "gpt-4o", contextWindow: 128000, described: true},
+		"o3-mini":                 {model: "o3", contextWindow: 200000, reasoning: true, described: true},
+		"deepseek-v4-flash":       {model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true, described: true},
+		"kimi-k3.1-pro-highspeed": {model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true, described: true},
+		"gpt-5.1":                 {},
+		"deepseek-chat":           {},
+		"o4-mini":                 {},
+		"qwen3:8b":                {},
+	} {
+		if got := known(model); got != want {
+			t.Errorf("%s: %+v, want %+v", model, got, want)
+		}
+	}
+}
+
+// DeepSeek and Kimi send their thinking as reasoning_content next to the text. It stays out of the
+// answer, and goes back with that answer on the next request: with tools they refuse a
+// conversation whose earlier answers come back without it.
+func TestOpenAIThinkingTextGoesBackWithTheAnswer(t *testing.T) {
+	stream := func(w http.ResponseWriter) {
+		sse(w,
+			chunk(`{"role":"assistant","reasoning_content":"先看"}`, "", ""),
+			chunk(`{"reasoning_content":"指标"}`, "", ""),
+			chunk(`{"content":"答案"}`, "stop", ""),
+			ev("", "[DONE]"))
+	}
+	client := func(url string) Client { return newOpenAI(url+"/v1", "deepseek-flash", "k", true) }
+	body, resp := chatOnce(t, stream, client, Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningMedium})
+	if resp.Text != "答案" || resp.Reasoning != "先看指标" {
+		t.Fatalf("text %q, reasoning %q", resp.Text, resp.Reasoning)
+	}
+	if body["reasoning_effort"] != "medium" {
+		t.Fatalf("reasoning_effort = %v", body["reasoning_effort"])
+	}
+	next := toolRequest()
+	next.Messages = append([]Message{{Role: RoleUser, Text: "为什么 CPU 高"}, {Role: RoleAssistant, Text: "答案", Reasoning: resp.Reasoning}}, next.Messages...)
+	body, _ = chatOnce(t, stream, client, next)
+	messages := body["messages"].([]any)
+	// system, user, the answer with its thinking, then toolRequest's answer that had none.
+	if a := messages[2].(map[string]any); a["role"] != "assistant" || a["reasoning_content"] != "先看指标" {
+		t.Fatalf("the answer went back without its thinking: %v", a)
+	}
+	if a := messages[4].(map[string]any); a["role"] != "assistant" || a["reasoning_content"] != nil {
+		t.Fatalf("thinking on an answer that had none: %v", a)
+	}
+}

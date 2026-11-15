@@ -28,6 +28,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/llm/presets", "viewer", s.listPresets)
 	r.Handle("GET /api/v1/llm/models", "viewer", s.listChoices)
 	r.Handle("GET /api/v1/llm/providers", "admin", s.listProviders)
+	r.Handle("GET /api/v1/llm/known-model", "admin", s.knownModel)
 	r.Handle("POST /api/v1/llm/providers", "admin", s.createProviderHandler)
 	r.Handle("PUT /api/v1/llm/providers/{id}", "admin", s.updateProviderHandler)
 	r.Handle("DELETE /api/v1/llm/providers/{id}", "admin", s.deleteProviderHandler)
@@ -271,6 +272,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 		Known               bool   `json:"known"` // already added
 		ContextWindow       int    `json:"context_window"`
 		Reasoning           bool   `json:"reasoning"`
+		Described           bool   `json:"described"` // false: context window and reasoning are not known
 		SuggestedCapability string `json:"suggested_capability"`
 	}
 	items := make([]item, len(found))
@@ -287,7 +289,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 				}
 			}
 		}
-		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, capability}
+		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, m.Described, capability}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
@@ -300,6 +302,13 @@ func discoverFailed(w http.ResponseWriter, reason Reason, text string) {
 		params[k] = v
 	}
 	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.discover_failed", "拉取模型列表失败："+text, params)
+}
+
+// knownModel answers what the table of known models says of ?model=, for a model typed by hand:
+// the console shows it before the model is added. described false means the table has nothing.
+func (s *Service) knownModel(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	k := known(r.URL.Query().Get("model"))
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"context_window": k.contextWindow, "reasoning": k.reasoning, "described": k.described})
 }
 
 // modelBody is a model to add. A context window or reasoning left out is filled from the table of
@@ -348,7 +357,7 @@ func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 	return in, true
 }
 
-const errContext = "上下文窗口必须是 0（未知）到一亿之间的 token 数"
+const errContext = "上下文窗口必须是 0（未知）到 100M 之间的 token 数"
 
 func validContext(n int) bool { return n >= 0 && n <= maxContext }
 

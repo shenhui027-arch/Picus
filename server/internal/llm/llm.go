@@ -26,6 +26,10 @@ type Message struct {
 	// ToolCallID says which call a RoleTool message answers; IsError marks a failed call.
 	ToolCallID string
 	IsError    bool
+	// Reasoning is the thinking text an OpenAI-compatible service returned with this answer
+	// (reasoning_content; RoleAssistant only). DeepSeek and Kimi refuse a conversation with tools
+	// whose earlier answers come back without it, so it is sent back as it came.
+	Reasoning string
 }
 
 // ToolCall is the model asking for one tool to be run. Arguments is the JSON the model wrote; it
@@ -81,7 +85,10 @@ type Usage struct {
 }
 
 type Response struct {
-	Text       string
+	Text string
+	// Reasoning is the thinking text that came with the answer, if the service sends it apart from
+	// the text (reasoning_content). It is not shown; it goes back with the answer (Message.Reasoning).
+	Reasoning  string
 	ToolCalls  []ToolCall
 	StopReason string
 	Usage      Usage
