@@ -573,12 +573,17 @@ func (m *Module) saveEmbeddings(ctx context.Context, spaceID int64, inputs []emb
 	}
 	// A batch written means the service answers: its earlier trouble ("embedding ...", the text of an
 	// llm.EmbedError) is no longer the space's state. Notices in other words (an inconsistent batch
-	// address, a pending cleanup) stay; chunks still failing keep their own records.
+	// address, a pending cleanup) stay; chunks still failing keep their own records. A rate limit
+	// still in force stays, pause and message both: a batch sent before the 429 may land after it,
+	// and must not send every worker back to a service that asked to wait. Only the pause of an
+	// unreachable service ends here, since it has answered.
 	if _, err := tx.Exec(ctx, `UPDATE knowledge_embedding_spaces SET requests = requests + 1, embedded_tokens = embedded_tokens + $2,
 		checked_at = CASE WHEN unreachable_since IS NOT NULL THEN NULL ELSE checked_at END,
-		last_error_at = CASE WHEN last_error LIKE 'embedding %' THEN NULL ELSE last_error_at END,
-		last_error = CASE WHEN last_error LIKE 'embedding %' THEN '' ELSE last_error END,
-		paused_until = NULL, unreachable_since = NULL
+		last_error_at = CASE WHEN last_error LIKE 'embedding %' AND NOT (last_error LIKE 'embedding rate_limited%' AND paused_until IS NOT NULL AND paused_until > now())
+			THEN NULL ELSE last_error_at END,
+		last_error = CASE WHEN last_error LIKE 'embedding %' AND NOT (last_error LIKE 'embedding rate_limited%' AND paused_until IS NOT NULL AND paused_until > now())
+			THEN '' ELSE last_error END,
+		paused_until = CASE WHEN unreachable_since IS NOT NULL THEN NULL ELSE paused_until END, unreachable_since = NULL
 		WHERE id = $1`, spaceID, tokens); err != nil {
 		return err
 	}

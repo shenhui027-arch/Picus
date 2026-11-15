@@ -660,14 +660,13 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 		return err
 	}
 	if reason := counts.switchBlock(); reason != "" {
-		leftOut := counts.GaveUp + counts.Slow
-		allowed := max((counts.Indexed+counts.Pending+counts.Retrying+leftOut)/200, 1)
-		message := "还有片段在等待计算或重试，算完才能切换"
+		leftOut, allowed := counts.leftOut(), counts.switchAllowed()
+		params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
 		if reason == "left_out" {
-			message = fmt.Sprintf("有 %d 个片段已放弃或服务过慢（上限 %d 个），请先在「重试失败项」里重试，或检查嵌入服务", leftOut, allowed)
+			return &userError{code: "knowledge.index_switch_left_out", params: params,
+				message: fmt.Sprintf("有 %d 个片段已放弃或服务过慢（最多允许 %d 个），请先点「重试失败项」，或检查嵌入服务", leftOut, allowed)}
 		}
-		return &userError{code: "knowledge.index_not_ready", message: message,
-			params: map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}}
+		return &userError{code: "knowledge.index_switch_pending", params: params, message: "还有片段在等待计算或重试，算完才能切换"}
 	}
 	current, err := m.models.Embedding(ctx)
 	if err != nil {

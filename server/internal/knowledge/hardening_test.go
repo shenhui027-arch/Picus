@@ -5,6 +5,7 @@ package knowledge
 // documents whose original fails to parse again, and the passage shown for a title-only match.
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/rand/v2"
 	"net/http"
@@ -171,6 +172,18 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 		(indexCounts{Indexed: 48, Slow: 1, GaveUp: 1}).switchBlock() != "left_out" || (indexCounts{Indexed: 9, Pending: 1}).switchBlock() != "pending" {
 		t.Fatal("slow chunks are not counted within the switch tolerance")
 	}
+	// The smallest libraries: an empty one has nothing to lose; a one-chunk library whose chunk was
+	// left out would switch to a space with no vector at all; one indexed chunk may switch.
+	for counts, want := range map[indexCounts]string{
+		{}: "", {GaveUp: 1}: "left_out", {Slow: 1}: "left_out", {Indexed: 1}: "", {Indexed: 1, GaveUp: 1}: "",
+	} {
+		if got := counts.switchBlock(); got != want {
+			t.Fatalf("%+v: switch block %q, want %q", counts, got, want)
+		}
+	}
+	if (indexCounts{}).switchAllowed() != 1 || (indexCounts{Indexed: 999, Slow: 1}).switchAllowed() != 5 {
+		t.Fatal("the switch tolerance is 0.5%, and at least one chunk")
+	}
 	e.fake.Fail = nil
 	retryAll()
 	e.indexAll()
@@ -267,5 +280,95 @@ func TestTitleMatchShowsAPassage(t *testing.T) {
 	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+q("Kubernetes"), nil, ""), &out)
 	if len(out.Items) != 1 || !strings.Contains(out.Items[0].Chunk.Heading, "NotReady") {
 		t.Fatalf("shown: %+v", out.Items)
+	}
+}
+
+// A batch that lands after the service rate-limited the space (sent before the 429) leaves the
+// pause and its message in force; a batch after the service was unreachable ends that pause.
+func TestSavedBatchKeepsARateLimitInForce(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	sp := e.space("active")
+	var key []byte
+	if err := e.pool.QueryRow(t.Context(), `SELECT embed_key FROM knowledge_chunks WHERE embed_key IS NOT NULL LIMIT 1`).Scan(&key); err != nil {
+		t.Fatal(err)
+	}
+	save := func() {
+		t.Helper()
+		if err := e.module.saveEmbeddings(t.Context(), sp.ID, []embeddingInput{{key: key}}, [][]float32{make([]float32, sp.Dimensions)}, 1, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state := func() (paused bool, lastError string) {
+		t.Helper()
+		if err := e.pool.QueryRow(t.Context(), `SELECT paused_until IS NOT NULL AND paused_until > now(), last_error
+			FROM knowledge_embedding_spaces WHERE id = $1`, sp.ID).Scan(&paused, &lastError); err != nil {
+			t.Fatal(err)
+		}
+		return paused, lastError
+	}
+	limited := &llm.EmbedError{Kind: llm.EmbedRateLimited, Status: http.StatusTooManyRequests, RetryAfter: time.Hour}
+	if err := e.module.recordSpaceFailure(t.Context(), sp.ID, limited, false); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if paused, msg := state(); !paused || msg != limited.Error() {
+		t.Fatalf("after a late batch: paused %v, last error %q", paused, msg)
+	}
+	// Once the wait is over, the next batch clears the message.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET paused_until = now() - interval '1 second' WHERE id = $1`, sp.ID); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if _, msg := state(); msg != "" {
+		t.Fatalf("an expired rate limit still shown: %q", msg)
+	}
+	// An unreachable service that answers again: its pause ends with the batch.
+	if err := e.module.recordSpaceFailure(t.Context(), sp.ID, &llm.EmbedError{Kind: llm.EmbedUnreachable}, false); err != nil {
+		t.Fatal(err)
+	}
+	save()
+	if paused, msg := state(); paused || msg != "" {
+		t.Fatalf("after the service answered: paused %v, last error %q", paused, msg)
+	}
+}
+
+// A refused switch says why in its code and values (the reason, how many are left out, how many
+// may be), and the panel gets the same two numbers from the server instead of computing them.
+func TestRefusedSwitchSaysWhy(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs, nil)
+	e.indexAll()
+	e.models.use(e.fake, 2, "fake-embed-b")
+	e.indexAll()
+	building := e.space("building")
+	// Two chunks of the new build given up: more than the one a library this size may leave out.
+	if _, err := e.pool.Exec(t.Context(), `WITH gone AS (
+			DELETE FROM knowledge_embeddings WHERE space_id = $1
+			 AND embed_key IN (SELECT embed_key FROM knowledge_embeddings WHERE space_id = $1 ORDER BY embed_key LIMIT 2)
+			RETURNING embed_key)
+		INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, content_attempts, last_error, next_attempt_at, gave_up, slow)
+		SELECT $1, embed_key, 5, 5, 'embedding rejected (400)', now(), true, false FROM gone`, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do("admin", http.MethodPost, "/api/v1/knowledge/index/switch", strings.NewReader(fmt.Sprintf(`{"space_id":%d}`, building.ID)), "application/json")
+	var refused struct {
+		Code   string         `json:"code"`
+		Params map[string]any `json:"params"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &refused)
+	if rec.Code != http.StatusConflict || refused.Code != "knowledge.index_switch_left_out" ||
+		refused.Params["reason"] != "left_out" || refused.Params["left_out"] != float64(2) || refused.Params["allowed"] != float64(1) {
+		t.Fatalf("refused switch: %d %s", rec.Code, rec.Body.String())
+	}
+	var index indexStatus
+	if rec := e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""); json.Unmarshal(rec.Body.Bytes(), &index) != nil {
+		t.Fatalf("index: %s", rec.Body.String())
+	}
+	for _, sp := range index.Spaces {
+		if sp.ID == building.ID && (sp.SwitchBlock != "left_out" || sp.SwitchLeftOut != 2 || sp.SwitchAllowed != 1) {
+			t.Fatalf("panel numbers: %+v", sp)
+		}
 	}
 }

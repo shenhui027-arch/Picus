@@ -40,13 +40,21 @@ func (c indexCounts) coverage() float64 {
 // always too slow for would otherwise hold the space back for good.
 func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
 
+// leftOut is what a switch would leave without a vector for good: given up, or always too slow.
+func (c indexCounts) leftOut() int { return c.GaveUp + c.Slow }
+
+// switchAllowed is how many chunks may be left out: 0.5% of all, and at least one, so that a single
+// slow or abandoned input does not block a small library forever.
+func (c indexCounts) switchAllowed() int {
+	return max((c.Indexed+c.Pending+c.Retrying+c.Slow+c.GaveUp)/200, 1)
+}
+
 func (c indexCounts) switchBlock() string {
 	if c.Pending > 0 || c.Retrying > 0 {
 		return "pending"
 	}
-	total := c.Indexed + c.Pending + c.Retrying + c.Slow + c.GaveUp
-	// A single slow or abandoned input must not block a small library forever.
-	if c.GaveUp+c.Slow > max(total/200, 1) {
+	// A space with nothing indexed would answer no query by meaning, however small the library.
+	if c.leftOut() > c.switchAllowed() || (c.Indexed == 0 && c.leftOut() > 0) {
 		return "left_out"
 	}
 	return ""
@@ -64,6 +72,9 @@ type indexSpace struct {
 	Tokens24h     *int64      `json:"tokens_24h"`
 	CanSwitch     bool        `json:"can_switch"`
 	SwitchBlock   string      `json:"switch_block,omitempty"`
+	// With switch_block "left_out": how many are left out and how many may be.
+	SwitchLeftOut int `json:"switch_left_out,omitempty"`
+	SwitchAllowed int `json:"switch_allowed,omitempty"`
 }
 
 type indexSource struct {
@@ -210,6 +221,9 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			Fillable: fillable, Counts: counts, Coverage: counts.coverage()}
 		if fillable && sp.State == "building" && sp.IndexedAt != nil {
 			item.SwitchBlock, item.CanSwitch = counts.switchBlock(), counts.canSwitch()
+			if item.SwitchBlock == "left_out" {
+				item.SwitchLeftOut, item.SwitchAllowed = counts.leftOut(), counts.switchAllowed()
+			}
 		}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)

@@ -181,6 +181,8 @@
     "save_failed": "儲存失敗，伺服器內部錯誤，請稍後重試",
     "reserved_path": "cases/incident- 開頭的路徑留給事件復盤生成的案例，請換一個路徑後再匯入",
     "index_not_ready": "向量索引還沒有準備好",
+    "index_switch_pending": "還有片段在等待計算或重試，算完才能切換",
+    "index_switch_left_out": "有 {{left_out}} 個片段已放棄或服務過慢（最多允許 {{allowed}} 個），請先點「重試失敗項」，或檢查嵌入服務",
     "index_no_rollback": "沒有可以切回的舊索引",
     "index_action_unknown": "不支援這個操作"
   },

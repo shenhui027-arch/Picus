@@ -181,6 +181,8 @@
     "save_failed": "Couldn't save the document because of a server error. Try again later.",
     "reserved_path": "Paths starting with cases/incident- are kept for cases generated from incident postmortems. Choose another path.",
     "index_not_ready": "The vector index is not ready yet",
+    "index_switch_pending": "Some chunks are still waiting to be embedded or retried; switch once they are done.",
+    "index_switch_left_out": "{{left_out}} chunks were given up or are too slow for the service (at most {{allowed}} allowed). Use \"Retry failed items\" first, or check the embedding service.",
     "index_no_rollback": "There is no earlier index to go back to",
     "index_action_unknown": "That action is not supported"
   },

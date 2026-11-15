@@ -406,6 +406,9 @@ export interface IndexSpace {
   can_switch: boolean;
   /** Why a building space that is indexed cannot be switched to yet: still being embedded or retried, or too many chunks left out. */
   switch_block?: 'pending' | 'left_out';
+  /** With switch_block "left_out": chunks left out and how many may be, as the server decides. */
+  switch_left_out?: number;
+  switch_allowed?: number;
   /** Whether this space is still being filled; a retired or unused one is not. */
   fillable: boolean;
   /** Set when the embedding service's vectors no longer match the ones the index was built with; search keeps using the index. */
