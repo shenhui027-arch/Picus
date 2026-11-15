@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,14 +24,16 @@ var (
 const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_paths, r.exclude_paths, r.extensions,
 	r.interval_minutes, CASE WHEN r.sync_started_at IS NOT NULL OR r.sync_requested THEN 'syncing' ELSE r.status END,
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
-	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled`
+	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
+	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
 	var stats []byte
 	if err := row.Scan(&r.ID, &r.Name, &r.URL, &r.Branch, &r.tokenSealed, &r.IncludePaths, &r.ExcludePaths, &r.Extensions,
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
-		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled); err != nil {
+		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
+		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {
@@ -43,6 +44,9 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 	}
 	if r.Stats.SyntaxFailedPaths == nil {
 		r.Stats.SyntaxFailedPaths = []string{}
+	}
+	if r.Stats.Unindexed == nil {
+		r.Stats.Unindexed = []UnindexedDir{}
 	}
 	r.HasToken = r.tokenSealed != nil
 	return r, nil
@@ -90,10 +94,12 @@ func (s *store) createRepo(ctx context.Context, in repoInput, tokenSealed []byte
 		return repoRow{}, errTooManyRepos
 	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
-		INSERT INTO knowledge_repos AS r (name, url, branch, token_sealed, include_paths, exclude_paths, extensions, interval_minutes, created_by, vector_enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO knowledge_repos AS r (name, url, branch, token_sealed, include_paths, exclude_paths, extensions, interval_minutes, created_by, vector_enabled,
+			version, notes_paths)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING `+repoColumns,
-		in.name, in.url, in.branch, tokenSealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, actor, in.vectorEnabled))
+		in.name, in.url, in.branch, tokenSealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, actor, in.vectorEnabled,
+		in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -105,7 +111,7 @@ func (s *store) createRepo(ctx context.Context, in repoInput, tokenSealed []byte
 	if in.vectorEnabled {
 		vector = "on"
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.create", fmt.Sprintf("%s %s@%s vector=%s", in.name, in.url, in.branch, vector)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.create", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository create: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -136,20 +142,15 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	} else if tokenSealed != nil {
 		sealed = tokenSealed
 	}
-	commit := old.LastCommit
-	if in.url != old.URL || in.branch != old.Branch || !slices.Equal(in.includePaths, old.IncludePaths) ||
-		!slices.Equal(in.excludePaths, old.ExcludePaths) || !slices.Equal(in.extensions, old.Extensions) {
-		commit = ""
-	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
-			last_commit = $10, vector_enabled = $11,
+			force_compare = r.force_compare OR $10, vector_enabled = $11, version = $13, notes_paths = $14,
 			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
 			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
-		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, commit,
-		in.vectorEnabled, !in.onlyVectorChanged(old)))
+		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, in.changesIndex(old),
+		in.vectorEnabled, !in.onlyVectorChanged(old), in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -166,7 +167,7 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if in.vectorEnabled {
 		vector = "on"
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s vector=%s", in.name, in.url, in.branch, vector)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository update: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -224,7 +225,7 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 	}
 	defer tx.Rollback(ctx)
 	var name string
-	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, last_commit = '' WHERE id = $1 RETURNING name`, id).Scan(&name)
+	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, force_compare = true WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoNotFound
 	}
@@ -264,17 +265,19 @@ func (s *store) resetSyncing(ctx context.Context) error {
 	return nil
 }
 
-func (s *store) finishSync(ctx context.Context, id int64, commit string, stats RepoStats, syncErr error) error {
+func (s *store) finishSync(ctx context.Context, id int64, result repoSyncResult, syncErr error) error {
 	if syncErr == nil {
+		stats := result.stats
 		status := "ok"
 		if stats.partial() {
 			status = "partial"
 		}
 		_, err := s.pool.Exec(ctx, `
 			UPDATE knowledge_repos SET sync_started_at = NULL, status = $2, error_code = '', error_detail = '',
-				stats = $3, last_synced_at = now(), last_commit = CASE WHEN sync_requested THEN '' ELSE $4 END,
-				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END
-			WHERE id = $1`, id, status, stats.json(), commit)
+				stats = $3, last_synced_at = now(), last_commit = $4, force_compare = sync_requested AND force_compare,
+				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END,
+				chunker_version = $5, indexed_version = $6, notes_commit = $7
+			WHERE id = $1`, id, status, stats.json(), result.commit, repoChunkerVersion, result.version, result.notesCommit)
 		if err != nil {
 			return fmt.Errorf("finish repository sync: %w", err)
 		}
@@ -299,15 +302,16 @@ func (s *store) finishSync(ctx context.Context, id int64, commit string, stats R
 }
 
 type repoFile struct {
-	id        int64
-	blob      string
-	chunks    int
-	chunkedBy string
+	id             int64
+	blob           string
+	chunks         int
+	chunkedBy      string
+	chunkerVersion int // the repoChunkerVersion it was cut with
 }
 
 func (s *store) repoFiles(ctx context.Context, repoID int64) (map[string]repoFile, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT d.id, d.repo_path, d.repo_blob, (SELECT count(*) FROM knowledge_chunks c WHERE c.document_id = d.id), d.repo_chunker
+		SELECT d.id, d.repo_path, d.repo_blob, (SELECT count(*) FROM knowledge_chunks c WHERE c.document_id = d.id), d.repo_chunker, d.repo_chunker_version
 		FROM knowledge_documents d WHERE d.repo_id = $1`, repoID)
 	if err != nil {
 		return nil, fmt.Errorf("list repository files: %w", err)
@@ -317,7 +321,7 @@ func (s *store) repoFiles(ctx context.Context, repoID int64) (map[string]repoFil
 	for rows.Next() {
 		var filePath string
 		var f repoFile
-		if err := rows.Scan(&f.id, &filePath, &f.blob, &f.chunks, &f.chunkedBy); err != nil {
+		if err := rows.Scan(&f.id, &filePath, &f.blob, &f.chunks, &f.chunkedBy, &f.chunkerVersion); err != nil {
 			return nil, fmt.Errorf("scan repository file: %w", err)
 		}
 		files[filePath] = f
@@ -326,6 +330,7 @@ func (s *store) repoFiles(ctx context.Context, repoID int64) (map[string]repoFil
 }
 
 func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath, blob, text string, split repoSplit) error {
+	chunks := split.chunks
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin repository file save: %w", err)
@@ -337,39 +342,25 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	var id int64
 	err = tx.QueryRow(ctx, `
 		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256,
-			updated_at, imported_by, repo_id, repo_path, repo_commit, repo_blob, repo_chunker, chunker_version)
-		VALUES ($1, 'code', 'text', $2, '', $3, $4, $5, $6, $7, now(), $8, $9, $10, $11, $12, $13, $14)
+			updated_at, imported_by, repo_id, repo_path, repo_commit, repo_blob, repo_chunker, repo_chunker_version, chunker_version)
+		VALUES ($1, 'code', 'text', $2, '', $3, $4, $5, $6, $7, now(), $8, $9, $10, $11, $12, $13, $14, $15)
 		ON CONFLICT (path) DO UPDATE SET title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format,
 			source = EXCLUDED.source, owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original,
 			size_bytes = EXCLUDED.size_bytes, sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at,
 			imported_by = EXCLUDED.imported_by, repo_id = EXCLUDED.repo_id, repo_path = EXCLUDED.repo_path,
 			repo_commit = EXCLUDED.repo_commit, repo_blob = EXCLUDED.repo_blob, repo_chunker = EXCLUDED.repo_chunker,
+			repo_chunker_version = EXCLUDED.repo_chunker_version,
 			chunker_version = EXCLUDED.chunker_version
 		WHERE knowledge_documents.repo_id = EXCLUDED.repo_id
 		RETURNING id`, title, repo.Name, fmt.Sprintf(repoPathPrefix+"%d/%s", repo.ID, filePath), text, original,
-		len(original), hex.EncodeToString(sum[:]), repo.CreatedBy, repo.ID, filePath, commit, blob, split.chunkedBy, chunkerVersion).Scan(&id)
+		len(original), hex.EncodeToString(sum[:]), repo.CreatedBy, repo.ID, filePath, commit, blob, split.chunkedBy, repoChunkerVersion, chunkerVersion).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoPathTaken
 	}
 	if err != nil {
 		return fmt.Errorf("save repository document: %w", err)
 	}
-	if err := s.replaceRepoChunks(ctx, tx, id, title, split); err != nil {
-		return err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit repository file save: %w", err)
-	}
-	return nil
-}
-
-func (s *store) replaceRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, title string, split repoSplit) error {
-	// A rejected split must not erase the existing searchable chunks.
-	if split.longLine {
-		return fmt.Errorf("repository document %d has a line exceeding %d runes", docID, repoLineMaxRunes)
-	}
-	chunks := finishChunks(title, split.chunks)
-	rows, err := tx.Query(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1 RETURNING embed_key`, docID)
+	rows, err := tx.Query(ctx, `DELETE FROM knowledge_chunks WHERE document_id = $1 RETURNING embed_key`, id)
 	if err != nil {
 		return fmt.Errorf("delete repository chunks: %w", err)
 	}
@@ -377,6 +368,7 @@ func (s *store) replaceRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, t
 	if err != nil {
 		return fmt.Errorf("read old repository embedding keys: %w", err)
 	}
+	chunks = finishChunks(title, chunks)
 	n := len(chunks)
 	ordinals, sections := make([]int32, n), make([]int32, n)
 	starts, ends := make([]int32, n), make([]int32, n)
@@ -385,33 +377,38 @@ func (s *store) replaceRepoChunks(ctx context.Context, tx pgx.Tx, docID int64, t
 	for i, c := range chunks {
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
-		headings[i], contents[i] = c.heading, c.content
-		headingPath := c.heading
+		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
+		heading := c.heading
 		if keywordHeadingPath {
-			headingPath = firstNonEmpty(c.headingPath, c.heading)
+			heading = firstNonEmpty(c.headingPath, c.heading)
 		}
-		vectors[i] = chunkVector(title, headingPath, c.content, continuation(chunks, i))
-		paths[i] = c.headingPath
-		keys[i] = embedKey(title, paths[i], c.content)
+		vectors[i] = chunkVector(title, heading, c.content, continuation(chunks, i))
+		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, start_line, end_line, heading_path, embed_key)
 		SELECT $1, u.ordinal, u.heading, u.section, u.content, u.tsv::tsvector, u.start_line, u.end_line, u.heading_path, u.embed_key
 		FROM unnest($2::int[], $3::text[], $4::int[], $5::text[], $6::text[], $7::int[], $8::int[], $9::text[], $10::bytea[])
 			AS u(ordinal, heading, section, content, tsv, start_line, end_line, heading_path, embed_key)`,
-		docID, ordinals, headings, sections, contents, vectors, starts, ends, paths, keys)
+		id, ordinals, headings, sections, contents, vectors, starts, ends, paths, keys)
 	if err != nil {
 		return fmt.Errorf("insert repository chunks: %w", err)
 	}
-	if err := saveSymbols(ctx, tx, docID, split.symbols, split.refs); err != nil {
+	if err := saveSymbols(ctx, tx, id, split.symbols, split.refs); err != nil {
 		return err
 	}
-	return deleteUnreferenced(ctx, tx, oldKeys)
+	if err := deleteUnreferenced(ctx, tx, oldKeys); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit repository file save: %w", err)
+	}
+	return nil
 }
 
-// finishFiles removes the documents of files no longer indexed and moves the rest to commit: a file
-// whose content did not change is the same file at the new commit.
-func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string) error {
+// finishFiles removes the documents of files no longer indexed and moves the files at paths to
+// commit: a file whose content did not change is the same file at the new commit.
+func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string, paths []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin repository files finish: %w", err)
@@ -433,7 +430,8 @@ func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, 
 	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_commit <> $2`, repoID, commit); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_path = ANY($3::text[]) AND repo_commit <> $2`,
+		repoID, commit, paths); err != nil {
 		return fmt.Errorf("move repository files to commit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

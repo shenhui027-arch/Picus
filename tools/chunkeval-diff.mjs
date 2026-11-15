@@ -4,7 +4,9 @@ import fs from 'node:fs';
 
 const runs = process.argv.slice(2).map(f => JSON.parse(fs.readFileSync(f, 'utf8')));
 const [a, b] = runs.map(r => r.groups);
-console.log(`「放得下」与 token 数的口径：之前 ${runs[0].fit_tokens ?? '未标明'}，之后 ${runs[1].fit_tokens ?? '未标明'}（real = 真实分词，estimate = 估算）`);
+const basis = r => r.fit_tokens ?? '未标明';
+console.log(`「放得下」与 token 数的口径：之前 ${basis(runs[0])}，之后 ${basis(runs[1])}（real = 真实分词，estimate = 估算，mixed = 分词服务报错的部分退回了估算）`);
+runs.forEach((r, i) => { if (r.tokenize_fallbacks) console.log(`注意：${i ? '之后' : '之前'}那次有 ${r.tokenize_fallbacks} 次分词失败退回估算，两次不在同一口径上`); });
 const fit = (g, kind) => g.Elements?.[kind]?.CutThatFit ?? 0;
 const rows = [
   ['整节放得下却被切开', g => g.SectionsCutThatFit ?? '—'],

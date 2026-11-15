@@ -8,6 +8,7 @@
   },
   "nav": {
     "label": "主导航",
+    "open": "打开导航",
     "groups": {
       "observability": "可观测",
       "resources": "资源",

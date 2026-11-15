@@ -191,7 +191,7 @@
       "status": "Status",
       "lastSynced": "Last synced",
       "indexed": "Indexed",
-      "commit": "Commit"
+      "commit": "Indexed at"
     },
     "status": {
       "pending": "Waiting",
@@ -212,7 +212,9 @@
       "lines_one": "Cut by lines: {{count, number}} file",
       "lines_other": "Cut by lines: {{count, number}} files",
       "failed_one": "Did not parse, cut by lines: {{count, number}} file",
-      "failed_other": "Did not parse, cut by lines: {{count, number}} files"
+      "failed_other": "Did not parse, cut by lines: {{count, number}} files",
+      "notes_one": "Release notes (from the branch): {{count, number}} file",
+      "notes_other": "Release notes (from the branch): {{count, number}} files"
     },
     "skipped": {
       "limit_files": "Reached the limit of {{count, number}} files; the rest were not indexed",
@@ -224,7 +226,13 @@
       "conflict_one": "{{count, number}} file whose path conflicts with an existing document skipped",
       "conflict_other": "{{count, number}} files whose paths conflict with existing documents skipped",
       "binary_one": "{{count, number}} binary file not indexed",
-      "binary_other": "{{count, number}} binary files not indexed"
+      "binary_other": "{{count, number}} binary files not indexed",
+      "notes": "Release notes not read this time: {{reason}} (the code index is unaffected)",
+      "unindexed": "Not indexed: {{dirs}}",
+      "limit_notes_files": "Release notes reached the limit of {{count, number}} files; the rest were not indexed",
+      "limit_notes_chunks": "Release notes reached the limit of {{count, number}} chunks; the rest were not indexed",
+      "notesSkipped_one": "{{count, number}} release notes file skipped (too large, not text, a line too long, or a path conflict)",
+      "notesSkipped_other": "{{count, number}} release notes files skipped (too large, not text, a line too long, or a path conflict)"
     },
     "syncNow": "Sync now",
     "edit": "Edit",
@@ -247,6 +255,9 @@
       "editTitle": "Edit \"{{name}}\"",
       "url": "Repository URL (HTTPS)",
       "branch": "Branch",
+      "version": "Version in use",
+      "versionTip": "Code is indexed at this tag; test the connection to list the tags",
+      "versionBranch": "Follow the branch",
       "token": "Access token",
       "tokenTip": "Needed for private repositories; read access is enough",
       "tokenKeep": "Saved; leave empty to keep it",
@@ -264,6 +275,8 @@
       "listTip": "One per line, or separated by commas",
       "exclude": "Exclude",
       "extensions": "File types",
+      "notes": "Release notes",
+      "notesTip": "Paths or folders from the top of the repository, documents only; read from the branch, everything else from the version in use",
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
@@ -274,7 +287,10 @@
       "vectorWarn": "This repository’s code passages are sent to the vector model’s service",
       "vectorWarnHost": "This repository’s code passages are sent to {{host}}"
     },
-    "vector": "Vector"
+    "vector": "Vector",
+    "version": "Version in use",
+    "movingTo": "Switching to {{version}}",
+    "switchIncomplete": "Switch incomplete: {{version}}"
   },
   "semantic": {
     "reason": {

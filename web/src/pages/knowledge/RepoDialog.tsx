@@ -1,6 +1,6 @@
 import type { TFunction } from 'i18next';
 import { CheckCircle2, ChevronRight } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Button, Dialog, DialogContent, Field, InfoTip, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Switch, Textarea } from '../../ui';
@@ -45,7 +45,8 @@ function sameServer(a: string, b: string): boolean {
   return first !== null && first === originOf(b);
 }
 
-type FieldName = 'name' | 'url' | 'branch' | 'token' | 'scope' | 'interval';
+type FieldName = 'name' | 'url' | 'branch' | 'version' | 'token' | 'scope' | 'interval';
+
 
 /** The field a save error belongs to; anything else (a failed connection) is shown under the form. */
 const errorField: Record<string, FieldName> = {
@@ -53,6 +54,8 @@ const errorField: Record<string, FieldName> = {
   'knowledge.repo_name_taken': 'name',
   'knowledge.repo_url_invalid': 'url',
   'knowledge.repo_branch_invalid': 'branch',
+  'knowledge.repo_version_invalid': 'version',
+  'knowledge.repo_version_not_found': 'version',
   'knowledge.repo_token_invalid': 'token',
   'knowledge.repo_token_needs_https': 'token',
   'knowledge.repo_rules_invalid': 'scope',
@@ -70,6 +73,10 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
   const save = useSaveRepo(repo?.id ?? null);
   const [url, setUrl] = useState(repo?.url ?? '');
   const [branch, setBranch] = useState(repo?.branch ?? 'main');
+  const [version, setVersion] = useState(repo?.version ?? '');
+  // The tags of the last test (listed even when the version in use is gone), kept while one is chosen.
+  const [tags, setTags] = useState<string[]>([]);
+  const [notes, setNotes] = useState((repo?.notes_paths ?? defaults.notes_paths).join('\n'));
   const [token, setToken] = useState('');
   const [clearToken, setClearToken] = useState(false);
   const [name, setName] = useState(repo?.name ?? '');
@@ -104,8 +111,19 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
 
   function test() {
     const usesStored = !!repo && keepsToken && !insecure && token === '' && !clearToken;
-    check.mutate({ url: url.trim(), branch: branch.trim(), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) });
+    check.mutate(
+      { url: url.trim(), branch: branch.trim(), ...(version ? { version } : {}), ...(token && !insecure ? { token } : {}), ...(repo && usesStored ? { id: repo.id } : {}) },
+      { onSuccess: result => result.tags && setTags(result.tags) },
+    );
   }
+
+  // Editing a source checks it at once, which lists its tags for the version select.
+  const checkedOnOpen = useRef(false);
+  useEffect(() => {
+    if (!repo || checkedOnOpen.current) return;
+    checkedOnOpen.current = true;
+    test();
+  });
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -114,6 +132,8 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
         name: name.trim() || derivedName,
         url: url.trim(),
         branch: branch.trim(),
+        version,
+        notes_paths: parseList(notes),
         ...(token && !clearToken && !insecure ? { token } : {}),
         ...(repo && clearToken && !insecure ? { clear_token: true } : {}),
         include_paths: parseList(include),
@@ -151,6 +171,18 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
           </div>
           <Field label={t('repos.form.branch')} error={fieldError('branch')}>
             {control => <Input {...control} required autoComplete="off" spellCheck={false} value={branch} onChange={event => connection(setBranch)(event.target.value)} className="font-mono text-xs" />}
+          </Field>
+          <Field label={<span className="inline-flex items-center gap-1">{t('repos.form.version')}<InfoTip>{t('repos.form.versionTip')}</InfoTip></span>} error={fieldError('version')}>
+            {control => (
+              <>
+                {/* Typed or picked: a tag not among the listed ones is checked against the server on test and save. */}
+                <Input
+                  {...control} list="repo-version-tags" autoComplete="off" spellCheck={false} value={version} placeholder={t('repos.form.versionBranch')}
+                  onChange={event => connection(setVersion)(event.target.value.trim())} className="font-mono text-xs"
+                />
+                <datalist id="repo-version-tags">{tags.map(tag => <option key={tag} value={tag} />)}</datalist>
+              </>
+            )}
           </Field>
           <div className="flex flex-col gap-2">
             <Field label={<span className="inline-flex items-center gap-1">{t('repos.form.token')}<InfoTip>{t('repos.form.tokenTip')}</InfoTip></span>} error={fieldError('token')}>
@@ -207,6 +239,13 @@ export function RepoDialog({ repo, defaults, onClose }: { repo?: Repo; defaults:
                   {control => <Textarea {...control} rows={2} spellCheck={false} value={extensions} onChange={event => setExtensions(event.target.value)} className="font-mono text-xs" />}
                 </Field>
               </div>
+              {version && (
+                <div className="ui-reveal sm:col-span-2">
+                  <Field label={<span className="inline-flex items-center gap-1">{t('repos.form.notes')}<InfoTip>{t('repos.form.notesTip')}</InfoTip></span>}>
+                    {control => <Textarea {...control} rows={2} spellCheck={false} value={notes} onChange={event => setNotes(event.target.value)} className="font-mono text-xs" />}
+                  </Field>
+                </div>
+              )}
             </div>
           )}
 

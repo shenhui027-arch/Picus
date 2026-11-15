@@ -6,7 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/memfs"
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/format/pktline"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
@@ -34,6 +37,17 @@ type gitServer struct {
 	token string
 	// sawToken is set once a request carried credentials.
 	sawToken atomic.Bool
+	// refuse, when set, fails the fetches that want this commit; slow delays them by a second.
+	refuse, slow atomic.Value // string
+	// fetched counts the fetches that wanted each commit.
+	fetchedMu sync.Mutex
+	fetched   map[string]int
+}
+
+func (g *gitServer) fetches(commit string) int {
+	g.fetchedMu.Lock()
+	defer g.fetchedMu.Unlock()
+	return g.fetched[commit]
 }
 
 func (g *gitServer) Load(*transport.Endpoint) (storer.Storer, error) { return g.repo.Storer, nil }
@@ -62,6 +76,19 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		// Real servers advertise what an annotated tag points at ("^{}"); go-git's does not.
+		for name, hash := range refs.References {
+			for peeled := hash; ; {
+				tag, err := g.repo.TagObject(peeled)
+				if err != nil {
+					if peeled != hash {
+						refs.Peeled[name] = peeled
+					}
+					break
+				}
+				peeled = tag.Target
+			}
+		}
 		refs.Prefix = [][]byte{[]byte("# service=git-upload-pack"), pktline.Flush}
 		w.Header().Set("Content-Type", "application/x-git-upload-pack-advertisement")
 		_ = refs.Encode(w)
@@ -69,6 +96,21 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		request := packp.NewUploadPackRequest()
 		if err := request.Decode(r.Body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		g.fetchedMu.Lock()
+		if g.fetched == nil {
+			g.fetched = map[string]int{}
+		}
+		for _, want := range request.Wants {
+			g.fetched[want.String()]++
+		}
+		g.fetchedMu.Unlock()
+		if slow, _ := g.slow.Load().(string); slow != "" && slices.Contains(request.Wants, plumbing.NewHash(slow)) {
+			time.Sleep(time.Second)
+		}
+		if refuse, _ := g.refuse.Load().(string); refuse != "" && slices.Contains(request.Wants, plumbing.NewHash(refuse)) {
+			http.Error(w, "refused by the test", http.StatusInternalServerError)
 			return
 		}
 		// go-git's server cannot cut history; real Git servers can. Serve the whole history and
@@ -355,9 +397,8 @@ func TestPathologicalFileDoesNotHoldTheSync(t *testing.T) {
 	}
 }
 
-// After an upgrade of how files are cut (one chunker version for documents and code), repository
-// files are cut again from the text stored with them, as imported documents are: no sync and no Git
-// server needed, and only the files still cut the old way.
+// After an upgrade of how files are cut, a sync cuts again only the files still cut the old way, so
+// a sync cut short by its time limit or a restart keeps its progress.
 func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
 	env := newTestEnv(t)
 	ctx := context.Background()
@@ -378,24 +419,21 @@ func TestUpgradeRecutsOnlyOutdatedFiles(t *testing.T) {
 	}
 	a, b := firstChunk("a.go"), firstChunk("b.go")
 
-	// The version went up and the rechunk pass had done a.go but not b.go; the Git server is gone.
-	web.Close()
-	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
+	// The version went up, and a sync cut short had cut a.go again but not b.go.
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET chunker_version = 0`); err != nil {
 		t.Fatal(err)
 	}
-	for {
-		more, err := env.module.rechunkDocument(ctx)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !more {
-			break
-		}
+	if _, err := env.pool.Exec(ctx, `UPDATE knowledge_documents SET repo_chunker_version = 0 WHERE repo_path = 'b.go'`); err != nil {
+		t.Fatal(err)
 	}
-	var outdated int
-	_ = env.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents WHERE chunker_version <> $1`, chunkerVersion).Scan(&outdated)
-	if firstChunk("a.go") != a || firstChunk("b.go") == b || outdated != 0 {
-		t.Fatalf("a.go cut again: %v, b.go cut again: %v, %d documents outdated", firstChunk("a.go") != a, firstChunk("b.go") != b, outdated)
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d", rec.Code)
+	}
+	env.waitSynced()
+	var version int
+	_ = env.pool.QueryRow(ctx, `SELECT chunker_version FROM knowledge_repos`).Scan(&version)
+	if firstChunk("a.go") != a || firstChunk("b.go") == b || version != repoChunkerVersion {
+		t.Fatalf("a.go cut again: %v, b.go cut again: %v, source version %d", firstChunk("a.go") != a, firstChunk("b.go") != b, version)
 	}
 }
 
