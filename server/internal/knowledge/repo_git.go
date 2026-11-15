@@ -207,8 +207,11 @@ func snapshot(repo *git.Repository, name plumbing.ReferenceName) (*repoSnapshot,
 		hash = tag.Target
 	}
 	commit, err := repo.CommitObject(hash)
-	if err != nil {
+	if err != nil && name.IsTag() {
 		return nil, &repoError{code: "knowledge.repo_version_not_commit"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	tree, err := commit.Tree()
 	if err != nil {
@@ -255,4 +258,12 @@ func (s *repoSnapshot) read(blob string, limit int64) ([]byte, int64, error) {
 	defer r.Close()
 	data, err := io.ReadAll(io.LimitReader(r, limit))
 	return data, b.Size, err
+}
+
+// reader returns a function reading a file's content, nil when it is larger than repoFileMax.
+func (s *repoSnapshot) reader(blob string) func() ([]byte, error) {
+	return func() ([]byte, error) {
+		data, _, err := s.read(blob, repoFileMax)
+		return data, err
+	}
 }

@@ -176,3 +176,39 @@ func TestCacheLimits(t *testing.T) {
 		t.Fatalf("remove: %v", err)
 	}
 }
+
+// Files reads only the matching files of the branch: the trees, then those contents.
+func TestFilesReadsOnlyWhatMatches(t *testing.T) {
+	s, c := release(t, gitfetchtest.Options{})
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
+	commit, files, received, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20)
+	if err != nil || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" || received == 0 {
+		t.Fatalf("files: %s %+v %d %v", commit, files, received, err)
+	}
+}
+
+// A release made by merging a development branch: deepen-not cuts at the merge (its first parent
+// is the older release), so the branch's commits come from asking for the merge's other parent.
+func TestIntervalThroughMerges(t *testing.T) {
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	base := s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\n")})
+	s.Tag("1.0.0", "")
+	fix := s.CommitOn([]string{base}, "pool: fix the leak (#7)", map[string]*string{"pool/pool.go": str("package pool\n// fixed\n")})
+	more := s.CommitOn([]string{fix}, "pool: test the fix", map[string]*string{"pool/pool_test.go": str("package pool\n")})
+	main := s.CommitOn([]string{base}, "docs", map[string]*string{"README.md": str("# pool\n")})
+	merge := s.CommitOn([]string{main, more}, "Merge branch dev", nil)
+	s.Tag("1.0.1", "")
+	f, _, _ := newFetcher(t)
+	got, err := f.Interval(t.Context(), gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}, "refs/tags/1.0.0", "refs/tags/1.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashes := map[string]bool{}
+	for _, c := range got.Commits {
+		hashes[c.Hash] = true
+	}
+	if len(got.Commits) != 4 || !hashes[merge] || !hashes[main] || !hashes[fix] || !hashes[more] || hashes[base] || got.Truncated {
+		t.Fatalf("interval: %+v", got)
+	}
+}

@@ -50,7 +50,11 @@
     "title_invalid": "标题不能为空，且不能太长",
     "content_invalid": "消息不能为空，且不能太长",
     "reasoning_invalid": "思考等级只能是低、中或高",
-    "language_invalid": "回答语言只能是简体中文、繁體中文或 English"
+    "language_invalid": "回答语言只能是简体中文、繁體中文或 English",
+    "question_not_found": "这条消息没有提问",
+    "question_closed": "这个问题已经回答过、被跳过或已过期",
+    "option_invalid": "没有这个选项",
+    "answer_invalid": "回答缺少消息或选项"
   },
   "composer": {
     "label": "给助手的消息",
@@ -123,6 +127,12 @@
     "stopped": "已停止",
     "interrupted": "回复已中断",
     "retry": "重试"
+  },
+  "question": {
+    "label": "助手的提问",
+    "chosen": "已选择：{{label}}",
+    "skipped": "未回答",
+    "expired": "已过期"
   },
   "steps": {
     "running": "进行中",

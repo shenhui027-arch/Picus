@@ -1,15 +1,21 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	git "github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/plumbing"
 
+	"picus/internal/gitfetch"
 	"picus/internal/secrets"
 )
 
@@ -33,7 +39,6 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 		m.repoLoop(loopCtx)
 	}()
 	m.wakeRepoSync()
-	m.startHistory(ctx)
 }
 
 func (m *Module) Stop(ctx context.Context) {
@@ -91,7 +96,7 @@ func (m *Module) syncRepo(ctx context.Context, row repoRow) {
 	if err != nil && !isRepoError {
 		m.log.Error("sync repository", "id", row.ID, "error", err)
 	}
-	if errors.Is(syncCtx.Err(), context.DeadlineExceeded) && !isRepoError {
+	if err != nil && errors.Is(syncCtx.Err(), context.DeadlineExceeded) && !isRepoError {
 		err = &repoError{code: "knowledge.repo_timeout"}
 	}
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
@@ -108,8 +113,13 @@ type repoSyncResult struct {
 	stats                        RepoStats
 }
 
+// runSync brings a source's index up to date in two phases that do not depend on each other: the
+// code, at the version in use (or the branch), and with a version set the release notes, from the
+// branch. Each phase is redone only when its own inputs moved, and the code phase's outcome is
+// stored before the notes are read: nothing that happens to the notes (a failure, a limit, the
+// time) fails the sync, refetches the code or removes a code file.
 func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResult, err error) {
-	result.version = row.Version
+	result.version, result.commit, result.notesCommit, result.stats = row.Version, row.LastCommit, row.NotesCommit, row.Stats
 	var token string
 	if len(row.tokenSealed) > 0 {
 		plaintext, err := m.box.Open(repoTokenPurpose, row.tokenSealed)
@@ -125,13 +135,11 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	}
 	rules := newRepoRules(row.Repo)
 	withNotes := len(rules.notesPaths) > 0
-	notesTip := ""
-	if withNotes {
-		notesTip = refs.branch
-	}
-	if refs.code() == row.LastCommit && notesTip == row.NotesCommit && row.IndexedVersion == row.Version && row.LastCommit != "" &&
-		!row.forceCompare && row.chunkerVersion == repoChunkerVersion {
-		result.commit, result.notesCommit, result.stats = row.LastCommit, row.NotesCommit, row.Stats
+	current := row.LastCommit != "" && !row.forceCompare && row.chunkerVersion == repoChunkerVersion
+	codeCurrent := current && refs.code() == row.LastCommit && row.IndexedVersion == row.Version
+	// Notes that failed last time are tried again; the code is not fetched for that.
+	notesCurrent := !withNotes || current && refs.branch == row.NotesCommit && row.Stats.NotesError == ""
+	if codeCurrent && notesCurrent {
 		return result, nil
 	}
 	dir, err := os.MkdirTemp("", "picus-repo-*")
@@ -143,168 +151,264 @@ func (m *Module) runSync(ctx context.Context, row repoRow) (result repoSyncResul
 	if err != nil {
 		return result, err
 	}
-	code, err := fetchCode(ctx, target, repo)
-	if err != nil {
-		return result, err
-	}
 	existing, err := m.store.repoFiles(ctx, row.ID)
 	if err != nil {
 		return result, err
 	}
-	stats := &result.stats
-	kept := map[string]bool{}
-	var notesKept []string
-	index := func(snap *repoSnapshot, filePath, blob string) (bool, error) {
-		if stats.Files >= repoFilesMax {
-			stats.LimitsHit = append(stats.LimitsHit, "files")
-			return false, errRepoLimit
+	if !codeCurrent {
+		if err := m.syncCode(ctx, row, target, repo, rules, existing, &result); err != nil {
+			return result, err
 		}
-		// A file is kept only when its content and the way it was cut are both current, so a sync
-		// cut short after an upgrade keeps the files it already cut again, and a switch of version
-		// cuts only the files that differ.
-		if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
-			if stats.Chunks+old.chunks > repoChunksMax {
-				stats.LimitsHit = append(stats.LimitsHit, "chunks")
-				return false, errRepoLimit
-			}
-			kept[filePath] = true
-			stats.Files++
-			stats.Chunks += old.chunks
-			stats.countChunker(filePath, old.chunkedBy)
-			return true, nil
-		}
-		data, _, err := snap.read(blob, repoFileMax)
-		if err != nil {
-			return false, err
-		}
-		if data == nil {
-			stats.SkippedLarge++
-			return false, nil
-		}
-		text, ok := repoText(data)
-		if !ok {
-			stats.SkippedBinary++
-			return false, nil
-		}
-		split, err := m.splitRepoFile(ctx, filePath, text)
-		if err != nil {
-			return false, err
-		}
-		if split.longLine {
-			stats.SkippedLongLines++
-			return false, nil
-		}
-		if len(split.chunks) == 0 {
-			return false, nil
-		}
-		if stats.Chunks+len(split.chunks) > repoChunksMax {
-			stats.LimitsHit = append(stats.LimitsHit, "chunks")
-			return false, errRepoLimit
-		}
-		if err := m.store.saveRepoFile(ctx, row, snap.commit, filePath, blob, text, split); err != nil {
-			if errors.Is(err, errRepoPathTaken) {
-				stats.SkippedConflict++
-				return false, nil
-			}
-			return false, err
-		}
-		kept[filePath] = true
-		stats.Files++
-		stats.Chunks += len(split.chunks)
-		stats.countChunker(filePath, split.chunkedBy)
-		return true, nil
 	}
-	valid := func(filePath string) bool { return utf8.ValidString(filePath) && !hasControl(filePath) }
-	err = code.walk(func(filePath, blob string) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if !valid(filePath) || rules.notes(filePath) || !rules.match(filePath) {
-			return nil
-		}
-		_, err := index(code, filePath, blob)
-		return err
-	})
-	if err != nil && !errors.Is(err, errRepoLimit) {
-		return result, err
-	}
-	result.commit = code.commit
-	// Release notes come after the code and apart from it: whatever goes wrong reading them (the
-	// branch too large to fetch, a limit, the time) is recorded as notes missing, the code index
-	// stands, and the notes indexed before are kept rather than removed.
-	notesDone := false
 	switch {
 	case !withNotes:
-	case err != nil: // the code filled the index limits: none left for notes
-		stats.NotesError = "knowledge.repo_index_limit"
-	default:
-		result.notesCommit, notesDone = m.indexNotes(ctx, target, repo, rules, stats, func(snap *repoSnapshot, filePath, blob string) error {
-			indexed, err := index(snap, filePath, blob)
-			if indexed {
-				stats.NotesFiles++
-				notesKept = append(notesKept, filePath)
-			}
-			return err
-		}, valid)
-	}
-	if withNotes && !notesDone {
-		result.notesCommit = row.NotesCommit
-		for filePath, old := range existing {
-			if rules.notes(filePath) && !kept[filePath] {
-				kept[filePath] = true
-				notesKept = append(notesKept, filePath)
-				stats.Files++
-				stats.NotesFiles++
-				stats.Chunks += old.chunks
-				stats.countChunker(filePath, old.chunkedBy)
-			}
-		}
-	}
-	var removed []int64
-	for filePath, file := range existing {
-		if !kept[filePath] {
-			removed = append(removed, file.id)
-		}
-	}
-	if err := m.store.finishFiles(ctx, row.ID, removed, result.commit, notesKept, result.notesCommit); err != nil {
-		return result, err
+		result.notesCommit = ""
+		result.stats.NotesFiles, result.stats.NotesChunks, result.stats.NotesError = 0, 0, ""
+		result.stats.LimitsHit = slices.DeleteFunc(result.stats.LimitsHit, isNotesLimit)
+	case !notesCurrent:
+		m.syncNotes(ctx, row, target, repo, rules, existing, &result)
 	}
 	return result, nil
 }
 
-// indexNotes fetches the branch's newest commit and indexes its release notes with index. It
-// returns that commit and whether it went through to the end; a failure is recorded in
-// stats.NotesError (an error code), never returned.
-func (m *Module) indexNotes(ctx context.Context, target repoTarget, repo *git.Repository, rules repoRules, stats *RepoStats,
-	index func(snap *repoSnapshot, filePath, blob string) error, valid func(string) bool) (string, bool) {
+// syncCode indexes the code at the version in use (or the branch) within the code's limits, and
+// stores the outcome at once: files no longer there removed, the rest moved to the commit. When a
+// limit cuts it short, the walk goes on without indexing to count what was left out, by top-level
+// folder.
+func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, repo *git.Repository, rules repoRules,
+	existing map[string]repoFile, result *repoSyncResult) error {
+	code, err := fetchCode(ctx, target, repo)
+	if err != nil {
+		return err
+	}
+	s := &result.stats
+	notes := RepoStats{NotesFiles: s.NotesFiles, NotesChunks: s.NotesChunks, NotesError: s.NotesError}
+	notes.LimitsHit = slices.DeleteFunc(slices.Clone(s.LimitsHit), func(limit string) bool { return !isNotesLimit(limit) })
+	*s = notes
+	budget := &indexBudget{files: &s.Files, chunks: &s.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax,
+		filesLimit: "files", chunksLimit: "chunks", stats: s, countChunker: true}
+	kept := map[string]bool{}
+	full := false
+	unindexed := map[string]int{}
+	err = code.walk(func(filePath, blob string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !validRepoPath(filePath) || rules.notes(filePath) || !rules.match(filePath) {
+			return nil
+		}
+		if !full {
+			indexed, err := m.indexRepoFile(ctx, row, existing, budget, code.commit, filePath, blob, code.reader(blob))
+			if !errors.Is(err, errRepoLimit) {
+				if indexed {
+					kept[filePath] = true
+				}
+				return err
+			}
+			full = true
+		}
+		unindexed[topDir(filePath)]++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for dir, files := range unindexed {
+		s.Unindexed = append(s.Unindexed, UnindexedDir{Dir: dir, Files: files})
+	}
+	slices.SortFunc(s.Unindexed, func(a, b UnindexedDir) int {
+		return cmp.Or(cmp.Compare(b.Files, a.Files), strings.Compare(a.Dir, b.Dir))
+	})
+	s.Unindexed = s.Unindexed[:min(len(s.Unindexed), repoUnindexedMax)]
+	result.commit = code.commit
+	var removed []int64
+	for filePath, file := range existing {
+		if !kept[filePath] && !rules.notes(filePath) {
+			removed = append(removed, file.id)
+		}
+	}
+	// Stored on a context of its own: the sync's time may run out while the notes are read, and the
+	// code is indexed whatever happens then.
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	return m.store.finishFiles(dbCtx, row.ID, removed, code.commit, slices.Collect(maps.Keys(kept)))
+}
+
+// syncNotes indexes the release notes from the branch within the notes' own limits and time. It
+// never fails: what goes wrong is recorded in NotesError, and the notes indexed before stay.
+func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, repo *git.Repository, rules repoRules,
+	existing map[string]repoFile, result *repoSyncResult) {
+	s := &result.stats
+	s.NotesFiles, s.NotesChunks, s.NotesError = 0, 0, ""
+	s.LimitsHit = slices.DeleteFunc(s.LimitsHit, isNotesLimit)
+	ctx, cancel := context.WithTimeout(ctx, repoNotesTimeout)
+	defer cancel()
+	budget := &indexBudget{files: &s.NotesFiles, chunks: &s.NotesChunks, maxFiles: repoNotesFilesMax, maxChunks: repoNotesChunksMax,
+		filesLimit: "notes_files", chunksLimit: "notes_chunks", stats: s}
+	kept := map[string]bool{}
+	commit, err := m.readNotes(ctx, row.ID, target, repo, rules, func(commit, filePath, blob string, read func() ([]byte, error)) error {
+		indexed, err := m.indexRepoFile(ctx, row, existing, budget, commit, filePath, blob, read)
+		if indexed {
+			kept[filePath] = true
+		}
+		return err
+	})
+	dbCtx, dbCancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer dbCancel()
+	if err != nil && !errors.Is(err, errRepoLimit) {
+		var re *repoError
+		switch {
+		case errors.As(err, &re):
+			s.NotesError = re.code
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			s.NotesError = "knowledge.repo_timeout"
+		default:
+			s.NotesError = "knowledge.repo_sync_failed"
+			m.log.Warn("index release notes", "id", row.ID, "error", err)
+		}
+		// The notes indexed before stay, counted as they are.
+		for filePath, old := range existing {
+			if rules.notes(filePath) && !kept[filePath] {
+				s.NotesFiles++
+				s.NotesChunks += old.chunks
+			}
+		}
+		return
+	}
+	result.notesCommit = commit
+	var removed []int64
+	for filePath, file := range existing {
+		if !kept[filePath] && rules.notes(filePath) {
+			removed = append(removed, file.id)
+		}
+	}
+	if err := m.store.finishFiles(dbCtx, row.ID, removed, commit, slices.Collect(maps.Keys(kept))); err != nil {
+		m.log.Warn("finish release notes", "id", row.ID, "error", err)
+	}
+}
+
+// readNotes calls index for each release notes file of the branch's newest commit, in tree order,
+// and returns that commit. With version history at hand (gitfetch) it fetches the commit's trees and
+// then only the notes' contents; a server that cannot serve that, or no history cache, falls back to
+// fetching the branch's tree whole.
+func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, repo *git.Repository, rules repoRules,
+	index func(commit, filePath, blob string, read func() ([]byte, error)) error) (string, error) {
+	match := func(filePath string) bool { return validRepoPath(filePath) && rules.notes(filePath) }
+	if m.history != nil {
+		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
+		commit, files, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
+		if !errors.Is(err, gitfetch.ErrUnsupported) {
+			for _, file := range files {
+				if err != nil {
+					break
+				}
+				err = index(commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
+			}
+			return commit, err
+		}
+	}
 	notes, err := fetchBranch(ctx, target, repo)
-	if err == nil {
-		err = notes.walk(func(filePath, blob string) error {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if !valid(filePath) || !rules.notes(filePath) {
-				return nil
-			}
-			return index(notes, filePath, blob)
-		})
+	if err != nil {
+		return "", err
 	}
-	if err == nil {
-		return notes.commit, true
+	return notes.commit, notes.walk(func(filePath, blob string) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if !match(filePath) {
+			return nil
+		}
+		return index(notes.commit, filePath, blob, notes.reader(blob))
+	})
+}
+
+// indexBudget is what one phase may index and where it counts: the code's limits, or the notes'.
+type indexBudget struct {
+	files, chunks           *int
+	maxFiles, maxChunks     int
+	filesLimit, chunksLimit string // their names in RepoStats.LimitsHit
+	stats                   *RepoStats
+	countChunker            bool
+}
+
+func (b *indexBudget) hit(limit string) error {
+	if !slices.Contains(b.stats.LimitsHit, limit) {
+		b.stats.LimitsHit = append(b.stats.LimitsHit, limit)
 	}
-	var re *repoError
-	switch {
-	case errors.Is(err, errRepoLimit):
-		stats.NotesError = "knowledge.repo_index_limit"
-	case errors.As(err, &re):
-		stats.NotesError = re.code
-	case errors.Is(ctx.Err(), context.DeadlineExceeded):
-		stats.NotesError = "knowledge.repo_timeout"
-	default:
-		stats.NotesError = "knowledge.repo_sync_failed"
-		m.log.Warn("index release notes", "error", err)
+	return errRepoLimit
+}
+
+// indexRepoFile indexes one file of commit within the budget; read returns its content, nil when it
+// is too large. A file whose content and cutting are current is kept as it is, so a sync cut short
+// after an upgrade keeps the files it already cut again, and a switch of version cuts only the
+// files that differ. It reports whether the file is in the index.
+func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[string]repoFile, b *indexBudget,
+	commit, filePath, blob string, read func() ([]byte, error)) (bool, error) {
+	if *b.files >= b.maxFiles {
+		return false, b.hit(b.filesLimit)
 	}
-	return "", false
+	count := func(chunks int, chunkedBy string) {
+		*b.files++
+		*b.chunks += chunks
+		if b.countChunker {
+			b.stats.countChunker(filePath, chunkedBy)
+		}
+	}
+	if old := existing[filePath]; old.blob == blob && old.chunkerVersion == repoChunkerVersion {
+		if *b.chunks+old.chunks > b.maxChunks {
+			return false, b.hit(b.chunksLimit)
+		}
+		count(old.chunks, old.chunkedBy)
+		return true, nil
+	}
+	data, err := read()
+	if err != nil {
+		return false, err
+	}
+	if data == nil {
+		b.stats.SkippedLarge++
+		return false, nil
+	}
+	text, ok := repoText(data)
+	if !ok {
+		b.stats.SkippedBinary++
+		return false, nil
+	}
+	split, err := m.splitRepoFile(ctx, filePath, text)
+	if err != nil {
+		return false, err
+	}
+	if split.longLine {
+		b.stats.SkippedLongLines++
+		return false, nil
+	}
+	if len(split.chunks) == 0 {
+		return false, nil
+	}
+	if *b.chunks+len(split.chunks) > b.maxChunks {
+		return false, b.hit(b.chunksLimit)
+	}
+	if err := m.store.saveRepoFile(ctx, row, commit, filePath, blob, text, split); err != nil {
+		if errors.Is(err, errRepoPathTaken) {
+			b.stats.SkippedConflict++
+			return false, nil
+		}
+		return false, err
+	}
+	count(len(split.chunks), split.chunkedBy)
+	return true, nil
+}
+
+func validRepoPath(filePath string) bool { return utf8.ValidString(filePath) && !hasControl(filePath) }
+
+func isNotesLimit(limit string) bool { return strings.HasPrefix(limit, "notes_") }
+
+// topDir is a path's top-level folder, "/" for a file at the top.
+func topDir(filePath string) string {
+	if dir, _, ok := strings.Cut(filePath, "/"); ok {
+		return dir
+	}
+	return "/"
 }
 
 // errRepoLimit stops a walk at an index limit (recorded in RepoStats.LimitsHit).

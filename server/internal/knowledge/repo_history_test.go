@@ -3,6 +3,7 @@ package knowledge
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -18,7 +19,8 @@ import (
 func TestVersionHistoryRoutes(t *testing.T) {
 	env := newTestEnv(t)
 	env.startRepoSync()
-	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	root := filepath.Join(t.TempDir(), historyCacheDir)
+	cache, err := gitfetch.OpenCache(root, gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,12 +33,20 @@ func TestVersionHistoryRoutes(t *testing.T) {
 	s.Tag("1.0.1", "")
 	s.Commit("later", map[string]*string{"pool/pool.go": str("package pool\n\nfunc Get() error { return errBusy }\n")})
 	s.Tag("1.1.0", "")
+	tip := s.Commit("notes", map[string]*string{"CHANGELOG.md": str("# 1.1.0\n\nGet returns an error.\n")})
 
 	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.1"})
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
-	env.waitSynced()
+	// The release notes come by path through the history cache (only gitfetch writes it): the
+	// branch's trees, then the one file.
+	if synced := env.waitSynced(); synced.Status != "ok" || synced.NotesCommit != tip || synced.Stats.NotesFiles != 1 {
+		t.Fatalf("sync: %+v", synced)
+	}
+	if _, err := os.Stat(filepath.Join(root, "1", "objects")); err != nil {
+		t.Fatalf("the notes did not come through the history cache: %v", err)
+	}
 
 	var versions struct {
 		InUse      string        `json:"in_use"`

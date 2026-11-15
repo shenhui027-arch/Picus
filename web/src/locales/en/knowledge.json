@@ -227,7 +227,10 @@
       "conflict_other": "{{count, number}} files whose paths conflict with existing documents skipped",
       "binary_one": "{{count, number}} binary file not indexed",
       "binary_other": "{{count, number}} binary files not indexed",
-      "notes": "Release notes not read this time: {{reason}} (the code index is unaffected)"
+      "notes": "Release notes not read this time: {{reason}} (the code index is unaffected)",
+      "unindexed": "Not indexed: {{dirs}}",
+      "limit_notes_files": "Release notes reached the limit of {{count, number}} files; the rest were not indexed",
+      "limit_notes_chunks": "Release notes reached the limit of {{count, number}} chunks; the rest were not indexed"
     },
     "syncNow": "Sync now",
     "edit": "Edit",

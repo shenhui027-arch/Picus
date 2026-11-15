@@ -17,10 +17,10 @@ func TestLiveServers(t *testing.T) {
 	if os.Getenv("PICUS_GITFETCH_LIVE") != "1" {
 		t.Skip("set PICUS_GITFETCH_LIVE=1 to read GitHub and gitlab.com")
 	}
-	for _, c := range []struct{ name, url, from, to string }{
-		{"github", "https://github.com/google/uuid.git", "refs/tags/v1.5.0", "refs/tags/v1.6.0"},
-		{"github-large", "https://github.com/StarRocks/starrocks.git", "refs/tags/3.5.15", "refs/tags/3.5.16"},
-		{"gitlab.com", "https://gitlab.com/gitlab-org/cli.git", "refs/tags/v1.129.0", "refs/tags/v1.130.0"},
+	for _, c := range []struct{ name, url, from, to, branch, notes string }{
+		{"github", "https://github.com/google/uuid.git", "refs/tags/v1.5.0", "refs/tags/v1.6.0", "refs/heads/master", "CHANGELOG.md"},
+		{"github-large", "https://github.com/StarRocks/starrocks.git", "refs/tags/3.5.15", "refs/tags/3.5.16", "refs/heads/main", "docs/en/release_notes/"},
+		{"gitlab.com", "https://gitlab.com/gitlab-org/cli.git", "refs/tags/v1.129.0", "refs/tags/v1.130.0", "refs/heads/main", "README.md"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, _, _ := newFetcher(t)
@@ -64,6 +64,12 @@ func TestLiveServers(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("diff of %s: %d files, truncated %v, %d KB (%s)", head[:12], len(diff.Files), diff.Truncated, diff.Bytes>>10, time.Since(start).Round(time.Millisecond))
+			start = time.Now()
+			_, files, received, err := f.Files(t.Context(), src, c.branch, func(p string) bool { return strings.HasPrefix(p, c.notes) }, 512<<10)
+			if err != nil || len(files) == 0 {
+				t.Fatalf("release notes by path: %d files, %v", len(files), err)
+			}
+			t.Logf("release notes %s on %s: %d files, %d KB (%s)", c.notes, c.branch, len(files), received>>10, time.Since(start).Round(time.Millisecond))
 			again, err := f.Interval(t.Context(), src, c.from, c.to)
 			if err != nil || again.Bytes != 0 {
 				t.Fatalf("second interval fetched %d bytes: %v", again.Bytes, err)

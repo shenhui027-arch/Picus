@@ -94,6 +94,10 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
     stats.skipped_long_lines > 0 && { text: t('repos.skipped.longLines', { count: stats.skipped_long_lines }), strong: true },
     stats.skipped_conflict > 0 && { text: t('repos.skipped.conflict', { count: stats.skipped_conflict }), strong: true },
     stats.skipped_binary > 0 && { text: t('repos.skipped.binary', { count: stats.skipped_binary }), strong: false },
+    stats.unindexed.length > 0 && {
+      text: t('repos.skipped.unindexed', { dirs: stats.unindexed.map(d => `${d.dir} (${formatNumber(d.files)})`).join(', ') }),
+      strong: true,
+    },
     !!stats.notes_error && { text: t('repos.skipped.notes', { reason: errorText(stats.notes_error, null, stats.notes_error) }), strong: true },
   ].filter(line => !!line);
   if (lines.length === 0) return null;
@@ -124,7 +128,7 @@ function ChunkedTip({ repo }: { repo: Repo }) {
     stats.syntax_failed > 0 && t('repos.chunkedBy.failed', { count: stats.syntax_failed }),
     stats.notes_files > 0 && t('repos.chunkedBy.notes', { count: stats.notes_files }),
   ].filter((line): line is string => !!line);
-  const count = t('repos.chunks', { count: stats.chunks });
+  const count = t('repos.chunks', { count: stats.chunks + (stats.notes_chunks ?? 0) });
   if (lines.length === 0) return <span className="block text-xs text-muted">{count}</span>;
   return (
     <Tooltip

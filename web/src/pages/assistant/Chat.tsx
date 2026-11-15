@@ -11,7 +11,8 @@ import { MessageList, type ShownMessage } from './MessageList';
 import { conversationKey, conversationsKey, createConversation, fetchEarlier, fetchStep, stopReply, useChatModels, useConversation } from './api';
 import { useFollow, useFramePacer } from './follow';
 import { applyEvent, type Live } from './live';
-import { replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
+import type { Answering } from './QuestionCard';
+import { answerQuestion, replyCodes, retryReply, sendMessage, type ReplyContext, type ReplyOptions } from './stream';
 import type { Message, StreamEvent } from './types';
 
 export type ChatVariant = 'page' | 'panel';
@@ -100,6 +101,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const [pending, setPending] = useState<Pending | null>(null);
   // The reply a retry replaces: hidden from the moment the retry starts.
   const [replacing, setReplacing] = useState<number | null>(null);
+  // The choice being sent: its card shows it as made, and its message has no bubble of its own.
+  const [answering, setAnswering] = useState<Answering | null>(null);
   const [busy, setBusy] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [noModel, setNoModel] = useState(false);
@@ -183,7 +186,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   );
   const ours = busy && (sendingRef.current === 'pending' || sendingRef.current === id);
   let tail: Message[] = [];
-  if (live) tail = [live.user, live.assistant];
+  if (live) tail = answering ? [live.assistant] : [live.user, live.assistant];
   else if (ours && pending) tail = pending.text ? [placeholder(-1, 'user', pending.text), placeholder(-2, 'assistant', '')] : [placeholder(-2, 'assistant', '')];
   const messages: ShownMessage[] = [...stored, ...tail].map(message => ({
     message,
@@ -232,9 +235,10 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
   const replyRef = useRef(reply);
   replyRef.current = reply;
   const retryLast = useCallback(() => void replyRef.current(null), []);
+  const answerOne = useCallback((messageId: number, optionId: string, label: string) => void replyRef.current(null, { messageId, optionId, label }), []);
 
-  /** Sends `text`, or with null retries the last reply; both stream the same way. */
-  async function reply(text: string | null) {
+  /** Sends `text`, answers a question with `answer`, or with neither retries the last reply; all stream the same way. */
+  async function reply(text: string | null, answer?: Answering) {
     setSendError(null);
     setNoModel(false);
     setBusy(true);
@@ -243,13 +247,14 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
     sendingRef.current = id ?? 'pending';
     const key = `out-${++sentCount.current}`;
     setPending({ key, text: text ?? '' });
-    if (text === null) setReplacing(retryId);
+    if (answer) setAnswering(answer);
+    else if (text === null) setReplacing(retryId);
     else setDraft('');
     follow.toBottom();
     let convId = id;
     let started = false;
     const options: ReplyOptions = { model_id: model?.id ?? null, use_knowledge: useKnowledge, reasoning, language: i18n.resolvedLanguage ?? 'zh-CN' };
-    const context: ReplyContext | undefined = text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
+    const context: ReplyContext | undefined = answer ? undefined : text === null ? (retryId === null ? undefined : contextsRef.current.get(retryId))
       : subject && !subject.tooLong ? { kind: subject.kind, id: subject.id, name: subject.name, from: subject.range?.from, to: subject.range?.to } : undefined;
     if (context) options.context = context;
     try {
@@ -273,7 +278,9 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         }
         pacer.push(event);
       };
-      const finished = text === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, text, options, controller.signal, onEvent);
+      const finished = answer
+        ? await answerQuestion(target, answer.messageId, answer.optionId, options, controller.signal, onEvent)
+        : text === null ? await retryReply(target, options, controller.signal, onEvent) : await sendMessage(target, text, options, controller.signal, onEvent);
       await pacer.flush();
       if (!finished) setSendError(t('page.interrupted'));
     } catch (error) {
@@ -283,6 +290,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         else setSendError(error instanceof ApiError ? error.message : t('page.sendFailed'));
         // Nothing was accepted: give the text back so it is not lost.
         if (!started && text !== null) setDraft(current => (current === '' ? text : current));
+        // Answered elsewhere, skipped or expired meanwhile: show the card as it is now.
+        if (!started && answer && convId !== undefined) void client.invalidateQueries({ queryKey: conversationKey(convId) });
       }
     } finally {
       if (convId !== undefined && started) {
@@ -292,6 +301,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
       setLiveState(null);
       setPending(null);
       setReplacing(null);
+      setAnswering(null);
       setBusy(false);
       if (abortRef.current === controller) abortRef.current = null;
       sendingRef.current = null;
@@ -331,6 +341,8 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         enterAfter={enterAfter}
         retryId={retryId}
         onRetry={retryLast}
+        answering={answering}
+        onAnswer={busy ? undefined : answerOne}
       />
     );
   }

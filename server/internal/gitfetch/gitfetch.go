@@ -207,6 +207,33 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 			out.Bytes = received
 			return err
 		}
+		// deepen-not cuts at every commit with a parent the older version has, merges included: a
+		// branch merged into the release line comes back as the merge alone, without what its
+		// other parents brought. Ask for those parents, still without the older version's commits,
+		// until nothing new is missing; a parent the older version has comes back as nothing.
+		if from != "" && !truncated {
+			asked := map[plumbing.Hash]bool{}
+			for range mergeRounds {
+				wants, err := boundaryParents(store, head, base, asked)
+				if err != nil || len(wants) == 0 {
+					break
+				}
+				n, err := f.upload(ctx, src, store, session, adv, wants, packp.DepthReference(from), "tree:0")
+				received += n
+				// Every parent asked for is the older version's: the server answers with nothing.
+				if errors.Is(err, transport.ErrEmptyUploadPackRequest) {
+					continue
+				}
+				if errors.Is(err, ErrTooLarge) {
+					truncated = true
+					break
+				}
+				if err != nil {
+					out.Bytes = received
+					return err
+				}
+			}
+		}
 		out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits)
 		out.Bytes = received
 		out.Truncated = out.Truncated || truncated
@@ -502,6 +529,61 @@ func fetchError(src Source, e *Egress, err error) error {
 	return err
 }
 
+// mergeRounds caps the requests for the other parents of merges an interval's first answer cut at.
+const mergeRounds = 8
+
+// boundaryParents lists the parents, not yet asked for and not in the store, of the boundary
+// (shallow) commits reachable from head without going through base's ancestors in the store.
+func boundaryParents(store *filesystem.Storage, head, base plumbing.Hash, asked map[plumbing.Hash]bool) ([]plumbing.Hash, error) {
+	shallow, err := store.Shallow()
+	if err != nil {
+		return nil, err
+	}
+	boundary := map[plumbing.Hash]bool{}
+	for _, hash := range shallow {
+		boundary[hash] = true
+	}
+	excluded := map[plumbing.Hash]bool{}
+	for stack := []plumbing.Hash{base}; base != plumbing.ZeroHash && len(stack) > 0; {
+		hash := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if excluded[hash] {
+			continue
+		}
+		excluded[hash] = true
+		if commit, err := object.GetCommit(store, hash); err == nil {
+			stack = append(stack, commit.ParentHashes...)
+		}
+	}
+	var wants []plumbing.Hash
+	seen := map[plumbing.Hash]bool{}
+	for stack := []plumbing.Hash{head}; len(stack) > 0; {
+		hash := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[hash] || excluded[hash] {
+			continue
+		}
+		seen[hash] = true
+		commit, err := object.GetCommit(store, hash)
+		if err != nil {
+			continue
+		}
+		for _, parent := range commit.ParentHashes {
+			if errors.Is(store.HasEncodedObject(parent), plumbing.ErrObjectNotFound) {
+				// The older version itself is what deepen-not leaves out; asking for it would bring its
+				// whole history.
+				if boundary[hash] && !asked[parent] && parent != base {
+					asked[parent] = true
+					wants = append(wants, parent)
+				}
+				continue
+			}
+			stack = append(stack, parent)
+		}
+	}
+	return wants, nil
+}
+
 // readInterval accepts a cached shallow boundary, but requires every other parent to be present.
 func readInterval(store *filesystem.Storage, head, base plumbing.Hash, limit int) (Interval, bool, error) {
 	out := Interval{Linear: base == plumbing.ZeroHash || head == base}
@@ -728,5 +810,116 @@ func describeChange(change *object.Change) Change {
 		return Change{Path: change.To.Name, From: change.From.Name, Action: "rename"}
 	default:
 		return Change{Path: change.To.Name, Action: "modify"}
+	}
+}
+
+// File is one file of a commit read by Files. Data is nil when the file is larger than the limit.
+type File struct {
+	Path, Blob string
+	Size       int64
+	Data       []byte
+}
+
+// Files reads the files of ref's newest commit that match, without the rest of the tree's content:
+// the commit's trees first (depth 1, filter=blob:none), then only the matching files' contents by
+// hash. For a release notes path in a large repository it is a few megabytes instead of a checkout.
+// It returns the commit, the files in tree order and the bytes received.
+func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64) (string, []File, int64, error) {
+	var commit string
+	var files []File
+	var received int64
+	err := f.cache.use(src.ID, func(store *filesystem.Storage) error {
+		session, adv, err := f.session(ctx, src)
+		if err != nil {
+			return err
+		}
+		defer session.Close()
+		head, err := resolveRef(advertisedRefs(adv), ref)
+		if err != nil {
+			return err
+		}
+		commit = head.String()
+		tree, err := treeOf(store, head)
+		if errors.Is(err, plumbing.ErrObjectNotFound) {
+			var n int64
+			n, err = f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
+			received += n
+			if err != nil {
+				return err
+			}
+			tree, err = treeOf(store, head)
+		}
+		if err != nil {
+			return err
+		}
+		var missing []plumbing.Hash
+		walker := object.NewTreeWalker(tree, true, nil)
+		defer walker.Close()
+		for {
+			name, entry, err := walker.Next()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if (entry.Mode != filemode.Regular && entry.Mode != filemode.Executable) || !match(name) {
+				continue
+			}
+			files = append(files, File{Path: name, Blob: entry.Hash.String()})
+			if errors.Is(store.HasEncodedObject(entry.Hash), plumbing.ErrObjectNotFound) {
+				missing = append(missing, entry.Hash)
+			}
+		}
+		if len(missing) > 0 {
+			n, err := f.fetchObjects(ctx, src, store, missing, nil, "")
+			received += n
+			if err != nil {
+				return err
+			}
+		}
+		for i := range files {
+			blob, err := object.GetBlob(store, plumbing.NewHash(files[i].Blob))
+			if err != nil {
+				return err
+			}
+			files[i].Size = blob.Size
+			if blob.Size > limit {
+				continue
+			}
+			r, err := blob.Reader()
+			if err != nil {
+				return err
+			}
+			files[i].Data, err = io.ReadAll(r)
+			r.Close()
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return commit, files, received, fetchError(src, nil, err)
+}
+
+// treeOf is the tree of a cached commit, with every subtree present (a commit fetched with tree:0
+// has none; one fetched with blob:none has them all).
+func treeOf(store *filesystem.Storage, hash plumbing.Hash) (*object.Tree, error) {
+	commit, err := object.GetCommit(store, hash)
+	if err != nil {
+		return nil, err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return nil, err
+	}
+	walker := object.NewTreeWalker(tree, true, nil)
+	defer walker.Close()
+	for {
+		if _, _, err := walker.Next(); errors.Is(err, io.EOF) {
+			return tree, nil
+		} else if err != nil {
+			return nil, err
+		}
 	}
 }

@@ -81,11 +81,12 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 		Link      string `json:"link"`
 	}
 	out := struct {
-		Name     string `json:"name"`
-		Total    int    `json:"total"`
-		Returned int    `json:"returned"`
-		Hits     []hit  `json:"hits"`
-		Note     string `json:"note"`
+		Name     string        `json:"name"`
+		Total    int           `json:"total"`
+		Returned int           `json:"returned"`
+		Hits     []hit         `json:"hits"`
+		Note     string        `json:"note"`
+		Partial  []partialRepo `json:"partial_repos,omitempty"`
 	}{Name: q.Get("name"), Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}, Note: symbolNote}
 	for _, item := range resp.Items {
 		h := hit{
@@ -100,6 +101,9 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 			h.Lines = fmt.Sprintf("L%d-L%d", item.StartLine, item.EndLine)
 		}
 		out.Hits = append(out.Hits, h)
+	}
+	if out.Partial = t.partialRepos(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo })); len(out.Partial) > 0 {
+		out.Note += partialNote
 	}
 	if resp.Total > 1 {
 		out.Note += fmt.Sprintf("这个名字有 %d 处定义，可能不是同一个符号，请按路径和所属类型分辨。", resp.Total)
@@ -160,12 +164,13 @@ func (t *toolset) runReferences(ctx context.Context, user auth.User, raw json.Ra
 		Lines  []line `json:"lines"`
 	}
 	out := struct {
-		Name     string `json:"name"`
-		Total    int    `json:"total"`
-		Files    int    `json:"files"`
-		Returned int    `json:"returned"`
-		Hits     []hit  `json:"hits"`
-		Note     string `json:"note"`
+		Name     string        `json:"name"`
+		Total    int           `json:"total"`
+		Files    int           `json:"files"`
+		Returned int           `json:"returned"`
+		Hits     []hit         `json:"hits"`
+		Note     string        `json:"note"`
+		Partial  []partialRepo `json:"partial_repos,omitempty"`
 	}{Name: q.Get("name"), Total: resp.Total, Files: resp.Files, Returned: len(resp.Items), Hits: []hit{}, Note: symbolNote}
 	byDocument := map[int64]int{}
 	for _, item := range resp.Items {
@@ -182,6 +187,9 @@ func (t *toolset) runReferences(ctx context.Context, user auth.User, raw json.Ra
 			Line: fmt.Sprintf("L%d", item.Line), In: item.In, Text: clip(singleLine(item.Text), maxSnippetRunes),
 			Link: fmt.Sprintf("/knowledge/documents/%d?lines=%d", item.DocumentID, item.Line),
 		})
+	}
+	if out.Partial = t.partialRepos(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo })); len(out.Partial) > 0 {
+		out.Note += partialNote
 	}
 	if len(resp.Items) == 0 {
 		out.Note += "没有找到引用：名字可能不同，仓库来源可能尚未同步，或文件没有成功按语法树切片。没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"

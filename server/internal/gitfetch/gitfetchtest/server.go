@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,6 +73,12 @@ func New(t *testing.T, opts Options) *Server {
 
 // Commit writes files (nil removes one) with the message, and returns the commit hash.
 func (s *Server) Commit(message string, files map[string]*string) string {
+	return s.CommitOn(nil, message, files)
+}
+
+// CommitOn commits like Commit with the given parents instead of the newest commit (two for a
+// merge); the tree is the working tree with files written. The new commit becomes the newest.
+func (s *Server) CommitOn(parents []string, message string, files map[string]*string) string {
 	s.t.Helper()
 	worktree, err := s.repo.Worktree()
 	if err != nil {
@@ -99,9 +106,11 @@ func (s *Server) Commit(message string, files map[string]*string) string {
 			s.t.Fatal(err)
 		}
 	}
-	hash, err := worktree.Commit(message, &git.CommitOptions{
-		Author: &object.Signature{Name: "t", Email: "t@example.invalid", When: time.Now()},
-	})
+	opts := &git.CommitOptions{Author: &object.Signature{Name: "t", Email: "t@example.invalid", When: time.Now()}, AllowEmptyCommits: true}
+	for _, parent := range parents {
+		opts.Parents = append(opts.Parents, plumbing.NewHash(parent))
+	}
+	hash, err := worktree.Commit(message, opts)
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -265,6 +274,11 @@ func (s *Server) upload(w http.ResponseWriter, req *packp.UploadPackRequest) err
 		commits[next.hash] = commit
 		objects[next.hash] = true
 		if depth != 0 && next.level >= depth {
+			continue
+		}
+		// As git does with deepen-not: a commit with a parent the reference has is a boundary, and
+		// none of its parents are walked, a merge's other parents included.
+		if slices.ContainsFunc(commit.ParentHashes, func(parent plumbing.Hash) bool { return excluded[parent] }) {
 			continue
 		}
 		for _, parent := range commit.ParentHashes {
