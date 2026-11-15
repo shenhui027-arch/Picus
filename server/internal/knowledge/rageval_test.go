@@ -173,12 +173,6 @@ func TestRetrievalEval(t *testing.T) {
 	if root == "" {
 		t.Skip("RAGEVAL_DOCS not set")
 	}
-	// Ablation of chunking step 1: RAGEVAL_KEYWORD_HEADING=section gives the B weight to the chunk's
-	// own heading, as before, instead of its whole heading path. Set before anything is imported.
-	if os.Getenv("RAGEVAL_KEYWORD_HEADING") == "section" {
-		keywordHeadingPath = false
-		t.Cleanup(func() { keywordHeadingPath = true })
-	}
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"
 	if base := os.Getenv("RAGEVAL_EMBED_URL"); base != "" {

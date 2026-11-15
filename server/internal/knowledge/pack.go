@@ -14,7 +14,7 @@ const (
 	// chunkWholeTokens is the estimate up to which one unit that cannot be divided without loss (a
 	// whole section, a table, a list, a code block) stays in one piece. chunkTokens is an estimate
 	// that reads up to 1.31 times the real count on the development corpus: a unit estimated under
-	// 450 x 1.31 may well have 450 real tokens, and whole units come before length (切片.md 3.6).
+	// 450 x 1.31 may well have 450 real tokens, and whole units come before length (切片.md 3).
 	// Several units packed into one chunk stop at chunkTargetTokens.
 	chunkWholeTokens = chunkTargetTokens * 131 / 100
 	// headingPathTokens bounds the title and heading path a chunk carries, so that a long path
@@ -50,7 +50,7 @@ type block struct {
 
 // chunkTokens estimates the tokens of the embedding model's tokenizer (bge-m3: XLM-RoBERTa's
 // SentencePiece). The weights are calibrated on the development corpus against the real tokenizer
-// (tools/chunkcalib.mjs, which must carry the same weights; results in 切片.md 3.4):
+// (tools/chunkcalib.mjs, which must carry the same weights; results in 切片.md 3):
 //
 //	a CJK character 0.7 (common words are one piece); any other character outside ASCII letters
 //	and digits 1; a run of ASCII letters 0.6 + 0.15 per letter; of digits 0.5 per digit; letters
@@ -181,7 +181,7 @@ type packedPiece struct {
 
 func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 	// A section that fits the budget whole is one chunk. The soft target only spreads a section
-	// that does not fit over pieces of similar size; it never cuts one that fits (切片.md 3.1).
+	// that does not fit over pieces of similar size; it never cuts one that fits (切片.md 1).
 	var parts []string
 	for _, b := range blocks {
 		if s := blockContent(b); strings.TrimSpace(s) != "" {

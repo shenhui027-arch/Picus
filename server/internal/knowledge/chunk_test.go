@@ -68,7 +68,7 @@ connections，数据库
 	}
 }
 
-// The packer (切片-第一步实现框架.md): whole units first, cut only what does not fit, and then only
+// The packer (切片.md 2): whole units first, cut only what does not fit, and then only
 // at the units' own seams; every chunk with its title and heading path within the cap (a unit kept
 // whole stays within chunkWholeTokens too).
 func TestPackerKeepsUnitsWhole(t *testing.T) {
