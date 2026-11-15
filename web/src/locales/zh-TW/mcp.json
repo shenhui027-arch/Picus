@@ -166,24 +166,24 @@
     "toolsCount": "{{count}} 個",
     "clientConfig": "客戶端配置",
     "copyConfig": "複製客戶端配置",
-    "tokenPlaceholder": "<訪問令牌>"
+    "tokenPlaceholder": "<存取權杖>"
   },
   "tokens": {
-    "title": "訪問令牌",
+    "title": "存取權杖",
     "once": "只顯示這一次",
     "onceHint": "關閉後不能再檢視，請現在複製儲存。",
-    "copy": "複製訪問令牌",
+    "copy": "複製存取權杖",
     "saved": "我已儲存",
-    "nameLabel": "新令牌的名稱",
-    "namePlaceholder": "新令牌的名稱，例如：開發機的 Claude Code",
-    "create": "生成令牌",
+    "nameLabel": "新權杖的名稱",
+    "namePlaceholder": "新權杖的名稱，例如：開發機的 Claude Code",
+    "create": "生成權杖",
     "creating": "正在生成",
-    "failed": "訪問令牌讀取失敗",
-    "none": "還沒有訪問令牌",
+    "failed": "存取權杖讀取失敗",
+    "none": "還沒有存取權杖",
     "meta": "{{creator}} · {{created}} 建立",
     "used": "{{time}} 用過",
     "neverUsed": "沒用過",
-    "removeNamed": "刪除訪問令牌 {{name}}",
+    "removeNamed": "刪除存取權杖 {{name}}",
     "removeText": "刪除後用它的客戶端立刻失效。"
   },
   "adminOnly": "只有管理員可以檢視 MCP 配置",
@@ -196,6 +196,6 @@
     "stdio_disabled": "本機程序方式預設關閉：開啟後等同允許管理員在平台程序所在的容器裡執行任意命令。確實需要時在部署配置裡設定 PICUS_MCP_ALLOW_STDIO=true 後重啟",
     "credentials_lost": "儲存的憑據用當前主金鑰解不開，請重新填寫",
     "server_disabled": "服務已停用，請先啟用再連線",
-    "unauthorized": "缺少或不正確的訪問令牌"
+    "unauthorized": "缺少或不正確的存取權杖"
   }
 }

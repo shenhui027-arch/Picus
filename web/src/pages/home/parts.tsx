@@ -4,7 +4,21 @@ import { useTranslation } from 'react-i18next';
 import { Button, Count, InfoTip, Tooltip, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 
-const dotFills: Record<Tone, string> = { ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
+/**
+ * The words for an audit action ("llm.provider.create" → "添加了模型提供方"), shared by the change feed and the
+ * audit log; undefined when there are none, so the caller shows the code itself rather than a made-up name.
+ */
+export function useAuditActionName(): (action: string) => string | undefined {
+  const { t } = useTranslation('home');
+  return action => {
+    const key = action.startsWith('edge.') ? `changes.edge.${action.slice('edge.'.length)}` : `changes.config.${action.replaceAll('.', '_')}`;
+    // `changes.edge.grants` is a group of words, not a name.
+    const words: unknown = t(key, { returnObjects: true, defaultValue: '' });
+    return typeof words === 'string' && words !== '' ? words : undefined;
+  };
+}
+
+const dotFills: Record<Tone, string> ={ ok: 'bg-ok', warn: 'bg-warn', bad: 'bg-bad', info: 'bg-info', accent: 'bg-accent-fg', neutral: 'bg-line-strong' };
 
 export function Dot({ tone, className }: { tone: Tone; className?: string }) {
   return <span aria-hidden className={cx('inline-block size-1.5 shrink-0 rounded-full motion-base transition-colors', dotFills[tone], className)} />;
