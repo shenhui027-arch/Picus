@@ -260,6 +260,22 @@ type SearchHit struct {
 	MoreHits          int      `json:"more_hits"`
 	Score             float32  `json:"score"`
 	Via               []string `json:"via"`
+	// Section is the whole section the shown chunk belongs to (see sectionBody); nil for a
+	// repository file, whose chunk is a whole unit of code already.
+	Section *SectionBody `json:"section_body,omitempty"`
+}
+
+// SectionBody is a section's text put together from its chunks in order. Hit is where the shown
+// chunk lies in Content, in runes, so a reader sees what matched inside the whole.
+type SectionBody struct {
+	Content   string `json:"content"`
+	HitStart  int    `json:"hit_start"`
+	HitEnd    int    `json:"hit_end"`
+	Chunks    int    `json:"chunks"`    // chunks of the section
+	Truncated bool   `json:"truncated"` // Content is the part around the hit when the section exceeds the limit
+	// FirstOrdinal and LastOrdinal bound Content; read_knowledge uses chunk ordinals to continue.
+	FirstOrdinal int `json:"first_ordinal"`
+	LastOrdinal  int `json:"last_ordinal"`
 }
 
 type ChunkRef struct {
@@ -341,6 +357,33 @@ func (m *Module) searchHit(c hitChunk, terms, via []string, score float32) Searc
 		Snippet: text, Highlights: highlights, TitleHighlights: highlight(c.document.Title, terms),
 		HeadingHighlights: highlight(c.heading, terms), MoreHits: c.moreHits, Score: score, Via: via,
 	}
+}
+
+// withSections fills Section of the items of one page.
+func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
+	chunks, err := m.store.sectionChunks(ctx, items)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Document.RepoID != nil {
+			continue
+		}
+		sec, ok := chunks[item.Chunk.ID]
+		if !ok { // the document changed between the search and this read
+			continue
+		}
+		body := sectionBody(sec.chunks, item.Chunk.Ordinal)
+		if body.Chunks == 0 {
+			continue
+		}
+		// Only the chunks around the hit were read: the section's extent says whether that is all of it.
+		body.Chunks = sec.total
+		body.Truncated = body.FirstOrdinal > sec.first || body.LastOrdinal < sec.last
+		item.Section = &body
+	}
+	return nil
 }
 
 // keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run

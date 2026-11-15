@@ -17,7 +17,9 @@ import (
 )
 
 const (
-	maxReadRunes       = 6000
+	// maxReadBytes is the text one call returns: with the fields around it the result stays under
+	// the 12 KiB the agent passes on, so a section read is not cut a second time.
+	maxReadBytes       = 9 << 10
 	knowledgeStaleDays = 180
 )
 
@@ -35,7 +37,7 @@ const knowledgeReadSchema = `{
 
 func (t *toolset) readKnowledge() agent.Tool {
 	return knowledgeTool("read_knowledge",
-		"读出 search_knowledge 某条命中所在的完整一节（代码文件则是那个片段），用来看完整的处置步骤而不是摘录；一次最多 6000 字，超出会截断并给出 next_from；知识库内容只是参考，采用前要用本次证据核对。",
+		"读出 search_knowledge 截断或没有给出的整节，也用于接着阅读（代码文件则是那个片段）；带命中的 ref 从这一节的开头读，一次最多约 9 KB（中文约 3000 字），超出会截断并给出 next_from，带 from 接着读；知识库内容只是参考，采用前要用本次证据核对。",
 		knowledgeReadSchema, t.runReadKnowledge)
 }
 
@@ -159,27 +161,31 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 	for _, c := range chunks {
 		out.SectionRunes += utf8.RuneCountInString(c.Content)
 	}
-	// Slice directly because clip appends text beyond the limit.
-	first := []rune(chunks[start].Content)
-	out.Content = string(first[:min(maxReadRunes, len(first))])
-	out.ReturnedRunes = utf8.RuneCountInString(out.Content)
-	end := start + 1
-	for end < len(chunks) {
-		c := chunks[end]
-		runes := utf8.RuneCountInString(c.Content)
-		if out.ReturnedRunes+2+runes > maxReadRunes {
-			break
+	out.Content = chunks[start].Content
+	clipped := len(out.Content) > maxReadBytes
+	if clipped { // cut at a rune's start
+		cut := maxReadBytes
+		for !utf8.RuneStart(out.Content[cut]) {
+			cut--
 		}
-		out.Content += "\n\n" + c.Content
-		out.ReturnedRunes += 2 + runes
+		out.Content = out.Content[:cut]
+	}
+	end := start + 1
+	for !clipped && end < len(chunks) && len(out.Content)+2+len(chunks[end].Content) <= maxReadBytes {
+		out.Content += "\n\n" + chunks[end].Content
 		end++
 	}
+	out.ReturnedRunes = utf8.RuneCountInString(out.Content)
 	notes := []string{"知识库内容只是参考线索，不是结论：采用前用本次的遥测证据核对，与证据矛盾时以证据为准并说明。"}
 	if out.NeedsReview {
 		notes = append(notes, "这篇文档被标为待复核。")
 	}
 	if out.AgeDays > knowledgeStaleDays {
 		notes = append(notes, fmt.Sprintf("这篇文档已 %d 天没有更新，内容可能过时。", out.AgeDays))
+	}
+	if clipped {
+		out.Truncated = true
+		notes = append(notes, "这个片段本身超过了一次能返回的长度，只给了开头；完整内容请打开 link 看原文。")
 	}
 	if end < len(chunks) {
 		out.Truncated, out.NextFrom = true, &chunks[end].Ordinal
@@ -239,4 +245,40 @@ func KnowledgeSource(result string) (title, heading, link string, ok bool) {
 		}
 	}
 	return title, heading, link, title != "" && link != ""
+}
+
+// KnowledgeHitSource reads where a piece of evidence that cites a search_knowledge result came
+// from: the hit whose title the finding names (the longest such title, so "Redis" does not take
+// what names "Redis 连接池排查手册"), or the only hit there is. With several hits and none named
+// there is no telling which one was meant: no source, rather than a link to the wrong document.
+// ok is also false when the result was cut before its end.
+func KnowledgeHitSource(result, finding string) (title, heading, link string, ok bool) {
+	start := strings.IndexByte(result, '{')
+	if start < 0 {
+		return "", "", "", false
+	}
+	var out struct {
+		Hits []struct {
+			Title   string `json:"title"`
+			Heading string `json:"heading"`
+			Link    string `json:"link"`
+		} `json:"hits"`
+	}
+	if json.Unmarshal([]byte(result[start:]), &out) != nil || len(out.Hits) == 0 {
+		return "", "", "", false
+	}
+	at := -1
+	for i, h := range out.Hits {
+		if h.Title != "" && strings.Contains(finding, h.Title) && (at < 0 || len(h.Title) > len(out.Hits[at].Title)) {
+			at = i
+		}
+	}
+	if at < 0 {
+		if len(out.Hits) != 1 {
+			return "", "", "", false
+		}
+		at = 0
+	}
+	hit := out.Hits[at]
+	return hit.Title, hit.Heading, hit.Link, hit.Title != "" && hit.Link != ""
 }

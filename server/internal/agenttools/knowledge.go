@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,9 @@ const (
 	defaultKnowledgeLimit = 5
 	maxKnowledgeLimit     = 8
 	maxSnippetRunes       = 300
+	// knowledgeResultBytes is what one search result may weigh with its sections: the agent cuts a
+	// tool result at 12 KiB (agent/limits.go), and a result cut there is one the model has to page.
+	knowledgeResultBytes = 10 << 10
 )
 
 const knowledgeSchema = `{
@@ -36,10 +40,10 @@ const knowledgeSchema = `{
 
 func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
-		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题和最相关的一段摘录，并给出总命中数。"+
+		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
 			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
-			"要看某条命中完整的一节（如完整处置步骤），用 read_knowledge 带上它的 ref。"+
+			"文档类命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。代码命中不变。"+
 			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
 }
@@ -133,6 +137,10 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Snippet  string   `json:"snippet"`
 			MoreHits int      `json:"more_hits"`
 			Via      []string `json:"via"`
+			Section  *struct {
+				Content   string `json:"content"`
+				Truncated bool   `json:"truncated"`
+			} `json:"section_body"`
 		} `json:"items"`
 		Total           int      `json:"total"`
 		Match           string   `json:"match"`
@@ -182,32 +190,35 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	type hit struct {
-		DocumentID  int64  `json:"document_id"`
-		Ref         string `json:"ref"`
-		Title       string `json:"title"`
-		Type        string `json:"type"`
-		Path        string `json:"path,omitempty"`
-		Source      string `json:"source,omitempty"`
-		Service     string `json:"service,omitempty"`
-		Environment string `json:"environment,omitempty"`
-		UpdatedAt   string `json:"updated_at"`
-		AgeDays     int    `json:"age_days"`
-		NeedsReview bool   `json:"needs_review,omitempty"`
+		DocumentID       int64    `json:"document_id"`
+		Ref              string   `json:"ref"`
+		Title            string   `json:"title"`
+		Type             string   `json:"type"`
+		Path             string   `json:"path,omitempty"`
+		Source           string   `json:"source,omitempty"`
+		Service          string   `json:"service,omitempty"`
+		Environment      string   `json:"environment,omitempty"`
+		UpdatedAt        string   `json:"updated_at"`
+		AgeDays          int      `json:"age_days"`
+		NeedsReview      bool     `json:"needs_review,omitempty"`
 		// When someone last checked the document against reality, which a recent edit does not
 		// say: "unverified" (never), "expired" (too long ago), absent when the check is current
 		// and for repository files and cases, which are not checked this way.
-		VerifiedAt   string   `json:"verified_at,omitempty"`
-		Verification string   `json:"verification,omitempty"`
-		IncidentID   *int64   `json:"incident_id,omitempty"`
-		Heading      string   `json:"heading,omitempty"`
-		HeadingPath  string   `json:"heading_path"`
-		Via          []string `json:"via"`
-		Snippet      string   `json:"snippet"`
-		MoreHits     int      `json:"more_hits_in_document,omitempty"`
-		Repo         string   `json:"repo,omitempty"`
-		Commit       string   `json:"commit,omitempty"`
-		Lines        string   `json:"lines,omitempty"`
-		Link         string   `json:"link"`
+		VerifiedAt       string   `json:"verified_at,omitempty"`
+		Verification     string   `json:"verification,omitempty"`
+		IncidentID       *int64   `json:"incident_id,omitempty"`
+		Heading          string   `json:"heading,omitempty"`
+		HeadingPath      string   `json:"heading_path"`
+		Via              []string `json:"via"`
+		Snippet          string   `json:"snippet"`
+		Content          string   `json:"content,omitempty"`
+		ContentTruncated bool     `json:"content_truncated,omitempty"`
+		ReadMore         string   `json:"read_more,omitempty"`
+		MoreHits         int      `json:"more_hits_in_document,omitempty"`
+		Repo             string   `json:"repo,omitempty"`
+		Commit           string   `json:"commit,omitempty"`
+		Lines            string   `json:"lines,omitempty"`
+		Link             string   `json:"link"`
 	}
 	// linked carries no snippet: a neighbour is a document to consider, not a passage that matched.
 	type linked struct {
@@ -269,7 +280,26 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		} else if item.Chunk.Section >= 0 {
 			h.Link += fmt.Sprintf("?section=%d", item.Chunk.Section)
 		}
+		if section := item.Section; d.RepoID == nil && section != nil {
+			h.Content, h.ContentTruncated = section.Content, section.Truncated
+		}
 		out.Hits = append(out.Hits, h)
+	}
+	// Sections are given up from the last hit backwards until the result fits: the best hits keep theirs.
+	for i := len(out.Hits) - 1; i >= 0; i-- {
+		if data, err := json.Marshal(out); err != nil || len(data) <= knowledgeResultBytes {
+			break
+		}
+		if h := &out.Hits[i]; h.Content != "" {
+			h.Content, h.ContentTruncated = "", true
+		}
+	}
+	contentCut := false
+	for i := range out.Hits {
+		if h := &out.Hits[i]; h.ContentTruncated {
+			h.ReadMore = "read_knowledge ref=" + h.Ref
+			contentCut = true
+		}
 	}
 	var notes []string
 	if len(dropped) > 0 {
@@ -313,6 +343,12 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		if out.PartialRepos, hint = t.partialHint(ctx, user, names); hint != "" {
 			notes = append(notes, hint)
 		}
+	}
+	if slices.ContainsFunc(out.Hits, func(h hit) bool { return h.Repo == "" }) {
+		notes = append(notes, "知识库内容只是参考线索，不是结论：采用前用本次的证据核对，与证据矛盾时以证据为准。")
+	}
+	if contentCut {
+		notes = append(notes, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。")
 	}
 	out.Note = strings.Join(notes, " ")
 	if len(resp.Items) == 0 {

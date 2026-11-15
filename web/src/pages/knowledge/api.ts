@@ -97,6 +97,15 @@ export interface SearchHit {
   document: KnowledgeDocument;
   chunk: { id: number; ordinal: number; heading: string; heading_path?: string; section: number; start_line: number | null; end_line: number | null };
   snippet: string;
+  section_body?: {
+    content: string;
+    hit_start: number;
+    hit_end: number;
+    chunks: number;
+    truncated: boolean;
+    first_ordinal: number;
+    last_ordinal: number;
+  };
   highlights: Highlights;
   title_highlights: Highlights;
   heading_highlights: Highlights;

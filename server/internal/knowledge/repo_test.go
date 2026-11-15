@@ -265,11 +265,14 @@ func TestRepositorySourceSyncsIncrementally(t *testing.T) {
 	if err := env.pool.QueryRow(ctx, `SELECT body, repo_id FROM knowledge_documents WHERE path = 'repos/1/config/conflict.yaml'`).Scan(&body, &owner); err != nil || body != "handwritten" || owner != nil {
 		t.Fatalf("the imported document was taken over: %q %v %v", body, owner, err)
 	}
-	result, _ := env.search(q("ErrPoolExhausted") + "&type=code&repo=1")
+	result, searchRecorder := env.search(q("ErrPoolExhausted") + "&type=code&repo=1")
 	if result.Total != 1 {
 		t.Fatalf("want the one source file, got %d hits", result.Total)
 	}
 	hit := result.Items[0]
+	if hit.Section != nil || strings.Contains(searchRecorder.Body.String(), `"section_body"`) {
+		t.Fatalf("repository hit must not carry a section body: %s", searchRecorder.Body.String())
+	}
 	if hit.Document.RepoPath != "internal/pool/pool.go" || hit.Document.RepoCommit != synced.LastCommit || hit.Document.Source != "gateway" ||
 		hit.Chunk.StartLine == nil || *hit.Chunk.StartLine != 1 || *hit.Chunk.EndLine != 4 || hit.Chunk.Heading != "ErrPoolExhausted" || len(hit.Highlights) == 0 {
 		t.Fatalf("hit: %+v chunk %+v", hit.Document, hit.Chunk)

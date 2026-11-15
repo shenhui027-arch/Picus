@@ -39,23 +39,23 @@ func TestReadKnowledgeReadsTheWholeSection(t *testing.T) {
 }
 
 func TestReadKnowledgeContinuesAtTheFirstUnreadChunk(t *testing.T) {
-	first, second, third := strings.Repeat("甲", 4000), strings.Repeat("乙", 2500), strings.Repeat("丙", 100)
+	first, second, third := strings.Repeat("甲", 2000), strings.Repeat("乙", 1500), strings.Repeat("丙", 100)
 	body := fmt.Sprintf(`{"id":7,"title":"长章节","updated_at":"2026-11-13T02:00:00Z","sections":[
   {"ordinal":1,"heading":"排查","section":1,"content":"%s"},
   {"ordinal":2,"heading":"续页","section":1,"content":"%s"},
   {"ordinal":3,"section":1,"content":"%s"}]}`, first, second, third)
 	f := newFake(map[string]reply{knowledgeReadRoute: ok(body)})
 	res, out := mustRun(t, f, "read_knowledge", `{"ref":"K7:2"}`)
-	if out["content"] != first || out["section_runes"] != float64(6600) || out["returned_runes"] != float64(4000) ||
+	if out["content"] != first || out["section_runes"] != float64(3600) || out["returned_runes"] != float64(2000) ||
 		out["truncated"] != true || out["next_from"] != float64(2) || !strings.HasSuffix(res.Summary, "（未读完）") {
 		t.Fatalf("first read: returned %v, next %v, truncated %v", out["returned_runes"], out["next_from"], out["truncated"])
 	}
-	if !strings.Contains(out["note"].(string), "这一节共 6600 字，这次返回 4000 字；要接着看，带上 from=2 再调一次。") {
+	if !strings.Contains(out["note"].(string), "这一节共 3600 字，这次返回 2000 字；要接着看，带上 from=2 再调一次。") {
 		t.Errorf("note = %v", out["note"])
 	}
 	_, out = mustRun(t, f, "read_knowledge", `{"ref":"K7:2","from":2}`)
-	if out["content"] != second+"\n\n"+third || out["heading"] != "续页" || out["section_runes"] != float64(6600) ||
-		out["returned_runes"] != float64(2602) || out["truncated"] != false || out["next_from"] != nil {
+	if out["content"] != second+"\n\n"+third || out["heading"] != "续页" || out["section_runes"] != float64(3600) ||
+		out["returned_runes"] != float64(1602) || out["truncated"] != false || out["next_from"] != nil {
 		t.Fatalf("continued read: returned %v, next %v, heading %v", out["returned_runes"], out["next_from"], out["heading"])
 	}
 }
@@ -63,11 +63,11 @@ func TestReadKnowledgeContinuesAtTheFirstUnreadChunk(t *testing.T) {
 func TestReadKnowledgeClipsAnOversizedFirstChunk(t *testing.T) {
 	body := fmt.Sprintf(`{"id":7,"title":"长章节","updated_at":"2026-11-13T02:00:00Z","sections":[
   {"ordinal":0,"section":0,"content":"%s"},
-  {"ordinal":1,"section":0,"content":"后续步骤"}]}`, strings.Repeat("长", maxReadRunes+1))
+  {"ordinal":1,"section":0,"content":"后续步骤"}]}`, strings.Repeat("长", maxReadBytes/3+1))
 	f := newFake(map[string]reply{knowledgeReadRoute: ok(body)})
 	_, out := mustRun(t, f, "read_knowledge", `{"ref":"K7:0"}`)
-	if out["content"] != strings.Repeat("长", maxReadRunes) || out["returned_runes"] != float64(maxReadRunes) ||
-		out["truncated"] != true || out["next_from"] != float64(1) {
+	if out["content"] != strings.Repeat("长", maxReadBytes/3) || out["returned_runes"] != float64(maxReadBytes/3) ||
+		out["truncated"] != true || out["next_from"] != float64(1) || !strings.Contains(out["note"].(string), "只给了开头") {
 		t.Fatalf("returned %v, next %v, truncated %v", out["returned_runes"], out["next_from"], out["truncated"])
 	}
 }
@@ -146,5 +146,34 @@ func TestKnowledgeSourceReadsOnlyTheHead(t *testing.T) {
 		if ok != c.ok || ok && (title != "排查" || heading != "步骤" || link != "/knowledge/documents/7?section=1") {
 			t.Errorf("%q: source = %q %q %q %v", c.result, title, heading, link, ok)
 		}
+	}
+}
+
+// A chunk longer than one call returns, with nothing after it, is still said to be cut; and a full
+// read stays under what the agent passes on.
+func TestReadKnowledgeSaysWhenALoneChunkIsCut(t *testing.T) {
+	body := fmt.Sprintf(`{"id":7,"title":"长片段","updated_at":"2026-11-13T02:00:00Z","sections":[{"ordinal":0,"section":0,"content":"%s"}]}`, strings.Repeat("长", maxReadBytes))
+	f := newFake(map[string]reply{knowledgeReadRoute: ok(body)})
+	res, out := mustRun(t, f, "read_knowledge", `{"ref":"K7:0"}`)
+	if out["truncated"] != true || out["next_from"] != nil || len(res.Content) > 12<<10 {
+		t.Fatalf("truncated %v, next %v, %d bytes", out["truncated"], out["next_from"], len(res.Content))
+	}
+}
+
+func TestKnowledgeHitSourceIsTheHitTheFindingNames(t *testing.T) {
+	result := `[E3] {"hits":[{"title":"Redis","heading":"概述","link":"/knowledge/documents/1?section=0"},{"title":"Redis 连接池排查手册","heading":"处置","link":"/knowledge/documents/2?section=3"}]}`
+	if title, heading, link, ok := KnowledgeHitSource(result, "《Redis 连接池排查手册》提到先扩容（仅供参考）"); !ok || title != "Redis 连接池排查手册" || heading != "处置" || link != "/knowledge/documents/2?section=3" {
+		t.Fatalf("the longest named title: %q %q %q %v", title, heading, link, ok)
+	}
+	// Several hits and none named: no source, rather than the first one's.
+	if title, _, _, ok := KnowledgeHitSource(result, "知识库里有类似处理"); ok {
+		t.Fatalf("unnamed among several: %q", title)
+	}
+	// The only hit needs no naming.
+	if title, _, _, ok := KnowledgeHitSource(`{"hits":[{"title":"磁盘清理","heading":"步骤","link":"/knowledge/documents/1?section=2"}]}`, "知识库里有类似处理"); !ok || title != "磁盘清理" {
+		t.Fatalf("the only hit: %q %v", title, ok)
+	}
+	if _, _, _, ok := KnowledgeHitSource(`{"hits":[]}`, "x"); ok {
+		t.Fatal("no hits, yet a source")
 	}
 }

@@ -39,6 +39,7 @@
   "window": "时间窗",
   "object": "对象",
   "evidence": "依据",
+  "evidenceSource": "《{{title}}》",
   "evidenceCollected": "已取到的依据",
   "noEvidence": "没有取到任何可用的依据。",
   "gapsLead": "还缺 {{count}} 项：",
