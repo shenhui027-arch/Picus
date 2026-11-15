@@ -44,7 +44,7 @@ func parseRCACandidates(content string) (rcaBrief, bool) {
 	}
 	raw, _ := json.Marshal(v)
 	err := json.Unmarshal(raw, &brief)
-	return brief, err == nil && (brief.Verdict == "candidates" || brief.Verdict == "no_anomaly")
+	return brief, err == nil && (brief.Verdict == "candidates" || brief.Verdict == "no_anomaly" || brief.Verdict == "insufficient_baseline")
 }
 
 func successfulRCACandidates(results []result) (rcaBrief, bool) {

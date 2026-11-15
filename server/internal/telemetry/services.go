@@ -18,11 +18,11 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/rca"
 )
 
 // Thresholds of the service health verdict.
 const (
-	errorRateDown     = 0.05 // at or above: down
 	errorRateDegraded = 0.01 // at or above: degraded
 	p99DegradedSecs   = 2.0  // at or above: degraded
 	rateWindow        = 5 * time.Minute
@@ -99,7 +99,8 @@ func ownStatus(rps float64, errorRate, p99 *float64) (status string, reason caus
 	switch {
 	case rps <= 0:
 		return statusIdle, cause{"最近 5 分钟没有请求", "no_requests", map[string]any{"minutes": int(rateWindow.Minutes())}}
-	case errorRate != nil && *errorRate >= errorRateDown:
+	// Service health and RCA share the same error-rate failure threshold.
+	case errorRate != nil && *errorRate >= rca.UnhealthyErrorRate:
 		return statusDown, errorRateCause(*errorRate)
 	case errorRate != nil && *errorRate >= errorRateDegraded:
 		return statusDegraded, errorRateCause(*errorRate)
@@ -135,7 +136,8 @@ func edgeStatus(total, failed float64) string {
 		return statusUnknown
 	}
 	switch rate := failed / total; {
-	case rate >= errorRateDown:
+	// Call edges use the same failure threshold as services and RCA.
+	case rate >= rca.UnhealthyErrorRate:
 		return statusDown
 	case rate >= errorRateDegraded:
 		return statusDegraded

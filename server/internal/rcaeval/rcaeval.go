@@ -41,7 +41,7 @@ type Edge struct {
 
 // Scenario is one labelled fault with everything derived from it.
 type Scenario struct {
-	Name string // "c01" … "c26"
+	Name string // "c01" … "c30"
 	Seed int64
 	Kind string // what it exercises, in Chinese, one sentence
 	Note string // how this seed was drawn (shape, magnitude), for the report

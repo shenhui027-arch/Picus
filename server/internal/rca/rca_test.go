@@ -2,6 +2,7 @@ package rca
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -81,5 +82,41 @@ func TestTerminalErrorOfATimedOutCallBelongsToTheCallee(t *testing.T) {
 	}
 	if len(counted) != 1 || counted[0].Object() != "stock-svc" {
 		t.Fatalf("terminal errors %+v, want one, on stock-svc", errs)
+	}
+}
+
+// Too little history before the fault: whatever stands out cannot be told apart from the usual, so
+// the answer says so instead of passing background errors off as candidates or as "no anomaly".
+func TestRankWithTooLittleHistory(t *testing.T) {
+	fault := Window{Start: t0.Add(30 * time.Minute), End: t0.Add(40 * time.Minute)}
+	in := Input{Alert: "api", AlertAt: fault.Start.Add(2 * time.Minute), Fault: fault, Objects: []ObjectSignals{{
+		Name: "api", Kind: KindService,
+		Onsets: []MetricOnset{{Metric: "error_rate", Kind: MetricErrorRate, Onset: Onset{Status: StatusInsufficient}}},
+		Errors: []ErrorStat{{Location: Location{Service: "api", Operation: "GET /x"}, Message: "deadlock", Traces: 8, Share: 0.6}},
+	}}}
+	for _, c := range []struct {
+		history time.Duration
+		want    string
+	}{
+		{4 * time.Minute, VerdictInsufficientBaseline},
+		{MinBaselineHistory - time.Second, VerdictInsufficientBaseline},
+	} {
+		in.AlertHistory = c.history
+		got := Rank(in)
+		if got.Verdict != c.want {
+			t.Errorf("history %s: verdict %s, want %s", c.history, got.Verdict, c.want)
+		}
+		if len(got.BlindSpots) == 0 || !strings.Contains(got.BlindSpots[0], "基线历史只有") {
+			t.Errorf("history %s: the first blind spot does not say the baseline is short: %v", c.history, got.BlindSpots)
+		}
+		for _, cand := range got.Candidates {
+			if cand.Onset != nil {
+				t.Errorf("history %s: lead %s still claims an onset", c.history, cand.Object)
+			}
+		}
+	}
+	in.AlertHistory = MinBaselineHistory
+	if got := Rank(in); got.Verdict == VerdictInsufficientBaseline {
+		t.Errorf("with %s of history the baseline is enough, yet the verdict is %s", MinBaselineHistory, got.Verdict)
 	}
 }
