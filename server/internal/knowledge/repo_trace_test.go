@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +14,6 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
-	"picus/internal/gitfetch"
 	"picus/internal/gitfetch/gitfetchtest"
 )
 
@@ -46,11 +44,9 @@ func TestTraceVersionsEndToEnd(t *testing.T) {
 	env := newTestEnv(t)
 	env.startRepoSync()
 	env.module.traceIntervals = 2
-	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
-	if err != nil {
-		t.Fatal(err)
+	if env.module.history == nil { // the real start: history comes up with the repository sync
+		t.Fatal("version history did not start")
 	}
-	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	pool := func(body string) map[string]*string {
 		return map[string]*string{"pool/pool.go": str("package pool\n\n" + body + "\n")}
@@ -151,11 +147,9 @@ func TestTraceNeedsTheAnswer(t *testing.T) {
 	env := newTestEnv(t)
 	env.startRepoSync()
 	env.module.traceIntervals = 1
-	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
-	if err != nil {
-		t.Fatal(err)
+	if env.module.history == nil { // the real start: history comes up with the repository sync
+		t.Fatal("version history did not start")
 	}
-	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
 	answers := fakeAnswers{}
 	env.module.UseQuestions(answers)
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
