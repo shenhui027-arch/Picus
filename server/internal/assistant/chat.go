@@ -226,7 +226,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	history, truncated, err := m.history(ctx, turn.prior, content, model.ContextWindow)
+	history, truncated, loaded, err := m.history(ctx, turn.prior, content, model.ContextWindow)
 	if err != nil {
 		// The messages are stored already; do not leave the reply "streaming" forever.
 		m.abandon(turn, ctx.Err() != nil)
@@ -253,12 +253,6 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	loaded, err := m.loadedTools(ctx, turn.prior)
-	if err != nil {
-		m.abandon(turn, ctx.Err() != nil)
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
 	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools, loaded: loaded,
 		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
 		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask})
@@ -585,29 +579,11 @@ func forward(s *stream, e agent.Event) {
 	}
 }
 
-// loadedTools is what the earlier replies of the conversation loaded with load_tools: a tool loaded
-// once stays loaded for the rest of the conversation.
-func (m *Module) loadedTools(ctx context.Context, prior []Message) ([]string, error) {
-	var runIDs []int64
-	for _, msg := range prior {
-		if msg.RunID != nil {
-			runIDs = append(runIDs, *msg.RunID)
-		}
-	}
-	if len(runIDs) == 0 {
-		return nil, nil
-	}
-	steps, err := m.runner.Summaries(ctx, runIDs)
-	if err != nil {
-		return nil, fmt.Errorf("load steps of earlier replies: %w", err)
-	}
-	return agent.LoadedTools(steps), nil
-}
-
 // history turns the earlier messages into model input, ending with the new user message. It takes
 // at most historyPercent of the context window (estimated from bytes), capped at maxHistoryBytes;
-// past that the oldest turns are left out and truncated is true.
-func (m *Module) history(ctx context.Context, prior []Message, content string, window int) (out []llm.Message, truncated bool, err error) {
+// past that the oldest turns are left out and truncated is true. loaded is what the earlier replies
+// loaded with load_tools: a tool loaded once stays loaded for the rest of the conversation.
+func (m *Module) history(ctx context.Context, prior []Message, content string, window int) (out []llm.Message, truncated bool, loaded []string, err error) {
 	if window <= 0 {
 		window = agent.DefaultContextWindow
 	}
@@ -623,8 +599,9 @@ func (m *Module) history(ctx context.Context, prior []Message, content string, w
 	if len(runIDs) > 0 {
 		steps, err := m.runner.Summaries(ctx, runIDs)
 		if err != nil {
-			return nil, false, fmt.Errorf("load steps of earlier replies: %w", err)
+			return nil, false, nil, fmt.Errorf("load steps of earlier replies: %w", err)
 		}
+		loaded = agent.LoadedTools(steps)
 		for _, step := range steps {
 			byRun[step.RunID] = append(byRun[step.RunID], step)
 		}
@@ -674,7 +651,7 @@ func (m *Module) history(ctx context.Context, prior []Message, content string, w
 		add(kept[i].role, kept[i].text)
 	}
 	add(llm.RoleUser, content)
-	return out, truncated, nil
+	return out, truncated, loaded, nil
 }
 
 // usage is the token use of a conversation as the console shows it.
@@ -721,7 +698,7 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 func toolNote(steps []agent.Step) string {
 	var notes []string
 	for _, s := range steps {
-		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || len(notes) >= maxToolNotes {
+		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || s.Name == agent.LoadToolsName || len(notes) >= maxToolNotes {
 			continue
 		}
 		note := s.Name

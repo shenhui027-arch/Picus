@@ -40,6 +40,11 @@ function dropText(steps: Step[], parent: number | null): Step[] {
 
 const retryCode = 'assistant.model_retry';
 
+/** The retry notice goes once the model is writing or acting again. */
+function resumed(notices: Notice[]): Notice[] {
+  return notices.some(n => n.code === retryCode) ? notices.filter(n => n.code !== retryCode) : notices;
+}
+
 function upsertStep(steps: Step[], next: Step): Step[] {
   return steps.some(step => step.id === next.id) ? steps.map(step => (step.id === next.id ? next : step)) : [...steps, next];
 }
@@ -53,13 +58,13 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   const steps = live.assistant.steps ?? [];
   switch (event.type) {
     case 'text':
-      return { ...live, assistant: { ...live.assistant, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
+      return { ...live, notices: resumed(live.notices), assistant: { ...live.assistant, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
     case 'thinking':
       // A specialist's thinking is its own business; the answer's is shown.
       return (event.parent_step_id ?? null) === null ? { ...live, thinking: live.thinking + event.delta } : live;
     case 'step_start':
       // A new step means the next call of the model thinks afresh.
-      return { ...live, thinking: (event.step.parent_step_id ?? null) === null ? '' : live.thinking, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
+      return { ...live, notices: resumed(live.notices), thinking: (event.step.parent_step_id ?? null) === null ? '' : live.thinking, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'step_end':
       return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'notice':

@@ -90,12 +90,12 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	if req.Framed != "" {
 		asked = req.Framed
 	}
-	history, truncated, err := m.history(ctx, turn.prior, asked, model.ContextWindow)
+	history, truncated, loaded, err := m.history(ctx, turn.prior, asked, model.ContextWindow)
 	if err != nil {
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err
 	}
-	reply, err := m.run(ctx, capped(user, turn.conversation), turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+	reply, err := m.run(ctx, capped(user, turn.conversation), turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools, loaded: loaded,
 		instructions: strings.TrimSpace(instructions + "\n\n" + language + "\n\n" + req.Instructions)})
 	if err != nil {
 		return AskResult{}, fmt.Errorf("store assistant reply: %w", err)

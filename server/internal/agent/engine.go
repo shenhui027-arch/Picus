@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -376,7 +377,7 @@ func (r *run) loop(l *loop) outcome {
 				reply, final, stop = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
 				reply, stop = r.delegate(l, call)
-			case len(l.declared) > 0 && call.Name == loadToolsName:
+			case len(l.declared) > 0 && call.Name == LoadToolsName:
 				reply, stop = r.loadTools(l, call)
 			default:
 				reply, done, stop = r.callTool(l, call)
@@ -458,7 +459,12 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 		r.usage.InputTokens += resp.Usage.InputTokens
 		r.usage.OutputTokens += resp.Usage.OutputTokens
 		empty := err == nil && emptyAnswer(resp, partial.Len())
-		if (err == nil && !empty) || r.ctx.Err() != nil {
+		if err == nil && !empty {
+			break
+		}
+		if r.ctx.Err() != nil {
+			// Stopped or out of time, after an empty answer too: the turn ends that way, not as done.
+			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
 		failure := llm.Failure{Kind: llm.FailureRetryable}
@@ -487,7 +493,9 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 		r.emit(Event{Type: EventRetry, ParentStepID: l.parent,
 			Message: fmt.Sprintf("模型暂时不可用，%s后第 %d 次重试（最多 %d 次）", humanDuration(wait.Round(time.Second)), retries, maxRetries),
 			Retry:   &Retry{Attempt: retries, Max: maxRetries, WaitMS: wait.Milliseconds(), Discard: partial.Len() > 0}})
+		partial.Reset() // void, whatever comes next
 		if !r.e.wait(r.ctx, wait) {
+			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
 	}

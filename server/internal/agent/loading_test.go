@@ -25,7 +25,7 @@ func TestLoadToolsBeforeCalling(t *testing.T) {
 	var b counter
 	model := script(
 		use("", call("tool_b", `{}`)),
-		use("", call(loadToolsName, `{"names":["tool_b","tool_a","nope"]}`)),
+		use("", call(LoadToolsName, `{"names":["tool_b","tool_a","nope"]}`)),
 		use("", call("tool_b", `{}`)),
 		say("b 正常 [E1]。"),
 	)
@@ -34,7 +34,7 @@ func TestLoadToolsBeforeCalling(t *testing.T) {
 		t.Fatalf("status %s, tool_b ran %d times", res.Status, b.n())
 	}
 	first := model.request(t, 0)
-	if names := toolNames(first.Tools); slices.Contains(names, "tool_b") || !slices.Contains(names, "tool_a") || !slices.Contains(names, loadToolsName) {
+	if names := toolNames(first.Tools); slices.Contains(names, "tool_b") || !slices.Contains(names, "tool_a") || !slices.Contains(names, LoadToolsName) {
 		t.Fatalf("first turn tools %v", names)
 	}
 	for _, line := range []string{"- tool_b：查 b 时用：返回 b 的数据。", "- tool_c（mcp:ext）：第三方工具的说明。"} {
@@ -80,7 +80,7 @@ func TestNoRoleGivesEveryToolInFull(t *testing.T) {
 	mustRun(t, e, context.Background(), Request{Model: model, Tools: loadingTools(nil)})
 	req := model.request(t, 0)
 	names := toolNames(req.Tools)
-	if !slices.Contains(names, "tool_b") || !slices.Contains(names, "tool_c") || slices.Contains(names, loadToolsName) || strings.Contains(req.System, "可按需加载") {
+	if !slices.Contains(names, "tool_b") || !slices.Contains(names, "tool_c") || slices.Contains(names, LoadToolsName) || strings.Contains(req.System, "可按需加载") {
 		t.Fatalf("tools %v", names)
 	}
 }
@@ -112,11 +112,11 @@ func TestBriefOf(t *testing.T) {
 func TestLoadedToolsIgnoresOthers(t *testing.T) {
 	parent := int64(1)
 	got := LoadedTools([]Step{
-		{Kind: StepTool, Name: loadToolsName, Status: StepOK, Arguments: json.RawMessage(`{"names":["x"]}`)},
-		{Kind: StepTool, Name: loadToolsName, Status: StepError, Arguments: json.RawMessage(`{"names":["y"]}`)},
-		{Kind: StepTool, Name: loadToolsName, Status: StepOK, ParentStepID: &parent, Arguments: json.RawMessage(`{"names":["z"]}`)},
+		{Kind: StepTool, Name: LoadToolsName, Status: StepOK, Arguments: json.RawMessage(`{"names":["x"]}`)},
+		{Kind: StepTool, Name: LoadToolsName, Status: StepError, Arguments: json.RawMessage(`{"names":["y"]}`)},
+		{Kind: StepTool, Name: LoadToolsName, Status: StepOK, ParentStepID: &parent, Arguments: json.RawMessage(`{"names":["z"]}`)},
 		{Kind: StepTool, Name: "other", Status: StepOK, Arguments: json.RawMessage(`{"names":["w"]}`)},
-		{Kind: StepTool, Name: loadToolsName, Status: StepOK, Arguments: json.RawMessage(`{"names":["x"," v "]}`)},
+		{Kind: StepTool, Name: LoadToolsName, Status: StepOK, Arguments: json.RawMessage(`{"names":["x"," v "]}`)},
 	})
 	if !slices.Equal(got, []string{"x", "v"}) {
 		t.Fatalf("LoadedTools = %v", got)

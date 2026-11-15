@@ -165,3 +165,25 @@ func TestBackoff(t *testing.T) {
 		}
 	}
 }
+
+// Stopped while waiting to retry: the run is cancelled, and what the failed call streamed is gone.
+func TestStopWhileWaitingToRetry(t *testing.T) {
+	for name, first := range map[string]llm.Client{
+		"after a failure":       &streamingFailure{},
+		"after an empty answer": script(func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.wait = func(context.Context, time.Duration) bool { cancel(); return false }
+			res := mustRun(t, e, ctx, Request{Model: first})
+			if res.Status != StatusCancelled || res.Text != "" {
+				t.Fatalf("result %+v", res)
+			}
+			if got := steps(t, e, res.RunID); got[0].Status != StepError || got[0].Text != "" {
+				t.Fatalf("step %+v", got[0])
+			}
+		})
+	}
+}

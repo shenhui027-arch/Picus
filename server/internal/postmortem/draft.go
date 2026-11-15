@@ -136,11 +136,27 @@ func (m *Module) ask(ctx context.Context, message string) (draftResult, llm.Mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, draftTimeout)
 	defer cancel()
-	resp, err := client.Chat(ctx, llm.Request{
+	req := llm.Request{
 		System:   draftSystem,
 		Messages: []llm.Message{{Role: llm.RoleUser, Text: message}},
 		Tools:    []llm.ToolSpec{{Name: draftTool, Description: "提交复盘的摘要、根因候选和经验。", Schema: json.RawMessage(draftSchema)}},
-	}, nil)
+	}
+	resp, err := client.Chat(ctx, req, nil)
+	// The clients do not retry on their own: a passing failure gets a second and third try, within
+	// the time of the draft.
+	for wait := time.Second; err != nil && wait <= 2*time.Second; wait *= 2 {
+		failure := llm.Classify(err)
+		if failure.Kind != llm.FailureRetryable && failure.Kind != llm.FailureRateLimited {
+			break
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(max(wait, failure.RetryAfter)):
+			resp, err = client.Chat(ctx, req, nil)
+			continue
+		}
+		break
+	}
 	if err != nil {
 		m.log.Warn("postmortem draft: model call failed", "model", model.Name, "error", err)
 		return draftResult{}, model, errDraftFailed
