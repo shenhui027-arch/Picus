@@ -208,7 +208,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
-		"read_knowledge": `{"ref":"K7:1"}`,
+		"read_knowledge":  `{"ref":"K7:1"}`,
 		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
 	}
 	for _, tool := range tools {
