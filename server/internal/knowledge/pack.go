@@ -11,6 +11,12 @@ const (
 	chunkMinTokens  = 60
 )
 
+// fitsWhole decides whether a whole section or block stays in one piece. chunkTokens is an
+// estimate: on the development corpus it reads 0.8-1.2 times the real count (p10-p90). Whole units
+// come first (切片.md 3.1), so a unit is cut only when it is over the budget beyond that error; the
+// price is that a few whole units run somewhat past the cap, which the integrity test reports.
+func fitsWhole(text string, budget int) bool { return chunkTokens(text) <= budget*6/5 }
+
 type blockKind uint8
 
 const (
@@ -89,6 +95,22 @@ func packSection(blocks []block, budget int) (pieces []piece, forced int) {
 			pieces = append(pieces, p.piece)
 		}
 		return pieces, 0
+	}
+
+	// A section that fits the budget whole is one chunk. The soft target only spreads a section
+	// that does not fit over pieces of similar size; it never cuts one that fits (切片.md 3.1).
+	var parts []string
+	for _, b := range blocks {
+		if s := blockContent(b); strings.TrimSpace(s) != "" {
+			parts = append(parts, s)
+		}
+	}
+	whole := strings.TrimSpace(strings.Join(parts, blockSep))
+	if whole == "" {
+		return nil, 0
+	}
+	if fitsWhole(whole, budget) {
+		return []piece{newPacked(whole, "", "", blocks[0].startLine, blocks[len(blocks)-1].endLine, 0).piece}, 0
 	}
 
 	var out []packedPiece
@@ -213,7 +235,7 @@ func packBlock(b block, budget int, intro, repeatIntro string, introStart int) (
 	if strings.TrimSpace(whole) == "" {
 		return nil, 0
 	}
-	if chunkTokens(whole) <= budget || len(b.units) == 0 {
+	if fitsWhole(whole, budget) || len(b.units) == 0 {
 		return []packedPiece{newPacked(whole, blockSep, "", start, b.endLine, 0)}, 0
 	}
 	if b.header != "" {

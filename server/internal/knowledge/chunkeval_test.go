@@ -162,7 +162,7 @@ func TestChunkIntegrity(t *testing.T) {
 					continue // not found (a heading rewritten or cut short): the cursor stays
 				}
 				cursor = j
-				if n > 1 && estimateTokens(embedInput(title, s.heading, s.body)) <= chunkTokenCap {
+				if n > 1 && ceCount(tokenizer, embedInput(title, s.heading, s.body)) <= chunkTokenCap {
 					g.SectionsCutThatFit++
 					example(sealed, chunkExample{name, file, "section_cut_that_fit", s.heading, ceHead(s.body)})
 				}
@@ -216,7 +216,7 @@ func TestChunkIntegrity(t *testing.T) {
 				if len(at) > 1 {
 					count.Cut++
 					example(sealed, chunkExample{name, file, el.kind + "_cut", units[0], units[len(units)-1]})
-					if el.tokens <= chunkTokenCap {
+					if ceCount(tokenizer, embedInput(title, "", el.text)) <= chunkTokenCap {
 						count.CutThatFit++
 						example(sealed, chunkExample{name, file, el.kind + "_cut_that_fit", units[0], units[len(units)-1]})
 					}
@@ -403,7 +403,7 @@ type sourceElement struct {
 	units  []string
 	header string // a table's first row
 	intro  string // the end of a lead-in paragraph ("…如下：") right before it
-	tokens int    // the whole element's estimated tokens: whether it fits the cap
+	text   string // the whole element as the chunks render it: whether it fits the cap
 }
 
 // markdownElements lists the tables, lists and code blocks of a Markdown body with the text of
@@ -455,7 +455,7 @@ func markdownElements(body string) []sourceElement {
 			}
 			return ast.WalkContinue, nil
 		}
-		el.tokens = estimateTokens(blockText(n, src))
+		el.text = blockText(n, src)
 		// A single-row table or one-item list cannot be cut, but its lead-in can still be parted from it.
 		if len(el.units) > 0 {
 			if p, ok := previous.(*ast.Paragraph); ok && p.NextSibling() == n {
@@ -733,6 +733,17 @@ func ceEndsSentence(s string) bool {
 	}
 	r, _ := utf8.DecodeLastRuneInString(s)
 	return strings.ContainsRune("。！？!?；;….", r)
+}
+
+// ceCount is the token count that decides whether a unit fits: the real one when a tokenizer is
+// given, so that it does not depend on either chunker's own estimate; the estimate otherwise.
+func ceCount(tokenizer, s string) int {
+	if tokenizer != "" {
+		if n, err := ceTokenize(tokenizer, s); err == nil {
+			return n
+		}
+	}
+	return estimateTokens(s)
 }
 
 func ceTokenize(url, content string) (int, error) {

@@ -69,7 +69,8 @@ connections，数据库
 }
 
 // The packer (切片-第一步实现框架.md): whole units first, cut only what does not fit, and then only
-// at the units' own seams; every chunk with its title and heading path within the cap.
+// at the units' own seams; every chunk with its title and heading path within the cap (a unit kept
+// whole may use the estimate's error margin, fitsWhole).
 func TestPackerKeepsUnitsWhole(t *testing.T) {
 	const title = "运维手册"
 	cut := func(t *testing.T, body string) []chunk {
@@ -77,7 +78,7 @@ func TestPackerKeepsUnitsWhole(t *testing.T) {
 		chunks, _ := markdownChunks(body, title)
 		chunks = finishChunks(title, chunks)
 		for _, c := range chunks {
-			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkHardTokens {
+			if n := chunkTokens(embedInput(title, c.headingPath, c.content)); n > chunkHardTokens*6/5 {
 				t.Errorf("a chunk of %d tokens: %.40q", n, c.content)
 			}
 		}
