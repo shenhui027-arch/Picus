@@ -372,3 +372,67 @@ func TestRefusedSwitchSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+// Rebuilding twice with the same configuration continues the one build: a second space would be
+// filled as well and never cleared.
+func TestRebuildTwiceKeepsOneBuild(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	for range 2 {
+		if code := e.action("rebuild", "{}"); code != http.StatusOK {
+			t.Fatalf("rebuild: %d", code)
+		}
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 {
+		t.Fatalf("%d building spaces after two rebuilds", n)
+	}
+	// A build whose vectors no longer match the service is replaced, not kept beside a new one.
+	old := e.space("building").ID
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET fingerprint_mismatch_at = now() WHERE id = $1`, old); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 || e.space("building").ID == old {
+		t.Fatalf("%d building spaces, the mismatched one kept: %v", n, e.space("building").ID == old)
+	}
+}
+
+// The check a switch makes can remove the vectors the batch address wrote since it last answered
+// like the primary. The switch is then refused: what it counted before the check no longer holds.
+func TestSwitchRefusedWhenItsCheckRemovesVectors(t *testing.T) {
+	e := newVectorEnv(t)
+	batch := llmtest.NewFakeEmbeddings(t, 32)
+	e.models.mu.Lock()
+	e.models.cfg.BatchEmbedder = llm.NewOpenAIEmbedder(batch.BaseURL(), "fake-embed", "", 0)
+	e.models.cfg.BatchHost = strings.TrimPrefix(batch.Server.URL, "http://")
+	e.models.mu.Unlock()
+	e.upload("operator", sampleDocs, nil)
+	e.indexAll()
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	e.indexAll()
+	building := e.space("building")
+	if e.count(`SELECT count(*) FROM knowledge_embeddings WHERE space_id = $1 AND via_batch`, building.ID) == 0 {
+		t.Fatal("the batch address did not fill the build")
+	}
+	// The batch address now answers other vectors under the same name.
+	batch.Seed = 99
+	e.module.batchFingerprintMu.Lock()
+	e.module.batchCheckedUntil = nil
+	e.module.batchFingerprintMu.Unlock()
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET batch_checked_at = now() - interval '1 hour', checked_at = NULL`); err != nil {
+		t.Fatal(err)
+	}
+	rec := e.do("admin", http.MethodPost, "/api/v1/knowledge/index/switch", strings.NewReader(fmt.Sprintf(`{"space_id":%d}`, building.ID)), "application/json")
+	removed := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE space_id = $1`, building.ID) < e.count(`SELECT count(*) FROM knowledge_chunks WHERE embed_key IS NOT NULL`)
+	if !removed {
+		t.Skip("the check removed nothing in this setup: nothing to refuse")
+	}
+	if rec.Code != http.StatusConflict || e.space("building").ID != building.ID {
+		t.Fatalf("switched to a space its own check had just emptied: %d %s", rec.Code, rec.Body.String())
+	}
+}

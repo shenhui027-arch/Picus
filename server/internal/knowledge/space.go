@@ -655,18 +655,8 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if building == nil || building.IndexedAt == nil {
 		return userErrorCode("knowledge.index_not_ready", "这个空间尚未建好，暂时不能切换")
 	}
-	counts, err := m.spaceCounts(ctx, buildingID)
-	if err != nil {
+	if err := m.switchRefusal(ctx, buildingID); err != nil {
 		return err
-	}
-	if reason := counts.switchBlock(); reason != "" {
-		leftOut, allowed := counts.leftOut(), counts.switchAllowed()
-		params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
-		if reason == "left_out" {
-			return &userError{code: "knowledge.index_switch_left_out", params: params,
-				message: fmt.Sprintf("有 %d 个片段已放弃或服务过慢（最多允许 %d 个），请先点「重试失败项」，或检查嵌入服务", leftOut, allowed)}
-		}
-		return &userError{code: "knowledge.index_switch_pending", params: params, message: "还有片段在等待计算或重试，算完才能切换"}
 	}
 	current, err := m.models.Embedding(ctx)
 	if err != nil {
@@ -683,6 +673,11 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if !matched {
 		return userErrorCode("knowledge.index_model_changed", "模型指纹已经变化，请重建空间后再切换")
 	}
+	// The check can remove vectors (what the batch address wrote since it last answered like the
+	// primary), which leaves chunks to compute again: the space is judged once more as it is now.
+	if err := m.switchRefusal(ctx, buildingID); err != nil {
+		return err
+	}
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -698,6 +693,35 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// switchRefusal says why the building space cannot be switched to as it is now; nil when it can.
+func (m *Module) switchRefusal(ctx context.Context, buildingID int64) error {
+	counts, err := m.spaceCounts(ctx, buildingID)
+	if err != nil {
+		return err
+	}
+	reason := counts.switchBlock()
+	if reason == "" {
+		// Vectors of an inconsistent batch address are removed in batches; until the last is gone
+		// the counts still include them.
+		var cleaning bool
+		if err := m.store.pool.QueryRow(ctx, `SELECT last_error = $2 FROM knowledge_embedding_spaces WHERE id = $1`,
+			buildingID, batchCleanupPendingMessage).Scan(&cleaning); err != nil {
+			return err
+		}
+		if !cleaning {
+			return nil
+		}
+		reason = "pending"
+	}
+	leftOut, allowed := counts.leftOut(), counts.switchAllowed()
+	params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
+	if reason == "left_out" {
+		return &userError{code: "knowledge.index_switch_left_out", params: params,
+			message: fmt.Sprintf("有 %d 个片段已放弃或服务过慢（最多允许 %d 个），请先点「重试失败项」，或检查嵌入服务", leftOut, allowed)}
+	}
+	return &userError{code: "knowledge.index_switch_pending", params: params, message: "还有片段在等待计算或重试，算完才能切换"}
 }
 
 func (m *Module) rollbackSpace(ctx context.Context, actor string, retiredID int64) error {
@@ -761,6 +785,23 @@ func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
 		if sp.State == "active" {
 			state = "building"
 			break
+		}
+	}
+	if state == "building" {
+		// One build per configuration: a second rebuild continues the build under way instead of
+		// adding a space the indexer would fill as well and nothing would ever clear (a build that
+		// still matches the configuration is never abandoned). A build whose vectors no longer
+		// match the service is replaced.
+		for _, sp := range spaces {
+			if sp.State != "building" || !sameSnapshot(sp, cfg) {
+				continue
+			}
+			if sp.FingerprintMismatchAt == nil {
+				return nil
+			}
+			if err := m.deleteSpace(ctx, sp.ID); err != nil {
+				return err
+			}
 		}
 	}
 	_, err = m.createSpace(ctx, cfg, state, actor)
