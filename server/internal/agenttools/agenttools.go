@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -103,9 +104,33 @@ func decodeArgs(raw json.RawMessage, into any) error {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(into); err != nil {
+		// encoding/json says: json: unknown field "x". Name the fields the tool takes, so the
+		// model can correct the call instead of guessing again.
+		if field, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+			return userError("参数有误：不认识的字段 %s；这个工具可用的字段：%s", field, strings.Join(argFields(into), "、"))
+		}
 		return userError("参数有误：%v", err)
 	}
 	return nil
+}
+
+// argFields lists the JSON names of the arguments struct into points at.
+func argFields(into any) []string {
+	t := reflect.TypeOf(into)
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	var names []string
+	if t.Kind() != reflect.Struct {
+		return names
+	}
+	for i := range t.NumField() {
+		name, _, _ := strings.Cut(t.Field(i).Tag.Get("json"), ",")
+		if name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // get calls a GET route of the platform in process as user and decodes the JSON answer into out.

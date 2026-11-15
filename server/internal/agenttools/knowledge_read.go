@@ -110,7 +110,7 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 			case failure.status == http.StatusNotFound && failure.code == "knowledge.document_not_found":
 				return agent.ToolResult{}, userError("这篇文档不存在或已删除，请重新 search_knowledge")
 			case failure.status == http.StatusNotFound && failure.code == "knowledge.chunk_not_found":
-				return agent.ToolResult{}, userError("这篇文档已更新，没有这个片段了，请重新 search_knowledge")
+				return agent.ToolResult{}, userError("这篇文档里没有 ref 指的那个片段（文档内容没有变，是 ref 写错了）：请原样使用 search_knowledge 结果里的 ref，不要自己改写片段号")
 			}
 		}
 		return agent.ToolResult{}, err
