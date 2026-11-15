@@ -31,10 +31,9 @@ const (
 	modelReject   = "picus-fake-reject"
 	modelTruncate = "picus-fake-truncate"
 	modelGather   = "picus-fake-gather"
-	modelCutoff   = "picus-fake-cutoff"
 )
 
-var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate, modelGather, modelCutoff}
+var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate, modelGather}
 
 // server holds the few knobs tests need to override.
 type server struct {
@@ -43,7 +42,7 @@ type server struct {
 	seq        atomic.Int64
 
 	mu  sync.Mutex
-	cut map[string]bool // requests picus-fake-cutoff has already broken off once
+	cut map[string]bool // requests an injected failure has already been played on (inject.go)
 }
 
 func newServer() *server {
@@ -187,8 +186,7 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		delay = s.slowDelay
 	}
 	id := fmt.Sprintf("chatcmpl-fake-%d", s.seq.Add(1))
-	if req.Model == modelCutoff && s.cutFirst(&req) {
-		s.breakOff(w, &req, rep, id)
+	if s.inject(w, &req, rep, id) {
 		return
 	}
 	if req.Stream {
@@ -196,22 +194,6 @@ func (s *server) chat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.plain(w, &req, rep, id)
-}
-
-// cutFirst reports whether this request is seen for the first time, and remembers it: the cutoff
-// scenario breaks every request off once and answers it whole when it comes again, as a retry does.
-func (s *server) cutFirst(req *chatRequest) bool {
-	key, _ := json.Marshal(req.Messages)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cut == nil {
-		s.cut = map[string]bool{}
-	}
-	if s.cut[string(key)] {
-		return false
-	}
-	s.cut[string(key)] = true
-	return true
 }
 
 // breakOff starts the answer and drops the connection in the middle, as a crashing service or a
