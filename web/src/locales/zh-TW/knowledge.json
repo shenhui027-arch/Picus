@@ -1,5 +1,7 @@
 {
   "pack": {
+    "choose": "選擇檔案",
+    "noFile": "還沒有選擇",
     "more": "更多",
     "exportTitle": "匯出知識庫",
     "importTitle": "匯入知識庫",

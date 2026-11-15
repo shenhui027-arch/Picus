@@ -1,5 +1,7 @@
 {
   "pack": {
+    "choose": "选择文件",
+    "noFile": "还没有选择",
     "more": "更多",
     "exportTitle": "导出知识库",
     "importTitle": "导入知识库",

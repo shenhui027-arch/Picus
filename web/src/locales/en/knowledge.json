@@ -1,5 +1,7 @@
 {
   "pack": {
+    "choose": "Choose file",
+    "noFile": "No file chosen",
     "more": "More",
     "exportTitle": "Export knowledge base",
     "importTitle": "Import knowledge base",

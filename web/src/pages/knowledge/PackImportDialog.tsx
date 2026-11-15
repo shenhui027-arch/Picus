@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, Field, Input, Spinner } from '../../ui';
@@ -20,6 +20,7 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
   const { t } = useTranslation('knowledge');
   const client = useQueryClient();
   const [file, setFile] = useState<File | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
   const [passphrase, setPassphrase] = useState('');
   const [snapshot, setSnapshot] = useState<KnowledgeImportJob | null>(null);
   const [busy, setBusy] = useState(false);
@@ -89,7 +90,13 @@ export function PackImportDialog({ onClose }: { onClose: () => void }) {
           <div className="flex flex-col gap-3 text-[13px] leading-5" aria-live="polite">
             {!job && (
               <>
-                <Field label={t('pack.file')}>{control => <Input {...control} type="file" accept=".tar.gz,.tgz,application/gzip" disabled={busy} onChange={event => setFile(event.target.files?.[0] ?? null)} />}</Field>
+                <Field label={t('pack.file')}>{control => (
+                  <div className="flex min-w-0 items-center gap-3">
+                    <input ref={picker} {...control} type="file" accept=".tar.gz,.tgz,application/gzip" className="hidden" onChange={event => setFile(event.target.files?.[0] ?? null)} />
+                    <Button disabled={busy} onClick={() => picker.current?.click()}>{t('pack.choose')}</Button>
+                    <span className={`min-w-0 truncate text-[13px] ${file ? 'font-mono text-fg' : 'text-dim'}`}>{file ? file.name : t('pack.noFile')}</span>
+                  </div>
+                )}</Field>
                 <Field label={t('pack.passphrase')}>{control => <Input {...control} type="password" autoComplete="off" value={passphrase} onChange={event => setPassphrase(event.target.value)} disabled={busy} />}</Field>
               </>
             )}

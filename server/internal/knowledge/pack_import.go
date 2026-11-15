@@ -92,7 +92,7 @@ func (m *Module) executePackJob(ctx context.Context, job packImportJob, actor st
 	advance := func(filePath string) error {
 		progress.Done++
 		progress.CurrentPath = filePath
-		if progress.Done%50 == 0 || progress.Done == progress.Total {
+		if progress.Done%10 == 0 || progress.Done == progress.Total { // often enough for the progress bar to move
 			return m.savePackProgress(ctx, job.ID, progress)
 		}
 		return ctx.Err()
