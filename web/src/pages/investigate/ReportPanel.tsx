@@ -224,9 +224,9 @@ function HistorySelect({ history, latestId, value, onChange }: { history: Histor
   const timezone = useTimezone();
   const labelID = useId();
   return (
-    <div className="inline-flex items-center gap-2 text-xs text-muted">
-      <span id={labelID}>{t('historyCount', { count: history.length })}</span>
-      <div className="w-[340px] max-w-full">
+    <div className="flex max-w-full flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+      <span id={labelID} className="shrink-0">{t('historyCount', { count: history.length })}</span>
+      <div className="w-[340px] min-w-0 max-w-full">
         <Select value={String(value)} onValueChange={next => onChange(Number(next) === latestId ? null : Number(next))}>
           <SelectTrigger aria-labelledby={labelID}><SelectValue /></SelectTrigger>
           <SelectContent>
