@@ -200,6 +200,22 @@ func (m *Module) deleteSpace(ctx context.Context, id int64) error {
 	return err
 }
 
+// abandonedPurge is when an abandoned build is deleted: rollbackWindow after it was left, unless it
+// is the build of the active space's own model (same name, dimensions, prefixes and input), which
+// is kept as long as that space is: nil then. The status shows the same answer reconcileSpaces acts on.
+func abandonedPurge(sp embeddingSpace, active *embeddingSpace) *time.Time {
+	if sp.AbandonedAt == nil {
+		return nil
+	}
+	if active != nil && llm.ModelNameKey(sp.Model) == llm.ModelNameKey(active.Model) &&
+		sp.RequestDimensions == active.RequestDimensions && sp.QueryPrefix == active.QueryPrefix &&
+		sp.DocumentPrefix == active.DocumentPrefix && sp.InputVersion == active.InputVersion {
+		return nil
+	}
+	at := sp.AbandonedAt.Add(rollbackWindow)
+	return &at
+}
+
 func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) error {
 	spaces, err := m.loadSpaces(ctx)
 	if err != nil {
@@ -233,14 +249,9 @@ func (m *Module) reconcileSpaces(ctx context.Context, cfg llm.EmbeddingConfig) e
 				if _, err := m.store.pool.Exec(ctx, `UPDATE knowledge_embedding_spaces SET abandoned_at = now() WHERE id = $1`, sp.ID); err != nil {
 					return err
 				}
-			} else if !sp.AbandonedAt.Add(rollbackWindow).After(m.now()) {
-				rollbackCandidate := active != nil && llm.ModelNameKey(sp.Model) == llm.ModelNameKey(active.Model) &&
-					sp.RequestDimensions == active.RequestDimensions && sp.QueryPrefix == active.QueryPrefix &&
-					sp.DocumentPrefix == active.DocumentPrefix && sp.InputVersion == active.InputVersion
-				if !rollbackCandidate {
-					if err := m.deleteSpace(ctx, sp.ID); err != nil {
-						return err
-					}
+			} else if purge := abandonedPurge(*sp, active); purge != nil && !purge.After(m.now()) {
+				if err := m.deleteSpace(ctx, sp.ID); err != nil {
+					return err
 				}
 			}
 		case "retired":

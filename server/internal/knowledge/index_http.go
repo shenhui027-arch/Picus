@@ -69,13 +69,17 @@ func (c indexCounts) switchBlock(lastError string) string {
 
 type indexSpace struct {
 	embeddingSpace
-	BatchHost     string      `json:"batch_host"`
-	Fillable      bool        `json:"fillable"`
-	RollbackUntil *time.Time  `json:"rollback_until"`
-	Counts        indexCounts `json:"counts"`
-	Coverage      float64     `json:"coverage"`
-	CanSwitch     bool        `json:"can_switch"`
-	SwitchBlock   string      `json:"switch_block,omitempty"`
+	BatchHost     string     `json:"batch_host"`
+	Fillable      bool       `json:"fillable"`
+	RollbackUntil *time.Time `json:"rollback_until"`
+	// A build the configuration moved away from: since when, and when it is deleted. The embedded
+	// field is hidden from JSON, so the console would otherwise show it as still being built.
+	AbandonedAt *time.Time  `json:"abandoned_at"`
+	PurgeAt     *time.Time  `json:"purge_at"`
+	Counts      indexCounts `json:"counts"`
+	Coverage    float64     `json:"coverage"`
+	CanSwitch   bool        `json:"can_switch"`
+	SwitchBlock string      `json:"switch_block,omitempty"`
 	// With switch_block "left_out": how many are left out and how many may be.
 	SwitchLeftOut int64 `json:"switch_left_out,omitempty"`
 	SwitchAllowed int64 `json:"switch_allowed,omitempty"`
@@ -223,6 +227,12 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		cfg, configErr = m.models.Embedding(ctx)
 	}
 	configuredSpace := false
+	var activeSpace *embeddingSpace
+	for i := range spaces {
+		if spaces[i].State == "active" {
+			activeSpace = &spaces[i]
+		}
+	}
 	for _, sp := range spaces {
 		fillable := false
 		if m.models != nil && configErr == nil {
@@ -251,6 +261,11 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 				item.SwitchLeftOut, item.SwitchAllowed = counts.leftOut(), counts.switchAllowed()
 			}
 		}
+		if sp.State == "building" && sp.AbandonedAt != nil {
+			// nil when it is kept with the active index; may lie in the past when the indexer has not
+			// run since (a broken configuration stops it), which the console says as "soon".
+			item.AbandonedAt, item.PurgeAt = sp.AbandonedAt, abandonedPurge(sp, activeSpace)
+		}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)
 			item.RollbackUntil = &until
@@ -276,7 +291,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		        CASE WHEN f.too_long THEN format('片段超过服务的输入上限 %s token，没有截断', s.max_input_tokens)
 		          ELSE f.last_error END AS last_error
 		   FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
-		  WHERE s.state IN ('active', 'building')
+		  WHERE s.state IN ('active', 'building') AND s.abandoned_at IS NULL
 		), grouped AS (
 		 SELECT f.last_error, count(*) AS count,
 		        max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE

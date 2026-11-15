@@ -25,7 +25,11 @@
     "conflictPaths": "Conflicts {{count}}",
     "failurePaths": "Failed {{count}}",
     "repoFiles": "{{count}} files",
-    "repoDecision": { "new": "New", "update": "Update", "skip": "Skip" },
+    "repoDecision": {
+      "new": "New",
+      "update": "Update",
+      "skip": "Skip"
+    },
     "vectorsAdopt": "About {{percent}}% of vectors can be reused; the rest will be computed locally after import",
     "vectorsNone": "This pack has no vectors; they will be computed locally after import",
     "vectorsDiscard": "Vectors will not be reused: {{reason}}. They will be computed locally after import",
@@ -41,8 +45,19 @@
     "resultDocuments": "New {{new}} · Updated {{updated}} · Skipped {{skipped}} · Conflicts {{conflicts}} · Failed {{failed}}",
     "resultOther": "Deleted {{deleted}} · Repositories {{repos}} · Vectors inserted {{vectors_inserted}}",
     "resultVectors": "Vectors: {{decision}}",
-    "vectorDecision": { "adopt": "reused", "discard": "discarded; compute locally", "none": "none in pack" },
-    "state": { "checked": "Check complete", "running": "Importing", "done": "Import complete", "failed": "Import failed", "cancelled": "Cancelled", "interrupted": "Import interrupted. Upload the pack again." },
+    "vectorDecision": {
+      "adopt": "reused",
+      "discard": "discarded; compute locally",
+      "none": "none in pack"
+    },
+    "state": {
+      "checked": "Check complete",
+      "running": "Importing",
+      "done": "Import complete",
+      "failed": "Import failed",
+      "cancelled": "Cancelled",
+      "interrupted": "Import interrupted. Upload the pack again."
+    },
     "offline": "Offline",
     "historyUnavailable": "Version history unavailable",
     "offlineReason": "Offline source; no Git service to connect to",
@@ -464,7 +479,14 @@
     "dimensions": "{{n}} dims",
     "space": {
       "active": "Active",
-      "building": "Building"
+      "building": "Building",
+      "abandoned": "Abandoned"
+    },
+    "abandoned": {
+      "indexed": "{{n}} vectors built, unfinished",
+      "keep": "Kept until {{time}}, then deleted automatically. Switching the vector model back to it before then resumes the build.",
+      "keptWithActive": "The same model as the active index, so it is kept as long as that index is; switching back to its configuration resumes the build.",
+      "deletingSoon": "Past its keeping period; it will be deleted soon."
     },
     "rollbackUntil": "Can switch back until {{time}}",
     "actions": "Vector index actions",
