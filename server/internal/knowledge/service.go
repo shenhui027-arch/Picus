@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	reviewAfter = 180 * 24 * time.Hour // a document not updated for this long needs review
+	reviewAfter     = 180 * 24 * time.Hour // a document not updated for this long needs review
+	verifyAfterDays = 180                  // a document last verified this many days ago needs checking again
 )
 
 // maxConcurrentImports is how many import requests parse files at once across the server; each
@@ -112,7 +113,23 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
 		format: format, path: filePath, body: file.Body, original: data, sha256: hex.EncodeToString(sum[:]),
 		source: defaults.source, owner: firstNonEmpty(file.Owner, defaults.owner),
+		service: file.Service, environment: file.Environment,
 		importedBy: importedBy, updatedAt: m.now(),
+	}
+	for _, set := range []struct {
+		attr  string
+		value string
+	}{{"type", file.Type}, {"owner", file.Owner}, {"service", file.Service}, {"environment", file.Environment}, {"verified_at", file.Verified}} {
+		if set.value != "" {
+			doc.fileAttrs = append(doc.fileAttrs, set.attr)
+		}
+	}
+	if file.Verified != "" {
+		verified, err := parseVerified(file.Verified)
+		if err != nil {
+			return newDocument{}, err
+		}
+		doc.verifiedAt = &verified
 	}
 	switch {
 	case file.Type != "":
@@ -187,12 +204,24 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 	return result, nil
 }
 
-// present puts times in the site zone and works out whether the document needs review.
+// present puts times in the site zone and works out whether the document needs review, and
+// whether its last check is too old to trust.
 func (m *Module) present(d Document) Document {
 	d.UpdatedAt = d.UpdatedAt.In(m.loc).Truncate(time.Second)
 	d.ImportedAt = d.ImportedAt.In(m.loc).Truncate(time.Second)
 	d.NeedsReview = d.RepoID == nil && d.UpdatedAt.Before(m.now().Add(-reviewAfter))
+	if d.VerifiedAt != nil {
+		if verified, err := time.ParseInLocation(time.DateOnly, *d.VerifiedAt, m.loc); err == nil {
+			d.NeedsVerification = verified.Before(m.today().AddDate(0, 0, -verifyAfterDays))
+		}
+	}
 	return d
+}
+
+// today is 00:00 of the current day in the site zone.
+func (m *Module) today() time.Time {
+	now := m.now().In(m.loc)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, m.loc)
 }
 
 // SearchHit is one document in search results, shown by its best matching chunk.

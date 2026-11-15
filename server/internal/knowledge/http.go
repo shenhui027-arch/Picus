@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -33,6 +34,8 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/knowledge/documents", "operator", m.importDocuments)
 	r.Handle("GET /api/v1/knowledge/documents", "viewer", m.listDocuments)
 	r.Handle("GET /api/v1/knowledge/documents/{id}", "viewer", m.getDocument)
+	r.Handle("PATCH /api/v1/knowledge/documents/{id}", "operator", m.updateDocumentAttrs)
+	r.Handle("GET /api/v1/knowledge/facets", "viewer", m.facets)
 	r.Handle("GET /api/v1/knowledge/documents/{id}/file", "viewer", m.downloadFile)
 	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
@@ -195,11 +198,15 @@ func (m *Module) listDocuments(w http.ResponseWriter, r *http.Request, _ auth.Us
 	if !ok {
 		return
 	}
+	attrs, ok := attrFilters(w, query)
+	if !ok {
+		return
+	}
 	page, pageSize, ok := paging(w, query, 20, listPageMax)
 	if !ok {
 		return
 	}
-	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), repoID, pageSize, (page-1)*pageSize)
+	docs, total, err := m.store.list(r.Context(), docType, strings.TrimSpace(query.Get("q")), repoID, attrs, pageSize, (page-1)*pageSize)
 	if err != nil {
 		httpapi.Fail(m.log, w, r, err)
 		return
@@ -215,6 +222,11 @@ func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User
 	if !ok {
 		return
 	}
+	m.writeDocument(w, r, id)
+}
+
+// writeDocument answers with the document detail: the document, its body and its sections.
+func (m *Module) writeDocument(w http.ResponseWriter, r *http.Request, id int64) {
 	doc, body, sections, err := m.store.document(r.Context(), id)
 	if errors.Is(err, errNotFound) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
@@ -293,6 +305,122 @@ func (m *Module) deleteDocument(w http.ResponseWriter, r *http.Request, user aut
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// optionalText is a request field that may be left out, set to null or set to a string.
+type optionalText struct {
+	set   bool
+	value *string
+}
+
+func (o *optionalText) UnmarshalJSON(data []byte) error {
+	o.set = true
+	if string(data) == "null" {
+		o.value = nil
+		return nil
+	}
+	var s string
+	if err := json.Unmarshal(data, &s); err != nil {
+		return err
+	}
+	o.value = &s
+	return nil
+}
+
+// updateDocumentAttrs changes the attributes named in the body. None of them is part of what is
+// cut or embedded, so the chunks and vectors stay as they are.
+func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, user auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Type        optionalText `json:"type"`
+		Owner       optionalText `json:"owner"`
+		Service     optionalText `json:"service"`
+		Environment optionalText `json:"environment"`
+		VerifiedAt  optionalText `json:"verified_at"`
+	}
+	if !httpapi.ReadJSON(w, r, &body) {
+		return
+	}
+	var p attrsPatch
+	if body.Type.set {
+		if v := body.Type.value; v == nil || *v == "code" || !isDocType(*v) {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_type", "文档类型只能是 sop、runbook、case、manual 之一")
+			return
+		}
+		p.docType, p.fields = body.Type.value, append(p.fields, "type")
+	}
+	for _, f := range []struct {
+		name string
+		in   optionalText
+		out  **string
+	}{{"owner", body.Owner, &p.owner}, {"service", body.Service, &p.service}, {"environment", body.Environment, &p.environment}} {
+		if !f.in.set {
+			continue
+		}
+		value := "" // null clears the attribute, as an empty string does
+		if f.in.value != nil {
+			value = strings.TrimSpace(*f.in.value)
+		}
+		if utf8.RuneCountInString(value) > maxFieldRunes {
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_too_long",
+				fmt.Sprintf("%s 最多 %d 个字", f.name, maxFieldRunes), map[string]any{"field": f.name})
+			return
+		}
+		*f.out, p.fields = &value, append(p.fields, f.name)
+	}
+	if body.VerifiedAt.set {
+		p.verifiedSet, p.fields = true, append(p.fields, "verified_at")
+		if v := body.VerifiedAt.value; v != nil {
+			day, err := time.ParseInLocation(time.DateOnly, *v, m.loc)
+			if err != nil || day.After(m.today()) {
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_verified", "核实日期必须是不晚于今天的日期，格式 YYYY-MM-DD")
+				return
+			}
+			formatted := day.Format(time.DateOnly)
+			p.verifiedAt = &formatted
+		}
+	}
+	err := m.store.updateAttrs(r.Context(), id, p, user.Username)
+	if errors.Is(err, errAttrsNotEditable) {
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.attrs_not_editable", "代码仓库同步的文件和事件复盘生成的案例不能在这里修改属性")
+		return
+	}
+	if errors.Is(err, errNotFound) {
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
+		return
+	}
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	m.writeDocument(w, r, id)
+}
+
+func (m *Module) facets(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	facets, err := m.store.facets(r.Context())
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, facets)
+}
+
+// attrFilters reads the attribute filters shared by the document list and search. Values match
+// exactly, as stored.
+func attrFilters(w http.ResponseWriter, query url.Values) (attrFilter, bool) {
+	f := attrFilter{service: query.Get("service"), environment: query.Get("environment"), owner: query.Get("owner")}
+	if value := query.Get("verified_after"); value != "" {
+		day, err := time.Parse(time.DateOnly, value)
+		if err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_verified", "verified_after 必须是 YYYY-MM-DD 格式的日期")
+			return attrFilter{}, false
+		}
+		f.verifiedAfter = day.Format(time.DateOnly)
+	}
+	return f, true
+}
+
 func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.User) {
 	started := time.Now()
 	query := r.URL.Query()
@@ -315,6 +443,9 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 	}
 	scope, ok := searchSource(w, query, repoID)
 	if !ok {
+		return
+	}
+	if scope.attrs, ok = attrFilters(w, query); !ok {
 		return
 	}
 	semantic, waitMS := true, 2000
