@@ -207,6 +207,33 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 			out.Bytes = received
 			return err
 		}
+		// deepen-not cuts at every commit with a parent the older version has, merges included: a
+		// branch merged into the release line comes back as the merge alone, without what its
+		// other parents brought. Ask for those parents, still without the older version's commits,
+		// until nothing new is missing; a parent the older version has comes back as nothing.
+		if from != "" && !truncated {
+			asked := map[plumbing.Hash]bool{}
+			for range mergeRounds {
+				wants, err := boundaryParents(store, head, base, asked)
+				if err != nil || len(wants) == 0 {
+					break
+				}
+				n, err := f.upload(ctx, src, store, session, adv, wants, packp.DepthReference(from), "tree:0")
+				received += n
+				// Every parent asked for is the older version's: the server answers with nothing.
+				if errors.Is(err, transport.ErrEmptyUploadPackRequest) {
+					continue
+				}
+				if errors.Is(err, ErrTooLarge) {
+					truncated = true
+					break
+				}
+				if err != nil {
+					out.Bytes = received
+					return err
+				}
+			}
+		}
 		out, ready, err = readInterval(store, head, base, f.limits.IntervalCommits)
 		out.Bytes = received
 		out.Truncated = out.Truncated || truncated
@@ -500,6 +527,61 @@ func fetchError(src Source, e *Egress, err error) error {
 		err = &redactedError{err: err, token: src.Token}
 	}
 	return err
+}
+
+// mergeRounds caps the requests for the other parents of merges an interval's first answer cut at.
+const mergeRounds = 8
+
+// boundaryParents lists the parents, not yet asked for and not in the store, of the boundary
+// (shallow) commits reachable from head without going through base's ancestors in the store.
+func boundaryParents(store *filesystem.Storage, head, base plumbing.Hash, asked map[plumbing.Hash]bool) ([]plumbing.Hash, error) {
+	shallow, err := store.Shallow()
+	if err != nil {
+		return nil, err
+	}
+	boundary := map[plumbing.Hash]bool{}
+	for _, hash := range shallow {
+		boundary[hash] = true
+	}
+	excluded := map[plumbing.Hash]bool{}
+	for stack := []plumbing.Hash{base}; base != plumbing.ZeroHash && len(stack) > 0; {
+		hash := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if excluded[hash] {
+			continue
+		}
+		excluded[hash] = true
+		if commit, err := object.GetCommit(store, hash); err == nil {
+			stack = append(stack, commit.ParentHashes...)
+		}
+	}
+	var wants []plumbing.Hash
+	seen := map[plumbing.Hash]bool{}
+	for stack := []plumbing.Hash{head}; len(stack) > 0; {
+		hash := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if seen[hash] || excluded[hash] {
+			continue
+		}
+		seen[hash] = true
+		commit, err := object.GetCommit(store, hash)
+		if err != nil {
+			continue
+		}
+		for _, parent := range commit.ParentHashes {
+			if errors.Is(store.HasEncodedObject(parent), plumbing.ErrObjectNotFound) {
+				// The older version itself is what deepen-not leaves out; asking for it would bring its
+				// whole history.
+				if boundary[hash] && !asked[parent] && parent != base {
+					asked[parent] = true
+					wants = append(wants, parent)
+				}
+				continue
+			}
+			stack = append(stack, parent)
+		}
+	}
+	return wants, nil
 }
 
 // readInterval accepts a cached shallow boundary, but requires every other parent to be present.
