@@ -32,7 +32,7 @@ import (
 // and the smallest upgrade; a commit is a candidate cause only with the version and the evidence
 // (file or function changed, PR or issue in the message), and a person confirms it.
 func (t *toolset) traceVersions() agent.Tool {
-	return tool("trace_versions",
+	return knowledgeTool("trace_versions",
 		"从代码仓库的在用版本逐个区间追溯问题的引入和修复。"+
 			"调查顺序：先用 repo_versions 确认在用版本，再用报错原文做 search_knowledge 检索，用 find_definition、find_references 定位文件和函数；"+
 			"然后用 trace_versions 向 back 追溯在用发布线的问题引入，再向 forward 找修复和最小升级版本。"+

@@ -25,13 +25,14 @@ type plan struct {
 	rootObj  string
 	rootKind string
 	change   string
-	rootNode *node   // the service or datastore at the root, nil for a host or an edge
-	rootHost string  // a host root
-	rootEdge *edge   // an edge root
-	alert    string  // entry | self | far | node
-	alertOn  *node   // for "node"
-	minDelay float64 // the alert must come at least this long after the fault
-	resolve  float64 // > 0: the fault ends this long after it began and the investigation comes after
+	rootNode *node      // the service or datastore at the root, nil for a host or an edge
+	rootHost string     // a host root
+	rootEdge *edge      // an edge root
+	alert    string     // entry | self | far | node
+	alertOn  *node      // for "node"
+	minDelay float64    // the alert must come at least this long after the fault
+	resolve  float64    // > 0: the fault ends this long after it began and the investigation comes after
+	settle   [2]float64 // with resolve: the investigation comes this many seconds after recovery; zero: 120 to 480
 
 	step        float64
 	hostMetrics bool
@@ -42,8 +43,18 @@ type plan struct {
 	noise       []string
 	missing     []string
 	falseAlarm  bool
+	spikes      [][2]float64 // a false alarm on a recurring harmless spike: the alert must fire on one of these
 	notes       []string
 	reject      string // the topology does not suit the recipe: try another attempt
+
+	// A root that already broke out before faultAt: its earlier episodes lie in the baseline.
+	// The alert objectives and the baseline of the truth leave them out (an objective is set for
+	// the healthy service), and the alert under investigation is a fresh firing in the episode
+	// that begins at faultAt.
+	recurring bool
+	earlier   [][2]float64             // the earlier episodes, seconds since the start
+	nowSpan   float64                  // > 0: the investigation comes 30s to 30s+nowSpan after the alert
+	check     func(now float64) string // once Now is known: why this attempt does not fit, or ""
 }
 
 func (p *plan) note(format string, args ...any) {
@@ -300,13 +311,42 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	// Alert rules: objectives from the baseline, then the first time each rule held for 2 minutes.
 	baseEnd := p.faultAt
 	for _, f := range p.faults {
-		if f.start < baseEnd && f.Kind != fCron {
+		if f.start < baseEnd && f.Kind != fCron && !(p.recurring && f.Root) {
 			baseEnd = f.start
 		}
 	}
 	baseEnd -= 60
 	rec := s.rec
 	baseFrom, baseTo := rec.bin(600), rec.bin(baseEnd)-1
+	// Bins whose two-minute window holds requests of an earlier episode of a recurring root.
+	var episodeBins [][2]int
+	for _, e := range p.earlier {
+		episodeBins = append(episodeBins, [2]int{rec.bin(e[0]), rec.bin(e[1] + 150)})
+	}
+	inEpisode := func(k int) bool {
+		for _, b := range episodeBins {
+			if k >= b[0] && k <= b[1] {
+				return true
+			}
+		}
+		return false
+	}
+	baseStats := func(h *hist) (calls, errs, sum float64) {
+		if len(episodeBins) == 0 {
+			return rec.stats(h, baseFrom, baseTo)
+		}
+		for k := baseFrom; k <= baseTo; k++ {
+			if !inEpisode(k) {
+				c, e, d := rec.stats(h, k, k)
+				calls, errs, sum = calls+c, errs+e, sum+d
+			}
+		}
+		return
+	}
+	alertFrom := rec.bin(baseEnd)
+	if p.recurring {
+		alertFrom = rec.bin(p.faultAt)
+	}
 	dropped := map[string]bool{}
 	for _, n := range append(append([]string{}, p.untraced...), p.noMetrics...) {
 		dropped[n] = true
@@ -351,6 +391,18 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 		if k < 0 {
 			return Scenario{}, "false alarm did not fire"
 		}
+		if len(p.spikes) > 0 {
+			// The firing two-minute windows (from two minutes before the alert) must hold a spike.
+			at, on := rec.sampleTime(k)-lag, false
+			for _, b := range p.spikes {
+				if b[0] < at && b[1] > at-240-rec.step {
+					on = true
+				}
+			}
+			if !on {
+				return Scenario{}, "the false alarm did not fire on a spike"
+			}
+		}
 		target = &fired{t.entry, k, why[k]}
 		fires = append(fires, *target)
 		sc.FaultAt = p.at(rec.sampleTime(k) - 120)
@@ -360,8 +412,9 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 				continue
 			}
 			worst := 0.0
-			for _, v := range rec.p99Series(rec.agg[n.idx])[max(0, baseFrom):max(0, baseTo)] {
-				if !math.IsNaN(v) && v > worst {
+			p99 := rec.p99Series(rec.agg[n.idx])
+			for k := max(0, baseFrom); k < max(0, baseTo); k++ {
+				if v := p99[k]; !inEpisode(k) && !math.IsNaN(v) && v > worst {
 					worst = v
 				}
 			}
@@ -369,7 +422,13 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 				n.slo = niceCeil(worst * (1.3 + 0.5*r.Float64()))
 			}
 			cond, why := rec.ruleState(rec.agg[n.idx], n.slo)
-			if k := rec.firstFiring(cond, rec.bin(baseEnd)); k >= 0 {
+			if p.recurring {
+				// Only a firing that begins in the current episode.
+				for k := 0; k < alertFrom && k < len(cond); k++ {
+					cond[k] = false
+				}
+			}
+			if k := rec.firstFiring(cond, alertFrom); k >= 0 {
 				fires = append(fires, fired{n, k, why[k]})
 			}
 		}
@@ -421,20 +480,33 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 	if alertAt-p.faultAt < p.minDelay {
 		return Scenario{}, fmt.Sprintf("the alert came %.0fs after the fault, want at least %.0fs", alertAt-p.faultAt, p.minDelay)
 	}
-	now := alertAt + 60 + 420*r.Float64()
+	u := r.Float64()
+	now := alertAt + 60 + 420*u
+	if p.nowSpan > 0 {
+		now = alertAt + 30 + p.nowSpan*u
+	}
 	if p.resolve > 0 {
 		resolved := p.faultAt + p.resolve
 		if alertAt >= resolved {
 			return Scenario{}, "the alert came after recovery"
 		}
 		sc.ResolvedAt = p.at(resolved)
-		now = resolved + 120 + 360*r.Float64()
+		settle := p.settle
+		if settle == [2]float64{} {
+			settle = [2]float64{120, 480}
+		}
+		now = resolved + settle[0] + (settle[1]-settle[0])*r.Float64()
 	}
 	if now > horizon-5 {
 		return Scenario{}, "the alert came too late for the simulated span"
 	}
 	sc.Now = p.at(now).Truncate(time.Second)
 	now = sc.Now.Sub(start).Seconds()
+	if p.check != nil {
+		if why := p.check(now); why != "" {
+			return Scenario{}, why
+		}
+	}
 	sc.End = sc.Now
 	sc.AlertService = target.n.name
 	sc.AlertAt = p.at(alertAt)
@@ -472,7 +544,7 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 			if !cands[n] || h == nil || n.name == p.rootObj {
 				continue
 			}
-			bc, be, bs := rec.stats(h, baseFrom, baseTo)
+			bc, be, bs := baseStats(h)
 			fc, fe, fs := rec.stats(h, fb, ft)
 			if bc < 1 || fc < 1 {
 				continue

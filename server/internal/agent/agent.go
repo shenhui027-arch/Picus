@@ -40,11 +40,18 @@ type Tool struct {
 	MinRole     string          // lowest role that may call it: "viewer", "operator" or "admin"
 	// Source says where the tool comes from, for display: "builtin", "skill", or "mcp:<server name>".
 	Source string
+	// Capability names what the tool reads, for a caller that lets a person switch a whole kind of
+	// reading off: CapabilityKnowledge for everything that reads the knowledge base, its code
+	// repositories and their history included. "" for the rest.
+	Capability string
 	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
 	// call; return a *UserError for failures the model should read and react to (bad query, data
 	// source down, nothing found) and any other error for the unexpected.
 	Run func(ctx context.Context, user auth.User, args json.RawMessage) (ToolResult, error)
 }
+
+// CapabilityKnowledge marks the tools that read the knowledge base.
+const CapabilityKnowledge = "knowledge"
 
 // ToolResult is what a call produced.
 type ToolResult struct {

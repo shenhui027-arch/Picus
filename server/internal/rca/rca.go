@@ -18,6 +18,10 @@ package rca
 
 import "time"
 
+// MinBaselineHistory needs half an hour to distinguish new symptoms from background activity,
+// leaving margin beyond the fifteen-minute backtrack and two-minute sustained detection.
+const MinBaselineHistory = 30 * time.Minute
+
 // Kinds of object a candidate can be.
 const (
 	KindService   = "service"
@@ -35,9 +39,10 @@ type Window struct{ Start, End time.Time }
 // Series is one metric on a regular grid. Values[i] is the value at Start + i*Step; a point the
 // store had no sample for is NaN and is never read as 0.
 type Series struct {
-	Start  time.Time
-	Step   time.Duration
-	Values []float64
+	Start      time.Time
+	Step       time.Duration
+	RateWindow time.Duration // rate smoothing delays the observed start of a propagated failure
+	Values     []float64
 }
 
 // At returns the time of point i.

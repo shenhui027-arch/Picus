@@ -195,7 +195,7 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 	})
 	models.set(first)
 	conv := conversation()
-	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv), map[string]any{"content": "这个问题是哪个版本引入的？"}); status != http.StatusOK {
+	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", conv), map[string]any{"use_knowledge": true, "content": "这个问题是哪个版本引入的？"}); status != http.StatusOK {
 		t.Fatalf("turn one: %d %s", status, raw)
 	}
 	stored := messages(conv)
@@ -213,7 +213,7 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 		return llmtest.Text("看完了")
 	})
 	models.set(second)
-	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/answer", conv), map[string]any{"message_id": stored[len(stored)-1].ID, "option_id": "more"}); status != http.StatusOK {
+	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/answer", conv), map[string]any{"use_knowledge": true, "message_id": stored[len(stored)-1].ID, "option_id": "more"}); status != http.StatusOK {
 		t.Fatalf("answer: %d %s", status, raw)
 	}
 	requests := second.Requests()
@@ -234,7 +234,7 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 	})
 	models.set(replay)
 	other := conversation()
-	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", other), map[string]any{"content": "接着追"}); status != http.StatusOK {
+	if status, raw := do("POST", fmt.Sprintf("/api/v1/assistant/conversations/%d/messages", other), map[string]any{"use_knowledge": true, "content": "接着追"}); status != http.StatusOK {
 		t.Fatalf("replay: %d %s", status, raw)
 	}
 	requests = replay.Requests()

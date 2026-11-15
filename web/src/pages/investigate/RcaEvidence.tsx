@@ -22,6 +22,7 @@ interface Candidate {
   onset?: { start?: string; end?: string; metric?: string };
   ranks?: Record<string, number | null | undefined>;
   neutral_signals?: string[]; // signals unknown for this candidate: their rank is a placeholder
+  recurring?: { earlier?: string[]; note?: string }; // the same anomaly appeared before this time
   supports?: (Support | string)[];
   against?: (Support | string)[];
 }
@@ -29,6 +30,9 @@ interface Candidate {
 interface CandidatesData {
   verdict?: string;
   alert_service?: string;
+  baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
+  elevated?: { object?: string; kind?: string; metric?: string; baseline?: number }[]; // with no_anomaly: error rates that are high all along
+  baseline_required_minutes?: number;
   candidates?: Candidate[];
   affected?: string[];
   excluded?: { object?: string; kind?: string; rule?: string; reason?: string }[];
@@ -153,6 +157,7 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
         <Mono>{candidate.object ?? t('unknown')}</Mono>
         {candidate.kind && <Badge>{t(`kind.${candidate.kind}`, { defaultValue: candidate.kind })}</Badge>}
         <span className={`min-w-0 flex-1 break-words ${reason !== undefined ? 'text-muted' : ''}`}>{change ?? <span className="text-dim">{t('unknown')}</span>}</span>
+        {(candidate.recurring?.earlier?.length ?? 0) > 0 && <Badge tone="warn">{t('recurring', { count: candidate.recurring?.earlier?.length ?? 0 })}</Badge>}
         {selected && <Badge tone="ok">{t('selected')}</Badge>}
         {reason !== undefined && <Badge>{t('ruledOut')}</Badge>}
         <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
@@ -164,6 +169,12 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
             <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
             {onset && <span>{t('onset')} <Mono>{onset}</Mono></span>}
           </p>
+          {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
+            <p className="m-0 text-xs text-muted">
+              {t('recurringEarlier')} {candidate.recurring?.earlier?.map(time => <Mono key={time}>{at(time)}</Mono>).reduce<ReactNode[]>((all, item, i) => (i ? [...all, '、', item] : [item]), [])}
+              <span className="ml-1.5">{t('recurringNote')}</span>
+            </p>
+          )}
           <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-muted">
             {rankSignals.map(signal => {
               const rank = candidate.ranks?.[signal];
@@ -235,12 +246,22 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
   const none = data.verdict === 'no_anomaly' || candidates.length === 0;
+  // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
+  const leads = data.verdict === 'insufficient_baseline';
   return (
     <div className="flex flex-col gap-2">
-      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{t('title')}</h3>
+      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}</h3>
+      {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
-      ) : (
+      ) : null}
+      {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
+        <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warn">
+          <span>{t('elevated')}</span>
+          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? `${(item.baseline * 100).toFixed(1)}%` : t('missing')}</span>)}
+        </p>
+      ) : null}
+      {none ? null : (
         <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow
