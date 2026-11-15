@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 	"picus/internal/auth"
 	"picus/internal/httpapi"
 	"picus/internal/incidents"
@@ -442,20 +442,17 @@ func (m *Module) readIncident(ctx context.Context, user auth.User, id int64) (in
 	return detail, http.StatusOK, nil
 }
 
-// The summary of a trace_versions step that stopped at a batch's end (agenttools.runTraceVersions);
-// the result itself may be cut before its last fields.
-var traceBatchResult = regexp.MustCompile(`累计 (d+)/d+：本轮区间已看完`)
-
 // traceGaps records, whatever the model wrote, each version trace that stopped at a batch's end: an
-// investigation has no one to confirm going on.
+// investigation has no one to confirm going on. The step's summary says so (the tool that writes it
+// reads it back: agenttools.TraceStoppedAtBatch).
 func traceGaps(steps []agent.Step) []string {
 	var gaps []string
 	for _, step := range steps {
 		if step.Name != "trace_versions" {
 			continue
 		}
-		if match := traceBatchResult.FindStringSubmatch(step.Summary); match != nil {
-			gaps = append(gaps, "版本追溯：已追溯 "+match[1]+" 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯")
+		if looked, ok := agenttools.TraceStoppedAtBatch(step.Summary); ok {
+			gaps = append(gaps, fmt.Sprintf("版本追溯：已追溯 %d 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯", looked))
 		}
 	}
 	return gaps

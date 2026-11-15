@@ -154,5 +154,37 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 	} else if strings.HasPrefix(out.Stop, "limit_") {
 		out.NextStep = "说明追溯停在哪个区间、找到和未找到的证据，以及已达到硬上限且不能继续；已有原因候选交由人确认。"
 	}
-	return result(out, fmt.Sprintf("%s 从在用版本 %s 向 %s 追溯 %d 个区间，累计 %d/%d：%s", a.Repo, out.InUse, out.Direction, len(out.Intervals), out.Looked, out.Planned, out.StopReason))
+	summary := fmt.Sprintf("%s 从在用版本 %s 向 %s 追溯 %d 个区间，", a.Repo, out.InUse, out.Direction, len(out.Intervals)) +
+		fmt.Sprintf(traceProgress, out.Looked, out.Planned) + out.StopReason
+	if out.Stop == "batch" {
+		summary += traceBatchMark
+	}
+	return result(out, summary)
+}
+
+// The end of a trace_versions summary: how far the whole trace is, and, when the call stopped at a
+// batch's end (going on needs the person's confirmation), a mark. TraceStoppedAtBatch reads them
+// back; both live here so that the wording and its reading cannot drift apart.
+const (
+	traceProgress  = "累计 %d/%d："
+	traceBatchMark = "（批末，待确认）"
+)
+
+// TraceStoppedAtBatch reports whether summary is that of a trace_versions call that stopped at a
+// batch's end, and how many intervals the trace had looked at by then. A step keeps its summary
+// whole, while its result may be cut before the fields that say this.
+func TraceStoppedAtBatch(summary string) (looked int, ok bool) {
+	rest, ok := strings.CutSuffix(summary, traceBatchMark)
+	if !ok {
+		return 0, false
+	}
+	i := strings.LastIndex(rest, "累计 ")
+	if i < 0 {
+		return 0, false
+	}
+	var planned int
+	if _, err := fmt.Sscanf(rest[i:], traceProgress, &looked, &planned); err != nil {
+		return 0, false
+	}
+	return looked, true
 }

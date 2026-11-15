@@ -231,3 +231,21 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 }
+
+// The summary trace_versions writes at a batch's end is the one TraceStoppedAtBatch reads.
+func TestTraceSummaryReadsBack(t *testing.T) {
+	f := newFake(map[string]reply{
+		"GET /api/v1/knowledge/repos":            ok(`{"items":[{"id":1,"name":"pool","status":"ok"}]}`),
+		"GET /api/v1/knowledge/repos/{id}/trace": ok(`{"direction":"back","in_use":"1.0.4","intervals":[],"looked":5,"planned":7,"stop":"batch","cursor":"c"}`),
+	})
+	res, err := toolNamed(t, Builtin(f.handler(), nil, nil), "trace_versions").Run(context.Background(), viewer, json.RawMessage(`{"repo":"pool","direction":"back","keyword":"x"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if looked, ok := TraceStoppedAtBatch(res.Summary); !ok || looked != 5 {
+		t.Fatalf("summary %q read back as %d %v", res.Summary, looked, ok)
+	}
+	if _, ok := TraceStoppedAtBatch("pool 从在用版本 1.0.4 向 back 追溯 2 个区间，累计 7/7：追溯计划已走完"); ok {
+		t.Fatal("an ended trace was read as stopped at a batch")
+	}
+}
