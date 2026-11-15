@@ -1,0 +1,85 @@
+import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { fullTokens, formatTokens } from '../../lib/tokens';
+import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
+import type { Step, StepUsage } from './types';
+
+/** The stop reasons this console words; any other is shown as the server named it. */
+const knownStops = new Set(['end', 'tool_use', 'max_tokens', 'content_filter']);
+
+const columns = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'thinking_tokens'] as const satisfies readonly (keyof StepUsage)[];
+
+/** A count as the row shows it: abbreviated, the exact number on hover; one not reported is unknown, never 0. */
+function Count({ value }: { value: number | null }) {
+  const { t } = useTranslation('assistant');
+  if (value === null) return <td className="px-2 py-1 text-right text-dim">{t('calls.unknown')}</td>;
+  return (
+    <td className="px-2 py-1 text-right" title={fullTokens(value)}>
+      {formatTokens(value)}
+    </td>
+  );
+}
+
+/**
+ * The model calls of a reply or a run, opened from a small count: who called, why each call
+ * stopped and what it cost. Nothing when no step is a model call; `separated` puts a dot before it,
+ * for a line of facts it joins.
+ */
+export function ModelCalls({ steps, separated = false }: { steps: Step[]; separated?: boolean }) {
+  const { t } = useTranslation('assistant');
+  const [open, setOpen] = useState(false);
+  const calls = steps.filter(step => step.kind === 'model' && step.status !== 'running' && step.usage);
+  if (calls.length === 0) return null;
+  const stop = (reason: string | null) => (reason === null ? null : knownStops.has(reason) ? t(`calls.stops.${reason}`) : reason);
+  return (
+    <>
+      {separated && <span aria-hidden>·</span>}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={`rounded-md px-1.5 tabular-nums motion-fast transition-colors hover:bg-panel-2 hover:text-muted ${open ? 'bg-panel-2 text-muted' : ''}`}
+          >
+            {t('calls.count', { count: calls.length })}
+          </button>
+        </PopoverTrigger>
+        <PopoverContent side="top" sideOffset={8} className="w-max! max-w-[calc(100vw-32px)] overflow-x-auto px-1 py-1.5" onCloseAutoFocus={event => event.preventDefault()}>
+          <table aria-label={t('calls.title')} className="border-collapse text-xs leading-5 tabular-nums">
+            <thead>
+              <tr className="text-dim">
+                <th className="px-2 py-0.5 text-left font-medium">
+                  <span className="sr-only">{t('calls.who')}</span>
+                </th>
+                <th className="px-2 py-0.5 text-left font-medium">{t('calls.stop')}</th>
+                {columns.map(column => (
+                  <th key={column} className="px-2 py-0.5 text-right font-medium">
+                    {t(`calls.columns.${column}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {calls.map(call => {
+                const usage = call.usage!;
+                const reason = stop(usage.stop_reason);
+                const plain = usage.stop_reason === 'end' || usage.stop_reason === 'tool_use';
+                return (
+                  <tr key={call.id} className="border-t border-line text-fg">
+                    <td className="whitespace-nowrap px-2 py-1 text-muted">{call.parent_step_id === null ? t('calls.coordinator') : call.name}</td>
+                    <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`} title={usage.stop_reason_raw ?? undefined}>
+                      {reason ?? t('calls.unknown')}
+                      {usage.stop_reason_raw && <span className="ml-1.5 font-mono text-[10px] text-dim">{usage.stop_reason_raw}</span>}
+                    </td>
+                    {columns.map(column => (
+                      <Count key={column} value={usage[column]} />
+                    ))}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </PopoverContent>
+      </Popover>
+    </>
+  );
+}

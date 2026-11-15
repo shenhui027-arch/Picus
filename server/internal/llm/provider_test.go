@@ -463,8 +463,8 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 		resp, err := newOpenAI(server.URL+"/v1", "m", "k", plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		switch {
-		case c.fails == "" && (err != nil || resp.StopReason != c.want):
-			t.Errorf("%s: stop %q (want %q), err %v", c.name, resp.StopReason, c.want, err)
+		case c.fails == "" && (err != nil || resp.StopReason != c.want || resp.StopReasonRaw != c.finish):
+			t.Errorf("%s: stop %q (want %q), raw %q, err %v", c.name, resp.StopReason, c.want, resp.StopReasonRaw, err)
 		case c.fails != "" && (err == nil || Classify(err).Kind != c.fails || !strings.Contains(err.Error(), c.finish)):
 			t.Errorf("%s: err %v (%s), want %s", c.name, err, Classify(err).Kind, c.fails)
 		}
@@ -487,8 +487,8 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 		resp, err := newAnthropic(server.URL, "m", "k", plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		switch {
-		case c.fails == "" && (err != nil || resp.StopReason != c.want):
-			t.Errorf("anthropic %s: stop %q (want %q), err %v", c.reason, resp.StopReason, c.want, err)
+		case c.fails == "" && (err != nil || resp.StopReason != c.want || resp.StopReasonRaw != c.reason):
+			t.Errorf("anthropic %s: stop %q (want %q), raw %q, err %v", c.reason, resp.StopReason, c.want, resp.StopReasonRaw, err)
 		case c.fails != "" && (err == nil || Classify(err).Kind != c.fails || !strings.Contains(err.Error(), c.reason)):
 			t.Errorf("anthropic %s: err %v (%s), want %s", c.reason, err, Classify(err).Kind, c.fails)
 		}
@@ -1197,5 +1197,97 @@ func TestClientSaysFixedPrefix(t *testing.T) {
 	p.PrefixCheck = true
 	if !FixedPrefix(newAnthropic("http://x", "m", "k", p, nil)) {
 		t.Fatal("a checking profile does not ask for a fixed prefix")
+	}
+}
+
+// Anthropic signs a thinking over everything before it, and earlier turns do not go back as they
+// were sent: its profile replays within the turn in progress only. The answers of earlier turns go
+// back without their thinking; the answers of the turn's own tool loop (after the last user
+// message) go back with it, as the API requires.
+func TestAnthropicReplaysThinkingWithinTheTurnOnly(t *testing.T) {
+	profile := profileOf(KindAnthropic, "", "claude-opus-5-5")
+	if profile.Replay != catalog.ReplayTurn {
+		t.Fatalf("anthropic replay %q", profile.Replay)
+	}
+	earlier := &Reasoning{Text: "上一轮", State: json.RawMessage(`[{"type":"thinking","thinking":"上一轮","signature":"sig-0"}]`)}
+	inLoop := &Reasoning{Text: "先看指标", State: json.RawMessage(`[{"type":"thinking","thinking":"先看指标","signature":"sig-1"}]`)}
+	req := toolRequest()
+	req.Reasoning = ReasoningMedium
+	req.Messages = []Message{
+		{Role: RoleUser, Text: "web-1 怎么了"},
+		{Role: RoleAssistant, Text: "CPU 高", Reasoning: earlier},
+		{Role: RoleUser, Text: "查一下 web-1"},
+		{Role: RoleAssistant, Text: "我查一下", Reasoning: inLoop, ToolCalls: []ToolCall{{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-1"}`)}}},
+		{Role: RoleTool, ToolCallID: "toolu_1", Text: "cpu 90%"},
+	}
+	body, _ := chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
+	if content := get(t, body, "messages", 1, "content").([]any); len(content) != 1 || get(t, content, 0, "type") != "text" {
+		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
+	}
+	if content := get(t, body, "messages", 3, "content").([]any); len(content) != 3 ||
+		get(t, content, 0, "type") != "thinking" || get(t, content, 0, "signature") != "sig-1" {
+		t.Fatalf("the tool loop's answer went back without its thinking: %v", content)
+	}
+	// Two tool rounds within the turn both keep theirs.
+	again := &Reasoning{Text: "再看日志", State: json.RawMessage(`[{"type":"thinking","thinking":"再看日志","signature":"sig-2"}]`)}
+	req.Messages = append(req.Messages,
+		Message{Role: RoleAssistant, Reasoning: again, ToolCalls: []ToolCall{{ID: "toolu_2", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-2"}`)}}},
+		Message{Role: RoleTool, ToolCallID: "toolu_2", Text: "正常"})
+	body, _ = chatOnce(t, anthropicTextStream, anthropicWith(profile), req)
+	for i, sig := range map[int]string{3: "sig-1", 5: "sig-2"} {
+		if get(t, body, "messages", i, "content", 0, "signature") != sig {
+			t.Fatalf("tool round %d: %v", i, get(t, body, "messages", i))
+		}
+	}
+	if content := get(t, body, "messages", 1, "content").([]any); len(content) != 1 {
+		t.Fatalf("an earlier turn's answer went back with its thinking: %v", content)
+	}
+}
+
+// Where the thinking of earlier answers starts going back, for each replay a profile may say; only
+// "turn" depends on where the last user message is, the others are as they were.
+func TestReplayFromFollowsTheProfile(t *testing.T) {
+	r := &Reasoning{Text: "想"}
+	messages := []Message{
+		{Role: RoleUser, Text: "一"},
+		{Role: RoleAssistant, Text: "答一", Reasoning: r},
+		{Role: RoleUser, Text: "二"},
+		{Role: RoleAssistant, Reasoning: r, ToolCalls: []ToolCall{{ID: "c", Name: "lookup", Arguments: json.RawMessage(`{}`)}}},
+		{Role: RoleTool, ToolCallID: "c", Text: "好"},
+	}
+	tools := []ToolSpec{{Name: "lookup", Schema: json.RawMessage(`{"type":"object"}`)}}
+	none := len(messages)
+	for _, c := range []struct {
+		replay                  catalog.Replay
+		withTools, withoutTools int
+		acrossTurns             bool
+	}{
+		{catalog.ReplayUnknown, 0, 0, true},
+		{catalog.ReplayAlways, 0, 0, true},
+		{catalog.ReplayWithTools, 0, none, true},
+		{catalog.ReplayNever, none, none, false},
+		{catalog.ReplayTurn, 3, 3, false},
+		// A profile never resolved sends none; a model whose replay nobody said is counted as sending it.
+		{"", none, none, true},
+	} {
+		b := &clientBase{profile: catalog.Profile{Replay: c.replay}}
+		if got := b.replayFrom(Request{Messages: messages, Tools: tools}); got != c.withTools {
+			t.Errorf("%q with tools: from %d, want %d", c.replay, got, c.withTools)
+		}
+		if got := b.replayFrom(Request{Messages: messages}); got != c.withoutTools {
+			t.Errorf("%q without tools: from %d, want %d", c.replay, got, c.withoutTools)
+		}
+		if got := ReplaysAcrossTurns(c.replay); got != c.acrossTurns {
+			t.Errorf("%q across turns: %v", c.replay, got)
+		}
+	}
+	// Within a turn that has no answer yet nothing is replayed under "turn"; without any user
+	// message all of it is the turn.
+	b := &clientBase{profile: catalog.Profile{Replay: catalog.ReplayTurn}}
+	if got := b.replayFrom(Request{Messages: messages[:3]}); got != 3 {
+		t.Errorf("a new turn: from %d", got)
+	}
+	if got := b.replayFrom(Request{Messages: messages[1:2]}); got != 0 {
+		t.Errorf("no user message: from %d", got)
 	}
 }

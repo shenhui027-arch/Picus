@@ -112,6 +112,10 @@ func (s *Scripted) Chat(ctx context.Context, req llm.Request, onText func(delta 
 		return llm.Response{}, err
 	}
 	resp := step.Response
+	// The thinking streams first, as a real service sends it.
+	if resp.Reasoning != nil && resp.Reasoning.Text != "" && req.OnReasoning != nil {
+		req.OnReasoning(resp.Reasoning.Text)
+	}
 	for _, c := range step.Chunks {
 		if onText != nil {
 			onText(c)

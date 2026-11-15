@@ -203,6 +203,9 @@ type Result struct {
 	// not report usage.
 	ContextTokens int
 	ContextParts  ContextParts
+	// Reasoning is the thinking of the coordinator turn that Text comes from, as the service returned
+	// it (nil when there was none, or Text is what a failed turn streamed): what goes back with the reply.
+	Reasoning *llm.Reasoning
 }
 
 // ContextParts is the size in bytes of each part of a model request.
@@ -262,6 +265,11 @@ type Step struct {
 	Ref        string    `json:"ref"`
 	StartedAt  time.Time `json:"started_at"`
 	DurationMS int64     `json:"duration_ms"`
+	// Usage is set on model steps: how the turn ended and what it cost.
+	Usage *StepUsage `json:"usage,omitempty"`
+	// Reasoning is the thinking of a model step as stored (nil when there was none or it was too
+	// large to keep); loaded by Engine.Step only. It never leaves the server: no JSON, no logs.
+	Reasoning *llm.Reasoning `json:"-"`
 }
 
 // Event types.

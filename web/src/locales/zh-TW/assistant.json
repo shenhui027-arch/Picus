@@ -181,6 +181,28 @@
     "empty": "沒有返回內容",
     "retry": "重試"
   },
+  "calls": {
+    "count_one": "{{count}} 次模型呼叫",
+    "count_other": "{{count}} 次模型呼叫",
+    "title": "模型呼叫",
+    "who": "呼叫方",
+    "coordinator": "協調者",
+    "stop": "停止原因",
+    "unknown": "未知",
+    "columns": {
+      "input_tokens": "輸入",
+      "output_tokens": "輸出",
+      "cache_read_tokens": "快取讀",
+      "cache_write_tokens": "快取寫",
+      "thinking_tokens": "思考"
+    },
+    "stops": {
+      "end": "正常結束",
+      "tool_use": "呼叫工具",
+      "max_tokens": "觸到長度上限",
+      "content_filter": "被攔截"
+    }
+  },
   "notices": {
     "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們",
     "model_retry": "模型暫時不可用，{{seconds}} 秒後第 {{attempt}} 次重試（最多 {{max}} 次）",

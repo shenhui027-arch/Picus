@@ -5,6 +5,7 @@ import { Link } from 'react-router';
 import { formatAgo, formatClock } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Badge, Button, EmptyState, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, type Tone } from '../../ui';
+import { ModelCalls } from '../assistant/ModelCalls';
 import { Steps } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
@@ -159,6 +160,11 @@ function Process({ steps, active }: { steps: StepsQuery; active: boolean }) {
       )}
       {steps.data && steps.data.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
       {steps.data && steps.data.length > 0 && <Steps steps={steps.data} parent={null} />}
+      {steps.data && !active && (
+        <div className="flex text-xs text-dim">
+          <ModelCalls steps={steps.data} />
+        </div>
+      )}
     </div>
   );
 }

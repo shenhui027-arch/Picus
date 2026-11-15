@@ -92,11 +92,15 @@ func (e *Engine) insertStep(ctx context.Context, s *Step) error {
 func (e *Engine) updateStep(ctx context.Context, s Step) error {
 	ctx, cancel := detached(ctx)
 	defer cancel()
+	reasoningText, reasoningState := ReasoningParams(s.Reasoning)
+	args := append([]any{s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS,
+		clean(s.FullResult), reasoningText, reasoningState}, usageParams(s.Usage)...)
 	_, err := e.pool.Exec(ctx,
 		`UPDATE agent_steps SET text = $2, summary = $3, result = $4, truncated = $5, status = $6, error = $7,
-		        ref = $8, duration_ms = $9, full_result = NULLIF($10, '')
-		  WHERE id = $1`,
-		s.ID, clean(s.Text), clean(s.Summary), clean(s.Result), s.Truncated, s.Status, clean(s.Error), s.Ref, s.DurationMS, clean(s.FullResult))
+		        ref = $8, duration_ms = $9, full_result = NULLIF($10, ''), reasoning_text = $11, reasoning_state = $12,
+		        stop_reason = $13, stop_reason_raw = $14, input_tokens = $15, output_tokens = $16, cache_read_tokens = $17,
+		        cache_write_tokens = $18, thinking_tokens = $19
+		  WHERE id = $1`, args...)
 	if err != nil {
 		return fmt.Errorf("update agent step: %w", err)
 	}
@@ -126,7 +130,7 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
-		        status, error, ref, started_at, duration_ms, ''
+		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
 		   FROM agent_steps WHERE run_id = $1 ORDER BY seq`, runID)
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
@@ -147,7 +151,7 @@ var ErrNoStep = errors.New("no such step")
 func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, '', truncated,
-		        status, error, ref, started_at, duration_ms, ''
+		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
 		   FROM agent_steps WHERE run_id = ANY($1) ORDER BY run_id, seq`, runIDs)
 	if err != nil {
 		return nil, fmt.Errorf("list agent step summaries: %w", err)
@@ -165,7 +169,7 @@ func (e *Engine) Summaries(ctx context.Context, runIDs []int64) ([]Step, error) 
 func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	s, err := scanStep(e.pool.QueryRow(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
-		        status, error, ref, started_at, duration_ms, COALESCE(full_result, '')
+		        status, error, ref, started_at, duration_ms, COALESCE(full_result, ''), `+stepUsageColumns+`, reasoning_text, reasoning_state
 		   FROM agent_steps WHERE id = $1`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Step{}, ErrNoStep
@@ -176,15 +180,27 @@ func (e *Engine) Step(ctx context.Context, id int64) (Step, error) {
 	return s, nil
 }
 
-// scanStep reads one row of the step columns, in the order Steps selects them.
+// stepUsageColumns are the usage columns of a step, in the order scanStep reads them.
+const stepUsageColumns = `stop_reason, stop_reason_raw, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens`
+
+// scanStep reads one row of the step columns, in the order Steps selects them: the columns of the
+// step, its usage, then its reasoning (NULL where it is not loaded).
 func scanStep(row pgx.Row) (Step, error) {
 	var s Step
-	var args *string
+	var args, reasoningText *string
+	var reasoningState []byte
+	var u StepUsage
 	err := row.Scan(&s.ID, &s.RunID, &s.Seq, &s.ParentStepID, &s.Kind, &s.Name, &args, &s.Text, &s.Summary,
-		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult)
+		&s.Result, &s.Truncated, &s.Status, &s.Error, &s.Ref, &s.StartedAt, &s.DurationMS, &s.FullResult,
+		&u.StopReason, &u.StopReasonRaw, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheWriteTokens, &u.ThinkingTokens,
+		&reasoningText, &reasoningState)
 	if args != nil {
 		s.Arguments = json.RawMessage(*args)
 	}
+	if s.Kind == StepModel {
+		s.Usage = &u
+	}
+	s.Reasoning = ReasoningFrom(reasoningText, reasoningState)
 	return s, err
 }
 
