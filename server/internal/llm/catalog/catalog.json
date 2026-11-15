@@ -5,9 +5,8 @@
       "kind": "openai",
       "hosts": ["api.deepseek.com"],
       "defaults": {
-        "replay": "with_tools",
         "max_output_field": "max_tokens",
-        "cache": {"hit_field": "prompt_cache_hit_tokens", "miss_field": "prompt_cache_miss_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "cache": {"hit_field": "prompt_cache_hit_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
         "_sources": [
           {"fields": "replay", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15", "note": "with tools, reasoning_content of all earlier turns must be passed back, else 400"},
           {"fields": "cache", "url": "https://api-docs.deepseek.com/api/create-chat-completion", "checked": "2026-11-15"}
@@ -15,19 +14,19 @@
       },
       "models": [
         {
-          "match": "deepseek-flash",
+          "match": "deepseek-flash", "replay": "with_tools",
           "context_window": 1048576, "max_output": 393216,
           "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
           "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/api/list-models", "checked": "2026-11-15"}, {"fields": "thinking", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15"}]
         },
         {
-          "match": "deepseek-v4-flash",
+          "match": "deepseek-v4-flash", "replay": "with_tools",
           "context_window": 1048576, "max_output": 393216,
           "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
           "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/quick_start/pricing", "checked": "2026-11-15", "note": "old name of deepseek-flash, still accepted"}]
         },
         {
-          "match": "deepseek-v4-pro",
+          "match": "deepseek-v4-pro", "replay": "with_tools",
           "context_window": 1048576, "max_output": 393216,
           "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
           "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/api/list-models", "checked": "2026-11-15"}, {"fields": "thinking", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15"}]
@@ -52,6 +51,9 @@
         {"match": "gpt-5", "context_window": 400000, "max_output": 128000,
          "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high"}, "on_by_default": true},
          "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5", "checked": "2026-11-15", "note": "maximum input 272,000"}]},
+        {"match": "gpt-5-pro", "context_window": 400000, "max_output": 272000,
+         "thinking": {"format": "effort", "levels": {"high": "high"}, "default": "high", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5-pro", "checked": "2026-11-16", "note": "only reasoning.effort high; Responses API only, Chat Completions not supported"}]},
         {"match": "gpt-5.6-sol", "context_window": 1050000, "max_output": 128000,
          "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "medium", "off": "none", "on_by_default": true},
          "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol", "checked": "2026-11-15", "note": "maximum input 922,000"}]},
@@ -77,7 +79,6 @@
       "kind": "openai",
       "hosts": ["api.moonshot.cn", "api.moonshot.ai"],
       "defaults": {
-        "replay": "always",
         "max_output_field": "max_completion_tokens",
         "cache": {"thinking_field": "completion_tokens_details.reasoning_tokens"},
         "_sources": [
@@ -86,10 +87,10 @@
         ]
       },
       "models": [
-        {"match": "kimi-k3", "context_window": 1048576, "max_output": 1048576,
+        {"match": "kimi-k3", "replay": "always", "context_window": 1048576, "max_output": 1048576,
          "thinking": {"format": "effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "max", "on_by_default": true},
          "_sources": [{"fields": "capacity,thinking", "url": "https://platform.kimi.com/docs/guide/kimi-k3-quickstart.md", "checked": "2026-11-15", "note": "thinking cannot be turned off"}]},
-        {"match": "kimi-k3.1-pro", "context_window": 1048576, "max_output": 1048576,
+        {"match": "kimi-k3.1-pro", "replay": "always", "context_window": 1048576, "max_output": 1048576,
          "thinking": {"format": "effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "max", "on_by_default": true},
          "_sources": [{"fields": "capacity,thinking", "url": "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart.md", "checked": "2026-11-15", "note": "thinking cannot be turned off"}]}
       ]

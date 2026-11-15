@@ -277,8 +277,7 @@ func (s *Service) openKey(sealed []byte) (string, error) {
 }
 
 // newClient builds the client of a model. The profile says everything about how its service wants
-// to be spoken to (catalog.Resolve); log, when not nil, receives a line for every change made to a
-// request so that it fits the model.
+// to be spoken to (catalog.Resolve); log, when not nil, receives one line for every failed call.
 func newClient(kind, baseURL, model, key string, p catalog.Profile, log *slog.Logger) Client {
 	if kind == KindAnthropic {
 		return newAnthropic(baseURL, model, key, p, log)

@@ -95,26 +95,40 @@ func (b *clientBase) effort(req Request, formats ...catalog.Format) (catalog.Lev
 }
 
 // OutputCap is the answer cap of a request of inputTokens to a model: its own cap, kept inside
-// what the context window leaves after the input and a margin for the estimate being off
-// (max(4096, 15% of the input)). Never below 1: a request that does not fit is the service's to
-// refuse, with an overflow the caller can act on.
-func OutputCap(p catalog.Profile, inputTokens int) int {
+// what the context window leaves after the input and margin. When that room is below
+// minShrunkCap the cap is not shrunk at all: a request that does not fit is the service's to
+// refuse, with an overflow the caller recovers from, rather than an answer cut off after a few
+// tokens.
+func OutputCap(p catalog.Profile, inputTokens, margin int) int {
 	limit := p.MaxOutput
 	if limit <= 0 {
 		limit = catalog.FallbackMaxOutput
 	}
 	if p.ContextWindow > 0 {
-		input := max(inputTokens, 0)
-		margin := max(4096, input*15/100)
-		limit = min(limit, p.ContextWindow-input-margin)
+		if room := p.ContextWindow - max(inputTokens, 0) - margin; room < limit && room >= minShrunkCap {
+			limit = room
+		}
 	}
-	return max(limit, 1)
+	return limit
 }
 
-// answerCap is the cap a request is sent with: OutputCap of its estimated size, or the caller's
-// when smaller.
+const (
+	// minShrunkCap is the least a cap is shrunk to for the window.
+	minShrunkCap = 4096
+	// anchoredMargin is the room kept for an input estimate the caller anchored on the service's
+	// own count; an estimate from the size alone keeps max(anchoredMargin, 15% of it).
+	anchoredMargin = 4096
+)
+
+// answerCap is the cap a request is sent with: OutputCap of the caller's input estimate (or one
+// from its size), or the caller's cap when smaller.
 func (b *clientBase) answerCap(req Request) int {
-	limit := OutputCap(b.profile, requestBytes(req)/bytesPerToken)
+	input, margin := req.InputTokens, anchoredMargin
+	if input <= 0 {
+		input = requestBytes(req) / bytesPerToken
+		margin = max(anchoredMargin, input*15/100)
+	}
+	limit := OutputCap(b.profile, input, margin)
 	if req.MaxTokens > 0 && req.MaxTokens < limit {
 		limit = req.MaxTokens
 	}
@@ -153,7 +167,9 @@ func toolChoice(req Request) string {
 // model's profile says.
 func (b *clientBase) replays(req Request) bool {
 	switch b.profile.Replay {
-	case catalog.ReplayAlways:
+	case catalog.ReplayAlways, catalog.ReplayUnknown:
+		// Unknown: thinking a service sent is sent back as it came (a gateway in front of DeepSeek
+		// refuses a tool turn without it); a service that sent none gets none.
 		return true
 	case catalog.ReplayWithTools:
 		return len(req.Tools) > 0
@@ -180,11 +196,8 @@ func timedOut(outer, inner context.Context, err error) error {
 	return err
 }
 
-// thinkingOn and thinkingOff are DeepSeek's switch (FormatSwitchEffort), sent beside
-// reasoning_effort. Nothing asks for thinking off yet; it is here so that the switch is one place.
+// thinkingOn is DeepSeek's switch (FormatSwitchEffort), sent beside reasoning_effort.
 func thinkingOn() map[string]any { return map[string]any{"type": "enabled"} }
-
-func thinkingOff(p catalog.Profile) map[string]any { return map[string]any{"type": p.Thinking.Off} }
 
 // stopError is a stop reason that is not an answer: the service interrupted the generation
 // (retryable), or named a reason this client does not know (the raw value is in the text).

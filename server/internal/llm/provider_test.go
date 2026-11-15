@@ -937,9 +937,6 @@ func TestOfferedEffortsComeFromTheCatalog(t *testing.T) {
 	if p.MaxOutput != 5000 || p.ContextWindow != 1048576 || hasThinking(p) {
 		t.Fatalf("overrides: %+v", p)
 	}
-	if thinkingOff(profileOf(KindOpenAI, "https://api.deepseek.com/v1", "deepseek-flash"))["type"] != "disabled" {
-		t.Fatal("DeepSeek's switch turns thinking off with disabled")
-	}
 }
 
 // A request longer than the model's context is told apart from other refusals, so the person is
@@ -1032,10 +1029,16 @@ func TestOpenAIThinkingTextGoesBackWithTheAnswer(t *testing.T) {
 	if get(t, body, "messages", 1, "reasoning_content") != "先看指标" {
 		t.Fatalf("the answer went back without its thinking: %v", get(t, body, "messages", 1))
 	}
-	// An unknown service: nothing goes back.
+	// A service the catalog does not know (a gateway in front of DeepSeek, say): the thinking it
+	// sent goes back as it came, as DeepSeek refuses a tool turn without it.
 	body, _ = chatOnce(t, stream, openAIWith(plainProfile()), next)
-	if get(t, body, "messages", 1, "reasoning_content") != nil {
-		t.Fatalf("thinking sent to a service not known to take it: %v", get(t, body, "messages", 1))
+	if get(t, body, "messages", 1, "reasoning_content") != "先看指标" {
+		t.Fatalf("an unknown service's own thinking did not go back: %v", get(t, body, "messages", 1))
+	}
+	// A DeepSeek model behind an unknown address keeps DeepSeek's rule: back with tools.
+	gateway := profileOf(KindOpenAI, "http://one-api.internal:3000/v1", "deepseek-v4-pro")
+	if gateway.Replay != catalog.ReplayWithTools {
+		t.Fatalf("deepseek-v4-pro behind a gateway: replay %q", gateway.Replay)
 	}
 
 	named := func(w http.ResponseWriter) {
@@ -1075,8 +1078,8 @@ func TestOpenAIUsageFollowsTheProfile(t *testing.T) {
 	}
 }
 
-// OutputCap: the model's cap, kept inside what the window leaves after the input and a margin
-// (4096 tokens, or 15% of the input when that is more); never below 1.
+// OutputCap: the model's cap, kept inside what the window leaves after the input and the margin;
+// a room below minShrunkCap leaves the cap whole, for the service to refuse as an overflow.
 func TestOutputCapKeepsInsideTheWindow(t *testing.T) {
 	for _, c := range []struct {
 		maxOutput, window, input, want int
@@ -1085,13 +1088,14 @@ func TestOutputCapKeepsInsideTheWindow(t *testing.T) {
 		{0, 0, 1000, catalog.FallbackMaxOutput},
 		{65536, 131072, 10000, 65536},
 		{393216, 1048576, 100000, 393216},
-		{393216, 1048576, 900000, 1048576 - 900000 - 135000},
+		{393216, 1048576, 900000, 1048576 - 900000 - 4096},
 		{16384, 20000, 10000, 20000 - 10000 - 4096},
-		{16384, 8192, 8000, 1},
+		{16384, 12000, 5000, 16384}, // 2904 left: not worth an answer cut off there
+		{16384, 8192, 8000, 16384},
 		{16384, 200000, -5, 16384},
 	} {
 		p := catalog.Profile{MaxOutput: c.maxOutput, ContextWindow: c.window}
-		if got := OutputCap(p, c.input); got != c.want {
+		if got := OutputCap(p, c.input, 4096); got != c.want {
 			t.Errorf("%+v: %d", c, got)
 		}
 	}
@@ -1125,6 +1129,14 @@ func TestAnswerCapFollowsTheModel(t *testing.T) {
 	body, _ := chatOnce(t, textStream, openAIWith(capped(16384, 20000)), long)
 	if body["max_tokens"] != float64(20000-10000-4096) {
 		t.Fatalf("a long request: max_tokens %v", body["max_tokens"])
+	}
+	// The caller's own estimate wins over the size: English and JSON run nearer 4 bytes a token,
+	// so 60000 bytes the agent counted as 15000 tokens are not taken for 20000 (which would leave
+	// no room at all in a 32000 window).
+	wide := Request{Messages: []Message{{Role: RoleUser, Text: strings.Repeat("x", 60000)}}, InputTokens: 15000}
+	body, _ = chatOnce(t, textStream, openAIWith(capped(16384, 32000)), wide)
+	if body["max_tokens"] != float64(32000-15000-4096) {
+		t.Fatalf("the caller's estimate: max_tokens %v", body["max_tokens"])
 	}
 }
 

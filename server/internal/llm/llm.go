@@ -60,9 +60,12 @@ type Request struct {
 	System   string
 	Messages []Message
 	Tools    []ToolSpec
-	// MaxTokens is an upper bound on the answer; 0 means OutputCap alone. Every request carries a
-	// cap: the smaller of this and OutputCap.
+	// MaxTokens is an upper bound on the answer; 0 means OutputCap alone. The cap sent is the
+	// smaller of this and OutputCap.
 	MaxTokens int
+	// InputTokens is the caller's estimate of the input of this request (the agent anchors it on
+	// what the service counted for the previous turn); 0 has the client estimate it from the size.
+	InputTokens int
 	// ToolChoice says whether the model may or must not call a tool: "" lets the model decide;
 	// ToolChoiceNone describes the tools (so the model knows what the earlier calls were) but it must
 	// answer in text. A tool is never forced (many models refuse that while they think): any other

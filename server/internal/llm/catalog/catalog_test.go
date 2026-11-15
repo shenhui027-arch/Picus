@@ -21,7 +21,7 @@ func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 
 	// The same open model behind another address keeps its own facts, not DeepSeek's interface.
 	v := Resolve("openai", "http://vllm.internal:8000/v1", "deepseek-v4-pro", Overrides{})
-	if !v.Known || v.Provider != "openai-compatible" || v.ContextWindow != 1048576 || v.Replay != ReplayUnknown || v.Cache != (Cache{}) {
+	if !v.Known || v.Provider != "openai-compatible" || v.ContextWindow != 1048576 || v.Replay != ReplayWithTools || v.Cache != (Cache{}) {
 		t.Fatalf("deepseek-v4-pro on vLLM: %+v", v)
 	}
 
@@ -36,14 +36,14 @@ func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 	}
 
 	// What the administrator set wins.
-	window, limit, off, replay := 200000, 50000, false, ReplayWithTools
+	window, limit, off := 200000, 50000, false
 	o := Resolve("openai", "https://api.deepseek.com/v1", "deepseek-flash", Overrides{ContextWindow: &window, MaxOutput: &limit, Reasoning: &off})
 	if o.ContextWindow != 200000 || o.MaxOutput != 50000 || o.Thinking.Format != FormatNone {
 		t.Fatalf("overrides: %+v", o)
 	}
 	on := true
-	c := Resolve("openai", "http://vllm.internal:8000/v1", "my-model", Overrides{Reasoning: &on, Replay: &replay})
-	if c.Thinking.Format != FormatEffort || c.Replay != ReplayWithTools || c.Thinks("") || !c.Thinks(LevelLow) {
+	c := Resolve("openai", "http://vllm.internal:8000/v1", "my-model", Overrides{Reasoning: &on})
+	if c.Thinking.Format != FormatEffort || c.Replay != ReplayUnknown || c.Thinks("") || !c.Thinks(LevelLow) {
 		t.Fatalf("a self-hosted model described by hand: %+v", c)
 	}
 }
@@ -53,6 +53,7 @@ func TestModelNamesMatchAtABoundary(t *testing.T) {
 	for model, want := range map[string]int{
 		"gpt-5":                    400000,
 		"gpt-5-mini":               400000,
+		"gpt-5-pro":                400000,
 		"gpt-5.6-sol":              1050000,
 		"GPT-4o-2024-08-06":        128000,
 		"gpt-5.1":                  0,
@@ -138,5 +139,12 @@ func TestCatalogDataIsWellFormed(t *testing.T) {
 		if builtin.provider(kind, "http://somewhere.internal") == nil {
 			t.Errorf("no fallback provider for %s", kind)
 		}
+	}
+}
+
+// A model listed on its own does not borrow its family's levels: gpt-5-pro thinks at high only.
+func TestOwnEntryKeepsItsOwnLevels(t *testing.T) {
+	if got := Resolve("openai", "https://api.openai.com/v1", "gpt-5-pro", Overrides{}).OfferedLevels(); len(got) != 1 || got[0] != LevelHigh {
+		t.Fatalf("gpt-5-pro levels: %v", got)
 	}
 }

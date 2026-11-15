@@ -49,7 +49,7 @@
     "before_invalid": "before 必須是訊息 id",
     "title_invalid": "標題不能為空，且不能太長",
     "content_invalid": "訊息不能為空，且不能太長",
-    "reasoning_invalid": "思考強度只能是低、中、高或最高",
+    "reasoning_invalid": "思考強度只能是低、中、高、極高或最高",
     "language_invalid": "回答語言只能是簡體中文、繁體中文或 English",
     "question_not_found": "這條訊息沒有提問",
     "question_closed": "這個問題已經回答過、被跳過或已過期",
@@ -85,6 +85,7 @@
     "high": "高",
     "auto": "自動",
     "unsupported": "這個模型沒有設為支援思考強度，管理員可以在模型設定裡開啟",
+    "xhigh": "極高",
     "max": "最高",
     "hint": "檔位越高，回答越充分，耗時和用量也越多。",
     "vendorDefault": "預設"

@@ -56,7 +56,7 @@ const (
 type Replay string
 
 const (
-	ReplayUnknown   Replay = "unknown"    // not known: dropped, the safe side for unknown services
+	ReplayUnknown   Replay = "unknown"    // not known: what the service sent back goes back, as it came
 	ReplayWithTools Replay = "with_tools" // required in requests that carry tools, ignored otherwise
 	ReplayAlways    Replay = "always"     // sent back whenever there is any
 	ReplayNever     Replay = "never"      // the service refuses it
@@ -83,7 +83,6 @@ type Thinking struct {
 // usage object, dot separated ("prompt_tokens_details.cached_tokens"); "" when it does not.
 type Cache struct {
 	HitField      string `json:"hit_field,omitempty"`
-	MissField     string `json:"miss_field,omitempty"`
 	WriteField    string `json:"write_field,omitempty"`
 	ThinkingField string `json:"thinking_field,omitempty"`
 }
@@ -172,8 +171,6 @@ type Overrides struct {
 	ContextWindow *int
 	MaxOutput     *int
 	Reasoning     *bool // thinking on (the catalog's format) or off (none)
-	Levels        map[Level]string
-	Replay        *Replay
 }
 
 // entry is a provider's defaults or a model's values as written in catalog.json: only what is
@@ -305,9 +302,6 @@ func best(p *provider, name string) *entry {
 // apply lays an entry over a profile: what it sets wins.
 func apply(p *Profile, e entry) {
 	applyModel(p, e)
-	if e.Replay != nil {
-		p.Replay = *e.Replay
-	}
 	if e.MaxOutputField != nil {
 		p.MaxOutputField = *e.MaxOutputField
 	}
@@ -316,9 +310,12 @@ func apply(p *Profile, e entry) {
 	}
 }
 
-// applyModel lays the model's own facts over a profile: capacity and thinking, which hold wherever
-// the model is served.
+// applyModel lays the model's own facts over a profile: capacity, thinking and whether its
+// thinking has to go back, which hold wherever the model is served.
 func applyModel(p *Profile, e entry) {
+	if e.Replay != nil {
+		p.Replay = *e.Replay
+	}
 	if e.ContextWindow != nil {
 		p.ContextWindow = *e.ContextWindow
 	}
@@ -348,11 +345,5 @@ func override(p *Profile, o Overrides) {
 			// OpenAI-compatible services take.
 			p.Thinking = Thinking{Format: FormatEffort, Levels: map[Level]string{LevelLow: "low", LevelMedium: "medium", LevelHigh: "high"}}
 		}
-	}
-	if len(o.Levels) > 0 {
-		p.Thinking.Levels = o.Levels
-	}
-	if o.Replay != nil {
-		p.Replay = *o.Replay
 	}
 }
