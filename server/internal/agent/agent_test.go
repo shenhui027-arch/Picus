@@ -773,41 +773,40 @@ func TestUnknownToolListsTheToolsThereAre(t *testing.T) {
 }
 
 // The same call, with the same arguments in canonical form, made again and again is carried out
-// every time; the third, fifth and eighth in a row get a reminder that it changes nothing. Another
-// call in between starts the count again.
+// every time; its third, fifth and eighth time within the run get a reminder that it changes
+// nothing, also when other calls come in between: a cycle of two calls is caught.
 func TestRepeatedCallsAreRemindedNotRefused(t *testing.T) {
 	e := newEngine(t)
 	c := &counter{}
 	var calls []llm.ToolCall
-	for i := range 9 {
+	for i := range 16 {
 		args := `{"query":"up","lookback_minutes":30}`
-		if i%2 == 1 {
+		switch {
+		case i%2 == 1:
+			args = `{"query":"down"}`
+		case i%4 == 2:
 			args = `{ "lookback_minutes": 30, "query": "up" }`
 		}
 		calls = append(calls, call("query_promql", args))
 	}
-	model := script(
-		use("", calls[:4]...),
-		use("", calls[4:]...),
-		use("", call("query_promql", `{"query":"down"}`), call("query_promql", `{"query":"up","lookback_minutes":30}`),
-			call("query_promql", `{"query":"up","lookback_minutes":30}`)),
-		say("指标一直是 1 [E1]。"),
-	)
+	model := script(use("", calls[:5]...), use("", calls[5:11]...), use("", calls[11:]...), say("指标一直是 1 [E1]。"))
 	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", c, "1")}})
-	if res.Status != StatusCompleted || c.n() != 12 {
+	if res.Status != StatusCompleted || c.n() != 16 {
 		t.Fatalf("result %+v, %d calls carried out", res, c.n())
 	}
 	replies := toolMessages(model.request(t, 3))
-	if len(replies) != 12 {
+	if len(replies) != 16 {
 		t.Fatalf("%d replies", len(replies))
 	}
+	// Each of the two calls comes for the nth time at index 2n-2 (up) and 2n-1 (down).
 	for i, reply := range replies {
-		reminded := strings.Contains(reply.Text, "（提醒：你已经连续")
-		want := i == 2 || i == 4 || i == 7
+		n := i/2 + 1
+		reminded := strings.Contains(reply.Text, "（提醒：这次运行里你已经第")
+		want := n == 3 || n == 5 || n == 8
 		if reminded != want || reply.IsError {
 			t.Fatalf("call %d: reminded %v, want %v: %q", i+1, reminded, want, reply.Text)
 		}
-		if want && !strings.Contains(reply.Text, fmt.Sprintf("连续 %d 次", i+1)) {
+		if want && !strings.Contains(reply.Text, fmt.Sprintf("第 %d 次", n)) {
 			t.Fatalf("call %d: %q", i+1, reply.Text)
 		}
 	}

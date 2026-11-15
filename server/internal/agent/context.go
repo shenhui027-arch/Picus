@@ -103,7 +103,13 @@ func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
 			summary = "无"
 		}
 		msg := &l.messages[res.message]
-		short := fmt.Sprintf("[%s] 的结果已省略以节省上下文，摘要：%s", res.ref, summary)
+		// What the model was given stays readable with read_result, paged like a result that was
+		// too long; one that was cut on arrival already has its whole text kept.
+		if _, kept := r.full[res.ref]; !kept {
+			_, given, _ := strings.Cut(msg.Text, "\n") // past the line that names the call
+			r.full[res.ref] = given
+		}
+		short := fmt.Sprintf(msgCompressed, res.ref, summary, res.ref)
 		parts.ToolResults += len(short) - len(msg.Text)
 		msg.Text = short
 		res.compressed, compressed = true, true
@@ -114,6 +120,10 @@ func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
 	}
 	return compressed
 }
+
+// msgCompressed stands in for a tool result left out of a request: its ref, its summary, and how
+// to get it back.
+const msgCompressed = "[%s] 的结果已省略以节省上下文，摘要：%s。需要原文时调用 read_result（ref=\"%s\"）分页取回，不要重新查询。"
 
 // noticeCompressed keys the compression notice in run.notified: once per run, whichever agent compressed.
 const noticeCompressed = "compressed"

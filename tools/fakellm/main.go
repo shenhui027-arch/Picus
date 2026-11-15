@@ -29,9 +29,10 @@ const (
 	modelSlow     = "picus-fake-slow"
 	modelReject   = "picus-fake-reject"
 	modelTruncate = "picus-fake-truncate"
+	modelGather   = "picus-fake-gather"
 )
 
-var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate}
+var modelNames = []string{defaultModel, modelNoReport, modelBadRef, modelLoop, modelError, modelSlow, modelReject, modelTruncate, modelGather}
 
 // server holds the few knobs tests need to override.
 type server struct {
