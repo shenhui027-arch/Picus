@@ -85,7 +85,7 @@
     "high": "High",
     "auto": "Thinking: model default",
     "picked": "Thinking: {{level}} · click again for the default",
-    "unsupported": "This model does not support thinking levels"
+    "unsupported": "This model is not set to take thinking levels; an admin can turn them on in the model settings"
   },
   "knowledge": {
     "label": "Knowledge",

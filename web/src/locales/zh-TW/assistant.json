@@ -85,7 +85,7 @@
     "high": "高",
     "auto": "思考強度：由模型決定",
     "picked": "思考強度：{{level}} · 再點一次恢復預設",
-    "unsupported": "這個模型不支援思考等級"
+    "unsupported": "這個模型沒有設為支援思考等級，管理員可以在模型設定裡開啟"
   },
   "knowledge": {
     "label": "知識庫",

@@ -92,8 +92,28 @@ export interface Discovered {
   known: boolean;
   context_window: number;
   reasoning: boolean;
+  /** False when neither the service nor the table of known models says: the two values above are then not known, not "none". */
+  described: boolean;
   /** The server's guess from the model's name; the admin confirms it. */
   suggested_capability: Capability;
+}
+
+/** What the table of known models says of a model typed by hand. */
+export interface KnownModel {
+  context_window: number;
+  reasoning: boolean;
+  described: boolean;
+}
+
+/** Admin only: the table's values for `model` (debounced by the caller); idle while it is empty. */
+export function useKnownModel(model: string) {
+  return useQuery({
+    queryKey: [...llmKey, 'known', model],
+    queryFn: () => api<KnownModel>(`/llm/known-model?model=${encodeURIComponent(model)}`),
+    enabled: model !== '',
+    staleTime: Infinity,
+    retry: false,
+  });
 }
 
 export interface ModelPatch {
@@ -267,9 +287,3 @@ export function providerInput(provider: Provider, patch: Partial<ProviderInput> 
   return { id: provider.id, kind: provider.kind, name: provider.name, base_url: provider.base_url, api_key: '', enabled: provider.enabled, ...patch };
 }
 
-/** "128K", "1M": a context window the way model pages write it. */
-export function formatTokens(n: number): string {
-  if (n >= 1_000_000) return `${Math.round(n / 100_000) / 10}M`;
-  if (n >= 1000) return `${Math.round(n / 1000)}K`;
-  return String(n);
-}

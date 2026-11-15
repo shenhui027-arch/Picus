@@ -3,16 +3,17 @@ import { AlertTriangle, Brain, Check, CheckCircle2, Download, KeyRound, MoreHori
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
+import { formatTokens, fullTokens, parseTokens, tokenInput } from '../../lib/tokens';
 import { useSystemInfo } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useLeaving,
 } from '../../ui';
 import {
-  formatTokens, providerInput, reasonText, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
+  providerInput, reasonText, useAddModels, useKnownModel, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
   type Capability, type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
-import { CapabilitySelect } from './parts';
+import { CapabilitySelect, ModelSpecFields } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
@@ -354,10 +355,21 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
   const add = useAddModels();
   const [model, setModel] = useState('');
   const [capability, setCapability] = useState<Capability>('chat');
+  // The table is asked once typing pauses; what the admin set stays theirs.
+  const [asked, setAsked] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(model.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [model]);
+  const lookup = useKnownModel(capability === 'chat' ? asked : '');
+  const [spec, setSpec] = useState<{ context: string; reasoning: boolean } | null>(null);
+  const shown = spec ?? { context: tokenInput(lookup.data?.context_window ?? 0), reasoning: lookup.data?.reasoning ?? false };
+  const tokens = parseTokens(shown.context);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!model.trim()) return;
-    add.mutate({ providerId, models: [{ model: model.trim(), capability }] }, { onSuccess: onClose });
+    if (!model.trim() || (capability === 'chat' && tokens === null)) return;
+    const entry = capability === 'chat' ? { model: model.trim(), capability, context_window: tokens ?? 0, reasoning: shown.reasoning } : { model: model.trim(), capability };
+    add.mutate({ providerId, models: [entry] }, { onSuccess: onClose });
   };
   return (
     <form onSubmit={submit} className="ui-reveal flex flex-col gap-1.5">
@@ -374,12 +386,24 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
           className="font-mono"
         />
         <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} className="!h-7" />
-        <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || add.isPending}>
+        <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || (capability === 'chat' && tokens === null) || add.isPending}>
           {add.isPending && <Spinner size={13} />}
           {t('models.add')}
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>{t('models.cancel')}</Button>
       </div>
+      {capability === 'chat' && asked !== '' && lookup.data && (
+        <div className="ui-reveal">
+          <ModelSpecFields
+            compact
+            unknown={!lookup.data.described && spec === null}
+            context={shown.context}
+            onContext={value => setSpec({ ...shown, context: value })}
+            reasoning={shown.reasoning}
+            onReasoning={value => setSpec({ ...shown, reasoning: value })}
+          />
+        </div>
+      )}
       {add.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{add.error.message}</p>}
     </form>
   );
@@ -427,8 +451,8 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
         </Tooltip>
       )}
       {model.context_window > 0 && (
-        <Tooltip content={t('models.context', { tokens: model.context_window.toLocaleString() })}>
-          <span tabIndex={0} className="w-10 shrink-0 text-right text-xs tabular-nums text-dim">{formatTokens(model.context_window)}</span>
+        <Tooltip content={t('models.context', { tokens: fullTokens(model.context_window) })}>
+          <span tabIndex={0} className="w-12 shrink-0 text-right text-xs tabular-nums text-dim">{formatTokens(model.context_window)}</span>
         </Tooltip>
       )}
       <Switch

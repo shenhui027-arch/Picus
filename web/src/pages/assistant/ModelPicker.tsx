@@ -1,14 +1,9 @@
 import { Brain, Check, ChevronDown, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatNumber } from '../../lib/format';
+import { formatTokens, fullTokens } from '../../lib/tokens';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
 import type { ModelOption } from './api';
-
-/** "128K", "1M": a context window as people say it. */
-export function compactTokens(value: number): string {
-  return formatNumber(value, { notation: 'compact', maximumSignificantDigits: 3 });
-}
 
 /**
  * The model the next reply uses: a button with its name, opening a searchable list grouped by
@@ -136,7 +131,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, onCha
                           <Brain size={12} aria-hidden />
                         </span>
                       )}
-                      {model.context_window > 0 && <span title={t('model.window', { size: compactTokens(model.context_window) })}>{compactTokens(model.context_window)}</span>}
+                      {model.context_window > 0 && <span title={t('model.window', { size: fullTokens(model.context_window) })}>{formatTokens(model.context_window)}</span>}
                       <Check size={14} aria-hidden className={`text-accent-fg ${selected ? '' : 'invisible'}`} />
                     </span>
                   </div>

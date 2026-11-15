@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
-import { compactTokens } from './ModelPicker';
+import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
 
 const parts = [
@@ -104,8 +104,8 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
         <div className="flex items-baseline gap-2">
           <span className="font-medium text-fg">{t('usage.title')}</span>
           <span className="ml-auto tabular-nums text-muted">
-            {used > 0 ? (capacity > 0 ? compactTokens(used) : formatNumber(used)) : '—'}
-            {capacity > 0 && <span className="text-dim"> / {compactTokens(capacity)}</span>}
+            {used > 0 ? <span title={fullTokens(used)}>{formatTokens(used)}</span> : '—'}
+            {capacity > 0 && <span title={fullTokens(capacity)} className="text-dim"> / {formatTokens(capacity)}</span>}
           </span>
           {capacity > 0 && <span className={`tabular-nums font-medium ${tone(ratio)}`}>{percent}</span>}
         </div>

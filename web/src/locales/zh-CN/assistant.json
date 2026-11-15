@@ -85,7 +85,7 @@
     "high": "高",
     "auto": "思考强度：由模型决定",
     "picked": "思考强度：{{level}} · 再点一次恢复默认",
-    "unsupported": "这个模型不支持思考等级"
+    "unsupported": "这个模型没有设为支持思考等级，管理员可以在模型设置里打开"
   },
   "knowledge": {
     "label": "知识库",
