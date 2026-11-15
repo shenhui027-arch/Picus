@@ -28,7 +28,7 @@ export function AttrsDialog({ doc: current, onClose }: { doc: KnowledgeDocument;
 
   const saveError = save.error instanceof ApiError ? save.error : null;
   const errorField: AttrName | undefined =
-    saveError?.code === 'knowledge.attr_too_long' ? textAttrs.find(name => name === saveError.details?.field)
+    saveError?.code === 'knowledge.attr_too_long' || saveError?.code === 'knowledge.attr_invalid_text' ? textAttrs.find(name => name === saveError.details?.field)
     : saveError?.code === 'knowledge.invalid_verified' ? 'verified_at'
     : saveError?.code === 'knowledge.invalid_type' ? 'type'
     : undefined;

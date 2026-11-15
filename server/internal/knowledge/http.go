@@ -389,7 +389,7 @@ func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, use
 				return
 			}
 			if !ok {
-				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_text", f.name+" 不能含控制字符")
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_invalid_text", f.name+" 不能含控制字符", map[string]any{"field": f.name})
 				return
 			}
 			value = text
