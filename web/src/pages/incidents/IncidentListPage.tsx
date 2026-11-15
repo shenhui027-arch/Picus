@@ -5,7 +5,8 @@ import { formatDuration } from '../../lib/format';
 import { Button, EmptyState, FilterBox, Page, PageHeader, Pagination, Panel, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Table, TBody, Td, Th, THead, Tr, WarningBanner } from '../../ui';
 import { usePostmortemStatuses } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
-import { pageSize, useIncidents, useIngestStatus } from './api';
+import { cx } from '../../ui/cx';
+import { pageSize, useIncidents, useIngestStatus, type IncidentStatus } from './api';
 import { assigneeName, IncidentStatusPill, incidentDuration, incidentTitle, SeverityBadge } from './parts';
 
 const statusOptions = ['active', 'firing', 'acknowledged', 'resolved', 'closed', 'all'] as const;
@@ -15,6 +16,8 @@ const defaultStatus = 'active';
 /** Radix Select cannot hold an empty value, so "any severity" is this word in the control and '' in the URL. */
 const anySeverity = 'all';
 const filterTrigger = 'h-auto w-auto gap-1.5 border-0 bg-transparent px-0 hover:border-0';
+/** Columns that only fit a wide window; on a narrow one the title cell carries status and duration. */
+const wide = 'max-md:hidden';
 
 /** The incident list. The filters and the page live in the URL so a reload keeps them. */
 export function IncidentListPage() {
@@ -51,6 +54,12 @@ export function IncidentListPage() {
     setParams(next);
   }
   const filtered = status !== 'all' || severity !== '';
+  const statusCell = (id: number, value: IncidentStatus) => (
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <IncidentStatusPill status={value} />
+      {postmortems.data?.has(id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(id)!} /></span>}
+    </span>
+  );
 
   return (
     <Page>
@@ -95,26 +104,29 @@ export function IncidentListPage() {
         )}
         {incidents.data && incidents.data.total > 0 && (
           <>
-            <Table className="min-w-[640px]">
+            <Table className="md:min-w-[640px]">
               <THead>
-                <Tr><Th>{t('list.columns.severity')}</Th><Th>{t('list.columns.incident')}</Th><Th>{t('list.columns.status')}</Th><Th>{t('list.columns.duration')}</Th><Th>{t('list.columns.assignee')}</Th></Tr>
+                <Tr>
+                  <Th className="max-md:w-0 max-md:whitespace-nowrap">{t('list.columns.severity')}</Th><Th className="max-md:pr-4">{t('list.columns.incident')}</Th>
+                  <Th className={wide}>{t('list.columns.status')}</Th><Th className={wide}>{t('list.columns.duration')}</Th><Th className={wide}>{t('list.columns.assignee')}</Th>
+                </Tr>
               </THead>
               <TBody>
                 {incidents.data.items.map(incident => (
                   <Tr key={incident.id} className="motion-fast relative transition-colors hover:bg-panel-2">
-                    <Td><SeverityBadge severity={incident.severity} /></Td>
-                    <Td>
+                    <Td className="max-md:w-0 max-md:align-top"><SeverityBadge severity={incident.severity} /></Td>
+                    <Td className="max-md:pr-4">
                       <Link to={`/incidents/${incident.id}`} className="font-medium text-fg after:absolute after:inset-0">{incidentTitle(incident, t)}</Link>
                       <span className="block text-xs text-muted">{[`#${incident.id}`, incident.service, t('list.alerts', { count: incident.alert_count })].filter(Boolean).join(' · ')}</span>
-                    </Td>
-                    <Td>
-                      <span className="inline-flex flex-wrap items-center gap-1.5">
-                        <IncidentStatusPill status={incident.status} />
-                        {postmortems.data?.has(incident.id) && <span className="ui-swap inline-flex"><PostmortemBadge named status={postmortems.data.get(incident.id)!} /></span>}
+                      {/* Narrow: the status and duration columns fold into a line under the title. */}
+                      <span className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 md:hidden">
+                        {statusCell(incident.id, incident.status)}
+                        <span className="text-xs tabular-nums text-muted">{formatDuration(incidentDuration(incident))}</span>
                       </span>
                     </Td>
-                    <Td>{formatDuration(incidentDuration(incident))}</Td>
-                    <Td className={assigneeName(incident) ? '' : 'text-muted'}>{assigneeName(incident) || t('unassigned')}</Td>
+                    <Td className={wide}>{statusCell(incident.id, incident.status)}</Td>
+                    <Td className={wide}>{formatDuration(incidentDuration(incident))}</Td>
+                    <Td className={cx(wide, !assigneeName(incident) && 'text-muted')}>{assigneeName(incident) || t('unassigned')}</Td>
                   </Tr>
                 ))}
               </TBody>

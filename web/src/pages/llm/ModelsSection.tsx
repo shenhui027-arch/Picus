@@ -47,7 +47,7 @@ function ProvidersView() {
     <div className="@container flex max-w-[1120px] flex-col gap-4">
       <DefaultsBar items={items} defaults={defaults} onAdd={() => setAdding(true)} />
       <RetrievalBar items={items} />
-      <div className="grid min-h-[480px] overflow-hidden rounded-[10px] border border-line bg-panel @2xl:grid-cols-[232px_minmax(0,1fr)]">
+      <div className="grid overflow-hidden rounded-[10px] border border-line bg-panel @2xl:min-h-[480px] @2xl:grid-cols-[232px_minmax(0,1fr)]">
         <ProviderList items={items} selectedId={selected?.id} onSelect={select} onAdd={() => setAdding(true)} />
         {selected ? (
           <ProviderDetail key={selected.id} provider={selected} defaults={defaults} onDeleted={afterDelete} />

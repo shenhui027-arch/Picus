@@ -56,7 +56,7 @@
   "editor": {
     "newTitle": "新建技能",
     "editTitle": "編輯技能：{{name}}",
-    "noPermissionTitle": "沒有許可權",
+    "noPermissionTitle": "沒有權限",
     "noPermissionBody": "只有管理員可以新建或編輯技能。",
     "builtinLockedTitle": "內建技能不能直接修改",
     "builtinLockedBody": "先在詳情頁「複製為自建」，再改副本。",

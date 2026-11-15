@@ -5,11 +5,11 @@ import { useTranslation } from 'react-i18next';
 import { ApiError } from '../../lib/api';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { Badge, IconButton, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
+import { Badge, IconButton, Labels, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, Tabs, TabsList, TabsTrigger, type Tone } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useTimezone } from '../incidents/time';
 import { useLogs, usePod, type Container, type PodDetail } from './api';
-import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, Labels, PodStatus, Ratio, Restarts, Section, ViewError, useErrorText } from './parts';
+import { Age, Conditions, CopyButton, DetailSkeleton, Dot, EventList, Facts, PodStatus, Ratio, Restarts, Section, ViewError, useErrorText } from './parts';
 import { Owner } from './PodsTab';
 import { subjectOf, useDrawer } from './url';
 

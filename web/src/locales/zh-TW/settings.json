@@ -4,7 +4,7 @@
   "sections": {
     "account": "帳號",
     "datasources": "資料來源",
-    "users": "使用者與許可權",
+    "users": "使用者與權限",
     "audit": "審計日誌",
     "about": "關於",
     "investigation": "自動調查",
