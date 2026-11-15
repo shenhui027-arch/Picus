@@ -71,6 +71,10 @@ func TestVersionHistoryRoutes(t *testing.T) {
 	if commits.From != "1.0.0" || len(commits.Items) != 1 || commits.Items[0].Hash != fix || commits.Items[0].Title != "pool: fail when exhausted" || !commits.Linear {
 		t.Fatalf("commits: %+v", commits)
 	}
+	// Across release lines the higher number may be the older side: not refused as reversed.
+	if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/versions/commits?from=1.1.0&to=1.0.1", nil, ""); strings.Contains(rec.Body.String(), "history_range_reversed") {
+		t.Fatalf("across lines: %d %s", rec.Code, rec.Body.String())
+	}
 	for query, code := range map[string]string{
 		"to=1.0.0":            "knowledge.history_from_required", // the first release of a line: from must be given
 		"from=1.0.1&to=1.0.0": "knowledge.history_range_reversed",

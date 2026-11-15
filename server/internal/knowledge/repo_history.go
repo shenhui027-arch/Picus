@@ -219,7 +219,10 @@ func (m *Module) versionCommits(w http.ResponseWriter, r *http.Request, _ auth.U
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_from_required", "非语义化版本须同时指定 from 和 to 标签")
 		return
 	}
-	if a, b := parseSemver(from), parseSemver(to); a.ok && b.ok && a.compare(b) >= 0 {
+	// Reversed only on one release line: across lines a higher number may well be the older side (what
+	// 3.2.10 has that 3.3.1 lacks, to see whether a fix was backported); linear in the answer says
+	// whether from is an ancestor.
+	if a, b := parseSemver(from), parseSemver(to); a.ok && b.ok && a.line() == b.line() && a.compare(b) >= 0 {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.history_range_reversed", "from 须比 to 早：区间是 to 有而 from 没有的提交")
 		return
 	}
