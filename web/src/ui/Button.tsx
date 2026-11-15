@@ -9,18 +9,18 @@ const buttonStyles = {
   danger: 'border border-bad-line bg-bad-soft font-medium text-bad-text hover:brightness-125',
 };
 
-/** One solid `primary` button per screen; everything else is `secondary` or `ghost`. */
-export function Button({ variant = 'secondary', size = 'md', className, ...props }: ComponentProps<'button'> & { variant?: keyof typeof buttonStyles; size?: 'sm' | 'md' | 'lg' }) {
-  return (
-    <button
-      type="button"
-      {...props}
-      className={cx(
-        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg motion-fast transition-[filter,background-color,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100',
-        size === 'sm' ? 'h-7 px-2.5 text-[13px]' : size === 'lg' ? 'h-10 px-4 text-sm' : 'h-[34px] px-3 text-[13px]',
-        buttonStyles[variant],
-        className,
-      )}
-    />
+type ButtonLook = { variant?: keyof typeof buttonStyles; size?: 'sm' | 'md' | 'lg' };
+
+/** A button's look, for a link that should read as one. */
+export function buttonClass({ variant = 'secondary', size = 'md' }: ButtonLook = {}) {
+  return cx(
+    'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg motion-fast transition-[filter,background-color,transform] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60 disabled:active:scale-100',
+    size === 'sm' ? 'h-7 px-2.5 text-[13px]' : size === 'lg' ? 'h-10 px-4 text-sm' : 'h-[34px] px-3 text-[13px]',
+    buttonStyles[variant],
   );
+}
+
+/** One solid `primary` button per screen; everything else is `secondary` or `ghost`. */
+export function Button({ variant, size, className, ...props }: ComponentProps<'button'> & ButtonLook) {
+  return <button type="button" {...props} className={cx(buttonClass({ variant, size }), className)} />;
 }

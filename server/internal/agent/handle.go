@@ -236,27 +236,25 @@ func readResultSpec() llm.ToolSpec {
 	}
 }
 
-// readResult shares the run's reference sequence and budget; a page is ordinary evidence too.
+// readResult shares the run's reference sequence; its calls are tool calls like any other.
 func (r *run) readResult(l *loop, call llm.ToolCall) (reply llm.Message, done *result, stop *outcome) {
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	r.countToolCall(l)
 	var in struct {
 		Ref      string `json:"ref"`
 		Offset   int    `json:"offset"`
 		Contains string `json:"contains"`
 	}
-	args, ok := objectArgs(call.Arguments)
-	if !ok || json.Unmarshal(args, &in) != nil {
-		r.toolCalls++
-		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
-		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
-			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
+	args, refused, stop := r.arguments(l, call, StepTool, readResultSpec().Schema)
+	if refused != nil {
+		return *refused, nil, stop
 	}
-	if r.toolCalls >= r.limits.MaxToolCalls {
-		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
-		return reply, nil, nil
+	if json.Unmarshal(args, &in) != nil { // a number beyond what an int holds
+		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数有误，没有执行：offset 应为不小于 0 的整数。", call.Name), true
+		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+			Status: StepError, Error: "参数有误", Result: reply.Text})
 	}
 	r.refs++
-	r.toolCalls++
 	idx, err := r.begin(Step{Kind: StepTool, Name: readResultToolName, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
 	if err != nil {
 		out := r.storeFailed(err)

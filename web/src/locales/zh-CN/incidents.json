@@ -45,6 +45,7 @@
     "started": "开始",
     "lastSeen": "最近一次",
     "alerts": "告警 {{total}} 条（当前触发 {{firing}} 条）",
+    "topology": "相关拓扑",
     "assignee": "负责人",
     "rootCause": {
       "title": "根因报告",

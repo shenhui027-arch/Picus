@@ -9,7 +9,7 @@ import { Badge, type Tone } from './Badge';
 
 export { AskAssistant } from './AskAssistant';
 export { Badge, type Tone } from './Badge';
-export { Button } from './Button';
+export { Button, buttonClass } from './Button';
 export { ToggleChips, type ChipOption } from './Chips';
 export { Count } from './Count';
 export { ConfirmDialog, Dialog, DialogClose, DialogContent, DialogFooter, DialogTrigger } from './Dialog';

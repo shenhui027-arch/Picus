@@ -12,6 +12,8 @@ export interface Evidence {
   tool: string;
   finding: string;
   source?: { title: string; heading: string; link: string };
+  /** Set only on a report stored without a submission that passed check: a finding of the model's last draft, or a tool call the platform listed itself. */
+  origin?: 'draft' | 'platform';
 }
 
 export type ActionKind = 'readonly' | 'approval' | 'ticket';
@@ -53,6 +55,8 @@ export interface Report {
   candidate?: string;
   refutation?: string;
   ruled_out?: { candidate: string; reason: string }[] | null;
+  /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). Absent on older reports. */
+  truncated_fields?: string[];
 }
 
 export interface HistoryEntry {

@@ -86,6 +86,29 @@ a{color:#A78BFA}a:hover{color:#C4B5FD}
 </div>
 </section>
 
+<!-- 同一块报告在模型没有交出通过校验的结论时（未能得出结论 / 失败）的样子：依据先列模型草稿里引用成立的条目，标「草稿」；再列平台记下的工具调用。
+     列表超出报告能保存的条数时，标题旁标「已截断」；单条文字被截短时，标在那一条后面。两种标记同一个样式，悬停说明原因。 -->
+<section aria-label="根因报告（未能得出结论）" style="border: 1px solid #5C4A0B; border-radius: 10px; background: #15120A">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 16px; border-bottom: 1px solid #5C4A0B">
+<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 13.8 9l5.7 1.8-5.7 1.8L12 18l-1.8-5.4-5.7-1.8L10.2 9 12 3.5Z"></path></svg>
+<h2 style="margin: 0; font-size: 15px; line-height: 24px; font-weight: 600">根因报告</h2>
+<span style="padding: 0 8px; border-radius: 999px; background: #2A1F0A; color: #FBBF24; font-size: 12px; font-weight: 600; line-height: 20px">未能得出结论</span>
+<span style="color: #A1A1AE; font-size: 12px">依据 32 项 · 缺口 2 项</span>
+<span style="margin-left: auto; color: #7C7C8A; font-size: 12px">用时 15 分钟 · 41 次工具调用 · 1 小时前</span>
+<button type="button" style="{{s.btnSm}}">重新分析</button>
+</div>
+<div style="display: flex; flex-direction: column; gap: 14px; padding: 14px 16px 16px">
+<p style="margin: 0; font-size: 13px; line-height: 20px">达到调查的总时长上限，模型没有提交通过校验的结论。下面是调查中取得的依据，可以重新分析。</p>
+<div><h3 style="margin: 0 0 6px; color: #A1A1AE; font-size: 12px; line-height: 18px; font-weight: 600">已取到的依据<span title="超出报告能保存的长度或条数，其余部分没有保存" style="{{s.mark}}">已截断</span></h3>
+<ol style="margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 22px">
+<sc-for list="{{fallback}}" as="e" hint-placeholder-count="3">
+<li style="display: flex; gap: 10px"><span style="flex: 0 0 16px; color: #7C7C8A; font-variant-numeric: tabular-nums">{{e.n}}</span><span style="flex: 0 0 auto; align-self: flex-start; padding: 0 8px; border-radius: 4px; background: #1C1C24; color: #D4D4DC; font: 500 12px/22px 'JetBrains Mono',monospace">{{e.tool}}</span><span style="flex: 1; min-width: 0">{{e.text}}<span title="{{e.hint}}" style="{{e.mark}}">{{e.label}}</span></span><span style="flex: 0 0 auto; color: #7C7C8A; font: 400 11px/22px 'JetBrains Mono',monospace">{{e.ref}}</span></li>
+</sc-for>
+</ol></div>
+<div style="padding: 10px 12px; border: 1px solid #5C4A0B; border-radius: 8px; background: #2A1F0A; color: #FCD34D; font-size: 13px; line-height: 20px"><strong style="font-weight: 600">还缺 2 项：</strong>没有拿到 db-host-07 的磁盘队列深度；报告草稿未通过校验：依据引用的 "E41" 不是本次运行里成功工具调用的引用号</div>
+</div>
+</section>
+
 <div style="display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start">
 <section aria-label="时间线" style="flex: 999 1 520px; min-width: 0; border: 1px solid #26262F; border-radius: 10px; background: #121218">
 <div style="padding: 12px 16px; border-bottom: 1px solid #1C1C24"><h2 style="margin: 0; font-size: 14px; line-height: 22px; font-weight: 600">时间线 <span style="color: #7C7C8A; font-weight: 400">· 9 条</span></h2></div>
@@ -133,7 +156,20 @@ btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radiu
 ok: 'min-height: 34px; padding: 0 12px; border: 1px solid #14532D; border-radius: 8px; background: #0F2A1A; color: #4ADE80; ' + font,
 btnSm: 'min-height: 28px; padding: 0 10px; border: 1px solid #34343F; border-radius: 6px; background: transparent; color: #ECECF1; ' + font,
 primarySm: 'min-height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: #6D4AFF; color: #FFFFFF; ' + font,
+// A quiet word beside a field: 已截断 / 草稿.
+mark: 'margin-left: 6px; display: inline-block; white-space: nowrap; padding: 0 4px; border: 1px solid #26262F; border-radius: 4px; vertical-align: middle; color: #7C7C8A; font-size: 10px; font-weight: 400; line-height: 14px; cursor: default;',
 };
+// A report stored without an accepted submission: the draft's findings first, marked, then the platform's list.
+const fallback = [
+['query_promql', 'db-host-07 磁盘等待时间 380 毫秒（平时 6 毫秒），从 02:09 开始陡升。', 'E3', true],
+['query_logql', '慢查询集中在同一条按 SKU 汇总的语句。', 'E5', true],
+['query_promql', 'order-api 5xx 比例 12.4%', 'E1', false],
+].map(([tool, text, ref, draft], i) => ({
+n: i + 1, tool, text, ref,
+label: draft ? '草稿' : '',
+hint: draft ? '来自模型未通过校验的报告草稿，引用已核对' : '',
+mark: draft ? s.mark : 'display: none;',
+}));
 const evidence = [
 ['query_promql', 'order-api 的 5xx 比例 12.4%（阈值 2%），P99 延迟从 180 毫秒升到 4.2 秒，自 02:14 起持续。'],
 ['get_topology', 'order-api 的 3 个依赖里，redis-cart 和 kafka-orders 正常，只有 mysql-order-01 异常：连接数 498 / 500。'],
@@ -152,7 +188,7 @@ const timeline = [
 ['02:09', '告警', 'db-host-07 磁盘等待时间超过 100 毫秒'],
 ['02:05', '变更', 'order-api 发布 v2.31.0（张敏）'],
 ].map(([time, kind, text]) => ({ time, kind, text, chip: kinds[kind] }));
-return { s, evidence, timeline };
+return { s, evidence, fallback, timeline };
 }
 }
 </script>
