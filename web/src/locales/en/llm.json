@@ -206,7 +206,7 @@
     "embedding": "Vector",
     "rerank": "Rerank",
     "embeddingTip": "Turns knowledge text into vectors so search can find similar meaning",
-    "rerankTip": "Re-orders the candidate passages so the most relevant come first",
+    "rerankTip": "Orders the top 10 search results once more. Off by default: on the development set it put fewer right answers first and adds time to every query, so it is not recommended for now",
     "none": "Not set",
     "embeddingMissing": "Add a vector model first",
     "rerankMissing": "Add a rerank model first",

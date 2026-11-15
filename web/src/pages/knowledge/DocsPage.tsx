@@ -180,7 +180,9 @@ export function DocsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined} />
+          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
+            {first && !first.semantic.used && (first.semantic.reason === 'timeout' || first.semantic.reason === 'query_failed') && t(`docs.empty.semantic.${first.semantic.reason}`)}
+          </EmptyState>
         </div>
       ) : (
         <div className="flex flex-wrap items-start gap-4">
