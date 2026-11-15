@@ -430,6 +430,9 @@ export interface IndexSpace {
   tokens_24h: number | null;
   last_error: string;
   last_error_at: string | null;
+  /** last_error as a code and its values when the platform wrote it in a known form; absent for a service's own words. */
+  last_error_code?: string;
+  last_error_params?: Record<string, string | number>;
   unreachable_since: string | null;
   paused_until: string | null;
   last_check: null | IndexCheck;

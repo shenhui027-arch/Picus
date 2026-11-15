@@ -3,6 +3,7 @@ import { ChevronRight, Copy, MoreHorizontal } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import i18n from '../../i18n';
 import { formatDateTime, formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, EmptyState, InfoTip, Panel, StatusPill, Swap, toast, Tooltip, type Tone } from '../../ui';
@@ -163,6 +164,8 @@ export function VectorIndexPanel() {
           {main?.unreachable_since && (
             <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
           )}
+          {/* With one space there are no cards: its notice goes here. */}
+          {main && !(side && active) && <SpaceNotice space={main} timezone={timezone} />}
         </>
 
         {side && active && (
@@ -271,6 +274,30 @@ function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: In
 }
 
 /** One of the two sets of vectors while a model change is under way. */
+/** What the platform noted on a space (the batch address fell back, the service is rate limiting, ...), in the user's language when it has a code, and until when the space is paused. */
+function SpaceNotice({ space, timezone }: { space: IndexSpace; timezone: string | undefined }) {
+  const { t } = useTranslation('knowledge');
+  const paused = space.paused_until && new Date(space.paused_until).getTime() > Date.now() ? space.paused_until : null;
+  // A mismatch has its own notice with actions; an unreachable service its own line.
+  const shown = space.last_error && space.last_error_code !== 'fingerprint_mismatch' && !(space.unreachable_since && space.last_error_code === 'embedding_unreachable');
+  if (!shown && !paused) return null;
+  let text = space.last_error;
+  const code = space.last_error_code, params = space.last_error_params ?? {};
+  if (code && i18n.exists(`index.notice.${code}`, { ns: 'knowledge' })) {
+    text = t(`index.notice.${code === 'batch_mismatch' && params.min_cosine != null ? 'batch_mismatch_cosine' : code}`, params);
+    if (params.status != null) text = t('index.notice.status', { text, status: params.status });
+    if (params.detail) text = t('index.notice.detail', { text, detail: params.detail });
+  }
+  return (
+    <p role="status" className="break-words text-xs leading-5 text-warn">
+      {shown && text}
+      {shown && space.last_error_at && <> · <Ago at={space.last_error_at} timezone={timezone} className="whitespace-nowrap" /></>}
+      {shown && paused && ' · '}
+      {paused && t('index.pausedUntil', { time: formatDateTime(paused, timezone, { timeStyle: 'short' }) })}
+    </p>
+  );
+}
+
 function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; label: string; timezone: string | undefined; action?: ReactNode }) {
   const { t } = useTranslation('knowledge');
   const { counts } = space;
@@ -296,12 +323,7 @@ function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; labe
             : t('index.switchBlock.pending')}
         </p>
       )}
-      {space.last_error && (
-        <p className="break-all font-mono text-[11px] leading-4 text-bad-text">
-          {space.last_error}
-          {space.last_error_at && <> · <Ago at={space.last_error_at} timezone={timezone} className="whitespace-nowrap" /></>}
-        </p>
-      )}
+      <SpaceNotice space={space} timezone={timezone} />
       {action && <div className="flex justify-end">{action}</div>}
     </section>
   );
