@@ -115,7 +115,7 @@ type testFile struct {
 
 func TestDocumentSectionPages(t *testing.T) {
 	env := newTestEnv(t)
-	first, long, last := "开头😀\n\n", strings.Repeat("正文甲😀", 4000)+"\n\n", "结尾"
+	first, long, last := "开头😀", strings.Repeat("正文甲😀", 4000), "结尾"
 	doc, _, err := env.module.store.save(t.Context(), newDocument{
 		title: "分页", docType: "runbook", format: "markdown", path: "pages.md", body: first + long + last,
 		sha256: strings.Repeat("a", 64), original: []byte(first + long + last), updatedAt: time.Now(), importedBy: "operator",
@@ -147,7 +147,7 @@ func TestDocumentSectionPages(t *testing.T) {
 	}
 	q := url.Values{"ordinal": {"2"}, "version": {doc.Version}, "max_bytes": {"65536"}}
 	out := get(q)
-	want := first + long + last
+	want := first + sectionSeparator + long + sectionSeparator + last
 	if out.Content != want || out.Heading != "开头" || out.Section != 1 || out.SectionRunes != utf8.RuneCountInString(want) ||
 		out.ReturnedBytes != len(want) || out.Truncated || out.NextFrom != nil || out.NextOffset != nil || out.Document.Version != doc.Version {
 		t.Fatalf("whole section: heading=%q, runes=%d, bytes=%d, next=%v", out.Heading, out.SectionRunes, out.ReturnedBytes, out.NextFrom)
@@ -164,7 +164,7 @@ func TestDocumentSectionPages(t *testing.T) {
 		t.Fatal("long chunk did not return an offset")
 	}
 	var joined strings.Builder
-	joined.WriteString(first)
+	joined.WriteString(first + sectionSeparator)
 	for pages := 0; ; pages++ {
 		if pages > 100 || out.Content == "" || out.ReturnedBytes != len(out.Content) || out.ReturnedBytes > 4096 || !utf8.ValidString(out.Content) {
 			t.Fatal("section paging made no progress or split a rune")
@@ -175,6 +175,9 @@ func TestDocumentSectionPages(t *testing.T) {
 				t.Fatal("finished page retained its continuation")
 			}
 			break
+		}
+		if *out.NextOffset == 0 { // the next page starts a chunk: the blank line between them is on neither page
+			joined.WriteString(sectionSeparator)
 		}
 		q.Set("from", strconv.Itoa(*out.NextFrom))
 		q.Set("offset", strconv.Itoa(*out.NextOffset))

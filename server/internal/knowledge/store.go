@@ -287,6 +287,9 @@ func (s *store) document(ctx context.Context, id int64) (Document, string, []Sec
 	return d, body, sections, nil
 }
 
+// sectionSeparator sets the chunks of a section apart when they are read together.
+const sectionSeparator = "\n\n"
+
 type documentSection struct {
 	Document      Document `json:"document"`
 	Heading       string   `json:"heading"`
@@ -323,11 +326,12 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 	} else if err != nil {
 		return out, fmt.Errorf("load hit section: %w", err)
 	}
-	// Count in SQL, then fetch only the chunks this page actually reads.
+	// Count in SQL (with the blank line between chunks, sectionSeparator), then fetch only the
+	// chunks this page actually reads.
 	filter := `document_id = $1 AND (($2::boolean AND ordinal = $3) OR (NOT $2::boolean AND section = $4))`
 	args := []any{id, out.Document.RepoID != nil || out.Section < 0, ordinal, out.Section}
 	var first int
-	if err := tx.QueryRow(ctx, `SELECT min(ordinal), coalesce(sum(char_length(content)), 0) FROM knowledge_chunks WHERE `+filter, args...).
+	if err := tx.QueryRow(ctx, `SELECT min(ordinal), coalesce(sum(char_length(content)) + 2 * (count(*) - 1), 0) FROM knowledge_chunks WHERE `+filter, args...).
 		Scan(&first, &out.SectionRunes); err != nil {
 		return out, fmt.Errorf("measure section: %w", err)
 	}
@@ -352,11 +356,20 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 				out.StartLine, out.EndLine = c.StartLine, c.EndLine
 			}
 		}
+		// Chunks of one page are set apart by a blank line, as the section reads; a page that starts
+		// inside a chunk takes its text verbatim from the offset, so nothing is lost or repeated.
+		if !start {
+			if content.Len()+len(sectionSeparator) >= maxBytes {
+				zero := 0
+				out.NextFrom, out.NextOffset = &c.Ordinal, &zero
+				break
+			}
+			content.WriteString(sectionSeparator)
+		}
 		cut := min(len(c.Content), offset+maxBytes-content.Len())
 		for cut < len(c.Content) && !utf8.RuneStart(c.Content[cut]) {
 			cut--
 		}
-		// Keep stored text verbatim so pages concatenate without losing or repeating bytes.
 		content.WriteString(c.Content[offset:cut])
 		if cut < len(c.Content) {
 			out.NextFrom, out.NextOffset = &c.Ordinal, &cut
