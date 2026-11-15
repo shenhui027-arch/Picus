@@ -3,8 +3,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
-import { docTypes, documentLink, fileUrl, shortCommit, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type DocType, type SearchHit, type SearchSemantic } from './api';
-import { actionLink, Highlighted, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
+import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type DocType, type SearchHit, type SearchSemantic } from './api';
+import { actionLink, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
 import { RepoFilter } from './RepoFilter';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
@@ -250,7 +250,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
             </span>
           )}
           {hit.chunk.start_line != null && <>{t('docs.lineRange', { start: hit.chunk.start_line, end: hit.chunk.end_line ?? hit.chunk.start_line })} · </>}
-          <span title={document.repo_commit}>{shortCommit(document.repo_commit)}</span>
+          <Revision repoId={document.repo_id} commit={document.repo_commit} />
         </span>
       ) : (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
@@ -296,7 +296,7 @@ function Preview({ id, hit, terms }: { id: number | null; hit: SearchHit | undef
         </div>
         {code ? (
           <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">
-            {data.source} · <span title={data.repo_commit} className="font-mono text-xs text-dim">{shortCommit(data.repo_commit)}</span> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
+            {data.source} · <Revision repoId={data.repo_id} commit={data.repo_commit} className="font-mono text-xs text-dim" /> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
           </p>
         ) : (
           <p className="shrink-0 break-all px-5 pt-3 text-[13px] leading-5 text-muted">

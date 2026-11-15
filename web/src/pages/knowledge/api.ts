@@ -289,8 +289,8 @@ export interface RepoLimits {
   timeout_seconds: number;
 }
 
-/** What a non-admin gets of a source: enough to name it and show its status. */
-export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status'>;
+/** What a non-admin gets of a source: enough to name it, show its status and name the release its documents are at. */
+export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'indexed_version' | 'last_commit'>;
 
 export interface RepoDefaults {
   extensions: string[];

@@ -164,6 +164,8 @@ export function VectorIndexPanel() {
           {main?.unreachable_since && (
             <p role="status" className="text-[13px] text-warn">{t('index.unreachable', { time: formatDateTime(main.unreachable_since, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
           )}
+          {/* A scheduled inspection that ran out of time says so here too, not only in the toast of a manual one. */}
+          {main?.last_check?.incomplete && <p role="status" className="text-xs leading-5 text-warn">{t('index.check.incomplete')}</p>}
           {/* With one space there are no cards: its notice goes here. */}
           {main && !(side && active) && <SpaceNotice space={main} timezone={timezone} />}
         </>
