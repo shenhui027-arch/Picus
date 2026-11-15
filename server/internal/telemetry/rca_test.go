@@ -1,8 +1,8 @@
 package telemetry
 
 import (
+	"encoding/json"
 	"fmt"
-	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -78,10 +78,12 @@ func TestRCAAnomaliesProbeFailures(t *testing.T) {
 	}
 }
 
-// The scrape interval is estimated from the samples a source really has, not from how many fit in
-// the probe window. Too few samples (a system that just came up) fall back to the default and are
-// still read; an interruption stretches the estimate by the gap, no more. The probe runs on a real
-// PromQL evaluator (the evaluation's stand-in), so its query is checked, not a canned answer.
+// The scrape interval is the median gap between a source's own samples, so a collection gap is one
+// outlier and does not stretch it, wherever it falls in the probe window. Too few samples (a system
+// that just came up) fall back to the default and are still read. History is the time actually
+// covered by samples before the fault, not the span from the first sample: a gap is not history.
+// The probe runs on a real PromQL evaluator (the evaluation's stand-in), so its query is checked,
+// not a canned answer.
 func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 	const start, end = 1790003300, 1790003600 // fault window
 	at := func(seconds ...int) []time.Time {
@@ -99,17 +101,21 @@ func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 		}
 		return out
 	}
-	// Twelve samples, a four-minute gap, eight more: span 11*15+240+7*15 = 510 s over 19 gaps.
-	interrupted := append(every(12, 15, 15*8+240), every(8, 15, 15)...)
 	cases := []struct {
 		name     string
 		times    []int
-		interval int // seconds the span family is read at; its rate window follows
+		interval int    // seconds the span family is read at; its rate window follows
 		fallback bool
+		covered  [2]int // when set, the bounds of the alerting service's history_covered_seconds
 	}{
-		{"one sample", every(1, 15, 15), rcaDefaultScrapeSeconds, true},
-		{"two samples", every(2, 15, 15), rcaDefaultScrapeSeconds, true},
-		{"interrupted", interrupted, int(math.Ceil(510.0 / 19)), false},
+		{"one sample", every(1, 15, 15), rcaDefaultScrapeSeconds, true, [2]int{}},
+		{"two samples", every(2, 15, 15), rcaDefaultScrapeSeconds, true, [2]int{}},
+		// Twelve samples, a four-minute gap, eight more.
+		{"interrupted", append(every(12, 15, 15*8+240), every(8, 15, 15)...), 15, false, [2]int{}},
+		// The gap falls inside the last three minutes: collection came back just before the investigation.
+		{"gap just before the fault", append(every(25, 15, 15*3+150), every(3, 15, 15)...), 15, false, [2]int{}},
+		// A few samples from before an outage, then ten minutes of real data: ten minutes of history, not an hour.
+		{"short history after an outage", append(every(3, 15, 3270), every(40, 15, 15)...), 15, false, [2]int{9 * 60, 12 * 60}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -138,8 +144,22 @@ func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 			if !strings.Contains(body, "traces_spanmetrics_calls_total") || !strings.Contains(body, window) {
 				t.Errorf("the span metrics are not read with a %s rate window: %s", window, body)
 			}
-			if fell := strings.Contains(body, "Span 指标采样间隔探测没有结果或样本不足"); fell != c.fallback {
+			if fell := strings.Contains(body, "Span 指标采样间隔探测没有结果或不同采样时刻不足"); fell != c.fallback {
 				t.Errorf("fallback reported %v, want %v", fell, c.fallback)
+			}
+			if c.covered != [2]int{} {
+				var got struct {
+					Services []struct {
+						Name    string `json:"name"`
+						Covered int    `json:"history_covered_seconds"`
+					} `json:"services"`
+				}
+				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				for _, s := range got.Services {
+					if s.Name == "checkout-web" && (s.Covered < c.covered[0] || s.Covered > c.covered[1]) {
+						t.Errorf("history covered %ds, want %d–%d s", s.Covered, c.covered[0], c.covered[1])
+					}
+				}
 			}
 		})
 	}

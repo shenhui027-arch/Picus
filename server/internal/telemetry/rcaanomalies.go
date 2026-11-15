@@ -2,6 +2,7 @@ package telemetry
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -35,7 +36,12 @@ const (
 	// One hundred requests give P99's one-percent tail at least one observation; this is only a resolution floor.
 	rcaP99MinRequests = 100
 	// Ten minutes exposes slow scrape cadences without reading the full detection baseline.
-	rcaScrapeProbeSeconds   = 600
+	rcaScrapeProbeSeconds = 600
+	// Five seconds resolves supported collector cadences while bounding each source's probe points.
+	rcaScrapeProbeStepSeconds = 5
+	// Three distinct samples provide two adjacent differences instead of relying on a single gap.
+	rcaMinScrapeSamples = 3
+	// Fifteen seconds is the collector default when a source has too little cadence evidence.
 	rcaDefaultScrapeSeconds = 15
 	// Below half the limit, an upward resource deviation is not evidence of capacity pressure.
 	rcaSaturationMinShare = 0.5
@@ -108,14 +114,38 @@ type RCAInstance struct {
 
 // RCAObject is one service, virtual datastore, or host with the observations available for it.
 type RCAObject struct {
-	Name         string        `json:"name"`
-	Kind         string        `json:"kind"`
-	Hosts        []string      `json:"hosts,omitempty"`
-	Missing      []string      `json:"missing,omitempty"`
-	Metrics      []RCAMetric   `json:"metrics"`
-	Changes      []rca.Change  `json:"changes"`
-	Instances    []RCAInstance `json:"instances,omitempty"`
-	HistoryStart *time.Time    `json:"history_start,omitempty"`
+	Name           string        `json:"name"`
+	Kind           string        `json:"kind"`
+	Hosts          []string      `json:"hosts,omitempty"`
+	Missing        []string      `json:"missing,omitempty"`
+	Metrics        []RCAMetric   `json:"metrics"`
+	Changes        []rca.Change  `json:"changes"`
+	Instances      []RCAInstance `json:"instances,omitempty"`
+	HistoryCovered time.Duration `json:"-"`
+}
+
+// MarshalJSON reports covered history in whole seconds rather than duration nanoseconds.
+func (o RCAObject) MarshalJSON() ([]byte, error) {
+	type object RCAObject
+	return json.Marshal(struct {
+		object
+		HistoryCoveredSeconds int64 `json:"history_covered_seconds"`
+	}{object(o), int64(o.HistoryCovered / time.Second)})
+}
+
+// UnmarshalJSON restores covered history to a duration for tool-side baseline checks.
+func (o *RCAObject) UnmarshalJSON(data []byte) error {
+	type object RCAObject
+	var wire struct {
+		object
+		HistoryCoveredSeconds int64 `json:"history_covered_seconds"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	*o = RCAObject(wire.object)
+	o.HistoryCovered = time.Duration(wire.HistoryCoveredSeconds) * time.Second
+	return nil
 }
 
 // RCAEdge describes observations of calls in one direction.
@@ -233,23 +263,16 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	group := new(errgroup.Group)
 	group.SetLimit(rcaMetricConcurrency)
-	// Align the raw count with the timestamp subquery grid (5 s: timestamp() returns sample times, so the grid only has to be finer than any interval worth detecting).
-	probeAt := fault.start.Truncate(5 * time.Second)
 	for i := range families {
 		group.Go(func() error {
 			family := &families[i]
-			window := promDuration(rcaScrapeProbeSeconds)
-			// Series from the same source share a scrape cadence, so aggregating timestamps and
-			// counts before the subquery preserves the estimate while limiting its cardinality.
-			count := fmt.Sprintf(`max by (%s) (count_over_time(%s[%s]))`, family.labels, family.selector, window)
-			// Exclude lookback samples outside the raw count's window. The observed span divided
-			// by count minus one does not assume the window is full; max keeps the slowest source.
-			timestamps := fmt.Sprintf(`(max by (%s) (timestamp(%s)) > %d)[%s:5s]`, family.labels, family.selector, probeAt.Unix()-rcaScrapeProbeSeconds, window)
-			query := fmt.Sprintf(`max(((max_over_time(%s) - min_over_time(%s)) / (%s - 1)) and (%s >= 3))`, timestamps, timestamps, count, count)
-			probe, warnings, probeErr := prom.Query(ctx, query, probeAt)
+			// Aggregate by source before the subquery to avoid per-series probe cardinality.
+			query := fmt.Sprintf(`max by (%s) (timestamp(%s))[%s:%s]`, family.labels, family.selector,
+				promDuration(rcaScrapeProbeSeconds), promDuration(rcaScrapeProbeStepSeconds))
+			probe, warnings, probeErr := prom.Query(ctx, query, fault.start)
 			family.err, family.warnings = probeErr, []string(warnings)
-			if vector, ok := probe.(model.Vector); ok && len(vector) > 0 && rcaFinite(float64(vector[0].Value)) && vector[0].Value > 0 {
-				family.scrape = int(math.Ceil(float64(vector[0].Value)))
+			if matrix, ok := probe.(model.Matrix); ok {
+				family.scrape = rcaScrapeInterval(matrix)
 			}
 			return nil
 		})
@@ -284,7 +307,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			}
 		} else if family.scrape == 0 {
 			family.scrape = rcaDefaultScrapeSeconds
-			probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测没有结果或样本不足 3 个，已回退到默认 %d 秒并继续查询", family.name, rcaDefaultScrapeSeconds))
+			probeNotes = append(probeNotes, fmt.Sprintf("%s采样间隔探测没有结果或不同采样时刻不足 %d 个，已回退到默认 %d 秒并继续查询", family.name, rcaMinScrapeSamples, rcaDefaultScrapeSeconds))
 		}
 		scrapes[family.id] = family.scrape
 		if scrape == 0 || family.scrape < scrape {
@@ -422,6 +445,38 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 }
 
 type rcaObjectSeries map[string]rca.Series
+
+// rcaScrapeInterval keeps the slowest source median so isolated gaps do not set the family cadence.
+func rcaScrapeInterval(matrix model.Matrix) int {
+	slowest := 0.0
+	for _, stream := range matrix {
+		seen := map[float64]bool{}
+		timestamps := make([]float64, 0, len(stream.Values))
+		for _, sample := range stream.Values {
+			at := float64(sample.Value)
+			if rcaFinite(at) && !seen[at] {
+				seen[at] = true
+				timestamps = append(timestamps, at)
+			}
+		}
+		if len(timestamps) < rcaMinScrapeSamples {
+			continue
+		}
+		sort.Float64s(timestamps)
+		differences := make([]float64, len(timestamps)-1)
+		for i := range differences {
+			differences[i] = timestamps[i+1] - timestamps[i]
+		}
+		sort.Float64s(differences)
+		middle := len(differences) / 2
+		median := differences[middle]
+		if len(differences)%2 == 0 {
+			median = (differences[middle-1] + median) / 2
+		}
+		slowest = max(slowest, median)
+	}
+	return int(math.Ceil(slowest))
+}
 
 func rcaGrid(stream *model.SampleStream, span timeRange, step int) rca.Series {
 	count := min(rcaMaxSeriesPoints, span.seconds()/step+1)
@@ -799,10 +854,8 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			// Only own span request samples establish history; caller observations cannot prove it.
 			history := series["requests"][name]
 			for i, value := range history.Values {
-				if rcaFinite(value) {
-					at := history.At(i)
-					object.HistoryStart = &at
-					break
+				if history.At(i).Before(fault.start) && rcaFinite(value) {
+					object.HistoryCovered += history.Step
 				}
 			}
 		}

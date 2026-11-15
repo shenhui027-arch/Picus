@@ -492,11 +492,11 @@ func rcaMissingMetrics(missing []string) bool {
 	return false
 }
 
-// Only the alert's own span history can establish a baseline; missing metrics and datastores are inapplicable.
-func rcaAlertHistory(services []telemetry.RCAObject, alert string, faultStart time.Time) time.Duration {
+// Only covered time from the alert's own spans establishes a baseline; missing metrics and datastores are inapplicable.
+func rcaAlertHistory(services []telemetry.RCAObject, alert string) time.Duration {
 	for _, obj := range services {
-		if obj.Name == alert && obj.Kind == rca.KindService && obj.HistoryStart != nil {
-			return max(time.Duration(0), faultStart.Sub(*obj.HistoryStart))
+		if obj.Name == alert && obj.Kind == rca.KindService && !rcaMissingMetrics(obj.Missing) {
+			return obj.HistoryCovered
 		}
 	}
 	return -1
@@ -533,7 +533,7 @@ func (t *toolset) runServiceAnomalies(ctx context.Context, user auth.User, raw j
 		Changes: []rcaObjectChange{}, Missing: append([]string{}, resp.Missing...), Incomplete: []string{}, Note: rcaNote,
 		alert: a.Service,
 	}
-	if history := rcaAlertHistory(resp.Services, a.Service, fault.start); history >= 0 {
+	if history := rcaAlertHistory(resp.Services, a.Service); history >= 0 {
 		// Report complete minutes without overstating the available baseline.
 		minutes := int(history / time.Minute)
 		out.BaselineMinutes = &minutes
@@ -1056,7 +1056,7 @@ func (t *toolset) runRCACandidates(ctx context.Context, user auth.User, raw json
 	}
 	metrics, traces, metricErr, traceErr := t.rcaObservations(ctx, user, fault, q)
 	rcaMergeTraceScope(&metrics, traces, a.Service)
-	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: rcaAlertHistory(metrics.Services, a.Service, fault.start),
+	in := rca.Input{Alert: a.Service, AlertAt: a.alertAt, AlertHistory: rcaAlertHistory(metrics.Services, a.Service),
 		Location: t.location(), Fault: rca.Window{Start: fault.start, End: fault.end}}
 	index := map[string]int{}
 	object := func(name, kind string) *rca.ObjectSignals {
