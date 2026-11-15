@@ -5,6 +5,7 @@ package knowledge
 // documents whose original fails to parse again, and the passage shown for a title-only match.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -268,6 +269,60 @@ func TestRechunkFailureIsRetriedThenShown(t *testing.T) {
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
 	if len(status.Errors) == 0 || !strings.Contains(status.Errors[len(status.Errors)-1].Error, "重切") {
 		t.Fatalf("the failure is not shown: %+v", status.Errors)
+	}
+}
+
+// A document whose re-cut the database refuses is counted and skipped like one that fails to
+// parse: the documents after it are still re-cut, and it keeps the chunks it had.
+func TestRechunkWriteFailureDoesNotHoldUpTheQueue(t *testing.T) {
+	e := newVectorEnv(t)
+	ctx := t.Context()
+	e.upload("operator", []testFile{
+		{"a/first.md", "# 第一篇\n\n参见[第二篇](second.md)。\n"},
+		{"a/second.md", "# 第二篇\n\n正文。\n"},
+	}, nil)
+	chunks := e.count(`SELECT count(*) FROM knowledge_chunks`)
+	rechunkAll := func() {
+		t.Helper()
+		for {
+			more, err := e.module.rechunkDocument(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				break
+			}
+		}
+	}
+	// A document imported before links were kept gets them from the re-cut.
+	if _, err := e.pool.Exec(ctx, `DELETE FROM knowledge_links`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $1`, chunkerVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	rechunkAll()
+	if e.count(`SELECT count(*) FROM knowledge_links WHERE target_id IS NOT NULL`) != 1 {
+		t.Fatal("the re-cut did not store the older document's link")
+	}
+
+	if _, err := e.pool.Exec(ctx, `
+		CREATE FUNCTION refuse_links() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_links BEFORE INSERT ON knowledge_links FOR EACH ROW EXECUTE FUNCTION refuse_links();
+		UPDATE knowledge_documents SET chunker_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_links ON knowledge_links; DROP FUNCTION IF EXISTS refuse_links()`)
+	})
+	rechunkAll()
+	// The first document (it has a link) failed once and waits; the second went through.
+	if e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/second.md' AND chunker_version = $1`, chunkerVersion) != 1 ||
+		e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/first.md' AND chunker_version = 0 AND rechunk_failures = 1`) != 1 {
+		t.Fatal("the refused document held up the one after it, or was not counted")
+	}
+	if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks || e.count(`SELECT count(*) FROM knowledge_links`) != 1 {
+		t.Fatal("a refused re-cut lost the document's chunks or links")
 	}
 }
 

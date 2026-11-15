@@ -105,6 +105,7 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 	}
 	defer tx.Rollback(ctx)
 	var title string
+	var writeErr error
 	err = tx.QueryRow(ctx, `SELECT title FROM knowledge_documents
 		WHERE id = $1 AND sha256 = $2 AND chunker_version < $3 FOR UPDATE`, id, sha, chunkerVersion).Scan(&title)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -124,19 +125,28 @@ func (m *Module) rechunkDocument(ctx context.Context) (bool, error) {
 				startLine: c.StartLine, endLine: c.EndLine}
 		}
 		chunks = finishChunks(title, chunks)
-		if err := m.store.replaceChunks(ctx, tx, id, title, chunks); err != nil {
-			return true, err
-		}
 		var links []link
 		if !isCase { // cases keep no links, as SaveCase stores them
 			links = documentLinks(filePath, file.Links)
 		}
-		if err := m.store.replaceLinks(ctx, tx, id, filePath, links); err != nil {
-			return true, err
+		// Documents are taken in id order, so one whose new chunks or links the database refuses
+		// would be picked again on every pass and hold up all the documents after it. The write
+		// runs in a savepoint: refused, it is undone and counted like a failed parse.
+		writeErr = pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+			if err := m.store.replaceChunks(ctx, sp, id, title, chunks); err != nil {
+				return err
+			}
+			return m.store.replaceLinks(ctx, sp, id, filePath, links)
+		})
+		if ctx.Err() != nil {
+			return true, ctx.Err()
+		}
+		if writeErr != nil {
+			m.log.Warn("store rechunked knowledge document", "id", id, "error", writeErr)
 		}
 	}
 	var failures int
-	if parseErr != nil {
+	if parseErr != nil || writeErr != nil {
 		// Three independent attempts bound a permanently broken original without discarding its chunks.
 		if err := tx.QueryRow(ctx, `UPDATE knowledge_documents
 			SET rechunk_failures = rechunk_failures + 1,
