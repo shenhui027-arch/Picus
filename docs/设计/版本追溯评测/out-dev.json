@@ -10,8 +10,8 @@
   "found_in": "v1.1.1",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 273819,
-  "seconds": 50,
+  "bytes": 274230,
+  "seconds": 14,
   "stop": "batch"
  },
  {
@@ -20,11 +20,13 @@
   "in_use": "v3.9.0",
   "fixed_tag": "v3.10.0",
   "path": "pkg/js/libs/mysql/mysql.go",
-  "found": false,
-  "first_version_right": false,
+  "found": true,
+  "by": "hash",
+  "found_in": "v3.10.0",
+  "first_version_right": true,
   "intervals": 3,
-  "bytes": 3157,
-  "seconds": 12,
+  "bytes": 94481,
+  "seconds": 6,
   "stop": "end"
  },
  {
@@ -38,8 +40,8 @@
   "found_in": "v5.1.0",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 36433,
-  "seconds": 14,
+  "bytes": 36722,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -54,7 +56,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 137617,
-  "seconds": 13,
+  "seconds": 8,
   "stop": "batch"
  },
  {
@@ -69,7 +71,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 45328,
-  "seconds": 11,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -84,7 +86,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 115987,
-  "seconds": 16,
+  "seconds": 12,
   "stop": "batch"
  },
  {
@@ -99,7 +101,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 89524,
-  "seconds": 14,
+  "seconds": 9,
   "stop": "batch"
  },
  {
@@ -114,7 +116,7 @@
   "first_version_right": true,
   "intervals": 1,
   "bytes": 1100,
-  "seconds": 2,
+  "seconds": 1,
   "stop": "end"
  },
  {
@@ -129,7 +131,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 36793,
-  "seconds": 10,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -159,7 +161,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 30558,
-  "seconds": 12,
+  "seconds": 8,
   "stop": "batch"
  },
  {
@@ -173,8 +175,8 @@
   "found_in": "v7.2.0",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 1848082,
-  "seconds": 54,
+  "bytes": 10246980,
+  "seconds": 48,
   "stop": "batch"
  },
  {
@@ -189,7 +191,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 59091,
-  "seconds": 15,
+  "seconds": 9,
   "stop": "batch"
  },
  {
@@ -219,7 +221,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 299535,
-  "seconds": 13,
+  "seconds": 6,
   "stop": "end"
  },
  {
@@ -233,8 +235,8 @@
   "found_in": "v3.10.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 3157,
-  "seconds": 7,
+  "bytes": 90822,
+  "seconds": 6,
   "stop": "end"
  },
  {
@@ -249,7 +251,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 2525,
-  "seconds": 3,
+  "seconds": 2,
   "stop": "end"
  },
  {
@@ -264,7 +266,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 66390,
-  "seconds": 68,
+  "seconds": 10,
   "stop": "batch"
  },
  {
@@ -279,7 +281,7 @@
   "first_version_right": true,
   "intervals": 1,
   "bytes": 62529,
-  "seconds": 7,
+  "seconds": 2,
   "stop": "end"
  },
  {
@@ -293,8 +295,8 @@
   "found_in": "v3.0.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 98974,
-  "seconds": 12,
+  "bytes": 101327,
+  "seconds": 5,
   "stop": "end"
  },
  {
@@ -309,7 +311,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 71026,
-  "seconds": 25,
+  "seconds": 6,
   "stop": "batch"
  },
  {
@@ -323,8 +325,8 @@
   "found_in": "v0.1.2",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 7045,
-  "seconds": 13,
+  "bytes": 10612,
+  "seconds": 6,
   "stop": "batch"
  },
  {
@@ -339,7 +341,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 7126,
-  "seconds": 19,
+  "seconds": 6,
   "stop": "batch"
  },
  {
@@ -354,7 +356,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 33316,
-  "seconds": 19,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -369,7 +371,7 @@
   "first_version_right": true,
   "intervals": 1,
   "bytes": 243726,
-  "seconds": 5,
+  "seconds": 7,
   "stop": "end"
  },
  {
@@ -398,7 +400,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 141833,
-  "seconds": 14,
+  "seconds": 8,
   "stop": "batch"
  },
  {
@@ -413,7 +415,7 @@
   "first_version_right": true,
   "intervals": 3,
   "bytes": 473723,
-  "seconds": 35,
+  "seconds": 31,
   "stop": "end"
  },
  {
@@ -428,7 +430,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 89781,
-  "seconds": 6,
+  "seconds": 3,
   "stop": "end"
  },
  {
@@ -437,11 +439,13 @@
   "in_use": "v3.9.0",
   "fixed_tag": "v3.10.0",
   "path": "internal/runner/runner.go",
-  "found": false,
-  "first_version_right": false,
+  "found": true,
+  "by": "hash",
+  "found_in": "v3.10.0",
+  "first_version_right": true,
   "intervals": 3,
-  "bytes": 3157,
-  "seconds": 12,
+  "bytes": 94481,
+  "seconds": 8,
   "stop": "end"
  }
 ]
