@@ -19,9 +19,12 @@ const (
 	indexLockKey     = int64(0x5069637573496e64)
 	rollbackWindow   = 7 * 24 * time.Hour
 	fingerprintEvery = 6 * time.Hour
+	// batchCleanupSlice is how long one round removes inconsistent batch vectors for. It runs
+	// under the index lock, and a switch or a rebuild waits 50 seconds for that lock: a slice
+	// well under it keeps them from being turned away as busy. What is left continues in the
+	// next round (the pending notice on the space says so, and survives a restart).
+	batchCleanupSlice = 20 * time.Second
 )
-
-const batchCleanupPendingMessage = "批量地址返回的向量与主地址不一致，已停用批量地址；还有向量待清除，稍后自动继续"
 
 type embeddingSpace struct {
 	ID                    int64           `json:"id"`
@@ -455,7 +458,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 	m.batchFingerprintMu.Lock()
 	defer m.batchFingerprintMu.Unlock()
 	now := m.now()
-	unavailableUntil := m.batchUnavailableUntil.Load()
+	unavailableUntil := m.batchUnavailableUntil.Load(cfg.BatchHost)
 	// Rechecks can bypass a successful probe cache, but must preserve the full quarantine window.
 	if now.UnixNano() < unavailableUntil {
 		return nil
@@ -471,28 +474,28 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		batch.Embedder = cfg.BatchEmbedder
 		fingerprint, dimensions, err := probeFingerprint(ctx, batch)
 		if err != nil {
-			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(5*time.Minute).UnixNano())
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址")
+			return m.recordSpaceError(recordCtx, sp.ID, spaceErrBatchFallback)
 		}
 		minimum = fingerprintMinCosine(sp, fingerprint, dimensions)
 	}
 	if cleanupPending || minimum < llm.SameModelMinCosine {
-		m.batchUnavailableUntil.Store(m.now().Add(fingerprintEvery).UnixNano())
+		m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(fingerprintEvery).UnixNano())
 		cleaned := false
 		defer func() {
 			if cleaned {
 				return
 			}
-			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(5*time.Minute).UnixNano())
 			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer retryCancel()
 			if err := m.recordSpaceError(retryCtx, sp.ID, batchCleanupPendingMessage); err != nil {
 				m.log.Error("record inconsistent batch cleanup failure", "space", sp.ID, "error", err)
 			}
 		}()
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchCleanupSlice)
 		defer cancel()
 		conn, err := m.store.pool.Acquire(cleanupCtx)
 		if err != nil {
@@ -518,11 +521,11 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		if err := cleanupCtx.Err(); err != nil {
 			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
 		}
-		detail := ""
+		found := map[string]any{"removed": collected}
 		if !cleanupPending {
-			detail = fmt.Sprintf("（最低余弦 %.6f）", minimum)
+			found["min_cosine"] = math.Round(float64(minimum)*1e6) / 1e6
 		}
-		message := fmt.Sprintf("批量地址返回的向量与主地址不一致%s，已停用批量地址并清除了 %d 条向量，将按主地址重算，请检查批量地址上的模型和量化（Q4 及以下与 F16 不算同一个）", detail, collected)
+		message := spaceError(spaceErrBatchMismatch, found)
 		recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer recordCancel()
 		if _, err := conn.Exec(recordCtx, `UPDATE knowledge_embedding_spaces
@@ -537,7 +540,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 	if _, err := m.store.pool.Exec(recordCtx, `UPDATE knowledge_embedding_spaces SET batch_checked_at = now() WHERE id = $1`, sp.ID); err != nil {
 		return err
 	}
-	m.batchUnavailableUntil.Store(0)
+	m.batchUnavailableUntil.Store(cfg.BatchHost, 0)
 	if m.batchCheckedUntil == nil {
 		m.batchCheckedUntil = make(map[string]time.Time)
 	}
@@ -655,18 +658,8 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if building == nil || building.IndexedAt == nil {
 		return userErrorCode("knowledge.index_not_ready", "这个空间尚未建好，暂时不能切换")
 	}
-	counts, err := m.spaceCounts(ctx, buildingID)
-	if err != nil {
+	if err := m.switchRefusal(ctx, buildingID); err != nil {
 		return err
-	}
-	if reason := counts.switchBlock(); reason != "" {
-		leftOut, allowed := counts.leftOut(), counts.switchAllowed()
-		params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
-		if reason == "left_out" {
-			return &userError{code: "knowledge.index_switch_left_out", params: params,
-				message: fmt.Sprintf("有 %d 个片段已放弃或服务过慢（最多允许 %d 个），请先点「重试失败项」，或检查嵌入服务", leftOut, allowed)}
-		}
-		return &userError{code: "knowledge.index_switch_pending", params: params, message: "还有片段在等待计算或重试，算完才能切换"}
 	}
 	current, err := m.models.Embedding(ctx)
 	if err != nil {
@@ -683,6 +676,11 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 	if !matched {
 		return userErrorCode("knowledge.index_model_changed", "模型指纹已经变化，请重建空间后再切换")
 	}
+	// The check can remove vectors (what the batch address wrote since it last answered like the
+	// primary), which leaves chunks to compute again: the space is judged once more as it is now.
+	if err := m.switchRefusal(ctx, buildingID); err != nil {
+		return err
+	}
 	tx, err := m.store.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -698,6 +696,35 @@ func (m *Module) switchSpace(ctx context.Context, actor string, buildingID int64
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// switchRefusal says why the building space cannot be switched to as it is now; nil when it can.
+func (m *Module) switchRefusal(ctx context.Context, buildingID int64) error {
+	counts, err := m.spaceCounts(ctx, buildingID)
+	if err != nil {
+		return err
+	}
+	reason := counts.switchBlock()
+	if reason == "" {
+		// Vectors of an inconsistent batch address are removed in batches; until the last is gone
+		// the counts still include them.
+		var cleaning bool
+		if err := m.store.pool.QueryRow(ctx, `SELECT last_error = $2 FROM knowledge_embedding_spaces WHERE id = $1`,
+			buildingID, batchCleanupPendingMessage).Scan(&cleaning); err != nil {
+			return err
+		}
+		if !cleaning {
+			return nil
+		}
+		reason = "pending"
+	}
+	leftOut, allowed := counts.leftOut(), counts.switchAllowed()
+	params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
+	if reason == "left_out" {
+		return &userError{code: "knowledge.index_switch_left_out", params: params,
+			message: fmt.Sprintf("有 %d 个片段已放弃或服务过慢（最多允许 %d 个），请先点「重试失败项」，或检查嵌入服务", leftOut, allowed)}
+	}
+	return &userError{code: "knowledge.index_switch_pending", params: params, message: "还有片段在等待计算或重试，算完才能切换"}
 }
 
 func (m *Module) rollbackSpace(ctx context.Context, actor string, retiredID int64) error {
@@ -761,6 +788,34 @@ func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
 		if sp.State == "active" {
 			state = "building"
 			break
+		}
+	}
+	if state == "building" {
+		// One build per configuration: a second rebuild continues the build under way instead of
+		// adding a space the indexer would fill as well and nothing would ever clear (a build that
+		// still matches the configuration is never abandoned). Only a build the indexer is filling
+		// is continued: one of another provider or host (same model name, other vectors: it is
+		// skipped and marked abandoned), or one whose vectors no longer match the service, is
+		// replaced.
+		for _, sp := range spaces {
+			if sp.State != "building" || !sameSnapshot(sp, cfg) {
+				continue
+			}
+			if sameProvider(sp, cfg) && sp.FingerprintMismatchAt == nil && sp.AbandonedAt == nil {
+				return nil
+			}
+			if err := m.deleteSpace(ctx, sp.ID); err != nil {
+				return err
+			}
+			// deleteSpace gives way when an index is being built; a new space beside the one it
+			// left would be the second build again.
+			var left bool
+			if err := m.store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_embedding_spaces WHERE id = $1)`, sp.ID).Scan(&left); err != nil {
+				return err
+			}
+			if left {
+				return userErrorCode("knowledge.index_busy", "索引器正在工作，请稍后重试")
+			}
 		}
 	}
 	_, err = m.createSpace(ctx, cfg, state, actor)

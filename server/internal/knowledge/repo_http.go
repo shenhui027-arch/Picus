@@ -174,6 +174,10 @@ type RepoSummary struct {
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	// The release the index holds and its commit, so that a document's revision can be shown by
+	// the tag's name. Every signed-in user already sees the commit on each document.
+	IndexedVersion string `json:"indexed_version"`
+	LastCommit     string `json:"last_commit"`
 	// Unindexed are the top-level folders an index limit left out: a search that finds nothing
 	// there has not looked (the agent's tools say so).
 	Unindexed []string `json:"unindexed,omitempty"`
@@ -188,7 +192,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 	if !user.Can("admin") {
 		items := make([]RepoSummary, len(rows))
 		for i, row := range rows {
-			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status}
+			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status, IndexedVersion: row.IndexedVersion, LastCommit: row.LastCommit}
 			for _, dir := range row.Stats.Unindexed {
 				items[i].Unindexed = append(items[i].Unindexed, dir.Dir)
 			}

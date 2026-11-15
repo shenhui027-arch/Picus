@@ -407,6 +407,23 @@
     "mismatchPlain": "Pending: the embedding service returns vectors that differ from those the index was built with. The model may have changed, or the same model may now run at Q4 or a lower quantization. Switch back to Q8 or full precision, or rebuild the index; accept only if you know the cause and want old and new vectors mixed. Until you accept or rebuild, new content is not added to the vector index and results are marked as possibly unreliable.",
     "packageTooOld": "The pgvector package installed on the database server is too old ({{version}} available, {{required}} or later needed). Upgrade the pgvector package on the database server, then create the extension",
     "slowTip": "The embedding service is too slow for these passages. They are retried automatically and not given up on.",
+    "notice": {
+      "batch_fallback": "The batch address is not answering; the primary address took over",
+      "batch_cleanup_pending": "The batch address returned vectors that differ from the primary address and was disabled; some vectors are still being removed",
+      "batch_mismatch": "The batch address returned vectors that differ from the primary address. It was disabled and {{removed}} vectors were removed, to be computed again on the primary address. Check the model and quantization on the batch address (Q4 and below do not count as the same as F16)",
+      "batch_mismatch_cosine": "The batch address returned vectors that differ from the primary address (lowest cosine {{min_cosine}}). It was disabled and {{removed}} vectors were removed, to be computed again on the primary address. Check the model and quantization on the batch address (Q4 and below do not count as the same as F16)",
+      "input_too_long": "Some chunks exceed the service's input limit of {{limit}} tokens; they were not truncated",
+      "embedding_unreachable": "The embedding service cannot be reached",
+      "embedding_timeout": "The embedding service timed out",
+      "embedding_server": "The embedding service returned an error",
+      "embedding_rate_limited": "The embedding service is rate limiting",
+      "embedding_rejected": "The embedding service rejected the request",
+      "embedding_malformed": "The embedding service did not return the expected vectors",
+      "embedding_failed": "The embedding request failed",
+      "status": "{{text}} ({{status}})",
+      "detail": "{{text}}: {{detail}}"
+    },
+    "pausedUntil": "Paused; resumes at {{time}}",
     "switchBlock": {
       "pending": "Still embedding or retrying; cannot switch yet",
       "left_out": "{{n}} chunks were given up or are too slow (at most {{allowed}} allowed). Use \"Retry failed items\" first."

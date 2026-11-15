@@ -289,8 +289,8 @@ export interface RepoLimits {
   timeout_seconds: number;
 }
 
-/** What a non-admin gets of a source: enough to name it and show its status. */
-export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status'>;
+/** What a non-admin gets of a source: enough to name it, show its status and name the release its documents are at. */
+export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'indexed_version' | 'last_commit'>;
 
 export interface RepoDefaults {
   extensions: string[];
@@ -430,6 +430,9 @@ export interface IndexSpace {
   tokens_24h: number | null;
   last_error: string;
   last_error_at: string | null;
+  /** last_error as a code and its values when the platform wrote it in a known form; absent for a service's own words. */
+  last_error_code?: string;
+  last_error_params?: Record<string, string | number>;
   unreachable_since: string | null;
   paused_until: string | null;
   last_check: null | IndexCheck;

@@ -3,9 +3,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
 import { Button, EmptyState, Page, PageHeader, Panel } from '../../ui';
-import { fileUrl, shortCommit, useDocument } from './api';
+import { fileUrl, useDocument } from './api';
 import { parseLines } from './CodeView';
-import { actionLink, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
+import { actionLink, Revision, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { DocumentBody } from './DocumentBody';
 import { SymbolsPane } from './SymbolsPane';
@@ -91,7 +91,7 @@ export function DocumentPage() {
         {/* Document metadata: facts about this file, not explanation. */}
         {code ? (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
-            {data.source} · <span className="font-mono text-xs">{data.repo_path}</span> · <span title={data.repo_commit} className="font-mono text-xs">{shortCommit(data.repo_commit)}</span> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
+            {data.source} · <span className="font-mono text-xs">{data.repo_path}</span> · <Revision repoId={data.repo_id} commit={data.repo_commit} className="font-mono text-xs" /> · {t('document.indexedAt', { time: date.dateTime(data.imported_at) })}
           </p>
         ) : (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">

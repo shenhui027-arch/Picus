@@ -47,7 +47,7 @@ type Module struct {
 	now          func() time.Time
 	box          *secrets.Box
 
-	batchUnavailableUntil atomic.Int64
+	batchUnavailableUntil batchOutage // per batch host: one address down must not take another out of use
 	adaptiveBatch         atomic.Int64
 	batchFingerprintMu    sync.Mutex
 	batchCheckedUntil     map[string]time.Time
