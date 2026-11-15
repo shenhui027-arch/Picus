@@ -183,8 +183,12 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 
 	// Turn one: trace a batch, then ask, with the buttons mislabelled on purpose.
 	var cursor string
+	// trace_versions is loaded on demand in a conversation; the next turn has it already.
 	first := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
-		if call == 0 {
+		switch call {
+		case 0:
+			return llmtest.Tools(llmtest.Call("l1", "load_tools", map[string]any{"names": []string{"trace_versions"}}))
+		case 1:
 			return llmtest.Tools(llmtest.Call("t1", "trace_versions", map[string]any{"repo": "pool", "direction": "back", "keyword": "change"}))
 		}
 		cursor = lastCursor(req)
@@ -227,7 +231,10 @@ func TestTraceGoesOnAfterThePersonAnswers(t *testing.T) {
 
 	// The same cursor in another conversation of the same person: nothing was answered there.
 	replay := llmtest.NewFunc(func(call int, req llm.Request) llmtest.Step {
-		if call == 0 {
+		switch call {
+		case 0:
+			return llmtest.Tools(llmtest.Call("l3", "load_tools", map[string]any{"names": []string{"trace_versions"}}))
+		case 1:
 			return llmtest.Tools(llmtest.Call("t3", "trace_versions", map[string]any{"repo": "pool", "cursor": cursor}))
 		}
 		return llmtest.Text("不行")

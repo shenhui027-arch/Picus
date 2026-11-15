@@ -210,7 +210,7 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
       {waiting && <Thinking text={thinking} />}
       {notices.map((notice, index) => (
         <p key={index} className="ui-reveal m-0 text-xs text-dim">
-          {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { defaultValue: notice.message }) : notice.message}
+          {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { ...notice.params, defaultValue: notice.message }) : notice.message}
         </p>
       ))}
       {message.question && (

@@ -3,13 +3,14 @@ package agent
 import (
 	"context"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 // Prefix gives what the run then sends on its first turn, even when the clock moved in between, and
-// leaves out the tools the role of the user does not allow.
+// leaves out the tools the role of the user does not allow; tools loaded earlier are in it.
 func TestPrefixIsWhatTheRunSends(t *testing.T) {
 	e := newEngine(t)
 	at := time.Date(2026, 11, 13, 10, 0, 0, 0, time.FixedZone("CST", 8*3600))
@@ -19,11 +20,11 @@ func TestPrefixIsWhatTheRunSends(t *testing.T) {
 	}
 	model := script(say("好的"))
 	req := Request{Kind: KindChat, User: viewer, Model: model, ModelName: "fake", History: history("看看 checkout"),
-		Instructions: "附加说明",
-		Tools:        []Tool{tool("query_promql", "viewer", nil, "{}"), tool("restart", "operator", nil, "{}")}}
+		Instructions: "附加说明", Role: RoleAssistant, Loaded: []string{"tool_c"},
+		Tools: append([]Tool{tool("query_promql", "viewer", nil, "{}"), tool("restart", "operator", nil, "{}")}, loadingTools(nil)...)}
 	system, specs := e.Prefix(&req)
-	if req.PromptTime.IsZero() || !strings.Contains(system, "附加说明") {
-		t.Fatalf("prefix: time %v, system %q", req.PromptTime, system)
+	if !strings.Contains(system, "附加说明") || !strings.Contains(system, "- tool_b：") || !slices.Contains(toolNames(specs), "tool_c") {
+		t.Fatalf("prefix: system %q, tools %v", system, toolNames(specs))
 	}
 	if _, err := e.Run(context.Background(), req); err != nil {
 		t.Fatal(err)

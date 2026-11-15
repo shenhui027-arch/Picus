@@ -1,0 +1,230 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"picus/internal/llm"
+)
+
+// noWait records the waits of the engine instead of sleeping them.
+func noWait(e *Engine) *[]time.Duration {
+	var mu sync.Mutex
+	waits := &[]time.Duration{}
+	e.wait = func(ctx context.Context, d time.Duration) bool {
+		mu.Lock()
+		*waits = append(*waits, d)
+		mu.Unlock()
+		return ctx.Err() == nil
+	}
+	return waits
+}
+
+func fail(err error) turn {
+	return func(llm.Request) (llm.Response, error) { return llm.Response{}, err }
+}
+
+func TestRetryPassingFailure(t *testing.T) {
+	e := newEngine(t)
+	waits := noWait(e)
+	model := script(fail(&llm.Error{Status: 503}), fail(&llm.Error{Status: 429, RetryAfter: 5 * time.Second}), say("好了。"))
+	var events []Event
+	res := mustRun(t, e, context.Background(), Request{Model: model, OnEvent: func(ev Event) { events = append(events, ev) }})
+	if res.Status != StatusCompleted || res.Text != "好了。" || model.calls() != 3 {
+		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+	if len(*waits) != 2 || (*waits)[0] < 900*time.Millisecond || (*waits)[0] > 1100*time.Millisecond || (*waits)[1] != 5*time.Second {
+		t.Fatalf("waits %v", *waits)
+	}
+	var retries []Retry
+	for _, ev := range events {
+		if ev.Type == EventRetry {
+			retries = append(retries, *ev.Retry)
+		}
+	}
+	if len(retries) != 2 || retries[1].Attempt != 2 || retries[1].Max != maxRetries {
+		t.Fatalf("retry events %+v", retries)
+	}
+	got := steps(t, e, res.RunID)
+	if len(got) != 1 || got[0].Status != StepOK || !strings.Contains(got[0].Summary, "重试了 2 次") {
+		t.Fatalf("steps %+v", got)
+	}
+}
+
+func TestRetryGivesUp(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	turns := make([]turn, maxRetries+2)
+	for i := range turns {
+		turns[i] = fail(&llm.Error{Status: 500})
+	}
+	model := script(turns...)
+	res := mustRun(t, e, context.Background(), Request{Model: model})
+	if res.Status != StatusFailed || model.calls() != maxRetries+1 || !strings.Contains(res.Error, "已重试 4 次") || res.ErrorReason.Code != "llm.server_error" {
+		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+}
+
+func TestNoRetry(t *testing.T) {
+	for name, err := range map[string]error{
+		"fatal":           &llm.Error{Status: 401},
+		"wait too long":   &llm.Error{Status: 429, RetryAfter: time.Minute},
+		"overflow, empty": &llm.Error{Status: 400, Detail: "maximum context length is 8192 tokens"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			waits := noWait(e)
+			model := script(fail(err), say("不该到这里。"))
+			res := mustRun(t, e, context.Background(), Request{Model: model})
+			if res.Status != StatusFailed || model.calls() != 1 || len(*waits) != 0 {
+				t.Fatalf("result %+v after %d calls, waits %v", res, model.calls(), *waits)
+			}
+			if name == "wait too long" && !strings.Contains(res.Error, "服务端要求等待 1 分钟") {
+				t.Fatalf("error %q", res.Error)
+			}
+		})
+	}
+}
+
+func TestEmptyAnswerRetried(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	empty := func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }
+	model := script(empty, say("有内容了。"))
+	res := mustRun(t, e, context.Background(), Request{Model: model})
+	if res.Status != StatusCompleted || res.Text != "有内容了。" || model.calls() != 2 {
+		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+}
+
+func TestOverflowCompressesOnce(t *testing.T) {
+	e := newEngine(t)
+	waits := noWait(e)
+	overflow := fail(&llm.Error{Status: 400, Code: "context_length_exceeded"})
+	turns := []turn{}
+	for i := 0; i <= keepRecentResults; i++ {
+		turns = append(turns, use("", call("query_logs", `{"n":`+string(rune('0'+i))+`}`)))
+	}
+	turns = append(turns, overflow, overflow)
+	model := script(turns...)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_logs", "viewer", nil, strings.Repeat("日志", 100))}})
+	if res.Status != StatusFailed || res.ErrorReason.Code != "llm.context_too_long" || len(*waits) != 0 {
+		t.Fatalf("result %+v, waits %v", res, *waits)
+	}
+	n := model.calls()
+	if n != keepRecentResults+3 {
+		t.Fatalf("%d calls", n)
+	}
+	before, after := model.request(t, n-2), model.request(t, n-1)
+	if strings.Contains(before.Messages[2].Text, "已省略") || !strings.Contains(after.Messages[2].Text, "已省略") {
+		t.Fatalf("oldest result before %q, after %q", before.Messages[2].Text, after.Messages[2].Text)
+	}
+}
+
+// streamingFailure streams a piece of text and then breaks off.
+type streamingFailure struct{ calls int }
+
+func (s *streamingFailure) Chat(_ context.Context, _ llm.Request, onText func(string)) (llm.Response, error) {
+	s.calls++
+	if s.calls == 1 {
+		onText("写到一半")
+		return llm.Response{}, errors.Join(errors.New("stream broke"), &llm.Error{Status: 502})
+	}
+	onText("完整的回答。")
+	return llm.Response{Text: "完整的回答。", StopReason: llm.StopEnd}, nil
+}
+
+func TestRetryDiscardsStreamedText(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	var retry *Retry
+	res := mustRun(t, e, context.Background(), Request{Model: &streamingFailure{}, OnEvent: func(ev Event) {
+		if ev.Type == EventRetry {
+			retry = ev.Retry
+		}
+	}})
+	if res.Status != StatusCompleted || res.Text != "完整的回答。" || retry == nil || !retry.Discard {
+		t.Fatalf("result %+v, retry %+v", res, retry)
+	}
+	if got := steps(t, e, res.RunID); got[0].Text != "完整的回答。" {
+		t.Fatalf("step text %q", got[0].Text)
+	}
+}
+
+func TestBackoff(t *testing.T) {
+	for n, base := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second} {
+		for range 20 {
+			d := backoff(n)
+			if d < base*9/10 || d > base*11/10 {
+				t.Fatalf("backoff(%d) = %s, want %s ±10%%", n, d, base)
+			}
+		}
+	}
+}
+
+// Stopped while waiting to retry: the run is cancelled, and what the failed call streamed is gone.
+func TestStopWhileWaitingToRetry(t *testing.T) {
+	for name, first := range map[string]llm.Client{
+		"after a failure":       &streamingFailure{},
+		"after an empty answer": script(func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEngine(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.wait = func(context.Context, time.Duration) bool { cancel(); return false }
+			res := mustRun(t, e, ctx, Request{Model: first})
+			if res.Status != StatusCancelled || res.Text != "" {
+				t.Fatalf("result %+v", res)
+			}
+			if got := steps(t, e, res.RunID); got[0].Status != StepError || got[0].Text != "" {
+				t.Fatalf("step %+v", got[0])
+			}
+		})
+	}
+}
+
+// A call outside a run is sent again the same way; it needs no database.
+func TestChatOutsideARun(t *testing.T) {
+	saved := pause
+	defer func() { pause = saved }()
+	var waits []time.Duration
+	pause = func(_ context.Context, d time.Duration) bool { waits = append(waits, d); return true }
+
+	model := script(fail(&llm.Error{Status: 529}), fail(&llm.Error{Status: 429}), say("摘要。"))
+	resp, err := Chat(context.Background(), model, llm.Request{})
+	if err != nil || resp.Text != "摘要。" || model.calls() != 3 || len(waits) != 2 {
+		t.Fatalf("resp %+v, err %v, %d calls, waits %v", resp, err, model.calls(), waits)
+	}
+	fatal := script(fail(&llm.Error{Status: 401}), say("不该到这里。"))
+	if _, err := Chat(context.Background(), fatal, llm.Request{}); err == nil || fatal.calls() != 1 {
+		t.Fatalf("fatal: err %v after %d calls", err, fatal.calls())
+	}
+}
+
+// An answer that stays empty through every retry fails the run; it is not taken for an answer.
+func TestEmptyAnswersFailTheRun(t *testing.T) {
+	e := newEngine(t)
+	noWait(e)
+	empty := func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }
+	turns := []turn{use("先查一下。", call("query_promql", `{}`))}
+	for range maxRetries + 1 {
+		turns = append(turns, empty)
+	}
+	model := script(turns...)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "{}")}})
+	if res.Status != StatusFailed || res.ErrorReason.Code != ErrorNoAnswer || model.calls() != maxRetries+2 {
+		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+	got := steps(t, e, res.RunID)
+	if last := got[len(got)-1]; last.Kind != StepModel || last.Status != StepError {
+		t.Fatalf("last step %+v", last)
+	}
+	if _, err := Chat(context.Background(), script(empty), llm.Request{}); !errors.Is(err, ErrEmptyAnswer) {
+		t.Fatalf("Chat on an empty answer: %v", err)
+	}
+}

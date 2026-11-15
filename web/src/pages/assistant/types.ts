@@ -73,12 +73,15 @@ export type StreamEvent =
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
   | ({ type: 'notice' } & Notice)
+  /** A model call failed for a passing reason and is sent again; `discard` takes back the text it had streamed. */
+  | { type: 'retry'; message: string; retry: { attempt: number; max: number; wait_ms: number; discard: boolean }; parent_step_id: number | null }
   | { type: 'done'; message: Message; usage?: Usage };
 
 /** A passing remark from the server; `code` (such as "assistant.tools_unavailable") is worded under `notices`, `message` is the fallback. */
 export interface Notice {
   message: string;
   code?: string;
+  params?: Record<string, string | number>;
 }
 
 /** Token use of a conversation; mirrors `assistant.usage` on the server. */

@@ -57,7 +57,7 @@ func TestLongConversationIsCompacted(t *testing.T) {
 	}
 	sent := reply.Messages
 	if !strings.HasPrefix(sent[0].Text, "【较早对话的摘要】") || !strings.Contains(sent[0].Text, "<conversation_summary>\n用户目标：查连接池") ||
-		strings.Contains(sent[0].Text, "turn 00") || !strings.Contains(sent[0].Text, "</conversation_summary>\n\nturn 07 user") || sent[len(sent)-1].Text != "now" {
+		strings.Contains(sent[0].Text, "turn 00") || !strings.Contains(sent[0].Text, "</conversation_summary>\n\nturn 07 user") || typed(sent[len(sent)-1].Text) != "now" {
 		t.Fatalf("reply history: %d messages, first %q", len(sent), sent[0].Text)
 	}
 	message, streamedUsage := streamed(t, events)
@@ -67,7 +67,7 @@ func TestLongConversationIsCompacted(t *testing.T) {
 
 	chat(t, "alice", conv.ID, "again", nil)
 	next := model.Requests()[2].Messages
-	if len(model.Requests()) != 3 || !reflect.DeepEqual(next[:len(sent)], sent) {
+	if len(model.Requests()) != 3 || !reflect.DeepEqual(next[:len(sent)-1], sent[:len(sent)-1]) || typed(next[len(sent)-1].Text) != "now" {
 		t.Fatalf("the next reply does not start like the last: %d requests", len(model.Requests()))
 	}
 
@@ -112,7 +112,7 @@ func TestFailedSummaryFallsBackToLeavingTurnsOut(t *testing.T) {
 			message, u := streamed(t, chat(t, "alice", conv.ID, "now", nil))
 			sent := model.Requests()[1].Messages
 			if message.Status != statusComplete || !u.TruncatedHistory || u.Compaction != nil ||
-				strings.Contains(sent[0].Text, "turn 00") || strings.Contains(sent[0].Text, "摘要") || sent[len(sent)-1].Text != "now" {
+				strings.Contains(sent[0].Text, "turn 00") || strings.Contains(sent[0].Text, "摘要") || typed(sent[len(sent)-1].Text) != "now" {
 				t.Fatalf("after the failure: reply %s, usage %+v, first %q", message.Status, u, sent[0].Text)
 			}
 			if stored := storedConversation(t, conv.ID); len(stored.Compactions) != 0 {
@@ -287,5 +287,31 @@ func TestCompactByHandCanBeStopped(t *testing.T) {
 	waitIdle(t)
 	if stored := storedConversation(t, conv.ID); len(stored.Compactions) != 0 || len(stored.Messages) != 6 {
 		t.Fatalf("after the stop: %d compactions, %d messages", len(stored.Compactions), len(stored.Messages))
+	}
+}
+
+// A reply that failed because its request was too long for the model is retried with the older
+// turns compacted, though the estimate is under the line: the estimate was wrong once already.
+func TestRetryAfterOverflowCompacts(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(llmtest.Text("ok"), summaryText("用户目标：查连接池"), llmtest.Text("ok"))
+	testModels.set(model)
+	testModels.setWindow(testWindow)
+	conv := newConversation(t, "alice")
+	fillHistory(t, conv.ID, "turn", 4, turnMessage)
+	// Under the line: the first reply is sent without a summary.
+	chat(t, "alice", conv.ID, "now", nil)
+	if requests := model.Requests(); len(requests) != 1 || isSummaryRequest(requests[0]) {
+		t.Fatalf("%d requests before the retry", len(requests))
+	}
+	// Say the provider found it too long after all.
+	if _, err := testPool.Exec(context.Background(), `UPDATE assistant_messages SET status = 'failed', error_code = $2
+		WHERE id = (SELECT max(id) FROM assistant_messages WHERE conversation_id = $1)`, conv.ID, agent.ErrorContextTooLong); err != nil {
+		t.Fatal(err)
+	}
+	message, u := streamed(t, streamPost(t, "alice", conv.ID, "retry", map[string]any{}))
+	requests := model.Requests()
+	if len(requests) != 3 || !isSummaryRequest(requests[1]) || message.Status != statusComplete || u.Compaction == nil {
+		t.Fatalf("retry: %d requests, reply %s, usage %+v", len(requests), message.Status, u)
 	}
 }

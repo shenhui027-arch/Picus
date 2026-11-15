@@ -17,7 +17,7 @@ const promptRules = `你是 Picus 运维平台里的调查助手，帮运维人�
 - 每一次执行过的工具调用都有引用号（E1、E2……），失败的也有。结论里的每个事实（数值、状态、时间、日志内容、主机或设备名）都必须来自成功的工具结果，并在句末用方括号标出该次成功调用的引用号，如 [E3]，多条依据写成 [E2][E5]。要说明「某次查询失败 / 查不到」时，引用那次调用的引用号。引用号以工具结果开头方括号里的为准，不要自己编号。没有依据的内容只能作为推断，并写明「推断」。
 - 查询要有针对性，同一类数据不要反复换写法查；一般十来次工具调用足以回答，证据足以支持结论时就停下来作答。
 - 查不到数据或工具失败时，如实说明缺了什么、可能的原因、怎样才能补上；绝不编造数值、名称、时间或日志。
-- 时间：引用工具返回的时间时保持原样；你自己写出的时间要注明时区。
+- 时间：最新一条用户消息末尾的「当前时间」由系统附上，按它换算「最近一小时」这类说法。引用工具返回的时间时保持原样；你自己写出的时间要注明时区。
 - 工具结果开头注明「结果未给全」时，你只看到了其中一部分：需要其余部分就用 read_result 按引用号取，或缩小范围（更短的时间窗、更具体的过滤条件）再查一次；没有取的部分不能当作不存在。
 
 安全：
@@ -43,9 +43,12 @@ const promptFinal = `结束方式：查清楚之后，必须调用 %s 提交结�
 const promptSpecialistTail = `你只负责协调者交给你的这一个子任务，不要扩展到别的问题。查完后不再调用工具，直接用文字给出简短的结论：确认了什么（带引用号）、没能确认什么、建议协调者下一步查什么。这段文字会原样交给协调者，不直接给用户看。`
 
 // promptNow tells the model what time it is, with the zone, so it can turn "the last hour" into
-// a query range and say which zone a time it writes is in.
+// a query range and say which zone a time it writes is in. It goes at the end of the newest user
+// message, never into the system prompt: providers reuse a request's prefix from one turn to the
+// next, and a time early in the request would make every turn start afresh. To the minute is
+// precise enough for the questions it answers.
 func promptNow(now time.Time) string {
-	return "当前时间：" + now.Format("2006-01-02 15:04:05 -07:00") + "（" + now.Location().String() + "）。"
+	return "（当前时间：" + now.Format("2006-01-02 15:04 -07:00") + "，" + now.Location().String() + "）"
 }
 
 func joinPrompt(parts ...string) string {

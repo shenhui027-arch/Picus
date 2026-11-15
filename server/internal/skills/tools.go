@@ -51,6 +51,8 @@ func (m *Module) Tools(ctx context.Context) ([]agent.Tool, string, error) {
 	tool := agent.Tool{
 		Name:        loadSkillTool,
 		Description: loadSkillDescription,
+		Brief:       "按名称加载系统提示里列出的技能，返回它的步骤正文。",
+		Resident:    []string{agent.RoleAssistant, agent.RoleInvestigation},
 		Schema:      json.RawMessage(loadSkillSchema),
 		MinRole:     "viewer",
 		Source:      "skill",

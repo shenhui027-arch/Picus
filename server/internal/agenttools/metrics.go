@@ -36,6 +36,7 @@ const promqlSchema = `{
 
 func (t *toolset) queryPromQL() agent.Tool {
 	return tool("query_promql",
+		brief("要看指标随时间怎么变或某一时刻的值时用：执行 PromQL，返回各序列的统计值和抽样点。", agent.RoleAssistant, agent.RoleInvestigation),
 		"查询 Prometheus 指标。返回匹配的时间序列：范围查询时每条序列给出标签、点数、首值、末值、最小、最大、平均值和按时间均匀抽取的若干点（最多 30 个，带时间）；"+
 			"序列很多时只详细列出前 10 条并写明总数。结果会回显实际查询的时间窗口，写结论时请引用它。"+
 			"何时用：看某个服务或主机的 CPU、内存、请求量、错误率、延迟随时间怎么变，或确认某个时刻的当前值。"+

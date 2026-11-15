@@ -9,7 +9,7 @@ import (
 // DefaultLimits gives the limits of a run of the given kind. Chat answers a person who is waiting,
 // so it is held shorter; an investigation runs in the background and may dig further; a workflow
 // step has at most fifteen minutes. There is no cap on turns or calls: the total time is the one
-// limit that stops a run. Tool results are kept to a dozen KB or so because local models often
+// limit that stops a run. Every tool only queries, and a query gets a minute. Tool results are kept to a dozen KB or so because local models often
 // have small context windows and a single oversized log query would otherwise crowd out everything
 // else.
 func DefaultLimits(kind string) Limits {
@@ -17,25 +17,25 @@ func DefaultLimits(kind string) Limits {
 		return Limits{
 			MaxDuration:    15 * time.Minute,
 			MaxResultBytes: 12 << 10,
-			ToolTimeout:    30 * time.Second,
-			ModelTimeout:   2 * time.Minute,
+			ToolTimeout:    toolTimeout,
 		}
 	}
 	if kind == KindInvestigation {
 		return Limits{
 			MaxDuration:    15 * time.Minute,
 			MaxResultBytes: 16 << 10,
-			ToolTimeout:    45 * time.Second,
-			ModelTimeout:   3 * time.Minute,
+			ToolTimeout:    toolTimeout,
 		}
 	}
 	return Limits{
 		MaxDuration:    5 * time.Minute,
 		MaxResultBytes: 12 << 10,
-		ToolTimeout:    30 * time.Second,
-		ModelTimeout:   2 * time.Minute,
+		ToolTimeout:    toolTimeout,
 	}
 }
+
+// toolTimeout is how long one tool call may take by default.
+const toolTimeout = time.Minute
 
 // withDefaults fills every zero (or negative) field from the defaults of the kind.
 func (l Limits) withDefaults(kind string) Limits {
@@ -56,7 +56,6 @@ func (l Limits) withDefaults(kind string) Limits {
 		MaxDuration:    pickDur(l.MaxDuration, d.MaxDuration),
 		MaxResultBytes: pickInt(l.MaxResultBytes, d.MaxResultBytes),
 		ToolTimeout:    pickDur(l.ToolTimeout, d.ToolTimeout),
-		ModelTimeout:   pickDur(l.ModelTimeout, d.ModelTimeout),
 	}
 }
 

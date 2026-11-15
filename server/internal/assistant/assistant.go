@@ -32,6 +32,7 @@ type Runner interface {
 	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
 	Usage(ctx context.Context, runIDs []int64) (agent.Usage, error)
 	Prefix(req *agent.Request) (system string, specs []llm.ToolSpec)
+	Loaded(ctx context.Context, runIDs []int64) ([]string, error)
 }
 
 // Module serves /api/v1/assistant.

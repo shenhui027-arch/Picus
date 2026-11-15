@@ -21,7 +21,7 @@ export interface ReplyContext {
   to?: string;
 }
 
-const eventTypes = new Set(['start', 'text', 'thinking', 'step_start', 'step_end', 'notice', 'done']);
+const eventTypes = new Set(['start', 'text', 'thinking', 'step_start', 'step_end', 'notice', 'retry', 'done']);
 
 /**
  * The server's reasons for refusing a reply that the page tells apart. "assistant.no_model" is worded

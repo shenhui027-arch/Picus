@@ -2,15 +2,15 @@ package agent
 
 import (
 	"fmt"
-	"time"
 
 	"picus/internal/llm"
 )
 
 // coordinator sets up the tools of the run and returns the coordinator's loop without messages:
-// its tools, the specialists it may ask, and its system prompt stating the time at. The tools of
-// the run are fixed here, against the role the run acts for.
-func (r *run) coordinator(at time.Time) *loop {
+// its tools (those to be loaded on demand among them), the specialists it may ask, and its system
+// prompt. The tools of the run are fixed here, against the role the run acts for. Nothing in the
+// system prompt changes with the time or from turn to turn; the time goes with the newest message.
+func (r *run) coordinator() *loop {
 	r.tools = map[string]Tool{}
 	l := &loop{label: "协调者", final: r.req.Final}
 	var tools []Tool
@@ -31,20 +31,18 @@ func (r *run) coordinator(at time.Time) *loop {
 	if r.req.Final != nil {
 		finalPrompt = fmt.Sprintf(promptFinal, r.req.Final.Name)
 	}
-	l.system = joinPrompt(promptRules, promptNow(at), promptCoordinator, delegation, finalPrompt, r.req.Instructions)
+	loadable := r.declare(l, r.req.Role, r.req.Loaded)
+	l.system = joinPrompt(promptRules, promptCoordinator, delegation, finalPrompt, loadable, r.req.Instructions)
 	return l
 }
 
 // Prefix is what every request of the coordinator of req starts with: its system prompt and its
-// tool definitions, as Run will send them. It sets req.PromptTime when it is zero, so a caller that
-// sends a request of its own before the run (a conversation summary) sends the same prefix, and a
-// service's prompt cache can serve both.
+// tool definitions, as Run will send them on its first turn. A caller that sends a request of its
+// own before the run (a conversation summary) sends the same prefix, so a service's prompt cache
+// can serve both.
 func (e *Engine) Prefix(req *Request) (system string, specs []llm.ToolSpec) {
-	if req.PromptTime.IsZero() {
-		req.PromptTime = e.now()
-	}
 	r := &run{e: e, req: *req}
-	l := r.coordinator(req.PromptTime)
+	l := r.coordinator()
 	return l.system, r.specs(l)
 }
 

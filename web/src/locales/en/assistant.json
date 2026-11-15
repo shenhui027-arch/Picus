@@ -183,6 +183,7 @@
   },
   "notices": {
     "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply",
+    "model_retry": "The model is temporarily unavailable. Retry {{attempt}} of {{max}} in {{seconds}}s",
     "compacting": "Compacting the earlier conversation"
   },
   "drawer": {

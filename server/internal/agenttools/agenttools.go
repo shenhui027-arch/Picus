@@ -75,10 +75,23 @@ type toolset struct {
 	templates *templateCache
 }
 
+// declaration is what a run sees of a tool it has not loaded, and the roles that always get the
+// tool whole: agent.Tool.Brief and agent.Tool.Resident.
+type declaration struct {
+	brief    string
+	resident []string
+}
+
+// brief declares a tool by one sentence, resident for the roles given.
+func brief(text string, resident ...string) declaration {
+	return declaration{brief: text, resident: resident}
+}
+
 // tool fills in what every built-in tool shares.
-func tool(name, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+func tool(name string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
 	return agent.Tool{
-		Name: name, Description: description, Schema: json.RawMessage(schema),
+		Name: name, Brief: decl.brief, Resident: decl.resident,
+		Description: description, Schema: json.RawMessage(schema),
 		MinRole: "viewer", Source: "builtin", Run: run,
 	}
 }
@@ -89,8 +102,8 @@ func userError(format string, args ...any) error {
 
 // knowledgeTool is tool for the tools that read the knowledge base (documents, code repositories,
 // their symbols and history): switched off together where a person turns the knowledge base off.
-func knowledgeTool(name, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
-	t := tool(name, description, schema, run)
+func knowledgeTool(name string, decl declaration, description, schema string, run func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error)) agent.Tool {
+	t := tool(name, decl, description, schema, run)
 	t.Capability = agent.CapabilityKnowledge
 	return t
 }
