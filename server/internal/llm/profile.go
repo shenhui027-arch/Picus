@@ -1,0 +1,271 @@
+package llm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"strings"
+	"time"
+
+	"picus/internal/llm/catalog"
+)
+
+const (
+	// minThinkingBudget is the smallest thinking budget the Anthropic API takes; a budget-style
+	// request whose cap leaves less goes without thinking.
+	minThinkingBudget = 1024
+	// bytesPerToken turns the bytes of a request into an estimate of its tokens, as the agent
+	// estimates them: Chinese text runs about 3 bytes a token, English about 4.
+	bytesPerToken = 3
+)
+
+// clientBase is what both clients share: the model, how its service wants to be spoken to (the
+// profile), the call timeout, and where a failed call is logged.
+type clientBase struct {
+	model   string
+	key     string
+	profile catalog.Profile
+	timeout time.Duration
+	// log receives one line for every failed call; nil logs nothing.
+	log *slog.Logger
+}
+
+// call runs one chat under the client's timeout, tells its own timeout from the caller's, and logs
+// a failure.
+func (b *clientBase) call(ctx context.Context, req Request, onText func(string),
+	chat func(ctx context.Context, req Request, onText func(string)) (Response, error)) (Response, error) {
+	outer := ctx
+	ctx, cancel := context.WithTimeout(ctx, b.timeout)
+	defer cancel()
+	resp, err := chat(ctx, req, onText)
+	err = timedOut(outer, ctx, err)
+	b.logFailure(err, requestBytes(req))
+	return resp, err
+}
+
+// logFailure writes one line for a failed call: who was called, the HTTP status (0 when the
+// service did not answer), what the failure means and how big the request was. Never the key or
+// any text of the conversation; a call the caller gave up is not a failure.
+func (b *clientBase) logFailure(err error, size int) {
+	if err == nil || b.log == nil {
+		return
+	}
+	failure := Classify(err)
+	if failure.Kind == FailureCanceled {
+		return
+	}
+	status := 0
+	var apiErr *Error
+	if errors.As(err, &apiErr) {
+		status = apiErr.Status
+	}
+	b.log.Warn("model call failed", "provider", b.profile.Provider, "model", b.model, "status", status,
+		"kind", string(failure.Kind), "request_bytes", size)
+}
+
+// effort is the thinking effort a request is sent with, and the vendor's value of it: the asked
+// level when the model offers it, else the nearest it offers (stronger first). formats are the
+// ways of asking for thinking this client's API knows; a model whose format is none of them (or
+// none at all) gets no thinking parameter. "" asked or offered sends none, which leaves the model
+// at its default.
+func (b *clientBase) effort(req Request, formats ...catalog.Format) (catalog.Level, string) {
+	asked := catalog.Level(req.Reasoning)
+	if asked == "" {
+		return "", ""
+	}
+	speaks := false
+	for _, f := range formats {
+		if b.profile.Thinking.Format == f {
+			speaks = true
+		}
+	}
+	if !speaks {
+		return "", ""
+	}
+	got := b.profile.Effort(asked)
+	if got == "" {
+		return "", ""
+	}
+	value := b.profile.Thinking.Levels[got]
+	if value == "" {
+		value = string(got)
+	}
+	return got, value
+}
+
+// OutputCap is the answer cap of a request of inputTokens to a model: its own cap, kept inside
+// what the context window leaves after the input and a margin for the estimate being off
+// (max(4096, 15% of the input)). Never below 1: a request that does not fit is the service's to
+// refuse, with an overflow the caller can act on.
+func OutputCap(p catalog.Profile, inputTokens int) int {
+	limit := p.MaxOutput
+	if limit <= 0 {
+		limit = catalog.FallbackMaxOutput
+	}
+	if p.ContextWindow > 0 {
+		input := max(inputTokens, 0)
+		margin := max(4096, input*15/100)
+		limit = min(limit, p.ContextWindow-input-margin)
+	}
+	return max(limit, 1)
+}
+
+// answerCap is the cap a request is sent with: OutputCap of its estimated size, or the caller's
+// when smaller.
+func (b *clientBase) answerCap(req Request) int {
+	limit := OutputCap(b.profile, requestBytes(req)/bytesPerToken)
+	if req.MaxTokens > 0 && req.MaxTokens < limit {
+		limit = req.MaxTokens
+	}
+	return limit
+}
+
+// requestBytes is the size of what a request sends: the system prompt, the conversation with its
+// tool calls and thinking, and the tools.
+func requestBytes(req Request) int {
+	n := len(req.System)
+	for _, m := range req.Messages {
+		n += len(m.Text) + len(m.ToolCallID)
+		for _, c := range m.ToolCalls {
+			n += len(c.ID) + len(c.Name) + len(c.Arguments)
+		}
+		if m.Reasoning != nil {
+			n += len(m.Reasoning.Text) + len(m.Reasoning.State)
+		}
+	}
+	for _, t := range req.Tools {
+		n += len(t.Name) + len(t.Description) + len(t.Schema)
+	}
+	return n
+}
+
+// toolChoice is the tool choice a request is sent with: ToolChoiceNone where the request carries
+// tools, otherwise none. A tool is never forced: many models refuse it while they think.
+func toolChoice(req Request) string {
+	if len(req.Tools) > 0 && req.ToolChoice == ToolChoiceNone {
+		return ToolChoiceNone
+	}
+	return ""
+}
+
+// replays reports whether the thinking of earlier answers goes back with this request, as the
+// model's profile says.
+func (b *clientBase) replays(req Request) bool {
+	switch b.profile.Replay {
+	case catalog.ReplayAlways:
+		return true
+	case catalog.ReplayWithTools:
+		return len(req.Tools) > 0
+	}
+	return false
+}
+
+// callTimeout is the call timeout of a client running out while the caller's context is still
+// live: worth another try, unlike a caller that gave up. It still counts as a deadline
+// (errors.Is(err, context.DeadlineExceeded)) for everything that words failures.
+type callTimeout struct{}
+
+func (callTimeout) Error() string        { return "model call timed out" }
+func (callTimeout) Timeout() bool        { return true }
+func (callTimeout) Is(target error) bool { return target == context.DeadlineExceeded }
+
+var errCallTimeout error = callTimeout{}
+
+// timedOut tells the client's own timeout (inner ran out, outer did not) from the caller's.
+func timedOut(outer, inner context.Context, err error) error {
+	if err != nil && outer.Err() == nil && inner.Err() == context.DeadlineExceeded {
+		return errCallTimeout
+	}
+	return err
+}
+
+// thinkingOn and thinkingOff are DeepSeek's switch (FormatSwitchEffort), sent beside
+// reasoning_effort. Nothing asks for thinking off yet; it is here so that the switch is one place.
+func thinkingOn() map[string]any { return map[string]any{"type": "enabled"} }
+
+func thinkingOff(p catalog.Profile) map[string]any { return map[string]any{"type": p.Thinking.Off} }
+
+// stopError is a stop reason that is not an answer: the service interrupted the generation
+// (retryable), or named a reason this client does not know (the raw value is in the text).
+type stopError struct {
+	reason    string
+	retryable bool
+}
+
+func (e *stopError) Error() string {
+	if e.retryable {
+		return "model service interrupted the answer: " + e.reason
+	}
+	return "model service stopped for an unknown reason: " + e.reason
+}
+
+// stopOf maps a service's stop reason with the client's tables.
+func stopOf(reason string, known map[string]string, interrupted map[string]bool) (string, error) {
+	if stop, ok := known[reason]; ok {
+		return stop, nil
+	}
+	shown := reason
+	if shown == "" {
+		shown = "(empty)"
+	}
+	return "", &stopError{reason: shown, retryable: interrupted[reason]}
+}
+
+// intAt reads a whole number at a dot-separated path ("completion_tokens_details.reasoning_tokens")
+// of a decoded JSON object; nil when the path is empty, any step is missing, or the value is not a
+// number (null included).
+func intAt(obj any, path string) *int {
+	if path == "" {
+		return nil
+	}
+	cur := obj
+	for _, key := range strings.Split(path, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil
+		}
+		if cur, ok = m[key]; !ok {
+			return nil
+		}
+	}
+	number, ok := cur.(float64)
+	if !ok {
+		return nil
+	}
+	n := int(number)
+	return &n
+}
+
+// usageObject decodes the object at path of a raw JSON object; nil when there is none.
+func usageObject(raw string, path ...string) map[string]any {
+	var obj any
+	if raw == "" || json.Unmarshal([]byte(raw), &obj) != nil {
+		return nil
+	}
+	for _, key := range path {
+		m, ok := obj.(map[string]any)
+		if !ok {
+			return nil
+		}
+		obj = m[key]
+	}
+	m, _ := obj.(map[string]any)
+	return m
+}
+
+// hasThinking reports whether the model has thinking that can be asked for: what the console
+// shows as "reasoning" and stores in llm_models.reasoning.
+func hasThinking(p catalog.Profile) bool {
+	return p.Thinking.Format != catalog.FormatNone && p.Thinking.Format != ""
+}
+
+// offeredLevels are the efforts the console offers for a model, weakest first; never nil, so the
+// JSON is a list.
+func offeredLevels(p catalog.Profile) []string {
+	out := []string{}
+	for _, l := range p.OfferedLevels() {
+		out = append(out, string(l))
+	}
+	return out
+}

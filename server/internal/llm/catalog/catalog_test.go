@@ -9,10 +9,10 @@ import (
 // The provider's interface rules come from its address, the model's own facts from its name.
 func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 	p := Resolve("openai", "https://api.deepseek.com/v1", "deepseek-flash", Overrides{})
-	if !p.Known || p.Provider != "deepseek" || p.ContextWindow != 1048576 || p.MaxOutput != 393216 || p.DefaultOutput != 65536 {
+	if !p.Known || p.Provider != "deepseek" || p.ContextWindow != 1048576 || p.MaxOutput != 393216 {
 		t.Fatalf("deepseek-flash: %+v", p)
 	}
-	if p.Replay != ReplayWithTools || p.Thinking.Format != FormatSwitchEffort || p.Thinking.Off != "disabled" || p.CanForceTools("") {
+	if p.Replay != ReplayWithTools || p.Thinking.Format != FormatSwitchEffort || p.Thinking.Off != "disabled" || !p.Thinking.OnByDefault || !p.Thinks("") {
 		t.Fatalf("deepseek interface: %+v", p)
 	}
 	if p.Cache.HitField != "prompt_cache_hit_tokens" || p.MaxOutputField != "max_tokens" {
@@ -21,25 +21,29 @@ func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 
 	// The same open model behind another address keeps its own facts, not DeepSeek's interface.
 	v := Resolve("openai", "http://vllm.internal:8000/v1", "deepseek-v4-pro", Overrides{})
-	if !v.Known || v.Provider != "openai-compatible" || v.ContextWindow != 1048576 || v.Replay != ReplayUnknown || v.ForcedWhileThinking != Unknown {
+	if !v.Known || v.Provider != "openai-compatible" || v.ContextWindow != 1048576 || v.Replay != ReplayUnknown || v.Cache != (Cache{}) {
 		t.Fatalf("deepseek-v4-pro on vLLM: %+v", v)
 	}
 
-	// Nothing known: the safe side.
+	// Nothing known: the safe side, and the fallback cap (which is not knowledge).
 	u := Resolve("openai", "http://ollama:11434/v1", "qwen3:8b", Overrides{})
-	if u.Known || u.ContextWindow != 0 || u.Thinking.Format != FormatNone || u.Replay != ReplayUnknown || u.CanForceTools("") {
+	if u.Known || u.ContextWindow != 0 || u.Thinking.Format != FormatNone || u.Replay != ReplayUnknown || u.Thinks(LevelHigh) || u.MaxOutput != FallbackMaxOutput {
 		t.Fatalf("unknown model: %+v", u)
+	}
+	// A known model whose cap the vendor does not state takes the fallback too.
+	if c := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); !c.Known || c.MaxOutput != FallbackMaxOutput {
+		t.Fatalf("claude-opus-5-5 cap: %+v", c)
 	}
 
 	// What the administrator set wins.
-	window, off, replay, forced := 200000, false, ReplayWithTools, Yes
-	o := Resolve("openai", "https://api.deepseek.com/v1", "deepseek-flash", Overrides{ContextWindow: &window, Reasoning: &off})
-	if o.ContextWindow != 200000 || o.Thinking.Format != FormatNone {
+	window, limit, off, replay := 200000, 50000, false, ReplayWithTools
+	o := Resolve("openai", "https://api.deepseek.com/v1", "deepseek-flash", Overrides{ContextWindow: &window, MaxOutput: &limit, Reasoning: &off})
+	if o.ContextWindow != 200000 || o.MaxOutput != 50000 || o.Thinking.Format != FormatNone {
 		t.Fatalf("overrides: %+v", o)
 	}
 	on := true
-	c := Resolve("openai", "http://vllm.internal:8000/v1", "my-model", Overrides{Reasoning: &on, Replay: &replay, ForcedWhileThinking: &forced})
-	if c.Thinking.Format != FormatEffort || c.Replay != ReplayWithTools || c.ForcedWhileThinking != Yes {
+	c := Resolve("openai", "http://vllm.internal:8000/v1", "my-model", Overrides{Reasoning: &on, Replay: &replay})
+	if c.Thinking.Format != FormatEffort || c.Replay != ReplayWithTools || c.Thinks("") || !c.Thinks(LevelLow) {
 		t.Fatalf("a self-hosted model described by hand: %+v", c)
 	}
 }
@@ -62,7 +66,7 @@ func TestModelNamesMatchAtABoundary(t *testing.T) {
 			t.Errorf("%s: %d, want %d", model, got, want)
 		}
 	}
-	if p := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); p.Thinking.Default != LevelMedium || p.ForcedTools.Is() {
+	if p := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); p.Thinking.Default != LevelMedium || p.Thinking.Off != "" {
 		t.Errorf("claude-opus-5-5 took claude-opus-5's entry: %+v", p)
 	}
 }
@@ -84,21 +88,6 @@ func TestEffortMovesToTheNearestOffered(t *testing.T) {
 	}
 	if got := Resolve("openai", "", "nothing", Overrides{}).Effort(LevelHigh); got != "" {
 		t.Errorf("a model without thinking: %q", got)
-	}
-}
-
-// Whether a forced tool choice may be sent, as the agent asks before relying on one.
-func TestCanForceTools(t *testing.T) {
-	sonnet5 := Resolve("anthropic", "", "claude-sonnet-5", Overrides{})
-	if !sonnet5.CanForceTools("") || !sonnet5.CanForceTools(LevelHigh) {
-		t.Errorf("claude-sonnet-5 forces while thinking: %+v", sonnet5)
-	}
-	if Resolve("anthropic", "", "claude-sonnet-5-5", Overrides{}).CanForceTools("") {
-		t.Error("claude-sonnet-5-5 refuses forced tools")
-	}
-	gpt := Resolve("openai", "https://api.openai.com/v1", "gpt-4o", Overrides{})
-	if !gpt.CanForceTools("") {
-		t.Error("gpt-4o forces tools")
 	}
 }
 

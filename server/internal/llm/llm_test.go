@@ -394,7 +394,7 @@ func TestEchoedKeyIsMasked(t *testing.T) {
 	newModel(t, p, nil)
 	provider.failWith(401)
 
-	_, err := newOpenAI(provider.URL+"/v1", "m", secret, false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	_, err := newOpenAI(provider.URL+"/v1", "m", secret, plainProfile(), nil).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 	var apiErr *Error
 	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Detail, secret) || !strings.Contains(apiErr.Detail, "***") {
 		t.Fatalf("detail: %v", err)
@@ -728,11 +728,17 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 		t.Fatalf("discover must not save anything: %+v", got)
 	}
 
-	// A model typed by hand is looked up before it is added.
-	for model, want := range map[string]string{
-		"deepseek-flash": `{"context_window":1048576,"described":true,"max_output":65536,"reasoning":true}`,
-		"nameless-model": `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`,
+	// A model typed by hand is looked up before it is added: in the catalog, OpenAI-compatible
+	// services first unless the kind is given.
+	for _, c := range [][2]string{
+		{"deepseek-flash", `{"context_window":1048576,"described":true,"max_output":393216,"reasoning":true}`},
+		// The vendor states no cap for it: the catalog's fallback.
+		{"claude-opus-5-5", `{"context_window":1000000,"described":true,"max_output":16384,"reasoning":true}`},
+		{"claude-opus-5-5&kind=openai", `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`},
+		{"gpt-4o&kind=openai&base_url=x:y", `{"context_window":128000,"described":true,"max_output":16384,"reasoning":false}`},
+		{"nameless-model", `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`},
 	} {
+		model, want := c[0], c[1]
 		status, raw := api(t, "admin", "GET", "/api/v1/llm/known-model?model="+model, nil)
 		if status != 200 || strings.TrimSpace(string(raw)) != want {
 			t.Fatalf("known %s: %d %s", model, status, raw)

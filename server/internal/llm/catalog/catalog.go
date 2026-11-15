@@ -1,10 +1,11 @@
 // Package catalog says what each model is and how its service wants to be spoken to: the window,
-// the answer cap, how thinking is switched and graded, whether thinking has to be sent back, what
-// tool choice it allows, which parameter names it uses. Every difference between vendors is data
-// here; the client in package llm reads a Profile and nothing else about the vendor.
+// the answer cap, how thinking is switched and graded, whether thinking has to be sent back, which
+// parameter names it uses. Every difference between vendors is data here; the client in package
+// llm reads a Profile and nothing else about the vendor.
 //
 // The data (catalog.json) is built into the binary and changes with releases; it is never fetched.
-// Its numbers come from each vendor's own documentation, with the page and the day they were read.
+// Its numbers come from each vendor's own documentation; where each was read, and when, is kept
+// next to it under "_sources", which the parser ignores.
 package catalog
 
 import (
@@ -15,41 +16,9 @@ import (
 	"strings"
 )
 
-// Tri is a fact that may not be known: Unknown is not "no".
-type Tri int8
-
-const (
-	Unknown Tri = 0
-	Yes     Tri = 1
-	No      Tri = -1
-)
-
-// Is reports whether the fact is known to hold.
-func (t Tri) Is() bool { return t == Yes }
-
-func (t Tri) MarshalJSON() ([]byte, error) {
-	switch t {
-	case Yes:
-		return []byte("true"), nil
-	case No:
-		return []byte("false"), nil
-	}
-	return []byte("null"), nil
-}
-
-func (t *Tri) UnmarshalJSON(b []byte) error {
-	switch string(b) {
-	case "true":
-		*t = Yes
-	case "false":
-		*t = No
-	case "null":
-		*t = Unknown
-	default:
-		return fmt.Errorf("catalog: %s is not true, false or null", b)
-	}
-	return nil
-}
+// FallbackMaxOutput is the answer cap of a model whose own is not known: every request carries a
+// cap, and this one fits every model the catalog has seen.
+const FallbackMaxOutput = 16384
 
 // Level is a thinking effort as the product names it; each model maps the ones it offers to its
 // vendor's own value.
@@ -106,34 +75,22 @@ type Thinking struct {
 	// Off is the value that turns thinking off ("disabled", "none", ...); "" when it cannot be
 	// turned off, or is off unless asked for.
 	Off string `json:"off,omitempty"`
-	// OnByDefault: the model thinks when nothing is sent.
-	OnByDefault Tri `json:"on_by_default"`
-	// CountsInOutput: thinking takes from the answer cap.
-	CountsInOutput Tri `json:"counts_in_output"`
+	// OnByDefault: the model thinks when nothing is sent. false when not known.
+	OnByDefault bool `json:"on_by_default,omitempty"`
 }
 
-// Cache is how a service reports prompt caching in its usage.
+// Cache says where a service reports prompt caching and thinking in its usage: field paths in the
+// usage object, dot separated ("prompt_tokens_details.cached_tokens"); "" when it does not.
 type Cache struct {
-	Prefix Tri `json:"prefix"`
-	// Field paths in the usage object, dot separated ("prompt_tokens_details.cached_tokens").
-	HitField   string `json:"hit_field,omitempty"`
-	MissField  string `json:"miss_field,omitempty"`
-	WriteField string `json:"write_field,omitempty"`
-	// ThinkingField is where the thinking tokens are counted.
+	HitField      string `json:"hit_field,omitempty"`
+	MissField     string `json:"miss_field,omitempty"`
+	WriteField    string `json:"write_field,omitempty"`
 	ThinkingField string `json:"thinking_field,omitempty"`
 }
 
-// Source is where a group of values was read and when.
-type Source struct {
-	Fields     string `json:"fields"` // which group: "capacity", "thinking", "replay", ...
-	URL        string `json:"url,omitempty"`
-	Checked    string `json:"checked,omitempty"` // YYYY-MM-DD
-	Unverified bool   `json:"unverified,omitempty"`
-	Note       string `json:"note,omitempty"`
-}
-
 // Profile is one model as the client needs it: the result of the catalog's provider and model
-// entries and the administrator's overrides. Zero values mean "not known".
+// entries and the administrator's overrides. Zero values mean "not known", and not known is
+// treated as the conservative "no".
 type Profile struct {
 	// Known: the catalog has an entry for this model (or the administrator described it).
 	Known bool `json:"known"`
@@ -141,27 +98,17 @@ type Profile struct {
 	Provider string `json:"provider"`
 
 	ContextWindow int `json:"context_window"`
-	MaxOutput     int `json:"max_output"`
-	// DefaultOutput is the answer cap the service applies when none is sent.
-	DefaultOutput int `json:"default_output"`
-
-	Tools         Tri `json:"tools"`
-	ParallelTools Tri `json:"parallel_tools"`
-	Images        Tri `json:"images"`
-	StreamUsage   Tri `json:"stream_usage"`
+	// MaxOutput is the most the model may write in one answer, thinking included; never 0 (it is
+	// FallbackMaxOutput when nobody says).
+	MaxOutput int `json:"max_output"`
 
 	Thinking Thinking `json:"thinking"`
 	Replay   Replay   `json:"replay"`
-	// ForcedTools: the model takes a forced tool choice; ForcedWhileThinking: also while it thinks.
-	ForcedTools         Tri `json:"forced_tools"`
-	ForcedWhileThinking Tri `json:"forced_while_thinking"`
 
 	// MaxOutputField is the request parameter of the answer cap ("max_tokens" or
 	// "max_completion_tokens").
 	MaxOutputField string `json:"max_output_field"`
 	Cache          Cache  `json:"cache"`
-
-	Sources []Source `json:"sources,omitempty"`
 }
 
 // Offers reports whether the model takes the effort as it is.
@@ -217,53 +164,30 @@ func (p Profile) Thinks(effort Level) bool {
 	if effort != "" {
 		return true
 	}
-	return p.Thinking.OnByDefault.Is()
-}
-
-// CanForceTools reports whether a forced tool choice is accepted with this effort: what the agent
-// asks before it relies on one ("" = the model's default thinking). Unknown counts as no.
-func (p Profile) CanForceTools(effort Level) bool {
-	if !p.ForcedTools.Is() {
-		return false
-	}
-	if p.Thinks(effort) {
-		return p.ForcedWhileThinking.Is()
-	}
-	return true
+	return p.Thinking.OnByDefault
 }
 
 // Overrides are what the administrator set on a model; nil leaves the catalog's value.
 type Overrides struct {
-	ContextWindow       *int
-	MaxOutput           *int
-	Reasoning           *bool // thinking on (the catalog's format) or off (none)
-	Levels              map[Level]string
-	Replay              *Replay
-	ForcedWhileThinking *Tri
+	ContextWindow *int
+	MaxOutput     *int
+	Reasoning     *bool // thinking on (the catalog's format) or off (none)
+	Levels        map[Level]string
+	Replay        *Replay
 }
 
 // entry is a provider's defaults or a model's values as written in catalog.json: only what is
-// set there applies.
+// set there applies. Keys the parser does not know ("_sources") are notes for people.
 type entry struct {
 	Match string `json:"match,omitempty"` // a model entry: the name, or the name followed by "-"
 
 	ContextWindow *int `json:"context_window,omitempty"`
 	MaxOutput     *int `json:"max_output,omitempty"`
-	DefaultOutput *int `json:"default_output,omitempty"`
 
-	Tools         *Tri `json:"tools,omitempty"`
-	ParallelTools *Tri `json:"parallel_tools,omitempty"`
-	Images        *Tri `json:"images,omitempty"`
-	StreamUsage   *Tri `json:"stream_usage,omitempty"`
-
-	Thinking            *Thinking `json:"thinking,omitempty"`
-	Replay              *Replay   `json:"replay,omitempty"`
-	ForcedTools         *Tri      `json:"forced_tools,omitempty"`
-	ForcedWhileThinking *Tri      `json:"forced_while_thinking,omitempty"`
-	MaxOutputField      *string   `json:"max_output_field,omitempty"`
-	Cache               *Cache    `json:"cache,omitempty"`
-
-	Sources []Source `json:"sources,omitempty"`
+	Thinking       *Thinking `json:"thinking,omitempty"`
+	Replay         *Replay   `json:"replay,omitempty"`
+	MaxOutputField *string   `json:"max_output_field,omitempty"`
+	Cache          *Cache    `json:"cache,omitempty"`
 }
 
 type provider struct {
@@ -327,6 +251,10 @@ func (f file) resolve(kind, baseURL, modelID string, o Overrides) Profile {
 		}
 	}
 	override(&p, o)
+	// Every request carries a cap; one nobody stated is a fallback, not knowledge (Known stays).
+	if p.MaxOutput <= 0 {
+		p.MaxOutput = FallbackMaxOutput
+	}
 	return p
 }
 
@@ -382,12 +310,6 @@ func apply(p *Profile, e entry) {
 	if e.Replay != nil {
 		p.Replay = *e.Replay
 	}
-	if e.ForcedTools != nil {
-		p.ForcedTools = *e.ForcedTools
-	}
-	if e.ForcedWhileThinking != nil {
-		p.ForcedWhileThinking = *e.ForcedWhileThinking
-	}
 	if e.MaxOutputField != nil {
 		p.MaxOutputField = *e.MaxOutputField
 	}
@@ -396,30 +318,18 @@ func apply(p *Profile, e entry) {
 	}
 }
 
-// applyModel lays the model's own facts over a profile: capacity, abilities and thinking, which
-// hold wherever the model is served.
+// applyModel lays the model's own facts over a profile: capacity and thinking, which hold wherever
+// the model is served.
 func applyModel(p *Profile, e entry) {
-	set := func(dst *int, src *int) {
-		if src != nil {
-			*dst = *src
-		}
+	if e.ContextWindow != nil {
+		p.ContextWindow = *e.ContextWindow
 	}
-	setTri := func(dst *Tri, src *Tri) {
-		if src != nil {
-			*dst = *src
-		}
+	if e.MaxOutput != nil {
+		p.MaxOutput = *e.MaxOutput
 	}
-	set(&p.ContextWindow, e.ContextWindow)
-	set(&p.MaxOutput, e.MaxOutput)
-	set(&p.DefaultOutput, e.DefaultOutput)
-	setTri(&p.Tools, e.Tools)
-	setTri(&p.ParallelTools, e.ParallelTools)
-	setTri(&p.Images, e.Images)
-	setTri(&p.StreamUsage, e.StreamUsage)
 	if e.Thinking != nil {
 		p.Thinking = *e.Thinking
 	}
-	p.Sources = append(p.Sources, e.Sources...)
 }
 
 func override(p *Profile, o Overrides) {
@@ -446,8 +356,5 @@ func override(p *Profile, o Overrides) {
 	}
 	if o.Replay != nil {
 		p.Replay = *o.Replay
-	}
-	if o.ForcedWhileThinking != nil {
-		p.ForcedWhileThinking = *o.ForcedWhileThinking
 	}
 }
