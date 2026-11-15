@@ -1,6 +1,7 @@
 package knowledge
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -478,10 +479,6 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 			if len(matched) == 0 {
 				continue
 			}
-			if len(item.Hits) == traceHitsPerStep {
-				item.MoreHits++
-				continue
-			}
 			title, _, _ := strings.Cut(c.Message, "\n")
 			hit := TraceHit{
 				Hash: c.Hash, Title: strings.TrimSuffix(title, "\r"), Author: c.Author, Time: c.When,
@@ -493,6 +490,16 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 				}
 			}
 			item.Hits = append(item.Hits, hit)
+		}
+		// More hits than are listed: those matching more of what was asked (keyword, path, symbol)
+		// first, then the newest, so that a fix that also names the keyword is not cut by the order
+		// alone. The rest are counted in MoreHits, and the tool says how to narrow the interval.
+		slices.SortStableFunc(item.Hits, func(a, b TraceHit) int {
+			return cmp.Or(cmp.Compare(len(b.Matched), len(a.Matched)), b.Time.Compare(a.Time))
+		})
+		if len(item.Hits) > traceHitsPerStep {
+			item.MoreHits = len(item.Hits) - traceHitsPerStep
+			item.Hits = item.Hits[:traceHitsPerStep]
 		}
 		pos++
 		state.Done++

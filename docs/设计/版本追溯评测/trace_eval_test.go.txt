@@ -45,6 +45,8 @@ type traceEvalResult struct {
 	By         string `json:"by,omitempty"`
 	FoundIn    string `json:"found_in,omitempty"`
 	FirstRight bool   `json:"first_version_right"`
+	// MoreHits is the matching commits left out of the listed ten, summed over the intervals looked at.
+	MoreHits int `json:"more_hits"`
 	Intervals  int    `json:"intervals"`
 	Bytes      int64  `json:"bytes"`
 	Seconds    int    `json:"seconds"`
@@ -153,6 +155,7 @@ func runTraceEvalCase(ctx context.Context, m *Module, id int64, c traceEvalCase)
 			return r
 		}
 		for _, interval := range out.Intervals {
+			r.MoreHits += interval.MoreHits
 			for _, hit := range interval.Hits {
 				by := ""
 				switch {

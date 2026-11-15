@@ -118,6 +118,9 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		if !interval.Linear {
 			interval.Note += "起始版本未确认是目标版本的祖先；这些是目标可达而起始不可达的提交，不能直接当作线性升级新增。"
 		}
+		if interval.MoreHits > 0 {
+			interval.Note += fmt.Sprintf("这个区间还有 %d 个命中没有列出（先列同时满足更多条件的，再按时间）。要找的提交可能在其中：加 keyword 或 symbol 缩小后重新追溯，或用 version_commits（from=%s，to=%s）逐页看这个区间的全部提交。", interval.MoreHits, interval.From, interval.To)
+		}
 	}
 	switch out.Stop {
 	case "batch":
