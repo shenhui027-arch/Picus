@@ -35,14 +35,6 @@ const (
 	persistTimeout = 10 * time.Second
 )
 
-// languages maps the answer languages on offer to the line added to the instructions of the run.
-// The prompts themselves stay in Chinese.
-var languages = map[string]string{
-	"zh-CN": "回答语言：请使用简体中文回答。",
-	"zh-TW": "回答語言：請使用繁體中文回答，包括標題與表格。",
-	"en":    "Answer language: reply in English, headings and tables included; keep tool names, queries and evidence refs such as [E1] as they are.",
-}
-
 // replyOptions are what sending a message and retrying a reply have in common.
 type replyOptions struct {
 	ModelID      *int64 `json:"model_id"`
@@ -54,7 +46,7 @@ type replyOptions struct {
 }
 
 // check validates the options and fills the default language; it answers 400 when they are wrong.
-func (o *replyOptions) check(w http.ResponseWriter) bool {
+func (o *replyOptions) check(w http.ResponseWriter, fallback string) bool {
 	switch o.Reasoning {
 	case "", llm.ReasoningLow, llm.ReasoningMedium, llm.ReasoningHigh:
 	default:
@@ -62,9 +54,9 @@ func (o *replyOptions) check(w http.ResponseWriter) bool {
 		return false
 	}
 	if o.Language == "" {
-		o.Language = "zh-CN"
+		o.Language = fallback
 	}
-	if _, ok := languages[o.Language]; !ok {
+	if !agent.KnownLanguage(o.Language) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.language_invalid", "language 只能是 zh-CN、zh-TW 或 en")
 		return false
 	}
@@ -88,7 +80,7 @@ func (m *Module) send(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	var body sendRequest
-	if !httpapi.ReadJSON(w, r, &body) || !body.check(w) {
+	if !httpapi.ReadJSON(w, r, &body) || !body.check(w, m.language) {
 		return
 	}
 	content := strings.TrimSpace(body.Content)
@@ -109,7 +101,7 @@ func (m *Module) retry(w http.ResponseWriter, r *http.Request, user auth.User) {
 		return
 	}
 	var body replyOptions
-	if !httpapi.ReadJSON(w, r, &body) || !body.check(w) {
+	if !httpapi.ReadJSON(w, r, &body) || !body.check(w, m.language) {
 		return
 	}
 	m.respond(w, r, user, id, body, func(ctx context.Context, modelName string) (turn, error) {
@@ -131,7 +123,7 @@ func (m *Module) answer(w http.ResponseWriter, r *http.Request, user auth.User) 
 		return
 	}
 	var body answerRequest
-	if !httpapi.ReadJSON(w, r, &body) || !body.check(w) {
+	if !httpapi.ReadJSON(w, r, &body) || !body.check(w, m.language) {
 		return
 	}
 	if body.MessageID <= 0 || body.OptionID == "" {
@@ -262,7 +254,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 
 	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
-		instructions: strings.TrimSpace(instructions + "\n\n" + languages[opts.Language]), reasoning: opts.Reasoning,
+		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
 		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask})
 	if err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)

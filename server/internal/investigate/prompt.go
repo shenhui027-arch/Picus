@@ -67,6 +67,9 @@ func incidentMessage(d incidentDetail, loc *time.Location) string {
 		fmt.Fprintf(&b, "服务：%s\n", inc.Service)
 	}
 	fmt.Fprintf(&b, "开始时间：%s\n最近一次触发：%s\n告警次数：%d（当前在触发 %d 条）\n", at(inc.StartedAt), at(inc.LastSeenAt), inc.AlertCount, inc.FiringCount)
+	if began := anchor(inc, d.Timeline); began.After(inc.StartedAt) {
+		fmt.Fprintf(&b, "最近一次重开：%s（事件曾恢复后再次触发；这次调查看的是重开后的这一轮）\n", at(began))
+	}
 	if inc.Description != "" {
 		fmt.Fprintf(&b, "描述：%s\n", clip(inc.Description, maxDescription))
 	}
@@ -114,11 +117,23 @@ const (
 // root cause candidates. The model then starts from templates, counts and candidates with their
 // evidence instead of spending its first turns finding out what there is. A tool the run does
 // not have is not prefetched.
-func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
+// anchor is when the episode under investigation began: the incident's start, or the latest time it
+// was reopened. A reopened incident is a new episode; its first one says nothing about this one.
+func anchor(inc incidents.Incident, timeline []incidents.TimelineEntry) time.Time {
+	at := inc.StartedAt
+	for _, entry := range timeline {
+		if entry.Kind == "system" && entry.Text == incidents.TimelineReopened && entry.At.After(at) {
+			at = entry.At
+		}
+	}
+	return at
+}
+
+func opening(inc incidents.Incident, began time.Time, tools []agent.Tool, now time.Time, loc *time.Location) []agent.Prefetch {
 	has := func(name string) bool {
 		return slices.ContainsFunc(tools, func(t agent.Tool) bool { return t.Name == name })
 	}
-	start, end := openingWindow(inc, now)
+	start, end := openingWindow(inc, began, now)
 	window := map[string]any{"start": start.In(loc).Format(time.RFC3339), "end": end.In(loc).Format(time.RFC3339)}
 	var out []agent.Prefetch
 	if has(overviewTool) {
@@ -134,7 +149,7 @@ func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *tim
 	}
 	if has(candidatesTool) {
 		args := maps.Clone(window)
-		args["alert_at"] = inc.StartedAt.In(loc).Format(time.RFC3339)
+		args["alert_at"] = began.In(loc).Format(time.RFC3339)
 		if inc.Service != "" {
 			args["service"] = inc.Service
 		}
@@ -147,9 +162,9 @@ func opening(inc incidents.Incident, tools []agent.Tool, now time.Time, loc *tim
 // openingWindow is the fault window of the opening overview: from overviewLead before the incident
 // began to its recovery, at most overviewMaxWindow after it began, and never past now (an incident
 // still firing is looked at up to the present).
-func openingWindow(inc incidents.Incident, now time.Time) (start, end time.Time) {
-	start = inc.StartedAt.Add(-overviewLead)
-	end = inc.StartedAt.Add(overviewMaxWindow)
+func openingWindow(inc incidents.Incident, began, now time.Time) (start, end time.Time) {
+	start = began.Add(-overviewLead)
+	end = began.Add(overviewMaxWindow)
 	if inc.ResolvedAt != nil && inc.ResolvedAt.Before(end) {
 		end = *inc.ResolvedAt
 	}
@@ -157,7 +172,7 @@ func openingWindow(inc incidents.Incident, now time.Time) (start, end time.Time)
 		end = now
 	}
 	// An incident that recovered within seconds, or a clock that disagrees, must not give an empty window.
-	if least := inc.StartedAt.Add(time.Minute); end.Before(least) {
+	if least := began.Add(time.Minute); end.Before(least) {
 		end = least
 	}
 	return start, end

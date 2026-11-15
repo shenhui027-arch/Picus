@@ -29,7 +29,7 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 			"2026-11-13T09:58:00+08:00", "2026-11-13T11:00:00+08:00"},
 	}
 	for _, c := range cases {
-		got := opening(c.inc, tools, c.now, loc)
+		got := opening(c.inc, c.inc.StartedAt, tools, c.now, loc)
 		if len(got) != 2 || got[0].Name != "log_overview" || got[1].Name != "get_rca_candidates" {
 			t.Fatalf("%s: prefetch %+v", c.name, got)
 		}
@@ -40,12 +40,41 @@ func TestOpeningOverviewIsAnchoredToTheIncident(t *testing.T) {
 		}
 	}
 	// Without the tool in the run nothing is prefetched; without a service every service is in scope.
-	if got := opening(cases[0].inc, nil, cases[0].now, loc); got != nil {
+	if got := opening(cases[0].inc, cases[0].inc.StartedAt, nil, cases[0].now, loc); got != nil {
 		t.Errorf("prefetch without the tool: %+v", got)
 	}
 	var args map[string]string
-	_ = json.Unmarshal(opening(incidents.Incident{StartedAt: at(10, 0)}, tools, at(10, 3), loc)[0].Arguments, &args)
+	_ = json.Unmarshal(opening(incidents.Incident{StartedAt: at(10, 0)}, at(10, 0), tools, at(10, 3), loc)[0].Arguments, &args)
 	if args["selector"] != `{service_name=~".+"}` || args["service"] != "" {
 		t.Errorf("no service: %v", args)
+	}
+}
+
+// A reopened incident is looked at from its latest reopening: the window, and the alert time the
+// candidates are ranked against (whose baseline is the hour before it). One never reopened keeps its start.
+func TestOpeningFollowsTheLatestReopening(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	at := func(h, m int) time.Time { return time.Date(2026, 11, 13, h, m, 0, 0, loc) }
+	inc := incidents.Incident{Service: "order-api", StartedAt: at(10, 0)}
+	timeline := []incidents.TimelineEntry{
+		{Kind: "alert", At: at(10, 0), Text: "ServiceHighErrorRate 触发，事件创建"},
+		{Kind: "system", At: at(10, 5), Text: "全部告警已恢复，事件自动恢复"},
+		{Kind: "system", At: at(11, 0), Text: incidents.TimelineReopened},
+		{Kind: "system", At: at(11, 10), Text: "全部告警已恢复，事件自动恢复"},
+		{Kind: "system", At: at(12, 0), Text: incidents.TimelineReopened},
+		{Kind: "human", At: at(12, 30), Text: incidents.TimelineReopened}, // a person's note, not the platform's line
+	}
+	if got := anchor(inc, timeline); !got.Equal(at(12, 0)) {
+		t.Fatalf("anchor = %v", got)
+	}
+	if got := anchor(inc, timeline[:2]); !got.Equal(at(10, 0)) {
+		t.Fatalf("never reopened: anchor = %v", got)
+	}
+	tools := []agent.Tool{{Name: "log_overview"}, {Name: "get_rca_candidates"}}
+	got := opening(inc, anchor(inc, timeline), tools, at(12, 4), loc)
+	var args map[string]string
+	_ = json.Unmarshal(got[1].Arguments, &args)
+	if args["start"] != "2026-11-13T11:58:00+08:00" || args["end"] != "2026-11-13T12:04:00+08:00" || args["alert_at"] != "2026-11-13T12:00:00+08:00" {
+		t.Errorf("reopened: %v", args)
 	}
 }
