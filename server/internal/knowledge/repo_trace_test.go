@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -217,5 +218,20 @@ func TestTraceNeedsTheAnswer(t *testing.T) {
 	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {again.Cursor}}.Encode(), nil, ""), &console)
 	if console.Stop != "batch" {
 		t.Fatalf("from the console: %+v", console)
+	}
+}
+
+// An interval with more hits than are listed keeps those matching more of what was asked, then the
+// newest, and counts the rest.
+func TestRankHits(t *testing.T) {
+	now := time.Now()
+	var hits []TraceHit
+	for i := range 12 {
+		hits = append(hits, TraceHit{Hash: fmt.Sprint(i), Time: now.Add(time.Duration(i) * time.Minute), Matched: []string{"path"}})
+	}
+	hits[0].Matched = []string{"keyword", "path"} // the oldest, but it also names the keyword
+	kept, more := rankHits(hits)
+	if more != 2 || len(kept) != 10 || kept[0].Hash != "0" || kept[1].Hash != "11" || kept[9].Hash != "3" {
+		t.Fatalf("kept %v, %d more", kept, more)
 	}
 }

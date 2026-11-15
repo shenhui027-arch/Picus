@@ -491,16 +491,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 			}
 			item.Hits = append(item.Hits, hit)
 		}
-		// More hits than are listed: those matching more of what was asked (keyword, path, symbol)
-		// first, then the newest, so that a fix that also names the keyword is not cut by the order
-		// alone. The rest are counted in MoreHits, and the tool says how to narrow the interval.
-		slices.SortStableFunc(item.Hits, func(a, b TraceHit) int {
-			return cmp.Or(cmp.Compare(len(b.Matched), len(a.Matched)), b.Time.Compare(a.Time))
-		})
-		if len(item.Hits) > traceHitsPerStep {
-			item.MoreHits = len(item.Hits) - traceHitsPerStep
-			item.Hits = item.Hits[:traceHitsPerStep]
-		}
+		item.Hits, item.MoreHits = rankHits(item.Hits)
 		pos++
 		state.Done++
 		state.Last = step.To
@@ -575,6 +566,19 @@ func tracePatchMatch(patch, symbol string) bool {
 		}
 	}
 	return false
+}
+
+// rankHits keeps the traceHitsPerStep hits listed for an interval and counts the rest: those matching
+// more of what was asked (keyword, path, symbol) first, then the newest, so that a fix that also
+// names the keyword is not cut by the order alone. The tool says how to narrow an interval with more.
+func rankHits(hits []TraceHit) ([]TraceHit, int) {
+	slices.SortStableFunc(hits, func(a, b TraceHit) int {
+		return cmp.Or(cmp.Compare(len(b.Matched), len(a.Matched)), b.Time.Compare(a.Time))
+	})
+	if len(hits) <= traceHitsPerStep {
+		return hits, 0
+	}
+	return hits[:traceHitsPerStep], len(hits) - traceHitsPerStep
 }
 
 var traceRefs = regexp.MustCompile(`#[0-9]+`)
