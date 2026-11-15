@@ -11,7 +11,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 274230,
-  "seconds": 14,
+  "seconds": 21,
   "stop": "batch"
  },
  {
@@ -25,8 +25,8 @@
   "found_in": "v3.10.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 94481,
-  "seconds": 6,
+  "bytes": 94604,
+  "seconds": 9,
   "stop": "end"
  },
  {
@@ -40,8 +40,8 @@
   "found_in": "v5.1.0",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 36722,
-  "seconds": 7,
+  "bytes": 36763,
+  "seconds": 11,
   "stop": "batch"
  },
  {
@@ -56,7 +56,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 137617,
-  "seconds": 8,
+  "seconds": 16,
   "stop": "batch"
  },
  {
@@ -71,7 +71,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 45328,
-  "seconds": 7,
+  "seconds": 9,
   "stop": "batch"
  },
  {
@@ -86,7 +86,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 115987,
-  "seconds": 12,
+  "seconds": 10,
   "stop": "batch"
  },
  {
@@ -101,7 +101,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 89524,
-  "seconds": 9,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -131,7 +131,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 36793,
-  "seconds": 7,
+  "seconds": 6,
   "stop": "batch"
  },
  {
@@ -146,7 +146,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 242447,
-  "seconds": 22,
+  "seconds": 12,
   "stop": "batch"
  },
  {
@@ -161,7 +161,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 30558,
-  "seconds": 8,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -175,8 +175,8 @@
   "found_in": "v7.2.0",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 10246980,
-  "seconds": 48,
+  "bytes": 1887941,
+  "seconds": 40,
   "stop": "batch"
  },
  {
@@ -191,7 +191,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 59091,
-  "seconds": 9,
+  "seconds": 10,
   "stop": "batch"
  },
  {
@@ -206,7 +206,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 89781,
-  "seconds": 3,
+  "seconds": 2,
   "stop": "end"
  },
  {
@@ -221,7 +221,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 299535,
-  "seconds": 6,
+  "seconds": 8,
   "stop": "end"
  },
  {
@@ -235,8 +235,8 @@
   "found_in": "v3.10.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 90822,
-  "seconds": 6,
+  "bytes": 90945,
+  "seconds": 8,
   "stop": "end"
  },
  {
@@ -266,7 +266,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 66390,
-  "seconds": 10,
+  "seconds": 16,
   "stop": "batch"
  },
  {
@@ -295,8 +295,8 @@
   "found_in": "v3.0.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 101327,
-  "seconds": 5,
+  "bytes": 101409,
+  "seconds": 6,
   "stop": "end"
  },
  {
@@ -311,7 +311,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 71026,
-  "seconds": 6,
+  "seconds": 15,
   "stop": "batch"
  },
  {
@@ -325,8 +325,8 @@
   "found_in": "v0.1.2",
   "first_version_right": true,
   "intervals": 5,
-  "bytes": 10612,
-  "seconds": 6,
+  "bytes": 10694,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -341,7 +341,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 7126,
-  "seconds": 6,
+  "seconds": 7,
   "stop": "batch"
  },
  {
@@ -356,7 +356,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 33316,
-  "seconds": 7,
+  "seconds": 10,
   "stop": "batch"
  },
  {
@@ -400,7 +400,7 @@
   "first_version_right": true,
   "intervals": 5,
   "bytes": 141833,
-  "seconds": 8,
+  "seconds": 11,
   "stop": "batch"
  },
  {
@@ -415,7 +415,7 @@
   "first_version_right": true,
   "intervals": 3,
   "bytes": 473723,
-  "seconds": 31,
+  "seconds": 27,
   "stop": "end"
  },
  {
@@ -430,7 +430,7 @@
   "first_version_right": true,
   "intervals": 2,
   "bytes": 89781,
-  "seconds": 3,
+  "seconds": 4,
   "stop": "end"
  },
  {
@@ -444,8 +444,8 @@
   "found_in": "v3.10.0",
   "first_version_right": true,
   "intervals": 3,
-  "bytes": 94481,
-  "seconds": 8,
+  "bytes": 94604,
+  "seconds": 12,
   "stop": "end"
  }
 ]
