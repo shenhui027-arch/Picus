@@ -388,6 +388,7 @@ export function Chat({ id, onOpen, variant, header, subject = null, onDismissSub
         onRetry={retryLast}
         answering={answering}
         onAnswer={busy ? undefined : answerOne}
+        compactions={detail.data?.compactions}
       />
     );
   }

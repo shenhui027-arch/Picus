@@ -23,14 +23,8 @@ const (
 	maxContentLength = 8000
 	autoTitleLength  = 30
 
-	// The history sent along takes at most this share of the context window, so a long
-	// conversation does not crowd out the tool results of the new answer.
-	historyPercent = 50
-	// maxHistoryBytes caps the history whatever the window: a model with a million-token window
-	// would otherwise be sent megabytes of old turns with every message.
-	maxHistoryBytes = 64 << 10
-	maxToolNotes    = 10
-	maxNoteSummary  = 120
+	maxToolNotes   = 10
+	maxNoteSummary = 120
 
 	persistTimeout = 10 * time.Second
 )
@@ -185,7 +179,6 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 
 	tools, instructions, problems := m.toolbox.Collect(ctx)
-	tools = filterKnowledgeTools(tools, opts.UseKnowledge)
 	if !m.replies.acquire(user.ID) {
 		msg := "服务器正忙，同时进行的回复已达上限，请稍后再试"
 		m.replies.mu.Lock()
@@ -215,28 +208,16 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		return
 	}
 	asker := capped(user, turn.conversation)
-	if m.proposals != nil && asker.Can("operator") {
-		// Onto a copy: the toolbox may hand out its own slice.
-		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, turn.content)...)
-	}
 	// Only here, in the console, is someone there to answer.
 	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
-	tools = append(tools[:len(tools):len(tools)], ask.tool())
+	tools = m.replyTools(ctx, tools, asker, id, turn.content, opts.UseKnowledge, ask)
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
-	history, truncated, err := m.history(ctx, turn.prior, content, model.ContextWindow)
-	if err != nil {
-		// The messages are stored already; do not leave the reply "streaming" forever.
-		m.abandon(turn, ctx.Err() != nil)
-		httpapi.Fail(m.log, w, r, err)
-		return
-	}
 	if opts.Context != nil {
 		// Data in the user turn, never in the instructions; the stored message stays as typed.
-		n := len(history)
-		history[n-1].Text = opts.Context.framed() + "\n\n" + history[n-1].Text
+		content = opts.Context.framed() + "\n\n" + content
 	}
 
 	stream, err := newStream(w, cancel)
@@ -253,10 +234,17 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		stream.send("notice", map[string]string{"message": "有一组工具暂时不可用，本次回复不会用到它们", "code": "assistant.tools_unavailable"})
 	}
 
-	reply, err := m.run(ctx, asker, turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
+	in := runInput{client: client, model: model, tools: tools, language: opts.Language,
 		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(opts.Language)), reasoning: opts.Reasoning,
-		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask})
-	if err != nil {
+		onEvent: func(e agent.Event) { forward(stream, e) }, asking: ask}
+	var reply Message
+	if err := m.prepareHistory(ctx, asker, turn, content, &in, func() {
+		stream.send("notice", map[string]string{"message": "正在压缩较早的对话", "code": "assistant.compacting"})
+	}); err != nil {
+		m.log.Error("prepare assistant history", "conversation", id, "error", err)
+		// The stream is open already: the failure is stored and ends it like any other.
+		reply = m.abandon(turn, ctx.Err() != nil)
+	} else if reply, err = m.run(ctx, asker, turn, in); err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
 		reply.ErrorCode, reply.ErrorParams = errorCodeSaveFailed, nil
@@ -269,7 +257,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if err := m.attachSteps(saveCtx, finished); err != nil {
 		m.log.Error("load steps for reply", "message", reply.ID, "error", err)
 	}
-	use, err := m.usage(saveCtx, id, model.ContextWindow, truncated)
+	use, err := m.usage(saveCtx, id, model.ContextWindow, in.truncated)
 	if err != nil {
 		m.log.Error("sum usage of conversation", "conversation", id, "error", err)
 	}
@@ -277,23 +265,36 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	stream.send("done", map[string]any{"message": finished[0].public(), "usage": use})
 }
 
+// replyTools adds to the toolbox's tools what a console reply in conversation id is given: the
+// knowledge tools only when switched on, the approval tools for operators (built for content), and
+// ask_user.
+func (m *Module) replyTools(ctx context.Context, tools []agent.Tool, asker auth.User, id int64, content string, useKnowledge bool, ask *asking) []agent.Tool {
+	tools = filterKnowledgeTools(tools, useKnowledge)
+	if m.proposals != nil && asker.Can("operator") {
+		// Onto a copy: the toolbox may hand out its own slice.
+		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, content)...)
+	}
+	return append(tools[:len(tools):len(tools)], ask.tool())
+}
+
 // runInput is what a started turn is answered with.
 type runInput struct {
 	client       llm.Client
 	model        llm.Model
 	instructions string
+	language     string // of the reply, and of a summary written for it
 	history      []llm.Message
 	truncated    bool // older turns were left out of history
 	tools        []agent.Tool
 	reasoning    string
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
 	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
+	promptTime   time.Time         // the time the system prompt states, fixed with the history
 }
 
-// run answers a started turn: one agent run, whose outcome becomes the stored reply. The reply is
-// stored even when ctx is cancelled meanwhile; err says that storing it failed.
-func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (Message, error) {
-	result, runErr := m.runner.Run(ctx, agent.Request{
+// agentRequest is the run that answers in, as user.
+func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
+	return agent.Request{
 		Kind:          agent.KindChat,
 		User:          user,
 		Model:         in.client,
@@ -304,14 +305,22 @@ func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (
 		Reasoning:     in.reasoning,
 		ContextWindow: in.model.ContextWindow,
 		OnEvent:       in.onEvent,
-		OnStart: func(runID int64) {
-			linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
-			defer cancel()
-			if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, t.assistant.ID, runID); err != nil {
-				m.log.Error("link run to reply", "message", t.assistant.ID, "run", runID, "error", err)
-			}
-		},
-	})
+		PromptTime:    in.promptTime,
+	}
+}
+
+// run answers a started turn: one agent run, whose outcome becomes the stored reply. The reply is
+// stored even when ctx is cancelled meanwhile; err says that storing it failed.
+func (m *Module) run(ctx context.Context, user auth.User, t turn, in runInput) (Message, error) {
+	req := m.agentRequest(user, in)
+	req.OnStart = func(runID int64) {
+		linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
+		defer cancel()
+		if _, err := m.pool.Exec(linkCtx, `UPDATE assistant_messages SET run_id = $2 WHERE id = $1`, t.assistant.ID, runID); err != nil {
+			m.log.Error("link run to reply", "message", t.assistant.ID, "run", runID, "error", err)
+		}
+	}
+	result, runErr := m.runner.Run(ctx, req)
 	reply := m.settle(t.assistant, result, runErr, ctx.Err() != nil)
 	if in.asking != nil && reply.Status == statusComplete {
 		reply.Question = in.asking.question()
@@ -415,6 +424,9 @@ func (m *Module) startTurn(ctx context.Context, user auth.User, id int64, modelI
 	if err := lockOwned(ctx, tx, user.ID, id); err != nil {
 		return t, err
 	}
+	if m.replies.compacting(id) {
+		return t, errBusy
+	}
 	if err := expireStale(ctx, tx, id); err != nil {
 		return t, err
 	}
@@ -469,8 +481,8 @@ func autoTitle(content string) string {
 	return string([]rune(line)[:autoTitleLength])
 }
 
-// abandon marks a reply that never started as stopped or failed.
-func (m *Module) abandon(t turn, stopped bool) {
+// abandon marks a reply that never started as stopped or failed, and returns it as stored.
+func (m *Module) abandon(t turn, stopped bool) Message {
 	ctx, cancel := context.WithTimeout(context.Background(), persistTimeout)
 	defer cancel()
 	reply := t.assistant
@@ -484,6 +496,7 @@ func (m *Module) abandon(t turn, stopped bool) {
 	if err := m.save(ctx, t.conversation.ID, reply, false); err != nil {
 		m.log.Error("mark reply ended", "message", reply.ID, "error", err)
 	}
+	return reply
 }
 
 // save stores the outcome of a reply; truncated says whether older turns were left out of its history.
@@ -574,79 +587,6 @@ func forward(s *stream, e agent.Event) {
 	}
 }
 
-// history turns the earlier messages into model input, ending with the new user message. It takes
-// at most historyPercent of the context window (estimated from bytes), capped at maxHistoryBytes;
-// past that the oldest turns are left out and truncated is true.
-func (m *Module) history(ctx context.Context, prior []Message, content string, window int) (out []llm.Message, truncated bool, err error) {
-	if window <= 0 {
-		window = agent.DefaultContextWindow
-	}
-	budget := min(window*historyPercent/100*agent.BytesPerToken, maxHistoryBytes) - len(content)
-	// The tool steps of all earlier replies, read at once.
-	var runIDs []int64
-	for _, msg := range prior {
-		if msg.RunID != nil {
-			runIDs = append(runIDs, *msg.RunID)
-		}
-	}
-	byRun := map[int64][]agent.Step{}
-	if len(runIDs) > 0 {
-		steps, err := m.runner.Summaries(ctx, runIDs)
-		if err != nil {
-			return nil, false, fmt.Errorf("load steps of earlier replies: %w", err)
-		}
-		for _, step := range steps {
-			byRun[step.RunID] = append(byRun[step.RunID], step)
-		}
-	}
-	type entry struct{ role, text string }
-	var kept []entry // newest first
-	answers := answeredBy(prior)
-	for i := len(prior) - 1; i >= 0; i-- {
-		msg := prior[i]
-		if msg.Role == "assistant" && (msg.Status == statusFailed || msg.Status == statusStreaming || (strings.TrimSpace(msg.Content) == "" && msg.Question == nil)) {
-			continue
-		}
-		e := entry{llm.RoleUser, msg.Content}
-		if q := answers[msg.ID]; q != nil && msg.Role == "user" {
-			e.text = q.framedAnswer()
-		}
-		if msg.Role == "assistant" {
-			note := ""
-			if msg.RunID != nil {
-				note = toolNote(byRun[*msg.RunID])
-			}
-			if msg.Question != nil {
-				note += msg.Question.note()
-			}
-			e = entry{llm.RoleAssistant, strings.TrimSpace(msg.Content + note)}
-		}
-		if budget -= len(e.text); budget < 0 {
-			truncated = true
-			break
-		}
-		kept = append(kept, e)
-	}
-	// The history has to start with a user message.
-	for len(kept) > 0 && kept[len(kept)-1].role != llm.RoleUser {
-		kept = kept[:len(kept)-1]
-	}
-
-	add := func(role, text string) {
-		// A skipped reply leaves two user messages in a row; some providers refuse that.
-		if n := len(out); n > 0 && out[n-1].Role == role {
-			out[n-1].Text += "\n\n" + text
-			return
-		}
-		out = append(out, llm.Message{Role: role, Text: text})
-	}
-	for i := len(kept) - 1; i >= 0; i-- {
-		add(kept[i].role, kept[i].text)
-	}
-	add(llm.RoleUser, content)
-	return out, truncated, nil
-}
-
 // usage is the token use of a conversation as the console shows it.
 type usage struct {
 	InputTokens   int `json:"input_tokens"`  // the whole conversation
@@ -656,6 +596,9 @@ type usage struct {
 	// Parts is the context split by part, in estimated tokens; nil when the provider reported no usage.
 	Parts            *agent.ContextParts `json:"parts"`
 	TruncatedHistory bool                `json:"truncated_history"`
+	// Compaction is how far the conversation has been summarized; nil when it never was. The tokens
+	// of the summaries are in the totals above as well.
+	Compaction *usageCompaction `json:"compaction"`
 }
 
 // usage sums the runs of the conversation, including tokens of runs replaced by retries even when
@@ -666,6 +609,14 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 	if err := m.pool.QueryRow(ctx, `SELECT retired_input_tokens, retired_output_tokens
 		FROM assistant_conversations WHERE id = $1`, conversationID).Scan(&u.InputTokens, &u.OutputTokens); err != nil {
 		return u, err
+	}
+	compacted, err := m.compactionUsage(ctx, conversationID)
+	if err != nil {
+		return u, err
+	}
+	if u.Compaction = compacted; compacted != nil {
+		u.InputTokens += compacted.SpentInputTokens
+		u.OutputTokens += compacted.SpentOutputTokens
 	}
 	ids, err := runIDs(ctx, m.pool, conversationID)
 	if err != nil || len(ids) == 0 {

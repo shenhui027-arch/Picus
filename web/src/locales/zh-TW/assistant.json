@@ -12,7 +12,8 @@
     "deleteAction": "刪除",
     "cancelAction": "取消",
     "renameFailed": "改名失敗：{{error}}",
-    "deleteFailed": "刪除失敗：{{error}}"
+    "deleteFailed": "刪除失敗：{{error}}",
+    "more": "更多操作"
   },
   "welcome": {
     "title": "有什麼想查的？",
@@ -54,7 +55,9 @@
     "question_not_found": "這條訊息沒有提問",
     "question_closed": "這個問題已經回答過、被跳過或已過期",
     "option_invalid": "沒有這個選項",
-    "answer_invalid": "回答缺少訊息或選項"
+    "answer_invalid": "回答缺少訊息或選項",
+    "nothing_to_compact": "沒有可壓縮的較早對話",
+    "compact_failed": "模型沒有寫出可用的摘要，請稍後再試"
   },
   "composer": {
     "label": "給助手的訊息",
@@ -177,7 +180,8 @@
     "retry": "重試"
   },
   "notices": {
-    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們"
+    "tools_unavailable": "有一組工具暫時不可用，本次回覆不會用到它們",
+    "compacting": "正在壓縮較早的對話"
   },
   "drawer": {
     "recent": "最近會話",
@@ -199,5 +203,13 @@
       "metric_query": "指標查詢",
       "middleware": "中介軟體例項"
     }
+  },
+  "compaction": {
+    "divider": "較早的對話已壓縮",
+    "generated": "以下摘要由模型生成，供後續回答參考；原始訊息都還在",
+    "action": "壓縮對話",
+    "running": "正在壓縮…",
+    "done": "已壓縮較早的對話",
+    "failed": "壓縮失敗：{{error}}"
   }
 }

@@ -41,6 +41,7 @@ type activeReply struct {
 	conversation int64
 	cancel       context.CancelFunc
 	done         chan struct{}
+	compacting   bool // a compaction by hand, not a reply
 }
 
 // acquire takes one slot for the user; false when the user or the server is at its limit.
@@ -98,4 +99,34 @@ func (r *replies) stop(conversationID int64) {
 			a.cancel()
 		}
 	}
+}
+
+// tryCompact records a compaction by hand of a conversation in which nothing is going on; nil when
+// a reply or another compaction is.
+func (r *replies) tryCompact(conversationID int64, cancel context.CancelFunc) *activeReply {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID {
+			return nil
+		}
+	}
+	if r.active == nil {
+		r.active = make(map[*activeReply]bool)
+	}
+	a := &activeReply{conversation: conversationID, cancel: cancel, done: make(chan struct{}), compacting: true}
+	r.active[a] = true
+	return a
+}
+
+// compacting reports whether a compaction by hand of the conversation is going on.
+func (r *replies) compacting(conversationID int64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for a := range r.active {
+		if a.conversation == conversationID && a.compacting {
+			return true
+		}
+	}
+	return false
 }

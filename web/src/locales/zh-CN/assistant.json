@@ -12,7 +12,8 @@
     "deleteAction": "删除",
     "cancelAction": "取消",
     "renameFailed": "改名失败：{{error}}",
-    "deleteFailed": "删除失败：{{error}}"
+    "deleteFailed": "删除失败：{{error}}",
+    "more": "更多操作"
   },
   "welcome": {
     "title": "有什么想查的？",
@@ -54,7 +55,9 @@
     "question_not_found": "这条消息没有提问",
     "question_closed": "这个问题已经回答过、被跳过或已过期",
     "option_invalid": "没有这个选项",
-    "answer_invalid": "回答缺少消息或选项"
+    "answer_invalid": "回答缺少消息或选项",
+    "nothing_to_compact": "没有可压缩的较早对话",
+    "compact_failed": "模型没有写出可用的摘要，请稍后再试"
   },
   "composer": {
     "label": "给助手的消息",
@@ -177,7 +180,8 @@
     "retry": "重试"
   },
   "notices": {
-    "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们"
+    "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们",
+    "compacting": "正在压缩较早的对话"
   },
   "drawer": {
     "recent": "最近会话",
@@ -199,5 +203,13 @@
       "metric_query": "指标查询",
       "middleware": "中间件实例"
     }
+  },
+  "compaction": {
+    "divider": "较早的对话已压缩",
+    "generated": "以下摘要由模型生成，供后续回答参考；原始消息都还在",
+    "action": "压缩对话",
+    "running": "正在压缩…",
+    "done": "已压缩较早的对话",
+    "failed": "压缩失败：{{error}}"
   }
 }

@@ -12,7 +12,8 @@
     "deleteAction": "Delete",
     "cancelAction": "Cancel",
     "renameFailed": "Rename failed: {{error}}",
-    "deleteFailed": "Delete failed: {{error}}"
+    "deleteFailed": "Delete failed: {{error}}",
+    "more": "More actions"
   },
   "welcome": {
     "title": "What would you like to look into?",
@@ -54,7 +55,9 @@
     "question_not_found": "This message asks nothing",
     "question_closed": "This question was already answered, skipped or has expired",
     "option_invalid": "No such option",
-    "answer_invalid": "The answer is missing its message or option"
+    "answer_invalid": "The answer is missing its message or option",
+    "nothing_to_compact": "There is no earlier conversation to compact",
+    "compact_failed": "The model did not write a usable summary; try again later"
   },
   "composer": {
     "label": "Message to the assistant",
@@ -177,7 +180,8 @@
     "retry": "Retry"
   },
   "notices": {
-    "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply"
+    "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply",
+    "compacting": "Compacting the earlier conversation"
   },
   "drawer": {
     "recent": "Recent conversations",
@@ -199,5 +203,13 @@
       "metric_query": "Metric query",
       "middleware": "Middleware instance"
     }
+  },
+  "compaction": {
+    "divider": "Earlier conversation compacted",
+    "generated": "Summary written by the model for later replies; the original messages are all still here",
+    "action": "Compact conversation",
+    "running": "Compacting…",
+    "done": "Earlier conversation compacted",
+    "failed": "Compaction failed: {{error}}"
   }
 }
