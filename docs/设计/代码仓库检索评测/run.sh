@@ -10,7 +10,7 @@ SET="$2"
 mkdir -p /c/rt/locks
 LOCK=""
 until [ -n "$LOCK" ]; do
-  for i in 1 2 3 4 5; do mkdir /c/rt/locks/heavy-$i 2>/dev/null && { LOCK=heavy-$i; break; }; done
+  for i in 1 2 3; do mkdir /c/rt/locks/heavy-$i 2>/dev/null && { LOCK=heavy-$i; break; }; done
   [ -n "$LOCK" ] || sleep 30
 done
 echo "LOCK=$LOCK $(date)"

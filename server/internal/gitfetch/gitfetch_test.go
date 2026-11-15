@@ -185,17 +185,13 @@ func TestFilesReadsOnlyWhatMatches(t *testing.T) {
 	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
 	var files []gitfetch.File
 	visit := func(file gitfetch.File) error { files = append(files, file); return nil }
-	commit, more, received, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20, 10, visit)
-	if err != nil || more || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" || received == 0 {
-		t.Fatalf("files: %s %+v %d %v", commit, files, received, err)
+	commit, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20, visit)
+	if err != nil || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" {
+		t.Fatalf("files: %s %+v %v", commit, files, err)
 	}
-	// No more than asked for are read, and the caller can stop the reading.
-	files = nil
-	if _, more, _, err := f.Files(t.Context(), src, "refs/heads/master", func(string) bool { return true }, 1<<20, 1, visit); err != nil || !more || len(files) != 1 {
-		t.Fatalf("capped: %d files, more %v, %v", len(files), more, err)
-	}
+	// The caller can stop the reading.
 	stop := errors.New("enough")
-	if _, _, _, err := f.Files(t.Context(), src, "refs/heads/master", func(string) bool { return true }, 1<<20, 10, func(gitfetch.File) error { return stop }); !errors.Is(err, stop) {
+	if _, err := f.Files(t.Context(), src, "refs/heads/master", func(string) bool { return true }, 1<<20, func(gitfetch.File) error { return stop }); !errors.Is(err, stop) {
 		t.Fatalf("stopped: %v", err)
 	}
 }
@@ -245,7 +241,7 @@ func TestIntervalNotFromAPartialCache(t *testing.T) {
 	s.Tag("1.0.2", "")
 	f, _, _ := newFetcher(t)
 	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
-	if _, _, err := f.Count(t.Context(), src, "refs/tags/1.0.1", func(string) bool { return true }); err != nil {
+	if _, err := f.Count(t.Context(), src, "refs/tags/1.0.1", func(string) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	got, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
@@ -320,7 +316,7 @@ func TestIntervalIgnoresUnrelatedCachedCommits(t *testing.T) {
 	s.Tag("1.0.1", "")
 	f, _, _ := newFetcher(t)
 	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
-	if _, _, err := f.Count(t.Context(), src, "refs/tags/0.9.0", func(string) bool { return true }); err != nil {
+	if _, err := f.Count(t.Context(), src, "refs/tags/0.9.0", func(string) bool { return true }); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 { // fetched, then from the cache
@@ -345,10 +341,26 @@ func TestStoreBelongsToOneAddress(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := gitfetch.Source{ID: 4, URL: s.URL + "/elsewhere.git"}
-	if _, _, err := f.Count(t.Context(), moved, "refs/heads/master", func(string) bool { return true }); err == nil {
+	if _, err := f.Count(t.Context(), moved, "refs/heads/master", func(string) bool { return true }); err == nil {
 		t.Fatal("the other address answered")
 	}
 	if _, err := os.Stat(kept); !os.IsNotExist(err) {
 		t.Fatalf("what was fetched from the first address is still there: %v", err)
+	}
+}
+
+// Two versions tagged at one commit have nothing between them: an empty interval, not an error
+// (a server answers the request for it with nothing).
+func TestIntervalBetweenTagsOfOneCommit(t *testing.T) {
+	s, _ := release(t, gitfetchtest.Options{})
+	s.Tag("1.0.2", "")
+	s.Tag("1.0.3", "the same commit again, annotated")
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 7, URL: s.URL + "/repo.git"}
+	for _, pair := range [][2]string{{"refs/tags/1.0.2", "refs/tags/1.0.3"}, {"refs/tags/1.0.3", "refs/tags/1.0.2"}} {
+		got, err := f.Interval(t.Context(), src, pair[0], pair[1])
+		if err != nil || len(got.Commits) != 0 || !got.Linear || got.Truncated {
+			t.Fatalf("%v: %+v %v", pair, got, err)
+		}
 	}
 }

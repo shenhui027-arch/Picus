@@ -127,12 +127,12 @@ type Reason struct {
 // Describe explains a model failure to a person, in Chinese, with the likely cause. It is meant for
 // the screen; the full error stays in the logs.
 func Describe(err error) string {
-	_, text := explain(err)
+	_, text := Explain(err)
 	return text
 }
 
-// explain decides what a model failure is: the code the console translates, and the Chinese sentence.
-func explain(err error) (Reason, string) {
+// Explain decides what a model failure is: the code the console translates, and the Chinese sentence.
+func Explain(err error) (Reason, string) {
 	var apiErr *Error
 	var netErr net.Error
 	switch {

@@ -222,7 +222,7 @@ func (s *Service) probe(ctx context.Context, client Client) (bool, string, Reaso
 	}, nil)
 	if err != nil {
 		s.log.Info("model connection test failed", "error", err)
-		reason, text := explain(err)
+		reason, text := Explain(err)
 		return false, text, reason
 	}
 	if resp.Text == "" && len(resp.ToolCalls) == 0 {
@@ -236,7 +236,7 @@ func (s *Service) probeList(ctx context.Context, conn connection) (bool, string,
 	defer cancel()
 	if _, err := listModels(ctx, conn.kind, conn.baseURL, conn.key); err != nil {
 		s.log.Info("model list test failed", "error", err)
-		reason, text := explain(err)
+		reason, text := Explain(err)
 		return false, text, reason
 	}
 	return true, "连接正常", Reason{Code: "ok"}
@@ -262,7 +262,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 	found, err := listModels(ctx, conn.kind, conn.baseURL, conn.key)
 	if err != nil {
 		s.log.Info("model list failed", "error", err)
-		reason, text := explain(err)
+		reason, text := Explain(err)
 		discoverFailed(w, reason, text)
 		return
 	}
