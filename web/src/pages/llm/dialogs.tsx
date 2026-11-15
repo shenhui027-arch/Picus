@@ -1,10 +1,10 @@
 import { AlertCircle, Brain, Check, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatTokens, fullTokens, parseTokens, tokenInput } from '../../lib/tokens';
+import { formatTokens, fullTokens } from '../../lib/tokens';
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast } from '../../ui';
 import { discoverError, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
-import { CapabilitySelect, ModelSpecFields } from './parts';
+import { CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /**
  * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
@@ -136,11 +136,9 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
   const [search, setSearch] = useState('');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Record<string, Capability>>({});
-  // Context window and thinking effort as the admin set them; until then, what the service or the table says.
-  const [specs, setSpecs] = useState<Record<string, { context: string; reasoning: boolean }>>({});
-  const specOf = (item: Discovered) => specs[item.model] ?? { context: tokenInput(item.context_window), reasoning: item.reasoning };
-  const setSpec = (item: Discovered, patch: Partial<{ context: string; reasoning: boolean }>) =>
-    setSpecs(current => ({ ...current, [item.model]: { ...specOf(item), ...patch } }));
+  // What the admin set of each chosen chat model; until then, what the service or the table says.
+  const [specs, setSpecs] = useState<Record<string, ModelSpec>>({});
+  const specOf = (item: Discovered) => specs[item.model] ?? specFrom(item);
   const capabilityOf = (item: Discovered) => picked[item.model] ?? item.suggested_capability ?? 'chat';
 
   const items = discover.data?.items ?? [];
@@ -160,13 +158,13 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
     return next;
   });
   const chosenItems = items.filter(item => chosen.has(item.model));
-  const invalid = chosenItems.some(item => capabilityOf(item) === 'chat' && parseTokens(specOf(item).context) === null);
+  const invalid = chosenItems.some(item => capabilityOf(item) === 'chat' && specValues(specOf(item)) === null);
   const submit = () => {
     if (invalid) return;
     const models = chosenItems.map(item => {
-      const spec = specOf(item);
-      return capabilityOf(item) === 'chat'
-        ? { model: item.model, context_window: parseTokens(spec.context) ?? 0, reasoning: spec.reasoning, capability: 'chat' as const }
+      const values = specValues(specOf(item));
+      return capabilityOf(item) === 'chat' && values
+        ? { model: item.model, ...values, capability: 'chat' as const }
         : { model: item.model, capability: capabilityOf(item) };
     });
     add.mutate({ providerId, models }, {
@@ -257,10 +255,8 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                       <ModelSpecFields
                         compact
                         unknown={!item.described && !specs[item.model]}
-                        context={specOf(item).context}
-                        onContext={value => setSpec(item, { context: value })}
-                        reasoning={specOf(item).reasoning}
-                        onReasoning={value => setSpec(item, { reasoning: value })}
+                        spec={specOf(item)}
+                        onChange={spec => setSpecs(current => ({ ...current, [item.model]: spec }))}
                       />
                     </div>
                   )}
@@ -301,24 +297,23 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const { t } = useTranslation('llm');
   const update = useUpdateModel();
   const [name, setName] = useState(model.name);
-  const [context, setContext] = useState(tokenInput(model.context_window));
-  const [reasoning, setReasoning] = useState(model.reasoning);
-  const tokens = parseTokens(context);
+  const [spec, setSpec] = useState(() => specFrom(model));
+  const values = specValues(spec);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (tokens === null) return;
-    update.mutate({ id: model.id, name, context_window: tokens, reasoning }, { onSuccess: onDone });
+    if (model.capability === 'chat' && values === null) return;
+    update.mutate(model.capability === 'chat' && values ? { id: model.id, name, ...values } : { id: model.id, name }, { onSuccess: onDone });
   };
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
-      {model.capability === 'chat' && <ModelSpecFields context={context} onContext={setContext} reasoning={reasoning} onReasoning={setReasoning} />}
+      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={update.isPending || tokens === null}>
+        <Button type="submit" variant="primary" disabled={update.isPending || (model.capability === 'chat' && values === null)}>
           {update.isPending && <Spinner />}
           {t('edit.save')}
         </Button>

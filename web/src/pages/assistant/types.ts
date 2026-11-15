@@ -68,6 +68,8 @@ export interface Conversation {
 export type StreamEvent =
   | { type: 'start'; conversation: Conversation; user_message: Message; assistant_message: Message }
   | { type: 'text'; delta: string; parent_step_id: number | null }
+  /** The model's thinking, streamed apart from the answer; shown while it lasts, not kept. */
+  | { type: 'thinking'; delta: string; parent_step_id: number | null }
   | { type: 'step_start'; step: Step }
   | { type: 'step_end'; step: Step }
   | ({ type: 'notice' } & Notice)

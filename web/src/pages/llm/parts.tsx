@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { formatTokens, fullTokens, parseTokens, tokenInput, tokenPresets } from '../../lib/tokens';
+import { formatTokens, fullTokens, outputPresets, parseTokens, tokenInput, tokenPresets } from '../../lib/tokens';
 import { Button, InfoTip, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '../../ui';
 import { capabilities, type Capability, type InputLimitSource, type Provider } from './api';
 
@@ -64,90 +64,169 @@ export function InputLimit({ source, tokens, className = '' }: { source: InputLi
   return <span className={`min-w-0 break-words text-xs ${source === 'assumed' ? 'text-warn' : 'text-dim'} ${className}`}>{text}</span>;
 }
 
-/**
- * Context window and thinking effort of a chat model, as typed: the window takes "128k", "1M" or
- * digits. `unknown` says nobody described the model (the service and the table are silent), so
- * an empty window and a switched-off level read as "fill this in", not as "none".
- */
-export function ModelSpecFields({ context, onContext, reasoning, onReasoning, unknown, compact, disabled }: {
+/** What is set of a chat model while adding or editing it, as typed: token counts take "128k", "1M" or digits. */
+export interface ModelSpec {
   context: string;
-  onContext: (value: string) => void;
+  maxOutput: string;
   reasoning: boolean;
-  onReasoning: (value: boolean) => void;
+}
+
+export function specFrom(m: { context_window: number; max_output: number; reasoning: boolean }): ModelSpec {
+  return { context: tokenInput(m.context_window), maxOutput: tokenInput(m.max_output), reasoning: m.reasoning };
+}
+
+/** The request fields of a spec; null while a count does not read. */
+export function specValues(spec: ModelSpec): { context_window: number; max_output: number; reasoning: boolean } | null {
+  const context = parseTokens(spec.context);
+  const output = parseTokens(spec.maxOutput);
+  return context === null || output === null ? null : { context_window: context, max_output: output, reasoning: spec.reasoning };
+}
+
+/**
+ * Context window, answer cap and thinking effort of a chat model. `unknown` says nobody described
+ * the model (the service and the table are silent), so empty counts and a switched-off effort read
+ * as "fill this in", not as "none".
+ */
+export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: {
+  spec: ModelSpec;
+  onChange: (spec: ModelSpec) => void;
   unknown?: boolean;
   compact?: boolean;
   disabled?: boolean;
 }) {
   const { t } = useTranslation('llm');
   const id = useId();
-  const invalid = parseTokens(context) === null;
-  const contextLabel = <span className="inline-flex items-center gap-1">{t('edit.context')}<InfoTip side="right">{t('edit.contextTip')}</InfoTip></span>;
-  const field = (
-    <span className="relative block">
-      <Input
+  const context = parseTokens(spec.context);
+  const output = parseTokens(spec.maxOutput);
+  // The server keeps an answer cap within half the window; say so where it applies.
+  const capped = !!context && !!output && output > context / 2;
+  const toggle = <Switch id={`${id}-reasoning`} checked={spec.reasoning} onCheckedChange={reasoning => onChange({ ...spec, reasoning })} disabled={disabled} />;
+  const hint = unknown && <p className="ui-reveal m-0 text-xs leading-4 text-warn">{t('edit.unknown')}</p>;
+  const fields = (
+    <>
+      <TokenField
         id={`${id}-context`}
-        value={context}
-        onChange={e => onContext(e.target.value)}
-        placeholder={t('edit.contextPlaceholder')}
-        aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? `${id}-error` : undefined}
+        label={t('edit.context')}
+        tip={t('edit.contextTip')}
+        value={spec.context}
+        onChange={value => onChange({ ...spec, context: value })}
+        presets={tokenPresets}
+        invalidText={t('edit.contextInvalid')}
+        compact={compact}
         disabled={disabled}
-        spellCheck={false}
-        autoComplete="off"
-        className={`pr-12 font-mono tabular-nums ${compact ? '!h-7 w-[132px]' : ''}`}
       />
-      <span aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-dim">{t('edit.contextUnit')}</span>
-    </span>
+      <TokenField
+        id={`${id}-output`}
+        label={t('edit.maxOutput')}
+        tip={t('edit.maxOutputTip')}
+        value={spec.maxOutput}
+        onChange={value => onChange({ ...spec, maxOutput: value })}
+        presets={outputPresets}
+        invalidText={t('edit.contextInvalid')}
+        note={capped ? t('edit.maxOutputCapped', { value: formatTokens(Math.floor(context / 2)) }) : undefined}
+        compact={compact}
+        disabled={disabled}
+      />
+    </>
   );
-  const presets = (
-    <span className="flex flex-wrap gap-1" role="group" aria-label={t('edit.contextPresets')}>
-      {tokenPresets.map(n => {
-        const on = parseTokens(context) === n;
-        return (
-          <button
-            key={n}
-            type="button"
-            disabled={disabled}
-            aria-pressed={on}
-            onClick={() => onContext(tokenInput(n))}
-            className={`h-6 rounded-md border px-1.5 text-[11px] tabular-nums motion-fast transition-colors ${on ? 'border-accent-fg bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-dim hover:text-fg'}`}
-          >
-            {formatTokens(n)}
-          </button>
-        );
-      })}
-    </span>
-  );
-  const toggle = <Switch id={`${id}-reasoning`} checked={reasoning} onCheckedChange={onReasoning} disabled={disabled} />;
-  const error = invalid && <p id={`${id}-error`} role="alert" className="ui-reveal text-xs leading-4 text-bad">{t('edit.contextInvalid')}</p>;
-  const hint = unknown && <p className="ui-reveal text-xs leading-4 text-warn">{t('edit.unknown')}</p>;
 
   if (compact) {
     return (
-      <div className="flex flex-col gap-1">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-          <label htmlFor={`${id}-context`} className="flex items-center gap-2 text-xs text-muted">{t('edit.context')}{field}</label>
-          <label htmlFor={`${id}-reasoning`} className="flex items-center gap-2 text-xs text-muted">{t('edit.reasoning')}{toggle}</label>
-        </div>
-        {presets}
-        {error || hint}
+      <div className="flex flex-col gap-2">
+        {hint}
+        {fields}
+        <label htmlFor={`${id}-reasoning`} className="flex items-center gap-2 text-xs text-muted">
+          <span className="w-[72px] shrink-0">{t('edit.reasoning')}</span>
+          {toggle}
+        </label>
       </div>
     );
   }
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3.5">
       {hint}
-      <div className="flex flex-col gap-1">
-        <label htmlFor={`${id}-context`} className="text-[13px] font-medium">{contextLabel}</label>
-        {field}
-        {error}
-        <span className="pt-1">{presets}</span>
-      </div>
+      {fields}
       <div className="flex items-center gap-2">
         <label htmlFor={`${id}-reasoning`} className="text-[13px] font-medium">{t('edit.reasoning')}</label>
         <InfoTip side="right">{t('edit.reasoningTip')}</InfoTip>
         <span className="ml-auto">{toggle}</span>
       </div>
+    </div>
+  );
+}
+
+/** A token count with its unit and a row of usual sizes; compact puts the label beside the field. */
+function TokenField({ id, label, tip, value, onChange, presets, invalidText, note, compact, disabled, autoFocus }: {
+  id: string;
+  label: string;
+  tip: string;
+  value: string;
+  onChange: (value: string) => void;
+  presets: readonly number[];
+  invalidText: string;
+  note?: string;
+  compact?: boolean;
+  disabled?: boolean;
+  autoFocus?: boolean;
+}) {
+  const { t } = useTranslation('llm');
+  const parsed = parseTokens(value);
+  const invalid = parsed === null;
+  const input = (
+    <span className={`relative block ${compact ? 'w-[124px] shrink-0' : ''}`}>
+      <Input
+        id={id}
+        autoFocus={autoFocus}
+        value={value}
+        onChange={e => onChange(e.target.value)}
+        placeholder={t('edit.contextPlaceholder')}
+        aria-invalid={invalid || undefined}
+        aria-describedby={invalid || note ? `${id}-note` : undefined}
+        disabled={disabled}
+        spellCheck={false}
+        autoComplete="off"
+        className={`pr-12 font-mono tabular-nums ${compact ? '!h-7' : ''}`}
+      />
+      <span aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-dim">{t('edit.contextUnit')}</span>
+    </span>
+  );
+  const chips = (
+    <span className="flex flex-wrap gap-1" role="group" aria-label={t('edit.presets', { label })}>
+      {presets.map(n => (
+        <button
+          key={n}
+          type="button"
+          disabled={disabled}
+          aria-pressed={parsed === n}
+          onClick={() => onChange(tokenInput(n))}
+          className={`h-6 rounded-md border px-1.5 text-[11px] tabular-nums motion-fast transition-colors ${parsed === n ? 'border-accent-fg bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-dim hover:text-fg'}`}
+        >
+          {formatTokens(n)}
+        </button>
+      ))}
+    </span>
+  );
+  const message = invalid
+    ? <p id={`${id}-note`} role="alert" className="ui-reveal m-0 text-xs leading-4 text-bad">{invalidText}</p>
+    : note && <p id={`${id}-note`} className="ui-reveal m-0 text-xs leading-4 text-dim">{note}</p>;
+  if (compact) {
+    return (
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <label htmlFor={id} className="w-[72px] shrink-0 text-xs text-muted">{label}</label>
+          {input}
+          {chips}
+        </div>
+        {message && <div className="pl-[80px]">{message}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="inline-flex items-center gap-1 text-[13px] font-medium">{label}<InfoTip side="right">{tip}</InfoTip></label>
+      {input}
+      {message}
+      {chips}
     </div>
   );
 }
@@ -158,6 +237,7 @@ export function ModelSpecFields({ context, onContext, reasoning, onReasoning, un
  */
 export function ContextWindowButton({ value, onSave, saving }: { value: number; onSave: (tokens: number, done: () => void) => void; saving: boolean }) {
   const { t } = useTranslation('llm');
+  const id = useId();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState(tokenInput(value));
   const parsed = parseTokens(text);
@@ -180,7 +260,7 @@ export function ContextWindowButton({ value, onSave, saving }: { value: number; 
       </PopoverTrigger>
       <PopoverContent align="end" className="flex w-[264px] flex-col gap-2.5">
         <form onSubmit={event => { event.preventDefault(); save(); }} className="flex flex-col gap-2.5">
-          <ModelSpecContext text={text} onText={setText} disabled={saving} />
+          <TokenField id={id} label={t('edit.context')} tip={t('edit.contextTip')} value={text} onChange={setText} presets={tokenPresets} invalidText={t('edit.contextInvalid')} disabled={saving} autoFocus />
           <div className="flex justify-end gap-2">
             <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>{t('edit.cancel')}</Button>
             <Button size="sm" type="submit" variant="primary" disabled={saving || parsed === null}>{t('edit.save')}</Button>
@@ -188,35 +268,5 @@ export function ContextWindowButton({ value, onSave, saving }: { value: number; 
         </form>
       </PopoverContent>
     </Popover>
-  );
-}
-
-/** Just the context window of ModelSpecFields: the field, its unit, the presets. */
-function ModelSpecContext({ text, onText, disabled }: { text: string; onText: (value: string) => void; disabled: boolean }) {
-  const { t } = useTranslation('llm');
-  const id = useId();
-  const invalid = parseTokens(text) === null;
-  return (
-    <div className="flex flex-col gap-1.5">
-      <label htmlFor={id} className="inline-flex items-center gap-1 text-[13px] font-medium">{t('edit.context')}<InfoTip side="right">{t('edit.contextTip')}</InfoTip></label>
-      <span className="relative block">
-        <Input id={id} autoFocus value={text} onChange={e => onText(e.target.value)} placeholder={t('edit.contextPlaceholder')} aria-invalid={invalid || undefined} disabled={disabled} spellCheck={false} autoComplete="off" className="pr-12 font-mono tabular-nums" />
-        <span aria-hidden className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-dim">{t('edit.contextUnit')}</span>
-      </span>
-      {invalid && <p role="alert" className="ui-reveal m-0 text-xs leading-4 text-bad">{t('edit.contextInvalid')}</p>}
-      <span className="flex flex-wrap gap-1" role="group" aria-label={t('edit.contextPresets')}>
-        {tokenPresets.map(n => (
-          <button
-            key={n}
-            type="button"
-            aria-pressed={parseTokens(text) === n}
-            onClick={() => onText(tokenInput(n))}
-            className={`h-6 rounded-md border px-1.5 text-[11px] tabular-nums motion-fast transition-colors ${parseTokens(text) === n ? 'border-accent-fg bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-dim hover:text-fg'}`}
-          >
-            {formatTokens(n)}
-          </button>
-        ))}
-      </span>
-    </div>
   );
 }

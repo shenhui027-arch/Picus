@@ -97,12 +97,15 @@
     "contextUnit": "token",
     "contextTip": "模型一次能處理的 token 數，可寫 128k、1M 或 128000（k 是一千，M 是一百萬），留空表示未知。平台按它的一半決定每次帶多少對話歷史：越大記得越多，每輪用量也越多。",
     "contextInvalid": "請寫 token 數，如 128k、1M 或 128000，最多 100M",
-    "unknown": "已知模型裡沒有它，請按模型的說明填寫上下文視窗和是否支援思考強度",
+    "unknown": "已知模型裡沒有它，請按模型的說明填寫上下文視窗、最大輸出和是否支援思考強度",
     "reasoning": "支援思考強度",
     "reasoningTip": "開啟後，對話框裡可以為這個模型選擇思考強度",
     "save": "儲存",
     "cancel": "取消",
-    "contextPresets": "常用視窗"
+    "maxOutput": "最大輸出",
+    "maxOutputTip": "一次回答最多生成的 token 數，思考也算在內。寫得太小，長的回答（如調查報告）會被截斷；留空時用服務自己的預設值。",
+    "maxOutputCapped": "超過視窗的一半，傳送時按 {{value}}",
+    "presets": "{{label}}常用值"
   },
   "add": {
     "title": "新增提供方",

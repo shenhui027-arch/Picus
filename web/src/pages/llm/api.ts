@@ -33,6 +33,8 @@ export interface Model {
   context_window: number;
   /** Whether the model takes a reasoning effort. */
   reasoning: boolean;
+  /** The most one answer may take, thinking included; 0 when not known (the service's default applies). */
+  max_output: number;
   capability: Capability;
   /** Vector length of an embedding model; 0 means detected when it is set up. */
   dimensions: number;
@@ -94,6 +96,8 @@ export interface Discovered {
   reasoning: boolean;
   /** False when neither the service nor the table of known models says: the two values above are then not known, not "none". */
   described: boolean;
+  /** The answer cap to suggest, thinking included; 0 when not known. */
+  max_output: number;
   /** The server's guess from the model's name; the admin confirms it. */
   suggested_capability: Capability;
 }
@@ -102,6 +106,7 @@ export interface Discovered {
 export interface KnownModel {
   context_window: number;
   reasoning: boolean;
+  max_output: number;
   described: boolean;
 }
 
@@ -121,6 +126,7 @@ export interface ModelPatch {
   enabled?: boolean;
   context_window?: number;
   reasoning?: boolean;
+  max_output?: number;
 }
 
 /** A model offered to everybody signed in: only usable ones, nothing about how to reach it. */
@@ -189,7 +195,7 @@ export const useDeleteProvider = () => useLlmMutation((id: number) => api<void>(
 export const useTestProvider = () => useLlmMutation((id: number) => api<Provider>(`/llm/providers/${id}/test`, { method: 'POST', body: {} }));
 
 export const useAddModels = () =>
-  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; capability?: Capability }[] }) =>
+  useLlmMutation(({ providerId, models }: { providerId: number; models: { model: string; context_window?: number; reasoning?: boolean; max_output?: number; capability?: Capability }[] }) =>
     api<{ items: Model[] }>(`/llm/providers/${providerId}/models`, { method: 'POST', body: { models } }));
 
 export const useUpdateModel = () => useLlmMutation(({ id, ...patch }: ModelPatch & { id: number }) => api<Model>(`/llm/models/${id}`, { method: 'PUT', body: patch }));

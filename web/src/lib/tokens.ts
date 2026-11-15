@@ -6,6 +6,9 @@ export const maxTokens = 100_000_000;
 /** Context windows offered as one-click choices where a window is set. */
 export const tokenPresets = [64_000, 128_000, 200_000, 256_000, 1_000_000] as const;
 
+/** Answer caps offered as one-click choices. */
+export const outputPresets = [8_000, 16_000, 32_000, 64_000, 128_000] as const;
+
 /**
  * A token count the way it is written everywhere in the product, in every language alike (never
  * "万"): a lower-case k for thousands, an upper-case M for millions, at most one decimal —

@@ -6,6 +6,8 @@ export interface Live {
   assistant: Message;
   /** Passing remarks from the server (a limit being close, say), shown quietly. */
   notices: Notice[];
+  /** What the model is thinking in its current call, before it writes or calls a tool. */
+  thinking: string;
 }
 
 function localModelStep(steps: Step[], parent: number | null, text: string): Step {
@@ -34,14 +36,19 @@ function upsertStep(steps: Step[], next: Step): Step[] {
 /** Folds one stream event into the live exchange. Pure, so the order of events is all that matters. */
 export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
   if (event.type === 'start') {
-    return { user: event.user_message, assistant: { ...event.assistant_message, status: 'streaming', steps: event.assistant_message.steps ?? [] }, notices: [] };
+    return { user: event.user_message, assistant: { ...event.assistant_message, status: 'streaming', steps: event.assistant_message.steps ?? [] }, notices: [], thinking: '' };
   }
   if (!live) return live;
   const steps = live.assistant.steps ?? [];
   switch (event.type) {
     case 'text':
       return { ...live, assistant: { ...live.assistant, steps: appendText(steps, event.parent_step_id ?? null, event.delta) } };
+    case 'thinking':
+      // A specialist's thinking is its own business; the answer's is shown.
+      return (event.parent_step_id ?? null) === null ? { ...live, thinking: live.thinking + event.delta } : live;
     case 'step_start':
+      // A new step means the next call of the model thinks afresh.
+      return { ...live, thinking: (event.step.parent_step_id ?? null) === null ? '' : live.thinking, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'step_end':
       return { ...live, assistant: { ...live.assistant, steps: upsertStep(steps, event.step) } };
     case 'notice':

@@ -97,12 +97,15 @@
     "contextUnit": "tokens",
     "contextTip": "How many tokens the model takes at once. Write 128k, 1M or 128000 (k is a thousand, M a million); leave empty if unknown. Half of it decides how much of the conversation goes with each reply: larger remembers more and costs more per turn.",
     "contextInvalid": "Enter a token count such as 128k, 1M or 128000, up to 100M",
-    "unknown": "This model is not among the known ones; set its context window and whether it takes a thinking effort from the model's documentation",
+    "unknown": "This model is not among the known ones; set its context window, max output and whether it takes a thinking effort from the model's documentation",
     "reasoning": "Supports thinking effort",
     "reasoningTip": "When on, the chat box offers a thinking effort for this model",
     "save": "Save",
     "cancel": "Cancel",
-    "contextPresets": "Common windows"
+    "maxOutput": "Max output",
+    "maxOutputTip": "The most tokens one answer may take, thinking included. Too small and long answers (such as investigation reports) are cut off; leave empty to use the service's own default.",
+    "maxOutputCapped": "Past half the window; {{value}} is sent",
+    "presets": "Common values for {{label}}"
   },
   "add": {
     "title": "Add provider",
