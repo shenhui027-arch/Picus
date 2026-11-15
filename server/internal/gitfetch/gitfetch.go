@@ -218,7 +218,9 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 				if err != nil || len(wants) == 0 {
 					break
 				}
-				n, err := f.upload(ctx, src, store, session, adv, wants, packp.DepthReference(from), "tree:0")
+				// base as a have: a parent the older version has is then sent as nothing, by GitHub
+				// and GitLab alike (GitLab answers a want of it with its history otherwise).
+				n, err := f.upload(ctx, src, store, session, adv, wants, packp.DepthReference(from), "tree:0", base)
 				received += n
 				// Every parent asked for is the older version's: the server answers with nothing.
 				if errors.Is(err, transport.ErrEmptyUploadPackRequest) {
@@ -429,7 +431,9 @@ func (f *Fetcher) fetchObjects(ctx context.Context, src Source, store *filesyste
 	return f.upload(ctx, src, store, session, adv, wants, depth, filter)
 }
 
-func (f *Fetcher) upload(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter) (int64, error) {
+// upload sends one upload-pack request and stores the pack it answers with. haves are commits the
+// server is told the client has, so that nothing reachable from them is sent.
+func (f *Fetcher) upload(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, wants []plumbing.Hash, depth packp.Depth, filter packp.Filter, haves ...plumbing.Hash) (int64, error) {
 	caps := advertisedCapabilities(adv)
 	if !adv.Capabilities.Supports(capability.AllowReachableSHA1InWant) {
 		tips := make(map[plumbing.Hash]bool)
@@ -450,6 +454,7 @@ func (f *Fetcher) upload(ctx context.Context, src Source, store *filesystem.Stor
 	}
 	req := packp.NewUploadPackRequestFromCapabilities(adv.Capabilities)
 	req.Wants = wants
+	req.Haves = haves
 	if depth != nil {
 		req.Depth = depth
 		_ = req.Capabilities.Set(capability.Shallow)
