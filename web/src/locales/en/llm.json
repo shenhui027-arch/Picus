@@ -109,7 +109,7 @@
     "advanced": "Advanced",
     "prefixCheck": "Thinking prefix check",
     "prefixCheckTip": "Some Anthropic models check that nothing before the thinking sent back has changed. When on, a run keeps the same tools throughout and never compacts tool results it has already sent.",
-    "prefixCatalog": "As the known models say ({{state}})",
+    "prefixCatalog": "Default ({{state}})",
     "on": "On",
     "off": "Off"
   },

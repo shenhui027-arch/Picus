@@ -109,7 +109,7 @@
     "advanced": "高级",
     "prefixCheck": "思考前缀检查",
     "prefixCheckTip": "部分 Anthropic 模型会校验回传的思考之前的内容有没有改动。打开后，同一次运行里工具列表保持不变，已发出的工具结果不再压缩。",
-    "prefixCatalog": "按已知模型（{{state}}）",
+    "prefixCatalog": "默认（{{state}}）",
     "on": "开",
     "off": "关"
   },

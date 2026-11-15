@@ -314,7 +314,7 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
       {/* Nothing known of it yet: say what to fill in, as when adding. */}
       {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0 && spec === initial} />}
-      {model.capability === 'chat' && <AdvancedFields prefix={prefix} catalogValue={model.catalog_prefix_check} onChange={setPrefix} />}
+      {model.capability === 'chat' && <AdvancedFields prefix={prefix} catalogValue={model.catalog_prefix_check} onChange={setPrefix} open={prefixCheckOf(model) !== 'catalog'} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>

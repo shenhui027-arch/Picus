@@ -161,20 +161,20 @@ export function ModelSpecFields({ spec, onChange, unknown, compact, disabled }: 
 
 const prefixChecks: readonly PrefixCheck[] = ['catalog', 'on', 'off'];
 
-/** The settings of a chat model few ever touch, folded away. */
-export function AdvancedFields({ prefix, catalogValue, onChange }: { prefix: PrefixCheck; catalogValue: boolean; onChange: (prefix: PrefixCheck) => void }) {
+/** The settings of a chat model few ever touch, folded away; open when one of them is set by hand. */
+export function AdvancedFields({ prefix, catalogValue, onChange, open }: { prefix: PrefixCheck; catalogValue: boolean; onChange: (prefix: PrefixCheck) => void; open: boolean }) {
   const { t } = useTranslation('llm');
   const id = useId();
   const label = (value: PrefixCheck) =>
     value === 'catalog' ? t('edit.prefixCatalog', { state: t(catalogValue ? 'edit.on' : 'edit.off') }) : t(value === 'on' ? 'edit.on' : 'edit.off');
   return (
-    <details className="rounded-lg border border-line px-3 py-2 text-[13px]">
+    <details open={open || undefined} className="rounded-lg border border-line px-3 py-2 text-[13px]">
       <summary className="cursor-pointer select-none text-muted">{t('edit.advanced')}</summary>
       <div className="ui-reveal mt-3 flex items-center gap-2">
         <span id={`${id}-prefix`} className="font-medium">{t('edit.prefixCheck')}</span>
         <InfoTip side="right">{t('edit.prefixCheckTip')}</InfoTip>
         <Select value={prefix} onValueChange={next => onChange(next as PrefixCheck)}>
-          <SelectTrigger aria-labelledby={`${id}-prefix`} className="ml-auto !w-[148px]">
+          <SelectTrigger aria-labelledby={`${id}-prefix`} className="ml-auto !w-auto min-w-[120px] whitespace-nowrap">
             <SelectValue>{label(prefix)}</SelectValue>
           </SelectTrigger>
           <SelectContent>
