@@ -984,6 +984,22 @@ func TestDeepSeekRequestFollowsItsProfile(t *testing.T) {
 	}
 }
 
+// An answer that was all thinking (cut off at the output limit, no text, no call) goes back with
+// empty content, which the API asks for where there are no tool calls, and its thinking.
+func TestThinkingOnlyAnswerGoesBackWithEmptyContent(t *testing.T) {
+	deepseek := profileOf(KindOpenAI, "https://api.deepseek.com/v1", "deepseek-flash")
+	client := func(url string) Client { return newOpenAI(url+"/v1", "deepseek-flash", "k", deepseek, nil) }
+	req := Request{Tools: toolRequest().Tools, Messages: []Message{
+		{Role: RoleUser, Text: "为什么 CPU 高"},
+		{Role: RoleAssistant, Reasoning: &Reasoning{Text: "先想想"}},
+		{Role: RoleUser, Text: "请直接给出下一步"},
+	}}
+	body, _ := chatOnce(t, textStream, client, req)
+	if get(t, body, "messages", 1, "content") != "" || get(t, body, "messages", 1, "reasoning_content") != "先想想" {
+		t.Fatalf("thinking-only answer sent as %v", get(t, body, "messages", 1))
+	}
+}
+
 // OpenAI's own models take max_completion_tokens and never get thinking sent back; an effort they
 // do not offer moves down when none is stronger.
 func TestOpenAIRequestFollowsItsProfile(t *testing.T) {

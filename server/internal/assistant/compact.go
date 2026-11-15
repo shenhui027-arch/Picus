@@ -42,9 +42,14 @@ const (
 	marginPercent = 2
 	minMargin     = 1000
 	// The summary is asked to stay within summaryPercent of the window, between these many characters.
+	// Six sections that keep names, numbers and times take about 1,500 to 2,000 characters (a model
+	// asked for 480 wrote that much), so the floor is what they need, not a share of a small window.
 	summaryPercent  = 2
-	minSummaryChars = 300
+	minSummaryChars = 1200
 	maxSummaryChars = 2000
+	// summaryItemChars is the length of one point of the summary; the number of points a section
+	// may have follows from it and the length of the whole.
+	summaryItemChars = 60
 	// maxBytesPerChar is what a character of the summary takes at most in UTF-8 for the languages
 	// it is written in (CJK).
 	maxBytesPerChar = 3
@@ -462,6 +467,8 @@ func summaryInstruction(update bool, chars int) string {
 	b.WriteString("  4. 关键决定：用户或你做出的选择及理由。\n")
 	b.WriteString("  5. 受阻或未完成：还没查完、查不到或等用户决定的事项。\n")
 	b.WriteString("  6. 涉及的对象与时间范围。\n")
+	fmt.Fprintf(&b, "- 每节用要点列出：每条一行、一句话，不超过约 %d 字；每节最多 %d 条，只留之后的回答用得上的。\n",
+		summaryItemChars, max(chars/(6*summaryItemChars), 2))
 	b.WriteString("- 不抄录任何密钥、口令、令牌，也不抄录游标（cursor）一类的封装值。\n")
 	b.WriteString("- 不写当前事件、所选对象、是否引用知识库这类会变的状态：每次提问时平台会重新附上。查过的文档与对象由平台另行记录，不必逐条列出。\n")
 	fmt.Fprintf(&b, "- 不编造对话里没有的内容。全文不超过约 %d 字。", chars)

@@ -286,7 +286,9 @@ func openAIMessages(req Request, replayFrom int) []openai.ChatCompletionMessageP
 		switch m.Role {
 		case RoleAssistant:
 			msg := openai.ChatCompletionAssistantMessageParam{}
-			if m.Text != "" {
+			if m.Text != "" || len(m.ToolCalls) == 0 {
+				// Content may be left out only beside tool calls: an answer that was all thinking
+				// (cut off at the output limit) goes back with an empty one.
 				msg.Content.OfString = param.NewOpt(m.Text)
 			}
 			if i >= replayFrom && m.Reasoning != nil && m.Reasoning.Text != "" {

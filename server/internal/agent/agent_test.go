@@ -409,10 +409,13 @@ func TestDelegationToSpecialist(t *testing.T) {
 	if strings.Join(shape, ",") != strings.Join(want, ",") {
 		t.Fatalf("steps\n%v\nwant\n%v", shape, want)
 	}
-	// The delegation is the one call of the coordinator; the specialist's calls, the two refused
-	// ones included, come out of its own allowance.
-	if got[3].Ref != "E1" || res.ToolCalls != 1 || res.Steps != 4 {
+	// The count of calls is the whole run's: the delegation and the specialist's three, the two
+	// refused ones included; the run's record says the same.
+	if got[3].Ref != "E1" || res.ToolCalls != 4 || res.Steps != 4 {
 		t.Fatalf("ref %q calls %d steps %d", got[3].Ref, res.ToolCalls, res.Steps)
+	}
+	if _, _, _, calls := runRow(t, res.RunID); calls != 4 {
+		t.Fatalf("agent_runs.tool_calls %d", calls)
 	}
 	var specialistText strings.Builder
 	for _, ev := range events {
@@ -426,8 +429,7 @@ func TestDelegationToSpecialist(t *testing.T) {
 }
 
 // A specialist has no allowance of its own: it calls as many tools as it needs, the choice of calling
-// one is always left to it, and it is done when it answers in text. Only its delegation is a call of
-// the coordinator.
+// one is always left to it, and it is done when it answers in text. Its calls count in the run's.
 func TestSpecialistHasNoAllowanceOfItsOwn(t *testing.T) {
 	e := newEngine(t)
 	counters := map[string]*counter{}
@@ -456,7 +458,7 @@ func TestSpecialistHasNoAllowanceOfItsOwn(t *testing.T) {
 			}
 		},
 	})
-	if res.Status != StatusCompleted || res.ToolCalls != 1 || res.Steps != 5 {
+	if res.Status != StatusCompleted || res.ToolCalls != 12 || res.Steps != 5 {
 		t.Fatalf("result %+v", res)
 	}
 	if counters["query_promql"].n() != 10 || counters["query_logql"].n() != 1 {
@@ -971,14 +973,88 @@ func TestFinalTool(t *testing.T) {
 	}
 }
 
+// A text cut off at the output limit ends the run as it is, thinking or not: there is an answer.
 func TestMaxTokensIsReported(t *testing.T) {
 	e := newEngine(t)
 	model := script(func(llm.Request) (llm.Response, error) {
-		return llm.Response{Text: "结论是……", StopReason: llm.StopMaxTokens}, nil
+		return llm.Response{Text: "结论是……", StopReason: llm.StopMaxTokens, Reasoning: &llm.Reasoning{Text: "先想想"}}, nil
 	})
 	res := mustRun(t, e, context.Background(), Request{Model: model})
-	if res.Status != StatusLimit || res.StopReason != StopMaxTokens || res.Text != "结论是……" {
+	if res.Status != StatusLimit || res.StopReason != StopMaxTokens || res.Text != "结论是……" || model.calls() != 1 {
 		t.Fatalf("result %+v", res)
+	}
+}
+
+// thinkingCut is a turn whose whole output went into thinking: cut off with no text and no call.
+func thinkingCut(llm.Request) (llm.Response, error) {
+	return llm.Response{StopReason: llm.StopMaxTokens, Reasoning: &llm.Reasoning{Text: "先想想要查什么"}, Usage: llm.Usage{InputTokens: 10, OutputTokens: 2000}}, nil
+}
+
+// A turn cut off with only thinking does not end the run: it goes back into the history with its
+// thinking, the model is told to think less, and goes on, under the same system prompt.
+func TestThinkingCutOffGoesOn(t *testing.T) {
+	e := newEngine(t)
+	var checked [][]Step
+	model := script(
+		thinkingCut,
+		func(req llm.Request) (llm.Response, error) {
+			n := len(req.Messages)
+			if n < 3 {
+				return llm.Response{}, fmt.Errorf("%d messages", n)
+			}
+			echoed, told := req.Messages[n-2], req.Messages[n-1]
+			if echoed.Role != llm.RoleAssistant || echoed.Text != "" || len(echoed.ToolCalls) != 0 ||
+				echoed.Reasoning == nil || echoed.Reasoning.Text != "先想想要查什么" {
+				return llm.Response{}, fmt.Errorf("turn sent back %+v", echoed)
+			}
+			if told.Role != llm.RoleUser || told.Text != msgBlankCutOff {
+				return llm.Response{}, fmt.Errorf("reminder %+v", told)
+			}
+			return use("", call("query_promql", `{}`))(req)
+		},
+		use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
+	)
+	var notices []string
+	res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+		Tools: []Tool{tool("query_promql", "viewer", nil, "disk 100%")}, Final: reportTool(&checked),
+		OnEvent: func(ev Event) {
+			if ev.Type == EventNotice {
+				notices = append(notices, ev.Message)
+			}
+		}})
+	if res.Status != StatusCompleted || res.Final == nil || model.calls() != 3 || len(notices) != 0 {
+		t.Fatalf("result %+v, %d turns, notices %v", res, model.calls(), notices)
+	}
+	for i := 1; i < 3; i++ {
+		if model.request(t, i).System != model.request(t, 0).System {
+			t.Fatalf("turn %d changed the system prompt", i+1)
+		}
+	}
+	if got := steps(t, e, res.RunID); !strings.Contains(got[0].Summary, "长度上限") {
+		t.Fatalf("model step %+v", got[0])
+	}
+}
+
+// Three turns in a row cut off with only thinking end the run as max_tokens; any other turn in
+// between, one cut off with calls among them (which ends nothing itself), starts the count again.
+func TestThinkingCutOffsInARowEndTheRun(t *testing.T) {
+	e := newEngine(t)
+	cutCall := func(llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: llm.StopMaxTokens, ToolCalls: []llm.ToolCall{call("query_promql", `{"n":`)}}, nil
+	}
+	model := script(
+		thinkingCut, thinkingCut, cutCall,
+		thinkingCut, use("", call("query_promql", `{}`)),
+		thinkingCut, thinkingCut, thinkingCut,
+		say("不该走到这里"),
+	)
+	res := mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}})
+	if res.Status != StatusLimit || res.StopReason != StopMaxTokens || model.calls() != 8 {
+		t.Fatalf("result %+v after %d turns", res, model.calls())
+	}
+	last := model.request(t, 7).Messages
+	if told := last[len(last)-1]; told.Role != llm.RoleUser || told.Text != msgBlankCutOff {
+		t.Fatalf("last request ends with %+v", told)
 	}
 }
 
