@@ -25,13 +25,14 @@ type plan struct {
 	rootObj  string
 	rootKind string
 	change   string
-	rootNode *node   // the service or datastore at the root, nil for a host or an edge
-	rootHost string  // a host root
-	rootEdge *edge   // an edge root
-	alert    string  // entry | self | far | node
-	alertOn  *node   // for "node"
-	minDelay float64 // the alert must come at least this long after the fault
-	resolve  float64 // > 0: the fault ends this long after it began and the investigation comes after
+	rootNode *node      // the service or datastore at the root, nil for a host or an edge
+	rootHost string     // a host root
+	rootEdge *edge      // an edge root
+	alert    string     // entry | self | far | node
+	alertOn  *node      // for "node"
+	minDelay float64    // the alert must come at least this long after the fault
+	resolve  float64    // > 0: the fault ends this long after it began and the investigation comes after
+	settle   [2]float64 // with resolve: the investigation comes this many seconds after recovery; zero: 120 to 480
 
 	step        float64
 	hostMetrics bool
@@ -490,7 +491,11 @@ func attemptBuild(name string, rc recipe, seed int64, attempt int, end time.Time
 			return Scenario{}, "the alert came after recovery"
 		}
 		sc.ResolvedAt = p.at(resolved)
-		now = resolved + 120 + 360*r.Float64()
+		settle := p.settle
+		if settle == [2]float64{} {
+			settle = [2]float64{120, 480}
+		}
+		now = resolved + settle[0] + (settle[1]-settle[0])*r.Float64()
 	}
 	if now > horizon-5 {
 		return Scenario{}, "the alert came too late for the simulated span"

@@ -538,44 +538,16 @@ var recipes = map[string]recipe{
 		if n == nil {
 			return
 		}
-		// Laid out backwards from the current episode: every gap and every length is the typical
-		// one disturbed by up to a quarter.
-		period := (6 + 14*p.r.Float64()) * 60
-		length := (2 + 3*p.r.Float64()) * 60
-		jitter := func() float64 { return 0.75 + 0.5*p.r.Float64() }
-		var earlier [][2]float64
-		for s := p.faultAt; ; {
-			gap := period * jitter()
-			s -= gap
-			if s < 30 {
-				break
-			}
-			// On for at most half the gap, so the baseline is mostly the healthy state and the
-			// episodes stay apart.
-			d := math.Min(length*jitter(), gap/2)
-			earlier = append([][2]float64{{s, s + d}}, earlier...)
-		}
-		if len(earlier) < 3 {
-			p.reject = "fewer than three earlier episodes"
+		period, length, _, earlier := p.periodicEpisodes()
+		if earlier == nil {
 			return
 		}
-		p.earlier = earlier
-		bursts := make([][2]time.Time, 0, len(earlier)+1)
-		for _, e := range earlier {
-			bursts = append(bursts, [2]time.Time{p.at(e[0]), p.at(e[1])})
-		}
 		// The current episode is still on when the investigation runs, shortly after the alert.
-		bursts = append(bursts, [2]time.Time{p.at(p.faultAt), p.at(p.horizon)})
+		bursts := append(episodeBursts(p, earlier), [2]time.Time{p.at(p.faultAt), p.at(p.horizon)})
 		p.nowSpan = 90
 		p.check = func(now float64) string {
-			k := 0
-			for _, e := range earlier {
-				if e[0] >= now-70*60 {
-					k++
-				}
-			}
-			if k < 3 {
-				return "fewer than three earlier episodes in the 70 minutes before the investigation"
+			if why := threeEarlierBefore(earlier, now); why != "" {
+				return why
 			}
 			if now-p.faultAt >= period {
 				return "the current episode has lasted a whole period by the investigation"
@@ -585,6 +557,28 @@ var recipes = map[string]recipe{
 		m := draw()
 		p.add(Fault{Kind: kind, Target: n.name, Shape: "intermittent", Bursts: bursts, Mag: m, Root: true}, earlier[0][0])
 		p.note("%s %s，约每 %.0f 分钟发作一次、每次约 %.1f 分钟，此前已发作 %d 次", n.name, episodeText(kind, m), period/60, length/60, len(earlier))
+	}},
+	"c30": {kind: "规律反复发作：同一个根因每隔一段时间发作一次，基线期内已发作多次，告警在最新一次发作中触发，但调查时这一次已经结束", plan: func(p *plan) {
+		n, kind, draw := p.recurringRoot()
+		if n == nil {
+			return
+		}
+		period, length, jitter, earlier := p.periodicEpisodes()
+		if earlier == nil {
+			return
+		}
+		// The current episode is drawn like every other one; the alert fires in it and the
+		// investigation comes 30 to 60 seconds after it is over.
+		d := length * jitter()
+		p.resolve = d
+		p.settle = [2]float64{31, 60} // Now is truncated to the second: at least 30s after recovery
+		bursts := append(episodeBursts(p, earlier), [2]time.Time{p.at(p.faultAt), p.at(p.faultAt + d)})
+		p.check = func(now float64) string {
+			return threeEarlierBefore(earlier, now)
+		}
+		m := draw()
+		p.add(Fault{Kind: kind, Target: n.name, Shape: "intermittent", Bursts: bursts, Mag: m, Root: true}, earlier[0][0])
+		p.note("%s %s，约每 %.0f 分钟发作一次、每次约 %.1f 分钟，此前已发作 %d 次；最新一次持续 %.1f 分钟，已恢复", n.name, episodeText(kind, m), period/60, length/60, len(earlier), d/60)
 	}},
 	"c28": {kind: "基线期内较早发作过一次、已恢复，现在再次发作（不规律）", plan: func(p *plan) {
 		n, kind, draw := p.recurringRoot()
@@ -642,6 +636,54 @@ var recipes = map[string]recipe{
 		p.nowSpan = 90
 		p.note("无故障；%s %s 约每 %.1f 分钟慢一阵（×%.1f、约 %.0f 秒），入口 P99 目标值恰好设在一次尖峰之下", where, target.name, period/60, m, length)
 	}},
+}
+
+// periodicEpisodes lays out the earlier episodes of a regularly recurring root, backwards from the
+// current one at faultAt: a typical period of 6 to 20 minutes and length of 2 to 5, every gap and
+// every length disturbed by up to a quarter. Fewer than three earlier episodes reject the attempt
+// (earlier is nil then).
+func (p *plan) periodicEpisodes() (period, length float64, jitter func() float64, earlier [][2]float64) {
+	period = (6 + 14*p.r.Float64()) * 60
+	length = (2 + 3*p.r.Float64()) * 60
+	jitter = func() float64 { return 0.75 + 0.5*p.r.Float64() }
+	for s := p.faultAt; ; {
+		gap := period * jitter()
+		s -= gap
+		if s < 30 {
+			break
+		}
+		// On for at most half the gap, so the baseline is mostly the healthy state and the
+		// episodes stay apart.
+		d := math.Min(length*jitter(), gap/2)
+		earlier = append([][2]float64{{s, s + d}}, earlier...)
+	}
+	if len(earlier) < 3 {
+		p.reject = "fewer than three earlier episodes"
+		return period, length, jitter, nil
+	}
+	p.earlier = earlier
+	return
+}
+
+func episodeBursts(p *plan, earlier [][2]float64) [][2]time.Time {
+	bursts := make([][2]time.Time, 0, len(earlier)+1)
+	for _, e := range earlier {
+		bursts = append(bursts, [2]time.Time{p.at(e[0]), p.at(e[1])})
+	}
+	return bursts
+}
+
+func threeEarlierBefore(earlier [][2]float64, now float64) string {
+	k := 0
+	for _, e := range earlier {
+		if e[0] >= now-70*60 {
+			k++
+		}
+	}
+	if k < 3 {
+		return "fewer than three earlier episodes in the 70 minutes before the investigation"
+	}
+	return ""
 }
 
 // recurringRoot picks the root of a fault that comes back, below the entry, and what goes wrong

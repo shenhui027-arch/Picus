@@ -24,7 +24,7 @@ func TestScenarios(t *testing.T) {
 				began := time.Now()
 				sc := Build(name, seed, testEnd)
 				checkScenario(t, &sc)
-				if name == "c27" || name == "c28" {
+				if name == "c27" || name == "c28" || name == "c30" {
 					checkRecurring(t, &sc)
 				}
 				if name == "c29" {
@@ -213,6 +213,21 @@ func TestRecurringSpikeSeeds(t *testing.T) {
 	}
 }
 
+// Every seed of the recurring fault investigated just after its latest episode ended can be generated.
+func TestRecurringResolvedSeeds(t *testing.T) {
+	for seed := int64(1); seed <= 15; seed++ {
+		t.Run(string(rune('a'+seed-1)), func(t *testing.T) {
+			t.Parallel()
+			sc := Build("c30", seed, testEnd)
+			checkScenario(t, &sc)
+			checkRecurring(t, &sc)
+			t.Logf("c30/%d root=%s alert=%s +%s resolved=+%s now=+%s %s", seed, sc.RootObject, sc.AlertService,
+				sc.AlertAt.Sub(sc.FaultAt).Round(time.Second), sc.ResolvedAt.Sub(sc.FaultAt).Round(time.Second),
+				sc.Now.Sub(sc.ResolvedAt).Round(time.Second), sc.Note)
+		})
+	}
+}
+
 // checkSpike: nothing is a root, the only change is a periodic slowdown of the alerting service or
 // of something it calls, present all through the data, and the alert fired on one of its spikes.
 func checkSpike(t *testing.T, sc *Scenario) {
@@ -293,7 +308,34 @@ func checkRecurring(t *testing.T, sc *Scenario) {
 		}
 	}
 	switch sc.Name {
-	case "c27":
+	case "c27", "c30":
+		if sc.Name == "c30" {
+			var latest [][2]time.Time
+			for _, f := range sc.Faults {
+				for _, b := range f.Bursts {
+					if f.Root && !b[0].Before(sc.FaultAt) {
+						latest = append(latest, b)
+					}
+				}
+			}
+			if len(latest) != 1 {
+				fail("%d latest episodes, want 1", len(latest))
+			} else {
+				b := latest[0]
+				if d := b[1].Sub(b[0]); d < 90*time.Second || d > 375*time.Second {
+					fail("the latest episode lasts %s", d)
+				}
+				if !sc.ResolvedAt.Equal(b[1]) {
+					fail("resolved at %s, the latest episode ends at %s", sc.ResolvedAt, b[1])
+				}
+				if !sc.AlertAt.Before(b[1]) {
+					fail("the alert at %s is not in the latest episode ending %s", sc.AlertAt, b[1])
+				}
+				if d := sc.Now.Sub(b[1]); d < 30*time.Second || d > 60*time.Second {
+					fail("investigation %s after the latest episode ended, want 30 to 60s", d)
+				}
+			}
+		}
 		k := 0
 		for _, b := range earlier {
 			if !b[0].Before(sc.Now.Add(-70 * time.Minute)) {
