@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -85,9 +86,7 @@ func providerCode(raw, key string) string {
 	default:
 		code = e.Type
 	}
-	if key != "" {
-		code = strings.ReplaceAll(code, key, "***")
-	}
+	code = masked(code, key)
 	if utf8.RuneCountInString(code) > maxCode {
 		code = string([]rune(code)[:maxCode])
 	}
@@ -228,7 +227,7 @@ func Classify(err error) Failure {
 			return Failure{Kind: kind, RetryAfter: apiErr.RetryAfter}
 		}
 		return Failure{Kind: kind}
-	case errors.Is(err, errTruncated):
+	case errors.Is(err, errTruncated) || broken(err):
 		return Failure{Kind: FailureRetryable}
 	case errors.As(err, &stop):
 		if stop.retryable {
@@ -245,11 +244,30 @@ func Classify(err error) Failure {
 	return Failure{Kind: FailureFatal}
 }
 
+// broken reports a connection that closed in the middle of an answer: the service crashed, or a
+// proxy in between cut it. The same request may well go through, unlike most errors without a status.
+func broken(err error) bool {
+	return errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) || strings.Contains(err.Error(), "unexpected EOF")
+}
+
+// minMaskedKey is the shortest key masked wherever it appears in text: a shorter one is no real
+// key (a demo or test service), and masking every occurrence of a few letters garbles messages
+// ("une***pected EOF").
+const minMaskedKey = 8
+
+// masked replaces key in text with ***, unless the key is too short to be one.
+func masked(text, key string) string {
+	if len(key) < minMaskedKey {
+		return text
+	}
+	return strings.ReplaceAll(text, key, "***")
+}
+
 // hideKey masks the key in the text of an error that is not an *Error: an error event in the
 // middle of a stream carries the provider's body as it came, and some providers echo the key.
 // The error underneath stays reachable for errors.Is and errors.As.
 func hideKey(err error, key string) error {
-	if key == "" {
+	if len(key) < minMaskedKey {
 		return err
 	}
 	return keyHidden{err, key}
@@ -260,16 +278,14 @@ type keyHidden struct {
 	key string
 }
 
-func (e keyHidden) Error() string { return strings.ReplaceAll(e.err.Error(), e.key, "***") }
+func (e keyHidden) Error() string { return masked(e.err.Error(), e.key) }
 func (e keyHidden) Unwrap() error { return e.err }
 
 // providerMessage digs the human message out of the usual {"error":{"message":...}} bodies. Some
 // providers echo the key they were sent; it is replaced with *** so that it reaches neither the
 // screen nor the stored test result. This is the only place an *Error gets its Detail from a body.
 func providerMessage(raw, key string, sensitive ...string) string {
-	if key != "" {
-		raw = strings.ReplaceAll(raw, key, "***")
-	}
+	raw = masked(raw, key)
 	var body struct {
 		Error json.RawMessage `json:"error"`
 		Msg   string          `json:"message"`
@@ -296,9 +312,7 @@ func providerMessage(raw, key string, sensitive ...string) string {
 	if len(sensitive) > 0 && !structured {
 		return "provider returned an error without a message"
 	}
-	if key != "" {
-		msg = strings.ReplaceAll(msg, key, "***")
-	}
+	msg = masked(msg, key)
 	for _, text := range sensitive {
 		if text != "" {
 			msg = strings.ReplaceAll(msg, text, "***")
@@ -352,7 +366,7 @@ func Explain(err error) (Reason, string) {
 		return Reason{Code: "canceled"}, "已取消"
 	case errors.As(err, &apiErr):
 		return explainStatus(apiErr)
-	case errors.Is(err, errTruncated) || (errors.As(err, &stop) && stop.retryable):
+	case errors.Is(err, errTruncated) || broken(err) || (errors.As(err, &stop) && stop.retryable):
 		return Reason{Code: "truncated"}, "模型的响应中途断开，请重试"
 	case errors.Is(err, errNotModelList):
 		return Reason{Code: "not_model_list"}, "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
