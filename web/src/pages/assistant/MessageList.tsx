@@ -1,6 +1,7 @@
 import { CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
 import { memo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { reasonText } from '../llm/api';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
@@ -64,17 +65,23 @@ function Thinking() {
 /** Failed, stopped or cut short: what happened, and a retry when this is the reply that can be retried. */
 function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void }) {
   const { t } = useTranslation('assistant');
+  // Not suspended on: the server's wording stands in until the model reasons have loaded.
+  const { t: tLlm } = useTranslation('llm', { useSuspense: false });
   let tone: string;
   let icon;
   let text: string;
   if (message.status === 'failed') {
     tone = 'text-bad-text';
     icon = <CircleAlert size={14} className="shrink-0 text-bad" aria-hidden />;
-    text = t('message.failed', { error: message.error || t('message.unknown') });
+    const code = message.error_code ?? '';
+    const error = code.startsWith('llm.')
+      ? reasonText(tLlm, { code: code.slice(4), params: message.error_params }, message.error)
+      : code ? t(`message.errorCodes.${code}`, { ...message.error_params, defaultValue: message.error }) : message.error;
+    text = t('message.failed', { error: error || t('message.unknown') });
   } else if (message.status === 'limit') {
     tone = 'text-warn';
     icon = <TriangleAlert size={14} className="shrink-0" aria-hidden />;
-    text = message.notice || t('message.limit');
+    text = (message.notice_code ? t(`message.noticeCodes.${message.notice_code}`, { defaultValue: message.notice }) : message.notice) || t('message.limit');
   } else {
     tone = 'text-muted';
     icon = <CircleStop size={14} className="shrink-0 text-dim" aria-hidden />;
