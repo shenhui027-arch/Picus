@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 )
@@ -44,6 +45,8 @@ func evidence(n int, ref, finding string) []map[string]string {
 	return out
 }
 
+// check refuses only what leaves a conclusion unfounded; how a report is written (times, kinds,
+// empty entries, counts, lengths, unknown fields) is tolerated and never sent back.
 func TestCheck(t *testing.T) {
 	failed := []agent.Step{{ID: 1, Kind: agent.StepTool, Status: agent.StepError}}
 	cases := []struct {
@@ -55,36 +58,32 @@ func TestCheck(t *testing.T) {
 		{"valid root cause, one ref cited twice", args(nil), runSteps, ""},
 		{"inconclusive without evidence", args(map[string]any{"conclusion": "inconclusive", "root_cause": "", "evidence": []any{}}), nil, ""},
 		{"empty window", args(map[string]any{"window_start": "", "window_end": ""}), runSteps, ""},
-		{"unknown field", args(map[string]any{"confidence": 0.9}), runSteps, "参数不符合要求"},
-		{"not JSON object fields", json.RawMessage(`{"conclusion": 1}`), runSteps, "参数不符合要求"},
-		{"trailing content", json.RawMessage(string(args(nil)) + `{}`), runSteps, "多余的内容"},
+		{"not a JSON object", json.RawMessage(string(args(nil)) + `{}`), runSteps, "不是合法的 JSON"},
 		{"bad conclusion", args(map[string]any{"conclusion": "maybe"}), runSteps, "conclusion 只能是"},
+		{"conclusion of the wrong type", json.RawMessage(`{"conclusion": 1}`), runSteps, "conclusion 只能是"},
 		{"root cause empty", args(map[string]any{"root_cause": " "}), runSteps, "root_cause 不能为空"},
 		{"root cause without evidence", args(map[string]any{"evidence": []any{}}), runSteps, "至少要有一条依据"},
+		{"root cause with empty findings only", args(map[string]any{"evidence": evidence(2, "E1", " ")}), runSteps, "至少要有一条依据"},
 		{"unknown ref lists the usable ones", args(map[string]any{"evidence": evidence(1, "E3", "x")}), runSteps, "可用的引用号：E1、E2"},
 		{"failed call is not citable", args(map[string]any{"evidence": evidence(1, "", "x")}), runSteps, "可用的引用号：E1、E2"},
 		{"no successful call yet", args(nil), failed, "还没有任何成功的工具调用"},
 		{"inconclusive evidence is checked too", args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E7", "x")}), runSteps, "可用的引用号"},
-		{"empty finding", args(map[string]any{"evidence": evidence(1, "E1", " ")}), runSteps, "finding 为空"},
-		{"window not RFC3339", args(map[string]any{"window_start": "2026-11-13 10:00"}), runSteps, "window_start 不是 RFC3339"},
-		{"window without zone", args(map[string]any{"window_end": "2026-11-13T10:00:00"}), runSteps, "window_end 不是 RFC3339"},
-		{"window reversed", args(map[string]any{"window_start": "2026-11-13T11:00:00+08:00"}), runSteps, "晚于"},
-		{"bad action kind", args(map[string]any{"actions": []map[string]string{{"kind": "execute", "title": "x"}}}), runSteps, "kind 只能是"},
-		{"empty action title", args(map[string]any{"actions": []map[string]string{{"kind": "ticket", "title": ""}}}), runSteps, "title 为空"},
-		{"too much evidence", args(map[string]any{"evidence": evidence(maxEvidence+1, "E1", "x")}), runSteps, "依据最多"},
-		{"too many gaps", args(map[string]any{"gaps": make([]string, maxGaps+1)}), runSteps, "gaps 最多"},
-		{"too many actions", args(map[string]any{"actions": func() []map[string]string {
-			a := make([]map[string]string, maxActions+1)
-			for i := range a {
-				a[i] = map[string]string{"kind": "readonly", "title": "x"}
-			}
-			return a
-		}()}), runSteps, "建议操作最多"},
-		{"finding too long", args(map[string]any{"evidence": evidence(1, "E1", strings.Repeat("长", maxFinding+1))}), runSteps, "请精简"},
-		{"root cause too long", args(map[string]any{"root_cause": strings.Repeat("长", maxRootCause+1)}), runSteps, "请精简"},
+		// Tolerated, never sent back.
+		{"unknown field", args(map[string]any{"confidence": 0.9}), runSteps, ""},
+		{"empty finding next to a real one", args(map[string]any{"evidence": []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E9", "finding": " "}}}), runSteps, ""},
+		{"window not RFC3339", args(map[string]any{"window_start": "2026-11-13 10:00"}), runSteps, ""},
+		{"window without zone", args(map[string]any{"window_end": "2026-11-13T10:00:00"}), runSteps, ""},
+		{"window reversed", args(map[string]any{"window_start": "2026-11-13T11:00:00+08:00"}), runSteps, ""},
+		{"unknown action kind", args(map[string]any{"actions": []map[string]string{{"kind": "execute", "title": "x"}}}), runSteps, ""},
+		{"empty action title", args(map[string]any{"actions": []map[string]string{{"kind": "ticket", "title": ""}}}), runSteps, ""},
+		{"much evidence", args(map[string]any{"evidence": evidence(maxEvidence+5, "E1", "x")}), runSteps, ""},
+		{"many gaps", args(map[string]any{"gaps": make([]string, maxGaps+5)}), runSteps, ""},
+		{"long finding", args(map[string]any{"evidence": evidence(1, "E1", strings.Repeat("长", maxText+1))}), runSteps, ""},
+		{"long root cause", args(map[string]any{"root_cause": strings.Repeat("长", maxText+1)}), runSteps, ""},
+		{"long refutation", args(map[string]any{"refutation": strings.Repeat("查", 801)}), runSteps, ""},
 	}
 	for _, c := range cases {
-		err := check(agent.DefaultLanguage, c.args, c.steps)
+		err := check(c.args, c.steps)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: unexpected %v", c.name, err)
@@ -94,30 +93,32 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// candidatesResult is the result of a get_rca_candidates call numbering the objects C1, C2, ...
+func candidatesResult(objects ...string) string {
+	var b strings.Builder
+	b.WriteString(`[E9] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[`)
+	for i, object := range objects {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, `{"id":"C%d","object":"%s"}`, i+1, object)
+	}
+	return b.String() + "]}"
+}
+
 // The candidate fields only accept IDs of the last successful get_rca_candidates (IDs are numbered
 // per call, and the report page shows the last one), and a root cause chosen while candidates
-// were given has to say how the first one was challenged.
+// were given has to say how the first one was challenged. What object the model wrote beside a
+// candidate is not checked: the platform fills it in from the candidate.
 func TestCheckCandidates(t *testing.T) {
-	result := func(objects ...string) string {
-		var b strings.Builder
-		b.WriteString(`[E9] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[`)
-		for i, object := range objects {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			fmt.Fprintf(&b, `{"id":"C%d","object":"%s"}`, i+1, object)
-		}
-		return b.String() + "]}"
-	}
-	// The two calls number different objects C1: the earlier C1 is db-a, the last C1 is api (the
-	// object of the base arguments).
+	// The two calls number different objects C1: the earlier C1 is db-a, the last C1 is api.
 	steps := append(slices.Clone(runSteps),
-		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("db-a", "cache", "db-b", "queue")},
-		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("api", "db-a", "web-gateway→member-svc")},
+		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("db-a", "cache", "db-b", "queue")},
+		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: candidatesResult("api", "db-a", "web-gateway→member-svc")},
 	)
 	// The last call says the baseline is too short: its candidates are clues only.
 	short := append(slices.Clone(steps), agent.Step{ID: 22, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E5",
-		Result: strings.Replace(result("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)})
+		Result: strings.Replace(candidatesResult("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)})
 	cases := []struct {
 		name  string
 		over  map[string]any
@@ -127,12 +128,9 @@ func TestCheckCandidates(t *testing.T) {
 		{"chosen from the last result, challenged", map[string]any{"candidate": "C1", "refutation": "查了 E3 的调用链，没有推翻", "ruled_out": []map[string]string{{"candidate": "C2", "reason": "名次靠后"}}}, "", nil},
 		{"only an earlier result had it", map[string]any{"candidate": "C4", "refutation": "查过"}, "最后一次成功的 get_rca_candidates", nil},
 		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out", nil},
+		{"ruled out without a reason", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C2"}}}, "", nil},
 		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空", nil},
-		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "而 object 写成了", nil},
-		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, "", nil},
-		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "而 object 写成了", nil},
-		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, "", nil},
-		{"an edge written with spaces and ->", map[string]any{"candidate": "C3", "object": "web-gateway -> member-svc", "refutation": "查过"}, "", nil},
+		{"an object other than the candidate's", map[string]any{"candidate": "C1", "object": "db-a（上游 checkout）", "refutation": "查过"}, "", nil},
 		{"short baseline, root cause without refutation", map[string]any{}, "基线历史不足", short},
 		{"short baseline, chosen candidate without refutation", map[string]any{"candidate": "C1"}, "基线历史不足", short},
 		{"short baseline, independent evidence given", map[string]any{"candidate": "C1", "refutation": "E1 的 CPU 指标独立显示内存耗尽"}, "", short},
@@ -142,76 +140,146 @@ func TestCheckCandidates(t *testing.T) {
 		if c.steps == nil {
 			c.steps = steps
 		}
-		err := check(agent.DefaultLanguage, args(c.over), c.steps)
+		err := check(args(c.over), c.steps)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}
 	}
 }
 
-// A field over its limit is sent back with its name, its length and the limit, so the model knows
-// what to shorten and by how much.
-func TestCheckNamesTheFieldOverItsLimit(t *testing.T) {
-	over := map[string]any{
-		"refutation": strings.Repeat("查", maxRefutation+1),
-		"evidence":   []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E2", "finding": strings.Repeat("长", maxFinding+5)}},
-		"gaps":       []string{strings.Repeat("缺", maxGap+2)},
-	}
-	err := check(agent.DefaultLanguage, args(over), runSteps)
-	if err == nil {
-		t.Fatal("accepted")
-	}
-	for _, want := range []string{
-		fmt.Sprintf("refutation 共 %d 字，上限 %d 字", maxRefutation+1, maxRefutation),
-		fmt.Sprintf("evidence[2].finding 共 %d 字，上限 %d 字", maxFinding+5, maxFinding),
-		fmt.Sprintf("gaps[1] 共 %d 字，上限 %d 字", maxGap+2, maxGap),
-	} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("lacks %q: %v", want, err)
-		}
-	}
-}
-
-// A note in parentheses after the object is not part of its name: the object is compared without it.
-func TestCheckObjectWithANoteInParentheses(t *testing.T) {
+// Given a candidate, the report's object is the candidate's, whatever the model wrote; without one,
+// or when the candidates result gives no object, it is what the model wrote.
+func TestObjectComesFromTheCandidate(t *testing.T) {
 	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
-		Result: `[E3] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[{"id":"C1","object":"order-api"},{"id":"C2","object":"mysql-orders"}]}`})
+		Result: candidatesResult("order-api", "mysql-orders")})
 	for _, c := range []struct {
+		over   map[string]any
 		object string
-		ok     bool
 	}{
-		{"order-api（及下游 mysql-orders）", true},
-		{"order-api (and mysql-orders downstream)", true},
-		{"mysql-orders（上游 order-api）", false},
+		{map[string]any{"candidate": "C1", "object": "order-api（及下游 mysql-orders；告警对象 checkout-web）"}, "order-api"},
+		{map[string]any{"candidate": "C2", "object": "order-api"}, "mysql-orders"},
+		{map[string]any{"candidate": "C2", "object": nil}, "mysql-orders"},
+		{map[string]any{"candidate": "", "object": "checkout-web"}, "checkout-web"},
 	} {
-		err := check(agent.DefaultLanguage, args(map[string]any{"candidate": "C1", "object": c.object, "refutation": "查过调用链，没有推翻"}), steps)
-		if (err == nil) != c.ok {
-			t.Errorf("%s: %v", c.object, err)
+		c.over["refutation"] = "查过调用链，没有推翻"
+		raw := args(c.over)
+		if err := check(raw, steps); err != nil {
+			t.Fatalf("%v: %v", c.over, err)
+		}
+		if out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps); out.object != c.object {
+			t.Errorf("%v: object %q, want %q", c.over, out.object, c.object)
 		}
 	}
 }
 
-// An English report has to be written in English; a mostly Chinese body is sent back. Other
-// languages are not checked.
-func TestCheckBodyLanguage(t *testing.T) {
+// What check tolerates is put right as the report is stored.
+func TestSubmittedReportIsTidied(t *testing.T) {
+	gaps := []string{" ", "缺日志"}
+	for range maxGaps + 2 {
+		gaps = append(gaps, "缺一项")
+	}
+	raw := args(map[string]any{
+		"window_start": "2026-11-13T11:00:00+08:00", "window_end": "2026-11-13T10:00:00+08:00",
+		"evidence": []map[string]string{{"ref": "E1", "finding": " "}, {"ref": "E1", "finding": "CPU 98%"}},
+		"gaps":     gaps,
+		"actions":  []map[string]string{{"kind": "execute", "title": "看曲线"}, {"kind": "ticket", "title": " "}, {"kind": "approval", "title": "重启"}},
+	})
+	if err := check(raw, runSteps); err != nil {
+		t.Fatal(err)
+	}
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, runSteps)
+	if out.windowStart == nil || out.windowEnd == nil || !out.windowStart.Before(*out.windowEnd) ||
+		!out.windowStart.Equal(time.Date(2026, 11, 13, 2, 0, 0, 0, time.UTC)) {
+		t.Fatalf("window %v – %v", out.windowStart, out.windowEnd)
+	}
+	if len(out.evidence) != 1 || out.evidence[0].Finding != "CPU 98%" {
+		t.Fatalf("evidence = %+v", out.evidence)
+	}
+	if len(out.gaps) != maxGaps || out.gaps[0] != "缺日志" {
+		t.Fatalf("gaps = %q", out.gaps)
+	}
+	if len(out.actions) != 2 || out.actions[0] != (Action{Kind: "readonly", Title: "看曲线"}) || out.actions[1].Kind != "approval" {
+		t.Fatalf("actions = %+v", out.actions)
+	}
+	if !slices.Equal(out.truncated, []string{"gaps"}) {
+		t.Fatalf("truncated = %q", out.truncated)
+	}
+
+	unreadable := settle(agent.Result{Status: agent.StatusCompleted, Final: args(map[string]any{"window_start": "昨天上午", "window_end": "2026-11-13T10:00:00"})}, runSteps)
+	if unreadable.windowStart != nil || unreadable.windowEnd != nil {
+		t.Fatalf("unreadable window kept: %v – %v", unreadable.windowStart, unreadable.windowEnd)
+	}
+}
+
+// Every text field is cut to what a report keeps as it is stored, and named, so the console can
+// mark it as cut.
+func TestClipFields(t *testing.T) {
+	long := strings.Repeat("长", maxText+3)
+	out := outcome{
+		rootCause: long, object: "api", refutation: long,
+		ruledOut: []RuledOut{{Candidate: "C2", Reason: "短"}, {Candidate: "C3", Reason: long}},
+		evidence: []Evidence{{Ref: "E1", Finding: "短"}, {Ref: "E1", Finding: long}},
+		gaps:     []string{long},
+		actions:  []Action{{Kind: "readonly", Title: "看", Command: long}},
+	}
+	original := out.evidence
+	cut := clipFields(&out)
+	want := []string{"root_cause", "refutation", "ruled_out[1].reason", "evidence[1].finding", "gaps[0]", "actions[0].command"}
+	if !slices.Equal(cut, want) {
+		t.Fatalf("cut = %q, want %q", cut, want)
+	}
+	for _, s := range []string{out.rootCause, out.refutation, out.ruledOut[1].Reason, out.evidence[1].Finding, out.gaps[0], out.actions[0].Command} {
+		if n := utf8.RuneCountInString(s); n != maxText {
+			t.Fatalf("kept %d characters", n)
+		}
+	}
+	if original[1].Finding != long {
+		t.Fatal("the outcome passed in was changed")
+	}
+	if clipFields(&outcome{rootCause: strings.Repeat("长", maxText)}) != nil {
+		t.Fatal("a field at the limit was cut")
+	}
+}
+
+// The report of an English investigation is not checked for its language: the tool tells the model.
+func TestBodyLanguageIsOnlyAskedFor(t *testing.T) {
 	chinese := args(map[string]any{
 		"root_cause": "api 内存耗尽，进程被系统杀掉",
-		"evidence":   []map[string]string{{"ref": "E1", "finding": "内存使用率持续升高"}, {"ref": "E1", "finding": "持续十分钟没有回落"}},
+		"evidence":   []map[string]string{{"ref": "E1", "finding": "内存使用率持续升高"}},
 	})
-	english := args(map[string]any{
-		"root_cause": "api ran out of memory (OOMKilled)",
-		"evidence":   []map[string]string{{"ref": "E1", "finding": "CPU at 98%"}, {"ref": "E1", "finding": "for 10 minutes"}},
-		"actions":    []map[string]string{{"kind": "approval", "title": "Restart api", "command": "kubectl rollout restart"}},
-	})
-	if err := check("en", chinese, runSteps); err == nil || !strings.Contains(err.Error(), "正文要用英文写") || !strings.Contains(err.Error(), "root_cause") {
+	if err := submitTool("en").Check(chinese, runSteps); err != nil {
 		t.Fatalf("Chinese body in an English report: %v", err)
 	}
-	if err := check("en", english, runSteps); err != nil {
-		t.Fatalf("English body: %v", err)
+	for language, want := range map[string]string{"en": "English", "zh-TW": "繁體中文", "zh-CN": "简体中文"} {
+		tool := submitTool(language)
+		if !strings.Contains(tool.Description, "用 "+want+" 写") || !strings.Contains(string(tool.Schema), "用 "+want+" 写") {
+			t.Errorf("%s: the tool does not name %s", language, want)
+		}
+		if strings.Contains(tool.Description, "最多") || strings.Contains(string(tool.Schema), "maxLength") || strings.Contains(string(tool.Schema), "maxItems") {
+			t.Errorf("%s: the tool still states a length or count", language)
+		}
 	}
-	for _, body := range []json.RawMessage{chinese, english} {
-		if err := check("zh-TW", body, runSteps); err != nil {
-			t.Fatalf("zh-TW is not checked: %v", err)
+}
+
+// The schema the engine checks a submission against lets through everything check tolerates.
+func TestSubmitSchemaIsLenient(t *testing.T) {
+	for _, raw := range []string{
+		string(args(nil)),
+		`{"conclusion":"inconclusive"}`,
+		`{"conclusion":"inconclusive","gaps":"只有一条缺口","evidence":{"ref":"E1","finding":"x"}}`,
+		`{"conclusion":"inconclusive","actions":[{"kind":"execute"},{"title":"看"}],"ruled_out":[{"candidate":"C2"}],"confidence":0.5}`,
+	} {
+		if _, problems := agent.CheckArguments(submitSchema, json.RawMessage(raw)); len(problems) != 0 {
+			t.Errorf("%s: %q", raw, problems)
+		}
+	}
+	for raw, want := range map[string]string{
+		`{}`:                     "conclusion：缺少这个必填字段",
+		`{"conclusion":"maybe"}`: "conclusion：只能取 root_cause、inconclusive",
+		`{"conclusion":"inconclusive","evidence":[{"finding":"x"}]}`: "evidence[0].ref：缺少这个必填字段",
+	} {
+		if _, problems := agent.CheckArguments(submitSchema, json.RawMessage(raw)); !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, want) }) {
+			t.Errorf("%s: %q, want %q", raw, problems, want)
 		}
 	}
 }
@@ -225,7 +293,7 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 	want := "根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
 	for _, ref := range []string{"E1", "E3"} {
 		raw := args(map[string]any{"evidence": evidence(1, ref, "文档中的步骤，仅供参考")})
-		if err := check(agent.DefaultLanguage, raw, steps); err == nil || !strings.Contains(err.Error(), want) {
+		if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("knowledge ref %s: %v", ref, err)
 		}
 	}
@@ -233,10 +301,10 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 		{"ref": "E1", "finding": "文档中的步骤，仅供参考"},
 		{"ref": "E2", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
+	if err := check(raw, steps); err != nil {
 		t.Fatalf("telemetry and knowledge: %v", err)
 	}
-	if err := check(agent.DefaultLanguage, args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
+	if err := check(args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
 }
@@ -250,7 +318,7 @@ func TestSubmittedKnowledgeEvidenceCarriesItsSource(t *testing.T) {
 		{"ref": "E3", "finding": "《连接池排查》的排查步骤建议核对指标，仅供参考"},
 		{"ref": "E1", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
+	if err := check(raw, steps); err != nil {
 		t.Fatal(err)
 	}
 	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
@@ -271,14 +339,14 @@ func TestPagedKnowledgeEvidenceUsesItsOrigin(t *testing.T) {
 		agent.Step{ID: 16, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E5", Arguments: json.RawMessage(`{"ref":"E4"}`), Result: "下一页"},
 	)
 	raw := args(map[string]any{"evidence": evidence(1, "E5", "文档的建议，仅供参考")})
-	if err := check(agent.DefaultLanguage, raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
+	if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
 		t.Fatalf("knowledge page: %v", err)
 	}
 	raw = args(map[string]any{"evidence": []map[string]string{
 		{"ref": "E5", "finding": "文档的建议，仅供参考"},
 		{"ref": "E1", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
+	if err := check(raw, steps); err != nil {
 		t.Fatal(err)
 	}
 	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
@@ -307,11 +375,11 @@ func TestInsufficientBaselineNeedsCitedIndependentEvidence(t *testing.T) {
 	}
 	over := map[string]any{"refutation": "已查候选，但不足以独立确认", "evidence": evidence(1, "E1", "候选线索")}
 	want := "基线历史不足时，根因必须有候选结果之外的依据"
-	if err := check(agent.DefaultLanguage, args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("candidates alone: %v", err)
 	}
 	over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选续页"}, {"ref": "E3", "finding": "文档建议，仅供参考"}}
-	if err := check(agent.DefaultLanguage, args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("candidates page and knowledge: %v", err)
 	}
 	steps = append(steps,
@@ -320,7 +388,7 @@ func TestInsufficientBaselineNeedsCitedIndependentEvidence(t *testing.T) {
 	)
 	for _, ref := range []string{"E4", "E5"} {
 		over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选线索"}, {"ref": ref, "finding": "本次日志确认 OOMKilled"}}
-		if err := check(agent.DefaultLanguage, args(over), steps); err != nil {
+		if err := check(args(over), steps); err != nil {
 			t.Fatalf("with logs %s: %v", ref, err)
 		}
 	}
@@ -335,20 +403,17 @@ func TestSettle(t *testing.T) {
 		rootCause string
 		evidence  []string
 		reason    string
-		gap       string
+		code      string
 	}{
 		{"root cause", agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, StatusPending, "内存耗尽", []string{"E1", "E1"}, "", ""},
-		{"root cause in the wrap-up turn", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps, Final: args(nil)},
-			StatusPending, "内存耗尽", []string{"E1", "E1"}, "", gapAfterLimit},
 		{"inconclusive drops its root cause", agent.Result{Status: agent.StatusCompleted, Final: args(map[string]any{"conclusion": "inconclusive"})},
-			StatusInconclusive, "", []string{"E1", "E1"}, "证据不足", ""},
-		{"no submission", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer, Text: "根因是内存"},
-			StatusInconclusive, "", collectedRefs, "没有按要求提交", ""},
-		{"tool call limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxToolCalls}, StatusInconclusive, "", collectedRefs, "工具调用次数上限", ""},
-		{"time limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, StatusInconclusive, "", collectedRefs, "总时长上限", ""},
-		{"cut off", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, StatusInconclusive, "", collectedRefs, "截断", ""},
-		{"model failed", agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "连不上模型服务"}, StatusFailed, "", collectedRefs, "连不上模型服务", ""},
-		{"server stopped", agent.Result{Status: agent.StatusCancelled}, StatusFailed, "", collectedRefs, "服务停止", ""},
+			StatusInconclusive, "", []string{"E1", "E1"}, "证据不足", "model_inconclusive"},
+		{"text answer", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer, Text: "根因是内存"},
+			StatusInconclusive, "", collectedRefs, "只给出了文字回答", agent.StopNoFinalAnswer},
+		{"time limit", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, StatusInconclusive, "", collectedRefs, "总时长上限", agent.StopMaxDuration},
+		{"cut off", agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, StatusInconclusive, "", collectedRefs, "截断", agent.StopMaxTokens},
+		{"model failed", agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "连不上模型服务"}, StatusFailed, "", collectedRefs, "连不上模型服务", "run_failed"},
+		{"server stopped", agent.Result{Status: agent.StatusCancelled}, StatusFailed, "", collectedRefs, "服务停止", "cancelled"},
 	}
 	for _, c := range cases {
 		out := settle(c.res, runSteps)
@@ -356,16 +421,17 @@ func TestSettle(t *testing.T) {
 		for _, e := range out.evidence {
 			got = append(got, e.Ref)
 		}
-		if out.status != c.status || out.rootCause != c.rootCause || strings.Join(got, ",") != strings.Join(c.evidence, ",") || !strings.Contains(out.reason, c.reason) {
+		if out.status != c.status || out.rootCause != c.rootCause || strings.Join(got, ",") != strings.Join(c.evidence, ",") ||
+			!strings.Contains(out.reason, c.reason) || out.reasonCode != c.code {
 			t.Errorf("%s: %+v", c.name, out)
 		}
-		if c.gap != "" && (len(out.gaps) == 0 || out.gaps[len(out.gaps)-1] != c.gap) {
-			t.Errorf("%s: gaps %v", c.name, out.gaps)
+		if c.res.Final == nil && out.object != "" {
+			t.Errorf("%s: object %q on a report without a root cause", c.name, out.object)
 		}
 	}
 
 	// Evidence collected by the system points at the real steps and never leaves a finding empty.
-	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps}, runSteps)
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, runSteps)
 	if e := out.evidence; e[0] != (Evidence{Ref: "E1", StepID: 11, Tool: "query_promql", Finding: "CPU 98%"}) ||
 		e[1] != (Evidence{Ref: "E2", StepID: 13, Tool: "query_logql", Finding: noSummary}) {
 		t.Fatalf("collected = %+v", e)
@@ -375,5 +441,58 @@ func TestSettle(t *testing.T) {
 	if out.evidence[0].StepID != 11 || out.evidence[0].Tool != "query_promql" || out.windowStart == nil ||
 		!out.windowStart.Equal(time.Date(2026, 11, 13, 2, 0, 0, 0, time.UTC)) || len(out.actions) != 1 {
 		t.Fatalf("submitted = %+v", out)
+	}
+}
+
+// A run that ends without a submission that passed check still leaves a report: the findings of the
+// last draft whose citations hold up come first, then every other successful call; the draft's gaps
+// are kept, with why it was sent back; it shows no root cause and no object.
+func TestUnsubmittedReportUsesTheLastDraft(t *testing.T) {
+	steps := append(slices.Clone(runSteps),
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: candidatesResult("api")},
+		// An earlier draft, superseded by the last one.
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: "早先的问题",
+			Arguments: args(map[string]any{"gaps": []string{"早先的缺口"}})},
+		agent.Step{ID: 16, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: strings.Repeat("依据引用的 \"E9\" 不对；", 30),
+			Arguments: args(map[string]any{
+				"candidate": "C1", "object": "api（上游 web）",
+				"evidence": []map[string]string{
+					{"ref": "E2", "finding": "日志里有 OOMKilled"},
+					{"ref": "E9", "finding": "不存在的引用"},
+					{"ref": "E1", "finding": "C2 的指标"}, // names a candidate its result does not hold
+					{"ref": "E3", "finding": "C1 排第一"},
+				},
+				"gaps": "缺少内存曲线", // a single value where a list is expected, as the engine would have taken it
+			})},
+	)
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps)
+	var got []string
+	for _, e := range out.evidence {
+		got = append(got, e.Ref+":"+e.Finding)
+	}
+	want := []string{"E2:日志里有 OOMKilled", "E3:C1 排第一", "E1:CPU 98%"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("evidence = %q, want %q", got, want)
+	}
+	if out.status != StatusInconclusive || out.reasonCode != agent.StopMaxDuration || out.rootCause != "" || out.object != "" || out.candidate != "" {
+		t.Fatalf("report = %+v", out)
+	}
+	if len(out.gaps) != 2 || out.gaps[0] != "缺少内存曲线" || !strings.HasPrefix(out.gaps[1], gapDraftRejected+"依据引用的 \"E9\"") ||
+		utf8.RuneCountInString(strings.TrimPrefix(out.gaps[1], gapDraftRejected)) != 200 {
+		t.Fatalf("gaps = %q", out.gaps)
+	}
+
+	// A draft cut off at the output limit is kept as text, not JSON: there is no draft, only why.
+	cutOff := append(slices.Clone(runSteps), agent.Step{ID: 17, Kind: agent.StepTool, Name: submitName, Status: agent.StepError,
+		Error: "输出被截断，未执行", Arguments: json.RawMessage(`"{\"conclusion\":\"root_cause\",\"evidence\":[{\"ref\":\"E1\""`)})
+	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, cutOff)
+	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || !slices.Equal(out.gaps, []string{gapDraftRejected + "输出被截断，未执行"}) {
+		t.Fatalf("cut-off draft: evidence %+v gaps %q", out.evidence, out.gaps)
+	}
+
+	// No draft at all: the evidence of the run, and no gap about a draft.
+	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer}, runSteps)
+	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || len(out.gaps) != 0 {
+		t.Fatalf("no draft: %+v", out)
 	}
 }

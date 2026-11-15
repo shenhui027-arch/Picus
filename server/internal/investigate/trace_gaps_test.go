@@ -32,7 +32,7 @@ func TestReportKeepsTraceResumeWithoutPuttingCursorInGaps(t *testing.T) {
 	steps := []agent.Step{trace("pool", "back", "old-cursor", 5), trace("pool", "forward", "forward-cursor", 5), trace("pool", "back", "latest-cursor", 10)}
 	for _, res := range []agent.Result{
 		{Status: agent.StatusCompleted, Final: args(map[string]any{"conclusion": "inconclusive"})},
-		{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps},
+		{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration},
 		{Status: agent.StatusFailed, Error: "中断"},
 	} {
 		out := settle(res, steps)

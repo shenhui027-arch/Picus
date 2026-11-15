@@ -6,8 +6,13 @@
 // What the loop guarantees, whatever the model or the output of a tool says:
 //   - the tools of a run are fixed when it starts; nothing a tool returns adds a tool or a permission;
 //   - the tools of a run are those the role of the user allows, filtered once when the run starts;
-//   - model turns (the specialists' included), tool calls (refused ones included), total time and
-//     the size of each tool result are capped, and a result cut short says so to the model.
+//   - the arguments of every call are checked against the schema of what it calls before anything
+//     is carried out, and the calls of a turn cut off at the output limit are not carried out;
+//   - the total time of a run (its specialists included) is capped, as are each model turn, each
+//     tool call and the size of each tool result; a result cut short says so to the model.
+//
+// There is no cap on the number of turns or calls: a run ends when the model stops calling tools,
+// when it calls the final tool and passes its check, or when the time is up.
 package agent
 
 import (
@@ -68,19 +73,13 @@ type UserError struct{ Message string }
 
 func (e *UserError) Error() string { return e.Message }
 
-// Limits bound one run, sub-tasks included. A zero field takes the default.
+// Limits bound one run, sub-tasks included. A zero field takes the default. MaxDuration is the one
+// limit that stops a run; the others bound a single turn, call or result.
 type Limits struct {
-	MaxSteps               int           // model turns of the whole run, those of the specialists included
-	MaxToolCalls           int           // ordinary calls of the coordinator, delegation included
-	MaxFinalAttempts       int           // final tool calls, including rejected or malformed submissions
-	MaxSpecialistToolCalls int           // ordinary tool calls of each specialist
-	MaxDuration            time.Duration // wall-clock time of the whole run
-	MaxResultBytes         int           // size of one tool result as given to the model
-	ToolTimeout            time.Duration // one tool call
-	ModelTimeout           time.Duration // one model turn
-	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. Its turns and
-	// time also come out of the budget of the run; tool calls have their own limit.
-	SpecialistSteps int
+	MaxDuration    time.Duration // wall-clock time of the whole run, the specialists' work included
+	MaxResultBytes int           // size of one tool result as given to the model
+	ToolTimeout    time.Duration // one tool call
+	ModelTimeout   time.Duration // one model turn
 }
 
 // Run kinds.
@@ -91,14 +90,16 @@ const (
 )
 
 // FinalTool makes a run end with a structured answer instead of free text: the model is told to
-// finish by calling it, and the run ends when it does, with the arguments in Result.Final.
+// finish by calling it, and the run ends when a call passes Check, with the arguments in
+// Result.Final. A call that does not pass is answered with why, and the run goes on: there is no
+// limit on how often the model may correct itself other than the time of the run.
 type FinalTool struct {
 	Name        string
 	Description string
 	Schema      json.RawMessage
-	// Check validates the arguments against the steps of the run so far (so cited evidence can be
-	// matched to real calls). A non-nil error goes back to the model as a failed call, so it can
-	// correct itself; the run goes on.
+	// Check validates the arguments (already checked against Schema) against the steps of the run
+	// so far, so cited evidence can be matched to real calls. A non-nil error goes back to the model
+	// as a failed call.
 	Check func(args json.RawMessage, steps []Step) error
 }
 
@@ -144,20 +145,17 @@ type Request struct {
 const (
 	StatusRunning   = "running"
 	StatusCompleted = "completed" // the model finished (or called the final tool)
-	StatusLimit     = "limit"     // a limit stopped it; StopReason says which
+	StatusLimit     = "limit"     // it stopped short of a normal end; StopReason says why
 	StatusFailed    = "failed"    // the model could not be reached or answered with an error
 	StatusCancelled = "cancelled" // the caller cancelled
 )
 
 // Why a run stopped short of a normal end.
 const (
-	StopMaxSteps      = "max_steps"
-	StopMaxToolCalls  = "max_tool_calls"
 	StopMaxDuration   = "max_duration"
-	StopMaxTokens     = "max_tokens"      // the answer of the model was cut off, or its calls were cut off three turns in a row
-	StopFinalRejected = "final_rejected"  // the final tool exhausted its attempts without passing Check
+	StopMaxTokens     = "max_tokens"      // the answer of the model (text, no calls) was cut off at its output limit
 	StopModelError    = "model_error"     // the model call failed
-	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model never called it
+	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model answered in text instead
 	StopInterrupted   = "interrupted"     // the server stopped while the run was going
 )
 
@@ -171,7 +169,7 @@ type Result struct {
 	Error       string          // for people, when Status is failed
 	ErrorReason llm.Reason      // the code of Error, when the platform knows one
 	Steps       int             // model turns taken, those of the specialists included
-	ToolCalls   int             // ordinary coordinator calls, refused ones and delegation included
+	ToolCalls   int             // calls of the coordinator, refused ones and delegation included; not the final tool
 	Duration    time.Duration
 	Usage       llm.Usage
 	// ContextTokens is the input of the last model turn of the coordinator: the current size of the

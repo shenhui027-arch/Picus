@@ -504,11 +504,9 @@ const (
 	errorCodeSaveFailed = "save_failed"
 	errorCodeNoAnswer   = "no_answer"
 
-	noticeCodeLimitMaxSteps     = "limit_max_steps"
-	noticeCodeLimitMaxToolCalls = "limit_max_tool_calls"
-	noticeCodeLimitMaxDuration  = "limit_max_duration"
-	noticeCodeLimitMaxTokens    = "limit_max_tokens"
-	noticeCodeLimitOther        = "limit_other"
+	noticeCodeLimitMaxDuration = "limit_max_duration"
+	noticeCodeLimitMaxTokens   = "limit_max_tokens"
+	noticeCodeLimitOther       = "limit_other"
 )
 
 // settle turns the outcome of a run into the final assistant message.
@@ -551,10 +549,6 @@ func (m *Module) settle(reply Message, result agent.Result, runErr error, cancel
 func limitNotice(reason string) (string, string) {
 	const tail = "以上内容基于已取得的信息，可能不完整；可以缩小问题范围后再问一次。"
 	switch reason {
-	case agent.StopMaxSteps:
-		return noticeCodeLimitMaxSteps, "这次回复用完了允许的推理轮数，" + tail
-	case agent.StopMaxToolCalls:
-		return noticeCodeLimitMaxToolCalls, "这次回复用完了允许的工具调用次数，" + tail
 	case agent.StopMaxDuration:
 		return noticeCodeLimitMaxDuration, "这次回复超过了允许的总时长，" + tail
 	case agent.StopMaxTokens:

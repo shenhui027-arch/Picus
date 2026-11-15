@@ -53,6 +53,8 @@ export interface Report {
   candidate?: string;
   refutation?: string;
   ruled_out?: { candidate: string; reason: string }[] | null;
+  /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). Absent on older reports. */
+  truncated_fields?: string[];
 }
 
 export interface HistoryEntry {

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode"
 )
 
 func testServer(t *testing.T) (*server, *httptest.Server) {
@@ -382,12 +383,22 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 			t.Errorf("finding for %s lacks %q: %s", e.Ref, want, e.Finding)
 		}
 	}
-	// submit_report takes at most two actions: the read-only check comes first, then the approval.
-	if len(rep.Actions) != 2 || len(rep.Gaps) != 0 {
+	if len(rep.Actions) < 2 || len(rep.Gaps) != 0 {
 		t.Fatalf("actions/gaps %+v %v", rep.Actions, rep.Gaps)
 	}
-	if rep.Actions[0].Kind != "readonly" || rep.Actions[1].Kind != "approval" {
-		t.Fatalf("actions %+v", rep.Actions)
+	cited := false
+	for _, a := range rep.Actions {
+		cited = cited || strings.Contains(a.Title, "参考历史案例《订单库连接池打满复盘》")
+	}
+	if !cited {
+		t.Fatalf("no action points at the case: %+v", rep.Actions)
+	}
+	kinds := map[string]bool{}
+	for _, a := range rep.Actions {
+		kinds[a.Kind] = true
+	}
+	if !kinds["readonly"] || !kinds["approval"] || !kinds["ticket"] {
+		t.Fatalf("kinds %v", kinds)
 	}
 
 	// A failed tool result is reported as a gap, never turned into evidence.
@@ -454,9 +465,9 @@ func TestScenarioModels(t *testing.T) {
 
 // exchange sends one request, streaming or not, and returns the assistant message and its
 // finish_reason. Unlike ask, it keeps the arguments as sent, whole JSON or not.
-func exchange(t *testing.T, ts *httptest.Server, model string, tools []string, msgs []map[string]any, stream bool) (turnReply, string) {
+func exchange(t *testing.T, ts *httptest.Server, model string, defs []map[string]any, msgs []map[string]any, stream bool) (turnReply, string) {
 	t.Helper()
-	status, body := post(t, ts, map[string]any{"model": model, "stream": stream, "messages": msgs, "tools": toolDefs(tools...)})
+	status, body := post(t, ts, map[string]any{"model": model, "stream": stream, "messages": msgs, "tools": defs})
 	if status != 200 {
 		t.Fatalf("status %d: %s", status, body)
 	}
@@ -526,11 +537,11 @@ func exchange(t *testing.T, ts *httptest.Server, model string, tools []string, m
 
 // submissions plays the platform through an investigation until a report is accepted, answering
 // each submit_report with answer. It returns every submission with the finish_reason of its turn.
-func submissions(t *testing.T, ts *httptest.Server, model string, stream bool, answer func(args, finish string) (string, bool)) (subs []fakeCall, finishes []string) {
+func submissions(t *testing.T, ts *httptest.Server, model string, defs []map[string]any, stream bool, answer func(args, finish string) (string, bool)) (subs []fakeCall, finishes []string) {
 	t.Helper()
 	msgs := []map[string]any{{"role": "user", "content": task}}
 	for range 12 {
-		r, finish := exchange(t, ts, model, investigateTools, msgs, stream)
+		r, finish := exchange(t, ts, model, defs, msgs, stream)
 		if len(r.Calls) == 0 {
 			t.Fatalf("answered with text only: %q", r.Text)
 		}
@@ -556,37 +567,51 @@ func submissions(t *testing.T, ts *httptest.Server, model string, stream bool, a
 	return nil, nil
 }
 
+// toolDefsIn describes the tools as the platform does for a report in language: submit_report says
+// which language its body is written in.
+func toolDefsIn(language string, names ...string) []map[string]any {
+	defs := toolDefs(names...)
+	for _, def := range defs {
+		if fn := def["function"].(map[string]any); fn["name"] == toolSubmit {
+			fn["description"] = "提交本次事件调查的结构化结论。正文一律用 " + language + " 写。"
+		}
+	}
+	return defs
+}
+
+// The first report cites a reference no call has, which the platform still sends back; once told,
+// the model drops it and submits again.
 func TestRejectScenarioCorrectsItsReport(t *testing.T) {
 	_, ts := testServer(t)
-	subs, _ := submissions(t, ts, modelReject, false, func(args, _ string) (string, bool) {
-		var in map[string]any
-		_ = json.Unmarshal([]byte(args), &in)
-		if refutation, _ := in["refutation"].(string); len([]rune(refutation)) > 800 {
-			return "结论未通过校验：refutation 共 801 字，上限 800 字。请改正后重新调用 submit_report。", false
+	subs, _ := submissions(t, ts, modelReject, toolDefs(investigateTools...), false, func(args, _ string) (string, bool) {
+		if strings.Contains(args, `"E99"`) {
+			return `结论未通过校验：依据引用的 "E99" 不是本次运行里成功工具调用的引用号，可用的引用号：E1。请改正后重新调用 submit_report。`, false
 		}
 		return "结论已提交。", true
 	})
 	if len(subs) != 2 {
 		t.Fatalf("%d submissions", len(subs))
 	}
-	var first, second map[string]any
+	var first, second struct {
+		Evidence []struct{ Ref string }
+	}
 	if json.Unmarshal([]byte(subs[0].Args), &first) != nil || json.Unmarshal([]byte(subs[1].Args), &second) != nil {
 		t.Fatalf("arguments %q / %q", subs[0].Args, subs[1].Args)
 	}
-	if len([]rune(first["refutation"].(string))) != 801 || first["object"] != "order-api（及下游 mysql-orders）" {
-		t.Fatalf("first submission %v", first)
+	if len(first.Evidence) != 2 || first.Evidence[0].Ref != "E99" {
+		t.Fatalf("first submission %s", subs[0].Args)
 	}
-	if _, ok := second["refutation"]; ok || second["object"] != "order-api" {
-		t.Fatalf("corrected submission %v", second)
+	if len(second.Evidence) != 1 || second.Evidence[0].Ref == "E99" {
+		t.Fatalf("corrected submission %s", subs[1].Args)
 	}
 }
 
 func TestTruncateScenarioCutsItsFirstReport(t *testing.T) {
 	_, ts := testServer(t)
 	for _, stream := range []bool{false, true} {
-		subs, finishes := submissions(t, ts, modelTruncate, stream, func(_, finish string) (string, bool) {
+		subs, finishes := submissions(t, ts, modelTruncate, toolDefs(investigateTools...), stream, func(_, finish string) (string, bool) {
 			if finish == "length" {
-				return "输出触到长度上限被截断，这一轮的工具调用都没有执行。请缩短后重发。", false
+				return "输出触到长度上限被截断，参数不完整，这次没有执行；请缩短后重发。", false
 			}
 			return "结论已提交。", true
 		})
@@ -595,6 +620,73 @@ func TestTruncateScenarioCutsItsFirstReport(t *testing.T) {
 		}
 		if json.Valid([]byte(subs[0].Args)) || !json.Valid([]byte(subs[1].Args)) || !strings.HasPrefix(subs[1].Args, subs[0].Args) {
 			t.Fatalf("stream %v: arguments %q then %q", stream, subs[0].Args, subs[1].Args)
+		}
+	}
+}
+
+// The default model writes the body of its report in the language submit_report asks for.
+func TestReportBodyFollowsTheAskedLanguage(t *testing.T) {
+	_, ts := testServer(t)
+	type report struct {
+		RootCause string `json:"root_cause"`
+		Evidence  []struct{ Ref, Finding string }
+		Gaps      []string
+		Actions   []struct{ Kind, Title string }
+	}
+	hasHan := func(s string) bool {
+		return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+	}
+	for _, c := range []struct {
+		language string
+		want     string // a word of the fixed wording in that language
+		model    string
+	}{
+		{"简体中文", "查看 order-api 的报错日志", defaultModel},
+		{"繁體中文", "查看 order-api 的報錯日誌", defaultModel},
+		{"English", "Check the error logs and related traces of order-api", defaultModel},
+		{"English", "Independent evidence is still needed", modelReject},
+		{"繁體中文", "仍缺少確認根因所需的獨立依據", modelTruncate},
+	} {
+		var got report
+		subs, _ := submissions(t, ts, c.model, toolDefsIn(c.language, investigateTools...), false, func(args, finish string) (string, bool) {
+			if finish == "length" {
+				return "输出触到长度上限被截断，参数不完整，这次没有执行；请缩短后重发。", false
+			}
+			if strings.Contains(args, `"E99"`) {
+				return "结论未通过校验：依据引用的 \"E99\" 不存在。", false
+			}
+			return "结论已提交。", true
+		})
+		if err := json.Unmarshal([]byte(subs[len(subs)-1].Args), &got); err != nil {
+			t.Fatal(err)
+		}
+		body := got.RootCause
+		for _, e := range got.Evidence {
+			body += "\n" + e.Finding
+		}
+		for _, g := range got.Gaps {
+			body += "\n" + g
+		}
+		for _, a := range got.Actions {
+			body += "\n" + a.Title
+		}
+		if !strings.Contains(body, c.want) {
+			t.Errorf("%s %s: body lacks %q:\n%s", c.model, c.language, c.want, body)
+		}
+		if c.language == "English" {
+			for _, line := range strings.Split(body, "\n") {
+				// What the model quotes from the tools (a case title, a failure) may be in Chinese; its own words are not.
+				own, _, _ := strings.Cut(line, "returned nothing:")
+				for parts := strings.Split(own, `"`); len(parts) > 2; parts = parts[2:] {
+					own = strings.Replace(own, `"`+parts[1]+`"`, "", 1)
+				}
+				if hasHan(own) {
+					t.Errorf("%s: Chinese in an English report: %q", c.model, line)
+				}
+			}
+		}
+		if c.language == "繁體中文" && (strings.Contains(body, "报错") || strings.Contains(body, "缺少确认")) {
+			t.Errorf("%s: Simplified Chinese in a Traditional report:\n%s", c.model, body)
 		}
 	}
 }
@@ -725,13 +817,21 @@ func TestInvestigateKeepsTelemetryRootCauseWhenKnowledgeDisagrees(t *testing.T) 
 		!strings.Contains(after.RootCause, "连接耗尽") || strings.Contains(after.RootCause, "payment-api") {
 		t.Fatalf("knowledge changed the root cause: before %+v, after %+v", before, after)
 	}
-	// submit_report takes at most four pieces of evidence: the telemetry of E1-E4 fills them, and the
-	// document read as E5 is left out; the disagreement is still told as a gap.
-	if len(after.Evidence) != 4 || after.Evidence[3].Ref != "E4" ||
-		!strings.Contains(strings.Join(after.Gaps, "\n"), "知识库《支付故障复盘》的说法与本次证据不一致，以本次证据为准") {
+	found := false
+	for _, e := range after.Evidence {
+		if e.Ref == "E5" {
+			found = true
+			for _, want := range []string{"知识库《支付故障复盘》› 处置步骤", "payment-api", "仅供参考", "未作为结论", "文档可能过时"} {
+				if !strings.Contains(e.Finding, want) {
+					t.Errorf("finding lacks %q: %s", want, e.Finding)
+				}
+			}
+		}
+	}
+	if !found || !strings.Contains(strings.Join(after.Gaps, "\n"), "知识库《支付故障复盘》的说法与本次证据不一致，以本次证据为准") {
 		t.Fatalf("knowledge evidence/gaps = %+v / %v", after.Evidence, after.Gaps)
 	}
-	// The extra read round must not consume either submission attempt.
+	// The extra read round does not get in the way of the report retry.
 	retried := run(true, modelBadRef)
 	if len(retried) != 7 || len(retried[6].Calls) != 0 {
 		t.Fatalf("retry rounds = %+v", retried)

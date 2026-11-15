@@ -10,6 +10,7 @@ import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import type { Report } from './api';
 import { parseResult } from './LogEvidence';
+import { Truncated } from './Truncated';
 
 interface Support { signal?: string; text?: string; trace_ids?: string[]; template_ids?: string[]; query?: string }
 
@@ -146,7 +147,7 @@ function changeText(candidate: Candidate, t: Translate): string | null {
   return [kind, change.what].filter(Boolean).join(' · ');
 }
 
-function CandidateRow({ index, candidate, selected, reason }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined }) {
+function CandidateRow({ index, candidate, selected, reason, reasonMark }: { index: number; candidate: Candidate; selected: boolean; reason: string | undefined; reasonMark?: ReactNode }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
   const at = useAt();
   const [open, setOpen] = useState(selected);
@@ -175,7 +176,7 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
         </span>
         <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${open ? 'rotate-90' : ''}`} />
       </button>
-      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}</p>}
+      {reason !== undefined && reason !== '' && <p className="m-0 ml-[26px] text-xs text-muted">{reason}{reasonMark}</p>}
       <Expand open={open}>
         <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
           <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
@@ -260,12 +261,13 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
   if (!data) return null;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
+  const ruledOutIndex = new Map((report.ruled_out ?? []).map((item, i) => [item.candidate, i]));
   const none = data.verdict === 'no_anomaly' || candidates.length === 0;
   // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
   const leads = data.verdict === 'insufficient_baseline';
   return (
     <div className="flex flex-col gap-2">
-      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}</h3>
+      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}<Truncated report={report} field="ruled_out" /></h3>
       {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
@@ -283,11 +285,12 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
               key={candidate.id ?? index} index={index} candidate={candidate}
               selected={!!report.candidate && candidate.id === report.candidate}
               reason={candidate.id !== undefined ? ruledOut.get(candidate.id) : undefined}
+              reasonMark={candidate.id !== undefined && ruledOutIndex.has(candidate.id) ? <Truncated report={report} field={`ruled_out[${ruledOutIndex.get(candidate.id)}].reason`} /> : null}
             />
           ))}
         </ol>
       )}
-      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}</p>}
+      {report.refutation && <p className="m-0 text-xs text-muted"><span className="font-semibold text-warn">{t('refutation')}</span> {report.refutation}<Truncated report={report} field="refutation" /></p>}
       <Sections data={data} />
     </div>
   );

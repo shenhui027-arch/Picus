@@ -409,10 +409,10 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 	cases := []struct {
 		name         string
 		steps        []llmtest.Step
-		maxSteps     int
 		status       string
 		evidence     []string
 		reason       string
+		gap          string // the start of a gap the report has to show
 		modelWasTold func(reqs []llm.Request) bool
 	}{
 		{
@@ -425,14 +425,16 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			},
 		},
 		{
-			// Submissions have their own allowance of three, past the turn limit too.
-			name: "cites a wrong ref until the submissions run out",
+			// Nothing limits how often a report is corrected. A run that ends without one that passes
+			// leaves a report built from its record: the sound findings of the last draft, the
+			// evidence of every successful call, and why the draft was sent back.
+			name: "cites a wrong ref twice, then answers in text",
 			steps: []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"),
-				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9")},
-			maxSteps: 3,
+				submit(conclusionRootCause, "内存耗尽", "E9", "E1"), llmtest.Text("根因是内存耗尽。")},
 			status:   StatusInconclusive,
 			evidence: []string{"E1"},
-			reason:   "报告多次未通过校验，最后一次的原因是：依据引用的 \"E9\"",
+			reason:   "只给出了文字回答",
+			gap:      "报告草稿未通过校验：依据引用的 \"E9\"",
 		},
 		{
 			name:     "submits a root cause before any successful call",
@@ -456,10 +458,12 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			model := llmtest.NewScripted(c.steps...)
 			setup(t, model)
-			testModule.limits.MaxSteps = c.maxSteps
 			r := settled(t, fire(t, "critical"))
 			if r.Status != c.status || !slices.Equal(refs(r.Evidence), c.evidence) || !strings.Contains(r.Reason, c.reason) {
 				t.Fatalf("report = %+v", r)
+			}
+			if c.gap != "" && !slices.ContainsFunc(r.Gaps, func(g string) bool { return strings.HasPrefix(g, c.gap) }) {
+				t.Fatalf("gaps = %q", r.Gaps)
 			}
 			if (r.RootCause != "") != (c.status == StatusPending) {
 				t.Fatalf("root cause %q on a %s report", r.RootCause, r.Status)
@@ -929,7 +933,7 @@ func TestUnreadableEvidenceGivesNoRootCause(t *testing.T) {
 // A report is written in the language of the person who asked for it; an automatic one, or a request
 // that names none, in the deployment's language.
 func TestReportLanguage(t *testing.T) {
-	// The body of an English report has to be in English, or it is sent back.
+	// The submit tool says which language the body is written in; the body itself is never sent back for it.
 	english := call(submitName, map[string]any{
 		"conclusion": conclusionInconclusive, "root_cause": "", "object": "api",
 		"evidence": []map[string]string{}, "gaps": []string{"No metrics for api in the window"},
@@ -960,5 +964,39 @@ func TestReportLanguage(t *testing.T) {
 		if i >= len(requests) || !strings.Contains(requests[i].System, want) {
 			t.Fatalf("request %d does not ask for %q", i, want)
 		}
+	}
+	for i, want := range []string{"繁體中文", "English", "繁體中文"} {
+		var described bool
+		for _, spec := range requests[i].Tools {
+			described = described || spec.Name == submitName && strings.Contains(spec.Description, "用 "+want+" 写")
+		}
+		if !described {
+			t.Fatalf("request %d: submit_report does not name %s", i, want)
+		}
+	}
+}
+
+// A report stores long fields and long lists cut to what it keeps, and says which ones it cut.
+func TestLongFieldsAreCutAndMarkedAsStored(t *testing.T) {
+	evidence := []map[string]string{{"ref": "E1", "finding": strings.Repeat("长", maxText+10)}}
+	for range maxEvidence {
+		evidence = append(evidence, map[string]string{"ref": "E1", "finding": "CPU 98%"})
+	}
+	model := llmtest.NewScripted(call("query_promql", nil), call(submitName, map[string]any{
+		"conclusion": conclusionRootCause, "root_cause": strings.Repeat("根", maxText+1),
+		"evidence": evidence, "gaps": []string{"短缺口", strings.Repeat("缺", maxText+1)},
+	}))
+	setup(t, model)
+	r := settled(t, fire(t, "critical"))
+	if r.Status != StatusPending || len([]rune(r.RootCause)) != maxText || len(r.Evidence) != maxEvidence ||
+		len([]rune(r.Evidence[0].Finding)) != maxText || len([]rune(r.Gaps[1])) != maxText {
+		t.Fatalf("report = %+v", r)
+	}
+	want := []string{"evidence", "root_cause", "evidence[0].finding", "gaps[1]"}
+	if !slices.Equal(r.TruncatedFields, want) {
+		t.Fatalf("truncated_fields = %q, want %q", r.TruncatedFields, want)
+	}
+	if model.Calls() != 2 {
+		t.Fatalf("the model was sent back: %d calls", model.Calls())
 	}
 }

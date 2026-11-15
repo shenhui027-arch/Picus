@@ -16,6 +16,7 @@ import {
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
+import { Truncated } from './Truncated';
 
 /** The server's own wording for why a report has no conclusion, translated when its stable reason code is known; otherwise its text as is. */
 function useReason() {
@@ -99,7 +100,7 @@ function StepDetail({ step }: { step: Step }) {
 type StepsQuery = ReturnType<typeof useSteps>;
 
 /** The numbered evidence; each row opens onto the tool call it came from, or says plainly that the record is missing. */
-function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: StepsQuery; onOpen: () => void }) {
+function EvidenceList({ report, items, steps, onOpen }: { report: Report; items: Evidence[]; steps: StepsQuery; onOpen: () => void }) {
   const { t } = useTranslation('investigate');
   const [open, setOpen] = useState<Set<number>>(new Set());
   const toggle = (index: number) => {
@@ -121,7 +122,7 @@ function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: Step
               <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
               <span className="min-w-0 shrink self-start truncate rounded bg-panel-2 px-2 font-mono text-xs font-medium leading-[22px] text-code-fg sm:shrink-0">{item.tool}</span>
               {/* Narrow screens: the finding goes under the tool name, at full width. */}
-              <span className="order-last min-w-0 basis-full break-words pl-[26px] sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">{item.finding}</span>
+              <span className="order-last min-w-0 basis-full break-words pl-[26px] sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">{item.finding}<Truncated report={report} field={`evidence[${index}].finding`} /></span>
               <span aria-hidden className="flex-1 sm:hidden" />
               {item.ref && <span className="shrink-0 font-mono text-[11px] leading-[22px] text-dim">{item.ref}</span>}
               <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
@@ -162,14 +163,14 @@ function Process({ steps, active }: { steps: StepsQuery; active: boolean }) {
   );
 }
 
-function Gaps({ gaps }: { gaps: string[] }) {
+function Gaps({ report, gaps }: { report: Report; gaps: string[] }) {
   const { t } = useTranslation('investigate');
   if (gaps.length === 0) return null;
   return (
     <div className="rounded-lg border border-warn/40 bg-warn-soft px-3 py-2.5 text-[13px] leading-5 text-warn">
-      <strong className="font-semibold">{t('gapsLead', { count: gaps.length })}</strong>
+      <strong className="font-semibold">{t('gapsLead', { count: gaps.length })}</strong><Truncated report={report} field="gaps" />
       <ul className="m-0 mt-0.5 flex list-disc flex-col gap-0.5 pl-5">
-        {gaps.map((gap, index) => <li key={index}>{gap}</li>)}
+        {gaps.map((gap, index) => <li key={index}>{gap}<Truncated report={report} field={`gaps[${index}]`} /></li>)}
       </ul>
     </div>
   );
@@ -181,13 +182,14 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
   if (actions.length === 0) return null;
   return (
     <div>
-      <Heading tone={tone}>{t('title')}</Heading>
+      <Heading tone={tone}>{t('title')}<Truncated report={report} field="actions" /></Heading>
       <ul className="m-0 flex list-none flex-col gap-2 p-0 text-[13px] leading-[22px]">
         {actions.map((action, index) => (
           <li key={index} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
-            <span>{action.title}</span>
+            <span>{action.title}<Truncated report={report} field={`actions[${index}].title`} /></span>
             {action.command && <code className="min-w-0 max-w-full break-all rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
+            <Truncated report={report} field={`actions[${index}].command`} />
           </li>
         ))}
       </ul>
@@ -397,11 +399,11 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         {hasRootCause && (
           <div className={status === 'rejected' ? 'opacity-70' : ''}>
             <Heading tone={tone}>{status === 'rejected' ? t('rejectedRootCause') : t('rootCause')}</Heading>
-            <p className="m-0 text-base leading-6">{report.root_cause}</p>
+            <p className="m-0 text-base leading-6">{report.root_cause}<Truncated report={report} field="root_cause" /></p>
             {(window || report.object) && (
               <p className="m-0 mt-1.5 flex flex-wrap gap-x-7 gap-y-1 text-xs text-muted">
                 {window && <span>{t('window')} <span className="font-mono text-code-fg">{window}</span></span>}
-                {report.object && <span>{t('object')} <span className="font-mono text-code-fg">{report.object}</span></span>}
+                {report.object && <span>{t('object')} <span className="font-mono text-code-fg">{report.object}</span><Truncated report={report} field="object" /></span>}
               </p>
             )}
           </div>
@@ -413,13 +415,13 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
 
         {evidence.length > 0 && (
           <div className={status === 'rejected' ? 'opacity-70' : ''}>
-            <Heading tone={tone}>{complete ? t('evidence') : t('evidenceCollected')}</Heading>
-            <EvidenceList items={evidence} steps={steps} onOpen={() => setWantSteps(true)} />
+            <Heading tone={tone}>{complete ? t('evidence') : t('evidenceCollected')}<Truncated report={report} field="evidence" /></Heading>
+            <EvidenceList report={report} items={evidence} steps={steps} onOpen={() => setWantSteps(true)} />
           </div>
         )}
         {ran && evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
-        {ran && <Gaps gaps={gaps} />}
+        {ran && <Gaps report={report} gaps={gaps} />}
         {ran && report.trace_resume?.filter(entry => !entry.expires_at || Date.parse(entry.expires_at) > Date.now()).map(entry => (
           <div key={`${entry.repo}:${entry.direction}`} className="flex items-center gap-2 text-xs text-muted">
             <span>{t('traceResume.row', { repo: entry.repo, direction: t(`traceResume.${entry.direction}`), looked: entry.looked, planned: entry.planned })}</span>

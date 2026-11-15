@@ -21,8 +21,8 @@ func TestSettleCodes(t *testing.T) {
 	if silent.ErrorCode != errorCodeNoAnswer || silent.Error == "" {
 		t.Fatalf("no answer: %+v", silent)
 	}
-	limit := m.settle(Message{ErrorCode: "stale"}, agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxSteps}, nil, false)
-	if limit.Status != statusLimit || limit.NoticeCode != noticeCodeLimitMaxSteps || limit.Notice == "" || limit.ErrorCode != "" {
+	limit := m.settle(Message{ErrorCode: "stale"}, agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, nil, false)
+	if limit.Status != statusLimit || limit.NoticeCode != noticeCodeLimitMaxDuration || limit.Notice == "" || limit.ErrorCode != "" {
 		t.Fatalf("limit: %+v", limit)
 	}
 }

@@ -1,16 +1,13 @@
 package investigate
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"picus/internal/agent"
@@ -61,6 +58,9 @@ type Report struct {
 	ReviewedByName string        `json:"reviewed_by_name"`
 	ReviewedAt     *time.Time    `json:"reviewed_at"`
 	ReviewNote     string        `json:"review_note"`
+	// TruncatedFields names the fields the platform cut short as the report was stored: a text field
+	// ("root_cause", "evidence[2].finding", indexes from 0) or a whole list ("evidence", "gaps").
+	TruncatedFields []string `json:"truncated_fields"`
 }
 
 // Evidence is one fact backed by one successful tool call of the run.
@@ -106,23 +106,16 @@ const (
 	conclusionRootCause    = "root_cause"
 	conclusionInconclusive = "inconclusive"
 
-	maxEvidence = 4
-	maxGaps     = 3
-	maxActions  = 2
-	maxRuledOut = 3
+	// A report keeps at most this many items of each list; what goes past is cut and the report
+	// says so (truncated_fields). The model is not sent back for it.
+	maxEvidence = 20
+	maxGaps     = 10
+	maxActions  = 8
+	maxRuledOut = 5
 
-	// At most 2482 characters across all field values, including IDs, times and enums.
-	maxRootCause      = 180
-	maxObject         = 80
-	maxCandidate      = 8
-	maxRef            = 8
-	maxWindow         = 35
-	maxFinding        = 120
-	maxGap            = 100
-	maxTitle          = 50
-	maxCommand        = 100
-	maxRefutation     = 800
-	maxRuledOutReason = 60
+	// maxText is the width, in characters, a report keeps of each text field. A longer one is cut as
+	// it is stored and marked, never sent back.
+	maxText = 4000
 )
 
 // submission is the arguments of submit_report.
@@ -146,43 +139,46 @@ type submission struct {
 const submitName = "submit_report"
 
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
-正文（root_cause、refutation、evidence 的 finding、gaps、actions 的 title）用 {{language}} 写；ruled_out 的 reason 也用该语言。字数上限按字符计，优先简短，依据只列最关键的几条。
-- conclusion：root_cause（证据足以支持一个根因，10 字符）或 inconclusive（证据不足，没能确定根因，12 字符）；依据不足时如实提交已有依据和缺口。
-- root_cause：最多 180 字，一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明也放在这里。
-- candidate：最多 8 字，只写选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果，且必须与 object 是同一个对象；根因不在候选里、或没有候选时留空串。
-- refutation：最多 800 字，为推翻排第一的候选查了什么、有没有推翻，只留查询和结论，不重复过程；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
-- ruled_out：最多 3 条，没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；每条 candidate 最多 8 字，必须来自最后一次成功的 get_rca_candidates 结果，reason 最多 60 字。
-- object：最多 80 字，只写一个对象名，例如 order-api；补充说明写进 root_cause，不在 object 里罗列上下游或告警对象。
-- window_start / window_end：各最多 35 字，问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
-- evidence：最多 4 条，每条 ref 最多 8 字，必须是本次运行里一次成功工具调用的引用号（如 E2）；finding 最多 120 字，只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里。同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
-- gaps：最多 3 条，每条最多 100 字，写没查到、工具失败或没能确认的部分。
-- actions：最多 2 条，建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做，8 字符）、approval（会改动环境，需要审批，8 字符）或 ticket（变更类，走工单，6 字符）；title 必填，最多 50 字，command 可选，最多 100 字。`
+正文（root_cause、refutation、evidence 的 finding、gaps、actions 的 title、ruled_out 的 reason）一律用 {{language}} 写，简洁直接，只写关键信息。
+- conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）；依据不足时如实提交已有依据和缺口。
+- root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明（上下游、告警对象等）也写在这里。
+- candidate：选中的候选编号，只写编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。给了 candidate 时，报告的对象由平台按该候选填写。
+- refutation：为推翻排第一的候选查了什么、有没有推翻，只写查询和结论；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
+- ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；candidate 只写编号，必须来自最后一次成功的 get_rca_candidates 结果。
+- object：涉及的对象名（服务、主机、设备、数据库等），没有 candidate 时才需要写；给了 candidate 时由平台按候选填写。
+- window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
+- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用，只列关键的几条。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
+- gaps：没查到、工具失败或没能确认的部分。
+- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
 
+// submitSchema describes the arguments. It holds only what the engine checks before the report is
+// read: the types, and the fields without which a report cannot be checked at all. Lengths, counts
+// and the wording of a field are tolerated as the report is stored.
 var submitSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
-  "required": ["conclusion", "evidence", "gaps", "actions"],
+  "required": ["conclusion"],
   "properties": {
-    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"], "description": "root_cause（10 字符）或 inconclusive（12 字符）；依据不足就用 inconclusive 如实提交已有依据和缺口"},
-    "root_cause": {"type": "string", "maxLength": 180, "description": "最多 180 字，用 {{language}} 写；一句话根因及对象补充说明，conclusion 为 root_cause 时必填"},
-    "candidate": {"type": "string", "maxLength": 8, "description": "最多 8 字，只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1，必须与 object 是同一个对象；不在候选里时留空串"},
-    "refutation": {"type": "string", "maxLength": 800, "description": "最多 800 字，用 {{language}} 写；为推翻排第一的候选查了什么、有没有推翻，只留查询和结论；基线历史不足时写明本次其它工具的独立证据"},
-    "ruled_out": {"type": "array", "maxItems": 3, "description": "最多 3 条，每条候选编号最多 8 字，理由最多 60 字", "items": {
-      "type": "object", "additionalProperties": false, "required": ["candidate", "reason"],
-      "properties": {"candidate": {"type": "string", "maxLength": 8, "description": "最多 8 字，最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "maxLength": 60, "description": "最多 60 字，用 {{language}} 写未选该候选的理由"}}}},
-    "object": {"type": "string", "maxLength": 80, "description": "最多 80 字，只写一个对象名，例如 order-api；candidate 必须指向同一个对象，补充说明写进 root_cause"},
-    "window_start": {"type": "string", "maxLength": 35, "description": "最多 35 字，RFC3339，带时区；不确定就留空串"},
-    "window_end": {"type": "string", "maxLength": 35, "description": "最多 35 字，RFC3339，带时区；不确定就留空串"},
-    "evidence": {"type": "array", "maxItems": 4, "description": "最多 4 条，每条 ref 最多 8 字，finding 最多 120 字，用 {{language}} 写；根因至少一条且不能只有知识库", "items": {
-      "type": "object", "additionalProperties": false, "required": ["ref", "finding"],
-      "properties": {"ref": {"type": "string", "maxLength": 8, "description": "最多 8 字，本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "maxLength": 120, "description": "最多 120 字，用 {{language}} 写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
-    "gaps": {"type": "array", "maxItems": 3, "description": "最多 3 条，用 {{language}} 写缺口，每条最多 100 字", "items": {"type": "string", "maxLength": 100, "description": "最多 100 字，用 {{language}} 写没查到或没能确认的部分"}},
-    "actions": {"type": "array", "maxItems": 2, "description": "最多 2 条建议，每条 title 最多 50 字，用 {{language}} 写，command 最多 100 字", "items": {
-      "type": "object", "additionalProperties": false, "required": ["kind", "title"],
+    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"], "description": "root_cause 或 inconclusive；依据不足就用 inconclusive 如实提交已有依据和缺口"},
+    "root_cause": {"type": "string", "description": "用 {{language}} 写，一句话根因及对象的补充说明；conclusion 为 root_cause 时必填"},
+    "candidate": {"type": "string", "description": "只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1；不在候选里时留空串。给了它，对象由平台按候选填写"},
+    "refutation": {"type": "string", "description": "用 {{language}} 写，为推翻排第一的候选查了什么、有没有推翻；基线历史不足时写明本次其它工具的独立证据"},
+    "ruled_out": {"type": "array", "description": "没选的候选及理由", "items": {
+      "type": "object", "additionalProperties": false, "required": ["candidate"],
+      "properties": {"candidate": {"type": "string", "description": "最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "description": "用 {{language}} 写未选该候选的理由"}}}},
+    "object": {"type": "string", "description": "没有 candidate 时写涉及的对象名，例如 order-api；给了 candidate 时可以不写"},
+    "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
+    "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
+    "evidence": {"type": "array", "description": "依据，用 {{language}} 写；根因至少一条且不能只有知识库", "items": {
+      "type": "object", "additionalProperties": false, "required": ["ref"],
+      "properties": {"ref": {"type": "string", "description": "本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "description": "用 {{language}} 写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
+    "gaps": {"type": "array", "description": "用 {{language}} 写没查到或没能确认的部分", "items": {"type": "string"}},
+    "actions": {"type": "array", "description": "建议的后续操作，title 用 {{language}} 写", "items": {
+      "type": "object", "additionalProperties": false,
       "properties": {
-        "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"], "description": "readonly（只读，8 字符）、approval（需审批，8 字符）或 ticket（工单，6 字符）"},
-        "title": {"type": "string", "maxLength": 50, "description": "必填，最多 50 字，用 {{language}} 写建议操作"},
-        "command": {"type": "string", "maxLength": 100, "description": "可选，最多 100 字，只是建议命令，不代表执行过"}}}}
+        "kind": {"type": "string", "description": "readonly（只读）、approval（需审批）或 ticket（工单）"},
+        "title": {"type": "string", "description": "用 {{language}} 写建议操作"},
+        "command": {"type": "string", "description": "可选，只是建议命令，不代表执行过"}}}}
   }
 }`)
 
@@ -198,7 +194,7 @@ func submitTool(language string) *agent.FinalTool {
 		Name:        submitName,
 		Description: strings.ReplaceAll(submitDescription, "{{language}}", bodyLanguage),
 		Schema:      json.RawMessage(strings.ReplaceAll(string(submitSchema), "{{language}}", bodyLanguage)),
-		Check:       func(args json.RawMessage, steps []agent.Step) error { return check(language, args, steps) },
+		Check:       check,
 	}
 }
 
@@ -258,26 +254,117 @@ func mentionedIDs(s string) []string {
 	return ids
 }
 
-// check is the Check of submit_report. Every problem found is listed, so the model can fix them
-// in one go; nothing is cut short silently, because a shortened finding could change its meaning.
-func check(language string, args json.RawMessage, steps []agent.Step) error {
+// candidatesOf reads the last successful get_rca_candidates of the run: its candidate IDs in order,
+// the object of each, and its verdict. Candidate IDs are numbered per result, so C1 of one call and
+// C1 of a later call may be different objects; only the last result counts, as on the report page.
+func candidatesOf(steps []agent.Step) (ids []string, objects map[string]string, verdict string) {
+	objects = map[string]string{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
+			continue
+		}
+		if match := candidateVerdictPattern.FindStringSubmatch(s.Result); match != nil {
+			verdict = match[1]
+		}
+		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
+			if !slices.Contains(ids, match[1]) {
+				ids = append(ids, match[1])
+			}
+		}
+		for _, match := range candidateObjectPattern.FindAllStringSubmatch(s.Result, -1) {
+			objects[match[1]] = match[2]
+		}
+		break
+	}
+	return ids, objects, verdict
+}
+
+// decodeSubmission reads a submission. A field of the wrong type is left empty rather than refused:
+// the engine has already checked the types against the schema, so that only happens to a draft
+// read back from the record.
+func decodeSubmission(args json.RawMessage) (submission, bool) {
 	var in submission
-	dec := json.NewDecoder(bytes.NewReader(args))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil {
-		return fmt.Errorf("参数不符合要求（%s）", err.Error())
+	err := json.Unmarshal(args, &in)
+	var typeErr *json.UnmarshalTypeError
+	return in, err == nil || errors.As(err, &typeErr)
+}
+
+// tidy applies what the platform tolerates in a submission instead of sending it back: entries
+// without content are dropped, an unknown action kind is read as readonly, a time that cannot be
+// read is left out and a reversed window is turned round, and lists are cut to what a report keeps
+// (cut names those that were). When a candidate is given, the object is the one the candidates
+// result gives it; what the model wrote there is dropped, as it is told to put any further detail
+// in root_cause.
+func tidy(in submission, objects map[string]string) (out submission, cut []string) {
+	out = in
+	out.Conclusion = strings.TrimSpace(in.Conclusion)
+	out.Candidate = strings.TrimSpace(in.Candidate)
+	if object := objects[out.Candidate]; out.Candidate != "" && object != "" {
+		out.Object = object
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return errors.New("参数后面还有多余的内容")
+	start, end := windowTime(in.WindowStart), windowTime(in.WindowEnd)
+	if start != nil && end != nil && start.After(*end) {
+		start, end = end, start
 	}
+	out.WindowStart, out.WindowEnd = formatWindow(start), formatWindow(end)
+
+	keep := func(name string, n, limit int) int {
+		if n > limit {
+			cut = append(cut, name)
+			return limit
+		}
+		return n
+	}
+	out.Evidence = out.Evidence[:0:0]
+	for _, e := range in.Evidence {
+		if strings.TrimSpace(e.Finding) != "" {
+			e.Ref = strings.TrimSpace(e.Ref)
+			out.Evidence = append(out.Evidence, e)
+		}
+	}
+	out.Evidence = out.Evidence[:keep("evidence", len(out.Evidence), maxEvidence)]
+	out.Gaps = nil
+	for _, g := range in.Gaps {
+		if strings.TrimSpace(g) != "" {
+			out.Gaps = append(out.Gaps, g)
+		}
+	}
+	out.Gaps = out.Gaps[:keep("gaps", len(out.Gaps), maxGaps)]
+	out.Actions = nil
+	for _, a := range in.Actions {
+		if strings.TrimSpace(a.Title) == "" {
+			continue
+		}
+		if a.Kind != "readonly" && a.Kind != "approval" && a.Kind != "ticket" {
+			a.Kind = "readonly"
+		}
+		out.Actions = append(out.Actions, a)
+	}
+	out.Actions = out.Actions[:keep("actions", len(out.Actions), maxActions)]
+	out.RuledOut = nil
+	for _, r := range in.RuledOut {
+		if r.Candidate = strings.TrimSpace(r.Candidate); r.Candidate != "" {
+			out.RuledOut = append(out.RuledOut, r)
+		}
+	}
+	out.RuledOut = out.RuledOut[:keep("ruled_out", len(out.RuledOut), maxRuledOut)]
+	return out, cut
+}
+
+// check is the Check of submit_report. It only refuses what would leave a conclusion unfounded or
+// impossible to match to the run; every problem found is listed, so the model can fix them in one
+// go. How the report is written (lengths, counts, times, kinds, language) never makes it refused.
+func check(args json.RawMessage, steps []agent.Step) error {
+	raw, ok := decodeSubmission(args)
+	if !ok {
+		return errors.New("参数不是合法的 JSON 对象")
+	}
+	candidates, objects, verdict := candidatesOf(steps)
+	in, _ := tidy(raw, objects)
 
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
-	tooLong := func(what, s string, limit int, how string) {
-		if n := utf8.RuneCountInString(s); n > limit {
-			bad("%s 共 %d 字，上限 %d 字：%s", what, n, limit, how)
-		}
-	}
 
 	switch in.Conclusion {
 	case conclusionRootCause:
@@ -291,47 +378,13 @@ func check(language string, args json.RawMessage, steps []agent.Step) error {
 	default:
 		bad("conclusion 只能是 root_cause 或 inconclusive")
 	}
-	tooLong("root_cause", in.RootCause, maxRootCause, "请精简，只留根因及关键联系")
-	tooLong("object", in.Object, maxObject, "只写一个对象名，补充说明移到 root_cause")
-	tooLong("candidate", in.Candidate, maxCandidate, "只写候选编号，例如 C1")
-	tooLong("refutation", in.Refutation, maxRefutation, "删去重复的过程描述，只留查了什么、结论是什么")
-	tooLong("window_start", in.WindowStart, maxWindow, "使用简短的 RFC3339 时间，不确定就留空串")
-	tooLong("window_end", in.WindowEnd, maxWindow, "使用简短的 RFC3339 时间，不确定就留空串")
 
-	// Candidate IDs are numbered per result, so C1 of one call and C1 of a later call may be
-	// different objects. Only the last successful result counts, as on the report page.
-	var candidates []string
-	objects := map[string]string{} // candidate ID -> its object, in the last result
-	verdict := ""
-	for i := len(steps) - 1; i >= 0; i-- {
-		s := steps[i]
-		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
-			continue
-		}
-		if match := candidateVerdictPattern.FindStringSubmatch(s.Result); match != nil {
-			verdict = match[1]
-		}
-		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
-			if !slices.Contains(candidates, match[1]) {
-				candidates = append(candidates, match[1])
-			}
-		}
-		for _, match := range candidateObjectPattern.FindAllStringSubmatch(s.Result, -1) {
-			objects[match[1]] = match[2]
-		}
-		break
-	}
 	available := strings.Join(candidates, "、")
 	if available == "" {
 		available = "无"
 	}
 	if in.Candidate != "" && !slices.Contains(candidates, in.Candidate) {
 		bad("candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", in.Candidate, available)
-	}
-	// A model that read C1 off an earlier call means that call's object; the ID alone cannot tell.
-	// Naming the object the last result gives that ID is what makes the choice unambiguous.
-	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !namesObject(in.Object, object) {
-		bad("candidate %s 的对象是 %s，而 object 写成了 %q：object 只写 %s；若要选其它对象，请按最后一次 get_rca_candidates 结果改 candidate", in.Candidate, object, in.Object, object)
 	}
 	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
 		switch verdict {
@@ -342,59 +395,32 @@ func check(language string, args json.RawMessage, steps []agent.Step) error {
 			bad("基线历史不足，候选只是线索；要认定根因，必须写明本次其它工具结果里的独立证据")
 		}
 	}
-	if len(in.RuledOut) > maxRuledOut {
-		bad("ruled_out 最多 %d 条，当前 %d 条：只留最需要排除的候选", maxRuledOut, len(in.RuledOut))
-	}
 	for i, r := range in.RuledOut {
 		if !slices.Contains(candidates, r.Candidate) {
 			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
 		}
-		tooLong(fmt.Sprintf("ruled_out[%d].candidate", i+1), r.Candidate, maxCandidate, "只写候选编号，例如 C2")
-		tooLong(fmt.Sprintf("ruled_out[%d].reason", i+1), r.Reason, maxRuledOutReason, "只留排除该候选的关键理由")
 	}
 
-	start, okStart := parseWindow(in.WindowStart)
-	end, okEnd := parseWindow(in.WindowEnd)
-	if !okStart {
-		bad("window_start 不是 RFC3339 时间（应带时区，如 2026-11-13T10:05:00+08:00），不确定就留空串")
-	}
-	if !okEnd {
-		bad("window_end 不是 RFC3339 时间（应带时区，如 2026-11-13T10:05:00+08:00），不确定就留空串")
-	}
-	if start != nil && end != nil && start.After(*end) {
-		bad("window_start 晚于 window_end")
-	}
-
-	if len(in.Evidence) > maxEvidence {
-		bad("依据最多 %d 条，当前 evidence 有 %d 条：合并重复事实，只留关键依据", maxEvidence, len(in.Evidence))
-	}
 	byRef, refs := citable(steps)
 	var unknown []string
 	onlyKnowledge := len(in.Evidence) > 0
 	independent := false
 	for i, e := range in.Evidence {
-		if strings.TrimSpace(e.Finding) == "" {
-			bad("第 %d 条依据的 finding 为空", i+1)
-		}
-		tooLong(fmt.Sprintf("evidence[%d].ref", i+1), e.Ref, maxRef, "只写引用号，例如 E2")
-		tooLong(fmt.Sprintf("evidence[%d].finding", i+1), e.Finding, maxFinding, "请精简，只留这次调用里的关键事实")
-		if step, ok := byRef[e.Ref]; !ok {
+		step, ok := byRef[e.Ref]
+		if !ok {
 			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
 			onlyKnowledge = false
-		} else {
-			source := origin(step, byRef)
-			if source.Name != "search_knowledge" && source.Name != "read_knowledge" {
-				onlyKnowledge = false
-				if source.Name != "get_rca_candidates" {
-					independent = true
-				}
+			continue
+		}
+		source := origin(step, byRef)
+		if source.Name != "search_knowledge" && source.Name != "read_knowledge" {
+			onlyKnowledge = false
+			if source.Name != "get_rca_candidates" {
+				independent = true
 			}
-			ids := mentionedIDs(step.Result)
-			for _, id := range mentionedIDs(e.Finding) {
-				if !slices.Contains(ids, id) {
-					bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
-				}
-			}
+		}
+		if id, ok := foreignID(e.Finding, step); !ok {
+			bad("第 %d 条依据的编号 %s 没有出现在引用 %s 的结果里", i+1, id, e.Ref)
 		}
 	}
 	if in.Conclusion == conclusionRootCause && onlyKnowledge {
@@ -411,101 +437,38 @@ func check(language string, args json.RawMessage, steps []agent.Step) error {
 		}
 	}
 
-	if len(in.Gaps) > maxGaps {
-		bad("gaps 最多 %d 条，当前 %d 条：合并同类缺口，只留关键缺口", maxGaps, len(in.Gaps))
-	}
-	for i, g := range in.Gaps {
-		tooLong(fmt.Sprintf("gaps[%d]", i+1), g, maxGap, "只留缺什么、怎样补查，不重复调查过程")
-	}
-
-	if len(in.Actions) > maxActions {
-		bad("建议操作最多 %d 条，当前 actions 有 %d 条：只留最优先的后续操作", maxActions, len(in.Actions))
-	}
-	for i, a := range in.Actions {
-		if a.Kind != "readonly" && a.Kind != "approval" && a.Kind != "ticket" {
-			bad("第 %d 条建议操作的 kind 只能是 readonly、approval 或 ticket", i+1)
-		}
-		if strings.TrimSpace(a.Title) == "" {
-			bad("第 %d 条建议操作的 title 为空", i+1)
-		}
-		tooLong(fmt.Sprintf("actions[%d].title", i+1), a.Title, maxTitle, "只写操作及对象，删去背景说明")
-		tooLong(fmt.Sprintf("actions[%d].command", i+1), a.Command, maxCommand, "只留简短命令，复杂操作改在 title 中概述并留空 command")
-	}
-	if language == "en" {
-		total, han := 0, 0
-		var chinese []string
-		body := func(field, text string) {
-			n, h := 0, 0
-			for _, c := range text {
-				if !unicode.IsSpace(c) {
-					n++
-					if unicode.Is(unicode.Han, c) {
-						h++
-					}
-				}
-			}
-			total, han = total+n, han+h
-			if h*2 > n {
-				chinese = append(chinese, field)
-			}
-		}
-		body("root_cause", in.RootCause)
-		body("refutation", in.Refutation)
-		for i, e := range in.Evidence {
-			body(fmt.Sprintf("evidence[%d].finding", i+1), e.Finding)
-		}
-		for i, g := range in.Gaps {
-			body(fmt.Sprintf("gaps[%d]", i+1), g)
-		}
-		for i, a := range in.Actions {
-			body(fmt.Sprintf("actions[%d].title", i+1), a.Title)
-		}
-		if han*2 > total {
-			bad("正文要用英文写，当前主要是中文：请用英文重写 %s", strings.Join(chinese, "、"))
-		}
-	}
-
 	if len(problems) > 0 {
 		return errors.New(strings.Join(problems, "；"))
 	}
 	return nil
 }
 
-// namesObject tells whether the report's object names the candidate's object: the whole of it, or
-// one of the parts it lists ("order-api → mysql-orders"), compared exactly and without regard to
-// case. A prefix is not a name: prod-node-1 does not name prod-node-17.
-func namesObject(object, name string) bool {
-	object = strings.TrimSpace(object)
-	for _, parens := range [][2]string{{"（", "）"}, {"(", ")"}} {
-		if before, _, ok := strings.Cut(object, parens[0]); ok && strings.HasSuffix(object, parens[1]) {
-			object = strings.TrimSpace(before)
-			break
+// foreignID finds a candidate or template ID the finding names that the cited result does not
+// hold; ok is true when there is none.
+func foreignID(finding string, step agent.Step) (id string, ok bool) {
+	ids := mentionedIDs(step.Result)
+	for _, id := range mentionedIDs(finding) {
+		if !slices.Contains(ids, id) {
+			return id, false
 		}
 	}
-	// An edge may be written with or without spaces, and with -> for the arrow.
-	normalize := func(s string) string {
-		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, "->", "→")), ""))
-	}
-	name = normalize(name)
-	if normalize(object) == name {
-		return true
-	}
-	parts := strings.FieldsFunc(strings.ReplaceAll(object, "->", "→"), func(r rune) bool {
-		return r == '→' || r == ',' || r == '，' || r == '、' || r == ';' || r == '；' || unicode.IsSpace(r)
-	})
-	return slices.ContainsFunc(parts, func(part string) bool { return normalize(part) == name })
+	return "", true
 }
 
-// parseWindow reads one end of the time window: an empty string is "not known".
-func parseWindow(s string) (*time.Time, bool) {
-	if strings.TrimSpace(s) == "" {
-		return nil, true
-	}
-	t, err := time.Parse(time.RFC3339, s)
+// windowTime reads one end of the time window; nil when it is empty or cannot be read.
+func windowTime(s string) *time.Time {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(s))
 	if err != nil {
-		return nil, false
+		return nil
 	}
-	return &t, true
+	return &t
+}
+
+func formatWindow(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339Nano)
 }
 
 // outcome is what a finished run makes of a report.
@@ -524,17 +487,19 @@ type outcome struct {
 	gaps        []string
 	traceResume []TraceResume
 	actions     []Action
+	truncated   []string // lists cut to what a report keeps; saveFinished adds the text fields it cuts
 }
 
 const (
-	gapAfterLimit   = "调查在达到上限后提交，可能不完整"
 	gapToolsMissing = "有一组工具当时不可用"
 	noSummary       = "（这次调用没有摘要，展开看结果）"
+	// gapDraftRejected leads why the last draft of a report was sent back, kept as a gap of the
+	// report stored in its place.
+	gapDraftRejected = "报告草稿未通过校验："
 )
 
 // settle turns the result of a run into a report. Only a submission that passed check and says
-// root_cause becomes a candidate root cause; in every other case the report shows no root cause,
-// and its evidence is what the system itself saw succeed in the run, never text of the model.
+// root_cause becomes a candidate root cause; in every other case the report shows no root cause.
 func settle(res agent.Result, steps []agent.Step) (out outcome) {
 	defer func() {
 		out.gaps = append(out.gaps, traceGaps(steps)...)
@@ -552,40 +517,13 @@ func settle(res agent.Result, steps []agent.Step) (out outcome) {
 	case res.Final != nil:
 		return submitted(res, steps)
 	}
-	reasons := map[string]string{
-		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，所以没有给出根因",
-		agent.StopMaxSteps:      "达到模型轮数上限，模型没有提交结论",
-		agent.StopMaxToolCalls:  "达到工具调用次数上限，模型没有提交结论",
-		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交结论",
-		agent.StopMaxTokens:     "模型的输出触到长度上限被截断，没能提交完整报告",
-	}
-	if res.StopReason == agent.StopFinalRejected {
-		last := "没有记录校验信息"
-		for i := len(steps) - 1; i >= 0; i-- {
-			if s := steps[i]; s.Kind == agent.StepTool && s.Name == submitName && s.Status == agent.StepError && s.Error != "" {
-				last = s.Error
-				break
-			}
-		}
-		if utf8.RuneCountInString(last) > 200 {
-			last = string([]rune(last)[:200])
-		}
-		reasons[agent.StopFinalRejected] = "报告多次未通过校验，最后一次的原因是：" + last
-	}
-	reason, ok := reasons[res.StopReason]
-	if !ok {
-		reason = "模型没有提交结构化结论"
-	}
-	code := res.StopReason
-	if code == "" {
-		code = agent.StopNoFinalAnswer
-	}
-	return outcome{status: StatusInconclusive, reasonCode: code, reason: reason + "。下面是调查中取得的依据，可以重新分析。", evidence: collected(steps)}
+	return unsubmitted(res, steps)
 }
 
 func submitted(res agent.Result, steps []agent.Step) outcome {
-	var in submission
-	_ = json.Unmarshal(res.Final, &in) // it passed check
+	raw, _ := decodeSubmission(res.Final) // it passed check
+	_, objects, _ := candidatesOf(steps)
+	in, cut := tidy(raw, objects)
 	byRef, _ := citable(steps)
 	out := outcome{
 		candidate:  in.Candidate,
@@ -594,27 +532,11 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 		object:     in.Object,
 		gaps:       append([]string{}, in.Gaps...),
 		actions:    append([]Action{}, in.Actions...),
+		truncated:  cut,
 	}
-	out.windowStart, _ = parseWindow(in.WindowStart)
-	out.windowEnd, _ = parseWindow(in.WindowEnd)
+	out.windowStart, out.windowEnd = windowTime(in.WindowStart), windowTime(in.WindowEnd)
 	for _, e := range in.Evidence {
-		step := byRef[e.Ref]
-		item := Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding}
-		source := origin(step, byRef)
-		switch source.Name {
-		case "read_knowledge":
-			if title, heading, link, ok := agenttools.KnowledgeSource(source.Result); ok {
-				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
-			}
-		case "search_knowledge": // its hits carry their sections: the one the finding names, or the only one
-			if title, heading, link, ok := agenttools.KnowledgeHitSource(source.Result, e.Finding); ok {
-				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
-			}
-		}
-		out.evidence = append(out.evidence, item)
-	}
-	if res.Status == agent.StatusLimit {
-		out.gaps = append(out.gaps, gapAfterLimit)
+		out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))
 	}
 	if in.Conclusion == conclusionRootCause {
 		out.status, out.rootCause = StatusPending, in.RootCause
@@ -622,6 +544,99 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 		out.status, out.reasonCode, out.reason = StatusInconclusive, "model_inconclusive", "模型判断证据不足以确定根因"
 	}
 	return out
+}
+
+// unsubmitted is the report of a run that ended without a submission that passed check: the time
+// ran out, the model answered in text, or its answer was cut off. It shows no root cause and no
+// object. Its evidence is every successful tool call of the run; the last draft the model submitted
+// adds those of its findings whose citations hold up, and its gaps, and why it was sent back is kept
+// as one more gap.
+func unsubmitted(res agent.Result, steps []agent.Step) outcome {
+	reasons := map[string]string{
+		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，只给出了文字回答，所以没有给出根因",
+		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交通过校验的结论",
+		agent.StopMaxTokens:     "模型的输出触到长度上限被截断，没能提交完整报告",
+	}
+	code := res.StopReason
+	if code == "" {
+		code = agent.StopNoFinalAnswer
+	}
+	reason, ok := reasons[code]
+	if !ok {
+		reason = "模型没有提交结构化结论"
+	}
+	out := outcome{status: StatusInconclusive, reasonCode: code, reason: reason + "。下面是调查中取得的依据，可以重新分析。"}
+
+	draft, hasDraft, rejection := lastDraft(steps)
+	byRef, _ := citable(steps)
+	cited := map[string]bool{}
+	if hasDraft {
+		_, objects, _ := candidatesOf(steps)
+		in, _ := tidy(draft, objects)
+		for _, e := range in.Evidence {
+			step, ok := byRef[e.Ref]
+			if !ok {
+				continue
+			}
+			if _, ok := foreignID(e.Finding, step); !ok {
+				continue
+			}
+			out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))
+			cited[e.Ref] = true
+		}
+		out.gaps = append(out.gaps, in.Gaps...)
+	}
+	for _, e := range collected(steps) {
+		if !cited[e.Ref] {
+			out.evidence = append(out.evidence, e)
+		}
+	}
+	if rejection != "" {
+		if utf8.RuneCountInString(rejection) > 200 {
+			rejection = string([]rune(rejection)[:200])
+		}
+		out.gaps = append(out.gaps, gapDraftRejected+rejection)
+	}
+	return out
+}
+
+// lastDraft reads the last submit_report call of the run back from its record: its arguments, when
+// they are a JSON object, and why it was not accepted, when it was not.
+func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string) {
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if s.Kind != agent.StepTool || s.Name != submitName {
+			continue
+		}
+		if s.Status == agent.StepError {
+			rejection = s.Error
+		}
+		// Arguments that were refused are kept as the model sent them: convert them as the engine would.
+		if args, _ := agent.CheckArguments(submitSchema, s.Arguments); args != nil {
+			draft, ok = decodeSubmission(args)
+		}
+		return draft, ok, rejection
+	}
+	return submission{}, false, ""
+}
+
+// evidenceOf is a cited finding as the report shows it, with the document section it came from when
+// it was read from the knowledge base.
+func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
+	step := byRef[ref]
+	item := Evidence{Ref: ref, StepID: step.ID, Tool: step.Name, Finding: finding}
+	source := origin(step, byRef)
+	switch source.Name {
+	case "read_knowledge":
+		if title, heading, link, ok := agenttools.KnowledgeSource(source.Result); ok {
+			item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+		}
+	case "search_knowledge": // its hits carry their sections: the one the finding names, or the only one
+		if title, heading, link, ok := agenttools.KnowledgeHitSource(source.Result, finding); ok {
+			item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+		}
+	}
+	return item
 }
 
 // collected is every successful tool call of the run, as evidence the system recorded itself.
@@ -637,4 +652,37 @@ func collected(steps []agent.Step) []Evidence {
 		}
 	}
 	return evidence
+}
+
+// clipFields cuts every text field of out to maxText characters and names those it cut, as
+// "root_cause", "evidence[2].finding" or "gaps[0]" (indexes from 0, in the order stored).
+func clipFields(out *outcome) []string {
+	var cut []string
+	clip := func(path string, s *string) {
+		if utf8.RuneCountInString(*s) > maxText {
+			*s = string([]rune(*s)[:maxText])
+			cut = append(cut, path)
+		}
+	}
+	clip("root_cause", &out.rootCause)
+	clip("object", &out.object)
+	clip("refutation", &out.refutation)
+	out.ruledOut = slices.Clone(out.ruledOut)
+	for i := range out.ruledOut {
+		clip(fmt.Sprintf("ruled_out[%d].reason", i), &out.ruledOut[i].Reason)
+	}
+	out.evidence = slices.Clone(out.evidence)
+	for i := range out.evidence {
+		clip(fmt.Sprintf("evidence[%d].finding", i), &out.evidence[i].Finding)
+	}
+	out.gaps = slices.Clone(out.gaps)
+	for i := range out.gaps {
+		clip(fmt.Sprintf("gaps[%d]", i), &out.gaps[i])
+	}
+	out.actions = slices.Clone(out.actions)
+	for i := range out.actions {
+		clip(fmt.Sprintf("actions[%d].title", i), &out.actions[i].Title)
+		clip(fmt.Sprintf("actions[%d].command", i), &out.actions[i].Command)
+	}
+	return cut
 }

@@ -19,7 +19,7 @@ type specialist struct {
 // specialists is the one table of who exists and which built-in tools each gets. A specialist
 // also gets load_skill when the run has it. Tools from MCP servers stay with the coordinator: they
 // are configured by people per site, and the coordinator is the one that has been told about them.
-const specialistNoData = "头一两次查询就发现没有本领域的数据（例如没有任何 MySQL 指标）时，立即返回「没有数据：查了什么、为什么判断没有」，不要继续换查询。"
+const specialistNoData = "查不到本领域的数据（例如环境里根本没有 MySQL 指标）时，直接说没有：查了什么、为什么判断没有。不要反复换写法再查同一类数据。"
 
 var specialists = []specialist{
 	{
