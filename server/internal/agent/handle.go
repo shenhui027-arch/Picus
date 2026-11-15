@@ -231,7 +231,7 @@ func page(full string, ref string, offset int, contains string, max int, outside
 func readResultSpec() llm.ToolSpec {
 	return llm.ToolSpec{
 		Name:        readResultToolName,
-		Description: "取回某次工具结果里没给全的部分。结果开头注明「结果未给全」时才需要用。参数：ref 是那次调用的引用号（如 E3）；offset 从第几条、行或段开始，从 0 数（mode 为 items、lines 或 bytes）；contains 可选，只要包含这个关键字的条目、行或段。bytes 模式的段按原文顺序切分，无分隔符拼接即可还原原文。每次最多返回约 8 KB，next_offset 不为空时说明还有后续。",
+		Description: "取回某次工具结果里没给全或已省略的部分：结果开头注明「结果未给全」，或较早的结果被省略只留了摘要时用。参数：ref 是那次调用的引用号（如 E3）；offset 从第几条、行或段开始，从 0 数（mode 为 items、lines 或 bytes）；contains 可选，只要包含这个关键字的条目、行或段。bytes 模式的段按原文顺序切分，无分隔符拼接即可还原原文。每次最多返回约 8 KB，next_offset 不为空时说明还有后续。",
 		Schema:      json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"ref":{"type":"string"},"offset":{"type":"integer","minimum":0},"contains":{"type":"string"}},"required":["ref"]}`),
 	}
 }

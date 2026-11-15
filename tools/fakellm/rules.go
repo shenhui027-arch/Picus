@@ -255,6 +255,9 @@ func decide(req *chatRequest) reply {
 	if t.has(toolPostmortem) {
 		return decidePostmortem(t)
 	}
+	if req.Model == modelGather && t.has(toolPromQL) {
+		return decideGather(t)
+	}
 	if req.Model == modelLoop && t.has(toolPromQL) {
 		return reply{Text: "继续查询。", Calls: []call{{toolPromQL, map[string]any{"query": "up", "lookback_minutes": 15}}}}
 	}
