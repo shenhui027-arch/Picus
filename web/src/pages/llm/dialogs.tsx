@@ -297,7 +297,8 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const { t } = useTranslation('llm');
   const update = useUpdateModel();
   const [name, setName] = useState(model.name);
-  const [spec, setSpec] = useState(() => specFrom(model));
+  const [initial] = useState(() => specFrom(model));
+  const [spec, setSpec] = useState(initial);
   const values = specValues(spec);
 
   const submit = (event: FormEvent) => {
@@ -309,7 +310,8 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
-      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} />}
+      {/* Nothing known of it yet: say what to fill in, as when adding. */}
+      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0 && spec === initial} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>

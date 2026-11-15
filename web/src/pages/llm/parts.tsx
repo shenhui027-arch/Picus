@@ -215,7 +215,8 @@ function TokenField({ id, label, tip, value, onChange, presets, invalidText, not
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <label htmlFor={id} className="w-[72px] shrink-0 text-xs text-muted">{label}</label>
           {input}
-          {chips}
+          {/* Under the field when the row is too narrow for both. */}
+          <span className="max-[480px]:basis-full max-[480px]:pl-[80px]">{chips}</span>
         </div>
         {message && <div className="pl-[80px]">{message}</div>}
       </div>
