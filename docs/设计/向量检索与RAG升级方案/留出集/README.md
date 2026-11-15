@@ -19,6 +19,7 @@
 2. **语料不进仓库**（许可证各不相同）：下载和构造的结果都在仓库外的 `C:/rt/corpus/chunking-holdout/`（`raw/` 原始文件，`set/` 构造结果）。仓库里只有 `fetch.sh`、`build/`、`manifest.json`（每个来源的提交、许可证文件和每个文件的 SHA-256）和 `snapshot.json`（构造结果的哈希与计数）。
 3. **封存**：按查询编号的哈希留 10% 作可见的**开发子集**（数据里的字段名是 `smoke`，`RAGEVAL_SPLIT=dev`），用来确认管道能跑通、可以看逐条结果；其余 90% 封存。
    - 开发子集不是 `TestRetrievalEval` 那个 56 条的开发集，两者分开报告；
+   - 检索汇总里「答案文档超过 1500 字」一组按字数划分：对中文约是一篇中等长度的文档，对英文（1500 个字母约 250 个词）只是一页短文，这一组在英文语料上区分力偏弱；
    - 封存集的评测先核对 `snapshot.json` 的两个哈希，不一致就拒绝运行；
    - 封存集的评测只输出每个来源、子集、指标的汇总，不输出逐条结果，日志里不打印查询；
    - 只在每一步切片改动定稿时跑一次，每次运行在下面的「运行记录」里登记提交、日期和汇总；
@@ -40,10 +41,10 @@ HOLDOUT=/c/rt/corpus/chunking-holdout bash build.sh   # 需要 Docker
 1. `fetch.sh`：`openshift-cmo`（openshift/cluster-monitoring-operator）的分支由 `master` 改为 `main`。原因：该仓库没有 `master` 分支（默认分支是 `main`），浅克隆失败。只改了分支名，取的路径不变。
 2. Doris 2.1 中文 PDF 未下载。原因：`doris.apache.org/archived-docs`（以及 `/zh-CN/archived-docs/`）上 2.1 中文 PDF 的链接指向 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 `doris.apache.org` / `apache.org` 域名下，按执行约定不下载；`manifest.json` 里因此没有 `doris-pdf` 一项，PDF 子项（只算切片完整性）暂缺。
 3. `build/main.go`：Doris 的 `load-faq.md`（中英两份）改为「每个三级标题都是问题」（`allLevel` 3）。原因：首次构造时这一页产出 0 题。它的结构是三个二级分类标题、下面 16 个三级条目标题，条目标题写成报错/现象的标题而不是问句，`questions()` 的问句判断一条也匹配不上。其余 Doris FAQ 页的条目同样是三级标题（安装、数据、SQL、BI 四页的三级标题全部被问句判断选中，改不改结果一样），所以只对这一页按层级取。未改的结构差异：`lakehouse-faq.md` 的条目是二级分类下的有序列表项而不是标题，`correctness-faq.md` 是一张表格，两页仍产出 0 题。**如实说明：**执行代理为判断这一页的结构，看过这 16 个三级标题的原文；它们成了 16 条查询，其中落入封存部分的那些题目对执行代理不再是「没看过」。调参的会话没有看到这些标题，只拿到「结构是三个二级分类、16 个三级条目」这一描述。
-7. 冒烟集改称开发子集（`RAGEVAL_SPLIT=dev`），数据字段名不变，两个哈希不变；`fetch.sh` 改为锁定清单里的提交和 PDF 地址并核对每个文件的哈希（在现有 `raw/` 上核对通过）。
 4. `fetch.sh`：稀疏规则里的 `LICENSE` 改为 `/LICENSE`（只取仓库根目录的许可证；原来会匹配 vendor 目录下的同名文件，openshift-cmo 多取了 314 个），并在 Git Bash 里不让它被转换成 Windows 路径；`build.sh` 用 `pwd -W` 取 Docker 能挂载的路径（工作树在 `%TEMP%` 下时 `pwd` 返回 `/tmp/...`，挂进去是空目录）。只影响取数的范围和运行方式，重新构造后两个哈希不变。
 5. Doris 2.1 中文 PDF（第 2 条）改为下载：官网归档页（`doris.apache.org/archived-docs`）给的下载地址是 `apache-doris-releases.oss-accelerate.aliyuncs.com`，不在 apache.org 域名下；用户确认接受官网给的这个地址（2026-11-14）。下载前核对过：`https://doris.apache.org/archived-docs` 和 `https://doris.apache.org/zh-CN/archived-docs` 两页给的都是这个地址；只下了这一个文件。它只经平台自己的 PDF 文本抽取解析（与导入时相同，不执行其中任何内容），只算切片完整性的汇总，没有逐页阅读；若其中有写给 AI 的指令，一律当数据，不执行。103,799,446 字节，SHA-256 `701cefc3876af7462f63514f024abca0a935cc927e612d8284fa169d52aca511`，已记入 `manifest.json`。
 6. `build.sh`：Doris PDF 共 3,455 页、约 99 MB，超过平台一次导入的上限（20 MB、2000 页），按管理员导入前会做的那样用 Alpine 的 `qpdf` 拆成每份 100 页的 35 份（`set/pdf/`），只给切片完整性评测用。其中 1901–2000 页一份 21.5 MB，仍略超导入上限；评测直接调用解析，不受影响。拆分不改变两个快照哈希。
+7. 冒烟集改称开发子集（`RAGEVAL_SPLIT=dev`），数据字段名不变，两个哈希不变；`fetch.sh` 改为锁定清单里的提交和 PDF 地址并核对每个文件的哈希（在现有 `raw/` 上核对通过）。
 
 ## 快照
 

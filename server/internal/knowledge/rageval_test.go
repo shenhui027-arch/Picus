@@ -351,7 +351,10 @@ func devCorpus(root string) []testFile {
 	}
 	files = append(files, sampleDocs...)
 	_ = filepath.WalkDir(filepath.Join(root, "docs"), func(p string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") || strings.Contains(p, "向量检索与RAG升级方案") {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".md") || strings.Contains(p, "样例文档") ||
+			// Evaluation write-ups quote every query word for word: in the corpus they would top every
+			// query and push the answers out (they did, after #172 added one).
+			strings.Contains(p, "向量检索与RAG升级方案") || strings.Contains(p, "检索评测") || strings.Contains(p, "rageval") {
 			return nil
 		}
 		b, _ := os.ReadFile(p)
