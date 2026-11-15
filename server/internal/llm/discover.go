@@ -28,6 +28,8 @@ type listed struct {
 	// Described says the two values above are known (from the service or the table of known
 	// models); false means nobody said, which the console shows as "not known" rather than "no".
 	Described bool
+	// MaxOutput is the answer cap to suggest; 0 when not known.
+	MaxOutput int
 }
 
 // listModels asks the provider which models it serves. Anthropic reports the context window and
@@ -46,7 +48,7 @@ func listAnthropic(ctx context.Context, baseURL, key string) ([]listed, error) {
 	var out []listed
 	for pager.Next() && len(out) < maxListed {
 		m := pager.Current()
-		out = append(out, listed{Model: m.ID, ContextWindow: int(m.MaxInputTokens), Reasoning: m.Capabilities.Thinking.Supported, Described: true})
+		out = append(out, listed{Model: m.ID, ContextWindow: int(m.MaxInputTokens), Reasoning: m.Capabilities.Thinking.Supported, Described: true, MaxOutput: int(m.MaxTokens)})
 	}
 	if err := pager.Err(); err != nil {
 		return nil, anthropicFailure(ctx, err, key)
@@ -99,7 +101,7 @@ func listOpenAI(ctx context.Context, baseURL, key string) ([]listed, error) {
 		}
 		item := listed{Model: m.ID}
 		if k := known(m.ID); k.described {
-			item.ContextWindow, item.Reasoning, item.Described = k.contextWindow, k.reasoning, true
+			item.ContextWindow, item.Reasoning, item.MaxOutput, item.Described = k.contextWindow, k.reasoning, k.maxOutput, true
 		}
 		// What the service says of its own model wins over the table.
 		if m.ContextWindow > 0 && validContext(m.ContextWindow) {

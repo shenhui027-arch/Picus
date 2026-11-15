@@ -35,7 +35,10 @@ type capability struct {
 	// nil means the usual three. defaultLevel is what the model uses when none is sent, if stated.
 	levels       []string
 	defaultLevel string
-	described    bool
+	// maxOutput is the answer cap to send, thinking included: the vendor's default where it has one
+	// below the model's maximum (a cap near the whole window leaves no room for the question).
+	maxOutput int
+	described bool
 }
 
 var (
@@ -62,25 +65,27 @@ func ReasoningLevels(modelID string) ([]string, string) {
 // listed rather than guessed.
 var knownModels = []capability{
 	// OpenAI (developers.openai.com/api/docs/models).
-	{model: "gpt-4o", contextWindow: 128000},
-	{model: "gpt-4.1", contextWindow: 1047576},
-	{model: "gpt-5", contextWindow: 400000, reasoning: true},
-	{model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax, defaultLevel: ReasoningMedium},
-	{model: "gpt-6-astra", contextWindow: 1050000, reasoning: true, levels: lowToMax},
-	{model: "gpt-6-luna", contextWindow: 1050000, reasoning: true, levels: lowToMax},
-	{model: "gpt-6.1-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax},
-	{model: "gpt-6.1-terra", contextWindow: 1050000, reasoning: true, levels: lowToMax},
-	{model: "o3", contextWindow: 200000, reasoning: true},
+	{model: "gpt-4o", contextWindow: 128000, maxOutput: 16384},
+	{model: "gpt-4.1", contextWindow: 1047576, maxOutput: 32768},
+	{model: "gpt-5", contextWindow: 400000, reasoning: true, maxOutput: 128000},
+	{model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax, defaultLevel: ReasoningMedium, maxOutput: 128000},
+	{model: "gpt-6-astra", contextWindow: 1050000, reasoning: true, levels: lowToMax, maxOutput: 128000},
+	{model: "gpt-6-luna", contextWindow: 1050000, reasoning: true, levels: lowToMax, maxOutput: 128000},
+	{model: "gpt-6.1-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax, maxOutput: 128000},
+	{model: "gpt-6.1-terra", contextWindow: 1050000, reasoning: true, levels: lowToMax, maxOutput: 128000},
+	{model: "o3", contextWindow: 200000, reasoning: true, maxOutput: 100000},
 	// DeepSeek (api-docs.deepseek.com, GET /models). Thinking is on by default; reasoning_effort
-	// takes low / high / max (default high) and maps medium to high. deepseek-v4-flash is the old name of
+	// takes low / high / max (default high) and maps medium to high. max_tokens goes up to 393216;
+	// 65536 is its own default in thinking mode. deepseek-v4-flash is the old name of
 	// deepseek-flash and still accepted; deepseek-chat and deepseek-reasoner were retired on 2026-07-24.
-	{model: "deepseek-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
-	{model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
-	{model: "deepseek-v4-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
-	// Kimi (platform.kimi.com/docs). K3 always thinks; reasoning_effort takes low / high / max (default max).
+	{model: "deepseek-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh, maxOutput: 65536},
+	{model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh, maxOutput: 65536},
+	{model: "deepseek-v4-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh, maxOutput: 65536},
+	// Kimi (platform.kimi.com/docs). K3 always thinks; reasoning_effort takes low / high / max (default max);
+	// 131072 is its default answer cap.
 	// The moonshot-v1 models are offline.
-	{model: "kimi-k3", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax},
-	{model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax},
+	{model: "kimi-k3", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax, maxOutput: 131072},
+	{model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax, maxOutput: 131072},
 }
 
 // known returns what is known of a model: the entry with its exact name, or the longest whose name

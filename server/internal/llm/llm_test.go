@@ -394,7 +394,7 @@ func TestEchoedKeyIsMasked(t *testing.T) {
 	newModel(t, p, nil)
 	provider.failWith(401)
 
-	_, err := newOpenAI(provider.URL+"/v1", "m", secret, false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	_, err := newOpenAI(provider.URL+"/v1", "m", secret, false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 	var apiErr *Error
 	if !errors.As(err, &apiErr) || strings.Contains(apiErr.Detail, secret) || !strings.Contains(apiErr.Detail, "***") {
 		t.Fatalf("detail: %v", err)
@@ -730,8 +730,8 @@ func TestDiscoverListsTheModelsOfAProvider(t *testing.T) {
 
 	// A model typed by hand is looked up before it is added.
 	for model, want := range map[string]string{
-		"deepseek-flash": `{"context_window":1048576,"described":true,"reasoning":true}`,
-		"nameless-model": `{"context_window":0,"described":false,"reasoning":false}`,
+		"deepseek-flash": `{"context_window":1048576,"described":true,"max_output":65536,"reasoning":true}`,
+		"nameless-model": `{"context_window":0,"described":false,"max_output":0,"reasoning":false}`,
 	} {
 		status, raw := api(t, "admin", "GET", "/api/v1/llm/known-model?model="+model, nil)
 		if status != 200 || strings.TrimSpace(string(raw)) != want {
@@ -857,5 +857,28 @@ func TestMigrationMovesOldModelsIntoProviders(t *testing.T) {
 	}
 	if b.provider != "Claude" || b.kind != "anthropic" || b.model != "claude-x" || b.key != nil || b.providerOn || b.modelOn || b.defaultOf.Valid {
 		t.Fatalf("second model: %+v", b)
+	}
+}
+
+// A model that thinks first may use the test's small cap on thinking alone; that still shows the
+// model answers, and the test passes.
+func TestConnectionTestPassesAModelThatOnlyThought(t *testing.T) {
+	setup(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		if !strings.Contains(string(raw), `"max_tokens":1024`) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"unexpected cap"}}`))
+			return
+		}
+		sse(w, chunk(`{"reasoning_content":"用户要我回复 ok"}`, "length", ""), ev("", "[DONE]"))
+	}))
+	defer server.Close()
+	p := newProvider(t, &fakeProvider{Server: server}, nil)
+	newModel(t, p, map[string]any{"model": "thinker"})
+	status, raw := api(t, "admin", "POST", fmt.Sprintf("/api/v1/llm/providers/%d/test", p.ID), nil)
+	mustStatus(t, 200, status, raw)
+	if got := decode[Provider](t, raw); !got.TestOK {
+		t.Fatalf("a model that only thought failed the test: %s", raw)
 	}
 }

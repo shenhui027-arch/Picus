@@ -29,6 +29,7 @@ type modelInput struct {
 	Enabled       bool
 	ContextWindow int
 	Reasoning     bool
+	MaxOutput     int
 	Capability    string
 }
 
@@ -38,6 +39,7 @@ type modelPatch struct {
 	Enabled       *bool
 	ContextWindow *int
 	Reasoning     *bool
+	MaxOutput     *int
 }
 
 // providers lists the providers (one when id is not 0) with their models.
@@ -217,8 +219,8 @@ func (s *Service) createModels(ctx context.Context, actor string, providerID int
 	for _, m := range in {
 		var id int64
 		err := tx.QueryRow(ctx,
-			`INSERT INTO llm_models (provider_id, model, name, enabled, context_window, reasoning, capability) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-			providerID, m.Model, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Capability).Scan(&id)
+			`INSERT INTO llm_models (provider_id, model, name, enabled, context_window, reasoning, capability, max_output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+			providerID, m.Model, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Capability, m.MaxOutput).Scan(&id)
 		var pgErr *pgconn.PgError
 		switch {
 		case errors.As(err, &pgErr) && pgErr.Code == "23505":
@@ -245,8 +247,8 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, p mod
 	tag, err := tx.Exec(ctx,
 		`UPDATE llm_models
 		    SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), context_window = COALESCE($4, context_window),
-		        reasoning = COALESCE($5, reasoning), updated_at = now()
-		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning)
+		        reasoning = COALESCE($5, reasoning), max_output = COALESCE($6, max_output), updated_at = now()
+		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput)
 	if err != nil {
 		return err
 	}

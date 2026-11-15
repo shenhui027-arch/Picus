@@ -569,6 +569,8 @@ func forward(s *stream, e agent.Event) {
 	switch e.Type {
 	case agent.EventText:
 		s.send("text", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
+	case agent.EventThinking:
+		s.send("thinking", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
 		step := publicStep(*e.Step)
 		step.Result = ""

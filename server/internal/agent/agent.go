@@ -240,6 +240,7 @@ type Step struct {
 // Event types.
 const (
 	EventText      = "text"       // Delta holds a piece of the text of the model
+	EventThinking  = "thinking"   // Delta holds a piece of the model's thinking, not part of the answer
 	EventStepStart = "step_start" // Step holds a tool or delegate step that began
 	EventStepEnd   = "step_end"   // Step holds the same step, finished
 	EventNotice    = "notice"     // Message says a limit was hit, or that older results were compressed

@@ -59,6 +59,9 @@ type Request struct {
 	// Reasoning asks for a thinking effort: "" (not specified) or one of the Reasoning* levels the
 	// model offers (ReasoningLevels). It is only sent to models configured as supporting it.
 	Reasoning string
+	// OnReasoning, when set, receives the model's thinking text as it streams, for a person to
+	// follow; it never becomes part of the answer.
+	OnReasoning func(delta string)
 }
 
 // Thinking efforts for Request.Reasoning.
@@ -74,9 +77,11 @@ const ToolChoiceNone = "none"
 
 // Why the model stopped.
 const (
-	StopEnd       = "end"        // it finished its answer
-	StopToolUse   = "tool_use"   // it wants the tool calls in the response run
-	StopMaxTokens = "max_tokens" // the answer was cut off at the token limit
+	StopEnd     = "end"      // it finished its answer
+	StopToolUse = "tool_use" // it wants the tool calls in the response run
+	// StopMaxTokens: the answer was cut off at the token limit (OpenAI-compatible finish_reason
+	// "length", Anthropic stop_reason "max_tokens"). The Response holds what came before the cut.
+	StopMaxTokens = "max_tokens"
 	StopOther     = "other"
 )
 
