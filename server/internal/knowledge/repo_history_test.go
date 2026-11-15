@@ -128,10 +128,9 @@ func TestCheckEstimatesFiles(t *testing.T) {
 // fetch instead, as before.
 func TestNotesFallBackWhenByPathIsTooLarge(t *testing.T) {
 	env := newTestEnv(t)
+	defer func(limits gitfetch.Limits) { historyLimits = limits }(historyLimits)
+	historyLimits.StepBytes = 20 << 10
 	env.startRepoSync()
-	small := gitfetch.DefaultLimits
-	small.StepBytes = 20 << 10
-	env.module.history = gitfetch.New(env.module.historyCache, small)
 	s := gitfetchtest.New(t, gitfetchtest.Options{})
 	s.Commit("first", map[string]*string{"a.go": str("package a\n")})
 	s.Tag("1.0.0", "")

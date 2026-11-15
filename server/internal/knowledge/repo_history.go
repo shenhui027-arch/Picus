@@ -34,6 +34,9 @@ const (
 // historySecrets are files whose diff is never fetched, whatever the source's rules say.
 var historySecrets = []string{".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*", "*.p12", "*.pfx", "*.jks", "*.keystore"}
 
+// historyLimits are the fetch limits history starts with; a test lowers them before the start.
+var historyLimits = gitfetch.DefaultLimits
+
 // History is a source's history availability as the API shows it.
 type History struct {
 	// Status: "" not checked yet, "ok", "unsupported" (Detail names what the server lacks) or
@@ -62,7 +65,7 @@ func (m *Module) startHistory(ctx context.Context) {
 		m.log.Error("open repository history cache", "error", err)
 		return
 	}
-	history := gitfetch.New(cache, gitfetch.DefaultLimits)
+	history := gitfetch.New(cache, historyLimits)
 	rows, err := m.store.listRepos(ctx)
 	if err != nil {
 		m.log.Error("list repository history sources", "error", err)
@@ -73,8 +76,8 @@ func (m *Module) startHistory(ctx context.Context) {
 		ids[i] = row.ID
 	}
 	if err := cache.Prune(ids); err != nil {
+		// A leftover that cannot be removed only keeps its disk space.
 		m.log.Error("prune repository history cache", "error", err)
-		return
 	}
 	m.history, m.historyCache = history, cache
 }

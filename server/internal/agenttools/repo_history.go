@@ -99,7 +99,7 @@ func (t *toolset) versionCommits() agent.Tool {
 	return tool("version_commits",
 		"查看两个版本之间新增的提交，按时间从新到旧分页。"+
 			"何时用：先用报错原文做 search_knowledge 检索，再用 find_definition、find_references 定位文件和函数，结合 repo_versions 选择区间，查看这个文件在版本之间改过什么。"+
-			"参数：repo 为必填来源名，to 为必填目标标签；from 可选，默认取同一发布线的前一版，首版取上一发布线的最新版；非语义化版本须同时指定两个标签。"+
+			"参数：repo 为必填来源名，to 为必填目标标签；from 可选，默认取同一发布线的前一版；to 是发布线的第一个版本（x.y.0）时必须显式给 from；非语义化版本须同时指定两个标签。"+
 			"offset 默认 0，limit 默认 30、上限 100。每步只取一点，挑一个相关提交再用 commit_detail 看文件和 diff；把列表里的完整提交号原样传给 commit_detail。"+
 			historyNote,
 		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名。"},"to":{"type":"string","description":"目标版本标签。"},"from":{"type":"string","description":"起始版本标签，省略时取前一版。"},"offset":{"type":"integer","minimum":0,"description":"跳过的提交数，默认 0。"},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"本次最多返回多少条，默认 30，上限 100。"}},"required":["repo","to"]}`,

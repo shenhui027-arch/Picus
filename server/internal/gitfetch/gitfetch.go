@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -256,7 +257,10 @@ func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (In
 			err = plumbing.ErrObjectNotFound
 		}
 		if err == nil && !out.Truncated {
-			err = rememberInterval(dir, base, head)
+			// Not remembered, the interval is only fetched again next time: the answer stands.
+			if err := rememberInterval(dir, base, head); err != nil {
+				slog.Warn("remember fetched interval", "source", src.ID, "error", err)
+			}
 		}
 		return err
 	})
