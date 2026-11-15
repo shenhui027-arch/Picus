@@ -4,6 +4,7 @@ import (
 	"math"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -143,6 +144,15 @@ func TestRankRecurringBaseline(t *testing.T) {
 		{"rate window plus step: just past it", input(history, known, wide+time.Second, 2*time.Minute, time.Minute, 30*time.Second), true, false},
 		{"two-minute floor: at the tolerance", input(history, known, 2*time.Minute, 30*time.Second, 30*time.Second, 15*time.Second), false, false},
 		{"two-minute floor: just past it", input(history, known, 2*time.Minute+time.Second, 30*time.Second, 30*time.Second, 15*time.Second), true, false},
+	}
+	// The same quiet history, but this time db's instances were also replaced just before: not ruled out by its past.
+	changed := input(nil, known, 0, time.Minute, time.Minute, 15*time.Second)
+	changed.Objects[1].Changes = []Change{{Kind: ChangeInstances, What: "instances", At: Window{Start: fault.Start.Add(-30 * time.Second), End: fault.Start}, Detail: "2 个新实例"}}
+	if got := Rank(changed); slices.ContainsFunc(got.Excluded, func(e Excluded) bool { return e.Object == "db" }) ||
+		!slices.ContainsFunc(got.Candidates, func(cand Candidate) bool {
+			return cand.Object == "db" && slices.ContainsFunc(cand.Against, func(e Evidence) bool { return strings.Contains(e.Text, "不按历史排除") })
+		}) {
+		t.Errorf("a fresh instance change with a quiet history: excluded %+v, candidates %+v", got.Excluded, got.Candidates)
 	}
 	for _, c := range cases {
 		got := Rank(c.in)
