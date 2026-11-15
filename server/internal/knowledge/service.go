@@ -345,10 +345,17 @@ func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
 		if item.Document.RepoID != nil {
 			continue
 		}
-		body := sectionBody(chunks[item.Chunk.ID], item.Chunk.Ordinal)
-		if body.Chunks == 0 { // the document changed between the search and this read
+		sec, ok := chunks[item.Chunk.ID]
+		if !ok { // the document changed between the search and this read
 			continue
 		}
+		body := sectionBody(sec.chunks, item.Chunk.Ordinal)
+		if body.Chunks == 0 {
+			continue
+		}
+		// Only the chunks around the hit were read: the section's extent says whether that is all of it.
+		body.Chunks = sec.total
+		body.Truncated = body.FirstOrdinal > sec.first || body.LastOrdinal < sec.last
 		item.Section = &body
 	}
 	return nil

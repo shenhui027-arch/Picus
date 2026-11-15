@@ -150,7 +150,7 @@ func TestSearchKnowledgeReturnsSectionContent(t *testing.T) {
 					!strings.Contains(out["note"].(string), "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。") {
 					t.Fatalf("truncated content = %v", out)
 				}
-			} else if hit["content_truncated"] != nil || hit["read_more"] != nil || out["note"] != nil {
+			} else if hit["content_truncated"] != nil || hit["read_more"] != nil || strings.Contains(out["note"].(string), "部分命中") || !strings.Contains(out["note"].(string), "只是参考线索") {
 				t.Fatalf("whole content = %v", out)
 			}
 			if call := f.only(t); call.path != "/api/v1/knowledge/search" || call.query.Get("q") != "日志" {

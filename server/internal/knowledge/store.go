@@ -533,10 +533,23 @@ type hitChunk struct {
 	startLine, endLine *int
 }
 
-// sectionChunks returns, per hit chunk id, the chunks of the same document and section in order.
-// A chunk outside any section (section < 0: plain text, a PDF page) is its own section.
-func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64][]sectionChunk, error) {
-	out := make(map[int64][]sectionChunk, len(hits))
+// sectionNeighbours is how many chunks before and after the hit are read for its section: more than
+// sectionTokensMax ever holds, and not the thousand chunks of a long document under one heading.
+const sectionNeighbours = 12
+
+// hitSection is the part of a hit's section that was read, and the section's whole extent.
+type hitSection struct {
+	chunks      []sectionChunk
+	total       int // chunks of the section
+	first, last int // its first and last ordinal
+}
+
+// sectionChunks returns, per hit chunk id, the chunks of the same document and section around the
+// hit, in order, with the section's extent. A chunk outside any section (section < 0: plain text,
+// a PDF page) is its own section. A hit whose chunk is no longer the one the search saw (the
+// document was cut again in between) has no entry: its text may not be what was matched.
+func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64]hitSection, error) {
+	out := make(map[int64]hitSection, len(hits))
 	var ids, documentIDs []int64
 	var sections, ordinals []int
 	for _, h := range hits {
@@ -552,11 +565,18 @@ func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64]
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx, `
-		SELECT h.id, c.ordinal, c.content
+		SELECT h.id, c.ordinal, c.content, e.total, e.first, e.last
 		  FROM unnest($1::bigint[], $2::bigint[], $3::int[], $4::int[]) AS h(id, document_id, section, ordinal)
+		  JOIN knowledge_chunks k ON k.id = h.id AND k.document_id = h.document_id AND k.ordinal = h.ordinal AND k.section = h.section
+		  JOIN LATERAL (
+		       SELECT count(*) AS total, min(x.ordinal) AS first, max(x.ordinal) AS last
+		         FROM knowledge_chunks x
+		        WHERE x.document_id = h.document_id
+		          AND ((h.section >= 0 AND x.section = h.section) OR (h.section < 0 AND x.ordinal = h.ordinal))) e ON true
 		  JOIN knowledge_chunks c ON c.document_id = h.document_id
 		   AND ((h.section >= 0 AND c.section = h.section) OR (h.section < 0 AND c.ordinal = h.ordinal))
-		 ORDER BY c.document_id, c.ordinal`, ids, documentIDs, sections, ordinals)
+		   AND c.ordinal BETWEEN h.ordinal - $5::int AND h.ordinal + $5::int
+		 ORDER BY c.document_id, c.ordinal`, ids, documentIDs, sections, ordinals, sectionNeighbours)
 	if err != nil {
 		return nil, fmt.Errorf("load hit sections: %w", err)
 	}
@@ -564,10 +584,12 @@ func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64]
 	for rows.Next() {
 		var id int64
 		var c sectionChunk
-		if err := rows.Scan(&id, &c.ordinal, &c.content); err != nil {
+		sec := hitSection{}
+		if err := rows.Scan(&id, &c.ordinal, &c.content, &sec.total, &sec.first, &sec.last); err != nil {
 			return nil, fmt.Errorf("scan hit section: %w", err)
 		}
-		out[id] = append(out[id], c)
+		sec.chunks = append(out[id].chunks, c)
+		out[id] = sec
 	}
 	return out, rows.Err()
 }

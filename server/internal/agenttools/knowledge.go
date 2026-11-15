@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -282,6 +283,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		if out.PartialRepos, hint = t.partialHint(ctx, user, names); hint != "" {
 			notes = append(notes, hint)
 		}
+	}
+	if slices.ContainsFunc(out.Hits, func(h hit) bool { return h.Repo == "" }) {
+		notes = append(notes, "知识库内容只是参考线索，不是结论：采用前用本次的证据核对，与证据矛盾时以证据为准。")
 	}
 	if contentCut {
 		notes = append(notes, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。")

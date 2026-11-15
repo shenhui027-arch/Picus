@@ -483,7 +483,7 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 			if title, heading, link, ok := agenttools.KnowledgeSource(step.Result); ok {
 				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
 			}
-		case "search_knowledge": // its hits carry their sections: the one the finding names, else the first
+		case "search_knowledge": // its hits carry their sections: the one the finding names, or the only one
 			if title, heading, link, ok := agenttools.KnowledgeHitSource(step.Result, e.Finding); ok {
 				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
 			}

@@ -160,13 +160,18 @@ func TestReadKnowledgeSaysWhenALoneChunkIsCut(t *testing.T) {
 	}
 }
 
-func TestKnowledgeHitSourcePrefersTheHitTheFindingNames(t *testing.T) {
-	result := `[E3] {"hits":[{"title":"磁盘清理","heading":"步骤","link":"/knowledge/documents/1?section=2"},{"title":"连接池打满","heading":"处置","link":"/knowledge/documents/2?section=0"}]}`
-	if title, heading, link, ok := KnowledgeHitSource(result, "《连接池打满》提到先扩容（仅供参考）"); !ok || title != "连接池打满" || heading != "处置" || link != "/knowledge/documents/2?section=0" {
-		t.Fatalf("named hit: %q %q %q %v", title, heading, link, ok)
+func TestKnowledgeHitSourceIsTheHitTheFindingNames(t *testing.T) {
+	result := `[E3] {"hits":[{"title":"Redis","heading":"概述","link":"/knowledge/documents/1?section=0"},{"title":"Redis 连接池排查手册","heading":"处置","link":"/knowledge/documents/2?section=3"}]}`
+	if title, heading, link, ok := KnowledgeHitSource(result, "《Redis 连接池排查手册》提到先扩容（仅供参考）"); !ok || title != "Redis 连接池排查手册" || heading != "处置" || link != "/knowledge/documents/2?section=3" {
+		t.Fatalf("the longest named title: %q %q %q %v", title, heading, link, ok)
 	}
-	if title, _, _, ok := KnowledgeHitSource(result, "知识库里有类似处理"); !ok || title != "磁盘清理" {
-		t.Fatalf("first hit: %q %v", title, ok)
+	// Several hits and none named: no source, rather than the first one's.
+	if title, _, _, ok := KnowledgeHitSource(result, "知识库里有类似处理"); ok {
+		t.Fatalf("unnamed among several: %q", title)
+	}
+	// The only hit needs no naming.
+	if title, _, _, ok := KnowledgeHitSource(`{"hits":[{"title":"磁盘清理","heading":"步骤","link":"/knowledge/documents/1?section=2"}]}`, "知识库里有类似处理"); !ok || title != "磁盘清理" {
+		t.Fatalf("the only hit: %q %v", title, ok)
 	}
 	if _, _, _, ok := KnowledgeHitSource(`{"hits":[]}`, "x"); ok {
 		t.Fatal("no hits, yet a source")

@@ -248,8 +248,10 @@ func KnowledgeSource(result string) (title, heading, link string, ok bool) {
 }
 
 // KnowledgeHitSource reads where a piece of evidence that cites a search_knowledge result came
-// from: the hit whose title the finding names, else the first hit. ok is false when the result has
-// no hits or was cut before its end.
+// from: the hit whose title the finding names (the longest such title, so "Redis" does not take
+// what names "Redis 连接池排查手册"), or the only hit there is. With several hits and none named
+// there is no telling which one was meant: no source, rather than a link to the wrong document.
+// ok is also false when the result was cut before its end.
 func KnowledgeHitSource(result, finding string) (title, heading, link string, ok bool) {
 	start := strings.IndexByte(result, '{')
 	if start < 0 {
@@ -265,12 +267,18 @@ func KnowledgeHitSource(result, finding string) (title, heading, link string, ok
 	if json.Unmarshal([]byte(result[start:]), &out) != nil || len(out.Hits) == 0 {
 		return "", "", "", false
 	}
-	hit := out.Hits[0]
-	for _, h := range out.Hits {
-		if h.Title != "" && strings.Contains(finding, h.Title) {
-			hit = h
-			break
+	at := -1
+	for i, h := range out.Hits {
+		if h.Title != "" && strings.Contains(finding, h.Title) && (at < 0 || len(h.Title) > len(out.Hits[at].Title)) {
+			at = i
 		}
 	}
+	if at < 0 {
+		if len(out.Hits) != 1 {
+			return "", "", "", false
+		}
+		at = 0
+	}
+	hit := out.Hits[at]
 	return hit.Title, hit.Heading, hit.Link, hit.Title != "" && hit.Link != ""
 }
