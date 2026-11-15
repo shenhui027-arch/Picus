@@ -41,11 +41,11 @@ func (c indexCounts) coverage() float64 {
 func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
 
 // leftOut is what a switch would leave without a vector for good: given up, or always too slow.
-func (c indexCounts) leftOut() int { return c.GaveUp + c.Slow }
+func (c indexCounts) leftOut() int64 { return c.GaveUp + c.Slow }
 
 // switchAllowed is how many chunks may be left out: 0.5% of all, and at least one, so that a single
 // slow or abandoned input does not block a small library forever.
-func (c indexCounts) switchAllowed() int {
+func (c indexCounts) switchAllowed() int64 {
 	return max((c.Indexed+c.Pending+c.Retrying+c.Slow+c.GaveUp)/200, 1)
 }
 
@@ -73,8 +73,8 @@ type indexSpace struct {
 	CanSwitch     bool        `json:"can_switch"`
 	SwitchBlock   string      `json:"switch_block,omitempty"`
 	// With switch_block "left_out": how many are left out and how many may be.
-	SwitchLeftOut int `json:"switch_left_out,omitempty"`
-	SwitchAllowed int `json:"switch_allowed,omitempty"`
+	SwitchLeftOut int64 `json:"switch_left_out,omitempty"`
+	SwitchAllowed int64 `json:"switch_allowed,omitempty"`
 }
 
 type indexSource struct {
