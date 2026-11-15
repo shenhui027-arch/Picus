@@ -64,6 +64,11 @@ export function createConversation() {
   return api<Conversation>('/assistant/conversations', { method: 'POST', body: {} });
 }
 
+/** Removes a conversation that was created for a send the reader walked away from. */
+export function discardConversation(id: string) {
+  return api<void>(`/assistant/conversations/${id}`, { method: 'DELETE' });
+}
+
 /** Cancels the reply being written in a conversation; succeeds when there is none, too. */
 export function stopReply(id: string) {
   return api<void>(`/assistant/conversations/${id}/stop`, { method: 'POST', body: {} });

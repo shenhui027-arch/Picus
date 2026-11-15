@@ -66,11 +66,11 @@ func TestLiveServers(t *testing.T) {
 			t.Logf("diff of %s: %d files, truncated %v, %d KB (%s)", head[:12], len(diff.Files), diff.Truncated, diff.Bytes>>10, time.Since(start).Round(time.Millisecond))
 			start = time.Now()
 			files := 0
-			_, _, received, err := f.Files(t.Context(), src, c.branch, func(p string) bool { return strings.HasPrefix(p, c.notes) }, 512<<10, 500, func(gitfetch.File) error { files++; return nil })
+			_, err = f.Files(t.Context(), src, c.branch, func(p string) bool { return strings.HasPrefix(p, c.notes) }, 512<<10, func(gitfetch.File) error { files++; return nil })
 			if err != nil || files == 0 {
 				t.Fatalf("release notes by path: %d files, %v", files, err)
 			}
-			t.Logf("release notes %s on %s: %d files, %d KB (%s)", c.notes, c.branch, files, received>>10, time.Since(start).Round(time.Millisecond))
+			t.Logf("release notes %s on %s: %d files (%s)", c.notes, c.branch, files, time.Since(start).Round(time.Millisecond))
 			again, err := f.Interval(t.Context(), src, c.from, c.to)
 			if err != nil || again.Bytes != 0 {
 				t.Fatalf("second interval fetched %d bytes: %v", again.Bytes, err)

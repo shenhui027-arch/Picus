@@ -16,6 +16,8 @@ import (
 var (
 	errNotFound     = errors.New("document not found")
 	errRepoDocument = errors.New("document belongs to a repository source")
+	// errAttrsNotEditable: repository files and incident cases take their attributes from their source.
+	errAttrsNotEditable = errors.New("document attributes are not editable")
 )
 
 type store struct {
@@ -43,25 +45,41 @@ type Document struct {
 	RepoID      *int64 `json:"repo_id"`
 	RepoPath    string `json:"repo_path"`
 	RepoCommit  string `json:"repo_commit"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	// VerifiedAt is the day the content was last checked, as YYYY-MM-DD.
+	VerifiedAt        *string `json:"verified_at"`
+	NeedsVerification bool    `json:"needs_verification"`
 }
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
 	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
-	d.repo_id, d.repo_path, d.repo_commit`
+	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD')`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
-		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit}
+		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit,
+		&d.Service, &d.Environment, &d.VerifiedAt}
 }
 
 // newDocument is a parsed upload ready to be stored.
 type newDocument struct {
 	title, docType, format, source, owner, path, body, sha256, importedBy string
+	service, environment                                                  string
+	verifiedAt                                                            *string // YYYY-MM-DD
 	original                                                              []byte
 	incidentID                                                            *int64
 	caseVersion                                                           *int64
 	updatedAt                                                             time.Time
 	chunks                                                                []chunk
+	// fileAttrs names the attributes the file itself sets; they win over edits made in the console.
+	fileAttrs []string
+}
+
+// keepEdited is the upsert condition under which a stored attribute survives a re-import: it was
+// edited in the console and the new file does not set it. $19 holds the file's attributes.
+func keepEdited(attr string) string {
+	return `('` + attr + `' = ANY(knowledge_documents.attrs_edited) AND NOT ('` + attr + `' = ANY($19::text[])))`
 }
 
 // save inserts the document, or replaces the one stored under the same path, together with all
@@ -75,19 +93,31 @@ func (s *store) save(ctx context.Context, doc newDocument) (Document, bool, erro
 
 	var id int64
 	var replaced bool
+	fileAttrs := doc.fileAttrs
+	if fileAttrs == nil {
+		fileAttrs = []string{} // NULL would make every ANY/ALL test below unknown
+	}
 	// xmax is set only on a row the upsert updated, which tells a replacement from a new document.
 	err = tx.QueryRow(ctx, `
-		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO knowledge_documents (title, doc_type, format, source, owner, path, body, original, size_bytes, sha256, updated_at, imported_by, incident_id, case_version, chunker_version,
+			service, environment, verified_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18::text::date)
 		ON CONFLICT (path) DO UPDATE SET
-			title = EXCLUDED.title, doc_type = EXCLUDED.doc_type, format = EXCLUDED.format, source = EXCLUDED.source,
-			owner = EXCLUDED.owner, body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
+			title = EXCLUDED.title, format = EXCLUDED.format, source = EXCLUDED.source,
+			body = EXCLUDED.body, original = EXCLUDED.original, size_bytes = EXCLUDED.size_bytes,
 			sha256 = EXCLUDED.sha256, updated_at = EXCLUDED.updated_at, imported_at = now(), imported_by = EXCLUDED.imported_by,
 			incident_id = EXCLUDED.incident_id, case_version = EXCLUDED.case_version, chunker_version = EXCLUDED.chunker_version,
-			rechunk_failures = 0
+			rechunk_failures = 0,
+			doc_type = CASE WHEN `+keepEdited("type")+` THEN knowledge_documents.doc_type ELSE EXCLUDED.doc_type END,
+			owner = CASE WHEN `+keepEdited("owner")+` THEN knowledge_documents.owner ELSE EXCLUDED.owner END,
+			service = CASE WHEN `+keepEdited("service")+` THEN knowledge_documents.service ELSE EXCLUDED.service END,
+			environment = CASE WHEN `+keepEdited("environment")+` THEN knowledge_documents.environment ELSE EXCLUDED.environment END,
+			verified_at = CASE WHEN `+keepEdited("verified_at")+` THEN knowledge_documents.verified_at ELSE EXCLUDED.verified_at END,
+			attrs_edited = ARRAY(SELECT a FROM unnest(knowledge_documents.attrs_edited) AS a WHERE a <> ALL($19::text[]))
 		RETURNING id, xmax::text <> '0'`,
 		doc.title, doc.docType, doc.format, doc.source, doc.owner, doc.path, doc.body, doc.original, len(doc.original),
 		doc.sha256, doc.updatedAt, doc.importedBy, doc.incidentID, doc.caseVersion, chunkerVersion,
+		doc.service, doc.environment, doc.verifiedAt, fileAttrs,
 	).Scan(&id, &replaced)
 	if err != nil {
 		return Document{}, false, fmt.Errorf("upsert document: %w", err)
@@ -133,11 +163,8 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
 		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
-		heading := c.heading
-		if keywordHeadingPath {
-			heading = firstNonEmpty(c.headingPath, c.heading)
-		}
-		vectors[i] = chunkVector(title, heading, c.content, continuation(chunks, i))
+		// The B weight goes to the whole heading path: a chunk is found by its parents' headings too.
+		vectors[i] = chunkVector(title, firstNonEmpty(c.headingPath, c.heading), c.content, continuation(chunks, i))
 		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `
@@ -152,18 +179,36 @@ func (s *store) replaceChunks(ctx context.Context, tx pgx.Tx, docID int64, title
 	return deleteUnreferenced(ctx, tx, oldKeys)
 }
 
+// attrFilter narrows documents to exact attribute values; an empty field does not narrow.
+type attrFilter struct {
+	service, environment, owner string
+	verifiedAfter               string // YYYY-MM-DD; keeps documents verified on that day or later
+}
+
+// condition takes four placeholders from first, bound to args in order.
+func (attrFilter) condition(first int) string {
+	return fmt.Sprintf(`($%[1]d::text = '' OR d.service = $%[1]d) AND ($%[2]d::text = '' OR d.environment = $%[2]d)
+		AND ($%[3]d::text = '' OR d.owner = $%[3]d) AND (NULLIF($%[4]d::text, '') IS NULL OR d.verified_at >= NULLIF($%[4]d::text, '')::date)`,
+		first, first+1, first+2, first+3)
+}
+
+func (f attrFilter) args() []any {
+	return []any{f.service, f.environment, f.owner, f.verifiedAfter}
+}
+
 // list returns one page of documents, newest update first. q matches title, path and owner
 // as a case-insensitive substring.
-func (s *store) list(ctx context.Context, docType, q string, repoID int64, limit, offset int) ([]Document, int, error) {
-	const filter = `($1 = '' OR d.doc_type = $1)
+func (s *store) list(ctx context.Context, docType, q string, repoID int64, attrs attrFilter, limit, offset int) ([]Document, int, error) {
+	filter := `($1 = '' OR d.doc_type = $1)
 		AND ($2 = '' OR strpos(lower(d.title), lower($2)) > 0 OR strpos(lower(d.path), lower($2)) > 0 OR strpos(lower(d.owner), lower($2)) > 0)
-		AND ($3::bigint = 0 OR d.repo_id = $3)`
+		AND ($3::bigint = 0 OR d.repo_id = $3) AND ` + attrs.condition(4)
+	args := append([]any{docType, q, repoID}, attrs.args()...)
 	var total int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents d WHERE `+filter, docType, q, repoID).Scan(&total); err != nil {
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM knowledge_documents d WHERE `+filter, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("count documents: %w", err)
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE `+filter+`
-		ORDER BY d.updated_at DESC, d.id DESC LIMIT $4 OFFSET $5`, docType, q, repoID, limit, offset)
+		ORDER BY d.updated_at DESC, d.id DESC LIMIT $8 OFFSET $9`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list documents: %w", err)
 	}
@@ -276,6 +321,97 @@ func (s *store) remove(ctx context.Context, id int64, actor string) error {
 	return nil
 }
 
+// attrsPatch is a checked attribute edit; a nil value leaves that attribute as it is.
+type attrsPatch struct {
+	docType, owner, service, environment *string
+	verifiedSet                          bool
+	verifiedAt                           *string // YYYY-MM-DD, nil clears it when verifiedSet
+	fields                               []string
+}
+
+// updateAttrs applies an edit made in the console and records the edited attributes, so a later
+// re-import of a file that does not set them keeps them. Repository files and incident cases take
+// their attributes from where they come from and refuse edits.
+func (s *store) updateAttrs(ctx context.Context, id int64, p attrsPatch, actor string) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin attribute edit: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	var path string
+	var generated bool
+	err = tx.QueryRow(ctx, `SELECT path, repo_id IS NOT NULL OR incident_id IS NOT NULL FROM knowledge_documents WHERE id = $1 FOR UPDATE`, id).
+		Scan(&path, &generated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("load document for attribute edit: %w", err)
+	}
+	if generated {
+		return errAttrsNotEditable
+	}
+	fields := p.fields
+	if fields == nil {
+		fields = []string{}
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE knowledge_documents SET
+			doc_type = coalesce($2::text, doc_type), owner = coalesce($3::text, owner),
+			service = coalesce($4::text, service), environment = coalesce($5::text, environment),
+			verified_at = CASE WHEN $6::boolean THEN $7::text::date ELSE verified_at END,
+			attrs_edited = ARRAY(SELECT DISTINCT a FROM unnest(attrs_edited || $8::text[]) AS a ORDER BY a)
+		 WHERE id = $1`, id, p.docType, p.owner, p.service, p.environment, p.verifiedSet, p.verifiedAt, fields); err != nil {
+		return fmt.Errorf("update attributes: %w", err)
+	}
+	if err := auth.AuditDetailIn(ctx, tx, actor, "knowledge.document.attrs", path, map[string]any{"fields": fields}); err != nil {
+		return fmt.Errorf("audit attribute edit: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit attribute edit: %w", err)
+	}
+	return nil
+}
+
+// facetValue is one value an attribute takes and how many documents have it.
+type facetValue struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
+// maxFacetValues caps each attribute's list, which only feeds filter pickers.
+const maxFacetValues = 200
+
+// facets lists each attribute's non-empty values, most documents first, then by value.
+func (s *store) facets(ctx context.Context) (map[string][]facetValue, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT attr, value, n FROM (
+			SELECT attr, value, n, row_number() OVER (PARTITION BY attr ORDER BY n DESC, value COLLATE "C") AS r FROM (
+				SELECT 'service' AS attr, service AS value, count(*) AS n FROM knowledge_documents WHERE service <> '' GROUP BY service
+				UNION ALL
+				SELECT 'environment', environment, count(*) FROM knowledge_documents WHERE environment <> '' GROUP BY environment
+				UNION ALL
+				SELECT 'owner', owner, count(*) FROM knowledge_documents WHERE owner <> '' GROUP BY owner
+			) grouped
+		) ranked
+		 WHERE r <= $1
+		 ORDER BY attr, r`, maxFacetValues)
+	if err != nil {
+		return nil, fmt.Errorf("list facets: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]facetValue{"service": {}, "environment": {}, "owner": {}}
+	for rows.Next() {
+		var attr string
+		var v facetValue
+		if err := rows.Scan(&attr, &v.Value, &v.Count); err != nil {
+			return nil, fmt.Errorf("scan facet: %w", err)
+		}
+		out[attr] = append(out[attr], v)
+	}
+	return out, rows.Err()
+}
+
 // docHit is one ranked document and the score the search result shows.
 type docHit struct {
 	documentID int64
@@ -321,24 +457,24 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 			       `+mask+` AS mask
 			  FROM knowledge_chunks c
 			  JOIN knowledge_documents d ON d.id = c.document_id
-			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $11::tsquery AS all_q) q
+			 CROSS JOIN (SELECT $1::text[]::tsquery[] AS atoms, $2::int[] AS atom_keyword, $3::int[] AS need, $4::tsquery AS any_q, $15::tsquery AS all_q) q
 			 WHERE c.tsv @@ q.any_q AND `+scope.condition(5)+`
 			 GROUP BY c.document_id, d.doc_type, d.updated_at
 		), held AS (
 			SELECT *, bit_count(mask::bit(32)) AS keywords FROM matched WHERE mask <> 0
 		), coverage AS (
-			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $7::int) AS complete,
+			SELECT EXISTS (SELECT 1 FROM held WHERE keywords = $11::int) AS complete,
 			       coalesce(bit_count(bit_or(mask)::bit(32)), 0) AS found
 			  FROM held
 		), kept AS (
 			SELECT * FROM held, coverage
-			 WHERE keywords = $7 OR NOT complete AND keywords * 2 >= found
+			 WHERE keywords = $11 OR NOT complete AND keywords * 2 >= found
 		), filtered AS (
-			SELECT * FROM kept WHERE $8::text = '' OR doc_type = $8
+			SELECT * FROM kept WHERE $12::text = '' OR doc_type = $12
 		), page AS (
 			SELECT * FROM filtered
 			 ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC
-			 LIMIT $9 OFFSET $10
+			 LIMIT $13 OFFSET $14
 		)
 		SELECT coalesce(array_agg(document_id ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::bigint[]),
 		       coalesce(array_agg(score ORDER BY keywords DESC, cohesive DESC, score DESC, updated_at DESC, document_id DESC), '{}'::real[]),
@@ -346,7 +482,8 @@ func (s *store) rankDocuments(ctx context.Context, km keywordMatch, docType stri
 		       (SELECT count(*) FROM filtered),
 		       coalesce((SELECT json_object_agg(doc_type, n) FROM (SELECT doc_type, count(*) AS n FROM kept GROUP BY doc_type) f), '{}'::json),
 		       (SELECT complete FROM coverage)
-		  FROM page`, km.atoms, km.atomKeyword, km.need, km.any, scope.kind, scope.repoID, len(km.phrases), docType, limit, offset, km.all,
+		  FROM page`, append(append([]any{km.atoms, km.atomKeyword, km.need, km.any}, scope.args()...),
+		len(km.phrases), docType, limit, offset, km.all)...,
 	).Scan(&ids, &scores, &types, &page.total, &page.facets, &page.complete)
 	if err != nil {
 		return rankedPage{}, fmt.Errorf("rank documents: %w", err)
@@ -364,7 +501,7 @@ func (s *store) unmatched(ctx context.Context, queries []string, scope sourceSco
 	rows, err := s.pool.Query(ctx, `
 		SELECT p.n FROM unnest($1::text[]::tsquery[]) WITH ORDINALITY AS p(q, n)
 		 WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
-		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+`)`, queries, scope.kind, scope.repoID)
+		                    WHERE c.tsv @@ p.q AND `+scope.condition(2)+`)`, append([]any{queries}, scope.args()...)...)
 	if err != nil {
 		return nil, fmt.Errorf("probe keywords: %w", err)
 	}

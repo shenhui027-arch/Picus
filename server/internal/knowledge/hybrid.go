@@ -19,13 +19,20 @@ import (
 type sourceScope struct {
 	kind   string
 	repoID int64
+	// attrs narrows every route at the candidate stage, so keyword and vector hits are cut alike.
+	attrs attrFilter
 }
 
-// All retrieval paths share this boundary so a future visibility rule cannot diverge.
-func (sourceScope) condition(first int) string {
+// All retrieval paths share this boundary so a future visibility rule cannot diverge. It takes six
+// placeholders from first, bound to args in order.
+func (s sourceScope) condition(first int) string {
 	return fmt.Sprintf(`($%d::text = '' OR ($%d = 'imported' AND d.repo_id IS NULL AND d.incident_id IS NULL)
 		OR ($%d = 'case' AND d.incident_id IS NOT NULL) OR ($%d = 'repo' AND d.repo_id = $%d::bigint))`,
-		first, first, first, first, first+1)
+		first, first, first, first, first+1) + ` AND ` + s.attrs.condition(first+2)
+}
+
+func (s sourceScope) args() []any {
+	return append([]any{s.kind, s.repoID}, s.attrs.args()...)
 }
 
 type semanticInfo struct {
@@ -163,7 +170,7 @@ func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec [
 	}
 	// Space and dimension are database integers. Literals let generic plans use the partial index.
 	distance := fmt.Sprintf(`e.embedding::halfvec(%d) <=> $1::halfvec(%d)`, sp.Dimensions, sp.Dimensions)
-	filter := participates() + ` AND ` + scope.condition(2) + ` AND ($4::text = '' OR d.doc_type = $4)`
+	filter := participates() + ` AND ` + scope.condition(2) + ` AND ($8::text = '' OR d.doc_type = $8)`
 	rows, err := tx.Query(ctx, `
 		WITH near AS (
 		 SELECT e.embed_key, `+distance+` AS dist FROM knowledge_embeddings e
@@ -176,7 +183,7 @@ func (m *Module) vectorCandidates(ctx context.Context, sp embeddingSpace, qvec [
 		  FROM near n JOIN knowledge_chunks c ON c.embed_key = n.embed_key
 		  JOIN knowledge_documents d ON d.id = c.document_id
 		 WHERE `+filter+`
-		 ORDER BY c.document_id, n.dist, c.ordinal`, vector, scope.kind, scope.repoID, docType)
+		 ORDER BY c.document_id, n.dist, c.ordinal`, append(append([]any{vector}, scope.args()...), docType)...)
 	if err != nil {
 		return nil, err
 	}

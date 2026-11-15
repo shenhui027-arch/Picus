@@ -8,7 +8,7 @@ package knowledge
 // OpenAI-compatible service (RAGEVAL_EMBED_MODEL, optional RAGEVAL_EMBED_KEY); a reranker is used
 // when RAGEVAL_RERANK_URL is set (RAGEVAL_RERANK_MODEL). The stand-in proves the pipeline only:
 // its numbers are no evidence of retrieval quality. These queries were written by someone who saw
-// the results, so they are a development set, not a report of quality either (方案 2.7).
+// the results, so they are a development set, not a report of quality either (评测.md 1).
 
 import (
 	"context"
@@ -43,13 +43,34 @@ var devTopics = map[string][]string{
 	"redis":           {"samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
 	"k8s":             {"samples/k8s-node-notready.md", "k8s-handbook.md"},
 	"tls":             {"samples/tls-cert-renewal.md"},
-	"kafka":           {"samples/kafka-consumer-lag.md"},
+	"kafka":           {"samples/kafka-consumer-lag.md", "samples/kafka-lag-orders.md", "samples/kafka-lag-billing.md"},
 	"case":            {"samples/case-20260817-order-db-slow-query.md"},
 	"dbchange":        {"samples/db-change-checklist.md"},
 	"mysqlconn+case":  {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/case-20260817-order-db-slow-query.md"},
 	"mysqlconn+param": {"samples/mysql-connections-exhausted.md", "runbooks/mysql-connections-exhausted.md", "samples/mysql-parameter-handbook.md"},
 	"k8s+redis":       {"samples/k8s-node-notready.md", "k8s-handbook.md", "samples/redis-memory-alert.md", "cases/2026-08-redis-memory.md"},
 }
+
+// filteredQueries name a condition (an environment, a service) that two documents on the same
+// subject differ by. Each is run without the filter and with it: the first tells how often the
+// condition in the words alone finds the right one, the second what the filter adds.
+type filteredQuery struct {
+	Q, Attr, Value, Want string
+}
+
+var filteredQueries = []filteredQuery{
+	{"网关 504 上游超时怎么处理", "environment", "生产", "samples/gateway-upstream-timeout-prod.md"},
+	{"网关 504 上游超时怎么处理", "environment", "测试", "samples/gateway-upstream-timeout-test.md"},
+	{"联调时接口返回 504", "environment", "测试", "samples/gateway-upstream-timeout-test.md"},
+	{"ES 磁盘水位告警 索引只读", "environment", "生产", "samples/es-disk-watermark-prod.md"},
+	{"ES 磁盘水位告警 索引只读", "environment", "预发", "samples/es-disk-watermark-staging.md"},
+	{"日志索引可以直接删吗", "environment", "预发", "samples/es-disk-watermark-staging.md"},
+	{"消费组积压怎么处理", "service", "orders", "samples/kafka-lag-orders.md"},
+	{"消费组积压怎么处理", "service", "billing", "samples/kafka-lag-billing.md"},
+	{"积压的消息能不能跳过", "service", "billing", "samples/kafka-lag-billing.md"},
+	{"积压的消息能不能跳过", "service", "orders", "samples/kafka-lag-orders.md"},
+}
+
 var devQueries = []devQuery{
 	// A 原词
 	{"A原词", "Too many connections", "mysqlconn"},
@@ -172,12 +193,6 @@ func TestRetrievalEval(t *testing.T) {
 	root := os.Getenv("RAGEVAL_DOCS")
 	if root == "" {
 		t.Skip("RAGEVAL_DOCS not set")
-	}
-	// Ablation of chunking step 1: RAGEVAL_KEYWORD_HEADING=section gives the B weight to the chunk's
-	// own heading, as before, instead of its whole heading path. Set before anything is imported.
-	if os.Getenv("RAGEVAL_KEYWORD_HEADING") == "section" {
-		keywordHeadingPath = false
-		t.Cleanup(func() { keywordHeadingPath = true })
 	}
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"
@@ -330,6 +345,28 @@ func TestRetrievalEval(t *testing.T) {
 		}
 		fmt.Fprintln(&report)
 	}
+	// Conditions: the answer's rank among the first 10 documents (0 = not there), hybrid.
+	fmt.Fprintln(&report, "\n带限定条件的查询（hybrid；答案文档的名次，0 = 前 10 名里没有）：")
+	firstPlain, firstFiltered := 0, 0
+	for _, fq := range filteredQueries {
+		rank := func(params string) int {
+			for i, item := range e.hybrid(q(fq.Q) + "&page_size=10&wait_ms=5000" + params).Items {
+				if item.Document.Path == fq.Want {
+					return i + 1
+				}
+			}
+			return 0
+		}
+		plain, filtered := rank(""), rank("&"+fq.Attr+"="+url.QueryEscape(fq.Value))
+		if plain == 1 {
+			firstPlain++
+		}
+		if filtered == 1 {
+			firstFiltered++
+		}
+		fmt.Fprintf(&report, "- `%s`（%s = %s）: 不过滤=%d 过滤=%d\n", fq.Q, fq.Attr, fq.Value, plain, filtered)
+	}
+	fmt.Fprintf(&report, "\n答案排第 1 名：不过滤 %d / %d，带过滤 %d / %d\n", firstPlain, len(filteredQueries), firstFiltered, len(filteredQueries))
 	t.Log("\n" + report.String())
 	if out := os.Getenv("RAGEVAL_OUT"); out != "" {
 		result := map[string]any{"embedding": label, "chunks": chunks, "index_seconds": indexSeconds, "queries": devQueries, "topics": devTopics, "runs": runs}

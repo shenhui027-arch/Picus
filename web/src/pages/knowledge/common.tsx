@@ -1,9 +1,9 @@
 import { useMemo, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { errorText } from '../../lib/api';
-import { formatDateTime } from '../../lib/format';
+import { dayKey, formatDateTime } from '../../lib/format';
 import { useMe, useSystemInfo } from '../../lib/session';
-import { shortCommit, useRepos, type DocType, type Highlights } from './api';
+import { shortCommit, useRepos, type DocType, type Highlights, type KnowledgeDocument } from './api';
 import { splitByTerms } from './termRanges';
 
 const markClass = 'rounded-[3px] bg-mark px-0.5 text-white';
@@ -51,6 +51,9 @@ export function useDateFormat() {
         return formatDateTime(iso, timeZone, { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
       },
       dateTime: (iso: string) => formatDateTime(iso, timeZone, { dateStyle: 'medium', timeStyle: 'short' }),
+      // A calendar day (YYYY-MM-DD) names no moment, so no time zone may move it.
+      calendarDay: (ymd: string) => formatDateTime(`${ymd}T00:00:00Z`, 'UTC', { dateStyle: 'medium' }),
+      today: () => dayKey(Date.now(), timeZone),
     };
   }, [siteZone]);
 }
@@ -69,7 +72,8 @@ export function Revision({ repoId, commit, className }: { repoId: number | null 
 /** What the signed-in user may do with documents. */
 export function useKnowledgeAccess() {
   const role = useMe().data?.role;
-  return { canImport: role === 'operator' || role === 'admin', canDelete: role === 'admin', canManageRepos: role === 'admin' };
+  const operator = role === 'operator' || role === 'admin';
+  return { canImport: operator, canEdit: operator, canDelete: role === 'admin', canManageRepos: role === 'admin' };
 }
 
 /**
@@ -92,6 +96,33 @@ export function RepoReason({ code, detail, className = '' }: { code: string; det
 export function TypeBadge({ type, strong = false }: { type: DocType; strong?: boolean }) {
   const { t } = useTranslation('knowledge');
   return <span className={`shrink-0 rounded px-1.5 text-xs font-semibold ${strong ? 'bg-accent-soft text-accent-fg' : 'bg-panel-2 text-muted'}`}>{t(`type.${type}`)}</span>;
+}
+
+/** The URL's query string with some keys changed; an empty value removes the key. */
+export function withParams(current: URLSearchParams, changes: Record<string, string | undefined>): URLSearchParams {
+  const next = new URLSearchParams(current);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === undefined) continue;
+    if (value === '') next.delete(key);
+    else next.set(key, value);
+  }
+  return next;
+}
+
+/** A document's service and environment as quiet tags after its path line; nothing when neither is set. */
+export function AttrTags({ doc }: { doc: Pick<KnowledgeDocument, 'service' | 'environment'> }) {
+  const { t } = useTranslation('knowledge');
+  const tags = (['service', 'environment'] as const).filter(key => doc[key] !== '');
+  return (
+    <>
+      {tags.map(key => (
+        <span key={key} className="ml-1.5 inline-block rounded bg-panel-2 px-1.5 align-top font-sans text-xs leading-[18px] text-muted">
+          <span className="sr-only">{t(`attrs.${key}`)} </span>
+          {doc[key]}
+        </span>
+      ))}
+    </>
+  );
 }
 
 /** Class names for a link that looks like a secondary button (`<Link>` or `<a>`). */

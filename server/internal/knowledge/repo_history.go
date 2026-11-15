@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -32,7 +33,7 @@ const (
 )
 
 // historySecrets are files whose diff is never fetched, whatever the source's rules say.
-var historySecrets = []string{".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*", "*.p12", "*.pfx", "*.jks", "*.keystore"}
+var historySecrets = append(slices.Clone(repoSecretFiles), "*.p12", "*.pfx", "*.jks", "*.keystore")
 
 // historyLimits are the fetch limits history starts with; a test lowers them before the start.
 var historyLimits = gitfetch.DefaultLimits

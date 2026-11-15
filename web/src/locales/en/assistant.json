@@ -126,7 +126,21 @@
     "limit": "Hit the call limit; the answer may be incomplete",
     "stopped": "Stopped",
     "interrupted": "The reply was interrupted",
-    "retry": "Retry"
+    "retry": "Retry",
+    "errorCodes": {
+      "internal": "Internal server error",
+      "save_failed": "The reply was generated but could not be saved",
+      "no_answer": "The model gave no answer",
+      "model_timeout": "The model did not finish within {{seconds}} seconds. Try again later, or switch to a faster model.",
+      "store_failed": "The run could not be written to the database and was stopped. Try again later; if it keeps happening, check the database."
+    },
+    "noticeCodes": {
+      "limit_max_steps": "This reply used up its allowed reasoning turns. What is above rests on what was gathered so far and may be incomplete; narrow the question and ask again.",
+      "limit_max_tool_calls": "This reply used up its allowed tool calls. What is above rests on what was gathered so far and may be incomplete; narrow the question and ask again.",
+      "limit_max_duration": "This reply ran past its allowed total time. What is above rests on what was gathered so far and may be incomplete; narrow the question and ask again.",
+      "limit_max_tokens": "The model's answer was cut off at the length limit. What is above rests on what was gathered so far and may be incomplete; narrow the question and ask again.",
+      "limit_other": "This reply hit a run limit. What is above rests on what was gathered so far and may be incomplete; narrow the question and ask again."
+    }
   },
   "question": {
     "label": "Question from the assistant",

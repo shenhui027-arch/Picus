@@ -107,6 +107,20 @@
     "fromIncident": "事件 #{{id}} 的復盤",
     "indexedAt": "{{time}} 索引"
   },
+  "attrs": {
+    "service": "服務",
+    "environment": "環境",
+    "type": "類型",
+    "owner": "維護人",
+    "verified_at": "最後核實",
+    "needsVerification": "待核實",
+    "edit": "編輯",
+    "editTitle": "編輯屬性",
+    "today": "今天",
+    "cancel": "取消",
+    "save": "儲存",
+    "saving": "正在儲存"
+  },
   "updatedOn": "{{date}}更新",
   "retry": "重試",
   "type": {
@@ -187,7 +201,10 @@
     "index_switch_pending": "還有片段在等待計算或重試，算完才能切換",
     "index_switch_left_out": "有 {{left_out}} 個片段已放棄或服務過慢（最多允許 {{allowed}} 個），請先點「重試失敗項」，或檢查嵌入服務",
     "index_no_rollback": "沒有可以切回的舊索引",
-    "index_action_unknown": "不支援這個操作"
+    "index_action_unknown": "不支援這個操作",
+    "attr_too_long": "{{field}}不能超過 100 個字",
+    "invalid_verified": "核實日期無效：請寫成 YYYY-MM-DD，且不能晚於今天",
+    "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性"
   },
   "repos": {
     "title": "程式碼儲存庫",

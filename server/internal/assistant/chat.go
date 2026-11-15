@@ -263,6 +263,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if err != nil {
 		m.log.Error("store assistant reply", "conversation", id, "message", reply.ID, "error", err)
 		reply.Status, reply.Error = statusFailed, "回复已生成，但保存失败"
+		reply.ErrorCode, reply.ErrorParams = errorCodeSaveFailed, nil
 	}
 	// The browser may be gone and the request context cancelled; what follows is read regardless.
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
@@ -479,8 +480,10 @@ func (m *Module) abandon(t turn, stopped bool) {
 	reply := t.assistant
 	if stopped {
 		reply.Status, reply.Error = statusStopped, ""
+		reply.ErrorCode, reply.ErrorParams = "", nil
 	} else {
 		reply.Status, reply.Error = statusFailed, "服务器内部错误"
+		reply.ErrorCode, reply.ErrorParams = errorCodeInternal, nil
 	}
 	if err := m.save(ctx, t.conversation.ID, reply, false); err != nil {
 		m.log.Error("mark reply ended", "message", reply.ID, "error", err)
@@ -500,8 +503,21 @@ func (m *Module) save(ctx context.Context, conversationID int64, reply Message, 
 	return tx.Commit(ctx)
 }
 
+const (
+	errorCodeInternal   = "internal"
+	errorCodeSaveFailed = "save_failed"
+	errorCodeNoAnswer   = "no_answer"
+
+	noticeCodeLimitMaxSteps     = "limit_max_steps"
+	noticeCodeLimitMaxToolCalls = "limit_max_tool_calls"
+	noticeCodeLimitMaxDuration  = "limit_max_duration"
+	noticeCodeLimitMaxTokens    = "limit_max_tokens"
+	noticeCodeLimitOther        = "limit_other"
+)
+
 // settle turns the outcome of a run into the final assistant message.
 func (m *Module) settle(reply Message, result agent.Result, runErr error, cancelled bool) Message {
+	reply.Error, reply.ErrorCode, reply.ErrorParams = "", "", nil
 	if runErr != nil {
 		if cancelled {
 			reply.Status = statusStopped
@@ -509,6 +525,7 @@ func (m *Module) settle(reply Message, result agent.Result, runErr error, cancel
 		}
 		m.log.Error("assistant run could not start", "message", reply.ID, "error", runErr)
 		reply.Status, reply.Error = statusFailed, "服务器内部错误"
+		reply.ErrorCode = errorCodeInternal
 		return reply
 	}
 	if result.RunID != 0 {
@@ -521,32 +538,33 @@ func (m *Module) settle(reply Message, result agent.Result, runErr error, cancel
 		reply.Status = statusComplete
 	case agent.StatusLimit:
 		reply.Status = statusLimit
-		reply.Notice = limitNotice(result.StopReason)
+		reply.NoticeCode, reply.Notice = limitNotice(result.StopReason)
 	case agent.StatusCancelled:
 		reply.Status = statusStopped
 	default:
 		reply.Status = statusFailed
-		reply.Error = result.Error
+		reply.Error, reply.ErrorCode, reply.ErrorParams = result.Error, result.ErrorReason.Code, result.ErrorReason.Params
 		if reply.Error == "" {
 			reply.Error = "模型没有给出回答"
+			reply.ErrorCode, reply.ErrorParams = errorCodeNoAnswer, nil
 		}
 	}
 	return reply
 }
 
-func limitNotice(reason string) string {
+func limitNotice(reason string) (string, string) {
 	const tail = "以上内容基于已取得的信息，可能不完整；可以缩小问题范围后再问一次。"
 	switch reason {
 	case agent.StopMaxSteps:
-		return "这次回复用完了允许的推理轮数，" + tail
+		return noticeCodeLimitMaxSteps, "这次回复用完了允许的推理轮数，" + tail
 	case agent.StopMaxToolCalls:
-		return "这次回复用完了允许的工具调用次数，" + tail
+		return noticeCodeLimitMaxToolCalls, "这次回复用完了允许的工具调用次数，" + tail
 	case agent.StopMaxDuration:
-		return "这次回复超过了允许的总时长，" + tail
+		return noticeCodeLimitMaxDuration, "这次回复超过了允许的总时长，" + tail
 	case agent.StopMaxTokens:
-		return "模型的回答在长度上限处被截断，" + tail
+		return noticeCodeLimitMaxTokens, "模型的回答在长度上限处被截断，" + tail
 	default:
-		return "这次回复触到了运行上限，" + tail
+		return noticeCodeLimitOther, "这次回复触到了运行上限，" + tail
 	}
 }
 

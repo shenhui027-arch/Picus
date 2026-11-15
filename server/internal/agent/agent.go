@@ -160,16 +160,17 @@ const (
 
 // Result is the outcome of a run. Whatever the status, the steps taken so far are stored.
 type Result struct {
-	RunID      int64
-	Status     string
-	StopReason string          // one of the Stop… constants, or "" for a normal end
-	Text       string          // the last text of the model
-	Final      json.RawMessage // the arguments of the final tool, when it was called and passed Check
-	Error      string          // for people, when Status is failed
-	Steps      int             // model turns taken, those of the specialists included
-	ToolCalls  int             // tool calls, refused ones included
-	Duration   time.Duration
-	Usage      llm.Usage
+	RunID       int64
+	Status      string
+	StopReason  string          // one of the Stop… constants, or "" for a normal end
+	Text        string          // the last text of the model
+	Final       json.RawMessage // the arguments of the final tool, when it was called and passed Check
+	Error       string          // for people, when Status is failed
+	ErrorReason llm.Reason      // the code of Error, when the platform knows one
+	Steps       int             // model turns taken, those of the specialists included
+	ToolCalls   int             // tool calls, refused ones included
+	Duration    time.Duration
+	Usage       llm.Usage
 	// ContextTokens is the input of the last model turn of the coordinator: the current size of the
 	// context. ContextParts is what that request was made of. Both are zero when the provider does
 	// not report usage.

@@ -4,8 +4,9 @@ import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
-import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, useRepos, type DocType, type KnowledgeDocument } from './api';
-import { actionLink, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
+import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, useRepos, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
+import { AttrFilters, readAttrFilter } from './AttrFilters';
+import { actionLink, AttrTags, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { RepoFilter } from './RepoFilter';
@@ -38,7 +39,8 @@ export function KnowledgeListPage() {
   const date = useDateFormat();
   const { canImport, canDelete } = useKnowledgeAccess();
   const stats = useKnowledgeStats();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const attrs = readAttrFilter(params);
   const [type, setType] = useState<DocType | ''>('');
   // The repositories page links here with ?repo=<id> to list one source's files.
   const [repo, setRepo] = useState<number | ''>(() => {
@@ -51,7 +53,12 @@ export function KnowledgeListPage() {
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
-  const list = useDocumentList({ type, repo, q, page });
+  const list = useDocumentList({ type, repo, q, page, ...attrs });
+
+  function chooseAttrs(change: Partial<AttrFilter>) {
+    setParams(current => withParams(current, change), { replace: true });
+    setPage(1);
+  }
 
   useEffect(() => {
     const handle = setTimeout(() => {
@@ -64,7 +71,7 @@ export function KnowledgeListPage() {
   const s = stats.data;
   const total = list.data?.total ?? 0;
   const items = list.data?.items ?? [];
-  const filtered = type !== '' || repo !== '' || q !== '';
+  const filtered = type !== '' || repo !== '' || q !== '' || attrs.service !== '' || attrs.environment !== '';
 
   return (
     <Page>
@@ -120,6 +127,7 @@ export function KnowledgeListPage() {
             }}
           />
         )}
+        <AttrFilters value={attrs} onChange={chooseAttrs} />
         <div className="relative min-w-[240px]">
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
           <Input type="search" aria-label={t('list.filter.text')} placeholder={t('list.filter.textPlaceholder')} value={input} onChange={event => setInput(event.target.value)} className="pl-8" />
@@ -161,6 +169,7 @@ export function KnowledgeListPage() {
                       <Link to={`/knowledge/documents/${doc.id}`} className={`motion-fast font-medium text-fg no-underline transition-colors hover:text-accent-fg ${doc.type === 'code' ? 'break-all font-mono text-[13px]' : ''}`}>{doc.title}</Link>
                       <span className="block break-all font-mono text-xs leading-[18px] text-dim">
                         {doc.type === 'code' ? <Revision repoId={doc.repo_id} commit={doc.repo_commit} /> : doc.path}
+                        <AttrTags doc={doc} />
                         {doc.incident_id != null && (
                           <> · <Link to={`/incidents/${doc.incident_id}?tab=postmortem`} className="motion-fast font-sans text-dim transition-colors hover:text-accent-fg">{t('list.incident', { id: doc.incident_id })}</Link></>
                         )}

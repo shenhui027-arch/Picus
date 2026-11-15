@@ -72,7 +72,6 @@ type indexSpace struct {
 	RollbackUntil *time.Time  `json:"rollback_until"`
 	Counts        indexCounts `json:"counts"`
 	Coverage      float64     `json:"coverage"`
-	Tokens24h     *int64      `json:"tokens_24h"`
 	CanSwitch     bool        `json:"can_switch"`
 	SwitchBlock   string      `json:"switch_block,omitempty"`
 	// With switch_block "left_out": how many are left out and how many may be.

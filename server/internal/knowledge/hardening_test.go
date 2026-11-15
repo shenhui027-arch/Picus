@@ -526,7 +526,7 @@ func TestSpaceNoticesAreCodes(t *testing.T) {
 	for text, want := range map[string]string{
 		spaceErrBatchFallback:      "batch_fallback",
 		batchCleanupPendingMessage: "batch_cleanup_pending",
-		spaceErrFingerprint:        "fingerprint_mismatch",
+		"fingerprint_mismatch":     "fingerprint_mismatch",
 		spaceError(spaceErrBatchMismatch, map[string]any{"removed": 12, "min_cosine": 0.93}):    "batch_mismatch",
 		spaceError(spaceErrInputTooLong, map[string]any{"limit": 2045}):                         "input_too_long",
 		(&llm.EmbedError{Kind: llm.EmbedRateLimited, Status: 429, Detail: "slow down"}).Error(): "embedding_rate_limited",

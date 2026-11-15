@@ -107,6 +107,20 @@
     "fromIncident": "Postmortem of incident #{{id}}",
     "indexedAt": "Indexed {{time}}"
   },
+  "attrs": {
+    "service": "Service",
+    "environment": "Environment",
+    "type": "Type",
+    "owner": "Owner",
+    "verified_at": "Last verified",
+    "needsVerification": "Needs verification",
+    "edit": "Edit",
+    "editTitle": "Edit attributes",
+    "today": "Today",
+    "cancel": "Cancel",
+    "save": "Save",
+    "saving": "Saving"
+  },
   "updatedOn": "Updated {{date}}",
   "retry": "Retry",
   "type": {
@@ -187,7 +201,10 @@
     "index_switch_pending": "Some chunks are still waiting to be embedded or retried; switch once they are done.",
     "index_switch_left_out": "{{left_out}} chunks were given up or are too slow for the service (at most {{allowed}} allowed). Use \"Retry failed items\" first, or check the embedding service.",
     "index_no_rollback": "There is no earlier index to go back to",
-    "index_action_unknown": "That action is not supported"
+    "index_action_unknown": "That action is not supported",
+    "attr_too_long": "{{field}} can be at most 100 characters",
+    "invalid_verified": "Invalid verification date. Use YYYY-MM-DD, no later than today.",
+    "attrs_not_editable": "Attributes of repository files and cases generated from postmortems cannot be changed"
   },
   "repos": {
     "title": "Code repositories",

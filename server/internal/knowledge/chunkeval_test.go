@@ -1,7 +1,7 @@
 package knowledge
 
 // Chunk integrity: how whole the chunks are, measured on the output alone so that it compares any
-// two chunkers (docs/设计/向量检索与RAG升级方案/切片.md, section 5.1). Runs only when CHUNKEVAL_DOCS
+// two chunkers (docs/设计/向量检索与RAG升级方案/评测.md, section 4). Runs only when CHUNKEVAL_DOCS
 // points at the repository root (tools/chunkeval.sh):
 //
 //	CHUNKEVAL_DOCS      the repository: the development corpus (the documents of TestRetrievalEval)
@@ -36,8 +36,6 @@ import (
 )
 
 const (
-	// chunkTokenCap is the planned hard cap of a chunk with its title and heading path (切片.md 3.1).
-	chunkTokenCap = 450
 	// embedTokenCap is what Ollama's bge-m3 keeps of an input (2047 with its two special tokens).
 	embedTokenCap = 2045
 	// rerankPassageCap is a passage's share of the reranker's 512-token pair for a short query.
@@ -66,7 +64,7 @@ type chunkGroup struct {
 	MidLineCuts          int // of those in code, inside a line
 	MergedAcrossSections int // chunks holding another section's heading as a line: merged across sections
 	UnlocatedCuts        int // cuts whose sides are not both found in the source: not judged
-	// Whole units first (切片.md 3.1): a section, table, list or code block that fits the cap must
+	// Whole units first (切片.md 1): a section, table, list or code block that fits the cap must
 	// not be cut. A packer that cuts between paragraphs at a fixed length passes every other check.
 	Sections, SectionsCutThatFit int
 	Elements                     map[string]*elementCount
@@ -437,7 +435,7 @@ func measureChunks(g *chunkGroup, title string, chunks []chunk, tokenizer string
 			tokens = real
 			g.real = append(g.real, real)
 		}
-		if tokens > chunkTokenCap {
+		if tokens > chunkTargetTokens {
 			g.OverCap++
 			longest := ""
 			for _, line := range strings.Split(c.content, "\n") {
@@ -703,10 +701,10 @@ func ceSectionPaths(title string, sections []ceSection) []string {
 }
 
 // ceFits is the one definition of whether a unit fits: with its title and heading path within
-// chunkTokenCap, the chunker's hard cap (切片.md 3.1), counted in real tokens when a tokenizer is
+// chunkTargetTokens, the chunker's target (切片.md 1), counted in real tokens when a tokenizer is
 // given and estimated otherwise (fit_tokens in the output says which).
 func ceFits(tokenizer, title, path, text string) bool {
-	return ceCount(tokenizer, embedInput(title, path, text)) <= chunkTokenCap
+	return ceCount(tokenizer, embedInput(title, path, text)) <= chunkTargetTokens
 }
 
 // ceSection is a top-level heading and the text of the blocks up to the next one (the text before
