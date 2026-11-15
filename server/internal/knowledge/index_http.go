@@ -69,13 +69,17 @@ func (c indexCounts) switchBlock(lastError string) string {
 
 type indexSpace struct {
 	embeddingSpace
-	BatchHost     string      `json:"batch_host"`
-	Fillable      bool        `json:"fillable"`
-	RollbackUntil *time.Time  `json:"rollback_until"`
-	Counts        indexCounts `json:"counts"`
-	Coverage      float64     `json:"coverage"`
-	CanSwitch     bool        `json:"can_switch"`
-	SwitchBlock   string      `json:"switch_block,omitempty"`
+	BatchHost     string     `json:"batch_host"`
+	Fillable      bool       `json:"fillable"`
+	RollbackUntil *time.Time `json:"rollback_until"`
+	// A build the configuration moved away from: since when, and when it is deleted. The embedded
+	// field is hidden from JSON, so the console would otherwise show it as still being built.
+	AbandonedAt *time.Time  `json:"abandoned_at"`
+	PurgeAt     *time.Time  `json:"purge_at"`
+	Counts      indexCounts `json:"counts"`
+	Coverage    float64     `json:"coverage"`
+	CanSwitch   bool        `json:"can_switch"`
+	SwitchBlock string      `json:"switch_block,omitempty"`
 	// With switch_block "left_out": how many are left out and how many may be.
 	SwitchLeftOut int64 `json:"switch_left_out,omitempty"`
 	SwitchAllowed int64 `json:"switch_allowed,omitempty"`
@@ -250,6 +254,11 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			if item.SwitchBlock == "left_out" {
 				item.SwitchLeftOut, item.SwitchAllowed = counts.leftOut(), counts.switchAllowed()
 			}
+		}
+		if sp.State == "building" && sp.AbandonedAt != nil {
+			item.AbandonedAt = sp.AbandonedAt
+			purge := sp.AbandonedAt.Add(rollbackWindow)
+			item.PurgeAt = &purge
 		}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)

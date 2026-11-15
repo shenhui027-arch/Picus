@@ -42,7 +42,9 @@ export function KnowledgeListPage() {
   const stats = useKnowledgeStats();
   const [params, setParams] = useSearchParams();
   const attrs = readAttrFilter(params);
-  const [type, setType] = useState<DocType | ''>('');
+  // In the URL like the other filters, so a reload keeps it and the back button undoes it; an unknown value counts as "all".
+  const typeParam = params.get('type');
+  const type: DocType | '' = docTypes.find(value => value === typeParam) ?? '';
   // The repositories page links here with ?repo=<id> to list one source's files.
   const [repo, setRepo] = useState<number | ''>(() => {
     const value = Number(params.get('repo'));
@@ -109,7 +111,7 @@ export function KnowledgeListPage() {
           <Select
             value={type === '' ? allTypes : type}
             onValueChange={value => {
-              setType(value === allTypes ? '' : (value as DocType));
+              setParams(current => withParams(current, { type: value === allTypes ? '' : value }), { replace: true });
               setPage(1);
             }}
           >
@@ -188,7 +190,12 @@ export function KnowledgeListPage() {
                     <Td className="py-2 text-muted">{doc.source || t('list.sourceImported')}</Td>
                     <Td className="py-2 text-muted">{doc.owner || '—'}</Td>
                     <Td className="whitespace-nowrap py-2 text-muted">{date.day(doc.updated_at)}</Td>
-                    <Td className="py-2"><StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill></Td>
+                    <Td className="py-2">
+                      <span className="flex flex-wrap items-center gap-1">
+                        <StatusPill tone={needsReview(doc) ? 'warn' : 'ok'}>{needsReview(doc) ? t('list.status.needsReview') : t('list.status.indexed')}</StatusPill>
+                        {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
+                      </span>
+                    </Td>
                     {canDelete && (
                       <Td className="py-2">
                         {doc.type !== 'code' && <Button size="sm" aria-label={t('list.deleteNamed', { title: doc.title })} onClick={() => setDeleting(doc)}>{t('list.delete')}</Button>}

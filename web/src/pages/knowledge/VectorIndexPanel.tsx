@@ -96,9 +96,12 @@ export function VectorIndexPanel() {
   }
 
   const active = data.spaces.find(space => space.state === 'active');
-  const building = data.spaces.find(space => space.state === 'building');
+  // A build the configuration moved away from is not being built any more: it never takes the
+  // "building" slot, so it cannot show a progress bar or a switch button.
+  const building = data.spaces.find(space => space.state === 'building' && !space.abandoned_at);
+  const abandoned = data.spaces.find(space => space.state === 'building' && space.abandoned_at);
   const retired = data.spaces.find(space => space.state === 'retired' && space.rollback_until && new Date(space.rollback_until).getTime() > Date.now());
-  const main = active ?? building ?? data.spaces[0];
+  const main = active ?? building ?? abandoned ?? data.spaces[0];
   const side = active && building ? building : undefined;
 
   const ask = (action: IndexAction, space?: IndexSpace) => {
@@ -149,7 +152,7 @@ export function VectorIndexPanel() {
       <div className="flex flex-col gap-4 px-4 py-4">
         <>
           {!data.extension.available && (data.extension.command || data.extension.package_too_old) && <ExtensionHint extension={data.extension} />}
-          {main && (
+          {main && !main.abandoned_at && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <span className="min-w-0 truncate font-mono text-[13px]">{main.model}</span>
               {(main.host || main.batch_host) && <span className="min-w-0 truncate text-xs text-dim">{[main.host, main.batch_host && t('index.batch', { host: main.batch_host })].filter(Boolean).join(' · ')}</span>}
@@ -157,7 +160,7 @@ export function VectorIndexPanel() {
               <InputLimit source={main.input_limit_source} tokens={main.max_input_tokens} className="basis-full" />
             </div>
           )}
-          {main && <Counts counts={main.counts} />}
+          {main && !main.abandoned_at && <Counts counts={main.counts} />}
           {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
             <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
           ))}
@@ -167,7 +170,7 @@ export function VectorIndexPanel() {
           {/* A scheduled inspection that ran out of time says so here too, not only in the toast of a manual one. */}
           {main?.last_check?.incomplete && <p role="status" className="text-xs leading-5 text-warn">{t('index.check.incomplete')}</p>}
           {/* With one space there are no cards: its notice goes here. */}
-          {main && !(side && active) && <SpaceNotice space={main} timezone={timezone} ownLine />}
+          {main && !main.abandoned_at && !(side && active) && <SpaceNotice space={main} timezone={timezone} ownLine />}
           {data.unconfirmed_host && (
             <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-warn">
               <span className="min-w-0 break-all">{t('index.unconfirmedHost', { host: data.unconfirmed_host })}</span>
@@ -195,6 +198,8 @@ export function VectorIndexPanel() {
             />
           </div>
         )}
+
+        {abandoned && <AbandonedCard space={abandoned} timezone={timezone} />}
 
         {admin && retired?.rollback_until && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-line bg-bg px-3 py-2 text-[13px]">
@@ -343,6 +348,23 @@ function SpaceCard({ space, label, timezone, action, ownLine }: { space: IndexSp
       )}
       <SpaceNotice space={space} timezone={timezone} ownLine={ownLine} />
       {action && <div className="flex justify-end">{action}</div>}
+    </section>
+  );
+}
+
+/** A half-built space the configuration no longer points at: what it holds (a count, never a percent that reads as done), and until when it is kept. Its old error is not shown: it was about a build nobody is running. */
+function AbandonedCard({ space, timezone }: { space: IndexSpace; timezone: string | undefined }) {
+  const { t } = useTranslation('knowledge');
+  return (
+    <section className="flex min-w-0 flex-col gap-1.5 rounded-lg border border-line bg-bg px-3 py-3">
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold text-dim">{t('index.space.abandoned')}</span>
+        <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
+      </div>
+      <p className="text-xs tabular-nums text-muted">{t('index.abandoned.indexed', { n: formatNumber(space.counts.indexed) })}</p>
+      {space.purge_at && (
+        <p className="text-xs leading-5 text-muted">{t('index.abandoned.keep', { time: formatDateTime(space.purge_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
+      )}
     </section>
   );
 }

@@ -682,3 +682,37 @@ func TestBatchOutageIsPerHost(t *testing.T) {
 		t.Fatal("not cleared")
 	}
 }
+
+// A build the configuration moved away from says so in the status, with the day it is deleted:
+// the console must not keep showing it as being built.
+func TestStatusShowsAnAbandonedBuild(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	building := e.space("building")
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET abandoned_at = now() - interval '1 day' WHERE id = $1`, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		Spaces []struct {
+			ID          int64      `json:"id"`
+			State       string     `json:"state"`
+			AbandonedAt *time.Time `json:"abandoned_at"`
+			PurgeAt     *time.Time `json:"purge_at"`
+		} `json:"spaces"`
+	}
+	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+	for _, sp := range status.Spaces {
+		switch {
+		case sp.ID == building.ID:
+			if sp.AbandonedAt == nil || sp.PurgeAt == nil || sp.PurgeAt.Sub(*sp.AbandonedAt) != rollbackWindow {
+				t.Fatalf("abandoned build: %+v", sp)
+			}
+		case sp.AbandonedAt != nil || sp.PurgeAt != nil:
+			t.Fatalf("%s space marked abandoned: %+v", sp.State, sp)
+		}
+	}
+}

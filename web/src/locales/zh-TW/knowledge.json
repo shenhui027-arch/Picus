@@ -405,7 +405,12 @@
     "dimensions": "{{n}} 維",
     "space": {
       "active": "當前",
-      "building": "新建中"
+      "building": "新建中",
+      "abandoned": "已放棄"
+    },
+    "abandoned": {
+      "indexed": "已建 {{n}} 個向量，未建完",
+      "keep": "保留到 {{time}}，之後自動刪除。期間把向量模型切回它，會接著建。"
     },
     "rollbackUntil": "可切回至 {{time}}",
     "actions": "向量索引操作",

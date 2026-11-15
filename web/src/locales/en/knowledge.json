@@ -405,7 +405,12 @@
     "dimensions": "{{n}} dims",
     "space": {
       "active": "Active",
-      "building": "Building"
+      "building": "Building",
+      "abandoned": "Abandoned"
+    },
+    "abandoned": {
+      "indexed": "{{n}} vectors built, unfinished",
+      "keep": "Kept until {{time}}, then deleted automatically. Switching the vector model back to it before then resumes the build."
     },
     "rollbackUntil": "Can switch back until {{time}}",
     "actions": "Vector index actions",
