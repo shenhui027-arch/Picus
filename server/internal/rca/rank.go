@@ -300,7 +300,9 @@ func Rank(in Input) Result {
 		if !item.measured && !slices.Contains(object.Missing, "metrics") {
 			continue
 		}
-		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline {
+		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline && rankFreshChange(item, object) {
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "此前它发作时告警对象没有出现同类异常；但这次同时观察到新的状态变化，不按历史排除，需要复核"})
+		} else if baseline {
 			visible[name] = false
 			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "此前它发作时告警对象没有出现同类异常，解释不了这次的告警"})
 			continue
@@ -1319,6 +1321,26 @@ func rankChangeDistance(change Change, anchor time.Time) time.Duration {
 
 func rankNovelLog(signal LogSignal) bool {
 	return signal.Lines > 0 && (signal.Change == logpattern.ChangeNew || signal.Change == logpattern.ChangeSurge) && logpattern.Severe(logpattern.NormalizeLevel(signal.Level))
+}
+
+// rankFreshChange reports a causal state change that passed this fault's timing checks and is not itself the
+// recurring pattern: what recurred harmlessly before does not rule out an object that also changed this time.
+func rankFreshChange(item *rankItem, object ObjectSignals) bool {
+	for _, change := range item.changes {
+		if !rankCausalKind(change.Kind) {
+			continue
+		}
+		recurring := false
+		if change.Kind == ChangeSaturation {
+			for _, metric := range object.Onsets {
+				recurring = recurring || metric.Metric == change.What && metric.Onset.Quality.Recurring
+			}
+		}
+		if !recurring {
+			return true
+		}
+	}
+	return false
 }
 
 // rankRecurringBaseline requires known historical non-coincidence: prior failures that spared the alert cannot explain it now.

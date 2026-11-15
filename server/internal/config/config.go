@@ -18,8 +18,11 @@ type Config struct {
 	EdgeImage     string // Edge image reference used in the DaemonSet manifest; optional
 	SiteName      string
 	SiteTimezone  string // IANA zone every timestamp in the console is shown in
-	CookieSecure  bool   // set when the console is served over HTTPS
-	Components    []Component
+	// ReportLanguage is what the model writes in when no person's language is at hand: automatic
+	// investigations, and requests that did not say (zh-CN, zh-TW or en).
+	ReportLanguage string
+	CookieSecure   bool // set when the console is served over HTTPS
+	Components     []Component
 	// GrafanaPublicURL is the Grafana address the browser can reach; it may differ from the
 	// in-network PICUS_GRAFANA_URL the server probes.
 	GrafanaPublicURL string
@@ -96,15 +99,16 @@ func (c Config) Component(name string) Component {
 
 func Load() (Config, error) {
 	cfg := Config{
-		Listen:        env("PICUS_LISTEN", ":8080"),
-		DatabaseURL:   os.Getenv("PICUS_DATABASE_URL"),
-		DataDir:       env("PICUS_DATA_DIR", "/data"),
-		AdminPassword: os.Getenv("PICUS_ADMIN_PASSWORD"),
-		EdgeDir:       env("PICUS_EDGE_DIR", "/usr/local/share/picus/edge"),
-		EdgeImage:     os.Getenv("PICUS_EDGE_IMAGE"),
-		SiteName:      env("PICUS_SITE_NAME", "默认站点"),
-		SiteTimezone:  env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
-		CookieSecure:  os.Getenv("PICUS_COOKIE_SECURE") == "true",
+		Listen:         env("PICUS_LISTEN", ":8080"),
+		DatabaseURL:    os.Getenv("PICUS_DATABASE_URL"),
+		DataDir:        env("PICUS_DATA_DIR", "/data"),
+		AdminPassword:  os.Getenv("PICUS_ADMIN_PASSWORD"),
+		EdgeDir:        env("PICUS_EDGE_DIR", "/usr/local/share/picus/edge"),
+		EdgeImage:      os.Getenv("PICUS_EDGE_IMAGE"),
+		SiteName:       env("PICUS_SITE_NAME", "默认站点"),
+		SiteTimezone:   env("PICUS_SITE_TIMEZONE", "Asia/Shanghai"),
+		ReportLanguage: env("PICUS_REPORT_LANGUAGE", "zh-CN"),
+		CookieSecure:   os.Getenv("PICUS_COOKIE_SECURE") == "true",
 
 		AlertWebhookToken: os.Getenv("PICUS_ALERT_WEBHOOK_TOKEN"),
 		SecretKey:         os.Getenv("PICUS_SECRET_KEY"),
@@ -128,6 +132,9 @@ func Load() (Config, error) {
 	}
 	if _, err := time.LoadLocation(cfg.SiteTimezone); err != nil {
 		return cfg, fmt.Errorf("PICUS_SITE_TIMEZONE %q is not a known time zone: %w", cfg.SiteTimezone, err)
+	}
+	if cfg.ReportLanguage != "zh-CN" && cfg.ReportLanguage != "zh-TW" && cfg.ReportLanguage != "en" {
+		return cfg, fmt.Errorf("PICUS_REPORT_LANGUAGE %q is not one of zh-CN, zh-TW, en", cfg.ReportLanguage)
 	}
 	for _, d := range []struct {
 		key, fallback string

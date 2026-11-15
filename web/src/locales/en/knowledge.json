@@ -534,6 +534,12 @@
       "keyMismatches": "{{n}} hash samples did not match",
       "incomplete": "Inspection ran out of time; the rest is checked next time",
       "separator": ", "
+    },
+    "unconfirmedHost": "The vector model now points to {{host}}, which has not been confirmed; no knowledge is sent there until it is",
+    "confirmHost": "Confirm",
+    "pending": {
+      "waiting": "The index for the newly configured model {{model}} has not started yet; it starts by itself shortly",
+      "failed": "The first attempt for the newly configured model {{model}} failed: {{reason}}; it is retried by itself shortly"
     }
   },
   "symbols": {

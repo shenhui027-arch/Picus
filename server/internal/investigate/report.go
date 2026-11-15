@@ -31,12 +31,14 @@ const (
 
 // Report is one investigation of an incident, as the API returns it.
 type Report struct {
-	ID             int64         `json:"id"`
-	IncidentID     int64         `json:"incident_id"`
-	Trigger        string        `json:"trigger"`
-	RequestedBy    string        `json:"requested_by"`
-	Status         string        `json:"status"`
-	ReasonCode     string        `json:"reason_code"`
+	ID          int64  `json:"id"`
+	IncidentID  int64  `json:"incident_id"`
+	Trigger     string `json:"trigger"`
+	RequestedBy string `json:"requested_by"`
+	Status      string `json:"status"`
+	ReasonCode  string `json:"reason_code"`
+	// Language is what the report was asked to be written in (zh-CN, zh-TW, en); empty for reports from before it was recorded.
+	Language       string        `json:"-"`
 	Reason         string        `json:"reason"`
 	ModelName      string        `json:"model_name"`
 	RunID          *int64        `json:"run_id"`
@@ -81,6 +83,8 @@ type TraceResume struct {
 	Repo      string `json:"repo"`
 	Direction string `json:"direction"`
 	Cursor    string `json:"cursor"`
+	// ExpiresAt is when the cursor stops being accepted (RFC3339); the console hides it after.
+	ExpiresAt string `json:"expires_at,omitempty"`
 	Looked    int    `json:"looked"`
 	Planned   int    `json:"planned"`
 }

@@ -138,7 +138,9 @@ func randomPackID() (string, error) {
 	return hex.EncodeToString(id[:]), nil
 }
 
-func packInvalid() error { return userErrorCode("knowledge.pack_invalid", "知识库包已损坏或内容不符合格式") }
+func packInvalid() error {
+	return userErrorCode("knowledge.pack_invalid", "知识库包已损坏或内容不符合格式")
+}
 
 func packSignature() error {
 	return userErrorCode("knowledge.pack_signature", "知识库包的口令或签名不匹配")

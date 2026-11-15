@@ -25,6 +25,12 @@ import (
 func newPackTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	e := newTestEnv(t)
+	// Other tests leave per-space vector indexes behind (knowledge_embeddings_space_<id>, typed by
+	// their dimensions); the spaces here restart at id 1 and would meet them.
+	if _, err := e.pool.Exec(t.Context(), `DO $$ DECLARE i text; BEGIN
+		FOR i IN SELECT indexname FROM pg_indexes WHERE indexname LIKE 'knowledge_embeddings_space_%' LOOP EXECUTE 'DROP INDEX ' || quote_ident(i); END LOOP; END $$`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := e.pool.Exec(t.Context(), `TRUNCATE knowledge_origin, knowledge_import_jobs, knowledge_repos, knowledge_embedding_spaces RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatal(err)
 	}
@@ -444,9 +450,9 @@ func TestKnowledgePackInvalid(t *testing.T) {
 			if err := e.pool.QueryRow(t.Context(), `SELECT count(*) FROM knowledge_import_jobs`).Scan(&jobs); err != nil || jobs != 0 {
 				t.Fatalf("rejected job retained: %d %v", jobs, err)
 			}
-			files, err := os.ReadDir(filepath.Join(e.module.dataDir, "kb-import"))
-			if err != nil || len(files) != 0 {
-				t.Fatalf("rejected pack retained: %v %v", files, err)
+			left, err := os.ReadDir(filepath.Join(e.module.dataDir, "kb-import"))
+			if err != nil || len(left) != 0 {
+				t.Fatalf("rejected pack retained: %v %v", left, err)
 			}
 		})
 	}

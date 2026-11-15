@@ -534,6 +534,12 @@
       "keyMismatches": "哈希抽样不符 {{n}} 个",
       "incomplete": "巡检超时，其余部分下次再查",
       "separator": "，"
+    },
+    "unconfirmedHost": "向量模型的地址已变为 {{host}}，还没有确认；确认之前知识内容不会发送过去",
+    "confirmHost": "去确认",
+    "pending": {
+      "waiting": "新配置的向量模型 {{model}} 的索引还没有开始建立，稍后自动开始",
+      "failed": "新配置的向量模型 {{model}} 上次试算失败：{{reason}}；稍后自动重试"
     }
   },
   "symbols": {

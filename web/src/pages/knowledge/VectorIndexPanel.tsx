@@ -167,12 +167,26 @@ export function VectorIndexPanel() {
           {/* A scheduled inspection that ran out of time says so here too, not only in the toast of a manual one. */}
           {main?.last_check?.incomplete && <p role="status" className="text-xs leading-5 text-warn">{t('index.check.incomplete')}</p>}
           {/* With one space there are no cards: its notice goes here. */}
-          {main && !(side && active) && <SpaceNotice space={main} timezone={timezone} />}
+          {main && !(side && active) && <SpaceNotice space={main} timezone={timezone} ownLine />}
+          {data.unconfirmed_host && (
+            <p role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] leading-5 text-warn">
+              <span className="min-w-0 break-all">{t('index.unconfirmedHost', { host: data.unconfirmed_host })}</span>
+              {admin && <Link to="/settings/models" className="motion-fast shrink-0 text-accent-fg no-underline transition-colors hover:text-accent-text">{t('index.confirmHost')}</Link>}
+            </p>
+          )}
+          {data.pending && !data.unconfirmed_host && (
+            <p role="status" className="break-words text-xs leading-5 text-warn">
+              {data.pending.error
+                ? t('index.pending.failed', { model: data.pending.model, reason: noticeText(t, data.pending.error, data.pending.error_code, data.pending.error_params) })
+                : t('index.pending.waiting', { model: data.pending.model })}
+              {data.pending.error && data.pending.last_at && <> · <Ago at={data.pending.last_at} timezone={timezone} className="whitespace-nowrap" /></>}
+            </p>
+          )}
         </>
 
         {side && active && (
           <div className="ui-reveal grid gap-3 sm:grid-cols-2">
-            <SpaceCard space={active} label={t('index.space.active')} timezone={timezone} />
+            <SpaceCard space={active} label={t('index.space.active')} timezone={timezone} ownLine={active.id === main?.id} />
             <SpaceCard
               space={side}
               label={t('index.space.building')}
@@ -276,19 +290,21 @@ function MismatchNotice({ space, admin, busy, onAccept, onRebuild }: { space: In
 }
 
 /** What the platform noted on a space (the batch address fell back, the service is rate limiting, ...), in the user's language when it has a code, and until when the space is paused. */
-function SpaceNotice({ space, timezone }: { space: IndexSpace; timezone: string | undefined }) {
+function noticeText(t: TFunction<'knowledge'>, text: string, code: string | undefined, params: Record<string, string | number> = {}): string {
+  if (!code || !i18n.exists(`index.notice.${code}`, { ns: 'knowledge' })) return text;
+  let worded: string = t(`index.notice.${code === 'batch_mismatch' && params.min_cosine != null ? 'batch_mismatch_cosine' : code}`, params);
+  if (params.status != null) worded = t('index.notice.status', { text: worded, status: params.status });
+  if (params.detail) worded = t('index.notice.detail', { text: worded, detail: params.detail });
+  return worded;
+}
+
+function SpaceNotice({ space, timezone, ownLine = false }: { space: IndexSpace; timezone: string | undefined; ownLine?: boolean }) {
   const { t } = useTranslation('knowledge');
   const paused = space.paused_until && new Date(space.paused_until).getTime() > Date.now() ? space.paused_until : null;
-  // A mismatch has its own notice with actions; an unreachable service its own line.
-  const shown = space.last_error && space.last_error_code !== 'fingerprint_mismatch' && !(space.unreachable_since && space.last_error_code === 'embedding_unreachable');
+  // A mismatch has its own notice with actions; so has an unreachable service, where the panel draws that line for this space (`ownLine`).
+  const shown = space.last_error && space.last_error_code !== 'fingerprint_mismatch' && !(ownLine && space.unreachable_since && space.last_error_code === 'embedding_unreachable');
   if (!shown && !paused) return null;
-  let text = space.last_error;
-  const code = space.last_error_code, params = space.last_error_params ?? {};
-  if (code && i18n.exists(`index.notice.${code}`, { ns: 'knowledge' })) {
-    text = t(`index.notice.${code === 'batch_mismatch' && params.min_cosine != null ? 'batch_mismatch_cosine' : code}`, params);
-    if (params.status != null) text = t('index.notice.status', { text, status: params.status });
-    if (params.detail) text = t('index.notice.detail', { text, detail: params.detail });
-  }
+  const text = noticeText(t, space.last_error, space.last_error_code, space.last_error_params);
   return (
     <p role="status" className="break-words text-xs leading-5 text-warn">
       {shown && text}
@@ -300,7 +316,7 @@ function SpaceNotice({ space, timezone }: { space: IndexSpace; timezone: string 
 }
 
 /** One of the two sets of vectors while a model change is under way. */
-function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; label: string; timezone: string | undefined; action?: ReactNode }) {
+function SpaceCard({ space, label, timezone, action, ownLine }: { space: IndexSpace; label: string; timezone: string | undefined; action?: ReactNode; ownLine?: boolean }) {
   const { t } = useTranslation('knowledge');
   const { counts } = space;
   return (
@@ -325,7 +341,7 @@ function SpaceCard({ space, label, timezone, action }: { space: IndexSpace; labe
             : t('index.switchBlock.pending')}
         </p>
       )}
-      <SpaceNotice space={space} timezone={timezone} />
+      <SpaceNotice space={space} timezone={timezone} ownLine={ownLine} />
       {action && <div className="flex justify-end">{action}</div>}
     </section>
   );

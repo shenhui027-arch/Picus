@@ -62,7 +62,7 @@ type Document struct {
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
 	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
 	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
-	left(d.sha256, 12) || '.' || d.chunker_version::text, d.imported_from`
+	left(d.sha256, 12) || '.' || d.chunker_version::text || CASE WHEN d.repo_id IS NOT NULL THEN '.' || d.repo_chunker_version::text ELSE '' END, d.imported_from`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
@@ -72,7 +72,7 @@ func documentFields(d *Document) []any {
 
 // newDocument is a parsed upload ready to be stored.
 type newDocument struct {
-	title, docType, format, source, owner, path, body, sha256, importedBy     string
+	title, docType, format, source, owner, path, body, sha256, importedBy string
 	service, environment                                                  string
 	importedFrom                                                          string
 	verifiedAt                                                            *string // YYYY-MM-DD
@@ -344,6 +344,10 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 		Scan(&first, &out.SectionRunes); err != nil {
 		return out, fmt.Errorf("measure section: %w", err)
 	}
+	// Every chunk after the section's first is preceded by sectionSeparator, written with the chunk's
+	// start: on the page that starts the chunk, and only when the separator and the chunk's first
+	// character fit. So pages put end to end are the section, with no rule for the reader to apply.
+	sectionFirst := first
 	if from != nil {
 		first = *from
 	}
@@ -365,10 +369,9 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 				out.StartLine, out.EndLine = c.StartLine, c.EndLine
 			}
 		}
-		// Chunks of one page are set apart by a blank line, as the section reads; a page that starts
-		// inside a chunk takes its text verbatim from the offset, so nothing is lost or repeated.
-		if !start {
-			if content.Len()+len(sectionSeparator) >= maxBytes {
+		if offset == 0 && c.Ordinal != sectionFirst {
+			_, size := utf8.DecodeRuneInString(c.Content)
+			if content.Len()+len(sectionSeparator)+size > maxBytes {
 				zero := 0
 				out.NextFrom, out.NextOffset = &c.Ordinal, &zero
 				break
@@ -391,7 +394,7 @@ func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *in
 		if next == nil {
 			break
 		}
-		if content.Len() == maxBytes {
+		if content.Len() >= maxBytes {
 			zero := 0
 			out.NextFrom, out.NextOffset = next, &zero
 			break

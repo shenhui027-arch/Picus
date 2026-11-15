@@ -32,6 +32,7 @@ const (
 	toolKube             = "query_kube"
 	toolPostmortem       = "submit_postmortem_draft"
 	toolAskUser          = "ask_user"
+	toolTraceVersions    = "trace_versions"
 )
 
 // knownServices are the services of the picus-demo workload.
@@ -64,6 +65,8 @@ var (
 	poolRe         = regexp.MustCompile(`(?i)连接池|connection|pool|连接`)
 	genericRe      = regexp.MustCompile(`[a-z]+-(?:api|web)`)
 	resultHeaderRe = regexp.MustCompile(`(?m)^\[(E\d+)\] 工具 ([A-Za-z0-9_]+) (的结果|调用失败)（[^\r\n]*）：[ \t]*\r?$`)
+	traceRepoRe    = regexp.MustCompile(`仓库\s+([0-9]+)`)
+	traceKeywordRe = regexp.MustCompile(`关键词\s+(\S+)`)
 )
 
 // result is one tool message of the current turn.
@@ -495,6 +498,9 @@ func decideExpert(t *turn) reply {
 // ---- conversation mode ----
 
 func decideChat(t *turn) reply {
+	if r, ok := decideRealTrace(t); ok {
+		return r
+	}
 	u := t.user
 	svc := serviceIn(u)
 	switch {
@@ -541,6 +547,114 @@ func decideChat(t *turn) reply {
 		return oneShot(t, round{"我来看一下拓扑。", []call{{toolTopology, map[string]any{}}}}, "拓扑", svc)
 	}
 	return reply{Text: "我是 Picus 的验收用假模型，按固定规则应答，不是真正的模型。你可以问我：某个服务的错误率和报错日志、当前的事件或告警、设备列表、知识库里怎么处理某类问题、服务拓扑，或者让专家来看一个问题。"}
+}
+
+// realTraceArgs reuses the last call, or the latest trigger when earlier turns only kept summaries.
+func realTraceArgs(t *turn) map[string]any {
+	args := map[string]any{"repo": "1", "keyword": "fix", "direction": "back"}
+	for i := len(t.req.Messages) - 1; i >= 0; i-- {
+		m := t.req.Messages[i]
+		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
+			c := m.ToolCalls[j]
+			if m.Role != "assistant" || c.Function.Name != toolTraceVersions {
+				continue
+			}
+			var prior map[string]any
+			if json.Unmarshal([]byte(c.Function.Arguments), &prior) == nil && prior != nil {
+				for k, v := range prior {
+					if k != "cursor" {
+						args[k] = v
+					}
+				}
+				return args
+			}
+		}
+		if u := m.text(); m.Role == "user" && strings.Contains(u, "真追溯") {
+			if match := traceRepoRe.FindStringSubmatch(u); match != nil {
+				args["repo"] = match[1] // The tool takes a source name, including numeric names.
+			}
+			if match := traceKeywordRe.FindStringSubmatch(u); match != nil {
+				args["keyword"] = match[1]
+			}
+			if strings.Contains(u, "向前") {
+				args["direction"] = "forward"
+			}
+			return args
+		}
+	}
+	return args
+}
+
+func decideRealTrace(t *turn) (reply, bool) {
+	var answer struct {
+		OptionID string `json:"option_id"`
+		Cursor   string `json:"cursor"`
+	}
+	if _, rest, found := strings.Cut(t.user, "<question_answer>"); found {
+		line, _, _ := strings.Cut(strings.TrimSpace(rest), "\n")
+		if json.Unmarshal([]byte(line), &answer) != nil || answer.Cursor == "" || answer.Cursor == "fake-cursor-1" {
+			return reply{}, false
+		}
+		if answer.OptionID == "stop" {
+			return reply{Text: "好的，停止追溯。"}, true
+		}
+	} else if !strings.Contains(t.user, "真追溯") {
+		return reply{}, false
+	}
+	args := realTraceArgs(t)
+	trace := func(cursor string) reply {
+		if cursor != "" {
+			args["cursor"] = cursor
+		}
+		return reply{Text: "继续查看版本追溯结果。", Calls: []call{{toolTraceVersions, args}}}
+	}
+	for i := len(t.results) - 1; i >= t.prefetched; i-- {
+		r := t.results[i]
+		if r.Name == toolAskUser {
+			return reply{Text: "追溯确认未能完成，请查看提问步骤的结果。"}, true
+		}
+		if r.Name != toolTraceVersions {
+			continue
+		}
+		if !r.ok() {
+			return reply{Text: "追溯调用失败，请查看步骤中的错误。"}, true
+		}
+		v, _ := parseJSON(r.Content)
+		out, ok := v.(map[string]any)
+		if !ok {
+			return reply{Text: "未能读取追溯结果，请查看步骤详情。"}, true
+		}
+		cursor, _ := out["cursor"].(string)
+		stop, _ := out["stop"].(string)
+		reason, _ := out["stop_reason"].(string)
+		if reason == "" {
+			reason = stop
+		}
+		text := fmt.Sprintf("已追溯 %v/%v 个版本区间（%s），命中提交仍需人工确认。", out["looked"], out["planned"], reason)
+		if cursor == "" || !t.has(toolTraceVersions) {
+			return reply{Text: text}, true
+		}
+		untilFound, _ := out["until_found"].(bool)
+		if stop == "pause" || stop == "batch" && untilFound {
+			return trace(cursor), true
+		}
+		if stop == "batch" && t.has(toolAskUser) {
+			return reply{Text: text, Calls: []call{{toolAskUser, map[string]any{
+				"question": "继续追溯吗？",
+				"options": []map[string]string{
+					{"id": "more", "label": "继续"},
+					{"id": "until_found", "label": "一直找到"},
+					{"id": "stop", "label": "停止"},
+				},
+				"cursor": cursor,
+			}}}}, true
+		}
+		return reply{Text: text}, true
+	}
+	if !t.has(toolTraceVersions) || answer.Cursor == "" && !t.has(toolAskUser) {
+		return reply{Text: "本轮未提供追溯所需的工具，请开启知识库后重试。"}, true
+	}
+	return trace(answer.Cursor), true
 }
 
 // decideTraceQuestion asks the person whether to go on, as a version trace does when it reaches its

@@ -104,8 +104,12 @@ func TestReadKnowledgeWarnsAboutReviewAndAge(t *testing.T) {
 }
 
 func TestReadKnowledgeErrors(t *testing.T) {
+	// A repository file's version also names how repository files are cut.
+	if !knowledgeRefPattern.MatchString("K7:2@1a2b3c4d5e6f.3.2") || !knowledgeRefPattern.MatchString(knowledgeReadRef) {
+		t.Fatal("a current ref is refused")
+	}
 	for _, c := range []struct{ args, want string }{
-		{`{"ref":"K7:2"}`, "ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3"},
+		{`{"ref":"K7:2"}`, "这是旧格式的 ref（没有内容版本），不能再用：请重新 search_knowledge，用新结果里的 ref"},
 		{`{"ref":"7:2@1a2b3c4d5e6f.3"}`, "ref 应为"},
 		{`{"ref":"` + knowledgeReadRef + `","from":-1}`, "from 和 offset"},
 		{`{"ref":"` + knowledgeReadRef + `","offset":-1}`, "from 和 offset"},

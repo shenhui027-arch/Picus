@@ -1,4 +1,64 @@
 {
+  "pack": {
+    "more": "更多",
+    "exportTitle": "匯出知識庫",
+    "importTitle": "匯入知識庫",
+    "types": "文件類型",
+    "pathPrefix": "路徑字首",
+    "includeVectors": "包含向量",
+    "passphrase": "口令（可選）",
+    "file": "知識庫包",
+    "export": "匯出",
+    "exporting": "正在匯出",
+    "upload": "上傳",
+    "checking": "正在預檢",
+    "start": "開始匯入",
+    "importing": "正在匯入",
+    "cancel": "取消",
+    "done": "完成",
+    "failed": "操作失敗，請重試",
+    "planDocuments": "新增 {{new}} · 更新 {{update}} · 相同 {{same}} · 衝突 {{conflict}}",
+    "conflictPaths": "衝突 {{count}}",
+    "repoFiles": "{{count}} 個檔案",
+    "repoDecision": {
+      "new": "新增",
+      "update": "更新",
+      "skip": "跳過"
+    },
+    "vectorsAdopt": "向量可直接採用約 {{percent}}%，其餘匯入後在本地重算",
+    "vectorsNone": "包內沒有向量，匯入後在本地重算",
+    "vectorsDiscard": "向量不會採用：{{reason}}，匯入後在本地重算",
+    "vectorReasons": {
+      "no_model": "本地沒有向量空間",
+      "model_mismatch": "模型、維度或輸入配置不一致",
+      "fingerprint": "模型指紋不一致（最低相似度 {{cosine}}）",
+      "chunker_changed": "切片規則已變化"
+    },
+    "mirror": "映象",
+    "mirrorCount": "將刪除 {{count}} 篇文件",
+    "permanentDelete": "這些文件會被永久刪除，不能恢復。",
+    "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳過 {{skipped}} · 衝突 {{conflicts}}",
+    "resultOther": "刪除 {{deleted}} · 程式碼儲存庫 {{repos}} · 採用向量 {{vectors_inserted}}",
+    "resultVectors": "向量：{{decision}}",
+    "vectorDecision": {
+      "adopt": "採用",
+      "discard": "不採用，在本地重算",
+      "none": "包內沒有向量"
+    },
+    "state": {
+      "checked": "預檢完成",
+      "running": "正在匯入",
+      "done": "匯入完成",
+      "failed": "匯入失敗",
+      "cancelled": "已取消",
+      "interrupted": "匯入已中斷，請重新上傳"
+    },
+    "offline": "離線",
+    "historyUnavailable": "版本追溯不可用",
+    "offlineReason": "離線來源，沒有可連線的 Git 服務",
+    "rename": "重新命名",
+    "save": "儲存"
+  },
   "docs": {
     "title": "文件檢索",
     "import": "匯入文件",
@@ -189,6 +249,15 @@
     "deleting": "正在刪除"
   },
   "errors": {
+    "pack_invalid": "知識庫包已損壞或內容不符合格式",
+    "pack_signature": "知識庫包的口令或簽名不匹配",
+    "pack_format": "包的格式版本 {{version}} 比本平台新，請升級後再匯入",
+    "pack_storage": "知識庫包儲存目錄不可用",
+    "pack_too_large": "知識庫包超過 8 GiB",
+    "pack_job_state": "匯入任務狀態已變化，請重新檢視或上傳",
+    "pack_stopping": "平台正在停止，請稍後重新上傳",
+    "pack_job_not_found": "匯入任務不存在或已過期",
+    "repo_offline": "這是匯入包帶來的離線來源，不能同步",
     "cross_site_refused": "請求來源與站點地址不一致，已拒絕；請在控制台頁面裡上傳",
     "upload_too_large": "一次上傳的內容超過 200 MiB，請分批匯入",
     "not_multipart": "請用 multipart/form-data 上傳檔案",
@@ -480,6 +549,12 @@
       "keyMismatches": "雜湊抽樣不符 {{n}} 個",
       "incomplete": "巡檢超時，其餘部分下次再查",
       "separator": "，"
+    },
+    "unconfirmedHost": "向量模型的地址已變為 {{host}}，還沒有確認；確認之前知識內容不會發送過去",
+    "confirmHost": "去確認",
+    "pending": {
+      "waiting": "新配置的向量模型 {{model}} 的索引還沒有開始建立，稍後自動開始",
+      "failed": "新配置的向量模型 {{model}} 上次試算失敗：{{reason}}；稍後自動重試"
     }
   },
   "symbols": {
@@ -487,7 +562,7 @@
     "filter": "篩選符號",
     "noMatch": "沒有匹配的符號",
     "back": "返回符號列表",
-    "byName": "按名字匹配，不做類型解析：同名的不同符號會一起列出，同名的區域性變數也可能算作引用。只覆蓋按語法樹切片的檔案。",
+    "byName": "按名字匹配，不做類型解析：同名的不同符號會一起列出，同名的區域變數也可能算作引用。只覆蓋按語法樹切片的檔案。",
     "definitions": "定義",
     "references": "引用",
     "sameNameNote": "按名字匹配，可能混有同名的其他符號",

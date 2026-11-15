@@ -158,6 +158,7 @@ func run(log *slog.Logger) error {
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	assistantModule.SetLanguage(cfg.ReportLanguage)
 	wireTrace(knowledgeModule, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
@@ -167,6 +168,7 @@ func run(log *slog.Logger) error {
 	notifyService.UseBot(imbotModule)
 	investigateModule := investigate.New(pool, llmService, agentEngine, toolbox, readAPI, queue, log)
 	investigateModule.SetLocation(siteZone) // incident times are written for the model in the zone of the site
+	investigateModule.SetLanguage(cfg.ReportLanguage)
 	investigateModule.Watch(incidentService)
 	assistantModule.SetActionProposals(func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool {
 		origin := actions.Origin{Kind: actions.OriginConversation, ID: conversationID,

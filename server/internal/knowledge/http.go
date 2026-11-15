@@ -240,8 +240,8 @@ func (m *Module) getDocumentSection(w http.ResponseWriter, r *http.Request, _ au
 		return
 	}
 	maxBytes, err := strconv.Atoi(q.Get("max_bytes"))
-	if err != nil || maxBytes < 1 || maxBytes > 65536 {
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_max_bytes", "max_bytes 必须在 1 到 65536 之间")
+	if err != nil || maxBytes < 8 || maxBytes > 65536 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_max_bytes", "max_bytes 必须在 8 到 65536 之间")
 		return
 	}
 	var from *int

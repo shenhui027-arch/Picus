@@ -210,7 +210,7 @@ func (m *Module) attachSteps(ctx context.Context, msgs []Message) error {
 			return fmt.Errorf("load steps of replies: %w", err)
 		}
 		for _, step := range found {
-			byRun[step.RunID] = append(byRun[step.RunID], step)
+			byRun[step.RunID] = append(byRun[step.RunID], publicStep(step))
 		}
 	}
 	for i := range msgs {
@@ -255,7 +255,7 @@ func (m *Module) step(w http.ResponseWriter, r *http.Request, user auth.User) {
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.step_not_found", "步骤不存在")
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": step})
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"step": publicStep(step)})
 }
 
 func (m *Module) rename(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -358,6 +358,7 @@ func minRole(t agent.Tool) string {
 
 func (m *Module) tools(w http.ResponseWriter, r *http.Request, user auth.User) {
 	tools, _, problems := m.toolbox.Collect(r.Context())
+	tools = filterKnowledgeTools(tools, r.URL.Query().Get("use_knowledge") != "false")
 	for _, problem := range problems {
 		m.log.Warn("tool source unavailable", "error", problem)
 	}

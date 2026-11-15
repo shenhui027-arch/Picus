@@ -19,6 +19,7 @@ interface Candidate {
   kind?: string;
   change?: { kind?: string; what?: string; at?: string; detail?: string };
   first_failure?: { service?: string; operation?: string; peer?: string };
+  // The object's earliest change of any metric within the lookback: it can predate this fault.
   onset?: { start?: string; end?: string; metric?: string };
   ranks?: Record<string, number | null | undefined>;
   neutral_signals?: string[]; // signals unknown for this candidate: their rank is a placeholder
@@ -83,6 +84,14 @@ function useAt() {
   };
 }
 
+// The server writes instants into its sentences as RFC 3339; shown as the site's clock time instead.
+const instant = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/g;
+
+function useSiteTimes() {
+  const at = useAt();
+  return (text: string | undefined) => text?.replace(instant, match => at(match) ?? match);
+}
+
 function Mono({ children }: { children: ReactNode }) {
   return <span className="font-mono text-xs text-code-fg">{children}</span>;
 }
@@ -115,12 +124,13 @@ function Fold({ title, count, children }: { title: string; count: number; childr
 
 function Evidence({ item, against }: { item: Support; against: boolean }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
+  const siteTimes = useSiteTimes();
   return (
     <li className="flex items-start gap-2 text-xs leading-5">
       <Badge tone={against ? 'warn' : 'neutral'}>{against ? t('against') : t('supports')}</Badge>
       {item.signal && <span className="shrink-0 text-dim">{t(`signal.${item.signal}`, { defaultValue: item.signal })}</span>}
       <span className="min-w-0 flex-1 break-words">
-        {item.text}
+        {siteTimes(item.text)}
         {item.trace_ids && item.trace_ids.length > 0 && <span className="ml-1.5 inline-flex flex-wrap gap-x-1.5"><TraceLinks ids={item.trace_ids} /></span>}
         {item.template_ids?.map(id => <span key={id} className="ml-1.5 font-mono text-[11px] text-dim">{id}</span>)}
         {item.query && <span className="ml-1 inline-flex align-middle"><CopyButton text={item.query} label={t('copyQuery')} showText={false} /></span>}
@@ -167,11 +177,11 @@ function CandidateRow({ index, candidate, selected, reason }: { index: number; c
         <div className="ml-[26px] flex flex-col gap-2 border-l border-line pl-3">
           <p className="m-0 flex flex-wrap gap-x-5 gap-y-0.5 text-xs text-muted">
             <span>{t('firstFailure')} {firstText ? <Mono>{firstText}</Mono> : <span className="text-dim">{t('missing')}</span>}</span>
-            {onset && <span>{t('onset')} <Mono>{onset}</Mono></span>}
+            {onset && <span title={t('onsetHint')}>{t('onset')} <Mono>{onset}</Mono>{candidate.onset?.metric && <span className="text-dim"> · {candidate.onset.metric}</span>}</span>}
           </p>
           {(candidate.recurring?.earlier?.length ?? 0) > 0 && (
             <p className="m-0 text-xs text-muted">
-              {t('recurringEarlier')} {candidate.recurring?.earlier?.map(time => <Mono key={time}>{at(time)}</Mono>).reduce<ReactNode[]>((all, item, i) => (i ? [...all, '、', item] : [item]), [])}
+              {t('recurringEarlier')} {candidate.recurring?.earlier?.map(time => <Mono key={time}>{at(time)}</Mono>).reduce<ReactNode[]>((all, item, i) => (i ? [...all, t('listSeparator'), item] : [item]), [])}
               <span className="ml-1.5">{t('recurringNote')}</span>
             </p>
           )}

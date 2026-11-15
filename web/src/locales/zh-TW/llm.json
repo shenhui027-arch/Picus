@@ -1,7 +1,7 @@
 {
   "defaults": {
     "label": "預設模型",
-    "tip": "對話方塊和事件調查沒有指定模型時用它",
+    "tip": "對話框和事件調查沒有指定模型時用它",
     "chat": "對話",
     "investigation": "事件調查",
     "none": "不設定",
@@ -94,7 +94,7 @@
     "contextTip": "token 數，留空表示不知道",
     "contextInvalid": "請填一個整數",
     "reasoning": "支援思考等級",
-    "reasoningTip": "開啟後，對話方塊裡可以為這個模型選擇思考等級",
+    "reasoningTip": "開啟後，對話框裡可以為這個模型選擇思考等級",
     "save": "儲存",
     "cancel": "取消"
   },

@@ -339,7 +339,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 		t.Fatal("trace resume fields must precede in_use")
 	}
 	for _, text := range []string{res.Content, "[E4] " + res.Content[:cut]} {
-		repo, direction, cursor, looked, planned, ok := TraceResume(text)
+		repo, direction, cursor, _, looked, planned, ok := TraceResume(text)
 		if !ok || repo != "pool" || direction != "back" || cursor != "c" || looked != 5 || planned != 7 {
 			t.Fatalf("resume = %q %q %q %d/%d %v", repo, direction, cursor, looked, planned, ok)
 		}
@@ -349,7 +349,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 		strings.Replace(res.Content, `"cursor":"c"`, `"cursor":""`, 1),
 		res.Content[:strings.Index(res.Content, `,"planned"`)],
 	} {
-		if _, _, _, _, _, ok := TraceResume(text); ok {
+		if _, _, _, _, _, _, ok := TraceResume(text); ok {
 			t.Fatalf("unusable resume accepted: %s", text)
 		}
 	}

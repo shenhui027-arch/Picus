@@ -130,7 +130,7 @@ func (s *Service) ingestGroup(ctx context.Context, tx pgx.Tx, payload webhookPay
 			return err
 		}
 		if inc.Status == StatusResolved {
-			if err := addTimeline(ctx, tx, inc.ID, "system", "", "告警再次触发，事件重开"); err != nil {
+			if err := addTimeline(ctx, tx, inc.ID, "system", "", TimelineReopened); err != nil {
 				return err
 			}
 			inc.Status = StatusFiring

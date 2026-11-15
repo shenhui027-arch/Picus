@@ -107,12 +107,24 @@ type indexErrorDocument struct {
 }
 
 type indexStatus struct {
-	State     string        `json:"state"`
-	Reason    string        `json:"reason"`
-	Extension vectorSupport `json:"extension"`
-	Spaces    []indexSpace  `json:"spaces"`
-	Sources   []indexSource `json:"sources"`
-	Errors    []indexError  `json:"errors"`
+	State           string        `json:"state"`
+	Reason          string        `json:"reason"`
+	Extension       vectorSupport `json:"extension"`
+	Spaces          []indexSpace  `json:"spaces"`
+	Sources         []indexSource `json:"sources"`
+	Errors          []indexError  `json:"errors"`
+	UnconfirmedHost string        `json:"unconfirmed_host,omitempty"`
+	// Pending is the configured embedding model while no index space exists for it yet.
+	Pending *indexPending `json:"pending,omitempty"`
+}
+
+type indexPending struct {
+	Model       string         `json:"model"`
+	Host        string         `json:"host"`
+	Error       string         `json:"error,omitempty"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
+	LastAt      *time.Time     `json:"last_at,omitempty"`
 }
 
 func (m *Module) spaceCounts(ctx context.Context, id int64) (indexCounts, error) {
@@ -210,10 +222,14 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if m.models != nil {
 		cfg, configErr = m.models.Embedding(ctx)
 	}
+	configuredSpace := false
 	for _, sp := range spaces {
 		fillable := false
 		if m.models != nil && configErr == nil {
 			_, fillable = m.embedderFor(ctx, sp, cfg)
+			if sameSnapshot(sp, cfg) && sameProvider(sp, cfg) {
+				configuredSpace = true
+			}
 		}
 		var counts indexCounts
 		// A fingerprint pause must leave the backlog visible until an administrator accepts it.
@@ -313,6 +329,13 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if m.models == nil {
 		return status, nil
 	}
+	if configErr == nil && status.Extension.Available && !configuredSpace {
+		status.Pending = &indexPending{Model: cfg.Model, Host: cfg.Host}
+		if initialFailure != nil {
+			status.Pending.Error, status.Pending.LastAt = initialFailure.Error, initialFailure.LastAt
+			status.Pending.ErrorCode, status.Pending.ErrorParams = parseSpaceError(initialFailure.Error)
+		}
+	}
 	if configErr == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load(cfg.BatchHost) {
 		for i := range status.Spaces {
 			sp := &status.Spaces[i]
@@ -335,6 +358,9 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		status.State, status.Reason = "unavailable", status.Extension.Reason
 	case errors.Is(configErr, llm.ErrHostNotConfirmed):
 		status.State, status.Reason = "unavailable", "not_confirmed"
+		if host, err := m.models.EmbeddingHost(ctx); err == nil {
+			status.UnconfirmedHost = host
+		}
 	case errors.Is(configErr, llm.ErrKeyLost):
 		status.State, status.Reason = "unavailable", "key_lost"
 	case len(spaces) == 0 && initialFailure != nil:
@@ -364,6 +390,11 @@ func (m *Module) getIndex(w http.ResponseWriter, r *http.Request, user auth.User
 			sp.LastErrorCode, sp.LastErrorParams = "", nil
 		}
 		status.Errors = []indexError{}
+		status.UnconfirmedHost = ""
+		if status.Pending != nil {
+			status.Pending.Host, status.Pending.Error, status.Pending.ErrorCode = "", "", ""
+			status.Pending.ErrorParams, status.Pending.LastAt = nil, nil
+		}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, status)
 }

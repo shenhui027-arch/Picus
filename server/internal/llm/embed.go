@@ -267,6 +267,24 @@ func (s *Service) Embedding(ctx context.Context) (EmbeddingConfig, error) {
 	return s.embeddingModel(ctx, 0, nil)
 }
 
+// EmbeddingHost reads the default embedding provider's current host without opening its key or
+// requiring confirmation, so the console can show the address that needs to be confirmed.
+func (s *Service) EmbeddingHost(ctx context.Context) (string, error) {
+	var baseURL string
+	err := s.pool.QueryRow(ctx, `
+		SELECT p.base_url FROM llm_defaults d
+		  JOIN llm_models m ON m.id = d.model_id JOIN llm_providers p ON p.id = m.provider_id
+		 WHERE d.purpose = 'embedding' AND m.capability = 'embedding'
+		   AND m.enabled AND p.enabled AND p.kind = 'openai'`).Scan(&baseURL)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNoModel
+	}
+	if err != nil {
+		return "", fmt.Errorf("load embedding host: %w", err)
+	}
+	return hostOf(baseURL), nil
+}
+
 // EmbeddingModel loads the model of an existing space for indexing, retrieval and fingerprint
 // probes. Callers must match its host and model to that space; the host was confirmed when its
 // model became the default. Disabling that model stops knowledge from being sent to its host.

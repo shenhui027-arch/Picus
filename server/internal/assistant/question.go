@@ -257,6 +257,25 @@ func (m Message) public() Message {
 	return m
 }
 
+// publicStep removes the ask_user cursor from the browser's copy of a step.
+func publicStep(step agent.Step) agent.Step {
+	if step.Kind != agent.StepTool || step.Name != askUserTool {
+		return step
+	}
+	var args map[string]json.RawMessage
+	if err := json.Unmarshal(step.Arguments, &args); err != nil || args == nil {
+		return step
+	}
+	if _, ok := args["cursor"]; !ok {
+		return step
+	}
+	delete(args, "cursor")
+	if raw, err := json.Marshal(args); err == nil {
+		step.Arguments = raw
+	}
+	return step
+}
+
 // answeredBy maps the id of each user message that answered a question to that question.
 func answeredBy(msgs []Message) map[int64]*Question {
 	out := map[int64]*Question{}

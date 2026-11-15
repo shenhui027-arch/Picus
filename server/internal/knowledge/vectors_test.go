@@ -35,6 +35,12 @@ func (f *fakeModels) Embedding(context.Context) (llm.EmbeddingConfig, error) {
 	return f.cfg, f.err
 }
 
+func (f *fakeModels) EmbeddingHost(context.Context) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cfg.Host, nil
+}
+
 func (f *fakeModels) EmbeddingModel(_ context.Context, id int64, _ int) (llm.EmbeddingConfig, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

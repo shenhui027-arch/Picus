@@ -183,13 +183,13 @@
     "elevated": "Error rate high all along (baseline)",
     "recurring": "Recurring · {{count}} before",
     "recurringEarlier": "Seen before at",
-    "recurringNote": "So it did not start this time; the root cause still rests on this run's evidence.",
+    "recurringNote": "— it did not start this time; the root cause still rests on this run's evidence.",
     "selected": "Chosen",
     "ruledOut": "Ruled out in report",
     "noAnomaly": "No significant anomaly found",
     "noCandidates": "No candidates to list",
     "firstFailure": "First failure",
-    "onset": "Onset",
+    "onset": "Earliest change",
     "supports": "For",
     "against": "Against",
     "refutation": "Refutation attempt",
@@ -246,6 +246,8 @@
       "step": "Step",
       "ramp": "Ramp",
       "recovered": "Recovered"
-    }
+    },
+    "listSeparator": ", ",
+    "onsetHint": "When this object first changed within the lookback; it can be earlier than this occurrence"
   }
 }

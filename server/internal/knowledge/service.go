@@ -94,7 +94,7 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
 		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
 		traceIntervals: cfg.TraceIntervals,
-		version: "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
+		version:        "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
 	}
 }
 

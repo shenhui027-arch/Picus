@@ -21,10 +21,10 @@ function firstSentence(text: string): string {
 }
 
 /** The tools the agent may call: all of them read-only. */
-function ToolsButton() {
+function ToolsButton({ useKnowledge }: { useKnowledge: boolean }) {
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
-  const tools = useAssistantTools(open);
+  const tools = useAssistantTools(open, useKnowledge);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip content={t('tools.open')}>
@@ -361,7 +361,7 @@ export function Composer({
             <ReasoningControl value={settings.reasoning} supported={!!model?.reasoning} onChange={reasoning => onSettings({ reasoning })} />
             <span className="mx-1 h-4 w-px shrink-0 bg-line" aria-hidden />
             <KnowledgeToggle value={settings.useKnowledge} onChange={useKnowledge => onSettings({ useKnowledge })} />
-            <ToolsButton />
+            <ToolsButton useKnowledge={settings.useKnowledge} />
             <span className="ml-auto flex items-center gap-1.5">
               <ContextRing usage={usage} capacity={model?.context_window || usage?.context_window || 0} replied={replied} />
               <SendButton busy={busy} canSend={canSend} onSend={onSend} onStop={onStop} />
