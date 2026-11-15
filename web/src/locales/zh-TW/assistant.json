@@ -72,7 +72,7 @@
     "label": "選擇模型",
     "search": "搜尋模型",
     "noMatch": "沒有匹配的模型",
-    "default": "預設",
+    "default": "預設模型",
     "loading": "讀取模型…",
     "empty": "無可用模型",
     "reasoning": "支援思考強度",

@@ -72,7 +72,7 @@
     "label": "Choose model",
     "search": "Search models",
     "noMatch": "No matching model",
-    "default": "Default",
+    "default": "Default model",
     "loading": "Loading models…",
     "empty": "No model",
     "reasoning": "Supports thinking effort",

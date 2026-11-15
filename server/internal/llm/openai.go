@@ -55,11 +55,15 @@ func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string
 		Model:    shared.ChatModel(c.model),
 		Messages: openAIMessages(req, c.replays(req)),
 	}
-	// Every request carries a cap, under the name the service takes.
-	if limit := int64(c.answerCap(req)); c.profile.MaxOutputField == "max_completion_tokens" {
-		params.MaxCompletionTokens = param.NewOpt(limit)
-	} else {
-		params.MaxTokens = param.NewOpt(limit)
+	// The cap, under the name the service takes. A model nothing is known of (no cap, no window)
+	// is sent none: a small local model may refuse a fallback larger than its window, and its
+	// service has its own default.
+	if c.profile.MaxOutput > 0 || c.profile.ContextWindow > 0 || req.MaxTokens > 0 {
+		if limit := int64(c.answerCap(req)); c.profile.MaxOutputField == "max_completion_tokens" {
+			params.MaxCompletionTokens = param.NewOpt(limit)
+		} else {
+			params.MaxTokens = param.NewOpt(limit)
+		}
 	}
 	for _, t := range req.Tools {
 		def := shared.FunctionDefinitionParam{Name: t.Name, Parameters: shared.FunctionParameters(objectSchema(t.Schema))}

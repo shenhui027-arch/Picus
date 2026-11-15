@@ -755,7 +755,7 @@ func TestFinalTool(t *testing.T) {
 	// wrapUp checks that a wrap-up turn offers the final tool alone and requires it.
 	wrapUp := func(next turn) turn {
 		return func(req llm.Request) (llm.Response, error) {
-			if names := toolNames(req.Tools); len(names) != 1 || names[0] != "submit_report" || req.ToolChoice != "submit_report" {
+			if names := toolNames(req.Tools); len(names) != 1 || names[0] != "submit_report" || req.ToolChoice != "" {
 				return llm.Response{}, fmt.Errorf("wrap-up turn offered %v with tool choice %q", names, req.ToolChoice)
 			}
 			return next(req)

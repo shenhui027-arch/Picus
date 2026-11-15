@@ -258,7 +258,7 @@ func (r *run) loop(l *loop) outcome {
 			toolChoice = llm.ToolChoiceNone
 			if l.final != nil {
 				specs = []llm.ToolSpec{finalSpec(l.final)}
-				toolChoice = l.final.Name
+				toolChoice = "" // offered, not forced: several models refuse a forced tool
 			}
 		} else if l.parent == nil && (r.toolCalls*4 >= r.limits.MaxToolCalls*3 || r.turns*4 >= r.limits.MaxSteps*3) {
 			system = joinPrompt(system, budgetNote(r.toolCalls, r.limits.MaxToolCalls, r.turns, r.limits.MaxSteps, l.final))
@@ -415,7 +415,7 @@ func (r *run) interrupted(l *loop) (outcome, bool) {
 }
 
 // modelTurn asks the model once. ok is false when the run has to end; out then says how.
-// toolChoice leaves the choice to the model, forbids calls, or requires a named tool.
+// toolChoice leaves the choice to the model ("") or forbids calls (llm.ToolChoiceNone).
 func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice string, parts ContextParts) (llm.Response, outcome, bool) {
 	idx, err := r.begin(Step{Kind: StepModel, Name: l.label, ParentStepID: l.parent}, false)
 	if err != nil {

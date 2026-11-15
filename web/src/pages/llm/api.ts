@@ -110,11 +110,11 @@ export interface KnownModel {
   described: boolean;
 }
 
-/** Admin only: the table's values for `model` (debounced by the caller); idle while it is empty. */
-export function useKnownModel(model: string) {
+/** Admin only: the catalog's values for `model` at the given service (debounced by the caller); idle while it is empty. */
+export function useKnownModel(model: string, service: { kind: Kind; base_url: string }) {
   return useQuery({
-    queryKey: [...llmKey, 'known', model],
-    queryFn: () => api<KnownModel>(`/llm/known-model?model=${encodeURIComponent(model)}`),
+    queryKey: [...llmKey, 'known', model, service.kind, service.base_url],
+    queryFn: () => api<KnownModel>(`/llm/known-model?${new URLSearchParams({ model, kind: service.kind, base_url: service.base_url })}`),
     enabled: model !== '',
     staleTime: Infinity,
     retry: false,

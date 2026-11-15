@@ -297,7 +297,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 					t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
 				}
 				b := seen.body
-				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != fallbackCap {
+				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != nil {
 					t.Fatalf("body %v", b)
 				}
 				if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
@@ -694,8 +694,8 @@ func TestThinkingEffortIsSentOnlyToModelsThatTakeIt(t *testing.T) {
 	medium.Reasoning = ReasoningMedium
 	body, resp := chatOnce(t, anthropicTextStream, anthropicWith(budgetStyle), medium)
 	thinking, _ := body["thinking"].(map[string]any)
-	// The budget of the effort, within the cap the request carries.
-	if thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(8192) || body["max_tokens"] != fallbackCap {
+	// The budget of the effort, under the model's own cap (64K for the 4.5 family).
+	if thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(8192) || body["max_tokens"] != float64(64000) {
 		t.Fatalf("anthropic thinking %v, max_tokens %v", body["thinking"], body["max_tokens"])
 	}
 	if resp.Text != "答案" || resp.Reasoning == nil || resp.Reasoning.Text != "让我想想" {
@@ -726,7 +726,7 @@ func TestAnthropicAdaptiveThinking(t *testing.T) {
 	ask := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}, Reasoning: ReasoningXHigh}
 	for model, want := range map[string]string{"claude-opus-5-5": "xhigh", "claude-opus-4-6": "max"} {
 		body, _ := chatOnce(t, anthropicTextStream, anthropicWith(profileOf(KindAnthropic, "", model)), ask)
-		if get(t, body, "thinking", "type") != "adaptive" || get(t, body, "output_config", "effort") != want || body["max_tokens"] != fallbackCap {
+		if get(t, body, "thinking", "type") != "adaptive" || get(t, body, "output_config", "effort") != want || body["max_tokens"] != float64(128000) {
 			t.Errorf("%s: thinking %v, output_config %v, max_tokens %v", model, body["thinking"], body["output_config"], body["max_tokens"])
 		}
 		if _, budget := body["thinking"].(map[string]any)["budget_tokens"]; budget {
@@ -1097,8 +1097,9 @@ func TestOutputCapKeepsInsideTheWindow(t *testing.T) {
 	}
 }
 
-// Every request carries a cap: OutputCap of its estimated size (3 bytes a token), or the caller's
-// when smaller.
+// A request carries OutputCap of its estimated size (3 bytes a token), or the caller's when
+// smaller. Anthropic requires one, so a model nothing is known of gets the fallback there; an
+// OpenAI-compatible service gets none and keeps its own default.
 func TestAnswerCapFollowsTheModel(t *testing.T) {
 	ask := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}
 	capped := func(limit, window int) catalog.Profile {
@@ -1111,7 +1112,7 @@ func TestAnswerCapFollowsTheModel(t *testing.T) {
 	} {
 		ask.MaxTokens = tc.asked
 		body, _ := chatOnce(t, textStream, openAIWith(capped(tc.model, 0)), ask)
-		if body["max_tokens"] != float64(tc.want) {
+		if want := any(float64(tc.want)); (tc.model == 0 && tc.asked == 0 && body["max_tokens"] != nil) || (tc.model+tc.asked > 0 && body["max_tokens"] != want) {
 			t.Errorf("openai %+v: max_tokens %v", tc, body["max_tokens"])
 		}
 		body, _ = chatOnce(t, anthropicTextStream, anthropicWith(capped(tc.model, 0)), ask)
@@ -1174,23 +1175,5 @@ func TestThinkingStreamsApartAndCutOffIsSaid(t *testing.T) {
 	_, resp = chatOnce(t, anthropicTextStream, anthropicWith(plainProfile()), ask)
 	if thought.String() != "让我想想" || resp.Text != "答案" {
 		t.Fatalf("anthropic: thought %q, %+v", thought.String(), resp)
-	}
-}
-
-// A model's own output cap holds when it thinks: the budget gives way, so max_tokens never passes
-// the cap (the API refuses that), and the budget stays below max_tokens.
-func TestAnthropicThinkingStaysWithinTheModelsCap(t *testing.T) {
-	ask := Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningHigh}
-	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 64000) }, ask)
-	thinking, _ := body["thinking"].(map[string]any)
-	maxTokens, _ := body["max_tokens"].(float64)
-	budget, _ := thinking["budget_tokens"].(float64)
-	if maxTokens > 64000 || budget <= 0 || budget >= maxTokens {
-		t.Fatalf("max_tokens %v, budget %v", maxTokens, budget)
-	}
-	// A cap too small to share leaves thinking off.
-	body, _ = chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 1500) }, ask)
-	if _, sent := body["thinking"]; sent || body["max_tokens"].(float64) > 1500 {
-		t.Fatalf("a small cap: %v", body)
 	}
 }

@@ -309,7 +309,7 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
         </Tooltip>
       </div>
 
-      {adding && <ManualAdd providerId={provider.id} onClose={() => setAdding(false)} />}
+      {adding && <ManualAdd provider={provider} onClose={() => setAdding(false)} />}
 
       {models.length === 0 && !adding ? (
         <div className="flex flex-col items-center gap-2.5 rounded-lg border border-dashed border-line-strong px-4 py-8 text-center">
@@ -351,7 +351,8 @@ function Models({ provider, defaults }: { provider: Provider; defaults: Defaults
   );
 }
 
-function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () => void }) {
+function ManualAdd({ provider, onClose }: { provider: Provider; onClose: () => void }) {
+  const providerId = provider.id;
   const { t } = useTranslation('llm');
   const add = useAddModels();
   const [model, setModel] = useState('');
@@ -362,7 +363,7 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
     const timer = setTimeout(() => setAsked(model.trim()), 300);
     return () => clearTimeout(timer);
   }, [model]);
-  const lookup = useKnownModel(capability === 'chat' ? asked : '');
+  const lookup = useKnownModel(capability === 'chat' ? asked : '', provider);
   const [spec, setSpec] = useState<ModelSpec | null>(null);
   const shown = spec ?? specFrom({ context_window: lookup.data?.context_window ?? 0, max_output: lookup.data?.max_output ?? 0, reasoning: lookup.data?.reasoning ?? false });
   const values = specValues(shown);

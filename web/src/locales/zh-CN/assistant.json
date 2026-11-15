@@ -72,7 +72,7 @@
     "label": "选择模型",
     "search": "搜索模型",
     "noMatch": "没有匹配的模型",
-    "default": "默认",
+    "default": "默认模型",
     "loading": "读取模型…",
     "empty": "无可用模型",
     "reasoning": "支持思考强度",
