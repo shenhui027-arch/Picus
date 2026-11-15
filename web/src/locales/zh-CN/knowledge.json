@@ -104,6 +104,20 @@
     "fromIncident": "事件 #{{id}} 的复盘",
     "indexedAt": "{{time}} 索引"
   },
+  "attrs": {
+    "service": "服务",
+    "environment": "环境",
+    "type": "类型",
+    "owner": "维护人",
+    "verified_at": "最后核实",
+    "needsVerification": "待核实",
+    "edit": "编辑",
+    "editTitle": "编辑属性",
+    "today": "今天",
+    "cancel": "取消",
+    "save": "保存",
+    "saving": "正在保存"
+  },
   "updatedOn": "{{date}}更新",
   "retry": "重试",
   "type": {
@@ -184,7 +198,10 @@
     "index_switch_pending": "还有片段在等待计算或重试，算完才能切换",
     "index_switch_left_out": "有 {{left_out}} 个片段已放弃或服务过慢（最多允许 {{allowed}} 个），请先点「重试失败项」，或检查嵌入服务",
     "index_no_rollback": "没有可以切回的旧索引",
-    "index_action_unknown": "不支持这个操作"
+    "index_action_unknown": "不支持这个操作",
+    "attr_too_long": "{{field}}不能超过 100 个字",
+    "invalid_verified": "核实日期无效：请写成 YYYY-MM-DD，且不能晚于今天",
+    "attrs_not_editable": "代码仓库文件和事件复盘生成的案例不能修改属性"
   },
   "repos": {
     "title": "代码仓库",

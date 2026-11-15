@@ -32,6 +32,13 @@ export interface KnowledgeDocument {
   repo_path: string;
   /** The full commit SHA the file was indexed at. */
   repo_commit: string;
+  /** '' when not set. */
+  service: string;
+  environment: string;
+  /** The day the content was last checked against reality, YYYY-MM-DD. */
+  verified_at: string | null;
+  /** Last checked over 180 days ago; false when never checked. */
+  needs_verification: boolean;
 }
 
 export interface DocumentSection {
@@ -138,7 +145,13 @@ export function useKnowledgeStats() {
   return useQuery({ queryKey: ['knowledge', 'stats'], queryFn: () => api<KnowledgeStats>('/knowledge/stats') });
 }
 
-export function useDocumentList(params: { type: DocType | ''; repo: number | ''; q: string; page: number }) {
+/** The attribute filters the list and the search share; '' is no filter. */
+export interface AttrFilter {
+  service: string;
+  environment: string;
+}
+
+export function useDocumentList(params: AttrFilter & { type: DocType | ''; repo: number | ''; q: string; page: number }) {
   return useQuery({
     queryKey: ['knowledge', 'documents', params],
     queryFn: () => api<{ items: KnowledgeDocument[]; total: number }>(`/knowledge/documents${query({ ...params, page_size: listPageSize })}`),
@@ -155,7 +168,7 @@ export function useDocument(id: number | null) {
 }
 
 /** Keyword search, one page of documents at a time. Stays idle while `q` is empty. */
-export function useSearch(params: { q: string; type: DocType | ''; repo: number | ''; semantic: boolean }) {
+export function useSearch(params: AttrFilter & { q: string; type: DocType | ''; repo: number | ''; semantic: boolean }) {
   // The server's default is semantic on; only turning it off is sent.
   const { semantic, ...rest } = params;
   return useInfiniteQuery({
@@ -165,6 +178,44 @@ export function useSearch(params: { q: string; type: DocType | ''; repo: number 
     getNextPageParam: (last, all) => (last.items.length > 0 && all.reduce((count, page) => count + page.items.length, 0) < last.total ? all.length + 1 : undefined),
     enabled: params.q.trim() !== '',
     placeholderData: keepPreviousData,
+  });
+}
+
+export interface FacetValue {
+  value: string;
+  count: number;
+}
+
+/** The values each attribute holds across all documents, most used first. */
+export interface DocumentFacets {
+  service: FacetValue[];
+  environment: FacetValue[];
+  owner: FacetValue[];
+}
+
+export function useDocumentFacets() {
+  return useQuery({ queryKey: ['knowledge', 'facets'], queryFn: () => api<DocumentFacets>('/knowledge/facets') });
+}
+
+/** What can be set on an imported document; only the keys sent are changed. */
+export interface DocumentAttrs {
+  service?: string;
+  environment?: string;
+  type?: DocType;
+  owner?: string;
+  verified_at?: string | null;
+}
+
+export function useUpdateDocumentAttrs(id: number) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DocumentAttrs) => api<DocumentDetail>(`/knowledge/documents/${id}`, { method: 'PATCH', body }),
+    onSuccess: doc => {
+      client.setQueryData(['knowledge', 'document', id], doc);
+      // Lists, results, totals and filter values show these attributes; the text and its vectors are unchanged.
+      const affected = ['documents', 'search', 'facets', 'stats'];
+      void client.invalidateQueries({ queryKey: ['knowledge'], predicate: query => affected.includes(String(query.queryKey[1])) });
+    },
   });
 }
 

@@ -2,8 +2,9 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '../../lib/api';
-import { Button, EmptyState, Page, PageHeader, Panel } from '../../ui';
-import { fileUrl, useDocument } from './api';
+import { Button, EmptyState, Page, PageHeader, Panel, StatusPill } from '../../ui';
+import { fileUrl, useDocument, type KnowledgeDocument } from './api';
+import { AttrsDialog } from './AttrsDialog';
 import { parseLines } from './CodeView';
 import { actionLink, Revision, RowsSkeleton, useDateFormat, useKnowledgeAccess } from './common';
 import { DeleteDialog } from './DeleteDialog';
@@ -22,9 +23,10 @@ export function DocumentPage() {
   const doc = useDocument(validId ? id : null);
   const [params, setParams] = useSearchParams();
   const date = useDateFormat();
-  const { canDelete } = useKnowledgeAccess();
+  const { canDelete, canEdit } = useKnowledgeAccess();
   const navigate = useNavigate();
   const [deleting, setDeleting] = useState(false);
+  const [editing, setEditing] = useState(false);
 
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
@@ -71,6 +73,8 @@ export function DocumentPage() {
     );
   }
   const code = data.type === 'code';
+  // Repository files follow their source and cases follow their incident, so neither is edited here.
+  const editable = canEdit && data.repo_id == null && data.incident_id == null;
 
   return (
     <Page>
@@ -88,6 +92,7 @@ export function DocumentPage() {
         }
       />
       <Panel className="px-5 py-[18px]">
+        <Attributes doc={data} onEdit={editable ? () => setEditing(true) : undefined} />
         {/* Document metadata: facts about this file, not explanation. */}
         {code ? (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
@@ -95,7 +100,7 @@ export function DocumentPage() {
           </p>
         ) : (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
-            {[t(`type.${data.type}`), data.owner && t('document.owner', { owner: data.owner }), t('updatedOn', { date: date.day(data.updated_at) })].filter(Boolean).join(' · ')} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
+            {t('updatedOn', { date: date.day(data.updated_at) })} · <span className="font-mono text-xs">{data.path}</span> · {t('document.importedBy', { user: data.imported_by, time: date.dateTime(data.imported_at) })}
           </p>
         )}
         {code ? (
@@ -107,7 +112,43 @@ export function DocumentPage() {
           <DocumentBody doc={data} target={target} />
         )}
       </Panel>
+      {editing && <AttrsDialog doc={data} onClose={() => setEditing(false)} />}
       {deleting && <DeleteDialog doc={data} onClose={() => setDeleting(false)} onDeleted={() => navigate('/knowledge')} />}
     </Page>
+  );
+}
+
+/** The document's attributes in one line; an unset one is a faint dash. */
+function Attributes({ doc, onEdit }: { doc: KnowledgeDocument; onEdit?: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const date = useDateFormat();
+  const none = <span className="text-dim">—</span>;
+  const items = [
+    { key: 'service', value: doc.service || none },
+    { key: 'environment', value: doc.environment || none },
+    { key: 'type', value: t(`type.${doc.type}`) },
+    { key: 'owner', value: doc.owner || none },
+    {
+      key: 'verified_at',
+      value: doc.verified_at ? (
+        <span className="inline-flex items-center gap-1.5">
+          {date.calendarDay(doc.verified_at)}
+          {doc.needs_verification && <StatusPill tone="warn">{t('attrs.needsVerification')}</StatusPill>}
+        </span>
+      ) : none,
+    },
+  ];
+  return (
+    <div className="mb-2 flex flex-wrap items-center gap-x-5 gap-y-1.5">
+      <dl className="m-0 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-[13px] leading-5">
+        {items.map(item => (
+          <div key={item.key} className="flex items-center gap-1.5">
+            <dt className="text-dim">{t(`attrs.${item.key}`)}</dt>
+            <dd className="m-0 text-fg">{item.value}</dd>
+          </div>
+        ))}
+      </dl>
+      {onEdit && <Button size="sm" className="ml-auto" onClick={onEdit}>{t('attrs.edit')}</Button>}
+    </div>
   );
 }

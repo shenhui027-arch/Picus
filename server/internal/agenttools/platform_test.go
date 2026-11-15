@@ -146,7 +146,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`},
 		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
 		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
 		"repo_versions":        {`{"repo":"core"}`},

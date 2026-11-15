@@ -52,13 +52,16 @@ type workerResponse struct {
 // parsedFile is everything taken from a file's content. Front matter values come as written;
 // the server checks them, since they need the site's settings.
 type parsedFile struct {
-	Title   string        `json:"title"` // front matter title, else the first level-1 heading, else empty
-	Body    string        `json:"body"`
-	Chunks  []parsedChunk `json:"chunks"`
-	Type    string        `json:"type,omitempty"`
-	Owner   string        `json:"owner,omitempty"`
-	Updated string        `json:"updated,omitempty"`
-	Cuts    cutCounts     `json:"cuts"` // what the chunker could not cut at a seam (Markdown and Word)
+	Title       string        `json:"title"` // front matter title, else the first level-1 heading, else empty
+	Body        string        `json:"body"`
+	Chunks      []parsedChunk `json:"chunks"`
+	Type        string        `json:"type,omitempty"`
+	Owner       string        `json:"owner,omitempty"`
+	Updated     string        `json:"updated,omitempty"`
+	Service     string        `json:"service,omitempty"`
+	Environment string        `json:"environment,omitempty"`
+	Verified    string        `json:"verified,omitempty"`
+	Cuts        cutCounts     `json:"cuts"` // what the chunker could not cut at a seam (Markdown and Word)
 }
 
 type parsedChunk struct {
@@ -182,6 +185,7 @@ func parseFile(filePath, format string, data []byte) (parsedFile, error) {
 		var meta frontMatter
 		meta, file.Body = splitFrontMatter(text)
 		file.Type, file.Owner, file.Updated = meta.docType, meta.owner, meta.updated
+		file.Service, file.Environment, file.Verified = meta.service, meta.environment, meta.verified
 		if err := checkNesting(file.Body); err != nil {
 			return parsedFile{}, err
 		}

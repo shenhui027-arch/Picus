@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
-import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type DocType, type SearchHit, type SearchSemantic } from './api';
-import { actionLink, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
+import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type AttrFilter, type DocType, type SearchHit, type SearchSemantic } from './api';
+import { AttrFilters, readAttrFilter } from './AttrFilters';
+import { actionLink, AttrTags, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { RepoFilter } from './RepoFilter';
 import { DocumentBody } from './DocumentBody';
 import { ImportDialog } from './ImportDialog';
@@ -33,16 +34,6 @@ function isDocType(value: string | null): value is DocType {
   return docTypes.some(type => type === value);
 }
 
-/** The URL's query string with some keys changed; an empty value removes the key. */
-function withParams(current: URLSearchParams, changes: Record<string, string>): URLSearchParams {
-  const next = new URLSearchParams(current);
-  for (const [key, value] of Object.entries(changes)) {
-    if (value === '') next.delete(key);
-    else next.set(key, value);
-  }
-  return next;
-}
-
 /** The document search page: keyword box, type filter, result list and a preview of the chosen document. */
 export function DocsPage() {
   const { t } = useTranslation('knowledge');
@@ -53,6 +44,7 @@ export function DocsPage() {
   const docParam = Number(params.get('doc'));
   const repoParam = Number(params.get('repo'));
   const repo: number | '' = Number.isInteger(repoParam) && repoParam > 0 ? repoParam : '';
+  const attrs = readAttrFilter(params);
 
   const [input, setInput] = useState(q);
   const [semanticWanted, setSemanticWanted] = useState(readSemanticWanted);
@@ -69,7 +61,7 @@ export function DocsPage() {
   const indexState = index.data?.state;
   const semanticAvailable = indexState !== undefined && indexState !== 'off' && indexState !== 'unavailable';
   const semantic = semanticAvailable && semanticWanted;
-  const search = useSearch({ q, type, repo, semantic: semanticAvailable ? semanticWanted : true });
+  const search = useSearch({ q, type, repo, ...attrs, semantic: semanticAvailable ? semanticWanted : true });
   const first = search.data?.pages[0];
   const reasonText = useReasonText();
   const unavailableReason = reasonText(index.data?.reason || (indexState === 'off' ? 'not_configured' : ''));
@@ -101,6 +93,10 @@ export function DocsPage() {
 
   function chooseRepo(next: number | '') {
     setParams(current => withParams(current, { repo: String(next), doc: '' }), { replace: true });
+  }
+
+  function chooseAttrs(change: Partial<AttrFilter>) {
+    setParams(current => withParams(current, { ...change, doc: '' }), { replace: true });
   }
 
   const items = useMemo(() => {
@@ -147,6 +143,7 @@ export function DocsPage() {
           </TypePill>
         ))}
         {repos.data && repos.data.items.length > 0 && <RepoFilter repos={repos.data.items} value={repo} onChange={chooseRepo} />}
+        <AttrFilters value={attrs} onChange={chooseAttrs} />
         <div className="ml-auto flex min-h-8 items-center gap-2 text-[13px] text-muted">
           {hasQuery && first && <SemanticStatus semantic={first.semantic} wanted={semanticWanted} />}
           <Switch id="docs-semantic" checked={semantic} disabled={!semanticAvailable} onCheckedChange={chooseSemantic} />
@@ -180,7 +177,7 @@ export function DocsPage() {
         </div>
       ) : items.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-panel">
-          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
+          <EmptyState title={t('docs.empty.noResults', { q })} action={type !== '' || repo !== '' || attrs.service !== '' || attrs.environment !== '' ? <Button onClick={() => setParams(current => withParams(current, { type: '', repo: '', service: '', environment: '', doc: '' }), { replace: true })}>{t('docs.empty.clearType')}</Button> : undefined}>
             {first && !first.semantic.used && (first.semantic.reason === 'timeout' || first.semantic.reason === 'query_failed') && t(`docs.empty.semantic.${first.semantic.reason}`)}
           </EmptyState>
         </div>
@@ -255,6 +252,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
       ) : (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
           {document.path}
+          <AttrTags doc={document} />
           {heading && <> · {parents}<Highlighted text={heading} ranges={hit.heading_highlights} /></>}
         </span>
       )}

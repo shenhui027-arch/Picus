@@ -114,6 +114,7 @@ func decodeText(data []byte) (string, error) {
 // frontMatter holds the keys read from a Markdown file's YAML header.
 type frontMatter struct {
 	title, docType, owner, updated string
+	service, environment, verified string
 }
 
 // splitFrontMatter separates a leading "---" YAML block from the body. Invalid YAML means the
@@ -144,7 +145,8 @@ func splitFrontMatter(text string) (frontMatter, string) {
 		}
 		return ""
 	}
-	return frontMatter{title: str("title"), docType: str("type"), owner: str("owner"), updated: str("updated")}, body
+	return frontMatter{title: str("title"), docType: str("type"), owner: str("owner"), updated: str("updated"),
+		service: str("service"), environment: str("environment"), verified: str("verified")}, body
 }
 
 // parseUpdated reads a date (YYYY-MM-DD, taken in the site's time zone) or an RFC 3339 time.
@@ -156,6 +158,16 @@ func parseUpdated(value string, loc *time.Location) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, userErrorCode("knowledge.invalid_updated", "front matter 里的 updated「%s」不是有效日期，请写成 YYYY-MM-DD", value)
+}
+
+// parseVerified reads the date a document was last checked (YYYY-MM-DD) and returns it in that
+// form, which is how the database takes it and the API shows it.
+func parseVerified(value string) (string, error) {
+	t, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return "", userErrorCode("knowledge.invalid_verified", "front matter 里的 verified「%s」不是有效日期，请写成 YYYY-MM-DD", value)
+	}
+	return t.Format(time.DateOnly), nil
 }
 
 // maxTitleRunes caps titles and headings: the title goes into the index of every chunk, and an
