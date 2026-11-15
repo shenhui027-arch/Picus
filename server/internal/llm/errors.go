@@ -162,6 +162,18 @@ func Explain(err error) (Reason, string) {
 	return Reason{Code: "failed"}, "调用模型失败，请稍后重试"
 }
 
+// tooLong reports whether a refusal says the request is longer than the model's context, in the
+// words OpenAI-compatible services and Anthropic use for it.
+func tooLong(detail string) bool {
+	d := strings.ToLower(detail)
+	for _, words := range []string{"context_length_exceeded", "maximum context length", "context length", "context window", "prompt is too long", "too many tokens", "input is too long", "input length", "上下文长度", "上下文窗口"} {
+		if strings.Contains(d, words) {
+			return true
+		}
+	}
+	return false
+}
+
 func explainStatus(e *Error) (Reason, string) {
 	var code, text string
 	switch {
@@ -171,6 +183,8 @@ func explainStatus(e *Error) (Reason, string) {
 		code, text = "not_found", "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
 	case e.Status == http.StatusTooManyRequests:
 		code, text = "rate_limited", "对方限流或额度用尽（429），请稍后重试或检查账户额度"
+	case (e.Status == http.StatusBadRequest || e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusUnprocessableEntity) && tooLong(e.Detail):
+		code, text = "context_too_long", fmt.Sprintf("请求超过了模型的上下文长度（%d）。如果模型设置里填的上下文窗口比模型实际支持的大，请调小", e.Status)
 	case e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity:
 		code, text = "request_rejected", fmt.Sprintf("对方拒绝了请求（%d），请检查模型名与参数是否被这个服务支持", e.Status)
 	case e.Status >= 500:

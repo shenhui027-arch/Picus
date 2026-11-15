@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { sortSteps } from './live';
-import type { Conversation, Message, Step, Usage } from './types';
+import type { Conversation, Message, Reasoning, Step, Usage } from './types';
 
 export const conversationsKey = ['assistant', 'conversations'] as const;
 export const conversationKey = (id: string) => ['assistant', 'conversation', id] as const;
@@ -100,8 +100,11 @@ export interface ModelOption {
   enabled: boolean;
   /** In tokens; 0 when nobody filled it in. */
   context_window: number;
-  /** Whether the model takes a thinking level. */
+  /** Whether the model takes a thinking effort. */
   reasoning: boolean;
+  /** The efforts offered for it (low, medium, high, max), and the one it uses by default ("" when not stated). */
+  reasoning_levels: Exclude<Reasoning, ''>[];
+  reasoning_default: string;
   /** The name of the provider the model is configured under. */
   provider: string;
 }

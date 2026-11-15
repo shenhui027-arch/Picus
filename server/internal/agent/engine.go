@@ -251,7 +251,7 @@ func (r *run) refuseCutOff(l *loop, resp llm.Response, calls []llm.ToolCall) *ou
 // assistantMessage is a turn of the model as it goes back into the history. Every turn goes back
 // through here, so what the history keeps of a turn is decided in one place.
 func assistantMessage(resp llm.Response, calls []llm.ToolCall) llm.Message {
-	return llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls}
+	return llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning, ToolCalls: calls}
 }
 
 // repeatReminders are the counts of the same call in a row at which the model is reminded that
@@ -424,7 +424,8 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 	started := time.Now()
 	mctx, cancel := context.WithTimeout(r.ctx, r.limits.ModelTimeout)
 	var partial strings.Builder
-	resp, err := r.req.Model.Chat(mctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning},
+	resp, err := r.req.Model.Chat(mctx, llm.Request{System: l.system, Messages: slices.Clone(l.messages), Tools: specs, Reasoning: r.req.Reasoning,
+		OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
 		func(delta string) {
 			partial.WriteString(delta)
 			r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})

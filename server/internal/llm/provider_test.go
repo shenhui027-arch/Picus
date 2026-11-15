@@ -126,12 +126,12 @@ func TestAnthropicCancelAndTimeoutReturnPromptly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
 	start := time.Now()
-	_, err := newAnthropic(server.URL, "m", "test-key", false).Chat(ctx, req, nil)
+	_, err := newAnthropic(server.URL, "m", "test-key", false, 0).Chat(ctx, req, nil)
 	if !errors.Is(err, context.Canceled) || time.Since(start) > 3*time.Second {
 		t.Fatalf("cancel: %v after %v", err, time.Since(start))
 	}
 
-	c := newAnthropic(server.URL, "m", "test-key", false)
+	c := newAnthropic(server.URL, "m", "test-key", false, 0)
 	c.timeout = 150 * time.Millisecond
 	start = time.Now()
 	_, err = c.Chat(context.Background(), req, nil)
@@ -196,7 +196,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 		{
 			name:   "anthropic",
 			serve:  anthropicToolStream,
-			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key", false) },
+			client: func(url string) Client { return newAnthropic(url, "claude-test", "test-key", false, 0) },
 			calls: [2]ToolCall{
 				{ID: "toolu_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
 				{ID: "toolu_2", Name: "ping", Arguments: json.RawMessage(`{}`)}, // sent no arguments at all
@@ -207,7 +207,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 					t.Fatalf("path %q, key header %q", seen.path, seen.header.Get("X-Api-Key"))
 				}
 				b := seen.body
-				if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(defaultTokens) {
+				if b["stream"] != true || b["model"] != "claude-test" || b["max_tokens"] != float64(anthropicDefaultOutput) {
 					t.Fatalf("body %v", b)
 				}
 				if get(t, b, "system", 0, "text") != "你是运维助手" {
@@ -240,7 +240,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 		{
 			name:   "openai",
 			serve:  func(w http.ResponseWriter) { openAIToolStream(w, true, true) },
-			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key", false) },
+			client: func(url string) Client { return newOpenAI(url+"/v1", "deepseek-chat", "test-key", false, 0) },
 			calls: [2]ToolCall{
 				{ID: "call_1", Name: "lookup", Arguments: json.RawMessage(`{"host":"web-3"}`)},
 				{ID: "call_2", Name: "ping", Arguments: json.RawMessage(`{"ip":"10.0.0.1"}`)},
@@ -251,7 +251,7 @@ func TestProvidersStreamTextAndParallelToolCalls(t *testing.T) {
 					t.Fatalf("path %q, auth %q", seen.path, seen.header.Get("Authorization"))
 				}
 				b := seen.body
-				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != float64(defaultTokens) {
+				if b["stream"] != true || b["model"] != "deepseek-chat" || get(t, b, "stream_options", "include_usage") != true || b["max_tokens"] != nil {
 					t.Fatalf("body %v", b)
 				}
 				if get(t, b, "tools", 0, "type") != "function" || get(t, b, "tools", 0, "function", "name") != "lookup" ||
@@ -355,8 +355,8 @@ func TestOversizedAnswersAreCutOff(t *testing.T) {
 			fmt.Sprintf(`{"type":"content_block_start","index":%d,"content_block":{"type":"tool_use","id":"t%d","name":"f","input":{}}}`, i, i)))
 		openAICalls = append(openAICalls, chunk(fmt.Sprintf(`{"tool_calls":[{"index":%d,"id":"c%d","type":"function","function":{"name":"f","arguments":"{}"}}]}`, i, i), "", ""))
 	}
-	anthropic := func(url string) Client { return newAnthropic(url, "m", "k", false) }
-	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k", false) }
+	anthropic := func(url string) Client { return newAnthropic(url, "m", "k", false, 0) }
+	openAI := func(url string) Client { return newOpenAI(url+"/v1", "m", "k", false, 0) }
 	for _, tc := range []struct {
 		name   string
 		events [][2]string
@@ -388,7 +388,7 @@ func TestOpenAIStreamWithoutFinishIsTruncated(t *testing.T) {
 	}))
 	defer server.Close()
 	var got []string
-	_, err := newOpenAI(server.URL+"/v1", "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
+	_, err := newOpenAI(server.URL+"/v1", "m", "k", false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}},
 		func(d string) { got = append(got, d) })
 	if !errors.Is(err, errTruncated) || strings.Join(got, "|") != "一|二" {
 		t.Fatalf("err %v, text %v", err, got)
@@ -409,7 +409,7 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			sse(w, chunk(c.delta, "", ""), chunk(`{}`, c.finish, ""), ev("", "[DONE]"))
 		}))
-		resp, err := newOpenAI(server.URL+"/v1", "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newOpenAI(server.URL+"/v1", "m", "k", false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		if err != nil || resp.StopReason != c.want {
 			t.Errorf("%s: stop %q (want %q), err %v", c.name, resp.StopReason, c.want, err)
@@ -425,7 +425,7 @@ func TestStopReasonsMapForBothProviders(t *testing.T) {
 				ev("message_delta", fmt.Sprintf(`{"type":"message_delta","delta":{"stop_reason":%q},"usage":{"output_tokens":2}}`, reason)),
 				ev("message_stop", `{"type":"message_stop"}`))
 		}))
-		resp, err := newAnthropic(server.URL, "m", "k", false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+		resp, err := newAnthropic(server.URL, "m", "k", false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		server.Close()
 		if err != nil || resp.StopReason != want {
 			t.Errorf("anthropic %s: stop %q (want %q), err %v", reason, resp.StopReason, want, err)
@@ -443,8 +443,8 @@ func TestProviderFailuresCarryStatusAndMessage(t *testing.T) {
 			_, _ = w.Write([]byte(`{"error":{"message":"上游说：不行","type":"x"}}`))
 		}))
 		clients := map[string]Client{
-			"anthropic": newAnthropic(server.URL, "m", "sk-secret-value", false),
-			"openai":    newOpenAI(server.URL+"/v1", "m", "sk-secret-value", false),
+			"anthropic": newAnthropic(server.URL, "m", "sk-secret-value", false, 0),
+			"openai":    newOpenAI(server.URL+"/v1", "m", "sk-secret-value", false, 0),
 		}
 		for name, client := range clients {
 			_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
@@ -469,7 +469,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
 	}))
 	defer server.Close()
-	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k", false), "openai": newOpenAI(server.URL+"/v1", "m", "k", false)} {
+	for name, client := range map[string]Client{"anthropic": newAnthropic(server.URL, "m", "k", false, 0), "openai": newOpenAI(server.URL+"/v1", "m", "k", false, 0)} {
 		_, err := client.Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 		var apiErr *Error
 		if !errors.As(err, &apiErr) || apiErr.Status != 307 {
@@ -517,12 +517,12 @@ func anthropicTextStream(w http.ResponseWriter) {
 func TestThinkingEffortIsSentOnlyToModelsThatTakeIt(t *testing.T) {
 	ask := Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningHigh}
 	for _, supported := range []bool{true, false} {
-		body, resp := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", supported) }, ask)
+		body, resp := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", supported, 0) }, ask)
 		thinking, sent := body["thinking"].(map[string]any)
 		if sent != supported {
 			t.Fatalf("anthropic, model takes effort %v: thinking = %v", supported, body["thinking"])
 		}
-		if supported && (thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(24000) || body["max_tokens"] != float64(defaultTokens+24000)) {
+		if supported && (thinking["type"] != "enabled" || thinking["budget_tokens"] != float64(24000) || body["max_tokens"] != float64(anthropicDefaultOutput+24000)) {
 			t.Fatalf("anthropic thinking %v, max_tokens %v: the budget must come on top of the answer's room", thinking, body["max_tokens"])
 		}
 		if resp.Text != "答案" {
@@ -530,12 +530,12 @@ func TestThinkingEffortIsSentOnlyToModelsThatTakeIt(t *testing.T) {
 		}
 
 		body, _ = chatOnce(t, func(w http.ResponseWriter) { sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]")) },
-			func(url string) Client { return newOpenAI(url+"/v1", "m", "k", supported) }, ask)
+			func(url string) Client { return newOpenAI(url+"/v1", "m", "k", supported, 0) }, ask)
 		if effort, sent := body["reasoning_effort"]; sent != supported || (supported && effort != "high") {
 			t.Fatalf("openai, model takes effort %v: reasoning_effort = %v", supported, effort)
 		}
 	}
-	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true) },
+	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 0) },
 		Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}})
 	if _, sent := body["thinking"]; sent {
 		t.Fatal("no effort asked for, no thinking")
@@ -553,7 +553,7 @@ func TestAnthropicThinkingStaysOffWhereItCannotWork(t *testing.T) {
 		req  Request
 		want bool
 	}{"after tool results": {inLoop, false}, "forced tool": {forced, false}, "tools on offer": {optional, true}} {
-		body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true) }, tc.req)
+		body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 0) }, tc.req)
 		if _, sent := body["thinking"]; sent != tc.want {
 			t.Errorf("%s: thinking sent = %v, want %v", name, sent, tc.want)
 		}
@@ -582,7 +582,7 @@ func TestOpenAIRetriesWithoutRefusedToolChoice(t *testing.T) {
 
 	req := toolRequest()
 	req.ToolChoice = "lookup"
-	client := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k", false)
+	client := newOpenAI(server.URL+"/v1", "deepseek-reasoner", "k", false, 0)
 	resp, err := client.Chat(context.Background(), req, nil)
 	if err != nil || len(resp.ToolCalls) != 2 {
 		t.Fatalf("resp %+v, err %v", resp, err)
@@ -607,8 +607,174 @@ func TestStreamErrorEventsDoNotCarryTheKey(t *testing.T) {
 		sse(w, ev("", `{"error":{"message":"bad key `+key+`"}}`))
 	}))
 	defer server.Close()
-	_, err := newOpenAI(server.URL+"/v1", "m", key, false).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	_, err := newOpenAI(server.URL+"/v1", "m", key, false, 0).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
 	if err == nil || strings.Contains(err.Error(), key) || !strings.Contains(err.Error(), "bad key ***") {
 		t.Fatalf("err %v", err)
+	}
+}
+
+// The table of known models matches a model by its exact name or a name followed by "-", so a
+// family name does not lend its numbers to a different model.
+func TestKnownModelsMatchByNameNotAnyPrefix(t *testing.T) {
+	for model, want := range map[string]capability{
+		"gpt-5":                   {model: "gpt-5", contextWindow: 400000, reasoning: true, described: true},
+		"gpt-5-mini":              {model: "gpt-5", contextWindow: 400000, reasoning: true, described: true},
+		"GPT-5.6-sol":             {model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true, described: true},
+		"gpt-4o-2024-08-06":       {model: "gpt-4o", contextWindow: 128000, described: true},
+		"o3-mini":                 {model: "o3", contextWindow: 200000, reasoning: true, described: true},
+		"deepseek-v4-flash":       {model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true, described: true},
+		"kimi-k3.1-pro-highspeed": {model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true, described: true},
+		"gpt-5.1":                 {},
+		"deepseek-chat":           {},
+		"o4-mini":                 {},
+		"qwen3:8b":                {},
+	} {
+		got := known(model)
+		if got.model != want.model || got.contextWindow != want.contextWindow || got.reasoning != want.reasoning || got.described != want.described {
+			t.Errorf("%s: %+v, want %+v", model, got, want)
+		}
+	}
+	// The efforts offered: DeepSeek's own (no medium), the usual three for a model nobody describes.
+	for model, want := range map[string]string{"deepseek-flash": "[low high max] high", "gpt-5.6-sol": "[low medium high max] medium", "claude-x": "[low medium high] "} {
+		if levels, def := ReasoningLevels(model); fmt.Sprint(levels, " ", def) != want {
+			t.Errorf("%s: %v %q, want %s", model, levels, def, want)
+		}
+	}
+}
+
+// A request longer than the model's context is told apart from other refusals, so the person is
+// pointed at a context window set larger than the model takes; the service's words stay.
+func TestTooLongRequestsAreWordedAsSuch(t *testing.T) {
+	for detail, want := range map[string]string{
+		"This model's maximum context length is 131072 tokens. However, you requested 200000 tokens": "context_too_long",
+		"prompt is too long: 210000 tokens > 200000 maximum":                                         "context_too_long",
+		"Invalid value for reasoning_effort":                                                         "request_rejected",
+	} {
+		reason, text := Explain(&Error{Status: 400, Detail: detail})
+		if reason.Code != want || !strings.Contains(text, detail) {
+			t.Errorf("%q: %s %q", detail, reason.Code, text)
+		}
+	}
+}
+
+// DeepSeek and Kimi send their thinking as reasoning_content next to the text. It stays out of the
+// answer, and goes back with that answer on the next request: with tools they refuse a
+// conversation whose earlier answers come back without it.
+func TestOpenAIThinkingTextGoesBackWithTheAnswer(t *testing.T) {
+	stream := func(w http.ResponseWriter) {
+		sse(w,
+			chunk(`{"role":"assistant","reasoning_content":"先看"}`, "", ""),
+			chunk(`{"reasoning_content":"指标"}`, "", ""),
+			chunk(`{"content":"答案"}`, "stop", ""),
+			ev("", "[DONE]"))
+	}
+	client := func(url string) Client { return newOpenAI(url+"/v1", "deepseek-flash", "k", true, 0) }
+	body, resp := chatOnce(t, stream, client, Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningMedium})
+	if resp.Text != "答案" || resp.Reasoning != "先看指标" {
+		t.Fatalf("text %q, reasoning %q", resp.Text, resp.Reasoning)
+	}
+	if body["reasoning_effort"] != "medium" {
+		t.Fatalf("reasoning_effort = %v", body["reasoning_effort"])
+	}
+	next := toolRequest()
+	next.Messages = append([]Message{{Role: RoleUser, Text: "为什么 CPU 高"}, {Role: RoleAssistant, Text: "答案", Reasoning: resp.Reasoning}}, next.Messages...)
+	body, _ = chatOnce(t, stream, client, next)
+	messages := body["messages"].([]any)
+	// system, user, the answer with its thinking, then toolRequest's answer that had none.
+	if a := messages[2].(map[string]any); a["role"] != "assistant" || a["reasoning_content"] != "先看指标" {
+		t.Fatalf("the answer went back without its thinking: %v", a)
+	}
+	if a := messages[4].(map[string]any); a["role"] != "assistant" || a["reasoning_content"] != nil {
+		t.Fatalf("thinking on an answer that had none: %v", a)
+	}
+}
+
+// The answer cap: the model's own when the caller asks for none or more, the caller's when it asks
+// for less; with neither known an OpenAI-compatible service keeps its own default, and the cap of
+// a model stays within half its context window.
+func TestAnswerCapFollowsTheModel(t *testing.T) {
+	text := func(w http.ResponseWriter) { sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]")) }
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}
+	for _, tc := range []struct {
+		model, asked int
+		want         any
+	}{{65536, 0, float64(65536)}, {65536, 2000, float64(2000)}, {1000, 2000, float64(1000)}, {0, 2000, float64(2000)}, {0, 0, nil}} {
+		ask.MaxTokens = tc.asked
+		body, _ := chatOnce(t, text, func(url string) Client { return newOpenAI(url+"/v1", "m", "k", false, tc.model) }, ask)
+		if body["max_tokens"] != tc.want {
+			t.Errorf("model %d, asked %d: max_tokens %v, want %v", tc.model, tc.asked, body["max_tokens"], tc.want)
+		}
+	}
+	if got := outputCap(393216, 131072); got != 65536 {
+		t.Errorf("a cap past the window: %d", got)
+	}
+	if got := outputCap(65536, 0); got != 65536 {
+		t.Errorf("an unknown window: %d", got)
+	}
+}
+
+// OpenAI's reasoning models take max_completion_tokens and refuse max_tokens; the request is sent
+// again with the cap under the name the service asks for.
+func TestOpenAIRetriesWithMaxCompletionTokens(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		_ = json.Unmarshal(raw, &body)
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		if _, old := body["max_tokens"]; old {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.","type":"invalid_request_error"}}`))
+			return
+		}
+		sse(w, chunk(`{"content":"ok"}`, "stop", ""), ev("", "[DONE]"))
+	}))
+	defer server.Close()
+	resp, err := newOpenAI(server.URL+"/v1", "o3", "sk-test-key-0123", true, 100000).Chat(context.Background(), Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}}, nil)
+	if err != nil || resp.Text != "ok" || len(bodies) != 2 {
+		t.Fatalf("resp %+v, err %v, %d requests", resp, err, len(bodies))
+	}
+	if _, old := bodies[1]["max_tokens"]; old || bodies[1]["max_completion_tokens"] != float64(100000) {
+		t.Fatalf("retry body %v", bodies[1])
+	}
+}
+
+// The thinking streams to whoever follows the run, apart from the text, from both kinds of service;
+// a cut-off answer comes back as such, with what was written before the cut.
+func TestThinkingStreamsApartAndCutOffIsSaid(t *testing.T) {
+	var thought strings.Builder
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "hi"}}, OnReasoning: func(d string) { thought.WriteString(d) }}
+	stream := func(w http.ResponseWriter) {
+		sse(w, chunk(`{"reasoning_content":"先想"}`, "", ""), chunk(`{"content":"答到一半"}`, "length", ""), ev("", "[DONE]"))
+	}
+	_, resp := chatOnce(t, stream, func(url string) Client { return newOpenAI(url+"/v1", "m", "k", true, 0) }, ask)
+	if thought.String() != "先想" || resp.Text != "答到一半" || resp.StopReason != StopMaxTokens {
+		t.Fatalf("openai: thought %q, %+v", thought.String(), resp)
+	}
+	thought.Reset()
+	_, resp = chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 0) }, ask)
+	if thought.String() != "让我想想" || resp.Text != "答案" {
+		t.Fatalf("anthropic: thought %q, %+v", thought.String(), resp)
+	}
+}
+
+// A model's own output cap holds when it thinks: the budget gives way, so max_tokens never passes
+// the cap (the API refuses that), and the budget stays below max_tokens.
+func TestAnthropicThinkingStaysWithinTheModelsCap(t *testing.T) {
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningHigh}
+	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 64000) }, ask)
+	thinking, _ := body["thinking"].(map[string]any)
+	maxTokens, _ := body["max_tokens"].(float64)
+	budget, _ := thinking["budget_tokens"].(float64)
+	if maxTokens > 64000 || budget <= 0 || budget >= maxTokens {
+		t.Fatalf("max_tokens %v, budget %v", maxTokens, budget)
+	}
+	// A cap too small to share leaves thinking off.
+	body, _ = chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 1500) }, ask)
+	if _, sent := body["thinking"]; sent || body["max_tokens"].(float64) > 1500 {
+		t.Fatalf("a small cap: %v", body)
 	}
 }
