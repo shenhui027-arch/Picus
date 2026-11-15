@@ -325,7 +325,8 @@ func onsetDetectEpisodes(kind MetricKind, s Series, values, failures, counts []f
 		if earlier := onsetRecurring(values, s, all, episode, center, opt); len(earlier) > 0 {
 			verdict.Earlier = earlier
 			verdict.Quality.Recurring, verdict.Quality.Contaminated = true, true
-			verdict.Why = "基线期内也出现过同样的异常，不是这次才开始的"
+			// Earlier episodes may fall inside the fault window, so recurrence does not imply baseline-only history.
+			verdict.Why = "此前也出现过同样的异常，不是这次才开始的"
 		}
 		result.Episodes = append(result.Episodes, verdict)
 	}

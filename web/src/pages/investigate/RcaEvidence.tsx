@@ -31,6 +31,7 @@ interface CandidatesData {
   verdict?: string;
   alert_service?: string;
   baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
+  elevated?: { object?: string; kind?: string; metric?: string; baseline?: number }[]; // with no_anomaly: error rates that are high all along
   baseline_required_minutes?: number;
   candidates?: Candidate[];
   affected?: string[];
@@ -250,10 +251,17 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
   return (
     <div className="flex flex-col gap-2">
       <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}</h3>
-      {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? 0, need: data.baseline_required_minutes ?? 30 })}</p>}
+      {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? t('missing'), need: data.baseline_required_minutes ?? 30 })}</p>}
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
-      ) : (
+      ) : null}
+      {data.verdict === 'no_anomaly' && (data.elevated?.length ?? 0) > 0 ? (
+        <p className="m-0 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-warn">
+          <span>{t('elevated')}</span>
+          {data.elevated?.map(item => <span key={item.object}><Mono>{item.object ?? t('unknown')}</Mono> {typeof item.baseline === 'number' ? `${(item.baseline * 100).toFixed(1)}%` : t('missing')}</span>)}
+        </p>
+      ) : null}
+      {none ? null : (
         <ol className="m-0 flex list-none flex-col gap-1.5 p-0 text-[13px] leading-[22px]">
           {candidates.map((candidate, index) => (
             <CandidateRow

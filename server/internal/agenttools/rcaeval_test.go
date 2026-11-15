@@ -136,7 +136,9 @@ func TestRCAEval(t *testing.T) {
 		implemented = implemented || r.implemented
 		// A known limitation still counts as a miss in the report; it only does not fail the gate,
 		// and it has to keep failing: once it passes, it must be taken off the list.
-		if why, known := rcaKnownLimits[fmt.Sprintf("%s/%d", r.name, r.seed)]; known && r.implemented {
+		// Only the listed way of failing is tolerated: the verdict "no_anomaly" and what follows
+		// from it. Any other verdict's problems fail the gate as usual.
+		if why, known := rcaKnownLimits[fmt.Sprintf("%s/%d", r.name, r.seed)]; known && r.implemented && (r.verdict == "no_anomaly" || len(r.problems) == 0) {
 			if len(r.problems) == 0 {
 				t.Errorf("%s/%d: listed as a known limitation (%s) but it passes now: remove it from rcaKnownLimits", r.name, r.seed, why)
 			}

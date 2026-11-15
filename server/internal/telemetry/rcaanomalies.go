@@ -186,6 +186,8 @@ type RCAAnomaliesResponse struct {
 	Affected   []string            `json:"affected"`
 	Missing    []string            `json:"missing"`
 	Budget     RCABudget           `json:"budget"`
+	// Failed, skipped, warned, or truncated own request queries cannot establish history coverage.
+	RequestsComplete bool `json:"requests_complete"`
 }
 
 type rcaMetricQuery struct {
@@ -195,6 +197,7 @@ type rcaMetricQuery struct {
 	err                     error
 	warnings                []string
 	incomplete              bool
+	queried                 bool
 }
 
 func rcaQueries(scrapes map[string]int) []rcaMetricQuery {
@@ -347,6 +350,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 			break
 		}
 		body.Budget.Queries++
+		queries[i].queried = true
 		group.Go(func() error {
 			matrix, warnings, queryErr := m.rangeMatrix(ctx, prom, queries[i].query, span, queries[i].step)
 			queries[i].matrix, queries[i].warnings, queries[i].err = matrix, []string(warnings), queryErr
@@ -446,7 +450,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 
 type rcaObjectSeries map[string]rca.Series
 
-// rcaScrapeInterval keeps the slowest source median so isolated gaps do not set the family cadence.
+// rcaScrapeInterval keeps the slowest source lower median so a lone gap cannot inflate a two-difference cadence.
 func rcaScrapeInterval(matrix model.Matrix) int {
 	slowest := 0.0
 	for _, stream := range matrix {
@@ -468,11 +472,7 @@ func rcaScrapeInterval(matrix model.Matrix) int {
 			differences[i] = timestamps[i+1] - timestamps[i]
 		}
 		sort.Float64s(differences)
-		middle := len(differences) / 2
-		median := differences[middle]
-		if len(differences)%2 == 0 {
-			median = (differences[middle-1] + median) / 2
-		}
+		median := differences[(len(differences)-1)/2]
 		slowest = max(slowest, median)
 	}
 	return int(math.Ceil(slowest))
@@ -647,6 +647,9 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		q := &queries[i]
 		step := q.step
 		byID[q.id], series[q.id] = q, rcaObjectSeries{}
+		if q.id == "requests" {
+			body.RequestsComplete = q.queried && q.err == nil && !q.incomplete
+		}
 		for _, stream := range q.matrix {
 			name := string(stream.Metric["service"])
 			if name == "" {

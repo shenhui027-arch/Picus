@@ -123,7 +123,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）。
 - root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。
 - candidate：选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。
-- refutation：为推翻排第一的候选查了什么、有没有推翻，最多 500 字；本次运行有成功的 get_rca_candidates 且 verdict 为 candidates 时，conclusion 为 root_cause 就必须填写。
+- refutation：为推翻排第一的候选查了什么、有没有推翻，最多 500 字；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
 - ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里最后一次成功的 get_rca_candidates 结果。
 - object：涉及的对象（服务、主机、设备、数据库等）。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
@@ -139,7 +139,7 @@ var submitSchema = json.RawMessage(`{
     "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"]},
     "root_cause": {"type": "string"},
     "candidate": {"type": "string", "description": "选中的候选编号，如 C1；根因不在候选里或没有候选时留空串"},
-    "refutation": {"type": "string", "maxLength": 500, "description": "为推翻排第一的候选查了什么、有没有推翻"},
+    "refutation": {"type": "string", "maxLength": 500, "description": "为推翻排第一的候选查了什么、有没有推翻；基线历史不足时，写明本次其它工具结果里的独立证据"},
     "ruled_out": {"type": "array", "maxItems": 5, "items": {
       "type": "object", "additionalProperties": false, "required": ["candidate", "reason"],
       "properties": {"candidate": {"type": "string"}, "reason": {"type": "string", "maxLength": 300}}}},
@@ -178,7 +178,7 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 
 var (
 	candidateIDPattern      = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"`)
-	candidateVerdictPattern = regexp.MustCompile(`"verdict"\s*:\s*"candidates"`)
+	candidateVerdictPattern = regexp.MustCompile(`"verdict"\s*:\s*"([^"]*)"`)
 	candidateObjectPattern  = regexp.MustCompile(`"id"\s*:\s*"(C[0-9]+)"\s*,\s*"object"\s*:\s*"([^"]*)"`)
 	reportIDPattern         = regexp.MustCompile(`C[0-9]+|T-[0-9a-f]{6}`)
 )
@@ -239,13 +239,15 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	// different objects. Only the last successful result counts, as on the report page.
 	var candidates []string
 	objects := map[string]string{} // candidate ID -> its object, in the last result
-	hasCandidates := false
+	verdict := ""
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := steps[i]
 		if s.Kind != agent.StepTool || s.Status != agent.StepOK || s.Name != "get_rca_candidates" {
 			continue
 		}
-		hasCandidates = candidateVerdictPattern.MatchString(s.Result)
+		if match := candidateVerdictPattern.FindStringSubmatch(s.Result); match != nil {
+			verdict = match[1]
+		}
 		for _, match := range candidateIDPattern.FindAllStringSubmatch(s.Result, -1) {
 			if !slices.Contains(candidates, match[1]) {
 				candidates = append(candidates, match[1])
@@ -268,8 +270,14 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !namesObject(in.Object, object) {
 		bad("candidate %s 在最后一次 get_rca_candidates 结果里是 %s，与 object %q 不一致；请按最后一次结果选编号，或把 object 写成所选候选的对象", in.Candidate, object, in.Object)
 	}
-	if hasCandidates && in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
-		bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")
+	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
+		switch verdict {
+		case "candidates":
+			bad("本次运行已有候选，conclusion 为 root_cause 时 refutation 不能为空，请说明为推翻排第一的候选查了什么、有没有推翻")
+		case "insufficient_baseline":
+			// A short baseline cannot establish novelty, so a root cause needs independent evidence.
+			bad("基线历史不足，候选只是线索；要认定根因，必须写明本次其它工具结果里的独立证据")
+		}
 	}
 	if len(in.RuledOut) > maxRuledOut {
 		bad("ruled_out 最多 %d 条", maxRuledOut)

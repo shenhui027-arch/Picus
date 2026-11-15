@@ -82,7 +82,7 @@ type LogSignal struct {
 type Input struct {
 	Alert             string // the object the alert names; where the search starts, not a suspect by itself
 	AlertAt           time.Time
-	AlertHistory      time.Duration  // own metric history before Fault.Start; -1 means no own metrics, so inapplicable
+	AlertHistory      time.Duration  // own metric history before Fault.Start; -1 means unknown or inapplicable
 	Location          *time.Location // nil means UTC for evidence text
 	Fault             Window
 	Objects           []ObjectSignals
@@ -456,31 +456,25 @@ func Rank(in Input) Result {
 	return result
 }
 
-// Read raw observations because rankObjects only attributes anomalous edge metrics to callees.
+// Only own SERVER-span error rates share service health semantics; caller and edge failures also count client errors.
 func rankElevated(in Input, objects map[string]ObjectSignals, downstream map[string]bool) []Elevated {
 	byMetric := map[[2]string]Elevated{}
-	collect := func(name string, metrics []MetricOnset) {
-		object := objects[name]
-		if !downstream[name] || (object.Kind != KindService && object.Kind != KindDatastore) {
-			return
+	for _, object := range in.Objects {
+		name, kind := object.Name, objects[object.Name].Kind
+		if !downstream[name] || kind != KindService {
+			continue
 		}
-		for _, metric := range metrics {
+		for _, metric := range object.Onsets {
 			baseline := metric.Onset.Baseline
-			if metric.Kind != MetricErrorRate || !(baseline >= UnhealthyErrorRate) {
+			if metric.Metric != "error_rate" || metric.Kind != MetricErrorRate || metric.Source != "" || !(baseline >= UnhealthyErrorRate) {
 				continue
 			}
-			// Duplicate caller observations share one row; retain the highest measured baseline.
+			// Duplicate own-metric rows share one entry; retain the highest measured baseline.
 			key := [2]string{name, metric.Metric}
 			if previous, ok := byMetric[key]; !ok || baseline > previous.Baseline {
-				byMetric[key] = Elevated{Object: name, Kind: object.Kind, Metric: metric.Metric, Baseline: baseline}
+				byMetric[key] = Elevated{Object: name, Kind: kind, Metric: metric.Metric, Baseline: baseline}
 			}
 		}
-	}
-	for _, object := range in.Objects {
-		collect(object.Name, object.Onsets)
-	}
-	for _, edge := range in.Edges {
-		collect(edge.Server, edge.Onsets)
 	}
 	var elevated []Elevated
 	for _, row := range byMetric {
@@ -1035,7 +1029,7 @@ func rankPersistent(onset Onset, fault Window) bool {
 	}
 }
 
-// rankOngoing includes baseline-checked intermittent faults because recurring new failures can sustain an alert.
+// rankOngoing accepts sustained shapes and baseline-checked intermittent faults even when recovery occurred inside the fault window.
 func rankOngoing(onset Onset, fault Window) bool {
 	return rankPersistent(onset, fault) || onset.Status == StatusAnomalous && onset.Shape == ShapeIntermittent &&
 		(onset.RecoveredAt.IsZero() || onset.RecoveredAt.After(fault.Start))
@@ -1077,7 +1071,7 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 }
 
 // rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
-// An alerting object's recurrent failure is still a same-direction fault, even when its earlier episodes were brief.
+// Each episode must satisfy the same persistence rule; recurrence alone cannot distinguish a fault from harmless periodic spikes.
 func rankAlertGate(in Input) string {
 	if in.Alert == "" {
 		return ""
@@ -1102,7 +1096,7 @@ func rankAlertGate(in Input) string {
 		}
 		known = true
 		for _, onset := range rankOnsetEpisodes(metric.Onset) {
-			if onset.Direction == "up" && (rankOngoing(onset, in.Fault) || onset.Quality.Recurring) && rankEpisodeInFault(onset, in.Fault) {
+			if onset.Direction == "up" && rankOngoing(onset, in.Fault) && rankEpisodeInFault(onset, in.Fault) {
 				return ""
 			}
 		}

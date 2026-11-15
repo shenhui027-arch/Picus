@@ -112,6 +112,8 @@ func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 		{"two samples", every(2, 15, 15), rcaDefaultScrapeSeconds, true, [2]int{}},
 		// Twelve samples, a four-minute gap, eight more.
 		{"interrupted", append(every(12, 15, 15*8+240), every(8, 15, 15)...), 15, false, [2]int{}},
+		// Three sample times, one of the two gaps an outage: the lower median, not their mean.
+		{"three samples, one gap", []int{start - 270, start - 30, start - 15}, 15, false, [2]int{}},
 		// The gap falls inside the last three minutes: collection came back just before the investigation.
 		{"gap just before the fault", append(every(25, 15, 15*3+150), every(3, 15, 15)...), 15, false, [2]int{}},
 		// A few samples from before an outage, then ten minutes of real data: ten minutes of history, not an hour.
@@ -154,11 +156,20 @@ func TestRCAAnomaliesScrapeIntervalEstimate(t *testing.T) {
 						Covered int    `json:"history_covered_seconds"`
 					} `json:"services"`
 				}
-				_ = json.Unmarshal(rec.Body.Bytes(), &got)
+				if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+					t.Fatalf("the answer is not the agreed JSON: %v", err)
+				}
+				found := false
 				for _, s := range got.Services {
-					if s.Name == "checkout-web" && (s.Covered < c.covered[0] || s.Covered > c.covered[1]) {
-						t.Errorf("history covered %ds, want %d–%d s", s.Covered, c.covered[0], c.covered[1])
+					if s.Name == "checkout-web" {
+						found = true
+						if s.Covered < c.covered[0] || s.Covered > c.covered[1] {
+							t.Errorf("history covered %ds, want %d–%d s", s.Covered, c.covered[0], c.covered[1])
+						}
 					}
+				}
+				if !found {
+					t.Errorf("checkout-web is not among the services: %s", body)
 				}
 			}
 		})
