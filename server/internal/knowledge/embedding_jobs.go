@@ -12,6 +12,7 @@ import (
 // EmbeddingSource is the embedding default; *llm.Service is one.
 type EmbeddingSource interface {
 	Embedding(ctx context.Context) (llm.EmbeddingConfig, error)
+	EmbeddingHost(ctx context.Context) (string, error)
 	EmbeddingModel(ctx context.Context, id int64, dimensions int) (llm.EmbeddingConfig, error)
 	Rerank(ctx context.Context) (llm.RerankConfig, error)
 }

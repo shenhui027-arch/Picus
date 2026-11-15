@@ -62,7 +62,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	w.fault = env("PICUS_DEMO_FAULT", "pool")
-	if every, err := strconv.ParseInt(env("PICUS_DEMO_FAULT_EVERY", "10"), 10, 64); err == nil && every > faultMinutes {
+	if every, err := strconv.ParseInt(env("PICUS_DEMO_FAULT_EVERY", "10"), 10, 64); err == nil && every >= faultMinutes {
 		faultEvery = every
 	}
 	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate, "fault", w.fault, "fault_every_minutes", faultEvery)

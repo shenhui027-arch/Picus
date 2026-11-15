@@ -164,6 +164,20 @@ func capped(user auth.User, c Conversation) auth.User {
 	return user
 }
 
+func filterKnowledgeTools(tools []agent.Tool, useKnowledge bool) []agent.Tool {
+	if useKnowledge {
+		return tools
+	}
+	// Filter by what a tool reads, including code search and version history.
+	kept := tools[:0:0]
+	for _, t := range tools {
+		if t.Capability != agent.CapabilityKnowledge {
+			kept = append(kept, t)
+		}
+	}
+	return kept
+}
+
 // respond picks the model, stores the start of a reply through begin and streams the run that
 // produces it. Sending a message and retrying a reply differ only in begin.
 func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User, id int64, opts replyOptions,
@@ -179,17 +193,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	}
 
 	tools, instructions, problems := m.toolbox.Collect(ctx)
-	if !opts.UseKnowledge {
-		// By what a tool reads, not by its name: every tool of the knowledge base goes, the code
-		// search and the version history too, and those added later.
-		kept := tools[:0:0]
-		for _, t := range tools {
-			if t.Capability != agent.CapabilityKnowledge {
-				kept = append(kept, t)
-			}
-		}
-		tools = kept
-	}
+	tools = filterKnowledgeTools(tools, opts.UseKnowledge)
 	if !m.replies.acquire(user.ID) {
 		msg := "服务器正忙，同时进行的回复已达上限，请稍后再试"
 		m.replies.mu.Lock()
@@ -574,7 +578,7 @@ func forward(s *stream, e agent.Event) {
 	case agent.EventText:
 		s.send("text", map[string]any{"delta": e.Delta, "parent_step_id": e.ParentStepID})
 	case agent.EventStepStart, agent.EventStepEnd:
-		step := *e.Step
+		step := publicStep(*e.Step)
 		step.Result = ""
 		s.send(e.Type, map[string]any{"step": step})
 	case agent.EventNotice:

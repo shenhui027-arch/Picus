@@ -12,7 +12,7 @@ import (
 
 // faultEvery is how many minutes apart the faults start (PICUS_DEMO_FAULT_EVERY); each lasts the
 // first faultMinutes of its period, by wall clock. A longer period gives a longer normal stretch
-// between faults.
+// between faults; a period of faultMinutes itself is a fault that never stops.
 var faultEvery int64 = 10
 
 const faultMinutes = 3
