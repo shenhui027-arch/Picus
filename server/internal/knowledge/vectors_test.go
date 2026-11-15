@@ -585,6 +585,20 @@ func TestEmbeddingFailuresAreClassified(t *testing.T) {
 	if e.count(`SELECT count(*) FROM knowledge_embedding_failures`) != 0 {
 		t.Fatal("retry did not clear what was given up")
 	}
+	// The service answers again: its old trouble is no longer shown on the space.
+	mode = "down"
+	if _, err := e.module.indexRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	mode = ""
+	unpause()
+	e.upload("operator", []testFile{{"sop/after.md", "# 恢复之后\n\n服务恢复后导入的一段。\n"}}, nil)
+	e.indexAll()
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE last_error LIKE 'embedding %'`) != 0 {
+		var shown string
+		_ = e.pool.QueryRow(t.Context(), `SELECT last_error FROM knowledge_embedding_spaces WHERE last_error LIKE 'embedding %' LIMIT 1`).Scan(&shown)
+		t.Fatalf("the space still shows the service's old trouble after it recovered: %q", shown)
+	}
 }
 
 // Results say which path found them and how much of the knowledge base the vectors cover; nothing
@@ -875,6 +889,10 @@ func TestTooLongInputsAreRefused(t *testing.T) {
 		} `json:"errors"`
 	}
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+	// Each refused chunk says how long it is against the limit; the panel groups them under the limit.
+	if e.count(`SELECT count(*) FROM knowledge_embedding_failures WHERE too_long AND last_error ~ '约 [0-9]+ token，超过服务的输入上限 [0-9]+ token'`) == 0 {
+		t.Fatal("a refused chunk does not say its length and the limit")
+	}
 	tooLong := 0
 	for _, group := range status.Errors {
 		if strings.Contains(group.Error, "输入上限") {

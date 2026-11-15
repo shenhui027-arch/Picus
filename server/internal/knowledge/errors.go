@@ -4,7 +4,10 @@ import "fmt"
 
 // userError is a failure the user can act on; its message is shown to them as is.
 // Any other error is reported as a generic failure and logged.
-type userError struct{ message, code string }
+type userError struct {
+	message, code string
+	params        map[string]any
+}
 
 func (e *userError) Error() string { return e.message }
 

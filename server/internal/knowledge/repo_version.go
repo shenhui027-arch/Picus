@@ -92,3 +92,67 @@ func sortTags(tags []string) []string {
 	})
 	return tags
 }
+
+// line is the release line, major.minor.
+func (v semver) line() string { return strconv.Itoa(v.major) + "." + strconv.Itoa(v.minor) }
+
+// versionMap places the version in use among the tags: its release line, the releases before and
+// after it on that line, and the newest release of each newer line. Pre-releases count only when the
+// version in use is one. Semver is false when the version in use is not a semantic version: only
+// tracing between two named references is possible then.
+type versionMap struct {
+	InUse      string        `json:"in_use"`
+	Semver     bool          `json:"semver"`
+	Line       string        `json:"line,omitempty"`
+	Previous   []string      `json:"previous"`    // same line, older; newest first
+	Next       []string      `json:"next"`        // same line, newer; oldest first
+	NewerLines []lineRelease `json:"newer_lines"` // newest release of each newer line, oldest line first
+	// LineBranch is the branch of the release line (branch-3.5, release-3.5, release/3.5), where
+	// fixes not yet released land; "" when there is none.
+	LineBranch string `json:"line_branch,omitempty"`
+}
+
+type lineRelease struct {
+	Line   string `json:"line"`
+	Latest string `json:"latest"`
+}
+
+func mapVersions(inUse string, tags, branches []string) versionMap {
+	m := versionMap{InUse: inUse, Previous: []string{}, Next: []string{}, NewerLines: []lineRelease{}}
+	use := parseSemver(inUse)
+	if !use.ok {
+		return m
+	}
+	m.Semver, m.Line = true, use.line()
+	newest := map[string]semver{}
+	names := map[string]string{}
+	for _, tag := range tags {
+		v := parseSemver(tag)
+		if !v.ok || tag == inUse || v.pre != "" && use.pre == "" {
+			continue
+		}
+		switch {
+		case v.line() == m.Line && v.compare(use) < 0:
+			m.Previous = append(m.Previous, tag)
+		case v.line() == m.Line && v.compare(use) > 0:
+			m.Next = append(m.Next, tag)
+		case v.major > use.major || v.major == use.major && v.minor > use.minor:
+			if old, ok := newest[v.line()]; !ok || v.compare(old) > 0 {
+				newest[v.line()], names[v.line()] = v, tag
+			}
+		}
+	}
+	sortTags(m.Previous)
+	slices.Reverse(sortTags(m.Next))
+	for line := range names {
+		m.NewerLines = append(m.NewerLines, lineRelease{Line: line, Latest: names[line]})
+	}
+	slices.SortFunc(m.NewerLines, func(a, b lineRelease) int { return parseSemver(a.Latest).compare(parseSemver(b.Latest)) })
+	for _, name := range []string{"branch-" + m.Line, "release-" + m.Line, "release/" + m.Line} {
+		if slices.Contains(branches, name) {
+			m.LineBranch = name
+			break
+		}
+	}
+	return m
+}
