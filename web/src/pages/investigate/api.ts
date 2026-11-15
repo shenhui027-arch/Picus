@@ -1,4 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
@@ -130,28 +131,90 @@ interface StepPage {
 /** How many of the coordinator's steps a page of the process holds (the specialists' come with them). */
 export const stepPageSize = 200;
 
+const fetchStepPage = (reportId: number, before: number) =>
+  api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${before ? `&before=${before}` : ''}`);
+
 /**
- * The process of an investigation, the newest page first; `fetchNextPage` adds the page before it.
- * `active` keeps it polling while the run is going; it is part of the key so that the run finishing
- * triggers one last fetch with the final steps.
+ * The process of an investigation: the newest page, and older pages on request.
+ *
+ * While the run goes on only the newest page is polled (`active` is in its key, so the run finishing
+ * triggers one last fetch with the final steps). Older pages start from an anchor, the oldest step the
+ * newest page held when a person first asked for more, so they never move and are fetched once. Steps
+ * that slide out of the newest page after that are kept, so the run on the page stays whole from the
+ * oldest loaded step to the newest.
+ *
+ * The server has no "after" cursor: a gap would need more than a page (200 coordinator steps) added
+ * between two polls 3 s apart, which a run does not do. Folding the process away drops the older pages,
+ * since nothing is polled while it is folded.
  */
 export function useStepPages(reportId: number, enabled: boolean, active: boolean) {
-  return useInfiniteQuery({
-    queryKey: ['investigate', 'steps', reportId, 'pages', active],
-    queryFn: ({ pageParam }) => api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${pageParam ? `&before=${pageParam}` : ''}`),
-    initialPageParam: 0,
-    getNextPageParam: last => (last.has_more && last.items.length > 0 ? last.items[0].seq : undefined),
-    select: data => {
-      // A page fetched again while the run goes on can overlap the one before it.
-      const byId = new Map<number, Step>();
-      for (const page of data.pages) for (const step of page.items) if (!byId.has(step.id)) byId.set(step.id, step);
-      return { steps: [...byId.values()].sort((a, b) => a.seq - b.seq), total: data.pages[0]?.total ?? 0 };
-    },
+  const latest = useQuery({
+    queryKey: ['investigate', 'steps', reportId, 'latest', active],
+    queryFn: () => fetchStepPage(reportId, 0),
     enabled,
     refetchInterval: active ? 3000 : false,
     placeholderData: keepPreviousData,
     retry: false,
   });
+  const [anchor, setAnchor] = useState<number | null>(null);
+  const older = useInfiniteQuery({
+    queryKey: ['investigate', 'steps', reportId, 'older', anchor],
+    queryFn: ({ pageParam }) => fetchStepPage(reportId, pageParam),
+    initialPageParam: anchor ?? 0,
+    getNextPageParam: last => (last.has_more && last.items.length > 0 ? last.items[0].seq : undefined),
+    enabled: enabled && anchor !== null,
+    // Steps that old do not change.
+    staleTime: Infinity,
+    retry: false,
+  });
+  // Every step the newest page has held since the anchor was set; a poll's copy replaces an earlier one.
+  const [kept, setKept] = useState<ReadonlyMap<number, Step>>(new Map());
+  useEffect(() => {
+    if (!enabled) {
+      setAnchor(null);
+      setKept(previous => (previous.size === 0 ? previous : new Map()));
+    }
+  }, [enabled]);
+  useEffect(() => {
+    const items = latest.data?.items;
+    if (anchor === null || !items) return;
+    setKept(previous => {
+      const next = new Map(previous);
+      for (const step of items) next.set(step.id, step);
+      return next;
+    });
+  }, [anchor, latest.data]);
+
+  const data = useMemo(() => {
+    if (!latest.data) return undefined;
+    const byId = new Map<number, Step>();
+    if (anchor !== null) {
+      for (const page of older.data?.pages ?? []) for (const step of page.items) byId.set(step.id, step);
+      for (const step of kept.values()) byId.set(step.id, step);
+    }
+    for (const step of latest.data.items) byId.set(step.id, step);
+    return { steps: [...byId.values()].sort((a, b) => a.seq - b.seq), total: latest.data.total };
+  }, [anchor, older.data, kept, latest.data]);
+
+  const first = latest.data?.items[0];
+  const hasEarlier = anchor === null ? Boolean(latest.data?.has_more && first) : !older.data || older.hasNextPage;
+  const error = latest.error ?? older.error;
+  return {
+    data,
+    isPending: latest.isPending,
+    error,
+    hasEarlier,
+    loadingEarlier: older.isFetching || (anchor !== null && !older.data && !older.error),
+    loadEarlier: () => {
+      if (anchor === null) {
+        if (first) setAnchor(first.seq);
+      } else void older.fetchNextPage();
+    },
+    retry: () => {
+      if (latest.error) void latest.refetch();
+      if (older.error) void older.refetch();
+    },
+  };
 }
 
 /** The steps evidence points at, by id, whichever page of the process they are on. */
