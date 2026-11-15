@@ -79,6 +79,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("DELETE /api/v1/assistant/conversations/{id}", "viewer", m.remove)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/messages", "viewer", m.send)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/retry", "viewer", m.retry)
+	r.Handle("POST /api/v1/assistant/conversations/{id}/answer", "viewer", m.answer)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/stop", "viewer", m.stop)
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)

@@ -37,6 +37,12 @@ func (m *Module) failed(w http.ResponseWriter, r *http.Request, err error) bool 
 		return false
 	case errors.Is(err, errNotFound):
 		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.not_found", "会话不存在")
+	case errors.Is(err, errQuestionNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "assistant.question_not_found", "这条消息没有提问")
+	case errors.Is(err, errQuestionClosed):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "assistant.question_closed", "这个问题已经回答过、被跳过或已过期")
+	case errors.Is(err, errOptionInvalid):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.option_invalid", "没有这个选项")
 	default:
 		httpapi.Fail(m.log, w, r, err)
 	}
@@ -121,6 +127,9 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 		return
 	}
 	if err := expireStale(ctx, m.pool, id); m.failed(w, r, err) {
+		return
+	}
+	if err := expireQuestions(ctx, m.pool, id); m.failed(w, r, err) {
 		return
 	}
 	rows, err := m.pool.Query(ctx, `SELECT `+messageColumns+` FROM assistant_messages
