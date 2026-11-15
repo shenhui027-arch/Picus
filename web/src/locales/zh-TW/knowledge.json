@@ -225,6 +225,7 @@
     "index_no_rollback": "沒有可以切回的舊索引",
     "index_action_unknown": "不支援這個操作",
     "attr_too_long": "{{field}}不能超過 100 個字",
+    "attr_invalid_text": "{{field}}不能含控制字元",
     "invalid_verified": "核實日期無效：請寫成 YYYY-MM-DD，且不能晚於今天",
     "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性"
   },

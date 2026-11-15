@@ -704,19 +704,13 @@ func (m *Module) switchRefusal(ctx context.Context, buildingID int64) error {
 	if err != nil {
 		return err
 	}
-	reason := counts.switchBlock()
+	var lastError string
+	if err := m.store.pool.QueryRow(ctx, `SELECT last_error FROM knowledge_embedding_spaces WHERE id = $1`, buildingID).Scan(&lastError); err != nil {
+		return err
+	}
+	reason := counts.switchBlock(lastError)
 	if reason == "" {
-		// Vectors of an inconsistent batch address are removed in batches; until the last is gone
-		// the counts still include them.
-		var cleaning bool
-		if err := m.store.pool.QueryRow(ctx, `SELECT last_error = $2 FROM knowledge_embedding_spaces WHERE id = $1`,
-			buildingID, batchCleanupPendingMessage).Scan(&cleaning); err != nil {
-			return err
-		}
-		if !cleaning {
-			return nil
-		}
-		reason = "pending"
+		return nil
 	}
 	leftOut, allowed := counts.leftOut(), counts.switchAllowed()
 	params := map[string]any{"reason": reason, "left_out": leftOut, "allowed": allowed}
@@ -796,13 +790,24 @@ func (m *Module) rebuildSpace(ctx context.Context, actor string) error {
 		// still matches the configuration is never abandoned). Only a build the indexer is filling
 		// is continued: one of another provider or host (same model name, other vectors: it is
 		// skipped and marked abandoned), or one whose vectors no longer match the service, is
-		// replaced.
+		// replaced. Whether they match is asked of the service now: the mark on the space is from
+		// its last periodic check, and the model behind the name may have been replaced since.
 		for _, sp := range spaces {
 			if sp.State != "building" || !sameSnapshot(sp, cfg) {
 				continue
 			}
 			if sameProvider(sp, cfg) && sp.FingerprintMismatchAt == nil && sp.AbandonedAt == nil {
-				return nil
+				spaceCfg, err := m.configForSpace(ctx, sp, cfg)
+				if err != nil {
+					return err
+				}
+				matched, err := m.checkFingerprint(ctx, sp, spaceCfg)
+				if err != nil {
+					return err
+				}
+				if matched {
+					return nil
+				}
 			}
 			if err := m.deleteSpace(ctx, sp.ID); err != nil {
 				return err

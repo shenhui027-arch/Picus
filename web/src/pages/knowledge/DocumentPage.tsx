@@ -26,8 +26,10 @@ export function DocumentPage() {
   const date = useDateFormat();
   const { canDelete, canEdit } = useKnowledgeAccess();
   const navigate = useNavigate();
-  const [deleting, setDeleting] = useState(false);
-  const [editing, setEditing] = useState(false);
+  // A dialog belongs to the document it was opened on: the route keeps this page mounted when the
+  // id changes (back and forward), and a dialog left open would then act on the other document.
+  const [dialog, setDialog] = useState<{ kind: 'edit' | 'delete'; id: number } | null>(null);
+  if (dialog && dialog.id !== id) setDialog(null);
 
   const sectionParam = params.get('section');
   const section = sectionParam !== null && /^\d+$/.test(sectionParam) ? Number(sectionParam) : null;
@@ -88,12 +90,12 @@ export function DocumentPage() {
               <Link to={`/incidents/${data.incident_id}?tab=postmortem`} className={actionLink}>{t('document.fromIncident', { id: data.incident_id })}</Link>
             )}
             <a href={fileUrl(data.id)} className={actionLink}>{t('document.downloadOriginal')}</a>
-            {canDelete && !code && <Button onClick={() => setDeleting(true)}>{t('document.delete')}</Button>}
+            {canDelete && !code && <Button onClick={() => setDialog({ kind: 'delete', id: data.id })}>{t('document.delete')}</Button>}
           </div>
         }
       />
       <Panel className="px-5 py-[18px]">
-        {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setEditing(true) : undefined} />}
+        {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setDialog({ kind: 'edit', id: data.id }) : undefined} />}
         {/* Document metadata: facts about this file, not explanation. */}
         {code ? (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
@@ -114,8 +116,8 @@ export function DocumentPage() {
         )}
       </Panel>
       <DocumentLinks key={data.id} doc={data} />
-      {editing &&<AttrsDialog doc={data} onClose={() => setEditing(false)} />}
-      {deleting && <DeleteDialog doc={data} onClose={() => setDeleting(false)} onDeleted={() => navigate('/knowledge')} />}
+      {dialog?.id === data.id && dialog.kind === 'edit' && <AttrsDialog doc={data} onClose={() => setDialog(null)} />}
+      {dialog?.id === data.id && dialog.kind === 'delete' && <DeleteDialog doc={data} onClose={() => setDialog(null)} onDeleted={() => navigate('/knowledge')} />}
     </Page>
   );
 }

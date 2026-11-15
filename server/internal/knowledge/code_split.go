@@ -40,14 +40,15 @@ var codeParsers = map[string]codeParser{
 	"go": goUnits,
 }
 
-// splitRepoFile cuts a repository file for the sync. A file in a language with a syntax parser is
-// cut by splitText in a parse worker (worker.go): a crafted or pathological file can hold a parser
-// for minutes or take its memory, and the worker's wall clock and memory limits end that; when the
+// splitRepoFile cuts a repository file for the sync. A file in a language with a syntax parser, and
+// Markdown, is cut by splitText in a parse worker (worker.go): a crafted or pathological file can
+// hold a parser for minutes or take its memory, and the worker's wall clock and memory limits end
+// that (a loop in process could not be stopped, whatever the sync's own time limit); when the
 // worker fails for any reason the file is cut by lines here (chunkedBySyntaxFailed, longLine as
 // lineChunks says). Other files are cut by splitText in process. A worker runs in one of the
 // module's import slots, shared with uploads. The error is ctx's when the sync ends meanwhile.
 func (m *Module) splitRepoFile(ctx context.Context, filePath, text string) (repoSplit, error) {
-	if !hasSyntaxParser(filePath) {
+	if !hasSyntaxParser(filePath) && !isMarkdownPath(filePath) {
 		return splitText(filePath, text), nil
 	}
 	select {
@@ -71,6 +72,11 @@ func (m *Module) splitRepoFile(ctx context.Context, filePath, text string) (repo
 func hasSyntaxParser(filePath string) bool {
 	_, ok := codeParsers[strings.TrimPrefix(strings.ToLower(path.Ext(filePath)), ".")]
 	return ok
+}
+
+func isMarkdownPath(filePath string) bool {
+	ext := strings.ToLower(path.Ext(filePath))
+	return ext == ".md" || ext == ".markdown"
 }
 
 // splitText cuts a repository file: Markdown at its headings with the document chunker, a file in
