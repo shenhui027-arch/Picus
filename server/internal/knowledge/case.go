@@ -33,7 +33,12 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 	if err != nil {
 		return Document{}, fmt.Errorf("prepare case: %w", err)
 	}
-	doc.title = truncateRunes(in.Title, maxTitleRunes)
+	if title := truncateRunes(in.Title, maxTitleRunes); title != doc.title {
+		// The confirmed case title must be the one used for both the budget and heading paths.
+		doc.title = title
+		doc.chunks, _, _ = markdownChunks(doc.body, title)
+		doc.chunks = finishChunks(title, doc.chunks)
+	}
 	doc.incidentID = &in.IncidentID
 	doc.caseVersion = &in.Version
 	stored, _, err := m.store.save(ctx, doc)

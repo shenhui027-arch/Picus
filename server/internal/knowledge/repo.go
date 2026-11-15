@@ -24,7 +24,8 @@ const (
 	// files differently (a parser, a grammar, the declaration tables, chunk sizes): each source then
 	// cuts every file again at its next syncs, those the parser failed on included; every file
 	// records the version it was cut with, so a sync cut short keeps its progress.
-	repoChunkerVersion = 1
+	// 2: Markdown is packed by section, block and sentence (pack.go) instead of by fixed length.
+	repoChunkerVersion = 2
 
 	maxRepos          = 50
 	maxRepoRules      = 100 // entries in each of the three rule lists

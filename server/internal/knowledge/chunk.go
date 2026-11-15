@@ -38,13 +38,13 @@ type chunk struct {
 
 var markdown = goldmark.New(goldmark.WithExtensions(extension.GFM))
 
-// markdownChunks cuts Markdown at every heading that sits directly in the document: a chunk is the
-// heading and the blocks up to the next one. It also returns the first level-1 heading.
-//
-// Every chunk carries the lines of its section in body (from 1): from the heading's line to the
-// last non-blank line before the next top-level heading; the text before the first heading runs
-// from its first non-blank line. The pieces of a long section all carry the section's lines.
-func markdownChunks(body string) ([]chunk, string) {
+// markdownChunks keeps headings as section boundaries so a small neighbouring section cannot
+// erase the context of a hit. Empty parents stay until finishChunks has built their paths.
+// cutCounts are the cuts a document forced where nothing better was left: sentences cut inside a
+// clause, and lines or table rows kept whole although over the target.
+type cutCounts struct{ Forced, LongLines int }
+
+func markdownChunks(body, title string) ([]chunk, string, cutCounts) {
 	src := []byte(body)
 	doc := markdown.Parser().Parse(text.NewReader(src))
 	lines := newLineIndex(body)
@@ -64,52 +64,174 @@ func markdownChunks(body string) ([]chunk, string) {
 		return ast.WalkContinue, nil
 	})
 
-	var chunks []chunk
-	current := chunk{section: -1, startLine: 1}
-	var blocks []string
-	flush := func(endLine int, always bool) {
-		startLine := current.startLine
-		if current.section < 0 {
-			for startLine <= endLine && strings.TrimSpace(sourceLines[startLine-1]) == "" {
-				startLine++
-			}
-		}
-		for endLine >= startLine && strings.TrimSpace(sourceLines[endLine-1]) == "" {
-			endLine--
-		}
-		pieces := packBlocks(blocks, maxChunkRunes, blockSep)
-		if len(pieces) == 0 && always {
-			pieces = []piece{{}}
-		}
-		for i, p := range pieces {
-			chunks = append(chunks, chunk{heading: current.heading, level: current.level, section: current.section, content: p.text, continues: i > 0, glue: p.glue, startLine: startLine, endLine: endLine})
-		}
+	type section struct {
+		heading chunk
+		nodes   []ast.Node
 	}
+	sections := []section{{heading: chunk{section: -1, startLine: 1}}}
+	nextLine := 1
 	for n := doc.FirstChild(); n != nil; n = n.NextSibling() {
+		current := &sections[len(sections)-1]
 		if h, ok := n.(*ast.Heading); ok {
-			startLine := 1
-			if current.section >= 0 {
-				startLine = current.startLine + 1
-			}
+			startLine := nextLine
 			if h.Lines().Len() > 0 {
 				startLine = lines.line(h.Lines().At(0).Start)
 			} else {
-				// An empty heading ("#" alone) has no text to place it by: it is the next line of only #.
+				// Skip preceding block contents: a code line containing only # is not this heading.
 				for startLine < len(sourceLines) && (strings.TrimSpace(sourceLines[startLine-1]) == "" || strings.Trim(strings.TrimSpace(sourceLines[startLine-1]), "#") != "") {
 					startLine++
 				}
 			}
-			flush(startLine-1, current.section >= 0)
-			current = chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}
-			blocks = nil
+			sections = append(sections, section{heading: chunk{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, section: index[n], startLine: startLine}})
+			nextLine = startLine + 1
 			continue
 		}
-		if block := strings.TrimSpace(blockText(n, src)); block != "" {
-			blocks = append(blocks, block)
+		current.nodes = append(current.nodes, n)
+		_, endLine := blockLines(n, src, lines)
+		nextLine = max(nextLine, endLine+1)
+	}
+	title = truncateRunes(firstNonEmpty(title, firstH1), maxTitleRunes)
+	headings := make([]chunk, len(sections))
+	for i, s := range sections {
+		headings[i] = s.heading
+	}
+	paths := headingPaths(title, headings)
+	var chunks []chunk
+	forced, longLines := 0, 0
+	for i, s := range sections {
+		// headingPaths keeps the title and path within headingPathTokens, a long title alone aside.
+		budget := max(chunkTargetTokens-chunkTokens(title+headingSeparator+paths[i])-2, headingPathTokens)
+		pieces, cuts := packSection(sectionBlocks(s.nodes, src, lines), budget)
+		forced += cuts
+		// A heading with nothing under it is a chunk of its own; one without text either is nothing.
+		if len(pieces) == 0 && s.heading.section >= 0 && s.heading.heading != "" {
+			pieces = []piece{{startLine: s.heading.startLine, endLine: s.heading.startLine}}
+		}
+		for j, p := range pieces {
+			c := s.heading
+			c.content, c.continues, c.glue = p.text, j > 0, p.glue
+			c.startLine, c.endLine = p.startLine, p.endLine
+			if j == 0 && c.section >= 0 {
+				c.startLine = s.heading.startLine
+			}
+			chunks = append(chunks, c)
+			longLines += p.longLines
 		}
 	}
-	flush(len(sourceLines), current.section >= 0)
-	return chunks, firstH1
+	return chunks, firstH1, cutCounts{Forced: forced, LongLines: longLines}
+}
+
+func sectionBlocks(nodes []ast.Node, src []byte, lines lineIndex) []block {
+	var blocks []block
+	for _, n := range nodes {
+		content := strings.TrimSpace(blockText(n, src))
+		if content == "" {
+			continue
+		}
+		b := block{kind: packParagraph}
+		b.startLine, b.endLine = blockLines(n, src, lines)
+		_ = ast.Walk(n, func(child ast.Node, entering bool) (ast.WalkStatus, error) {
+			if code, ok := child.(*ast.CodeSpan); ok && entering {
+				// Use the renderer's exact bytes: resolving entities here would lose the protected span.
+				var text strings.Builder
+				for t := code.FirstChild(); t != nil; t = t.NextSibling() {
+					if part, ok := t.(*ast.Text); ok {
+						text.Write(part.Segment.Value(src))
+					}
+				}
+				b.code = append(b.code, text.String())
+			}
+			if child != n && entering && (child.Kind() == ast.KindFencedCodeBlock || child.Kind() == ast.KindCodeBlock) {
+				segments := child.Lines()
+				for i := 0; i < segments.Len(); i++ {
+					segment := segments.At(i)
+					if line := strings.TrimSpace(string(segment.Value(src))); line != "" {
+						if b.codeLines == nil {
+							b.codeLines = map[string]bool{}
+						}
+						b.codeLines[line] = true
+					}
+				}
+			}
+			return ast.WalkContinue, nil
+		})
+		switch n.(type) {
+		case *ast.List:
+			b.kind, b.sep = packList, blockSep
+			for item := n.FirstChild(); item != nil; item = item.NextSibling() {
+				if text := strings.TrimSpace(blockText(item, src)); text != "" {
+					b.units = append(b.units, text)
+				}
+			}
+		case *east.Table:
+			// Rows apart by a blank line, as every block was before: a single line break lets the
+			// keyword index read the end of one row and the start of the next as one CJK word.
+			b.kind, b.sep = packTable, blockSep
+			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
+				text := strings.TrimSpace(blockText(row, src))
+				if _, header := row.(*east.TableHeader); header {
+					b.header = text
+				} else {
+					b.units = append(b.units, text)
+				}
+			}
+		case *ast.FencedCodeBlock, *ast.CodeBlock:
+			b.kind = packCode
+			start := 0
+			for _, blank := range blankLines.FindAllStringIndex(content, -1) {
+				b.units = append(b.units, content[start:blank[1]])
+				start = blank[1]
+			}
+			if start < len(content) {
+				b.units = append(b.units, content[start:])
+			}
+		default:
+			if _, quote := n.(*ast.Blockquote); quote {
+				b.kind = packQuote
+			} else {
+				b.intro = strings.HasSuffix(content, "：") || strings.HasSuffix(content, ":")
+			}
+			b.units = sentencesProtected(content, b.code)
+			if b.kind == packQuote {
+				b.units = splitAfter(content, blankLines) // its paragraphs; cut finer as a list item is
+			}
+		}
+		blocks = append(blocks, b)
+	}
+	return blocks
+}
+
+// Containers have no source lines of their own; include their descendants so list and table
+// fragments point at the original block instead of inheriting the entire section's range.
+func blockLines(node ast.Node, src []byte, lines lineIndex) (int, int) {
+	start, end := len(src), 0
+	include := func(from, to int) {
+		if from < to {
+			start, end = min(start, from), max(end, to)
+		}
+	}
+	_ = ast.Walk(node, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
+		}
+		if n.Type() == ast.TypeBlock {
+			segments := n.Lines()
+			if segments != nil {
+				for i := 0; i < segments.Len(); i++ {
+					segment := segments.At(i)
+					include(segment.Start, segment.Stop)
+				}
+			}
+		}
+		if text, ok := n.(*ast.Text); ok {
+			include(text.Segment.Start, text.Segment.Stop)
+		}
+		return ast.WalkContinue, nil
+	})
+	if start >= end {
+		return 0, 0
+	}
+	return lines.line(start), lines.line(end - 1)
 }
 
 // blockText is the plain text of a block. Blocks (paragraphs, list items, table rows) are
@@ -215,7 +337,9 @@ func pageChunks(pages []string) []chunk {
 
 // piece is a cut of a longer text; glue is the text that stood between it and the piece before.
 type piece struct {
-	text, glue string
+	text, glue         string
+	startLine, endLine int
+	longLines          int
 }
 
 // packBlocks joins consecutive blocks into pieces of at most limit runes, splitting a block that

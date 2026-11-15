@@ -392,19 +392,22 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	if err != nil {
 		return fmt.Errorf("read old repository embedding keys: %w", err)
 	}
+	chunks = finishChunks(title, chunks)
 	n := len(chunks)
 	ordinals, sections := make([]int32, n), make([]int32, n)
 	starts, ends := make([]int32, n), make([]int32, n)
 	headings, contents, vectors, paths := make([]string, n), make([]string, n), make([]string, n), make([]string, n)
 	keys := make([][]byte, n)
-	nested := headingPaths(title, chunks)
 	for i, c := range chunks {
 		ordinals[i], sections[i] = int32(i), int32(c.section)
 		starts[i], ends[i] = int32(c.startLine), int32(c.endLine)
-		headings[i], contents[i] = c.heading, c.content
-		vectors[i] = chunkVector(title, c.heading, c.content, continuation(chunks, i))
-		paths[i] = nested[i]
-		keys[i] = embedKey(title, paths[i], c.content)
+		headings[i], contents[i], paths[i] = c.heading, c.content, c.headingPath
+		heading := c.heading
+		if keywordHeadingPath {
+			heading = firstNonEmpty(c.headingPath, c.heading)
+		}
+		vectors[i] = chunkVector(title, heading, c.content, continuation(chunks, i))
+		keys[i] = embedKey(title, c.headingPath, c.content)
 	}
 	_, err = tx.Exec(ctx, `
 		INSERT INTO knowledge_chunks (document_id, ordinal, heading, section, content, tsv, start_line, end_line, heading_path, embed_key)

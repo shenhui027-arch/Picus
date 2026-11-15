@@ -410,7 +410,9 @@ func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[st
 	if len(split.chunks) == 0 {
 		return false, nil
 	}
-	if *b.chunks+len(split.chunks) > b.maxChunks {
+	// Count the pieces the save keeps: empty parent sections are only there to build heading paths.
+	pieces := len(finishChunks(truncateRunes(filePath, maxTitleRunes), append([]chunk(nil), split.chunks...)))
+	if *b.chunks+pieces > b.maxChunks {
 		return false, b.hit(b.chunksLimit)
 	}
 	if err := m.store.saveRepoFile(ctx, row, commit, filePath, blob, text, split); err != nil {
@@ -420,7 +422,7 @@ func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[st
 		}
 		return false, err
 	}
-	count(len(split.chunks), split.chunkedBy)
+	count(pieces, split.chunkedBy)
 	return true, nil
 }
 

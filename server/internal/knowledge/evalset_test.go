@@ -92,19 +92,37 @@ func TestRetrievalEvalSet(t *testing.T) {
 	if split != "dev" && split != "sealed" {
 		t.Fatal("RAGEVAL_SPLIT must be dev or sealed")
 	}
-	checkSetSnapshot(t, dir)
+	snapshot := checkSetSnapshot(t, dir)
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"
+	var resume *evalResume
+	var cache *cachedEmbedder
 	if base := os.Getenv("RAGEVAL_EMBED_URL"); base != "" {
 		model := os.Getenv("RAGEVAL_EMBED_MODEL")
 		u, _ := url.Parse(base)
 		cfg := llm.EmbeddingConfig{ModelID: 1, Model: model, Host: u.Host, MaxInputTokens: llm.DefaultMaxInputTokens,
 			Embedder: llm.NewOpenAIEmbedder(base, model, os.Getenv("RAGEVAL_EMBED_KEY"), 0)}
 		label = model + " @ " + u.Host
+		docsLabel := label
 		if batch := os.Getenv("RAGEVAL_BATCH_URL"); batch != "" {
 			b, _ := url.Parse(batch)
 			cfg.BatchEmbedder, cfg.BatchHost = llm.NewOpenAIEmbedder(batch, model, os.Getenv("RAGEVAL_EMBED_KEY"), 0), b.Host
 			label += "（文档由 " + b.Host + " 计算）"
+			docsLabel = model + " @ " + b.Host
+		}
+		if resume = openEvalResume(t, os.Getenv("RAGEVAL_RUN")+" "+split+" "+label+" "+snapshot); resume != nil {
+			if split != "sealed" {
+				t.Fatal("RAGEVAL_RESUME is for the sealed split: the dev split writes per-query ranks, which a resumed run would not have")
+			}
+			// Documents only: with a batch address queries never pass the cache, without one it is
+			// switched off before searching.
+			if cfg.BatchEmbedder != nil {
+				cache = newCachedEmbedder(t, resume.dir, docsLabel, cfg.BatchEmbedder)
+				cfg.BatchEmbedder = cache
+			} else {
+				cache = newCachedEmbedder(t, resume.dir, docsLabel, cfg.Embedder)
+				cfg.Embedder = cache
+			}
 		}
 		e.models.mu.Lock()
 		e.models.cfg, e.models.old = cfg, map[int64]llm.EmbeddingConfig{1: cfg}
@@ -141,7 +159,19 @@ func TestRetrievalEvalSet(t *testing.T) {
 			break
 		}
 	}
-	indexSeconds := time.Since(started).Seconds()
+	indexSeconds := math.Round(time.Since(started).Seconds())
+	cachedVectors := 0
+	if cache != nil {
+		cachedVectors = cache.stopCaching()
+	}
+	if resume != nil {
+		// The indexing time is the service's only when this attempt asked it for every vector.
+		if resume.progress.Indexed == 0 && cachedVectors == 0 {
+			resume.progress.Indexed = indexSeconds
+			resume.save(t)
+		}
+		indexSeconds = resume.progress.Indexed
+	}
 	// Answers in long documents are where chunking shows in a document ranking (most of S4's are
 	// a few lines, so the totals alone barely move with the chunker). Long is fixed by the answer
 	// document itself, over longAnswerRunes, not by how a chunker cut it: two chunkers are compared
@@ -198,7 +228,21 @@ func TestRetrievalEvalSet(t *testing.T) {
 			e.models.mu.Unlock()
 		}
 		totals[name] = map[string]*setTotals{}
-		for _, query := range queries {
+		start := 0
+		if resume != nil {
+			if resume.progress.Totals[name] == nil {
+				resume.progress.Totals[name] = totals[name]
+			}
+			totals[name], start = resume.progress.Totals[name], resume.progress.Done[name]
+		}
+		for i, query := range queries {
+			if i < start {
+				continue
+			}
+			if resume != nil && i > start && i%evalSaveEvery == 0 {
+				resume.progress.Done[name] = i
+				resume.save(t)
+			}
 			resp := search(query.Text, spec.params)
 			gold := map[string]bool{}
 			for _, a := range query.Answers {
@@ -252,13 +296,23 @@ func TestRetrievalEvalSet(t *testing.T) {
 				perQuery[query.ID][name] = rank
 			}
 		}
-		for _, s := range totals[name] {
+		if resume != nil {
+			resume.progress.Done[name] = len(queries)
+			resume.save(t)
+		}
+	}
+	// Averages only now: progress.json keeps the sums.
+	for _, run := range totals {
+		for _, s := range run {
 			s.finish()
 		}
 	}
 
 	result := map[string]any{"split": split, "embedding": label, "documents": len(files), "queries": len(queries),
-		"index_seconds": math.Round(indexSeconds), "totals": totals}
+		"index_seconds": indexSeconds, "totals": totals}
+	if resume != nil {
+		result["attempts"], result["cached_document_vectors"] = resume.progress.Attempts, cachedVectors
+	}
 	if split == "dev" {
 		result["per_query_ranks"] = perQuery
 	}
@@ -272,8 +326,8 @@ func TestRetrievalEvalSet(t *testing.T) {
 }
 
 // checkSetSnapshot refuses a set whose queries or corpus differ from the snapshot the build recorded
-// in the repository, hashed the way build/main.go hashes them.
-func checkSetSnapshot(t *testing.T, dir string) {
+// in the repository, hashed the way build/main.go hashes them, and returns the two hashes.
+func checkSetSnapshot(t *testing.T, dir string) string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(os.Getenv("RAGEVAL_DOCS"), "docs", "设计", "向量检索与RAG升级方案", "留出集", "snapshot.json"))
 	if err != nil {
@@ -306,4 +360,5 @@ func checkSetSnapshot(t *testing.T, dir string) {
 	if sum(queries) != snap.Queries || sum([]byte(strings.Join(lines, "\n"))) != snap.Corpus {
 		t.Fatal("the set differs from 留出集/snapshot.json: rebuild it with fetch.sh and build.sh")
 	}
+	return snap.Queries[:12] + "/" + snap.Corpus[:12]
 }

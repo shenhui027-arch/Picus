@@ -79,8 +79,7 @@ func hasSyntaxParser(filePath string) bool {
 // so a file with text is never dropped.
 //
 // Markdown keeps long lines (a paragraph is often one line); other files with a line longer than
-// repoLineMaxRunes are skipped (longLine). A Markdown chunk carries the lines of its section,
-// shared by the pieces of a long section.
+// repoLineMaxRunes are skipped (longLine). Markdown chunks carry their own block ranges.
 func splitText(filePath, text string) repoSplit {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	ext := strings.TrimPrefix(strings.ToLower(path.Ext(filePath)), ".")
@@ -89,7 +88,7 @@ func splitText(filePath, text string) repoSplit {
 			chunks, longLine := lineChunks(text)
 			return repoSplit{chunks: chunks, chunkedBy: chunkedByLines, longLine: longLine}
 		}
-		chunks, _ := markdownChunks(text)
+		chunks, _, _ := markdownChunks(text, truncateRunes(filePath, maxTitleRunes))
 		if !searchable(chunks) {
 			chunks, longLine := lineChunks(text)
 			return repoSplit{chunks: chunks, chunkedBy: chunkedByLines, longLine: longLine}
