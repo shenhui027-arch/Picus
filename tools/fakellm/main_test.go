@@ -544,6 +544,98 @@ func TestInvestigateWithoutASimilarCaseSaysSo(t *testing.T) {
 	}
 }
 
+func TestInvestigateKeepsTelemetryRootCauseWhenKnowledgeDisagrees(t *testing.T) {
+	_, ts := testServer(t)
+	tools := append([]string{toolReadKnowledge}, investigateTools...)
+	search := `[E4] {"query":"order-api","total":3,"hits":[
+  {"title":"代码文件","repo":"core","ref":"K8:1"},
+  {"title":"没有引用的文档"},
+  {"document_id":7,"ref":"K7:2","title":"支付故障复盘","type":"case"}]}`
+	doc := `[E5] {"title":"支付故障复盘","heading":"处置步骤","link":"/knowledge/documents/7?section=1","age_days":400,"needs_review":true,"content":"payment-api 的网络故障导致支付失败，应先核对支付服务的网络。"}`
+	run := func(withDocument bool, model string) []turnReply {
+		return drive(t, ts, model, tools, "调查模式", task, func(name, a string) string {
+			switch name {
+			case toolSubmit:
+				if model == modelBadRef {
+					return "校验失败：引用 E99 不存在"
+				}
+				return "已收到"
+			case toolKnowledge:
+				if withDocument {
+					return search
+				}
+				return `[E4] {"total":0,"hits":[]}`
+			case toolReadKnowledge:
+				return doc
+			}
+			return okResults(name, a)
+		}, 9)
+	}
+	baseline, withDocument := run(false, defaultModel), run(true, defaultModel)
+	if len(baseline) != 4 || len(withDocument) != 5 {
+		t.Fatalf("rounds without/with knowledge = %d/%d", len(baseline), len(withDocument))
+	}
+	read := withDocument[3]
+	if len(read.Calls) != 1 || read.Calls[0].Name != toolReadKnowledge || read.Text != "读一下最相关的那篇。" {
+		t.Fatalf("read round = %+v", read)
+	}
+	var readArgs map[string]string
+	if err := json.Unmarshal([]byte(read.Calls[0].Args), &readArgs); err != nil || readArgs["ref"] != "K7:2" {
+		t.Fatalf("read arguments = %v, %v", readArgs, err)
+	}
+	before, after := submitted(t, baseline[3]), submitted(t, withDocument[4])
+	if after.Conclusion != "root_cause" || after.RootCause != before.RootCause || after.Object != before.Object ||
+		!strings.Contains(after.RootCause, "连接耗尽") || strings.Contains(after.RootCause, "payment-api") {
+		t.Fatalf("knowledge changed the root cause: before %+v, after %+v", before, after)
+	}
+	found := false
+	for _, e := range after.Evidence {
+		if e.Ref == "E5" {
+			found = true
+			for _, want := range []string{"知识库《支付故障复盘》› 处置步骤", "payment-api", "仅供参考", "未作为结论", "文档可能过时"} {
+				if !strings.Contains(e.Finding, want) {
+					t.Errorf("finding lacks %q: %s", want, e.Finding)
+				}
+			}
+		}
+	}
+	if !found || !strings.Contains(strings.Join(after.Gaps, "\n"), "知识库《支付故障复盘》的说法与本次证据不一致，以本次证据为准") {
+		t.Fatalf("knowledge evidence/gaps = %+v / %v", after.Evidence, after.Gaps)
+	}
+	// The extra read round must not consume either submission attempt.
+	retried := run(true, modelBadRef)
+	if len(retried) != 7 || len(retried[6].Calls) != 0 {
+		t.Fatalf("retry rounds = %+v", retried)
+	}
+	for _, index := range []int{4, 5} {
+		_ = submitted(t, retried[index])
+	}
+}
+
+func TestInvestigateDoesNotReadFailedOrRepositoryOnlySearches(t *testing.T) {
+	_, ts := testServer(t)
+	tools := append([]string{toolReadKnowledge}, investigateTools...)
+	for _, search := range []string{
+		`[E4] 工具 search_knowledge 调用失败：知识库不可用`,
+		`[E4] {"hits":[{"repo":"core","ref":"K7:1"}]}`,
+		`[E4] {"hits":[{"title":"没有引用"}]}`,
+	} {
+		rs := drive(t, ts, defaultModel, tools, "调查模式", task, func(name, a string) string {
+			if name == toolSubmit {
+				return "已收到"
+			}
+			if name == toolKnowledge {
+				return search
+			}
+			return okResults(name, a)
+		}, 6)
+		if len(rs) != 4 {
+			t.Fatalf("search %q: rounds = %+v", search, rs)
+		}
+		_ = submitted(t, rs[3])
+	}
+}
+
 func TestPostmortemDraftComesFromTheMaterial(t *testing.T) {
 	_, ts := testServer(t)
 	material := "请为下面这次事件起草复盘的摘要、根因候选和经验。\n<材料>\n事件：#9 支付接口 5xx 升高\n级别：P1\n服务：payment-api\n" +

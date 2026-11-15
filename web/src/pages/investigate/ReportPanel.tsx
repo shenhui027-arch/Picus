@@ -124,6 +124,11 @@ function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: Step
               {item.ref && <span className="shrink-0 font-mono text-[11px] leading-[22px] text-dim">{item.ref}</span>}
               <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
             </button>
+            {item.source && (
+              <Link to={item.source.link} className="motion-fast ml-[26px] self-start text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
+                《{item.source.title}》{item.source.heading && ` › ${item.source.heading}`}
+              </Link>
+            )}
             <Expand open={expanded}>
               <div className="ml-[26px] border-l border-line pl-3">
                 {steps.isPending && steps.fetchStatus !== 'idle' && <p className="m-0 text-[13px] text-dim">{t('stepsLoading')}</p>}

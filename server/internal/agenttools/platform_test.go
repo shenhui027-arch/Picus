@@ -147,6 +147,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
 		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`},
+		"read_knowledge":       {`{"ref":"K7:1","from":1}`},
 		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
 		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
 		"repo_versions":        {`{"repo":"core"}`},
@@ -200,12 +201,14 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
 	}
+	all[knowledgeReadRoute] = ok(`{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z","sections":[{"ordinal":1,"section":1,"content":"核对指标"}]}`)
 	f := newFake(all)
 	tools := Builtin(f.handler(), nil, func() time.Time { return testNow })
 	calls := map[string]string{
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
+		"read_knowledge":  `{"ref":"K7:1"}`,
 		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
 	}
 	for _, tool := range tools {
@@ -219,8 +222,8 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 	seen := f.all()
-	if len(seen) != 10 {
-		t.Fatalf("%d calls reached the modules, want 10", len(seen))
+	if len(seen) != 11 {
+		t.Fatalf("%d calls reached the modules, want 11", len(seen))
 	}
 	for _, c := range seen {
 		if c.method != http.MethodGet {
@@ -253,7 +256,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 // Every tool that reads the knowledge base says so, and no other does: where a person switches the
 // knowledge base off, these are the tools that go.
 func TestKnowledgeToolsDeclareTheirCapability(t *testing.T) {
-	want := map[string]bool{"search_knowledge": true, "find_definition": true, "find_references": true,
+	want := map[string]bool{"search_knowledge": true, "read_knowledge": true, "find_definition": true, "find_references": true,
 		"repo_versions": true, "version_commits": true, "commit_detail": true, "trace_versions": true}
 	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
 		if got := tool.Capability == agent.CapabilityKnowledge; got != want[tool.Name] {
