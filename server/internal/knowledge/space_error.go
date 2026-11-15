@@ -79,10 +79,3 @@ func (b *batchOutage) Store(host string, until int64) {
 	}
 	b.until[host] = until
 }
-
-// Reset forgets every outage (tests: a restart).
-func (b *batchOutage) Reset() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.until = nil
-}

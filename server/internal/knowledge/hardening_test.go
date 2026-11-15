@@ -68,7 +68,7 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 
 	// It comes back answering other vectors under the same name; its next check finds out.
 	batch.Fail, batch.Seed = nil, 99
-	e.module.batchUnavailableUntil.Reset()
+	e.module.batchUnavailableUntil = batchOutage{}
 	e.module.batchFingerprintMu.Lock()
 	e.module.batchCheckedUntil = nil // a restart: the process no longer knows when it last passed
 	e.module.batchFingerprintMu.Unlock()

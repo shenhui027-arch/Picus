@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -179,7 +180,7 @@ func TestPackerKeepsUnitsWhole(t *testing.T) {
 // decimal or an abbreviation.
 func TestSentencesKeepProtectedSpans(t *testing.T) {
 	text := "服务 10.0.3.7 的版本是 v1.2.3，日志在 /var/log/app.log。详见 https://example.com/a.b?x=1.5 的说明。比例 3.14 不变，e.g. this one stays. Next sentence."
-	got := sentences(text)
+	got := sentencesProtected(text, nil)
 	if strings.Join(got, "") != text {
 		t.Fatalf("text changed: %q", got)
 	}
@@ -364,3 +365,23 @@ func TestPackerReviewCases(t *testing.T) {
 }
 
 func title187(c chunk) string { return "常见问题" + headingSeparator + c.headingPath }
+
+// A long inline code span whose text is repeated in the prose after it (every position of the
+// prose is an overlapping occurrence) is cut in time linear in the file, not in their product.
+func TestRepeatedInlineCodeIsCutInLinearTime(t *testing.T) {
+	text := "# 标题\n\n`" + strings.Repeat("a", 100_000) + "` " + strings.Repeat("a", 300_000) + "\n"
+	start := time.Now()
+	chunks, _, _ := markdownChunks(text, "t")
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("took %v", elapsed)
+	}
+	if len(chunks) == 0 {
+		t.Fatal("no chunks")
+	}
+	// Overlapping occurrences are all found, and each once.
+	var at []int
+	eachOccurrence("ababa-aba", "aba", func(start int) { at = append(at, start) })
+	if fmt.Sprint(at) != "[0 2 6]" {
+		t.Fatalf("occurrences %v", at)
+	}
+}
