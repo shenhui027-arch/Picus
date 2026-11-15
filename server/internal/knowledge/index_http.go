@@ -37,8 +37,11 @@ func (c indexCounts) coverage() float64 {
 
 // settled: nothing is waiting for an ordinary try. What was given up, or keeps being too slow for
 // the service, is shown as such and does not keep a space from being used: a chunk the service is
-// always too slow for would otherwise hold the space back for good.
-func (c indexCounts) settled() bool { return c.Pending == 0 && c.Retrying == 0 && c.Indexed > 0 }
+// always too slow for would otherwise hold the space back for good. A space with chunks but no
+// vector at all is not settled; one with no chunks is (an empty library is ready, not building).
+func (c indexCounts) settled() bool {
+	return c.Pending == 0 && c.Retrying == 0 && (c.Indexed > 0 || c.leftOut() == 0)
+}
 
 // leftOut is what a switch would leave without a vector for good: given up, or always too slow.
 func (c indexCounts) leftOut() int64 { return c.GaveUp + c.Slow }

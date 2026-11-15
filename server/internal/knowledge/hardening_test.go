@@ -462,3 +462,23 @@ func TestSpaceNoticesAreCodes(t *testing.T) {
 		t.Fatalf("service answer lost: %v", params)
 	}
 }
+
+// An empty library with a model configured is ready, not "building" at 100% for ever; a library
+// whose every chunk was left out is not.
+func TestEmptyLibraryIsReady(t *testing.T) {
+	if !(indexCounts{}).settled() || (indexCounts{GaveUp: 1}).settled() || (indexCounts{Slow: 2}).settled() || !(indexCounts{Indexed: 1, Slow: 1}).settled() {
+		t.Fatal("settled")
+	}
+	e := newVectorEnv(t)
+	e.indexAll()
+	var status indexStatus
+	if rec := e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""); json.Unmarshal(rec.Body.Bytes(), &status) != nil || status.State != "ready" {
+		t.Fatalf("empty library: %s", rec.Body.String())
+	}
+	// The first documents then go through the usual states.
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	if rec := e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""); json.Unmarshal(rec.Body.Bytes(), &status) != nil || status.State != "ready" || e.unembedded() != 0 {
+		t.Fatalf("after the first import: %s", rec.Body.String())
+	}
+}
