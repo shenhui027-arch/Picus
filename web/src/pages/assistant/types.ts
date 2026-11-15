@@ -42,6 +42,9 @@ export interface Message {
 export interface Question {
   text: string;
   options: { id: string; label: string }[];
+  /** Set when the server fixed the wording: the card words it from params, by template and option id. */
+  template?: 'trace';
+  params?: Record<string, string | number>;
   status: 'pending' | 'answered' | 'skipped' | 'expired';
   answer?: { option_id: string; label: string; message_id: number; answered_at: string };
 }

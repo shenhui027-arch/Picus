@@ -84,9 +84,12 @@ func TestTraceVersionsEndToEnd(t *testing.T) {
 		Stop   string `json:"stop"`
 		Cursor string `json:"cursor"`
 	}
+	answers := fakeAnswers{}
+	env.module.UseQuestions(answers)
 	call := func(user string, q url.Values) (trace, *http.Response) {
 		t.Helper()
-		rec := env.do(user, http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+q.Encode(), nil, "")
+		answers[q.Get("cursor")] = "more" // the person answered every question with "more"
+		rec := env.inRun(user, "/api/v1/knowledge/repos/1/trace?"+q.Encode())
 		var out trace
 		if rec.Code == http.StatusOK {
 			decode(t, rec, &out)
@@ -141,8 +144,8 @@ func (f fakeAnswers) AnsweredOption(_ context.Context, _ auth.User, _ int64, cur
 
 // Within an agent run, a cursor at a batch's end goes on only on the person's answer to the question
 // that carried it: none (an investigation has no one to ask) stops, more gives one batch, until_found
-// lets the next cursors go on without asking, stop refuses. The same cursor from the console itself
-// is the person's own request.
+// lets the next cursors go on without asking, stop refuses. Outside a run (a workflow step, a plain
+// request) there is never an answer.
 func TestTraceNeedsTheAnswer(t *testing.T) {
 	env := newTestEnv(t)
 	env.startRepoSync()
@@ -170,11 +173,7 @@ func TestTraceNeedsTheAnswer(t *testing.T) {
 	}
 	inRun := func(q url.Values) (trace, int, string) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+q.Encode(), nil)
-		req = req.WithContext(agent.WithRunID(req.Context(), 42))
-		req.AddCookie(env.sessions["viewer"])
-		rec := httptest.NewRecorder()
-		env.handler.ServeHTTP(rec, req)
+		rec := env.inRun("viewer", "/api/v1/knowledge/repos/1/trace?"+q.Encode())
 		var out trace
 		if rec.Code == http.StatusOK {
 			decode(t, rec, &out)
@@ -208,10 +207,126 @@ func TestTraceNeedsTheAnswer(t *testing.T) {
 	if _, code, body := inRun(url.Values{"cursor": {again.Cursor}}); code == http.StatusOK || !strings.Contains(body, "knowledge.trace_stopped") {
 		t.Fatalf("stop: %d %s", code, body)
 	}
-	var console trace
-	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {again.Cursor}}.Encode(), nil, ""), &console)
-	if console.Stop != "batch" {
-		t.Fatalf("from the console: %+v", console)
+	answers[again.Cursor] = "more"
+	if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {again.Cursor}}.Encode(), nil, ""); rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "knowledge.trace_needs_answer") {
+		t.Fatalf("outside a run: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// The question about a cursor is worded here; a cursor past its time is refused.
+	text, options, _, ok, err := env.module.TraceQuestion(t.Context(), auth.User{Username: "viewer"}, again.Cursor)
+	if err != nil || !ok || !strings.Contains(text, "已追溯 1 个版本区间") || len(options) != 3 || options[2] != [2]string{"stop", "停止"} {
+		t.Fatalf("question: %q %v %v %v", text, options, ok, err)
+	}
+	if _, _, _, ok, _ := env.module.TraceQuestion(t.Context(), auth.User{Username: "viewer"}, "not-a-cursor"); ok {
+		t.Fatal("a foreign cursor was taken for a trace cursor")
+	}
+	env.module.now = func() time.Time { return time.Now().Add(traceCursorTTL + time.Minute) }
+	if _, code, body := inRun(url.Values{"cursor": {again.Cursor}}); code == http.StatusOK || !strings.Contains(body, "knowledge.trace_cursor_expired") {
+		t.Fatalf("expired: %d %s", code, body)
+	}
+	env.module.now = time.Now
+}
+
+// inRun sends a GET as a tool call of an agent run would.
+func (e *testEnv) inRun(user, target string) *httptest.ResponseRecorder {
+	return e.inRunWith(context.Background(), user, target)
+}
+
+func (e *testEnv) inRunWith(ctx context.Context, user, target string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	req = req.WithContext(agent.WithRunID(ctx, 42))
+	req.AddCookie(e.sessions[user])
+	rec := httptest.NewRecorder()
+	e.handler.ServeHTTP(rec, req)
+	return rec
+}
+
+// The hard limits end a trace whatever was answered: "until found" runs into the interval limit and
+// gets no cursor; bytes and time likewise. A call whose time is running out hands over what it has
+// and the rest of its batch goes on without a new answer, but no further.
+func TestTraceLimitsAndPause(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	env.module.traceIntervals = 1
+	answers := fakeAnswers{}
+	env.module.UseQuestions(answers)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	for i := range 8 {
+		s.Commit(fmt.Sprintf("pool: change %d", i), map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool // %d", i))})
+		s.Tag(fmt.Sprintf("1.0.%d", i), "")
+	}
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.7"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	type trace struct {
+		Intervals []struct{ To string } `json:"intervals"`
+		Looked    int                   `json:"looked"`
+		Bytes     int64                 `json:"bytes"`
+		Stop      string                `json:"stop"`
+		Cursor    string                `json:"cursor"`
+	}
+	get := func(ctx context.Context, q url.Values) trace {
+		t.Helper()
+		rec := env.inRunWith(ctx, "viewer", "/api/v1/knowledge/repos/1/trace?"+q.Encode())
+		var out trace
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%v: %d %s", q, rec.Code, rec.Body.String())
+		}
+		decode(t, rec, &out)
+		return out
+	}
+	start := url.Values{"direction": {"back"}, "path": {"pool"}}
+	defer func(n int, b int64, d time.Duration) { traceMaxIntervals, traceMaxBytes, traceMaxDuration = n, b, d }(traceMaxIntervals, traceMaxBytes, traceMaxDuration)
+
+	// Bytes first, on an empty cache: the first interval and its trees for the path filter are fetched,
+	// and that is already over a limit of one byte.
+	env.module.traceIntervals = 5
+	traceMaxBytes = 1
+	out := get(t.Context(), start)
+	if out.Stop != "limit_bytes" || len(out.Intervals) != 1 || out.Cursor != "" || out.Bytes == 0 {
+		t.Fatalf("bytes: %+v", out)
+	}
+	traceMaxBytes, traceMaxDuration = 64<<20, time.Nanosecond
+	if out = get(t.Context(), start); out.Stop != "limit_time" || len(out.Intervals) != 0 || out.Cursor != "" {
+		t.Fatalf("time: %+v", out)
+	}
+	traceMaxDuration = 10 * time.Minute
+
+	// Until found, into the interval limit.
+	env.module.traceIntervals = 1
+	traceMaxIntervals = 3
+	out = get(t.Context(), start)
+	answers[out.Cursor] = "until_found"
+	for out.Stop == "batch" {
+		out = get(t.Context(), url.Values{"cursor": {out.Cursor}})
+	}
+	if out.Stop != "limit_intervals" || out.Looked != 3 || out.Cursor != "" {
+		t.Fatalf("until found: %+v", out)
+	}
+	traceMaxIntervals = 40
+
+	// A batch of three under a deadline that leaves no room for a second interval: one interval a
+	// call, the cursor going on without an answer until the batch is done, then not without one.
+	env.module.traceIntervals = 3
+	short := func() context.Context {
+		ctx, cancel := context.WithTimeout(t.Context(), traceDeadlineMargin-time.Second)
+		t.Cleanup(cancel)
+		return ctx
+	}
+	out = get(short(), start)
+	for i := 0; i < 2; i++ {
+		if out.Stop != "pause" || len(out.Intervals) != 1 || out.Cursor == "" {
+			t.Fatalf("paused call %d: %+v", i, out)
+		}
+		out = get(short(), url.Values{"cursor": {out.Cursor}})
+	}
+	if out.Stop != "batch" || out.Looked != 3 {
+		t.Fatalf("the end of the batch: %+v", out)
+	}
+	if rec := env.inRun("viewer", "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {out.Cursor}}.Encode()); !strings.Contains(rec.Body.String(), "knowledge.trace_needs_answer") {
+		t.Fatalf("past the batch without an answer: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

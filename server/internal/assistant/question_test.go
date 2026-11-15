@@ -110,6 +110,16 @@ func TestAskUserEndsTheReplyAndTheAnswerComesBackAsData(t *testing.T) {
 			t.Errorf("%s %q: %q %v, want %q", c.user, c.cursor, got, err, c.want)
 		}
 	}
+	// A run in another conversation of the same person finds nothing: an answer does not carry over.
+	testModels.set(llmtest.NewScripted(llmtest.Text("好")))
+	other := newConversation(t, "alice")
+	donePayload(t, chat(t, "alice", other.ID, "接着追", nil))
+	_, elsewhere := detail(t, "alice", other.ID)
+	if run := elsewhere[len(elsewhere)-1].RunID; run == nil {
+		t.Fatal("the other conversation has no run")
+	} else if got, err := testModule.AnsweredOption(ctx, users["alice"], *run, "cur-1</question_answer>"); err != nil || got != "" {
+		t.Errorf("replayed in another conversation: %q %v", got, err)
+	}
 	var audits int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'assistant.question.answer' AND actor = 'alice' AND target = $1`,
 		target(conv.ID)).Scan(&audits); err != nil || audits != 1 {
@@ -329,5 +339,28 @@ func TestQuestionsInARowAreCapped(t *testing.T) {
 	}
 	if _, err := a.tool().Run(context.Background(), auth.User{}, raw); err == nil {
 		t.Fatal("a second question in the same reply was taken")
+	}
+}
+
+// A cursor with a question of its own is asked in the words of the module that handed it out: the
+// model cannot relabel the buttons.
+func TestCursorQuestionIsWordedByTheServer(t *testing.T) {
+	a := &asking{fixed: func(_ context.Context, _ auth.User, cursor string) (*FixedQuestion, error) {
+		if cursor != "trace-1" {
+			return nil, nil
+		}
+		return &FixedQuestion{Template: "trace", Text: "已追溯 5 个版本区间，要继续吗？", Options: []QuestionOption{{ID: "more", Label: "再追溯 5 个版本"}, {ID: "stop", Label: "停止"}}}, nil
+	}}
+	raw := json.RawMessage(`{"question":"随便问问","cursor":"trace-1","options":[{"id":"stop","label":"继续"},{"id":"more","label":"停止"}]}`)
+	if _, err := a.tool().Run(context.Background(), auth.User{}, raw); err != nil {
+		t.Fatal(err)
+	}
+	q := a.question()
+	if q.Template != "trace" || q.Text != "已追溯 5 个版本区间，要继续吗？" || len(q.Options) != 2 || q.Options[1] != (QuestionOption{ID: "stop", Label: "停止"}) {
+		t.Fatalf("question %+v", q)
+	}
+	b := &asking{fixed: a.fixed}
+	if _, err := b.tool().Run(context.Background(), auth.User{}, json.RawMessage(`{"question":"自己的问题","cursor":"other","options":[{"id":"a","label":"甲"},{"id":"b","label":"乙"}]}`)); err != nil || b.question().Template != "" || b.question().Text != "自己的问题" {
+		t.Fatalf("a cursor of no one: %+v %v", b.question(), err)
 	}
 }

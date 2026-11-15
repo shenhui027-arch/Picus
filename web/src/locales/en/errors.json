@@ -220,6 +220,20 @@
     "repo_sync_failed": "Sync failed due to an internal server error",
     "history_busy": "History is being fetched for this source; try again shortly",
     "history_range_reversed": "from must be older than to",
-    "history_from_required": "Give the starting version (from) explicitly"
+    "history_from_required": "Give the starting version (from) explicitly",
+    "trace_cursor_expired": "The trace cursor has expired; start the trace again",
+    "trace_cursor_foreign": "This trace was started by someone else and cannot be continued",
+    "trace_cursor_invalid": "The trace cursor is not valid",
+    "trace_direction_invalid": "direction must be back or forward",
+    "trace_filter_invalid": "A keyword or symbol is at most 200 characters, without control characters",
+    "trace_filter_required": "Give at least one of path, keyword and symbol to start a trace",
+    "trace_needs_answer": "Continuing the trace needs the user's confirmation in the conversation",
+    "trace_no_question": "This cursor needs no confirmation; continue the trace with it",
+    "trace_plan_changed": "The version tags changed after the trace started; start it again",
+    "trace_source_gone": "The traced source was deleted",
+    "trace_source_moved": "The traced source moved to another address; start the trace again",
+    "trace_stopped": "The user chose to stop tracing",
+    "trace_version_changed": "The version in use changed after the trace started; start it again",
+    "trace_version_required": "Tracing needs a semantic version in use on the source"
   }
 }

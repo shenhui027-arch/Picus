@@ -41,6 +41,8 @@ type Module struct {
 	toolbox agent.Toolbox
 	// proposals builds one reply's approval tools; nil leaves them out.
 	proposals func(ctx context.Context, conversationID int64, user auth.User, ask string) []agent.Tool
+	// cursorQuestions words the questions asked about cursors; nil leaves them to the model.
+	cursorQuestions CursorQuestions
 	log       *slog.Logger
 	replies   replies // replies being generated, for the concurrency limits and to stop them
 

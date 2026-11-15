@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -409,6 +410,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
+		f.gaps = append(f.gaps, traceGaps(steps)...)
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
@@ -438,4 +440,23 @@ func (m *Module) readIncident(ctx context.Context, user auth.User, id int64) (in
 		return detail, 0, fmt.Errorf("decode incident %d: %w", id, err)
 	}
 	return detail, http.StatusOK, nil
+}
+
+// The summary of a trace_versions step that stopped at a batch's end (agenttools.runTraceVersions);
+// the result itself may be cut before its last fields.
+var traceBatchResult = regexp.MustCompile(`累计 (d+)/d+：本轮区间已看完`)
+
+// traceGaps records, whatever the model wrote, each version trace that stopped at a batch's end: an
+// investigation has no one to confirm going on.
+func traceGaps(steps []agent.Step) []string {
+	var gaps []string
+	for _, step := range steps {
+		if step.Name != "trace_versions" {
+			continue
+		}
+		if match := traceBatchResult.FindStringSubmatch(step.Summary); match != nil {
+			gaps = append(gaps, "版本追溯：已追溯 "+match[1]+" 个版本区间，未继续（自动调查里没有人确认）；可在控制台对话里接着追溯")
+		}
+	}
+	return gaps
 }

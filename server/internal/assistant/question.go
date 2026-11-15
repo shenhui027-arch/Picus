@@ -64,7 +64,11 @@ type Question struct {
 	// Cursor is opaque state of the tool that asked (a signed trace position), handed back to the
 	// model with the answer. It is never shown.
 	Cursor string          `json:"cursor,omitempty"`
-	Status string          `json:"status"`
+	// Template names a question whose text and options the server fixed (see FixedQuestion): the
+	// console words it in its own language from Params, by Template and option id.
+	Template string         `json:"template,omitempty"`
+	Params   map[string]any `json:"params,omitempty"`
+	Status   string         `json:"status"`
 	Answer *QuestionAnswer `json:"answer,omitempty"`
 }
 
@@ -131,10 +135,28 @@ func parseQuestion(raw json.RawMessage) (*Question, error) {
 	return q, nil
 }
 
+// FixedQuestion is the question asked about a cursor, worded by the module that handed the cursor
+// out and not by the model: a confirmation the person gives with one click must say what it does,
+// whatever the model (or text it read) would rather have on the buttons.
+type FixedQuestion struct {
+	Template string // names the wording for the console, e.g. "trace"
+	Text     string
+	Options  []QuestionOption
+	Params   map[string]any
+}
+
+// CursorQuestions returns the fixed question for a cursor, nil when the cursor is not one of its own.
+type CursorQuestions func(ctx context.Context, user auth.User, cursor string) (*FixedQuestion, error)
+
+// UseCursorQuestions registers who words the questions about cursors. One registrant: this is not a
+// template system.
+func (m *Module) UseCursorQuestions(f CursorQuestions) { m.cursorQuestions = f }
+
 // asking is the ask_user tool of one reply. inARow is how many questions were answered one after
 // another right before this reply.
 type asking struct {
 	inARow int
+	fixed  CursorQuestions // may be nil
 
 	mu    sync.Mutex
 	asked *Question
@@ -176,10 +198,20 @@ func (a *asking) tool() agent.Tool {
 			fmt.Sprintf("每轮回复最多问一次；连续追问超过 %d 次会被拒绝，那时请直接基于已有信息作答。", maxQuestionsInARow),
 		Schema:  json.RawMessage(askUserSchema),
 		MinRole: "viewer", Source: "builtin",
-		Run: func(_ context.Context, _ auth.User, raw json.RawMessage) (agent.ToolResult, error) {
+		Run: func(ctx context.Context, user auth.User, raw json.RawMessage) (agent.ToolResult, error) {
 			q, err := parseQuestion(raw)
 			if err != nil {
 				return agent.ToolResult{}, &agent.UserError{Message: err.Error()}
+			}
+			// A cursor with a question of its own: the model's wording and options are dropped.
+			if q.Cursor != "" && a.fixed != nil {
+				fixed, err := a.fixed(ctx, user, q.Cursor)
+				if err != nil {
+					return agent.ToolResult{}, &agent.UserError{Message: err.Error()}
+				}
+				if fixed != nil {
+					q.Template, q.Text, q.Options, q.Params = fixed.Template, fixed.Text, fixed.Options, fixed.Params
+				}
 			}
 			a.mu.Lock()
 			defer a.mu.Unlock()

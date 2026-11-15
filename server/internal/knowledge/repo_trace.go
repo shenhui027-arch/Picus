@@ -43,12 +43,16 @@ import (
 const (
 	traceCursorPurpose = "knowledge.trace.cursor"
 	traceCursorTTL     = 24 * time.Hour
-	traceMaxIntervals  = 40
-	traceMaxBytes      = 64 << 20
-	traceMaxDuration   = 10 * time.Minute
 	traceHitsPerStep   = 10 // matching commits listed per interval, newest first
 	traceDiffsPerStep  = 5  // diffs fetched per interval to look for a symbol
 	investigatorUser   = "picus-investigator"
+)
+
+// The hard limits of a whole trace; variables for the tests to lower.
+var (
+	traceMaxIntervals       = 40
+	traceMaxBytes     int64 = 64 << 20
+	traceMaxDuration        = 10 * time.Minute
 )
 
 // traceState is what a cursor carries.
@@ -68,8 +72,11 @@ type traceState struct {
 	// NeedsAnswer: the cursor came back at the end of a batch, and going on needs the person's answer
 	// to a question that carried it (see checkAnswer). UntilFound: the person chose to go on until
 	// the cause is found; the cursors after that need no answer, within the hard limits.
+	// Left: intervals still due of a batch a call ended early (its tool's time was running out); the
+	// cursor of such a call goes on without a new answer, for those intervals only.
 	NeedsAnswer bool          `json:"a,omitempty"`
 	UntilFound  bool          `json:"f,omitempty"`
+	Left        int           `json:"i,omitempty"`
 	Version     string        `json:"v"`
 	Last        string        `json:"l,omitempty"`
 	Done        int           `json:"n"`
@@ -170,6 +177,7 @@ type TraceInterval struct {
 	Truncated bool       `json:"truncated"`
 	Hits      []TraceHit `json:"hits"`
 	MoreHits  int        `json:"more_hits"` // matching commits beyond traceHitsPerStep
+	ToBranch  bool       `json:"to_branch,omitempty"` // To is the line branch, not a tag
 }
 
 // TraceResult answers one call.
@@ -183,7 +191,9 @@ type TraceResult struct {
 	Planned int           `json:"planned"`
 	Bytes   int64         `json:"bytes"`
 	Elapsed time.Duration `json:"elapsed_ms"`
-	// Stop says why this call stopped: "batch" (N intervals looked at; Cursor goes on), "end" (the
+	// Stop says why this call stopped: "batch" (N intervals looked at; Cursor goes on, on the person's
+	// answer), "pause" (the caller's time was running out before the batch was done; Cursor goes on
+	// with the rest of it, no answer needed), "end" (the
 	// plan is done), "line_start" (back at x.y.0), "limit_intervals", "limit_bytes", "limit_time".
 	Stop   string `json:"stop"`
 	Cursor string `json:"cursor,omitempty"`
@@ -212,15 +222,12 @@ func (m *Module) UseQuestions(q QuestionLookup) { m.questions = q }
 // checkAnswer decides whether a cursor that needs an answer may go on. The model's word for what was
 // chosen is not taken (an answer block can be forged in any text it reads): within an agent run, the
 // question that carried exactly this cursor must have been answered by its owner in that run's
-// conversation. A run with no conversation (an investigation, IM, a workflow) has no answer and
-// stops. Outside a run it is the person's own request from the console.
+// conversation. Everything else has no answer and stops: a run with no conversation (an
+// investigation, IM), a workflow step or a plain request, which carry no run at all.
 func (m *Module) checkAnswer(ctx context.Context, user auth.User, cursor string, state *traceState) error {
 	runID, inRun := agent.RunID(ctx)
-	if !inRun {
-		return nil
-	}
 	option := ""
-	if m.questions != nil {
+	if inRun && m.questions != nil {
 		var err error
 		if option, err = m.questions.AnsweredOption(ctx, user, runID, cursor); err != nil {
 			return err
@@ -312,12 +319,25 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 		state.Repo, state.URLHash = id, traceURLHash(row.URL)
 		state.User, state.Expires = user.Username, m.now().Add(traceCursorTTL)
 	}
-	out, state, err := m.runTrace(r.Context(), row, src, state, m.traceIntervals)
+	// The rest of a batch that was paused, or a whole one.
+	batch := m.traceIntervals
+	if state.Left > 0 {
+		batch = state.Left
+	}
+	out, state, err := m.runTrace(r.Context(), row, src, state, batch)
 	if err != nil {
 		m.writeHistoryError(w, r, err)
 		return
 	}
 	out.UntilFound = state.UntilFound
+	state.Left = 0
+	if out.Stop == "pause" {
+		state.Left = batch - len(out.Intervals)
+		if out.Cursor, err = m.sealCursor(state); err != nil {
+			m.writeHistoryError(w, r, err)
+			return
+		}
+	}
 	if out.Stop == "batch" {
 		state.NeedsAnswer = !state.UntilFound
 		if state.NeedsAnswer {
@@ -392,6 +412,10 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 			out.Stop = "limit_time"
 		case len(out.Intervals) >= batch:
 			out.Stop = "batch"
+		case len(out.Intervals) > 0 && deadlineNear(ctx):
+			// The caller (a tool call has 30 to 45 seconds) would give up before another interval is
+			// read and lose this call's intervals with its cursor: stop here and hand them over.
+			out.Stop = "pause"
 		}
 		if out.Stop != "" {
 			break
@@ -411,7 +435,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 		}
 		item := TraceInterval{
 			From: step.From, To: step.To, Line: step.Line, Commits: len(interval.Commits),
-			Linear: interval.Linear, Truncated: interval.Truncated, Hits: []TraceHit{},
+			Linear: interval.Linear, Truncated: interval.Truncated, Hits: []TraceHit{}, ToBranch: !parseSemver(step.To).ok,
 		}
 		var changes map[string][]gitfetch.Change
 		if state.Path != "" {
@@ -422,8 +446,9 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 				for i, c := range interval.Commits {
 					hashes[i] = c.Hash
 				}
-				// Changes does not report bytes; only Interval and Diff enter the byte total.
-				changes, err = m.history.Changes(ctx, src, hashes)
+				var n int64
+				changes, n, err = m.history.Changes(ctx, src, hashes)
+				state.Bytes += n
 				if err != nil {
 					return TraceResult{}, state, err
 				}
@@ -499,6 +524,51 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 	}
 	out.Looked, out.Bytes, out.Elapsed = state.Done, state.Bytes, state.Elapsed
 	return out, state, nil
+}
+
+// traceDeadlineMargin is the time an interval may need: with less left before the caller's deadline,
+// a batch pauses rather than start another.
+const traceDeadlineMargin = 15 * time.Second
+
+func deadlineNear(ctx context.Context) bool {
+	deadline, ok := ctx.Deadline()
+	return ok && time.Until(deadline) < traceDeadlineMargin
+}
+
+// TraceQuestion is the confirmation asked about a cursor that needs an answer, worded here and not by
+// the model: what was traced so far and the three choices. ok is false when cursor is not a trace
+// cursor at all. params carries the same for the console to word it in its language.
+func (m *Module) TraceQuestion(ctx context.Context, user auth.User, cursor string) (text string, options [][2]string, params map[string]any, ok bool, err error) {
+	sealed, decodeErr := base64.RawURLEncoding.DecodeString(cursor)
+	if decodeErr != nil || m.box == nil {
+		return "", nil, nil, false, nil
+	}
+	plaintext, openErr := m.box.Open(traceCursorPurpose, sealed)
+	if openErr != nil {
+		return "", nil, nil, false, nil
+	}
+	var state traceState
+	if json.Unmarshal(plaintext, &state) != nil {
+		return "", nil, nil, false, nil
+	}
+	if _, _, err := m.openCursor(ctx, cursor, state.Repo, user); err != nil {
+		return "", nil, nil, true, err
+	}
+	if !state.NeedsAnswer {
+		return "", nil, nil, true, userErrorCode("knowledge.trace_no_question", "这个游标不需要用户确认，直接带它继续追溯")
+	}
+	direction := "更早"
+	if state.Direction == "forward" {
+		direction = "更新"
+	}
+	text = fmt.Sprintf("从在用版本 %s 向%s的版本已追溯 %d 个版本区间（到 %s），还没有继续。要继续追溯吗？", state.Version, direction, state.Done, state.Last)
+	options = [][2]string{
+		{"more", fmt.Sprintf("再追溯 %d 个版本", m.traceIntervals)},
+		{"until_found", "一直追溯到找到原因"},
+		{"stop", "停止"},
+	}
+	params = map[string]any{"direction": state.Direction, "version": state.Version, "last": state.Last, "done": state.Done, "n": m.traceIntervals}
+	return text, options, params, true, nil
 }
 
 // sealCursor and openCursor turn a state into a cursor and back, checking expiry, user and source.

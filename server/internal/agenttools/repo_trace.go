@@ -40,7 +40,7 @@ func (t *toolset) traceVersions() agent.Tool {
 			"path 是文件或目录前缀；keyword 最多 200 字，提交说明须包含所有词且不区分大小写；symbol 最多 200 字，按原样匹配 diff 增删行。"+
 			"keyword、symbol 不能含控制字符；各条件按或匹配，并列出命中依据。symbol 每区间最多检查 5 个提交，有 path 时选改过该路径的提交，否则选说明中提到 symbol 的提交。"+
 			"继续时传 repo 和 cursor，direction 和筛选条件从游标读取，其余参数忽略。每次查看站点配置的区间数，默认 5，最多 40；每区间按时间从新到旧列出最多 10 个命中，其余计入 more_hits。"+
-			"stop：batch 表示本轮结束，可用 cursor 继续；end 表示计划走完；line_start 表示向后已到 x.y.0；limit_intervals、limit_bytes、limit_time 分别表示整个追溯达到 40 个区间、64 MB、10 分钟上限，不能继续。"+
+			"stop：batch 表示本轮结束，可用 cursor 继续；pause 表示这次调用时间快用完、这一批没看完，直接带 cursor 再调用；end 表示计划走完；line_start 表示向后已到 x.y.0；limit_intervals、limit_bytes、limit_time 分别表示整个追溯达到 40 个区间、64 MB、10 分钟上限，不能继续。"+
 			"batch 时：控制台对话里调用 ask_user 询问是否继续（more / until_found / stop，带 cursor），until_found 时一直追到找到原因或硬上限、不再询问；没有 ask_user 时（自动调查等）在此停止，把范围、找到和未找到的证据及 cursor 写进结果，供控制台继续。"+
 			"命中提交只有结合在用版本、文件或函数改动、说明中的 PR 或 issue 才能作为原因候选，结论由人确认。"+
 			historyNote,
@@ -89,6 +89,7 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 				Refs    []string `json:"refs,omitempty"`
 			} `json:"hits"`
 			MoreHits int    `json:"more_hits"`
+			ToBranch bool   `json:"to_branch,omitempty"`
 			Note     string `json:"note,omitempty"`
 		} `json:"intervals"`
 		Looked     int    `json:"looked"`
@@ -119,13 +120,21 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 			interval.Note += "起始版本未确认是目标版本的祖先；这些是目标可达而起始不可达的提交，不能直接当作线性升级新增。"
 		}
 		if interval.MoreHits > 0 {
-			interval.Note += fmt.Sprintf("这个区间还有 %d 个命中没有列出（先列同时满足更多条件的，再按时间）。要找的提交可能在其中：加 keyword 或 symbol 缩小后重新追溯，或用 version_commits（from=%s，to=%s）逐页看这个区间的全部提交。", interval.MoreHits, interval.From, interval.To)
+			interval.Note += fmt.Sprintf("这个区间还有 %d 个命中没有列出（先列同时满足更多条件的，再按时间）。要找的提交可能在其中：加 keyword 或 symbol 缩小后重新追溯", interval.MoreHits)
+			// version_commits reads between two tags: not a line branch, and not without a from.
+			if interval.From != "" && !interval.ToBranch {
+				interval.Note += fmt.Sprintf("，或用 version_commits（from=%s，to=%s）逐页看这个区间的全部提交", interval.From, interval.To)
+			}
+			interval.Note += "。"
 		}
 	}
 	switch out.Stop {
+	case "pause":
+		out.StopReason = "这次调用的时间快用完，这一批还没看完"
+		out.NextStep = "直接带 cursor 再调用 trace_versions 看完这一批剩下的区间，不需要询问用户。"
 	case "batch":
 		out.StopReason = "本轮区间已看完，可用游标继续"
-		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，问题写清已追溯的版本范围和看到了什么，options 用 ask 里的三项（id 不改，label 按对话语言写、意思不变），cursor 填本次返回的游标；用户点选后带 cursor 再调用 trace_versions，服务端按用户的点选决定能否继续。没有 ask_user 时（自动调查、IM、工作流）到此停止：在结果里写明已追溯的范围、找到和没找到的，以及 cursor，供人在控制台继续。"
+		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，cursor 填本次返回的游标；问题和三个选项（再追溯 N 个版本 / 一直追溯到找到原因 / 停止）由平台按游标固定给出，你填的 question 和 options 不会显示，先把已经查到的写在回复里。用户点选后带 cursor 再调用 trace_versions，服务端按用户的点选决定能否继续。没有 ask_user 时（自动调查、IM、工作流）到此停止：在结果里写明已追溯的范围、找到和没找到的，以及 cursor，供人在控制台继续。"
 		if out.UntilFound {
 			out.NextStep = "用户已选择一直追溯到找到原因：没找到就直接带 cursor 再调用 trace_versions，不要再问；找到原因或到了硬上限就停。"
 		}

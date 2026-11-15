@@ -132,7 +132,14 @@
     "label": "助手的提問",
     "chosen": "已選擇：{{label}}",
     "skipped": "未回答",
-    "expired": "已過期"
+    "expired": "已過期",
+    "trace": {
+      "back": "從在用版本 {{version}} 向更早的版本已追溯 {{done}} 個版本區間（到 {{last}}），還沒有繼續。要繼續追溯嗎？",
+      "forward": "從在用版本 {{version}} 向更新的版本已追溯 {{done}} 個版本區間（到 {{last}}），還沒有繼續。要繼續追溯嗎？",
+      "more": "再追溯 {{n}} 個版本",
+      "until_found": "一直追溯到找到原因",
+      "stop": "停止"
+    }
   },
   "steps": {
     "running": "進行中",

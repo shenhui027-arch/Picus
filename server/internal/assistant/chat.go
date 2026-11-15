@@ -224,7 +224,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		tools = append(tools[:len(tools):len(tools)], m.proposals(ctx, id, asker, turn.content)...)
 	}
 	// Only here, in the console, is someone there to answer.
-	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID)}
+	ask := &asking{inARow: questionsInARow(turn.prior, turn.user.ID), fixed: m.cursorQuestions}
 	tools = append(tools[:len(tools):len(tools)], ask.tool())
 	content := turn.content
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
