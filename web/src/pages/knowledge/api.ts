@@ -10,6 +10,72 @@ export const docTypes: DocType[] = ['sop', 'runbook', 'case', 'manual', 'code'];
 /** The types a file can be imported as; `code` only comes from repository sources. */
 export const importTypes = docTypes.filter(type => type !== 'code');
 
+export interface KnowledgeExportInput {
+  types: DocType[];
+  path_prefix: string;
+  repos: string[];
+  vectors: boolean;
+  passphrase: string;
+}
+
+export interface KnowledgeImportPlan {
+  documents: { new: number; update: number; same: number; conflict: number; conflict_paths: string[] };
+  mirror: { count: number; paths: string[] };
+  repos: { name: string; decision: 'new' | 'update' | 'skip'; files: number }[];
+  vectors: { decision: 'adopt' | 'discard' | 'none'; reason: string; min_cosine: number; adoptable_ratio: number };
+}
+
+export interface KnowledgeImportJob {
+  id: number;
+  state: 'checked' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
+  pack_id: string;
+  origin: string;
+  plan: KnowledgeImportPlan;
+  progress: { done: number; total: number; current_path: string };
+  result?: { new: number; updated: number; skipped: number; conflicts: number; deleted: number; repos: number; vectors_inserted: number; vectors_decision: 'adopt' | 'discard' | 'none' };
+  error: string;
+  mirror: boolean;
+  created_by: string;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+async function packFetch(path: string, init: RequestInit): Promise<Response> {
+  let response: Response;
+  try {
+    response = await fetch(`/api/v1/knowledge/${path}`, { ...init, credentials: 'same-origin' });
+  } catch {
+    throw new ApiError(0, '', 'network.unreachable');
+  }
+  if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
+  return response;
+}
+
+export async function exportKnowledgePack(input: KnowledgeExportInput): Promise<void> {
+  const response = await packFetch('export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1] ?? `picus-knowledge-${new Date().toISOString().slice(0, 10)}.tar.gz`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+export async function uploadKnowledgePack(file: File, passphrase: string): Promise<KnowledgeImportJob> {
+  // Fetch headers are byte strings; UTF-8 bytes preserve a Chinese passphrase for Go's header reader.
+  const header = Array.from(new TextEncoder().encode(passphrase), byte => String.fromCharCode(byte)).join('');
+  const response = await packFetch('import', { method: 'POST', headers: { 'Content-Type': 'application/gzip', ...(header ? { 'X-Picus-Passphrase': header } : {}) }, body: file });
+  return response.json() as Promise<KnowledgeImportJob>;
+}
+
+export const getKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}`);
+export const startKnowledgeImport = (id: number, mirror: boolean) => api<KnowledgeImportJob>(`/knowledge/import/${id}/start`, { method: 'POST', body: { mirror } });
+export const cancelKnowledgeImport = (id: number) => api<KnowledgeImportJob>(`/knowledge/import/${id}/cancel`, { method: 'POST' });
+export const renameOfflineRepo = (id: number, name: string) => api<Repo>(`/knowledge/repos/${id}`, { method: 'PUT', body: { name } });
+
 export interface KnowledgeDocument {
   id: number;
   title: string;
@@ -335,6 +401,7 @@ export type RepoStatus = 'pending' | 'syncing' | 'ok' | 'partial' | 'failed';
 
 export interface Repo {
   id: number;
+  offline: boolean;
   name: string;
   url: string;
   branch: string;
@@ -345,7 +412,7 @@ export interface Repo {
   indexed_version: string;
   notes_commit: string;
   /** Whether the Git server can serve version history on demand: '' not checked, 'ok', 'unsupported' (detail: what it lacks), 'failed' (detail: the reason code). */
-  history: { status: '' | 'ok' | 'unsupported' | 'failed'; detail: string; checked_at: string | null };
+  history: { status: '' | 'ok' | 'unsupported' | 'failed' | 'unavailable'; detail: string; reason?: string; checked_at: string | null };
   has_token: boolean;
   include_paths: string[];
   exclude_paths: string[];
@@ -402,7 +469,7 @@ export interface RepoLimits {
 }
 
 /** What a non-admin gets of a source: enough to name it, show its status and name the release its documents are at. */
-export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'indexed_version' | 'last_commit'>;
+export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status' | 'offline' | 'indexed_version' | 'last_commit'>;
 
 export interface RepoDefaults {
   extensions: string[];

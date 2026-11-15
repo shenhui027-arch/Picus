@@ -153,6 +153,9 @@ func normalizeRepoRules(values []string, extensions bool) ([]string, error) {
 }
 
 func (m *Module) presentRepo(repo Repo) Repo {
+	if repo.Offline {
+		repo.History = History{Status: "unavailable", Detail: "offline", Reason: "offline"}
+	}
 	repo.CreatedAt = repo.CreatedAt.In(m.loc).Truncate(time.Second)
 	repo.UpdatedAt = repo.UpdatedAt.In(m.loc).Truncate(time.Second)
 	if repo.LastSyncedAt != nil {
@@ -171,9 +174,10 @@ func (m *Module) presentRepo(repo Repo) Repo {
 }
 
 type RepoSummary struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Offline bool   `json:"offline"`
 	// The release the index holds and its commit, so that a document's revision can be shown by
 	// the tag's name. Every signed-in user already sees the commit on each document.
 	IndexedVersion string `json:"indexed_version"`
@@ -192,7 +196,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 	if !user.Can("admin") {
 		items := make([]RepoSummary, len(rows))
 		for i, row := range rows {
-			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status, IndexedVersion: row.IndexedVersion, LastCommit: row.LastCommit}
+			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status, Offline: row.Offline, IndexedVersion: row.IndexedVersion, LastCommit: row.LastCommit}
 			for _, dir := range row.Stats.Unindexed {
 				items[i].Unindexed = append(items[i].Unindexed, dir.Dir)
 			}
@@ -231,10 +235,6 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		return
 	}
 	req.Version = strings.TrimSpace(req.Version)
-	if err := validateRepoTarget(req.URL, req.Branch, req.Version); err != nil {
-		m.writeRepoError(w, r, err)
-		return
-	}
 	req.Token = strings.TrimSpace(req.Token)
 	var row repoRow
 	if req.ID != 0 {
@@ -243,6 +243,14 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 			m.writeRepoError(w, r, err)
 			return
 		}
+		if row.Offline {
+			m.writeRepoError(w, r, repoOfflineError())
+			return
+		}
+	}
+	if err := validateRepoTarget(req.URL, req.Branch, req.Version); err != nil {
+		m.writeRepoError(w, r, err)
+		return
 	}
 	token, _, err := m.repoToken(row, req.URL, req.Token, false)
 	if err != nil {
@@ -354,6 +362,20 @@ func (m *Module) readRepoInput(w http.ResponseWriter, r *http.Request, row repoR
 	var req repoRequest
 	if !httpapi.ReadJSON(w, r, &req) {
 		return repoInput{}, nil, false
+	}
+	if row.Offline {
+		if req.URL != "" || req.Branch != "" || req.Version != "" || req.NotesPaths != nil || req.Token != "" || req.ClearToken ||
+			req.IncludePaths != nil || req.ExcludePaths != nil || req.Extensions != nil || req.IntervalMinutes != nil || req.VectorEnabled != nil {
+			m.writeRepoError(w, r, repoOfflineError())
+			return repoInput{}, nil, false
+		}
+		name := strings.TrimSpace(req.Name)
+		if utf8.RuneCountInString(name) == 0 || utf8.RuneCountInString(name) > 100 || hasControl(name) {
+			m.writeRepoError(w, r, userErrorCode("knowledge.repo_name_invalid", "来源名称须为 1–100 个字，且不含控制字符"))
+			return repoInput{}, nil, false
+		}
+		return repoInput{name: name, url: row.URL, branch: row.Branch, version: row.Version, notesPaths: row.NotesPaths,
+			includePaths: row.IncludePaths, excludePaths: row.ExcludePaths, extensions: row.Extensions, vectorEnabled: row.VectorEnabled}, nil, true
 	}
 	in, err := req.input()
 	if err != nil {

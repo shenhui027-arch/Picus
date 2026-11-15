@@ -1,14 +1,16 @@
-import { Search } from 'lucide-react';
+import { MoreHorizontal, Search } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
-import { Button, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, FilterBox, InfoTip, Input, Page, PageHeader, Pagination, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusPill, Table, TBody, Td, Th, THead, Tr } from '../../ui';
 import { formatNumber } from '../../lib/format';
 import { docTypes, listPageSize, useDocumentList, useKnowledgeStats, useRepos, type AttrFilter, type DocType, type KnowledgeDocument } from './api';
 import { AttrFilters, readAttrFilter } from './AttrFilters';
 import { actionLink, AttrTags, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess, withParams } from './common';
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
+import { ExportDialog } from './ExportDialog';
+import { PackImportDialog } from './PackImportDialog';
 import { RepoFilter } from './RepoFilter';
 import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
@@ -53,6 +55,7 @@ export function KnowledgeListPage() {
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
+  const [pack, setPack] = useState<'export' | 'import' | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
   const [unresolved, setUnresolved] = useState(false);
   const list = useDocumentList({ type, repo, q, page, ...attrs });
@@ -84,6 +87,15 @@ export function KnowledgeListPage() {
             <Link to="/docs" className={`${actionLink} h-[34px]`}>{t('list.toSearch')}</Link>
             <Link to="/knowledge/repos" className={`${actionLink} h-[34px]`}>{t('repos.title')}</Link>
             {canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
+            {canDelete && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild><Button><MoreHorizontal size={15} aria-hidden />{t('pack.more')}</Button></DropdownMenuTrigger>
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={() => setPack('export')}>{t('pack.exportTitle')}</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => setPack('import')}>{t('pack.importTitle')}</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </>
         }
       />
@@ -203,6 +215,8 @@ export function KnowledgeListPage() {
       </section>
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
+      {pack === 'export' && <ExportDialog onClose={() => setPack(null)} />}
+      {pack === 'import' && <PackImportDialog onClose={() => setPack(null)} />}
       {deleting && <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />}
       {unresolved && <UnresolvedLinksDialog onClose={() => setUnresolved(false)} />}
     </Page>

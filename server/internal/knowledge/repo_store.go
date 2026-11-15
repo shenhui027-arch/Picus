@@ -27,7 +27,7 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
 	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare,
-	r.history_status, r.history_detail, r.history_checked_at`
+	r.history_status, r.history_detail, r.history_checked_at, r.offline`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
@@ -36,7 +36,7 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
 		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
 		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare,
-		&r.History.Status, &r.History.Detail, &r.History.CheckedAt); err != nil {
+		&r.History.Status, &r.History.Detail, &r.History.CheckedAt, &r.Offline); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {
@@ -135,6 +135,28 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	}
 	if err != nil {
 		return repoRow{}, fmt.Errorf("lock repository source: %w", err)
+	}
+	if old.Offline {
+		if in.token != "" || in.clearToken || in.version != old.Version || in.changesIndex(old) || in.intervalMinutes != 0 || in.vectorEnabled != old.VectorEnabled {
+			return repoRow{}, repoOfflineError()
+		}
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_repos SET name = $2, updated_at = now() WHERE id = $1`, id, in.name); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return repoRow{}, errRepoNameTaken
+			}
+			return repoRow{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET source = $2 WHERE repo_id = $1`, id, in.name); err != nil {
+			return repoRow{}, err
+		}
+		if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", in.name); err != nil {
+			return repoRow{}, err
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return repoRow{}, err
+		}
+		return s.repo(ctx, id)
 	}
 	if in.vectorEnabledOmitted {
 		in.vectorEnabled = old.VectorEnabled
@@ -248,6 +270,15 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 		return fmt.Errorf("begin repository sync request: %w", err)
 	}
 	defer tx.Rollback(ctx)
+	var offline bool
+	if err := tx.QueryRow(ctx, `SELECT offline FROM knowledge_repos WHERE id = $1 FOR UPDATE`, id).Scan(&offline); errors.Is(err, pgx.ErrNoRows) {
+		return errRepoNotFound
+	} else if err != nil {
+		return err
+	}
+	if offline {
+		return repoOfflineError()
+	}
 	var name string
 	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, force_compare = true WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -269,7 +300,7 @@ func (s *store) claimRepo(ctx context.Context) (repoRow, bool, error) {
 	r, err := scanRepo(s.pool.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET sync_started_at = now(), sync_requested = false, last_attempt_at = now()
 		WHERE r.id = (SELECT id FROM knowledge_repos
-			WHERE sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now())
+			WHERE NOT offline AND sync_started_at IS NULL AND (sync_requested OR next_sync_at <= now())
 			ORDER BY sync_requested DESC, next_sync_at NULLS FIRST LIMIT 1 FOR UPDATE SKIP LOCKED)
 		RETURNING `+repoColumns))
 	if errors.Is(err, pgx.ErrNoRows) {
