@@ -3,8 +3,8 @@
 用编译器级工具生成「定义位置 + 引用位置」，供对比 Picus 按名字匹配的符号索引。`symbol-truth.json` 是四个仓库的合并数组，每项 `{repo,name,kind,container,def:{path,line},refs:[{path,line}]}`，路径相对仓库根、正斜杠，引用按行去重。
 
 ## 重跑
-- Go（Docker，需按 heavy 锁规则）：把仓库只读挂到 `/repo`，本目录 `go/` 挂到 `/src`，`golang:1.24-alpine` 内执行 `sh /src/run.sh <仓库名>`，标准输出即 JSON。依赖 `golang.org/x/tools v0.31.0`（BSD-3，仅评测用，`go/go.mod` 独立模块 `truthgo`）。
-- TS/JS：`TS_TOOLS=C:/rt/code-eval/ts-tools node ts/truth-ts.mjs <仓库根> <仓库名>`。`typescript@5`（实测 5.9.3，Apache-2.0）装在 `C:\rt\code-eval\ts-tools`，不在本目录。
+- Go（Docker）：把仓库只读挂到 `/repo`，本目录 `go/` 挂到 `/src`，`golang:1.24-alpine` 内执行 `sh /src/run.sh <仓库名>`，标准输出即 JSON。依赖 `golang.org/x/tools v0.31.0`（BSD-3，仅评测用，`go/go.mod` 独立模块 `truthgo`）。
+- TS/JS：`TS_TOOLS=<装有 typescript 的目录> node ts/truth-ts.mjs <仓库根> <仓库名>`。`typescript@5`（实测 5.9.3，Apache-2.0）装在 `C:\rt\code-eval\ts-tools`，不在本目录。
 
 ## 口径
 - Go：`packages.Load("./...", Tests:true)`；声明取非 `_test.go`、非 `_examples/` 文件的包级函数/方法/类型（跳过 `_`、`init`、`main`、单字符名）；引用遍历所有包变体（含测试包）的 `Info.Uses`，以定义位置为键归并（普通包与测试包变体的对象指针不同），泛型方法用 `Origin()`。接口满足、反射、字符串等不算引用。
