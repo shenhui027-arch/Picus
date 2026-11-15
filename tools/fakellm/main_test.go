@@ -4,9 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 	"unicode"
@@ -934,7 +936,7 @@ func TestSummaryRequests(t *testing.T) {
 // next time, as a retry sends it.
 func TestCutoffBreaksEachRequestOnce(t *testing.T) {
 	_, ts := testServer(t)
-	body := map[string]any{"model": modelCutoff, "stream": true, "messages": []map[string]any{{"role": "user", "content": "你好"}}}
+	body := map[string]any{"model": "picus-fake-cutoff", "stream": true, "messages": []map[string]any{{"role": "user", "content": "你好"}}}
 	b, _ := json.Marshal(body)
 	resp, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", bytes.NewReader(b))
 	if err != nil {
@@ -948,5 +950,81 @@ func TestCutoffBreaksEachRequestOnce(t *testing.T) {
 	status, again := post(t, ts, body)
 	if status != 200 || !strings.Contains(string(again), "[DONE]") {
 		t.Fatalf("second time: %d %q", status, again)
+	}
+}
+
+// Each injected failure fails a request the first time and answers it the next; its "-always"
+// variant fails every time.
+func TestInjectedFailures(t *testing.T) {
+	_, ts := testServer(t)
+	send := func(model string, stream bool) (int, http.Header, string) {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"model": model, "stream": stream, "messages": []map[string]any{{"role": "user", "content": fmt.Sprintf("%s stream=%v 你好", model, stream)}}})
+		resp, err := http.Post(ts.URL+"/v1/chat/completions", "application/json", bytes.NewReader(b))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(body)
+	}
+	text := regexp.MustCompile(`"content":"[^"]`)
+	answered := func(status int, body string) bool {
+		return status == 200 && (strings.Contains(body, "[DONE]") || strings.Contains(body, `"finish_reason":"stop"`)) && text.MatchString(body)
+	}
+	for _, c := range []struct {
+		model      string
+		status     int
+		retryAfter string
+	}{
+		{"picus-fake-429-wait", 429, "2"},
+		{"picus-fake-429-long", 429, "120"},
+		{"picus-fake-429", 429, ""},
+		{"picus-fake-503", 503, ""},
+	} {
+		for _, stream := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s stream=%v", c.model, stream), func(t *testing.T) {
+				for i, model := range []string{c.model, c.model + alwaysSuffix} {
+					for try := range 2 {
+						status, header, body := send(model, stream)
+						fails := i == 1 || try == 0
+						if fails && (status != c.status || header.Get("Retry-After") != c.retryAfter || strings.Contains(body, "quota")) {
+							t.Fatalf("%s try %d: %d Retry-After %q %s", model, try, status, header.Get("Retry-After"), body)
+						}
+						if !fails && !answered(status, body) {
+							t.Fatalf("%s try %d not answered: %d %s", model, try, status, body)
+						}
+					}
+				}
+			})
+		}
+	}
+	// An empty answer ends normally with neither text nor a tool call.
+	for _, stream := range []bool{false, true} {
+		for i, model := range []string{"picus-fake-empty", "picus-fake-empty" + alwaysSuffix} {
+			for try := range 2 {
+				status, _, body := send(model, stream)
+				empty := status == 200 && !strings.Contains(body, "tool_calls") && strings.Contains(body, `"finish_reason":"stop"`) &&
+					!text.MatchString(body)
+				if fails := i == 1 || try == 0; fails != empty {
+					t.Fatalf("%s stream=%v try %d: empty %v: %s", model, stream, try, empty, body)
+				}
+			}
+		}
+	}
+	// Every injected model is listed, both variants.
+	_, _, list := func() (int, http.Header, string) {
+		resp, err := http.Get(ts.URL + "/v1/models")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, resp.Header, string(b)
+	}()
+	for _, name := range []string{"picus-fake-503", "picus-fake-503-always", "picus-fake-empty-always", "picus-fake-cutoff-always"} {
+		if !strings.Contains(list, `"`+name+`"`) {
+			t.Errorf("/v1/models lacks %s", name)
+		}
 	}
 }
