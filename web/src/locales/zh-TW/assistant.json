@@ -28,7 +28,7 @@
     "notFound": "找不到這個會話，可能已被刪除",
     "loadFailed": "會話載入失敗：{{error}}",
     "retry": "重試",
-    "viewerCap": "這是群聊會話，按只讀許可權回答；需要更高許可權請新開會話",
+    "viewerCap": "這是群聊會話，按只讀權限回答；需要更高權限請新開會話",
     "earlier": "載入更早的訊息",
     "earlierLoading": "正在載入…",
     "earlierFailed": "載入失敗：{{error}}",

@@ -189,7 +189,7 @@
       "expired": "已到期",
       "endedEarly": "提前結束",
       "reason": {
-        "user_revoked": "許可權被收回",
+        "user_revoked": "權限被收回",
         "terminated": "被管理員結束",
         "ended_by_user": "申請人結束",
         "device_removed": "裝置已移除",
