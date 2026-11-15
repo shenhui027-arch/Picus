@@ -439,10 +439,13 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
       className={`group flex h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 motion-fast transition-colors hover:bg-panel-2/40 ${arriving ? 'ui-reveal' : ''} ${leaveProps.className ?? ''}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className={`truncate font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`} title={model.model}>{model.model}</span>
-        {model.name !== model.model && <span className="truncate text-xs text-dim" title={model.name}>{model.name}</span>}
-        {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
-        {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+        {/* On a phone the name keeps its room; the defaults are shown at the top of the page as well. */}
+        <span className={`min-w-16 truncate font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`} title={model.model}>{model.model}</span>
+        {model.name !== model.model && <span className="truncate text-xs text-dim max-sm:hidden" title={model.name}>{model.name}</span>}
+        <span className="contents max-sm:hidden">
+          {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
+          {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+        </span>
         {model.capability !== 'chat' && <Badge tone="info">{t(`capability.${model.capability}`)}</Badge>}
       </div>
       {model.reasoning && (

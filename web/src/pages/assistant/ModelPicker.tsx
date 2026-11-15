@@ -29,6 +29,8 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
   const { t } = useTranslation('assistant');
   const [open, setOpen] = useState(false);
   const [levelsOpen, setLevelsOpen] = useState(false);
+  // Beside the row when there is room for both panels, else over it (a phone).
+  const [beside, setBeside] = useState(true);
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
@@ -192,7 +194,13 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
         </div>
 
         <div className="border-t border-line p-1">
-          <Popover open={levelsOpen && supported} onOpenChange={setLevelsOpen}>
+          <Popover
+            open={levelsOpen && supported}
+            onOpenChange={next => {
+              if (next) setBeside(window.innerWidth >= 640);
+              setLevelsOpen(next);
+            }}
+          >
             <PopoverTrigger asChild>
               <button
                 ref={effortRef}
@@ -202,6 +210,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
                 onKeyDown={event => {
                   if (event.key === 'ArrowRight') {
                     event.preventDefault();
+                    setBeside(window.innerWidth >= 640);
                     setLevelsOpen(true);
                   } else if (event.key === 'ArrowUp') {
                     event.preventDefault();
@@ -218,9 +227,9 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
             </PopoverTrigger>
             {current && (
               <PopoverContent
-                side="right"
+                side={beside ? 'right' : 'top'}
                 align="end"
-                sideOffset={6}
+                sideOffset={beside ? 6 : 2}
                 className="flex w-[min(240px,calc(100vw-24px))] flex-col p-1"
                 onOpenAutoFocus={event => {
                   event.preventDefault();
