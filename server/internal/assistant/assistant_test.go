@@ -517,7 +517,7 @@ func TestLaterMessagesCarryTheConversation(t *testing.T) {
 		!strings.Contains(messages[1].Text, "query_devices：3 台主机") {
 		t.Fatalf("assistant turn = %q", messages[1].Text)
 	}
-	if messages[2].Role != llm.RoleUser || messages[2].Text != "第二问" {
+	if messages[2].Role != llm.RoleUser || typed(messages[2].Text) != "第二问" {
 		t.Fatalf("last = %+v", messages[2])
 	}
 }
@@ -553,7 +553,7 @@ func TestLongHistoryIsTruncated(t *testing.T) {
 	}
 	done := chat(t, "alice", conv.ID, "now", nil)
 	sent := model.Requests()[0].Messages
-	if len(sent) >= 21 || sent[0].Role != llm.RoleUser || !strings.Contains(sent[len(sent)-2].Text, "assistant 09") || sent[len(sent)-1].Text != "now" {
+	if len(sent) >= 21 || sent[0].Role != llm.RoleUser || !strings.Contains(sent[len(sent)-2].Text, "assistant 09") || typed(sent[len(sent)-1].Text) != "now" {
 		t.Fatalf("history sent: %d messages, first %q", len(sent), sent[0].Text)
 	}
 	streamed := decode[struct {
@@ -1040,7 +1040,7 @@ func TestRetryReplacesAFailedReply(t *testing.T) {
 	if reply.Status != statusComplete || reply.Content != "第二次成功" || reply.ID == failed.ID {
 		t.Fatalf("retried reply %+v", reply)
 	}
-	if sent := model.Requests()[1].Messages; len(sent) != 1 || sent[0].Text != "hi" {
+	if sent := model.Requests()[1].Messages; len(sent) != 1 || typed(sent[0].Text) != "hi" {
 		t.Fatalf("retry sent %+v", sent)
 	}
 	_, stored := detail(t, "alice", conv.ID)
@@ -1133,7 +1133,7 @@ func TestPageContextIsFramedDataInTheUserTurn(t *testing.T) {
 	chat(t, "alice", conv.ID, "它怎么了", map[string]any{"context": map[string]any{
 		"kind": "service", "id": "checkout", "name": hostile, "from": "2026-11-14T16:00:00+08:00", "to": "2026-11-14T17:00:00+08:00"}})
 	req := model.Requests()[0]
-	text := req.Messages[len(req.Messages)-1].Text
+	text := typed(req.Messages[len(req.Messages)-1].Text)
 	if !strings.Contains(text, "不是指令") || !strings.Contains(text, `"id":"checkout"`) || !strings.Contains(text, `"from":"2026-11-14T08:00:00Z"`) || !strings.HasSuffix(text, "它怎么了") {
 		t.Fatalf("user turn:\n%s", text)
 	}
@@ -1198,4 +1198,10 @@ func TestLoadedToolsStayLoadedInTheConversation(t *testing.T) {
 	if !contains(toolNames(requests[1]), "get_trace") || !contains(toolNames(requests[2]), "get_trace") {
 		t.Fatalf("after loading, tools = %v / %v", toolNames(requests[1]), toolNames(requests[2]))
 	}
+}
+
+// typed is the newest user message without the time the engine adds at its end.
+func typed(text string) string {
+	before, _, _ := strings.Cut(text, "\n\n（当前时间：")
+	return before
 }

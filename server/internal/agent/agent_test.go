@@ -285,8 +285,8 @@ func TestToolLoopAnswersWithEvidence(t *testing.T) {
 	if !strings.Contains(replies[0].Text, "E1") || !strings.Contains(replies[0].Text, `{"up":1}`) || !strings.Contains(replies[1].Text, "E2") {
 		t.Fatalf("replies do not carry handles: %q / %q", replies[0].Text, replies[1].Text)
 	}
-	if !strings.Contains(model.request(t, 0).System, "2026-11-13 10:00:00 +08:00") {
-		t.Fatal("system prompt does not carry the current time")
+	if first := model.request(t, 0); !strings.Contains(first.Messages[0].Text, "2026-11-13 10:00 +08:00") {
+		t.Fatal("the user message does not carry the current time")
 	}
 
 	// Text is streamed as it comes; tool steps are announced as they start and end.
@@ -1100,7 +1100,9 @@ func TestMarkInterruptedClosesOnlyRunningRuns(t *testing.T) {
 	}
 }
 
-func TestSetClockShapesSystemPrompt(t *testing.T) {
+// The time goes at the end of the newest user message, to the minute: the system prompt does not
+// change with it, so a provider can reuse the prefix of the request from one turn to the next.
+func TestSetClockShapesTheNewestMessage(t *testing.T) {
 	e := newEngine(t)
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -1108,11 +1110,17 @@ func TestSetClockShapesSystemPrompt(t *testing.T) {
 	}
 	fixed := time.Date(2027, 3, 4, 5, 6, 7, 0, zone)
 	e.SetClock(func() time.Time { return fixed })
-	model := script(say("好的。"))
+	model := script(say("好的。"), say("好的。"))
 	mustRun(t, e, context.Background(), Request{Model: model})
-	want := fixed.Format("2006-01-02 15:04:05 -07:00")
-	if want != "2027-03-04 05:06:07 +08:00" || !strings.Contains(model.request(t, 0).System, want) {
-		t.Fatalf("system prompt lacks %q", want)
+	first := model.request(t, 0)
+	want := "（当前时间：2027-03-04 05:06 +08:00，" + zone.String() + "）"
+	if text := first.Messages[len(first.Messages)-1].Text; !strings.HasSuffix(text, want) {
+		t.Fatalf("newest message %q lacks %q", text, want)
+	}
+	e.SetClock(func() time.Time { return fixed.Add(time.Hour) })
+	mustRun(t, e, context.Background(), Request{Model: model})
+	if second := model.request(t, 1); second.System != first.System || strings.Contains(first.System, "2027") {
+		t.Fatal("the system prompt changes with the time")
 	}
 }
 

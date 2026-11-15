@@ -109,7 +109,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		finalPrompt = fmt.Sprintf(promptFinal, req.Final.Name)
 	}
 	loadable := r.declare(coordinator, req.Role, req.Loaded)
-	coordinator.system = joinPrompt(promptRules, promptNow(started), promptCoordinator, delegation, finalPrompt, loadable, req.Instructions)
+	coordinator.system = joinPrompt(promptRules, promptCoordinator, delegation, finalPrompt, loadable, req.Instructions)
 
 	var texts []string
 	var stopped *outcome
@@ -128,9 +128,11 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		}
 		texts = append(texts, reply.Text)
 	}
+	last := &coordinator.messages[len(coordinator.messages)-1]
 	if len(texts) > 0 {
-		coordinator.messages[len(coordinator.messages)-1].Text += "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
+		last.Text += "\n\n" + prefetchIntro + "\n\n" + strings.Join(texts, "\n\n")
 	}
+	last.Text += "\n\n" + promptNow(started)
 	var out outcome
 	if stopped != nil {
 		out = *stopped
@@ -851,8 +853,8 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	sub := &loop{
 		parent:   &parent,
 		label:    sp.Name,
-		system:   joinPrompt(promptRules, promptNow(r.e.now()), sp.Prompt, promptSpecialistTail),
-		messages: []llm.Message{{Role: llm.RoleUser, Text: in.Task}},
+		system:   joinPrompt(promptRules, sp.Prompt, promptSpecialistTail),
+		messages: []llm.Message{{Role: llm.RoleUser, Text: in.Task + "\n\n" + promptNow(r.e.now())}},
 		tools:    r.specialistTools[sp.Key],
 	}
 	out := r.loop(sub)
