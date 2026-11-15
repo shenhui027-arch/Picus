@@ -1,18 +1,20 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Brain, Check, CheckCircle2, Download, KeyRound, MoreHorizontal, Plus, Trash2, XCircle } from 'lucide-react';
+import { Gauge } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Download, KeyRound, MoreHorizontal, Plus, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
+import { formatTokens, fullTokens } from '../../lib/tokens';
 import { useSystemInfo } from '../../lib/session';
 import {
   Badge, Button, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Input, Monogram, Spinner, Switch, toast, Tooltip, useArrivals, useLeaving,
 } from '../../ui';
 import {
-  formatTokens, providerInput, reasonText, useAddModels, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
+  providerInput, reasonText, useAddModels, useKnownModel, useDeleteModel, useDeleteProvider, useSetDefaults, useTestProvider, useUpdateModel, useUpdateProvider,
   type Capability, type Defaults, type Model, type Provider, type Purpose,
 } from './api';
 import { DiscoverDialog, EditModelDialog } from './dialogs';
-import { CapabilitySelect } from './parts';
+import { CapabilitySelect, ContextWindowButton, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /** The right pane: one provider's name and switch, how to reach it, and its models. */
 export function ProviderDetail({ provider, defaults, onDeleted }: { provider: Provider; defaults: Defaults; onDeleted: () => void }) {
@@ -354,10 +356,24 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
   const add = useAddModels();
   const [model, setModel] = useState('');
   const [capability, setCapability] = useState<Capability>('chat');
+  // The table is asked once typing pauses; what the admin set stays theirs.
+  const [asked, setAsked] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setAsked(model.trim()), 300);
+    return () => clearTimeout(timer);
+  }, [model]);
+  const lookup = useKnownModel(capability === 'chat' ? asked : '');
+  const [spec, setSpec] = useState<ModelSpec | null>(null);
+  const shown = spec ?? specFrom({ context_window: lookup.data?.context_window ?? 0, max_output: lookup.data?.max_output ?? 0, reasoning: lookup.data?.reasoning ?? false });
+  const values = specValues(shown);
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!model.trim()) return;
-    add.mutate({ providerId, models: [{ model: model.trim(), capability }] }, { onSuccess: onClose });
+    if (!model.trim() || (capability === 'chat' && values === null)) return;
+    // Values only when the admin set them or the table knew the model: otherwise the server looks
+    // the name up itself rather than storing "unknown" over what it knows.
+    const described = spec !== null || !!lookup.data?.described;
+    const entry = capability === 'chat' && values && described ? { model: model.trim(), capability, ...values } : { model: model.trim(), capability };
+    add.mutate({ providerId, models: [entry] }, { onSuccess: onClose });
   };
   return (
     <form onSubmit={submit} className="ui-reveal flex flex-col gap-1.5">
@@ -365,7 +381,7 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
         <Input
           autoFocus
           value={model}
-          onChange={e => { setModel(e.target.value); add.reset(); }}
+          onChange={e => { setModel(e.target.value); setSpec(null); add.reset(); }}
           onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
           placeholder={t('models.manualPlaceholder')}
           aria-label={t('models.addManual')}
@@ -374,12 +390,17 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
           className="font-mono"
         />
         <CapabilitySelect value={capability} onChange={setCapability} label={t('capability.label')} className="!h-7" />
-        <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || add.isPending}>
+        <Button size="sm" type="submit" variant="primary" disabled={!model.trim() || (capability === 'chat' && values === null) || add.isPending}>
           {add.isPending && <Spinner size={13} />}
           {t('models.add')}
         </Button>
         <Button size="sm" variant="ghost" onClick={onClose}>{t('models.cancel')}</Button>
       </div>
+      {capability === 'chat' && asked !== '' && lookup.data && (
+        <div className="ui-reveal">
+          <ModelSpecFields compact unknown={!lookup.data.described && spec === null} spec={shown} onChange={setSpec} />
+        </div>
+      )}
       {add.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{add.error.message}</p>}
     </form>
   );
@@ -415,20 +436,29 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
       className={`group flex h-11 items-center gap-3 border-b border-line px-3 last:border-b-0 motion-fast transition-colors hover:bg-panel-2/40 ${arriving ? 'ui-reveal' : ''} ${leaveProps.className ?? ''}`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">
-        <span className={`truncate font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`} title={model.model}>{model.model}</span>
-        {model.name !== model.model && <span className="truncate text-xs text-dim" title={model.name}>{model.name}</span>}
-        {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
-        {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+        {/* On a phone the name keeps its room; the defaults are shown at the top of the page as well. */}
+        <span className={`min-w-16 truncate font-mono text-[13px] ${enabled ? 'text-fg' : 'text-dim'}`} title={model.model}>{model.model}</span>
+        {model.name !== model.model && <span className="truncate text-xs text-dim max-sm:hidden" title={model.name}>{model.name}</span>}
+        <span className="contents max-sm:hidden">
+          {isDefault('chat') && <Badge tone="accent">{t('models.defaultChat')}</Badge>}
+          {isDefault('investigation') && <Badge tone="accent">{t('models.defaultInvestigation')}</Badge>}
+        </span>
         {model.capability !== 'chat' && <Badge tone="info">{t(`capability.${model.capability}`)}</Badge>}
       </div>
       {model.reasoning && (
         <Tooltip content={t('models.reasoning')}>
-          <span tabIndex={0} className="shrink-0 text-dim"><Brain size={14} aria-label={t('models.reasoning')} /></span>
+          <span tabIndex={0} className="shrink-0 text-dim"><Gauge size={14} aria-label={t('models.reasoning')} /></span>
         </Tooltip>
       )}
-      {model.context_window > 0 && (
-        <Tooltip content={t('models.context', { tokens: model.context_window.toLocaleString() })}>
-          <span tabIndex={0} className="w-10 shrink-0 text-right text-xs tabular-nums text-dim">{formatTokens(model.context_window)}</span>
+      {model.capability === 'chat' ? (
+        <ContextWindowButton
+          value={model.context_window}
+          saving={update.isPending && update.variables.context_window !== undefined}
+          onSave={(tokens, done) => update.mutate({ id: model.id, context_window: tokens }, { onSuccess: done, onError: error => toast({ title: error.message, tone: 'bad' }) })}
+        />
+      ) : model.context_window > 0 && (
+        <Tooltip content={t('models.context', { tokens: fullTokens(model.context_window) })}>
+          <span tabIndex={0} className="w-12 shrink-0 text-right text-xs tabular-nums text-dim">{formatTokens(model.context_window)}</span>
         </Tooltip>
       )}
       <Switch

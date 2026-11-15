@@ -52,13 +52,13 @@
     "title": "模型",
     "discover": "拉取模型列表",
     "addManual": "手動新增模型",
-    "manualPlaceholder": "模型名，如 deepseek-chat",
+    "manualPlaceholder": "模型名，如 deepseek-flash",
     "add": "新增",
     "cancel": "取消",
     "empty": "還沒有模型",
     "defaultChat": "對話預設",
     "defaultInvestigation": "調查預設",
-    "reasoning": "支援思考等級",
+    "reasoning": "支援思考強度",
     "context": "上下文視窗 {{tokens}} token",
     "toggle": "啟用 {{name}}",
     "more": "更多操作",
@@ -68,7 +68,9 @@
     "unsetInvestigation": "取消調查預設",
     "edit": "編輯",
     "delete": "刪除",
-    "added": "已新增 {{count}} 個模型"
+    "added": "已新增 {{count}} 個模型",
+    "contextUnknown": "未知",
+    "contextEdit": "上下文視窗：{{value}}，點選修改"
   },
   "discover": {
     "title": "選擇要新增的模型",
@@ -84,6 +86,7 @@
     "retry": "重試",
     "cancel": "取消",
     "later": "稍後再說",
+    "unknown": "未知，選中後填寫",
     "failed": "拉取模型列表失敗：{{reason}}"
   },
   "edit": {
@@ -91,12 +94,18 @@
     "name": "顯示名",
     "context": "上下文視窗",
     "contextPlaceholder": "未知",
-    "contextTip": "token 數，留空表示不知道",
-    "contextInvalid": "請填一個整數",
-    "reasoning": "支援思考等級",
-    "reasoningTip": "開啟後，對話框裡可以為這個模型選擇思考等級",
+    "contextUnit": "token",
+    "contextTip": "模型一次能處理的 token 數，可寫 128k、1M 或 128000（k 是一千，M 是一百萬），留空表示未知。平台按它的一半決定每次帶多少對話歷史：越大記得越多，每輪用量也越多。",
+    "contextInvalid": "請寫 token 數，如 128k、1M 或 128000，最多 100M",
+    "unknown": "已知模型裡沒有它，請按模型的說明填寫上下文視窗、最大輸出和是否支援思考強度",
+    "reasoning": "支援思考強度",
+    "reasoningTip": "開啟後，對話框裡可以為這個模型選擇思考強度",
     "save": "儲存",
-    "cancel": "取消"
+    "cancel": "取消",
+    "maxOutput": "最大輸出",
+    "maxOutputTip": "一次回答最多生成的 token 數，思考也算在內。寫得太小，長的回答（如調查報告）會被截斷；留空時用服務自己的預設值。",
+    "maxOutputCapped": "超過視窗的一半，傳送時按 {{value}}",
+    "presets": "{{label}}常用值"
   },
   "add": {
     "title": "新增提供方",
@@ -140,7 +149,7 @@
     "base_url_credentials": "介面地址裡不能帶使用者名稱或密碼，請用 API 金鑰",
     "model_invalid": "請填寫模型名，且不能太長",
     "display_name_invalid": "顯示名不能為空，且不能太長",
-    "context_invalid": "上下文視窗必須是 0（未知）到一億之間的 token 數",
+    "context_invalid": "上下文視窗必須是 0（未知）到 100M 之間的 token 數",
     "too_many_models": "一次最多新增 {{max}} 個模型",
     "defaults_incomplete": "請同時給出 chat 和 investigation 兩個用途，不指定的用 null",
     "model_disabled": "這個模型或它的提供方已停用，請先啟用再設為預設",
@@ -192,7 +201,9 @@
     "redirected_detail": "介面地址發生了重定向（{{status}}），出於安全不會跟隨，請填寫最終地址：{{detail}}",
     "unexpected_status": "模型服務返回了 {{status}}",
     "unexpected_status_detail": "模型服務返回了 {{status}}：{{detail}}",
-    "not_model_list": "這個地址返回的不是模型列表，請檢查介面地址（OpenAI 相容服務的地址通常要帶 /v1）"
+    "not_model_list": "這個地址返回的不是模型列表，請檢查介面地址（OpenAI 相容服務的地址通常要帶 /v1）",
+    "context_too_long": "請求超過了模型的上下文長度（{{status}}）。如果模型設定裡的上下文視窗比模型實際支援的大，請調小",
+    "context_too_long_detail": "請求超過了模型的上下文長度（{{status}}）。如果模型設定裡的上下文視窗比模型實際支援的大，請調小：{{detail}}"
   },
   "failed": "模型配置讀取失敗",
   "retry": "重試",

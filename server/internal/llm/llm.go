@@ -26,6 +26,10 @@ type Message struct {
 	// ToolCallID says which call a RoleTool message answers; IsError marks a failed call.
 	ToolCallID string
 	IsError    bool
+	// Reasoning is the thinking text an OpenAI-compatible service returned with this answer
+	// (reasoning_content; RoleAssistant only). DeepSeek and Kimi refuse a conversation with tools
+	// whose earlier answers come back without it, so it is sent back as it came.
+	Reasoning string
 }
 
 // ToolCall is the model asking for one tool to be run. Arguments is the JSON the model wrote; it
@@ -52,9 +56,12 @@ type Request struct {
 	// ToolChoiceNone describes the tools (so the model knows what the earlier calls were) but it must
 	// answer in text; any other value is the name of the tool it must call.
 	ToolChoice string
-	// Reasoning asks for a thinking effort: "" (not specified), ReasoningLow, ReasoningMedium or
-	// ReasoningHigh. It is only sent to models configured as supporting it.
+	// Reasoning asks for a thinking effort: "" (not specified) or one of the Reasoning* levels the
+	// model offers (ReasoningLevels). It is only sent to models configured as supporting it.
 	Reasoning string
+	// OnReasoning, when set, receives the model's thinking text as it streams, for a person to
+	// follow; it never becomes part of the answer.
+	OnReasoning func(delta string)
 }
 
 // Thinking efforts for Request.Reasoning.
@@ -62,6 +69,7 @@ const (
 	ReasoningLow    = "low"
 	ReasoningMedium = "medium"
 	ReasoningHigh   = "high"
+	ReasoningMax    = "max"
 )
 
 // ToolChoiceNone in Request.ToolChoice: the tools are described, but the answer must be text.
@@ -69,9 +77,11 @@ const ToolChoiceNone = "none"
 
 // Why the model stopped.
 const (
-	StopEnd       = "end"        // it finished its answer
-	StopToolUse   = "tool_use"   // it wants the tool calls in the response run
-	StopMaxTokens = "max_tokens" // the answer was cut off at the token limit
+	StopEnd     = "end"      // it finished its answer
+	StopToolUse = "tool_use" // it wants the tool calls in the response run
+	// StopMaxTokens: the answer was cut off at the token limit (OpenAI-compatible finish_reason
+	// "length", Anthropic stop_reason "max_tokens"). The Response holds what came before the cut.
+	StopMaxTokens = "max_tokens"
 	StopOther     = "other"
 )
 
@@ -81,7 +91,10 @@ type Usage struct {
 }
 
 type Response struct {
-	Text       string
+	Text string
+	// Reasoning is the thinking text that came with the answer, if the service sends it apart from
+	// the text (reasoning_content). It is not shown; it goes back with the answer (Message.Reasoning).
+	Reasoning  string
 	ToolCalls  []ToolCall
 	StopReason string
 	Usage      Usage

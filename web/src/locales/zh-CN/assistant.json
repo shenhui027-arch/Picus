@@ -49,7 +49,7 @@
     "before_invalid": "before 必须是消息 id",
     "title_invalid": "标题不能为空，且不能太长",
     "content_invalid": "消息不能为空，且不能太长",
-    "reasoning_invalid": "思考等级只能是低、中或高",
+    "reasoning_invalid": "思考强度只能是低、中、高或最高",
     "language_invalid": "回答语言只能是简体中文、繁體中文或 English",
     "question_not_found": "这条消息没有提问",
     "question_closed": "这个问题已经回答过、被跳过或已过期",
@@ -75,7 +75,7 @@
     "default": "默认",
     "loading": "读取模型…",
     "empty": "无可用模型",
-    "reasoning": "支持思考等级",
+    "reasoning": "支持思考强度",
     "window": "上下文 {{size}}"
   },
   "reasoning": {
@@ -83,9 +83,11 @@
     "low": "低",
     "medium": "中",
     "high": "高",
-    "auto": "思考强度：由模型决定",
-    "picked": "思考强度：{{level}} · 再点一次恢复默认",
-    "unsupported": "这个模型不支持思考等级"
+    "auto": "自动",
+    "unsupported": "这个模型没有设为支持思考强度，管理员可以在模型设置里打开",
+    "max": "最高",
+    "hint": "档位越高，回答越充分，耗时和用量也越多。",
+    "vendorDefault": "默认"
   },
   "knowledge": {
     "label": "知识库",
@@ -117,7 +119,9 @@
       "tools": "工具定义",
       "history": "对话",
       "tool_results": "工具结果"
-    }
+    },
+    "used": "已使用",
+    "unknown": "未知"
   },
   "message": {
     "thinking": "正在思考",

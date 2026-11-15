@@ -1,9 +1,10 @@
-import { AlertCircle, Brain, Check, Search } from 'lucide-react';
+import { AlertCircle, Check, Gauge, Search } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Button, Dialog, DialogContent, DialogFooter, Field, InfoTip, Input, Monogram, Spinner, Switch, toast } from '../../ui';
-import { discoverError, formatTokens, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Model, type Preset } from './api';
-import { CapabilitySelect } from './parts';
+import { formatTokens, fullTokens } from '../../lib/tokens';
+import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast } from '../../ui';
+import { discoverError, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
+import { CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /**
  * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
@@ -135,6 +136,10 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
   const [search, setSearch] = useState('');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Record<string, Capability>>({});
+  // What the admin set of each chosen chat model; until then, what the service or the table says.
+  const [specs, setSpecs] = useState<Record<string, ModelSpec>>({});
+  const specOf = (item: Discovered) => specs[item.model] ?? specFrom(item);
+  const capabilityOf = (item: Discovered) => picked[item.model] ?? item.suggested_capability ?? 'chat';
 
   const items = discover.data?.items ?? [];
   const needle = search.trim().toLowerCase();
@@ -152,8 +157,16 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
     for (const item of selectable) if (allChosen) next.delete(item.model); else next.add(item.model);
     return next;
   });
+  const chosenItems = items.filter(item => chosen.has(item.model));
+  const invalid = chosenItems.some(item => capabilityOf(item) === 'chat' && specValues(specOf(item)) === null);
   const submit = () => {
-    const models = items.filter(item => chosen.has(item.model)).map(({ model, context_window, reasoning, suggested_capability }) => ({ model, context_window, reasoning, capability: picked[model] ?? suggested_capability ?? 'chat' }));
+    if (invalid) return;
+    const models = chosenItems.map(item => {
+      const values = specValues(specOf(item));
+      return capabilityOf(item) === 'chat' && values
+        ? { model: item.model, ...values, capability: 'chat' as const }
+        : { model: item.model, capability: capabilityOf(item) };
+    });
     add.mutate({ providerId, models }, {
       onSuccess: result => {
         toast({ title: t('models.added', { count: result.items.length }), tone: 'ok' });
@@ -201,8 +214,11 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
           <ul className="ui-swap flex flex-col">
             {shown.map(item => {
               const checked = item.known || chosen.has(item.model);
+              const chat = capabilityOf(item) === 'chat';
+              const editing = !item.known && chosen.has(item.model) && chat;
               return (
-                <li key={item.model} className="flex items-center gap-1.5">
+                <li key={item.model} className={`flex flex-col rounded-md ${editing ? 'bg-panel-2/50' : ''}`}>
+                  <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     role="checkbox"
@@ -215,17 +231,34 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
                       {checked && <Check size={12} strokeWidth={3} aria-hidden />}
                     </span>
                     <span className={`min-w-0 flex-1 truncate font-mono text-[13px] ${item.known ? 'text-dim' : 'text-fg'}`}>{item.model}</span>
-                    {item.reasoning && <Brain size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
-                    {item.context_window > 0 && <span className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
+                    {!editing && chat && !item.known && !item.described ? (
+                      <span className="shrink-0 text-xs text-warn">{t('discover.unknown')}</span>
+                    ) : !editing && (
+                      <>
+                        {item.reasoning && <Gauge size={13} aria-label={t('models.reasoning')} className="shrink-0 text-dim" />}
+                        {item.context_window > 0 && <span title={fullTokens(item.context_window)} className="shrink-0 text-xs tabular-nums text-dim">{formatTokens(item.context_window)}</span>}
+                      </>
+                    )}
                     {item.known && <span className="shrink-0 text-xs text-dim">{t('discover.added')}</span>}
                   </button>
                   {!item.known && (
                     <CapabilitySelect
-                      value={picked[item.model] ?? item.suggested_capability ?? 'chat'}
+                      value={capabilityOf(item)}
                       onChange={value => setPicked(current => ({ ...current, [item.model]: value }))}
                       label={t('capability.label')}
                       className="!h-7 !w-[84px] border-transparent bg-transparent"
                     />
+                  )}
+                  </div>
+                  {editing && (
+                    <div className="ui-reveal pb-2 pl-8 pr-2 pt-0.5">
+                      <ModelSpecFields
+                        compact
+                        unknown={!item.described && !specs[item.model]}
+                        spec={specOf(item)}
+                        onChange={spec => setSpecs(current => ({ ...current, [item.model]: spec }))}
+                      />
+                    </div>
                   )}
                 </li>
               );
@@ -239,7 +272,7 @@ function DiscoverPicker({ providerId, cancelLabel, onDone }: { providerId: numbe
       <DialogFooter>
         <span className="mr-auto self-center text-xs text-dim">{chosen.size > 0 && t('discover.selected', { count: chosen.size })}</span>
         <Button onClick={onDone}>{cancelLabel}</Button>
-        <Button variant="primary" disabled={chosen.size === 0 || add.isPending} onClick={submit}>
+        <Button variant="primary" disabled={chosen.size === 0 || invalid || add.isPending} onClick={submit}>
           {add.isPending && <Spinner />}
           {chosen.size > 0 ? t('discover.confirm', { count: chosen.size }) : t('models.add')}
         </Button>
@@ -264,34 +297,25 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const { t } = useTranslation('llm');
   const update = useUpdateModel();
   const [name, setName] = useState(model.name);
-  const [context, setContext] = useState(model.context_window ? String(model.context_window) : '');
-  const [reasoning, setReasoning] = useState(model.reasoning);
-  const contextValid = /^\d*$/.test(context.trim());
+  const [initial] = useState(() => specFrom(model));
+  const [spec, setSpec] = useState(initial);
+  const values = specValues(spec);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (!contextValid) return;
-    update.mutate({ id: model.id, name, context_window: Number(context.trim() || 0), reasoning }, { onSuccess: onDone });
+    if (model.capability === 'chat' && values === null) return;
+    update.mutate(model.capability === 'chat' && values ? { id: model.id, name, ...values } : { id: model.id, name }, { onSuccess: onDone });
   };
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
-      <Field
-        label={<span className="inline-flex items-center gap-1">{t('edit.context')}<InfoTip side="right">{t('edit.contextTip')}</InfoTip></span>}
-        error={contextValid ? undefined : t('edit.contextInvalid')}
-      >
-        {control => <Input {...control} value={context} onChange={e => setContext(e.target.value)} inputMode="numeric" placeholder={t('edit.contextPlaceholder')} className="font-mono tabular-nums" />}
-      </Field>
-      <div className="flex items-center gap-2">
-        <label htmlFor="model-reasoning" className="text-[13px] font-medium">{t('edit.reasoning')}</label>
-        <InfoTip side="right">{t('edit.reasoningTip')}</InfoTip>
-        <Switch id="model-reasoning" className="ml-auto" checked={reasoning} onCheckedChange={setReasoning} />
-      </div>
+      {/* Nothing known of it yet: say what to fill in, as when adding. */}
+      {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0 && spec === initial} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>
-        <Button type="submit" variant="primary" disabled={update.isPending || !contextValid}>
+        <Button type="submit" variant="primary" disabled={update.isPending || (model.capability === 'chat' && values === null)}>
           {update.isPending && <Spinner />}
           {t('edit.save')}
         </Button>

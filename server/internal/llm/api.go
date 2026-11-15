@@ -20,6 +20,7 @@ const (
 	maxModelLength = 200
 	maxKeyLength   = 4096
 	maxContext     = 100_000_000 // tokens; far past any real window, only a guard against typos
+	probeTokens    = 1024        // the connection test's answer cap: room to think briefly and say ok
 	maxBatch       = 200
 )
 
@@ -28,6 +29,7 @@ func (s *Service) Register(r *httpapi.Router) {
 	r.Handle("GET /api/v1/llm/presets", "viewer", s.listPresets)
 	r.Handle("GET /api/v1/llm/models", "viewer", s.listChoices)
 	r.Handle("GET /api/v1/llm/providers", "admin", s.listProviders)
+	r.Handle("GET /api/v1/llm/known-model", "admin", s.knownModel)
 	r.Handle("POST /api/v1/llm/providers", "admin", s.createProviderHandler)
 	r.Handle("PUT /api/v1/llm/providers/{id}", "admin", s.updateProviderHandler)
 	r.Handle("DELETE /api/v1/llm/providers/{id}", "admin", s.deleteProviderHandler)
@@ -66,11 +68,18 @@ func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.
 		ContextWindow int    `json:"context_window"`
 		Reasoning     bool   `json:"reasoning"`
 		Provider      string `json:"provider"`
+		// The efforts offered for the model, and the one it uses by default ("" when not stated).
+		ReasoningLevels  []string `json:"reasoning_levels"`
+		ReasoningDefault string   `json:"reasoning_default"`
 	}
 	items := []choice{}
 	for _, m := range models {
 		if m.Enabled && enabled[m.ProviderID] && m.Capability == CapabilityChat {
-			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider})
+			levels, def := []string{}, ""
+			if m.Reasoning {
+				levels, def = ReasoningLevels(m.ModelID)
+			}
+			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider, levels, def})
 		}
 	}
 	defaults, err := s.defaults(r.Context())
@@ -202,7 +211,7 @@ func (s *Service) testProvider(w http.ResponseWriter, r *http.Request, user auth
 		s.failed(w, r, err)
 		return
 	case conn.model != "":
-		passed, detail, reason = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false))
+		passed, detail, reason = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false, 0))
 	default:
 		passed, detail, reason = s.probeList(r.Context(), conn)
 	}
@@ -212,20 +221,22 @@ func (s *Service) testProvider(w http.ResponseWriter, r *http.Request, user auth
 	s.writeProvider(w, r, http.StatusOK, id)
 }
 
-// probe asks the model for a one-word answer and says in Chinese how it went.
+// probe asks the model for a one-word answer and says in Chinese how it went. A model that thinks
+// first may spend a small cap on thinking alone: the cap leaves it room, and an answer of thinking
+// only still shows the model is there.
 func (s *Service) probe(ctx context.Context, client Client) (bool, string, Reason) {
 	ctx, cancel := context.WithTimeout(ctx, testTimeout)
 	defer cancel()
 	resp, err := client.Chat(ctx, Request{
 		Messages:  []Message{{Role: RoleUser, Text: "请只回复 ok"}},
-		MaxTokens: 16,
+		MaxTokens: probeTokens,
 	}, nil)
 	if err != nil {
 		s.log.Info("model connection test failed", "error", err)
 		reason, text := Explain(err)
 		return false, text, reason
 	}
-	if resp.Text == "" && len(resp.ToolCalls) == 0 {
+	if resp.Text == "" && len(resp.ToolCalls) == 0 && resp.Reasoning == "" {
 		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确", Reason{Code: "empty_reply"}
 	}
 	return true, "连接正常", Reason{Code: "ok"}
@@ -271,6 +282,8 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 		Known               bool   `json:"known"` // already added
 		ContextWindow       int    `json:"context_window"`
 		Reasoning           bool   `json:"reasoning"`
+		Described           bool   `json:"described"` // false: context window and reasoning are not known
+		MaxOutput           int    `json:"max_output"`
 		SuggestedCapability string `json:"suggested_capability"`
 	}
 	items := make([]item, len(found))
@@ -287,7 +300,7 @@ func (s *Service) discover(w http.ResponseWriter, r *http.Request, user auth.Use
 				}
 			}
 		}
-		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, capability}
+		items[i] = item{m.Model, conn.added[m.Model], m.ContextWindow, m.Reasoning, m.Described, m.MaxOutput, capability}
 	}
 	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 }
@@ -302,6 +315,13 @@ func discoverFailed(w http.ResponseWriter, reason Reason, text string) {
 	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.discover_failed", "拉取模型列表失败："+text, params)
 }
 
+// knownModel answers what the table of known models says of ?model=, for a model typed by hand:
+// the console shows it before the model is added. described false means the table has nothing.
+func (s *Service) knownModel(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	k := known(r.URL.Query().Get("model"))
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"context_window": k.contextWindow, "reasoning": k.reasoning, "max_output": k.maxOutput, "described": k.described})
+}
+
 // modelBody is a model to add. A context window or reasoning left out is filled from the table of
 // known models; the name defaults to the model name.
 type modelBody struct {
@@ -310,6 +330,7 @@ type modelBody struct {
 	Enabled       *bool  `json:"enabled"`
 	ContextWindow *int   `json:"context_window"`
 	Reasoning     *bool  `json:"reasoning"`
+	MaxOutput     *int   `json:"max_output"`
 	Capability    string `json:"capability"`
 }
 
@@ -335,7 +356,7 @@ func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 		return bad("display_name_invalid", fmt.Sprintf("显示名不超过 %d 个字", maxNameLength))
 	}
 	k := known(in.Model)
-	in.ContextWindow, in.Reasoning = k.contextWindow, k.reasoning
+	in.ContextWindow, in.Reasoning, in.MaxOutput = k.contextWindow, k.reasoning, k.maxOutput
 	if b.ContextWindow != nil {
 		if !validContext(*b.ContextWindow) {
 			return bad("context_invalid", errContext)
@@ -345,10 +366,19 @@ func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 	if b.Reasoning != nil {
 		in.Reasoning = *b.Reasoning
 	}
+	if b.MaxOutput != nil {
+		if !validContext(*b.MaxOutput) {
+			return bad("max_output_invalid", errMaxOutput)
+		}
+		in.MaxOutput = *b.MaxOutput
+	}
 	return in, true
 }
 
-const errContext = "上下文窗口必须是 0（未知）到一亿之间的 token 数"
+const (
+	errContext   = "上下文窗口必须是 0（未知）到 100M 之间的 token 数"
+	errMaxOutput = "最大输出必须是 0（未知）到 100M 之间的 token 数"
+)
 
 func validContext(n int) bool { return n >= 0 && n <= maxContext }
 
@@ -413,11 +443,16 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 		Enabled       *bool   `json:"enabled"`
 		ContextWindow *int    `json:"context_window"`
 		Reasoning     *bool   `json:"reasoning"`
+		MaxOutput     *int    `json:"max_output"`
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning}
+	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning, MaxOutput: body.MaxOutput}
+	if body.MaxOutput != nil && !validContext(*body.MaxOutput) {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.max_output_invalid", errMaxOutput)
+		return
+	}
 	if body.Name != nil {
 		name := strings.TrimSpace(*body.Name)
 		if name == "" || utf8.RuneCountInString(name) > maxNameLength {

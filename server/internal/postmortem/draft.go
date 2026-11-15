@@ -141,7 +141,6 @@ func (m *Module) ask(ctx context.Context, message string) (draftResult, llm.Mode
 		Messages:   []llm.Message{{Role: llm.RoleUser, Text: message}},
 		Tools:      []llm.ToolSpec{{Name: draftTool, Description: "提交复盘的摘要、根因候选和经验。", Schema: json.RawMessage(draftSchema)}},
 		ToolChoice: draftTool,
-		MaxTokens:  2000,
 	}, nil)
 	if err != nil {
 		m.log.Warn("postmortem draft: model call failed", "model", model.Name, "error", err)

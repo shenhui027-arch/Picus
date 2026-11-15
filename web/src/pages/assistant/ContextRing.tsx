@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatNumber } from '../../lib/format';
 import { Popover, PopoverContent, PopoverTrigger } from '../../ui';
-import { compactTokens } from './ModelPicker';
+import { formatTokens, fullTokens } from '../../lib/tokens';
 import type { Usage } from './types';
 
 const parts = [
@@ -101,17 +101,22 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
         onPointerEnter={() => hover(true)}
         onPointerLeave={() => hover(false)}
       >
-        <div className="flex items-baseline gap-2">
-          <span className="font-medium text-fg">{t('usage.title')}</span>
-          <span className="ml-auto tabular-nums text-muted">
-            {used > 0 ? (capacity > 0 ? compactTokens(used) : formatNumber(used)) : '—'}
-            {capacity > 0 && <span className="text-dim"> / {compactTokens(capacity)}</span>}
+        <span className="font-medium text-fg">{t('usage.title')}</span>
+        <div className="-mb-1 flex items-baseline gap-2 text-[13px]">
+          <span className="text-muted">
+            {capacity > 0 && used > 0 ? (
+              <>{t('usage.used')} <span className={`tabular-nums font-medium ${tone(ratio)}`}>{percent}</span></>
+            ) : t('usage.used')}
           </span>
-          {capacity > 0 && <span className={`tabular-nums font-medium ${tone(ratio)}`}>{percent}</span>}
+          <span className="ml-auto tabular-nums text-muted">
+            {used > 0 ? <span title={fullTokens(used)}>{formatTokens(used)}</span> : '—'}
+            <span className="text-dim"> / </span>
+            {capacity > 0 ? <span title={fullTokens(capacity)}>{formatTokens(capacity)}</span> : <span className="text-dim">{t('usage.unknown')}</span>}
+          </span>
         </div>
         {reported && (
           <>
-            <div className="flex h-1.5 overflow-hidden rounded-full bg-panel-2" aria-hidden>
+            <div className="flex h-1 overflow-hidden rounded-full bg-panel-2" aria-hidden>
               {parts.map(part => {
                 const value = usage!.parts![part.key];
                 return value > 0 ? <span key={part.key} className={`${part.color} motion-slow transition-[width] [&+&]:ml-px`} style={{ width: `${(value / scale) * 100}%` }} /> : null;
@@ -122,7 +127,7 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
                 <li key={part.key} className="flex items-center gap-2 text-xs leading-[18px]">
                   <span className={`size-2 shrink-0 rounded-sm ${part.color}`} aria-hidden />
                   <span className="text-muted">{t(`usage.parts.${part.key}`)}</span>
-                  <span className="ml-auto tabular-nums text-fg">{t('usage.approx', { value: formatNumber(usage!.parts![part.key]) })}</span>
+                  <span className="ml-auto tabular-nums text-fg" title={fullTokens(usage!.parts![part.key])}>{t('usage.approx', { value: formatTokens(usage!.parts![part.key]) })}</span>
                 </li>
               ))}
             </ul>
@@ -144,10 +149,10 @@ export function ContextRing({ usage, capacity, replied }: { usage: Usage | undef
           <div className="flex items-center gap-3 border-t border-line pt-2.5 text-xs leading-[18px]">
             <span className="text-dim">{t('usage.total')}</span>
             <span className="ml-auto tabular-nums text-muted">
-              {t('usage.input')} <span className="text-fg">{formatNumber(usage.input_tokens)}</span>
+              {t('usage.input')} <span className="text-fg" title={fullTokens(usage.input_tokens)}>{formatTokens(usage.input_tokens)}</span>
             </span>
             <span className="tabular-nums text-muted">
-              {t('usage.output')} <span className="text-fg">{formatNumber(usage.output_tokens)}</span>
+              {t('usage.output')} <span className="text-fg" title={fullTokens(usage.output_tokens)}>{formatTokens(usage.output_tokens)}</span>
             </span>
           </div>
         )}

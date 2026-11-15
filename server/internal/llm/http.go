@@ -15,7 +15,9 @@ const (
 	callTimeout = 5 * time.Minute
 	// headerTimeout bounds the wait for the first byte of the response.
 	headerTimeout = 2 * time.Minute
-	defaultTokens = 4096
+	// anthropicDefaultOutput caps an Anthropic answer when the model's own cap is not known: the
+	// Messages API needs a value, and OpenAI-compatible services are left to their own default.
+	anthropicDefaultOutput = 16384
 	// maxAnswerBytes and maxArgumentBytes bound what one answer may stream: the text of the model,
 	// and the arguments of any one tool call. A service that streams without end is cut off.
 	maxAnswerBytes   = 1 << 20

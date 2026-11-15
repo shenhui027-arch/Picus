@@ -307,10 +307,10 @@ func (r *run) loop(l *loop) outcome {
 				return out
 			}
 			if len(calls) > 0 {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls})
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning, ToolCalls: calls})
 				l.messages = append(l.messages, replies...)
 			} else if strings.TrimSpace(resp.Text) != "" {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text})
+				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning})
 			}
 			if !called {
 				l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
@@ -340,7 +340,7 @@ func (r *run) loop(l *loop) outcome {
 					reminded = true
 					// Providers reject an empty assistant turn, so an empty answer is left out.
 					if strings.TrimSpace(resp.Text) != "" {
-						l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text})
+						l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning})
 					}
 					l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
 					continue
@@ -351,7 +351,7 @@ func (r *run) loop(l *loop) outcome {
 			return outcome{status: StatusCompleted, text: lastText}
 		}
 
-		l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls})
+		l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning, ToolCalls: calls})
 		for _, call := range calls {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
@@ -425,7 +425,8 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 	started := time.Now()
 	mctx, cancel := context.WithTimeout(r.ctx, r.limits.ModelTimeout)
 	var partial strings.Builder
-	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice, Reasoning: r.req.Reasoning},
+	resp, err := r.req.Model.Chat(mctx, llm.Request{System: system, Messages: slices.Clone(l.messages), Tools: specs, ToolChoice: toolChoice, Reasoning: r.req.Reasoning,
+		OnReasoning: func(delta string) { r.emit(Event{Type: EventThinking, Delta: delta, ParentStepID: l.parent}) }},
 		func(delta string) {
 			partial.WriteString(delta)
 			r.emit(Event{Type: EventText, Delta: delta, ParentStepID: l.parent})

@@ -16,12 +16,13 @@ type anthropicClient struct {
 	model     string
 	key       string
 	reasoning bool // the model takes a thinking effort
+	maxOutput int  // the answer cap; 0: anthropicDefaultOutput
 	timeout   time.Duration
 }
 
 // newAnthropic talks to the Anthropic Messages API, at baseURL when given (a proxy or a compatible gateway).
-func newAnthropic(baseURL, model, key string, reasoning bool) *anthropicClient {
-	return &anthropicClient{client: anthropicSDK(baseURL, key), model: model, key: key, reasoning: reasoning, timeout: callTimeout}
+func newAnthropic(baseURL, model, key string, reasoning bool, maxOutput int) *anthropicClient {
+	return &anthropicClient{client: anthropicSDK(baseURL, key), model: model, key: key, reasoning: reasoning, maxOutput: maxOutput, timeout: callTimeout}
 }
 
 func anthropicSDK(baseURL, key string) anthropic.Client {
@@ -46,11 +47,11 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
-		MaxTokens: int64(req.MaxTokens),
+		MaxTokens: int64(answerCap(req.MaxTokens, c.maxOutput)),
 		Messages:  anthropicMessages(req.Messages),
 	}
-	if req.MaxTokens <= 0 {
-		params.MaxTokens = defaultTokens
+	if params.MaxTokens <= 0 {
+		params.MaxTokens = anthropicDefaultOutput
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
@@ -77,6 +78,7 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 	c.think(&params, req)
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
+	onReasoning := req.OnReasoning
 
 	var (
 		text          strings.Builder
@@ -117,6 +119,11 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 					if onText != nil {
 						onText(event.Delta.Text)
 					}
+				}
+			case "thinking_delta":
+				// Shown to whoever follows the run; never part of the answer.
+				if event.Delta.Thinking != "" && onReasoning != nil {
+					onReasoning(event.Delta.Thinking)
 				}
 			case "input_json_delta":
 				if b := blocks[event.Index]; b != nil {
@@ -173,9 +180,22 @@ func (c *anthropicClient) think(params *anthropic.MessageNewParams, req Request)
 	if forced || inToolLoop {
 		return
 	}
-	params.MaxTokens += budget
+	total := params.MaxTokens + budget
+	if c.maxOutput > 0 && total > int64(c.maxOutput) {
+		// The model refuses max_tokens past its own cap: the budget gives way, to at most half of
+		// it, and the API wants the budget below max_tokens and at least 1024.
+		total = int64(c.maxOutput)
+		budget = min(budget, total/2)
+	}
+	if budget < minThinkingBudget || budget >= total {
+		return
+	}
+	params.MaxTokens = total
 	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(budget)
 }
+
+// minThinkingBudget is the smallest thinking budget the Anthropic API takes.
+const minThinkingBudget = 1024
 
 // anthropicFailure prefers the error of the context (cancelled, timed out) over the transport error it caused.
 func anthropicFailure(ctx context.Context, err error, key string) error {
