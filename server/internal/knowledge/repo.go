@@ -133,9 +133,12 @@ type RepoStats struct {
 	// Files, Chunks and the counts above are the code's. NotesFiles and NotesChunks are the release
 	// notes read from the branch with a version set; NotesError is why they could not be read this
 	// time (an error code; the code index is not affected and the notes indexed before are kept).
-	NotesFiles  int    `json:"notes_files"`
-	NotesChunks int    `json:"notes_chunks"`
-	NotesError  string `json:"notes_error"`
+	NotesFiles  int `json:"notes_files"`
+	NotesChunks int `json:"notes_chunks"`
+	// NotesSkipped are the release notes files left out (too large, binary, a too long line, a path
+	// taken), counted apart from the code's.
+	NotesSkipped int    `json:"notes_skipped"`
+	NotesError   string `json:"notes_error"`
 	// LimitsHit names the limits that cut the index short: "files", "chunks", "notes_files",
 	// "notes_chunks". When the code's cut it, Unindexed names the top-level folders ("/" for files
 	// at the top) whose matching files were left out, the most first.
@@ -168,7 +171,7 @@ func (s *RepoStats) countChunker(filePath, chunkedBy string) {
 }
 
 func (s RepoStats) partial() bool {
-	return len(s.LimitsHit) > 0 || s.NotesError != "" || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
+	return len(s.LimitsHit) > 0 || s.NotesError != "" || s.NotesSkipped > 0 || s.SkippedLarge > 0 || s.SkippedLongLines > 0 || s.SkippedConflict > 0
 }
 
 func (s RepoStats) json() []byte {

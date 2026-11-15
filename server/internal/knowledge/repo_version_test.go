@@ -3,6 +3,7 @@ package knowledge
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -302,14 +303,66 @@ func TestNotesStandApart(t *testing.T) {
 	}
 	server.refuse.Store("")
 
-	// The notes run out of their time: the code index is stored all the same.
-	server.slow.Store(tip)
-	repoNotesTimeout = 300 * time.Millisecond
-	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
-		t.Fatalf("sync: %d", rec.Code)
+	// The tag moves, and the notes run out of their time: the code at the new tag is stored all the
+	// same.
+	moved := server.commit(map[string]*string{"b/x.go": str("package b\n\nfunc X() { /* moved */ }\n")})
+	if err := server.repo.DeleteTag("1.0.0"); err != nil {
+		t.Fatal(err)
 	}
-	synced = env.waitSynced()
-	if synced.Status != "partial" || synced.Stats.NotesError != "knowledge.repo_timeout" || synced.LastCommit != code || synced.Stats.Files != 2 {
-		t.Fatalf("notes out of time: %+v", synced)
+	server.tag("1.0.0", false)
+	server.slow.Store(server.commit(map[string]*string{"CHANGELOG.md": str("# 4\n")})) // the branch, past the tag
+	repoNotesTimeout = 300 * time.Millisecond
+	synced = scheduled()
+	var moveBody string
+	if err := env.pool.QueryRow(ctx, `SELECT body FROM knowledge_documents WHERE repo_path = 'b/x.go'`).Scan(&moveBody); err != nil {
+		t.Fatal(err)
+	}
+	if synced.Status != "partial" || synced.Stats.NotesError != "knowledge.repo_timeout" || synced.LastCommit != moved || synced.Stats.Files != 2 ||
+		!strings.Contains(moveBody, "moved") {
+		t.Fatalf("notes out of time: %+v; b/x.go %q", synced, moveBody)
+	}
+}
+
+// Release notes left out are counted apart from the code and anew on each read: a branch that keeps
+// moving does not pile them up, and once the file is gone the source is whole again.
+func TestNotesSkippedDoNotPileUp(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.startRepoSync()
+	server, web := newGitServer(t, "")
+	big := strings.Repeat("a line of release notes\n", repoFileMax/20)
+	server.commit(map[string]*string{"a.go": str("package a\n\nfunc A() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/big.md": str(big)})
+	server.tag("1.0.0", false)
+	body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": "1.0.0"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	if synced.Status != "partial" || synced.Stats.NotesSkipped != 1 || synced.Stats.SkippedLarge != 0 || synced.Stats.NotesFiles != 1 {
+		t.Fatalf("first: %+v", synced.Stats)
+	}
+	scheduled := func() Repo {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET next_sync_at = now() - interval '1 second', last_attempt_at = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		env.module.wakeRepoSync()
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if repo := env.waitSynced(); repo.LastAttemptAt != nil {
+				return repo
+			}
+		}
+		t.Fatal("no scheduled sync")
+		return Repo{}
+	}
+	for i := range 2 {
+		server.commit(map[string]*string{"CHANGELOG.md": str(fmt.Sprintf("# %d\n", i+2))})
+		if synced = scheduled(); synced.Status != "partial" || synced.Stats.NotesSkipped != 1 || synced.Stats.SkippedLarge != 0 {
+			t.Fatalf("branch moved %d times: %+v", i+1, synced.Stats)
+		}
+	}
+	server.commit(map[string]*string{"releases/big.md": nil})
+	if synced = scheduled(); synced.Status != "ok" || synced.Stats.NotesSkipped != 0 {
+		t.Fatalf("the large file gone: %+v", synced)
 	}
 }
