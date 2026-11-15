@@ -39,6 +39,7 @@ const symbolSchema = `{
 // name is the model's error: say which sources exist.
 func (t *toolset) findDefinition() agent.Tool {
 	return knowledgeTool("find_definition",
+		brief("已知函数或类型名、要找它在哪里定义时用：返回定义所在的仓库、文件和声明行。"),
 		"在知识库的代码仓库来源里按符号名找定义，返回来源、路径、所属符号、声明行和原文链接。"+
 			"何时用：报错已经定位到某个函数后，找它的定义，查看它在哪个文件、属于哪个类型。"+
 			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 10，上限 50。"+
@@ -121,6 +122,7 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 // total lines, files, returned lines, and the note above.
 func (t *toolset) findReferences() agent.Tool {
 	return knowledgeTool("find_references",
+		brief("已知函数或配置项名、要找谁调用或用到它时用：返回按文件分组的引用行。"),
 		"在知识库的代码仓库来源里按符号名找引用，按文件分组返回引用行、所在符号和原文链接。"+
 			"何时用：看谁调用了某个函数、哪些地方用到某个配置项，了解改动可能影响哪些代码。"+
 			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 30，上限 200，按引用行计数。"+

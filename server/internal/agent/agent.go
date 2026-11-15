@@ -13,6 +13,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"picus/internal/auth"
@@ -44,6 +45,13 @@ type Tool struct {
 	// reading off: CapabilityKnowledge for everything that reads the knowledge base, its code
 	// repositories and their history included. "" for the rest.
 	Capability string
+	// Brief is the declaration of the tool: one sentence of at most 120 characters telling the
+	// model when to use it and what it returns, enough to tell it from its neighbours and load it
+	// by name. No parameters or usage details; those are in Description.
+	Brief string
+	// Resident lists the roles (RoleAssistant, RoleInvestigation) whose runs get the tool in full
+	// on every turn. A run playing any other role sees only its Brief and loads it on demand.
+	Resident []string
 	// Run carries out one call. args is valid JSON. An error is shown to the model as a failed
 	// call; return a *UserError for failures the model should read and react to (bad query, data
 	// source down, nothing found) and any other error for the unexpected.
@@ -52,6 +60,15 @@ type Tool struct {
 
 // CapabilityKnowledge marks the tools that read the knowledge base.
 const CapabilityKnowledge = "knowledge"
+
+// Roles a run plays, for Tool.Resident.
+const (
+	RoleAssistant     = "assistant"     // the conversation in the console
+	RoleInvestigation = "investigation" // the automatic investigation of an incident
+)
+
+// ResidentFor reports whether a run playing role gets the tool in full on every turn.
+func (t Tool) ResidentFor(role string) bool { return slices.Contains(t.Resident, role) }
 
 // ToolResult is what a call produced.
 type ToolResult struct {

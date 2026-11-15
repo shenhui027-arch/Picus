@@ -34,6 +34,7 @@ const logqlSchema = `{
 
 func (t *toolset) queryLogQL() agent.Tool {
 	return tool("query_logql",
+		brief("要按关键字、trace_id 或具体条件精确查日志原文时用：执行 LogQL，返回最新的匹配行。"),
 		"按关键字、trace_id 或具体条件精确查找日志原文时用。想知道一个服务在一段时间里报了什么、什么变多了，先用 log_overview（模板和计数，不是原文），再按模板用 log_samples 取原文；要行数分布用 log_stats。返回最新的若干行（新的在前），每行带时间、级别、服务、trace_id（有的话）和正文（单行超过 500 字符会截断并标明）；各行都相同的标签只在 common_labels 里给一次。"+
 			"参数：query 必填（LogQL，选择器如 {service_name=\"checkout\"}，可加 |= \"关键字\" 过滤）；默认查最近 60 分钟；limit 默认 50，上限 200。"+
 			"按级别过滤用管道 | detected_level=\"error\"（级别是结构化元数据，不是流标签；|= \"error\" 只匹配日志正文）。"+

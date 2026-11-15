@@ -125,7 +125,9 @@ func (t *toolset) logWindow(a timeArgs, def, maxMinutes int) (window, error) {
 }
 
 func (t *toolset) logStats() agent.Tool {
-	return tool("log_stats", "日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 三选一。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
+	return tool("log_stats",
+		brief("要看日志量按级别、服务和时间怎么分布时用：返回精确的行数统计，不含日志原文。"),
+		"日志行数的真实分布，不取原文：时间窗内按级别、按服务（每个服务再分级别）的行数，以及按级别的时间走势（12 个时间桶）。何时用：先看哪个服务、哪个级别的日志在什么时候变多，再决定看谁的概览。参数：service、services、selector 三选一。数字由 Loki 直接统计，是精确的。", logStatsSchema, t.runLogStats)
 }
 
 type logStatsLevel struct {
@@ -383,6 +385,7 @@ func (t *toolset) overviewBaseline(ctx context.Context, user auth.User, fault wi
 
 func (t *toolset) logOverview() agent.Tool {
 	return tool("log_overview",
+		brief("要知道服务及其上下游在故障前后日志变了什么时用：返回归并后的模板、前后行数和变化类型。", agent.RoleInvestigation),
 		"把范围内的日志归并成模板（变化部分显示为 <*>），给出每个模板在故障窗和基线的行数、变化类型（new 新出现、surge 突增、gone 消失、unseen 基线没读全、无法判断是不是新出现、unread 故障窗没读全、无法判断是否消失（此时 count 的 0 不是确定值）、steady 无明显变化）、级别、服务、首次出现时间和一行样例；新出现和突增的 warn 及以上模板优先，并说明扫描范围和盲区。"+
 			"何时用：想知道一个服务和它的依赖在故障前后报了什么、相比正常时变了什么，在读原文之前先用。"+
 			"如何读：estimated 为 true 时故障窗行数是估算、baseline_estimated 为 true 时基线行数是估算，否则是精确计数；排序只按行数的对数加权，行数很少的模板也可能是原因；报错的服务不一定是根因。blind_spots 和 scan 说明看不到什么，不能把那里的沉默当作没有问题的证据。"+
@@ -904,6 +907,7 @@ func (c *templateCache) get(key templateKey, now time.Time) (templateEntry, bool
 
 func (t *toolset) logSamples() agent.Tool {
 	return tool("log_samples",
+		brief("要读 log_overview 中某个模板的原文时用：返回该模板的日志行及其 trace_id。", agent.RoleInvestigation),
 		"读取 log_overview 返回的一个模板的日志原文，每行带时间、级别、服务和 trace_id（有的话），并给出可复现的 LogQL 和时间窗。"+
 			"何时用：看过 log_overview 后，读懂某个模板实际说了什么，或取 trace_id 用 get_trace 追踪；原文样例可以引用为证据。"+
 			"id 必须来自本次运行的 log_overview；order 默认 first（最早几行，看从哪里开始），peak 是最繁忙的一分钟，latest 是最新几行。"+
