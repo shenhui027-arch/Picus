@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ type LogSignal struct {
 type Input struct {
 	Alert             string // the object the alert names; where the search starts, not a suspect by itself
 	AlertAt           time.Time
+	AlertHistory      time.Duration  // own metric history before Fault.Start; -1 means unknown or inapplicable
 	Location          *time.Location // nil means UTC for evidence text
 	Fault             Window
 	Objects           []ObjectSignals
@@ -119,7 +121,7 @@ type Candidate struct {
 	Change Change // Kind == ChangeUnknown when no change of state was seen
 	// FirstFailure is the call where it first hurt, from the trace summary; nil when traces say nothing.
 	FirstFailure *Location
-	Onset        *Onset // its earliest onset; nil when it has no metrics
+	Onset        *Onset // its earliest onset; nil when metrics or baseline history are insufficient
 	Ranks        []SignalRank
 	Supports     []Evidence
 	Against      []Evidence
@@ -133,10 +135,17 @@ type Excluded struct {
 	Reason string // one Chinese sentence
 }
 
+// Elevated is an unhealthy error-rate baseline, not evidence of a root cause.
+type Elevated struct {
+	Object, Kind, Metric string
+	Baseline             float64
+}
+
 // Verdicts of a ranking.
 const (
-	VerdictCandidates = "candidates"
-	VerdictNoAnomaly  = "no_anomaly" // nothing in scope changed in a way the data can show
+	VerdictCandidates           = "candidates"
+	VerdictNoAnomaly            = "no_anomaly"            // nothing in scope changed in a way the data can show
+	VerdictInsufficientBaseline = "insufficient_baseline" // observations are clues until enough history exists
 )
 
 // Result is the answer to an Input.
@@ -147,10 +156,17 @@ type Result struct {
 	Excluded   []Excluded
 	BlindSpots []string // what was not checked or is missing, in Chinese, for the model and the report
 	Note       string   // weak trace or log observations that cannot establish an anomaly
+	Elevated   []Elevated
 }
 
 // MaxCandidates keeps the shortlist at the five objects a reader can inspect together (§4.4).
 const MaxCandidates = 5
+
+// UnhealthyErrorRate matches the platform service health verdict: error rates at or above 5% are down.
+const UnhealthyErrorRate = 0.05
+
+// Three baseline caveats keep the no-anomaly explanation brief and leave room in the tool output.
+const rankElevatedLimit = 3
 
 // A fifth of the sample must end here, or exceed its known baseline share, to explain the alert.
 const rankTraceMinContrast = 0.2
@@ -170,14 +186,21 @@ const rankLogOnsetTolerance = onsetSustain
 // One detection interval tolerates rate-window smoothing without reversing which flow rose first.
 const rankTrafficLeadTolerance = onsetSustain
 
+// Propagation is nearly immediate, but rate smoothing plus one sampling step delays detection; allow at least two minutes.
+const rankRecurringMinTolerance = 2 * time.Minute
+
+// Most prior episodes must spare the alerting object before recurrence can count as unrelated baseline activity.
+const rankRecurringUnsyncedShare = 0.5
+
 // Rank orders the objects of in (§4.4).
 //
 // Candidates are the alerting object and everything it depends on, directly or not, plus the
 // edges between them and the hosts they run on, when those show a change. Rules that set an
 // object aside: it is a symptom (something it calls is abnormal and began no later), it has no
 // path to the alerting object, its activity began only after the symptom ended, or its pattern
-// was there in the baseline already. The rest are ordered by combining, by rank and without
-// weights, the strength of the anomaly, the support of the trace summary, the order of onsets
+// repeatedly spared the alerting object while its historical metrics were known. The rest are
+// ordered by combining, by rank and without weights, the strength of the anomaly, the support
+// of the trace summary, the order of onsets
 // (overlapping intervals tie), the change of state and the novelty of the logs. A signal that is
 // unknown for a candidate takes the middle rank rather than dropping out of its mean.
 //
@@ -186,12 +209,21 @@ const rankTrafficLeadTolerance = onsetSustain
 // fail or spend their time. Everything set aside is listed with its rule; everything unknown
 // is listed as a blind spot.
 // When signal ranks tie, investigate the object with more additional failed requests first.
+// Repeated failures remain suspects unless known historical observations show that most did not affect the alerting object.
 func Rank(in Input) Result {
 	loc := in.Location
 	if loc == nil {
 		loc = time.UTC
 	}
 	result := Result{Verdict: VerdictNoAnomaly, Candidates: []Candidate{}}
+	// Short own history cannot establish either normality or a root-cause shortlist.
+	insufficientBaseline := in.AlertHistory >= 0 && in.AlertHistory < MinBaselineHistory
+	baselineNote := ""
+	if insufficientBaseline {
+		result.Verdict = VerdictInsufficientBaseline
+		baselineNote = fmt.Sprintf("基线历史只有 %d 分钟（至少需要 %d 分钟），无法判断这些错误和日志是这次新出现的还是平时就有", int(in.AlertHistory/time.Minute), int(MinBaselineHistory/time.Minute))
+		result.BlindSpots = append(result.BlindSpots, baselineNote)
+	}
 	objects := rankObjects(in)
 	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault, loc)
 	traceKind := rankTraceKind(in)
@@ -257,7 +289,7 @@ func Rank(in Input) Result {
 		}
 		if !item.visible {
 			if rankBackground(object) {
-				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样的指标模式或同样常见的终止错误，未见新的指标、状态或日志变化"})
+				result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "基线里已有同样常见的终止错误，未见新的指标、状态或日志变化"})
 			}
 			continue
 		}
@@ -267,6 +299,13 @@ func Rank(in Input) Result {
 		}
 		if !item.measured && !rankMissing(object, "metrics") {
 			continue
+		}
+		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline {
+			visible[name] = false
+			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "baseline", "此前它发作时告警对象没有出现同类异常，解释不了这次的告警"})
+			continue
+		} else if unknown {
+			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "time", Text: "告警对象当时的数据缺失，无法判断是否同步"})
 		}
 		if trafficReason != "" && rankTrafficCarrier(item, in.Fault) {
 			result.Affected = append(result.Affected, name)
@@ -288,9 +327,11 @@ func Rank(in Input) Result {
 	if len(weak) > 0 {
 		result.Note = "以下对象仅有调用链或日志信号，未见指标异常或有效状态变化，未作为候选：" + rankBriefNames(weak)
 	}
-	if note := rankAlertGate(in); note != "" {
+	// Gate G can only judge normality when the baseline is long enough to compare.
+	if note := rankAlertGate(in); !insufficientBaseline && note != "" {
 		if !rankAlertCausal(items, alertSymptom, in.Fault) {
 			result.Note = note
+			result.Elevated = rankElevated(in, objects, downstream)
 			return result
 		}
 		result.Note = "告警对象自身未见持续异常或通过基线检验的间歇异常，但范围内存在不晚于症状、可解释本次告警的因果类状态变化，保留候选供复核"
@@ -301,6 +342,9 @@ func Rank(in Input) Result {
 	if len(items) == 0 {
 		if result.Note == "" {
 			result.Note = "范围内未见指标异常或有效状态变化"
+		}
+		if !insufficientBaseline {
+			result.Elevated = rankElevated(in, objects, downstream)
 		}
 		return result
 	}
@@ -343,9 +387,17 @@ func Rank(in Input) Result {
 		if i == MaxCandidates {
 			break
 		}
-		result.Candidates = append(result.Candidates, item.candidate)
+		candidate := item.candidate
+		if insufficientBaseline {
+			// Keep the ranking as clues, but insufficient history cannot establish onset order.
+			candidate.Onset = nil
+			isOrder := func(e Evidence) bool { return e.Signal == "order" }
+			candidate.Supports = slices.DeleteFunc(candidate.Supports, isOrder)
+			candidate.Against = append([]Evidence{{Signal: "time", Text: baselineNote}}, slices.DeleteFunc(candidate.Against, isOrder)...)
+		}
+		result.Candidates = append(result.Candidates, candidate)
 	}
-	if len(result.Candidates) > 0 {
+	if len(result.Candidates) > 0 && !insufficientBaseline {
 		result.Verdict = VerdictCandidates
 	}
 	// Impact follows reverse call paths; independent candidates remain candidates.
@@ -398,7 +450,50 @@ func Rank(in Input) Result {
 	}
 	sort.Strings(result.Affected)
 	result.BlindSpots = rankUnique(result.BlindSpots)
+	if result.Verdict == VerdictNoAnomaly {
+		result.Elevated = rankElevated(in, objects, downstream)
+	}
 	return result
+}
+
+// Only own SERVER-span error rates share service health semantics; caller and edge failures also count client errors.
+func rankElevated(in Input, objects map[string]ObjectSignals, downstream map[string]bool) []Elevated {
+	byMetric := map[[2]string]Elevated{}
+	for _, object := range in.Objects {
+		name, kind := object.Name, objects[object.Name].Kind
+		if !downstream[name] || kind != KindService {
+			continue
+		}
+		for _, metric := range object.Onsets {
+			baseline := metric.Onset.Baseline
+			if metric.Metric != "error_rate" || metric.Kind != MetricErrorRate || metric.Source != "" || !(baseline >= UnhealthyErrorRate) {
+				continue
+			}
+			// Duplicate own-metric rows share one entry; retain the highest measured baseline.
+			key := [2]string{name, metric.Metric}
+			if previous, ok := byMetric[key]; !ok || baseline > previous.Baseline {
+				byMetric[key] = Elevated{Object: name, Kind: kind, Metric: metric.Metric, Baseline: baseline}
+			}
+		}
+	}
+	var elevated []Elevated
+	for _, row := range byMetric {
+		elevated = append(elevated, row)
+	}
+	sort.Slice(elevated, func(i, j int) bool {
+		a, b := elevated[i], elevated[j]
+		if a.Baseline != b.Baseline {
+			return a.Baseline > b.Baseline
+		}
+		if a.Object != b.Object {
+			return a.Object < b.Object
+		}
+		return a.Metric < b.Metric
+	})
+	if len(elevated) > rankElevatedLimit {
+		elevated = elevated[:rankElevatedLimit]
+	}
+	return elevated
 }
 
 // The five signals vote by their own ranks; an unread signal takes a neutral middle rank.
@@ -578,7 +673,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 			callee := objects[edge.Server]
 			callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
 			for _, metric := range object.Onsets {
-				if metric.Metric != "server_p99" && (metric.Onset.Status == StatusAnomalous || metric.Onset.Quality.Recurring) {
+				if metric.Metric != "server_p99" && metric.Onset.Status == StatusAnomalous {
 					metric.Metric = name + " 的 " + metric.Metric
 					callee.Onsets = append(callee.Onsets, metric)
 				}
@@ -611,7 +706,7 @@ func rankObjects(in Input) map[string]ObjectSignals {
 		callee := objects[edge.Server]
 		callee.Onsets = append([]MetricOnset(nil), callee.Onsets...)
 		for _, metric := range object.Onsets {
-			if metric.Onset.Status == StatusAnomalous || metric.Onset.Quality.Recurring {
+			if metric.Onset.Status == StatusAnomalous {
 				metric.Metric = name + " 的 " + metric.Metric
 				callee.Onsets = append(callee.Onsets, metric)
 			}
@@ -695,9 +790,6 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		onset := metric.Onset
 		if onset.Status == StatusNormal && metric.Kind != MetricSaturation {
 			item.known[0] = true
-		}
-		if onset.Quality.Recurring {
-			candidate.Against = append(candidate.Against, Evidence{Signal: "strength", Text: metric.Metric + "：基线里已有同样的模式，不作为本次事件的新异常", Query: metric.Query})
 		}
 		if onset.Status != StatusAnomalous {
 			continue
@@ -937,7 +1029,7 @@ func rankPersistent(onset Onset, fault Window) bool {
 	}
 }
 
-// rankOngoing includes baseline-checked intermittent faults because recurring new failures can sustain an alert.
+// rankOngoing accepts sustained shapes and baseline-checked intermittent faults even when recovery occurred inside the fault window.
 func rankOngoing(onset Onset, fault Window) bool {
 	return rankPersistent(onset, fault) || onset.Status == StatusAnomalous && onset.Shape == ShapeIntermittent &&
 		(onset.RecoveredAt.IsZero() || onset.RecoveredAt.After(fault.Start))
@@ -979,6 +1071,7 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 }
 
 // rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
+// Each episode must satisfy the same persistence rule; recurrence alone cannot distinguish a fault from harmless periodic spikes.
 func rankAlertGate(in Input) string {
 	if in.Alert == "" {
 		return ""
@@ -1003,7 +1096,11 @@ func rankAlertGate(in Input) string {
 		}
 		known = true
 		for _, onset := range rankOnsetEpisodes(metric.Onset) {
-			if onset.Direction == "up" && rankOngoing(onset, in.Fault) && rankEpisodeInFault(onset, in.Fault) {
+			// A recurring episode passes even when it is short and already over: an alert that fired
+			// on the latest round of a failure seen before is that failure, and the investigation
+			// often starts just after the round ended. Whether a recurring spike is harmless is for
+			// the reader to judge; the candidate says how often it happened before.
+			if onset.Direction == "up" && (rankOngoing(onset, in.Fault) || onset.Quality.Recurring) && rankEpisodeInFault(onset, in.Fault) {
 				return ""
 			}
 		}
@@ -1235,13 +1332,86 @@ func rankMissing(object ObjectSignals, signal string) bool {
 	return false
 }
 
-// rankBackground excludes recurring metrics or background failures because ordinary baseline behavior is not an incident change.
-func rankBackground(object ObjectSignals) bool {
-	for _, metric := range object.Onsets {
-		if metric.Onset.Status == StatusNormal && metric.Onset.Quality.Recurring {
-			return true
+// rankRecurringBaseline requires known historical non-coincidence: prior failures that spared the alert cannot explain it now.
+// Missing history is unknown, and an independent new anomaly must not be erased by another metric's routine recurrence.
+// Otherwise immediate propagation can appear late by one rate window and one coarser sampling step.
+func rankRecurringBaseline(object ObjectSignals, in Input, kind MetricKind) (bool, bool) {
+	if in.Alert == "" || object.Name == in.Alert {
+		return false, false
+	}
+	var alert ObjectSignals
+	for _, candidate := range in.Objects {
+		if candidate.Name == in.Alert {
+			alert = candidate
+			break
 		}
 	}
+	recurring, baseline, unknown := false, true, false
+	for _, metric := range object.Onsets {
+		onset := metric.Onset
+		if !rankEpisodeInFault(onset, in.Fault) {
+			continue
+		}
+		if !onset.Quality.Recurring {
+			baseline = false
+			continue
+		}
+		recurring = true
+		unsynced := 0
+		for _, at := range onset.Earlier {
+			synchronous, known := false, false
+			for _, observed := range alert.Onsets {
+				if observed.Source == "callers" || observed.Kind != kind {
+					continue
+				}
+				tolerance := max(rankRecurringMinTolerance,
+					max(onset.RateWindow, observed.Onset.RateWindow)+max(onset.Step, observed.Onset.Step))
+				observedKnown := false
+				for _, coverage := range observed.Onset.Known {
+					if !at.Add(-tolerance).Before(coverage.Start) && at.Add(tolerance).Before(coverage.End) {
+						observedKnown = true
+						break
+					}
+				}
+				if !observedKnown {
+					continue
+				}
+				known = true
+				for _, episode := range rankOnsetEpisodes(observed.Onset) {
+					if episode.Status != StatusAnomalous || episode.Direction != "up" {
+						continue
+					}
+					end := episode.End
+					if !episode.RecoveredAt.IsZero() {
+						end = episode.RecoveredAt
+					} else if !in.Fault.End.IsZero() {
+						end = in.Fault.End
+					}
+					if !at.Before(episode.Start.Add(-tolerance)) && !at.After(end.Add(tolerance)) {
+						synchronous = true
+					}
+					for _, earlier := range episode.Earlier {
+						if !at.Before(earlier.Add(-tolerance)) && !at.After(earlier.Add(tolerance)) {
+							synchronous = true
+						}
+					}
+				}
+			}
+			if !known {
+				unknown = true
+			} else if !synchronous {
+				unsynced++
+			}
+		}
+		if float64(unsynced) <= float64(len(onset.Earlier))*rankRecurringUnsyncedShare {
+			baseline = false
+		}
+	}
+	return recurring && baseline && !unknown, unknown
+}
+
+// rankBackground excludes ordinary terminal failures only when the baseline already explains their frequency.
+func rankBackground(object ObjectSignals) bool {
 	for _, stat := range object.Errors {
 		if stat.NormalKnown && stat.Traces > 0 && stat.Share <= stat.NormalShare {
 			return true

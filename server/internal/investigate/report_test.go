@@ -115,23 +115,34 @@ func TestCheckCandidates(t *testing.T) {
 		agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3", Result: result("db-a", "cache", "db-b", "queue")},
 		agent.Step{ID: 21, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E4", Result: result("api", "db-a", "web-gateway→member-svc")},
 	)
+	// The last call says the baseline is too short: its candidates are clues only.
+	short := append(slices.Clone(steps), agent.Step{ID: 22, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E5",
+		Result: strings.Replace(result("api"), `"verdict":"candidates"`, `"verdict":"insufficient_baseline"`, 1)})
 	cases := []struct {
-		name string
-		over map[string]any
-		want string
+		name  string
+		over  map[string]any
+		want  string
+		steps []agent.Step // nil uses steps
 	}{
-		{"chosen from the last result, challenged", map[string]any{"candidate": "C1", "refutation": "查了 E3 的调用链，没有推翻", "ruled_out": []map[string]string{{"candidate": "C2", "reason": "名次靠后"}}}, ""},
-		{"only an earlier result had it", map[string]any{"candidate": "C4", "refutation": "查过"}, "最后一次成功的 get_rca_candidates"},
-		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out"},
-		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空"},
-		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object"},
-		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, ""},
-		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "与 object"},
-		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, ""},
-		{"an edge written with spaces and ->", map[string]any{"candidate": "C3", "object": "web-gateway -> member-svc", "refutation": "查过"}, ""},
+		{"chosen from the last result, challenged", map[string]any{"candidate": "C1", "refutation": "查了 E3 的调用链，没有推翻", "ruled_out": []map[string]string{{"candidate": "C2", "reason": "名次靠后"}}}, "", nil},
+		{"only an earlier result had it", map[string]any{"candidate": "C4", "refutation": "查过"}, "最后一次成功的 get_rca_candidates", nil},
+		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out", nil},
+		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空", nil},
+		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object", nil},
+		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, "", nil},
+		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "与 object", nil},
+		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, "", nil},
+		{"an edge written with spaces and ->", map[string]any{"candidate": "C3", "object": "web-gateway -> member-svc", "refutation": "查过"}, "", nil},
+		{"short baseline, root cause without refutation", map[string]any{}, "基线历史不足", short},
+		{"short baseline, chosen candidate without refutation", map[string]any{"candidate": "C1"}, "基线历史不足", short},
+		{"short baseline, independent evidence given", map[string]any{"candidate": "C1", "refutation": "E1 的 CPU 指标独立显示内存耗尽"}, "", short},
+		{"short baseline, inconclusive needs none", map[string]any{"conclusion": "inconclusive"}, "", short},
 	}
 	for _, c := range cases {
-		err := check(args(c.over), steps)
+		if c.steps == nil {
+			c.steps = steps
+		}
+		err := check(args(c.over), c.steps)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
 		}

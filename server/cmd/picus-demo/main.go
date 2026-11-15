@@ -62,7 +62,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	w.fault = env("PICUS_DEMO_FAULT", "pool")
-	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate, "fault", w.fault)
+	if every, err := strconv.ParseInt(env("PICUS_DEMO_FAULT_EVERY", "10"), 10, 64); err == nil && every > faultMinutes {
+		faultEvery = every
+	}
+	log.Info("picus-demo started", "endpoint", endpoint, "rate", rate, "fault", w.fault, "fault_every_minutes", faultEvery)
 
 	var wg sync.WaitGroup
 	wg.Add(2)
