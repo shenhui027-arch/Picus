@@ -539,7 +539,8 @@ func TestFailedRunKeepsTheDraft(t *testing.T) {
 func TestFallbackReportSaysWhatItCut(t *testing.T) {
 	steps := []agent.Step{{ID: 1, Kind: agent.StepModel, Status: agent.StepOK}}
 	for i := 1; i <= maxEvidence+maxCollected+5; i++ {
-		steps = append(steps, agent.Step{ID: int64(i + 1), Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: fmt.Sprintf("E%d", i), Summary: "ok"})
+		steps = append(steps, agent.Step{ID: int64(i + 1), Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: fmt.Sprintf("E%d", i),
+			Arguments: json.RawMessage(fmt.Sprintf(`{"query":"q%d"}`, i)), Summary: fmt.Sprintf("ok %d", i)})
 	}
 	var many []map[string]string
 	for i := 1; i <= maxEvidence+3; i++ {
@@ -574,5 +575,80 @@ func TestFallbackReportSaysWhatItCut(t *testing.T) {
 	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, runSteps)
 	if len(out.truncated) != 0 {
 		t.Fatalf("truncated %q", out.truncated)
+	}
+}
+
+// A run that went round in circles: the platform's list keeps one line per call that says something
+// new (the same tool with the same arguments, in any key order, or the same summary, counts once),
+// takes the newest, gives every tool a place before one tool gets a second, and says it left calls out.
+func TestFallbackEvidenceSkipsRepeatsAndCoversTools(t *testing.T) {
+	var steps []agent.Step
+	n := 0
+	call := func(tool, arguments, summary string) {
+		n++
+		steps = append(steps, agent.Step{ID: int64(100 + n), Seq: n, Kind: agent.StepTool, Name: tool, Status: agent.StepOK,
+			Ref: fmt.Sprintf("E%d", n), Arguments: json.RawMessage(arguments), Summary: summary})
+	}
+	call("log_overview", `{}`, "3 个服务有错误日志")
+	call("get_rca_candidates", `{"incident_id":1}`, "2 个候选")
+	for i := 0; i < 500; i++ {
+		if i%2 == 0 {
+			call("query_promql", `{"query":"up","range":"15m"}`, "5 条序列，最新值最大 1")
+		} else {
+			call("query_promql", `{ "range": "15m", "query": "up" }`, "5 条序列，最新值最大 1")
+		}
+		if i%100 == 0 {
+			// Other arguments, the same answer: a repeat as well.
+			call("query_promql", fmt.Sprintf(`{"query":"up","range":"%dm"}`, 16+i), "5 条序列，最新值最大 1")
+		}
+	}
+	call("query_logql", `{"query":"{app=\"api\"}"}`, "12 条错误")
+	call("query_promql", `{"query":"rate(errors[5m])"}`, "错误率 3%")
+	call("log_overview", `{}`, "3 个服务有错误日志") // the same call as the first one, newer
+	steps = append(steps, agent.Step{ID: 9999, Seq: n + 1, Kind: agent.StepModel, Status: agent.StepError, Error: "已到本次运行的总时长上限"})
+
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps)
+	type line struct{ tool, finding string }
+	seen := map[line]bool{}
+	tools := map[string]string{}
+	lastSeq := 0
+	for _, e := range out.evidence {
+		if seen[line{e.Tool, e.Finding}] {
+			t.Fatalf("listed twice: %s %s (%+v)", e.Tool, e.Finding, out.evidence)
+		}
+		seen[line{e.Tool, e.Finding}] = true
+		tools[e.Tool] = e.Ref
+		seq := int(e.StepID - 100)
+		if seq <= lastSeq {
+			t.Fatalf("not in the order the calls happened: %+v", out.evidence)
+		}
+		lastSeq = seq
+	}
+	if len(out.evidence) != 5 || len(tools) != 4 {
+		t.Fatalf("evidence = %+v", out.evidence)
+	}
+	// The newest of each repeated call: the last log_overview, the last "up" query.
+	if tools["log_overview"] != fmt.Sprintf("E%d", n) || !slices.Contains(refs(out.evidence), fmt.Sprintf("E%d", n-3)) {
+		t.Fatalf("not the newest calls: %+v", out.evidence)
+	}
+	if !slices.Equal(out.truncated, []string{"evidence"}) {
+		t.Fatalf("truncated = %q", out.truncated)
+	}
+
+	// More different calls than the list keeps: every tool still has a place, the newest calls are kept.
+	steps, n = nil, 0
+	call("log_overview", `{}`, "3 个服务有错误日志")
+	call("get_rca_candidates", `{"incident_id":1}`, "2 个候选")
+	for i := 0; i < maxCollected*2; i++ {
+		call("query_promql", fmt.Sprintf(`{"query":"q%d"}`, i), fmt.Sprintf("结果 %d", i))
+	}
+	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps)
+	got := refs(out.evidence)
+	want := []string{"E1", "E2"}
+	for i := n - (maxCollected - 2) + 1; i <= n; i++ {
+		want = append(want, fmt.Sprintf("E%d", i))
+	}
+	if !slices.Equal(got, want) || !slices.Equal(out.truncated, []string{"evidence"}) {
+		t.Fatalf("evidence %q, want %q; truncated %q", got, want, out.truncated)
 	}
 }

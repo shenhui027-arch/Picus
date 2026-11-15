@@ -1,4 +1,4 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
 import type { Step } from '../assistant/types';
@@ -120,20 +120,56 @@ export function useReport(id: number | null) {
   });
 }
 
+/** Some steps of an investigation, in the order they were taken; `total` counts all of them, `has_more` says older ones remain. */
+interface StepPage {
+  items: Step[];
+  total: number;
+  has_more: boolean;
+}
+
+/** How many of the coordinator's steps a page of the process holds (the specialists' come with them). */
+export const stepPageSize = 200;
+
 /**
- * Every step of one investigation. `active` keeps it polling while the run is going; it is part of
- * the key so that the run finishing triggers one last fetch with the final steps.
+ * The process of an investigation, the newest page first; `fetchNextPage` adds the page before it.
+ * `active` keeps it polling while the run is going; it is part of the key so that the run finishing
+ * triggers one last fetch with the final steps.
  */
-export function useSteps(reportId: number | undefined, enabled: boolean, active: boolean) {
-  return useQuery({
-    queryKey: ['investigate', 'steps', reportId, active],
-    queryFn: async () => {
-      const result = await api<{ items: Step[] | null; total: number }>(`/investigations/${reportId}/steps`);
-      return [...(result.items ?? [])].sort((a, b) => a.seq - b.seq);
+export function useStepPages(reportId: number, enabled: boolean, active: boolean) {
+  return useInfiniteQuery({
+    queryKey: ['investigate', 'steps', reportId, 'pages', active],
+    queryFn: ({ pageParam }) => api<StepPage>(`/investigations/${reportId}/steps?limit=${stepPageSize}${pageParam ? `&before=${pageParam}` : ''}`),
+    initialPageParam: 0,
+    getNextPageParam: last => (last.has_more && last.items.length > 0 ? last.items[0].seq : undefined),
+    select: data => {
+      // A page fetched again while the run goes on can overlap the one before it.
+      const byId = new Map<number, Step>();
+      for (const page of data.pages) for (const step of page.items) if (!byId.has(step.id)) byId.set(step.id, step);
+      return { steps: [...byId.values()].sort((a, b) => a.seq - b.seq), total: data.pages[0]?.total ?? 0 };
     },
-    enabled: enabled && reportId !== undefined,
+    enabled,
     refetchInterval: active ? 3000 : false,
     placeholderData: keepPreviousData,
+    retry: false,
+  });
+}
+
+/** The steps evidence points at, by id, whichever page of the process they are on. */
+export function useStepsById(reportId: number, ids: number[], enabled: boolean) {
+  return useQuery({
+    queryKey: ['investigate', 'steps', reportId, 'ids', ids],
+    queryFn: async () => (await api<StepPage>(`/investigations/${reportId}/steps?ids=${ids.join(',')}`)).items,
+    enabled: enabled && ids.length > 0,
+    retry: false,
+  });
+}
+
+/** The newest successful call of one tool in an investigation; null when there is none. */
+export function useLatestStep(reportId: number, tool: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['investigate', 'steps', reportId, 'tool', tool],
+    queryFn: async () => (await api<StepPage>(`/investigations/${reportId}/steps?tool=${encodeURIComponent(tool)}&limit=1`)).items[0] ?? null,
+    enabled,
     retry: false,
   });
 }

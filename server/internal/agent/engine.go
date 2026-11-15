@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -516,11 +517,15 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			} else if reason, text = r.e.describe(err); reason.Code != "" {
 				reason.Code = "llm." + reason.Code // ErrorContextTooLong among them
 			}
+			// The screen words a failure from its code and params: what the retries came to goes in both.
 			switch {
 			case tooLong > 0:
 				text += fmt.Sprintf("（服务端要求等待 %s 后再试，超过了最多等待的 %s，没有再试）", humanDuration(tooLong.Round(time.Second)), humanDuration(retryCap))
+				reason.Params = withParams(reason.Params, map[string]any{
+					ParamRetryAfter: int64(tooLong.Round(time.Second) / time.Second), ParamRetryCap: int64(retryCap / time.Second)})
 			case retries > 0:
 				text += fmt.Sprintf("（已重试 %d 次）", retries)
+				reason.Params = withParams(reason.Params, map[string]any{ParamRetries: retries})
 			}
 			step.Error = text
 			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error, errReason: reason}
@@ -551,6 +556,23 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 		return resp, r.storeFailed(err), false
 	}
 	return resp, outcome{}, true
+}
+
+// Params of Result.ErrorReason a failed model call adds to those of its code: how many times it
+// was sent again, or the wait the service asked for and the longest one waited for, in seconds,
+// when it asked for longer and was not sent again.
+const (
+	ParamRetries    = "retries"
+	ParamRetryAfter = "retry_after_s"
+	ParamRetryCap   = "retry_cap_s"
+)
+
+// withParams is params with more added, params itself left as it was.
+func withParams(params, more map[string]any) map[string]any {
+	out := make(map[string]any, len(params)+len(more))
+	maps.Copy(out, params)
+	maps.Copy(out, more)
+	return out
 }
 
 func joinSummary(a, b string) string {

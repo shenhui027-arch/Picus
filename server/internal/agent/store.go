@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,10 +129,16 @@ func (e *Engine) MarkInterrupted(ctx context.Context) error {
 // Steps returns the recorded steps of a run in the order they happened, those of the specialists
 // included (their ParentStepID points at the delegate step they ran under).
 func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
+	return e.listSteps(ctx, `WHERE run_id = $1 ORDER BY seq`, runID)
+}
+
+// listSteps returns the steps a WHERE ... ORDER BY clause picks, with their result text but not
+// the whole result nor the reasoning.
+func (e *Engine) listSteps(ctx context.Context, where string, args ...any) ([]Step, error) {
 	rows, err := e.pool.Query(ctx,
 		`SELECT id, run_id, seq, parent_step_id, kind, name, arguments, text, summary, result, truncated,
 		        status, error, ref, started_at, duration_ms, '', `+stepUsageColumns+`, NULL::text, NULL::bytea
-		   FROM agent_steps WHERE run_id = $1 ORDER BY seq`, runID)
+		   FROM agent_steps `+where, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list agent steps: %w", err)
 	}
@@ -142,6 +149,72 @@ func (e *Engine) Steps(ctx context.Context, runID int64) ([]Step, error) {
 		return nil, fmt.Errorf("list agent steps: %w", err)
 	}
 	return steps, nil
+}
+
+// StepQuery picks some steps of a run for a page that shows them, so a long run is never sent
+// whole: the steps with the given IDs, else the newest Limit successful calls of Tool, else a page
+// of the run as it went: the newest Limit steps not taken under a delegate step, before seq Before
+// when it is set, each with the steps taken under it.
+type StepQuery struct {
+	IDs    []int64
+	Tool   string
+	Before int
+	Limit  int
+}
+
+// StepPage is what a StepQuery found, in the order the steps were taken.
+type StepPage struct {
+	Items []Step `json:"items"`
+	// Total counts every step of the run.
+	Total int `json:"total"`
+	// HasMore says older steps of the same kind remain past Limit.
+	HasMore bool `json:"has_more"`
+}
+
+// FindSteps answers q about run runID.
+func (e *Engine) FindSteps(ctx context.Context, runID int64, q StepQuery) (StepPage, error) {
+	var page StepPage
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM agent_steps WHERE run_id = $1`, runID).Scan(&page.Total); err != nil {
+		return StepPage{}, fmt.Errorf("count agent steps: %w", err)
+	}
+	var err error
+	switch {
+	case q.IDs != nil:
+		page.Items, err = e.listSteps(ctx, `WHERE run_id = $1 AND id = ANY($2) ORDER BY seq`, runID, q.IDs)
+	case q.Tool != "":
+		page.Items, err = e.listSteps(ctx, `WHERE run_id = $1 AND kind = $2 AND name = $3 AND status = $4 ORDER BY seq DESC LIMIT $5`,
+			runID, StepTool, q.Tool, StepOK, q.Limit+1)
+		if len(page.Items) > q.Limit {
+			page.Items, page.HasMore = page.Items[:q.Limit], true
+		}
+		slices.Reverse(page.Items)
+	default:
+		var top []int64
+		rows, qerr := e.pool.Query(ctx, `SELECT id FROM agent_steps WHERE run_id = $1 AND parent_step_id IS NULL AND ($2 = 0 OR seq < $2)
+			ORDER BY seq DESC LIMIT $3`, runID, q.Before, q.Limit+1)
+		if qerr != nil {
+			return StepPage{}, fmt.Errorf("page agent steps: %w", qerr)
+		}
+		if top, err = pgx.CollectRows(rows, pgx.RowTo[int64]); err != nil {
+			return StepPage{}, fmt.Errorf("page agent steps: %w", err)
+		}
+		if len(top) > q.Limit {
+			top, page.HasMore = top[:q.Limit], true
+		}
+		page.Items, err = e.listSteps(ctx, `WHERE id IN (
+			WITH RECURSIVE tree AS (
+				SELECT id FROM agent_steps WHERE id = ANY($1)
+				UNION ALL
+				SELECT s.id FROM agent_steps s JOIN tree ON s.parent_step_id = tree.id WHERE s.run_id = $2
+			) SELECT id FROM tree) ORDER BY seq`, top, runID)
+	}
+	if err != nil {
+		return StepPage{}, err
+	}
+	if page.Items == nil {
+		page.Items = []Step{}
+	}
+	return page, nil
 }
 
 // ErrNoStep means the step asked for does not exist.

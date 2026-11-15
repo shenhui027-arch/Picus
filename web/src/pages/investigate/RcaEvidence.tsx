@@ -246,18 +246,10 @@ function Sections({ data }: { data: CandidatesData }) {
   );
 }
 
-/** The newest successful candidates step of an investigation, parsed; null when there is none. */
-function useCandidates(steps: Step[] | undefined): CandidatesData | null {
-  return useMemo(() => {
-    const step = [...(steps ?? [])].reverse().find(item => item.name === 'get_rca_candidates' && item.status === 'ok' && item.result);
-    return step ? parseResult<CandidatesData>(step.result) : null;
-  }, [steps]);
-}
-
-/** In the report body, under the root cause: the ranked candidates, which one the report chose, and what was ruled out. */
-export function RcaCandidates({ report, steps, headingClass }: { report: Report; steps: Step[] | undefined; headingClass: string }) {
+/** In the report body, under the root cause: the ranked candidates, which one the report chose, and what was ruled out. `step` is the newest successful candidates call of the investigation. */
+export function RcaCandidates({ report, step, headingClass }: { report: Report; step: Step | null | undefined; headingClass: string }) {
   const { t } = useTranslation('investigate', { keyPrefix: 'rca' });
-  const data = useCandidates(steps);
+  const data = useMemo(() => (step?.result ? parseResult<CandidatesData>(step.result) : null), [step]);
   if (!data) return null;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
