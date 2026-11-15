@@ -111,7 +111,17 @@ type historyTurn struct {
 func (t historyTurn) bytes() int {
 	size := 0
 	for _, msg := range t.messages {
-		size += len(msg.Text)
+		size += messageBytes(msg)
+	}
+	return size
+}
+
+// messageBytes is the size of a message of the history as the estimate counts it: the thinking of
+// a reply included, which goes along wherever the model replays it.
+func messageBytes(msg llm.Message) int {
+	size := len(msg.Text)
+	if msg.Reasoning != nil {
+		size += len(msg.Reasoning.Text) + len(msg.Reasoning.State)
 	}
 	return size
 }
@@ -236,7 +246,9 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64)
 			if msg.Question != nil {
 				note += msg.Question.note()
 			}
-			e = llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(msg.Content + note)}
+			// The thinking goes along as stored; whether it is sent is for the llm client to say, by
+			// the model's profile.
+			e = llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(msg.Content + note), Reasoning: msg.Reasoning}
 		}
 		t.messages = append(t.messages, e)
 	}
@@ -267,9 +279,9 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 	start := 0
 	if bounded {
 		start = len(entries)
-		for start > 0 && budget-len(entries[start-1].Text) >= 0 {
+		for start > 0 && budget-messageBytes(entries[start-1]) >= 0 {
 			start--
-			budget -= len(entries[start].Text)
+			budget -= messageBytes(entries[start])
 		}
 		truncated = truncated || start > 0
 	}
@@ -279,9 +291,14 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 		kept = kept[1:]
 	}
 	add := func(msg llm.Message) {
-		// A skipped reply leaves two user messages in a row; some providers refuse that.
+		// A skipped reply leaves two user messages in a row; some providers refuse that. Of two
+		// replies in a row, the thinking of the first stays (the second's when the first has none):
+		// a thinking goes back whole or not at all, never two joined into one.
 		if n := len(out); n > 0 && out[n-1].Role == msg.Role {
 			out[n-1].Text += "\n\n" + msg.Text
+			if out[n-1].Reasoning == nil {
+				out[n-1].Reasoning = msg.Reasoning
+			}
 			return
 		}
 		out = append(out, msg)

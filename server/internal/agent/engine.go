@@ -120,6 +120,7 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 		ToolCalls:   r.toolCalls,
 		Duration:    ended.Sub(started),
 		Usage:       r.usage,
+		Reasoning:   r.reasoning,
 	}
 	if r.contextTokens > 0 {
 		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
@@ -152,6 +153,7 @@ type run struct {
 
 	contextTokens int // of the last turn of the coordinator
 	contextParts  ContextParts
+	reasoning     *llm.Reasoning // of the last turn of the coordinator
 }
 
 // loop is one agent working within the run: the coordinator, or a specialist on a sub-task.
@@ -294,6 +296,9 @@ func (r *run) loop(l *loop) outcome {
 		}
 		parts := r.fit(l, l.system, specs)
 		resp, out, ok := r.modelTurn(l, specs, parts)
+		if l.parent == nil {
+			r.reasoning = resp.Reasoning
+		}
 		if !ok {
 			if out.text == "" {
 				out.text = lastText
@@ -414,6 +419,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 
 	step := &r.steps[idx]
 	step.DurationMS = time.Since(started).Milliseconds()
+	step.Usage, step.Reasoning = modelUsage(resp, err), StorableReasoning(resp.Reasoning)
 	if err != nil {
 		step.Text = partial.String()
 		step.Status = StepError

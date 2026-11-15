@@ -10,6 +10,7 @@ import (
 
 	"picus/internal/agent"
 	"picus/internal/auth"
+	"picus/internal/llm"
 )
 
 var (
@@ -66,6 +67,10 @@ type Message struct {
 	Steps       *[]agent.Step  `json:"steps,omitempty"`
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
+	// Reasoning is the thinking of a reply's last model turn, which goes back with the reply on later
+	// turns where the model's profile says so. Loaded for the history only (messages); it never
+	// leaves the server: no JSON, no logs.
+	Reasoning *llm.Reasoning `json:"-"`
 }
 
 func isNotice(m Message) bool {
@@ -81,10 +86,11 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 	return c, err
 }
 
-func scanMessage(row pgx.Row) (Message, error) {
+// scanMessage reads the messageColumns of a row, then into extra any columns selected after them.
+func scanMessage(row pgx.Row, extra ...any) (Message, error) {
 	var m Message
-	err := row.Scan(&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
-		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams)
+	err := row.Scan(append([]any{&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams}, extra...)...)
 	return m, err
 }
 
@@ -120,18 +126,24 @@ func conversations(ctx context.Context, q db, userID int64, limit int) ([]Conver
 	return items, total, rows.Err()
 }
 
+// messages loads the whole conversation as a reply's history is made of it: with the thinking of
+// the replies, which nothing shown to people loads.
 func messages(ctx context.Context, q db, conversationID int64) ([]Message, error) {
-	rows, err := q.Query(ctx, `SELECT `+messageColumns+` FROM assistant_messages WHERE conversation_id = $1 ORDER BY id`, conversationID)
+	rows, err := q.Query(ctx, `SELECT `+messageColumns+`, reasoning_text, reasoning_state
+		FROM assistant_messages WHERE conversation_id = $1 ORDER BY id`, conversationID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var items []Message
 	for rows.Next() {
-		m, err := scanMessage(rows)
+		var text *string
+		var state []byte
+		m, err := scanMessage(rows, &text, &state)
 		if err != nil {
 			return nil, err
 		}
+		m.Reasoning = agent.ReasoningFrom(text, state)
 		items = append(items, m)
 	}
 	return items, rows.Err()
@@ -172,10 +184,12 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 // finishReply stores the outcome of a reply and bumps the conversation. The run_id is not written
 // here: OnStart links the run as soon as it exists.
 func finishReply(ctx context.Context, q db, conversationID int64, m Message, truncated bool) error {
+	reasoningText, reasoningState := agent.ReasoningParams(m.Reasoning)
 	if _, err := q.Exec(ctx, `UPDATE assistant_messages
 		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7, question = $8,
-		    notice_code = $9, error_code = $10, error_params = $11 WHERE id = $1`,
-		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question, m.NoticeCode, m.ErrorCode, m.ErrorParams); err != nil {
+		    notice_code = $9, error_code = $10, error_params = $11, reasoning_text = $12, reasoning_state = $13 WHERE id = $1`,
+		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question, m.NoticeCode, m.ErrorCode, m.ErrorParams,
+		reasoningText, reasoningState); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)

@@ -9,8 +9,9 @@ import { Expand } from '../mcp/parts';
 import type { Compaction } from './api';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
+import { ModelCalls } from './ModelCalls';
 import { Steps, type LoadStep } from './StepRow';
-import type { Message, Notice } from './types';
+import type { Message, Notice, Step } from './types';
 
 /** A message as the list shows it: `key` keeps one element from the moment it is sent until the server's copy replaces it. */
 export interface ShownMessage {
@@ -19,6 +20,7 @@ export interface ShownMessage {
 }
 
 const noNotices: Notice[] = [];
+const noSteps: Step[] = [];
 
 const dayFormats = new Map<string, Intl.DateTimeFormat>();
 function day(value: Date, timezone: string | undefined): string {
@@ -224,10 +226,13 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
       {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
       {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">{t('message.interrupted')}</p>}
       {message.status !== 'streaming' && (
-        <span className="text-xs text-dim">
-          {message.model_name && `${message.model_name} · `}
-          {when(message.created_at, timezone)}
-        </span>
+        <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-dim">
+          <span>
+            {message.model_name && `${message.model_name} · `}
+            {when(message.created_at, timezone)}
+          </span>
+          <ModelCalls steps={message.steps ?? noSteps} separated />
+        </div>
       )}
     </div>
   );

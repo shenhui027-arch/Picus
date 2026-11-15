@@ -181,6 +181,28 @@
     "empty": "Nothing was returned",
     "retry": "Retry"
   },
+  "calls": {
+    "count_one": "{{count}} model call",
+    "count_other": "{{count}} model calls",
+    "title": "Model calls",
+    "who": "Caller",
+    "coordinator": "Coordinator",
+    "stop": "Stop reason",
+    "unknown": "Unknown",
+    "columns": {
+      "input_tokens": "Input",
+      "output_tokens": "Output",
+      "cache_read_tokens": "Cache read",
+      "cache_write_tokens": "Cache write",
+      "thinking_tokens": "Thinking"
+    },
+    "stops": {
+      "end": "Finished",
+      "tool_use": "Tool call",
+      "max_tokens": "Length limit",
+      "content_filter": "Filtered"
+    }
+  },
   "notices": {
     "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply",
     "compacting": "Compacting the earlier conversation"

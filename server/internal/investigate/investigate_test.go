@@ -299,10 +299,11 @@ func refs(evidence []Evidence) []string {
 func lastMessage(req llm.Request) string { return req.Messages[len(req.Messages)-1].Text }
 
 func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
-	model := llmtest.NewScripted(
-		llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil)),
-		submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"),
-	)
+	// The first turn thinks with a signed state, which the steps keep and never show.
+	thinkingTurn := llmtest.Tools(llmtest.Call("", "query_promql", nil), llmtest.Call("", "query_logql", nil))
+	thinkingTurn.Response.Reasoning = &llm.Reasoning{Text: "先看内存", State: json.RawMessage(`[{"type":"thinking","signature":"SIG-stays-on-the-server"}]`)}
+	thinkingTurn.Response.Usage = llm.Usage{InputTokens: 900, OutputTokens: 30}
+	model := llmtest.NewScripted(thinkingTurn, submit(conclusionRootCause, "api 内存耗尽被 OOMKilled", "E1", "E2", "E2"))
 	setup(t, model)
 	incidentID := fire(t, "critical")
 
@@ -316,7 +317,7 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	}
 
 	status, body := api(t, "viewer", "GET", fmt.Sprintf("/api/v1/investigations/%d/steps", report.ID), nil)
-	if status != http.StatusOK {
+	if status != http.StatusOK || bytes.Contains(body, []byte("SIG-stays-on-the-server")) || bytes.Contains(body, []byte("先看内存")) {
 		t.Fatalf("steps: %d %s", status, body)
 	}
 	steps := decode[struct {
@@ -326,6 +327,10 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	byID := map[int64]agent.Step{}
 	for _, s := range steps.Items {
 		byID[s.ID] = s
+	}
+	firstModel := slices.IndexFunc(steps.Items, func(s agent.Step) bool { return s.Kind == agent.StepModel })
+	if u := steps.Items[max(firstModel, 0)].Usage; firstModel < 0 || u == nil || *u.StopReason != llm.StopToolUse || *u.InputTokens != 900 || u.ThinkingTokens != nil {
+		t.Fatalf("first model step usage: %+v", u)
 	}
 	if len(report.Evidence) != 3 {
 		t.Fatalf("evidence = %+v", report.Evidence)

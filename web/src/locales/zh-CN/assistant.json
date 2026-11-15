@@ -181,6 +181,28 @@
     "empty": "没有返回内容",
     "retry": "重试"
   },
+  "calls": {
+    "count_one": "{{count}} 次模型调用",
+    "count_other": "{{count}} 次模型调用",
+    "title": "模型调用",
+    "who": "调用方",
+    "coordinator": "协调者",
+    "stop": "停止原因",
+    "unknown": "未知",
+    "columns": {
+      "input_tokens": "输入",
+      "output_tokens": "输出",
+      "cache_read_tokens": "缓存读",
+      "cache_write_tokens": "缓存写",
+      "thinking_tokens": "思考"
+    },
+    "stops": {
+      "end": "正常结束",
+      "tool_use": "调用工具",
+      "max_tokens": "触到长度上限",
+      "content_filter": "被拦截"
+    }
+  },
   "notices": {
     "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们",
     "compacting": "正在压缩较早的对话"

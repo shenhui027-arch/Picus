@@ -19,6 +19,19 @@ export interface Step {
   ref: string;
   started_at: string;
   duration_ms: number;
+  /** Model steps: how the turn ended and what it cost. */
+  usage?: StepUsage;
+}
+
+/** What one model turn cost, as the service reported it; null is not known, which is not 0. */
+export interface StepUsage {
+  /** 'end' | 'tool_use' | 'max_tokens' | 'content_filter', or another the server names. */
+  stop_reason: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cache_write_tokens: number | null;
+  thinking_tokens: number | null;
 }
 
 export type MessageStatus = 'complete' | 'streaming' | 'stopped' | 'failed' | 'limit';
