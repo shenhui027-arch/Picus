@@ -93,15 +93,21 @@ func (t *toolset) rcaRequest(raw json.RawMessage) (rcaArgs, window, url.Values, 
 }
 
 func (t *toolset) serviceAnomalies() agent.Tool {
-	return tool("service_anomalies", "比较告警服务及其上下游依赖在故障前后的指标：请求量、错误率、P99、边与资源的异常起点区间、形状和状态变化。缺数据列为 missing；预算不足先缩短基线，保留故障窗。先用它找何处先变化，再用调用链或日志补查。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runServiceAnomalies)
+	return tool("service_anomalies",
+		brief("要找告警服务及其上下游哪项指标先异常时用：返回故障前后请求量、错误率、延迟和资源的变化起点。"),
+		"比较告警服务及其上下游依赖在故障前后的指标：请求量、错误率、P99、边与资源的异常起点区间、形状和状态变化。缺数据列为 missing；预算不足先缩短基线，保留故障窗。先用它找何处先变化，再用调用链或日志补查。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runServiceAnomalies)
 }
 
 func (t *toolset) traceErrorSummary() agent.Tool {
-	return tool("trace_error_summary", "汇总故障窗内分片抽样的出错和慢调用链，与避开异常回溯区间的等长基线比较：终止错误的位置及占比，以及自耗时集中的位置。baseline 给出实际对照窗，缺少基线时对照未知。旁支单列，不计作根因支持；每处保留至多两个调用链编号，可用 get_trace 补查。sampling、incomplete、missing 说明覆盖范围，未采到不等于正常。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runTraceErrorSummary)
+	return tool("trace_error_summary",
+		brief("要看故障窗内的调用链错在哪、慢在哪时用：返回错误终止位置和自耗时集中处，并与基线对比。"),
+		"汇总故障窗内分片抽样的出错和慢调用链，与避开异常回溯区间的等长基线比较：终止错误的位置及占比，以及自耗时集中的位置。baseline 给出实际对照窗，缺少基线时对照未知。旁支单列，不计作根因支持；每处保留至多两个调用链编号，可用 get_trace 补查。sampling、incomplete、missing 说明覆盖范围，未采到不等于正常。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runTraceErrorSummary)
 }
 
 func (t *toolset) getRCACandidates() agent.Tool {
-	return tool("get_rca_candidates", "从告警服务出发，合并指标异常起点、调用链终止错误与自耗时、受影响范围的日志模板，按确定性规则列出根因候选、各信号名次、支持与反证、被排除对象和盲区。任何一路不可用都列为未知，不当作正常。候选的 template_ids 可直接交给本次运行的 log_samples，trace_ids 可交给 get_trace。先尝试推翻首位候选，再决定结论。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runRCACandidates)
+	return tool("get_rca_candidates",
+		brief("要知道一次告警最可能是哪个下游依赖导致时用：合并指标、调用链和日志，返回带支持与反证的根因候选。", agent.RoleInvestigation),
+		"从告警服务出发，合并指标异常起点、调用链终止错误与自耗时、受影响范围的日志模板，按确定性规则列出根因候选、各信号名次、支持与反证、被排除对象和盲区。任何一路不可用都列为未知，不当作正常。候选的 template_ids 可直接交给本次运行的 log_samples，trace_ids 可交给 get_trace。先尝试推翻首位候选，再决定结论。分数只用于排序，不是概率；这是起点不是结论。", rcaSchema, t.runRCACandidates)
 }
 
 type rcaMetricOutput struct {

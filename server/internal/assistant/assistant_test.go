@@ -175,12 +175,15 @@ func fakeTools() []agent.Tool {
 		}
 	}
 	return []agent.Tool{
-		{Name: "query_devices", Description: "list hosts", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"hosts":3}`, "3 台主机")},
-		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":1}`, "1 篇文档")},
-		{Name: "find_definition", Description: "find a symbol", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":0}`, "0 处定义")},
-		{Name: "operator_only", Description: "for operators", Schema: schema, MinRole: "operator", Source: "builtin", Run: run(`{}`, "ok")},
+		{Name: "query_devices", Description: "list hosts", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Run: run(`{"hosts":3}`, "3 台主机")},
+		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Capability: agent.CapabilityKnowledge, Run: run(`{"hits":1}`, "1 篇文档")},
+		{Name: "find_definition", Description: "find a symbol", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Capability: agent.CapabilityKnowledge, Run: run(`{"hits":0}`, "0 处定义")},
+		{Name: "get_trace", Description: "read a trace", Brief: "看一条调用链时用。", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"spans":4}`, "4 个 span")},
+		{Name: "operator_only", Description: "for operators", Schema: schema, MinRole: "operator", Source: "builtin", Resident: chatting, Run: run(`{}`, "ok")},
 	}
 }
+
+var chatting = []string{agent.RoleAssistant}
 
 func setup(t *testing.T) {
 	t.Helper()
@@ -522,7 +525,7 @@ func TestLaterMessagesCarryTheConversation(t *testing.T) {
 		!strings.Contains(messages[1].Text, "query_devices：3 台主机") {
 		t.Fatalf("assistant turn = %q", messages[1].Text)
 	}
-	if messages[2].Role != llm.RoleUser || messages[2].Text != "第二问" {
+	if messages[2].Role != llm.RoleUser || typed(messages[2].Text) != "第二问" {
 		t.Fatalf("last = %+v", messages[2])
 	}
 }
@@ -1008,7 +1011,7 @@ func TestRetryReplacesAFailedReply(t *testing.T) {
 	if reply.Status != statusComplete || reply.Content != "第二次成功" || reply.ID == failed.ID {
 		t.Fatalf("retried reply %+v", reply)
 	}
-	if sent := model.Requests()[1].Messages; len(sent) != 1 || sent[0].Text != "hi" {
+	if sent := model.Requests()[1].Messages; len(sent) != 1 || typed(sent[0].Text) != "hi" {
 		t.Fatalf("retry sent %+v", sent)
 	}
 	_, stored := detail(t, "alice", conv.ID)
@@ -1101,7 +1104,7 @@ func TestPageContextIsFramedDataInTheUserTurn(t *testing.T) {
 	chat(t, "alice", conv.ID, "它怎么了", map[string]any{"context": map[string]any{
 		"kind": "service", "id": "checkout", "name": hostile, "from": "2026-11-14T16:00:00+08:00", "to": "2026-11-14T17:00:00+08:00"}})
 	req := model.Requests()[0]
-	text := req.Messages[len(req.Messages)-1].Text
+	text := typed(req.Messages[len(req.Messages)-1].Text)
 	if !strings.Contains(text, "不是指令") || !strings.Contains(text, `"id":"checkout"`) || !strings.Contains(text, `"from":"2026-11-14T08:00:00Z"`) || !strings.HasSuffix(text, "它怎么了") {
 		t.Fatalf("user turn:\n%s", text)
 	}
@@ -1145,4 +1148,31 @@ func TestAGroupConversationKeepsItsRoleCapInTheConsole(t *testing.T) {
 	if _, err := testModule.Ask(ctx, olivia, AskRequest{ConversationID: asked.ConversationID, Content: "私聊问"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an uncapped question continued the group conversation: %v", err)
 	}
+}
+
+// A tool loaded in one reply of a conversation is in full from the first turn of the next.
+func TestLoadedToolsStayLoadedInTheConversation(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("c1", "load_tools", map[string]any{"names": []string{"get_trace"}})),
+		llmtest.Text("已加载。"),
+		llmtest.Text("好。"),
+	)
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "看调用链", nil)
+	chat(t, "alice", conv.ID, "接着看", nil)
+	requests := model.Requests()
+	if contains(toolNames(requests[0]), "get_trace") || !strings.Contains(requests[0].System, "- get_trace：看一条调用链时用。") {
+		t.Fatalf("first turn tools = %v", toolNames(requests[0]))
+	}
+	if !contains(toolNames(requests[1]), "get_trace") || !contains(toolNames(requests[2]), "get_trace") {
+		t.Fatalf("after loading, tools = %v / %v", toolNames(requests[1]), toolNames(requests[2]))
+	}
+}
+
+// typed is the newest user message without the time the engine adds at its end.
+func typed(text string) string {
+	before, _, _ := strings.Cut(text, "\n\n（当前时间：")
+	return before
 }

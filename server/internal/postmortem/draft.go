@@ -12,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/incidents"
 	"picus/internal/investigate"
@@ -136,11 +137,13 @@ func (m *Module) ask(ctx context.Context, message string) (draftResult, llm.Mode
 	}
 	ctx, cancel := context.WithTimeout(ctx, draftTimeout)
 	defer cancel()
-	resp, err := client.Chat(ctx, llm.Request{
+	req := llm.Request{
 		System:   draftSystem,
 		Messages: []llm.Message{{Role: llm.RoleUser, Text: message}},
 		Tools:    []llm.ToolSpec{{Name: draftTool, Description: "提交复盘的摘要、根因候选和经验。", Schema: json.RawMessage(draftSchema)}},
-	}, nil)
+	}
+	// The clients do not retry on their own; a passing failure is sent again within the time of the draft.
+	resp, err := agent.Chat(ctx, client, req)
 	if err != nil {
 		m.log.Warn("postmortem draft: model call failed", "model", model.Name, "error", err)
 		return draftResult{}, model, errDraftFailed

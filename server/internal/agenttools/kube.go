@@ -63,6 +63,7 @@ const kubeSchema = `{
 
 func (t *toolset) queryKube() agent.Tool {
 	return tool("query_kube",
+		brief("要查 Kubernetes 集群、节点、工作负载、Pod 的状态或 Pod 日志时用：返回只读的对象列表、详情和事件。"),
 		"查询已接入的 Kubernetes 集群（只读，不会改动集群）。"+
 			"action=clusters 列出集群和连接状态；overview 看集群概览；list 列出节点、命名空间、工作负载、Pod、Service、Ingress 或事件；"+
 			"get 看一个节点、工作负载或 Pod 的详情和最近事件；logs 读 Pod 日志的尾部（previous=true 读上一次运行的，需要 operator 及以上角色，viewer 请改用 get pod）。"+

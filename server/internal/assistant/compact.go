@@ -50,6 +50,8 @@ const (
 	maxBytesPerChar = 3
 	// maxRefs is how many entries each kind of consulted source keeps, the latest ones.
 	maxRefs = 30
+	// summaryTimeout bounds a summary request, its retries included.
+	summaryTimeout = 2 * time.Minute
 
 	compactionColumns = `id, upto_message_id, summary, refs, created_at`
 	// compactionMark starts the instruction of a summary request; fakellm recognises it.
@@ -327,14 +329,18 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 		return err
 	}
 	in.history, _ = fit(previous, turns, content, -1)
-	// The prompt time is fixed here, so the summary request and the reply start alike.
+	// Tools loaded in any earlier reply, summarized ones included, are in the prefix from the start.
+	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(t.prior)); err != nil {
+		return err
+	}
 	req := m.agentRequest(user, *in)
 	system, specs := m.runner.Prefix(&req)
-	in.promptTime = req.PromptTime
 
 	lim := contextLimits(in.model)
 	before := agent.EstimateTokens(system, specs, in.history)
-	if before <= lim.line {
+	// A retry of a reply whose request was too long for the model compacts whatever the estimate:
+	// the estimate said it fitted, and it did not.
+	if before <= lim.line && !t.overflowed {
 		in.truncated = false
 		return nil
 	}
@@ -362,6 +368,17 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	return nil
 }
 
+// priorRuns lists the runs of the earlier replies.
+func priorRuns(prior []Message) []int64 {
+	var ids []int64
+	for _, msg := range prior {
+		if msg.RunID != nil {
+			ids = append(ids, *msg.RunID)
+		}
+	}
+	return ids
+}
+
 // compact has the model summarize turns, which follow previous, and stores the summary. Every
 // failure leaves nothing stored; the tokens spent on a summary that could not be used still count
 // towards the conversation.
@@ -373,11 +390,12 @@ func (m *Module) compact(ctx context.Context, user auth.User, id int64, in *runI
 	// the shared prefix is what makes the request cheap, and providers that require the thinking of
 	// earlier answers with tools refuse a request without it. The summary is asked of the text only,
 	// and once stored, the summarized turns (and their thinking) are no longer sent.
-	ctx, cancel := context.WithTimeout(ctx, agent.DefaultLimits(agent.KindChat).ModelTimeout)
+	ctx, cancel := context.WithTimeout(ctx, summaryTimeout)
 	defer cancel()
-	// No thinking effort and no cap below the model's own: a summary cut short is no summary.
-	resp, err := in.client.Chat(ctx, llm.Request{System: system, Messages: messages, Tools: specs,
-		InputTokens: agent.EstimateTokens(system, specs, messages)}, nil)
+	// No thinking effort and no cap below the model's own: a summary cut short is no summary. A
+	// passing failure is sent again the way a turn of a run is.
+	resp, err := agent.Chat(ctx, in.client, llm.Request{System: system, Messages: messages, Tools: specs,
+		InputTokens: agent.EstimateTokens(system, specs, messages)})
 	text := strings.TrimSpace(resp.Text)
 	switch {
 	case err != nil:
@@ -787,6 +805,9 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 		tools:        m.replyTools(ctx, collected, asker, id, last, useKnowledge, &asking{fixed: m.cursorQuestions}),
 		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(body.Language))}
 	in.history, _ = fit(previous, turns, "", -1)
+	if in.loaded, err = m.runner.Loaded(ctx, priorRuns(prior)); err != nil {
+		return compaction{}, err
+	}
 	req := m.agentRequest(asker, in)
 	system, specs := m.runner.Prefix(&req)
 	c, err := m.compact(ctx, asker, id, &in, system, specs, previous, turns[:cut], agent.EstimateTokens(system, specs, in.history))

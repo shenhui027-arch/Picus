@@ -36,6 +36,7 @@ const tracesSchema = `{
 
 func (t *toolset) queryTraces() agent.Tool {
 	return tool("query_traces",
+		brief("要找某个服务的出错或慢请求时用：按服务、状态、耗时搜索调用链，返回 trace_id 列表。"),
 		"在 Tempo 里按服务、状态、最小耗时搜索调用链，新的在前。每条给出 trace_id、根服务与操作、开始时间、耗时、span 数、出错 span 数和涉及的服务，并回显实际查询的时间窗口。"+
 			"何时用：找某个服务在故障窗口里的错误请求或慢请求，拿到 trace_id 后再用 get_trace 看每个 span。"+
 			"参数全部可选：service、status（error 或 ok）、min_duration_ms、时间范围（默认最近 60 分钟）、limit（默认 20，上限 100）。"+
@@ -145,6 +146,7 @@ const traceSchema = `{
 
 func (t *toolset) getTrace() agent.Tool {
 	return tool("get_trace",
+		brief("已有 trace_id、要看这次请求错在哪一跳或慢在哪时用：返回这条调用链的 span 明细。", agent.RoleInvestigation),
 		"取一条调用链的 span，按开始时间排序。每个 span 给出服务、操作、相对调用链开始的偏移、耗时、状态、span_id 与 parent_id（可还原父子关系）；出错的 span 另带状态信息和少量属性。"+
 			"span 超过 60 个时保留全部出错的和最慢的，并写明省略了多少个（父子链可能因此断开）。"+
 			"何时用：已经有 trace_id，想知道一次请求慢在哪个服务、错在哪一跳。参数：trace_id 必填。"+

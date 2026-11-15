@@ -130,6 +130,7 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 		t := agent.Tool{
 			Name:        agentToolName(slugOf(server, serverID), name, taken),
 			Description: fmt.Sprintf("来自外部 MCP 服务「%s」。%s", server, description),
+			Brief:       agent.BriefOf(description),
 			Schema:      objectSchema(schema),
 			MinRole:     "viewer",
 			Source:      "mcp:" + server,
@@ -141,6 +142,7 @@ func (m *Module) external(ctx context.Context) (read []agent.Tool, write []write
 			t.MinRole = "operator"
 			t.Description = fmt.Sprintf("来自外部 MCP 服务「%s」的写工具。调用它不会执行任何东西，只会生成一张待审批单；另一位有权限的人在审批页批准后，平台才按这次的参数执行一次。提出之后要告诉用户：尚未执行，正在等待审批。%s", server, description)
 			t.Run = nil
+			t.Brief = agent.BriefOf("写工具（生成待审批单）：" + agent.BriefOf(description))
 		}
 		definitionBytes[kind] += len(t.Name) + len(t.Description) + len(t.Schema)
 		if definitionBytes[kind] > maxToolDefinitionBytes {

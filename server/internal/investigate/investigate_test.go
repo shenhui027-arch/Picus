@@ -75,16 +75,18 @@ func (f *fakeModels) HasDefault(context.Context, llm.Querier, string) (bool, err
 	return f.client != nil, nil
 }
 
+var investigating = []string{agent.RoleInvestigation}
+
 var fakeTools = agent.Static{
-	{Name: "query_promql", Description: "查指标", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+	{Name: "query_promql", Description: "查指标", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: `{"cpu":0.98}`, Summary: "api 的 CPU 使用率 98%"}, nil
 		}},
-	{Name: "query_logql", Description: "查日志", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+	{Name: "query_logql", Description: "查日志", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{Content: "OOMKilled"}, nil
 		}},
-	{Name: "get_topology", Description: "查拓扑", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+	{Name: "get_topology", Description: "查拓扑", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{}, &agent.UserError{Message: "拓扑数据源不可用"}
 		}},
@@ -359,7 +361,7 @@ func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
 	setup(t, model)
 	cursor := strings.Repeat("sealed-", 100)
 	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), agent.Tool{
-		Name: "trace_versions", Description: "追溯版本", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Name: "trace_versions", Description: "追溯版本", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin", Resident: investigating,
 		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
 			return agent.ToolResult{
 				Content: fmt.Sprintf(`{"repo":"pool","direction":"back","stop":"batch","cursor":%q,"looked":5,"planned":12,"intervals":[{"note":%q}]}`, cursor, strings.Repeat("区间证据", 6000)),
@@ -716,9 +718,7 @@ func TestInvestigationLeavesOutMCPToolsUnlessTurnedOn(t *testing.T) {
 			return agent.ToolResult{Content: "x"}, nil
 		}}
 	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), external)}
-	offered := func(req llm.Request) bool {
-		return slices.ContainsFunc(req.Tools, func(s llm.ToolSpec) bool { return s.Name == external.Name })
-	}
+	offered := func(req llm.Request) bool { return strings.Contains(req.System, "- "+external.Name+"（mcp:Ext）") }
 	settled(t, fire(t, "critical"))
 	putSettings(t, map[string]any{"use_mcp": true})
 	settled(t, fire(t, "critical"))
@@ -738,9 +738,7 @@ func TestInvestigationOffersActionProposalsOnlyWhenAllowed(t *testing.T) {
 				return agent.ToolResult{}, nil
 			}}
 	})
-	offered := func(req llm.Request) bool {
-		return slices.ContainsFunc(req.Tools, func(s llm.ToolSpec) bool { return s.Name == "propose_action" })
-	}
+	offered := func(req llm.Request) bool { return strings.Contains(req.System, "- propose_action：") }
 	first := settled(t, fire(t, "critical"))
 	putSettings(t, map[string]any{"allow_propose": true})
 	second := settled(t, fire(t, "critical"))

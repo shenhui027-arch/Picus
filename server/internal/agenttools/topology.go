@@ -27,6 +27,7 @@ const topologySchema = `{
 
 func (t *toolset) getTopology() agent.Tool {
 	return tool("get_topology",
+		brief("要看组件之间的依赖关系或故障会波及谁时用：返回节点周围的子图，或依赖它的上游。"),
 		"查询拓扑：服务、主机、数据库等节点之间的依赖关系。默认返回某个节点周围的子图（节点与连线，depth 控制向外几跳，不给 node 则返回整张图的概览）；"+
 			"impact=true 时返回影响面，即哪些节点依赖它，离它最近的上游在前。"+
 			"何时用：判断故障可能从哪个下游传来、一个组件出问题会波及谁。"+

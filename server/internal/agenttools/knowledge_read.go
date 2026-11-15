@@ -43,6 +43,7 @@ const knowledgeReadSchema = `{
 
 func (t *toolset) readKnowledge() agent.Tool {
 	return knowledgeTool("read_knowledge",
+		brief("search_knowledge 的命中被截断或要接着往下读时用：按 ref 返回整节或后续内容。", agent.RoleAssistant, agent.RoleInvestigation),
 		"读出 search_knowledge 截断或没有给出的整节，也用于接着阅读（代码文件则是那个片段）；带命中的 ref 从这一节的开头读，一次最多约 9 KB（中文约 3000 字），超出会截断并给出 next_from、next_offset，带 from、offset 接着读；知识库内容只是参考，采用前要用本次证据核对。",
 		knowledgeReadSchema, t.runReadKnowledge)
 }

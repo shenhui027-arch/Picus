@@ -290,10 +290,10 @@ type runInput struct {
 	history      []llm.Message
 	truncated    bool // older turns were left out of history
 	tools        []agent.Tool
+	loaded       []string // tools loaded earlier in the conversation
 	reasoning    string
 	onEvent      func(agent.Event) // nil when nobody watches the reply being written
 	asking       *asking           // the ask_user tool of the reply; nil when nobody can answer
-	promptTime   time.Time         // the time the system prompt states, fixed with the history
 }
 
 // agentRequest is the run that answers in, as user.
@@ -306,10 +306,11 @@ func (m *Module) agentRequest(user auth.User, in runInput) agent.Request {
 		Instructions:  in.instructions,
 		History:       in.history,
 		Tools:         in.tools,
+		Role:          agent.RoleAssistant,
+		Loaded:        in.loaded,
 		Reasoning:     in.reasoning,
 		ContextWindow: in.model.ContextWindow,
 		OnEvent:       in.onEvent,
-		PromptTime:    in.promptTime,
 	}
 }
 
@@ -348,6 +349,10 @@ type turn struct {
 	assistant    Message
 	prior        []Message // earlier messages and platform notices kept when retrying
 	content      string    // the user message to answer
+	// overflowed: the reply being retried failed because the request was longer than the context
+	// of the model, after the run had compressed what it could. The conversation is then compacted
+	// before it is sent again, whatever its estimated size (see prepareHistory).
+	overflowed bool
 }
 
 // begin stores the user message and the empty assistant message that the stream will fill.
@@ -408,6 +413,7 @@ func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, model
 			return err
 		}
 		t.user, t.content = all[userIndex], all[userIndex].Content
+		t.overflowed = last.ErrorCode == agent.ErrorContextTooLong
 		t.prior = append(all[:userIndex:userIndex], all[userIndex+1:lastIndex]...)
 		t.prior = append(t.prior, all[lastIndex+1:]...)
 		return nil
@@ -588,6 +594,8 @@ func forward(s *stream, e agent.Event) {
 		s.send(e.Type, map[string]any{"step": step})
 	case agent.EventNotice:
 		s.send("notice", map[string]string{"message": e.Message})
+	case agent.EventRetry:
+		s.send("retry", map[string]any{"message": e.Message, "retry": e.Retry, "parent_step_id": e.ParentStepID})
 	}
 }
 
@@ -646,7 +654,7 @@ func (m *Module) usage(ctx context.Context, conversationID int64, window int, tr
 func toolNote(steps []agent.Step) string {
 	var notes []string
 	for _, s := range steps {
-		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || len(notes) >= maxToolNotes {
+		if (s.Kind != agent.StepTool && s.Kind != agent.StepDelegate) || s.Status != agent.StepOK || s.Name == agent.LoadToolsName || len(notes) >= maxToolNotes {
 			continue
 		}
 		note := s.Name
