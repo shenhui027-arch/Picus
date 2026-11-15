@@ -19,9 +19,9 @@ var (
 	errRepoDocument = errors.New("document belongs to a repository source")
 	// errAttrsNotEditable: repository files and incident cases take their attributes from their source.
 	errAttrsNotEditable = errors.New("document attributes are not editable")
-	errDocumentChanged = errors.New("document changed")
-	errChunkNotFound   = errors.New("chunk not found")
-	errInvalidFrom     = errors.New("invalid section position")
+	errDocumentChanged  = errors.New("document changed")
+	errChunkNotFound    = errors.New("chunk not found")
+	errInvalidFrom      = errors.New("invalid section position")
 )
 
 type store struct {

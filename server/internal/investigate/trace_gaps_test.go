@@ -27,7 +27,7 @@ func TestReportKeepsTraceResumeWithoutPuttingCursorInGaps(t *testing.T) {
 	trace := func(repo, direction, cursor string, looked int) agent.Step {
 		return agent.Step{Kind: agent.StepTool, Status: agent.StepOK, Name: "trace_versions",
 			Summary: fmt.Sprintf("累计 %d/12：本轮区间已看完（批末，待确认）", looked),
-			Result: fmt.Sprintf(`{"repo":%q,"direction":%q,"stop":"batch","cursor":%q,"looked":%d,"planned":12,"intervals":[`, repo, direction, cursor, looked)}
+			Result:  fmt.Sprintf(`{"repo":%q,"direction":%q,"stop":"batch","cursor":%q,"looked":%d,"planned":12,"intervals":[`, repo, direction, cursor, looked)}
 	}
 	steps := []agent.Step{trace("pool", "back", "old-cursor", 5), trace("pool", "forward", "forward-cursor", 5), trace("pool", "back", "latest-cursor", 10)}
 	for _, res := range []agent.Result{

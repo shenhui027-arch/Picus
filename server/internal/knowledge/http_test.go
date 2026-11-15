@@ -117,8 +117,8 @@ func TestDocumentSectionPages(t *testing.T) {
 	env := newTestEnv(t)
 	first, long, last := "开头😀\n\n", strings.Repeat("正文甲😀", 4000)+"\n\n", "结尾"
 	doc, _, err := env.module.store.save(t.Context(), newDocument{
-		title: "分页", docType: "runbook", format: "markdown", path: "pages.md", body: first+long+last,
-		sha256: strings.Repeat("a", 64), original: []byte(first+long+last), updatedAt: time.Now(), importedBy: "operator",
+		title: "分页", docType: "runbook", format: "markdown", path: "pages.md", body: first + long + last,
+		sha256: strings.Repeat("a", 64), original: []byte(first + long + last), updatedAt: time.Now(), importedBy: "operator",
 		chunks: []chunk{
 			{section: 1, heading: "开头", content: first},
 			{section: 2, content: "别的节"},
@@ -131,10 +131,10 @@ func TestDocumentSectionPages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "aaaaaaaaaaaa."+strconv.Itoa(chunkerVersion); doc.Version != want {
+	if want := "aaaaaaaaaaaa." + strconv.Itoa(chunkerVersion); doc.Version != want {
 		t.Fatalf("version = %q, want %q", doc.Version, want)
 	}
-	route := "/api/v1/knowledge/documents/"+itoa(doc.ID)+"/section?"
+	route := "/api/v1/knowledge/documents/" + itoa(doc.ID) + "/section?"
 	get := func(q url.Values) documentSection {
 		t.Helper()
 		rec := env.do("viewer", http.MethodGet, route+q.Encode(), nil, "")
@@ -147,7 +147,7 @@ func TestDocumentSectionPages(t *testing.T) {
 	}
 	q := url.Values{"ordinal": {"2"}, "version": {doc.Version}, "max_bytes": {"65536"}}
 	out := get(q)
-	want := first+long+last
+	want := first + long + last
 	if out.Content != want || out.Heading != "开头" || out.Section != 1 || out.SectionRunes != utf8.RuneCountInString(want) ||
 		out.ReturnedBytes != len(want) || out.Truncated || out.NextFrom != nil || out.NextOffset != nil || out.Document.Version != doc.Version {
 		t.Fatalf("whole section: heading=%q, runes=%d, bytes=%d, next=%v", out.Heading, out.SectionRunes, out.ReturnedBytes, out.NextFrom)

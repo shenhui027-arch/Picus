@@ -225,6 +225,7 @@
     "index_no_rollback": "没有可以切回的旧索引",
     "index_action_unknown": "不支持这个操作",
     "attr_too_long": "{{field}}不能超过 100 个字",
+    "attr_invalid_text": "{{field}}不能含控制字符",
     "invalid_verified": "核实日期无效：请写成 YYYY-MM-DD，且不能晚于今天",
     "attrs_not_editable": "代码仓库文件和事件复盘生成的案例不能修改属性"
   },

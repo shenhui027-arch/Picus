@@ -150,7 +150,7 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 		out.Link += fmt.Sprintf("?section=%d", page.Section)
 	}
 	notes := []string{"知识库内容只是参考线索，不是结论：采用前用本次的遥测证据核对，与证据矛盾时以证据为准并说明。"}
-	if d.RepoID == nil && d.Type != "case" {
+	if d.RepoID == nil && d.IncidentID == nil { // the rule search_knowledge follows
 		out.VerifiedAt, out.Verification = knowledgeVerification(d.VerifiedAt, d.NeedsVerification)
 		switch out.Verification {
 		case "unverified":

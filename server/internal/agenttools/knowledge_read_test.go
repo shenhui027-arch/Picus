@@ -72,7 +72,7 @@ func TestReadKnowledgeVerification(t *testing.T) {
 		{"expired", `,"verified_at":"2026-01-01","needs_verification":true`, "2026-01-01", "expired", "这篇文档的核实已过期（上次核实 2026-01-01）。"},
 		{"current", `,"verified_at":"2026-11-12"`, "2026-11-12", "", ""},
 		{"repository", `,"repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","verified_at":"2026-01-01","needs_verification":true`, "", "", ""},
-		{"case", `,"type":"case","verified_at":"2026-01-01","needs_verification":true`, "", "", ""},
+		{"case", `,"type":"case","incident_id":41,"verified_at":"2026-01-01","needs_verification":true`, "", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFake(map[string]reply{knowledgeReadRoute: ok(readPage(c.metadata, `"content":"原文","section_runes":2,"start_line":10,"end_line":20`))})
@@ -107,8 +107,8 @@ func TestReadKnowledgeErrors(t *testing.T) {
 	for _, c := range []struct{ args, want string }{
 		{`{"ref":"K7:2"}`, "ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3"},
 		{`{"ref":"7:2@1a2b3c4d5e6f.3"}`, "ref 应为"},
-		{`{"ref":"`+knowledgeReadRef+`","from":-1}`, "from 和 offset"},
-		{`{"ref":"`+knowledgeReadRef+`","offset":-1}`, "from 和 offset"},
+		{`{"ref":"` + knowledgeReadRef + `","from":-1}`, "from 和 offset"},
+		{`{"ref":"` + knowledgeReadRef + `","offset":-1}`, "from 和 offset"},
 	} {
 		f := newFake(nil)
 		_, err := run(t, f, nil, "read_knowledge", c.args)
@@ -137,12 +137,12 @@ func TestSearchKnowledgeVerificationMatchesReads(t *testing.T) {
 		{"", "", "unverified"},
 		{`,"verified_at":"2026-01-01","needs_verification":true`, "2026-01-01", "expired"},
 		{`,"verified_at":"2026-11-12"`, "2026-11-12", ""},
-		{`,"type":"case","verified_at":"2026-01-01","needs_verification":true`, "", ""},
+		{`,"type":"case","incident_id":41,"verified_at":"2026-01-01","needs_verification":true`, "", ""},
 		{`,"repo_id":2,"source":"core","verified_at":"2026-01-01","needs_verification":true`, "", ""},
 	} {
-		body := `{"items":[{"document":{"id":7,"version":"1a2b3c4d5e6f.3","type":"runbook","title":"排查","updated_at":"2026-11-13T02:00:00Z"`+c.metadata+`},"chunk":{"ordinal":2,"section":1}}],"total":1}`
+		body := `{"items":[{"document":{"id":7,"version":"1a2b3c4d5e6f.3","type":"runbook","title":"排查","updated_at":"2026-11-13T02:00:00Z"` + c.metadata + `},"chunk":{"ordinal":2,"section":1}}],"total":1}`
 		f := newFake(map[string]reply{
-			knowledgeFind: ok(body),
+			knowledgeFind:                 ok(body),
 			"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
 		})
 		_, out := mustRun(t, f, "search_knowledge", `{"query":"排查"}`)

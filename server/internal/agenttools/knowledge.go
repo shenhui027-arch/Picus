@@ -118,14 +118,14 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 				Path              string    `json:"path"`
 				UpdatedAt         time.Time `json:"updated_at"`
 				NeedsReview       bool      `json:"needs_review"`
-				VerifiedAt        string    `json:"verified_at"`
-				NeedsVerification bool      `json:"needs_verification"`
 				IncidentID        *int64    `json:"incident_id"`
 				RepoID            *int64    `json:"repo_id"`
 				RepoPath          string    `json:"repo_path"`
 				RepoCommit        string    `json:"repo_commit"`
 				Service           string    `json:"service"`
 				Environment       string    `json:"environment"`
+				VerifiedAt        *string   `json:"verified_at"`
+				NeedsVerification bool      `json:"needs_verification"`
 			} `json:"document"`
 			Chunk struct {
 				Ordinal     int    `json:"ordinal"`
@@ -191,17 +191,20 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	type hit struct {
-		DocumentID       int64    `json:"document_id"`
-		Ref              string   `json:"ref"`
-		Title            string   `json:"title"`
-		Type             string   `json:"type"`
-		Path             string   `json:"path,omitempty"`
-		Source           string   `json:"source,omitempty"`
-		Service          string   `json:"service,omitempty"`
-		Environment      string   `json:"environment,omitempty"`
-		UpdatedAt        string   `json:"updated_at"`
-		AgeDays          int      `json:"age_days"`
-		NeedsReview      bool     `json:"needs_review,omitempty"`
+		DocumentID  int64  `json:"document_id"`
+		Ref         string `json:"ref"`
+		Title       string `json:"title"`
+		Type        string `json:"type"`
+		Path        string `json:"path,omitempty"`
+		Source      string `json:"source,omitempty"`
+		Service     string `json:"service,omitempty"`
+		Environment string `json:"environment,omitempty"`
+		UpdatedAt   string `json:"updated_at"`
+		AgeDays     int    `json:"age_days"`
+		NeedsReview bool   `json:"needs_review,omitempty"`
+		// When someone last checked the document against reality, which a recent edit does not
+		// say: "unverified" (never), "expired" (too long ago), absent when the check is current
+		// and for repository files and cases, which are not checked this way.
 		VerifiedAt       string   `json:"verified_at,omitempty"`
 		Verification     string   `json:"verification,omitempty"`
 		IncidentID       *int64   `json:"incident_id,omitempty"`
@@ -249,6 +252,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		out.Linked = &list
 	}
 	now := t.now()
+	expired := false
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
@@ -258,8 +262,15 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
 			Link: fmt.Sprintf("/knowledge/documents/%d", d.ID),
 		}
-		if d.RepoID == nil && d.Type != "case" {
-			h.VerifiedAt, h.Verification = knowledgeVerification(d.VerifiedAt, d.NeedsVerification)
+		switch {
+		case d.RepoID != nil || d.IncidentID != nil:
+		case d.VerifiedAt == nil:
+			h.Verification = "unverified"
+		default:
+			h.VerifiedAt = *d.VerifiedAt
+			if d.NeedsVerification {
+				h.Verification, expired = "expired", true
+			}
 		}
 		if d.RepoID != nil {
 			h.Path, h.Repo, h.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]
@@ -299,6 +310,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		} else {
 			notes = append(notes, "按 "+filter+" 过滤后没有文档，去掉过滤再查也没有。")
 		}
+	}
+	if expired {
+		notes = append(notes, "verification 为 expired 的文档上次核实已超过期限，内容可能与现状不符；更新时间近不等于核实过。")
 	}
 	if !resp.Semantic.Used {
 		notes = append(notes, "本次只做了关键词检索，因为"+knowledgeSemanticReason(resp.Semantic.Reason)+"。")

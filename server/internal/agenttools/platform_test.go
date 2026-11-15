@@ -338,7 +338,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 	if cut < 0 {
 		t.Fatal("trace resume fields must precede in_use")
 	}
-	for _, text := range []string{res.Content, "[E4] "+res.Content[:cut]} {
+	for _, text := range []string{res.Content, "[E4] " + res.Content[:cut]} {
 		repo, direction, cursor, looked, planned, ok := TraceResume(text)
 		if !ok || repo != "pool" || direction != "back" || cursor != "c" || looked != 5 || planned != 7 {
 			t.Fatalf("resume = %q %q %q %d/%d %v", repo, direction, cursor, looked, planned, ok)
@@ -357,7 +357,7 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 
 func TestTraceVersionsPassesCoverageAndOmittedReferences(t *testing.T) {
 	f := newFake(map[string]reply{
-		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":1,"name":"pool","status":"ok"}]}`),
+		"GET /api/v1/knowledge/repos":            ok(`{"items":[{"id":1,"name":"pool","status":"ok"}]}`),
 		"GET /api/v1/knowledge/repos/{id}/trace": ok(`{"direction":"back","in_use":"1.0.1","stop":"end","intervals":[{"linear":true,"symbol_candidates":7,"symbol_checked":5,"hits":[{"refs":["#1"],"refs_omitted":true}]}]}`),
 	})
 	_, out := mustRun(t, f, "trace_versions", `{"repo":"pool","direction":"back","symbol":"reuseConn"}`)

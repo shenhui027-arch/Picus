@@ -49,7 +49,7 @@ func TestTraceMessageReferencesAreBounded(t *testing.T) {
 	if !slices.Equal(refs, []string{"#1", "#2"}) || omitted {
 		t.Fatalf("deduplication: %v, %v", refs, omitted)
 	}
-	refs, omitted = traceMessageRefs(strings.Repeat("x", traceMessageScan)+" #999")
+	refs, omitted = traceMessageRefs(strings.Repeat("x", traceMessageScan) + " #999")
 	if len(refs) != 0 || !omitted {
 		t.Fatalf("scan boundary: %v, %v", refs, omitted)
 	}
@@ -66,12 +66,12 @@ func TestTraceSymbolCoverageAndRetaggedCursor(t *testing.T) {
 	for i := range 7 {
 		message := fmt.Sprintf("reuseConn change #%d", i)
 		if i == 6 {
-			message = "reuseConn "+strings.Repeat("题", traceTitleRunes+1)+" (#6)"
+			message = "reuseConn " + strings.Repeat("题", traceTitleRunes+1) + " (#6)"
 		}
 		tip = s.Commit(message, map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool\nfunc reuseConn() { _ = %d }\n", i))})
 	}
 	s.Tag("1.0.1", "")
-	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL+"/repo.git", "branch": "master", "version": "1.0.1"})
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.1"})
 	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
