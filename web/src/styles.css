@@ -163,6 +163,8 @@ body {
 @keyframes ui-toast-in { from { opacity: 0; transform: translateX(16px); } }
 @keyframes ui-drawer-in { from { transform: translateX(100%); } }
 @keyframes ui-drawer-out { to { transform: translateX(100%); } }
+@keyframes ui-drawer-left-in { from { transform: translateX(-100%); } }
+@keyframes ui-drawer-left-out { to { transform: translateX(-100%); } }
 
 .ui-overlay[data-state='open'] { animation: ui-fade-in var(--motion-base) var(--ease-smooth); }
 .ui-overlay[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
@@ -177,6 +179,9 @@ body {
 /* The side drawer: slides in a little slower than it leaves. */
 .ui-drawer[data-state='open'] { animation: ui-drawer-in var(--motion-slow) var(--ease-smooth); }
 .ui-drawer[data-state='closed'] { animation: ui-drawer-out var(--motion-base) ease-in; }
+/* The narrow window's sidebar (web/src/app/AppShell.tsx) comes in from the left. */
+.ui-drawer-left[data-state='open'] { animation-name: ui-drawer-left-in; }
+.ui-drawer-left[data-state='closed'] { animation-name: ui-drawer-left-out; }
 
 .ui-toast[data-state='open'] { animation: ui-toast-in var(--motion-base) var(--ease-smooth); }
 .ui-toast[data-state='closed'] { animation: ui-fade-out var(--motion-fast) ease-in; }
