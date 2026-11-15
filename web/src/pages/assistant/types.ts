@@ -34,6 +34,16 @@ export interface Message {
   run_id: number | null;
   created_at: string;
   steps?: Step[];
+  /** Set on a reply that ended by asking the reader (ask_user). */
+  question?: Question;
+}
+
+/** A question the model asked; its texts come from the model and are shown as plain text. */
+export interface Question {
+  text: string;
+  options: { id: string; label: string }[];
+  status: 'pending' | 'answered' | 'skipped' | 'expired';
+  answer?: { option_id: string; label: string; message_id: number; answered_at: string };
 }
 
 export interface Conversation {

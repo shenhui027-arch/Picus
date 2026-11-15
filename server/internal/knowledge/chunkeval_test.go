@@ -67,6 +67,7 @@ type chunkGroup struct {
 	Elements                     map[string]*elementCount
 	IntroApart                   int
 	PageBreaks, PageBreaksCut    int // paragraphs across a page break, and those whose halves are in two chunks
+	PageBreaksUnlocated          int // of those, ones whose two sides were not both found in the chunks: not judged
 	CodeCuts, CodeCutsMidStmt    int
 	Unmatched                    int // element parts not found in any chunk (the chunker rewrote them)
 	ParseErrors                  int
@@ -146,9 +147,12 @@ func TestChunkIntegrity(t *testing.T) {
 		})
 		switch format {
 		case "markdown", "docx":
-			// A section that fits the cap with its title is one chunk; found by its heading, in order.
+			// A section (from one heading to the next) that fits the cap with its title and heading
+			// path is one chunk; found by its heading, in order.
+			sections := markdownSections(parsed.Body)
+			paths := ceSectionPaths(title, sections)
 			cursor := 0
-			for _, s := range markdownSections(parsed.Body) {
+			for k, s := range sections {
 				g.Sections++
 				j := cursor
 				for j < len(chunks) && chunks[j].heading != s.heading {
@@ -162,7 +166,7 @@ func TestChunkIntegrity(t *testing.T) {
 					continue // not found (a heading rewritten or cut short): the cursor stays
 				}
 				cursor = j
-				if n > 1 && ceCount(tokenizer, embedInput(title, s.heading, s.body)) <= chunkTokenCap {
+				if n > 1 && ceFits(tokenizer, title, paths[k], s.body) {
 					g.SectionsCutThatFit++
 					example(sealed, chunkExample{name, file, "section_cut_that_fit", s.heading, ceHead(s.body)})
 				}
@@ -181,6 +185,10 @@ func TestChunkIntegrity(t *testing.T) {
 			// where the one before it was found, so a repeated header or command line is not taken
 			// from an earlier chunk.
 			docCursor := 0
+			pathOf := map[int]string{}
+			for k, s := range sections {
+				pathOf[s.idx] = paths[k]
+			}
 			for _, el := range markdownElements(parsed.Body) {
 				count := g.Elements[el.kind]
 				if count == nil {
@@ -216,7 +224,7 @@ func TestChunkIntegrity(t *testing.T) {
 				if len(at) > 1 {
 					count.Cut++
 					example(sealed, chunkExample{name, file, el.kind + "_cut", units[0], units[len(units)-1]})
-					if ceCount(tokenizer, embedInput(title, "", el.text)) <= chunkTokenCap {
+					if ceFits(tokenizer, title, pathOf[el.idx], el.text) {
 						count.CutThatFit++
 						example(sealed, chunkExample{name, file, el.kind + "_cut_that_fit", units[0], units[len(units)-1]})
 					}
@@ -263,7 +271,7 @@ func TestChunkIntegrity(t *testing.T) {
 					}
 				}
 				if a < 0 || b < 0 {
-					g.Unmatched++
+					g.PageBreaksUnlocated++
 					continue
 				}
 				cursor = b
@@ -342,7 +350,12 @@ func TestChunkIntegrity(t *testing.T) {
 			g.RealTokensP50P90Max = [4]int{0, g.real[n/2], g.real[n*9/10], g.real[n-1]}
 		}
 	}
-	out, _ := json.MarshalIndent(map[string]any{"groups": groups, "examples": examples, "real_tokens": tokenizer != ""}, "", " ")
+	// Whether "fits" and the token counts are real (a tokenizer was given) or estimated.
+	fitTokens := "estimate"
+	if tokenizer != "" {
+		fitTokens = "real"
+	}
+	out, _ := json.MarshalIndent(map[string]any{"groups": groups, "examples": examples, "real_tokens": tokenizer != "", "fit_tokens": fitTokens}, "", " ")
 	if path := os.Getenv("CHUNKEVAL_OUT"); path != "" {
 		if err := os.WriteFile(path, out, 0o644); err != nil {
 			t.Fatal(err)
@@ -404,6 +417,7 @@ type sourceElement struct {
 	header string // a table's first row
 	intro  string // the end of a lead-in paragraph ("…如下：") right before it
 	text   string // the whole element as the chunks render it: whether it fits the cap
+	idx    int    // the top-level heading it sits under (ceSection.idx), for its heading path
 }
 
 // markdownElements lists the tables, lists and code blocks of a Markdown body with the text of
@@ -413,12 +427,18 @@ func markdownElements(body string) []sourceElement {
 	doc := markdown.Parser().Parse(text.NewReader(src))
 	var out []sourceElement
 	var previous ast.Node
+	idx := 0
 	_ = ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
 			return ast.WalkContinue, nil
 		}
-		var el sourceElement
+		el := sourceElement{idx: idx}
 		switch n := n.(type) {
+		case *ast.Heading:
+			if n.Parent() == doc {
+				idx++
+			}
+			return ast.WalkSkipChildren, nil
 		case *east.Table:
 			el.kind = "table"
 			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
@@ -606,19 +626,47 @@ func ceFirstSegment(s string) string {
 // ceStatementOpen: a code line that leaves its statement open, by its last token. Go ends a
 // statement at a line end after an identifier, a literal, a closing bracket, ++ or -- (its
 // automatic semicolons), TypeScript and JavaScript the same way or with ";": what is left open is a
-// line ending in an opening bracket, a comma, an operator or a dot.
+// line ending in an opening bracket, a comma, an operator or a dot. A trailing "// comment" is
+// taken off first (only after white space, so the "//" of a URL in a string stays), and comment
+// lines ("// …", "/* …", "* …", "*/") leave nothing open.
 func ceStatementOpen(line string) bool {
 	line = strings.TrimSpace(line)
-	if line == "" || strings.HasPrefix(line, "//") || strings.HasSuffix(line, "++") || strings.HasSuffix(line, "--") {
+	if line == "" || strings.HasPrefix(line, "//") || strings.HasPrefix(line, "/*") || strings.HasPrefix(line, "*") {
+		return false
+	}
+	if i := strings.Index(line, " //"); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	if strings.HasSuffix(line, "++") || strings.HasSuffix(line, "--") || strings.HasSuffix(line, "*/") {
 		return false
 	}
 	r, _ := utf8.DecodeLastRuneInString(line)
 	return strings.ContainsRune("{([,=+-*/%&|^!<>?:.\\", r)
 }
 
+// ceSectionPaths gives each section its heading path the way the chunker does (headingPaths), so
+// that "fits" counts the same title and path a chunk carries.
+func ceSectionPaths(title string, sections []ceSection) []string {
+	chunks := make([]chunk, len(sections))
+	for i, s := range sections {
+		chunks[i] = chunk{heading: s.heading, level: s.level, section: s.idx - 1}
+	}
+	return headingPaths(title, chunks)
+}
+
+// ceFits is the one definition of whether a unit fits: with its title and heading path within
+// chunkTokenCap, the chunker's hard cap (切片.md 3.1), counted in real tokens when a tokenizer is
+// given and estimated otherwise (fit_tokens in the output says which).
+func ceFits(tokenizer, title, path, text string) bool {
+	return ceCount(tokenizer, embedInput(title, path, text)) <= chunkTokenCap
+}
+
 // ceSection is a top-level heading and the text of the blocks up to the next one (the text before
-// the first heading has none).
-type ceSection struct{ heading, body string }
+// the first heading has none); idx counts the top-level headings up to it (0 before the first).
+type ceSection struct {
+	heading, body string
+	level, idx    int
+}
 
 func markdownSections(body string) []ceSection {
 	src := []byte(body)
@@ -631,10 +679,12 @@ func markdownSections(body string) []ceSection {
 			out = append(out, cur)
 		}
 	}
+	idx := 0
 	for n := markdown.Parser().Parse(text.NewReader(src)).FirstChild(); n != nil; n = n.NextSibling() {
 		if h, ok := n.(*ast.Heading); ok {
 			flush()
-			cur, parts = ceSection{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes)}, nil
+			idx++
+			cur, parts = ceSection{heading: truncateRunes(strings.TrimSpace(inlineText(h, src)), maxTitleRunes), level: h.Level, idx: idx}, nil
 			continue
 		}
 		if t := strings.TrimSpace(blockText(n, src)); t != "" {
@@ -760,4 +810,38 @@ func ceTokenize(url, content string) (int, error) {
 		return 0, err
 	}
 	return len(out.Tokens), nil
+}
+
+// The statement check by line end, on Go and TypeScript lines (runs without any corpus).
+func TestCeStatementOpen(t *testing.T) {
+	for line, open := range map[string]bool{
+		"x := f(":                        true,
+		"if err != nil {":                true,
+		"a, b,":                          true,
+		"total := a +":                   true,
+		"ok := x &&":                     true,
+		"obj.":                           true,
+		"case 1:":                        true,
+		"return err":                     false,
+		"}":                              false,
+		"})":                             false,
+		"i++":                            false,
+		"n--":                            false,
+		"x := 1 // keep this, then more": false,
+		"y := g( // the call goes on":    true,
+		`url := "http://example.com/a"`:  false,
+		"// a comment, with a comma,":    false,
+		"/** Doc comment":                false,
+		" * continues,":                  false,
+		"*/":                             false,
+		"const a = {":                    true,
+		"foo();":                         false,
+		"items.map(x => {":               true,
+		"const double = (x) => x * 2":    false,
+		"},":                             true,
+	} {
+		if got := ceStatementOpen(line); got != open {
+			t.Errorf("%q: open %v, want %v", line, got, open)
+		}
+	}
 }

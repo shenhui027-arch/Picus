@@ -87,6 +87,11 @@ export function sendMessage(conversationId: string, content: string, options: Re
   return streamReply(`/assistant/conversations/${conversationId}/messages`, { content, ...options }, signal, onEvent);
 }
 
+/** Answers the open question of reply `messageId` with option `optionId` and streams the reply to it. */
+export function answerQuestion(conversationId: string, messageId: number, optionId: string, options: ReplyOptions, signal: AbortSignal, onEvent: (event: StreamEvent) => void) {
+  return streamReply(`/assistant/conversations/${conversationId}/answer`, { message_id: messageId, option_id: optionId, ...options }, signal, onEvent);
+}
+
 /** Generates the last reply again (it failed, was stopped or hit a limit) and streams it. */
 export function retryReply(conversationId: string, options: ReplyOptions, signal: AbortSignal, onEvent: (event: StreamEvent) => void) {
   return streamReply(`/assistant/conversations/${conversationId}/retry`, options, signal, onEvent);

@@ -51,13 +51,6 @@
   },
   {
    "Group": "开发集-产品文档",
-   "File": "product/docs/设计/代码仓库检索评测/排序-cohesive/rageval-after.md",
-   "Kind": "list_cut",
-   "Before": "A原词 Too many connections: hybr",
-   "After": "J负例 主机 10.0.3.7 内存使用率过高: hybri"
-  },
-  {
-   "Group": "开发集-产品文档",
    "File": "product/docs/部署.md",
    "Kind": "table_cut",
    "Before": "PICUS_DB_PASSWORD、GRAFANA_ADMIN_PASSWORD | 安装时随机生成 | 数据库与 Grafana 管理员密码；只在第一次启动时生效，之后不要改",
@@ -148,6 +141,7 @@
    "After": "// lldpRemManAddrIfSubtype"
   }
  ],
+ "fit_tokens": "real",
  "groups": {
   "开发集-PDF": {
    "Docs": 4,
@@ -182,6 +176,7 @@
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
@@ -245,50 +240,51 @@
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
    "ParseErrors": 0
   },
   "开发集-产品文档": {
-   "Docs": 31,
-   "Chunks": 281,
-   "Empty": 7,
+   "Docs": 27,
+   "Chunks": 335,
+   "Empty": 10,
    "Short": 2,
    "ShortWhole": 13,
    "TokensP10P50P90Max": [
-    92,
-    434,
-    947,
+    98,
+    312,
+    932,
     1291
    ],
    "RealTokensP50P90Max": [
     0,
-    446,
-    893,
+    307,
+    889,
     1116
    ],
-   "OverCap": 135,
+   "OverCap": 130,
    "OverEmbed": 0,
-   "OverRerank": 125,
-   "RerankTokensCut": 37279,
+   "OverRerank": 122,
+   "RerankTokensCut": 37083,
    "Cuts": 32,
    "MidSentenceCuts": 0,
    "MidLineCuts": 0,
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
-   "Sections": 191,
+   "Sections": 248,
    "SectionsCutThatFit": 0,
    "Elements": {
     "code": {
-     "Total": 28,
+     "Total": 29,
      "Cut": 0,
      "CutThatFit": 0,
      "HeaderMissing": 0
     },
     "list": {
-     "Total": 140,
-     "Cut": 4,
+     "Total": 199,
+     "Cut": 2,
      "CutThatFit": 0,
      "HeaderMissing": 0
     },
@@ -299,15 +295,16 @@
      "HeaderMissing": 0
     },
     "table": {
-     "Total": 66,
+     "Total": 56,
      "Cut": 8,
      "CutThatFit": 0,
      "HeaderMissing": 32
     }
    },
-   "IntroApart": 15,
+   "IntroApart": 13,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 1,
@@ -315,10 +312,10 @@
   },
   "开发集-代码": {
    "Docs": 723,
-   "Chunks": 8572,
+   "Chunks": 8576,
    "Empty": 0,
-   "Short": 648,
-   "ShortWhole": 417,
+   "Short": 649,
+   "ShortWhole": 416,
    "TokensP10P50P90Max": [
     62,
     223,
@@ -331,13 +328,13 @@
     0,
     0
    ],
-   "OverCap": 625,
+   "OverCap": 626,
    "OverEmbed": 0,
    "OverRerank": 164,
    "RerankTokensCut": 7215,
-   "Cuts": 7849,
+   "Cuts": 7853,
    "MidSentenceCuts": 0,
-   "MidLineCuts": 109,
+   "MidLineCuts": 108,
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
    "Sections": 0,
@@ -346,8 +343,9 @@
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
-   "CodeCuts": 7849,
-   "CodeCutsMidStmt": 632,
+   "PageBreaksUnlocated": 0,
+   "CodeCuts": 7853,
+   "CodeCutsMidStmt": 630,
    "Unmatched": 0,
    "ParseErrors": 0
   },
@@ -409,6 +407,7 @@
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
@@ -447,9 +446,10 @@
    "IntroApart": 0,
    "PageBreaks": 1896,
    "PageBreaksCut": 1266,
+   "PageBreaksUnlocated": 477,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
-   "Unmatched": 477,
+   "Unmatched": 0,
    "ParseErrors": 0
   },
   "留出集-s1": {
@@ -480,12 +480,12 @@
    "MergedAcrossSections": 0,
    "UnlocatedCuts": 0,
    "Sections": 2289,
-   "SectionsCutThatFit": 9,
+   "SectionsCutThatFit": 6,
    "Elements": {
     "code": {
      "Total": 649,
      "Cut": 20,
-     "CutThatFit": 18,
+     "CutThatFit": 17,
      "HeaderMissing": 0
     },
     "list": {
@@ -510,6 +510,7 @@
    "IntroApart": 62,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 7,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
@@ -548,7 +549,7 @@
     "code": {
      "Total": 13333,
      "Cut": 572,
-     "CutThatFit": 338,
+     "CutThatFit": 301,
      "HeaderMissing": 0
     },
     "list": {
@@ -560,19 +561,20 @@
     "ordered_list": {
      "Total": 2015,
      "Cut": 47,
-     "CutThatFit": 10,
+     "CutThatFit": 9,
      "HeaderMissing": 0
     },
     "table": {
      "Total": 3070,
      "Cut": 104,
-     "CutThatFit": 33,
+     "CutThatFit": 31,
      "HeaderMissing": 112
     }
    },
    "IntroApart": 734,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 619,
    "CodeCutsMidStmt": 0,
    "Unmatched": 16,
@@ -618,6 +620,7 @@
    "IntroApart": 0,
    "PageBreaks": 0,
    "PageBreaksCut": 0,
+   "PageBreaksUnlocated": 0,
    "CodeCuts": 0,
    "CodeCutsMidStmt": 0,
    "Unmatched": 0,
