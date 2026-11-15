@@ -84,6 +84,7 @@
   "processFailed": "調查過程讀取失敗：{{message}}",
   "processEmptyRunning": "還沒有記錄到步驟。",
   "processEmpty": "這次調查沒有留下步驟記錄。",
+  "processEarlier": "載入更早的步驟 · 還有 {{count}} 步",
   "arguments": "引數",
   "result": "結果（模型看到的內容）",
   "noResult": "沒有返回內容。",

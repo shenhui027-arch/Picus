@@ -113,10 +113,51 @@ func (m *Module) forIncident(w http.ResponseWriter, r *http.Request, raw string)
 	})
 }
 
+// Pages of the steps of an investigation: a run that went on for long has thousands.
+const (
+	defaultStepPage = 200
+	maxStepPage     = 1000
+	maxStepIDs      = 200
+)
+
+// steps answers some steps of an investigation, never all of a long run: ids=1,2,3 gives those
+// steps (the ones evidence points at); tool=name the newest successful calls of that tool; else a
+// page of the run, the newest steps first and older ones with before (the seq of the oldest step a
+// page holds). limit bounds the latter two. total counts every step of the run; has_more says older
+// ones remain.
 func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 	id, ok := idParam(w, raw, "investigate.report_not_found", "报告不存在")
 	if !ok {
 		return
+	}
+	query := r.URL.Query()
+	q := agent.StepQuery{Tool: query.Get("tool"), Limit: defaultStepPage}
+	if query.Has("before") {
+		value, err := strconv.Atoi(query.Get("before"))
+		if err != nil || value <= 0 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "investigate.before_invalid", "before 必须是步骤序号")
+			return
+		}
+		q.Before = value
+	}
+	if query.Has("limit") {
+		value, err := strconv.Atoi(query.Get("limit"))
+		if err != nil || value < 1 || value > maxStepPage {
+			httpapi.WriteErrorParams(w, http.StatusBadRequest, "investigate.limit_invalid", fmt.Sprintf("limit 必须在 1 到 %d 之间", maxStepPage), map[string]any{"max": maxStepPage})
+			return
+		}
+		q.Limit = value
+	}
+	if query.Has("ids") {
+		q.IDs = []int64{}
+		for _, part := range strings.Split(query.Get("ids"), ",") {
+			value, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64)
+			if err != nil || value <= 0 || len(q.IDs) == maxStepIDs {
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, "investigate.ids_invalid", fmt.Sprintf("ids 是逗号分隔的步骤 id，最多 %d 个", maxStepIDs), map[string]any{"max": maxStepIDs})
+				return
+			}
+			q.IDs = append(q.IDs, value)
+		}
 	}
 	report, err := getReport(r.Context(), m.pool, id)
 	if errors.Is(err, errNotFound) {
@@ -127,15 +168,14 @@ func (m *Module) steps(w http.ResponseWriter, r *http.Request, raw string) {
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
-	steps := []agent.Step{}
+	page := agent.StepPage{Items: []agent.Step{}}
 	if report.RunID != nil {
-		if steps, err = m.runner.Steps(r.Context(), *report.RunID); err != nil {
+		if page, err = m.runner.FindSteps(r.Context(), *report.RunID, q); err != nil {
 			httpapi.Fail(m.log, w, r, err)
 			return
 		}
 	}
-	steps = orEmpty(steps)
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": steps, "total": len(steps)})
+	httpapi.WriteJSON(w, http.StatusOK, page)
 }
 
 // run starts an investigation by hand, or a new one after an earlier one ended.

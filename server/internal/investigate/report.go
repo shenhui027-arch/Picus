@@ -616,20 +616,13 @@ func fromDraft(out *outcome, steps []agent.Step) {
 		}
 		out.gaps = append(out.gaps, in.Gaps...)
 	}
-	listed := 0
-	for _, e := range collected(steps) {
-		if cited[e.Ref] {
-			continue
-		}
-		if listed == maxCollected {
-			if !slices.Contains(out.truncated, "evidence") {
-				out.truncated = append(out.truncated, "evidence")
-			}
-			break
-		}
+	listed, cut := collected(steps, cited)
+	for _, e := range listed {
 		e.Origin = originPlatform
 		out.evidence = append(out.evidence, e)
-		listed++
+	}
+	if cut && !slices.Contains(out.truncated, "evidence") {
+		out.truncated = append(out.truncated, "evidence")
 	}
 	if rejection != "" {
 		if utf8.RuneCountInString(rejection) > 200 {
@@ -686,19 +679,93 @@ func evidenceOf(byRef map[string]agent.Step, ref, finding string) Evidence {
 	return item
 }
 
-// collected is every successful tool call of the run, as evidence the system recorded itself.
-func collected(steps []agent.Step) []Evidence {
-	evidence := []Evidence{}
+// collected is what the platform lists itself of the successful tool calls of a run, besides those
+// whose refs are in skip (a draft cites them): at most maxCollected, one per call that says
+// something new. A call of the same tool with the same arguments as a later one, or with the same
+// summary, is left out, so a model going round in circles leaves one line, its newest. The newest
+// calls are taken first, one tool after another in turn, so that a tool called over and over does
+// not crowd out the others; the list is then put back in the order the calls happened. cut says
+// whether any successful call was left out.
+func collected(steps []agent.Step, skip map[string]bool) (evidence []Evidence, cut bool) {
+	type key struct{ tool, kind, value string }
+	keys := func(s agent.Step) []key {
+		out := []key{{s.Name, "arguments", canonicalJSON(s.Arguments)}}
+		if summary := strings.TrimSpace(s.Summary); summary != "" {
+			out = append(out, key{s.Name, "summary", summary})
+		}
+		return out
+	}
+	usable := func(s agent.Step) bool { return s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" }
+	seen := map[key]bool{}
 	for _, s := range steps {
-		if s.Kind == agent.StepTool && s.Status == agent.StepOK && s.Ref != "" {
-			finding := s.Summary
-			if strings.TrimSpace(finding) == "" {
-				finding = noSummary
+		if usable(s) && skip[s.Ref] { // already listed from the draft: a repeat of it says nothing new
+			for _, k := range keys(s) {
+				seen[k] = true
 			}
-			evidence = append(evidence, Evidence{Ref: s.Ref, StepID: s.ID, Tool: s.Name, Finding: finding})
 		}
 	}
-	return evidence
+	// The calls that say something new, newest first, by tool; tools in the order of their newest call.
+	var tools []string
+	byTool := map[string][]int{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		s := steps[i]
+		if !usable(s) || skip[s.Ref] {
+			continue
+		}
+		ks := keys(s)
+		if slices.ContainsFunc(ks, func(k key) bool { return seen[k] }) {
+			cut = true
+			continue
+		}
+		for _, k := range ks {
+			seen[k] = true
+		}
+		if _, ok := byTool[s.Name]; !ok {
+			tools = append(tools, s.Name)
+		}
+		byTool[s.Name] = append(byTool[s.Name], i)
+	}
+	var picked []int
+	for round, more := 0, true; more && len(picked) < maxCollected; round++ {
+		more = false
+		for _, tool := range tools {
+			if calls := byTool[tool]; round < len(calls) && len(picked) < maxCollected {
+				picked, more = append(picked, calls[round]), true
+			}
+		}
+	}
+	total := 0
+	for _, calls := range byTool {
+		total += len(calls)
+	}
+	cut = cut || total > len(picked)
+	slices.Sort(picked)
+	evidence = []Evidence{}
+	for _, i := range picked {
+		s := steps[i]
+		finding := s.Summary
+		if strings.TrimSpace(finding) == "" {
+			finding = noSummary
+		}
+		evidence = append(evidence, Evidence{Ref: s.Ref, StepID: s.ID, Tool: s.Name, Finding: finding})
+	}
+	return evidence, cut
+}
+
+// canonicalJSON is a JSON value written out the same way whatever the order of its keys or its
+// spacing; what cannot be read is kept as it came.
+func canonicalJSON(raw json.RawMessage) string {
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	out, err := json.Marshal(value)
+	if err != nil {
+		return strings.TrimSpace(string(raw))
+	}
+	return string(out)
 }
 
 // clipFields cuts every text field of out to maxText characters and names those it cut, as

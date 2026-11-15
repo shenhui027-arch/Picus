@@ -153,8 +153,10 @@ const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: 
  * the last text while the answer is still coming.
  * A step that carries its `result` shows it as it is; with `loadStep`, one without is fetched when its row is opened.
  */
-export function Steps({ steps, parent, loadStep, writing = false }: { steps: Step[]; parent: number | null; loadStep?: LoadStep; writing?: boolean }) {
-  const level = steps.filter(step => (step.parent_step_id ?? null) === parent && !(step.kind === 'model' && step.text.trim() === ''));
+export function Steps({ steps, parent, loadStep, writing = false, turnErrors = false }: { steps: Step[]; parent: number | null; loadStep?: LoadStep; writing?: boolean; turnErrors?: boolean }) {
+  // `turnErrors`: a model turn that failed says why under its text, for a page where nothing else says it.
+  const failedTurn = (step: Step) => turnErrors && step.kind === 'model' && step.status === 'error' && step.error !== '';
+  const level = steps.filter(step => (step.parent_step_id ?? null) === parent && !(step.kind === 'model' && step.text.trim() === '' && !failedTurn(step)));
   const groups: Step[][] = [];
   for (const step of level) {
     const last = groups[groups.length - 1];
@@ -165,7 +167,17 @@ export function Steps({ steps, parent, loadStep, writing = false }: { steps: Ste
     <>
       {groups.map((group, index) =>
         group[0].kind === 'model' ? (
-          <TextSegment key={group[0].id} text={group[0].text} quiet={parent !== null} writing={writing && index === groups.length - 1} />
+          failedTurn(group[0]) ? (
+            <div key={group[0].id} className="flex flex-col gap-1.5">
+              {group[0].text.trim() !== '' && <TextSegment text={group[0].text} quiet={parent !== null} writing={false} />}
+              <p role="alert" className="m-0 flex items-center gap-1.5 text-[13px] leading-5 text-bad-text">
+                <CircleX size={14} className="shrink-0 text-bad" aria-hidden />
+                {group[0].error}
+              </p>
+            </div>
+          ) : (
+            <TextSegment key={group[0].id} text={group[0].text} quiet={parent !== null} writing={writing && index === groups.length - 1} />
+          )
         ) : (
           <div key={group[0].id} className="flex flex-col divide-y divide-line overflow-hidden rounded-xl border border-line bg-panel">
             {group.map(step => (

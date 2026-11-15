@@ -1,5 +1,5 @@
-import { ChevronRight, Loader, Sparkles } from 'lucide-react';
-import { useId, useState, type ReactNode } from 'react';
+import { ChevronRight, ChevronUp, Loader, Sparkles } from 'lucide-react';
+import { useId, useMemo, useState, type ReactNode } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { formatAgo, formatClock } from '../../lib/format';
@@ -11,7 +11,7 @@ import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
 import { CopyButton, Expand } from '../mcp/parts';
 import {
-  isActive, useIncidentReports, useReport, useReview, useRunInvestigation, useSteps,
+  isActive, useIncidentReports, useReport, useReview, useLatestStep, useRunInvestigation, useStepPages, useStepsById,
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
 } from './api';
 import { formatSpan, formatWindow, useNow } from './format';
@@ -98,7 +98,7 @@ function StepDetail({ step }: { step: Step }) {
   );
 }
 
-type StepsQuery = ReturnType<typeof useSteps>;
+type StepsQuery = ReturnType<typeof useStepsById>;
 
 /** The numbered evidence; each row opens onto the tool call it came from, or says plainly that the record is missing. */
 function EvidenceList({ report, items, steps, onOpen }: { report: Report; items: Evidence[]; steps: StepsQuery; onOpen: () => void }) {
@@ -147,22 +147,36 @@ function EvidenceList({ report, items, steps, onOpen }: { report: Report; items:
   );
 }
 
-/** The whole investigation, in order, so a person can replay how the agent got where it did. */
-function Process({ steps, active }: { steps: StepsQuery; active: boolean }) {
+/** The investigation in order, so a person can replay how the agent got where it did: the newest page, older ones on request. */
+function Process({ pages, active }: { pages: ReturnType<typeof useStepPages>; active: boolean }) {
   const { t } = useTranslation('investigate');
+  const steps = pages.data?.steps;
+  const earlier = pages.data ? pages.data.total - pages.data.steps.length : 0;
   return (
     <div className="flex flex-col gap-2">
-      {steps.isPending && <p className="m-0 text-[13px] text-dim">{t('processLoading')}</p>}
-      {steps.isError && (
+      {pages.isPending && <p className="m-0 text-[13px] text-dim">{t('processLoading')}</p>}
+      {pages.isError && (
         <p role="alert" className="m-0 text-[13px] text-bad-text">
-          {t('processFailed', { message: steps.error.message })} <button type="button" className="font-semibold underline" onClick={() => void steps.refetch()}>{t('retry')}</button>
+          {t('processFailed', { message: pages.error.message })} <button type="button" className="font-semibold underline" onClick={() => void pages.refetch()}>{t('retry')}</button>
         </p>
       )}
-      {steps.data && steps.data.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
-      {steps.data && steps.data.length > 0 && <Steps steps={steps.data} parent={null} />}
-      {steps.data && !active && (
+      {pages.hasNextPage && (
+        <button
+          type="button"
+          disabled={pages.isFetchingNextPage}
+          onClick={() => void pages.fetchNextPage()}
+          className="motion-fast inline-flex items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-[13px] font-medium text-accent-fg transition-colors hover:bg-panel-2 disabled:opacity-60"
+        >
+          {pages.isFetchingNextPage ? <Loader size={14} aria-hidden className="animate-spin" /> : <ChevronUp size={14} aria-hidden />}
+          {t('processEarlier', { count: earlier })}
+        </button>
+      )}
+      {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
+      {steps && steps.length > 0 && <Steps steps={steps} parent={null} turnErrors />}
+      {/* The calls of the whole run, once all of it is on the page. */}
+      {steps && !active && !pages.hasNextPage && (
         <div className="flex text-xs text-dim">
-          <ModelCalls steps={steps.data} />
+          <ModelCalls steps={steps} />
         </div>
       )}
     </div>
@@ -317,14 +331,17 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
 
   const [wantSteps, setWantSteps] = useState(false);
   const [showProcess, setShowProcess] = useState(false);
-  // One steps request once the run is over feeds the root-cause candidates; expanding evidence or the process reuses it.
-  const steps = useSteps(report.id, wantSteps || showProcess || (report.run_id !== null && !active && status !== 'skipped'), active);
+  const evidence = useMemo(() => report.evidence ?? [], [report.evidence]);
+  // Never the whole run at once: the candidates call once it is over, the calls evidence points at when a row opens, the process a page at a time.
+  const candidates = useLatestStep(report.id, 'get_rca_candidates', report.run_id !== null && !active && status !== 'skipped');
+  const evidenceIds = useMemo(() => [...new Set(evidence.map(item => item.step_id).filter(id => id > 0))].sort((a, b) => a - b), [evidence]);
+  const steps = useStepsById(report.id, evidenceIds, wantSteps);
+  const pages = useStepPages(report.id, showProcess, active);
   const [reviewing, setReviewing] = useState<'confirm' | 'reject' | null>(null);
   const confirm = useReview(report.id, 'confirm');
   const reject = useReview(report.id, 'reject');
   const review = reviewing === 'reject' ? reject : confirm;
 
-  const evidence = report.evidence ?? [];
   const gaps = report.gaps ?? [];
   const startedAt = report.started_at ?? report.created_at;
   const finishedAt = report.finished_at ?? report.created_at;
@@ -416,7 +433,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         )}
 
         {ran && report.run_id !== null && (
-          <div className={status === 'rejected' ? 'opacity-70' : ''}><RcaCandidates report={report} steps={steps.data} headingClass={style.heading} /></div>
+          <div className={status === 'rejected' ? 'opacity-70' : ''}><RcaCandidates report={report} step={candidates.data} headingClass={style.heading} /></div>
         )}
 
         {evidence.length > 0 && (
@@ -445,7 +462,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
               {history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}
               {report.model_name && <span className="text-xs text-dim sm:ml-auto">{t('modelName', { name: report.model_name })}</span>}
             </div>
-            <Expand open={showProcess}><Process steps={steps} active={active} /></Expand>
+            <Expand open={showProcess}><Process pages={pages} active={active} /></Expand>
           </div>
         )}
         {status === 'skipped' && history.length > 1 && <HistorySelect history={history} latestId={history[0]?.id ?? report.id} value={report.id} onChange={onPick} />}

@@ -67,6 +67,17 @@ func TestRetryGivesUp(t *testing.T) {
 	if res.Status != StatusFailed || model.calls() != maxRetries+1 || !strings.Contains(res.Error, "已重试 4 次") || res.ErrorReason.Code != "llm.server_error" {
 		t.Fatalf("result %+v after %d calls", res, model.calls())
 	}
+	// The screen words the failure from its code and params, so the retries are among them, beside
+	// what the code itself says.
+	reason, _ := llm.Explain(&llm.Error{Status: 500})
+	for k, v := range reason.Params {
+		if res.ErrorReason.Params[k] != v {
+			t.Fatalf("params %v lost %s of %v", res.ErrorReason.Params, k, reason.Params)
+		}
+	}
+	if res.ErrorReason.Params[ParamRetries] != maxRetries || res.ErrorReason.Params[ParamRetryAfter] != nil {
+		t.Fatalf("params %v", res.ErrorReason.Params)
+	}
 }
 
 func TestNoRetry(t *testing.T) {
@@ -83,8 +94,13 @@ func TestNoRetry(t *testing.T) {
 			if res.Status != StatusFailed || model.calls() != 1 || len(*waits) != 0 {
 				t.Fatalf("result %+v after %d calls, waits %v", res, model.calls(), *waits)
 			}
-			if name == "wait too long" && !strings.Contains(res.Error, "服务端要求等待 1 分钟") {
-				t.Fatalf("error %q", res.Error)
+			params := res.ErrorReason.Params
+			if name == "wait too long" && (!strings.Contains(res.Error, "服务端要求等待 1 分钟") ||
+				params[ParamRetryAfter] != int64(60) || params[ParamRetryCap] != int64(30) || params[ParamRetries] != nil) {
+				t.Fatalf("error %q, params %v", res.Error, params)
+			}
+			if name == "fatal" && (params[ParamRetries] != nil || params[ParamRetryAfter] != nil) {
+				t.Fatalf("params %v", params)
 			}
 		})
 	}

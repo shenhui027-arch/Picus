@@ -137,6 +137,9 @@
     "stopped": "Stopped",
     "interrupted": "The reply was interrupted",
     "retry": "Retry",
+    "retried_one": " (retried once)",
+    "retried_other": " (retried {{count}} times)",
+    "retryTooLong": " (the service asked to wait {{asked}} before trying again, longer than the {{max}} we wait at most, so it was not retried)",
     "errorCodes": {
       "internal": "Internal server error",
       "save_failed": "The reply was generated but could not be saved",

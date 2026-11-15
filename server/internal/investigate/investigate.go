@@ -42,6 +42,7 @@ type Models interface {
 type Runner interface {
 	Run(ctx context.Context, req agent.Request) (agent.Result, error)
 	Steps(ctx context.Context, runID int64) ([]agent.Step, error)
+	FindSteps(ctx context.Context, runID int64, q agent.StepQuery) (agent.StepPage, error)
 }
 
 // investigator is who an investigation acts for: a viewer; each tool enforces its own permissions.

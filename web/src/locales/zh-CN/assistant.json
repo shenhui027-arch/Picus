@@ -137,6 +137,8 @@
     "stopped": "已停止",
     "interrupted": "回复已中断",
     "retry": "重试",
+    "retried": "（已重试 {{count}} 次）",
+    "retryTooLong": "（服务端要求等待 {{asked}}后再试，超过了最多等待的 {{max}}，没有再试）",
     "errorCodes": {
       "internal": "服务器内部错误",
       "save_failed": "回复已生成，但保存失败",
