@@ -68,9 +68,9 @@ func decideGather(t *turn) reply {
 		}
 	}
 	refOf := func(g *gatherCall) string { return refRe.FindString(g.reply) }
-	whole := func(g *gatherCall) bool {
-		return g.reply != "" && !strings.Contains(g.reply, compressedMark) && !strings.Contains(g.reply, "调用失败")
-	}
+	// A result is in front of the model unless the platform left it out; a failed call is a result
+	// too (a demo without a metrics backend fails every query, and still fills the context).
+	whole := func(g *gatherCall) bool { return g.reply != "" && !strings.Contains(g.reply, compressedMark) }
 	// have says whether svc's result is in front of the model: a query answered in full, or a
 	// read_result that brought back one of its queries. Else it gives the ref to read back, if any.
 	have := func(svc string) (bool, string) {
