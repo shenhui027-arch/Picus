@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -36,8 +37,17 @@ type gitServer struct {
 	token string
 	// sawToken is set once a request carried credentials.
 	sawToken atomic.Bool
-	// refuse, when set, fails the fetches that want this commit.
-	refuse atomic.Value // string
+	// refuse, when set, fails the fetches that want this commit; slow delays them by a second.
+	refuse, slow atomic.Value // string
+	// fetched counts the fetches that wanted each commit.
+	fetchedMu sync.Mutex
+	fetched   map[string]int
+}
+
+func (g *gitServer) fetches(commit string) int {
+	g.fetchedMu.Lock()
+	defer g.fetchedMu.Unlock()
+	return g.fetched[commit]
 }
 
 func (g *gitServer) Load(*transport.Endpoint) (storer.Storer, error) { return g.repo.Storer, nil }
@@ -87,6 +97,17 @@ func (g *gitServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err := request.Decode(r.Body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		g.fetchedMu.Lock()
+		if g.fetched == nil {
+			g.fetched = map[string]int{}
+		}
+		for _, want := range request.Wants {
+			g.fetched[want.String()]++
+		}
+		g.fetchedMu.Unlock()
+		if slow, _ := g.slow.Load().(string); slow != "" && slices.Contains(request.Wants, plumbing.NewHash(slow)) {
+			time.Sleep(time.Second)
 		}
 		if refuse, _ := g.refuse.Load().(string); refuse != "" && slices.Contains(request.Wants, plumbing.NewHash(refuse)) {
 			http.Error(w, "refused by the test", http.StatusInternalServerError)

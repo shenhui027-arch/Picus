@@ -166,6 +166,9 @@ type RepoSummary struct {
 	ID     int64  `json:"id"`
 	Name   string `json:"name"`
 	Status string `json:"status"`
+	// Unindexed are the top-level folders an index limit left out: a search that finds nothing
+	// there has not looked (the agent's tools say so).
+	Unindexed []string `json:"unindexed,omitempty"`
 }
 
 func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.User) {
@@ -178,6 +181,9 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 		items := make([]RepoSummary, len(rows))
 		for i, row := range rows {
 			items[i] = RepoSummary{ID: row.ID, Name: row.Name, Status: row.Status}
+			for _, dir := range row.Stats.Unindexed {
+				items[i].Unindexed = append(items[i].Unindexed, dir.Dir)
+			}
 		}
 		httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 		return
@@ -190,7 +196,7 @@ func (m *Module) listRepos(w http.ResponseWriter, r *http.Request, user auth.Use
 		"items": items, "total": len(items),
 		"defaults": map[string]any{"extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes, "notes_paths": defaultRepoNotesPaths, "interval_minutes": 60},
 		"limits": map[string]any{
-			"file_bytes": repoFileMax, "files": repoFilesMax, "chunks": repoChunksMax,
+			"file_bytes": repoFileMax, "files": repoFilesMax, "chunks": repoChunksMax, "notes_files": repoNotesFilesMax, "notes_chunks": repoNotesChunksMax,
 			"transfer_bytes": repoTransferMax, "timeout_seconds": int(repoSyncTimeout / time.Second),
 		},
 	})

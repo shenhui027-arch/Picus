@@ -10,11 +10,12 @@ import (
 // (status "partial"); only the transfer limit and the timeout fail the sync, since nothing
 // can be read from a pack that did not arrive.
 const (
-	repoTransferMax  = 256 << 20        // bytes received from the Git server in one sync
-	repoFileMax      = 512 << 10        // a larger file is skipped
-	repoLineMaxRunes = 2000             // a file with a longer line is skipped: minified or generated
-	repoFilesMax     = 5000             // files indexed per repository
-	repoChunksMax    = 80000            // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	repoTransferMax  = 256 << 20 // bytes received from the Git server in one sync
+	repoFileMax      = 512 << 10 // a larger file is skipped
+	repoLineMaxRunes = 2000      // a file with a longer line is skipped: minified or generated
+	repoChunksMax    = 80000     // chunks indexed per repository; cutting by syntax makes up to about half again as many as lines
+	// repoUnindexedMax caps the top-level folders listed as left out when a limit cut the index.
+	repoUnindexedMax = 20
 	repoSyncTimeout  = 10 * time.Minute // one sync, transfer and indexing together
 	repoCheckTimeout = 30 * time.Second // the connectivity check; listing a large repository's references takes seconds
 	repoChunkLines   = 60               // a chunk is cut at this many lines or maxChunkRunes, whichever comes first
@@ -34,6 +35,15 @@ const (
 	repoTokenPurpose  = "knowledge.repo.token"
 	repoPollInterval  = 30 * time.Second // how often the sync loop looks for due repositories
 	repoErrorMaxRunes = 300
+)
+
+// Limits a test lowers. Release notes have limits of their own, apart from the code's: a repository
+// whose code fills the code limits still gets its notes, and notes never take the code's room.
+var (
+	repoFilesMax       = 5000            // code files indexed per repository
+	repoNotesFilesMax  = 500             // release notes files
+	repoNotesChunksMax = 10000           // release notes chunks
+	repoNotesTimeout   = 3 * time.Minute // reading the notes, within the sync's time
 )
 
 // defaultRepoExtensions are the file types indexed unless the administrator chooses others:
@@ -60,8 +70,8 @@ var defaultRepoExcludes = []string{
 // defaultRepoNotesPaths are the release notes read from the branch when a version is set, anchored
 // at the top of the repository (see repoRules.notes). They describe releases after the one in use,
 // which its tag cannot.
-var defaultRepoNotesPaths = []string{"CHANGELOG*", "RELEASE*NOTES*", "release_notes", "release-notes", "releases",
-	"docs/release_notes", "docs/release-notes", "docs/releases"}
+var defaultRepoNotesPaths = []string{"CHANGELOG*", "CHANGES*", "RELEASE*NOTES*", "release_notes", "release-notes", "releases",
+	"docs/release_notes", "docs/release-notes", "docs/releases", "docs/*/release_notes", "docs/*/release-notes"}
 
 // repoTagsMax caps the tags a check lists for choosing the version in use.
 const repoTagsMax = 1000
@@ -119,16 +129,26 @@ type RepoStats struct {
 	LineFiles         int      `json:"line_files"`
 	SyntaxFailed      int      `json:"syntax_failed"`
 	SyntaxFailedPaths []string `json:"syntax_failed_paths"`
-	// NotesFiles are the indexed files read from the branch as release notes, with a version set.
-	// NotesError is why they could not be read this time (an error code; the code index is not
-	// affected and the notes indexed before are kept).
-	NotesFiles int    `json:"notes_files"`
-	NotesError string `json:"notes_error"`
-	// LimitsHit names the limits that cut the index short: "files", "chunks".
-	LimitsHit []string `json:"limits_hit"`
+	// Files, Chunks and the counts above are the code's. NotesFiles and NotesChunks are the release
+	// notes read from the branch with a version set; NotesError is why they could not be read this
+	// time (an error code; the code index is not affected and the notes indexed before are kept).
+	NotesFiles  int    `json:"notes_files"`
+	NotesChunks int    `json:"notes_chunks"`
+	NotesError  string `json:"notes_error"`
+	// LimitsHit names the limits that cut the index short: "files", "chunks", "notes_files",
+	// "notes_chunks". When the code's cut it, Unindexed names the top-level folders ("/" for files
+	// at the top) whose matching files were left out, the most first.
+	LimitsHit []string       `json:"limits_hit"`
+	Unindexed []UnindexedDir `json:"unindexed"`
 }
 
 const repoFailedPathsMax = 20
+
+// UnindexedDir is a top-level folder with the number of its files a limit left out of the index.
+type UnindexedDir struct {
+	Dir   string `json:"dir"`
+	Files int    `json:"files"`
+}
 
 func (s *RepoStats) countChunker(filePath, chunkedBy string) {
 	switch chunkedBy {
@@ -156,6 +176,9 @@ func (s RepoStats) json() []byte {
 	}
 	if s.SyntaxFailedPaths == nil {
 		s.SyntaxFailedPaths = []string{}
+	}
+	if s.Unindexed == nil {
+		s.Unindexed = []UnindexedDir{}
 	}
 	data, _ := json.Marshal(s)
 	return data

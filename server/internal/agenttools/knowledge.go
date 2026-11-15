@@ -153,14 +153,15 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Link        string   `json:"link"`
 	}
 	out := struct {
-		Query           string   `json:"query"`
-		Terms           []string `json:"terms,omitempty"`
-		Match           string   `json:"match,omitempty"`
-		IgnoredKeywords int      `json:"ignored_keywords,omitempty"`
-		Total           int      `json:"total"`
-		Returned        int      `json:"returned"`
-		Hits            []hit    `json:"hits"`
-		Note            string   `json:"note,omitempty"`
+		Query           string        `json:"query"`
+		Terms           []string      `json:"terms,omitempty"`
+		Match           string        `json:"match,omitempty"`
+		IgnoredKeywords int           `json:"ignored_keywords,omitempty"`
+		Total           int           `json:"total"`
+		Returned        int           `json:"returned"`
+		Hits            []hit         `json:"hits"`
+		Note            string        `json:"note,omitempty"`
+		PartialRepos    []partialRepo `json:"partial_repos,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
 	now := t.now()
 	for _, item := range resp.Items {
@@ -202,6 +203,12 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			notes = append(notes, "没有文档同时包含全部关键词，下面是包含部分关键词的文档。")
 		case "fuzzy":
 			notes = append(notes, "较长的中文词没有原样出现，下面是包含其中大部分字词的近似匹配，相关性要自己判断。")
+		}
+	}
+	// A search with no hits, or with code hits, may have missed what a cut-short source left out.
+	if names := reposOf(out.Hits, func(h hit) string { return h.Repo }); len(out.Hits) == 0 || len(names) > 0 {
+		if out.PartialRepos = t.partialRepos(ctx, user, names); len(out.PartialRepos) > 0 {
+			notes = append(notes, partialNote)
 		}
 	}
 	out.Note = strings.Join(notes, " ")

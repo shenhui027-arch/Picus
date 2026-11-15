@@ -3,6 +3,7 @@ package knowledge
 import (
 	"bytes"
 	"path"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
@@ -43,15 +44,15 @@ func (r repoRules) match(filePath string) bool {
 // notes reports whether a file is release notes, read from the branch while the code is indexed at
 // the version in use. A notes rule is anchored at the top of the repository: a glob over as many
 // path segments as it has, matching that file or everything under that directory ("releases" is
-// releases/… at the top, not pkg/releases/…). Only documents count, by extension or none at all (a
-// CHANGELOG), so source code is never taken from the branch. The exclude rules still apply; include
+// releases/… at the top, not pkg/releases/…). Only documents count (see notesExtensions), so source
+// code is never taken from the branch. The exclude rules still apply; include
 // paths and the source's file types do not.
 func (r repoRules) notes(filePath string) bool {
 	if len(r.notesPaths) == 0 || matchesAny(r.exclude, filePath) {
 		return false
 	}
-	ext := strings.TrimPrefix(strings.ToLower(path.Ext(path.Base(filePath))), ".")
-	if ext != "" && !notesExtensions[ext] {
+	name := strings.ToLower(path.Base(filePath))
+	if ext := strings.TrimPrefix(path.Ext(name), "."); !notesExtensions[ext] && !(ext == "" && notesNames.MatchString(name)) {
 		return false
 	}
 	segments := strings.Split(strings.ToLower(filePath), "/")
@@ -74,8 +75,12 @@ func (r repoRules) notes(filePath string) bool {
 	return false
 }
 
-// notesExtensions are the document types release notes are read as.
+// notesExtensions are the document types release notes are read as. A file without an extension
+// counts only when its name says it is notes (CHANGELOG, CHANGES, NEWS, HISTORY, RELEASE…NOTES):
+// a Makefile or scripts/run is code.
 var notesExtensions = map[string]bool{"md": true, "markdown": true, "txt": true, "rst": true, "adoc": true}
+
+var notesNames = regexp.MustCompile(`^(changelog|changes|news|history|release[-_ ]?notes)([-_].*)?$`)
 
 // matchesAny matches a path against rules: one with a slash is a path prefix, one without is a glob
 // matched, ignoring case, against every segment.

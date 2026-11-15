@@ -227,7 +227,10 @@
       "conflict_other": "{{count, number}} 个文件的路径与已有文档冲突，已跳过",
       "binary_one": "{{count, number}} 个二进制文件不索引",
       "binary_other": "{{count, number}} 个二进制文件不索引",
-      "notes": "发布说明这次没读到：{{reason}}（代码索引不受影响）"
+      "notes": "发布说明这次没读到：{{reason}}（代码索引不受影响）",
+      "unindexed": "未索引：{{dirs}}",
+      "limit_notes_files": "发布说明达到 {{count, number}} 个文件的上限，其余没有索引",
+      "limit_notes_chunks": "发布说明达到 {{count, number}} 个片段的上限，其余没有索引"
     },
     "syncNow": "立即同步",
     "edit": "编辑",

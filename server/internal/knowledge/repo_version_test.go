@@ -166,7 +166,7 @@ func TestVersionEdgeCases(t *testing.T) {
 	}
 	synced = sync()
 	notes, _ := commitOf("CHANGELOG.md")
-	if synced.Status != "partial" || synced.Stats.NotesError == "" || synced.Stats.Files != 5 || synced.LastCommit != first || notes != "# 2\n" {
+	if synced.Status != "partial" || synced.Stats.NotesError == "" || synced.Stats.Files != 3 || synced.Stats.NotesFiles != 2 || synced.LastCommit != first || notes != "# 2\n" {
 		t.Fatalf("notes refused: %+v", synced)
 	}
 	server.refuse.Store("")
@@ -216,5 +216,100 @@ func TestVersionEdgeCases(t *testing.T) {
 	rec := env.do("admin", http.MethodPut, "/api/v1/knowledge/repos/1", strings.NewReader(source("bad..name")), "application/json")
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "knowledge.repo_version_invalid") {
 		t.Fatalf("invalid name: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNotesRules(t *testing.T) {
+	paths, err := normalizeRepoRules([]string{"CHANGELOG*", "docs/*/release_notes", "releases/", "Docs/Notes"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := repoRules{notesPaths: paths, exclude: []string{".env*"}}
+	for path, want := range map[string]bool{
+		"CHANGELOG.md": true, "changelog": true, "CHANGELOG-2025.txt": true, "ChangeSet.java": false, "CHANGELOG.go": false,
+		"releases/1.0.md": true, "releases/run": false, "releases/Makefile": false, "pkg/releases/1.0.md": false, "releases/.env.md": false,
+		"docs/en/release_notes/3.5.md": true, "docs/release_notes/3.5.md": false, "docs/notes/a.md": true, "docs/notes/a.java": false,
+	} {
+		if got := rules.notes(path); got != want {
+			t.Errorf("%s: %v, want %v", path, got, want)
+		}
+	}
+	if (repoRules{exclude: []string{".env*"}}).notes("CHANGELOG.md") {
+		t.Error("notes without a version")
+	}
+}
+
+// Release notes stand apart from the code: their own limits (the code filling its own does not keep
+// them out), their own time (running out of it leaves the code index stored), and a failure to read
+// them does not make the next sync fetch the code again. When a limit cuts the code short, the
+// folders left out are named, to a viewer too.
+func TestNotesStandApart(t *testing.T) {
+	env := newTestEnv(t)
+	ctx := context.Background()
+	env.startRepoSync()
+	defer func(files int, timeout time.Duration) { repoFilesMax, repoNotesTimeout = files, timeout }(repoFilesMax, repoNotesTimeout)
+	repoFilesMax = 2
+	server, web := newGitServer(t, "")
+	code := server.commit(map[string]*string{
+		"a.go": str("package a\n\nfunc A() {}\n"), "b/x.go": str("package b\n\nfunc X() {}\n"), "c/y.go": str("package c\n\nfunc Y() {}\n"),
+		"d/z.go": str("package d\n\nfunc Z() {}\n"), "d/w.go": str("package d\n\nfunc W() {}\n"), "CHANGELOG.md": str("# 1\n"), "releases/1.md": str("# 1\n"),
+	})
+	server.tag("1.0.0", false)
+	tip := server.commit(map[string]*string{"CHANGELOG.md": str("# 2\n")})
+	body, _ := json.Marshal(map[string]any{"name": "lib", "url": web.URL + "/lib.git", "branch": "master", "version": "1.0.0"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	synced := env.waitSynced()
+	if synced.Stats.Files != 2 || synced.Stats.NotesFiles != 2 || synced.NotesCommit != tip || !slices.Equal(synced.Stats.LimitsHit, []string{"files"}) ||
+		len(synced.Stats.Unindexed) != 2 || synced.Stats.Unindexed[0] != (UnindexedDir{"d", 2}) || synced.Stats.Unindexed[1] != (UnindexedDir{"c", 1}) {
+		t.Fatalf("code over its limit: %+v", synced.Stats)
+	}
+	var list struct {
+		Items []RepoSummary `json:"items"`
+	}
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos", nil, ""), &list)
+	if len(list.Items) != 1 || !slices.Equal(list.Items[0].Unindexed, []string{"d", "c"}) {
+		t.Fatalf("viewer list: %+v", list.Items)
+	}
+
+	// The branch moves and its notes fail on schedule twice: the code is not fetched again.
+	tip = server.commit(map[string]*string{"CHANGELOG.md": str("# 3\n")})
+	server.refuse.Store(tip)
+	scheduled := func() Repo {
+		t.Helper()
+		if _, err := env.pool.Exec(ctx, `UPDATE knowledge_repos SET next_sync_at = now() - interval '1 second', last_attempt_at = NULL`); err != nil {
+			t.Fatal(err)
+		}
+		env.module.wakeRepoSync()
+		for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+			if repo := env.waitSynced(); repo.LastAttemptAt != nil {
+				return repo
+			}
+		}
+		t.Fatal("no scheduled sync")
+		return Repo{}
+	}
+	codeFetches := server.fetches(code)
+	for range 2 {
+		synced = scheduled()
+		if synced.Stats.NotesError == "" || synced.Stats.NotesFiles != 2 || synced.LastCommit != code || synced.Stats.Files != 2 {
+			t.Fatalf("notes refused: %+v", synced)
+		}
+	}
+	if server.fetches(code) != codeFetches {
+		t.Fatalf("the code was fetched again: %d times, before %d", server.fetches(code), codeFetches)
+	}
+	server.refuse.Store("")
+
+	// The notes run out of their time: the code index is stored all the same.
+	server.slow.Store(tip)
+	repoNotesTimeout = 300 * time.Millisecond
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/1/sync", nil, ""); rec.Code != http.StatusAccepted {
+		t.Fatalf("sync: %d", rec.Code)
+	}
+	synced = env.waitSynced()
+	if synced.Status != "partial" || synced.Stats.NotesError != "knowledge.repo_timeout" || synced.LastCommit != code || synced.Stats.Files != 2 {
+		t.Fatalf("notes out of time: %+v", synced)
 	}
 }

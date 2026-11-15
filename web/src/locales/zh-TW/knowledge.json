@@ -227,7 +227,10 @@
       "conflict_other": "{{count, number}} 個檔案的路徑與已有文件衝突，已跳過",
       "binary_one": "{{count, number}} 個二進位制檔案不索引",
       "binary_other": "{{count, number}} 個二進位制檔案不索引",
-      "notes": "釋出說明這次沒讀到：{{reason}}（程式碼索引不受影響）"
+      "notes": "釋出說明這次沒讀到：{{reason}}（程式碼索引不受影響）",
+      "unindexed": "未索引：{{dirs}}",
+      "limit_notes_files": "釋出說明達到 {{count, number}} 個檔案的上限，其餘沒有索引",
+      "limit_notes_chunks": "釋出說明達到 {{count, number}} 個片段的上限，其餘沒有索引"
     },
     "syncNow": "立即同步",
     "edit": "編輯",
