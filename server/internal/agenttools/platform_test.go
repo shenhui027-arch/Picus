@@ -152,6 +152,7 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"repo_versions":        {`{"repo":"core"}`},
 		"version_commits":      {`{"repo":"core","to":"1.0.1","from":"1.0.0","offset":0,"limit":5}`},
 		"commit_detail":        {`{"repo":"core","commit":"0123456789abcdef0123456789abcdef01234567"}`},
+		"trace_versions":       {`{"repo":"core","direction":"back","path":"pool","keyword":"leak","symbol":"reuseConn"}`, `{"repo":"core","cursor":"abc"}`},
 		"get_topology":         {`{"node":"a","depth":2,"impact":false}`},
 		"query_kube": {
 			`{"action":"list","cluster":"prod","resource":"pods","namespace":"a","q":"x","health":"unhealthy","node":"n","limit":5}`,
@@ -210,7 +211,7 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 	for _, tool := range tools {
 		if tool.Name == "get_topology" || tool.Name == "query_kube" || strings.HasPrefix(tool.Name, "log_") ||
 			tool.Name == "service_anomalies" || tool.Name == "trace_error_summary" || tool.Name == "get_rca_candidates" ||
-			tool.Name == "repo_versions" || tool.Name == "version_commits" || tool.Name == "commit_detail" { // not backed by the fake modules here (the version history tools are tested through the real routes in knowledge); the log and RCA tools go through the real routes in logeval_test.go and rcaeval_test.go
+			tool.Name == "repo_versions" || tool.Name == "version_commits" || tool.Name == "commit_detail" || tool.Name == "trace_versions" { // not backed by the fake modules here (the version history tools are tested through the real routes in knowledge); the log and RCA tools go through the real routes in logeval_test.go and rcaeval_test.go
 			continue
 		}
 		if _, err := tool.Run(context.Background(), viewer, json.RawMessage(calls[tool.Name])); err != nil {

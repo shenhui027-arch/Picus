@@ -157,6 +157,7 @@ func run(log *slog.Logger) error {
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	knowledgeModule.UseQuestions(assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
 	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,

@@ -49,7 +49,8 @@ const (
 
 var (
 	errQuestionNotFound = errors.New("question not found")
-	errQuestionClosed   = errors.New("question already answered, skipped or expired")
+	errQuestionClosed   = errors.New("question already answered or skipped")
+	errQuestionExpired  = errors.New("question expired")
 	errOptionInvalid    = errors.New("no such option")
 )
 
@@ -194,6 +195,36 @@ func (a *asking) tool() agent.Tool {
 	}
 }
 
+// AnsweredOption is the option the person chose on the question that carried cursor, asked earlier
+// in the conversation of the reply run belongs to, which user owns: "" when there is none — the run
+// is not a console reply (an investigation, IM, a workflow), the question was not answered, or no
+// question carried that cursor. A tool checks a continuation with it instead of trusting what the
+// model says was chosen.
+func (m *Module) AnsweredOption(ctx context.Context, user auth.User, runID int64, cursor string) (string, error) {
+	var option string
+	err := m.pool.QueryRow(ctx, `SELECT q.question->'answer'->>'option_id'
+		FROM assistant_messages r
+		JOIN assistant_conversations c ON c.id = r.conversation_id AND c.user_id = $2
+		JOIN assistant_messages q ON q.conversation_id = r.conversation_id AND q.id < r.id
+		WHERE r.run_id = $1 AND q.question->>'status' = 'answered' AND q.question->>'cursor' = $3
+		ORDER BY q.id DESC LIMIT 1`, runID, user.ID, cursor).Scan(&option)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return option, err
+}
+
+// public is the message as the API shows it: its question without the cursor, which only the tool
+// that asked reads (the database keeps it).
+func (m Message) public() Message {
+	if m.Question != nil && m.Question.Cursor != "" {
+		q := *m.Question
+		q.Cursor = ""
+		m.Question = &q
+	}
+	return m
+}
+
 // answeredBy maps the id of each user message that answered a question to that question.
 func answeredBy(msgs []Message) map[int64]*Question {
 	out := map[int64]*Question{}
@@ -304,6 +335,9 @@ func (m *Module) beginAnswer(ctx context.Context, user auth.User, id, messageID 
 		}
 		if q == nil {
 			return errQuestionNotFound
+		}
+		if q.Status == questionExpired {
+			return errQuestionExpired
 		}
 		if q.Status != questionPending {
 			return errQuestionClosed

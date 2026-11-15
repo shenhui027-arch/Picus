@@ -98,8 +98,13 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		Stop       string `json:"stop"`
 		StopReason string `json:"stop_reason"`
 		Cursor     string `json:"cursor,omitempty"`
-		Note       string `json:"note"`
-		NextStep   string `json:"next_step"`
+		UntilFound bool   `json:"until_found"`
+		Ask        []struct {
+			ID    string `json:"id"`
+			Label string `json:"label"`
+		} `json:"ask,omitempty"`
+		Note     string `json:"note"`
+		NextStep string `json:"next_step"`
 	}
 	if err := t.get(ctx, user, fmt.Sprintf("/api/v1/knowledge/repos/%d/trace", id), query, &out); err != nil {
 		return agent.ToolResult{}, err
@@ -117,7 +122,10 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 	switch out.Stop {
 	case "batch":
 		out.StopReason = "本轮区间已看完，可用游标继续"
-		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，问题写清已追溯的版本范围和看到了什么，选项为 more（再追溯 N 个版本）、until_found（一直追溯到找到原因）、stop（停止），cursor 填本次返回的游标；用户选了 more 或 until_found 再带 cursor 调用 trace_versions，选 until_found 时每轮都继续、直到找到原因或到了硬上限，不再询问。没有 ask_user 时（自动调查、IM、工作流）到此停止，在结果里写明已追溯的范围、找到和没找到的，以及 cursor，供人在控制台继续。"
+		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，问题写清已追溯的版本范围和看到了什么，options 用 ask 里的三项（id 不改，label 按对话语言写、意思不变），cursor 填本次返回的游标；用户点选后带 cursor 再调用 trace_versions，服务端按用户的点选决定能否继续。没有 ask_user 时（自动调查、IM、工作流）到此停止：在结果里写明已追溯的范围、找到和没找到的，以及 cursor，供人在控制台继续。"
+		if out.UntilFound {
+			out.NextStep = "用户已选择一直追溯到找到原因：没找到就直接带 cursor 再调用 trace_versions，不要再问；找到原因或到了硬上限就停。"
+		}
 	case "end":
 		out.StopReason = "追溯计划已走完"
 	case "line_start":

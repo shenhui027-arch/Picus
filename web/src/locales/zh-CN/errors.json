@@ -28,7 +28,8 @@
   },
   "assistant": {
     "busy": "上一条回复还在生成中",
-    "context_invalid": "页面对象无效，请去掉对象后重试"
+    "context_invalid": "页面对象无效，请去掉对象后重试",
+    "question_expired": "这个问题已过期，请直接发消息继续"
   },
   "workflows": {
     "not_found": "这个工作流不存在或已被删除",

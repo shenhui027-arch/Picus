@@ -28,7 +28,8 @@
   },
   "assistant": {
     "busy": "The previous reply is still being written",
-    "context_invalid": "The page object is invalid. Remove it and try again."
+    "context_invalid": "The page object is invalid. Remove it and try again.",
+    "question_expired": "This question has expired; send a message to continue"
   },
   "workflows": {
     "not_found": "This workflow does not exist or was deleted",

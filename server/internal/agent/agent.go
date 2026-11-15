@@ -21,6 +21,11 @@ import (
 
 type runIDKey struct{}
 
+// WithRunID marks ctx as that of a tool call in run id.
+func WithRunID(ctx context.Context, id int64) context.Context {
+	return context.WithValue(ctx, runIDKey{}, id)
+}
+
 // RunID returns the id of the run a tool is being called in; ok is false outside a run.
 func RunID(ctx context.Context) (id int64, ok bool) {
 	id, ok = ctx.Value(runIDKey{}).(int64)

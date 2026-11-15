@@ -277,7 +277,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 		m.log.Error("sum usage of conversation", "conversation", id, "error", err)
 	}
 	stopPing()
-	stream.send("done", map[string]any{"message": finished[0], "usage": use})
+	stream.send("done", map[string]any{"message": finished[0].public(), "usage": use})
 }
 
 // runInput is what a started turn is answered with.

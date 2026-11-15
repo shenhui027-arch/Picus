@@ -46,6 +46,7 @@ type Module struct {
 	queryVectors queryVectorCache
 	now          func() time.Time
 	box          *secrets.Box
+	questions    QuestionLookup
 
 	batchUnavailableUntil atomic.Int64
 	adaptiveBatch         atomic.Int64

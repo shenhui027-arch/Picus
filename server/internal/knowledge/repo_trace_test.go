@@ -1,14 +1,19 @@
 package knowledge
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
+	"picus/internal/agent"
+	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/gitfetch/gitfetchtest"
 )
@@ -128,5 +133,89 @@ func TestTraceVersionsEndToEnd(t *testing.T) {
 	rest, _ := call("viewer", url.Values{"cursor": {forward.Cursor}})
 	if rest.Stop != "end" || !slices.Equal(hitsOf(rest)["1.1.0>1.1.1"], []string{backport}) || !slices.Contains(rest.Intervals[0].Hits[0].Refs, "#77") {
 		t.Fatalf("forward to the newer line: %+v", rest)
+	}
+}
+
+type fakeAnswers map[string]string // cursor -> option chosen
+
+func (f fakeAnswers) AnsweredOption(_ context.Context, _ auth.User, _ int64, cursor string) (string, error) {
+	return f[cursor], nil
+}
+
+// Within an agent run, a cursor at a batch's end goes on only on the person's answer to the question
+// that carried it: none (an investigation has no one to ask) stops, more gives one batch, until_found
+// lets the next cursors go on without asking, stop refuses. The same cursor from the console itself
+// is the person's own request.
+func TestTraceNeedsTheAnswer(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	env.module.traceIntervals = 1
+	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
+	answers := fakeAnswers{}
+	env.module.UseQuestions(answers)
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	for i := range 6 {
+		s.Commit(fmt.Sprintf("pool: change %d", i), map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool\n\n// %d\n", i))})
+		s.Tag(fmt.Sprintf("1.0.%d", i), "")
+	}
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.5"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	type trace struct {
+		Stop       string        `json:"stop"`
+		Cursor     string        `json:"cursor"`
+		UntilFound bool          `json:"until_found"`
+		Ask        []traceOption `json:"ask"`
+	}
+	inRun := func(q url.Values) (trace, int, string) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+q.Encode(), nil)
+		req = req.WithContext(agent.WithRunID(req.Context(), 42))
+		req.AddCookie(env.sessions["viewer"])
+		rec := httptest.NewRecorder()
+		env.handler.ServeHTTP(rec, req)
+		var out trace
+		if rec.Code == http.StatusOK {
+			decode(t, rec, &out)
+		}
+		return out, rec.Code, rec.Body.String()
+	}
+	first, _, _ := inRun(url.Values{"direction": {"back"}, "keyword": {"change"}})
+	if first.Stop != "batch" || first.Cursor == "" || len(first.Ask) != 3 || first.Ask[1].ID != "until_found" {
+		t.Fatalf("first: %+v", first)
+	}
+	if _, code, body := inRun(url.Values{"cursor": {first.Cursor}}); code == http.StatusOK || !strings.Contains(body, "knowledge.trace_needs_answer") {
+		t.Fatalf("no answer: %d %s", code, body)
+	}
+	answers[first.Cursor] = "more"
+	second, _, _ := inRun(url.Values{"cursor": {first.Cursor}})
+	if second.Stop != "batch" || second.UntilFound || len(second.Ask) != 3 {
+		t.Fatalf("more: %+v", second)
+	}
+	answers[second.Cursor] = "until_found"
+	third, _, _ := inRun(url.Values{"cursor": {second.Cursor}})
+	if third.Stop != "batch" || !third.UntilFound || len(third.Ask) != 0 {
+		t.Fatalf("until found: %+v", third)
+	}
+	fourth, _, _ := inRun(url.Values{"cursor": {third.Cursor}}) // no question for this cursor: until_found carries on
+	if fourth.Stop != "batch" || !fourth.UntilFound {
+		t.Fatalf("until found, on: %+v", fourth)
+	}
+
+	again, _, _ := inRun(url.Values{"direction": {"back"}, "keyword": {"change"}})
+	answers[again.Cursor] = "stop"
+	if _, code, body := inRun(url.Values{"cursor": {again.Cursor}}); code == http.StatusOK || !strings.Contains(body, "knowledge.trace_stopped") {
+		t.Fatalf("stop: %d %s", code, body)
+	}
+	var console trace
+	decode(t, env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {again.Cursor}}.Encode(), nil, ""), &console)
+	if console.Stop != "batch" {
+		t.Fatalf("from the console: %+v", console)
 	}
 }

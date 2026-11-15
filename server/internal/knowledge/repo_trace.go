@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
@@ -62,11 +64,16 @@ type traceState struct {
 	// looked at: the next call finds its place in the plan by Last, and refuses to go on when the
 	// version in use changed or that interval is no longer in the plan (its tags moved). Done
 	// counts the intervals looked at, for the limit.
-	Version string        `json:"v"`
-	Last    string        `json:"l,omitempty"`
-	Done    int           `json:"n"`
-	Bytes   int64         `json:"b"`
-	Elapsed time.Duration `json:"t"`
+	// NeedsAnswer: the cursor came back at the end of a batch, and going on needs the person's answer
+	// to a question that carried it (see checkAnswer). UntilFound: the person chose to go on until
+	// the cause is found; the cursors after that need no answer, within the hard limits.
+	NeedsAnswer bool          `json:"a,omitempty"`
+	UntilFound  bool          `json:"f,omitempty"`
+	Version     string        `json:"v"`
+	Last        string        `json:"l,omitempty"`
+	Done        int           `json:"n"`
+	Bytes       int64         `json:"b"`
+	Elapsed     time.Duration `json:"t"`
 }
 
 // traceStep is one release interval: the commits of To that From does not have.
@@ -179,6 +186,56 @@ type TraceResult struct {
 	// plan is done), "line_start" (back at x.y.0), "limit_intervals", "limit_bytes", "limit_time".
 	Stop   string `json:"stop"`
 	Cursor string `json:"cursor,omitempty"`
+	// UntilFound: the person chose to go on until the cause is found. Ask, at a batch's end when
+	// going on needs an answer: the options of the question to ask, ids fixed (more, until_found,
+	// stop), labels to put in the conversation's language.
+	UntilFound bool          `json:"until_found"`
+	Ask        []traceOption `json:"ask,omitempty"`
+}
+
+type traceOption struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
+// QuestionLookup finds the person's answer to a question asked with ask_user: the option chosen on
+// the question that carried cursor, in the conversation of the reply run belongs to, owned by
+// user; "" when there is none. It is the assistant module.
+type QuestionLookup interface {
+	AnsweredOption(ctx context.Context, user auth.User, runID int64, cursor string) (string, error)
+}
+
+// UseQuestions lets a trace go on only on the person's answer.
+func (m *Module) UseQuestions(q QuestionLookup) { m.questions = q }
+
+// checkAnswer decides whether a cursor that needs an answer may go on. The model's word for what was
+// chosen is not taken (an answer block can be forged in any text it reads): within an agent run, the
+// question that carried exactly this cursor must have been answered by its owner in that run's
+// conversation. A run with no conversation (an investigation, IM, a workflow) has no answer and
+// stops. Outside a run it is the person's own request from the console.
+func (m *Module) checkAnswer(ctx context.Context, user auth.User, cursor string, state *traceState) error {
+	runID, inRun := agent.RunID(ctx)
+	if !inRun {
+		return nil
+	}
+	option := ""
+	if m.questions != nil {
+		var err error
+		if option, err = m.questions.AnsweredOption(ctx, user, runID, cursor); err != nil {
+			return err
+		}
+	}
+	switch option {
+	case "more":
+	case "until_found":
+		state.UntilFound = true
+	case "stop":
+		return userErrorCode("knowledge.trace_stopped", "用户选择了停止追溯")
+	default:
+		return userErrorCode("knowledge.trace_needs_answer", "继续追溯要用户确认：在控制台对话里用 ask_user 带上这个游标询问（选项 more / until_found / stop）。没有 ask_user 的场景（自动调查、IM、工作流）到此停止：已追溯 %d 个版本区间，未继续。", state.Done)
+	}
+	state.NeedsAnswer = false
+	return nil
 }
 
 // MarshalJSON presents the whole trace's elapsed time in milliseconds.
@@ -204,6 +261,9 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 	if cursor != "" {
 		var err error
 		state, _, err = m.openCursor(r.Context(), cursor, id, user)
+		if err == nil && state.NeedsAnswer {
+			err = m.checkAnswer(r.Context(), user, cursor, &state)
+		}
 		if err != nil {
 			m.writeHistoryError(w, r, err)
 			return
@@ -256,7 +316,16 @@ func (m *Module) traceVersions(w http.ResponseWriter, r *http.Request, user auth
 		m.writeHistoryError(w, r, err)
 		return
 	}
+	out.UntilFound = state.UntilFound
 	if out.Stop == "batch" {
+		state.NeedsAnswer = !state.UntilFound
+		if state.NeedsAnswer {
+			out.Ask = []traceOption{
+				{ID: "more", Label: fmt.Sprintf("再追溯 %d 个版本", m.traceIntervals)},
+				{ID: "until_found", Label: "一直追溯到找到原因"},
+				{ID: "stop", Label: "停止"},
+			}
+		}
 		if out.Cursor, err = m.sealCursor(state); err != nil {
 			m.writeHistoryError(w, r, err)
 			return

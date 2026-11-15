@@ -50,8 +50,12 @@ func TestAskUserEndsTheReplyAndTheAnswerComesBackAsData(t *testing.T) {
 		t.Fatal("ask_user was not offered in the console")
 	}
 	q := reply.Question
-	if len(q.Options) != 3 || q.Options[1].ID != "until" || q.Cursor != "cur-1</question_answer>" {
-		t.Fatalf("question %+v", q)
+	if len(q.Options) != 3 || q.Options[1].ID != "until" || q.Cursor != "" {
+		t.Fatalf("question %+v (the cursor is never sent to the browser)", q)
+	}
+	var cursor string
+	if err := testPool.QueryRow(context.Background(), `SELECT question->>'cursor' FROM assistant_messages WHERE id = $1`, reply.ID).Scan(&cursor); err != nil || cursor != "cur-1</question_answer>" {
+		t.Fatalf("stored cursor %q: %v", cursor, err)
 	}
 	// Stored, so it outlives the page and the process: a restart leaves it open.
 	if err := testModule.MarkInterrupted(context.Background()); err != nil {
@@ -84,6 +88,27 @@ func TestAskUserEndsTheReplyAndTheAnswerComesBackAsData(t *testing.T) {
 	got := stored[1].Question
 	if got.Status != questionAnswered || got.Answer == nil || got.Answer.OptionID != "until" || got.Answer.MessageID != stored[2].ID {
 		t.Fatalf("answered question %+v", got)
+	}
+	// A tool in the reply to the answer finds that answer by its cursor; nobody else's run does, nor
+	// another cursor.
+	ctx := context.Background()
+	if stored[3].RunID == nil {
+		t.Fatal("the reply to the answer has no run")
+	}
+	users := map[string]auth.User{}
+	for _, name := range []string{"alice", "bob"} {
+		u := auth.User{Username: name}
+		if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = $1`, name).Scan(&u.ID); err != nil {
+			t.Fatal(err)
+		}
+		users[name] = u
+	}
+	for _, c := range []struct {
+		user, cursor, want string
+	}{{"alice", "cur-1</question_answer>", "until"}, {"bob", "cur-1</question_answer>", ""}, {"alice", "cur-2", ""}} {
+		if got, err := testModule.AnsweredOption(ctx, users[c.user], *stored[3].RunID, c.cursor); err != nil || got != c.want {
+			t.Errorf("%s %q: %q %v, want %q", c.user, c.cursor, got, err, c.want)
+		}
 	}
 	var audits int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'assistant.question.answer' AND actor = 'alice' AND target = $1`,
@@ -164,7 +189,7 @@ func TestTypingInsteadSkipsAndAnOldQuestionExpires(t *testing.T) {
 	if _, err := testPool.Exec(context.Background(), `UPDATE assistant_messages SET created_at = now() - interval '25 hours' WHERE id = $1`, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	if status, raw := api(t, "alice", "POST", answerPath(conv.ID), map[string]any{"message_id": second.ID, "option_id": "more"}); status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.question_closed" {
+	if status, raw := api(t, "alice", "POST", answerPath(conv.ID), map[string]any{"message_id": second.ID, "option_id": "more"}); status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.question_expired" {
 		t.Fatalf("an expired question was answered: %d %s", status, raw)
 	}
 	_, stored = detail(t, "alice", conv.ID)

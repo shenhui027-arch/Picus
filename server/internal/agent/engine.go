@@ -642,7 +642,7 @@ func (r *run) execute(tool Tool, args json.RawMessage) (ToolResult, error, bool)
 				done <- answer{err: panicError{v}}
 			}
 		}()
-		res, err := tool.Run(context.WithValue(tctx, runIDKey{}, r.id), r.req.User, args)
+		res, err := tool.Run(WithRunID(tctx, r.id), r.req.User, args)
 		done <- answer{res, err}
 	}()
 	select {
