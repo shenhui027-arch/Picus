@@ -126,7 +126,7 @@ function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: Step
             </button>
             {item.source && (
               <Link to={item.source.link} className="motion-fast ml-[26px] self-start text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
-                《{item.source.title}》{item.source.heading && ` › ${item.source.heading}`}
+                {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
             <Expand open={expanded}>

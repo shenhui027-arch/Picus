@@ -505,6 +505,10 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	if err := m.withSections(r.Context(), result.Items); err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	// A nil pointer leaves the key out, so a search without neighbors answers exactly as before.
 	var neighbors *[]Neighbor
 	if withNeighbors && page == 1 {
