@@ -311,7 +311,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 	if m.models == nil {
 		return status, nil
 	}
-	if configErr == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
+	if configErr == nil && cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load(cfg.BatchHost) {
 		for i := range status.Spaces {
 			sp := &status.Spaces[i]
 			if sp.Fillable && sameSnapshot(sp.embeddingSpace, cfg) && sameProvider(sp.embeddingSpace, cfg) {

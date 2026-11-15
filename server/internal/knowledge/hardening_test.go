@@ -68,7 +68,7 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 
 	// It comes back answering other vectors under the same name; its next check finds out.
 	batch.Fail, batch.Seed = nil, 99
-	e.module.batchUnavailableUntil.Store(0)
+	e.module.batchUnavailableUntil.Reset()
 	e.module.batchFingerprintMu.Lock()
 	e.module.batchCheckedUntil = nil // a restart: the process no longer knows when it last passed
 	e.module.batchFingerprintMu.Unlock()
@@ -480,5 +480,18 @@ func TestEmptyLibraryIsReady(t *testing.T) {
 	e.indexAll()
 	if rec := e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""); json.Unmarshal(rec.Body.Bytes(), &status) != nil || status.State != "ready" || e.unembedded() != 0 {
 		t.Fatalf("after the first import: %s", rec.Body.String())
+	}
+}
+
+// One batch address down does not take another out of use.
+func TestBatchOutageIsPerHost(t *testing.T) {
+	var outage batchOutage
+	outage.Store("gpu-a:11434", 100)
+	if outage.Load("gpu-a:11434") != 100 || outage.Load("gpu-b:11434") != 0 {
+		t.Fatal("an outage of one host was read for another")
+	}
+	outage.Store("gpu-a:11434", 0)
+	if outage.Load("gpu-a:11434") != 0 {
+		t.Fatal("not cleared")
 	}
 }

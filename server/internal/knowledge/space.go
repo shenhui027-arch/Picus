@@ -19,6 +19,11 @@ const (
 	indexLockKey     = int64(0x5069637573496e64)
 	rollbackWindow   = 7 * 24 * time.Hour
 	fingerprintEvery = 6 * time.Hour
+	// batchCleanupSlice is how long one round removes inconsistent batch vectors for. It runs
+	// under the index lock, and a switch or a rebuild waits 50 seconds for that lock: a slice
+	// well under it keeps them from being turned away as busy. What is left continues in the
+	// next round (the pending notice on the space says so, and survives a restart).
+	batchCleanupSlice = 20 * time.Second
 )
 
 type embeddingSpace struct {
@@ -453,7 +458,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 	m.batchFingerprintMu.Lock()
 	defer m.batchFingerprintMu.Unlock()
 	now := m.now()
-	unavailableUntil := m.batchUnavailableUntil.Load()
+	unavailableUntil := m.batchUnavailableUntil.Load(cfg.BatchHost)
 	// Rechecks can bypass a successful probe cache, but must preserve the full quarantine window.
 	if now.UnixNano() < unavailableUntil {
 		return nil
@@ -469,7 +474,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		batch.Embedder = cfg.BatchEmbedder
 		fingerprint, dimensions, err := probeFingerprint(ctx, batch)
 		if err != nil {
-			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(5*time.Minute).UnixNano())
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
 			return m.recordSpaceError(recordCtx, sp.ID, spaceErrBatchFallback)
@@ -477,20 +482,20 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		minimum = fingerprintMinCosine(sp, fingerprint, dimensions)
 	}
 	if cleanupPending || minimum < llm.SameModelMinCosine {
-		m.batchUnavailableUntil.Store(m.now().Add(fingerprintEvery).UnixNano())
+		m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(fingerprintEvery).UnixNano())
 		cleaned := false
 		defer func() {
 			if cleaned {
 				return
 			}
-			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+			m.batchUnavailableUntil.Store(cfg.BatchHost, m.now().Add(5*time.Minute).UnixNano())
 			retryCtx, retryCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer retryCancel()
 			if err := m.recordSpaceError(retryCtx, sp.ID, batchCleanupPendingMessage); err != nil {
 				m.log.Error("record inconsistent batch cleanup failure", "space", sp.ID, "error", err)
 			}
 		}()
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), batchCleanupSlice)
 		defer cancel()
 		conn, err := m.store.pool.Acquire(cleanupCtx)
 		if err != nil {
@@ -535,7 +540,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 	if _, err := m.store.pool.Exec(recordCtx, `UPDATE knowledge_embedding_spaces SET batch_checked_at = now() WHERE id = $1`, sp.ID); err != nil {
 		return err
 	}
-	m.batchUnavailableUntil.Store(0)
+	m.batchUnavailableUntil.Store(cfg.BatchHost, 0)
 	if m.batchCheckedUntil == nil {
 		m.batchCheckedUntil = make(map[string]time.Time)
 	}

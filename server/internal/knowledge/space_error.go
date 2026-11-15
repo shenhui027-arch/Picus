@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
+	"sync"
 )
 
 // A space's last_error is a notice in a stable form, so that the console can say it in the user's
@@ -51,4 +52,38 @@ func parseSpaceError(s string) (code string, params map[string]any) {
 		return "embedding_" + m[1], params
 	}
 	return "", nil
+}
+
+// batchOutage remembers, per batch host, until when it is left unused after it failed or answered
+// other vectors. Spaces of different models can have different batch addresses.
+type batchOutage struct {
+	mu    sync.Mutex
+	until map[string]int64 // host -> UnixNano
+}
+
+func (b *batchOutage) Load(host string) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.until[host]
+}
+
+// Store sets the time for host; 0 clears it.
+func (b *batchOutage) Store(host string, until int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if until == 0 {
+		delete(b.until, host)
+		return
+	}
+	if b.until == nil {
+		b.until = map[string]int64{}
+	}
+	b.until[host] = until
+}
+
+// Reset forgets every outage (tests: a restart).
+func (b *batchOutage) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.until = nil
 }

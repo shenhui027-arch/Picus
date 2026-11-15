@@ -155,6 +155,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 	var selected *embeddingSpace
 	var embedder llm.Embedder
 	var fallback llm.Embedder
+	batchHost := "" // of the batch address in use, when there is one
 	for _, state := range []string{"active", "building"} {
 		for i := range spaces {
 			sp := &spaces[i]
@@ -172,7 +173,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			if counts.work() {
 				selected, embedder = sp, spEmbedder
 				if spEmbedder == cfg.BatchEmbedder {
-					fallback = cfg.Embedder
+					fallback, batchHost = cfg.Embedder, cfg.BatchHost
 				}
 				break
 			}
@@ -226,7 +227,7 @@ func (m *Module) indexRound(ctx context.Context) (bool, error) {
 			wg.Add(1)
 			go func(batch []embeddingInput) {
 				defer wg.Done()
-				paused, err := m.embedBatch(ctx, sp, embedder, fallback, batch, reserve)
+				paused, err := m.embedBatch(ctx, sp, embedder, fallback, batchHost, batch, reserve)
 				mu.Lock()
 				defer mu.Unlock()
 				if paused || err != nil {
@@ -288,7 +289,7 @@ func (m *Module) embedderFor(ctx context.Context, sp embeddingSpace, cfg llm.Emb
 		return nil, false
 	}
 	if sameSnapshot(sp, cfg) && sameProvider(sp, cfg) {
-		if cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load() {
+		if cfg.BatchEmbedder != nil && m.now().UnixNano() >= m.batchUnavailableUntil.Load(cfg.BatchHost) {
 			return cfg.BatchEmbedder, true
 		}
 		return cfg.Embedder, true
@@ -354,7 +355,7 @@ func (m *Module) pendingInputs(ctx context.Context, sp embeddingSpace, limit int
 	return inputs, nil
 }
 
-func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fallback llm.Embedder, inputs []embeddingInput, reserve func(int) bool) (bool, error) {
+func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fallback llm.Embedder, batchHost string, inputs []embeddingInput, reserve func(int) bool) (bool, error) {
 	if ctx.Err() != nil {
 		return true, nil
 	}
@@ -362,7 +363,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		// Late batches must keep their own timeout, rather than blaming the content for round overhead.
 		return true, nil
 	}
-	if fallback != nil && m.now().UnixNano() < m.batchUnavailableUntil.Load() {
+	if fallback != nil && m.now().UnixNano() < m.batchUnavailableUntil.Load(batchHost) {
 		embedder, fallback = fallback, nil
 	}
 	texts := make([]string, len(inputs))
@@ -485,7 +486,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 		return true, m.recordSpaceFailure(recordCtx, sp.ID, embedErr, true)
 	}
 	if embedErr.Kind == llm.EmbedUnreachable && fallback != nil {
-		m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
+		m.batchUnavailableUntil.Store(batchHost, m.now().Add(5*time.Minute).UnixNano())
 		if err := m.recordSpaceError(recordCtx, sp.ID, spaceErrBatchFallback); err != nil {
 			return true, err
 		}
@@ -498,18 +499,18 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 			}
 			return reserve(tokens)
 		}
-		return m.embedBatch(ctx, sp, fallback, nil, inputs, again)
+		return m.embedBatch(ctx, sp, fallback, nil, batchHost, inputs, again)
 	}
 	if embedErr.Kind == llm.EmbedUnreachable || embedErr.Kind == llm.EmbedRateLimited {
 		return true, m.recordSpaceFailure(recordCtx, sp.ID, embedErr, false)
 	}
 	if len(inputs) > 1 {
 		mid := len(inputs) / 2
-		paused, err := m.embedBatch(ctx, sp, embedder, fallback, inputs[:mid], reserve)
+		paused, err := m.embedBatch(ctx, sp, embedder, fallback, batchHost, inputs[:mid], reserve)
 		if paused || err != nil {
 			return paused, err
 		}
-		return m.embedBatch(ctx, sp, embedder, fallback, inputs[mid:], reserve)
+		return m.embedBatch(ctx, sp, embedder, fallback, batchHost, inputs[mid:], reserve)
 	}
 	return false, m.recordInputFailures(recordCtx, sp.ID, inputs, embedErr, slow)
 }
