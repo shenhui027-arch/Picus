@@ -27,6 +27,7 @@ import (
 	"picus/internal/config"
 	"picus/internal/httpapi"
 	"picus/internal/llm"
+	"picus/internal/llm/catalog"
 	"picus/internal/llm/llmtest"
 	"picus/internal/store"
 )
@@ -38,13 +39,14 @@ type fakeModels struct {
 	noModel   bool
 	window    int
 	maxOutput int
-	keyLost   bool // the stored key cannot be opened: Client and Default fail, Model still answers
+	keyLost   bool           // the stored key cannot be opened: Client and Default fail, Model still answers
+	replay    catalog.Replay // of the model as its profile says; "" is not known
 }
 
 func (f *fakeModels) set(client llm.Client) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.client, f.noModel, f.window, f.maxOutput, f.keyLost = client, false, 0, 0, false
+	f.client, f.noModel, f.window, f.maxOutput, f.keyLost, f.replay = client, false, 0, 0, false, ""
 }
 
 func (f *fakeModels) loseKey() {
@@ -93,7 +95,7 @@ func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) 
 	if f.keyLost {
 		return nil, llm.Model{}, errors.New("stored key cannot be opened")
 	}
-	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window, MaxOutput: f.maxOutput}, nil
+	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window, MaxOutput: f.maxOutput, Replay: f.replay}, nil
 }
 
 func (f *fakeModels) Client(_ context.Context, id int64) (llm.Client, llm.Model, error) {
@@ -1175,4 +1177,11 @@ func TestLoadedToolsStayLoadedInTheConversation(t *testing.T) {
 func typed(text string) string {
 	before, _, _ := strings.Cut(text, "\n\n（当前时间：")
 	return before
+}
+
+// setReplay sets whether the model's thinking goes back with later requests.
+func (f *fakeModels) setReplay(r catalog.Replay) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.replay = r
 }

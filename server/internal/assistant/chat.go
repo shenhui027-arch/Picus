@@ -549,7 +549,7 @@ func (m *Module) settle(reply Message, result agent.Result, runErr error, cancel
 		runID := result.RunID
 		reply.RunID = &runID
 	}
-	reply.Content = result.Text
+	reply.Content, reply.Reasoning = result.Text, result.Reasoning
 	switch result.Status {
 	case agent.StatusCompleted:
 		reply.Status = statusComplete

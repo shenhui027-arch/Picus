@@ -53,7 +53,7 @@ func (c *openAIClient) chat(ctx context.Context, req Request, onText func(string
 	effort, value := c.effort(req, catalog.FormatEffort, catalog.FormatSwitchEffort)
 	params := openai.ChatCompletionNewParams{
 		Model:    shared.ChatModel(c.model),
-		Messages: openAIMessages(req, c.replays(req)),
+		Messages: openAIMessages(req, c.replayFrom(req)),
 	}
 	// The cap, under the name the service takes. A model nothing is known of (no cap, no window)
 	// is sent none: a small local model may refuse a fallback larger than its window, and its
@@ -208,7 +208,7 @@ func (c *openAIClient) stream(ctx context.Context, params openai.ChatCompletionN
 		}
 		resp.ToolCalls = append(resp.ToolCalls, p.call())
 	}
-	resp.StopReason = stop
+	resp.StopReason, resp.StopReasonRaw = stop, finish
 	if len(resp.ToolCalls) > 0 && resp.StopReason == StopEnd {
 		resp.StopReason = StopToolUse // some services say "stop" even when they ask for tools
 	}
@@ -275,21 +275,21 @@ func openAIFailure(ctx context.Context, err error, key string) error {
 	return hideKey(err, key)
 }
 
-// openAIMessages converts the conversation. replay sends the thinking of earlier answers back with
-// them (reasoning_content), as services that require it want.
-func openAIMessages(req Request, replay bool) []openai.ChatCompletionMessageParamUnion {
+// openAIMessages converts the conversation. The thinking of an earlier answer at or after replayFrom
+// goes back with it (reasoning_content), as services that require it want.
+func openAIMessages(req Request, replayFrom int) []openai.ChatCompletionMessageParamUnion {
 	var out []openai.ChatCompletionMessageParamUnion
 	if req.System != "" {
 		out = append(out, openai.SystemMessage(req.System))
 	}
-	for _, m := range req.Messages {
+	for i, m := range req.Messages {
 		switch m.Role {
 		case RoleAssistant:
 			msg := openai.ChatCompletionAssistantMessageParam{}
 			if m.Text != "" {
 				msg.Content.OfString = param.NewOpt(m.Text)
 			}
-			if replay && m.Reasoning != nil && m.Reasoning.Text != "" {
+			if i >= replayFrom && m.Reasoning != nil && m.Reasoning.Text != "" {
 				msg.SetExtraFields(map[string]any{"reasoning_content": m.Reasoning.Text})
 			}
 			for _, tc := range m.ToolCalls {

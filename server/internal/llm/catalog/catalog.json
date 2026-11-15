@@ -99,11 +99,11 @@
       "id": "anthropic",
       "kind": "anthropic",
       "defaults": {
-        "replay": "always",
+        "replay": "turn",
         "max_output_field": "max_tokens",
         "cache": {"hit_field": "cache_read_input_tokens", "write_field": "cache_creation_input_tokens", "thinking_field": "output_tokens_details.thinking_tokens"},
         "_sources": [
-          {"fields": "replay", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking", "checked": "2026-11-15", "note": "within a tool-use turn thinking blocks must go back unmodified; across turns recommended"},
+          {"fields": "replay", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking", "checked": "2026-11-16", "note": "within a tool-use turn thinking blocks must go back unmodified; a block is signed over the system prompt, the tools and every earlier message (prefix check), so earlier turns that are folded or summarized go back without their thinking"},
           {"fields": "cache", "url": "https://platform.claude.com/docs/en/api/messages/create", "checked": "2026-11-15"},
           {"fields": "max_output", "url": "https://platform.claude.com/docs/en/about-claude/models/overview", "checked": "2026-11-15", "note": "synchronous Messages API: 128K for the 1M-window models, 64K for the 4.5 family"}
         ]

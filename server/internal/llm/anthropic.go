@@ -60,7 +60,7 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
 		MaxTokens: int64(limit),
-		Messages:  anthropicMessages(req.Messages, c.replays(req)),
+		Messages:  anthropicMessages(req.Messages, c.replayFrom(req)),
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
@@ -240,7 +240,7 @@ func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNe
 	if err != nil {
 		return Response{}, err
 	}
-	resp.StopReason = stop
+	resp.StopReason, resp.StopReasonRaw = stop, stopReason
 	resp.Text = text.String()
 	if len(thoughtOrder) > 0 {
 		state := make([]thought, 0, len(thoughtOrder))
@@ -336,16 +336,16 @@ var (
 )
 
 // anthropicMessages converts the conversation. Tool results travel in user messages, and consecutive
-// ones share one message, as the API wants all results of a turn together. replay puts the thinking
-// blocks of an earlier answer back in front of it, unchanged and in their order, as the API wants
-// them (required within a tool-use turn).
-func anthropicMessages(in []Message, replay bool) []anthropic.MessageParam {
+// ones share one message, as the API wants all results of a turn together. The thinking blocks of an
+// answer at or after replayFrom go back in front of it, unchanged and in their order, as the API
+// wants them (required within a tool-use turn).
+func anthropicMessages(in []Message, replayFrom int) []anthropic.MessageParam {
 	var out []anthropic.MessageParam
-	for _, m := range in {
+	for i, m := range in {
 		switch m.Role {
 		case RoleAssistant:
 			var blocks []anthropic.ContentBlockParamUnion
-			if replay && m.Reasoning != nil {
+			if i >= replayFrom && m.Reasoning != nil {
 				blocks = append(blocks, thoughtBlocks(m.Reasoning.State)...)
 			}
 			if m.Text != "" {

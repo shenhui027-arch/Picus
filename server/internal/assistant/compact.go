@@ -113,7 +113,17 @@ type historyTurn struct {
 func (t historyTurn) bytes() int {
 	size := 0
 	for _, msg := range t.messages {
-		size += len(msg.Text)
+		size += messageBytes(msg)
+	}
+	return size
+}
+
+// messageBytes is the size of a message of the history as the estimate counts it: the thinking of
+// a reply included, which a history carries only where the model replays it across turns.
+func messageBytes(msg llm.Message) int {
+	size := len(msg.Text)
+	if msg.Reasoning != nil {
+		size += len(msg.Reasoning.Text) + len(msg.Reasoning.State)
 	}
 	return size
 }
@@ -187,8 +197,11 @@ func compactionCut(turns []historyTurn, keep int) int {
 // each start at a user message. It is the one place stored messages become llm.Messages: what is
 // summarized and what a reply is sent both come from here, and turns at or before upto, which a
 // summary stands for, never do. Earlier replies carry a note of the tools they used and of the
-// question they asked; a user message that answered a question carries the answer as data.
-func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64) ([]historyTurn, error) {
+// question they asked; a user message that answered a question carries the answer as data. Earlier
+// replies carry their thinking only where replay says the model takes it back across turns
+// (llm.ReplaysAcrossTurns): thinking that is never sent is not counted in the size of the history
+// either, where it would bring a compaction forward for nothing.
+func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64, replay bool) ([]historyTurn, error) {
 	// The tool steps of the earlier replies, read at once.
 	var runIDs []int64
 	for _, msg := range prior {
@@ -238,7 +251,12 @@ func (m *Module) renderHistory(ctx context.Context, prior []Message, upto int64)
 			if msg.Question != nil {
 				note += msg.Question.note()
 			}
+			// The thinking goes along as stored where the model takes it back across turns; the llm
+			// client still decides, by the model's profile, what of it is sent.
 			e = llm.Message{Role: llm.RoleAssistant, Text: strings.TrimSpace(msg.Content + note)}
+			if replay {
+				e.Reasoning = msg.Reasoning
+			}
 		}
 		t.messages = append(t.messages, e)
 	}
@@ -269,9 +287,9 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 	start := 0
 	if bounded {
 		start = len(entries)
-		for start > 0 && budget-len(entries[start-1].Text) >= 0 {
+		for start > 0 && budget-messageBytes(entries[start-1]) >= 0 {
 			start--
-			budget -= len(entries[start].Text)
+			budget -= messageBytes(entries[start])
 		}
 		truncated = truncated || start > 0
 	}
@@ -281,9 +299,14 @@ func fit(c compaction, turns []historyTurn, last string, room int) (out []llm.Me
 		kept = kept[1:]
 	}
 	add := func(msg llm.Message) {
-		// A skipped reply leaves two user messages in a row; some providers refuse that.
+		// A skipped reply leaves two user messages in a row; some providers refuse that. Of two
+		// replies in a row, the thinking of the first stays (the second's when the first has none):
+		// a thinking goes back whole or not at all, never two joined into one.
 		if n := len(out); n > 0 && out[n-1].Role == msg.Role {
 			out[n-1].Text += "\n\n" + msg.Text
+			if out[n-1].Reasoning == nil {
+				out[n-1].Reasoning = msg.Reasoning
+			}
 			return
 		}
 		out = append(out, msg)
@@ -307,7 +330,7 @@ func (m *Module) prepareHistory(ctx context.Context, user auth.User, t turn, con
 	if err != nil {
 		return err
 	}
-	turns, err := m.renderHistory(ctx, t.prior, previous.UptoMessageID)
+	turns, err := m.renderHistory(ctx, t.prior, previous.UptoMessageID, llm.ReplaysAcrossTurns(in.model.Replay))
 	if err != nil {
 		return err
 	}
@@ -766,7 +789,7 @@ func (m *Module) compactConversation(ctx context.Context, user auth.User, id int
 	if err != nil {
 		return compaction{}, err
 	}
-	turns, err := m.renderHistory(ctx, prior, previous.UptoMessageID)
+	turns, err := m.renderHistory(ctx, prior, previous.UptoMessageID, llm.ReplaysAcrossTurns(model.Replay))
 	if err != nil {
 		return compaction{}, err
 	}
