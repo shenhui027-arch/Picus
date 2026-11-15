@@ -273,8 +273,9 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
                         className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
                       >
                         <span>{levelName(level)}</span>
-                        {level !== '' && level === current.reasoning_default && (
-                          <span className="rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('reasoning.vendorDefault')}</span>
+                        {/* What "the model decides" comes to, when its vendor says. */}
+                        {level === '' && current.reasoning_levels.includes(current.reasoning_default as Exclude<Reasoning, ''>) && (
+                          <span className="text-xs text-dim">· {t(`reasoning.${current.reasoning_default}`)}</span>
                         )}
                         <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
                       </button>

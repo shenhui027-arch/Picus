@@ -87,8 +87,7 @@
     "unsupported": "This model is not set to take a thinking effort; an admin can turn it on in the model settings",
     "max": "Max",
     "autoShort": "Auto",
-    "hint": "Higher levels answer more thoroughly, and take longer and use more.",
-    "vendorDefault": "Default"
+    "hint": "Higher levels answer more thoroughly, and take longer and use more."
   },
   "knowledge": {
     "label": "Knowledge",
