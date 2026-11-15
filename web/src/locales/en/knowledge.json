@@ -45,6 +45,9 @@
     "results": "Search results",
     "loadMore": "Show {{count, number}} more",
     "preview": "Document preview",
+    "expandSection": "Expand section",
+    "collapseSection": "Collapse section",
+    "openOriginal": "Open original",
     "moreHits_one": "{{count}} more match in this document",
     "moreHits_other": "{{count}} more matches in this document",
     "lineRange": "L{{start}}–L{{end}}"

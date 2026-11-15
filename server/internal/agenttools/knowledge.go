@@ -17,6 +17,7 @@ const (
 	defaultKnowledgeLimit = 5
 	maxKnowledgeLimit     = 8
 	maxSnippetRunes       = 300
+	knowledgeContentBytes = 8 << 10
 )
 
 const knowledgeSchema = `{
@@ -33,10 +34,10 @@ const knowledgeSchema = `{
 
 func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
-		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题和最相关的一段摘录，并给出总命中数。"+
+		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
 			"参数：query 必填；type、source 可选；limit 默认 5，上限 8。"+
-			"要看某条命中完整的一节（如完整处置步骤），用 read_knowledge 带上它的 ref。"+
+			"文档类命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。代码命中不变。"+
 			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
 }
@@ -114,6 +115,10 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			Snippet  string   `json:"snippet"`
 			MoreHits int      `json:"more_hits"`
 			Via      []string `json:"via"`
+			Section  *struct {
+				Content   string `json:"content"`
+				Truncated bool   `json:"truncated"`
+			} `json:"section_body"`
 		} `json:"items"`
 		Total           int      `json:"total"`
 		Match           string   `json:"match"`
@@ -133,25 +138,28 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	}
 
 	type hit struct {
-		DocumentID  int64    `json:"document_id"`
-		Ref         string   `json:"ref"`
-		Title       string   `json:"title"`
-		Type        string   `json:"type"`
-		Path        string   `json:"path,omitempty"`
-		Source      string   `json:"source,omitempty"`
-		UpdatedAt   string   `json:"updated_at"`
-		AgeDays     int      `json:"age_days"`
-		NeedsReview bool     `json:"needs_review,omitempty"`
-		IncidentID  *int64   `json:"incident_id,omitempty"`
-		Heading     string   `json:"heading,omitempty"`
-		HeadingPath string   `json:"heading_path"`
-		Via         []string `json:"via"`
-		Snippet     string   `json:"snippet"`
-		MoreHits    int      `json:"more_hits_in_document,omitempty"`
-		Repo        string   `json:"repo,omitempty"`
-		Commit      string   `json:"commit,omitempty"`
-		Lines       string   `json:"lines,omitempty"`
-		Link        string   `json:"link"`
+		DocumentID       int64    `json:"document_id"`
+		Ref              string   `json:"ref"`
+		Title            string   `json:"title"`
+		Type             string   `json:"type"`
+		Path             string   `json:"path,omitempty"`
+		Source           string   `json:"source,omitempty"`
+		UpdatedAt        string   `json:"updated_at"`
+		AgeDays          int      `json:"age_days"`
+		NeedsReview      bool     `json:"needs_review,omitempty"`
+		IncidentID       *int64   `json:"incident_id,omitempty"`
+		Heading          string   `json:"heading,omitempty"`
+		HeadingPath      string   `json:"heading_path"`
+		Via              []string `json:"via"`
+		Snippet          string   `json:"snippet"`
+		Content          string   `json:"content,omitempty"`
+		ContentTruncated bool     `json:"content_truncated,omitempty"`
+		ReadMore         string   `json:"read_more,omitempty"`
+		MoreHits         int      `json:"more_hits_in_document,omitempty"`
+		Repo             string   `json:"repo,omitempty"`
+		Commit           string   `json:"commit,omitempty"`
+		Lines            string   `json:"lines,omitempty"`
+		Link             string   `json:"link"`
 	}
 	out := struct {
 		Query           string        `json:"query"`
@@ -165,6 +173,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		PartialRepos    []partialRepo `json:"partial_repos,omitempty"`
 	}{Query: query, Terms: resp.Terms, Match: resp.Match, IgnoredKeywords: resp.IgnoredKeywords, Total: resp.Total, Returned: len(resp.Items), Hits: []hit{}}
 	now := t.now()
+	contentBytes, contentCut := 0, false
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
@@ -181,6 +190,19 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 			}
 		} else if item.Chunk.Section >= 0 {
 			h.Link += fmt.Sprintf("?section=%d", item.Chunk.Section)
+		}
+		if section := item.Section; d.RepoID == nil && section != nil {
+			h.ContentTruncated = section.Truncated
+			if contentBytes+len(section.Content) <= knowledgeContentBytes {
+				h.Content = section.Content
+				contentBytes += len(section.Content)
+			} else {
+				h.ContentTruncated = true
+			}
+			if h.ContentTruncated {
+				h.ReadMore = "read_knowledge ref=" + h.Ref
+				contentCut = true
+			}
 		}
 		out.Hits = append(out.Hits, h)
 	}
@@ -212,6 +234,9 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		if out.PartialRepos, hint = t.partialHint(ctx, user, names); hint != "" {
 			notes = append(notes, hint)
 		}
+	}
+	if contentCut {
+		notes = append(notes, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。")
 	}
 	out.Note = strings.Join(notes, " ")
 	if len(resp.Items) == 0 {

@@ -128,6 +128,86 @@ func TestTopologyNotAvailableSaysSoInsteadOfAnEmptyGraph(t *testing.T) {
 	}
 }
 
+func TestSearchKnowledgeReturnsSectionContent(t *testing.T) {
+	text := "先核对指标。😀\n\n再核对日志。\n\n最后提交工单。"
+	for _, truncated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("truncated=%v", truncated), func(t *testing.T) {
+			body := fmt.Sprintf(`{"items":[{"document":{"id":7,"title":"连接池排查","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":2,"section":1,"heading":"排查步骤"},"snippet":"再核对日志。",
+ "section_body":{"content":%q,"truncated":%v,"first_ordinal":1,"last_ordinal":3,"chunks":3}}],"total":1,"semantic":{"used":true}}`, text, truncated)
+			f := newFake(map[string]reply{knowledgeFind: ok(body)})
+			_, out := mustRun(t, f, "search_knowledge", `{"query":"日志"}`)
+			hits := asList(t, out["hits"])
+			if len(hits) != 1 {
+				t.Fatalf("hits = %v", hits)
+			}
+			hit := asMap(t, hits[0])
+			if hit["content"] != text || hit["snippet"] != "再核对日志。" || hit["ref"] != "K7:2" || hit["link"] != "/knowledge/documents/7?section=1" {
+				t.Fatalf("hit = %v", hit)
+			}
+			if truncated {
+				if hit["content_truncated"] != true || hit["read_more"] != "read_knowledge ref=K7:2" ||
+					!strings.Contains(out["note"].(string), "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。") {
+					t.Fatalf("truncated content = %v", out)
+				}
+			} else if hit["content_truncated"] != nil || hit["read_more"] != nil || out["note"] != nil {
+				t.Fatalf("whole content = %v", out)
+			}
+			if call := f.only(t); call.path != "/api/v1/knowledge/search" || call.query.Get("q") != "日志" {
+				t.Errorf("call = %+v", call)
+			}
+		})
+	}
+}
+
+func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
+	texts := []string{strings.Repeat("甲", knowledgeContentBytes/6), strings.Repeat("乙", knowledgeContentBytes/6), "后续"}
+	var items []string
+	for i, text := range texts {
+		items = append(items, fmt.Sprintf(`{"document":{"id":%d,"title":"排查","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":2,"section":1},"snippet":"匹配摘录","section_body":{"content":%q,"truncated":false}}`, i+1, text))
+	}
+	f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[` + strings.Join(items, ",") + `],"total":3,"semantic":{"used":false,"reason":"not_configured"}}`)})
+	res, out := mustRun(t, f, "search_knowledge", `{"query":"排查"}`)
+	hits := asList(t, out["hits"])
+	if len(hits) != 3 || out["total"] != float64(3) || out["returned"] != float64(3) || res.Summary != "3 篇文档匹配，返回 3 篇" {
+		t.Fatalf("counts = %v, summary = %q", out, res.Summary)
+	}
+	for i := 0; i < 2; i++ {
+		hit := asMap(t, hits[i])
+		if hit["content"] != texts[i] || hit["content_truncated"] != nil || hit["read_more"] != nil {
+			t.Fatalf("rank %d = %v", i, hit)
+		}
+	}
+	last := asMap(t, hits[2])
+	if last["content"] != nil || last["content_truncated"] != true || last["read_more"] != "read_knowledge ref=K3:2" || last["snippet"] != "匹配摘录" {
+		t.Fatalf("hit beyond the byte budget = %v", last)
+	}
+	note, _ := out["note"].(string)
+	if !strings.Contains(note, "本次只做了关键词检索，因为未配置向量模型。") ||
+		!strings.Contains(note, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。") {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
+	f := newFake(map[string]reply{
+		knowledgeFind: ok(`{"items":[{"document":{"id":9,"title":"pool.go","type":"code","repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":3,"section":0,"start_line":10,"end_line":20},"snippet":"func Start() {}"}],"total":1,"semantic":{"used":true}}`),
+		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
+	})
+	_, out := mustRun(t, f, "search_knowledge", `{"query":"Start"}`)
+	hits := asList(t, out["hits"])
+	if len(hits) != 1 {
+		t.Fatalf("hits = %v", hits)
+	}
+	hit := asMap(t, hits[0])
+	if hit["content"] != nil || hit["content_truncated"] != nil || hit["read_more"] != nil || hit["snippet"] != "func Start() {}" ||
+		hit["ref"] != "K9:3" || hit["link"] != "/knowledge/documents/9?lines=10-20" || hit["lines"] != "L10-L20" {
+		t.Fatalf("repository hit = %v", hit)
+	}
+}
+
 // Every argument name in a schema must be one the tool really accepts, and the other way round:
 // a schema that advertises a parameter the decoder rejects would make the model fail at random.
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {

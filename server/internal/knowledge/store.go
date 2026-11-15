@@ -396,6 +396,45 @@ type hitChunk struct {
 	startLine, endLine *int
 }
 
+// sectionChunks returns, per hit chunk id, the chunks of the same document and section in order.
+// A chunk outside any section (section < 0: plain text, a PDF page) is its own section.
+func (s *store) sectionChunks(ctx context.Context, hits []SearchHit) (map[int64][]sectionChunk, error) {
+	out := make(map[int64][]sectionChunk, len(hits))
+	var ids, documentIDs []int64
+	var sections, ordinals []int
+	for _, h := range hits {
+		if h.Document.RepoID != nil {
+			continue
+		}
+		ids = append(ids, h.Chunk.ID)
+		documentIDs = append(documentIDs, h.Document.ID)
+		sections = append(sections, h.Chunk.Section)
+		ordinals = append(ordinals, h.Chunk.Ordinal)
+	}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `
+		SELECT h.id, c.ordinal, c.content
+		  FROM unnest($1::bigint[], $2::bigint[], $3::int[], $4::int[]) AS h(id, document_id, section, ordinal)
+		  JOIN knowledge_chunks c ON c.document_id = h.document_id
+		   AND ((h.section >= 0 AND c.section = h.section) OR (h.section < 0 AND c.ordinal = h.ordinal))
+		 ORDER BY c.document_id, c.ordinal`, ids, documentIDs, sections, ordinals)
+	if err != nil {
+		return nil, fmt.Errorf("load hit sections: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var c sectionChunk
+		if err := rows.Scan(&id, &c.ordinal, &c.content); err != nil {
+			return nil, fmt.Errorf("scan hit section: %w", err)
+		}
+		out[id] = append(out[id], c)
+	}
+	return out, rows.Err()
+}
+
 // The same atom thresholds govern eligibility, body coverage and other hits. Ignoring the
 // repeated title for body coverage keeps a short title-only chunk from beating useful prose.
 func (s *store) bestChunks(ctx context.Context, km keywordMatch, documentIDs []int64) (map[int64]hitChunk, error) {

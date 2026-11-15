@@ -343,6 +343,10 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	if err := m.withSections(r.Context(), result.Items); err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		SearchResult
 		TookMS   int64        `json:"took_ms"`

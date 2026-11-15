@@ -1,8 +1,9 @@
-import { Search } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useSearchParams } from 'react-router';
 import { Button, EmptyState, InfoTip, Page, PageHeader, Switch, Tooltip } from '../../ui';
+import { Expand, IconButton } from '../mcp/parts';
 import { docTypes, documentLink, fileUrl, useDocument, useKnowledgeStats, useRepos, useSearch, useVectorIndex, type DocType, type SearchHit, type SearchSemantic } from './api';
 import { actionLink, Highlighted, Revision, RowsSkeleton, TypeBadge, useDateFormat, useKnowledgeAccess } from './common';
 import { RepoFilter } from './RepoFilter';
@@ -222,26 +223,51 @@ function TypePill({ pressed, onClick, children }: { pressed: boolean; onClick: (
 function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boolean; first: boolean; to: string }) {
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
+  const [expanded, setExpanded] = useState(false);
   const { document } = hit;
   const code = document.type === 'code';
   const onlyVector = (hit.via?.length ?? 0) > 0 && !hit.via.includes('keyword');
+  const section = hit.section_body;
+  const expandable = section && (section.chunks > 1 || section.content.length > hit.snippet.length);
+  const chars = Array.from(section?.content ?? '');
+  const sectionId = `knowledge-section-${document.id}-${hit.chunk.ordinal}`;
+  const fullText = hit.chunk.section >= 0 ? `/knowledge/documents/${document.id}?section=${hit.chunk.section}` : documentLink(document.id);
   // heading_path is "A › B › heading"; the parents lead in, the heading keeps its highlights.
   const { heading, heading_path: headingPath = '' } = hit.chunk;
   const parents = heading && headingPath.endsWith(heading) ? headingPath.slice(0, -heading.length) : '';
   return (
-    <Link
-      to={to}
-      aria-current={selected ? 'true' : undefined}
+    <div
       className={`motion-fast flex flex-col gap-1 px-4 py-3.5 text-fg no-underline transition-colors ${first ? '' : 'border-t border-panel-2'} ${selected ? 'bg-selected shadow-[inset_3px_0_0_var(--color-accent-fg)]' : 'hover:bg-panel-2/50'}`}
     >
-      <span className="flex items-center gap-2 text-xs leading-[18px]">
-        <TypeBadge type={document.type} strong={selected} />
-        {document.needs_review && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
-        {onlyVector && <span className="shrink-0 rounded bg-info-soft px-1.5 text-xs font-semibold text-info">{t('docs.semantic.related')}</span>}
-        <span className="text-muted">{code ? document.source : [document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
-      </span>
-      <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
-      <span className={code ? 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs leading-[18px] text-muted' : 'text-[13px] leading-5 text-muted'}><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
+      <div className="flex items-start gap-2">
+        <Link to={to} aria-current={selected ? 'true' : undefined} className="flex min-w-0 flex-1 flex-col gap-1 text-fg no-underline">
+          <span className="flex items-center gap-2 text-xs leading-[18px]">
+            <TypeBadge type={document.type} strong={selected} />
+            {document.needs_review && <span className="shrink-0 rounded bg-warn-soft px-1.5 text-xs font-semibold text-warn">{t('list.status.needsReview')}</span>}
+            {onlyVector && <span className="shrink-0 rounded bg-info-soft px-1.5 text-xs font-semibold text-info">{t('docs.semantic.related')}</span>}
+            <span className="text-muted">{code ? document.source : [document.owner, t('updatedOn', { date: date.day(document.updated_at) })].filter(Boolean).join(' · ')}</span>
+          </span>
+          <span className={code ? 'break-all font-mono text-sm font-semibold leading-6' : 'text-base font-semibold leading-6'}><Highlighted text={document.title} ranges={hit.title_highlights} /></span>
+          <span className={code ? 'line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs leading-[18px] text-muted' : 'text-[13px] leading-5 text-muted'}><Highlighted text={hit.snippet} ranges={hit.highlights} /></span>
+        </Link>
+        {expandable && (
+          <IconButton label={t(expanded ? 'docs.collapseSection' : 'docs.expandSection')} aria-expanded={expanded} aria-controls={sectionId} onClick={() => setExpanded(open => !open)}>
+            <ChevronRight size={14} aria-hidden className={`motion-base transition-transform ${expanded ? 'rotate-90' : ''}`} />
+          </IconButton>
+        )}
+      </div>
+      {section && expandable && (
+        <Expand open={expanded} id={sectionId}>
+          <div className="my-2 max-h-80 overflow-y-auto overscroll-contain rounded-lg border border-line bg-panel-2/40 px-3 py-2.5 text-[13px] leading-[22px] text-muted">
+            <p className="m-0 whitespace-pre-wrap break-words">
+              {chars.slice(0, section.hit_start).join('')}
+              <mark className="rounded-[3px] bg-mark/40 text-inherit">{chars.slice(section.hit_start, section.hit_end).join('')}</mark>
+              {chars.slice(section.hit_end).join('')}
+            </p>
+            {section.truncated && <Link to={fullText} className="mt-2 inline-block text-accent-fg no-underline hover:underline">{t('docs.openOriginal')}</Link>}
+          </div>
+        </Expand>
+      )}
       {code ? (
         <span className="break-all font-mono text-xs leading-[18px] text-dim">
           {hit.chunk.heading && (
@@ -259,7 +285,7 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
         </span>
       )}
       {hit.more_hits > 0 && <span className="text-xs text-dim">{t('docs.moreHits', { count: hit.more_hits })}</span>}
-    </Link>
+    </div>
   );
 }
 

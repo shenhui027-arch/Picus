@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -163,14 +164,15 @@ func decode(t *testing.T, recorder *httptest.ResponseRecorder, into any) {
 
 type searchResponse struct {
 	Items []struct {
-		Document          Document `json:"document"`
-		Chunk             ChunkRef `json:"chunk"`
-		Snippet           string   `json:"snippet"`
-		Highlights        []span   `json:"highlights"`
-		TitleHighlights   []span   `json:"title_highlights"`
-		HeadingHighlights []span   `json:"heading_highlights"`
-		MoreHits          int      `json:"more_hits"`
-		Score             float32  `json:"score"`
+		Document          Document     `json:"document"`
+		Chunk             ChunkRef     `json:"chunk"`
+		Snippet           string       `json:"snippet"`
+		Section           *SectionBody `json:"section_body"`
+		Highlights        []span       `json:"highlights"`
+		TitleHighlights   []span       `json:"title_highlights"`
+		HeadingHighlights []span       `json:"heading_highlights"`
+		MoreHits          int          `json:"more_hits"`
+		Score             float32      `json:"score"`
 	} `json:"items"`
 	Total    int            `json:"total"`
 	Facets   map[string]int `json:"facets"`
@@ -375,6 +377,81 @@ func TestSearchFindsChineseAndIdentifiers(t *testing.T) {
 		if recorder := env.do("viewer", http.MethodGet, "/api/v1/knowledge/search?"+bad, nil, ""); recorder.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, recorder.Code)
 		}
+	}
+}
+
+func TestSearchReturnsTheSectionAroundTheBestChunk(t *testing.T) {
+	env := newTestEnv(t)
+	parts := []string{
+		"首段😀" + strings.Repeat("甲", 440) + "。",
+		strings.Repeat("乙", 220) + "专用检索标记" + strings.Repeat("乙", 220) + "。",
+		"末段" + strings.Repeat("丙", 440) + "。",
+	}
+	imported := env.upload("operator", []testFile{{"runbooks/whole-section.md", "# 排查步骤\n\n" + strings.Join(parts, "\n\n")}}, nil)
+	if imported.Imported != 1 || imported.Failed != 0 {
+		t.Fatalf("import: %+v", imported)
+	}
+	id := imported.Items[0].Document.ID
+	recorder := env.do("viewer", http.MethodGet, "/api/v1/knowledge/documents/"+strconv.FormatInt(id, 10), nil, "")
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("document: %d %s", recorder.Code, recorder.Body.String())
+	}
+	var detail struct {
+		Sections []Section `json:"sections"`
+	}
+	decode(t, recorder, &detail)
+	if len(detail.Sections) != 3 {
+		t.Fatalf("want three chunks of one section, got %+v", detail.Sections)
+	}
+	for i, c := range detail.Sections {
+		if c.Section != 0 || c.Content != parts[i] {
+			t.Fatalf("chunk %d: %+v", i, c)
+		}
+	}
+	response, _ := env.search(q("专用检索标记") + "&page_size=1")
+	if response.Total != 1 || len(response.Items) != 1 {
+		t.Fatalf("one document must remain one result: %+v", response)
+	}
+	hit := response.Items[0]
+	if hit.Document.ID != id || hit.Chunk.Ordinal != detail.Sections[1].Ordinal || !strings.Contains(hit.Snippet, "专用检索标记") {
+		t.Fatalf("best chunk: %+v", hit)
+	}
+	body := hit.Section
+	if body == nil || body.Content != strings.Join(parts, "\n\n") || body.Truncated || body.Chunks != 3 ||
+		body.FirstOrdinal != detail.Sections[0].Ordinal || body.LastOrdinal != detail.Sections[2].Ordinal {
+		t.Fatalf("whole section: %+v", body)
+	}
+	runes := []rune(body.Content)
+	if body.HitStart < 0 || body.HitEnd < body.HitStart || body.HitEnd > len(runes) {
+		t.Fatalf("hit offsets: %+v", body)
+	}
+	if got := string(runes[body.HitStart:body.HitEnd]); got != detail.Sections[1].Content {
+		t.Fatalf("hit range = %q, want the whole second chunk", got)
+	}
+	if next, _ := env.search(q("专用检索标记") + "&page_size=1&page=2"); next.Total != 1 || len(next.Items) != 0 {
+		t.Fatalf("second page: %+v", next)
+	}
+}
+
+func TestSearchReturnsOnlyTheHitForAnUnsectionedDocument(t *testing.T) {
+	env := newTestEnv(t)
+	parts := []string{
+		strings.Repeat("甲", 700) + "。",
+		strings.Repeat("乙", 350) + "专用检索标记" + strings.Repeat("乙", 350) + "。",
+	}
+	imported := env.upload("operator", []testFile{{"unsectioned.txt", strings.Join(parts, "\n\n")}}, nil)
+	if imported.Imported != 1 || imported.Failed != 0 {
+		t.Fatalf("import: %+v", imported)
+	}
+	response, _ := env.search(q("专用检索标记"))
+	if response.Total != 1 || len(response.Items) != 1 {
+		t.Fatalf("one document must remain one result: %+v", response)
+	}
+	hit := response.Items[0]
+	body := hit.Section
+	if hit.Chunk.Section >= 0 || hit.Chunk.Ordinal != 1 || body == nil || body.Content != parts[1] || body.Chunks != 1 || body.Truncated ||
+		body.HitStart != 0 || body.HitEnd != len([]rune(parts[1])) || body.FirstOrdinal != 1 || body.LastOrdinal != 1 {
+		t.Fatalf("unsectioned hit = %+v, body = %+v", hit, body)
 	}
 }
 
