@@ -207,8 +207,11 @@ func snapshot(repo *git.Repository, name plumbing.ReferenceName) (*repoSnapshot,
 		hash = tag.Target
 	}
 	commit, err := repo.CommitObject(hash)
-	if err != nil {
+	if err != nil && name.IsTag() {
 		return nil, &repoError{code: "knowledge.repo_version_not_commit"}
+	}
+	if err != nil {
+		return nil, err
 	}
 	tree, err := commit.Tree()
 	if err != nil {

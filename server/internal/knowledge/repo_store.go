@@ -47,6 +47,9 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 	if r.Stats.SyntaxFailedPaths == nil {
 		r.Stats.SyntaxFailedPaths = []string{}
 	}
+	if r.Stats.Unindexed == nil {
+		r.Stats.Unindexed = []UnindexedDir{}
+	}
 	r.HasToken = r.tokenSealed != nil
 	return r, nil
 }
@@ -414,10 +417,9 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	return nil
 }
 
-// finishFiles removes the documents of files no longer indexed and moves the rest to their commit
-// (notes, the release notes read from the branch, to notesCommit; the others to commit): a file whose
-// content did not change is the same file at the new commit.
-func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string, notes []string, notesCommit string) error {
+// finishFiles removes the documents of files no longer indexed and moves the files at paths to
+// commit: a file whose content did not change is the same file at the new commit.
+func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string, paths []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin repository files finish: %w", err)
@@ -439,8 +441,8 @@ func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, 
 	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = CASE WHEN repo_path = ANY($3::text[]) THEN $4 ELSE $2 END
-		WHERE repo_id = $1 AND repo_commit IS DISTINCT FROM CASE WHEN repo_path = ANY($3::text[]) THEN $4 ELSE $2 END`, repoID, commit, notes, notesCommit); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_path = ANY($3::text[]) AND repo_commit <> $2`,
+		repoID, commit, paths); err != nil {
 		return fmt.Errorf("move repository files to commit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {

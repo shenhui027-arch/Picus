@@ -5,6 +5,7 @@ import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
 import { MarkdownBlocks } from './MarkdownBlocks';
+import { QuestionCard, type Answering } from './QuestionCard';
 import { Steps, type LoadStep } from './StepRow';
 import type { Message, Notice } from './types';
 
@@ -93,9 +94,20 @@ function EndNote({ message, onRetry }: { message: Message; onRetry?: () => void 
   );
 }
 
-const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry }: { message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void }) {
+/** Answers the question of reply `messageId`; stable across renders, the rows are memoized. */
+export type AnswerQuestion = (messageId: number, optionId: string, label: string) => void;
+
+// The card stands for the call that asked; a failed call stays a row, the model was told why.
+const isAsk = (step: { kind: string; name: string; status: string }) => step.kind === 'tool' && step.name === 'ask_user' && step.status === 'ok';
+
+const AssistantMessage = memo(function AssistantMessage({ message, timezone, live, notices, loadStep, onRetry, answering, onAnswer }: {
+  message: Message; timezone: string | undefined; live: boolean; notices: Notice[]; loadStep: LoadStep; onRetry?: () => void;
+  answering: Answering | null;
+  /** Given while the question can be answered here. */
+  onAnswer?: AnswerQuestion;
+}) {
   const { t } = useTranslation('assistant');
-  const steps = message.steps ?? [];
+  const steps = (message.steps ?? []).filter(step => !isAsk(step));
   const top = steps.filter(step => (step.parent_step_id ?? null) === null && !(step.kind === 'model' && step.text.trim() === ''));
   const last = top[top.length - 1];
   const streaming = live && message.status === 'streaming';
@@ -115,6 +127,14 @@ const AssistantMessage = memo(function AssistantMessage({ message, timezone, liv
           {notice.code ? t(`notices.${notice.code.replace(/^assistant./, '')}`, { defaultValue: notice.message }) : notice.message}
         </p>
       ))}
+      {message.question && (
+        <QuestionCard
+          question={message.question}
+          answering={answering}
+          disabled={!onAnswer || answering !== null}
+          onAnswer={onAnswer && ((optionId, label) => onAnswer(message.id, optionId, label))}
+        />
+      )}
       {(message.status === 'failed' || message.status === 'limit' || message.status === 'stopped') && <EndNote message={message} onRetry={onRetry} />}
       {message.status === 'streaming' && !live && <p className="m-0 text-xs text-dim">{t('message.interrupted')}</p>}
       {message.status !== 'streaming' && (
@@ -140,6 +160,8 @@ export function MessageList({
   enterAfter,
   retryId,
   onRetry,
+  answering,
+  onAnswer,
 }: {
   messages: ShownMessage[];
   liveId: number | null;
@@ -151,9 +173,15 @@ export function MessageList({
   /** The reply that can be retried now, if any. */
   retryId: number | null;
   onRetry: () => void;
+  /** The answer being sent, if one is. */
+  answering: Answering | null;
+  /** Absent while a reply is being written: nothing can be answered then. */
+  onAnswer?: AnswerQuestion;
 }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
+  // A click is the reader's message, but the card already says what was chosen: its bubble is left out.
+  const answers = new Set(messages.flatMap(({ message }) => (message.question?.answer ? [message.question.answer.message_id] : [])));
   return (
     <div className="flex flex-col gap-6">
       {earlier && (
@@ -164,7 +192,7 @@ export function MessageList({
           {earlier.error && <p role="alert" className="m-0 text-xs text-bad">{t('page.earlierFailed', { error: earlier.error })}</p>}
         </div>
       )}
-      {messages.map(({ message, key }) => (
+      {messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id))).map(({ message, key }) => (
         <div key={key ?? message.id} className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
           {message.role === 'user' ? (
             <UserMessage message={message} timezone={timezone} />
@@ -176,6 +204,8 @@ export function MessageList({
               notices={message.id === liveId ? notices : noNotices}
               loadStep={loadStep}
               onRetry={message.id === retryId ? onRetry : undefined}
+              answering={answering?.messageId === message.id ? answering : null}
+              onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
             />
           )}
         </div>

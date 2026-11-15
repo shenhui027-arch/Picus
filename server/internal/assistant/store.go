@@ -61,6 +61,8 @@ type Message struct {
 	RunID     *int64        `json:"run_id"`
 	CreatedAt time.Time     `json:"created_at"`
 	Steps     *[]agent.Step `json:"steps,omitempty"`
+	// Question is set on a reply that ended by asking the person (ask_user).
+	Question *Question `json:"question,omitempty"`
 }
 
 func isNotice(m Message) bool {
@@ -68,7 +70,7 @@ func isNotice(m Message) bool {
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
-const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at`
+const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -78,7 +80,7 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
-	err := row.Scan(&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt)
+	err := row.Scan(&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question)
 	return m, err
 }
 
@@ -167,8 +169,8 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 // here: OnStart links the run as soon as it exists.
 func finishReply(ctx context.Context, q db, conversationID int64, m Message, truncated bool) error {
 	if _, err := q.Exec(ctx, `UPDATE assistant_messages
-		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7 WHERE id = $1`,
-		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated); err != nil {
+		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7, question = $8 WHERE id = $1`,
+		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)
