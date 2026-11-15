@@ -1,6 +1,6 @@
 // Package rca works out, without a model, who went wrong first, how the trouble travelled along
-// the calls, and which objects are the likeliest root cause (docs/设计/AI排障算法评估与升级方案.md
-// §4.3, §4.4). It is pure: no I/O, no clock. The telemetry module reads the stores within its
+// the calls, and which objects are the likeliest root cause (docs/设计/排障算法.md).
+// It is pure: no I/O, no clock. The telemetry module reads the stores within its
 // budgets and hands the data in; the agent tools put the answers in front of the model.
 //
 // Three parts, each usable on its own:
@@ -21,6 +21,9 @@ import "time"
 // MinBaselineHistory needs half an hour to distinguish new symptoms from background activity,
 // leaving margin beyond the fifteen-minute backtrack and two-minute sustained detection.
 const MinBaselineHistory = 30 * time.Minute
+
+// DefaultAlertLead places an unspecified alert time two minutes after the fault window starts.
+const DefaultAlertLead = 2 * time.Minute
 
 // Kinds of object a candidate can be.
 const (

@@ -106,12 +106,6 @@ type RCAMetric struct {
 	Query         string         `json:"query"`
 }
 
-// RCAInstance records the first observation within the queried window, not a creation time.
-type RCAInstance struct {
-	ID        string    `json:"id"`
-	FirstSeen time.Time `json:"first_seen"`
-}
-
 // RCAObject is one service, virtual datastore, or host with the observations available for it.
 type RCAObject struct {
 	Name           string        `json:"name"`
@@ -120,7 +114,6 @@ type RCAObject struct {
 	Missing        []string      `json:"missing,omitempty"`
 	Metrics        []RCAMetric   `json:"metrics"`
 	Changes        []rca.Change  `json:"changes"`
-	Instances      []RCAInstance `json:"instances,omitempty"`
 	HistoryCovered time.Duration `json:"-"`
 }
 
@@ -175,17 +168,15 @@ type RCABudget struct {
 
 // RCAAnomaliesResponse preserves observations separately from the ranking of root causes.
 type RCAAnomaliesResponse struct {
-	Window     RCAWindow           `json:"window"`
-	Baseline   RCAWindow           `json:"baseline"`
-	Services   []RCAObject         `json:"services"`
-	Resources  []RCAObject         `json:"resources"`
-	Edges      []RCAEdge           `json:"edges"`
-	Hosts      map[string][]string `json:"hosts"`
-	Downstream []string            `json:"downstream"`
-	Upstream   []string            `json:"upstream"`
-	Affected   []string            `json:"affected"`
-	Missing    []string            `json:"missing"`
-	Budget     RCABudget           `json:"budget"`
+	Window    RCAWindow           `json:"window"`
+	Baseline  RCAWindow           `json:"baseline"`
+	Services  []RCAObject         `json:"services"`
+	Resources []RCAObject         `json:"resources"`
+	Edges     []RCAEdge           `json:"edges"`
+	Hosts     map[string][]string `json:"hosts"`
+	Affected  []string            `json:"affected"`
+	Missing   []string            `json:"missing"`
+	Budget    RCABudget           `json:"budget"`
 	// Failed, skipped, warned, or truncated own request queries cannot establish history coverage.
 	RequestsComplete bool `json:"requests_complete"`
 }
@@ -328,7 +319,7 @@ func (m *Module) rcaAnomalies(w http.ResponseWriter, r *http.Request, _ auth.Use
 	body := RCAAnomaliesResponse{
 		Window: RCAWindow{fault.start, fault.end}, Baseline: RCAWindow{span.start, fault.start},
 		Services: []RCAObject{}, Resources: []RCAObject{}, Edges: []RCAEdge{}, Hosts: map[string][]string{},
-		Downstream: []string{}, Upstream: []string{}, Affected: []string{}, Missing: append([]string{}, probeMissing...),
+		Affected: []string{}, Missing: append([]string{}, probeMissing...),
 		Budget: RCABudget{Queries: len(families), StepSeconds: step, ScrapeIntervalSeconds: scrape,
 			RateWindowSeconds: max(rcaRateWindowSeconds, rcaRateScrapes*scrape), Baseline: RCAWindow{span.start, fault.start},
 			MaxQueries: rcaMaxMetricQueries, MaxSeries: rcaMaxMetricSeries, MaxPointsPerSeries: rcaMaxSeriesPoints,
@@ -718,7 +709,6 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 	inScope := names
 	if alert != "" {
 		down, up := rcaClosure(alert, allEdges, false), rcaClosure(alert, allEdges, true)
-		body.Downstream, body.Upstream = rcaNames(down), rcaNames(up)
 		inScope = map[string]bool{}
 		for name := range down {
 			inScope[name] = true
@@ -726,8 +716,6 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		for name := range up {
 			inScope[name] = true
 		}
-	} else {
-		body.Downstream = rcaNames(names)
 	}
 	options := rca.DefaultOnsetOptions()
 	options.FaultStart = fault.start
@@ -863,12 +851,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			}
 		}
 		if kind == rca.KindService && own[name] {
-			object.Instances, object.Changes = rcaInstanceChanges(name, byID["instances"], span, fault, byID["instances"].step)
-		}
-		for _, row := range object.Metrics {
-			if change := rcaMetricChange(row, false, fault); change != nil {
-				object.Changes = append(object.Changes, *change)
-			}
+			object.Changes = rcaInstanceChanges(name, byID["instances"], span, fault, byID["instances"].step)
 		}
 		body.Services = append(body.Services, object)
 	}
@@ -903,7 +886,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 			resource(host, "cpu_used", "cpu_total", "cpu_usage"), resource(host, "memory_used", "memory_total", "memory_usage"),
 			resource(host, "filesystem_used", "filesystem_total", "filesystem_usage")}, Changes: []rca.Change{}}
 		for _, row := range object.Metrics {
-			if change := rcaMetricChange(row, true, fault); change != nil {
+			if change := rcaSaturationChange(row, true, fault); change != nil {
 				object.Changes = append(object.Changes, *change)
 			}
 		}
@@ -917,7 +900,7 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		rows := []RCAMetric{resource(object.Name, "connections_used", "connections_max", "db_connections"), resource(object.Name, "process_memory", "", "process_memory")}
 		body.Resources = append(body.Resources, RCAObject{Name: object.Name, Kind: object.Kind, Hosts: object.Hosts, Metrics: rows, Changes: []rca.Change{}})
 		for _, row := range rows {
-			if change := rcaMetricChange(row, row.Metric == "db_connections", fault); change != nil {
+			if change := rcaSaturationChange(row, row.Metric == "db_connections", fault); change != nil {
 				object.Changes = append(object.Changes, *change)
 			}
 		}
@@ -997,49 +980,30 @@ func rcaTrafficChanges(body *RCAAnomaliesResponse, fault timeRange) {
 	for _, group := range [][]RCAObject{body.Services, body.Resources} {
 		for i := range group {
 			object := &group[i]
-			changes := object.Changes[:0]
-			for _, change := range object.Changes {
-				if change.Kind != rca.ChangeTraffic {
-					changes = append(changes, change)
-				}
-			}
-			object.Changes = append(changes, traffic[object.Name]...)
+			object.Changes = append(object.Changes, traffic[object.Name]...)
 		}
 	}
 }
 
-func rcaMetricChange(row RCAMetric, bounded bool, fault timeRange) *rca.Change {
+func rcaSaturationChange(row RCAMetric, bounded bool, fault timeRange) *rca.Change {
 	o := row.Onset
 	if o.Status != rca.StatusAnomalous || o.Direction != "up" ||
 		o.Shape != rca.ShapeStep && o.Shape != rca.ShapeRamp && o.Shape != rca.ShapeRecovered ||
 		o.Shape == rca.ShapeRecovered && (o.RecoveredAt.IsZero() || !o.RecoveredAt.After(fault.start)) {
 		return nil
 	}
-	kind := rca.ChangeTraffic
-	if row.Kind == rca.MetricSaturation {
-		if !bounded || o.Peak == nil || o.Baseline == nil || *o.Peak < rcaSaturationMinShare {
-			return nil
-		}
-		kind = rca.ChangeSaturation
-	} else if row.Kind != rca.MetricTraffic || row.Source == "callers" {
+	if !bounded || o.Peak == nil || o.Baseline == nil || *o.Peak < rcaSaturationMinShare {
 		return nil
 	}
-	detail := "流量上升"
-	if kind == rca.ChangeSaturation {
-		detail = "资源用量异常上升"
-	}
-	if o.Baseline != nil && o.Peak != nil {
-		detail += fmt.Sprintf("（基线 %.3g，峰值 %.3g）", *o.Baseline, *o.Peak)
-		if kind == rca.ChangeSaturation {
-			detail += fmt.Sprintf("，峰值占上限 %.1f%%", *o.Peak*100)
-		}
-	}
-	return &rca.Change{Kind: kind, What: row.Metric, At: rca.Window{Start: o.Start, End: o.End}, Detail: detail, Query: row.Query}
+	detail := "资源用量异常上升"
+	detail += fmt.Sprintf("（基线 %.3g，峰值 %.3g）", *o.Baseline, *o.Peak)
+	detail += fmt.Sprintf("，峰值占上限 %.1f%%", *o.Peak*100)
+	return &rca.Change{Kind: rca.ChangeSaturation, What: row.Metric, At: rca.Window{Start: o.Start, End: o.End}, Detail: detail, Query: row.Query}
 }
 
 // Rolling deployments and restarts often precede an alert; old instances disappearing in the same lookback suggest replacement rather than expansion.
-func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRange, step int) ([]RCAInstance, []rca.Change) {
-	instances, changes := []RCAInstance{}, []rca.Change{}
+func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRange, step int) []rca.Change {
+	changes := []rca.Change{}
 	previous, fresh := []time.Time{}, []string{}
 	lookback := fault.start.Add(-rca.DefaultOnsetOptions().Backtrack)
 	var first, latest time.Time
@@ -1066,7 +1030,6 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 		if at.IsZero() {
 			continue
 		}
-		instances = append(instances, RCAInstance{ID: id, FirstSeen: at})
 		if at.Before(lookback) {
 			previous = append(previous, last)
 		} else if at.Before(fault.end) {
@@ -1079,12 +1042,6 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 			}
 		}
 	}
-	sort.Slice(instances, func(i, j int) bool {
-		if instances[i].FirstSeen.Equal(instances[j].FirstSeen) {
-			return instances[i].ID < instances[j].ID
-		}
-		return instances[i].FirstSeen.Before(instances[j].FirstSeen)
-	})
 	sort.Strings(fresh)
 	if len(previous) > 0 && len(fresh) > 0 {
 		retired := 0
@@ -1103,5 +1060,5 @@ func rcaInstanceChanges(name string, query *rcaMetricQuery, span, fault timeRang
 			At:     rca.Window{Start: first.Add(-time.Duration(step) * time.Second), End: first},
 			Detail: detail, Query: query.query})
 	}
-	return instances, changes
+	return changes
 }

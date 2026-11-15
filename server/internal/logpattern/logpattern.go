@@ -5,7 +5,7 @@
 // group per window, and ranks the groups by how much they changed against the baseline.
 //
 // The method follows the published idea of Drain (bucket by token count, merge by similarity)
-// with the rules the evaluation in docs/设计/AI排障算法评估与升级方案.md §4.2 calls for:
+// with the rules the evaluation in docs/设计/排障算法.md calls for:
 //   - similarity counts constant words only, and lines of different levels never merge;
 //   - variable words are masked, while status classes and short codes remain evidence;
 //   - the bucket does not depend on the first word when that word is a variable;

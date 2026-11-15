@@ -13,7 +13,7 @@ import (
 	"picus/internal/logpattern"
 )
 
-// Kinds of state change (§4.3 "状态变化"). A rise in latency or errors is a symptom; a candidate is
+// Kinds of state change. A rise in latency or errors is a symptom; a candidate is
 // an object together with the change of state that would cause it, when one was seen.
 const (
 	ChangeInstances   = "instances"   // the instances of a service were replaced: a release or a restart
@@ -159,7 +159,7 @@ type Result struct {
 	Elevated   []Elevated
 }
 
-// MaxCandidates keeps the shortlist at the five objects a reader can inspect together (§4.4).
+// MaxCandidates keeps the shortlist at the five objects a reader can inspect together.
 const MaxCandidates = 5
 
 // UnhealthyErrorRate matches the platform service health verdict: error rates at or above 5% are down.
@@ -192,7 +192,7 @@ const rankRecurringMinTolerance = 2 * time.Minute
 // Most prior episodes must spare the alerting object before recurrence can count as unrelated baseline activity.
 const rankRecurringUnsyncedShare = 0.5
 
-// Rank orders the objects of in (§4.4).
+// Rank orders the objects of in.
 //
 // Candidates are the alerting object and everything it depends on, directly or not, plus the
 // edges between them and the hosts they run on, when those show a change. Rules that set an
@@ -284,7 +284,7 @@ func Rank(in Input) Result {
 			item.measured = true
 			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "自身指标不足以判断（请求量不足或缺失），仅凭与告警同类的调用链主证据列为候选"})
 		}
-		if !item.measured && !rankMissing(object, "metrics") && (len(object.Errors) > 0 || len(object.Slows) > 0 || len(object.Templates) > 0) {
+		if !item.measured && !slices.Contains(object.Missing, "metrics") && (len(object.Errors) > 0 || len(object.Slows) > 0 || len(object.Templates) > 0) {
 			weak = append(weak, name)
 		}
 		if !item.visible {
@@ -297,7 +297,7 @@ func Rank(in Input) Result {
 			result.Excluded = append(result.Excluded, Excluded{name, object.Kind, "too_late", "可见活动全部始于故障窗结束时或之后，不能解释本次症状"})
 			continue
 		}
-		if !item.measured && !rankMissing(object, "metrics") {
+		if !item.measured && !slices.Contains(object.Missing, "metrics") {
 			continue
 		}
 		if baseline, unknown := rankRecurringBaseline(object, in, traceKind); baseline {
@@ -311,7 +311,7 @@ func Rank(in Input) Result {
 			result.Affected = append(result.Affected, name)
 			continue
 		}
-		if rankMissing(object, "metrics") {
+		if slices.Contains(object.Missing, "metrics") {
 			item.candidate.Against = append(item.candidate.Against, Evidence{Signal: "strength", Text: "指标缺失，强度未知；调用方侧观测、调用链或日志只能提供局部归因"})
 		}
 		if object.Kind == KindEdge {
@@ -449,7 +449,6 @@ func Rank(in Input) Result {
 		result.Affected = append(result.Affected, name)
 	}
 	sort.Strings(result.Affected)
-	result.BlindSpots = rankUnique(result.BlindSpots)
 	if result.Verdict == VerdictNoAnomaly {
 		result.Elevated = rankElevated(in, objects, downstream)
 	}
@@ -522,7 +521,7 @@ type rankItem struct {
 	impact         float64
 }
 
-// rankTraceOnly keeps an unmeasurable latency candidate when enough matching traces show where requests fail or spend time.
+// rankTraceOnly keeps an unmeasurable candidate when enough matching traces show where requests fail or spend time.
 func rankTraceOnly(item *rankItem, object ObjectSignals, in Input, kind MetricKind) bool {
 	samples := in.ErrorTraceSamples
 	if kind == MetricLatency {
@@ -780,7 +779,6 @@ func rankClosure(root string, edges []CallEdge, reverse bool) map[string]bool {
 }
 
 // rankSignals compares sustained deterioration in one robust unit; transient or improving data cannot explain an ongoing fault.
-// A state change timed to the alert remains evidence even when an object's older symptom uses a different lookback anchor.
 // A causal change that can explain the alert remains evidence even when another local symptom uses a different timing anchor.
 // Trace support needs a meaningful share without a baseline, and client/server gaps are never a service's own work.
 func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alertSymptom Window, loc *time.Location) *rankItem {
@@ -960,7 +958,7 @@ func rankSignals(object ObjectSignals, fault Window, traceKind MetricKind, alert
 		}
 		candidate.Supports = append(candidate.Supports, Evidence{Signal: "change", Strength: 1, Text: "观察到状态变化：" + change.What + "；" + change.Detail, Query: change.Query})
 	}
-	item.known[4] = object.Templates != nil && !rankMissing(object, "logs")
+	item.known[4] = object.Templates != nil && !slices.Contains(object.Missing, "logs")
 	seen := map[string]bool{}
 	for _, template := range object.Templates {
 		item.known[4] = item.known[4] || template.Lines > 0
@@ -1071,7 +1069,7 @@ func rankAlertAnomaly(in Input, kind MetricKind) bool {
 }
 
 // rankAlertGate checks every fault-window episode, since an earlier recovered metric does not disprove a later alert.
-// Each episode must satisfy the same persistence rule; recurrence alone cannot distinguish a fault from harmless periodic spikes.
+// A fault-window episode passes when ongoing or recurrent; recurrence need not satisfy the persistence rule.
 func rankAlertGate(in Input) string {
 	if in.Alert == "" {
 		return ""
@@ -1083,7 +1081,7 @@ func rankAlertGate(in Input) string {
 			break
 		}
 	}
-	if alert == nil || rankMissing(*alert, "metrics") {
+	if alert == nil || slices.Contains(alert.Missing, "metrics") {
 		return ""
 	}
 	known := false
@@ -1323,15 +1321,6 @@ func rankNovelLog(signal LogSignal) bool {
 	return signal.Lines > 0 && (signal.Change == logpattern.ChangeNew || signal.Change == logpattern.ChangeSurge) && logpattern.Severe(logpattern.NormalizeLevel(signal.Level))
 }
 
-func rankMissing(object ObjectSignals, signal string) bool {
-	for _, missing := range object.Missing {
-		if missing == signal {
-			return true
-		}
-	}
-	return false
-}
-
 // rankRecurringBaseline requires known historical non-coincidence: prior failures that spared the alert cannot explain it now.
 // Missing history is unknown, and an independent new anomaly must not be erased by another metric's routine recurrence.
 // Otherwise immediate propagation can appear late by one rate window and one coarser sampling step.
@@ -1541,7 +1530,7 @@ func rankCausalLayers(items []*rankItem, edges []CallEdge, fault Window, alertSy
 
 // RetryTraffic requires a failing caller with known unchanged ingress, since more attempts alone do not establish retries.
 func RetryTraffic(traffic Onset, caller ObjectSignals, fault Window) bool {
-	if traffic.Status != StatusAnomalous || traffic.Direction != "up" || rankMissing(caller, "metrics") {
+	if traffic.Status != StatusAnomalous || traffic.Direction != "up" || slices.Contains(caller.Missing, "metrics") {
 		return false
 	}
 	entryKnown, failing := false, false
@@ -1951,7 +1940,7 @@ func rankSymptom(item *rankItem, items []*rankItem, edges []CallEdge, fault Wind
 		for _, stat := range other.object.Errors {
 			terminal = terminal || rankErrorContrast(stat) > 0
 		}
-		return other.candidate.Object, terminal && item.object.Errors != nil && !rankMissing(item.object, "traces")
+		return other.candidate.Object, terminal && item.object.Errors != nil && !slices.Contains(item.object.Missing, "traces")
 	}
 	return "", false
 }

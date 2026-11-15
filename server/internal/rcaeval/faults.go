@@ -93,12 +93,11 @@ func (f *Fault) active(from, to float64) bool {
 
 // faultSet indexes the faults by target.
 type faultSet struct {
-	all      []*Fault
 	byTarget map[string][]*Fault
 }
 
 func newFaultSet(faults []*Fault) *faultSet {
-	s := &faultSet{all: faults, byTarget: map[string][]*Fault{}}
+	s := &faultSet{byTarget: map[string][]*Fault{}}
 	for _, f := range faults {
 		s.byTarget[f.Target] = append(s.byTarget[f.Target], f)
 	}
