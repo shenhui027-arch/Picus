@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/api';
 import { usePageSubject, type PageSubject } from '../../lib/assistantDock';
 import { formatAgo } from '../../lib/format';
 import { useMe } from '../../lib/session';
-import { AskAssistant, Button, EmptyState, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
+import { AskAssistant, Button, EmptyState, Labels, Panel, StatusPill, Tabs, TabsContent, TabsList, TabsTrigger, Tooltip, type Tone } from '../../ui';
 import { ReportPanel } from '../investigate/ReportPanel';
 import { usePostmortemStatuses, usePostmortemView } from '../postmortem/api';
 import { PostmortemBadge } from '../postmortem/parts';
@@ -21,6 +21,20 @@ function KindChip({ kind }: { kind: TimelineEntry['kind'] }) {
   const { t } = useTranslation('incidents');
   if (kind === 'system') return <span className="inline-block shrink-0 whitespace-nowrap rounded bg-panel-2 px-1.5 text-xs font-semibold leading-5 text-dim">{t('detail.kind.system')}</span>;
   return <StatusPill tone={kindTone[kind]}>{t(`detail.kind.${kind}`)}</StatusPill>;
+}
+
+/** The labels an alert group key is made of when it is a JSON object of strings (Alertmanager's); null for any other key. */
+function groupLabels(groupKey: string): Record<string, string> | null {
+  try {
+    const value: unknown = JSON.parse(groupKey);
+    if (value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every(item => typeof item === 'string')) return value as Record<string, string>;
+  } catch { /* not JSON: shown as it is */ }
+  return null;
+}
+
+function GroupKey({ value }: { value: string }) {
+  const labels = groupLabels(value);
+  return labels ? <Labels labels={labels} /> : <span className="break-all font-mono text-xs leading-5">{value}</span>;
 }
 
 function BackLink() {
@@ -146,7 +160,8 @@ export function IncidentDetailPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs leading-5">
             <SeverityBadge severity={incident.severity} />
             <IncidentStatusPill status={incident.status} />
-            <span className="text-muted">#{incident.id} · {incident.group_key}</span>
+            <span className="text-muted">#{incident.id}</span>
+            {incident.group_key && <span className="min-w-0 max-w-full"><GroupKey value={incident.group_key} /></span>}
           </div>
           <div className="flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted">
             <span>{t('detail.service')} <span className="font-mono text-xs text-fg">{incident.service || '—'}</span></span>
@@ -177,7 +192,7 @@ export function IncidentDetailPage() {
           <Panel title={t('detail.labels.title')} className="min-w-0 flex-[1_1_320px]">
             <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-5 gap-y-1.5 px-4 py-3 text-[13px]">
               <dt className="text-muted">{t('detail.labels.groupKey')}</dt>
-              <dd className="break-all font-mono text-xs leading-5">{incident.group_key}</dd>
+              <dd className="min-w-0"><GroupKey value={incident.group_key} /></dd>
               {labels.map(([key, value]) => (
                 <div key={key} className="contents">
                   <dt className="font-mono text-xs leading-5 text-muted">{key}</dt>
