@@ -60,12 +60,15 @@ var defaultRepoExtensions = []string{
 // secrets (indexed text is visible to every viewer and goes into the agent context). An entry
 // without a slash is a glob matched, ignoring case, against every segment of the path; one with a
 // slash is a path prefix.
-var defaultRepoExcludes = []string{
+var defaultRepoExcludes = append([]string{
 	"node_modules", "vendor", "third_party", ".venv", "venv", "__pycache__",
 	"dist", "build", "target", "out", "bin", "obj", "coverage", ".next", ".gradle", ".idea", ".vscode",
 	"*.lock", "package-lock.json", "pnpm-lock.yaml", "go.sum", "*.min.js", "*.min.css", "*.map",
-	".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*",
-}
+}, repoSecretFiles...)
+
+// repoSecretFiles are the names of files that commonly hold secrets: left out of the index by
+// default, and never fetched as a diff whatever the source's rules say (historySecrets).
+var repoSecretFiles = []string{".env*", "*.pem", "*.key", "id_rsa*", "*.tfvars", "*.tfvars.json", "*secret*", "credentials*"}
 
 // defaultRepoNotesPaths are the release notes read from the branch when a version is set, anchored
 // at the top of the repository (see repoRules.notes). They describe releases after the one in use,

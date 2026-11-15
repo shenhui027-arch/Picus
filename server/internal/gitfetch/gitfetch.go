@@ -180,7 +180,8 @@ func (f *Fetcher) Refs(ctx context.Context, src Source) ([]Ref, Capabilities, er
 
 // Interval lists the commits of the version to (a full ref name) that the version from (a full
 // ref name; "" for the first) does not have: one request with want=<to's commit>,
-// deepen-not=<from>, filter=tree:0. Commits already in the cache are not fetched again.
+// deepen-not=<from>, filter=tree:0. An interval fetched whole before is answered from what was
+// stored then; any other is fetched anew.
 func (f *Fetcher) Interval(ctx context.Context, src Source, from, to string) (Interval, error) {
 	var out Interval
 	err := f.cache.use(ctx, src, func(store *filesystem.Storage, dir string) (err error) {
@@ -682,7 +683,8 @@ func boundaryParents(store storage.Storer, head, base plumbing.Hash, asked map[p
 	return wants, nil
 }
 
-// readInterval accepts a cached shallow boundary, but requires every other parent to be present.
+// readInterval lists the interval from the store of its fetch. A parent missing behind a shallow
+// boundary is where the server cut; any other missing parent means the fetch is not whole (false).
 func readInterval(store storage.Storer, head, base plumbing.Hash, limit int) (Interval, bool, error) {
 	out := Interval{Linear: base == plumbing.ZeroHash || head == base}
 	shallow, err := store.Shallow()
@@ -693,7 +695,8 @@ func readInterval(store storage.Storer, head, base plumbing.Hash, limit int) (In
 	for _, hash := range shallow {
 		boundaries[hash] = true
 	}
-	// Cached ancestors of From must also stay out when another merge parent reaches them.
+	// Ancestors of From the server sent (a fetch cut by depth, without deepen-not) stay out, also
+	// when another merge parent reaches them.
 	excluded := make(map[plumbing.Hash]bool)
 	stack := []plumbing.Hash{base}
 	for base != plumbing.ZeroHash && len(stack) != 0 {
@@ -915,7 +918,6 @@ func describeChange(change *object.Change) Change {
 type File struct {
 	Commit     string // the commit it was read at
 	Path, Blob string
-	Size       int64
 	Data       []byte
 }
 
@@ -925,11 +927,10 @@ type File struct {
 //
 // The files are handed to visit one at a time, in tree order, and not kept: memory holds one file,
 // however many paths match (several paths may name one blob, and text compresses well, so neither
-// the transfer limit nor the file size limit bounds the total). At most maxFiles are visited, and
-// more reports that others matched; maxFiles of 0 or less visits them all, leaving it to visit to
-// stop (a caller that skips some files cannot say beforehand how many it has to see). An error from visit ends the reading and is returned. It returns the
-// commit and the bytes received.
-func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64, maxFiles int, visit func(File) error) (commit string, more bool, received int64, err error) {
+// the transfer limit nor the file size limit bounds the total). Every matching file is visited; it
+// is for visit to stop (a caller that skips some files cannot say beforehand how many it has to
+// see): an error from visit ends the reading and is returned. It returns the commit.
+func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(path string) bool, limit int64, visit func(File) error) (commit string, err error) {
 	err = f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
@@ -941,8 +942,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			return err
 		}
 		commit = head.String()
-		tree, n, err := f.headTree(ctx, src, store, session, adv, head)
-		received += n
+		tree, err := f.headTree(ctx, src, store, session, adv, head)
 		if err != nil {
 			return err
 		}
@@ -966,10 +966,6 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			if (e.Mode != filemode.Regular && e.Mode != filemode.Executable) || !match(name) {
 				continue
 			}
-			if maxFiles > 0 && len(entries) == maxFiles {
-				more = true
-				break
-			}
 			entries = append(entries, entry{name, e.Hash})
 			if !wanted[e.Hash] && errors.Is(store.HasEncodedObject(e.Hash), plumbing.ErrObjectNotFound) {
 				wanted[e.Hash] = true
@@ -977,9 +973,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			}
 		}
 		if len(missing) > 0 {
-			n, err := f.fetchObjects(ctx, src, store, missing, nil, "")
-			received += n
-			if err != nil {
+			if _, err := f.fetchObjects(ctx, src, store, missing, nil, ""); err != nil {
 				return err
 			}
 		}
@@ -991,7 +985,7 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 			if err != nil {
 				return err
 			}
-			file := File{Commit: commit, Path: e.path, Blob: e.blob.String(), Size: blob.Size}
+			file := File{Commit: commit, Path: e.path, Blob: e.blob.String()}
 			if blob.Size <= limit {
 				r, err := blob.Reader()
 				if err != nil {
@@ -1009,15 +1003,14 @@ func (f *Fetcher) Files(ctx context.Context, src Source, ref string, match func(
 		}
 		return nil
 	})
-	return commit, more, received, fetchError(src, nil, err)
+	return commit, fetchError(src, nil, err)
 }
 
 // Count counts the files of ref's newest commit that match, from its trees alone (depth 1,
 // filter=blob:none, no file content): what a source would index, estimated before it syncs. For
 // StarRocks that is about 700 KB.
-func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(path string) bool) (int, int64, error) {
+func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(path string) bool) (int, error) {
 	var count int
-	var received int64
 	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) error {
 		session, adv, err := f.session(ctx, src)
 		if err != nil {
@@ -1028,8 +1021,7 @@ func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(
 		if err != nil {
 			return err
 		}
-		tree, n, err := f.headTree(ctx, src, store, session, adv, head)
-		received += n
+		tree, err := f.headTree(ctx, src, store, session, adv, head)
 		if err != nil {
 			return err
 		}
@@ -1048,22 +1040,20 @@ func (f *Fetcher) Count(ctx context.Context, src Source, ref string, match func(
 			}
 		}
 	})
-	return count, received, fetchError(src, nil, err)
+	return count, fetchError(src, nil, err)
 }
 
 // headTree is the whole tree of commit head, fetched (depth 1, filter=blob:none) when the cache lacks
-// it; it returns the bytes received.
-func (f *Fetcher) headTree(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, head plumbing.Hash) (*object.Tree, int64, error) {
+// it.
+func (f *Fetcher) headTree(ctx context.Context, src Source, store *filesystem.Storage, session transport.UploadPackSession, adv *packp.AdvRefs, head plumbing.Hash) (*object.Tree, error) {
 	tree, err := treeOf(store, head)
 	if !errors.Is(err, plumbing.ErrObjectNotFound) {
-		return tree, 0, err
+		return tree, err
 	}
-	n, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none")
-	if err != nil {
-		return nil, n, err
+	if _, err := f.upload(ctx, src, store, session, adv, []plumbing.Hash{head}, packp.DepthCommits(1), "blob:none"); err != nil {
+		return nil, err
 	}
-	tree, err = treeOf(store, head)
-	return tree, n, err
+	return treeOf(store, head)
 }
 
 // treeOf is the tree of a cached commit, with every subtree present (a commit fetched with tree:0
