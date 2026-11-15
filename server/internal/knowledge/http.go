@@ -34,6 +34,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/knowledge/documents", "operator", m.importDocuments)
 	r.Handle("GET /api/v1/knowledge/documents", "viewer", m.listDocuments)
 	r.Handle("GET /api/v1/knowledge/documents/{id}", "viewer", m.getDocument)
+	r.Handle("GET /api/v1/knowledge/documents/{id}/section", "viewer", m.getDocumentSection)
 	r.Handle("PATCH /api/v1/knowledge/documents/{id}", "operator", m.updateDocumentAttrs)
 	r.Handle("GET /api/v1/knowledge/facets", "viewer", m.facets)
 	r.Handle("GET /api/v1/knowledge/documents/{id}/file", "viewer", m.downloadFile)
@@ -224,6 +225,57 @@ func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User
 		return
 	}
 	m.writeDocument(w, r, id)
+}
+
+func (m *Module) getDocumentSection(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	ordinal, err := strconv.Atoi(q.Get("ordinal"))
+	if err != nil || ordinal < 0 || ordinal > 1<<31-1 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_ordinal", "ordinal 应为命中片段的编号")
+		return
+	}
+	maxBytes, err := strconv.Atoi(q.Get("max_bytes"))
+	if err != nil || maxBytes < 1 || maxBytes > 65536 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_max_bytes", "max_bytes 必须在 1 到 65536 之间")
+		return
+	}
+	var from *int
+	offset := 0
+	for _, name := range []string{"from", "offset"} {
+		if !q.Has(name) {
+			continue
+		}
+		value, err := strconv.Atoi(q.Get(name))
+		if err != nil || value < 0 || name == "from" && value > 1<<31-1 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_from", "from 和 offset 应为上一次结果里的 next_from 和 next_offset")
+			return
+		}
+		if name == "from" {
+			from = &value
+		} else {
+			offset = value
+		}
+	}
+	out, err := m.store.readSection(r.Context(), id, ordinal, from, offset, q.Get("version"), maxBytes)
+	switch {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
+	case errors.Is(err, errDocumentChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.document_changed", "文档在检索之后更新过")
+	case errors.Is(err, errChunkNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.chunk_not_found", "文档中没有这个片段")
+	case errors.Is(err, errInvalidFrom):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_from", "from 和 offset 应为本节内片段及其字符起始位置")
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+	default:
+		out.Document = m.present(out.Document)
+		httpapi.WriteJSON(w, http.StatusOK, out)
+	}
 }
 
 // writeDocument answers with the document detail: the document, its body, its sections, its

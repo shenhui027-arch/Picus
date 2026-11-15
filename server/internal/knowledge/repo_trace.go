@@ -45,6 +45,9 @@ const (
 	traceCursorTTL     = 24 * time.Hour
 	traceHitsPerStep   = 10 // matching commits listed per interval, newest first
 	traceDiffsPerStep  = 5  // diffs fetched per interval to look for a symbol
+	traceMessageScan   = 8 << 10
+	traceRefsMax       = 20
+	traceTitleRunes    = 300
 	investigatorUser   = "picus-investigator"
 )
 
@@ -79,6 +82,7 @@ type traceState struct {
 	Left        int           `json:"i,omitempty"`
 	Version     string        `json:"v"`
 	Last        string        `json:"l,omitempty"`
+	Seen        string        `json:"h,omitempty"`
 	Done        int           `json:"n"`
 	Bytes       int64         `json:"b"`
 	Elapsed     time.Duration `json:"t"`
@@ -164,20 +168,23 @@ type TraceHit struct {
 	Files   []string  `json:"files,omitempty"` // the changed files under the path, at most 10
 	// Refs are the PR and issue numbers the message names (#1234), to match a fix with its
 	// backports on other lines: the same number in a commit of another line.
-	Refs []string `json:"refs,omitempty"`
+	Refs        []string `json:"refs,omitempty"`
+	RefsOmitted bool     `json:"refs_omitted,omitempty"`
 }
 
 // TraceInterval is what one interval held.
 type TraceInterval struct {
-	From      string     `json:"from"`
-	To        string     `json:"to"`
-	Line      string     `json:"line"`
-	Commits   int        `json:"commits"`
-	Linear    bool       `json:"linear"`
-	Truncated bool       `json:"truncated"`
-	Hits      []TraceHit `json:"hits"`
-	MoreHits  int        `json:"more_hits"`           // matching commits beyond traceHitsPerStep
-	ToBranch  bool       `json:"to_branch,omitempty"` // To is the line branch, not a tag
+	From             string     `json:"from"`
+	To               string     `json:"to"`
+	Line             string     `json:"line"`
+	Commits          int        `json:"commits"`
+	Linear           bool       `json:"linear"`
+	Truncated        bool       `json:"truncated"`
+	Hits             []TraceHit `json:"hits"`
+	MoreHits         int        `json:"more_hits"`           // matching commits beyond traceHitsPerStep
+	ToBranch         bool       `json:"to_branch,omitempty"` // To is the line branch, not a tag
+	SymbolCandidates int        `json:"symbol_candidates,omitempty"`
+	SymbolChecked    int        `json:"symbol_checked,omitempty"`
 }
 
 // TraceResult answers one call.
@@ -380,7 +387,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 	pos := 0
 	if state.Last != "" {
 		pos = slices.IndexFunc(plan, func(step traceStep) bool { return step.To == state.Last }) + 1
-		if pos == 0 {
+		if pos == 0 || traceSeen(refs, state.Version, plan[:pos]) != state.Seen {
 			return TraceResult{}, state, userErrorCode("knowledge.trace_plan_changed", "追溯开始后版本标签变了，请重新开始追溯")
 		}
 	}
@@ -454,7 +461,6 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 				}
 			}
 		}
-		diffs := 0
 		for _, c := range interval.Commits {
 			matched := []string{}
 			message, keywordMatch := strings.ToLower(c.Message), len(words) > 0
@@ -482,7 +488,11 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 					matched = append(matched, "path")
 				}
 			}
-			if state.Symbol != "" && diffs < traceDiffsPerStep && (len(files) > 0 || state.Path == "" && strings.Contains(c.Message, state.Symbol)) {
+			symbolCandidate := state.Symbol != "" && (len(files) > 0 || state.Path == "" && strings.Contains(c.Message, state.Symbol))
+			if symbolCandidate {
+				item.SymbolCandidates++
+			}
+			if symbolCandidate && item.SymbolChecked < traceDiffsPerStep {
 				if budgetReached() {
 					item.Truncated = true
 				} else {
@@ -491,7 +501,7 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 					if err != nil {
 						return TraceResult{}, state, err
 					}
-					diffs++
+					item.SymbolChecked++
 					item.Truncated = item.Truncated || diff.Truncated
 					for _, file := range diff.Files {
 						if tracePatchMatch(file.Patch, state.Symbol) {
@@ -506,14 +516,10 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 			}
 			title, _, _ := strings.Cut(c.Message, "\n")
 			hit := TraceHit{
-				Hash: c.Hash, Title: strings.TrimSuffix(title, "\r"), Author: c.Author, Time: c.When,
+				Hash: c.Hash, Title: truncateRunes(strings.TrimSuffix(title, "\r"), traceTitleRunes), Author: c.Author, Time: c.When,
 				Matched: matched, Files: files[:min(10, len(files))],
 			}
-			for _, ref := range traceRefs.FindAllString(c.Message, -1) {
-				if !slices.Contains(hit.Refs, ref) {
-					hit.Refs = append(hit.Refs, ref)
-				}
-			}
+			hit.Refs, hit.RefsOmitted = traceMessageRefs(c.Message)
 			item.Hits = append(item.Hits, hit)
 		}
 		item.Hits, item.MoreHits = rankHits(item.Hits)
@@ -522,8 +528,56 @@ func (m *Module) runTrace(ctx context.Context, row repoRow, src gitfetch.Source,
 		state.Last = step.To
 		out.Intervals = append(out.Intervals, item)
 	}
+	if out.Stop == "batch" || out.Stop == "pause" {
+		state.Seen = traceSeen(refs, state.Version, plan[:pos])
+	}
 	out.Looked, out.Bytes, out.Elapsed = state.Done, state.Bytes, state.Elapsed
 	return out, state, nil
+}
+
+func traceMessageRefs(message string) ([]string, bool) {
+	omitted := len(message) > traceMessageScan
+	message = message[:min(len(message), traceMessageScan)]
+	seen := map[string]bool{}
+	var refs []string
+	for _, ref := range traceRefs.FindAllString(message, -1) {
+		if seen[ref] {
+			continue
+		}
+		if len(refs) == traceRefsMax {
+			omitted = true
+			break
+		}
+		seen[ref] = true
+		refs = append(refs, ref)
+	}
+	return refs, omitted
+}
+
+// traceSeen binds the already-read plan to the commits advertised by this call.
+func traceSeen(refs []gitfetch.Ref, version string, steps []traceStep) string {
+	commits := make(map[string]string, len(refs))
+	for _, ref := range refs {
+		commits[ref.Name] = ref.Commit
+	}
+	h := sha256.New()
+	write := func(name string) {
+		if name != "" {
+			fmt.Fprintf(h, "%s=%s\n", name, commits[name])
+		}
+	}
+	write("refs/tags/" + version)
+	for _, step := range steps {
+		if step.From != "" {
+			write("refs/tags/" + step.From)
+		}
+		prefix := "refs/tags/"
+		if !parseSemver(step.To).ok {
+			prefix = "refs/heads/"
+		}
+		write(prefix + step.To)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // traceDeadlineMargin is the time an interval may need: with less left before the caller's deadline,

@@ -110,19 +110,22 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	var resp struct {
 		Items []struct {
 			Document struct {
-				ID          int64     `json:"id"`
-				Title       string    `json:"title"`
-				Type        string    `json:"type"`
-				Source      string    `json:"source"`
-				Path        string    `json:"path"`
-				UpdatedAt   time.Time `json:"updated_at"`
-				NeedsReview bool      `json:"needs_review"`
-				IncidentID  *int64    `json:"incident_id"`
-				RepoID      *int64    `json:"repo_id"`
-				RepoPath    string    `json:"repo_path"`
-				RepoCommit  string    `json:"repo_commit"`
-				Service     string    `json:"service"`
-				Environment string    `json:"environment"`
+				ID                int64     `json:"id"`
+				Version           string    `json:"version"`
+				Title             string    `json:"title"`
+				Type              string    `json:"type"`
+				Source            string    `json:"source"`
+				Path              string    `json:"path"`
+				UpdatedAt         time.Time `json:"updated_at"`
+				NeedsReview       bool      `json:"needs_review"`
+				VerifiedAt        string    `json:"verified_at"`
+				NeedsVerification bool      `json:"needs_verification"`
+				IncidentID        *int64    `json:"incident_id"`
+				RepoID            *int64    `json:"repo_id"`
+				RepoPath          string    `json:"repo_path"`
+				RepoCommit        string    `json:"repo_commit"`
+				Service           string    `json:"service"`
+				Environment       string    `json:"environment"`
 			} `json:"document"`
 			Chunk struct {
 				Ordinal     int    `json:"ordinal"`
@@ -199,6 +202,8 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		UpdatedAt        string   `json:"updated_at"`
 		AgeDays          int      `json:"age_days"`
 		NeedsReview      bool     `json:"needs_review,omitempty"`
+		VerifiedAt       string   `json:"verified_at,omitempty"`
+		Verification     string   `json:"verification,omitempty"`
 		IncidentID       *int64   `json:"incident_id,omitempty"`
 		Heading          string   `json:"heading,omitempty"`
 		HeadingPath      string   `json:"heading_path"`
@@ -247,11 +252,14 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
-			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d", d.ID, item.Chunk.Ordinal), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source,
+			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d@%s", d.ID, item.Chunk.Ordinal, d.Version), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source,
 			Service: d.Service, Environment: d.Environment, UpdatedAt: t.formatTime(d.UpdatedAt),
 			AgeDays: max(0, int(now.Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
 			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,
 			Link: fmt.Sprintf("/knowledge/documents/%d", d.ID),
+		}
+		if d.RepoID == nil && d.Type != "case" {
+			h.VerifiedAt, h.Verification = knowledgeVerification(d.VerifiedAt, d.NeedsVerification)
 		}
 		if d.RepoID != nil {
 			h.Path, h.Repo, h.Commit = d.RepoPath, d.Source, d.RepoCommit[:min(12, len(d.RepoCommit))]

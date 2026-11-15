@@ -12,7 +12,7 @@ import (
 // Linked documents come only when asked for, without snippets, and the note says they are not ranked.
 func TestKnowledgeSearchLinkedDocuments(t *testing.T) {
 	f := newFake(map[string]reply{
-		knowledgeFind: ok(`{"items":[{"document":{"id":7,"title":"MySQL","type":"runbook","path":"runbooks/mysql.md","updated_at":"2026-11-13T02:00:00Z"},
+		knowledgeFind: ok(`{"items":[{"document":{"id":7,"version":"1a2b3c4d5e6f.3","title":"MySQL","type":"runbook","path":"runbooks/mysql.md","updated_at":"2026-11-13T02:00:00Z"},
 			"chunk":{"ordinal":0,"section":1},"snippet":"连接数打满"}],"total":1,"semantic":{"used":true},
 			"neighbors":[{"document":{"id":12,"title":"检查单","type":"sop","path":"sop/db-change.md"},"via_document":{"id":7,"title":"MySQL","path":"runbooks/mysql.md"},"direction":"out"}]}`),
 	})

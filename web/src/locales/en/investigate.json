@@ -44,6 +44,13 @@
   "evidenceCollected": "Evidence collected",
   "noEvidence": "No usable evidence was collected.",
   "gapsLead": "Missing information ({{count}}):",
+  "traceResume": {
+    "row": "{{repo}} · {{direction}} · {{looked}}/{{planned}} intervals checked",
+    "back": "Find introduction",
+    "forward": "Find fix",
+    "copy": "Copy instruction to continue tracing",
+    "sentence": "继续追溯代码仓库 {{repo}}，cursor: {{cursor}}"
+  },
   "actions": {
     "title": "Suggested actions",
     "notice": "Suggestions only. The platform never runs them automatically.",

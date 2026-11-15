@@ -349,6 +349,32 @@ func TestNewIncidentIsInvestigatedToAPendingReport(t *testing.T) {
 	}
 }
 
+func TestInvestigationPersistsTraceResumeFromACutResult(t *testing.T) {
+	model := llmtest.NewScripted(call("trace_versions", nil), submit(conclusionInconclusive, ""))
+	setup(t, model)
+	cursor := strings.Repeat("sealed-", 100)
+	testModule.toolbox = agent.Toolbox{append(slices.Clone(fakeTools), agent.Tool{
+		Name: "trace_versions", Description: "追溯版本", Schema: json.RawMessage(`{"type":"object"}`), MinRole: "viewer", Source: "builtin",
+		Run: func(context.Context, auth.User, json.RawMessage) (agent.ToolResult, error) {
+			return agent.ToolResult{
+				Content: fmt.Sprintf(`{"repo":"pool","direction":"back","stop":"batch","cursor":%q,"looked":5,"planned":12,"intervals":[{"note":%q}]}`, cursor, strings.Repeat("区间证据", 6000)),
+				Summary: "pool 从在用版本 1.0.4 向 back 追溯 5 个区间，累计 5/12：本轮区间已看完，可用游标继续（批末，待确认）",
+			}, nil
+		},
+	})}
+	report := settled(t, fire(t, "critical"))
+	if report.Status != StatusInconclusive || len(report.TraceResume) != 1 || report.TraceResume[0] != (TraceResume{Repo: "pool", Direction: "back", Cursor: cursor, Looked: 5, Planned: 12}) {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(report.Gaps) != 1 || strings.Contains(report.Gaps[0], cursor) || strings.Contains(report.Gaps[0], "cursor") {
+		t.Fatalf("gaps = %q", report.Gaps)
+	}
+	stored, err := getReport(t.Context(), testPool, report.ID)
+	if err != nil || len(stored.TraceResume) != 1 || stored.TraceResume[0] != report.TraceResume[0] {
+		t.Fatalf("stored = %+v, err = %v", stored, err)
+	}
+}
+
 func TestAutomaticInvestigationIsSkippedWhenNotWanted(t *testing.T) {
 	setup(t, nil)
 	noModel := settled(t, fire(t, "critical"))
