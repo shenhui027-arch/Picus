@@ -191,7 +191,7 @@ function TokenField({ id, label, tip, value, onChange, presets, invalidText, not
     </span>
   );
   const chips = (
-    <span className="flex flex-wrap gap-1" role="group" aria-label={t('edit.presets', { label })}>
+    <span className="flex flex-wrap gap-[3px]" role="group" aria-label={t('edit.presets', { label })}>
       {presets.map(n => (
         <button
           key={n}
@@ -199,7 +199,7 @@ function TokenField({ id, label, tip, value, onChange, presets, invalidText, not
           disabled={disabled}
           aria-pressed={parsed === n}
           onClick={() => onChange(tokenInput(n))}
-          className={`h-6 rounded-md border px-1.5 text-[11px] tabular-nums motion-fast transition-colors ${parsed === n ? 'border-accent-fg bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-dim hover:text-fg'}`}
+          className={`h-6 rounded-md border px-[5px] text-[11px] tabular-nums motion-fast transition-colors ${parsed === n ? 'border-accent-fg bg-accent-soft text-accent-text' : 'border-line text-muted hover:border-dim hover:text-fg'}`}
         >
           {formatTokens(n)}
         </button>
