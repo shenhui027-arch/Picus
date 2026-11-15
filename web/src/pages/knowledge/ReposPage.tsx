@@ -1,7 +1,8 @@
-import { GitBranch, Info } from 'lucide-react';
+import { GitBranch, Info, Tag } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
+import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
 import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
@@ -11,6 +12,28 @@ import { intervalLabel, RepoDialog } from './RepoDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
 
 const statusTone: Record<RepoStatus, Tone> = { pending: 'neutral', syncing: 'info', ok: 'ok', partial: 'warn', failed: 'bad' };
+
+/** What the index holds: the version (or branch) and commit of the last finished sync, and the version it moves to once a change of version has synced. */
+function IndexedAt({ repo }: { repo: Repo }) {
+  const { t } = useTranslation('knowledge');
+  if (!repo.last_commit) return <span className="text-dim">—</span>;
+  const moving = repo.version !== repo.indexed_version;
+  // A failed switch leaves some files at the new version: the index is neither one nor the other.
+  const stuck = moving && repo.status === 'failed';
+  return (
+    <span className="flex flex-col leading-5">
+      <span>
+        <span className="text-fg">{repo.indexed_version || repo.branch}</span>
+        <span title={repo.last_commit} className="ml-1.5 text-muted">{shortCommit(repo.last_commit)}</span>
+      </span>
+      {moving && (
+        <span className={`ui-reveal ${stuck ? 'text-warn' : 'text-dim'}`}>
+          {t(stuck ? 'repos.switchIncomplete' : 'repos.movingTo', { version: repo.version || repo.branch })}
+        </span>
+      )}
+    </span>
+  );
+}
 
 /** Bytes in the largest whole unit, for a limit such as 1 MiB. */
 function formatBytes(bytes: number): string {
@@ -34,6 +57,12 @@ function SkippedTip({ repo, limits }: { repo: Repo; limits: RepoLimits }) {
     stats.skipped_long_lines > 0 && { text: t('repos.skipped.longLines', { count: stats.skipped_long_lines }), strong: true },
     stats.skipped_conflict > 0 && { text: t('repos.skipped.conflict', { count: stats.skipped_conflict }), strong: true },
     stats.skipped_binary > 0 && { text: t('repos.skipped.binary', { count: stats.skipped_binary }), strong: false },
+    stats.unindexed.length > 0 && {
+      text: t('repos.skipped.unindexed', { dirs: stats.unindexed.map(d => `${d.dir} (${formatNumber(d.files)})`).join(', ') }),
+      strong: true,
+    },
+    stats.notes_skipped > 0 && { text: t('repos.skipped.notesSkipped', { count: stats.notes_skipped }), strong: true },
+    !!stats.notes_error && { text: t('repos.skipped.notes', { reason: errorText(stats.notes_error, null, stats.notes_error) }), strong: true },
   ].filter(line => !!line);
   if (lines.length === 0) return null;
   const label = lines.map(line => line.text).join('; ');
@@ -61,8 +90,9 @@ function ChunkedTip({ repo }: { repo: Repo }) {
     stats.markdown_files > 0 && t('repos.chunkedBy.markdown', { count: stats.markdown_files }),
     stats.line_files > 0 && t('repos.chunkedBy.lines', { count: stats.line_files }),
     stats.syntax_failed > 0 && t('repos.chunkedBy.failed', { count: stats.syntax_failed }),
+    stats.notes_files > 0 && t('repos.chunkedBy.notes', { count: stats.notes_files }),
   ].filter((line): line is string => !!line);
-  const count = t('repos.chunks', { count: stats.chunks });
+  const count = t('repos.chunks', { count: stats.chunks + (stats.notes_chunks ?? 0) });
   if (lines.length === 0) return <span className="block text-xs text-muted">{count}</span>;
   return (
     <Tooltip
@@ -105,6 +135,12 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
         <span className="flex items-center gap-1 text-xs leading-[18px] text-dim">
           <GitBranch size={12} aria-hidden />
           <span className="font-mono">{repo.branch}</span>
+          {repo.version && (
+            <>
+              <Tag size={12} aria-hidden className="ml-1" />
+              <span className="font-mono text-fg" title={t('repos.version')}>{repo.version}</span>
+            </>
+          )}
           <span>· {intervalLabel(t, repo.interval_minutes)}</span>
         </span>
       </Td>
@@ -131,7 +167,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
         )}
         <ChunkedTip repo={repo} />
       </Td>
-      <Td className={`${td} font-mono text-xs`}>{repo.last_commit ? <span title={repo.last_commit}>{shortCommit(repo.last_commit)}</span> : <span className="text-dim">—</span>}</Td>
+      <Td className={`${td} font-mono text-xs`}><IndexedAt repo={repo} /></Td>
       {canManage && (
         <Td className={td}>
           <span className="flex flex-wrap gap-1.5">

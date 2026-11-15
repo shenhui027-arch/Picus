@@ -226,6 +226,12 @@ export interface Repo {
   name: string;
   url: string;
   branch: string;
+  /** The tag of the release in use: code is indexed at it, release notes (notes_paths) at the branch. '' follows the branch. */
+  version: string;
+  notes_paths: string[];
+  /** The version the index holds (last_commit is its commit); differs from version until a change of it has synced. */
+  indexed_version: string;
+  notes_commit: string;
   has_token: boolean;
   include_paths: string[];
   exclude_paths: string[];
@@ -248,7 +254,9 @@ export interface Repo {
     skipped_long_lines: number;
     skipped_conflict: number;
     skipped_binary: number;
-    limits_hit: ('files' | 'chunks')[];
+    limits_hit: ('files' | 'chunks' | 'notes_files' | 'notes_chunks')[];
+    /** The top-level folders ("/" for files at the top) a code limit left out, with how many files. */
+    unindexed: { dir: string; files: number }[];
     /** How the indexed files were cut: at declarations, at headings, by lines; syntax_failed have a parser but did not parse and were cut by lines. */
     syntax_files: number;
     markdown_files: number;
@@ -256,6 +264,12 @@ export interface Repo {
     syntax_failed: number;
     /** The first of the syntax_failed files. */
     syntax_failed_paths: string[];
+    /** Release notes read from the branch, with a version in use; notes_error is why they could not be read this time (the code index is unaffected). */
+    notes_files: number;
+    notes_chunks: number;
+    /** Release notes files left out (too large, binary, a too long line, a path taken). */
+    notes_skipped: number;
+    notes_error: string;
   };
   documents: number;
   created_by: string;
@@ -267,6 +281,8 @@ export interface RepoLimits {
   file_bytes: number;
   files: number;
   chunks: number;
+  notes_files: number;
+  notes_chunks: number;
   transfer_bytes: number;
   timeout_seconds: number;
 }
@@ -277,6 +293,7 @@ export type RepoSummary = Pick<Repo, 'id' | 'name' | 'status'>;
 export interface RepoDefaults {
   extensions: string[];
   exclude_paths: string[];
+  notes_paths: string[];
   interval_minutes: number;
 }
 
@@ -296,6 +313,8 @@ export interface RepoInput {
   name: string;
   url: string;
   branch: string;
+  version: string;
+  notes_paths: string[];
   token?: string;
   clear_token?: boolean;
   include_paths: string[];
@@ -305,7 +324,8 @@ export interface RepoInput {
   vector_enabled: boolean;
 }
 
-export type RepoCheck = { ok: true; commit: string } | { ok: false; code: string; detail: string };
+/** commit is what the code would be indexed at; tags are the versions to choose from, newest first. */
+export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string; tags?: string[] };
 
 /** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
 function invalidateIndexed(client: QueryClient) {
@@ -335,7 +355,7 @@ export function useRepos() {
 }
 
 export function useCheckRepo() {
-  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
+  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; version?: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
 }
 
 /** Creates a source (`id` null) or updates one. */

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -26,14 +25,15 @@ const repoColumns = `r.id, r.name, r.url, r.branch, r.token_sealed, r.include_pa
 	r.interval_minutes, CASE WHEN r.sync_started_at IS NOT NULL OR r.sync_requested THEN 'syncing' ELSE r.status END,
 	r.last_commit, r.last_synced_at, r.last_attempt_at, r.error_code, r.error_detail, r.stats,
 	(SELECT count(*) FROM knowledge_documents d WHERE d.repo_id = r.id), r.created_by, r.created_at, r.updated_at, r.vector_enabled,
-	r.chunker_version`
+	r.chunker_version, r.version, r.notes_paths, r.indexed_version, r.notes_commit, r.force_compare`
 
 func scanRepo(row pgx.Row) (repoRow, error) {
 	var r repoRow
 	var stats []byte
 	if err := row.Scan(&r.ID, &r.Name, &r.URL, &r.Branch, &r.tokenSealed, &r.IncludePaths, &r.ExcludePaths, &r.Extensions,
 		&r.IntervalMinutes, &r.Status, &r.LastCommit, &r.LastSyncedAt, &r.LastAttemptAt, &r.ErrorCode, &r.ErrorDetail,
-		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion); err != nil {
+		&stats, &r.Documents, &r.CreatedBy, &r.CreatedAt, &r.UpdatedAt, &r.VectorEnabled, &r.chunkerVersion,
+		&r.Version, &r.NotesPaths, &r.IndexedVersion, &r.NotesCommit, &r.forceCompare); err != nil {
 		return repoRow{}, err
 	}
 	if err := json.Unmarshal(stats, &r.Stats); err != nil {
@@ -44,6 +44,9 @@ func scanRepo(row pgx.Row) (repoRow, error) {
 	}
 	if r.Stats.SyntaxFailedPaths == nil {
 		r.Stats.SyntaxFailedPaths = []string{}
+	}
+	if r.Stats.Unindexed == nil {
+		r.Stats.Unindexed = []UnindexedDir{}
 	}
 	r.HasToken = r.tokenSealed != nil
 	return r, nil
@@ -91,10 +94,12 @@ func (s *store) createRepo(ctx context.Context, in repoInput, tokenSealed []byte
 		return repoRow{}, errTooManyRepos
 	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
-		INSERT INTO knowledge_repos AS r (name, url, branch, token_sealed, include_paths, exclude_paths, extensions, interval_minutes, created_by, vector_enabled)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO knowledge_repos AS r (name, url, branch, token_sealed, include_paths, exclude_paths, extensions, interval_minutes, created_by, vector_enabled,
+			version, notes_paths)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING `+repoColumns,
-		in.name, in.url, in.branch, tokenSealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, actor, in.vectorEnabled))
+		in.name, in.url, in.branch, tokenSealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, actor, in.vectorEnabled,
+		in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -106,7 +111,7 @@ func (s *store) createRepo(ctx context.Context, in repoInput, tokenSealed []byte
 	if in.vectorEnabled {
 		vector = "on"
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.create", fmt.Sprintf("%s %s@%s vector=%s", in.name, in.url, in.branch, vector)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.create", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository create: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -137,20 +142,15 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	} else if tokenSealed != nil {
 		sealed = tokenSealed
 	}
-	commit := old.LastCommit
-	if in.url != old.URL || in.branch != old.Branch || !slices.Equal(in.includePaths, old.IncludePaths) ||
-		!slices.Equal(in.excludePaths, old.ExcludePaths) || !slices.Equal(in.extensions, old.Extensions) {
-		commit = ""
-	}
 	r, err := scanRepo(tx.QueryRow(ctx, `
 		UPDATE knowledge_repos AS r SET name = $2, url = $3, branch = $4, token_sealed = $5,
 			include_paths = $6, exclude_paths = $7, extensions = $8, interval_minutes = $9,
-			last_commit = $10, vector_enabled = $11,
+			force_compare = r.force_compare OR $10, vector_enabled = $11, version = $13, notes_paths = $14,
 			vector_disabled_at = CASE WHEN $11 THEN NULL WHEN r.vector_enabled THEN now() ELSE r.vector_disabled_at END,
 			sync_requested = r.sync_requested OR $12, updated_at = now()
 		WHERE r.id = $1 RETURNING `+repoColumns,
-		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, commit,
-		in.vectorEnabled, !in.onlyVectorChanged(old)))
+		id, in.name, in.url, in.branch, sealed, in.includePaths, in.excludePaths, in.extensions, in.intervalMinutes, in.changesIndex(old),
+		in.vectorEnabled, !in.onlyVectorChanged(old), in.version, in.notesPaths))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -167,7 +167,7 @@ func (s *store) updateRepo(ctx context.Context, id int64, in repoInput, tokenSea
 	if in.vectorEnabled {
 		vector = "on"
 	}
-	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s vector=%s", in.name, in.url, in.branch, vector)); err != nil {
+	if err := auth.AuditIn(ctx, tx, actor, "knowledge.repo.update", fmt.Sprintf("%s %s@%s version=%s vector=%s", in.name, in.url, in.branch, in.version, vector)); err != nil {
 		return repoRow{}, fmt.Errorf("audit repository update: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -225,7 +225,7 @@ func (s *store) requestSync(ctx context.Context, id int64, actor string) error {
 	}
 	defer tx.Rollback(ctx)
 	var name string
-	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, last_commit = '' WHERE id = $1 RETURNING name`, id).Scan(&name)
+	err = tx.QueryRow(ctx, `UPDATE knowledge_repos SET sync_requested = true, force_compare = true WHERE id = $1 RETURNING name`, id).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errRepoNotFound
 	}
@@ -265,18 +265,19 @@ func (s *store) resetSyncing(ctx context.Context) error {
 	return nil
 }
 
-func (s *store) finishSync(ctx context.Context, id int64, commit string, stats RepoStats, syncErr error) error {
+func (s *store) finishSync(ctx context.Context, id int64, result repoSyncResult, syncErr error) error {
 	if syncErr == nil {
+		stats := result.stats
 		status := "ok"
 		if stats.partial() {
 			status = "partial"
 		}
 		_, err := s.pool.Exec(ctx, `
 			UPDATE knowledge_repos SET sync_started_at = NULL, status = $2, error_code = '', error_detail = '',
-				stats = $3, last_synced_at = now(), last_commit = CASE WHEN sync_requested THEN '' ELSE $4 END,
+				stats = $3, last_synced_at = now(), last_commit = $4, force_compare = sync_requested AND force_compare,
 				failures = 0, next_sync_at = CASE WHEN interval_minutes > 0 THEN now() + make_interval(mins => interval_minutes) END,
-				chunker_version = $5
-			WHERE id = $1`, id, status, stats.json(), commit, repoChunkerVersion)
+				chunker_version = $5, indexed_version = $6, notes_commit = $7
+			WHERE id = $1`, id, status, stats.json(), result.commit, repoChunkerVersion, result.version, result.notesCommit)
 		if err != nil {
 			return fmt.Errorf("finish repository sync: %w", err)
 		}
@@ -402,9 +403,9 @@ func (s *store) saveRepoFile(ctx context.Context, repo repoRow, commit, filePath
 	return nil
 }
 
-// finishFiles removes the documents of files no longer indexed and moves the rest to commit: a file
-// whose content did not change is the same file at the new commit.
-func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string) error {
+// finishFiles removes the documents of files no longer indexed and moves the files at paths to
+// commit: a file whose content did not change is the same file at the new commit.
+func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, commit string, paths []string) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin repository files finish: %w", err)
@@ -426,7 +427,8 @@ func (s *store) finishFiles(ctx context.Context, repoID int64, removed []int64, 
 	if err := deleteUnreferenced(ctx, tx, keys); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_commit <> $2`, repoID, commit); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE knowledge_documents SET repo_commit = $2 WHERE repo_id = $1 AND repo_path = ANY($3::text[]) AND repo_commit <> $2`,
+		repoID, commit, paths); err != nil {
 		return fmt.Errorf("move repository files to commit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
