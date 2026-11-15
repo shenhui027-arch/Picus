@@ -157,6 +157,7 @@ func run(log *slog.Logger) error {
 	agentEngine := agent.New(pool, log)
 	agentEngine.SetClock(siteNow) // the prompts tell the model the time in the zone of the site
 	assistantModule := assistant.New(pool, llmService, agentEngine, toolbox, log)
+	wireTrace(knowledgeModule, assistantModule)
 	// The IM bot acts through the same exported paths as the console, as the Picus user each IM
 	// identity is bound to. It is built before the queue starts, because notify sends through it.
 	imbotModule := imbot.New(pool, secretBox, imbot.Deps{Users: authService, Incidents: incidentService, Approvals: actionsModule,
@@ -302,4 +303,22 @@ func run(log *slog.Logger) error {
 		_ = server.Close()
 		return err
 	}
+}
+
+// wireTrace joins version tracing and the assistant's questions: a trace goes on past a batch only on
+// the person's stored answer, and the question about a trace cursor is worded by the knowledge
+// module, not by the model.
+func wireTrace(knowledgeModule *knowledge.Module, assistantModule *assistant.Module) {
+	knowledgeModule.UseQuestions(assistantModule)
+	assistantModule.UseCursorQuestions(func(ctx context.Context, user auth.User, cursor string) (*assistant.FixedQuestion, error) {
+		text, options, params, ok, err := knowledgeModule.TraceQuestion(ctx, user, cursor)
+		if !ok || err != nil {
+			return nil, err
+		}
+		fixed := &assistant.FixedQuestion{Template: "trace", Text: text, Params: params}
+		for _, option := range options {
+			fixed.Options = append(fixed.Options, assistant.QuestionOption{ID: option[0], Label: option[1]})
+		}
+		return fixed, nil
+	})
 }

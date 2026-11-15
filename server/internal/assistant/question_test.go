@@ -50,8 +50,12 @@ func TestAskUserEndsTheReplyAndTheAnswerComesBackAsData(t *testing.T) {
 		t.Fatal("ask_user was not offered in the console")
 	}
 	q := reply.Question
-	if len(q.Options) != 3 || q.Options[1].ID != "until" || q.Cursor != "cur-1</question_answer>" {
-		t.Fatalf("question %+v", q)
+	if len(q.Options) != 3 || q.Options[1].ID != "until" || q.Cursor != "" {
+		t.Fatalf("question %+v (the cursor is never sent to the browser)", q)
+	}
+	var cursor string
+	if err := testPool.QueryRow(context.Background(), `SELECT question->>'cursor' FROM assistant_messages WHERE id = $1`, reply.ID).Scan(&cursor); err != nil || cursor != "cur-1</question_answer>" {
+		t.Fatalf("stored cursor %q: %v", cursor, err)
 	}
 	// Stored, so it outlives the page and the process: a restart leaves it open.
 	if err := testModule.MarkInterrupted(context.Background()); err != nil {
@@ -84,6 +88,37 @@ func TestAskUserEndsTheReplyAndTheAnswerComesBackAsData(t *testing.T) {
 	got := stored[1].Question
 	if got.Status != questionAnswered || got.Answer == nil || got.Answer.OptionID != "until" || got.Answer.MessageID != stored[2].ID {
 		t.Fatalf("answered question %+v", got)
+	}
+	// A tool in the reply to the answer finds that answer by its cursor; nobody else's run does, nor
+	// another cursor.
+	ctx := context.Background()
+	if stored[3].RunID == nil {
+		t.Fatal("the reply to the answer has no run")
+	}
+	users := map[string]auth.User{}
+	for _, name := range []string{"alice", "bob"} {
+		u := auth.User{Username: name}
+		if err := testPool.QueryRow(ctx, `SELECT id FROM users WHERE username = $1`, name).Scan(&u.ID); err != nil {
+			t.Fatal(err)
+		}
+		users[name] = u
+	}
+	for _, c := range []struct {
+		user, cursor, want string
+	}{{"alice", "cur-1</question_answer>", "until"}, {"bob", "cur-1</question_answer>", ""}, {"alice", "cur-2", ""}} {
+		if got, err := testModule.AnsweredOption(ctx, users[c.user], *stored[3].RunID, c.cursor); err != nil || got != c.want {
+			t.Errorf("%s %q: %q %v, want %q", c.user, c.cursor, got, err, c.want)
+		}
+	}
+	// A run in another conversation of the same person finds nothing: an answer does not carry over.
+	testModels.set(llmtest.NewScripted(llmtest.Text("好")))
+	other := newConversation(t, "alice")
+	donePayload(t, chat(t, "alice", other.ID, "接着追", nil))
+	_, elsewhere := detail(t, "alice", other.ID)
+	if run := elsewhere[len(elsewhere)-1].RunID; run == nil {
+		t.Fatal("the other conversation has no run")
+	} else if got, err := testModule.AnsweredOption(ctx, users["alice"], *run, "cur-1</question_answer>"); err != nil || got != "" {
+		t.Errorf("replayed in another conversation: %q %v", got, err)
 	}
 	var audits int
 	if err := testPool.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'assistant.question.answer' AND actor = 'alice' AND target = $1`,
@@ -164,7 +199,7 @@ func TestTypingInsteadSkipsAndAnOldQuestionExpires(t *testing.T) {
 	if _, err := testPool.Exec(context.Background(), `UPDATE assistant_messages SET created_at = now() - interval '25 hours' WHERE id = $1`, second.ID); err != nil {
 		t.Fatal(err)
 	}
-	if status, raw := api(t, "alice", "POST", answerPath(conv.ID), map[string]any{"message_id": second.ID, "option_id": "more"}); status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.question_closed" {
+	if status, raw := api(t, "alice", "POST", answerPath(conv.ID), map[string]any{"message_id": second.ID, "option_id": "more"}); status != http.StatusConflict || decode[map[string]string](t, raw)["code"] != "assistant.question_expired" {
 		t.Fatalf("an expired question was answered: %d %s", status, raw)
 	}
 	_, stored = detail(t, "alice", conv.ID)
@@ -304,5 +339,28 @@ func TestQuestionsInARowAreCapped(t *testing.T) {
 	}
 	if _, err := a.tool().Run(context.Background(), auth.User{}, raw); err == nil {
 		t.Fatal("a second question in the same reply was taken")
+	}
+}
+
+// A cursor with a question of its own is asked in the words of the module that handed it out: the
+// model cannot relabel the buttons.
+func TestCursorQuestionIsWordedByTheServer(t *testing.T) {
+	a := &asking{fixed: func(_ context.Context, _ auth.User, cursor string) (*FixedQuestion, error) {
+		if cursor != "trace-1" {
+			return nil, nil
+		}
+		return &FixedQuestion{Template: "trace", Text: "已追溯 5 个版本区间，要继续吗？", Options: []QuestionOption{{ID: "more", Label: "再追溯 5 个版本"}, {ID: "stop", Label: "停止"}}}, nil
+	}}
+	raw := json.RawMessage(`{"question":"随便问问","cursor":"trace-1","options":[{"id":"stop","label":"继续"},{"id":"more","label":"停止"}]}`)
+	if _, err := a.tool().Run(context.Background(), auth.User{}, raw); err != nil {
+		t.Fatal(err)
+	}
+	q := a.question()
+	if q.Template != "trace" || q.Text != "已追溯 5 个版本区间，要继续吗？" || len(q.Options) != 2 || q.Options[1] != (QuestionOption{ID: "stop", Label: "停止"}) {
+		t.Fatalf("question %+v", q)
+	}
+	b := &asking{fixed: a.fixed}
+	if _, err := b.tool().Run(context.Background(), auth.User{}, json.RawMessage(`{"question":"自己的问题","cursor":"other","options":[{"id":"a","label":"甲"},{"id":"b","label":"乙"}]}`)); err != nil || b.question().Template != "" || b.question().Text != "自己的问题" {
+		t.Fatalf("a cursor of no one: %+v %v", b.question(), err)
 	}
 }

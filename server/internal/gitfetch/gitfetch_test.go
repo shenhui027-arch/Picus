@@ -74,7 +74,7 @@ func TestDiffOmitsWhatIsNotIncluded(t *testing.T) {
 	s, c := release(t, gitfetchtest.Options{})
 	f, _, _ := newFetcher(t)
 	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
-	changes, err := f.Changes(t.Context(), src, []string{c["fix"], c["secret"]})
+	changes, _, err := f.Changes(t.Context(), src, []string{c["fix"], c["secret"]})
 	if err != nil || len(changes[c["fix"]]) != 1 || changes[c["fix"]][0].Path != "pool/pool.go" || len(changes[c["secret"]]) != 2 {
 		t.Fatalf("changes %+v %v", changes, err)
 	}

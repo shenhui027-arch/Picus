@@ -28,7 +28,8 @@
   },
   "assistant": {
     "busy": "上一條回覆還在生成中",
-    "context_invalid": "頁面物件無效，請去掉物件後重試"
+    "context_invalid": "頁面物件無效，請去掉物件後重試",
+    "question_expired": "這個問題已過期，請直接發訊息繼續"
   },
   "workflows": {
     "not_found": "這個工作流不存在或已被刪除",
@@ -219,6 +220,20 @@
     "repo_sync_failed": "同步失敗，伺服器內部錯誤",
     "history_busy": "正在為這個來源取數，請稍後再試",
     "history_range_reversed": "from 須比 to 早",
-    "history_from_required": "需要顯式給出起始版本（from）"
+    "history_from_required": "需要顯式給出起始版本（from）",
+    "trace_cursor_expired": "追溯游標已過期，請重新開始追溯",
+    "trace_cursor_foreign": "這個追溯是別人發起的，不能繼續",
+    "trace_cursor_invalid": "追溯游標無效",
+    "trace_direction_invalid": "direction 須為 back 或 forward",
+    "trace_filter_invalid": "關鍵詞或符號最多 200 個字，且不能含控制字元",
+    "trace_filter_required": "開始追溯須至少填寫路徑、關鍵詞、符號中的一項",
+    "trace_needs_answer": "繼續追溯需要使用者在對話裡確認",
+    "trace_no_question": "這個游標不需要確認，直接繼續追溯",
+    "trace_plan_changed": "追溯開始後版本標籤變了，請重新開始追溯",
+    "trace_source_gone": "追溯的來源已刪除",
+    "trace_source_moved": "追溯的來源已改地址，請重新開始追溯",
+    "trace_stopped": "使用者選擇了停止追溯",
+    "trace_version_changed": "追溯開始後在用版本改了，請重新開始追溯",
+    "trace_version_required": "追溯需要來源設定語義化的在用版本"
   }
 }

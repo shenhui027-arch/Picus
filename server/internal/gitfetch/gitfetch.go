@@ -311,10 +311,12 @@ func rememberInterval(dir string, base, head plumbing.Hash, interval Interval) e
 
 // Changes lists the files each commit changed, fetching their trees and their first parents'
 // (filter=blob:none) where the cache lacks them. Commits are hashes the caller got from Interval.
-func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (map[string][]Change, error) {
+// It also returns the bytes received from the server.
+func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (map[string][]Change, int64, error) {
 	var out map[string][]Change
+	var received int64
 	err := f.cache.use(ctx, src, func(store *filesystem.Storage, _ string) (err error) {
-		if _, err := f.ensureTrees(ctx, src, store, commits); err != nil {
+		if received, err = f.ensureTrees(ctx, src, store, commits); err != nil {
 			return err
 		}
 		out = make(map[string][]Change, len(commits))
@@ -330,7 +332,7 @@ func (f *Fetcher) Changes(ctx context.Context, src Source, commits []string) (ma
 		}
 		return nil
 	})
-	return out, fetchError(src, nil, err)
+	return out, received, fetchError(src, nil, err)
 }
 
 // Diff is one commit's diff. include decides which files' content may be fetched and shown; the

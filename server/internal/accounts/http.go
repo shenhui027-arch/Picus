@@ -30,7 +30,7 @@ var usernamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 // reservedNames are the actors the platform writes into records on its own (the audit log, action
 // requests): an account with one of these names would be mistaken for the platform, or could pass
 // as the requester of what the AI proposed.
-var reservedNames = []string{"ai", "system", "picus-investigator"}
+var reservedNames = []string{"ai", "system", "picus-investigator", "picus-workflow"}
 
 func reservedUsername(name string) bool {
 	for _, reserved := range reservedNames {

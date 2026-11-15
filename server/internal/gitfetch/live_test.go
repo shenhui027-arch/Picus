@@ -53,7 +53,7 @@ func TestLiveServers(t *testing.T) {
 			}
 			start = time.Now()
 			head := interval.Commits[0].Hash
-			changes, err := f.Changes(t.Context(), src, []string{head})
+			changes, _, err := f.Changes(t.Context(), src, []string{head})
 			if err != nil {
 				t.Fatal(err)
 			}

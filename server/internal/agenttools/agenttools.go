@@ -60,6 +60,7 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 		t.repoVersions(),
 		t.versionCommits(),
 		t.commitDetail(),
+		t.traceVersions(),
 		t.getTopology(),
 		t.queryKube(),
 	}
