@@ -69,6 +69,13 @@ type Module struct {
 	history        *gitfetch.Fetcher
 	historyCache   *gitfetch.Cache
 	traceIntervals int
+	version        string
+	packMu         sync.Mutex
+	packCtx        context.Context
+	packCancel     context.CancelFunc
+	packClosed     bool
+	packWG         sync.WaitGroup
+	packRuns       map[int64]*packRun
 }
 
 // New builds the knowledge module. The site time zone reads front matter dates and starts the week.
@@ -82,12 +89,17 @@ func New(pool *pgxpool.Pool, _ *auth.Service, cfg config.Config, log *slog.Logge
 	if cfg.TraceIntervals == 0 {
 		cfg.TraceIntervals = 5
 	}
+	packCtx, packCancel := context.WithCancel(context.Background())
 	return &Module{
 		store: &store{pool: pool}, parser: newParser(log), importSlots: make(chan struct{}, maxConcurrentImports),
 		loc: loc, log: log, now: time.Now, repoWake: make(chan struct{}, 1), dataDir: cfg.DataDir,
 		traceIntervals: cfg.TraceIntervals,
+		version:        "dev", packCtx: packCtx, packCancel: packCancel, packRuns: map[int64]*packRun{},
 	}
 }
+
+// UseVersion records the release carried by an exported pack.
+func (m *Module) UseVersion(version string) { m.version = version }
 
 // importDefaults are the upload form's values, used when a file does not set its own.
 type importDefaults struct {
