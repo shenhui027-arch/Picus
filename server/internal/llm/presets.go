@@ -31,7 +31,29 @@ type capability struct {
 	model         string
 	contextWindow int
 	reasoning     bool // takes a reasoning effort (reasoning_effort)
-	described     bool
+	// levels are the efforts the vendor documents for the model, of ours (low, medium, high, max);
+	// nil means the usual three. defaultLevel is what the model uses when none is sent, if stated.
+	levels       []string
+	defaultLevel string
+	described    bool
+}
+
+var (
+	usualLevels = []string{ReasoningLow, ReasoningMedium, ReasoningHigh}
+	// DeepSeek, Kimi and the newest OpenAI models take max; DeepSeek and Kimi have no medium.
+	lowHighMax = []string{ReasoningLow, ReasoningHigh, ReasoningMax}
+	lowToMax   = []string{ReasoningLow, ReasoningMedium, ReasoningHigh, ReasoningMax}
+)
+
+// ReasoningLevels are the thinking efforts offered for a model and the one it uses by default
+// ("" when not stated): what its vendor documents, or low / medium / high for a model the table
+// does not know (Anthropic models among them: their client maps these three to a budget).
+func ReasoningLevels(modelID string) ([]string, string) {
+	k := known(modelID)
+	if k.levels == nil {
+		return usualLevels, k.defaultLevel
+	}
+	return k.levels, k.defaultLevel
 }
 
 // knownModels is taken from each vendor's model documentation (checked 2026-11-15): the context
@@ -43,22 +65,22 @@ var knownModels = []capability{
 	{model: "gpt-4o", contextWindow: 128000},
 	{model: "gpt-4.1", contextWindow: 1047576},
 	{model: "gpt-5", contextWindow: 400000, reasoning: true},
-	{model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true},
-	{model: "gpt-6-astra", contextWindow: 1050000, reasoning: true},
-	{model: "gpt-6-luna", contextWindow: 1050000, reasoning: true},
-	{model: "gpt-6.1-sol", contextWindow: 1050000, reasoning: true},
-	{model: "gpt-6.1-terra", contextWindow: 1050000, reasoning: true},
+	{model: "gpt-5.6-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax, defaultLevel: ReasoningMedium},
+	{model: "gpt-6-astra", contextWindow: 1050000, reasoning: true, levels: lowToMax},
+	{model: "gpt-6-luna", contextWindow: 1050000, reasoning: true, levels: lowToMax},
+	{model: "gpt-6.1-sol", contextWindow: 1050000, reasoning: true, levels: lowToMax},
+	{model: "gpt-6.1-terra", contextWindow: 1050000, reasoning: true, levels: lowToMax},
 	{model: "o3", contextWindow: 200000, reasoning: true},
 	// DeepSeek (api-docs.deepseek.com, GET /models). Thinking is on by default; reasoning_effort
-	// takes low / high / max and maps medium to high. deepseek-v4-flash is the old name of
+	// takes low / high / max (default high) and maps medium to high. deepseek-v4-flash is the old name of
 	// deepseek-flash and still accepted; deepseek-chat and deepseek-reasoner were retired on 2026-07-24.
-	{model: "deepseek-flash", contextWindow: 1048576, reasoning: true},
-	{model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true},
-	{model: "deepseek-v4-pro", contextWindow: 1048576, reasoning: true},
-	// Kimi (platform.kimi.com/docs). K3 always thinks; reasoning_effort takes low / high / max.
+	{model: "deepseek-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
+	{model: "deepseek-v4-flash", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
+	{model: "deepseek-v4-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningHigh},
+	// Kimi (platform.kimi.com/docs). K3 always thinks; reasoning_effort takes low / high / max (default max).
 	// The moonshot-v1 models are offline.
-	{model: "kimi-k3", contextWindow: 1048576, reasoning: true},
-	{model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true},
+	{model: "kimi-k3", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax},
+	{model: "kimi-k3.1-pro", contextWindow: 1048576, reasoning: true, levels: lowHighMax, defaultLevel: ReasoningMax},
 }
 
 // known returns what is known of a model: the entry with its exact name, or the longest whose name

@@ -629,8 +629,30 @@ func TestKnownModelsMatchByNameNotAnyPrefix(t *testing.T) {
 		"o4-mini":                 {},
 		"qwen3:8b":                {},
 	} {
-		if got := known(model); got != want {
+		got := known(model)
+		if got.model != want.model || got.contextWindow != want.contextWindow || got.reasoning != want.reasoning || got.described != want.described {
 			t.Errorf("%s: %+v, want %+v", model, got, want)
+		}
+	}
+	// The efforts offered: DeepSeek's own (no medium), the usual three for a model nobody describes.
+	for model, want := range map[string]string{"deepseek-flash": "[low high max] high", "gpt-5.6-sol": "[low medium high max] medium", "claude-x": "[low medium high] "} {
+		if levels, def := ReasoningLevels(model); fmt.Sprint(levels, " ", def) != want {
+			t.Errorf("%s: %v %q, want %s", model, levels, def, want)
+		}
+	}
+}
+
+// A request longer than the model's context is told apart from other refusals, so the person is
+// pointed at a context window set larger than the model takes; the service's words stay.
+func TestTooLongRequestsAreWordedAsSuch(t *testing.T) {
+	for detail, want := range map[string]string{
+		"This model's maximum context length is 131072 tokens. However, you requested 200000 tokens": "context_too_long",
+		"prompt is too long: 210000 tokens > 200000 maximum":                                         "context_too_long",
+		"Invalid value for reasoning_effort":                                                         "request_rejected",
+	} {
+		reason, text := Explain(&Error{Status: 400, Detail: detail})
+		if reason.Code != want || !strings.Contains(text, detail) {
+			t.Errorf("%q: %s %q", detail, reason.Code, text)
 		}
 	}
 }

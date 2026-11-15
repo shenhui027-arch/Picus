@@ -48,9 +48,9 @@ type replyOptions struct {
 // check validates the options and fills the default language; it answers 400 when they are wrong.
 func (o *replyOptions) check(w http.ResponseWriter, fallback string) bool {
 	switch o.Reasoning {
-	case "", llm.ReasoningLow, llm.ReasoningMedium, llm.ReasoningHigh:
+	case "", llm.ReasoningLow, llm.ReasoningMedium, llm.ReasoningHigh, llm.ReasoningMax:
 	default:
-		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.reasoning_invalid", "reasoning 只能是空、low、medium 或 high")
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "assistant.reasoning_invalid", "reasoning 只能是空、low、medium、high 或 max")
 		return false
 	}
 	if o.Language == "" {

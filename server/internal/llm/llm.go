@@ -56,8 +56,8 @@ type Request struct {
 	// ToolChoiceNone describes the tools (so the model knows what the earlier calls were) but it must
 	// answer in text; any other value is the name of the tool it must call.
 	ToolChoice string
-	// Reasoning asks for a thinking effort: "" (not specified), ReasoningLow, ReasoningMedium or
-	// ReasoningHigh. It is only sent to models configured as supporting it.
+	// Reasoning asks for a thinking effort: "" (not specified) or one of the Reasoning* levels the
+	// model offers (ReasoningLevels). It is only sent to models configured as supporting it.
 	Reasoning string
 }
 
@@ -66,6 +66,7 @@ const (
 	ReasoningLow    = "low"
 	ReasoningMedium = "medium"
 	ReasoningHigh   = "high"
+	ReasoningMax    = "max"
 )
 
 // ToolChoiceNone in Request.ToolChoice: the tools are described, but the answer must be text.

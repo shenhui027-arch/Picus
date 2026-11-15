@@ -67,11 +67,18 @@ func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.
 		ContextWindow int    `json:"context_window"`
 		Reasoning     bool   `json:"reasoning"`
 		Provider      string `json:"provider"`
+		// The efforts offered for the model, and the one it uses by default ("" when not stated).
+		ReasoningLevels  []string `json:"reasoning_levels"`
+		ReasoningDefault string   `json:"reasoning_default"`
 	}
 	items := []choice{}
 	for _, m := range models {
 		if m.Enabled && enabled[m.ProviderID] && m.Capability == CapabilityChat {
-			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider})
+			levels, def := []string{}, ""
+			if m.Reasoning {
+				levels, def = ReasoningLevels(m.ModelID)
+			}
+			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider, levels, def})
 		}
 	}
 	defaults, err := s.defaults(r.Context())

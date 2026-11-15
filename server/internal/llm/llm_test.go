@@ -507,7 +507,7 @@ func TestChoicesShowViewersOnlyUsableModelsWithoutAddressOrKey(t *testing.T) {
 		t.Fatalf("only an enabled model of an enabled provider is offered: %s", raw)
 	}
 	item := got.Items[0]
-	if len(item) != 6 || item["id"] != float64(m.ID) || item["name"] != "deepseek-flash" || item["enabled"] != true ||
+	if len(item) != 8 || item["reasoning_default"] != "high" || fmt.Sprint(item["reasoning_levels"]) != "[low high max]" || item["id"] != float64(m.ID) || item["name"] != "deepseek-flash" || item["enabled"] != true ||
 		item["context_window"] != float64(1048576) || item["reasoning"] != true || item["provider"] != "DeepSeek" {
 		t.Fatalf("viewer item = %v", item)
 	}
