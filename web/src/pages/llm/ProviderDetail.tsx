@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { AlertTriangle, Brain, Check, CheckCircle2, Download, KeyRound, MoreHorizontal, Plus, Trash2, XCircle } from 'lucide-react';
+import { Gauge } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Download, KeyRound, MoreHorizontal, Plus, Trash2, XCircle } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatDateTime } from '../../lib/format';
@@ -368,7 +369,10 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!model.trim() || (capability === 'chat' && values === null)) return;
-    const entry = capability === 'chat' && values ? { model: model.trim(), capability, ...values } : { model: model.trim(), capability };
+    // Values only when the admin set them or the table knew the model: otherwise the server looks
+    // the name up itself rather than storing "unknown" over what it knows.
+    const described = spec !== null || !!lookup.data?.described;
+    const entry = capability === 'chat' && values && described ? { model: model.trim(), capability, ...values } : { model: model.trim(), capability };
     add.mutate({ providerId, models: [entry] }, { onSuccess: onClose });
   };
   return (
@@ -377,7 +381,7 @@ function ManualAdd({ providerId, onClose }: { providerId: number; onClose: () =>
         <Input
           autoFocus
           value={model}
-          onChange={e => { setModel(e.target.value); add.reset(); }}
+          onChange={e => { setModel(e.target.value); setSpec(null); add.reset(); }}
           onKeyDown={e => { if (e.key === 'Escape') onClose(); }}
           placeholder={t('models.manualPlaceholder')}
           aria-label={t('models.addManual')}
@@ -443,7 +447,7 @@ function ModelRow({ model, provider, defaults, arriving, leaveProps, onEdit, onD
       </div>
       {model.reasoning && (
         <Tooltip content={t('models.reasoning')}>
-          <span tabIndex={0} className="shrink-0 text-dim"><Brain size={14} aria-label={t('models.reasoning')} /></span>
+          <span tabIndex={0} className="shrink-0 text-dim"><Gauge size={14} aria-label={t('models.reasoning')} /></span>
         </Tooltip>
       )}
       {model.capability === 'chat' ? (

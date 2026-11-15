@@ -83,11 +83,11 @@
     "low": "低",
     "medium": "中",
     "high": "高",
-    "auto": "由模型决定",
+    "auto": "自动",
     "unsupported": "这个模型没有设为支持思考强度，管理员可以在模型设置里打开",
     "max": "最高",
-    "autoShort": "自动",
-    "hint": "档位越高，回答越充分，耗时和用量也越多。"
+    "hint": "档位越高，回答越充分，耗时和用量也越多。",
+    "vendorDefault": "默认"
   },
   "knowledge": {
     "label": "知识库",
@@ -121,8 +121,7 @@
       "tool_results": "工具结果"
     },
     "used": "已使用",
-    "unknown": "未知",
-    "compacted": "较早的对话已压缩 {{count}} 次 · 最近一次 {{ago}}"
+    "unknown": "未知"
   },
   "message": {
     "thinking": "正在思考",

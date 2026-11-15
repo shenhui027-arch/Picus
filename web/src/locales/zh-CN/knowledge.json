@@ -25,7 +25,11 @@
     "conflictPaths": "冲突 {{count}}",
     "failurePaths": "失败 {{count}}",
     "repoFiles": "{{count}} 个文件",
-    "repoDecision": { "new": "新增", "update": "更新", "skip": "跳过" },
+    "repoDecision": {
+      "new": "新增",
+      "update": "更新",
+      "skip": "跳过"
+    },
     "vectorsAdopt": "向量可直接采用约 {{percent}}%，其余导入后在本地重算",
     "vectorsNone": "包内没有向量，导入后在本地重算",
     "vectorsDiscard": "向量不会采用：{{reason}}，导入后在本地重算",
@@ -41,8 +45,19 @@
     "resultDocuments": "新增 {{new}} · 更新 {{updated}} · 跳过 {{skipped}} · 冲突 {{conflicts}} · 失败 {{failed}}",
     "resultOther": "删除 {{deleted}} · 代码仓库 {{repos}} · 采用向量 {{vectors_inserted}}",
     "resultVectors": "向量：{{decision}}",
-    "vectorDecision": { "adopt": "采用", "discard": "不采用，在本地重算", "none": "包内没有向量" },
-    "state": { "checked": "预检完成", "running": "正在导入", "done": "导入完成", "failed": "导入失败", "cancelled": "已取消", "interrupted": "导入已中断，请重新上传" },
+    "vectorDecision": {
+      "adopt": "采用",
+      "discard": "不采用，在本地重算",
+      "none": "包内没有向量"
+    },
+    "state": {
+      "checked": "预检完成",
+      "running": "正在导入",
+      "done": "导入完成",
+      "failed": "导入失败",
+      "cancelled": "已取消",
+      "interrupted": "导入已中断，请重新上传"
+    },
     "offline": "离线",
     "historyUnavailable": "版本追溯不可用",
     "offlineReason": "离线来源，没有可连接的 Git 服务",
@@ -464,7 +479,14 @@
     "dimensions": "{{n}} 维",
     "space": {
       "active": "当前",
-      "building": "新建中"
+      "building": "新建中",
+      "abandoned": "已放弃"
+    },
+    "abandoned": {
+      "indexed": "已建 {{n}} 个向量，未建完",
+      "keep": "保留到 {{time}}，之后自动删除。期间把向量模型切回它，会接着建。",
+      "keptWithActive": "与当前索引同一个模型，随当前索引一起保留；把向量模型切回它的配置会接着建。",
+      "deletingSoon": "保留期已过，即将删除。"
     },
     "rollbackUntil": "可切回至 {{time}}",
     "actions": "向量索引操作",

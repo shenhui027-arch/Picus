@@ -96,9 +96,10 @@ func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(str
 
 // thinkingBudget is the budget a budget-style request thinks with under a cap of maxTokens. The API
 // wants the budget below max_tokens and at least minThinkingBudget, and max_tokens is the cap the
-// request was given, so the budget shrinks to fit; 0 (no thinking) when it cannot.
+// request was given, so the budget shrinks to fit, leaving minAnswer for the answer; 0 (no
+// thinking) when it cannot.
 func thinkingBudget(maxTokens, budget int) int {
-	budget = min(budget, maxTokens-1)
+	budget = min(budget, maxTokens-minAnswer)
 	if budget < minThinkingBudget {
 		return 0
 	}
@@ -299,6 +300,9 @@ func thoughtBlocks(state json.RawMessage) []anthropic.ContentBlockParamUnion {
 	}
 	return out
 }
+
+// minAnswer is what a thinking budget leaves of max_tokens for the answer itself.
+const minAnswer = 1024
 
 // anthropicFailure prefers the error of the context (cancelled, timed out) over the transport error it caused.
 func anthropicFailure(ctx context.Context, err error, key string) error {

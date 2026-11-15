@@ -11,14 +11,15 @@ export const outputPresets = [8_000, 16_000, 32_000, 64_000, 128_000] as const;
 
 /**
  * A token count the way it is written everywhere in the product, in every language alike (never
- * "万"): a lower-case k for thousands, an upper-case M for millions, at most one decimal —
- * 467.5k, 128k, 1M.
+ * "万"): k is a thousand and M a million (decimal, as the presets are), thousands with at most one
+ * decimal and millions with at most two — 467.5k, 128k, 1M, 1.05M — so a share computed from the
+ * exact count agrees with the numbers shown.
  */
 export function formatTokens(n: number): string {
   if (n < 1000) return String(n);
   const thousands = Math.round(n / 100) / 10;
   if (thousands < 1000) return `${thousands}k`;
-  return `${Math.round(n / 100_000) / 10}M`;
+  return `${Math.round(n / 10_000) / 100}M`;
 }
 
 /** The exact count with the language's separators, for a tooltip: "1,048,576". */
@@ -26,11 +27,18 @@ export function fullTokens(n: number): string {
   return formatNumber(n);
 }
 
-/** A count as it goes into a field: "128k", "1M" or "1.05M" when that is exact, the digits otherwise; "" for 0 (not known). */
+/**
+ * A count as it goes into a field, written as everywhere else ("128k", "1.05M"); "" for 0 (not
+ * known). Where that writing rounds, the field keeps the exact count until it is edited
+ * (readTokens).
+ */
 export function tokenInput(n: number): string {
-  if (n <= 0) return '';
-  if (n % 1000 !== 0) return String(n);
-  return n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1000}k`;
+  return n <= 0 ? '' : formatTokens(n);
+}
+
+/** What a token field holds: the count it was opened with while its text is unchanged, else what was typed. */
+export function readTokens(text: string, initial: number): number | null {
+  return initial > 0 && text === tokenInput(initial) ? initial : parseTokens(text);
 }
 
 /**

@@ -603,6 +603,9 @@ export interface IndexSpace {
   activated_at: string | null;
   retired_at: string | null;
   rollback_until: string | null;
+  /** A building space the configuration has moved away from: since when, and when the server deletes it. Null while it is still wanted. */
+  abandoned_at: string | null;
+  purge_at: string | null;
   counts: IndexCounts;
   coverage: number;
   tokens: number;

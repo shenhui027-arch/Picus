@@ -25,13 +25,13 @@ func TestResolveLayersProviderModelAndOverrides(t *testing.T) {
 		t.Fatalf("deepseek-v4-pro on vLLM: %+v", v)
 	}
 
-	// Nothing known: the safe side, and the fallback cap (which is not knowledge).
+	// Nothing known: the safe side, and no cap (requests carry the fallback, which is not knowledge).
 	u := Resolve("openai", "http://ollama:11434/v1", "qwen3:8b", Overrides{})
-	if u.Known || u.ContextWindow != 0 || u.Thinking.Format != FormatNone || u.Replay != ReplayUnknown || u.Thinks(LevelHigh) || u.MaxOutput != FallbackMaxOutput {
+	if u.Known || u.ContextWindow != 0 || u.Thinking.Format != FormatNone || u.Replay != ReplayUnknown || u.Thinks(LevelHigh) || u.MaxOutput != 0 {
 		t.Fatalf("unknown model: %+v", u)
 	}
-	// A known model whose cap the vendor does not state takes the fallback too.
-	if c := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); !c.Known || c.MaxOutput != FallbackMaxOutput {
+	// The cap the vendor states.
+	if c := Resolve("anthropic", "", "claude-opus-5-5", Overrides{}); !c.Known || c.MaxOutput != 128000 {
 		t.Fatalf("claude-opus-5-5 cap: %+v", c)
 	}
 

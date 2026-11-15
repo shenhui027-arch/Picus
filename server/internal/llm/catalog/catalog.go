@@ -98,8 +98,8 @@ type Profile struct {
 	Provider string `json:"provider"`
 
 	ContextWindow int `json:"context_window"`
-	// MaxOutput is the most the model may write in one answer, thinking included; never 0 (it is
-	// FallbackMaxOutput when nobody says).
+	// MaxOutput is the most the model may write in one answer, thinking included; 0 when nobody
+	// says (requests then carry FallbackMaxOutput).
 	MaxOutput int `json:"max_output"`
 
 	Thinking Thinking `json:"thinking"`
@@ -251,10 +251,8 @@ func (f file) resolve(kind, baseURL, modelID string, o Overrides) Profile {
 		}
 	}
 	override(&p, o)
-	// Every request carries a cap; one nobody stated is a fallback, not knowledge (Known stays).
-	if p.MaxOutput <= 0 {
-		p.MaxOutput = FallbackMaxOutput
-	}
+	// A cap nobody stated stays 0: the client sends FallbackMaxOutput, and nothing stores it as
+	// though it were the model's own.
 	return p
 }
 
