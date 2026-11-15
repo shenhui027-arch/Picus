@@ -1,15 +1,16 @@
-import { Check, Pencil, Trash2, X } from 'lucide-react';
+import { Check, MoreHorizontal, Pencil, Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, Route, Routes, useNavigate, useParams } from 'react-router';
-import { Button, Tooltip } from '../../ui';
+import { ApiError } from '../../lib/api';
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, toast, Tooltip } from '../../ui';
 import { Chat } from './Chat';
-import { useDeleteConversation, useRenameConversation } from './api';
+import { useCompactConversation, useDeleteConversation, useRenameConversation } from './api';
 
 const iconButton = 'grid size-7 place-items-center rounded-md motion-fast transition-colors';
 
 /** Title, rename and delete of the open conversation. */
-function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undefined; title: string; onDeleted: () => void; onBeforeDelete: () => void }) {
+function TitleBar({ id, title, busy, onDeleted, onBeforeDelete }: { id: string | undefined; title: string; busy: boolean; onDeleted: () => void; onBeforeDelete: () => void }) {
   const { t } = useTranslation('assistant');
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
@@ -17,6 +18,16 @@ function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undef
   const [confirming, setConfirming] = useState(false);
   const rename = useRenameConversation(id ?? '');
   const remove = useDeleteConversation(id ?? '');
+  const compact = useCompactConversation(id ?? '');
+  const compactNow = () =>
+    compact.mutate(undefined, {
+      onSuccess: () => toast({ title: t('compaction.done'), tone: 'ok' }),
+      onError: error =>
+        // Stopped by the person: said as it is, not as a failure.
+        error instanceof ApiError && error.code === 'assistant.compact_canceled'
+          ? toast({ title: error.message, tone: 'info' })
+          : toast({ title: t('compaction.failed', { error: error.message }), tone: 'bad' }),
+    });
   // Another conversation is another title bar's state.
   useEffect(() => {
     setEditing(false);
@@ -83,6 +94,21 @@ function TitleBar({ id, title, onDeleted, onBeforeDelete }: { id: string | undef
                   <Trash2 size={14} aria-hidden />
                 </button>
               </Tooltip>
+              <DropdownMenu>
+                <Tooltip content={t('title.more')}>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" aria-label={t('title.more')} className={`${iconButton} text-dim hover:bg-panel hover:text-fg`}>
+                      <MoreHorizontal size={15} aria-hidden />
+                    </button>
+                  </DropdownMenuTrigger>
+                </Tooltip>
+                <DropdownMenuContent align="start">
+                  {/* Not while a reply is being written: the summary would miss it. */}
+                  <DropdownMenuItem disabled={busy || compact.isPending} onSelect={compactNow}>
+                    {compact.isPending ? t('compaction.running') : t('compaction.action')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </span>
           )}
           {confirming && (

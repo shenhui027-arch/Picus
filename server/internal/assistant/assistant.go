@@ -31,6 +31,7 @@ type Runner interface {
 	Step(ctx context.Context, id int64) (agent.Step, error)
 	DeleteRuns(ctx context.Context, db agent.Execer, runIDs []int64) error
 	Usage(ctx context.Context, runIDs []int64) (agent.Usage, error)
+	Prefix(req *agent.Request) (system string, specs []llm.ToolSpec)
 }
 
 // Module serves /api/v1/assistant.
@@ -87,6 +88,7 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/assistant/conversations/{id}/retry", "viewer", m.retry)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/answer", "viewer", m.answer)
 	r.Handle("POST /api/v1/assistant/conversations/{id}/stop", "viewer", m.stop)
+	r.Handle("POST /api/v1/assistant/conversations/{id}/compact", "viewer", m.compactByHand)
 	r.Handle("GET /api/v1/assistant/tools", "viewer", m.tools)
 	r.Handle("GET /api/v1/assistant/steps/{id}", "viewer", m.step)
 }

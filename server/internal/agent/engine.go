@@ -60,13 +60,6 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 	if len(req.History) == 0 {
 		return Result{}, errors.New("agent: empty history")
 	}
-	var tools []Tool
-	for _, tool := range req.Tools {
-		// The tools of the run are fixed here, against the role the run acts for.
-		if req.User.Can(tool.MinRole) {
-			tools = append(tools, tool)
-		}
-	}
 
 	started := e.now()
 	id, err := e.insertRun(ctx, req, started)
@@ -82,30 +75,14 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	r := &run{
 		e: e, req: req, limits: limits, id: id, callerCtx: ctx, ctx: runCtx,
-		tools: map[string]Tool{}, full: map[string]string{}, notified: map[string]bool{},
+		full: map[string]string{}, notified: map[string]bool{},
 	}
-	for _, tool := range tools {
-		r.tools[tool.Name] = tool
+	at := req.PromptTime
+	if at.IsZero() {
+		at = started
 	}
-	coordinator := &loop{
-		label:    "协调者",
-		messages: slices.Clone(req.History),
-		final:    req.Final,
-	}
-	for _, tool := range tools {
-		coordinator.tools = append(coordinator.tools, tool.Name)
-	}
-	var delegation string
-	if offered, toolsBySpecialist := offeredSpecialists(tools); len(offered) > 0 {
-		coordinator.specialists = offered
-		r.specialistTools = toolsBySpecialist
-		delegation = fmt.Sprintf(promptDelegation, specialistLines(offered))
-	}
-	var finalPrompt string
-	if req.Final != nil {
-		finalPrompt = fmt.Sprintf(promptFinal, req.Final.Name)
-	}
-	coordinator.system = joinPrompt(promptRules, promptNow(started), promptCoordinator, delegation, finalPrompt, req.Instructions)
+	coordinator := r.coordinator(at)
+	coordinator.messages = slices.Clone(req.History)
 
 	var texts []string
 	var stopped *outcome

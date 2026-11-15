@@ -905,3 +905,27 @@ func TestChatTraceAsksAndReadsTheAnswer(t *testing.T) {
 		t.Fatalf("answer %+v", r)
 	}
 }
+
+// A summary request gets a fixed six-part summary quoting the start of the turns, never a tool
+// call, whatever the tools offered; the cut marker makes it stop at the length limit instead.
+func TestSummaryRequests(t *testing.T) {
+	_, ts := testServer(t)
+	msgs := []map[string]any{
+		{"role": "system", "content": "你的角色：协调者。"},
+		{"role": "user", "content": "order-api 的错误率为什么升高了？"},
+		{"role": "assistant", "content": "连接池耗尽。"},
+		{"role": "user", "content": summaryMark + "\n只写摘要，不调用工具。"},
+	}
+	r := ask(t, ts, defaultModel, allTools, msgs)
+	if len(r.Calls) != 0 || !strings.Contains(r.Text, "已排除的假设") || !strings.Contains(r.Text, "涉及的对象与时间范围") ||
+		!strings.Contains(r.Text, "order-api 的错误率为什么升高了？") {
+		t.Fatalf("summary %+v", r)
+	}
+	msgs[1]["content"] = cutSummaryMark + "order-api 的错误率为什么升高了？"
+	for _, stream := range []bool{false, true} {
+		status, body := post(t, ts, map[string]any{"model": defaultModel, "messages": msgs, "tools": toolDefs(allTools...), "stream": stream})
+		if status != http.StatusOK || !strings.Contains(string(body), `"finish_reason":"length"`) || strings.Contains(string(body), "tool_calls") {
+			t.Fatalf("stream %v: %d %s", stream, status, body)
+		}
+	}
+}

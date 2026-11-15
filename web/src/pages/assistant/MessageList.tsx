@@ -1,10 +1,12 @@
 import { ChevronRight, CircleAlert, CircleStop, RotateCcw, TriangleAlert } from 'lucide-react';
-import { memo, useEffect, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { reasonText } from '../llm/api';
 import { formatDateTime } from '../../lib/format';
 import { useTimezone } from '../incidents/time';
 import { Button } from '../../ui';
+import { Expand } from '../mcp/parts';
+import type { Compaction } from './api';
 import { MarkdownBlocks } from './MarkdownBlocks';
 import { QuestionCard, type Answering } from './QuestionCard';
 import { Steps, type LoadStep } from './StepRow';
@@ -37,6 +39,38 @@ function when(iso: string, timezone: string | undefined): string {
   if (day(at, timezone) === day(now, timezone)) return formatDateTime(at, zone, { hour: '2-digit', minute: '2-digit' });
   const sameYear = day(at, timezone).slice(0, 4) === day(now, timezone).slice(0, 4);
   return formatDateTime(at, zone, { ...(sameYear ? {} : { year: 'numeric' }), month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+/** Where older turns were summarized for the model: a quiet line that opens onto the summary. */
+function CompactionDivider({ compaction, timezone }: { compaction: Compaction; timezone: string | undefined }) {
+  const { t } = useTranslation('assistant');
+  const [open, setOpen] = useState(false);
+  const body = useId();
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={body}
+        onClick={() => setOpen(value => !value)}
+        className="motion-fast flex items-center gap-3 text-[12px] text-dim transition-colors hover:text-muted"
+      >
+        <span aria-hidden className="h-px flex-1 bg-line" />
+        <span className="flex items-center gap-1">
+          <ChevronRight size={12} aria-hidden className={`motion-base transition-transform ${open ? 'rotate-90' : ''}`} />
+          {t('compaction.divider')}
+          <span className="tabular-nums">· {when(compaction.created_at, timezone)}</span>
+        </span>
+        <span aria-hidden className="h-px flex-1 bg-line" />
+      </button>
+      <Expand open={open} id={body}>
+        <div className="mx-auto max-w-[680px] rounded-lg border border-line bg-panel px-4 py-3">
+          <p className="m-0 mb-2 text-[11px] text-dim">{t('compaction.generated')}</p>
+          <div className="whitespace-pre-wrap break-words text-[13px] leading-[22px] text-muted">{compaction.summary}</div>
+        </div>
+      </Expand>
+    </div>
+  );
 }
 
 const UserMessage = memo(function UserMessage({ message, timezone }: { message: Message; timezone: string | undefined }) {
@@ -215,6 +249,7 @@ export function MessageList({
   onRetry,
   answering,
   onAnswer,
+  compactions,
 }: {
   messages: ShownMessage[];
   liveId: number | null;
@@ -232,6 +267,8 @@ export function MessageList({
   answering: Answering | null;
   /** Absent while a reply is being written: nothing can be answered then. */
   onAnswer?: AnswerQuestion;
+  /** Where older turns were summarized for the model; each is a divider after the last message it covers. */
+  compactions?: Compaction[];
 }) {
   const { t } = useTranslation('assistant');
   const timezone = useTimezone();
@@ -247,24 +284,32 @@ export function MessageList({
           {earlier.error && <p role="alert" className="m-0 text-xs text-bad">{t('page.earlierFailed', { error: earlier.error })}</p>}
         </div>
       )}
+      {/* A summary that covers only messages older than this page goes on top. */}
+      {compactions
+        ?.filter(c => messages.length > 0 && messages[0].message.id > c.upto_message_id)
+        .slice(-1)
+        .map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
       {messages.filter(({ message }) => !(message.role === 'user' && answers.has(message.id))).map(({ message, key }) => (
-        <div key={key ?? message.id} className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
-          {message.role === 'user' ? (
-            <UserMessage message={message} timezone={timezone} />
-          ) : (
-            <AssistantMessage
-              message={message}
-              timezone={timezone}
-              live={message.id === liveId}
-              notices={message.id === liveId ? notices : noNotices}
-              thinking={message.id === liveId ? thinking : ''}
-              loadStep={loadStep}
-              onRetry={message.id === retryId ? onRetry : undefined}
-              answering={answering?.messageId === message.id ? answering : null}
-              onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
-            />
-          )}
-        </div>
+        <Fragment key={key ?? message.id}>
+          <div className={message.id < 0 || message.id > enterAfter ? 'chat-enter' : undefined}>
+            {message.role === 'user' ? (
+              <UserMessage message={message} timezone={timezone} />
+            ) : (
+              <AssistantMessage
+                message={message}
+                timezone={timezone}
+                live={message.id === liveId}
+                notices={message.id === liveId ? notices : noNotices}
+                thinking={message.id === liveId ? thinking : ''}
+                loadStep={loadStep}
+                onRetry={message.id === retryId ? onRetry : undefined}
+                answering={answering?.messageId === message.id ? answering : null}
+                onAnswer={message.question?.status === 'pending' ? onAnswer : undefined}
+              />
+            )}
+          </div>
+          {compactions?.filter(c => c.upto_message_id === message.id).map(c => <CompactionDivider key={c.id} compaction={c} timezone={timezone} />)}
+        </Fragment>
       ))}
     </div>
   );

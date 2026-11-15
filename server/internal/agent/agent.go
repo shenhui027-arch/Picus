@@ -133,6 +133,9 @@ type Request struct {
 	// ContextWindow is the context size of the model in tokens; 0 when not known. Older tool results
 	// are compressed as a request comes close to it.
 	ContextWindow int
+	// PromptTime is the time the system prompt states; zero is when the run starts. Engine.Prefix
+	// sets it, so a request the caller sends before the run starts with the same prompt.
+	PromptTime time.Time
 	// OnEvent, when not nil, receives progress as it happens. It is called from the goroutine
 	// running the loop and must not block for long.
 	OnEvent func(Event)

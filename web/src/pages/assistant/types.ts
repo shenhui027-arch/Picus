@@ -94,6 +94,16 @@ export interface Usage {
   parts: { system: number; tools: number; history: number; tool_results: number } | null;
   /** The latest reply had to leave older turns out. */
   truncated_history: boolean;
+  /** How far older turns were summarized for the model; null when they never were. Its tokens are in the totals too. */
+  compaction?: {
+    count: number;
+    upto_message_id: number;
+    at: string;
+    summary_tokens: number;
+    spent_input_tokens: number;
+    spent_output_tokens: number;
+    tokens_before: number;
+  } | null;
 }
 
 /** '' leaves the thinking effort to the model. */

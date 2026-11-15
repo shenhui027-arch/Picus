@@ -58,7 +58,6 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	if !agent.KnownLanguage(req.Language) {
 		req.Language = m.language
 	}
-	language := agent.AnswerLanguage(req.Language)
 	client, model, err := m.pickModel(ctx, nil)
 	if err != nil {
 		return AskResult{}, err
@@ -90,13 +89,14 @@ func (m *Module) Ask(ctx context.Context, user auth.User, req AskRequest) (AskRe
 	if req.Framed != "" {
 		asked = req.Framed
 	}
-	history, truncated, err := m.history(ctx, turn.prior, asked, model.ContextWindow)
-	if err != nil {
+	asker := capped(user, turn.conversation)
+	in := runInput{client: client, model: model, tools: tools, language: req.Language,
+		instructions: strings.TrimSpace(instructions + "\n\n" + agent.AnswerLanguage(req.Language) + "\n\n" + req.Instructions)}
+	if err := m.prepareHistory(ctx, asker, turn, asked, &in, nil); err != nil {
 		m.abandon(turn, ctx.Err() != nil)
 		return AskResult{}, err
 	}
-	reply, err := m.run(ctx, capped(user, turn.conversation), turn, runInput{client: client, model: model, history: history, truncated: truncated, tools: tools,
-		instructions: strings.TrimSpace(instructions + "\n\n" + language + "\n\n" + req.Instructions)})
+	reply, err := m.run(ctx, asker, turn, in)
 	if err != nil {
 		return AskResult{}, fmt.Errorf("store assistant reply: %w", err)
 	}
