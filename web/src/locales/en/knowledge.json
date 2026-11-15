@@ -280,6 +280,8 @@
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
+      "estimateOver": "About {{files, number}} files match, over the limit of {{limit, number}}; only part will be indexed",
+      "estimateNarrow": "Add include paths",
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Checking and saving",

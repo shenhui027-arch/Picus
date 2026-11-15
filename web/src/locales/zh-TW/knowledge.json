@@ -280,6 +280,8 @@
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
+      "estimateOver": "約 {{files, number}} 個檔案符合條件，超過 {{limit, number}} 個的上限，只會索引一部分",
+      "estimateNarrow": "填寫包含路徑",
       "cancel": "取消",
       "save": "儲存",
       "saving": "正在檢查並儲存",

@@ -86,3 +86,35 @@ func TestVersionHistoryRoutes(t *testing.T) {
 		t.Fatalf("detail: %s", rec.Body.String())
 	}
 }
+
+// The connection check estimates from the trees alone how many files the rules would index, so the
+// dialog can say before saving that they will not all fit.
+func TestCheckEstimatesFiles(t *testing.T) {
+	env := newTestEnv(t)
+	defer func(files int) { repoFilesMax = files }(repoFilesMax)
+	repoFilesMax = 2
+	cache, err := gitfetch.OpenCache(filepath.Join(t.TempDir(), historyCacheDir), gitfetch.DefaultPerSource, gitfetch.DefaultTotal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.module.history, env.module.historyCache = gitfetch.New(cache, gitfetch.DefaultLimits), cache
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	s.Commit("first", map[string]*string{
+		"a.go": str("package a\n"), "b/x.go": str("package b\n"), "c/y.go": str("package c\n"), "docs/x.md": str("# x\n"),
+		"node_modules/z.js": str("z\n"), "logo.png": str("png\n"),
+	})
+	var check struct {
+		OK       bool           `json:"ok"`
+		Estimate map[string]int `json:"estimate"`
+	}
+	body, _ := json.Marshal(map[string]any{"url": s.URL + "/repo.git", "branch": "master", "extensions": defaultRepoExtensions, "exclude_paths": defaultRepoExcludes})
+	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
+	if !check.OK || check.Estimate["files"] != 4 || check.Estimate["limit"] != 2 {
+		t.Fatalf("check: %+v", check)
+	}
+	body, _ = json.Marshal(map[string]any{"url": s.URL + "/repo.git", "branch": "master", "extensions": defaultRepoExtensions, "include_paths": []string{"b"}})
+	decode(t, env.do("admin", http.MethodPost, "/api/v1/knowledge/repos/check", strings.NewReader(string(body)), "application/json"), &check)
+	if check.Estimate["files"] != 1 {
+		t.Fatalf("with an include path: %+v", check)
+	}
+}

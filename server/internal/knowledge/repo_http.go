@@ -12,6 +12,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/go-git/go-git/v5/plumbing"
+
 	"picus/internal/auth"
 	"picus/internal/gitfetch"
 	"picus/internal/httpapi"
@@ -215,6 +217,11 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 		Branch  string `json:"branch"`
 		Version string `json:"version"`
 		Token   string `json:"token"`
+		// The rules, optional: with them the check estimates how many files would be indexed.
+		IncludePaths []string `json:"include_paths"`
+		ExcludePaths []string `json:"exclude_paths"`
+		Extensions   []string `json:"extensions"`
+		NotesPaths   []string `json:"notes_paths"`
 	}
 	if !httpapi.ReadJSON(w, r, &req) {
 		return
@@ -255,7 +262,51 @@ func (m *Module) checkRepo(w http.ResponseWriter, r *http.Request, _ auth.User) 
 	}
 	// commit is what the code would be indexed at; tags, newest version first, are the choices of
 	// version.
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "commit": refs.code(), "branch_commit": refs.branch, "tags": refs.tags})
+	out := map[string]any{"ok": true, "commit": refs.code(), "branch_commit": refs.branch, "tags": refs.tags}
+	if req.Extensions != nil {
+		if estimate := m.estimateFiles(r.Context(), req.ID, repoTarget{url: req.URL, branch: req.Branch, version: req.Version, token: token},
+			req.IncludePaths, req.ExcludePaths, req.Extensions, req.NotesPaths); estimate != nil {
+			out["estimate"] = estimate
+		}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+// repoEstimateTimeout bounds the estimate of a check, on top of the check itself.
+const repoEstimateTimeout = 20 * time.Second
+
+// estimateFiles counts the files the rules would index at the commit the code is indexed at, from
+// the trees alone (gitfetch.Count), so the dialog can say before saving that they will not all fit
+// and suggest include paths. A source not saved yet counts in cache store 0, which a restart clears.
+// It is a hint: without version history at hand, or when the server cannot serve trees alone or
+// takes too long, there is none.
+func (m *Module) estimateFiles(ctx context.Context, id int64, target repoTarget, include, exclude, extensions, notes []string) map[string]int {
+	if m.history == nil {
+		return nil
+	}
+	var rules repoRules
+	{
+		in, err := repoRequest{Name: "x", URL: target.url, Branch: target.branch, Version: target.version,
+			IncludePaths: include, ExcludePaths: exclude, Extensions: extensions, NotesPaths: notes}.input()
+		if err != nil {
+			return nil
+		}
+		rules = newRepoRules(Repo{IncludePaths: in.includePaths, ExcludePaths: in.excludePaths, Extensions: in.extensions,
+			Version: in.version, NotesPaths: in.notesPaths})
+	}
+	ref := plumbing.NewBranchReferenceName(target.branch).String()
+	if target.version != "" {
+		ref = plumbing.NewTagReferenceName(target.version).String()
+	}
+	ctx, cancel := context.WithTimeout(ctx, repoEstimateTimeout)
+	defer cancel()
+	files, _, err := m.history.Count(ctx, gitfetch.Source{ID: id, URL: target.url, Token: target.token}, ref, func(filePath string) bool {
+		return validRepoPath(filePath) && !rules.notes(filePath) && rules.match(filePath)
+	})
+	if err != nil {
+		return nil
+	}
+	return map[string]int{"files": files, "limit": repoFilesMax}
 }
 
 func checkRepoTarget(ctx context.Context, target repoTarget) (repoRefs, error) {
