@@ -183,9 +183,20 @@ func TestFilesReadsOnlyWhatMatches(t *testing.T) {
 	s, c := release(t, gitfetchtest.Options{})
 	f, _, _ := newFetcher(t)
 	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
-	commit, files, received, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20)
-	if err != nil || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" || received == 0 {
+	var files []gitfetch.File
+	visit := func(file gitfetch.File) error { files = append(files, file); return nil }
+	commit, more, received, err := f.Files(t.Context(), src, "refs/heads/master", func(p string) bool { return p == "README.md" }, 1<<20, 10, visit)
+	if err != nil || more || commit != c["after"] || len(files) != 1 || string(files[0].Data) != "# pool v2\n" || received == 0 {
 		t.Fatalf("files: %s %+v %d %v", commit, files, received, err)
+	}
+	// No more than asked for are read, and the caller can stop the reading.
+	files = nil
+	if _, more, _, err := f.Files(t.Context(), src, "refs/heads/master", func(string) bool { return true }, 1<<20, 1, visit); err != nil || !more || len(files) != 1 {
+		t.Fatalf("capped: %d files, more %v, %v", len(files), more, err)
+	}
+	stop := errors.New("enough")
+	if _, _, _, err := f.Files(t.Context(), src, "refs/heads/master", func(string) bool { return true }, 1<<20, 10, func(gitfetch.File) error { return stop }); !errors.Is(err, stop) {
+		t.Fatalf("stopped: %v", err)
 	}
 }
 
@@ -292,5 +303,30 @@ func TestDiffAndIntervalLimits(t *testing.T) {
 	iv, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
 	if err != nil || len(iv.Commits) != 2 || !iv.Truncated || iv.Commits[0].Hash != commit {
 		t.Fatalf("interval over its limit: %+v %v", iv, err)
+	}
+}
+
+// What the cache holds from earlier fetches does not leak into an interval: with the root already
+// cached (a count at its tag) and a merge whose parents are the older version and that root, the
+// interval is the merge alone, as on an empty cache.
+func TestIntervalIgnoresUnrelatedCachedCommits(t *testing.T) {
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	root := s.Commit("root", map[string]*string{"a.txt": str("a\n")})
+	s.Tag("0.9.0", "")
+	s.Commit("middle", map[string]*string{"a.txt": str("a2\n")})
+	base := s.Commit("base", map[string]*string{"a.txt": str("a3\n")})
+	s.Tag("1.0.0", "")
+	merge := s.CommitOn([]string{base, root}, "merge the old line", nil)
+	s.Tag("1.0.1", "")
+	f, _, _ := newFetcher(t)
+	src := gitfetch.Source{ID: 1, URL: s.URL + "/repo.git"}
+	if _, _, err := f.Count(t.Context(), src, "refs/tags/0.9.0", func(string) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // fetched, then from the cache
+		got, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1")
+		if err != nil || len(got.Commits) != 1 || got.Commits[0].Hash != merge || !got.Linear || got.Truncated {
+			t.Fatalf("interval: %+v %v", got, err)
+		}
 	}
 }

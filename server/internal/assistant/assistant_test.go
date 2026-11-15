@@ -168,7 +168,8 @@ func fakeTools() []agent.Tool {
 	}
 	return []agent.Tool{
 		{Name: "query_devices", Description: "list hosts", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"hosts":3}`, "3 台主机")},
-		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"hits":1}`, "1 篇文档")},
+		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":1}`, "1 篇文档")},
+		{Name: "find_definition", Description: "find a symbol", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":0}`, "0 处定义")},
 		{Name: "operator_only", Description: "for operators", Schema: schema, MinRole: "operator", Source: "builtin", Run: run(`{}`, "ok")},
 	}
 }
@@ -482,10 +483,10 @@ func TestKnowledgeToolFollowsTheSwitch(t *testing.T) {
 	chat(t, "alice", conv.ID, "without", map[string]any{"use_knowledge": false})
 	chat(t, "alice", conv.ID, "with", map[string]any{"use_knowledge": true})
 	requests := model.Requests()
-	if names := toolNames(requests[0]); contains(names, "search_knowledge") || !contains(names, "query_devices") {
+	if names := toolNames(requests[0]); contains(names, "search_knowledge") || contains(names, "find_definition") || !contains(names, "query_devices") {
 		t.Fatalf("tools with knowledge off = %v", names)
 	}
-	if names := toolNames(requests[1]); !contains(names, "search_knowledge") {
+	if names := toolNames(requests[1]); !contains(names, "search_knowledge") || !contains(names, "find_definition") {
 		t.Fatalf("tools with knowledge on = %v", names)
 	}
 }

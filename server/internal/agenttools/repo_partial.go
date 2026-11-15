@@ -18,9 +18,10 @@ type partialRepo struct {
 	Unindexed []string `json:"unindexed"`
 }
 
-// partialRepos lists the sources cut short among names, or all of them when names is empty. It is a
-// hint next to an answer: when the list cannot be read, it is left out.
-func (t *toolset) partialRepos(ctx context.Context, user auth.User, names []string) []partialRepo {
+// partialRepos lists the sources cut short among names, or all of them when names is empty. ok is
+// false when the list could not be read: the answer stands, but whether its sources are whole is
+// then unknown, which is not the same as whole (see partialUnknown).
+func (t *toolset) partialRepos(ctx context.Context, user auth.User, names []string) (repos []partialRepo, ok bool) {
 	var resp struct {
 		Items []struct {
 			Name      string   `json:"name"`
@@ -33,7 +34,7 @@ func (t *toolset) partialRepos(ctx context.Context, user auth.User, names []stri
 		} `json:"items"`
 	}
 	if t.get(ctx, user, "/api/v1/knowledge/repos", nil, &resp) != nil {
-		return nil
+		return nil, false
 	}
 	var out []partialRepo
 	for _, item := range resp.Items {
@@ -50,7 +51,23 @@ func (t *toolset) partialRepos(ctx context.Context, user auth.User, names []stri
 			out = append(out, partialRepo{Repo: item.Name, Unindexed: dirs})
 		}
 	}
-	return out
+	return out, true
+}
+
+// partialUnknown is said instead when the sources could not be checked.
+const partialUnknown = "未能核对代码仓库的索引是否完整：没找到不代表代码里没有。"
+
+// partialHint is the note to add for an answer over names: which sources are cut short, or that it
+// could not be told.
+func (t *toolset) partialHint(ctx context.Context, user auth.User, names []string) ([]partialRepo, string) {
+	repos, ok := t.partialRepos(ctx, user, names)
+	switch {
+	case !ok:
+		return nil, partialUnknown
+	case len(repos) > 0:
+		return repos, partialNote
+	}
+	return nil, ""
 }
 
 // reposOf collects the distinct non-empty repository names of hits.

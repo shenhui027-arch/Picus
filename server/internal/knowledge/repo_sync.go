@@ -303,19 +303,20 @@ func (m *Module) readNotes(ctx context.Context, id int64, target repoTarget, rep
 	match := func(filePath string) bool { return validRepoPath(filePath) && rules.notes(filePath) }
 	if m.history != nil {
 		src := gitfetch.Source{ID: id, URL: target.url, Token: target.token}
-		commit, files, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax)
+		// One file at a time, and no more than the notes' file limit plus one (so the limit is seen):
+		// nothing is held that would not be indexed. index stops the reading at a limit of its own.
+		visited := false
+		commit, _, _, err := m.history.Files(ctx, src, plumbing.NewBranchReferenceName(target.branch).String(), match, repoFileMax, repoNotesFilesMax+1,
+			func(file gitfetch.File) error {
+				visited = true
+				return index(file.Commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
+			})
 		// What reading by path cannot do (a server without partial fetch, trees or notes over one
 		// step's 8 MB or 30 seconds, the cache busy) the whole branch fetch may still do, within the
-		// sync's transfer limit and the notes' time.
-		fallBack := errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
-			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy)
+		// sync's transfer limit and the notes' time. Not once files were indexed: they are not read twice.
+		fallBack := !visited && (errors.Is(err, gitfetch.ErrUnsupported) || errors.Is(err, gitfetch.ErrTooLarge) ||
+			errors.Is(err, context.DeadlineExceeded) || errors.Is(err, gitfetch.ErrBusy))
 		if !fallBack {
-			for _, file := range files {
-				if err != nil {
-					break
-				}
-				err = index(commit, file.Path, file.Blob, func() ([]byte, error) { return file.Data, nil })
-			}
 			return commit, err
 		}
 	}

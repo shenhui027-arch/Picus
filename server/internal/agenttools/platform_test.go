@@ -230,3 +230,15 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		}
 	}
 }
+
+// Every tool that reads the knowledge base says so, and no other does: where a person switches the
+// knowledge base off, these are the tools that go.
+func TestKnowledgeToolsDeclareTheirCapability(t *testing.T) {
+	want := map[string]bool{"search_knowledge": true, "find_definition": true, "find_references": true,
+		"repo_versions": true, "version_commits": true, "commit_detail": true, "trace_versions": true}
+	for _, tool := range Builtin(newFake(nil).handler(), nil, nil) {
+		if got := tool.Capability == agent.CapabilityKnowledge; got != want[tool.Name] {
+			t.Errorf("%s: knowledge capability %v, want %v", tool.Name, got, want[tool.Name])
+		}
+	}
+}

@@ -38,7 +38,7 @@ const symbolSchema = `{
 // above, and when the name is declared in more than one place, a line saying so. An unknown repo
 // name is the model's error: say which sources exist.
 func (t *toolset) findDefinition() agent.Tool {
-	return tool("find_definition",
+	return knowledgeTool("find_definition",
 		"在知识库的代码仓库来源里按符号名找定义，返回来源、路径、所属符号、声明行和原文链接。"+
 			"何时用：报错已经定位到某个函数后，找它的定义，查看它在哪个文件、属于哪个类型。"+
 			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 10，上限 50。"+
@@ -102,9 +102,9 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 		}
 		out.Hits = append(out.Hits, h)
 	}
-	if out.Partial = t.partialRepos(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo })); len(out.Partial) > 0 {
-		out.Note += partialNote
-	}
+	var hint string
+	out.Partial, hint = t.partialHint(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo }))
+	out.Note += hint
 	if resp.Total > 1 {
 		out.Note += fmt.Sprintf("这个名字有 %d 处定义，可能不是同一个符号，请按路径和所属类型分辨。", resp.Total)
 	}
@@ -120,7 +120,7 @@ func (t *toolset) runDefinition(ctx context.Context, user auth.User, raw json.Ra
 // line's text), each line linking "/knowledge/documents/<id>?lines=<line>". The result carries
 // total lines, files, returned lines, and the note above.
 func (t *toolset) findReferences() agent.Tool {
-	return tool("find_references",
+	return knowledgeTool("find_references",
 		"在知识库的代码仓库来源里按符号名找引用，按文件分组返回引用行、所在符号和原文链接。"+
 			"何时用：看谁调用了某个函数、哪些地方用到某个配置项，了解改动可能影响哪些代码。"+
 			"参数：name 必填，只写符号名，区分大小写；repo 可选，填仓库来源名，不填则查全部来源；limit 默认 30，上限 200，按引用行计数。"+
@@ -188,9 +188,9 @@ func (t *toolset) runReferences(ctx context.Context, user auth.User, raw json.Ra
 			Link: fmt.Sprintf("/knowledge/documents/%d?lines=%d", item.DocumentID, item.Line),
 		})
 	}
-	if out.Partial = t.partialRepos(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo })); len(out.Partial) > 0 {
-		out.Note += partialNote
-	}
+	var hint string
+	out.Partial, hint = t.partialHint(ctx, user, reposOf(out.Hits, func(h hit) string { return h.Repo }))
+	out.Note += hint
 	if len(resp.Items) == 0 {
 		out.Note += "没有找到引用：名字可能不同，仓库来源可能尚未同步，或文件没有成功按语法树切片。没结果不代表代码里没有，可以再用 search_knowledge 按关键词找。"
 		return result(out, "没有匹配的引用")

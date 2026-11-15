@@ -34,7 +34,6 @@ const (
 
 	persistTimeout = 10 * time.Second
 
-	knowledgeTool = "search_knowledge"
 )
 
 // languages maps the answer languages on offer to the line added to the instructions of the run.
@@ -182,9 +181,11 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 
 	tools, instructions, problems := m.toolbox.Collect(ctx)
 	if !opts.UseKnowledge {
+		// By what a tool reads, not by its name: every tool of the knowledge base goes, the code
+		// search and the version history too, and those added later.
 		kept := tools[:0:0]
 		for _, t := range tools {
-			if t.Name != knowledgeTool {
+			if t.Capability != agent.CapabilityKnowledge {
 				kept = append(kept, t)
 			}
 		}

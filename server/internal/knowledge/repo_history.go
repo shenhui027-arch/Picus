@@ -130,7 +130,7 @@ func (m *Module) checkHistoryRefs(ctx context.Context, row repoRow, src gitfetch
 			status, detail = "unsupported", reason
 		}
 	}
-	if saveErr := m.store.recordHistory(ctx, row.ID, status, detail); saveErr != nil {
+	if saveErr := m.store.recordHistory(ctx, row.ID, row.URL, status, detail); saveErr != nil {
 		return nil, saveErr
 	}
 	if err != nil {
@@ -324,8 +324,10 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Path    string `json:"path"`
 		From    string `json:"from,omitempty"`
 		Action  string `json:"action"`
-		Added   int    `json:"added"`
-		Deleted int    `json:"deleted"`
+		Added   *int   `json:"added"`   // null when not computed: see uncounted
+		Deleted *int   `json:"deleted"`
+		// Uncounted: why added and deleted are null (size_limit, transfer_limit, text_budget).
+		Uncounted string `json:"uncounted,omitempty"`
 		Omitted bool   `json:"omitted"`
 		Binary  bool   `json:"binary"`
 		Large   bool   `json:"large"`
@@ -333,7 +335,10 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 	}
 	files := make([]file, len(diff.Files))
 	for i, f := range diff.Files {
-		files[i] = file{f.Path, f.From, f.Action, f.Added, f.Deleted, f.Omitted, f.Binary, f.Large, f.Patch}
+		files[i] = file{Path: f.Path, From: f.From, Action: f.Action, Omitted: f.Omitted, Binary: f.Binary, Large: f.Large, Diff: f.Patch, Uncounted: f.Uncounted}
+		if f.Uncounted == "" && !f.Omitted && !f.Binary {
+			files[i].Added, files[i].Deleted = &f.Added, &f.Deleted
+		}
 	}
 	parents := append([]string{}, diff.Commit.Parents...)
 	httpapi.WriteJSON(w, http.StatusOK, struct {
