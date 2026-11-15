@@ -174,8 +174,7 @@ type loop struct {
 	specialists []specialist    // on offer through delegate_task; coordinator only
 	final       *FinalTool      // coordinator only
 
-	lastCall string // the last call, in the form sameCall gives, and how many times in a row it came
-	repeats  int
+	calls map[string]int // how often each call, in the form sameCall gives, came in this loop
 
 	blankCuts int // turns in a row cut off at the output limit with neither text nor a call
 
@@ -204,7 +203,7 @@ const (
 	msgCutOff       = "输出触到长度上限被截断，参数不完整，这次没有执行；请缩短后重发。"
 	msgNoSuchTool   = "没有名为 %s 的工具，这个调用没有执行。可用的工具有：%s。%s"
 	msgBadArguments = "调用 %s 的参数没有通过校验，这次没有执行。请逐条改正后重新调用：\n%s\n收到的参数：%s"
-	msgRepeated     = "（提醒：你已经连续 %d 次用相同的参数调用这个工具，结果不会因此改变。请换一种做法，或基于已有的结果给出结论。）"
+	msgRepeated     = "（提醒：这次运行里你已经第 %d 次用相同的参数调用这个工具，结果不会因此改变。要看早先的结果用 read_result 按引用号取回；或换一种做法，或基于已有的结果给出结论。）"
 	msgBlankCutOff  = "（平台提醒）输出触到长度上限，没有给出内容；请减少思考，直接给出下一步。"
 )
 
@@ -244,21 +243,21 @@ func assistantMessage(resp llm.Response, calls []llm.ToolCall) llm.Message {
 	return llm.Message{Role: llm.RoleAssistant, Text: resp.Text, Reasoning: resp.Reasoning, ToolCalls: calls}
 }
 
-// repeatReminders are the counts of the same call in a row at which the model is reminded that
-// repeating it changes nothing. The call is still carried out.
+// repeatReminders are the counts of the same call within a loop at which the model is reminded
+// that repeating it changes nothing. The call is still carried out. The calls need not come in a
+// row: a model going round in a cycle of a few calls repeats each of them as surely.
 var repeatReminders = []int{3, 5, 8}
 
-// repeated counts call against the calls of the loop just before it: the same tool with the same
+// repeated counts call against the earlier calls of the loop: the same tool with the same
 // arguments, compared in canonical form. It returns the reminder to add to the result, or "".
 func (l *loop) repeated(call llm.ToolCall) string {
-	key := sameCall(call.Name, call.Arguments)
-	if key == l.lastCall {
-		l.repeats++
-	} else {
-		l.lastCall, l.repeats = key, 1
+	if l.calls == nil {
+		l.calls = map[string]int{}
 	}
-	if slices.Contains(repeatReminders, l.repeats) {
-		return fmt.Sprintf(msgRepeated, l.repeats)
+	key := sameCall(call.Name, call.Arguments)
+	l.calls[key]++
+	if n := l.calls[key]; slices.Contains(repeatReminders, n) {
+		return fmt.Sprintf(msgRepeated, n)
 	}
 	return ""
 }

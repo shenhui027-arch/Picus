@@ -202,3 +202,43 @@ func TestFieldsBesideAnArrayStayReachable(t *testing.T) {
 		t.Fatalf("small fields beside a long array: mode %s", mode)
 	}
 }
+
+// A result left out of later requests to save context is still there: its summary line says how to
+// get it back, and read_result pages over what the model was first given.
+func TestCompressedResultsCanBeReadBack(t *testing.T) {
+	e := newEngine(t)
+	original := strings.Repeat("checkout 连接池等待超时\n", 100)
+	// No usage reported: the size of the request is estimated from its bytes alone.
+	uncounted := func(next turn) turn {
+		return func(req llm.Request) (llm.Response, error) {
+			resp, err := next(req)
+			resp.Usage = llm.Usage{}
+			return resp, err
+		}
+	}
+	var turns []turn
+	for i := range keepRecentResults + 2 {
+		turns = append(turns, uncounted(use("", call("query_logs", fmt.Sprintf(`{"n":%d}`, i)))))
+	}
+	var compressed string
+	turns = append(turns, func(req llm.Request) (llm.Response, error) {
+		compressed = toolMessages(req)[0].Text
+		return uncounted(use("", call(readResultToolName, `{"ref":"E1"}`)))(req)
+	}, say("好。"))
+	model := script(turns...)
+	res := mustRun(t, e, context.Background(), Request{Model: model, ContextWindow: 3000,
+		Tools: []Tool{tool("query_logs", "viewer", nil, original)}})
+	if res.Status != StatusCompleted {
+		t.Fatalf("result %+v", res)
+	}
+	if !strings.Contains(compressed, "已省略") || !strings.Contains(compressed, `read_result（ref="E1"）`) {
+		t.Fatalf("the oldest result as sent: %q", compressed)
+	}
+	replies := toolMessages(model.request(t, model.calls()-1))
+	back := replies[len(replies)-1]
+	page := resultBody(t, back.Text)
+	if back.IsError || page["ref"] != "E1" || page["mode"] != "lines" || page["total"] != float64(100) ||
+		!strings.Contains(back.Text, "checkout 连接池等待超时") {
+		t.Fatalf("read back: %q", back.Text)
+	}
+}
