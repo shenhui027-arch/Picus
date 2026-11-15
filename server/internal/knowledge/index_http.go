@@ -227,6 +227,12 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		cfg, configErr = m.models.Embedding(ctx)
 	}
 	configuredSpace := false
+	var activeSpace *embeddingSpace
+	for i := range spaces {
+		if spaces[i].State == "active" {
+			activeSpace = &spaces[i]
+		}
+	}
 	for _, sp := range spaces {
 		fillable := false
 		if m.models != nil && configErr == nil {
@@ -256,9 +262,9 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			}
 		}
 		if sp.State == "building" && sp.AbandonedAt != nil {
-			item.AbandonedAt = sp.AbandonedAt
-			purge := sp.AbandonedAt.Add(rollbackWindow)
-			item.PurgeAt = &purge
+			// nil when it is kept with the active index; may lie in the past when the indexer has not
+			// run since (a broken configuration stops it), which the console says as "soon".
+			item.AbandonedAt, item.PurgeAt = sp.AbandonedAt, abandonedPurge(sp, activeSpace)
 		}
 		if sp.State == "retired" && sp.RetiredAt != nil {
 			until := sp.RetiredAt.Add(rollbackWindow)
@@ -285,7 +291,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		        CASE WHEN f.too_long THEN format('片段超过服务的输入上限 %s token，没有截断', s.max_input_tokens)
 		          ELSE f.last_error END AS last_error
 		   FROM knowledge_embedding_failures f JOIN knowledge_embedding_spaces s ON s.id = f.space_id
-		  WHERE s.state IN ('active', 'building')
+		  WHERE s.state IN ('active', 'building') AND s.abandoned_at IS NULL
 		), grouped AS (
 		 SELECT f.last_error, count(*) AS count,
 		        max(CASE WHEN f.too_long THEN f.next_attempt_at ELSE

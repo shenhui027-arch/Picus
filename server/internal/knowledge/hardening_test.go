@@ -696,23 +696,39 @@ func TestStatusShowsAnAbandonedBuild(t *testing.T) {
 	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET abandoned_at = now() - interval '1 day' WHERE id = $1`, building.ID); err != nil {
 		t.Fatal(err)
 	}
-	var status struct {
-		Spaces []struct {
-			ID          int64      `json:"id"`
-			State       string     `json:"state"`
-			AbandonedAt *time.Time `json:"abandoned_at"`
-			PurgeAt     *time.Time `json:"purge_at"`
-		} `json:"spaces"`
+	type space struct {
+		ID          int64      `json:"id"`
+		State       string     `json:"state"`
+		AbandonedAt *time.Time `json:"abandoned_at"`
+		PurgeAt     *time.Time `json:"purge_at"`
 	}
-	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
-	for _, sp := range status.Spaces {
-		switch {
-		case sp.ID == building.ID:
-			if sp.AbandonedAt == nil || sp.PurgeAt == nil || sp.PurgeAt.Sub(*sp.AbandonedAt) != rollbackWindow {
-				t.Fatalf("abandoned build: %+v", sp)
-			}
-		case sp.AbandonedAt != nil || sp.PurgeAt != nil:
-			t.Fatalf("%s space marked abandoned: %+v", sp.State, sp)
+	abandoned := func() space {
+		t.Helper()
+		var status struct {
+			Spaces []space `json:"spaces"`
 		}
+		decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+		var found space
+		for _, sp := range status.Spaces {
+			switch {
+			case sp.ID == building.ID:
+				found = sp
+			case sp.AbandonedAt != nil || sp.PurgeAt != nil:
+				t.Fatalf("%s space marked abandoned: %+v", sp.State, sp)
+			}
+		}
+		return found
+	}
+	// A rebuild of the active space's own model is kept with it: no date to be deleted on, as
+	// reconcileSpaces would not delete it.
+	if sp := abandoned(); sp.AbandonedAt == nil || sp.PurgeAt != nil {
+		t.Fatalf("abandoned rebuild of the active model: %+v", sp)
+	}
+	// A build of another model goes after the rollback window.
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET model = 'another-model' WHERE id = $1`, building.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sp := abandoned(); sp.AbandonedAt == nil || sp.PurgeAt == nil || sp.PurgeAt.Sub(*sp.AbandonedAt) != rollbackWindow {
+		t.Fatalf("abandoned build of another model: %+v", sp)
 	}
 }

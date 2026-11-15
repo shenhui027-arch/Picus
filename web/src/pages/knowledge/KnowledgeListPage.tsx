@@ -56,6 +56,8 @@ export function KnowledgeListPage() {
   const [input, setInput] = useState('');
   const [q, setQ] = useState('');
   const [page, setPage] = useState(1);
+  // A type reached through the address (back, forward, a link) starts from its first page.
+  useEffect(() => setPage(1), [type]);
   const [importing, setImporting] = useState(false);
   const [pack, setPack] = useState<'export' | 'import' | null>(null);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
@@ -63,7 +65,7 @@ export function KnowledgeListPage() {
   const list = useDocumentList({ type, repo, q, page, ...attrs });
 
   function chooseAttrs(change: Partial<AttrFilter>) {
-    setParams(current => withParams(current, change), { replace: true });
+    setParams(current => withParams(current, change));
     setPage(1);
   }
 
@@ -123,7 +125,7 @@ export function KnowledgeListPage() {
           <Select
             value={type === '' ? allTypes : type}
             onValueChange={value => {
-              setParams(current => withParams(current, { type: value === allTypes ? '' : value }), { replace: true });
+              setParams(current => withParams(current, { type: value === allTypes ? '' : value }));
               setPage(1);
             }}
           >

@@ -161,7 +161,8 @@ export function VectorIndexPanel() {
             </div>
           )}
           {main && !main.abandoned_at && <Counts counts={main.counts} />}
-          {data.spaces.filter(space => space.fingerprint_mismatch_at).map(space => (
+          {/* An abandoned build is not written to any more: its mismatch needs no answer. */}
+          {data.spaces.filter(space => space.fingerprint_mismatch_at && !space.abandoned_at).map(space => (
             <MismatchNotice key={space.id} space={space} admin={admin} busy={run.isPending} onAccept={() => ask('accept', space)} onRebuild={() => ask('rebuild', space)} />
           ))}
           {main?.unreachable_since && (
@@ -362,9 +363,13 @@ function AbandonedCard({ space, timezone }: { space: IndexSpace; timezone: strin
         <span className="min-w-0 flex-1 truncate text-right font-mono text-[13px]" title={space.model}>{space.model}</span>
       </div>
       <p className="text-xs tabular-nums text-muted">{t('index.abandoned.indexed', { n: formatNumber(space.counts.indexed) })}</p>
-      {space.purge_at && (
-        <p className="text-xs leading-5 text-muted">{t('index.abandoned.keep', { time: formatDateTime(space.purge_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}</p>
-      )}
+      <p className="text-xs leading-5 text-muted">
+        {!space.purge_at
+          ? t('index.abandoned.keptWithActive')
+          : new Date(space.purge_at).getTime() <= Date.now()
+            ? t('index.abandoned.deletingSoon')
+            : t('index.abandoned.keep', { time: formatDateTime(space.purge_at, timezone, { dateStyle: 'medium', timeStyle: 'short' }) })}
+      </p>
     </section>
   );
 }
