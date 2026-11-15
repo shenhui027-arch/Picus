@@ -125,7 +125,7 @@ func TestCacheLimits(t *testing.T) {
 		}
 	}
 	exists := func(id int64) bool {
-		_, err := os.Stat(filepath.Join(root, strconv.FormatInt(id, 10), "objects"))
+		_, err := os.Stat(filepath.Join(root, strconv.FormatInt(id, 10), "intervals"))
 		return err == nil
 	}
 
@@ -328,5 +328,27 @@ func TestIntervalIgnoresUnrelatedCachedCommits(t *testing.T) {
 		if err != nil || len(got.Commits) != 1 || got.Commits[0].Hash != merge || !got.Linear || got.Truncated {
 			t.Fatalf("interval: %+v %v", got, err)
 		}
+	}
+}
+
+// A store holds the objects of one address: a request for the source at another address (it moved,
+// or the request read it before it moved) starts from an empty store.
+func TestStoreBelongsToOneAddress(t *testing.T) {
+	s, _ := release(t, gitfetchtest.Options{})
+	f, _, root := newFetcher(t)
+	src := gitfetch.Source{ID: 4, URL: s.URL + "/repo.git"}
+	if _, err := f.Interval(t.Context(), src, "refs/tags/1.0.0", "refs/tags/1.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(root, "4", "intervals")
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatal(err)
+	}
+	moved := gitfetch.Source{ID: 4, URL: s.URL + "/elsewhere.git"}
+	if _, _, err := f.Count(t.Context(), moved, "refs/heads/master", func(string) bool { return true }); err == nil {
+		t.Fatal("the other address answered")
+	}
+	if _, err := os.Stat(kept); !os.IsNotExist(err) {
+		t.Fatalf("what was fetched from the first address is still there: %v", err)
 	}
 }

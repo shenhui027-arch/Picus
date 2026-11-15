@@ -33,7 +33,6 @@ const (
 	maxNoteSummary  = 120
 
 	persistTimeout = 10 * time.Second
-
 )
 
 // languages maps the answer languages on offer to the line added to the instructions of the run.

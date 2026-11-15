@@ -324,14 +324,14 @@ func (m *Module) commitDetail(w http.ResponseWriter, r *http.Request, _ auth.Use
 		Path    string `json:"path"`
 		From    string `json:"from,omitempty"`
 		Action  string `json:"action"`
-		Added   *int   `json:"added"`   // null when not computed: see uncounted
+		Added   *int   `json:"added"` // null when not computed: see uncounted
 		Deleted *int   `json:"deleted"`
 		// Uncounted: why added and deleted are null (size_limit, transfer_limit, text_budget).
 		Uncounted string `json:"uncounted,omitempty"`
-		Omitted bool   `json:"omitted"`
-		Binary  bool   `json:"binary"`
-		Large   bool   `json:"large"`
-		Diff    string `json:"diff,omitempty"`
+		Omitted   bool   `json:"omitted"`
+		Binary    bool   `json:"binary"`
+		Large     bool   `json:"large"`
+		Diff      string `json:"diff,omitempty"`
 	}
 	files := make([]file, len(diff.Files))
 	for i, f := range diff.Files {

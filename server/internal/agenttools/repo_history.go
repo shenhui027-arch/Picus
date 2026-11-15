@@ -207,15 +207,15 @@ func (t *toolset) runCommitDetail(ctx context.Context, user auth.User, raw json.
 		return agent.ToolResult{}, err
 	}
 	type file struct {
-		Path    string `json:"path"`
-		From    string `json:"from,omitempty"`
-		Action  string `json:"action"`
+		Path      string `json:"path"`
+		From      string `json:"from,omitempty"`
+		Action    string `json:"action"`
 		Added     *int   `json:"added"`
 		Deleted   *int   `json:"deleted"`
 		Uncounted string `json:"uncounted,omitempty"`
-		Omitted bool   `json:"omitted"`
-		Binary  bool   `json:"binary"`
-		Large   bool   `json:"large,omitempty"`
+		Omitted   bool   `json:"omitted"`
+		Binary    bool   `json:"binary"`
+		Large     bool   `json:"large,omitempty"`
 	}
 	var resp struct {
 		Hash    string   `json:"hash"`
