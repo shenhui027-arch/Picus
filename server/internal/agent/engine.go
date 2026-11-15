@@ -469,27 +469,17 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			err = cmp.Or(err, r.ctx.Err())
 			break
 		}
-		failure := llm.Failure{Kind: llm.FailureRetryable}
-		if err != nil {
-			failure = llm.Classify(err)
-		}
-		if failure.Kind == llm.FailureOverflow && !compacted {
+		if llm.Classify(err).Kind == llm.FailureOverflow && !compacted {
 			compacted = true
 			if r.compress(l, &parts, func() bool { return false }) {
 				continue
 			}
 			break
 		}
-		if failure.Kind != llm.FailureRetryable && failure.Kind != llm.FailureRateLimited || retries == maxRetries {
+		wait, again, asked := retryWait(err, retries)
+		if !again {
+			tooLong = asked
 			break
-		}
-		if failure.RetryAfter > retryCap {
-			tooLong = failure.RetryAfter
-			break
-		}
-		wait := backoff(retries)
-		if failure.RetryAfter > 0 {
-			wait = failure.RetryAfter
 		}
 		retries++
 		r.emit(Event{Type: EventRetry, ParentStepID: l.parent,
@@ -520,7 +510,7 @@ func (r *run) modelTurn(l *loop, specs []llm.ToolSpec, parts ContextParts) (llm.
 			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "retries", retries, "err", err)
 			reason, text := r.e.describe(err)
 			if reason.Code != "" {
-				reason.Code = "llm." + reason.Code
+				reason.Code = "llm." + reason.Code // ErrorContextTooLong among them
 			}
 			switch {
 			case tooLong > 0:

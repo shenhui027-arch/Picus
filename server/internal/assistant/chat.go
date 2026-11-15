@@ -226,6 +226,7 @@ func (m *Module) respond(w http.ResponseWriter, r *http.Request, user auth.User,
 	if q := answeredBy(turn.prior)[turn.user.ID]; q != nil {
 		content = q.framedAnswer()
 	}
+	// TODO(#210): when turn.overflowed, compact the conversation first, forced.
 	history, truncated, loaded, err := m.history(ctx, turn.prior, content, model.ContextWindow)
 	if err != nil {
 		// The messages are stored already; do not leave the reply "streaming" forever.
@@ -338,6 +339,10 @@ type turn struct {
 	assistant    Message
 	prior        []Message // earlier messages and platform notices kept when retrying
 	content      string    // the user message to answer
+	// overflowed: the reply being retried failed because the request was longer than the context
+	// of the model, after the run had compressed what it could. The conversation is then to be
+	// compacted before it is sent again, whatever its estimated size (see history).
+	overflowed bool
 }
 
 // begin stores the user message and the empty assistant message that the stream will fill.
@@ -398,6 +403,7 @@ func (m *Module) beginRetry(ctx context.Context, user auth.User, id int64, model
 			return err
 		}
 		t.user, t.content = all[userIndex], all[userIndex].Content
+		t.overflowed = last.ErrorCode == agent.ErrorContextTooLong
 		t.prior = append(all[:userIndex:userIndex], all[userIndex+1:lastIndex]...)
 		t.prior = append(t.prior, all[lastIndex+1:]...)
 		return nil

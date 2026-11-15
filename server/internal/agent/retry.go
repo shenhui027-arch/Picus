@@ -48,3 +48,46 @@ func sleep(ctx context.Context, d time.Duration) bool {
 func emptyAnswer(resp llm.Response, streamed int) bool {
 	return streamed == 0 && strings.TrimSpace(resp.Text) == "" && len(resp.ToolCalls) == 0 && resp.StopReason != llm.StopMaxTokens
 }
+
+// ErrorContextTooLong is Result.ErrorReason.Code of a run that ended because its request was longer
+// than the context of the model, even after older tool results were compressed.
+const ErrorContextTooLong = "llm.context_too_long"
+
+// retryWait decides about a failed call, err, or an empty answer when err is nil, after retries
+// retries: whether it is sent again and after how long. asked is the wait the service asked for
+// when it was longer than retryCap, which is not waited for.
+func retryWait(err error, retries int) (wait time.Duration, again bool, asked time.Duration) {
+	failure := llm.Failure{Kind: llm.FailureRetryable}
+	if err != nil {
+		failure = llm.Classify(err)
+	}
+	if failure.Kind != llm.FailureRetryable && failure.Kind != llm.FailureRateLimited || retries == maxRetries {
+		return 0, false, 0
+	}
+	if failure.RetryAfter > retryCap {
+		return 0, false, failure.RetryAfter
+	}
+	if failure.RetryAfter > 0 {
+		return failure.RetryAfter, true, 0
+	}
+	return backoff(retries), true, 0
+}
+
+// pause is how Chat waits; tests replace it.
+var pause = sleep
+
+// Chat makes one model call outside a run (a conversation summary, a postmortem draft) the way a
+// turn of a run is made: a passing failure or an empty answer is sent again, with the same waits,
+// within ctx. Nothing is streamed. A request longer than the context is the caller's to shorten.
+func Chat(ctx context.Context, client llm.Client, req llm.Request) (llm.Response, error) {
+	for retries := 0; ; retries++ {
+		resp, err := client.Chat(ctx, req, nil)
+		if err == nil && !emptyAnswer(resp, 0) {
+			return resp, nil
+		}
+		wait, again, _ := retryWait(err, retries)
+		if !again || ctx.Err() != nil || !pause(ctx, wait) {
+			return resp, err
+		}
+	}
+}

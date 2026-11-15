@@ -187,3 +187,21 @@ func TestStopWhileWaitingToRetry(t *testing.T) {
 		})
 	}
 }
+
+// A call outside a run is sent again the same way; it needs no database.
+func TestChatOutsideARun(t *testing.T) {
+	saved := pause
+	defer func() { pause = saved }()
+	var waits []time.Duration
+	pause = func(_ context.Context, d time.Duration) bool { waits = append(waits, d); return true }
+
+	model := script(fail(&llm.Error{Status: 529}), func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }, say("摘要。"))
+	resp, err := Chat(context.Background(), model, llm.Request{})
+	if err != nil || resp.Text != "摘要。" || model.calls() != 3 || len(waits) != 2 {
+		t.Fatalf("resp %+v, err %v, %d calls, waits %v", resp, err, model.calls(), waits)
+	}
+	fatal := script(fail(&llm.Error{Status: 401}), say("不该到这里。"))
+	if _, err := Chat(context.Background(), fatal, llm.Request{}); err == nil || fatal.calls() != 1 {
+		t.Fatalf("fatal: err %v after %d calls", err, fatal.calls())
+	}
+}
