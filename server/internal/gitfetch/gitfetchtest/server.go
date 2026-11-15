@@ -136,6 +136,14 @@ func (s *Server) Tag(name, message string) {
 	}
 }
 
+// Retag moves a tag to a known commit so cursor tests can detect changed history.
+func (s *Server) Retag(name, commit string) {
+	s.t.Helper()
+	if err := s.repo.Storer.SetReference(plumbing.NewHashReference(plumbing.NewTagReferenceName(name), plumbing.NewHash(commit))); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
 func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/repo.git/git-upload-pack" {
 		s.Requests++

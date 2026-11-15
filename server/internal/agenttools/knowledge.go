@@ -111,6 +111,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Items []struct {
 			Document struct {
 				ID                int64     `json:"id"`
+				Version           string    `json:"version"`
 				Title             string    `json:"title"`
 				Type              string    `json:"type"`
 				Source            string    `json:"source"`
@@ -255,7 +256,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	for _, item := range resp.Items {
 		d := item.Document
 		h := hit{
-			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d", d.ID, item.Chunk.Ordinal), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source,
+			DocumentID: d.ID, Ref: fmt.Sprintf("K%d:%d@%s", d.ID, item.Chunk.Ordinal, d.Version), Title: d.Title, Type: d.Type, Path: d.Path, Source: d.Source,
 			Service: d.Service, Environment: d.Environment, UpdatedAt: t.formatTime(d.UpdatedAt),
 			AgeDays: max(0, int(now.Sub(d.UpdatedAt)/(24*time.Hour))), NeedsReview: d.NeedsReview, IncidentID: d.IncidentID,
 			Heading: item.Chunk.Heading, HeadingPath: item.Chunk.HeadingPath, Via: item.Via, Snippet: clip(singleLine(item.Snippet), maxSnippetRunes), MoreHits: item.MoreHits,

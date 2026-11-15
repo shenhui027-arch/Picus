@@ -43,6 +43,13 @@
   "evidenceCollected": "已取到的依据",
   "noEvidence": "没有取到任何可用的依据。",
   "gapsLead": "还缺 {{count}} 项：",
+  "traceResume": {
+    "row": "{{repo}} · {{direction}} · 已看 {{looked}}/{{planned}} 个区间",
+    "back": "查问题引入",
+    "forward": "查修复",
+    "copy": "复制继续追溯的指令",
+    "sentence": "继续追溯代码仓库 {{repo}}，cursor: {{cursor}}"
+  },
   "actions": {
     "title": "建议操作",
     "notice": "仅为建议，平台不会自动执行。",

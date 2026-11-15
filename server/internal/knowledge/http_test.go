@@ -19,6 +19,7 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/bcrypt"
@@ -110,6 +111,103 @@ func (e *testEnv) do(user, method, target string, body io.Reader, contentType st
 type testFile struct {
 	path string
 	data string
+}
+
+func TestDocumentSectionPages(t *testing.T) {
+	env := newTestEnv(t)
+	first, long, last := "开头😀", strings.Repeat("正文甲😀", 4000), "结尾"
+	doc, _, err := env.module.store.save(t.Context(), newDocument{
+		title: "分页", docType: "runbook", format: "markdown", path: "pages.md", body: first + long + last,
+		sha256: strings.Repeat("a", 64), original: []byte(first + long + last), updatedAt: time.Now(), importedBy: "operator",
+		chunks: []chunk{
+			{section: 1, heading: "开头", content: first},
+			{section: 2, content: "别的节"},
+			{section: 1, heading: "正文", content: long},
+			{section: 1, heading: "结尾", content: last},
+			{section: -1, content: "独立页"},
+			{section: -1, content: "下一页"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "aaaaaaaaaaaa." + strconv.Itoa(chunkerVersion); doc.Version != want {
+		t.Fatalf("version = %q, want %q", doc.Version, want)
+	}
+	route := "/api/v1/knowledge/documents/" + itoa(doc.ID) + "/section?"
+	get := func(q url.Values) documentSection {
+		t.Helper()
+		rec := env.do("viewer", http.MethodGet, route+q.Encode(), nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("section %v: %d %s", q, rec.Code, rec.Body.String())
+		}
+		var out documentSection
+		decode(t, rec, &out)
+		return out
+	}
+	q := url.Values{"ordinal": {"2"}, "version": {doc.Version}, "max_bytes": {"65536"}}
+	out := get(q)
+	want := first + sectionSeparator + long + sectionSeparator + last
+	if out.Content != want || out.Heading != "开头" || out.Section != 1 || out.SectionRunes != utf8.RuneCountInString(want) ||
+		out.ReturnedBytes != len(want) || out.Truncated || out.NextFrom != nil || out.NextOffset != nil || out.Document.Version != doc.Version {
+		t.Fatalf("whole section: heading=%q, runes=%d, bytes=%d, next=%v", out.Heading, out.SectionRunes, out.ReturnedBytes, out.NextFrom)
+	}
+	q.Set("max_bytes", strconv.Itoa(len(first)))
+	out = get(q)
+	if out.Content != first || !out.Truncated || out.NextFrom == nil || *out.NextFrom != 2 || out.NextOffset == nil || *out.NextOffset != 0 {
+		t.Fatalf("chunk boundary: %+v", out)
+	}
+	q.Set("from", "2")
+	q.Set("max_bytes", "4096")
+	out = get(q)
+	if out.Heading != "正文" || out.NextFrom == nil || *out.NextFrom != 2 || out.NextOffset == nil || *out.NextOffset == 0 || !utf8.ValidString(out.Content) {
+		t.Fatal("long chunk did not return an offset")
+	}
+	var joined strings.Builder
+	joined.WriteString(first + sectionSeparator)
+	for pages := 0; ; pages++ {
+		if pages > 100 || out.Content == "" || out.ReturnedBytes != len(out.Content) || out.ReturnedBytes > 4096 || !utf8.ValidString(out.Content) {
+			t.Fatal("section paging made no progress or split a rune")
+		}
+		joined.WriteString(out.Content)
+		if !out.Truncated {
+			if out.NextFrom != nil || out.NextOffset != nil {
+				t.Fatal("finished page retained its continuation")
+			}
+			break
+		}
+		if *out.NextOffset == 0 { // the next page starts a chunk: the blank line between them is on neither page
+			joined.WriteString(sectionSeparator)
+		}
+		q.Set("from", strconv.Itoa(*out.NextFrom))
+		q.Set("offset", strconv.Itoa(*out.NextOffset))
+		out = get(q)
+	}
+	if joined.String() != want {
+		t.Fatal("paging lost or repeated content")
+	}
+	for _, c := range []struct {
+		query, code string
+		status      int
+	}{
+		{"ordinal=2&max_bytes=4096&version=bbbbbbbbbbbb.3", "knowledge.document_changed", http.StatusConflict},
+		{"ordinal=99&max_bytes=4096", "knowledge.chunk_not_found", http.StatusNotFound},
+		{"ordinal=2&from=1&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
+		{"ordinal=2&from=2147483648&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
+		{"ordinal=2&from=0&offset=7&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
+		{"ordinal=2&offset=99999&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
+		{"ordinal=2&max_bytes=0", "knowledge.invalid_max_bytes", http.StatusBadRequest},
+		{"ordinal=2", "knowledge.invalid_max_bytes", http.StatusBadRequest},
+	} {
+		rec := env.do("viewer", http.MethodGet, route+c.query, nil, "")
+		if rec.Code != c.status || !strings.Contains(rec.Body.String(), c.code) {
+			t.Errorf("%s: %d %s", c.query, rec.Code, rec.Body.String())
+		}
+	}
+	out = get(url.Values{"ordinal": {"4"}, "max_bytes": {"4096"}})
+	if out.Content != "独立页" || out.SectionRunes != 3 || out.Truncated {
+		t.Fatalf("unsectioned chunk: %+v", out)
+	}
 }
 
 func multipartBody(t *testing.T, files []testFile, fields map[string]string) (*bytes.Buffer, string) {
