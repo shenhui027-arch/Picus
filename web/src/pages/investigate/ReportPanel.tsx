@@ -420,7 +420,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         {ran && evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
         {ran && <Gaps gaps={gaps} />}
-        {ran && report.trace_resume?.map(entry => (
+        {ran && report.trace_resume?.filter(entry => !entry.expires_at || Date.parse(entry.expires_at) > Date.now()).map(entry => (
           <div key={`${entry.repo}:${entry.direction}`} className="flex items-center gap-2 text-xs text-muted">
             <span>{t('traceResume.row', { repo: entry.repo, direction: t(`traceResume.${entry.direction}`), looked: entry.looked, planned: entry.planned })}</span>
             <CopyButton text={t('traceResume.sentence', { lng: 'zh-CN', repo: entry.repo, cursor: entry.cursor })} label={t('traceResume.copy')} showText={false} />

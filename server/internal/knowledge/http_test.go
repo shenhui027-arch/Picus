@@ -164,7 +164,7 @@ func TestDocumentSectionPages(t *testing.T) {
 		t.Fatal("long chunk did not return an offset")
 	}
 	var joined strings.Builder
-	joined.WriteString(first + sectionSeparator)
+	joined.WriteString(first)
 	for pages := 0; ; pages++ {
 		if pages > 100 || out.Content == "" || out.ReturnedBytes != len(out.Content) || out.ReturnedBytes > 4096 || !utf8.ValidString(out.Content) {
 			t.Fatal("section paging made no progress or split a rune")
@@ -175,9 +175,6 @@ func TestDocumentSectionPages(t *testing.T) {
 				t.Fatal("finished page retained its continuation")
 			}
 			break
-		}
-		if *out.NextOffset == 0 { // the next page starts a chunk: the blank line between them is on neither page
-			joined.WriteString(sectionSeparator)
 		}
 		q.Set("from", strconv.Itoa(*out.NextFrom))
 		q.Set("offset", strconv.Itoa(*out.NextOffset))
@@ -197,6 +194,7 @@ func TestDocumentSectionPages(t *testing.T) {
 		{"ordinal=2&from=0&offset=7&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
 		{"ordinal=2&offset=99999&max_bytes=4096", "knowledge.invalid_from", http.StatusBadRequest},
 		{"ordinal=2&max_bytes=0", "knowledge.invalid_max_bytes", http.StatusBadRequest},
+		{"ordinal=2&max_bytes=7", "knowledge.invalid_max_bytes", http.StatusBadRequest},
 		{"ordinal=2", "knowledge.invalid_max_bytes", http.StatusBadRequest},
 	} {
 		rec := env.do("viewer", http.MethodGet, route+c.query, nil, "")
@@ -971,5 +969,46 @@ func TestSearchPrefersKeywordsTogether(t *testing.T) {
 	response, _ := env.search(q("connection pool exhausted") + "&semantic=false")
 	if len(response.Items) != 2 || response.Items[0].Document.Path != "together.md" {
 		t.Fatalf("want together.md first, got %+v", response.Items)
+	}
+}
+
+// Pages read one after another, whatever their size, put end to end are the section byte for byte:
+// the blank line between chunks is on exactly one page, never split from the chunk it precedes and
+// never written twice.
+func TestDocumentSectionPagesJoinAtAnySize(t *testing.T) {
+	env := newTestEnv(t)
+	parts := []string{"开头😀", "😀第二片甲乙", "c", "😀😀尾"}
+	doc, _, err := env.module.store.save(t.Context(), newDocument{
+		title: "拼接", docType: "runbook", format: "markdown", path: "join.md", body: strings.Join(parts, sectionSeparator),
+		sha256: strings.Repeat("b", 64), original: []byte("x"), updatedAt: time.Now(), importedBy: "operator",
+		chunks: []chunk{{section: 0, content: parts[0]}, {section: 0, content: parts[1]}, {section: 0, content: parts[2]}, {section: 0, content: parts[3]}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join(parts, sectionSeparator)
+	for size := 8; size <= len(want)+2; size++ {
+		q := url.Values{"ordinal": {"1"}, "version": {doc.Version}, "max_bytes": {strconv.Itoa(size)}}
+		var joined strings.Builder
+		for pages := 0; ; pages++ {
+			rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/documents/"+itoa(doc.ID)+"/section?"+q.Encode(), nil, "")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("size %d: %d %s", size, rec.Code, rec.Body.String())
+			}
+			var out documentSection
+			decode(t, rec, &out)
+			if pages > 50 || out.ReturnedBytes > size || !utf8.ValidString(out.Content) || out.Content == "" && out.Truncated {
+				t.Fatalf("size %d: page %d made no progress or ran over: %q", size, pages, out.Content)
+			}
+			joined.WriteString(out.Content)
+			if !out.Truncated {
+				break
+			}
+			q.Set("from", strconv.Itoa(*out.NextFrom))
+			q.Set("offset", strconv.Itoa(*out.NextOffset))
+		}
+		if joined.String() != want {
+			t.Fatalf("size %d: pages join to %q, want %q", size, joined.String(), want)
+		}
 	}
 }

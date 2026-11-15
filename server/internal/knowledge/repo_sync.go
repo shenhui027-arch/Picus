@@ -22,6 +22,10 @@ import (
 // StartRepoSync starts the repository sync loop with the credential box.
 func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 	m.box = box
+	context.AfterFunc(ctx, m.packCancel)
+	if err := m.recoverPackJobs(ctx); err != nil {
+		m.log.Error("recover knowledge imports", "error", err)
+	}
 	// A sync cut short by a crash leaves its fetch directory behind.
 	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), "picus-repo-*"))
 	for _, dir := range dirs {
@@ -45,6 +49,7 @@ func (m *Module) StartRepoSync(ctx context.Context, box *secrets.Box) {
 }
 
 func (m *Module) Stop(ctx context.Context) {
+	m.stopPackJobs(ctx)
 	if m.repoCancel == nil {
 		return
 	}

@@ -30,6 +30,7 @@ const knowledgeSchema = `{
     "query": {"type": "string", "description": "可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。"},
     "type": {"type": "string", "enum": ["sop", "runbook", "case", "manual", "code"], "description": "只在这类文档里找：sop 操作规程、runbook 故障手册、case 历史案例、manual 产品手册、code 代码仓库里的文件。不填则不限。"},
     "source": {"type": "string", "description": "只在指定来源里找：imported 为导入文档，case 为历史案例，也可以填写代码仓库的名字。不填则不限。"},
+    "repo": {"type": "string", "description": "只在这个代码仓库来源里找，填来源名；与 source 填仓库名相同，和 find_definition、repo_versions、trace_versions 等工具的 repo 是同一个名字。"},
     "service": {"type": "string", "description": "只在属于这个服务或组件的文档里找。用户明确说了服务时才填，取值要与知识库里的一致。"},
     "environment": {"type": "string", "description": "只在属于这个环境的文档里找。用户明确说了环境时才填，取值要与知识库里的一致。"},
     "limit": {"type": "integer", "minimum": 1, "maximum": 8, "description": "最多返回多少篇文档，默认 5，上限 8。"},
@@ -42,7 +43,7 @@ func (t *toolset) searchKnowledge() agent.Tool {
 	return knowledgeTool("search_knowledge",
 		"在知识库（SOP、Runbook、历史案例、产品手册、代码仓库）里查找相关内容。可以用自然语言描述现象，也可以用报错原文、服务名；配置了向量模型时两种都会查，没有配置时只按关键词。每篇匹配的文档返回标题、类型、来源路径、更新时间、章节标题、最相关的一段摘录和所在整节，并给出总命中数。"+
 			"何时用：调查时找有没有处理过类似问题的案例、对应的排查或处置步骤；报错原文在代码里的位置。代码命中带所在的函数或类型（heading），要看某个函数、类型的定义或调用处时，改用 find_definition、find_references。"+
-			"参数：query 必填；type、source、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
+			"参数：query 必填；type、source、repo（代码仓库来源名，与其它代码工具相同）、service、environment 可选；limit 默认 5，上限 8；neighbors 默认不开，开了会另给 linked。"+
 			"文档类命中直接返回所在的整节（content），snippet 是其中匹配上的那一段；整节被截断或没有给出时（content_truncated），用 read_knowledge 带上它的 ref 读全，想看相邻的节也用它。代码命中不变。"+
 			"只按关键词检索时（note 会写明），没有命中只说明文档里没有这些词，可以换近义词或更短的词再试。每条命中带 ref 和 link，引用时写成 Markdown 链接 [标题](link)，用户点了能回到原文的那一段。历史案例带 incident_id，可据此指出是哪次事件。",
 		knowledgeSchema, t.runKnowledge)
@@ -53,6 +54,7 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		Query       string `json:"query"`
 		Type        string `json:"type"`
 		Source      string `json:"source"`
+		Repo        string `json:"repo"`
 		Service     string `json:"service"`
 		Environment string `json:"environment"`
 		Limit       *int   `json:"limit"`
@@ -82,7 +84,14 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if environment := strings.TrimSpace(a.Environment); environment != "" {
 		q.Set("environment", environment)
 	}
-	if source := strings.TrimSpace(a.Source); source != "" {
+	source, repo := strings.TrimSpace(a.Source), strings.TrimSpace(a.Repo)
+	if repo != "" {
+		if source != "" && source != repo {
+			return agent.ToolResult{}, userError("source 和 repo 指向不同的来源，只填一个（代码仓库用 repo）")
+		}
+		source = repo
+	}
+	if source != "" {
 		if source != "imported" && source != "case" {
 			var repos struct {
 				Items []struct {

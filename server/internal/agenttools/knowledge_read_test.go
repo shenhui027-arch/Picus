@@ -104,8 +104,12 @@ func TestReadKnowledgeWarnsAboutReviewAndAge(t *testing.T) {
 }
 
 func TestReadKnowledgeErrors(t *testing.T) {
+	// A repository file's version also names how repository files are cut.
+	if !knowledgeRefPattern.MatchString("K7:2@1a2b3c4d5e6f.3.2") || !knowledgeRefPattern.MatchString(knowledgeReadRef) {
+		t.Fatal("a current ref is refused")
+	}
 	for _, c := range []struct{ args, want string }{
-		{`{"ref":"K7:2"}`, "ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3"},
+		{`{"ref":"K7:2"}`, "这是旧格式的 ref（没有内容版本），不能再用：请重新 search_knowledge，用新结果里的 ref"},
 		{`{"ref":"7:2@1a2b3c4d5e6f.3"}`, "ref 应为"},
 		{`{"ref":"` + knowledgeReadRef + `","from":-1}`, "from 和 offset"},
 		{`{"ref":"` + knowledgeReadRef + `","offset":-1}`, "from 和 offset"},
@@ -123,7 +127,7 @@ func TestReadKnowledgeErrors(t *testing.T) {
 	}{
 		{http.StatusConflict, "knowledge.document_changed", "这篇文档在检索之后更新过，ref 已失效，请重新 search_knowledge"},
 		{http.StatusNotFound, "knowledge.document_not_found", "这篇文档不存在或已删除，请重新 search_knowledge"},
-		{http.StatusNotFound, "knowledge.chunk_not_found", "这篇文档已更新，没有这个片段了，请重新 search_knowledge"},
+		{http.StatusNotFound, "knowledge.chunk_not_found", "这篇文档里没有 ref 指的那个片段（文档内容没有变，是 ref 写错了）：请原样使用 search_knowledge 结果里的 ref，不要自己改写片段号"},
 		{http.StatusBadRequest, "knowledge.invalid_from", "位置无效"},
 	} {
 		body, _ := json.Marshal(map[string]string{"error": "位置无效", "code": c.code})
@@ -193,4 +197,35 @@ func TestKnowledgeHitSourceIsTheHitTheFindingNames(t *testing.T) {
 	if _, _, _, ok := KnowledgeHitSource(`{"hits":[]}`, "x"); ok {
 		t.Fatal("no hits, yet a source")
 	}
+}
+
+// A field the tool does not take is named, with the ones it does: a model that guessed a name can
+// correct the call.
+func TestUnknownArgumentNamesTheFields(t *testing.T) {
+	_, err := run(t, newFake(nil), nil, "search_knowledge", `{"query":"日志","repository":"core"}`)
+	wantUserError(t, err, `不认识的字段 "repository"；这个工具可用的字段：query、type、source、repo、service、environment、limit、neighbors`)
+}
+
+// repo names a repository source in search_knowledge as in the code and history tools; source
+// still does, and the two may not disagree.
+func TestSearchKnowledgeTakesRepo(t *testing.T) {
+	routes := map[string]reply{
+		knowledgeFind:                 ok(`{"items":[],"total":0,"semantic":{"used":false,"reason":"not_configured"}}`),
+		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
+	}
+	for _, args := range []string{`{"query":"池","repo":"core"}`, `{"query":"池","source":"core"}`, `{"query":"池","source":"core","repo":"core"}`} {
+		f := newFake(routes)
+		mustRun(t, f, "search_knowledge", args)
+		var searched bool
+		for _, call := range f.all() {
+			if call.path == "/api/v1/knowledge/search" {
+				searched = call.query.Get("source") == "repo:2"
+			}
+		}
+		if !searched {
+			t.Fatalf("%s did not search repository 2", args)
+		}
+	}
+	_, err := run(t, newFake(routes), nil, "search_knowledge", `{"query":"池","source":"imported","repo":"core"}`)
+	wantUserError(t, err, "source 和 repo 指向不同的来源")
 }
