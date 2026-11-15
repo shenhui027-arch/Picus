@@ -77,12 +77,13 @@ func retryWait(err error, retries int) (wait time.Duration, again bool, asked ti
 var pause = sleep
 
 // Chat makes one model call outside a run (a conversation summary, a postmortem draft) the way a
-// turn of a run is made: a passing failure or an empty answer is sent again, with the same waits,
-// within ctx. Nothing is streamed. A request longer than the context is the caller's to shorten.
+// turn of a run is made: a passing failure is sent again, with the same waits, within ctx. Nothing
+// is streamed. What the answer holds, an empty one included, and a request longer than the context
+// are the caller's to judge.
 func Chat(ctx context.Context, client llm.Client, req llm.Request) (llm.Response, error) {
 	for retries := 0; ; retries++ {
 		resp, err := client.Chat(ctx, req, nil)
-		if err == nil && !emptyAnswer(resp, 0) {
+		if err == nil {
 			return resp, nil
 		}
 		wait, again, _ := retryWait(err, retries)

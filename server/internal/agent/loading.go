@@ -1,11 +1,14 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 
 	"picus/internal/llm"
 )
@@ -173,4 +176,26 @@ func LoadedTools(steps []Step) []string {
 		}
 	}
 	return names
+}
+
+// Loaded reads what the coordinators of runIDs loaded, in order: the tools a conversation has loaded
+// in its earlier replies, those a summary now stands for included.
+func (e *Engine) Loaded(ctx context.Context, runIDs []int64) ([]string, error) {
+	if len(runIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := e.pool.Query(ctx, `SELECT arguments FROM agent_steps
+		WHERE run_id = ANY($1) AND kind = $2 AND name = $3 AND status = $4 AND parent_step_id IS NULL
+		ORDER BY run_id, seq`, runIDs, StepTool, LoadToolsName, StepOK)
+	if err != nil {
+		return nil, fmt.Errorf("list loaded tools: %w", err)
+	}
+	steps, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Step, error) {
+		s := Step{Kind: StepTool, Name: LoadToolsName, Status: StepOK}
+		return s, row.Scan(&s.Arguments)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list loaded tools: %w", err)
+	}
+	return LoadedTools(steps), nil
 }

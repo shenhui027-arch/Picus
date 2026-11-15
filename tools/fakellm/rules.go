@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Tool names of the Picus platform.
@@ -192,7 +193,45 @@ func (t *turn) next(plan []round) (reply, bool) {
 	return reply{}, false
 }
 
+// summaryMark starts the instruction of a conversation summary request: the last user message the
+// platform adds after the turns to summarize. cutSummaryMark anywhere in the request makes the
+// summary stop at the length limit, for showing that a cut-off summary is not kept.
+const (
+	summaryMark    = "【对话摘要任务】"
+	cutSummaryMark = "【演示摘要截断】"
+)
+
+// isSummary tells a summary request by its last message.
+func isSummary(req *chatRequest) bool {
+	n := len(req.Messages)
+	return n > 0 && req.Messages[n-1].Role == "user" && strings.HasPrefix(strings.TrimSpace(req.Messages[n-1].text()), summaryMark)
+}
+
+// decideSummary writes a fixed six-part summary that quotes the start of the summarized turns, so
+// one can see what it stood for; it never calls a tool.
+func decideSummary(req *chatRequest) reply {
+	for _, m := range req.Messages {
+		if strings.Contains(m.text(), cutSummaryMark) {
+			return reply{Text: "用户目标\n继续排查这段对话里的问题。\n\n已确认的事实与结论\n", Truncated: true}
+		}
+	}
+	var quoted string
+	for _, m := range req.Messages[:len(req.Messages)-1] {
+		if m.Role == "user" || m.Role == "assistant" {
+			quoted = squeeze(m.text())
+			break
+		}
+	}
+	quoted = string([]rune(quoted)[:min(40, utf8.RuneCountInString(quoted))])
+	return reply{Text: "用户目标\n继续排查这段对话里的运维问题。\n\n" +
+		"已确认的事实与结论\n较早的对话以这段固定摘要代替（验收用假模型，不是真正的摘要）；开头是：" + quoted + "\n\n" +
+		"已排除的假设\n无\n\n关键决定\n无\n\n受阻或未完成\n按最新的问题继续。\n\n涉及的对象与时间范围\n见已查过的出处。"}
+}
+
 func decide(req *chatRequest) reply {
+	if isSummary(req) {
+		return decideSummary(req)
+	}
 	// tool_choice "none" describes the tools but allows no call: answer as on a turn without tools.
 	// A named function leaves only that tool.
 	var forced struct {

@@ -165,7 +165,16 @@ func (m *Module) detail(w http.ResponseWriter, r *http.Request, user auth.User) 
 	for i := range items {
 		items[i] = items[i].public()
 	}
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"conversation": c, "messages": items, "has_more": hasMore, "usage": use})
+	response := map[string]any{"conversation": c, "messages": items, "has_more": hasMore, "usage": use}
+	if before == 0 {
+		// Only with the newest page, like the usage: the summaries are few and cover the older pages.
+		compactions, err := m.compactions(ctx, id)
+		if m.failed(w, r, err) {
+			return
+		}
+		response["compactions"] = compactions
+	}
+	httpapi.WriteJSON(w, http.StatusOK, response)
 }
 
 // conversationUsage is the usage of a conversation against the window of the model it uses now

@@ -33,17 +33,18 @@ import (
 
 // fakeModels hands out whatever model the current test installed.
 type fakeModels struct {
-	mu      sync.Mutex
-	client  llm.Client
-	noModel bool
-	window  int
-	keyLost bool // the stored key cannot be opened: Client and Default fail, Model still answers
+	mu        sync.Mutex
+	client    llm.Client
+	noModel   bool
+	window    int
+	maxOutput int
+	keyLost   bool // the stored key cannot be opened: Client and Default fail, Model still answers
 }
 
 func (f *fakeModels) set(client llm.Client) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.client, f.noModel, f.window, f.keyLost = client, false, 0, false
+	f.client, f.noModel, f.window, f.maxOutput, f.keyLost = client, false, 0, 0, false
 }
 
 func (f *fakeModels) loseKey() {
@@ -76,6 +77,13 @@ func (f *fakeModels) setWindow(window int) {
 	f.window = window
 }
 
+// setLimits sets the window and the answer cap of the model.
+func (f *fakeModels) setLimits(window, maxOutput int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.window, f.maxOutput = window, maxOutput
+}
+
 func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -85,7 +93,7 @@ func (f *fakeModels) pick(id int64, name string) (llm.Client, llm.Model, error) 
 	if f.keyLost {
 		return nil, llm.Model{}, errors.New("stored key cannot be opened")
 	}
-	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window}, nil
+	return f.client, llm.Model{ID: id, Name: name, ContextWindow: f.window, MaxOutput: f.maxOutput}, nil
 }
 
 func (f *fakeModels) Client(_ context.Context, id int64) (llm.Client, llm.Model, error) {
@@ -536,60 +544,23 @@ func TestHistorySkipsFailedReplies(t *testing.T) {
 	}
 }
 
-// A history past half the context window keeps only the latest turns, and the usage says so.
-func TestLongHistoryIsTruncated(t *testing.T) {
-	setup(t)
-	model := llmtest.NewScripted(llmtest.Text("ok"))
-	testModels.set(model)
-	testModels.setWindow(300) // half of it is about 450 bytes of history
-	conv := newConversation(t, "alice")
-	for i := 0; i < 10; i++ {
-		for _, role := range []string{"user", "assistant"} {
-			if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, $2, $3)`,
-				conv.ID, role, fmt.Sprintf("%s %02d %s", role, i, strings.Repeat("-", 50))); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	done := chat(t, "alice", conv.ID, "now", nil)
-	sent := model.Requests()[0].Messages
-	if len(sent) >= 21 || sent[0].Role != llm.RoleUser || !strings.Contains(sent[len(sent)-2].Text, "assistant 09") || typed(sent[len(sent)-1].Text) != "now" {
-		t.Fatalf("history sent: %d messages, first %q", len(sent), sent[0].Text)
-	}
-	streamed := decode[struct {
-		Usage usage `json:"usage"`
-	}](t, done[len(done)-1].Data).Usage
-	_, raw := api(t, "alice", "GET", fmt.Sprintf("/api/v1/assistant/conversations/%d", conv.ID), nil)
-	stored := decode[struct {
-		Usage usage `json:"usage"`
-	}](t, raw).Usage
-	if !streamed.TruncatedHistory || !stored.TruncatedHistory || stored.ContextWindow != 300 {
-		t.Fatalf("usage streamed %+v stored %+v", streamed, stored)
-	}
-}
-
-// However large the window, the history sent along stays under a fixed size.
-func TestHistoryHasAnAbsoluteCap(t *testing.T) {
+// A large window carries the whole conversation: nothing is summarized or left out.
+func TestLargeWindowCarriesTheWholeHistory(t *testing.T) {
 	setup(t)
 	model := llmtest.NewScripted(llmtest.Text("ok"))
 	testModels.set(model)
 	testModels.setWindow(1_000_000)
 	conv := newConversation(t, "alice")
-	for i := 0; i < 10; i++ {
-		for _, role := range []string{"user", "assistant"} {
-			if _, err := testPool.Exec(context.Background(), `INSERT INTO assistant_messages (conversation_id, role, content) VALUES ($1, $2, $3)`,
-				conv.ID, role, fmt.Sprintf("%s %02d %s", role, i, strings.Repeat("-", 20<<10))); err != nil {
-				t.Fatal(err)
-			}
-		}
+	fillHistory(t, conv.ID, "turn", 10, 20<<10)
+	done := chat(t, "alice", conv.ID, "now", nil)
+	sent := model.Requests()
+	if len(sent) != 1 || len(sent[0].Messages) != 21 || !strings.HasPrefix(sent[0].Messages[0].Text, "turn 00") {
+		t.Fatalf("history sent: %d requests, %d messages", len(sent), len(sent[0].Messages))
 	}
-	chat(t, "alice", conv.ID, "now", nil)
-	size := 0
-	for _, m := range model.Requests()[0].Messages {
-		size += len(m.Text)
-	}
-	if size > maxHistoryBytes+len("now") || size < 20<<10 {
-		t.Fatalf("history sent: %d bytes", size)
+	if final := decode[struct {
+		Usage usage `json:"usage"`
+	}](t, done[len(done)-1].Data).Usage; final.TruncatedHistory || final.Compaction != nil {
+		t.Fatalf("usage %+v", final)
 	}
 }
 

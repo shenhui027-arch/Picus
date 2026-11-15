@@ -1,3 +1,4 @@
+import i18n from '../../i18n';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { sortSteps } from './live';
@@ -16,11 +17,22 @@ export function useConversations(limit: number) {
   return useQuery({ queryKey: [...conversationsKey, limit], queryFn: () => api<ConversationList>(`/assistant/conversations?limit=${limit}`), retry: 1 });
 }
 
+/** Older turns the model wrote a summary of; the messages themselves are all still there. */
+export interface Compaction {
+  id: number;
+  /** The summary covers the conversation up to and including this message. */
+  upto_message_id: number;
+  summary: string;
+  created_at: string;
+}
+
 /** One page of a conversation: the newest messages, oldest first; `has_more` says there are older ones. */
 export interface ConversationDetail {
   conversation: Conversation;
   messages: Message[];
   has_more: boolean;
+  /** Only on the newest page, like the usage. */
+  compactions?: Compaction[];
   /** Only on the newest page. */
   usage?: Usage;
 }
@@ -62,6 +74,15 @@ export function useConversation(id: string | undefined) {
 
 export function createConversation() {
   return api<Conversation>('/assistant/conversations', { method: 'POST', body: {} });
+}
+
+/** Summarizes all but the latest turns now, in the reader's language. */
+export function useCompactConversation(id: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<Compaction>(`/assistant/conversations/${id}/compact`, { method: 'POST', body: { language: i18n.resolvedLanguage ?? 'zh-CN' } }),
+    onSuccess: () => client.invalidateQueries({ queryKey: conversationKey(id) }),
+  });
 }
 
 /** Removes a conversation that was created for a send the reader walked away from. */
