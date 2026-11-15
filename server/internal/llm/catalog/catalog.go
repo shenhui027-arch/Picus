@@ -108,6 +108,12 @@ type Profile struct {
 	// "max_completion_tokens").
 	MaxOutputField string `json:"max_output_field"`
 	Cache          Cache  `json:"cache"`
+
+	// PrefixCheck: the model checks, from the signature of every thinking block sent back, that
+	// nothing before it (system, tools, earlier messages) changed since it was written, and refuses
+	// or misreads a request where something did. Its requests then keep the same tools from the
+	// first turn of a run to the last, and never rewrite what they already sent.
+	PrefixCheck bool `json:"prefix_check"`
 }
 
 // Offers reports whether the model takes the effort as it is.
@@ -171,6 +177,7 @@ type Overrides struct {
 	ContextWindow *int
 	MaxOutput     *int
 	Reasoning     *bool // thinking on (the catalog's format) or off (none)
+	PrefixCheck   *bool
 }
 
 // entry is a provider's defaults or a model's values as written in catalog.json: only what is
@@ -185,6 +192,7 @@ type entry struct {
 	Replay         *Replay   `json:"replay,omitempty"`
 	MaxOutputField *string   `json:"max_output_field,omitempty"`
 	Cache          *Cache    `json:"cache,omitempty"`
+	PrefixCheck    *bool     `json:"prefix_check,omitempty"`
 }
 
 type provider struct {
@@ -325,9 +333,15 @@ func applyModel(p *Profile, e entry) {
 	if e.Thinking != nil {
 		p.Thinking = *e.Thinking
 	}
+	if e.PrefixCheck != nil {
+		p.PrefixCheck = *e.PrefixCheck
+	}
 }
 
 func override(p *Profile, o Overrides) {
+	if o.PrefixCheck != nil {
+		p.PrefixCheck = *o.PrefixCheck
+	}
 	if o.ContextWindow != nil && *o.ContextWindow > 0 {
 		p.ContextWindow = *o.ContextWindow
 		p.Known = true

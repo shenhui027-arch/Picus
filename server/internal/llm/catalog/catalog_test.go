@@ -148,3 +148,25 @@ func TestOwnEntryKeepsItsOwnLevels(t *testing.T) {
 		t.Fatalf("gpt-5-pro levels: %v", got)
 	}
 }
+
+// The models that check the prefix of the thinking sent back say so; the rest, other providers'
+// included, do not; the administrator can set it either way.
+func TestPrefixCheck(t *testing.T) {
+	for model, want := range map[string]bool{
+		"claude-fable-5-2": true, "claude-fable-5-1": true, "claude-mythos-5-2": true, "claude-mythos-5-1": true,
+		"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-haiku-5-5": true,
+		"claude-opus-5": false, "claude-sonnet-5": false, "claude-opus-4-8": false, "claude-haiku-4-5": false,
+	} {
+		if got := Resolve("anthropic", "", model, Overrides{}).PrefixCheck; got != want {
+			t.Errorf("%s: prefix check %v, want %v", model, got, want)
+		}
+	}
+	if Resolve("openai", "https://api.deepseek.com/v1", "deepseek-flash", Overrides{}).PrefixCheck {
+		t.Error("deepseek-flash checks no prefix")
+	}
+	off, on := false, true
+	if Resolve("anthropic", "", "claude-opus-5-5", Overrides{PrefixCheck: &off}).PrefixCheck ||
+		!Resolve("openai", "http://vllm.internal:8000/v1", "my-model", Overrides{PrefixCheck: &on}).PrefixCheck {
+		t.Error("the administrator's setting does not win")
+	}
+}

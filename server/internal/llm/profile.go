@@ -165,6 +165,20 @@ func toolChoice(req Request) string {
 
 // replays reports whether the thinking of earlier answers goes back with this request, as the
 // model's profile says.
+// FixedPrefix reports whether the model checks the prefix of the thinking it is sent back
+// (catalog.Profile.PrefixCheck): a caller then keeps the tools of a conversation of requests the
+// same throughout and does not rewrite what it already sent.
+func (b *clientBase) FixedPrefix() bool { return b.profile.PrefixCheck }
+
+// PrefixFixer is a Client that can say whether it needs FixedPrefix.
+type PrefixFixer interface{ FixedPrefix() bool }
+
+// FixedPrefix reports it for c; false for a client that does not say.
+func FixedPrefix(c Client) bool {
+	f, ok := c.(PrefixFixer)
+	return ok && f.FixedPrefix()
+}
+
 func (b *clientBase) replays(req Request) bool {
 	switch b.profile.Replay {
 	case catalog.ReplayAlways, catalog.ReplayUnknown:

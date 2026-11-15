@@ -3,8 +3,8 @@ import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { formatTokens, fullTokens } from '../../lib/tokens';
 import { Button, Dialog, DialogContent, DialogFooter, Field, Input, Monogram, Spinner, toast } from '../../ui';
-import { discoverError, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
-import { CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
+import { discoverError, prefixCheckOf, useAddModels, useCreateProvider, useDiscover, usePresets, useUpdateModel, type Capability, type Discovered, type Model, type Preset } from './api';
+import { AdvancedFields, CapabilitySelect, ModelSpecFields, specFrom, specValues, type ModelSpec } from './parts';
 
 /**
  * Adding a provider: pick a service, adjust what it filled in, add. The dialog then turns into the
@@ -299,12 +299,14 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
   const [name, setName] = useState(model.name);
   const [initial] = useState(() => specFrom(model));
   const [spec, setSpec] = useState(initial);
+  const [prefix, setPrefix] = useState(() => prefixCheckOf(model));
   const values = specValues(spec);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (model.capability === 'chat' && values === null) return;
-    update.mutate(model.capability === 'chat' && values ? { id: model.id, name, ...values } : { id: model.id, name }, { onSuccess: onDone });
+    const changed = prefix !== prefixCheckOf(model) ? { prefix_check: prefix } : {};
+    update.mutate(model.capability === 'chat' && values ? { id: model.id, name, ...values, ...changed } : { id: model.id, name }, { onSuccess: onDone });
   };
 
   return (
@@ -312,6 +314,7 @@ function EditModelForm({ model, onDone }: { model: Model; onDone: () => void }) 
       <Field label={t('edit.name')}>{control => <Input {...control} autoFocus value={name} onChange={e => setName(e.target.value)} required maxLength={100} />}</Field>
       {/* Nothing known of it yet: say what to fill in, as when adding. */}
       {model.capability === 'chat' && <ModelSpecFields spec={spec} onChange={setSpec} unknown={model.context_window === 0 && model.max_output === 0 && spec === initial} />}
+      {model.capability === 'chat' && <AdvancedFields prefix={prefix} catalogValue={model.catalog_prefix_check} onChange={setPrefix} />}
       {update.isError && <p role="alert" className="ui-reveal text-[13px] text-bad">{update.error.message}</p>}
       <DialogFooter>
         <Button onClick={onDone}>{t('edit.cancel')}</Button>

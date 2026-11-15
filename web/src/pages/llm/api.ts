@@ -39,6 +39,10 @@ export interface Model {
   /** Vector length of an embedding model; 0 means detected when it is set up. */
   dimensions: number;
   max_input_tokens: number;
+  /** Whether the model checks the prefix of the thinking sent back, as the administrator set it; null follows the catalog. */
+  prefix_check: boolean | null;
+  /** The catalog's value of it. */
+  catalog_prefix_check: boolean;
 }
 
 /** A configured provider; the key itself never comes back, only whether one is stored. */
@@ -127,7 +131,13 @@ export interface ModelPatch {
   context_window?: number;
   reasoning?: boolean;
   max_output?: number;
+  prefix_check?: PrefixCheck;
 }
+
+/** How a model's prefix check is set: as the catalog says, or on or off by hand. */
+export type PrefixCheck = 'catalog' | 'on' | 'off';
+
+export const prefixCheckOf = (m: Model): PrefixCheck => (m.prefix_check == null ? 'catalog' : m.prefix_check ? 'on' : 'off');
 
 /** A model offered to everybody signed in: only usable ones, nothing about how to reach it. */
 export interface ChatModel {

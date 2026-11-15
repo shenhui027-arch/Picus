@@ -83,6 +83,12 @@ func (r *run) fit(l *loop, system string, specs []llm.ToolSpec) ContextParts {
 // so or only the keepRecentResults latest are left whole, and keeps parts up to date. It reports
 // whether it swapped anything.
 func (r *run) compress(l *loop, parts *ContextParts, enough func() bool) bool {
+	if llm.FixedPrefix(r.req.Model) {
+		// A result rewritten in the middle of a run voids the thinking of every turn after it, the
+		// open one included, which has to go back as it was: nothing is rewritten. A request that
+		// still does not fit fails as too long.
+		return false
+	}
 	compressed := false
 	for i := 0; i < len(l.results)-keepRecentResults; i++ {
 		if enough() {

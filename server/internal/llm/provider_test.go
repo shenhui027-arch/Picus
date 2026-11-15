@@ -1187,3 +1187,15 @@ func TestThinkingStreamsApartAndCutOffIsSaid(t *testing.T) {
 		t.Fatalf("anthropic: thought %q, %+v", thought.String(), resp)
 	}
 }
+
+// A client says whether its model checks the prefix of the thinking sent back, as its profile has it.
+func TestClientSaysFixedPrefix(t *testing.T) {
+	p := plainProfile()
+	if FixedPrefix(newAnthropic("http://x", "m", "k", p, nil)) || FixedPrefix(newOpenAI("http://x/v1", "m", "k", p, nil)) {
+		t.Fatal("a plain profile asks for a fixed prefix")
+	}
+	p.PrefixCheck = true
+	if !FixedPrefix(newAnthropic("http://x", "m", "k", p, nil)) {
+		t.Fatal("a checking profile does not ask for a fixed prefix")
+	}
+}

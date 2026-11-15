@@ -105,7 +105,13 @@
     "maxOutput": "最大输出",
     "maxOutputTip": "一次回答最多生成的 token 数，思考也算在内。写得太小，长的回答（如调查报告）会被截断；留空时用服务自己的默认值。",
     "maxOutputCapped": "超过窗口的一半，发送时按 {{value}}",
-    "presets": "{{label}}常用值"
+    "presets": "{{label}}常用值",
+    "advanced": "高级",
+    "prefixCheck": "思考前缀检查",
+    "prefixCheckTip": "部分 Anthropic 模型会校验回传的思考之前的内容有没有改动。打开后，同一次运行里工具列表保持不变，已发出的工具结果不再压缩。",
+    "prefixCatalog": "按已知模型（{{state}}）",
+    "on": "开",
+    "off": "关"
   },
   "add": {
     "title": "添加提供方",

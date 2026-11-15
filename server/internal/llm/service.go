@@ -58,6 +58,10 @@ type Model struct {
 	MaxInputTokens int    `json:"max_input_tokens"`
 	// MaxOutput is the most the model may write in one answer, thinking included; 0 when not known.
 	MaxOutput int `json:"max_output"`
+	// PrefixCheck is what the administrator set for catalog.Profile.PrefixCheck; nil follows the
+	// catalog, whose value is CatalogPrefixCheck.
+	PrefixCheck        *bool `json:"prefix_check"`
+	CatalogPrefixCheck bool  `json:"catalog_prefix_check" db:"-"`
 }
 
 // Provider is a service that serves models: where it is, whether the key is set, how the last test went.
@@ -89,7 +93,7 @@ func New(pool *pgxpool.Pool, authService *auth.Service, box *secrets.Box, log *s
 	return &Service{pool: pool, auth: authService, box: box, log: log}
 }
 
-const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens, m.max_output`
+const modelColumns = `m.id, m.provider_id, p.name, m.name, m.model, m.enabled, m.context_window, m.reasoning, m.capability, m.dimensions, m.max_input_tokens, m.max_output, m.prefix_check`
 
 // Models lists every configured model, oldest first.
 func (s *Service) Models(ctx context.Context) ([]Model, error) {
@@ -103,6 +107,14 @@ func (s *Service) Models(ctx context.Context) ([]Model, error) {
 	}
 	if items == nil {
 		items = []Model{}
+	}
+	ends, err := s.endpoints(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i, m := range items {
+		e := ends[m.ProviderID]
+		items[i].CatalogPrefixCheck = catalog.Resolve(e.kind, e.baseURL, m.ModelID, catalog.Overrides{}).PrefixCheck
 	}
 	return items, nil
 }
@@ -120,7 +132,7 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 		`SELECT `+modelColumns+`, p.kind, p.base_url, p.api_key, p.enabled
 		   FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
 		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
-			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &kind, &base, &sealed, &provider)
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck, &kind, &base, &sealed, &provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, Model{}, ErrNoModel
 	}
@@ -151,6 +163,7 @@ func overridesOf(m Model) catalog.Overrides {
 	}
 	reasoning := m.Reasoning
 	o.Reasoning = &reasoning
+	o.PrefixCheck = m.PrefixCheck
 	return o
 }
 
@@ -161,7 +174,7 @@ func (s *Service) Model(ctx context.Context, id int64) (Model, error) {
 	err := s.pool.QueryRow(ctx,
 		`SELECT `+modelColumns+` FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id WHERE m.id = $1`, id).
 		Scan(&m.ID, &m.ProviderID, &m.Provider, &m.Name, &m.ModelID, &m.Enabled, &m.ContextWindow, &m.Reasoning,
-			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput)
+			&m.Capability, &m.Dimensions, &m.MaxInputTokens, &m.MaxOutput, &m.PrefixCheck)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Model{}, ErrNoModel
 	}
