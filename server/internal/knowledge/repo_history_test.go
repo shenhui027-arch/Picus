@@ -72,7 +72,7 @@ func TestVersionHistoryRoutes(t *testing.T) {
 		t.Fatalf("commits: %+v", commits)
 	}
 	for query, code := range map[string]string{
-		"to=1.0.0":           "knowledge.history_from_required", // the first release of a line: from must be given
+		"to=1.0.0":            "knowledge.history_from_required", // the first release of a line: from must be given
 		"from=1.0.1&to=1.0.0": "knowledge.history_range_reversed",
 	} {
 		if rec := env.do("viewer", http.MethodGet, "/api/v1/knowledge/repos/1/versions/commits?"+query, nil, ""); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), code) {
