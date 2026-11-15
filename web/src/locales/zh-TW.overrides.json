@@ -8,7 +8,9 @@
     "訪問": "存取",
     "令牌": "權杖",
     "倉庫地址": "儲存庫網址",
-    "倉庫": "儲存庫"
+    "倉庫": "儲存庫",
+    "對話方塊": "對話框",
+    "區域性變數": "區域變數"
   },
   "common": {
     "logout": "登出",
@@ -21,7 +23,8 @@
     "auth.forbidden": "沒有權限執行這個操作",
     "auth.wrong_current_password": "目前密碼不正確，請重新輸入",
     "auth.password_unchanged": "新密碼與目前密碼相同，請換一個",
-    "kube.reason.forbidden": "帳號沒有列出 {{resource}} 的權限"
+    "kube.reason.forbidden": "帳號沒有列出 {{resource}} 的權限",
+    "assistant.context_invalid": "頁面對象無效，請去掉對象後重試"
   },
   "home": {
     "components.title": "平台元件",
@@ -70,5 +73,22 @@
     "rbac.open": "唯讀 RBAC 清單",
     "rbac.title": "唯讀 RBAC 清單",
     "form.edgeTip": "Edge 只把固定清單裡的唯讀 GET 請求轉發到機器主人用 --kube-api 設定的那個地址，憑據留在 Edge 上，不會交給平台。"
+  },
+  "investigate": {
+    "object": "對象",
+    "rca.onsetHint": "這個對象在回溯範圍內最早出現變化的時刻，可能早於本次發作",
+    "rca.supports": "支持"
+  },
+  "assistant": {
+    "subject.remove": "不帶上這個對象"
+  },
+  "inspections": {
+    "evidence.target": "對象"
+  },
+  "devices": {
+    "incidents.hint.service": "按事件標籤對應到這個服務本身、它執行的主機，或它呼叫、依賴的對象。"
+  },
+  "workflows": {
+    "condition.right": "比較對象"
   }
 }

@@ -111,7 +111,7 @@
     "done": "已轉為事件 #{{id}}"
   },
   "evidence": {
-    "target": "物件",
+    "target": "對象",
     "value": "讀數",
     "status": "狀態",
     "detail": "說明",

@@ -117,10 +117,12 @@ function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: Step
         const step = steps.data?.find(candidate => candidate.id === item.step_id);
         return (
           <li key={`${item.ref}-${index}`} className="flex flex-col gap-1.5">
-            <button type="button" aria-expanded={expanded} onClick={() => toggle(index)} className="motion-fast flex w-full items-start gap-2.5 rounded text-left transition-colors hover:bg-panel-2/60">
+            <button type="button" aria-expanded={expanded} onClick={() => toggle(index)} className="motion-fast flex w-full flex-wrap items-start gap-x-2.5 rounded text-left transition-colors hover:bg-panel-2/60 sm:flex-nowrap">
               <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
-              <span className="shrink-0 self-start rounded bg-panel-2 px-2 font-mono text-xs font-medium leading-[22px] text-code-fg">{item.tool}</span>
-              <span className="min-w-0 flex-1 break-words">{item.finding}</span>
+              <span className="min-w-0 shrink self-start truncate rounded bg-panel-2 px-2 font-mono text-xs font-medium leading-[22px] text-code-fg sm:shrink-0">{item.tool}</span>
+              {/* Narrow screens: the finding goes under the tool name, at full width. */}
+              <span className="order-last min-w-0 basis-full break-words pl-[26px] sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">{item.finding}</span>
+              <span aria-hidden className="flex-1 sm:hidden" />
               {item.ref && <span className="shrink-0 font-mono text-[11px] leading-[22px] text-dim">{item.ref}</span>}
               <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />
             </button>
@@ -185,7 +187,7 @@ function Actions({ report, tone }: { report: Report; tone: FrameTone }) {
           <li key={index} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
             <Badge tone={actionTone[action.kind] ?? 'neutral'}>{t(`kind.${action.kind}`, { defaultValue: action.kind })}</Badge>
             <span>{action.title}</span>
-            {action.command && <code className="rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
+            {action.command && <code className="min-w-0 max-w-full break-all rounded bg-panel-2 px-2 font-mono text-xs leading-[22px] text-code-fg">{action.command}</code>}
           </li>
         ))}
       </ul>

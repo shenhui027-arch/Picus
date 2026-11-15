@@ -120,7 +120,12 @@ export interface AssistantTool {
   description: string;
 }
 
-/** The tools the current user's agent may call; fetched only while `enabled`. */
-export function useAssistantTools(enabled: boolean) {
-  return useQuery({ queryKey: ['assistant', 'tools'], queryFn: () => api<{ items: AssistantTool[] }>('/assistant/tools'), enabled, staleTime: 60_000 });
+/** The tools the current user's agent may call, without the knowledge tools when a reply would not get them; fetched only while `enabled`. */
+export function useAssistantTools(enabled: boolean, useKnowledge = true) {
+  return useQuery({
+    queryKey: ['assistant', 'tools', useKnowledge],
+    queryFn: () => api<{ items: AssistantTool[] }>(useKnowledge ? '/assistant/tools' : '/assistant/tools?use_knowledge=false'),
+    enabled,
+    staleTime: 60_000,
+  });
 }

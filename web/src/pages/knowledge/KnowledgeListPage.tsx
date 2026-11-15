@@ -78,15 +78,16 @@ export function KnowledgeListPage() {
       <PageHeader
         title={t('list.title')}
         actions={
-          <>
+          // One group, so a narrow window moves the three together instead of dropping the last one alone.
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <Link to="/docs" className={`${actionLink} h-[34px]`}>{t('list.toSearch')}</Link>
             <Link to="/knowledge/repos" className={`${actionLink} h-[34px]`}>{t('repos.title')}</Link>
             {canImport && <Button variant="primary" onClick={() => setImporting(true)}>{t('docs.import')}</Button>}
-          </>
+          </div>
         }
       />
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label={t('list.stats.documents')} value={s ? formatNumber(s.documents) : '—'} note={s ? t('list.stats.addedThisWeek', { count: s.added_this_week }) : undefined} />
         <StatCard label={t('list.stats.chunks')} value={s ? formatNumber(s.chunks) : '—'} />
         <StatCard label={t('list.stats.needsReview')} tip={t('list.stats.needsReviewTip')} value={s ? formatNumber(s.needs_review) : '—'} />

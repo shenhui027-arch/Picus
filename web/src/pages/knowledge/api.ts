@@ -531,6 +531,10 @@ export interface VectorIndex {
   spaces: IndexSpace[];
   sources: IndexSource[];
   errors: { error: string; count: number; last_at: string; documents?: { id: number; title: string }[] }[];
+  /** The configured model while no index exists for it yet; `error` is its last failed first attempt. */
+  pending?: { model: string; host: string; error?: string; error_code?: string; error_params?: Record<string, string | number>; last_at?: string };
+  /** With reason not_confirmed: where the model's provider now points, which nobody confirmed yet. */
+  unconfirmed_host?: string;
 }
 
 /** The reply to an action; an inspection also carries what it did. */

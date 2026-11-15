@@ -145,7 +145,7 @@
   "condition": {
     "left": "值",
     "op": "比較",
-    "right": "比較物件"
+    "right": "比較對象"
   },
   "ai": {
     "prompt": "提示詞",

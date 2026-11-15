@@ -178,7 +178,7 @@
     "noAnomaly": "未发现显著异常",
     "noCandidates": "没有可列出的候选",
     "firstFailure": "最先出问题",
-    "onset": "起始",
+    "onset": "最早变化",
     "supports": "支持",
     "against": "反对",
     "refutation": "推翻尝试",
@@ -234,6 +234,8 @@
       "step": "阶跃",
       "ramp": "爬升",
       "recovered": "已恢复"
-    }
+    },
+    "listSeparator": "、",
+    "onsetHint": "这个对象在回溯范围内最早出现变化的时刻，可能早于本次发作"
   }
 }
