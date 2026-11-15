@@ -540,7 +540,7 @@ func onsetRecurring(values []float64, s Series, episodes []onsetEpisode, detecte
 // Absence of a failure is evidence only where continuous samples and request volume could have detected it.
 // Low traffic may need longer than the sustain floor to collect enough requests, just as incident detection does.
 func onsetKnown(s Series, values, counts []float64, opt OnsetOptions) []Window {
-	points := int((opt.Sustain+s.Step-1)/s.Step)
+	points := int((opt.Sustain + s.Step - 1) / s.Step)
 	var known []Window
 	var total float64
 	first := 0

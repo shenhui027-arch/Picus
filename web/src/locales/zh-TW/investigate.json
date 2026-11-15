@@ -167,6 +167,8 @@
     "title": "根因候選",
     "unknown": "未知",
     "missing": "缺失",
+    "leadsTitle": "線索",
+    "insufficientBaseline": "基線歷史只有 {{have}} 分鐘（至少需要 {{need}} 分鐘），分不清下面這些是這次新出現的還是平時就有，它們不是根因候選。",
     "recurring": "反覆發作",
     "recurringEarlier": "此前也出現過",
     "recurringNote": "這個現象不是這次才開始的；根因仍要以本次的證據為準。",

@@ -18,6 +18,10 @@ package rca
 
 import "time"
 
+// MinBaselineHistory needs half an hour to distinguish new symptoms from background activity,
+// leaving margin beyond the fifteen-minute backtrack and two-minute sustained detection.
+const MinBaselineHistory = 30 * time.Minute
+
 // Kinds of object a candidate can be.
 const (
 	KindService   = "service"

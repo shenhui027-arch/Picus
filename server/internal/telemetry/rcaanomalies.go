@@ -108,13 +108,14 @@ type RCAInstance struct {
 
 // RCAObject is one service, virtual datastore, or host with the observations available for it.
 type RCAObject struct {
-	Name      string        `json:"name"`
-	Kind      string        `json:"kind"`
-	Hosts     []string      `json:"hosts,omitempty"`
-	Missing   []string      `json:"missing,omitempty"`
-	Metrics   []RCAMetric   `json:"metrics"`
-	Changes   []rca.Change  `json:"changes"`
-	Instances []RCAInstance `json:"instances,omitempty"`
+	Name         string        `json:"name"`
+	Kind         string        `json:"kind"`
+	Hosts        []string      `json:"hosts,omitempty"`
+	Missing      []string      `json:"missing,omitempty"`
+	Metrics      []RCAMetric   `json:"metrics"`
+	Changes      []rca.Change  `json:"changes"`
+	Instances    []RCAInstance `json:"instances,omitempty"`
+	HistoryStart *time.Time    `json:"history_start,omitempty"`
 }
 
 // RCAEdge describes observations of calls in one direction.
@@ -793,6 +794,17 @@ func (m *Module) assembleRCAAnomalies(body *RCAAnomaliesResponse, queries []rcaM
 		}
 		if kind == rca.KindService && !own[name] {
 			object.Missing = []string{"metrics", "traces"}
+		}
+		if kind == rca.KindService {
+			// Only own span request samples establish history; caller observations cannot prove it.
+			history := series["requests"][name]
+			for i, value := range history.Values {
+				if rcaFinite(value) {
+					at := history.At(i)
+					object.HistoryStart = &at
+					break
+				}
+			}
 		}
 		if kind == rca.KindService && own[name] {
 			object.Instances, object.Changes = rcaInstanceChanges(name, byID["instances"], span, fault, byID["instances"].step)

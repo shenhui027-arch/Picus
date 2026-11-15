@@ -362,6 +362,8 @@ func buildReport(t *turn, svc string) map[string]any {
 	switch {
 	case hasBrief && brief.Verdict == "no_anomaly":
 		gaps = append(gaps, "系统没有发现显著异常，暂时无法确定根因。")
+	case hasBrief && brief.Verdict == "insufficient_baseline":
+		gaps = append(gaps, "基线历史不足，系统给出的只是线索，分不清是这次新出现的还是平时就有，不能据此认定根因。")
 	case hasBrief && brief.Verdict == "candidates" && len(brief.Candidates) > 0:
 		conclusion = "root_cause"
 		root = truncate(brief.Candidates[0].cause(), 299)
@@ -1018,6 +1020,9 @@ func finding(r result, svc string) string {
 		if brief, ok := parseRCACandidates(r.Content); ok {
 			if brief.Verdict == "no_anomaly" {
 				return "系统没有发现显著异常"
+			}
+			if brief.Verdict == "insufficient_baseline" {
+				return fmt.Sprintf("基线历史不足，返回 %d 条线索而不是根因候选", len(brief.Candidates))
 			}
 			if len(brief.Candidates) == 0 {
 				return "没有返回根因候选"

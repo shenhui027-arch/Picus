@@ -3,6 +3,7 @@ package rca
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -81,6 +82,7 @@ type LogSignal struct {
 type Input struct {
 	Alert             string // the object the alert names; where the search starts, not a suspect by itself
 	AlertAt           time.Time
+	AlertHistory      time.Duration  // own metric history before Fault.Start; -1 means no own metrics, so inapplicable
 	Location          *time.Location // nil means UTC for evidence text
 	Fault             Window
 	Objects           []ObjectSignals
@@ -119,7 +121,7 @@ type Candidate struct {
 	Change Change // Kind == ChangeUnknown when no change of state was seen
 	// FirstFailure is the call where it first hurt, from the trace summary; nil when traces say nothing.
 	FirstFailure *Location
-	Onset        *Onset // its earliest onset; nil when it has no metrics
+	Onset        *Onset // its earliest onset; nil when metrics or baseline history are insufficient
 	Ranks        []SignalRank
 	Supports     []Evidence
 	Against      []Evidence
@@ -135,8 +137,9 @@ type Excluded struct {
 
 // Verdicts of a ranking.
 const (
-	VerdictCandidates = "candidates"
-	VerdictNoAnomaly  = "no_anomaly" // nothing in scope changed in a way the data can show
+	VerdictCandidates           = "candidates"
+	VerdictNoAnomaly            = "no_anomaly"            // nothing in scope changed in a way the data can show
+	VerdictInsufficientBaseline = "insufficient_baseline" // observations are clues until enough history exists
 )
 
 // Result is the answer to an Input.
@@ -200,6 +203,14 @@ func Rank(in Input) Result {
 		loc = time.UTC
 	}
 	result := Result{Verdict: VerdictNoAnomaly, Candidates: []Candidate{}}
+	// Short own history cannot establish either normality or a root-cause shortlist.
+	insufficientBaseline := in.AlertHistory >= 0 && in.AlertHistory < MinBaselineHistory
+	baselineNote := ""
+	if insufficientBaseline {
+		result.Verdict = VerdictInsufficientBaseline
+		baselineNote = fmt.Sprintf("基线历史只有 %d 分钟（至少需要 %d 分钟），无法判断这些错误和日志是这次新出现的还是平时就有", int(in.AlertHistory/time.Minute), int(MinBaselineHistory/time.Minute))
+		result.BlindSpots = append(result.BlindSpots, baselineNote)
+	}
 	objects := rankObjects(in)
 	traffic, trafficReasons := rankTrafficChanges(objects, in.Edges, in.Fault, loc)
 	traceKind := rankTraceKind(in)
@@ -303,7 +314,8 @@ func Rank(in Input) Result {
 	if len(weak) > 0 {
 		result.Note = "以下对象仅有调用链或日志信号，未见指标异常或有效状态变化，未作为候选：" + rankBriefNames(weak)
 	}
-	if note := rankAlertGate(in); note != "" {
+	// Gate G can only judge normality when the baseline is long enough to compare.
+	if note := rankAlertGate(in); !insufficientBaseline && note != "" {
 		if !rankAlertCausal(items, alertSymptom, in.Fault) {
 			result.Note = note
 			return result
@@ -358,9 +370,17 @@ func Rank(in Input) Result {
 		if i == MaxCandidates {
 			break
 		}
-		result.Candidates = append(result.Candidates, item.candidate)
+		candidate := item.candidate
+		if insufficientBaseline {
+			// Keep the ranking as clues, but insufficient history cannot establish onset order.
+			candidate.Onset = nil
+			isOrder := func(e Evidence) bool { return e.Signal == "order" }
+			candidate.Supports = slices.DeleteFunc(candidate.Supports, isOrder)
+			candidate.Against = append([]Evidence{{Signal: "time", Text: baselineNote}}, slices.DeleteFunc(candidate.Against, isOrder)...)
+		}
+		result.Candidates = append(result.Candidates, candidate)
 	}
-	if len(result.Candidates) > 0 {
+	if len(result.Candidates) > 0 && !insufficientBaseline {
 		result.Verdict = VerdictCandidates
 	}
 	// Impact follows reverse call paths; independent candidates remain candidates.

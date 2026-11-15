@@ -30,6 +30,8 @@ interface Candidate {
 interface CandidatesData {
   verdict?: string;
   alert_service?: string;
+  baseline_minutes?: number; // set with verdict insufficient_baseline: how much history there was
+  baseline_required_minutes?: number;
   candidates?: Candidate[];
   affected?: string[];
   excluded?: { object?: string; kind?: string; rule?: string; reason?: string }[];
@@ -243,9 +245,12 @@ export function RcaCandidates({ report, steps, headingClass }: { report: Report;
   const candidates = data.candidates ?? [];
   const ruledOut = new Map((report.ruled_out ?? []).map(item => [item.candidate, item.reason]));
   const none = data.verdict === 'no_anomaly' || candidates.length === 0;
+  // Without enough history nothing can be told apart from the usual: these are leads, not candidates.
+  const leads = data.verdict === 'insufficient_baseline';
   return (
     <div className="flex flex-col gap-2">
-      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{t('title')}</h3>
+      <h3 className={`text-xs font-semibold leading-[18px] ${headingClass}`}>{leads ? t('leadsTitle') : t('title')}</h3>
+      {leads && <p className="m-0 text-xs text-warn">{t('insufficientBaseline', { have: data.baseline_minutes ?? 0, need: data.baseline_required_minutes ?? 30 })}</p>}
       {none ? (
         <p className="m-0 text-[13px] text-muted">{data.verdict === 'no_anomaly' ? t('noAnomaly') : t('noCandidates')}</p>
       ) : (
