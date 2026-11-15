@@ -29,6 +29,7 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
   // The check pops in only when the reader answers here, not when an answered card loads.
   const wasOpen = useRef(open);
   if (open) wasOpen.current = true;
+  const cardRef = useRef<HTMLElement>(null);
 
   let icon;
   let line;
@@ -54,8 +55,9 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
   }
 
   return (
-    <section aria-label={t('question.label')} className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel">
-      <div className="flex items-start gap-2.5 px-3 py-2">
+    <section ref={cardRef} tabIndex={-1} data-quiet-focus aria-label={t('question.label')} className="ui-reveal overflow-hidden rounded-xl border border-line bg-panel outline-none">
+      {/* The line says what became of the question; a reader hears it change. */}
+      <div aria-live="polite" aria-atomic="true" className="flex items-start gap-2.5 px-3 py-2">
         <span className="grid h-5 w-4 shrink-0 place-items-center">{icon}</span>
         {line}
       </div>
@@ -63,7 +65,12 @@ export const QuestionCard = memo(function QuestionCard({ question, answering, di
         <div>
           <div role="group" aria-label={question.text} className="flex flex-wrap gap-2 px-3 pb-3 pl-[38px]">
             {question.options.map(option => (
-              <Button key={option.id} size="sm" disabled={disabled || !onAnswer} onClick={() => onAnswer?.(option.id, option.label)} className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left">
+              <Button key={option.id} size="sm" disabled={disabled || !onAnswer} onClick={() => {
+                onAnswer?.(option.id, option.label);
+                // The options turn inert once answered: focus that would fall to the page stays on the card.
+                const card = cardRef.current;
+                if (card?.contains(document.activeElement)) card.focus({ preventScroll: true });
+              }} className="h-auto min-h-7 max-w-full whitespace-normal py-1 text-left">
                 {option.label}
               </Button>
             ))}

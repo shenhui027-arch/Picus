@@ -182,7 +182,7 @@ func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, r
 		return err
 	}
 	s := &result.stats
-	notes := RepoStats{NotesFiles: s.NotesFiles, NotesChunks: s.NotesChunks, NotesError: s.NotesError}
+	notes := RepoStats{NotesFiles: s.NotesFiles, NotesChunks: s.NotesChunks, NotesSkipped: s.NotesSkipped, NotesError: s.NotesError}
 	notes.LimitsHit = slices.DeleteFunc(slices.Clone(s.LimitsHit), func(limit string) bool { return !isNotesLimit(limit) })
 	*s = notes
 	budget := &indexBudget{files: &s.Files, chunks: &s.Chunks, maxFiles: repoFilesMax, maxChunks: repoChunksMax,
@@ -239,12 +239,12 @@ func (m *Module) syncCode(ctx context.Context, row repoRow, target repoTarget, r
 func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, repo *git.Repository, rules repoRules,
 	existing map[string]repoFile, result *repoSyncResult) {
 	s := &result.stats
-	s.NotesFiles, s.NotesChunks, s.NotesError = 0, 0, ""
+	s.NotesFiles, s.NotesChunks, s.NotesSkipped, s.NotesError = 0, 0, 0, ""
 	s.LimitsHit = slices.DeleteFunc(s.LimitsHit, isNotesLimit)
 	ctx, cancel := context.WithTimeout(ctx, repoNotesTimeout)
 	defer cancel()
 	budget := &indexBudget{files: &s.NotesFiles, chunks: &s.NotesChunks, maxFiles: repoNotesFilesMax, maxChunks: repoNotesChunksMax,
-		filesLimit: "notes_files", chunksLimit: "notes_chunks", stats: s}
+		filesLimit: "notes_files", chunksLimit: "notes_chunks", stats: s, skipped: &s.NotesSkipped}
 	kept := map[string]bool{}
 	commit, err := m.readNotes(ctx, row.ID, target, repo, rules, func(commit, filePath, blob string, read func() ([]byte, error)) error {
 		indexed, err := m.indexRepoFile(ctx, row, existing, budget, commit, filePath, blob, read)
@@ -275,16 +275,20 @@ func (m *Module) syncNotes(ctx context.Context, row repoRow, target repoTarget, 
 		}
 		return
 	}
-	result.notesCommit = commit
 	var removed []int64
 	for filePath, file := range existing {
 		if !kept[filePath] && rules.notes(filePath) {
 			removed = append(removed, file.id)
 		}
 	}
+	// The notes commit moves only once the notes are stored as of it; otherwise the next sync
+	// reads them again.
 	if err := m.store.finishFiles(dbCtx, row.ID, removed, commit, slices.Collect(maps.Keys(kept))); err != nil {
+		s.NotesError = "knowledge.repo_sync_failed"
 		m.log.Warn("finish release notes", "id", row.ID, "error", err)
+		return
 	}
+	result.notesCommit = commit
 }
 
 // readNotes calls index for each release notes file of the branch's newest commit, in tree order,
@@ -329,6 +333,16 @@ type indexBudget struct {
 	filesLimit, chunksLimit string // their names in RepoStats.LimitsHit
 	stats                   *RepoStats
 	countChunker            bool
+	// skipped, when set, counts every file left out (too large, binary, a too long line, a path
+	// taken) in one number of the phase's own instead of RepoStats' code counts.
+	skipped *int
+}
+
+func (b *indexBudget) skip(counter *int) {
+	if b.skipped != nil {
+		counter = b.skipped
+	}
+	*counter++
 }
 
 func (b *indexBudget) hit(limit string) error {
@@ -366,12 +380,12 @@ func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[st
 		return false, err
 	}
 	if data == nil {
-		b.stats.SkippedLarge++
+		b.skip(&b.stats.SkippedLarge)
 		return false, nil
 	}
 	text, ok := repoText(data)
 	if !ok {
-		b.stats.SkippedBinary++
+		b.skip(&b.stats.SkippedBinary)
 		return false, nil
 	}
 	split, err := m.splitRepoFile(ctx, filePath, text)
@@ -379,7 +393,7 @@ func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[st
 		return false, err
 	}
 	if split.longLine {
-		b.stats.SkippedLongLines++
+		b.skip(&b.stats.SkippedLongLines)
 		return false, nil
 	}
 	if len(split.chunks) == 0 {
@@ -390,7 +404,7 @@ func (m *Module) indexRepoFile(ctx context.Context, row repoRow, existing map[st
 	}
 	if err := m.store.saveRepoFile(ctx, row, commit, filePath, blob, text, split); err != nil {
 		if errors.Is(err, errRepoPathTaken) {
-			b.stats.SkippedConflict++
+			b.skip(&b.stats.SkippedConflict)
 			return false, nil
 		}
 		return false, err

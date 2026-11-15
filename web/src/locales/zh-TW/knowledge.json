@@ -230,7 +230,9 @@
       "notes": "釋出說明這次沒讀到：{{reason}}（程式碼索引不受影響）",
       "unindexed": "未索引：{{dirs}}",
       "limit_notes_files": "釋出說明達到 {{count, number}} 個檔案的上限，其餘沒有索引",
-      "limit_notes_chunks": "釋出說明達到 {{count, number}} 個片段的上限，其餘沒有索引"
+      "limit_notes_chunks": "釋出說明達到 {{count, number}} 個片段的上限，其餘沒有索引",
+      "notesSkipped_one": "釋出說明跳過了 {{count, number}} 個檔案（過大、非文本、行過長或路徑衝突）",
+      "notesSkipped_other": "釋出說明跳過了 {{count, number}} 個檔案（過大、非文本、行過長或路徑衝突）"
     },
     "syncNow": "立即同步",
     "edit": "編輯",
