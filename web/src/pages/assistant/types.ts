@@ -97,4 +97,4 @@ export interface Usage {
 }
 
 /** '' leaves the thinking effort to the model. */
-export type Reasoning = '' | 'low' | 'medium' | 'high' | 'max';
+export type Reasoning = '' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';

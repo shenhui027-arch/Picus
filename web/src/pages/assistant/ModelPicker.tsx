@@ -207,7 +207,7 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
                     className={`flex h-8 cursor-default select-none items-center gap-2 rounded-md px-2.5 text-[13px] motion-fast transition-colors ${index === active ? 'bg-panel-2' : ''}`}
                   >
                     <span className={`min-w-0 truncate ${selected ? 'font-medium text-fg' : 'text-fg'}`}>{model.name}</span>
-                    {model.id === defaultId && <span className="shrink-0 rounded bg-panel-2 px-1.5 text-[11px] leading-[18px] text-muted">{t('model.default')}</span>}
+                    {model.id === defaultId && <span className="shrink-0 text-[11px] text-dim">{t('model.default')}</span>}
                     <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-dim">
                       {model.context_window > 0 && <span title={t('model.window', { size: fullTokens(model.context_window) })}>{formatTokens(model.context_window)}</span>}
                       <Check size={14} aria-hidden className={`text-accent-fg ${selected ? '' : 'invisible'}`} />

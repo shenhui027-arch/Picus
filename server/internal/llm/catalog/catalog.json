@@ -1,0 +1,166 @@
+{
+  "providers": [
+    {
+      "id": "deepseek",
+      "kind": "openai",
+      "hosts": ["api.deepseek.com"],
+      "defaults": {
+        "max_output_field": "max_tokens",
+        "cache": {"hit_field": "prompt_cache_hit_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "_sources": [
+          {"fields": "replay", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15", "note": "with tools, reasoning_content of all earlier turns must be passed back, else 400"},
+          {"fields": "cache", "url": "https://api-docs.deepseek.com/api/create-chat-completion", "checked": "2026-11-15"}
+        ]
+      },
+      "models": [
+        {
+          "match": "deepseek-flash", "replay": "with_tools",
+          "context_window": 1048576, "max_output": 393216,
+          "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
+          "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/api/list-models", "checked": "2026-11-15"}, {"fields": "thinking", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15"}]
+        },
+        {
+          "match": "deepseek-v4-flash", "replay": "with_tools",
+          "context_window": 1048576, "max_output": 393216,
+          "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
+          "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/quick_start/pricing", "checked": "2026-11-15", "note": "old name of deepseek-flash, still accepted"}]
+        },
+        {
+          "match": "deepseek-v4-pro", "replay": "with_tools",
+          "context_window": 1048576, "max_output": 393216,
+          "thinking": {"format": "switch_effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
+          "_sources": [{"fields": "capacity", "url": "https://api-docs.deepseek.com/api/list-models", "checked": "2026-11-15"}, {"fields": "thinking", "url": "https://api-docs.deepseek.com/guides/thinking_mode", "checked": "2026-11-15"}]
+        }
+      ]
+    },
+    {
+      "id": "openai",
+      "kind": "openai",
+      "hosts": ["api.openai.com"],
+      "defaults": {
+        "replay": "never",
+        "max_output_field": "max_completion_tokens",
+        "cache": {"hit_field": "prompt_tokens_details.cached_tokens", "thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "_sources": [{"fields": "max_output_field", "url": "https://developers.openai.com/api/docs/api-reference/chat/create", "checked": "2026-11-15", "note": "max_tokens deprecated, not compatible with o-series"}]
+      },
+      "models": [
+        {"match": "gpt-4o", "context_window": 128000, "max_output": 16384,
+         "_sources": [{"fields": "capacity", "url": "https://developers.openai.com/api/docs/models/gpt-4o", "checked": "2026-11-15"}]},
+        {"match": "gpt-4.1", "context_window": 1047576, "max_output": 32768,
+         "_sources": [{"fields": "capacity", "url": "https://developers.openai.com/api/docs/models/gpt-4.1", "checked": "2026-11-15"}]},
+        {"match": "gpt-5", "context_window": 400000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high"}, "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5", "checked": "2026-11-15", "note": "maximum input 272,000"}]},
+        {"match": "gpt-5-pro", "context_window": 400000, "max_output": 272000,
+         "thinking": {"format": "effort", "levels": {"high": "high"}, "default": "high", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5-pro", "checked": "2026-11-16", "note": "only reasoning.effort high; Responses API only, Chat Completions not supported"}]},
+        {"match": "gpt-5.6-sol", "context_window": 1050000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "medium", "off": "none", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models/gpt-5.6-sol", "checked": "2026-11-15", "note": "maximum input 922,000"}]},
+        {"match": "gpt-6-astra", "context_window": 1050000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models", "checked": "2026-11-15", "note": "catalog page only (1.05M)"}]},
+        {"match": "gpt-6.1-sol", "context_window": 1050000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models", "checked": "2026-11-15", "note": "catalog page only (1.05M)"}]},
+        {"match": "gpt-6.1-terra", "context_window": 1050000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "off": "none", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models", "checked": "2026-11-15", "note": "catalog page only (1.05M)"}]},
+        {"match": "gpt-6-luna", "context_window": 1050000, "max_output": 128000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "off": "none", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://developers.openai.com/api/docs/models", "checked": "2026-11-15", "note": "catalog page only (1.05M)"}]},
+        {"match": "o3", "context_window": 200000, "max_output": 100000,
+         "thinking": {"format": "effort", "levels": {"low": "low", "medium": "medium", "high": "high"}, "on_by_default": true},
+         "_sources": [{"fields": "capacity", "url": "https://developers.openai.com/api/docs/models/o3", "checked": "2026-11-15"}, {"fields": "thinking", "unverified": true, "note": "effort values not stated on the model page"}]}
+      ]
+    },
+    {
+      "id": "kimi",
+      "kind": "openai",
+      "hosts": ["api.moonshot.cn", "api.moonshot.ai"],
+      "defaults": {
+        "max_output_field": "max_completion_tokens",
+        "cache": {"thinking_field": "completion_tokens_details.reasoning_tokens"},
+        "_sources": [
+          {"fields": "replay", "url": "https://platform.kimi.com/docs/guide/use-thinking-models.md", "checked": "2026-11-15", "note": "multi-turn and tool calls: pass the whole assistant message back, reasoning_content included"},
+          {"fields": "max_output_field", "url": "https://platform.kimi.com/docs/api/chat", "checked": "2026-11-15", "note": "max_tokens deprecated"}
+        ]
+      },
+      "models": [
+        {"match": "kimi-k3", "replay": "always", "context_window": 1048576, "max_output": 1048576,
+         "thinking": {"format": "effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "max", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://platform.kimi.com/docs/guide/kimi-k3-quickstart.md", "checked": "2026-11-15", "note": "thinking cannot be turned off"}]},
+        {"match": "kimi-k3.1-pro", "replay": "always", "context_window": 1048576, "max_output": 1048576,
+         "thinking": {"format": "effort", "levels": {"low": "low", "high": "high", "max": "max"}, "default": "max", "on_by_default": true},
+         "_sources": [{"fields": "capacity,thinking", "url": "https://platform.kimi.com/docs/guide/kimi-k3-1-pro-quickstart.md", "checked": "2026-11-15", "note": "thinking cannot be turned off"}]}
+      ]
+    },
+    {
+      "id": "anthropic",
+      "kind": "anthropic",
+      "defaults": {
+        "replay": "always",
+        "max_output_field": "max_tokens",
+        "cache": {"hit_field": "cache_read_input_tokens", "write_field": "cache_creation_input_tokens", "thinking_field": "output_tokens_details.thinking_tokens"},
+        "_sources": [
+          {"fields": "replay", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking", "checked": "2026-11-15", "note": "within a tool-use turn thinking blocks must go back unmodified; across turns recommended"},
+          {"fields": "cache", "url": "https://platform.claude.com/docs/en/api/messages/create", "checked": "2026-11-15"},
+          {"fields": "max_output", "url": "https://platform.claude.com/docs/en/about-claude/models/overview", "checked": "2026-11-15", "note": "synchronous Messages API: 128K for the 1M-window models, 64K for the 4.5 family"}
+        ]
+      },
+      "models": [
+        {"match": "claude-fable-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15", "note": "always thinks"}, {"fields": "capacity", "url": "https://platform.claude.com/docs/en/build-with-claude/context-windows", "checked": "2026-11-15", "note": "stated as 1M"}]},
+        {"match": "claude-mythos-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15"}]},
+        {"match": "claude-opus-5-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "medium", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/effort", "checked": "2026-11-15", "note": "cannot turn thinking off"}]},
+        {"match": "claude-opus-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15", "note": "disabled only at effort high or below"}]},
+        {"match": "claude-sonnet-5-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "off": "between_tools", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15", "note": "off is between_tools, only at effort high or below"}]},
+        {"match": "claude-sonnet-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "off": "disabled", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15"}]},
+        {"match": "claude-haiku-5-5", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "medium", "off": "disabled", "on_by_default": true},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15", "note": "disabled only at effort high or below; prompts over 100k cost more"}]},
+        {"match": "claude-opus-4-8", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15", "note": "off unless asked for"}]},
+        {"match": "claude-opus-4-7", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "default": "high", "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting", "checked": "2026-11-15"}]},
+        {"match": "claude-opus-4-6", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "max": "max"}, "default": "high", "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/effort", "checked": "2026-11-15", "note": "no xhigh"}]},
+        {"match": "claude-sonnet-4-6", "context_window": 1000000, "max_output": 128000,
+         "thinking": {"format": "adaptive", "levels": {"low": "low", "medium": "medium", "high": "high", "max": "max"}, "default": "high", "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/effort", "checked": "2026-11-15", "note": "no xhigh"}]},
+        {"match": "claude-opus-4-5", "context_window": 200000, "max_output": 64000,
+         "thinking": {"format": "budget", "levels": {"low": "", "medium": "", "high": "", "max": ""}, "budgets": {"low": 2048, "medium": 8192, "high": 16384, "max": 32000}, "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking", "checked": "2026-11-15", "note": "budget style only; budget at least 1024 and below max_tokens"}]},
+        {"match": "claude-sonnet-4-5", "context_window": 200000, "max_output": 64000,
+         "thinking": {"format": "budget", "levels": {"low": "", "medium": "", "high": "", "max": ""}, "budgets": {"low": 2048, "medium": 8192, "high": 16384, "max": 32000}, "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking", "checked": "2026-11-15", "note": "deprecated, retires 2026-11-30"}]},
+        {"match": "claude-haiku-4-5", "context_window": 200000, "max_output": 64000,
+         "thinking": {"format": "budget", "levels": {"low": "", "medium": "", "high": "", "max": ""}, "budgets": {"low": 2048, "medium": 8192, "high": 16384, "max": 32000}, "off": "disabled"},
+         "_sources": [{"fields": "thinking", "url": "https://platform.claude.com/docs/en/build-with-claude/extended-thinking", "checked": "2026-11-15"}]}
+      ]
+    },
+    {
+      "id": "openai-compatible",
+      "kind": "openai",
+      "defaults": {
+        "replay": "unknown",
+        "max_output_field": "max_tokens"
+      },
+      "models": []
+    }
+  ]
+}
