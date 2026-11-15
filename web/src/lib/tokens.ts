@@ -19,12 +19,11 @@ export function fullTokens(n: number): string {
   return formatNumber(n);
 }
 
-/** A count as it goes into a field: "128K" or "1M" when that is exact, the digits otherwise; "" for 0 (not known). */
+/** A count as it goes into a field: "128K", "1M" or "1.05M" when that is exact, the digits otherwise; "" for 0 (not known). */
 export function tokenInput(n: number): string {
   if (n <= 0) return '';
-  if (n % 1_000_000 === 0) return `${n / 1_000_000}M`;
-  if (n % 1000 === 0) return `${n / 1000}K`;
-  return String(n);
+  if (n % 1000 !== 0) return String(n);
+  return n >= 1_000_000 ? `${n / 1_000_000}M` : `${n / 1000}K`;
 }
 
 /**
