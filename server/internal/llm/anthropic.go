@@ -180,9 +180,22 @@ func (c *anthropicClient) think(params *anthropic.MessageNewParams, req Request)
 	if forced || inToolLoop {
 		return
 	}
-	params.MaxTokens += budget
+	total := params.MaxTokens + budget
+	if c.maxOutput > 0 && total > int64(c.maxOutput) {
+		// The model refuses max_tokens past its own cap: the budget gives way, to at most half of
+		// it, and the API wants the budget below max_tokens and at least 1024.
+		total = int64(c.maxOutput)
+		budget = min(budget, total/2)
+	}
+	if budget < minThinkingBudget || budget >= total {
+		return
+	}
+	params.MaxTokens = total
 	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(budget)
 }
+
+// minThinkingBudget is the smallest thinking budget the Anthropic API takes.
+const minThinkingBudget = 1024
 
 // anthropicFailure prefers the error of the context (cancelled, timed out) over the transport error it caused.
 func anthropicFailure(ctx context.Context, err error, key string) error {

@@ -193,10 +193,19 @@ func (s *Service) HasDefault(ctx context.Context, db Querier, purpose string) (b
 	return ok, nil
 }
 
-// Backfill fills in, from the table of known models, the context window and answer cap of models
-// that have none (0), and reasoning where neither window nor reasoning was known (as the migration
-// from one-model-per-provider, or an older table, left them). It is idempotent; call it at startup.
+// Backfill fills in, once, from the table of known models, the context window and answer cap of
+// models that have none (0), and reasoning where neither window nor reasoning was known (as the
+// migration from one-model-per-provider, or an older table, left them). Call it at startup.
 func (s *Service) Backfill(ctx context.Context) error {
+	// Once: models added since are filled when they are added, and a value cleared later is the
+	// administrator's to clear.
+	tag, err := s.pool.Exec(ctx, `INSERT INTO llm_backfills (name) VALUES ('known_models_v2') ON CONFLICT DO NOTHING`)
+	if err != nil {
+		return fmt.Errorf("backfill models: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return nil
+	}
 	rows, err := s.pool.Query(ctx, `SELECT id, model FROM llm_models WHERE context_window = 0 OR max_output = 0`)
 	if err != nil {
 		return fmt.Errorf("backfill models: %w", err)

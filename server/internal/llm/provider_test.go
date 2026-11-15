@@ -760,3 +760,21 @@ func TestThinkingStreamsApartAndCutOffIsSaid(t *testing.T) {
 		t.Fatalf("anthropic: thought %q, %+v", thought.String(), resp)
 	}
 }
+
+// A model's own output cap holds when it thinks: the budget gives way, so max_tokens never passes
+// the cap (the API refuses that), and the budget stays below max_tokens.
+func TestAnthropicThinkingStaysWithinTheModelsCap(t *testing.T) {
+	ask := Request{Messages: []Message{{Role: RoleUser, Text: "为什么 CPU 高"}}, Reasoning: ReasoningHigh}
+	body, _ := chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 64000) }, ask)
+	thinking, _ := body["thinking"].(map[string]any)
+	maxTokens, _ := body["max_tokens"].(float64)
+	budget, _ := thinking["budget_tokens"].(float64)
+	if maxTokens > 64000 || budget <= 0 || budget >= maxTokens {
+		t.Fatalf("max_tokens %v, budget %v", maxTokens, budget)
+	}
+	// A cap too small to share leaves thinking off.
+	body, _ = chatOnce(t, anthropicTextStream, func(url string) Client { return newAnthropic(url, "m", "k", true, 1500) }, ask)
+	if _, sent := body["thinking"]; sent || body["max_tokens"].(float64) > 1500 {
+		t.Fatalf("a small cap: %v", body)
+	}
+}
