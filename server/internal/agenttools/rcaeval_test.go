@@ -25,7 +25,7 @@ import (
 	"picus/internal/telemetry"
 )
 
-// The evaluation of the second phase (docs/设计/排障算法.md): 30
+// The evaluation of the troubleshooting algorithm (docs/设计/排障算法.md): 30
 // classes of simulated faults, three seeds each, served by stand-ins for Prometheus, Tempo and Loki,
 // go through the real telemetry routes and the real tools.
 //
@@ -34,10 +34,9 @@ import (
 // RCAEVAL_REPORT=<file> also writes the table as Markdown.
 //
 // Two parts. The baseline replays what a model typically asks today and measures whether the root
-// cause is even visible in what it gets. The second part judges the phase-two tools
-// (get_rca_candidates, service_anomalies, trace_error_summary) by the contract below; until they
-// exist it is reported as not implemented and does not fail. Once they exist, every assertion is
-// hard, for every scenario and seed.
+// cause is even visible in what it gets. The second part judges the tools (get_rca_candidates,
+// service_anomalies, trace_error_summary) by the contract below; every assertion is hard, for
+// every scenario and seed.
 
 const (
 	rcaResultCap  = 16 << 10 // what the engine gives the model of one result
@@ -303,7 +302,7 @@ func evalRCA(name string, seed int64) (row rcaRow) {
 	row.baseSeen = mentions(given.String(), sc.RootObject)
 	row.baseQueries = [3]int{prom.Queries(), tempo.Searches() + tempo.Fetched(), loki.Queries()}
 
-	// ---- the second phase, by its contract ----
+	// ---- the tools, by their contract ----
 	if _, ok := byName["get_rca_candidates"]; !ok {
 		return row
 	}
