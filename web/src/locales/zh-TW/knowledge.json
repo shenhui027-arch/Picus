@@ -32,7 +32,7 @@
     "ignoredKeywords": "關鍵詞太多，只用了前 {{limit}} 個，後面的 {{ignored}} 個沒有參與檢索。",
     "empty": {
       "none": "還沒有匯入文件",
-      "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入",
+      "noneNoAccess": "還沒有匯入文件，請聯絡有操作權限的同事匯入",
       "start": "輸入關鍵詞開始查詢",
       "noResults": "沒有找到包含「{{q}}」的文件",
       "clearType": "清除篩選",
@@ -83,7 +83,7 @@
     "empty": {
       "filtered": "沒有符合條件的文件，換個關鍵詞或類型試試",
       "none": "還沒有匯入文件",
-      "noneNoAccess": "還沒有匯入文件，請聯絡有操作許可權的同事匯入"
+      "noneNoAccess": "還沒有匯入文件，請聯絡有操作權限的同事匯入"
     },
     "delete": "刪除",
     "deleteNamed": "刪除 {{title}}",
@@ -107,7 +107,7 @@
     "runbook": "Runbook",
     "case": "歷史案例",
     "manual": "產品手冊",
-    "code": "程式碼倉庫"
+    "code": "程式碼儲存庫"
   },
   "image": "圖片：{{name}}",
   "import": {
@@ -181,10 +181,10 @@
     "index_action_unknown": "不支援這個操作"
   },
   "repos": {
-    "title": "程式碼倉庫",
-    "add": "接入倉庫",
-    "empty": "還沒有接入程式碼倉庫",
-    "emptyNoAccess": "還沒有接入程式碼倉庫，請聯絡管理員接入",
+    "title": "程式碼儲存庫",
+    "add": "接入儲存庫",
+    "empty": "還沒有接入程式碼儲存庫",
+    "emptyNoAccess": "還沒有接入程式碼儲存庫，請聯絡管理員接入",
     "columns": {
       "name": "名稱",
       "address": "地址與分支",
@@ -239,8 +239,8 @@
     "delete": {
       "action": "刪除",
       "title": "刪除來源「{{name}}」？",
-      "consequence_one": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；倉庫本身不受影響。不能恢復。",
-      "consequence_other": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；倉庫本身不受影響。不能恢復。",
+      "consequence_one": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；儲存庫本身不受影響。不能恢復。",
+      "consequence_other": "它的 {{count, number}} 個已索引檔案會一併從知識庫刪除，檢索和 AI 對話不再引用；儲存庫本身不受影響。不能恢復。",
       "confirm": "刪除來源和索引"
     },
     "interval": {
@@ -251,32 +251,32 @@
       "daily": "每天"
     },
     "form": {
-      "addTitle": "接入程式碼倉庫",
+      "addTitle": "接入程式碼儲存庫",
       "editTitle": "編輯「{{name}}」",
-      "url": "倉庫地址（HTTPS）",
+      "url": "儲存庫網址（HTTPS）",
       "branch": "分支",
       "version": "在用版本",
       "versionTip": "程式碼按這個標籤索引；測試連線後列出全部標籤",
       "versionBranch": "跟隨分支",
-      "token": "訪問令牌",
-      "tokenTip": "私有倉庫需要，只需讀取許可權",
+      "token": "存取權杖",
+      "tokenTip": "私有儲存庫需要，只需讀取權限",
       "tokenKeep": "已儲存，留空不修改",
-      "tokenMoved": "伺服器地址已變，需重新填寫令牌",
-      "tokenHttp": "http 地址不能使用令牌",
-      "clearToken": "移除已儲存的令牌",
+      "tokenMoved": "伺服器地址已變，需重新填寫權杖",
+      "tokenHttp": "http 地址不能使用權杖",
+      "clearToken": "移除已儲存的權杖",
       "name": "名稱",
       "interval": "同步間隔",
       "scope": "納入範圍",
-      "scopeAll": "整個倉庫",
+      "scopeAll": "整個儲存庫",
       "scopePaths": "{{count}} 個路徑",
       "scopeTypes": "{{count}} 種檔案類型",
       "include": "納入的路徑",
-      "includePlaceholder": "留空 = 整個倉庫",
+      "includePlaceholder": "留空 = 整個儲存庫",
       "listTip": "每行一項，也可以用逗號分隔",
       "exclude": "排除",
       "extensions": "檔案類型",
       "notes": "釋出說明路徑",
-      "notesTip": "從倉庫根目錄算起的路徑或目錄，只收文件；從分支讀取，其餘按在用版本讀取",
+      "notesTip": "從儲存庫根目錄算起的路徑或目錄，只收文件；從分支讀取，其餘按在用版本讀取",
       "test": "測試連線",
       "testing": "正在連線",
       "testOk": "連線成功",
@@ -284,8 +284,8 @@
       "save": "儲存",
       "saving": "正在檢查並儲存",
       "vector": "參與向量索引",
-      "vectorWarn": "這個倉庫的程式碼片段會發送到向量模型的服務",
-      "vectorWarnHost": "這個倉庫的程式碼片段會發送到 {{host}}"
+      "vectorWarn": "這個儲存庫的程式碼片段會發送到向量模型的服務",
+      "vectorWarnHost": "這個儲存庫的程式碼片段會發送到 {{host}}"
     },
     "vector": "向量",
     "version": "在用版本",
