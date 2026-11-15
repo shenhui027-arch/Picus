@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { useEffect, useMemo, useState } from 'react';
 import i18n from '../../i18n';
 import { api } from '../../lib/api';
-import type { Step } from '../assistant/types';
+import type { Retry, Step } from '../assistant/types';
 
 export type ReportStatus = 'queued' | 'investigating' | 'pending' | 'confirmed' | 'rejected' | 'inconclusive' | 'failed' | 'skipped';
 
@@ -33,6 +33,9 @@ export interface Report {
   requested_by: string;
   status: ReportStatus;
   reason_code: string;
+  /** The values the reason is worded with: set when the run failed on the model (status, detail, retries, retry_after_s, retry_cap_s). Absent on older reports. */
+  reason_params?: Record<string, string | number> | null;
+  /** The server's own wording, in Chinese; shown when the code is not one this console words. */
   reason: string;
   model_name: string;
   run_id: number | null;
@@ -58,6 +61,8 @@ export interface Report {
   ruled_out?: { candidate: string; reason: string }[] | null;
   /** Fields the platform cut short as it stored the report: "root_cause", "evidence[2].finding" (indexes from 0), or a whole list ("evidence"). Absent on older reports. */
   truncated_fields?: string[];
+  /** Set while the model call of a running investigation waits to be sent again. */
+  retry?: Retry;
 }
 
 export interface HistoryEntry {

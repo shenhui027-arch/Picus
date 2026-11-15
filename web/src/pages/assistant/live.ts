@@ -1,3 +1,4 @@
+import { retryParams } from './retry';
 import type { Message, Notice, Step, StreamEvent } from './types';
 
 /** The exchange being streamed right now, built up from events until the server's own copy arrives. */
@@ -71,14 +72,13 @@ export function applyEvent(live: Live | null, event: StreamEvent): Live | null {
       return { ...live, notices: [...live.notices, { message: event.message, code: event.code }] };
     case 'retry': {
       const parent = event.parent_step_id ?? null;
-      const { attempt, max, wait_ms: waitMS, discard } = event.retry;
       // One line for the retries of a turn: the latest replaces the one before.
-      const notice = { message: event.message, code: retryCode, params: { attempt, max, seconds: Math.max(1, Math.round(waitMS / 1000)) } };
+      const notice = { message: event.message, code: retryCode, params: retryParams(event.retry) };
       return {
         ...live,
         thinking: parent === null ? '' : live.thinking,
         notices: [...live.notices.filter(n => n.code !== retryCode), notice],
-        assistant: { ...live.assistant, steps: discard ? dropText(steps, parent) : steps },
+        assistant: { ...live.assistant, steps: event.retry.discard ? dropText(steps, parent) : steps },
       };
     }
     case 'done':

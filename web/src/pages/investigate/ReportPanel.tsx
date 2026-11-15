@@ -6,6 +6,7 @@ import { formatAgo, formatClock } from '../../lib/format';
 import { useMe } from '../../lib/session';
 import { Badge, Button, EmptyState, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Tooltip, type Tone } from '../../ui';
 import { ModelCalls } from '../assistant/ModelCalls';
+import { failureText, retryParams } from '../assistant/retry';
 import { Steps } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
@@ -19,10 +20,30 @@ import { LogEvidence } from './LogEvidence';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
 import { QuietMark, Truncated } from './Truncated';
 
-/** The server's own wording for why a report has no conclusion, translated when its stable reason code is known; otherwise its text as is. */
+/**
+ * Why a report has no conclusion, translated when its stable reason code is known, a model failure as
+ * the assistant words one (with what its retries came to); otherwise the server's text as is.
+ */
 function useReason() {
   const { t } = useTranslation('investigate', { keyPrefix: 'reason' });
-  return (report: Report) => t(`${report.status}.${report.reason_code}`, { defaultValue: report.reason });
+  const { t: tAssistant } = useTranslation('assistant');
+  // Not suspended on: the server's wording stands in until the model reasons have loaded.
+  const { t: tLlm } = useTranslation('llm', { useSuspense: false });
+  return (report: Report) => {
+    const params = report.reason_params ?? {};
+    return failureText(tLlm, tAssistant, report.reason_code, params, report.reason, code => t(`${report.status}.${code}`, { ...params, defaultValue: report.reason }));
+  };
+}
+
+/** What a running investigation is doing: waiting to send its model call again, or gathering evidence. */
+function Investigating({ retry }: { retry: Report['retry'] }) {
+  const { t } = useTranslation('investigate');
+  const { t: tAssistant } = useTranslation('assistant');
+  return (
+    <p key={retry ? `retry-${retry.attempt}` : 'working'} role="status" className="ui-reveal m-0 text-[13px] text-muted">
+      {retry ? tAssistant('notices.model_retry', retryParams(retry)) : t('investigatingNote')}
+    </p>
+  );
 }
 
 const statusTone: Record<ReportStatus, Tone> = {
@@ -415,7 +436,7 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         )}
 
         {status === 'queued' && <p className="m-0 text-[13px] text-muted">{t('queuedNote')}</p>}
-        {status === 'investigating' && <p className="m-0 text-[13px] text-muted">{t('investigatingNote')}</p>}
+        {status === 'investigating' && <Investigating retry={report.retry} />}
 
         {(status === 'inconclusive' || status === 'failed') && reason && <p className={`m-0 text-[13px] leading-5 ${status === 'failed' ? 'text-bad-text' : ''}`}>{reason}</p>}
 

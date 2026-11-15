@@ -952,6 +952,36 @@ func TestTooLongRequestsAreWordedAsSuch(t *testing.T) {
 	}
 }
 
+// Throttling and exhausted credit are told apart: the first is waited out, the second needs the
+// account looked at. Credit counts as gone on 402, or on a 429 whose code or message says so.
+func TestRateLimitAndQuotaAreWordedApart(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		err    *Error
+		code   string
+		status int
+	}{
+		{"throttled", &Error{Status: 429, Code: "rate_limit_exceeded", Detail: "Rate limit reached"}, "rate_limited", 429},
+		{"throttled, no words", &Error{Status: 429}, "rate_limited", 429},
+		{"quota code", &Error{Status: 429, Code: "insufficient_quota", Detail: "You exceeded your current quota"}, "quota_exceeded", 429},
+		{"balance", &Error{Status: 429, Detail: "账户余额不足"}, "quota_exceeded", 429},
+		{"payment required", &Error{Status: 402, Detail: "Insufficient Balance"}, "quota_exceeded", 402},
+		{"payment required, no words", &Error{Status: 402}, "quota_exceeded", 402},
+	} {
+		reason, text := Explain(c.err)
+		quota := strings.Contains(text, "额度")
+		if reason.Code != c.code || reason.Params["status"] != c.status || quota != (c.code == "quota_exceeded") || !strings.Contains(text, c.err.Detail) {
+			t.Errorf("%s: %s %v %q", c.name, reason.Code, reason.Params, text)
+		}
+	}
+	if _, text := Explain(&Error{Status: 429}); text != "对方限流（429），请稍后重试" {
+		t.Errorf("throttled: %q", text)
+	}
+	if _, text := Explain(&Error{Status: 402}); text != "账户额度用尽或余额不足（402），请检查账户的额度与余额" {
+		t.Errorf("payment required: %q", text)
+	}
+}
+
 // DeepSeek: thinking switched on with its effort (medium is not offered: high), the thinking of
 // earlier answers sent back when the request carries tools and only then, no forced tool choice,
 // the model's cap or the caller's smaller one.

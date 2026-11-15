@@ -267,6 +267,9 @@ type Step struct {
 	DurationMS int64     `json:"duration_ms"`
 	// Usage is set on model steps: how the turn ended and what it cost.
 	Usage *StepUsage `json:"usage,omitempty"`
+	// Retries is how many times a model step was sent again after a passing failure or an empty
+	// answer; 0 for every other step.
+	Retries int `json:"retries"`
 	// Reasoning is the thinking of a model step as stored (nil when there was none or it was too
 	// large to keep); loaded by Engine.Step only. It never leaves the server: no JSON, no logs.
 	Reasoning *llm.Reasoning `json:"-"`
@@ -303,4 +306,5 @@ type Retry struct {
 	Max     int   `json:"max"`     // retries allowed for one turn
 	WaitMS  int64 `json:"wait_ms"` // before the call is sent again
 	Discard bool  `json:"discard"` // the failed call had streamed text, now void
+	Empty   bool  `json:"empty"`   // the call came back with neither text nor a tool call, rather than failing
 }

@@ -182,7 +182,9 @@
     "loadingResult": "Loading the result…",
     "resultFailed": "Could not load the result: {{error}}",
     "empty": "Nothing was returned",
-    "retry": "Retry"
+    "retry": "Retry",
+    "retried_one": "Retried once",
+    "retried_other": "Retried {{count}} times"
   },
   "calls": {
     "count_one": "{{count}} model call",
@@ -209,6 +211,7 @@
   "notices": {
     "tools_unavailable": "A group of tools is temporarily unavailable and won't be used in this reply",
     "model_retry": "The model is temporarily unavailable. Retry {{attempt}} of {{max}} in {{seconds}}s",
+    "model_retry_empty": "The model gave no answer. Retry {{attempt}} of {{max}} in {{seconds}}s",
     "compacting": "Compacting the earlier conversation"
   },
   "drawer": {

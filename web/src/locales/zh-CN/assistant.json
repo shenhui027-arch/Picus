@@ -181,7 +181,8 @@
     "loadingResult": "正在读取结果…",
     "resultFailed": "读取结果失败：{{error}}",
     "empty": "没有返回内容",
-    "retry": "重试"
+    "retry": "重试",
+    "retried": "已重试 {{count}} 次"
   },
   "calls": {
     "count_one": "{{count}} 次模型调用",
@@ -208,6 +209,7 @@
   "notices": {
     "tools_unavailable": "有一组工具暂时不可用，本次回复不会用到它们",
     "model_retry": "模型暂时不可用，{{seconds}} 秒后第 {{attempt}} 次重试（最多 {{max}} 次）",
+    "model_retry_empty": "模型没有给出回答，{{seconds}} 秒后第 {{attempt}} 次重试（最多 {{max}} 次）",
     "compacting": "正在压缩较早的对话"
   },
   "drawer": {

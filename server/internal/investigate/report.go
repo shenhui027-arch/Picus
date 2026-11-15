@@ -34,6 +34,9 @@ type Report struct {
 	RequestedBy string `json:"requested_by"`
 	Status      string `json:"status"`
 	ReasonCode  string `json:"reason_code"`
+	// ReasonParams are the values the console words the reason with; empty unless the run failed on
+	// the model (status, detail, retries, retry_after_s, retry_cap_s).
+	ReasonParams map[string]any `json:"reason_params"`
 	// Language is what the report was asked to be written in (zh-CN, zh-TW, en); empty for reports from before it was recorded.
 	Language       string        `json:"-"`
 	Reason         string        `json:"reason"`
@@ -61,6 +64,9 @@ type Report struct {
 	// TruncatedFields names the fields the platform cut short as the report was stored: a text field
 	// ("root_cause", "evidence[2].finding", indexes from 0) or a whole list ("evidence", "gaps").
 	TruncatedFields []string `json:"truncated_fields"`
+	// Retry is set while the model call of a running investigation waits to be sent again; it is
+	// known to the process running it only, and gone once the call goes through or the run ends.
+	Retry *agent.Retry `json:"retry,omitempty"`
 }
 
 // Evidence is one fact backed by one successful tool call of the run.
@@ -479,21 +485,22 @@ func formatWindow(t *time.Time) string {
 
 // outcome is what a finished run makes of a report.
 type outcome struct {
-	status      string
-	reasonCode  string
-	reason      string
-	rootCause   string
-	candidate   string
-	refutation  string
-	ruledOut    []RuledOut
-	object      string
-	windowStart *time.Time
-	windowEnd   *time.Time
-	evidence    []Evidence
-	gaps        []string
-	traceResume []TraceResume
-	actions     []Action
-	truncated   []string // lists cut to what a report keeps; saveFinished adds the text fields it cuts
+	status       string
+	reasonCode   string
+	reasonParams map[string]any
+	reason       string
+	rootCause    string
+	candidate    string
+	refutation   string
+	ruledOut     []RuledOut
+	object       string
+	windowStart  *time.Time
+	windowEnd    *time.Time
+	evidence     []Evidence
+	gaps         []string
+	traceResume  []TraceResume
+	actions      []Action
+	truncated    []string // lists cut to what a report keeps; saveFinished adds the text fields it cuts
 }
 
 const (
@@ -524,6 +531,11 @@ func settle(res agent.Result, steps []agent.Step) (out outcome) {
 			reason = "调查没有完成"
 		}
 		out = outcome{status: StatusFailed, reasonCode: "run_failed", reason: reason}
+		// The code the run gave its failure (no_answer, llm.rate_limited, ...) and its params, so the
+		// console words it in the reader's language; the text stays for anything else.
+		if res.ErrorReason.Code != "" {
+			out.reasonCode, out.reasonParams = res.ErrorReason.Code, res.ErrorReason.Params
+		}
 		fromDraft(&out, steps)
 		return out
 	case res.Status == agent.StatusCancelled:

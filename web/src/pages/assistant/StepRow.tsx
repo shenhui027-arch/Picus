@@ -1,4 +1,4 @@
-import { Ban, ChevronRight, CircleCheck, CircleX, LoaderCircle } from 'lucide-react';
+import { Ban, ChevronRight, CircleCheck, CircleX, LoaderCircle, RotateCcw } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -147,6 +147,17 @@ const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: 
   );
 });
 
+/** A model turn that went through only after being sent again says how many times, before what it wrote. */
+function Retried({ count }: { count: number }) {
+  const { t } = useTranslation('assistant');
+  return (
+    <p className="m-0 flex items-center gap-1.5 text-xs leading-5 text-dim">
+      <RotateCcw size={12} className="shrink-0" aria-hidden />
+      {t('steps.retried', { count })}
+    </p>
+  );
+}
+
 /**
  * The steps that ran directly under `parent` (null: the coordinator itself), in order: text as
  * Markdown, and each run of consecutive calls as one compact list. `writing` puts the caret after
@@ -156,7 +167,9 @@ const TextSegment = memo(function TextSegment({ text, quiet, writing }: { text: 
 export function Steps({ steps, parent, loadStep, writing = false, turnErrors = false }: { steps: Step[]; parent: number | null; loadStep?: LoadStep; writing?: boolean; turnErrors?: boolean }) {
   // `turnErrors`: a model turn that failed says why under its text, for a page where nothing else says it.
   const failedTurn = (step: Step) => turnErrors && step.kind === 'model' && step.status === 'error' && step.error !== '';
-  const level = steps.filter(step => (step.parent_step_id ?? null) === parent && !(step.kind === 'model' && step.text.trim() === '' && !failedTurn(step)));
+  // A failed turn's error already says what its retries came to.
+  const retried = (step: Step) => step.kind === 'model' && step.status === 'ok' && (step.retries ?? 0) > 0;
+  const level = steps.filter(step => (step.parent_step_id ?? null) === parent && !(step.kind === 'model' && step.text.trim() === '' && !failedTurn(step) && !retried(step)));
   const groups: Step[][] = [];
   for (const step of level) {
     const last = groups[groups.length - 1];
@@ -174,6 +187,11 @@ export function Steps({ steps, parent, loadStep, writing = false, turnErrors = f
                 <CircleX size={14} className="shrink-0 text-bad" aria-hidden />
                 {group[0].error}
               </p>
+            </div>
+          ) : retried(group[0]) ? (
+            <div key={group[0].id} className="flex flex-col gap-1.5">
+              <Retried count={group[0].retries ?? 0} />
+              {group[0].text.trim() !== '' && <TextSegment text={group[0].text} quiet={parent !== null} writing={writing && index === groups.length - 1} />}
             </div>
           ) : (
             <TextSegment key={group[0].id} text={group[0].text} quiet={parent !== null} writing={writing && index === groups.length - 1} />

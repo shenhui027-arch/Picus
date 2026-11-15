@@ -46,11 +46,12 @@ func TestRetryPassingFailure(t *testing.T) {
 			retries = append(retries, *ev.Retry)
 		}
 	}
-	if len(retries) != 2 || retries[1].Attempt != 2 || retries[1].Max != maxRetries {
+	if len(retries) != 2 || retries[1].Attempt != 2 || retries[1].Max != maxRetries || retries[0].Empty || retries[1].Empty {
 		t.Fatalf("retry events %+v", retries)
 	}
+	// The model step keeps how many times it was sent again, for the console to word.
 	got := steps(t, e, res.RunID)
-	if len(got) != 1 || got[0].Status != StepOK || !strings.Contains(got[0].Summary, "重试了 2 次") {
+	if len(got) != 1 || got[0].Status != StepOK || got[0].Retries != 2 || !strings.Contains(got[0].Summary, "模型暂时不可用，重试了 2 次") {
 		t.Fatalf("steps %+v", got)
 	}
 }
@@ -95,7 +96,7 @@ func TestNoRetry(t *testing.T) {
 				t.Fatalf("result %+v after %d calls, waits %v", res, model.calls(), *waits)
 			}
 			params := res.ErrorReason.Params
-			if name == "wait too long" && (!strings.Contains(res.Error, "服务端要求等待 1 分钟") ||
+			if name == "wait too long" && (!strings.Contains(res.Error, "（服务端要求等待 1 分钟后再试，超过了最多等待的 30 秒，没有再试）") ||
 				params[ParamRetryAfter] != int64(60) || params[ParamRetryCap] != int64(30) || params[ParamRetries] != nil) {
 				t.Fatalf("error %q, params %v", res.Error, params)
 			}
@@ -111,9 +112,33 @@ func TestEmptyAnswerRetried(t *testing.T) {
 	noWait(e)
 	empty := func(llm.Request) (llm.Response, error) { return llm.Response{StopReason: llm.StopEnd}, nil }
 	model := script(empty, say("有内容了。"))
-	res := mustRun(t, e, context.Background(), Request{Model: model})
+	var events []Event
+	res := mustRun(t, e, context.Background(), Request{Model: model, OnEvent: func(ev Event) { events = append(events, ev) }})
 	if res.Status != StatusCompleted || res.Text != "有内容了。" || model.calls() != 2 {
 		t.Fatalf("result %+v after %d calls", res, model.calls())
+	}
+	// Nothing failed: the model gave no answer, and the retry and the step say that.
+	var retry *Event
+	for i := range events {
+		if events[i].Type == EventRetry {
+			retry = &events[i]
+		}
+	}
+	if retry == nil || !retry.Retry.Empty || !strings.HasPrefix(retry.Message, "模型没有给出回答，1 秒后第 1 次重试") {
+		t.Fatalf("retry event %+v", retry)
+	}
+	got := steps(t, e, res.RunID)
+	if len(got) != 1 || got[0].Retries != 1 || got[0].Summary != "模型没有给出回答，重试了 1 次" {
+		t.Fatalf("steps %+v", got)
+	}
+}
+
+// A duration is joined to the Chinese word after it without a space, whichever unit it ends in.
+func TestHumanDurationJoinsWithoutSpace(t *testing.T) {
+	for d, want := range map[time.Duration]string{2 * time.Minute: "2 分钟后", 30 * time.Second: "30 秒后", 500 * time.Millisecond: "500 毫秒后", 90 * time.Second: "90 秒后"} {
+		if got := humanDuration(d) + "后"; got != want {
+			t.Errorf("%v: %q, want %q", d, got, want)
+		}
 	}
 }
 

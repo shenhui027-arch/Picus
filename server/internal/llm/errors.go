@@ -389,8 +389,11 @@ func explainStatus(e *Error) (Reason, string) {
 		code, text = "key_rejected", fmt.Sprintf("密钥被拒绝（%d），请检查 API 密钥是否正确、是否有权限", e.Status)
 	case e.Status == http.StatusNotFound:
 		code, text = "not_found", "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
+	case e.Status == http.StatusPaymentRequired || e.Status == http.StatusTooManyRequests && e.kind() == FailureFatal:
+		// 402, or a 429 whose code or message says the credit ran out (quotaWords): waiting does not help.
+		code, text = "quota_exceeded", fmt.Sprintf("账户额度用尽或余额不足（%d），请检查账户的额度与余额", e.Status)
 	case e.Status == http.StatusTooManyRequests:
-		code, text = "rate_limited", "对方限流或额度用尽（429），请稍后重试或检查账户额度"
+		code, text = "rate_limited", "对方限流（429），请稍后重试"
 	case e.overflowed():
 		code, text = "context_too_long", fmt.Sprintf("请求超过了模型的上下文长度（%d）。如果模型设置里填的上下文窗口比模型实际支持的大，请调小", e.Status)
 	case e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity:
