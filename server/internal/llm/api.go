@@ -475,11 +475,16 @@ func (s *Service) updateModelHandler(w http.ResponseWriter, r *http.Request, use
 		ContextWindow *int    `json:"context_window"`
 		Reasoning     *bool   `json:"reasoning"`
 		MaxOutput     *int    `json:"max_output"`
+		PrefixCheck   *string `json:"prefix_check"` // "catalog", "on" or "off"
 	}
 	if !httpapi.ReadJSON(w, r, &body) {
 		return
 	}
-	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning, MaxOutput: body.MaxOutput}
+	patch := modelPatch{Enabled: body.Enabled, ContextWindow: body.ContextWindow, Reasoning: body.Reasoning, MaxOutput: body.MaxOutput, PrefixCheck: body.PrefixCheck}
+	if p := body.PrefixCheck; p != nil && *p != "catalog" && *p != "on" && *p != "off" {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.prefix_check_invalid", "prefix_check 只能是 catalog、on 或 off")
+		return
+	}
 	if body.MaxOutput != nil && !validContext(*body.MaxOutput) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm.max_output_invalid", errMaxOutput)
 		return

@@ -31,7 +31,12 @@ func (r *run) coordinator() *loop {
 	if r.req.Final != nil {
 		finalPrompt = fmt.Sprintf(promptFinal, r.req.Final.Name)
 	}
-	loadable := r.declare(l, r.req.Role, r.req.Loaded)
+	role := r.req.Role
+	if llm.FixedPrefix(r.req.Model) {
+		// Loading would change the tools in the middle of a run: every tool is in full from the start.
+		role = ""
+	}
+	loadable := r.declare(l, role, r.req.Loaded)
 	l.system = joinPrompt(promptRules, promptCoordinator, delegation, finalPrompt, loadable, r.req.Instructions)
 	return l
 }

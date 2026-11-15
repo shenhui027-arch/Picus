@@ -1188,6 +1188,18 @@ func TestThinkingStreamsApartAndCutOffIsSaid(t *testing.T) {
 	}
 }
 
+// A client says whether its model checks the prefix of the thinking sent back, as its profile has it.
+func TestClientSaysFixedPrefix(t *testing.T) {
+	p := plainProfile()
+	if FixedPrefix(newAnthropic("http://x", "m", "k", p, nil)) || FixedPrefix(newOpenAI("http://x/v1", "m", "k", p, nil)) {
+		t.Fatal("a plain profile asks for a fixed prefix")
+	}
+	p.PrefixCheck = true
+	if !FixedPrefix(newAnthropic("http://x", "m", "k", p, nil)) {
+		t.Fatal("a checking profile does not ask for a fixed prefix")
+	}
+}
+
 // Anthropic signs a thinking over everything before it, and earlier turns do not go back as they
 // were sent: its profile replays within the turn in progress only. The answers of earlier turns go
 // back without their thinking; the answers of the turn's own tool loop (after the last user

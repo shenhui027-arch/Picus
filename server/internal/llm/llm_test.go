@@ -321,6 +321,22 @@ func TestProviderAndModelLifecycle(t *testing.T) {
 		t.Errorf("a missing model: %d", status)
 	}
 
+	// The prefix check follows the catalog until the administrator sets it, and again after "catalog".
+	for _, step := range []struct {
+		set  string
+		want *bool
+	}{{"on", ptr(true)}, {"off", ptr(false)}, {"catalog", nil}} {
+		status, raw = api(t, "admin", "PUT", mpath, map[string]any{"prefix_check": step.set})
+		mustStatus(t, 200, status, raw)
+		m := decode[Model](t, raw)
+		if (m.PrefixCheck == nil) != (step.want == nil) || (m.PrefixCheck != nil && *m.PrefixCheck != *step.want) || m.CatalogPrefixCheck || m.Name != "快速" {
+			t.Fatalf("prefix_check %q: %+v", step.set, m)
+		}
+	}
+	if status, _ := api(t, "admin", "PUT", mpath, map[string]any{"prefix_check": "maybe"}); status != 400 {
+		t.Errorf("an unknown prefix_check: %d", status)
+	}
+
 	status, raw = api(t, "admin", "PUT", pid, map[string]any{"kind": "openai", "name": "DeepSeek 官方", "base_url": p.BaseURL, "enabled": false})
 	mustStatus(t, 200, status, raw)
 	if got := decode[Provider](t, raw); got.Name != "DeepSeek 官方" || got.Enabled || len(got.Models) != 4 {
@@ -916,3 +932,5 @@ func TestBackfillRunsOnce(t *testing.T) {
 		t.Fatalf("a cleared window came back: %d %v", window, err)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }

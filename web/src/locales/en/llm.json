@@ -105,7 +105,13 @@
     "maxOutput": "Max output",
     "maxOutputTip": "The most tokens one answer may take, thinking included. Too small and long answers (such as investigation reports) are cut off; leave empty to use the service's own default.",
     "maxOutputCapped": "Past half the window; {{value}} is sent",
-    "presets": "Common values for {{label}}"
+    "presets": "Common values for {{label}}",
+    "advanced": "Advanced",
+    "prefixCheck": "Thinking prefix check",
+    "prefixCheckTip": "Some Anthropic models check that nothing before the thinking sent back has changed. When on, a run keeps the same tools throughout and never compacts tool results it has already sent.",
+    "prefixCatalog": "Default ({{state}})",
+    "on": "On",
+    "off": "Off"
   },
   "add": {
     "title": "Add provider",

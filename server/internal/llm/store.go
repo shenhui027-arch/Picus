@@ -40,6 +40,8 @@ type modelPatch struct {
 	ContextWindow *int
 	Reasoning     *bool
 	MaxOutput     *int
+	// PrefixCheck: nil leaves it; "catalog" follows the catalog again, "on" or "off" sets it.
+	PrefixCheck *string
 }
 
 // providers lists the providers (one when id is not 0) with their models.
@@ -273,8 +275,10 @@ func (s *Service) updateModel(ctx context.Context, actor string, id int64, p mod
 	tag, err := tx.Exec(ctx,
 		`UPDATE llm_models
 		    SET name = COALESCE($2, name), enabled = COALESCE($3, enabled), context_window = COALESCE($4, context_window),
-		        reasoning = COALESCE($5, reasoning), max_output = COALESCE($6, max_output), updated_at = now()
-		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput)
+		        reasoning = COALESCE($5, reasoning), max_output = COALESCE($6, max_output),
+		        prefix_check = CASE WHEN $7::text IS NULL THEN prefix_check WHEN $7 = 'catalog' THEN NULL ELSE $7 = 'on' END,
+		        updated_at = now()
+		  WHERE id = $1`, id, p.Name, p.Enabled, p.ContextWindow, p.Reasoning, p.MaxOutput, p.PrefixCheck)
 	if err != nil {
 		return err
 	}
