@@ -154,6 +154,13 @@ func TestRankRecurringBaseline(t *testing.T) {
 		}) {
 		t.Errorf("a fresh instance change with a quiet history: excluded %+v, candidates %+v", got.Excluded, got.Candidates)
 	}
+	// Saturation read off the very metric that recurs is the recurring pattern itself, not a fresh change: still ruled out.
+	saturated := input(nil, known, 0, time.Minute, time.Minute, 15*time.Second)
+	saturated.Objects[1].Onsets[0].Metric = "db_connections"
+	saturated.Objects[1].Changes = []Change{{Kind: ChangeSaturation, What: "db_connections", At: Window{Start: fault.Start.Add(-30 * time.Second), End: fault.Start}, Detail: "连接数接近上限"}}
+	if got := Rank(saturated); !slices.ContainsFunc(got.Excluded, func(e Excluded) bool { return e.Object == "db" && e.Rule == "baseline" }) {
+		t.Errorf("saturation from the recurring metric: excluded %+v, candidates %+v", got.Excluded, got.Candidates)
+	}
 	for _, c := range cases {
 		got := Rank(c.in)
 		excluded := slices.ContainsFunc(got.Excluded, func(e Excluded) bool { return e.Object == "db" && e.Rule == "baseline" })
