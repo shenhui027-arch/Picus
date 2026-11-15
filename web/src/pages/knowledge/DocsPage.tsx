@@ -260,8 +260,10 @@ function ResultRow({ hit, selected, first, to }: { hit: SearchHit; selected: boo
         <Expand open={expanded} id={sectionId}>
           <div className="my-2 max-h-80 overflow-y-auto overscroll-contain rounded-lg border border-line bg-panel-2/40 px-3 py-2.5 text-[13px] leading-[22px] text-muted">
             <p className="m-0 whitespace-pre-wrap break-words">
-              {chars.slice(0, section.hit_start).join('')}
-              <mark className="rounded-[3px] bg-mark/40 text-inherit">{chars.slice(section.hit_start, section.hit_end).join('')}</mark>
+              {section.hit_end < chars.length || section.hit_start > 0 ? chars.slice(0, section.hit_start).join('') : null}
+              {section.hit_start === 0 && section.hit_end >= chars.length
+                ? chars.join('')
+                : <mark className="rounded-[3px] bg-mark/40 text-inherit">{chars.slice(section.hit_start, section.hit_end).join('')}</mark>}
               {chars.slice(section.hit_end).join('')}
             </p>
             {section.truncated && <Link to={fullText} className="mt-2 inline-block text-accent-fg no-underline hover:underline">{t('docs.openOriginal')}</Link>}
