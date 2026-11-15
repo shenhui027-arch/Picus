@@ -8,7 +8,7 @@ package knowledge
 // OpenAI-compatible service (RAGEVAL_EMBED_MODEL, optional RAGEVAL_EMBED_KEY); a reranker is used
 // when RAGEVAL_RERANK_URL is set (RAGEVAL_RERANK_MODEL). The stand-in proves the pipeline only:
 // its numbers are no evidence of retrieval quality. These queries were written by someone who saw
-// the results, so they are a development set, not a report of quality either (方案 2.7).
+// the results, so they are a development set, not a report of quality either (评测.md 1).
 
 import (
 	"context"
@@ -172,12 +172,6 @@ func TestRetrievalEval(t *testing.T) {
 	root := os.Getenv("RAGEVAL_DOCS")
 	if root == "" {
 		t.Skip("RAGEVAL_DOCS not set")
-	}
-	// Ablation of chunking step 1: RAGEVAL_KEYWORD_HEADING=section gives the B weight to the chunk's
-	// own heading, as before, instead of its whole heading path. Set before anything is imported.
-	if os.Getenv("RAGEVAL_KEYWORD_HEADING") == "section" {
-		keywordHeadingPath = false
-		t.Cleanup(func() { keywordHeadingPath = true })
 	}
 	e := newVectorEnv(t)
 	label := "stand-in (hashed n-grams, not a model)"

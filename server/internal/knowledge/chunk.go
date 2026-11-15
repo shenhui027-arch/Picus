@@ -17,7 +17,7 @@ import (
 
 const (
 	blockSep       = "\n\n" // between Markdown blocks: a single break would join CJK across them
-	maxChunkRunes  = 1500   // a Markdown section or PDF page longer than this is split
+	maxChunkRunes  = 1500   // a PDF page longer than this is split; chunks of code and of files cut by lines stop here too
 	textChunkRunes = 800    // plain text paragraphs are packed up to this size
 )
 

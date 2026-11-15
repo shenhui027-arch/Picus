@@ -17,7 +17,6 @@ const (
 	batchCleanupPendingMessage = "batch_cleanup_pending" // inconsistent batch vectors are still being removed
 	spaceErrBatchMismatch      = "batch_mismatch"        // the batch address answered other vectors: disabled, its vectors removed
 	spaceErrInputTooLong       = "input_too_long"        // chunks over the service's input limit, not cut
-	spaceErrFingerprint        = "fingerprint_mismatch"
 )
 
 func spaceError(code string, params map[string]any) string {

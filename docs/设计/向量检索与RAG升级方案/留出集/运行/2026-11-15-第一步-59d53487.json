@@ -1,0 +1,339 @@
+{
+ "attempts": 1,
+ "cached_document_vectors": 0,
+ "documents": 3377,
+ "embedding": "bge-m3 @ host.docker.internal:11436",
+ "index_seconds": 1932,
+ "queries": 1087,
+ "split": "sealed",
+ "totals": {
+  "hybrid": {
+   "en（计分）": {
+    "Queries": 382,
+    "Top1": 151,
+    "Top5": 211,
+    "Top10": 240,
+    "Zero": 0,
+    "MRR": 0.465,
+    "NDCG": 0.456
+   },
+   "s1/s1-kube-prometheus/en": {
+    "Queries": 88,
+    "Top1": 68,
+    "Top5": 82,
+    "Top10": 84,
+    "Zero": 0,
+    "MRR": 0.837,
+    "NDCG": 0.86
+   },
+   "s1/s1-openshift/en": {
+    "Queries": 7,
+    "Top1": 6,
+    "Top5": 7,
+    "Top10": 7,
+    "Zero": 0,
+    "MRR": 0.905,
+    "NDCG": 0.929
+   },
+   "s1/s1-with-name/en": {
+    "Queries": 95,
+    "Top1": 87,
+    "Top5": 93,
+    "Top10": 95,
+    "Zero": 0,
+    "MRR": 0.945,
+    "NDCG": 0.958
+   },
+   "s1（计分）": {
+    "Queries": 95,
+    "Top1": 74,
+    "Top5": 89,
+    "Top10": 91,
+    "Zero": 0,
+    "MRR": 0.842,
+    "NDCG": 0.865
+   },
+   "s2/s2-faq-en/en": {
+    "Queries": 87,
+    "Top1": 28,
+    "Top5": 50,
+    "Top10": 63,
+    "Zero": 0,
+    "MRR": 0.445,
+    "NDCG": 0.511
+   },
+   "s2/s2-faq-zh/zh": {
+    "Queries": 159,
+    "Top1": 45,
+    "Top5": 79,
+    "Top10": 99,
+    "Zero": 0,
+    "MRR": 0.381,
+    "NDCG": 0.438
+   },
+   "s2（计分）": {
+    "Queries": 246,
+    "Top1": 73,
+    "Top5": 129,
+    "Top10": 162,
+    "Zero": 0,
+    "MRR": 0.403,
+    "NDCG": 0.464
+   },
+   "s4/s4-cross/en": {
+    "Queries": 61,
+    "Top1": 45,
+    "Top5": 52,
+    "Top10": 57,
+    "Zero": 0,
+    "MRR": 0.795,
+    "NDCG": 0.532
+   },
+   "s4/s4-nightingale/en": {
+    "Queries": 139,
+    "Top1": 4,
+    "Top5": 20,
+    "Top10": 29,
+    "Zero": 0,
+    "MRR": 0.077,
+    "NDCG": 0.107
+   },
+   "s4/s4-nightingale/zh": {
+    "Queries": 451,
+    "Top1": 47,
+    "Top5": 117,
+    "Top10": 176,
+    "Zero": 0,
+    "MRR": 0.176,
+    "NDCG": 0.226
+   },
+   "s4（计分）": {
+    "Queries": 651,
+    "Top1": 96,
+    "Top5": 189,
+    "Top10": 262,
+    "Zero": 0,
+    "MRR": 0.213,
+    "NDCG": 0.229
+   },
+   "zh（计分）": {
+    "Queries": 610,
+    "Top1": 92,
+    "Top5": 196,
+    "Top10": 275,
+    "Zero": 0,
+    "MRR": 0.229,
+    "NDCG": 0.281
+   },
+   "与开发集不同主题": {
+    "Queries": 774,
+    "Top1": 212,
+    "Top5": 343,
+    "Top10": 427,
+    "Zero": 0,
+    "MRR": 0.351,
+    "NDCG": 0.377
+   },
+   "与开发集同主题": {
+    "Queries": 218,
+    "Top1": 31,
+    "Top5": 64,
+    "Top10": 88,
+    "Zero": 0,
+    "MRR": 0.21,
+    "NDCG": 0.245
+   },
+   "全部（计分）": {
+    "Queries": 992,
+    "Top1": 243,
+    "Top5": 407,
+    "Top10": 515,
+    "Zero": 0,
+    "MRR": 0.32,
+    "NDCG": 0.348
+   },
+   "报错原文型": {
+    "Queries": 49,
+    "Top1": 9,
+    "Top5": 22,
+    "Top10": 27,
+    "Zero": 0,
+    "MRR": 0.306,
+    "NDCG": 0.365
+   },
+   "答案文档超过 1500 字（计分）": {
+    "Queries": 58,
+    "Top1": 43,
+    "Top5": 51,
+    "Top10": 53,
+    "Zero": 0,
+    "MRR": 0.8,
+    "NDCG": 0.762
+   }
+  },
+  "keyword": {
+   "en（计分）": {
+    "Queries": 382,
+    "Top1": 115,
+    "Top5": 151,
+    "Top10": 162,
+    "Zero": 2,
+    "MRR": 0.342,
+    "NDCG": 0.318
+   },
+   "s1/s1-kube-prometheus/en": {
+    "Queries": 88,
+    "Top1": 63,
+    "Top5": 74,
+    "Top10": 76,
+    "Zero": 0,
+    "MRR": 0.775,
+    "NDCG": 0.774
+   },
+   "s1/s1-openshift/en": {
+    "Queries": 7,
+    "Top1": 6,
+    "Top5": 7,
+    "Top10": 7,
+    "Zero": 0,
+    "MRR": 0.905,
+    "NDCG": 0.929
+   },
+   "s1/s1-with-name/en": {
+    "Queries": 95,
+    "Top1": 86,
+    "Top5": 89,
+    "Top10": 91,
+    "Zero": 0,
+    "MRR": 0.917,
+    "NDCG": 0.912
+   },
+   "s1（计分）": {
+    "Queries": 95,
+    "Top1": 69,
+    "Top5": 81,
+    "Top10": 83,
+    "Zero": 0,
+    "MRR": 0.785,
+    "NDCG": 0.785
+   },
+   "s2/s2-faq-en/en": {
+    "Queries": 87,
+    "Top1": 9,
+    "Top5": 21,
+    "Top10": 26,
+    "Zero": 0,
+    "MRR": 0.165,
+    "NDCG": 0.197
+   },
+   "s2/s2-faq-zh/zh": {
+    "Queries": 159,
+    "Top1": 17,
+    "Top5": 44,
+    "Top10": 52,
+    "Zero": 9,
+    "MRR": 0.185,
+    "NDCG": 0.219
+   },
+   "s2（计分）": {
+    "Queries": 246,
+    "Top1": 26,
+    "Top5": 65,
+    "Top10": 78,
+    "Zero": 9,
+    "MRR": 0.178,
+    "NDCG": 0.212
+   },
+   "s4/s4-cross/en": {
+    "Queries": 61,
+    "Top1": 35,
+    "Top5": 43,
+    "Top10": 45,
+    "Zero": 1,
+    "MRR": 0.627,
+    "NDCG": 0.412
+   },
+   "s4/s4-nightingale/en": {
+    "Queries": 139,
+    "Top1": 2,
+    "Top5": 6,
+    "Top10": 8,
+    "Zero": 1,
+    "MRR": 0.027,
+    "NDCG": 0.034
+   },
+   "s4/s4-nightingale/zh": {
+    "Queries": 451,
+    "Top1": 35,
+    "Top5": 53,
+    "Top10": 61,
+    "Zero": 87,
+    "MRR": 0.095,
+    "NDCG": 0.105
+   },
+   "s4（计分）": {
+    "Queries": 651,
+    "Top1": 72,
+    "Top5": 102,
+    "Top10": 114,
+    "Zero": 89,
+    "MRR": 0.13,
+    "NDCG": 0.118
+   },
+   "zh（计分）": {
+    "Queries": 610,
+    "Top1": 52,
+    "Top5": 97,
+    "Top10": 113,
+    "Zero": 96,
+    "MRR": 0.119,
+    "NDCG": 0.135
+   },
+   "与开发集不同主题": {
+    "Queries": 774,
+    "Top1": 145,
+    "Top5": 213,
+    "Top10": 236,
+    "Zero": 80,
+    "MRR": 0.227,
+    "NDCG": 0.227
+   },
+   "与开发集同主题": {
+    "Queries": 218,
+    "Top1": 22,
+    "Top5": 35,
+    "Top10": 39,
+    "Zero": 18,
+    "MRR": 0.127,
+    "NDCG": 0.13
+   },
+   "全部（计分）": {
+    "Queries": 992,
+    "Top1": 167,
+    "Top5": 248,
+    "Top10": 275,
+    "Zero": 98,
+    "MRR": 0.205,
+    "NDCG": 0.205
+   },
+   "报错原文型": {
+    "Queries": 49,
+    "Top1": 4,
+    "Top5": 10,
+    "Top10": 12,
+    "Zero": 0,
+    "MRR": 0.135,
+    "NDCG": 0.162
+   },
+   "答案文档超过 1500 字（计分）": {
+    "Queries": 58,
+    "Top1": 36,
+    "Top5": 43,
+    "Top10": 46,
+    "Zero": 0,
+    "MRR": 0.669,
+    "NDCG": 0.619
+   }
+  }
+ }
+}

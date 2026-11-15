@@ -742,7 +742,7 @@ func (m *Module) rollbackSpace(ctx context.Context, actor string, retiredID int6
 	defer tx.Rollback(ctx)
 	var canRollback bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM knowledge_embedding_spaces
-		WHERE id = $1 AND state = 'retired' AND retired_at > now() - interval '7 days')`, retiredID).Scan(&canRollback); err != nil {
+		WHERE id = $1 AND state = 'retired' AND retired_at > now() - make_interval(secs => $2))`, retiredID, rollbackWindow.Seconds()).Scan(&canRollback); err != nil {
 		return err
 	}
 	if !canRollback {
