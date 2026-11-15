@@ -860,7 +860,7 @@ func TestMaxTokensIsReported(t *testing.T) {
 
 func TestModelError(t *testing.T) {
 	e := newEngine(t)
-	e.describe = func(err error) string { return "模型服务拒绝了密钥（401）" }
+	e.describe = func(err error) (llm.Reason, string) { return llm.Reason{}, "模型服务拒绝了密钥（401）" }
 	model := script(use("", call("query_promql", `{}`)), func(llm.Request) (llm.Response, error) {
 		return llm.Response{}, errors.New("401 unauthorized")
 	})

@@ -51,16 +51,19 @@ type Conversation struct {
 
 // Message is one turn. Steps is set on assistant messages only, so a user message has no key.
 type Message struct {
-	ID        int64         `json:"id"`
-	Role      string        `json:"role"`
-	Content   string        `json:"content"`
-	Status    string        `json:"status"`
-	Error     string        `json:"error"`
-	Notice    string        `json:"notice"`
-	ModelName string        `json:"model_name"`
-	RunID     *int64        `json:"run_id"`
-	CreatedAt time.Time     `json:"created_at"`
-	Steps     *[]agent.Step `json:"steps,omitempty"`
+	ID          int64          `json:"id"`
+	Role        string         `json:"role"`
+	Content     string         `json:"content"`
+	Status      string         `json:"status"`
+	Error       string         `json:"error"`
+	Notice      string         `json:"notice"`
+	NoticeCode  string         `json:"notice_code,omitempty"`
+	ErrorCode   string         `json:"error_code,omitempty"`
+	ErrorParams map[string]any `json:"error_params,omitempty"`
+	ModelName   string         `json:"model_name"`
+	RunID       *int64         `json:"run_id"`
+	CreatedAt   time.Time      `json:"created_at"`
+	Steps       *[]agent.Step  `json:"steps,omitempty"`
 	// Question is set on a reply that ended by asking the person (ask_user).
 	Question *Question `json:"question,omitempty"`
 }
@@ -70,7 +73,7 @@ func isNotice(m Message) bool {
 }
 
 const conversationColumns = `id, title, model_id, role_cap, created_at, updated_at`
-const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question`
+const messageColumns = `id, role, content, status, error, notice, model_name, run_id, created_at, question, notice_code, error_code, error_params`
 
 func scanConversation(row pgx.Row) (Conversation, error) {
 	var c Conversation
@@ -80,7 +83,8 @@ func scanConversation(row pgx.Row) (Conversation, error) {
 
 func scanMessage(row pgx.Row) (Message, error) {
 	var m Message
-	err := row.Scan(&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question)
+	err := row.Scan(&m.ID, &m.Role, &m.Content, &m.Status, &m.Error, &m.Notice, &m.ModelName, &m.RunID, &m.CreatedAt, &m.Question,
+		&m.NoticeCode, &m.ErrorCode, &m.ErrorParams)
 	return m, err
 }
 
@@ -149,7 +153,7 @@ func runIDs(ctx context.Context, q db, conversationID int64) ([]int64, error) {
 // expireStale marks replies that have been "streaming" for too long as stopped.
 func expireStale(ctx context.Context, q db, conversationID int64) error {
 	_, err := q.Exec(ctx, `UPDATE assistant_messages
-		SET status = 'stopped', notice = '这条回复被中断了（服务重启或生成超时），已有的内容仅供参考'
+		SET status = 'stopped', notice = '这条回复被中断了（服务重启或生成超时），已有的内容仅供参考', notice_code = ''
 		WHERE conversation_id = $1 AND status = 'streaming' AND created_at < now() - make_interval(secs => $2)`,
 		conversationID, staleAfter.Seconds())
 	return err
@@ -160,7 +164,7 @@ func expireStale(ctx context.Context, q db, conversationID int64) error {
 // busy until they go stale. Call it once at startup.
 func (m *Module) MarkInterrupted(ctx context.Context) error {
 	_, err := m.pool.Exec(ctx, `UPDATE assistant_messages
-		SET status = 'stopped', notice = '这条回复被中断了（服务重启），已有的内容仅供参考'
+		SET status = 'stopped', notice = '这条回复被中断了（服务重启），已有的内容仅供参考', notice_code = ''
 		WHERE status = 'streaming'`)
 	return err
 }
@@ -169,8 +173,9 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 // here: OnStart links the run as soon as it exists.
 func finishReply(ctx context.Context, q db, conversationID int64, m Message, truncated bool) error {
 	if _, err := q.Exec(ctx, `UPDATE assistant_messages
-		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7, question = $8 WHERE id = $1`,
-		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question); err != nil {
+		SET content = $2, status = $3, error = $4, notice = $5, model_name = $6, truncated_history = $7, question = $8,
+		    notice_code = $9, error_code = $10, error_params = $11 WHERE id = $1`,
+		m.ID, m.Content, m.Status, m.Error, m.Notice, m.ModelName, truncated, m.Question, m.NoticeCode, m.ErrorCode, m.ErrorParams); err != nil {
 		return err
 	}
 	_, err := q.Exec(ctx, `UPDATE assistant_conversations SET updated_at = now() WHERE id = $1`, conversationID)

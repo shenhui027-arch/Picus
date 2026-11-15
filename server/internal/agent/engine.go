@@ -22,14 +22,14 @@ type Engine struct {
 	log  *slog.Logger
 	now  func() time.Time
 	// describe turns a failure of the model into a reason fit for people.
-	describe func(error) string
+	describe func(error) (llm.Reason, string)
 }
 
 func New(pool *pgxpool.Pool, log *slog.Logger) *Engine {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Engine{pool: pool, log: log, now: time.Now, describe: llm.Describe}
+	return &Engine{pool: pool, log: log, now: time.Now, describe: llm.Explain}
 }
 
 // SetClock replaces the clock. The prompts tell the model what time it is, so the server passes
@@ -133,16 +133,17 @@ func (e *Engine) Run(ctx context.Context, req Request) (Result, error) {
 
 	ended := e.now()
 	res := Result{
-		RunID:      id,
-		Status:     out.status,
-		StopReason: out.stop,
-		Text:       out.text,
-		Final:      out.final,
-		Error:      out.err,
-		Steps:      r.turns,
-		ToolCalls:  r.toolCalls,
-		Duration:   ended.Sub(started),
-		Usage:      r.usage,
+		RunID:       id,
+		Status:      out.status,
+		StopReason:  out.stop,
+		Text:        out.text,
+		Final:       out.final,
+		Error:       out.err,
+		ErrorReason: out.errReason,
+		Steps:       r.turns,
+		ToolCalls:   r.toolCalls,
+		Duration:    ended.Sub(started),
+		Usage:       r.usage,
 	}
 	if r.contextTokens > 0 {
 		res.ContextTokens, res.ContextParts = r.contextTokens, r.contextParts
@@ -197,11 +198,12 @@ func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) 
 
 // outcome is how a loop ended.
 type outcome struct {
-	status string
-	stop   string
-	text   string
-	final  json.RawMessage
-	err    string
+	status    string
+	stop      string
+	text      string
+	final     json.RawMessage
+	err       string
+	errReason llm.Reason
 }
 
 func (r *run) specs(l *loop) []llm.ToolSpec {
@@ -449,11 +451,16 @@ func (r *run) modelTurn(l *loop, system string, specs []llm.ToolSpec, toolChoice
 			out = outcome{status: StatusLimit, stop: StopMaxDuration, text: step.Text}
 		case timedOut:
 			step.Error = fmt.Sprintf("模型在 %s 内没有完成回答。请稍后重试，或换一个响应更快的模型。", seconds(r.limits.ModelTimeout))
-			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error}
+			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error,
+				errReason: llm.Reason{Code: "model_timeout", Params: map[string]any{"seconds": int(r.limits.ModelTimeout.Seconds())}}}
 		default:
 			r.e.log.Warn("model call failed", "run", r.id, "model", r.req.ModelName, "err", err)
-			step.Error = r.e.describe(err)
-			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error}
+			reason, text := r.e.describe(err)
+			if reason.Code != "" {
+				reason.Code = "llm." + reason.Code
+			}
+			step.Error = text
+			out = outcome{status: StatusFailed, stop: StopModelError, err: step.Error, errReason: reason}
 		}
 		r.end(idx, false)
 		return resp, out, false
@@ -780,7 +787,7 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 		stop = &outcome{status: StatusCancelled}
 	case out.status == StatusFailed:
 		step.Status, step.Error = StepError, out.err
-		stop = &outcome{status: StatusFailed, stop: out.stop, err: out.err}
+		stop = &outcome{status: StatusFailed, stop: out.stop, err: out.err, errReason: out.errReason}
 	case out.stop == StopMaxDuration:
 		step.Status, step.Error = StepError, msgDurationHit
 		stop = &outcome{status: StatusLimit, stop: StopMaxDuration}
@@ -862,7 +869,7 @@ func (r *run) record(l *loop, s Step) *outcome {
 
 func (r *run) storeFailed(err error) outcome {
 	r.e.log.Error("agent run record failed", "run", r.id, "err", err)
-	return outcome{status: StatusFailed, err: msgStoreFailed}
+	return outcome{status: StatusFailed, err: msgStoreFailed, errReason: llm.Reason{Code: "store_failed"}}
 }
 
 func (r *run) emit(ev Event) {
