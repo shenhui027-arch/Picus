@@ -142,6 +142,24 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 	if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
 		return agent.ToolResult{}, err
 	}
+	// Nothing under the filter says little about the knowledge base: the value may differ by a
+	// letter, and code files and incident cases carry neither attribute. Look once more without
+	// it and say so, rather than report that nothing is known.
+	var dropped []string
+	if len(resp.Items) == 0 {
+		for _, name := range []string{"service", "environment"} {
+			if value := q.Get(name); value != "" {
+				dropped = append(dropped, name+"="+value)
+				q.Del(name)
+			}
+		}
+		if len(dropped) > 0 {
+			resp.Items, resp.Total = nil, 0
+			if err := t.get(ctx, user, "/api/v1/knowledge/search", q, &resp); err != nil {
+				return agent.ToolResult{}, err
+			}
+		}
+	}
 
 	type hit struct {
 		DocumentID  int64    `json:"document_id"`
@@ -199,6 +217,14 @@ func (t *toolset) runKnowledge(ctx context.Context, user auth.User, raw json.Raw
 		out.Hits = append(out.Hits, h)
 	}
 	var notes []string
+	if len(dropped) > 0 {
+		filter := strings.Join(dropped, "、")
+		if len(resp.Items) > 0 {
+			notes = append(notes, "按 "+filter+" 过滤后没有文档，以下是不带过滤的结果；这两项要与知识库里的取值完全一致。")
+		} else {
+			notes = append(notes, "按 "+filter+" 过滤后没有文档，去掉过滤再查也没有。")
+		}
+	}
 	if !resp.Semantic.Used {
 		notes = append(notes, "本次只做了关键词检索，因为"+knowledgeSemanticReason(resp.Semantic.Reason)+"。")
 	} else if coverage := resp.Semantic.Coverage; coverage != nil && *coverage < 1 {

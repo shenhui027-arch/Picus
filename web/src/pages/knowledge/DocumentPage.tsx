@@ -92,7 +92,7 @@ export function DocumentPage() {
         }
       />
       <Panel className="px-5 py-[18px]">
-        <Attributes doc={data} onEdit={editable ? () => setEditing(true) : undefined} />
+        {data.repo_id == null && <Attributes doc={data} onEdit={editable ? () => setEditing(true) : undefined} />}
         {/* Document metadata: facts about this file, not explanation. */}
         {code ? (
           <p className="mb-3 break-all border-b border-panel-2 pb-3 text-[13px] leading-5 text-muted">
