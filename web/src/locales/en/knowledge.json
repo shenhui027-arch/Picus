@@ -286,6 +286,8 @@
       "test": "Test connection",
       "testing": "Connecting",
       "testOk": "Connected",
+      "estimateOver": "About {{files, number}} files match, over the limit of {{limit, number}}; only part will be indexed",
+      "estimateNarrow": "Add include paths",
       "cancel": "Cancel",
       "save": "Save",
       "saving": "Checking and saving",
@@ -296,7 +298,14 @@
     "vector": "Vector",
     "version": "Version in use",
     "movingTo": "Switching to {{version}}",
-    "switchIncomplete": "Switch incomplete: {{version}}"
+    "switchIncomplete": "Switch incomplete: {{version}}",
+    "history": {
+      "ok": "Version history available",
+      "unsupported": "Version history unavailable: the server lacks {{missing}}",
+      "failed": "Version history: the server could not be reached",
+      "unchecked": "Version history: not checked",
+      "check": "Check again"
+    }
   },
   "semantic": {
     "reason": {

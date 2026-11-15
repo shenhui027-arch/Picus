@@ -208,10 +208,17 @@
     "repo_version_invalid": "版本标签名无效",
     "repo_version_not_commit": "版本标签没有指向提交",
     "repo_index_limit": "已达到索引上限",
+    "history_unavailable": "版本追溯不可用：服务端没有可用的缓存目录",
+    "history_unsupported": "版本追溯不可用：服务端不支持按需拉取历史",
+    "history_too_large": "单次取数超过上限（8 MB）",
+    "history_ref_not_found": "版本或提交不存在",
     "repo_redirected": "服务器要求跳转到别的地址，已拒绝，请填写最终地址",
     "repo_timeout": "连接超时",
     "repo_too_large": "仓库超过传输上限",
     "repo_unreachable": "无法连接仓库",
-    "repo_sync_failed": "同步失败，服务器内部错误"
+    "repo_sync_failed": "同步失败，服务器内部错误",
+    "history_busy": "正在为这个来源取数，请稍后再试",
+    "history_range_reversed": "from 须比 to 早",
+    "history_from_required": "需要显式给出起始版本（from）"
   }
 }

@@ -208,10 +208,17 @@
     "repo_version_invalid": "The version tag name is not valid",
     "repo_version_not_commit": "The version tag does not point at a commit",
     "repo_index_limit": "The index limit was reached",
+    "history_unavailable": "Version history is unavailable: the server has no cache directory",
+    "history_unsupported": "Version history is unavailable: the server cannot serve history on demand",
+    "history_too_large": "One fetch exceeded the limit (8 MB)",
+    "history_ref_not_found": "The version or commit does not exist",
     "repo_redirected": "The server redirected to another address, which was refused; enter the final address",
     "repo_timeout": "Connection timed out",
     "repo_too_large": "The repository exceeds the transfer limit",
     "repo_unreachable": "Cannot reach the repository",
-    "repo_sync_failed": "Sync failed due to an internal server error"
+    "repo_sync_failed": "Sync failed due to an internal server error",
+    "history_busy": "History is being fetched for this source; try again shortly",
+    "history_range_reversed": "from must be older than to",
+    "history_from_required": "Give the starting version (from) explicitly"
   }
 }

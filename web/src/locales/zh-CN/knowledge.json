@@ -286,6 +286,8 @@
       "test": "测试连接",
       "testing": "正在连接",
       "testOk": "连接成功",
+      "estimateOver": "约 {{files, number}} 个文件符合条件，超过 {{limit, number}} 个的上限，只会索引一部分",
+      "estimateNarrow": "填写包含路径",
       "cancel": "取消",
       "save": "保存",
       "saving": "正在检查并保存",
@@ -296,7 +298,14 @@
     "vector": "向量",
     "version": "在用版本",
     "movingTo": "待切换到 {{version}}",
-    "switchIncomplete": "切换未完成：{{version}}"
+    "switchIncomplete": "切换未完成：{{version}}",
+    "history": {
+      "ok": "版本追溯可用",
+      "unsupported": "版本追溯不可用：服务端未开启 {{missing}}",
+      "failed": "版本追溯：检测时连不上服务端",
+      "unchecked": "版本追溯：未检测",
+      "check": "重新检测"
+    }
   },
   "semantic": {
     "reason": {

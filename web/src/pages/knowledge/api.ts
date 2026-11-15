@@ -232,6 +232,8 @@ export interface Repo {
   /** The version the index holds (last_commit is its commit); differs from version until a change of it has synced. */
   indexed_version: string;
   notes_commit: string;
+  /** Whether the Git server can serve version history on demand: '' not checked, 'ok', 'unsupported' (detail: what it lacks), 'failed' (detail: the reason code). */
+  history: { status: '' | 'ok' | 'unsupported' | 'failed'; detail: string; checked_at: string | null };
   has_token: boolean;
   include_paths: string[];
   exclude_paths: string[];
@@ -325,7 +327,7 @@ export interface RepoInput {
 }
 
 /** commit is what the code would be indexed at; tags are the versions to choose from, newest first. */
-export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[] } | { ok: false; code: string; detail: string; tags?: string[] };
+export type RepoCheck = { ok: true; commit: string; branch_commit: string; tags: string[]; estimate?: { files: number; limit: number } } | { ok: false; code: string; detail: string; tags?: string[] };
 
 /** Everything a repository sync can change: documents, search results, totals (not the source list itself). */
 function invalidateIndexed(client: QueryClient) {
@@ -355,7 +357,7 @@ export function useRepos() {
 }
 
 export function useCheckRepo() {
-  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; version?: string; token?: string }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
+  return useMutation({ mutationFn: (body: { id?: number; url: string; branch: string; version?: string; token?: string; include_paths?: string[]; exclude_paths?: string[]; extensions?: string[]; notes_paths?: string[] }) => api<RepoCheck>('/knowledge/repos/check', { method: 'POST', body }) });
 }
 
 /** Creates a source (`id` null) or updates one. */
@@ -380,6 +382,17 @@ export function useSyncRepo() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/sync`, { method: 'POST' }),
+    onSuccess: repo => {
+      client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
+    },
+  });
+}
+
+/** Asks the source's Git server again whether it can serve version history. */
+export function useCheckHistory() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api<Repo>(`/knowledge/repos/${id}/history/check`, { method: 'POST' }),
     onSuccess: repo => {
       client.setQueryData<ReposResponse>(['knowledge', 'repos'], data => data && { ...data, items: data.items.map(item => (item.id === repo.id ? repo : item)) });
     },

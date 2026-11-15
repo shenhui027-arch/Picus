@@ -57,6 +57,9 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 		t.searchKnowledge(),
 		t.findDefinition(),
 		t.findReferences(),
+		t.repoVersions(),
+		t.versionCommits(),
+		t.commitDetail(),
 		t.getTopology(),
 		t.queryKube(),
 	}
