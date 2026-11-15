@@ -21,8 +21,6 @@ const (
 	fingerprintEvery = 6 * time.Hour
 )
 
-const batchCleanupPendingMessage = "批量地址返回的向量与主地址不一致，已停用批量地址；还有向量待清除，稍后自动继续"
-
 type embeddingSpace struct {
 	ID                    int64           `json:"id"`
 	ModelID               *int64          `json:"-"`
@@ -474,7 +472,7 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 			m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
 			recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址")
+			return m.recordSpaceError(recordCtx, sp.ID, spaceErrBatchFallback)
 		}
 		minimum = fingerprintMinCosine(sp, fingerprint, dimensions)
 	}
@@ -518,11 +516,11 @@ func (m *Module) checkBatchFingerprint(ctx context.Context, sp embeddingSpace, c
 		if err := cleanupCtx.Err(); err != nil {
 			return fmt.Errorf("remove inconsistent batch vectors: %w", err)
 		}
-		detail := ""
+		found := map[string]any{"removed": collected}
 		if !cleanupPending {
-			detail = fmt.Sprintf("（最低余弦 %.6f）", minimum)
+			found["min_cosine"] = math.Round(float64(minimum)*1e6) / 1e6
 		}
-		message := fmt.Sprintf("批量地址返回的向量与主地址不一致%s，已停用批量地址并清除了 %d 条向量，将按主地址重算，请检查批量地址上的模型和量化（Q4 及以下与 F16 不算同一个）", detail, collected)
+		message := spaceError(spaceErrBatchMismatch, found)
 		recordCtx, recordCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer recordCancel()
 		if _, err := conn.Exec(recordCtx, `UPDATE knowledge_embedding_spaces

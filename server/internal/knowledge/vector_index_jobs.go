@@ -2,6 +2,7 @@ package knowledge
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -28,15 +29,27 @@ func (m *Module) queueVectorIndex(ctx context.Context, id int64) error {
 	if m.queue == nil {
 		return nil
 	}
-	var queued bool
-	if err := m.store.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM jobs
-		WHERE kind = $1 AND args ->> 'space_id' = $2)`, (vectorIndexArgs{}).Kind(), fmt.Sprint(id)).Scan(&queued); err != nil {
+	// Whether one is already waiting is the queue's to say (jobs.UnfinishedArgs), not this module's
+	// to read from its table; the check and the insert share a transaction.
+	tx, err := m.store.pool.Begin(ctx)
+	if err != nil {
 		return err
 	}
-	if queued {
-		return nil
+	defer tx.Rollback(ctx)
+	unfinished, err := m.queue.UnfinishedArgs(ctx, tx, (vectorIndexArgs{}).Kind())
+	if err != nil {
+		return err
 	}
-	return m.queue.Insert(ctx, vectorIndexArgs{SpaceID: id}, nil)
+	for _, raw := range unfinished {
+		var args vectorIndexArgs
+		if json.Unmarshal(raw, &args) == nil && args.SpaceID == id {
+			return nil
+		}
+	}
+	if err := m.queue.InsertTx(ctx, tx, vectorIndexArgs{SpaceID: id}, nil); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 // PostgreSQL serializes concurrent builds on one table; failed lock attempts leave worker slots free.

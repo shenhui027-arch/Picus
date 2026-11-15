@@ -75,6 +75,10 @@ type indexSpace struct {
 	// With switch_block "left_out": how many are left out and how many may be.
 	SwitchLeftOut int64 `json:"switch_left_out,omitempty"`
 	SwitchAllowed int64 `json:"switch_allowed,omitempty"`
+	// last_error as a code and its values, for the console to translate; empty for text in no
+	// known form, which is then shown as it is.
+	LastErrorCode   string         `json:"last_error_code,omitempty"`
+	LastErrorParams map[string]any `json:"last_error_params,omitempty"`
 }
 
 type indexSource struct {
@@ -219,6 +223,7 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 		}
 		item := indexSpace{embeddingSpace: sp,
 			Fillable: fillable, Counts: counts, Coverage: counts.coverage()}
+		item.LastErrorCode, item.LastErrorParams = parseSpaceError(sp.LastError)
 		if fillable && sp.State == "building" && sp.IndexedAt != nil {
 			item.SwitchBlock, item.CanSwitch = counts.switchBlock(), counts.canSwitch()
 			if item.SwitchBlock == "left_out" {
@@ -351,6 +356,7 @@ func (m *Module) getIndex(w http.ResponseWriter, r *http.Request, user auth.User
 		for i := range status.Spaces {
 			sp := &status.Spaces[i]
 			sp.Host, sp.BatchHost, sp.LastError, sp.LastErrorAt = "", "", "", nil
+			sp.LastErrorCode, sp.LastErrorParams = "", nil
 		}
 		status.Errors = []indexError{}
 	}

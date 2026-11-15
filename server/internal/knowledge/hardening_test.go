@@ -62,7 +62,7 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 	if n := e.unembedded(); n != 0 {
 		t.Fatalf("%d chunks left: the primary did not take over", n)
 	}
-	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND (paused_until IS NOT NULL OR last_error NOT LIKE '%改用主地址%')`, sp.ID) != 0 {
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND (paused_until IS NOT NULL OR last_error <> 'batch_fallback')`, sp.ID) != 0 {
 		t.Fatal("the space was paused, or the fallback not shown")
 	}
 
@@ -81,7 +81,7 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM knowledge_embeddings WHERE via_batch`); n != before || e.unembedded() != 0 {
 		t.Fatalf("%d vectors of the batch address kept (want the %d written before its last check), %d chunks left", n, before, e.unembedded())
 	}
-	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND last_error LIKE '%不一致%'`, sp.ID) != 1 {
+	if e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE id = $1 AND last_error LIKE 'batch_mismatch %'`, sp.ID) != 1 {
 		t.Fatal("the inconsistency was not shown")
 	}
 
@@ -434,5 +434,31 @@ func TestSwitchRefusedWhenItsCheckRemovesVectors(t *testing.T) {
 	}
 	if rec.Code != http.StatusConflict || e.space("building").ID != building.ID {
 		t.Fatalf("switched to a space its own check had just emptied: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// A space's notice reads back as a code and its values, whatever wrote it; text in no known form
+// has no code and is shown as it is.
+func TestSpaceNoticesAreCodes(t *testing.T) {
+	for text, want := range map[string]string{
+		spaceErrBatchFallback:      "batch_fallback",
+		batchCleanupPendingMessage: "batch_cleanup_pending",
+		spaceErrFingerprint:        "fingerprint_mismatch",
+		spaceError(spaceErrBatchMismatch, map[string]any{"removed": 12, "min_cosine": 0.93}):    "batch_mismatch",
+		spaceError(spaceErrInputTooLong, map[string]any{"limit": 2045}):                         "input_too_long",
+		(&llm.EmbedError{Kind: llm.EmbedRateLimited, Status: 429, Detail: "slow down"}).Error(): "embedding_rate_limited",
+		(&llm.EmbedError{Kind: llm.EmbedUnreachable}).Error():                                   "embedding_unreachable",
+		"批量地址不可用，已改用主地址":                                                                        "",
+		"connection reset by peer":                                                              "",
+	} {
+		if code, _ := parseSpaceError(text); code != want {
+			t.Errorf("%q: code %q, want %q", text, code, want)
+		}
+	}
+	if _, params := parseSpaceError(spaceError(spaceErrInputTooLong, map[string]any{"limit": 2045})); params["limit"] != float64(2045) {
+		t.Fatalf("values lost: %v", params)
+	}
+	if _, params := parseSpaceError((&llm.EmbedError{Kind: llm.EmbedRateLimited, Status: 429, Detail: "slow down"}).Error()); params["status"] != 429 || params["detail"] != "slow down" {
+		t.Fatalf("service answer lost: %v", params)
 	}
 }

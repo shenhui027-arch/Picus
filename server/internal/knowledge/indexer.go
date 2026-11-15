@@ -486,7 +486,7 @@ func (m *Module) embedBatch(ctx context.Context, sp embeddingSpace, embedder, fa
 	}
 	if embedErr.Kind == llm.EmbedUnreachable && fallback != nil {
 		m.batchUnavailableUntil.Store(m.now().Add(5 * time.Minute).UnixNano())
-		if err := m.recordSpaceError(recordCtx, sp.ID, "批量地址不可用，已改用主地址"); err != nil {
+		if err := m.recordSpaceError(recordCtx, sp.ID, spaceErrBatchFallback); err != nil {
 			return true, err
 		}
 		// These tokens were already counted against the budget for the batch address.
@@ -630,7 +630,7 @@ func (m *Module) recordTooLongInputs(ctx context.Context, sp embeddingSpace, inp
 	}
 	defer tx.Rollback(ctx)
 	batch := &pgx.Batch{}
-	message := fmt.Sprintf("片段超过服务的输入上限 %d token，没有截断", sp.MaxInputTokens)
+	message := spaceError(spaceErrInputTooLong, map[string]any{"limit": sp.MaxInputTokens})
 	for _, input := range inputs {
 		inputError := fmt.Sprintf("这一段约 %d token，超过服务的输入上限 %d token，没有截断，等服务的上限调大后会自动重试", tokenUpperBound(input.text), sp.MaxInputTokens)
 		batch.Queue(`INSERT INTO knowledge_embedding_failures (space_id, embed_key, attempts, last_error, next_attempt_at, gave_up, too_long)
