@@ -167,12 +167,15 @@ func fakeTools() []agent.Tool {
 		}
 	}
 	return []agent.Tool{
-		{Name: "query_devices", Description: "list hosts", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"hosts":3}`, "3 台主机")},
-		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":1}`, "1 篇文档")},
-		{Name: "find_definition", Description: "find a symbol", Schema: schema, MinRole: "viewer", Source: "builtin", Capability: agent.CapabilityKnowledge, Run: run(`{"hits":0}`, "0 处定义")},
-		{Name: "operator_only", Description: "for operators", Schema: schema, MinRole: "operator", Source: "builtin", Run: run(`{}`, "ok")},
+		{Name: "query_devices", Description: "list hosts", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Run: run(`{"hosts":3}`, "3 台主机")},
+		{Name: "search_knowledge", Description: "search docs", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Capability: agent.CapabilityKnowledge, Run: run(`{"hits":1}`, "1 篇文档")},
+		{Name: "find_definition", Description: "find a symbol", Schema: schema, MinRole: "viewer", Source: "builtin", Resident: chatting, Capability: agent.CapabilityKnowledge, Run: run(`{"hits":0}`, "0 处定义")},
+		{Name: "get_trace", Description: "read a trace", Brief: "看一条调用链时用。", Schema: schema, MinRole: "viewer", Source: "builtin", Run: run(`{"spans":4}`, "4 个 span")},
+		{Name: "operator_only", Description: "for operators", Schema: schema, MinRole: "operator", Source: "builtin", Resident: chatting, Run: run(`{}`, "ok")},
 	}
 }
+
+var chatting = []string{agent.RoleAssistant}
 
 func setup(t *testing.T) {
 	t.Helper()
@@ -1173,5 +1176,26 @@ func TestAGroupConversationKeepsItsRoleCapInTheConsole(t *testing.T) {
 	// A question without the cap does not go on in the capped conversation, nor the other way round.
 	if _, err := testModule.Ask(ctx, olivia, AskRequest{ConversationID: asked.ConversationID, Content: "私聊问"}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("an uncapped question continued the group conversation: %v", err)
+	}
+}
+
+// A tool loaded in one reply of a conversation is in full from the first turn of the next.
+func TestLoadedToolsStayLoadedInTheConversation(t *testing.T) {
+	setup(t)
+	model := llmtest.NewScripted(
+		llmtest.Tools(llmtest.Call("c1", "load_tools", map[string]any{"names": []string{"get_trace"}})),
+		llmtest.Text("已加载。"),
+		llmtest.Text("好。"),
+	)
+	testModels.set(model)
+	conv := newConversation(t, "alice")
+	chat(t, "alice", conv.ID, "看调用链", nil)
+	chat(t, "alice", conv.ID, "接着看", nil)
+	requests := model.Requests()
+	if contains(toolNames(requests[0]), "get_trace") || !strings.Contains(requests[0].System, "- get_trace：看一条调用链时用。") {
+		t.Fatalf("first turn tools = %v", toolNames(requests[0]))
+	}
+	if !contains(toolNames(requests[1]), "get_trace") || !contains(toolNames(requests[2]), "get_trace") {
+		t.Fatalf("after loading, tools = %v / %v", toolNames(requests[1]), toolNames(requests[2]))
 	}
 }
