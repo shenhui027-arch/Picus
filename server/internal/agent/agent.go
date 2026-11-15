@@ -195,7 +195,7 @@ type Result struct {
 	Error       string          // for people, when Status is failed
 	ErrorReason llm.Reason      // the code of Error, when the platform knows one
 	Steps       int             // model turns taken, those of the specialists included
-	ToolCalls   int             // calls of the coordinator, refused ones and delegation included; not the final tool
+	ToolCalls   int             // calls of the coordinator and its specialists, refused ones and delegation included; not the final tool
 	Duration    time.Duration
 	Usage       llm.Usage
 	// ContextTokens is the input of the last model turn of the coordinator: the current size of the

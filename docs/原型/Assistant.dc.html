@@ -60,9 +60,9 @@ a{color:#A78BFA}a:hover{color:#C4B5FD}
 <span>deepseek-chat · 11月16日 21:42</span>
 <span aria-hidden="true">·</span>
 <button type="button" aria-expanded="true" style="padding: 0 6px; border: 0; border-radius: 6px; background: #1F1F29; color: #A1A1AE; font: inherit; font-variant-numeric: tabular-nums; cursor: pointer">3 次模型调用</button>
-<div role="dialog" aria-label="模型调用" style="position: absolute; bottom: 26px; left: 0; z-index: 2; width: 480px; max-width: calc(100vw - 32px); box-sizing: border-box; padding: 6px 4px; border: 1px solid #34343F; border-radius: 8px; background: #121218; box-shadow: 0 8px 24px rgba(0,0,0,.45)">
+<div role="dialog" aria-label="模型调用" style="position: absolute; bottom: 26px; left: 0; z-index: 2; width: 480px; max-width: calc(100vw - 32px); max-height: calc(100vh - 16px); overflow: auto; box-sizing: border-box; padding: 0 4px 6px; border: 1px solid #34343F; border-radius: 8px; background: #121218; box-shadow: 0 8px 24px rgba(0,0,0,.45)">
 <table style="width: 100%; border-collapse: collapse; font-size: 12px; line-height: 20px; font-variant-numeric: tabular-nums">
-<thead><tr style="color: #7C7C8A; text-align: right"><th style="padding: 2px 8px; font-weight: 500; text-align: left"></th><th style="padding: 2px 8px; font-weight: 500; text-align: left">停止原因</th><th style="{{s.th}}">输入</th><th style="{{s.th}}">输出</th><th style="{{s.th}}">缓存读</th><th style="{{s.th}}">缓存写</th><th style="{{s.th}}">思考</th></tr></thead>
+<thead style="position: sticky; top: 0; background: #121218"><tr style="color: #7C7C8A; text-align: right"><th style="padding: 8px 8px 2px; font-weight: 500; text-align: left"></th><th style="padding: 8px 8px 2px; font-weight: 500; text-align: left">停止原因</th><th style="{{s.th}}">输入</th><th style="{{s.th}}">输出</th><th style="{{s.th}}">缓存读</th><th style="{{s.th}}">缓存写</th><th style="{{s.th}}">思考</th></tr></thead>
 <tbody><sc-for list="{{calls}}" as="c" hint-placeholder-count="3"><tr style="border-top: 1px solid #1C1C24; color: #ECECF1; text-align: right"><td style="padding: 4px 8px; text-align: left; color: #A1A1AE; white-space: nowrap">{{c.who}}</td><td style="padding: 4px 8px; text-align: left; white-space: nowrap">{{c.stop}}</td><td style="{{s.td}}">{{c.input}}</td><td style="{{s.td}}">{{c.output}}</td><td style="{{s.td}}">{{c.read}}</td><td style="{{c.writeStyle}}">{{c.write}}</td><td style="{{c.thinkStyle}}">{{c.think}}</td></tr></sc-for></tbody>
 </table>
 </div>
@@ -93,7 +93,7 @@ const s = {
 btn: 'min-height: 34px; padding: 0 12px; border: 1px solid #34343F; border-radius: 8px; background: #121218; color: #ECECF1; ' + font,
 pick: 'min-height: 28px; padding: 0 10px; border: 1px solid #26262F; border-radius: 999px; background: transparent; color: #A1A1AE; ' + font,
 tool: 'display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid #26262F; border-radius: 8px; background: #121218; color: #ECECF1; cursor: pointer;',
-th: 'padding: 2px 8px; font-weight: 500;',
+th: 'padding: 8px 8px 2px; font-weight: 500;',
 td: 'padding: 4px 8px;',
 };
 // A count the service did not report reads 未知, dimmed; 0 is a count like any other.

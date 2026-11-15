@@ -36,6 +36,16 @@ func TestContextLimits(t *testing.T) {
 	if small.summaryChars() != minSummaryChars || contextLimits(llm.Model{ContextWindow: 1 << 20}).summaryChars() != maxSummaryChars {
 		t.Fatal("summary length out of its bounds")
 	}
+	// A small window asks for what six sections need (a model asked for 480 characters at 24000 wrote
+	// 1,500 to 1,900), and the points a section may have follow from the length.
+	if got := contextLimits(llm.Model{ContextWindow: 24000}).summaryChars(); got != 1200 {
+		t.Fatalf("summary of a 24000 window: %d characters", got)
+	}
+	for chars, points := range map[int]string{1200: "每节最多 3 条", 2000: "每节最多 5 条"} {
+		if text := summaryInstruction(false, chars); !strings.Contains(text, points) || !strings.Contains(text, fmt.Sprintf("全文不超过约 %d 字", chars)) {
+			t.Errorf("%d characters:\n%s", chars, text)
+		}
+	}
 	// The kept turns are bounded in tokens, by the window, and by what the line leaves after the prefix.
 	big := contextLimits(llm.Model{ContextWindow: 1 << 20, MaxOutput: 32000})
 	if big.keepBytes(3000) != keepRecentTokens*agent.BytesPerToken || small.keepBytes(0) != (small.line/2)*agent.BytesPerToken {

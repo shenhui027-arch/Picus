@@ -9,6 +9,9 @@ const knownStops = new Set(['end', 'tool_use', 'max_tokens', 'content_filter']);
 
 const columns = ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'thinking_tokens'] as const satisfies readonly (keyof StepUsage)[];
 
+/** A header cell: it stays at the top while a long list of calls scrolls under it. */
+const head = 'sticky top-0 bg-panel px-2 pt-2 pb-0.5 font-medium shadow-[inset_0_-1px_0_var(--color-line)]';
+
 /** A count as the row shows it: abbreviated, the exact number on hover; one not reported is unknown, never 0. */
 function Count({ value }: { value: number | null }) {
   const { t } = useTranslation('assistant');
@@ -43,16 +46,21 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
             {t('calls.count', { count: calls.length })}
           </button>
         </PopoverTrigger>
-        <PopoverContent side="top" sideOffset={8} className="w-max! max-w-[calc(100vw-32px)] overflow-x-auto px-1 py-1.5" onCloseAutoFocus={event => event.preventDefault()}>
+        <PopoverContent
+          side="top"
+          sideOffset={8}
+          className="max-h-(--radix-popover-content-available-height) w-max! max-w-[calc(100vw-32px)] overflow-auto px-1 pt-0 pb-1.5"
+          onCloseAutoFocus={event => event.preventDefault()}
+        >
           <table aria-label={t('calls.title')} className="border-collapse text-xs leading-5 tabular-nums">
             <thead>
               <tr className="text-dim">
-                <th className="px-2 py-0.5 text-left font-medium">
+                <th className={`${head} text-left`}>
                   <span className="sr-only">{t('calls.who')}</span>
                 </th>
-                <th className="px-2 py-0.5 text-left font-medium">{t('calls.stop')}</th>
+                <th className={`${head} text-left`}>{t('calls.stop')}</th>
                 {columns.map(column => (
-                  <th key={column} className="px-2 py-0.5 text-right font-medium">
+                  <th key={column} className={`${head} text-right`}>
                     {t(`calls.columns.${column}`)}
                   </th>
                 ))}
@@ -64,7 +72,7 @@ export function ModelCalls({ steps, separated = false }: { steps: Step[]; separa
                 const reason = stop(usage.stop_reason);
                 const plain = usage.stop_reason === 'end' || usage.stop_reason === 'tool_use';
                 return (
-                  <tr key={call.id} className="border-t border-line text-fg">
+                  <tr key={call.id} className="border-t border-line text-fg first:border-t-0">
                     <td className="whitespace-nowrap px-2 py-1 text-muted">{call.parent_step_id === null ? t('calls.coordinator') : call.name}</td>
                     <td className={`whitespace-nowrap px-2 py-1 ${reason === null ? 'text-dim' : plain ? '' : 'text-warn'}`} title={usage.stop_reason_raw ?? undefined}>
                       {reason ?? t('calls.unknown')}

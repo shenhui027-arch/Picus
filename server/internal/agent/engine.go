@@ -153,7 +153,7 @@ type run struct {
 	steps     []Step
 	refs      int
 	turns     int // model turns of the whole run, the specialists' included
-	toolCalls int // calls of the coordinator, refused ones and delegation included
+	toolCalls int // calls of the coordinator and the specialists, refused ones and delegation included
 	usage     llm.Usage
 	notified  map[string]bool
 
@@ -177,6 +177,8 @@ type loop struct {
 	lastCall string // the last call, in the form sameCall gives, and how many times in a row it came
 	repeats  int
 
+	blankCuts int // turns in a row cut off at the output limit with neither text nor a call
+
 	results   []result // results of tool calls carried out, in messages, oldest first
 	lastInput int      // input tokens the provider counted for the last turn; 0 when not reported
 	lastBytes int      // size of the request of that turn
@@ -184,13 +186,9 @@ type loop struct {
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
 
-// countToolCall counts a call of the coordinator for Result.ToolCalls. It is a statistic, not a
-// limit; the calls of specialists are not in it.
-func (r *run) countToolCall(l *loop) {
-	if l.parent == nil {
-		r.toolCalls++
-	}
-}
+// countToolCall counts a call for Result.ToolCalls, the coordinator's and every specialist's. It is
+// a statistic, not a limit.
+func (r *run) countToolCall(*loop) { r.toolCalls++ }
 
 // available lists what a loop may call, for a model that called something else.
 func (r *run) available(l *loop) []string {
@@ -207,7 +205,12 @@ const (
 	msgNoSuchTool   = "没有名为 %s 的工具，这个调用没有执行。可用的工具有：%s。%s"
 	msgBadArguments = "调用 %s 的参数没有通过校验，这次没有执行。请逐条改正后重新调用：\n%s\n收到的参数：%s"
 	msgRepeated     = "（提醒：你已经连续 %d 次用相同的参数调用这个工具，结果不会因此改变。请换一种做法，或基于已有的结果给出结论。）"
+	msgBlankCutOff  = "（平台提醒）输出触到长度上限，没有给出内容；请减少思考，直接给出下一步。"
 )
+
+// maxBlankCuts turns in a row cut off at the output limit with neither text nor a call (all of the
+// output went into thinking) end a loop as max_tokens. Before that the model is asked to go on.
+const maxBlankCuts = 3
 
 // cutOff tells whether the model stopped at its output limit. It is the one place that reads the
 // signal, should the llm layer come to report it differently.
@@ -326,6 +329,18 @@ func (r *run) loop(l *loop) outcome {
 			}
 		}
 		calls := withIDs(resp.ToolCalls, r.turns)
+		blank := cutOff(resp) && len(calls) == 0 && strings.TrimSpace(resp.Text) == ""
+		if blank {
+			l.blankCuts++
+		} else {
+			l.blankCuts = 0
+		}
+		if blank && l.blankCuts < maxBlankCuts {
+			// All of the output went into thinking: there is nothing to end on, so the model goes on,
+			// told to think less. The turn goes back as any other, its thinking by the replay rules.
+			l.messages = append(l.messages, assistantMessage(resp, nil), llm.Message{Role: llm.RoleUser, Text: msgBlankCutOff})
+			continue
+		}
 
 		if len(calls) == 0 {
 			switch {
