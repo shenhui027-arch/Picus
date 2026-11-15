@@ -410,7 +410,6 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		fail("evidence_unreadable", "调查已结束，但读取步骤记录失败，无法核对依据，请重新分析")
 	} else {
 		f.outcome = settle(res, steps)
-		f.gaps = append(f.gaps, traceGaps(steps)...)
 	}
 	if len(problems) > 0 {
 		f.gaps = append([]string{gapToolsMissing}, f.gaps...)
@@ -456,4 +455,26 @@ func traceGaps(steps []agent.Step) []string {
 		}
 	}
 	return gaps
+}
+
+func traceResumes(steps []agent.Step) []TraceResume {
+	resumes := []TraceResume{}
+	seen := map[[2]string]bool{}
+	for i := len(steps) - 1; i >= 0; i-- {
+		step := steps[i]
+		if step.Kind != agent.StepTool || step.Status != agent.StepOK || step.Name != "trace_versions" {
+			continue
+		}
+		repo, direction, cursor, looked, planned, ok := agenttools.TraceResume(step.Result)
+		key := [2]string{repo, direction}
+		if repo == "" || direction == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		if ok {
+			resumes = append(resumes, TraceResume{Repo: repo, Direction: direction, Cursor: cursor, Looked: looked, Planned: planned})
+		}
+	}
+	slices.Reverse(resumes)
+	return resumes
 }

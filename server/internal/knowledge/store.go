@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -18,6 +19,9 @@ var (
 	errRepoDocument = errors.New("document belongs to a repository source")
 	// errAttrsNotEditable: repository files and incident cases take their attributes from their source.
 	errAttrsNotEditable = errors.New("document attributes are not editable")
+	errDocumentChanged  = errors.New("document changed")
+	errChunkNotFound    = errors.New("chunk not found")
+	errInvalidFrom      = errors.New("invalid section position")
 )
 
 type store struct {
@@ -27,6 +31,7 @@ type store struct {
 // Document is a knowledge document as lists, imports and search results show it.
 type Document struct {
 	ID          int64     `json:"id"`
+	Version     string    `json:"version"`
 	Title       string    `json:"title"`
 	Type        string    `json:"type"`
 	Format      string    `json:"format"`
@@ -54,12 +59,13 @@ type Document struct {
 
 const documentColumns = `d.id, d.title, d.doc_type, d.format, d.source, d.owner, d.path, d.size_bytes,
 	(SELECT count(*) FROM knowledge_chunks k WHERE k.document_id = d.id), d.updated_at, d.imported_at, d.imported_by, d.incident_id, d.case_version,
-	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD')`
+	d.repo_id, d.repo_path, d.repo_commit, d.service, d.environment, to_char(d.verified_at, 'YYYY-MM-DD'),
+	left(d.sha256, 12) || '.' || d.chunker_version::text`
 
 func documentFields(d *Document) []any {
 	return []any{&d.ID, &d.Title, &d.Type, &d.Format, &d.Source, &d.Owner, &d.Path, &d.SizeBytes,
 		&d.Chunks, &d.UpdatedAt, &d.ImportedAt, &d.ImportedBy, &d.IncidentID, &d.CaseVersion, &d.RepoID, &d.RepoPath, &d.RepoCommit,
-		&d.Service, &d.Environment, &d.VerifiedAt}
+		&d.Service, &d.Environment, &d.VerifiedAt, &d.Version}
 }
 
 // newDocument is a parsed upload ready to be stored.
@@ -244,9 +250,14 @@ type Section struct {
 }
 
 func (s *store) document(ctx context.Context, id int64) (Document, string, []Section, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return Document{}, "", nil, fmt.Errorf("begin document read: %w", err)
+	}
+	defer tx.Rollback(ctx)
 	var d Document
 	var body string
-	err := s.pool.QueryRow(ctx, `SELECT `+documentColumns+`, d.body FROM knowledge_documents d WHERE d.id = $1`, id).
+	err = tx.QueryRow(ctx, `SELECT `+documentColumns+`, d.body FROM knowledge_documents d WHERE d.id = $1`, id).
 		Scan(append(documentFields(&d), &body)...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Document{}, "", nil, errNotFound
@@ -254,7 +265,7 @@ func (s *store) document(ctx context.Context, id int64) (Document, string, []Sec
 	if err != nil {
 		return Document{}, "", nil, fmt.Errorf("load document: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, `SELECT ordinal, heading, section, content, start_line, end_line FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, id)
+	rows, err := tx.Query(ctx, `SELECT ordinal, heading, section, content, start_line, end_line FROM knowledge_chunks WHERE document_id = $1 ORDER BY ordinal`, id)
 	if err != nil {
 		return Document{}, "", nil, fmt.Errorf("load sections: %w", err)
 	}
@@ -267,7 +278,123 @@ func (s *store) document(ctx context.Context, id int64) (Document, string, []Sec
 		}
 		sections = append(sections, sec)
 	}
-	return d, body, sections, rows.Err()
+	if err := rows.Err(); err != nil {
+		return Document{}, "", nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Document{}, "", nil, fmt.Errorf("commit document read: %w", err)
+	}
+	return d, body, sections, nil
+}
+
+// sectionSeparator sets the chunks of a section apart when they are read together.
+const sectionSeparator = "\n\n"
+
+type documentSection struct {
+	Document      Document `json:"document"`
+	Heading       string   `json:"heading"`
+	StartLine     *int     `json:"start_line,omitempty"`
+	EndLine       *int     `json:"end_line,omitempty"`
+	Section       int      `json:"section"`
+	Content       string   `json:"content"`
+	SectionRunes  int      `json:"section_runes"`
+	ReturnedBytes int      `json:"returned_bytes"`
+	Truncated     bool     `json:"truncated"`
+	NextFrom      *int     `json:"next_from,omitempty"`
+	NextOffset    *int     `json:"next_offset,omitempty"`
+}
+
+func (s *store) readSection(ctx context.Context, id int64, ordinal int, from *int, offset int, version string, maxBytes int) (documentSection, error) {
+	var out documentSection
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return out, fmt.Errorf("begin section read: %w", err)
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `SELECT `+documentColumns+` FROM knowledge_documents d WHERE d.id = $1`, id).
+		Scan(documentFields(&out.Document)...); errors.Is(err, pgx.ErrNoRows) {
+		return out, errNotFound
+	} else if err != nil {
+		return out, fmt.Errorf("load section document: %w", err)
+	}
+	if version != "" && version != out.Document.Version {
+		return out, errDocumentChanged
+	}
+	if err := tx.QueryRow(ctx, `SELECT section FROM knowledge_chunks WHERE document_id = $1 AND ordinal = $2`, id, ordinal).
+		Scan(&out.Section); errors.Is(err, pgx.ErrNoRows) {
+		return out, errChunkNotFound
+	} else if err != nil {
+		return out, fmt.Errorf("load hit section: %w", err)
+	}
+	// Count in SQL (with the blank line between chunks, sectionSeparator), then fetch only the
+	// chunks this page actually reads.
+	filter := `document_id = $1 AND (($2::boolean AND ordinal = $3) OR (NOT $2::boolean AND section = $4))`
+	args := []any{id, out.Document.RepoID != nil || out.Section < 0, ordinal, out.Section}
+	var first int
+	if err := tx.QueryRow(ctx, `SELECT min(ordinal), coalesce(sum(char_length(content)) + 2 * (count(*) - 1), 0) FROM knowledge_chunks WHERE `+filter, args...).
+		Scan(&first, &out.SectionRunes); err != nil {
+		return out, fmt.Errorf("measure section: %w", err)
+	}
+	if from != nil {
+		first = *from
+	}
+	var content strings.Builder
+	for at, start := first, true; ; start = false {
+		var c Section
+		if err := tx.QueryRow(ctx, `SELECT ordinal, heading, content, start_line, end_line FROM knowledge_chunks WHERE `+filter+` AND ordinal = $5`, append(args, at)...).
+			Scan(&c.Ordinal, &c.Heading, &c.Content, &c.StartLine, &c.EndLine); errors.Is(err, pgx.ErrNoRows) {
+			return out, errInvalidFrom
+		} else if err != nil {
+			return out, fmt.Errorf("read section chunk: %w", err)
+		}
+		if start {
+			if offset > len(c.Content) || offset < len(c.Content) && !utf8.RuneStart(c.Content[offset]) {
+				return out, errInvalidFrom
+			}
+			out.Heading = c.Heading
+			if out.Document.RepoID != nil {
+				out.StartLine, out.EndLine = c.StartLine, c.EndLine
+			}
+		}
+		// Chunks of one page are set apart by a blank line, as the section reads; a page that starts
+		// inside a chunk takes its text verbatim from the offset, so nothing is lost or repeated.
+		if !start {
+			if content.Len()+len(sectionSeparator) >= maxBytes {
+				zero := 0
+				out.NextFrom, out.NextOffset = &c.Ordinal, &zero
+				break
+			}
+			content.WriteString(sectionSeparator)
+		}
+		cut := min(len(c.Content), offset+maxBytes-content.Len())
+		for cut < len(c.Content) && !utf8.RuneStart(c.Content[cut]) {
+			cut--
+		}
+		content.WriteString(c.Content[offset:cut])
+		if cut < len(c.Content) {
+			out.NextFrom, out.NextOffset = &c.Ordinal, &cut
+			break
+		}
+		var next *int
+		if err := tx.QueryRow(ctx, `SELECT min(ordinal) FROM knowledge_chunks WHERE `+filter+` AND ordinal > $5`, append(args, at)...).Scan(&next); err != nil {
+			return out, fmt.Errorf("find next section chunk: %w", err)
+		}
+		if next == nil {
+			break
+		}
+		if content.Len() == maxBytes {
+			zero := 0
+			out.NextFrom, out.NextOffset = next, &zero
+			break
+		}
+		at, offset = *next, 0
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return out, fmt.Errorf("commit section read: %w", err)
+	}
+	out.Content, out.ReturnedBytes = content.String(), content.Len()
+	out.Truncated = out.NextFrom != nil
+	return out, nil
 }
 
 // original returns the uploaded file with its path and format.

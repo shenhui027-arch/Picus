@@ -196,6 +196,69 @@ func TestSubmittedKnowledgeEvidenceCarriesItsSource(t *testing.T) {
 	}
 }
 
+func TestPagedKnowledgeEvidenceUsesItsOrigin(t *testing.T) {
+	steps := append(slices.Clone(runSteps),
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: "read_knowledge", Status: agent.StepOK, Ref: "E3",
+			Result: `[E3] {"title":"连接池排查","heading":"排查步骤","link":"/knowledge/documents/7?section=1","content":"截断`},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E4", Arguments: json.RawMessage(`{"ref":"E3"}`), Result: "文档续页"},
+		agent.Step{ID: 16, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E5", Arguments: json.RawMessage(`{"ref":"E4"}`), Result: "下一页"},
+	)
+	raw := args(map[string]any{"evidence": evidence(1, "E5", "文档的建议，仅供参考")})
+	if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
+		t.Fatalf("knowledge page: %v", err)
+	}
+	raw = args(map[string]any{"evidence": []map[string]string{
+		{"ref": "E5", "finding": "文档的建议，仅供参考"},
+		{"ref": "E1", "finding": "本次 CPU 98%"},
+	}})
+	if err := check(raw, steps); err != nil {
+		t.Fatal(err)
+	}
+	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
+	item := out.evidence[0]
+	want := EvidenceSource{Title: "连接池排查", Heading: "排查步骤", Link: "/knowledge/documents/7?section=1"}
+	if item.Tool != "read_result" || item.StepID != 16 || item.Source == nil || *item.Source != want {
+		t.Fatalf("paged evidence: %+v", item)
+	}
+}
+
+func TestOriginStopsOnMissingReferencesAndCycles(t *testing.T) {
+	first := agent.Step{ID: 1, Name: "read_result", Ref: "E1", Arguments: json.RawMessage(`{"ref":"E2"}`)}
+	second := agent.Step{ID: 2, Name: "read_result", Ref: "E2", Arguments: json.RawMessage(`{"ref":"E1"}`)}
+	for _, byRef := range []map[string]agent.Step{nil, {"E1": first, "E2": second}} {
+		if got := origin(first, byRef); got.ID != first.ID {
+			t.Fatalf("broken chain returned step %d", got.ID)
+		}
+	}
+}
+
+func TestInsufficientBaselineNeedsCitedIndependentEvidence(t *testing.T) {
+	steps := []agent.Step{
+		{ID: 1, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E1", Result: `{"verdict":"insufficient_baseline"}`},
+		{ID: 2, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E2", Arguments: json.RawMessage(`{"ref":"E1"}`)},
+		{ID: 3, Kind: agent.StepTool, Name: "read_knowledge", Status: agent.StepOK, Ref: "E3"},
+	}
+	over := map[string]any{"refutation": "已查候选，但不足以独立确认", "evidence": evidence(1, "E1", "候选线索")}
+	want := "基线历史不足时，根因必须有候选结果之外的依据"
+	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("candidates alone: %v", err)
+	}
+	over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选续页"}, {"ref": "E3", "finding": "文档建议，仅供参考"}}
+	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("candidates page and knowledge: %v", err)
+	}
+	steps = append(steps,
+		agent.Step{ID: 4, Kind: agent.StepTool, Name: "query_logql", Status: agent.StepOK, Ref: "E4", Result: "OOMKilled"},
+		agent.Step{ID: 5, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E5", Arguments: json.RawMessage(`{"ref":"E4"}`)},
+	)
+	for _, ref := range []string{"E4", "E5"} {
+		over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选线索"}, {"ref": ref, "finding": "本次日志确认 OOMKilled"}}
+		if err := check(args(over), steps); err != nil {
+			t.Fatalf("with logs %s: %v", ref, err)
+		}
+	}
+}
+
 func TestSettle(t *testing.T) {
 	collectedRefs := []string{"E1", "E2"}
 	cases := []struct {

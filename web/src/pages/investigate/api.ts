@@ -38,6 +38,7 @@ export interface Report {
   window_end: string | null;
   evidence: Evidence[] | null;
   gaps: string[] | null;
+  trace_resume: { repo: string; direction: 'back' | 'forward'; cursor: string; looked: number; planned: number }[];
   actions: SuggestedAction[] | null;
   tool_calls: number;
   duration_ms: number;

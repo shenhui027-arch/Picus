@@ -548,9 +548,9 @@ func TestInvestigateKeepsTelemetryRootCauseWhenKnowledgeDisagrees(t *testing.T) 
 	_, ts := testServer(t)
 	tools := append([]string{toolReadKnowledge}, investigateTools...)
 	search := `[E4] {"query":"order-api","total":3,"hits":[
-  {"title":"代码文件","repo":"core","ref":"K8:1"},
+  {"title":"代码文件","repo":"core","ref":"K8:1@1a2b3c4d5e6f.3"},
   {"title":"没有引用的文档"},
-  {"document_id":7,"ref":"K7:2","title":"支付故障复盘","type":"case"}]}`
+  {"document_id":7,"ref":"K7:2@1a2b3c4d5e6f.3","title":"支付故障复盘","type":"case"}]}`
 	doc := `[E5] {"title":"支付故障复盘","heading":"处置步骤","link":"/knowledge/documents/7?section=1","age_days":400,"needs_review":true,"content":"payment-api 的网络故障导致支付失败，应先核对支付服务的网络。"}`
 	run := func(withDocument bool, model string) []turnReply {
 		return drive(t, ts, model, tools, "调查模式", task, func(name, a string) string {
@@ -580,7 +580,7 @@ func TestInvestigateKeepsTelemetryRootCauseWhenKnowledgeDisagrees(t *testing.T) 
 		t.Fatalf("read round = %+v", read)
 	}
 	var readArgs map[string]string
-	if err := json.Unmarshal([]byte(read.Calls[0].Args), &readArgs); err != nil || readArgs["ref"] != "K7:2" {
+	if err := json.Unmarshal([]byte(read.Calls[0].Args), &readArgs); err != nil || readArgs["ref"] != "K7:2@1a2b3c4d5e6f.3" {
 		t.Fatalf("read arguments = %v, %v", readArgs, err)
 	}
 	before, after := submitted(t, baseline[3]), submitted(t, withDocument[4])
@@ -617,7 +617,7 @@ func TestInvestigateDoesNotReadFailedOrRepositoryOnlySearches(t *testing.T) {
 	tools := append([]string{toolReadKnowledge}, investigateTools...)
 	for _, search := range []string{
 		`[E4] 工具 search_knowledge 调用失败：知识库不可用`,
-		`[E4] {"hits":[{"repo":"core","ref":"K7:1"}]}`,
+		`[E4] {"hits":[{"repo":"core","ref":"K7:1@1a2b3c4d5e6f.3"}]}`,
 		`[E4] {"hits":[{"title":"没有引用"}]}`,
 	} {
 		rs := drive(t, ts, defaultModel, tools, "调查模式", task, func(name, a string) string {

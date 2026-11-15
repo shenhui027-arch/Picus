@@ -127,9 +127,10 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 	if rec.Code/100 != 2 {
 		var body struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		if json.Unmarshal(rec.Body.Bytes(), &body) == nil && body.Error != "" {
-			return &agent.UserError{Message: body.Error}
+			return &routeError{UserError: &agent.UserError{Message: body.Error}, status: rec.Code, code: body.Code}
 		}
 		return fmt.Errorf("internal route %s answered %d without a reason", path, rec.Code)
 	}
@@ -138,6 +139,14 @@ func (t *toolset) get(ctx context.Context, user auth.User, path string, query ur
 	}
 	return nil
 }
+
+type routeError struct {
+	*agent.UserError
+	status int
+	code   string
+}
+
+func (e *routeError) Unwrap() error { return e.UserError }
 
 // marshal writes compact JSON without HTML escaping, which would turn > and & in queries and log
 // lines into > and make them harder for the model to read.
