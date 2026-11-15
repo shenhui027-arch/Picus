@@ -45,9 +45,34 @@
     "results": "檢索結果",
     "loadMore": "檢視其餘 {{count, number}} 條",
     "preview": "文件預覽",
+    "expandSection": "展開整節",
+    "collapseSection": "收起整節",
+    "openOriginal": "開啟原文",
     "moreHits_one": "本篇另有 {{count}} 處命中",
     "moreHits_other": "本篇另有 {{count}} 處命中",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "帶出相鄰文件",
+      "title": "相鄰文件",
+      "linkedFrom": "經《{{title}}》連結",
+      "linksTo": "連結到《{{title}}》"
+    }
+  },
+  "links": {
+    "title": "連結",
+    "outgoing": "連結到",
+    "incoming": "被連結",
+    "notFound": "未找到",
+    "newWindow": "（在新視窗開啟）",
+    "showAll_one": "顯示全部 {{count, number}} 條",
+    "showAll_other": "顯示全部 {{count, number}} 條",
+    "unresolved": "未解析的連結",
+    "noneUnresolved": "沒有未解析的連結",
+    "columns": {
+      "source": "來源文件",
+      "label": "連結文字",
+      "target": "目標路徑"
+    }
   },
   "list": {
     "title": "知識庫",
@@ -200,6 +225,7 @@
     "index_no_rollback": "沒有可以切回的舊索引",
     "index_action_unknown": "不支援這個操作",
     "attr_too_long": "{{field}}不能超過 100 個字",
+    "attr_invalid_text": "{{field}}不能含控制字元",
     "invalid_verified": "核實日期無效：請寫成 YYYY-MM-DD，且不能晚於今天",
     "attrs_not_editable": "程式碼儲存庫檔案和事件復盤生成的案例不能修改屬性"
   },

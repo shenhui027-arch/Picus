@@ -45,9 +45,34 @@
     "results": "检索结果",
     "loadMore": "查看其余 {{count, number}} 条",
     "preview": "文档预览",
+    "expandSection": "展开整节",
+    "collapseSection": "收起整节",
+    "openOriginal": "打开原文",
     "moreHits_one": "本篇另有 {{count}} 处命中",
     "moreHits_other": "本篇另有 {{count}} 处命中",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "带出相邻文档",
+      "title": "相邻文档",
+      "linkedFrom": "经《{{title}}》链接",
+      "linksTo": "链接到《{{title}}》"
+    }
+  },
+  "links": {
+    "title": "链接",
+    "outgoing": "链接到",
+    "incoming": "被链接",
+    "notFound": "未找到",
+    "newWindow": "（在新窗口打开）",
+    "showAll_one": "显示全部 {{count, number}} 条",
+    "showAll_other": "显示全部 {{count, number}} 条",
+    "unresolved": "未解析的链接",
+    "noneUnresolved": "没有未解析的链接",
+    "columns": {
+      "source": "来源文档",
+      "label": "链接文字",
+      "target": "目标路径"
+    }
   },
   "list": {
     "title": "知识库",
@@ -200,6 +225,7 @@
     "index_no_rollback": "没有可以切回的旧索引",
     "index_action_unknown": "不支持这个操作",
     "attr_too_long": "{{field}}不能超过 100 个字",
+    "attr_invalid_text": "{{field}}不能含控制字符",
     "invalid_verified": "核实日期无效：请写成 YYYY-MM-DD，且不能晚于今天",
     "attrs_not_editable": "代码仓库文件和事件复盘生成的案例不能修改属性"
   },

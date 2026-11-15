@@ -10,6 +10,7 @@ import { actionLink, AttrTags, Revision, RowsSkeleton, TypeBadge, useDateFormat,
 import { DeleteDialog } from './DeleteDialog';
 import { ImportDialog } from './ImportDialog';
 import { RepoFilter } from './RepoFilter';
+import { UnresolvedLinksDialog } from './UnresolvedLinksDialog';
 import { VectorIndexPanel } from './VectorIndexPanel';
 
 /** Repository files follow their source, so they are never flagged for review. */
@@ -37,7 +38,7 @@ function StatCard({ label, tip, value, note }: { label: string; tip?: string; va
 export function KnowledgeListPage() {
   const { t } = useTranslation('knowledge');
   const date = useDateFormat();
-  const { canImport, canDelete } = useKnowledgeAccess();
+  const { canImport, canEdit, canDelete } = useKnowledgeAccess();
   const stats = useKnowledgeStats();
   const [params, setParams] = useSearchParams();
   const attrs = readAttrFilter(params);
@@ -53,6 +54,7 @@ export function KnowledgeListPage() {
   const [page, setPage] = useState(1);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<KnowledgeDocument | null>(null);
+  const [unresolved, setUnresolved] = useState(false);
   const list = useDocumentList({ type, repo, q, page, ...attrs });
 
   function chooseAttrs(change: Partial<AttrFilter>) {
@@ -133,6 +135,12 @@ export function KnowledgeListPage() {
           <Search size={14} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dim" aria-hidden />
           <Input type="search" aria-label={t('list.filter.text')} placeholder={t('list.filter.textPlaceholder')} value={input} onChange={event => setInput(event.target.value)} className="pl-8" />
         </div>
+        {canEdit && s && s.unresolved_links > 0 && (
+          <button type="button" onClick={() => setUnresolved(true)} className="motion-fast ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[13px] text-muted transition-colors hover:bg-panel hover:text-fg">
+            {t('links.unresolved')}
+            <span className="tabular-nums text-dim">{formatNumber(s.unresolved_links)}</span>
+          </button>
+        )}
       </div>
 
       <section aria-label={t('list.listLabel')} className={`motion-base overflow-x-auto rounded-[10px] border border-line bg-panel transition-opacity ${list.isPlaceholderData ? 'opacity-60' : ''}`}>
@@ -197,6 +205,7 @@ export function KnowledgeListPage() {
 
       {importing && <ImportDialog onClose={() => setImporting(false)} />}
       {deleting && <DeleteDialog doc={deleting} onClose={() => setDeleting(null)} />}
+      {unresolved && <UnresolvedLinksDialog onClose={() => setUnresolved(false)} />}
     </Page>
   );
 }

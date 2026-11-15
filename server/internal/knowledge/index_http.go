@@ -52,8 +52,12 @@ func (c indexCounts) switchAllowed() int64 {
 	return max((c.Indexed+c.Pending+c.Retrying+c.Slow+c.GaveUp)/200, 1)
 }
 
-func (c indexCounts) switchBlock() string {
-	if c.Pending > 0 || c.Retrying > 0 {
+// switchBlock says what keeps a building space from being switched to ("" when nothing does);
+// lastError is the space's notice. The status shown and the switch itself both ask here.
+func (c indexCounts) switchBlock(lastError string) string {
+	// Vectors of an inconsistent batch address are removed in batches; until the last is gone the
+	// counts still include them.
+	if c.Pending > 0 || c.Retrying > 0 || lastError == batchCleanupPendingMessage {
 		return "pending"
 	}
 	// A space with nothing indexed would answer no query by meaning, however small the library.
@@ -62,8 +66,6 @@ func (c indexCounts) switchBlock() string {
 	}
 	return ""
 }
-
-func (c indexCounts) canSwitch() bool { return c.switchBlock() == "" }
 
 type indexSpace struct {
 	embeddingSpace
@@ -243,7 +245,8 @@ func (m *Module) indexStatus(ctx context.Context) (indexStatus, error) {
 			Fillable: fillable, Counts: counts, Coverage: counts.coverage()}
 		item.LastErrorCode, item.LastErrorParams = parseSpaceError(sp.LastError)
 		if fillable && sp.State == "building" && sp.IndexedAt != nil {
-			item.SwitchBlock, item.CanSwitch = counts.switchBlock(), counts.canSwitch()
+			item.SwitchBlock = counts.switchBlock(sp.LastError)
+			item.CanSwitch = item.SwitchBlock == ""
 			if item.SwitchBlock == "left_out" {
 				item.SwitchLeftOut, item.SwitchAllowed = counts.leftOut(), counts.switchAllowed()
 			}

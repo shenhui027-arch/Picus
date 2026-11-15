@@ -8,7 +8,7 @@ import { Badge, Button, EmptyState, Input, Select, SelectContent, SelectItem, Se
 import { Steps } from '../assistant/StepRow';
 import type { Step } from '../assistant/types';
 import { useTimezone } from '../incidents/time';
-import { Expand } from '../mcp/parts';
+import { CopyButton, Expand } from '../mcp/parts';
 import {
   isActive, useIncidentReports, useReport, useReview, useRunInvestigation, useSteps,
   type ActionKind, type AutoState, type Evidence, type HistoryEntry, type Report, type ReportStatus,
@@ -128,7 +128,7 @@ function EvidenceList({ items, steps, onOpen }: { items: Evidence[]; steps: Step
             </button>
             {item.source && (
               <Link to={item.source.link} className="motion-fast ml-[26px] self-start text-[12px] text-dim no-underline transition-colors hover:text-accent-fg">
-                《{item.source.title}》{item.source.heading && ` › ${item.source.heading}`}
+                {t('evidenceSource', { title: item.source.title })}{item.source.heading && ` › ${item.source.heading}`}
               </Link>
             )}
             <Expand open={expanded}>
@@ -420,6 +420,12 @@ function ReportView({ report, history, auto, incidentId, onPick }: { report: Rep
         {ran && evidence.length === 0 && !complete && <p className="m-0 text-[13px] text-dim">{t('noEvidence')}</p>}
 
         {ran && <Gaps gaps={gaps} />}
+        {ran && report.trace_resume?.map(entry => (
+          <div key={`${entry.repo}:${entry.direction}`} className="flex items-center gap-2 text-xs text-muted">
+            <span>{t('traceResume.row', { repo: entry.repo, direction: t(`traceResume.${entry.direction}`), looked: entry.looked, planned: entry.planned })}</span>
+            <CopyButton text={t('traceResume.sentence', { lng: 'zh-CN', repo: entry.repo, cursor: entry.cursor })} label={t('traceResume.copy')} showText={false} />
+          </div>
+        ))}
         {ran && status !== 'failed' && <Actions report={report} tone={tone} />}
 
         {status !== 'skipped' && (

@@ -22,7 +22,7 @@ import (
 //   - "batch": the trace can go on. In a conversation with the user, ask whether to continue (more
 //     intervals, or until the cause is found, or stop) before calling again with the cursor; when no
 //     one can be asked (an unattended investigation), stop here and write in the report the range
-//     traced, what was and was not found, and the cursor, so it can be continued from the console.
+//     traced and what was not found. The server keeps what going on needs.
 //   - "end", "line_start": the plan is done; say what was not found.
 //   - "limit_*": a hard limit ended the trace; say where it stopped and that it cannot go on.
 //
@@ -39,9 +39,10 @@ func (t *toolset) traceVersions() agent.Tool {
 			"参数：repo 必填，填来源名；开始时 direction 必填，只能为 back 或 forward，path、keyword、symbol 至少一项。"+
 			"path 是文件或目录前缀；keyword 最多 200 字，提交说明须包含所有词且不区分大小写；symbol 最多 200 字，按原样匹配 diff 增删行。"+
 			"keyword、symbol 不能含控制字符；各条件按或匹配，并列出命中依据。symbol 每区间最多检查 5 个提交，有 path 时选改过该路径的提交，否则选说明中提到 symbol 的提交。"+
+			"symbol_candidates 是符合符号检查条件的提交数，symbol_checked 是实际读取 diff 的提交数。引用最多列 20 个，更多时 refs_omitted 为真。"+
 			"继续时传 repo 和 cursor，direction 和筛选条件从游标读取，其余参数忽略。每次查看站点配置的区间数，默认 5，最多 40；每区间按时间从新到旧列出最多 10 个命中，其余计入 more_hits。"+
 			"stop：batch 表示本轮结束，可用 cursor 继续；pause 表示这次调用时间快用完、这一批没看完，直接带 cursor 再调用；end 表示计划走完；line_start 表示向后已到 x.y.0；limit_intervals、limit_bytes、limit_time 分别表示整个追溯达到 40 个区间、64 MB、10 分钟上限，不能继续。"+
-			"batch 时：控制台对话里调用 ask_user 询问是否继续（more / until_found / stop，带 cursor），until_found 时一直追到找到原因或硬上限、不再询问；没有 ask_user 时（自动调查等）在此停止，把范围、找到和未找到的证据及 cursor 写进结果，供控制台继续。"+
+			"batch 时：控制台对话里调用 ask_user 询问是否继续（more / until_found / stop，带 cursor），until_found 时一直追到找到原因或硬上限、不再询问；没有 ask_user 时（自动调查等）在此停止，只写已追溯的范围和没找到什么，不要抄写 cursor；服务端保留继续追溯所需的信息。"+
 			"命中提交只有结合在用版本、文件或函数改动、说明中的 PR 或 issue 才能作为原因候选，结论由人确认。"+
 			historyNote,
 		`{"type":"object","additionalProperties":false,"properties":{"repo":{"type":"string","description":"仓库来源名，必填。"},"direction":{"type":"string","enum":["back","forward"],"description":"开始时必填：back 查问题引入，forward 查修复。"},"path":{"type":"string","description":"文件路径或目录前缀，开始时与 keyword、symbol 至少填一项。"},"keyword":{"type":"string","description":"提交说明须包含的所有词，不区分大小写；最多 200 字，不能含控制字符。"},"symbol":{"type":"string","description":"在 diff 增删行中按原样查找的函数或符号；最多 200 字，不能含控制字符。"},"cursor":{"type":"string","description":"上一轮返回的游标；填写时只需 repo，其余参数忽略。"}},"required":["repo"]}`,
@@ -71,6 +72,10 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 	var out struct {
 		Repo      string `json:"repo"`
 		Direction string `json:"direction"`
+		Stop      string `json:"stop"`
+		Cursor    string `json:"cursor,omitempty"`
+		Looked    int    `json:"looked"`
+		Planned   int    `json:"planned"`
 		InUse     string `json:"in_use"`
 		Intervals []struct {
 			From      string `json:"from"`
@@ -80,25 +85,24 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 			Linear    bool   `json:"linear"`
 			Truncated bool   `json:"truncated"`
 			Hits      []struct {
-				Hash    string   `json:"hash"`
-				Title   string   `json:"title"`
-				Author  string   `json:"author"`
-				Time    string   `json:"time"`
-				Matched []string `json:"matched"`
-				Files   []string `json:"files,omitempty"`
-				Refs    []string `json:"refs,omitempty"`
+				Hash        string   `json:"hash"`
+				Title       string   `json:"title"`
+				Author      string   `json:"author"`
+				Time        string   `json:"time"`
+				Matched     []string `json:"matched"`
+				Files       []string `json:"files,omitempty"`
+				Refs        []string `json:"refs,omitempty"`
+				RefsOmitted bool     `json:"refs_omitted,omitempty"`
 			} `json:"hits"`
-			MoreHits int    `json:"more_hits"`
-			ToBranch bool   `json:"to_branch,omitempty"`
-			Note     string `json:"note,omitempty"`
+			MoreHits         int    `json:"more_hits"`
+			ToBranch         bool   `json:"to_branch,omitempty"`
+			SymbolCandidates int    `json:"symbol_candidates,omitempty"`
+			SymbolChecked    int    `json:"symbol_checked,omitempty"`
+			Note             string `json:"note,omitempty"`
 		} `json:"intervals"`
-		Looked     int    `json:"looked"`
-		Planned    int    `json:"planned"`
 		Bytes      int64  `json:"bytes"`
 		ElapsedMs  int64  `json:"elapsed_ms"`
-		Stop       string `json:"stop"`
 		StopReason string `json:"stop_reason"`
-		Cursor     string `json:"cursor,omitempty"`
 		UntilFound bool   `json:"until_found"`
 		Ask        []struct {
 			ID    string `json:"id"`
@@ -119,6 +123,9 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		if !interval.Linear {
 			interval.Note += "起始版本未确认是目标版本的祖先；这些是目标可达而起始不可达的提交，不能直接当作线性升级新增。"
 		}
+		if interval.SymbolChecked < interval.SymbolCandidates {
+			interval.Note += fmt.Sprintf("符号只检查了 %d / %d 个候选提交的 diff，其余没有检查。", interval.SymbolChecked, interval.SymbolCandidates)
+		}
 		if interval.MoreHits > 0 {
 			interval.Note += fmt.Sprintf("这个区间还有 %d 个命中没有列出（先列同时满足更多条件的，再按时间）。要找的提交可能在其中：加 keyword 或 symbol 缩小后重新追溯", interval.MoreHits)
 			// version_commits reads between two tags: not a line branch, and not without a from.
@@ -134,7 +141,7 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		out.NextStep = "直接带 cursor 再调用 trace_versions 看完这一批剩下的区间，不需要询问用户。"
 	case "batch":
 		out.StopReason = "本轮区间已看完，可用游标继续"
-		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，cursor 填本次返回的游标；问题和三个选项（再追溯 N 个版本 / 一直追溯到找到原因 / 停止）由平台按游标固定给出，你填的 question 和 options 不会显示，先把已经查到的写在回复里。用户点选后带 cursor 再调用 trace_versions，服务端按用户的点选决定能否继续。没有 ask_user 时（自动调查、IM、工作流）到此停止：在结果里写明已追溯的范围、找到和没找到的，以及 cursor，供人在控制台继续。"
+		out.NextStep = "在控制台对话里（有 ask_user 工具时）：没找到原因就调用 ask_user，cursor 填本次返回的游标；问题和三个选项（再追溯 N 个版本 / 一直追溯到找到原因 / 停止）由平台按游标固定给出，你填的 question 和 options 不会显示，先把已经查到的写在回复里。用户点选后带 cursor 再调用 trace_versions，服务端按用户的点选决定能否继续。没有 ask_user 时（自动调查、IM、工作流）到此停止：只写已追溯的范围和没找到什么，不要抄写 cursor；服务端保留继续追溯所需的信息。"
 		if out.UntilFound {
 			out.NextStep = "用户已选择一直追溯到找到原因：没找到就直接带 cursor 再调用 trace_versions，不要再问；找到原因或到了硬上限就停。"
 		}
@@ -187,4 +194,17 @@ func TraceStoppedAtBatch(summary string) (looked int, ok bool) {
 		return 0, false
 	}
 	return looked, true
+}
+
+// TraceResume reads from a trace_versions result what going on needs: the source, the direction,
+// how far it got and the cursor. It reads the head of the result only (those fields come first),
+// so it works on a result the agent cut short. ok is false unless the call stopped at a batch's end
+// with a cursor.
+func TraceResume(result string) (repo, direction, cursor string, looked, planned int, ok bool) {
+	var stop string
+	ok = readResultHead(result, map[string]any{
+		"repo": &repo, "direction": &direction, "stop": &stop, "cursor": &cursor, "looked": &looked, "planned": &planned,
+	}, "in_use")
+	ok = ok && stop == "batch" && cursor != "" && repo != "" && (direction == "back" || direction == "forward")
+	return
 }

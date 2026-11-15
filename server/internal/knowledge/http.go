@@ -34,12 +34,14 @@ func (m *Module) Register(r *httpapi.Router) {
 	r.Handle("POST /api/v1/knowledge/documents", "operator", m.importDocuments)
 	r.Handle("GET /api/v1/knowledge/documents", "viewer", m.listDocuments)
 	r.Handle("GET /api/v1/knowledge/documents/{id}", "viewer", m.getDocument)
+	r.Handle("GET /api/v1/knowledge/documents/{id}/section", "viewer", m.getDocumentSection)
 	r.Handle("PATCH /api/v1/knowledge/documents/{id}", "operator", m.updateDocumentAttrs)
 	r.Handle("GET /api/v1/knowledge/facets", "viewer", m.facets)
 	r.Handle("GET /api/v1/knowledge/documents/{id}/file", "viewer", m.downloadFile)
 	r.Handle("DELETE /api/v1/knowledge/documents/{id}", "admin", m.deleteDocument)
 	r.Handle("GET /api/v1/knowledge/search", "viewer", m.searchDocuments)
 	r.Handle("GET /api/v1/knowledge/stats", "viewer", m.stats)
+	r.Handle("GET /api/v1/knowledge/links/unresolved", "operator", m.unresolvedLinks)
 	r.Handle("GET /api/v1/knowledge/index", "viewer", m.getIndex)
 	r.Handle("POST /api/v1/knowledge/index/{action}", "admin", m.indexAction)
 	m.registerRepos(r)
@@ -225,7 +227,59 @@ func (m *Module) getDocument(w http.ResponseWriter, r *http.Request, _ auth.User
 	m.writeDocument(w, r, id)
 }
 
-// writeDocument answers with the document detail: the document, its body and its sections.
+func (m *Module) getDocumentSection(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	id, ok := documentID(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	ordinal, err := strconv.Atoi(q.Get("ordinal"))
+	if err != nil || ordinal < 0 || ordinal > 1<<31-1 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_ordinal", "ordinal 应为命中片段的编号")
+		return
+	}
+	maxBytes, err := strconv.Atoi(q.Get("max_bytes"))
+	if err != nil || maxBytes < 1 || maxBytes > 65536 {
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_max_bytes", "max_bytes 必须在 1 到 65536 之间")
+		return
+	}
+	var from *int
+	offset := 0
+	for _, name := range []string{"from", "offset"} {
+		if !q.Has(name) {
+			continue
+		}
+		value, err := strconv.Atoi(q.Get(name))
+		if err != nil || value < 0 || name == "from" && value > 1<<31-1 {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_from", "from 和 offset 应为上一次结果里的 next_from 和 next_offset")
+			return
+		}
+		if name == "from" {
+			from = &value
+		} else {
+			offset = value
+		}
+	}
+	out, err := m.store.readSection(r.Context(), id, ordinal, from, offset, q.Get("version"), maxBytes)
+	switch {
+	case errors.Is(err, errNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.document_not_found", "文档不存在")
+	case errors.Is(err, errDocumentChanged):
+		httpapi.WriteErrorCode(w, http.StatusConflict, "knowledge.document_changed", "文档在检索之后更新过")
+	case errors.Is(err, errChunkNotFound):
+		httpapi.WriteErrorCode(w, http.StatusNotFound, "knowledge.chunk_not_found", "文档中没有这个片段")
+	case errors.Is(err, errInvalidFrom):
+		httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_from", "from 和 offset 应为本节内片段及其字符起始位置")
+	case err != nil:
+		httpapi.Fail(m.log, w, r, err)
+	default:
+		out.Document = m.present(out.Document)
+		httpapi.WriteJSON(w, http.StatusOK, out)
+	}
+}
+
+// writeDocument answers with the document detail: the document, its body, its sections, its
+// links and the documents linking to it.
 func (m *Module) writeDocument(w http.ResponseWriter, r *http.Request, id int64) {
 	doc, body, sections, err := m.store.document(r.Context(), id)
 	if errors.Is(err, errNotFound) {
@@ -236,11 +290,31 @@ func (m *Module) writeDocument(w http.ResponseWriter, r *http.Request, id int64)
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	links, backlinks, err := m.store.links(r.Context(), id)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		Document
-		Body     string    `json:"body"`
-		Sections []Section `json:"sections"`
-	}{m.present(doc), body, sections})
+		Body      string         `json:"body"`
+		Sections  []Section      `json:"sections"`
+		Links     []DocumentLink `json:"links"`
+		Backlinks []Backlink     `json:"backlinks"`
+	}{m.present(doc), body, sections, links, backlinks})
+}
+
+func (m *Module) unresolvedLinks(w http.ResponseWriter, r *http.Request, _ auth.User) {
+	page, pageSize, ok := paging(w, r.URL.Query(), 50, 200)
+	if !ok {
+		return
+	}
+	items, total, err := m.store.unresolvedLinks(r.Context(), pageSize, (page-1)*pageSize)
+	if err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": total})
 }
 
 var contentTypes = map[string]string{
@@ -360,24 +434,28 @@ func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, use
 		}
 		value := "" // null clears the attribute, as an empty string does
 		if f.in.value != nil {
-			value = strings.TrimSpace(*f.in.value)
-		}
-		if utf8.RuneCountInString(value) > maxFieldRunes {
-			httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_too_long",
-				fmt.Sprintf("%s 最多 %d 个字", f.name, maxFieldRunes), map[string]any{"field": f.name})
-			return
+			text, ok := attrText(*f.in.value)
+			if utf8.RuneCountInString(text) > maxFieldRunes {
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_too_long",
+					fmt.Sprintf("%s 最多 %d 个字", f.name, maxFieldRunes), map[string]any{"field": f.name})
+				return
+			}
+			if !ok {
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_invalid_text", f.name+" 不能含控制字符", map[string]any{"field": f.name})
+				return
+			}
+			value = text
 		}
 		*f.out, p.fields = &value, append(p.fields, f.name)
 	}
 	if body.VerifiedAt.set {
 		p.verifiedSet, p.fields = true, append(p.fields, "verified_at")
 		if v := body.VerifiedAt.value; v != nil {
-			day, err := time.ParseInLocation(time.DateOnly, *v, m.loc)
-			if err != nil || day.After(m.today()) {
+			formatted, ok := m.attrVerified(*v)
+			if !ok {
 				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_verified", "核实日期必须是不晚于今天的日期，格式 YYYY-MM-DD")
 				return
 			}
-			formatted := day.Format(time.DateOnly)
 			p.verifiedAt = &formatted
 		}
 	}
@@ -465,6 +543,15 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 			return
 		}
 	}
+	withNeighbors := false
+	if value := query.Get("neighbors"); value != "" {
+		var err error
+		withNeighbors, err = strconv.ParseBool(value)
+		if err != nil {
+			httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_neighbors", "neighbors 必须是布尔值")
+			return
+		}
+	}
 	page, pageSize, ok := paging(w, query, 10, searchPageMax)
 	if !ok {
 		return
@@ -474,11 +561,47 @@ func (m *Module) searchDocuments(w http.ResponseWriter, r *http.Request, _ auth.
 		httpapi.Fail(m.log, w, r, err)
 		return
 	}
+	if err := m.withSections(r.Context(), result.Items); err != nil {
+		httpapi.Fail(m.log, w, r, err)
+		return
+	}
+	// A nil pointer leaves the key out, so a search without neighbors answers exactly as before.
+	var neighbors *[]Neighbor
+	if withNeighbors && page == 1 {
+		found, err := m.searchNeighbors(r, result.Items, docType, scope)
+		if err != nil {
+			httpapi.Fail(m.log, w, r, err)
+			return
+		}
+		neighbors = &found
+	}
 	httpapi.WriteJSON(w, http.StatusOK, struct {
 		SearchResult
-		TookMS   int64        `json:"took_ms"`
-		Semantic semanticInfo `json:"semantic"`
-	}{result, time.Since(started).Milliseconds(), info})
+		TookMS    int64        `json:"took_ms"`
+		Semantic  semanticInfo `json:"semantic"`
+		Neighbors *[]Neighbor  `json:"neighbors,omitempty"`
+	}{result, time.Since(started).Milliseconds(), info, neighbors})
+}
+
+// searchNeighbors finds the one-link neighbours of the page's first hits (the fused order's head,
+// on the first page) that are not on the page already. They are not scored and add nothing to
+// the results themselves.
+func (m *Module) searchNeighbors(r *http.Request, items []SearchHit, docType string, scope sourceScope) ([]Neighbor, error) {
+	if len(items) == 0 {
+		return []Neighbor{}, nil
+	}
+	onPage := make([]int64, len(items))
+	for i, item := range items {
+		onPage[i] = item.Document.ID
+	}
+	found, err := m.store.neighbors(r.Context(), onPage[:min(neighbourSeeds, len(onPage))], onPage, docType, scope)
+	if err != nil {
+		return nil, err
+	}
+	for i := range found {
+		found[i].Document = m.present(found[i].Document)
+	}
+	return found, nil
 }
 
 func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
@@ -509,6 +632,7 @@ func (m *Module) stats(w http.ResponseWriter, r *http.Request, _ auth.User) {
 		"chunks":           st.chunks,
 		"needs_review":     st.needsReview,
 		"last_imported_at": lastImported,
+		"unresolved_links": st.unresolvedLinks,
 		"semantic":         map[string]any{"state": semantic.State, "reason": semantic.Reason},
 	})
 }

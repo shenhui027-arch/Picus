@@ -31,33 +31,34 @@ const (
 
 // Report is one investigation of an incident, as the API returns it.
 type Report struct {
-	ID             int64      `json:"id"`
-	IncidentID     int64      `json:"incident_id"`
-	Trigger        string     `json:"trigger"`
-	RequestedBy    string     `json:"requested_by"`
-	Status         string     `json:"status"`
-	ReasonCode     string     `json:"reason_code"`
-	Reason         string     `json:"reason"`
-	ModelName      string     `json:"model_name"`
-	RunID          *int64     `json:"run_id"`
-	RootCause      string     `json:"root_cause"`
-	Candidate      string     `json:"candidate"`
-	Refutation     string     `json:"refutation"`
-	RuledOut       []RuledOut `json:"ruled_out"`
-	Object         string     `json:"object"`
-	WindowStart    *time.Time `json:"window_start"`
-	WindowEnd      *time.Time `json:"window_end"`
-	Evidence       []Evidence `json:"evidence"`
-	Gaps           []string   `json:"gaps"`
-	Actions        []Action   `json:"actions"`
-	ToolCalls      int        `json:"tool_calls"`
-	DurationMS     int64      `json:"duration_ms"`
-	CreatedAt      time.Time  `json:"created_at"`
-	StartedAt      *time.Time `json:"started_at"`
-	FinishedAt     *time.Time `json:"finished_at"`
-	ReviewedByName string     `json:"reviewed_by_name"`
-	ReviewedAt     *time.Time `json:"reviewed_at"`
-	ReviewNote     string     `json:"review_note"`
+	ID             int64         `json:"id"`
+	IncidentID     int64         `json:"incident_id"`
+	Trigger        string        `json:"trigger"`
+	RequestedBy    string        `json:"requested_by"`
+	Status         string        `json:"status"`
+	ReasonCode     string        `json:"reason_code"`
+	Reason         string        `json:"reason"`
+	ModelName      string        `json:"model_name"`
+	RunID          *int64        `json:"run_id"`
+	RootCause      string        `json:"root_cause"`
+	Candidate      string        `json:"candidate"`
+	Refutation     string        `json:"refutation"`
+	RuledOut       []RuledOut    `json:"ruled_out"`
+	Object         string        `json:"object"`
+	WindowStart    *time.Time    `json:"window_start"`
+	WindowEnd      *time.Time    `json:"window_end"`
+	Evidence       []Evidence    `json:"evidence"`
+	Gaps           []string      `json:"gaps"`
+	TraceResume    []TraceResume `json:"trace_resume"`
+	Actions        []Action      `json:"actions"`
+	ToolCalls      int           `json:"tool_calls"`
+	DurationMS     int64         `json:"duration_ms"`
+	CreatedAt      time.Time     `json:"created_at"`
+	StartedAt      *time.Time    `json:"started_at"`
+	FinishedAt     *time.Time    `json:"finished_at"`
+	ReviewedByName string        `json:"reviewed_by_name"`
+	ReviewedAt     *time.Time    `json:"reviewed_at"`
+	ReviewNote     string        `json:"review_note"`
 }
 
 // Evidence is one fact backed by one successful tool call of the run.
@@ -74,6 +75,14 @@ type EvidenceSource struct {
 	Title   string `json:"title"`
 	Heading string `json:"heading"`
 	Link    string `json:"link"`
+}
+
+type TraceResume struct {
+	Repo      string `json:"repo"`
+	Direction string `json:"direction"`
+	Cursor    string `json:"cursor"`
+	Looked    int    `json:"looked"`
+	Planned   int    `json:"planned"`
 }
 
 // RuledOut records why a candidate was not selected.
@@ -183,6 +192,27 @@ func citable(steps []agent.Step) (map[string]agent.Step, []string) {
 		}
 	}
 	return byRef, refs
+}
+
+// origin follows result pages back to the tool that produced their evidence.
+func origin(step agent.Step, byRef map[string]agent.Step) agent.Step {
+	first := step
+	seen := map[string]bool{}
+	for step.Name == "read_result" {
+		var args struct {
+			Ref string `json:"ref"`
+		}
+		if json.Unmarshal(step.Arguments, &args) != nil || seen[args.Ref] {
+			return first
+		}
+		seen[args.Ref] = true
+		next, ok := byRef[args.Ref]
+		if !ok {
+			return first
+		}
+		step = next
+	}
+	return step
 }
 
 var (
@@ -316,6 +346,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	byRef, refs := citable(steps)
 	var unknown []string
 	onlyKnowledge := len(in.Evidence) > 0
+	independent := false
 	for i, e := range in.Evidence {
 		if strings.TrimSpace(e.Finding) == "" {
 			bad("第 %d 条依据的 finding 为空", i+1)
@@ -325,8 +356,12 @@ func check(args json.RawMessage, steps []agent.Step) error {
 			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
 			onlyKnowledge = false
 		} else {
-			if step.Name != "search_knowledge" && step.Name != "read_knowledge" {
+			source := origin(step, byRef)
+			if source.Name != "search_knowledge" && source.Name != "read_knowledge" {
 				onlyKnowledge = false
+				if source.Name != "get_rca_candidates" {
+					independent = true
+				}
 			}
 			ids := mentionedIDs(step.Result)
 			for _, id := range mentionedIDs(e.Finding) {
@@ -338,6 +373,9 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	if in.Conclusion == conclusionRootCause && onlyKnowledge {
 		bad("根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
+	}
+	if in.Conclusion == conclusionRootCause && verdict == "insufficient_baseline" && !independent {
+		bad("基线历史不足时，根因必须有候选结果之外的依据：请至少引用一条本次其它工具（指标、日志、调用链等）成功取得的结果，或把 conclusion 设为 inconclusive")
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
@@ -418,6 +456,7 @@ type outcome struct {
 	windowEnd   *time.Time
 	evidence    []Evidence
 	gaps        []string
+	traceResume []TraceResume
 	actions     []Action
 }
 
@@ -430,7 +469,11 @@ const (
 // settle turns the result of a run into a report. Only a submission that passed check and says
 // root_cause becomes a candidate root cause; in every other case the report shows no root cause,
 // and its evidence is what the system itself saw succeed in the run, never text of the model.
-func settle(res agent.Result, steps []agent.Step) outcome {
+func settle(res agent.Result, steps []agent.Step) (out outcome) {
+	defer func() {
+		out.gaps = append(out.gaps, traceGaps(steps)...)
+		out.traceResume = traceResumes(steps)
+	}()
 	switch {
 	case res.Status == agent.StatusFailed:
 		reason := res.Error
@@ -478,8 +521,14 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	for _, e := range in.Evidence {
 		step := byRef[e.Ref]
 		item := Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding}
-		if step.Name == "read_knowledge" {
-			if title, heading, link, ok := agenttools.KnowledgeSource(step.Result); ok {
+		source := origin(step, byRef)
+		switch source.Name {
+		case "read_knowledge":
+			if title, heading, link, ok := agenttools.KnowledgeSource(source.Result); ok {
+				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+			}
+		case "search_knowledge": // its hits carry their sections: the one the finding names, or the only one
+			if title, heading, link, ok := agenttools.KnowledgeHitSource(source.Result, e.Finding); ok {
 				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
 			}
 		}

@@ -17,10 +17,6 @@ var (
 
 const maxProtectedBracket = 120 // runes between a pair of brackets kept as one
 
-func sentences(paragraph string) []string {
-	return sentencesProtected(paragraph, nil)
-}
-
 func sentencesProtected(paragraph string, code []string) []string {
 	runes, protected := sentenceProtection(paragraph, code)
 	var units []string
@@ -168,16 +164,17 @@ func sentenceProtection(s string, code []string) ([]rune, []bool) {
 			continue
 		}
 		seenCode[value] = true
-		for offset := 0; offset < len(s); {
-			at := strings.Index(s[offset:], value)
-			if at < 0 {
-				break
+		// Occurrences may overlap (a long run of one character): each is found once and only the
+		// part past the last mark is marked, so the work stays linear in the text.
+		marked := 0
+		eachOccurrence(s, value, func(start int) {
+			if !utf8.RuneStart(s[start]) {
+				return
 			}
-			start := offset + at
-			mark(start, start+len(value))
-			_, size := utf8.DecodeRuneInString(s[start:])
-			offset = start + size
-		}
+			end := start + len(value)
+			mark(max(start, marked), end)
+			marked = end
+		})
 	}
 	type backticks struct{ start, end int }
 	var ticks []backticks
@@ -253,4 +250,32 @@ func sentenceProtection(s string, code []string) ([]rune, []bool) {
 	}
 	// An unclosed bracket protects nothing: it would keep every later sentence end from being one.
 	return runes, protected
+}
+
+// eachOccurrence calls found with the byte offset of every occurrence of value in s, overlapping
+// ones included, in ascending order. It is the Knuth-Morris-Pratt search: searching again from
+// one character after each match would compare the whole value again every time.
+func eachOccurrence(s, value string, found func(start int)) {
+	fail := make([]int, len(value))
+	for i, k := 1, 0; i < len(value); i++ {
+		for k > 0 && value[i] != value[k] {
+			k = fail[k-1]
+		}
+		if value[i] == value[k] {
+			k++
+		}
+		fail[i] = k
+	}
+	for i, k := 0, 0; i < len(s); i++ {
+		for k > 0 && s[i] != value[k] {
+			k = fail[k-1]
+		}
+		if s[i] == value[k] {
+			k++
+		}
+		if k == len(value) {
+			found(i + 1 - len(value))
+			k = fail[k-1]
+		}
+	}
 }

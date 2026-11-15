@@ -5,6 +5,7 @@ package knowledge
 // documents whose original fails to parse again, and the passage shown for a title-only match.
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
@@ -68,7 +69,7 @@ func TestBatchAddressFallsBackAndIsChecked(t *testing.T) {
 
 	// It comes back answering other vectors under the same name; its next check finds out.
 	batch.Fail, batch.Seed = nil, 99
-	e.module.batchUnavailableUntil.Reset()
+	e.module.batchUnavailableUntil = batchOutage{}
 	e.module.batchFingerprintMu.Lock()
 	e.module.batchCheckedUntil = nil // a restart: the process no longer knows when it last passed
 	e.module.batchFingerprintMu.Unlock()
@@ -168,8 +169,8 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 	}
 	// The tolerance is 0.5%, and at least one chunk: one chunk the service is always too slow for
 	// does not keep a small library from switching.
-	if !(indexCounts{Indexed: 999, Slow: 1}).canSwitch() || !(indexCounts{Indexed: 49, Slow: 1}).canSwitch() ||
-		(indexCounts{Indexed: 48, Slow: 1, GaveUp: 1}).switchBlock() != "left_out" || (indexCounts{Indexed: 9, Pending: 1}).switchBlock() != "pending" {
+	if (indexCounts{Indexed: 999, Slow: 1}).switchBlock("") != "" || (indexCounts{Indexed: 49, Slow: 1}).switchBlock("") != "" ||
+		(indexCounts{Indexed: 48, Slow: 1, GaveUp: 1}).switchBlock("") != "left_out" || (indexCounts{Indexed: 9, Pending: 1}).switchBlock("") != "pending" {
 		t.Fatal("slow chunks are not counted within the switch tolerance")
 	}
 	// The smallest libraries: an empty one has nothing to lose; a one-chunk library whose chunk was
@@ -177,7 +178,7 @@ func TestServiceTroubleBlamesNoContent(t *testing.T) {
 	for counts, want := range map[indexCounts]string{
 		{}: "", {GaveUp: 1}: "left_out", {Slow: 1}: "left_out", {Indexed: 1}: "", {Indexed: 1, GaveUp: 1}: "",
 	} {
-		if got := counts.switchBlock(); got != want {
+		if got := counts.switchBlock(""); got != want {
 			t.Fatalf("%+v: switch block %q, want %q", counts, got, want)
 		}
 	}
@@ -268,6 +269,60 @@ func TestRechunkFailureIsRetriedThenShown(t *testing.T) {
 	decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
 	if len(status.Errors) == 0 || !strings.Contains(status.Errors[len(status.Errors)-1].Error, "重切") {
 		t.Fatalf("the failure is not shown: %+v", status.Errors)
+	}
+}
+
+// A document whose re-cut the database refuses is counted and skipped like one that fails to
+// parse: the documents after it are still re-cut, and it keeps the chunks it had.
+func TestRechunkWriteFailureDoesNotHoldUpTheQueue(t *testing.T) {
+	e := newVectorEnv(t)
+	ctx := t.Context()
+	e.upload("operator", []testFile{
+		{"a/first.md", "# 第一篇\n\n参见[第二篇](second.md)。\n"},
+		{"a/second.md", "# 第二篇\n\n正文。\n"},
+	}, nil)
+	chunks := e.count(`SELECT count(*) FROM knowledge_chunks`)
+	rechunkAll := func() {
+		t.Helper()
+		for {
+			more, err := e.module.rechunkDocument(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !more {
+				break
+			}
+		}
+	}
+	// A document imported before links were kept gets them from the re-cut.
+	if _, err := e.pool.Exec(ctx, `DELETE FROM knowledge_links`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.pool.Exec(ctx, `UPDATE knowledge_documents SET chunker_version = $1`, chunkerVersion-1); err != nil {
+		t.Fatal(err)
+	}
+	rechunkAll()
+	if e.count(`SELECT count(*) FROM knowledge_links WHERE target_id IS NOT NULL`) != 1 {
+		t.Fatal("the re-cut did not store the older document's link")
+	}
+
+	if _, err := e.pool.Exec(ctx, `
+		CREATE FUNCTION refuse_links() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$;
+		CREATE TRIGGER refuse_links BEFORE INSERT ON knowledge_links FOR EACH ROW EXECUTE FUNCTION refuse_links();
+		UPDATE knowledge_documents SET chunker_version = 0`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = e.pool.Exec(context.Background(), `DROP TRIGGER IF EXISTS refuse_links ON knowledge_links; DROP FUNCTION IF EXISTS refuse_links()`)
+	})
+	rechunkAll()
+	// The first document (it has a link) failed once and waits; the second went through.
+	if e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/second.md' AND chunker_version = $1`, chunkerVersion) != 1 ||
+		e.count(`SELECT count(*) FROM knowledge_documents WHERE path = 'a/first.md' AND chunker_version = 0 AND rechunk_failures = 1`) != 1 {
+		t.Fatal("the refused document held up the one after it, or was not counted")
+	}
+	if e.count(`SELECT count(*) FROM knowledge_chunks`) != chunks || e.count(`SELECT count(*) FROM knowledge_links`) != 1 {
+		t.Fatal("a refused re-cut lost the document's chunks or links")
 	}
 }
 
@@ -456,8 +511,18 @@ func TestRebuildTwiceKeepsOneBuild(t *testing.T) {
 	if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 {
 		t.Fatalf("%d building spaces after two rebuilds", n)
 	}
-	// A build whose vectors no longer match the service is replaced, not kept beside a new one.
+	// The service now answers with other vectors under the same name and no periodic check has
+	// found out yet: the rebuild asks before it continues the build, and replaces it.
 	old := e.space("building").ID
+	e.fake.Seed = 99
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 || e.space("building").ID == old {
+		t.Fatalf("%d building spaces, the one of the replaced model kept: %v", n, e.space("building").ID == old)
+	}
+	// A build whose vectors no longer match the service is replaced, not kept beside a new one.
+	old = e.space("building").ID
 	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET fingerprint_mismatch_at = now() WHERE id = $1`, old); err != nil {
 		t.Fatal(err)
 	}
@@ -480,6 +545,45 @@ func TestRebuildTwiceKeepsOneBuild(t *testing.T) {
 		if n := e.count(`SELECT count(*) FROM knowledge_embedding_spaces WHERE state = 'building'`); n != 1 || e.space("building").ID == old {
 			t.Fatalf("%s: %d building spaces, the stale one kept: %v", stale, n, e.space("building").ID == old)
 		}
+	}
+}
+
+// The status offers a switch only when the switch would be accepted: while an inconsistent batch
+// address's vectors are still being removed it says so, as the switch does.
+func TestStatusAndSwitchAgreeWhileCleaning(t *testing.T) {
+	e := newVectorEnv(t)
+	e.upload("operator", sampleDocs[:1], nil)
+	e.indexAll()
+	if code := e.action("rebuild", "{}"); code != http.StatusOK {
+		t.Fatalf("rebuild: %d", code)
+	}
+	e.indexAll()
+	building := e.space("building")
+	offered := func() (bool, string) {
+		var status struct {
+			Spaces []struct {
+				ID          int64  `json:"id"`
+				CanSwitch   bool   `json:"can_switch"`
+				SwitchBlock string `json:"switch_block"`
+			} `json:"spaces"`
+		}
+		decode(t, e.do("admin", http.MethodGet, "/api/v1/knowledge/index", nil, ""), &status)
+		for _, sp := range status.Spaces {
+			if sp.ID == building.ID {
+				return sp.CanSwitch, sp.SwitchBlock
+			}
+		}
+		t.Fatal("the building space is not in the status")
+		return false, ""
+	}
+	if can, block := offered(); !can || block != "" {
+		t.Fatalf("a finished build is not offered: %v %q", can, block)
+	}
+	if _, err := e.pool.Exec(t.Context(), `UPDATE knowledge_embedding_spaces SET last_error = $2 WHERE id = $1`, building.ID, batchCleanupPendingMessage); err != nil {
+		t.Fatal(err)
+	}
+	if can, block := offered(); can || block != "pending" {
+		t.Fatalf("offered while cleaning: %v %q", can, block)
 	}
 }
 

@@ -14,7 +14,7 @@ const (
 	inputVersion = 1
 	// chunkerVersion is the version of the chunking rules. Changing how files are cut into chunks
 	// (chunk.go) means raising it: documents cut by older rules are cut again in the background.
-	chunkerVersion = 2
+	chunkerVersion = 3
 
 	headingSeparator = " › "
 )

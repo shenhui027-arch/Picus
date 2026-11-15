@@ -39,6 +39,9 @@ func (m *Module) SaveCase(ctx context.Context, user auth.User, in CaseInput) (Do
 		doc.chunks, _, _ = markdownChunks(doc.body, title)
 		doc.chunks = finishChunks(title, doc.chunks)
 	}
+	// A case's paths follow the incident's naming, not a folder of documents, so its links would
+	// resolve against the wrong directory; cases keep none.
+	doc.links = nil
 	doc.incidentID = &in.IncidentID
 	doc.caseVersion = &in.Version
 	stored, _, err := m.store.save(ctx, doc)

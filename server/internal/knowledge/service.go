@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -108,6 +109,16 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	if err != nil {
 		return newDocument{}, err
 	}
+	// The file's attributes pass the rules an edit passes. One that does not is taken as not
+	// written, rather than failing the import of the whole document over it.
+	for _, value := range []*string{&file.Owner, &file.Service, &file.Environment} {
+		if text, ok := attrText(*value); ok {
+			*value = text
+		} else {
+			*value = ""
+		}
+	}
+	file.Verified, _ = m.attrVerified(file.Verified)
 	sum := sha256.Sum256(data)
 	doc := newDocument{
 		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
@@ -125,11 +136,7 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 		}
 	}
 	if file.Verified != "" {
-		verified, err := parseVerified(file.Verified)
-		if err != nil {
-			return newDocument{}, err
-		}
-		doc.verifiedAt = &verified
+		doc.verifiedAt = &file.Verified
 	}
 	switch {
 	case file.Type != "":
@@ -151,6 +158,7 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 		doc.chunks[i] = chunk{heading: c.Heading, level: c.Level, section: c.Section, content: c.Content, continues: c.Continues, glue: c.Glue, startLine: c.StartLine, endLine: c.EndLine}
 	}
 	doc.chunks = finishChunks(doc.title, doc.chunks)
+	doc.links = documentLinks(filePath, file.Links)
 	return doc, nil
 }
 
@@ -204,6 +212,23 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 	return result, nil
 }
 
+// attrText is the rule for an owner, service or environment, however it arrives (a file's front
+// matter or an edit): trimmed text without control characters, at most maxFieldRunes.
+func attrText(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	return value, utf8.ValidString(value) && !hasControl(value) && utf8.RuneCountInString(value) <= maxFieldRunes
+}
+
+// attrVerified is the rule for the date a document was last checked: YYYY-MM-DD, not after today
+// in the site zone. A later date would keep the document from ever needing a check.
+func (m *Module) attrVerified(value string) (string, bool) {
+	day, err := time.ParseInLocation(time.DateOnly, value, m.loc)
+	if err != nil || day.After(m.today()) {
+		return "", false
+	}
+	return day.Format(time.DateOnly), true
+}
+
 // present puts times in the site zone and works out whether the document needs review, and
 // whether its last check is too old to trust.
 func (m *Module) present(d Document) Document {
@@ -235,6 +260,22 @@ type SearchHit struct {
 	MoreHits          int      `json:"more_hits"`
 	Score             float32  `json:"score"`
 	Via               []string `json:"via"`
+	// Section is the whole section the shown chunk belongs to (see sectionBody); nil for a
+	// repository file, whose chunk is a whole unit of code already.
+	Section *SectionBody `json:"section_body,omitempty"`
+}
+
+// SectionBody is a section's text put together from its chunks in order. Hit is where the shown
+// chunk lies in Content, in runes, so a reader sees what matched inside the whole.
+type SectionBody struct {
+	Content   string `json:"content"`
+	HitStart  int    `json:"hit_start"`
+	HitEnd    int    `json:"hit_end"`
+	Chunks    int    `json:"chunks"`    // chunks of the section
+	Truncated bool   `json:"truncated"` // Content is the part around the hit when the section exceeds the limit
+	// FirstOrdinal and LastOrdinal bound Content; read_knowledge uses chunk ordinals to continue.
+	FirstOrdinal int `json:"first_ordinal"`
+	LastOrdinal  int `json:"last_ordinal"`
 }
 
 type ChunkRef struct {
@@ -316,6 +357,33 @@ func (m *Module) searchHit(c hitChunk, terms, via []string, score float32) Searc
 		Snippet: text, Highlights: highlights, TitleHighlights: highlight(c.document.Title, terms),
 		HeadingHighlights: highlight(c.heading, terms), MoreHits: c.moreHits, Score: score, Via: via,
 	}
+}
+
+// withSections fills Section of the items of one page.
+func (m *Module) withSections(ctx context.Context, items []SearchHit) error {
+	chunks, err := m.store.sectionChunks(ctx, items)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		item := &items[i]
+		if item.Document.RepoID != nil {
+			continue
+		}
+		sec, ok := chunks[item.Chunk.ID]
+		if !ok { // the document changed between the search and this read
+			continue
+		}
+		body := sectionBody(sec.chunks, item.Chunk.Ordinal)
+		if body.Chunks == 0 {
+			continue
+		}
+		// Only the chunks around the hit were read: the section's extent says whether that is all of it.
+		body.Chunks = sec.total
+		body.Truncated = body.FirstOrdinal > sec.first || body.LastOrdinal < sec.last
+		item.Section = &body
+	}
+	return nil
 }
 
 // keywordMatch decides how each keyword is searched: as written, or, when it has a long CJK run

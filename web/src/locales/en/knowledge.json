@@ -45,9 +45,34 @@
     "results": "Search results",
     "loadMore": "Show {{count, number}} more",
     "preview": "Document preview",
+    "expandSection": "Expand section",
+    "collapseSection": "Collapse section",
+    "openOriginal": "Open original",
     "moreHits_one": "{{count}} more match in this document",
     "moreHits_other": "{{count}} more matches in this document",
-    "lineRange": "L{{start}}–L{{end}}"
+    "lineRange": "L{{start}}–L{{end}}",
+    "neighbors": {
+      "label": "Include linked documents",
+      "title": "Linked documents",
+      "linkedFrom": "Linked from “{{title}}”",
+      "linksTo": "Links to “{{title}}”"
+    }
+  },
+  "links": {
+    "title": "Links",
+    "outgoing": "Links to",
+    "incoming": "Linked from",
+    "notFound": "Not found",
+    "newWindow": " (opens in a new window)",
+    "showAll_one": "Show all {{count, number}}",
+    "showAll_other": "Show all {{count, number}}",
+    "unresolved": "Unresolved links",
+    "noneUnresolved": "No unresolved links",
+    "columns": {
+      "source": "Source document",
+      "label": "Link text",
+      "target": "Target path"
+    }
   },
   "list": {
     "title": "Knowledge base",
@@ -200,6 +225,7 @@
     "index_no_rollback": "There is no earlier index to go back to",
     "index_action_unknown": "That action is not supported",
     "attr_too_long": "{{field}} can be at most 100 characters",
+    "attr_invalid_text": "{{field}} cannot contain control characters",
     "invalid_verified": "Invalid verification date. Use YYYY-MM-DD, no later than today.",
     "attrs_not_editable": "Attributes of repository files and cases generated from postmortems cannot be changed"
   },

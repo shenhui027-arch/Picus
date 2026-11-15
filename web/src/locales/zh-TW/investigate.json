@@ -39,9 +39,17 @@
   "window": "時間窗",
   "object": "對象",
   "evidence": "依據",
+  "evidenceSource": "《{{title}}》",
   "evidenceCollected": "已取到的依據",
   "noEvidence": "沒有取到任何可用的依據。",
   "gapsLead": "還缺 {{count}} 項：",
+  "traceResume": {
+    "row": "{{repo}} · {{direction}} · 已看 {{looked}}/{{planned}} 個區間",
+    "back": "查問題引入",
+    "forward": "查修復",
+    "copy": "複製繼續追溯的指令",
+    "sentence": "繼續追溯程式碼儲存庫 {{repo}}，cursor: {{cursor}}"
+  },
   "actions": {
     "title": "建議操作",
     "notice": "僅為建議，平台不會自動執行。",

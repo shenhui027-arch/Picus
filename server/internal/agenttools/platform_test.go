@@ -128,6 +128,89 @@ func TestTopologyNotAvailableSaysSoInsteadOfAnEmptyGraph(t *testing.T) {
 	}
 }
 
+func TestSearchKnowledgeReturnsSectionContent(t *testing.T) {
+	text := "先核对指标。😀\n\n再核对日志。\n\n最后提交工单。"
+	for _, truncated := range []bool{false, true} {
+		t.Run(fmt.Sprintf("truncated=%v", truncated), func(t *testing.T) {
+			body := fmt.Sprintf(`{"items":[{"document":{"id":7,"version":"1a2b3c4d5e6f.3","title":"连接池排查","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":2,"section":1,"heading":"排查步骤"},"snippet":"再核对日志。",
+ "section_body":{"content":%q,"truncated":%v,"first_ordinal":1,"last_ordinal":3,"chunks":3}}],"total":1,"semantic":{"used":true}}`, text, truncated)
+			f := newFake(map[string]reply{knowledgeFind: ok(body)})
+			_, out := mustRun(t, f, "search_knowledge", `{"query":"日志"}`)
+			hits := asList(t, out["hits"])
+			if len(hits) != 1 {
+				t.Fatalf("hits = %v", hits)
+			}
+			hit := asMap(t, hits[0])
+			if hit["content"] != text || hit["snippet"] != "再核对日志。" || hit["ref"] != "K7:2@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/7?section=1" {
+				t.Fatalf("hit = %v", hit)
+			}
+			if truncated {
+				if hit["content_truncated"] != true || hit["read_more"] != "read_knowledge ref=K7:2@1a2b3c4d5e6f.3" ||
+					!strings.Contains(out["note"].(string), "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。") {
+					t.Fatalf("truncated content = %v", out)
+				}
+			} else if hit["content_truncated"] != nil || hit["read_more"] != nil || strings.Contains(out["note"].(string), "部分命中") || !strings.Contains(out["note"].(string), "只是参考线索") {
+				t.Fatalf("whole content = %v", out)
+			}
+			if call := f.only(t); call.path != "/api/v1/knowledge/search" || call.query.Get("q") != "日志" {
+				t.Errorf("call = %+v", call)
+			}
+		})
+	}
+}
+
+func TestSearchKnowledgeSharesTheContentBudgetInRankOrder(t *testing.T) {
+	texts := []string{strings.Repeat("甲", knowledgeResultBytes/6), strings.Repeat("乙", knowledgeResultBytes/6), "后续"}
+	var items []string
+	for i, text := range texts {
+		items = append(items, fmt.Sprintf(`{"document":{"id":%d,"version":"1a2b3c4d5e6f.3","title":"排查","type":"runbook","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":2,"section":1},"snippet":"匹配摘录","section_body":{"content":%q,"truncated":false}}`, i+1, text))
+	}
+	f := newFake(map[string]reply{knowledgeFind: ok(`{"items":[` + strings.Join(items, ",") + `],"total":3,"semantic":{"used":false,"reason":"not_configured"}}`)})
+	res, out := mustRun(t, f, "search_knowledge", `{"query":"排查"}`)
+	hits := asList(t, out["hits"])
+	if len(hits) != 3 || out["total"] != float64(3) || out["returned"] != float64(3) || res.Summary != "3 篇文档匹配，返回 3 篇" {
+		t.Fatalf("counts = %v, summary = %q", out, res.Summary)
+	}
+	if first := asMap(t, hits[0]); first["content"] != texts[0] || first["content_truncated"] != nil || first["read_more"] != nil {
+		t.Fatalf("the best hit = %v", first)
+	}
+	if second := asMap(t, hits[1]); second["content"] != nil || second["content_truncated"] != true {
+		t.Fatalf("the second hit = %v", second)
+	}
+	if len(res.Content) > 12<<10 {
+		t.Fatalf("the result weighs %d bytes, more than the agent passes on", len(res.Content))
+	}
+	last := asMap(t, hits[2])
+	if last["content"] != nil || last["content_truncated"] != true || last["read_more"] != "read_knowledge ref=K3:2@1a2b3c4d5e6f.3" || last["snippet"] != "匹配摘录" {
+		t.Fatalf("hit beyond the byte budget = %v", last)
+	}
+	note, _ := out["note"].(string)
+	if !strings.Contains(note, "本次只做了关键词检索，因为未配置向量模型。") ||
+		!strings.Contains(note, "部分命中的整节没有全部给出（单节上限或本次结果总量上限），要看全文用 read_knowledge 带上那条的 ref。") {
+		t.Fatalf("note = %q", note)
+	}
+}
+
+func TestSearchKnowledgeKeepsRepositoryHitsWithoutContent(t *testing.T) {
+	f := newFake(map[string]reply{
+		knowledgeFind: ok(`{"items":[{"document":{"id":9,"version":"1a2b3c4d5e6f.3","title":"pool.go","type":"code","repo_id":2,"source":"core","repo_path":"pool.go","repo_commit":"0123456789abcdef","updated_at":"2026-11-13T02:00:00Z"},
+ "chunk":{"ordinal":3,"section":0,"start_line":10,"end_line":20},"snippet":"func Start() {}"}],"total":1,"semantic":{"used":true}}`),
+		"GET /api/v1/knowledge/repos": ok(`{"items":[{"id":2,"name":"core","status":"ok"}]}`),
+	})
+	_, out := mustRun(t, f, "search_knowledge", `{"query":"Start"}`)
+	hits := asList(t, out["hits"])
+	if len(hits) != 1 {
+		t.Fatalf("hits = %v", hits)
+	}
+	hit := asMap(t, hits[0])
+	if hit["content"] != nil || hit["content_truncated"] != nil || hit["read_more"] != nil || hit["snippet"] != "func Start() {}" ||
+		hit["ref"] != "K9:3@1a2b3c4d5e6f.3" || hit["link"] != "/knowledge/documents/9?lines=10-20" || hit["lines"] != "L10-L20" {
+		t.Fatalf("repository hit = %v", hit)
+	}
+}
+
 // Every argument name in a schema must be one the tool really accepts, and the other way round:
 // a schema that advertises a parameter the decoder rejects would make the model fail at random.
 func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
@@ -146,8 +229,8 @@ func TestSchemasMatchWhatTheToolsAccept(t *testing.T) {
 		"get_service_overview": {`{"lookback_minutes":5,"service":"a"}`},
 		"query_devices":        {`{"name":"a"}`, `{"id":1}`},
 		"query_incidents":      {`{"status":["firing"],"severity":["P1"],"limit":5,"page":1}`, `{"id":1}`},
-		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`},
-		"read_knowledge":       {`{"ref":"K7:1","from":1}`},
+		"search_knowledge":     {`{"query":"a","type":"sop","limit":5}`, `{"query":"a","source":"case"}`, `{"query":"a","service":"orders","environment":"生产"}`, `{"query":"a","neighbors":true}`},
+		"read_knowledge":       {`{"ref":"K7:1@1a2b3c4d5e6f.3","from":1,"offset":0}`},
 		"find_definition":      {`{"name":"Start","repo":"","limit":5}`},
 		"find_references":      {`{"name":"Start","repo":"","limit":5}`},
 		"repo_versions":        {`{"repo":"core"}`},
@@ -201,14 +284,14 @@ func TestEveryRequestToTheModulesIsAGETAsTheCaller(t *testing.T) {
 		incidentByID: ok(`{"incident":` + incidentJSON + `,"timeline":[]}`), knowledgeFind: ok(`{"items":[],"total":0}`),
 		symbolDefs: ok(`{"items":[],"total":0}`), symbolRefs: ok(`{"items":[],"total":0,"files":0}`),
 	}
-	all[knowledgeReadRoute] = ok(`{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z","sections":[{"ordinal":1,"section":1,"content":"核对指标"}]}`)
+	all[knowledgeReadRoute] = ok(`{"document":{"id":7,"title":"处置步骤","updated_at":"2026-11-13T02:00:00Z"},"section":1,"content":"核对指标","section_runes":4}`)
 	f := newFake(all)
 	tools := Builtin(f.handler(), nil, func() time.Time { return testNow })
 	calls := map[string]string{
 		"query_promql": `{"query":"up"}`, "query_logql": `{"query":"{a=\"b\"}"}`, "query_traces": `{}`,
 		"get_trace": `{"trace_id":"0af7651916cd43dd8448eb211c80319c"}`, "get_service_overview": `{}`, "query_devices": `{"id":3}`,
 		"query_incidents": `{"id":12}`, "search_knowledge": `{"query":"x"}`,
-		"read_knowledge":  `{"ref":"K7:1"}`,
+		"read_knowledge":  `{"ref":"K7:1@1a2b3c4d5e6f.3"}`,
 		"find_definition": `{"name":"Start"}`, "find_references": `{"name":"Start"}`,
 	}
 	for _, tool := range tools {
@@ -250,6 +333,39 @@ func TestTraceSummaryReadsBack(t *testing.T) {
 	}
 	if _, ok := TraceStoppedAtBatch("pool 从在用版本 1.0.4 向 back 追溯 2 个区间，累计 7/7：追溯计划已走完"); ok {
 		t.Fatal("an ended trace was read as stopped at a batch")
+	}
+	cut := strings.Index(res.Content, `,"in_use"`)
+	if cut < 0 {
+		t.Fatal("trace resume fields must precede in_use")
+	}
+	for _, text := range []string{res.Content, "[E4] " + res.Content[:cut]} {
+		repo, direction, cursor, looked, planned, ok := TraceResume(text)
+		if !ok || repo != "pool" || direction != "back" || cursor != "c" || looked != 5 || planned != 7 {
+			t.Fatalf("resume = %q %q %q %d/%d %v", repo, direction, cursor, looked, planned, ok)
+		}
+	}
+	for _, text := range []string{
+		strings.Replace(res.Content, `"stop":"batch"`, `"stop":"end"`, 1),
+		strings.Replace(res.Content, `"cursor":"c"`, `"cursor":""`, 1),
+		res.Content[:strings.Index(res.Content, `,"planned"`)],
+	} {
+		if _, _, _, _, _, ok := TraceResume(text); ok {
+			t.Fatalf("unusable resume accepted: %s", text)
+		}
+	}
+}
+
+func TestTraceVersionsPassesCoverageAndOmittedReferences(t *testing.T) {
+	f := newFake(map[string]reply{
+		"GET /api/v1/knowledge/repos":            ok(`{"items":[{"id":1,"name":"pool","status":"ok"}]}`),
+		"GET /api/v1/knowledge/repos/{id}/trace": ok(`{"direction":"back","in_use":"1.0.1","stop":"end","intervals":[{"linear":true,"symbol_candidates":7,"symbol_checked":5,"hits":[{"refs":["#1"],"refs_omitted":true}]}]}`),
+	})
+	_, out := mustRun(t, f, "trace_versions", `{"repo":"pool","direction":"back","symbol":"reuseConn"}`)
+	interval := asMap(t, asList(t, out["intervals"])[0])
+	if interval["symbol_candidates"] != float64(7) || interval["symbol_checked"] != float64(5) ||
+		!strings.Contains(interval["note"].(string), "符号只检查了 5 / 7 个候选提交的 diff，其余没有检查。") ||
+		asMap(t, asList(t, interval["hits"])[0])["refs_omitted"] != true {
+		t.Fatalf("interval = %v", interval)
 	}
 }
 

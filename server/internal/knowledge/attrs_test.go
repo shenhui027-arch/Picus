@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/auth"
 )
@@ -101,8 +102,17 @@ func TestFrontMatterAttributesAndEdits(t *testing.T) {
 	if doc.Service != "mysql" || doc.Environment != "生产" || doc.VerifiedAt == nil || *doc.VerifiedAt != "2026-01-02" || !doc.NeedsVerification {
 		t.Fatalf("front matter attributes: %+v", doc)
 	}
-	if bad := e.upload("operator", []testFile{{"ops/bad.md", "---\nverified: 2026-13-40\n---\n# 坏日期\n\n正文。\n"}}, nil); bad.Failed != 1 || !strings.Contains(bad.Items[0].Error, "verified") {
-		t.Fatalf("invalid verified: %+v", bad.Items)
+	// A file's attributes pass the rules an edit passes; one that does not is taken as not written
+	// and the document is still imported.
+	for name, front := range map[string]string{
+		"date":   "verified: 2026-13-40",
+		"future": "verified: 2099-01-01",
+		"long":   "service: " + strings.Repeat("长", 101) + "\nenvironment: " + strings.Repeat("e", 101) + "\nowner: " + strings.Repeat("o", 101),
+	} {
+		bad := importedDoc(t, e.upload("operator", []testFile{{"ops/bad-" + name + ".md", "---\n" + front + "\n---\n# 属性不合法\n\n正文。\n"}}, nil))
+		if bad.VerifiedAt != nil || bad.NeedsVerification || bad.Service != "" || bad.Environment != "" || utf8.RuneCountInString(bad.Owner) > 100 {
+			t.Fatalf("%s: an invalid attribute was stored: %+v", name, bad)
+		}
 	}
 
 	// Who may edit, and what is checked.

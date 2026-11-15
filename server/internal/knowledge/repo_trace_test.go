@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"picus/internal/agent"
 	"picus/internal/auth"
@@ -32,6 +33,83 @@ func TestTracePlan(t *testing.T) {
 	if got, want := steps(tracePlan("forward", "1.0.1", tags, []string{"main", "release-1.0"})),
 		[]string{"1.0.1>1.0.2", "1.0.2>release-1.0", "1.0.2>1.1.0", "1.1.0>1.1.1", "1.1.1>2.0.0"}; !slices.Equal(got, want) {
 		t.Fatalf("forward: %v, want %v", got, want)
+	}
+}
+
+func TestTraceMessageReferencesAreBounded(t *testing.T) {
+	var message strings.Builder
+	for i := range 100000 {
+		fmt.Fprintf(&message, "#%d ", i)
+	}
+	refs, omitted := traceMessageRefs(message.String())
+	if len(refs) != traceRefsMax || !omitted || refs[0] != "#0" || refs[19] != "#19" {
+		t.Fatalf("refs = %v, omitted = %v", refs, omitted)
+	}
+	refs, omitted = traceMessageRefs("#1 #1 #2 #2")
+	if !slices.Equal(refs, []string{"#1", "#2"}) || omitted {
+		t.Fatalf("deduplication: %v, %v", refs, omitted)
+	}
+	refs, omitted = traceMessageRefs(strings.Repeat("x", traceMessageScan) + " #999")
+	if len(refs) != 0 || !omitted {
+		t.Fatalf("scan boundary: %v, %v", refs, omitted)
+	}
+}
+
+func TestTraceSymbolCoverageAndRetaggedCursor(t *testing.T) {
+	env := newTestEnv(t)
+	env.startRepoSync()
+	env.module.traceIntervals = 1
+	s := gitfetchtest.New(t, gitfetchtest.Options{})
+	base := s.Commit("first", map[string]*string{"pool/pool.go": str("package pool\nfunc reuseConn() {}\n")})
+	s.Tag("1.0.0", "")
+	tip := ""
+	for i := range 7 {
+		message := fmt.Sprintf("reuseConn change #%d", i)
+		if i == 6 {
+			message = "reuseConn " + strings.Repeat("题", traceTitleRunes+1) + " (#6)"
+		}
+		tip = s.Commit(message, map[string]*string{"pool/pool.go": str(fmt.Sprintf("package pool\nfunc reuseConn() { _ = %d }\n", i))})
+	}
+	s.Tag("1.0.1", "")
+	body, _ := json.Marshal(map[string]any{"name": "pool", "url": s.URL + "/repo.git", "branch": "master", "version": "1.0.1"})
+	if rec := env.do("admin", http.MethodPost, "/api/v1/knowledge/repos", strings.NewReader(string(body)), "application/json"); rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
+	}
+	env.waitSynced()
+	var out TraceResult
+	rec := env.inRun("viewer", "/api/v1/knowledge/repos/1/trace?direction=back&symbol=reuseConn&keyword=reuseConn")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trace: %d %s", rec.Code, rec.Body.String())
+	}
+	decode(t, rec, &out)
+	if len(out.Intervals) != 1 || out.Stop != "batch" || out.Cursor == "" {
+		t.Fatalf("batch: %+v", out)
+	}
+	interval := out.Intervals[0]
+	if interval.SymbolCandidates != 7 || interval.SymbolChecked != 5 {
+		t.Fatalf("symbol coverage: %+v", interval)
+	}
+	longTitle := false
+	for _, hit := range interval.Hits {
+		if utf8.RuneCountInString(hit.Title) > traceTitleRunes {
+			t.Fatalf("title too long: %q", hit.Title)
+		}
+		longTitle = longTitle || utf8.RuneCountInString(hit.Title) == traceTitleRunes
+	}
+	if !longTitle {
+		t.Fatal("long title was not returned")
+	}
+	env.module.UseQuestions(fakeAnswers{out.Cursor: "more"})
+	s.Retag("1.0.1", base)
+	rec = env.inRun("viewer", "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {out.Cursor}}.Encode())
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "knowledge.trace_plan_changed") {
+		t.Fatalf("retagged cursor: %d %s", rec.Code, rec.Body.String())
+	}
+	s.Retag("1.0.1", tip)
+	s.Retag("1.0.0", tip)
+	rec = env.inRun("viewer", "/api/v1/knowledge/repos/1/trace?"+url.Values{"cursor": {out.Cursor}}.Encode())
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "knowledge.trace_plan_changed") {
+		t.Fatalf("retagged interval start: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
