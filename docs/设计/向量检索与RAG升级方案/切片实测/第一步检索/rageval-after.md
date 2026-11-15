@@ -1,9 +1,9 @@
-嵌入：bge-m3 @ host.docker.internal:11436；723 个片段建索引用了 95 秒（每秒 7.6 条）
+嵌入：bge-m3 @ host.docker.internal:11436；717 个片段建索引用了 58 秒（每秒 12.3 条）
 
 | 方法 | 第 1 名（53） | 前 5 名（53） | MRR@10 | nDCG@10 | 零结果 | 负例返回空（3） | 丢掉关键词前 5 的命中 | 原词 / 智能体查询名次变差 | 查询中位耗时 | 实际重排的查询 | 没用上向量的查询 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| hybrid | 42 | 53 | 0.874 | 0.841 | 0 | 0 | 0 | 1 | 234 ms | 0 | 0 |
-| keyword | 34 | 40 | 0.687 | 0.648 | 7 | 0 | 0 | 0 | 30 ms | 0 | 0 |
+| hybrid | 43 | 52 | 0.883 | 0.845 | 0 | 0 | 0 | 1 | 237 ms | 0 | 0 |
+| keyword | 34 | 40 | 0.688 | 0.648 | 7 | 0 | 0 | 0 | 21 ms | 0 | 0 |
 
 逐条名次（0 = 前 10 名里没有答案）：
 - A原词 `Too many connections`: hybrid=1 keyword=1
@@ -32,7 +32,7 @@
 - C同义 `SSL 证书更新`: hybrid=1 keyword=1
 - C同义 `Kafka 消费延迟`: hybrid=1 keyword=1
 - C同义 `数据库上线变更流程`: hybrid=1 keyword=1
-- D缩写 `k8s 节点不可用`: hybrid=5 keyword=0
+- D缩写 `k8s 节点不可用`: hybrid=6 keyword=0
 - D缩写 `OOM`: hybrid=3 keyword=4
 - D缩写 `DDL`: hybrid=1 keyword=1
 - D缩写 `Kubernetes`: hybrid=1 keyword=1
@@ -41,7 +41,7 @@
 - E中英混用 `mysql 慢查询 kill`: hybrid=1 keyword=1
 - E中英混用 `nginx reload 证书`: hybrid=1 keyword=1
 - F错别字 `msyql 连接数`: hybrid=1 keyword=1
-- F错别字 `kubelte 重启`: hybrid=2 keyword=7
+- F错别字 `kubelte 重启`: hybrid=1 keyword=6
 - F错别字 `磁盘写慢`: hybrid=1 keyword=1
 - F错别字 `证书续其`: hybrid=1 keyword=1
 - F错别字 `redis 内纯`: hybrid=1 keyword=1
