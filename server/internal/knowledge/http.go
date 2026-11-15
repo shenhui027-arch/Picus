@@ -360,24 +360,28 @@ func (m *Module) updateDocumentAttrs(w http.ResponseWriter, r *http.Request, use
 		}
 		value := "" // null clears the attribute, as an empty string does
 		if f.in.value != nil {
-			value = strings.TrimSpace(*f.in.value)
-		}
-		if utf8.RuneCountInString(value) > maxFieldRunes {
-			httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_too_long",
-				fmt.Sprintf("%s 最多 %d 个字", f.name, maxFieldRunes), map[string]any{"field": f.name})
-			return
+			text, ok := attrText(*f.in.value)
+			if utf8.RuneCountInString(text) > maxFieldRunes {
+				httpapi.WriteErrorParams(w, http.StatusBadRequest, "knowledge.attr_too_long",
+					fmt.Sprintf("%s 最多 %d 个字", f.name, maxFieldRunes), map[string]any{"field": f.name})
+				return
+			}
+			if !ok {
+				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_text", f.name+" 不能含控制字符")
+				return
+			}
+			value = text
 		}
 		*f.out, p.fields = &value, append(p.fields, f.name)
 	}
 	if body.VerifiedAt.set {
 		p.verifiedSet, p.fields = true, append(p.fields, "verified_at")
 		if v := body.VerifiedAt.value; v != nil {
-			day, err := time.ParseInLocation(time.DateOnly, *v, m.loc)
-			if err != nil || day.After(m.today()) {
+			formatted, ok := m.attrVerified(*v)
+			if !ok {
 				httpapi.WriteErrorCode(w, http.StatusBadRequest, "knowledge.invalid_verified", "核实日期必须是不晚于今天的日期，格式 YYYY-MM-DD")
 				return
 			}
-			formatted := day.Format(time.DateOnly)
 			p.verifiedAt = &formatted
 		}
 	}

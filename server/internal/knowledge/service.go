@@ -13,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -108,6 +109,16 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 	if err != nil {
 		return newDocument{}, err
 	}
+	// The file's attributes pass the rules an edit passes. One that does not is taken as not
+	// written, rather than failing the import of the whole document over it.
+	for _, value := range []*string{&file.Owner, &file.Service, &file.Environment} {
+		if text, ok := attrText(*value); ok {
+			*value = text
+		} else {
+			*value = ""
+		}
+	}
+	file.Verified, _ = m.attrVerified(file.Verified)
 	sum := sha256.Sum256(data)
 	doc := newDocument{
 		title:  truncateRunes(firstNonEmpty(file.Title, strings.TrimSuffix(path.Base(filePath), path.Ext(filePath))), maxTitleRunes),
@@ -125,11 +136,7 @@ func (m *Module) prepare(ctx context.Context, filePath string, data []byte, defa
 		}
 	}
 	if file.Verified != "" {
-		verified, err := parseVerified(file.Verified)
-		if err != nil {
-			return newDocument{}, err
-		}
-		doc.verifiedAt = &verified
+		doc.verifiedAt = &file.Verified
 	}
 	switch {
 	case file.Type != "":
@@ -202,6 +209,23 @@ func (m *Module) importFile(ctx context.Context, user auth.User, filePath string
 	m.wakeIndexer()
 	result.OK, result.Replaced, result.Document = true, &replaced, &stored
 	return result, nil
+}
+
+// attrText is the rule for an owner, service or environment, however it arrives (a file's front
+// matter or an edit): trimmed text without control characters, at most maxFieldRunes.
+func attrText(value string) (string, bool) {
+	value = strings.TrimSpace(value)
+	return value, utf8.ValidString(value) && !hasControl(value) && utf8.RuneCountInString(value) <= maxFieldRunes
+}
+
+// attrVerified is the rule for the date a document was last checked: YYYY-MM-DD, not after today
+// in the site zone. A later date would keep the document from ever needing a check.
+func (m *Module) attrVerified(value string) (string, bool) {
+	day, err := time.ParseInLocation(time.DateOnly, value, m.loc)
+	if err != nil || day.After(m.today()) {
+		return "", false
+	}
+	return day.Format(time.DateOnly), true
 }
 
 // present puts times in the site zone and works out whether the document needs review, and
