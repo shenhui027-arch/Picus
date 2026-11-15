@@ -155,26 +155,26 @@ function Process({ pages, active }: { pages: ReturnType<typeof useStepPages>; ac
   return (
     <div className="flex flex-col gap-2">
       {pages.isPending && <p className="m-0 text-[13px] text-dim">{t('processLoading')}</p>}
-      {pages.isError && (
+      {pages.error && (
         <p role="alert" className="m-0 text-[13px] text-bad-text">
-          {t('processFailed', { message: pages.error.message })} <button type="button" className="font-semibold underline" onClick={() => void pages.refetch()}>{t('retry')}</button>
+          {t('processFailed', { message: pages.error.message })} <button type="button" className="font-semibold underline" onClick={pages.retry}>{t('retry')}</button>
         </p>
       )}
-      {pages.hasNextPage && (
+      {pages.hasEarlier && (
         <button
           type="button"
-          disabled={pages.isFetchingNextPage}
-          onClick={() => void pages.fetchNextPage()}
+          disabled={pages.loadingEarlier}
+          onClick={pages.loadEarlier}
           className="motion-fast inline-flex items-center gap-1.5 self-start rounded-md px-1.5 py-0.5 text-[13px] font-medium text-accent-fg transition-colors hover:bg-panel-2 disabled:opacity-60"
         >
-          {pages.isFetchingNextPage ? <Loader size={14} aria-hidden className="animate-spin" /> : <ChevronUp size={14} aria-hidden />}
+          {pages.loadingEarlier ? <Loader size={14} aria-hidden className="animate-spin" /> : <ChevronUp size={14} aria-hidden />}
           {t('processEarlier', { count: earlier })}
         </button>
       )}
       {steps && steps.length === 0 && <p className="m-0 text-[13px] text-dim">{active ? t('processEmptyRunning') : t('processEmpty')}</p>}
       {steps && steps.length > 0 && <Steps steps={steps} parent={null} turnErrors />}
       {/* The calls of the whole run, once all of it is on the page. */}
-      {steps && !active && !pages.hasNextPage && (
+      {steps && !active && !pages.hasEarlier && (
         <div className="flex text-xs text-dim">
           <ModelCalls steps={steps} />
         </div>
