@@ -1,12 +1,13 @@
 import { GitBranch, History, Info, Tag } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { errorText } from '../../lib/api';
 import { formatNumber } from '../../lib/format';
 import { useSystemInfo } from '../../lib/session';
-import { Ago, Button, ConfirmDialog, EmptyState, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
-import { shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
+import { Ago, Button, ConfirmDialog, Dialog, DialogContent, DialogFooter, EmptyState, Field, Input, Page, PageHeader, Panel, Spinner, StatusPill, Swap, Table, TBody, Td, Th, THead, toast, Tooltip, Tr, useKept, type Tone } from '../../ui';
+import { renameOfflineRepo, shortCommit, useCheckHistory, useDeleteRepo, useRepos, useSyncRepo, isFullRepo, type Repo, type RepoLimits, type RepoStatus, type RepoSummary } from './api';
 import { actionLink, RepoReason, RowsSkeleton, useKnowledgeAccess } from './common';
 import { intervalLabel, RepoDialog } from './RepoDialog';
 
@@ -47,6 +48,12 @@ function HistoryState({ repo, canManage }: { repo: Repo; canManage: boolean }) {
   const { t } = useTranslation('knowledge');
   const check = useCheckHistory();
   const { status, detail } = repo.history;
+  if (repo.offline) return (
+    <span className="mt-1 flex flex-col text-xs leading-[18px] text-dim">
+      <span>{t('pack.historyUnavailable')}</span>
+      <span>{t('pack.offlineReason')}</span>
+    </span>
+  );
   const text =
     status === 'ok' ? t('repos.history.ok')
     : status === 'unsupported' ? t('repos.history.unsupported', { missing: detail.split(',').map(name => capabilityName[name.trim()] ?? name.trim()).join('、') })
@@ -177,9 +184,9 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
               <span className="font-mono text-fg" title={t('repos.version')}>{repo.version}</span>
             </>
           )}
-          <span>· {intervalLabel(t, repo.interval_minutes)}</span>
+          {!repo.offline && <span>· {intervalLabel(t, repo.interval_minutes)}</span>}
         </span>
-        {repo.version && <HistoryState repo={repo} canManage={canManage} />}
+        {(repo.version || repo.offline) && <HistoryState repo={repo} canManage={canManage} />}
       </Td>
       <Td className={td}>
         <span className="flex items-center gap-1">
@@ -187,7 +194,7 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
             <StatusPill tone={statusTone[repo.status]}>
               <span className="inline-flex items-center gap-1">
                 {syncing && <Spinner size={11} />}
-                {t(`repos.status.${repo.status}`)}
+                {repo.offline ? t('pack.offline') : t(`repos.status.${repo.status}`)}
               </span>
             </StatusPill>
           </Swap>
@@ -208,14 +215,14 @@ function RepoRow({ repo, limits, timezone, canManage, onEdit, onDelete }: { repo
       {canManage && (
         <Td className={td}>
           <span className="flex flex-wrap gap-1.5">
-            <Button
+            {!repo.offline && <Button
               size="sm"
               disabled={syncing || sync.isPending}
               onClick={() => sync.mutate(repo.id, { onError: error => toast({ title: error.message, tone: 'bad' }) })}
             >
               {t('repos.syncNow')}
-            </Button>
-            <Button size="sm" onClick={onEdit}>{t('repos.edit')}</Button>
+            </Button>}
+            <Button size="sm" onClick={onEdit}>{t(repo.offline ? 'pack.rename' : 'repos.edit')}</Button>
             <Button size="sm" variant="ghost" onClick={onDelete}>{t('repos.delete.action')}</Button>
           </span>
         </Td>
@@ -235,7 +242,7 @@ function SummaryRow({ repo }: { repo: RepoSummary }) {
           <StatusPill tone={statusTone[repo.status]}>
             <span className="inline-flex items-center gap-1">
               {repo.status === 'syncing' && <Spinner size={11} />}
-              {t(`repos.status.${repo.status}`)}
+              {repo.offline ? t('pack.offline') : t(`repos.status.${repo.status}`)}
             </span>
           </StatusPill>
         </Swap>
@@ -306,7 +313,11 @@ export function ReposPage() {
         )}
       </Panel>
 
-      {editing && defaults && <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={defaults} onClose={() => setEditing(null)} />}
+      {editing && editing !== 'new' && editing.offline ? (
+        <OfflineRenameDialog key={editing.id} repo={editing} onClose={() => setEditing(null)} />
+      ) : editing && defaults && (
+        <RepoDialog key={editing === 'new' ? 'new' : editing.id} repo={editing === 'new' ? undefined : editing} defaults={defaults} onClose={() => setEditing(null)} />
+      )}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={open => !open && !remove.isPending && setDeleting(null)}
@@ -324,5 +335,32 @@ export function ReposPage() {
         {t('repos.delete.consequence', { count: shownDeleting?.documents ?? 0 })}
       </ConfirmDialog>
     </Page>
+  );
+}
+
+function OfflineRenameDialog({ repo, onClose }: { repo: Repo; onClose: () => void }) {
+  const { t } = useTranslation('knowledge');
+  const [name, setName] = useState(repo.name);
+  const client = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => renameOfflineRepo(repo.id, name),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['knowledge'] });
+      onClose();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={open => !open && !save.isPending && onClose()}>
+      <DialogContent title={t('pack.rename')} size="sm">
+        <Field label={t('repos.columns.name')}>{control => <Input {...control} data-autofocus value={name} maxLength={100} disabled={save.isPending} onChange={event => setName(event.target.value)} />}</Field>
+        {save.error && <p role="alert" className="text-[13px] text-bad-text">{save.error.message}</p>}
+        <DialogFooter>
+          <Button disabled={save.isPending} onClick={onClose}>{t('pack.cancel')}</Button>
+          <Button variant="primary" disabled={!name.trim() || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending && <Spinner />}{t('pack.save')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

@@ -24,7 +24,11 @@ const (
 	knowledgeStaleDays = 180
 )
 
-var knowledgeRefPattern = regexp.MustCompile(`^K(\d+):(\d+)@([0-9a-f]{12}\.\d+)$`)
+var knowledgeRefPattern = regexp.MustCompile(`^K(\d+):(\d+)@([0-9a-f]{12}\.\d+(?:\.\d+)?)$`)
+
+// oldKnowledgeRef is a ref from before refs carried the content version: from an old conversation,
+// or written from memory.
+var oldKnowledgeRef = regexp.MustCompile(`^K\d+:\d+$`)
 
 const knowledgeReadSchema = `{
   "type": "object",
@@ -54,7 +58,10 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 	}
 	match := knowledgeRefPattern.FindStringSubmatch(a.Ref)
 	if match == nil {
-		return agent.ToolResult{}, userError("ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3")
+		if oldKnowledgeRef.MatchString(a.Ref) {
+			return agent.ToolResult{}, userError("这是旧格式的 ref（没有内容版本），不能再用：请重新 search_knowledge，用新结果里的 ref")
+		}
+		return agent.ToolResult{}, userError("ref 应为 search_knowledge 命中里的 ref，如 K12:3@1a2b3c4d5e6f.3；请重新 search_knowledge")
 	}
 	id, idErr := strconv.ParseInt(match[1], 10, 64)
 	ordinal, ordinalErr := strconv.Atoi(match[2])
@@ -103,7 +110,7 @@ func (t *toolset) runReadKnowledge(ctx context.Context, user auth.User, raw json
 			case failure.status == http.StatusNotFound && failure.code == "knowledge.document_not_found":
 				return agent.ToolResult{}, userError("这篇文档不存在或已删除，请重新 search_knowledge")
 			case failure.status == http.StatusNotFound && failure.code == "knowledge.chunk_not_found":
-				return agent.ToolResult{}, userError("这篇文档已更新，没有这个片段了，请重新 search_knowledge")
+				return agent.ToolResult{}, userError("这篇文档里没有 ref 指的那个片段（文档内容没有变，是 ref 写错了）：请原样使用 search_knowledge 结果里的 ref，不要自己改写片段号")
 			}
 		}
 		return agent.ToolResult{}, err

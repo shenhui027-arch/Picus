@@ -138,6 +138,21 @@ func TestWorkerFailuresAreReportedCleanly(t *testing.T) {
 	}
 }
 
+func TestWorkerRejectsOversizedInput(t *testing.T) {
+	var logs bytes.Buffer
+	p := testParser(t, "parse", slog.New(slog.NewTextHandler(&logs, nil)))
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Extra unread data exercises the parent's stdin pipe cleanup when the worker exits.
+	_, err := p.parse(ctx, "large.txt", "text", bytes.Repeat([]byte("a"), maxFileBytes+(1<<20)))
+	if ctx.Err() != nil || !strings.Contains(userMessage(t, err), "文件解析失败") || !strings.Contains(logs.String(), "file exceeds size limit") {
+		t.Fatalf("oversized worker did not fail cleanly: %v; log %s", err, logs.String())
+	}
+	if _, err := p.parse(ctx, "next.txt", "text", []byte("下一篇文档正常解析。")); err != nil {
+		t.Fatalf("next document could not be parsed: %v", err)
+	}
+}
+
 func TestWorkerMemoryIsLimited(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the memory limit is set with setrlimit, on Linux only")

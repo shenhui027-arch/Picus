@@ -74,6 +74,7 @@ func (t *toolset) runTraceVersions(ctx context.Context, user auth.User, raw json
 		Direction string `json:"direction"`
 		Stop      string `json:"stop"`
 		Cursor    string `json:"cursor,omitempty"`
+		Expires   string `json:"cursor_expires_at,omitempty"`
 		Looked    int    `json:"looked"`
 		Planned   int    `json:"planned"`
 		InUse     string `json:"in_use"`
@@ -200,11 +201,12 @@ func TraceStoppedAtBatch(summary string) (looked int, ok bool) {
 // how far it got and the cursor. It reads the head of the result only (those fields come first),
 // so it works on a result the agent cut short. ok is false unless the call stopped at a batch's end
 // with a cursor.
-func TraceResume(result string) (repo, direction, cursor string, looked, planned int, ok bool) {
+func TraceResume(result string) (repo, direction, cursor, expires string, looked, planned int, ok bool) {
 	var stop string
 	ok = readResultHead(result, map[string]any{
 		"repo": &repo, "direction": &direction, "stop": &stop, "cursor": &cursor, "looked": &looked, "planned": &planned,
 	}, "in_use")
+	readResultHead(result, map[string]any{"cursor_expires_at": &expires}, "in_use") // absent from a result without a cursor
 	ok = ok && stop == "batch" && cursor != "" && repo != "" && (direction == "back" || direction == "forward")
 	return
 }
