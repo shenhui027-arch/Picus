@@ -181,7 +181,7 @@
     "close": "關閉"
   },
   "subject": {
-    "remove": "不帶上這個物件",
+    "remove": "不帶上這個對象",
     "tooLong": "查詢太長，不會隨訊息帶上",
     "range": "{{from}} – {{to}}",
     "kinds": {

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"picus/internal/agent"
 	"picus/internal/auth"
 	"picus/internal/llm/llmtest"
 )
@@ -362,5 +363,17 @@ func TestCursorQuestionIsWordedByTheServer(t *testing.T) {
 	b := &asking{fixed: a.fixed}
 	if _, err := b.tool().Run(context.Background(), auth.User{}, json.RawMessage(`{"question":"自己的问题","cursor":"other","options":[{"id":"a","label":"甲"},{"id":"b","label":"乙"}]}`)); err != nil || b.question().Template != "" || b.question().Text != "自己的问题" {
 		t.Fatalf("a cursor of no one: %+v %v", b.question(), err)
+	}
+}
+
+// The cursor of an ask_user call stays on the server: the browser's copy of the step has none.
+func TestPublicStepDropsCursor(t *testing.T) {
+	asked := agent.Step{Kind: agent.StepTool, Name: askUserTool, Arguments: json.RawMessage(`{"question":"继续吗？","cursor":"sealed"}`)}
+	if got := string(publicStep(asked).Arguments); strings.Contains(got, "cursor") || !strings.Contains(got, "继续吗") {
+		t.Fatalf("ask_user arguments: %s", got)
+	}
+	other := agent.Step{Kind: agent.StepTool, Name: "trace_versions", Arguments: json.RawMessage(`{"cursor":"sealed"}`)}
+	if got := string(publicStep(other).Arguments); got != `{"cursor":"sealed"}` {
+		t.Fatalf("another tool's arguments changed: %s", got)
 	}
 }

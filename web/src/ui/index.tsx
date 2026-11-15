@@ -37,7 +37,7 @@ export { Tooltip, TooltipProvider } from './Tooltip';
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
     <header className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
-      <div className="min-w-0 flex-[1_1_320px]">
+      <div className="min-w-0 flex-[1_1_240px]">
         <h1 className="text-xl font-semibold leading-7">{title}</h1>
         {description && <p className="mt-0.5 text-[13px] leading-5 text-muted">{description}</p>}
       </div>

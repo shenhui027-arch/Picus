@@ -37,7 +37,7 @@
   "rootCause": "根因",
   "rejectedRootCause": "被否定的根因候選",
   "window": "時間窗",
-  "object": "物件",
+  "object": "對象",
   "evidence": "依據",
   "evidenceSource": "《{{title}}》",
   "evidenceCollected": "已取到的依據",
@@ -186,8 +186,8 @@
     "noAnomaly": "未發現顯著異常",
     "noCandidates": "沒有可列出的候選",
     "firstFailure": "最先出問題",
-    "onset": "起始",
-    "supports": "支援",
+    "onset": "最早變化",
+    "supports": "支持",
     "against": "反對",
     "refutation": "推翻嘗試",
     "affected": "受影響範圍",
@@ -242,6 +242,8 @@
       "step": "階躍",
       "ramp": "爬升",
       "recovered": "已恢復"
-    }
+    },
+    "listSeparator": "、",
+    "onsetHint": "這個對象在回溯範圍內最早出現變化的時刻，可能早於本次發作"
   }
 }
