@@ -36,6 +36,8 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
   const listRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const effortRef = useRef<HTMLButtonElement>(null);
+  const levelsRef = useRef<HTMLDivElement>(null);
+  const levelsId = useId();
   const listId = useId();
   const current = models.find(model => model.id === value);
   const searchable = models.length >= searchFrom;
@@ -59,6 +61,20 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
   useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [active, open]);
+
+  useEffect(() => {
+    if (!levelsOpen) return;
+    const panel = levelsRef.current;
+    (panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
+  }, [levelsOpen]);
+  function openLevels() {
+    setBeside(window.innerWidth >= 640);
+    setLevelsOpen(true);
+  }
+  function closeLevels() {
+    setLevelsOpen(false);
+    effortRef.current?.focus();
+  }
 
   function choose(model: ModelOption | undefined) {
     if (!model) return;
@@ -114,7 +130,17 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
       <PopoverContent
         side="top"
         sideOffset={8}
-        className="flex w-[min(288px,calc(100vw-24px))] flex-col overflow-hidden p-0"
+        className="relative flex w-[min(288px,calc(100vw-24px))] flex-col p-0"
+        // Escape and a click elsewhere in the menu first close the levels, then the menu.
+        onEscapeKeyDown={event => {
+          if (levelsOpen) {
+            event.preventDefault();
+            closeLevels();
+          }
+        }}
+        onPointerDown={event => {
+          if (levelsOpen && !levelsRef.current?.contains(event.target as Node) && !effortRef.current?.contains(event.target as Node)) setLevelsOpen(false);
+        }}
         onOpenAutoFocus={event => {
           event.preventDefault();
           (searchable ? searchRef.current : listRef.current)?.focus();
@@ -194,97 +220,79 @@ export function ModelPicker({ models, value, defaultId, disabled, loading, reaso
         </div>
 
         <div className="border-t border-line p-1">
-          <Popover
-            open={levelsOpen && supported}
-            onOpenChange={next => {
-              if (next) setBeside(window.innerWidth >= 640);
-              setLevelsOpen(next);
+          <button
+            ref={effortRef}
+            type="button"
+            disabled={!supported}
+            aria-haspopup="menu"
+            aria-expanded={levelsOpen && supported}
+            aria-controls={levelsOpen ? levelsId : undefined}
+            onClick={() => (levelsOpen ? setLevelsOpen(false) : openLevels())}
+            onKeyDown={event => {
+              if (event.key === 'ArrowRight' || event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                openLevels();
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                (searchable ? searchRef.current : listRef.current)?.focus();
+              }
             }}
+            className={`flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:cursor-not-allowed disabled:text-dim disabled:hover:bg-transparent ${levelsOpen && supported ? 'bg-panel-2' : ''}`}
           >
-            <PopoverTrigger asChild>
-              <button
-                ref={effortRef}
-                type="button"
-                disabled={!supported}
-                aria-haspopup="menu"
+            <Brain size={14} aria-hidden className={reasoning && supported ? 'text-accent-fg' : 'text-dim'} />
+            <span>{t('reasoning.label')}</span>
+            <span className="ml-auto truncate text-xs text-muted">{supported ? levelName(reasoning) : ''}</span>
+            <ChevronRight size={14} aria-hidden className={`shrink-0 text-dim motion-fast transition-transform ${levelsOpen && supported && !beside ? '-rotate-90' : ''}`} />
+          </button>
+          {levelsOpen && supported && current && (
+            <div
+              ref={levelsRef}
+              id={levelsId}
+              className={`ui-pop absolute z-10 flex w-[min(240px,calc(100vw-24px))] flex-col rounded-lg border border-line-strong bg-panel p-1 shadow-xl shadow-black/50 ${beside ? 'bottom-0 left-[calc(100%+6px)]' : 'bottom-11 right-1'}`}
+            >
+              <p className="m-0 px-2.5 pb-1.5 pt-1.5 text-xs leading-[18px] text-dim">{t('reasoning.hint')}</p>
+              <div
+                role="menu"
+                aria-label={t('reasoning.label')}
                 onKeyDown={event => {
-                  if (event.key === 'ArrowRight') {
+                  const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
+                  const at = items.indexOf(document.activeElement as HTMLElement);
+                  let next: number;
+                  if (event.key === 'ArrowDown') next = Math.min(items.length - 1, at + 1);
+                  else if (event.key === 'ArrowUp') next = Math.max(0, at - 1);
+                  else if (event.key === 'Home') next = 0;
+                  else if (event.key === 'End') next = items.length - 1;
+                  else if (event.key === 'ArrowLeft') {
                     event.preventDefault();
-                    setBeside(window.innerWidth >= 640);
-                    setLevelsOpen(true);
-                  } else if (event.key === 'ArrowUp') {
-                    event.preventDefault();
-                    (searchable ? searchRef.current : listRef.current)?.focus();
-                  }
-                }}
-                className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2 disabled:cursor-not-allowed disabled:text-dim disabled:hover:bg-transparent data-[state=open]:bg-panel-2"
-              >
-                <Brain size={14} aria-hidden className={reasoning && supported ? 'text-accent-fg' : 'text-dim'} />
-                <span>{t('reasoning.label')}</span>
-                <span className="ml-auto truncate text-xs text-muted">{supported ? levelName(reasoning) : ''}</span>
-                <ChevronRight size={14} aria-hidden className="shrink-0 text-dim" />
-              </button>
-            </PopoverTrigger>
-            {current && (
-              <PopoverContent
-                side={beside ? 'right' : 'top'}
-                align="end"
-                sideOffset={beside ? 6 : 2}
-                className="flex w-[min(240px,calc(100vw-24px))] flex-col p-1"
-                onOpenAutoFocus={event => {
+                    closeLevels();
+                    return;
+                  } else return;
                   event.preventDefault();
-                  const panel = event.currentTarget as HTMLElement | null;
-                  (panel?.querySelector<HTMLElement>('[aria-checked="true"]') ?? panel?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus();
+                  items[next]?.focus();
                 }}
-                onCloseAutoFocus={event => {
-                  event.preventDefault();
-                  if (open) effortRef.current?.focus();
-                }}
+                className="flex flex-col"
               >
-                <p className="m-0 px-2.5 pb-1.5 pt-1.5 text-xs leading-[18px] text-dim">{t('reasoning.hint')}</p>
-                <div
-                  role="menu"
-                  aria-label={t('reasoning.label')}
-                  onKeyDown={event => {
-                    const items = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-                    const at = items.indexOf(document.activeElement as HTMLElement);
-                    let next: number;
-                    if (event.key === 'ArrowDown') next = Math.min(items.length - 1, at + 1);
-                    else if (event.key === 'ArrowUp') next = Math.max(0, at - 1);
-                    else if (event.key === 'Home') next = 0;
-                    else if (event.key === 'End') next = items.length - 1;
-                    else if (event.key === 'ArrowLeft') {
-                      event.preventDefault();
-                      setLevelsOpen(false);
-                      return;
-                    } else return;
-                    event.preventDefault();
-                    items[next]?.focus();
-                  }}
-                  className="flex flex-col"
-                >
-                  {(['', ...current.reasoning_levels] as Reasoning[]).map(level => (
-                    <div key={level || 'auto'} role="none" className={level === '' ? 'mb-1 border-b border-line pb-1' : ''}>
-                      <button
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={reasoning === level}
-                        onClick={() => pickLevel(level)}
-                        className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
-                      >
-                        <span>{levelName(level)}</span>
-                        {/* What "the model decides" comes to, when its vendor says. */}
-                        {level === '' && current.reasoning_levels.includes(current.reasoning_default as Exclude<Reasoning, ''>) && (
-                          <span className="text-xs text-dim">· {t(`reasoning.${current.reasoning_default}`)}</span>
-                        )}
-                        <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </PopoverContent>
-            )}
-          </Popover>
+                {(['', ...current.reasoning_levels] as Reasoning[]).map(level => (
+                  <div key={level || 'auto'} role="none" className={level === '' ? 'mb-1 border-b border-line pb-1' : ''}>
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={reasoning === level}
+                      onClick={() => pickLevel(level)}
+                      className="flex h-8 w-full items-center gap-2 rounded-md px-2.5 text-left text-[13px] text-fg outline-none motion-fast transition-colors hover:bg-panel-2 focus-visible:bg-panel-2"
+                    >
+                      <span>{levelName(level)}</span>
+                      {/* What "the model decides" comes to, when its vendor says. */}
+                      {level === '' && current.reasoning_levels.includes(current.reasoning_default as Exclude<Reasoning, ''>) && (
+                        <span className="text-xs text-dim">· {t(`reasoning.${current.reasoning_default}`)}</span>
+                      )}
+                      <Check size={14} aria-hidden className={`ml-auto text-accent-fg ${reasoning === level ? '' : 'invisible'}`} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
           {current && !supported && <p className="m-0 px-2.5 pb-1.5 pt-0.5 text-[11px] leading-4 text-dim">{t('reasoning.unsupported')}</p>}
         </div>
       </PopoverContent>
