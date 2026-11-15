@@ -41,6 +41,8 @@
   "evidence": "依据",
   "evidenceSource": "《{{title}}》",
   "evidenceCollected": "已取到的依据",
+  "evidenceDraft": "草稿",
+  "evidenceDraftHint": "来自模型未通过校验的报告草稿，引用已核对",
   "noEvidence": "没有取到任何可用的依据。",
   "gapsLead": "还缺 {{count}} 项：",
   "traceResume": {

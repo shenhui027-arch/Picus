@@ -194,8 +194,15 @@ func (m *Module) MarkInterrupted(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		evidence, _ := json.Marshal(collected(steps))
-		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2 WHERE id = $1`, r.ID, string(evidence)); err != nil {
+		// What the run left: the last readable draft and the tool calls, as for a run that failed.
+		var out outcome
+		fromDraft(&out, steps)
+		truncated := append(out.truncated, clipFields(&out)...)
+		evidence, _ := json.Marshal(orEmpty(out.evidence))
+		gaps, _ := json.Marshal(orEmpty(out.gaps))
+		truncatedFields, _ := json.Marshal(orEmpty(truncated))
+		if _, err := m.pool.Exec(ctx, `UPDATE investigation_reports SET evidence = $2, gaps = $3, truncated_fields = $4 WHERE id = $1`,
+			r.ID, string(evidence), string(gaps), string(truncatedFields)); err != nil {
 			return fmt.Errorf("keep evidence of interrupted investigation %d: %w", r.ID, err)
 		}
 	}

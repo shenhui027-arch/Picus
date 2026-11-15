@@ -12,6 +12,7 @@ import (
 
 	"picus/internal/auth"
 	"picus/internal/httpapi"
+	"picus/internal/llm/catalog"
 )
 
 const (
@@ -56,7 +57,7 @@ func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.
 		httpapi.Fail(s.log, w, r, err)
 		return
 	}
-	enabled, err := s.enabledProviders(r.Context())
+	providers, err := s.endpoints(r.Context())
 	if err != nil {
 		httpapi.Fail(s.log, w, r, err)
 		return
@@ -74,10 +75,12 @@ func (s *Service) listChoices(w http.ResponseWriter, r *http.Request, user auth.
 	}
 	items := []choice{}
 	for _, m := range models {
-		if m.Enabled && enabled[m.ProviderID] && m.Capability == CapabilityChat {
+		e := providers[m.ProviderID]
+		if m.Enabled && e.enabled && m.Capability == CapabilityChat {
 			levels, def := []string{}, ""
 			if m.Reasoning {
-				levels, def = ReasoningLevels(m.ModelID)
+				p := catalog.Resolve(e.kind, e.baseURL, m.ModelID, overridesOf(m))
+				levels, def = offeredLevels(p), string(p.Thinking.Default)
 			}
 			items = append(items, choice{m.ID, m.Name, m.Enabled, m.ContextWindow, m.Reasoning, m.Provider, levels, def})
 		}
@@ -211,7 +214,10 @@ func (s *Service) testProvider(w http.ResponseWriter, r *http.Request, user auth
 		s.failed(w, r, err)
 		return
 	case conn.model != "":
-		passed, detail, reason = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, false, 0))
+		// The catalog's profile without the administrator's values: the test checks the service
+		// and the key, and a wrong window or cap set by hand must not make it fail.
+		profile := catalog.Resolve(conn.kind, conn.baseURL, conn.model, catalog.Overrides{})
+		passed, detail, reason = s.probe(r.Context(), newClient(conn.kind, conn.baseURL, conn.model, conn.key, profile, s.log))
 	default:
 		passed, detail, reason = s.probeList(r.Context(), conn)
 	}
@@ -236,7 +242,7 @@ func (s *Service) probe(ctx context.Context, client Client) (bool, string, Reaso
 		reason, text := Explain(err)
 		return false, text, reason
 	}
-	if resp.Text == "" && len(resp.ToolCalls) == 0 && resp.Reasoning == "" {
+	if resp.Text == "" && len(resp.ToolCalls) == 0 && resp.Reasoning == nil {
 		return false, "连接成功，但模型没有返回内容，请确认模型名是否正确", Reason{Code: "empty_reply"}
 	}
 	return true, "连接正常", Reason{Code: "ok"}
@@ -315,15 +321,30 @@ func discoverFailed(w http.ResponseWriter, reason Reason, text string) {
 	httpapi.WriteErrorParams(w, http.StatusBadGateway, "llm.discover_failed", "拉取模型列表失败："+text, params)
 }
 
-// knownModel answers what the table of known models says of ?model=, for a model typed by hand:
-// the console shows it before the model is added. described false means the table has nothing.
+// knownModel answers what the model catalog says of ?model=, for a model typed by hand: the console
+// shows it before the model is added. described false means the catalog has nothing. ?kind= and
+// ?base_url= (optional) name the service; without a kind the model is looked up among
+// OpenAI-compatible services first, then Anthropic.
 func (s *Service) knownModel(w http.ResponseWriter, r *http.Request, _ auth.User) {
-	k := known(r.URL.Query().Get("model"))
-	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"context_window": k.contextWindow, "reasoning": k.reasoning, "max_output": k.maxOutput, "described": k.described})
+	q := r.URL.Query()
+	kinds := []string{KindOpenAI, KindAnthropic}
+	if kind := q.Get("kind"); kind == KindOpenAI || kind == KindAnthropic {
+		kinds = []string{kind}
+	}
+	var p catalog.Profile
+	for _, kind := range kinds {
+		if p = catalog.Resolve(kind, q.Get("base_url"), q.Get("model"), catalog.Overrides{}); p.Known {
+			break
+		}
+	}
+	if !p.Known {
+		p = catalog.Profile{}
+	}
+	httpapi.WriteJSON(w, http.StatusOK, map[string]any{"context_window": p.ContextWindow, "reasoning": hasThinking(p), "max_output": p.MaxOutput, "described": p.Known})
 }
 
-// modelBody is a model to add. A context window or reasoning left out is filled from the table of
-// known models; the name defaults to the model name.
+// modelBody is a model to add. A context window, cap or reasoning left out is filled from the model
+// catalog; the name defaults to the model name.
 type modelBody struct {
 	Model         string `json:"model"`
 	Name          string `json:"name"`
@@ -334,7 +355,9 @@ type modelBody struct {
 	Capability    string `json:"capability"`
 }
 
-func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
+// input checks the body; e is the provider the model is added to, whose kind and address pick the
+// catalog entry.
+func (b modelBody) input(w http.ResponseWriter, e endpoint) (modelInput, bool) {
 	in := modelInput{Model: strings.TrimSpace(b.Model), Name: strings.TrimSpace(b.Name), Enabled: b.Enabled == nil || *b.Enabled, Capability: b.Capability}
 	bad := func(code, message string) (modelInput, bool) {
 		httpapi.WriteErrorCode(w, http.StatusBadRequest, "llm."+code, message)
@@ -355,8 +378,9 @@ func (b modelBody) input(w http.ResponseWriter) (modelInput, bool) {
 	if utf8.RuneCountInString(in.Name) > maxNameLength {
 		return bad("display_name_invalid", fmt.Sprintf("显示名不超过 %d 个字", maxNameLength))
 	}
-	k := known(in.Model)
-	in.ContextWindow, in.Reasoning, in.MaxOutput = k.contextWindow, k.reasoning, k.maxOutput
+	if p := catalog.Resolve(e.kind, e.baseURL, in.Model, catalog.Overrides{}); p.Known {
+		in.ContextWindow, in.Reasoning, in.MaxOutput = p.ContextWindow, hasThinking(p), p.MaxOutput
+	}
 	if b.ContextWindow != nil {
 		if !validContext(*b.ContextWindow) {
 			return bad("context_invalid", errContext)
@@ -404,9 +428,16 @@ func (s *Service) createModelsHandler(w http.ResponseWriter, r *http.Request, us
 		httpapi.WriteErrorParams(w, http.StatusBadRequest, "llm.too_many_models", fmt.Sprintf("一次最多添加 %d 个模型", maxBatch), map[string]any{"max": maxBatch})
 		return
 	}
+	// A missing provider is left to the insert, which reports it as before; its models then match no
+	// catalog entry.
+	e, err := s.endpointOf(r.Context(), providerID)
+	if err != nil && !errors.Is(err, errNotFound) {
+		httpapi.Fail(s.log, w, r, err)
+		return
+	}
 	inputs := make([]modelInput, len(bodies))
 	for i, b := range bodies {
-		if inputs[i], ok = b.input(w); !ok {
+		if inputs[i], ok = b.input(w, e); !ok {
 			return
 		}
 	}

@@ -432,13 +432,13 @@ func TestSettle(t *testing.T) {
 
 	// Evidence collected by the system points at the real steps and never leaves a finding empty.
 	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, runSteps)
-	if e := out.evidence; e[0] != (Evidence{Ref: "E1", StepID: 11, Tool: "query_promql", Finding: "CPU 98%"}) ||
-		e[1] != (Evidence{Ref: "E2", StepID: 13, Tool: "query_logql", Finding: noSummary}) {
+	if e := out.evidence; e[0] != (Evidence{Ref: "E1", StepID: 11, Tool: "query_promql", Finding: "CPU 98%", Origin: originPlatform}) ||
+		e[1] != (Evidence{Ref: "E2", StepID: 13, Tool: "query_logql", Finding: noSummary, Origin: originPlatform}) {
 		t.Fatalf("collected = %+v", e)
 	}
 	// Submitted evidence gets the step and tool of the call it cites; the window is parsed.
 	out = settle(agent.Result{Status: agent.StatusCompleted, Final: args(nil)}, runSteps)
-	if out.evidence[0].StepID != 11 || out.evidence[0].Tool != "query_promql" || out.windowStart == nil ||
+	if out.evidence[0].StepID != 11 || out.evidence[0].Tool != "query_promql" || out.evidence[0].Origin != "" || out.windowStart == nil ||
 		!out.windowStart.Equal(time.Date(2026, 11, 13, 2, 0, 0, 0, time.UTC)) || len(out.actions) != 1 {
 		t.Fatalf("submitted = %+v", out)
 	}
@@ -468,9 +468,9 @@ func TestUnsubmittedReportUsesTheLastDraft(t *testing.T) {
 	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps)
 	var got []string
 	for _, e := range out.evidence {
-		got = append(got, e.Ref+":"+e.Finding)
+		got = append(got, e.Origin+":"+e.Ref+":"+e.Finding)
 	}
-	want := []string{"E2:日志里有 OOMKilled", "E3:C1 排第一", "E1:CPU 98%"}
+	want := []string{"draft:E2:日志里有 OOMKilled", "draft:E3:C1 排第一", "platform:E1:CPU 98%"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("evidence = %q, want %q", got, want)
 	}
@@ -494,5 +494,85 @@ func TestUnsubmittedReportUsesTheLastDraft(t *testing.T) {
 	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopNoFinalAnswer}, runSteps)
 	if !slices.Equal(refs(out.evidence), []string{"E1", "E2"}) || len(out.gaps) != 0 {
 		t.Fatalf("no draft: %+v", out)
+	}
+}
+
+// The draft a report falls back on is the last one that can be read: a later draft cut off at the
+// output limit does not hide it, though why it was sent back is the one of the draft used.
+func TestFallbackLooksPastACutOffDraft(t *testing.T) {
+	steps := append(slices.Clone(runSteps),
+		agent.Step{ID: 14, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: "依据引用不对",
+			Arguments: args(map[string]any{"evidence": []map[string]string{{"ref": "E2", "finding": "日志里有 OOMKilled"}}, "gaps": []string{"缺少内存曲线"}})},
+		agent.Step{ID: 15, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: "输出被截断，未执行",
+			Arguments: json.RawMessage(`"{\"conclusion\":\"root_cause\",\"evidence\":[{\"ref\":\"E1\""`)},
+	)
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxTokens}, steps)
+	if !slices.Equal(refs(out.evidence), []string{"E2", "E1"}) || out.evidence[0].Origin != originDraft || out.evidence[1].Origin != originPlatform ||
+		!slices.Equal(out.gaps, []string{"缺少内存曲线", gapDraftRejected + "依据引用不对"}) {
+		t.Fatalf("evidence %+v gaps %q", out.evidence, out.gaps)
+	}
+}
+
+// A run that failed, a single model call timing out say, keeps what its last draft found as well;
+// the report stays failed, with the reason of the failure.
+func TestFailedRunKeepsTheDraft(t *testing.T) {
+	steps := append(slices.Clone(runSteps), agent.Step{ID: 14, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: "依据引用不对",
+		Arguments: args(map[string]any{"evidence": []map[string]string{{"ref": "E2", "finding": "日志里有 OOMKilled"}}, "gaps": []string{"缺少内存曲线"}})})
+	for _, c := range []struct {
+		res          agent.Result
+		code, reason string
+	}{
+		{agent.Result{Status: agent.StatusFailed, StopReason: agent.StopModelError, Error: "模型调用超时"}, "run_failed", "模型调用超时"},
+		{agent.Result{Status: agent.StatusCancelled}, "cancelled", "服务停止"},
+	} {
+		out := settle(c.res, steps)
+		if out.status != StatusFailed || out.reasonCode != c.code || !strings.Contains(out.reason, c.reason) || out.rootCause != "" ||
+			!slices.Equal(refs(out.evidence), []string{"E2", "E1"}) || out.evidence[0].Origin != originDraft ||
+			!slices.Equal(out.gaps, []string{"缺少内存曲线", gapDraftRejected + "依据引用不对"}) {
+			t.Fatalf("%s: %+v", c.code, out)
+		}
+	}
+}
+
+// What a fallback report keeps is bounded: the draft's lists as a submitted report's are, the tool
+// calls the platform lists at maxCollected; what is cut is named in truncated_fields.
+func TestFallbackReportSaysWhatItCut(t *testing.T) {
+	steps := []agent.Step{{ID: 1, Kind: agent.StepModel, Status: agent.StepOK}}
+	for i := 1; i <= maxEvidence+maxCollected+5; i++ {
+		steps = append(steps, agent.Step{ID: int64(i + 1), Kind: agent.StepTool, Name: "query_promql", Status: agent.StepOK, Ref: fmt.Sprintf("E%d", i), Summary: "ok"})
+	}
+	var many []map[string]string
+	for i := 1; i <= maxEvidence+3; i++ {
+		many = append(many, map[string]string{"ref": fmt.Sprintf("E%d", i), "finding": "看到了"})
+	}
+	gaps := make([]string, maxGaps+1)
+	for i := range gaps {
+		gaps[i] = "缺口"
+	}
+	steps = append(steps, agent.Step{ID: 999, Kind: agent.StepTool, Name: submitName, Status: agent.StepError, Error: "不对",
+		Arguments: args(map[string]any{"evidence": many, "gaps": gaps})})
+	out := settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps)
+	draft, platform := 0, 0
+	for _, e := range out.evidence {
+		switch e.Origin {
+		case originDraft:
+			draft++
+		case originPlatform:
+			platform++
+		}
+	}
+	if draft != maxEvidence || platform != maxCollected || !slices.Equal(out.truncated, []string{"evidence", "gaps"}) || len(out.gaps) != maxGaps+1 {
+		t.Fatalf("%d from the draft, %d listed, truncated %q, %d gaps", draft, platform, out.truncated, len(out.gaps))
+	}
+
+	// Only the platform's list past its bound: still said.
+	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, steps[:len(steps)-1])
+	if len(out.evidence) != maxCollected || !slices.Equal(out.truncated, []string{"evidence"}) {
+		t.Fatalf("%d listed, truncated %q", len(out.evidence), out.truncated)
+	}
+	// Within the bounds, nothing is said to be cut.
+	out = settle(agent.Result{Status: agent.StatusLimit, StopReason: agent.StopMaxDuration}, runSteps)
+	if len(out.truncated) != 0 {
+		t.Fatalf("truncated %q", out.truncated)
 	}
 }

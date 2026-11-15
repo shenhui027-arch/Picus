@@ -71,6 +71,9 @@ type Evidence struct {
 	Finding string `json:"finding"`
 	// Source is where a piece of evidence read from the knowledge base came from; nil for every other.
 	Source *EvidenceSource `json:"source,omitempty"`
+	// Origin is set only in a report stored without a submission that passed check: "draft" for a
+	// finding of the model's last draft, "platform" for a tool call the platform listed itself.
+	Origin string `json:"origin,omitempty"`
 }
 
 type EvidenceSource struct {
@@ -112,6 +115,9 @@ const (
 	maxGaps     = 10
 	maxActions  = 8
 	maxRuledOut = 5
+	// maxCollected is how many tool calls the platform lists itself in a report stored without a
+	// submission that passed check; past it they are cut and the report says so.
+	maxCollected = 30
 
 	// maxText is the width, in characters, a report keeps of each text field. A longer one is cut as
 	// it is stored and marked, never sent back.
@@ -498,6 +504,12 @@ const (
 	gapDraftRejected = "报告草稿未通过校验："
 )
 
+// Where a finding of a report stored without a submission that passed check comes from.
+const (
+	originDraft    = "draft"
+	originPlatform = "platform"
+)
+
 // settle turns the result of a run into a report. Only a submission that passed check and says
 // root_cause becomes a candidate root cause; in every other case the report shows no root cause.
 func settle(res agent.Result, steps []agent.Step) (out outcome) {
@@ -511,9 +523,13 @@ func settle(res agent.Result, steps []agent.Step) (out outcome) {
 		if reason == "" {
 			reason = "调查没有完成"
 		}
-		return outcome{status: StatusFailed, reasonCode: "run_failed", reason: reason, evidence: collected(steps)}
+		out = outcome{status: StatusFailed, reasonCode: "run_failed", reason: reason}
+		fromDraft(&out, steps)
+		return out
 	case res.Status == agent.StatusCancelled:
-		return outcome{status: StatusFailed, reasonCode: "cancelled", reason: "服务停止，调查中断，可以重新分析", evidence: collected(steps)}
+		out = outcome{status: StatusFailed, reasonCode: "cancelled", reason: "服务停止，调查中断，可以重新分析"}
+		fromDraft(&out, steps)
+		return out
 	case res.Final != nil:
 		return submitted(res, steps)
 	}
@@ -548,9 +564,7 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 
 // unsubmitted is the report of a run that ended without a submission that passed check: the time
 // ran out, the model answered in text, or its answer was cut off. It shows no root cause and no
-// object. Its evidence is every successful tool call of the run; the last draft the model submitted
-// adds those of its findings whose citations hold up, and its gaps, and why it was sent back is kept
-// as one more gap.
+// object; what the run still leaves is added by fromDraft.
 func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 	reasons := map[string]string{
 		agent.StopNoFinalAnswer: "模型没有按要求提交结构化结论，只给出了文字回答，所以没有给出根因",
@@ -566,13 +580,27 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 		reason = "模型没有提交结构化结论"
 	}
 	out := outcome{status: StatusInconclusive, reasonCode: code, reason: reason + "。下面是调查中取得的依据，可以重新分析。"}
+	fromDraft(&out, steps)
+	return out
+}
 
+// fromDraft adds to the report of a run that ended without a submission that passed check what the
+// run still leaves: the findings of the model's last readable draft whose citations hold up, marked
+// as from the draft, then every other successful tool call, as the platform lists it; the draft's
+// gaps, and why it was sent back as one more gap. Lists cut to what a report keeps are named in
+// out.truncated.
+func fromDraft(out *outcome, steps []agent.Step) {
 	draft, hasDraft, rejection := lastDraft(steps)
 	byRef, _ := citable(steps)
 	cited := map[string]bool{}
 	if hasDraft {
 		_, objects, _ := candidatesOf(steps)
-		in, _ := tidy(draft, objects)
+		in, cut := tidy(draft, objects)
+		for _, name := range cut {
+			if name == "evidence" || name == "gaps" { // the only lists of a draft such a report keeps
+				out.truncated = append(out.truncated, name)
+			}
+		}
 		for _, e := range in.Evidence {
 			step, ok := byRef[e.Ref]
 			if !ok {
@@ -581,15 +609,27 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 			if _, ok := foreignID(e.Finding, step); !ok {
 				continue
 			}
-			out.evidence = append(out.evidence, evidenceOf(byRef, e.Ref, e.Finding))
+			item := evidenceOf(byRef, e.Ref, e.Finding)
+			item.Origin = originDraft
+			out.evidence = append(out.evidence, item)
 			cited[e.Ref] = true
 		}
 		out.gaps = append(out.gaps, in.Gaps...)
 	}
+	listed := 0
 	for _, e := range collected(steps) {
-		if !cited[e.Ref] {
-			out.evidence = append(out.evidence, e)
+		if cited[e.Ref] {
+			continue
 		}
+		if listed == maxCollected {
+			if !slices.Contains(out.truncated, "evidence") {
+				out.truncated = append(out.truncated, "evidence")
+			}
+			break
+		}
+		e.Origin = originPlatform
+		out.evidence = append(out.evidence, e)
+		listed++
 	}
 	if rejection != "" {
 		if utf8.RuneCountInString(rejection) > 200 {
@@ -597,27 +637,34 @@ func unsubmitted(res agent.Result, steps []agent.Step) outcome {
 		}
 		out.gaps = append(out.gaps, gapDraftRejected+rejection)
 	}
-	return out
 }
 
-// lastDraft reads the last submit_report call of the run back from its record: its arguments, when
-// they are a JSON object, and why it was not accepted, when it was not.
+// lastDraft reads back from the record the last submit_report call of the run whose arguments are a
+// JSON object, going past later ones that are not (a draft cut off at the output limit is kept as
+// text), and why it was not accepted. When no call can be read, there is no draft, only why the
+// last one was not accepted.
 func lastDraft(steps []agent.Step) (draft submission, ok bool, rejection string) {
+	seen := false
 	for i := len(steps) - 1; i >= 0; i-- {
 		s := steps[i]
 		if s.Kind != agent.StepTool || s.Name != submitName {
 			continue
 		}
+		why := ""
 		if s.Status == agent.StepError {
-			rejection = s.Error
+			why = s.Error
+		}
+		if !seen {
+			seen, rejection = true, why
 		}
 		// Arguments that were refused are kept as the model sent them: convert them as the engine would.
 		if args, _ := agent.CheckArguments(submitSchema, s.Arguments); args != nil {
-			draft, ok = decodeSubmission(args)
+			if draft, ok = decodeSubmission(args); ok {
+				return draft, true, why
+			}
 		}
-		return draft, ok, rejection
 	}
-	return submission{}, false, ""
+	return submission{}, false, rejection
 }
 
 // evidenceOf is a cited finding as the report shows it, with the document section it came from when

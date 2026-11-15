@@ -36,7 +36,10 @@ func measure(system string, specs []llm.ToolSpec, messages []llm.Message) Contex
 			p.ToolResults += len(m.Text)
 			continue
 		}
-		p.History += len(m.Text) + len(m.Reasoning)
+		p.History += len(m.Text)
+		if m.Reasoning != nil {
+			p.History += len(m.Reasoning.Text) + len(m.Reasoning.State)
+		}
 		for _, c := range m.ToolCalls {
 			p.History += len(c.Name) + len(c.Arguments)
 		}

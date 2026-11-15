@@ -4,25 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net/http"
 	"strings"
-	"time"
 
 	"github.com/anthropics/anthropic-sdk-go"
 	"github.com/anthropics/anthropic-sdk-go/option"
+
+	"picus/internal/llm/catalog"
 )
 
 type anthropicClient struct {
-	client    anthropic.Client
-	model     string
-	key       string
-	reasoning bool // the model takes a thinking effort
-	maxOutput int  // the answer cap; 0: anthropicDefaultOutput
-	timeout   time.Duration
+	clientBase
+	client anthropic.Client
 }
 
 // newAnthropic talks to the Anthropic Messages API, at baseURL when given (a proxy or a compatible gateway).
-func newAnthropic(baseURL, model, key string, reasoning bool, maxOutput int) *anthropicClient {
-	return &anthropicClient{client: anthropicSDK(baseURL, key), model: model, key: key, reasoning: reasoning, maxOutput: maxOutput, timeout: callTimeout}
+func newAnthropic(baseURL, model, key string, p catalog.Profile, log *slog.Logger) *anthropicClient {
+	return &anthropicClient{
+		clientBase: clientBase{model: model, key: key, profile: p, timeout: callTimeout, log: log},
+		client:     anthropicSDK(baseURL, key),
+	}
 }
 
 func anthropicSDK(baseURL, key string) anthropic.Client {
@@ -42,16 +44,23 @@ func anthropicSDK(baseURL, key string) anthropic.Client {
 }
 
 func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
+	return c.call(ctx, req, onText, c.chat)
+}
+
+func (c *anthropicClient) chat(ctx context.Context, req Request, onText func(string)) (Response, error) {
+	effort, value := c.effort(req, catalog.FormatBudget, catalog.FormatAdaptive)
+	limit := c.answerCap(req)
+	budget := 0
+	if effort != "" && c.profile.Thinking.Format == catalog.FormatBudget {
+		if budget = thinkingBudget(limit, c.profile.Thinking.Budgets[effort]); budget == 0 {
+			effort = ""
+		}
+	}
 
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(c.model),
-		MaxTokens: int64(answerCap(req.MaxTokens, c.maxOutput)),
-		Messages:  anthropicMessages(req.Messages),
-	}
-	if params.MaxTokens <= 0 {
-		params.MaxTokens = anthropicDefaultOutput
+		MaxTokens: int64(limit),
+		Messages:  anthropicMessages(req.Messages, c.replays(req)),
 	}
 	if req.System != "" {
 		params.System = []anthropic.TextBlockParam{{Text: req.System}}
@@ -67,24 +76,49 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 		}
 		params.Tools = append(params.Tools, anthropic.ToolUnionParam{OfTool: &tool})
 	}
-
-	if len(req.Tools) > 0 && req.ToolChoice != "" {
-		if req.ToolChoice == ToolChoiceNone {
-			params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
-		} else {
-			params.ToolChoice = anthropic.ToolChoiceParamOfTool(req.ToolChoice)
-		}
+	if toolChoice(req) == ToolChoiceNone {
+		params.ToolChoice = anthropic.ToolChoiceUnionParam{OfNone: &anthropic.ToolChoiceNoneParam{}}
 	}
-	c.think(&params, req)
+	switch {
+	case effort == "":
+	case c.profile.Thinking.Format == catalog.FormatBudget:
+		params.Thinking = anthropic.ThinkingConfigParamOfEnabled(int64(budget))
+	case c.profile.Thinking.Format == catalog.FormatAdaptive:
+		// The model decides how long to think; the effort steers it. Sent as plain JSON so that the
+		// request does not depend on how the SDK version names these two.
+		params.SetExtraFields(map[string]any{
+			"thinking":      map[string]any{"type": "adaptive"},
+			"output_config": map[string]any{"effort": value},
+		})
+	}
+	return c.stream(ctx, params, onText, req.OnReasoning)
+}
+
+// thinkingBudget is the budget a budget-style request thinks with under a cap of maxTokens. The API
+// wants the budget below max_tokens and at least minThinkingBudget, and max_tokens is the cap the
+// request was given, so the budget shrinks to fit, leaving minAnswer for the answer; 0 (no
+// thinking) when it cannot.
+func thinkingBudget(maxTokens, budget int) int {
+	budget = min(budget, maxTokens-minAnswer)
+	if budget < minThinkingBudget {
+		return 0
+	}
+	return budget
+}
+
+func (c *anthropicClient) stream(ctx context.Context, params anthropic.MessageNewParams, onText, onReasoning func(string)) (Response, error) {
 	stream := c.client.Messages.NewStreaming(ctx, params)
 	defer stream.Close()
-	onReasoning := req.OnReasoning
 
 	var (
 		text          strings.Builder
+		reasoning     strings.Builder
 		blocks        = map[int64]*pendingCall{}
 		order         []int64
+		thoughts      = map[int64]*thought{}
+		thoughtOrder  []int64
 		resp          Response
+		stopReason    string
 		stopped       bool
 		responseBytes int
 	)
@@ -95,8 +129,10 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			u := event.Message.Usage
 			resp.Usage.InputTokens = int(u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens)
 			resp.Usage.OutputTokens = int(u.OutputTokens)
+			anthropicUsage(&resp.Usage, usageObject(event.RawJSON(), "message", "usage"))
 		case "content_block_start":
-			if event.ContentBlock.Type == "tool_use" {
+			switch event.ContentBlock.Type {
+			case "tool_use":
 				if len(order) >= maxToolCallsPerResponse {
 					return Response{}, errTooLarge
 				}
@@ -106,6 +142,25 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 				}
 				blocks[event.Index] = &pendingCall{id: event.ContentBlock.ID, name: event.ContentBlock.Name}
 				order = append(order, event.Index)
+			case "thinking", "redacted_thinking":
+				// Read from the event itself: the redacted block comes whole, with no deltas after it.
+				var start struct {
+					Block thought `json:"content_block"`
+				}
+				_ = json.Unmarshal([]byte(event.RawJSON()), &start)
+				t := &thought{Type: string(event.ContentBlock.Type), Thinking: start.Block.Thinking, Signature: start.Block.Signature, Data: start.Block.Data}
+				responseBytes += len(t.Thinking) + len(t.Signature) + len(t.Data)
+				if responseBytes > maxResponseBytes {
+					return Response{}, errTooLarge
+				}
+				if t.Thinking != "" {
+					reasoning.WriteString(t.Thinking)
+					if onReasoning != nil {
+						onReasoning(t.Thinking)
+					}
+				}
+				thoughts[event.Index] = t
+				thoughtOrder = append(thoughtOrder, event.Index)
 			}
 		case "content_block_delta":
 			switch event.Delta.Type {
@@ -122,8 +177,34 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 				}
 			case "thinking_delta":
 				// Shown to whoever follows the run; never part of the answer.
-				if event.Delta.Thinking != "" && onReasoning != nil {
-					onReasoning(event.Delta.Thinking)
+				if d := event.Delta.Thinking; d != "" {
+					responseBytes += len(d)
+					reasoning.WriteString(d)
+					if reasoning.Len() > maxAnswerBytes || responseBytes > maxResponseBytes {
+						return Response{}, errTooLarge
+					}
+					if t := thoughts[event.Index]; t != nil {
+						t.Thinking += d
+					}
+					if onReasoning != nil {
+						onReasoning(d)
+					}
+				}
+			case "signature_delta":
+				// The signature that lets the block go back unchanged; it comes just before the
+				// block ends.
+				var delta struct {
+					Delta struct {
+						Signature string `json:"signature"`
+					} `json:"delta"`
+				}
+				_ = json.Unmarshal([]byte(event.RawJSON()), &delta)
+				responseBytes += len(delta.Delta.Signature)
+				if responseBytes > maxResponseBytes {
+					return Response{}, errTooLarge
+				}
+				if t := thoughts[event.Index]; t != nil {
+					t.Signature += delta.Delta.Signature
 				}
 			case "input_json_delta":
 				if b := blocks[event.Index]; b != nil {
@@ -135,7 +216,7 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 				}
 			}
 		case "message_delta":
-			resp.StopReason = anthropicStop(string(event.Delta.StopReason))
+			stopReason = string(event.Delta.StopReason)
 			stopped = true
 			if event.Usage.OutputTokens > 0 {
 				resp.Usage.OutputTokens = int(event.Usage.OutputTokens)
@@ -143,6 +224,7 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 			if event.Usage.InputTokens > 0 {
 				resp.Usage.InputTokens = int(event.Usage.InputTokens + event.Usage.CacheCreationInputTokens + event.Usage.CacheReadInputTokens)
 			}
+			anthropicUsage(&resp.Usage, usageObject(event.RawJSON(), "usage"))
 		}
 	}
 	if err := stream.Err(); err != nil {
@@ -154,48 +236,73 @@ func (c *anthropicClient) Chat(ctx context.Context, req Request, onText func(str
 	if !stopped {
 		return Response{}, errTruncated
 	}
+	stop, err := stopOf(stopReason, anthropicStops, anthropicInterrupted)
+	if err != nil {
+		return Response{}, err
+	}
+	resp.StopReason = stop
 	resp.Text = text.String()
+	if len(thoughtOrder) > 0 {
+		state := make([]thought, 0, len(thoughtOrder))
+		for _, idx := range thoughtOrder {
+			state = append(state, *thoughts[idx])
+		}
+		resp.Reasoning = &Reasoning{Text: reasoning.String()}
+		resp.Reasoning.State, _ = json.Marshal(state)
+	}
 	for _, idx := range order {
 		resp.ToolCalls = append(resp.ToolCalls, blocks[idx].call())
 	}
 	return resp, nil
 }
 
-// Token budgets of the thinking efforts.
-var thinkingBudgets = map[string]int64{ReasoningLow: 2000, ReasoningMedium: 8000, ReasoningHigh: 24000}
-
-// think turns on extended thinking when the request asks for it and the API allows it. max_tokens
-// has to cover the budget as well as the answer, so the budget is added to it. The API refuses
-// thinking together with a forced tool, and it wants the thinking blocks of the turn handed back
-// while tools are being used, which Message cannot carry; so thinking is left off then (the
-// first call of a turn, which answers the user's message, still thinks). Thinking blocks in the
-// stream are not part of the answer and are skipped.
-func (c *anthropicClient) think(params *anthropic.MessageNewParams, req Request) {
-	budget := thinkingBudgets[req.Reasoning]
-	if !c.reasoning || budget == 0 {
+// anthropicUsage takes the cache and thinking counts from a usage object of the stream, where
+// present (message_delta counts are running totals, so a later one replaces an earlier one).
+func anthropicUsage(u *Usage, obj map[string]any) {
+	if obj == nil {
 		return
 	}
-	forced := len(req.Tools) > 0 && req.ToolChoice != "" && req.ToolChoice != ToolChoiceNone
-	inToolLoop := len(req.Messages) > 0 && req.Messages[len(req.Messages)-1].Role == RoleTool
-	if forced || inToolLoop {
-		return
+	if v := intAt(obj, "cache_read_input_tokens"); v != nil {
+		u.CacheRead = v
 	}
-	total := params.MaxTokens + budget
-	if c.maxOutput > 0 && total > int64(c.maxOutput) {
-		// The model refuses max_tokens past its own cap: the budget gives way, to at most half of
-		// it, and the API wants the budget below max_tokens and at least 1024.
-		total = int64(c.maxOutput)
-		budget = min(budget, total/2)
+	if v := intAt(obj, "cache_creation_input_tokens"); v != nil {
+		u.CacheWrite = v
 	}
-	if budget < minThinkingBudget || budget >= total {
-		return
+	if v := intAt(obj, "output_tokens_details.thinking_tokens"); v != nil {
+		u.Thinking = v
 	}
-	params.MaxTokens = total
-	params.Thinking = anthropic.ThinkingConfigParamOfEnabled(budget)
 }
 
-// minThinkingBudget is the smallest thinking budget the Anthropic API takes.
-const minThinkingBudget = 1024
+// thought is one thinking block of an answer as it goes into Reasoning.State and comes back in
+// it: a thinking block with its signature, or a redacted one.
+type thought struct {
+	Type      string `json:"type"`
+	Thinking  string `json:"thinking,omitempty"`
+	Signature string `json:"signature,omitempty"`
+	Data      string `json:"data,omitempty"`
+}
+
+// thoughtBlocks are the blocks of a Reasoning.State as the API takes them back, in their order;
+// nil when the state is not one of ours.
+func thoughtBlocks(state json.RawMessage) []anthropic.ContentBlockParamUnion {
+	var thoughts []thought
+	if len(state) == 0 || json.Unmarshal(state, &thoughts) != nil {
+		return nil
+	}
+	var out []anthropic.ContentBlockParamUnion
+	for _, t := range thoughts {
+		switch t.Type {
+		case "thinking":
+			out = append(out, anthropic.ContentBlockParamUnion{OfThinking: &anthropic.ThinkingBlockParam{Signature: t.Signature, Thinking: t.Thinking}})
+		case "redacted_thinking":
+			out = append(out, anthropic.ContentBlockParamUnion{OfRedactedThinking: &anthropic.RedactedThinkingBlockParam{Data: t.Data}})
+		}
+	}
+	return out
+}
+
+// minAnswer is what a thinking budget leaves of max_tokens for the answer itself.
+const minAnswer = 1024
 
 // anthropicFailure prefers the error of the context (cancelled, timed out) over the transport error it caused.
 func anthropicFailure(ctx context.Context, err error, key string) error {
@@ -208,31 +315,39 @@ func anthropicFailure(ctx context.Context, err error, key string) error {
 	}
 	var apiErr *anthropic.Error
 	if errors.As(err, &apiErr) {
-		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, err)
+		var header http.Header
+		if apiErr.Response != nil {
+			header = apiErr.Response.Header
+		}
+		return apiError(apiErr.StatusCode, apiErr.RawJSON(), key, header, err)
 	}
 	return hideKey(err, key)
 }
 
-func anthropicStop(reason string) string {
-	switch reason {
-	case "end_turn", "stop_sequence":
-		return StopEnd
-	case "tool_use":
-		return StopToolUse
-	case "max_tokens":
-		return StopMaxTokens
+var (
+	// anthropicStops are the stop reasons that end an answer.
+	anthropicStops = map[string]string{
+		"end_turn": StopEnd, "stop_sequence": StopEnd, "tool_use": StopToolUse,
+		"max_tokens": StopMaxTokens, "model_context_window_exceeded": StopMaxTokens, "refusal": StopContentFilter,
 	}
-	return StopOther
-}
+	// anthropicInterrupted: pause_turn ends a turn that server-side tools have not finished. No
+	// server tools are sent, so it can only mean the turn was broken off; the request may be retried.
+	anthropicInterrupted = map[string]bool{"pause_turn": true}
+)
 
 // anthropicMessages converts the conversation. Tool results travel in user messages, and consecutive
-// ones share one message, as the API wants all results of a turn together.
-func anthropicMessages(in []Message) []anthropic.MessageParam {
+// ones share one message, as the API wants all results of a turn together. replay puts the thinking
+// blocks of an earlier answer back in front of it, unchanged and in their order, as the API wants
+// them (required within a tool-use turn).
+func anthropicMessages(in []Message, replay bool) []anthropic.MessageParam {
 	var out []anthropic.MessageParam
 	for _, m := range in {
 		switch m.Role {
 		case RoleAssistant:
 			var blocks []anthropic.ContentBlockParamUnion
+			if replay && m.Reasoning != nil {
+				blocks = append(blocks, thoughtBlocks(m.Reasoning.State)...)
+			}
 			if m.Text != "" {
 				blocks = append(blocks, anthropic.NewTextBlock(m.Text))
 			}

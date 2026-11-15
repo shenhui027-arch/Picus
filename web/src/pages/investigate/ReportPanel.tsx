@@ -16,7 +16,7 @@ import {
 import { formatSpan, formatWindow, useNow } from './format';
 import { LogEvidence } from './LogEvidence';
 import { RcaCandidates, RcaEvidence } from './RcaEvidence';
-import { Truncated } from './Truncated';
+import { QuietMark, Truncated } from './Truncated';
 
 /** The server's own wording for why a report has no conclusion, translated when its stable reason code is known; otherwise its text as is. */
 function useReason() {
@@ -122,7 +122,7 @@ function EvidenceList({ report, items, steps, onOpen }: { report: Report; items:
               <span className="w-4 shrink-0 tabular-nums text-dim">{index + 1}</span>
               <span className="min-w-0 shrink self-start truncate rounded bg-panel-2 px-2 font-mono text-xs font-medium leading-[22px] text-code-fg sm:shrink-0">{item.tool}</span>
               {/* Narrow screens: the finding goes under the tool name, at full width. */}
-              <span className="order-last min-w-0 basis-full break-words pl-[26px] sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">{item.finding}<Truncated report={report} field={`evidence[${index}].finding`} /></span>
+              <span className="order-last min-w-0 basis-full break-words pl-[26px] sm:order-none sm:flex-1 sm:basis-0 sm:pl-0">{item.finding}{item.origin === 'draft' && <QuietMark label={t('evidenceDraft')} hint={t('evidenceDraftHint')} />}<Truncated report={report} field={`evidence[${index}].finding`} /></span>
               <span aria-hidden className="flex-1 sm:hidden" />
               {item.ref && <span className="shrink-0 font-mono text-[11px] leading-[22px] text-dim">{item.ref}</span>}
               <ChevronRight size={14} aria-hidden className={`motion-base mt-1 shrink-0 text-dim transition-transform ${expanded ? 'rotate-90' : ''}`} />

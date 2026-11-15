@@ -703,6 +703,54 @@ func TestArgumentsAreConvertedAndChecked(t *testing.T) {
 	}
 }
 
+// Arguments with a stray bracket after the object are not JSON: the call is refused like any other
+// malformed one, whether the tool is ordinary, ends the run or is the final tool, and the step keeps
+// the text as a JSON string, so storing it cannot end the run.
+func TestStrayBracketsAreRefusedNotStored(t *testing.T) {
+	e := newEngine(t)
+	var query, asked counter
+	ask := tool("ask_user", "viewer", &asked, "已显示给用户")
+	run := ask.Run
+	ask.Run = func(ctx context.Context, u auth.User, args json.RawMessage) (ToolResult, error) {
+		res, err := run(ctx, u, args)
+		res.EndRun = true
+		return res, err
+	}
+	var checked [][]Step
+	model := script(
+		use("",
+			call("query_promql", `{"query":"up"}}`),
+			call("ask_user", `{"question":"继续？"}]`),
+			call("submit_report", `{"root_cause":"磁盘满"}}`),
+		),
+		use("", call("query_promql", `{"query":"up"}`)),
+		use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
+	)
+	res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+		Tools: []Tool{tool("query_promql", "viewer", &query, "1"), ask}, Final: reportTool(&checked)})
+	if res.Status != StatusCompleted || string(res.Final) != `{"root_cause":"磁盘满","evidence":["E1"]}` {
+		t.Fatalf("result %+v final %s", res, res.Final)
+	}
+	if query.n() != 1 || query.args[0] != `{"query":"up"}` || asked.n() != 0 || len(checked) != 1 {
+		t.Fatalf("carried out: query %q, ask %d, checks %d", query.args, asked.n(), len(checked))
+	}
+	replies := toolMessages(model.request(t, 1))
+	if len(replies) != 3 {
+		t.Fatalf("replies %+v", replies)
+	}
+	for _, r := range replies {
+		if !r.IsError || !strings.Contains(r.Text, "（参数整体）：不是合法的 JSON") {
+			t.Fatalf("not refused: %+v", r)
+		}
+	}
+	for _, s := range steps(t, e, res.RunID)[1:4] {
+		var kept string
+		if err := json.Unmarshal(s.Arguments, &kept); err != nil || s.Status != StepError || s.Ref != "" {
+			t.Fatalf("refused step %+v (%v)", s, err)
+		}
+	}
+}
+
 // A call of a tool the run does not have says which tools there are.
 func TestUnknownToolListsTheToolsThereAre(t *testing.T) {
 	e := newEngine(t)

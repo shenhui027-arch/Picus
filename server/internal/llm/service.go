@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"picus/internal/auth"
+	"picus/internal/llm/catalog"
 	"picus/internal/secrets"
 )
 
@@ -133,7 +134,24 @@ func (s *Service) Client(ctx context.Context, id int64) (Client, Model, error) {
 	if err != nil {
 		return nil, m, err
 	}
-	return newClient(kind, base, m.ModelID, key, m.Reasoning, outputCap(m.MaxOutput, m.ContextWindow)), m, nil
+	return newClient(kind, base, m.ModelID, key, catalog.Resolve(kind, base, m.ModelID, overridesOf(m)), s.log), m, nil
+}
+
+// overridesOf is what the administrator set on a model, laid over the catalog: a window or cap
+// only when one is set (0 is "not known", not "none"), and whether it thinks.
+func overridesOf(m Model) catalog.Overrides {
+	var o catalog.Overrides
+	if m.ContextWindow > 0 {
+		window := m.ContextWindow
+		o.ContextWindow = &window
+	}
+	if m.MaxOutput > 0 {
+		limit := m.MaxOutput
+		o.MaxOutput = &limit
+	}
+	reasoning := m.Reasoning
+	o.Reasoning = &reasoning
+	return o
 }
 
 // Model returns the model with the given id as shown to people, whether usable or not; it opens no
@@ -193,41 +211,54 @@ func (s *Service) HasDefault(ctx context.Context, db Querier, purpose string) (b
 	return ok, nil
 }
 
-// Backfill fills in, once, from the table of known models, the context window and answer cap of
-// models that have none (0), and reasoning where neither window nor reasoning was known (as the
-// migration from one-model-per-provider, or an older table, left them). Call it at startup.
+// Backfill fills in, once, from the model catalog, the context window and answer cap of models that
+// have none (0), and reasoning where neither window nor reasoning was known (as the migration from
+// one-model-per-provider, or an older table, left them). Call it at startup.
 func (s *Service) Backfill(ctx context.Context) error {
-	// Once: models added since are filled when they are added, and a value cleared later is the
-	// administrator's to clear.
-	tag, err := s.pool.Exec(ctx, `INSERT INTO llm_backfills (name) VALUES ('known_models_v2') ON CONFLICT DO NOTHING`)
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return backfill(ctx, tx) })
+}
+
+// backfill runs in one transaction with its mark, so a fill that fails leaves no mark and runs
+// again on the next start; models added since are filled when they are added, and a value cleared
+// later is the administrator's to clear.
+func backfill(ctx context.Context, tx pgx.Tx) error {
+	tag, err := tx.Exec(ctx, `INSERT INTO llm_backfills (name) VALUES ('known_models_v2') ON CONFLICT DO NOTHING`)
 	if err != nil {
 		return fmt.Errorf("backfill models: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return nil
 	}
-	rows, err := s.pool.Query(ctx, `SELECT id, model FROM llm_models WHERE context_window = 0 OR max_output = 0`)
+	rows, err := tx.Query(ctx, `SELECT m.id, m.model, p.kind, p.base_url
+		  FROM llm_models m JOIN llm_providers p ON p.id = m.provider_id
+		 WHERE m.context_window = 0 OR m.max_output = 0`)
 	if err != nil {
 		return fmt.Errorf("backfill models: %w", err)
 	}
-	models, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (Model, error) {
-		var m Model
-		err := row.Scan(&m.ID, &m.ModelID)
+	type row struct {
+		id      int64
+		model   string
+		kind    string
+		baseURL string
+	}
+	models, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (row, error) {
+		var m row
+		err := r.Scan(&m.id, &m.model, &m.kind, &m.baseURL)
 		return m, err
 	})
 	if err != nil {
 		return fmt.Errorf("backfill models: %w", err)
 	}
 	for _, m := range models {
-		k := known(m.ModelID)
-		if !k.described {
+		p := catalog.Resolve(m.kind, m.baseURL, m.model, catalog.Overrides{})
+		if !p.Known {
 			continue
 		}
-		if _, err := s.pool.Exec(ctx, `UPDATE llm_models
+		if _, err := tx.Exec(ctx, `UPDATE llm_models
 			SET reasoning = CASE WHEN context_window = 0 AND NOT reasoning THEN $3 ELSE reasoning END,
 			    context_window = CASE WHEN context_window = 0 THEN $2 ELSE context_window END,
 			    max_output = CASE WHEN max_output = 0 THEN $4 ELSE max_output END
-			  WHERE id = $1`, m.ID, k.contextWindow, k.reasoning, k.maxOutput); err != nil {
+			  WHERE id = $1`, m.id, p.ContextWindow, hasThinking(p), p.MaxOutput); err != nil {
 			return fmt.Errorf("backfill models: %w", err)
 		}
 	}
@@ -245,20 +276,11 @@ func (s *Service) openKey(sealed []byte) (string, error) {
 	return string(plain), nil
 }
 
-// newClient builds the client of a model. maxOutput caps every answer, thinking included; 0 leaves
-// it to the service (OpenAI-compatible) or to anthropicDefaultOutput (the Anthropic API needs one).
-func newClient(kind, baseURL, model, key string, reasoning bool, maxOutput int) Client {
+// newClient builds the client of a model. The profile says everything about how its service wants
+// to be spoken to (catalog.Resolve); log, when not nil, receives one line for every failed call.
+func newClient(kind, baseURL, model, key string, p catalog.Profile, log *slog.Logger) Client {
 	if kind == KindAnthropic {
-		return newAnthropic(baseURL, model, key, reasoning, maxOutput)
+		return newAnthropic(baseURL, model, key, p, log)
 	}
-	return newOpenAI(baseURL, model, key, reasoning, maxOutput)
-}
-
-// outputCap keeps the answer cap inside the context window: a cap as large as the window would
-// leave no room for the question.
-func outputCap(maxOutput, contextWindow int) int {
-	if contextWindow > 0 && maxOutput > contextWindow/2 {
-		return contextWindow / 2
-	}
-	return maxOutput
+	return newOpenAI(baseURL, model, key, p, log)
 }

@@ -8,7 +8,9 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -17,6 +19,11 @@ import (
 type Error struct {
 	Status int
 	Detail string // the provider's message, shortened
+	// Code is the provider's own name of the error (OpenAI error.code or error.type, Anthropic
+	// error.type), "" when it gave none.
+	Code string
+	// RetryAfter is how long the provider asked to be left alone (Retry-After); 0 when it did not say.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -29,15 +36,213 @@ func (e *Error) Error() string {
 // errTruncated means the stream ended before the model said it was done.
 var errTruncated = errors.New("model stream ended early")
 
-const maxDetail = 300
+const (
+	maxDetail = 300
+	maxCode   = 100
+)
 
 // apiError turns an SDK error carrying an HTTP status into an *Error; other errors pass through, key masked.
 // key is the key of the client that made the request (see providerMessage).
-func apiError(status int, raw, key string, err error) error {
+func apiError(status int, raw, key string, header http.Header, err error) error {
 	if status == 0 {
 		return hideKey(err, key)
 	}
-	return &Error{Status: status, Detail: providerMessage(raw, key)}
+	return providerError(status, raw, key, header)
+}
+
+// providerError is the *Error of a refusal: its status, message, code and Retry-After.
+func providerError(status int, raw, key string, header http.Header) *Error {
+	return &Error{Status: status, Detail: providerMessage(raw, key), Code: providerCode(raw, key), RetryAfter: retryAfter(header, time.Now())}
+}
+
+// providerCode digs the provider's error name out of {"error":{"code":...,"type":...}}, or out of
+// the bare error object (the OpenAI SDK hands over the inner one): the code when there is one
+// (OpenAI's insufficient_quota is both), else the type (Anthropic's billing_error).
+func providerCode(raw, key string) string {
+	type named struct {
+		Code json.RawMessage `json:"code"`
+		Type string          `json:"type"`
+	}
+	var body struct {
+		named
+		Error *named `json:"error"`
+	}
+	if json.Unmarshal([]byte(raw), &body) != nil {
+		return ""
+	}
+	e := body.named
+	if body.Error != nil {
+		e = *body.Error
+	}
+	code := ""
+	var text string
+	var number json.Number
+	switch {
+	case json.Unmarshal(e.Code, &text) == nil && text != "":
+		code = text
+	case json.Unmarshal(e.Code, &number) == nil && number != "":
+		code = number.String() // some services number their errors
+	default:
+		code = e.Type
+	}
+	if key != "" {
+		code = strings.ReplaceAll(code, key, "***")
+	}
+	if utf8.RuneCountInString(code) > maxCode {
+		code = string([]rune(code)[:maxCode])
+	}
+	return code
+}
+
+// retryAfter reads Retry-After, in seconds or as an HTTP date; 0 when absent, unreadable or past.
+func retryAfter(header http.Header, now time.Time) time.Duration {
+	value := strings.TrimSpace(header.Get("Retry-After"))
+	if value == "" {
+		return 0
+	}
+	if seconds, err := strconv.ParseFloat(value, 64); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds * float64(time.Second))
+	}
+	if at, err := http.ParseTime(value); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
+}
+
+// FailureKind is what a caller can do about a failed call.
+type FailureKind string
+
+const (
+	// FailureOverflow: the request is longer than the model's context; make it shorter.
+	FailureOverflow FailureKind = "context_overflow"
+	// FailureRateLimited: the service is throttling; wait (Failure.RetryAfter when it said) and retry.
+	FailureRateLimited FailureKind = "rate_limited"
+	// FailureRetryable: a passing fault (overload, a server error, a dropped connection, an
+	// interrupted or timed-out answer); the same request may succeed.
+	FailureRetryable FailureKind = "retryable"
+	// FailureFatal: the same request will fail again (a rejected key, exhausted credit, a refused
+	// request, an unknown stop reason).
+	FailureFatal FailureKind = "fatal"
+	// FailureCanceled: the caller's context was cancelled or ran out.
+	FailureCanceled FailureKind = "canceled"
+)
+
+// Failure is what a failed call means for its caller.
+type Failure struct {
+	Kind FailureKind
+	// RetryAfter is how long the service asked to wait; 0 when it did not say.
+	RetryAfter time.Duration
+}
+
+// failureRule is one line of failureRules: a refusal of one of statuses (or within from..to) whose
+// code or message holds one of words (any when words is nil) is of kind.
+type failureRule struct {
+	statuses []int
+	from, to int
+	words    []string
+	kind     FailureKind
+}
+
+var (
+	// overflowWords are how services say a request is longer than the context. Only these count,
+	// and only with 400, 413 or 422: another refusal taken for an overflow would have the caller
+	// cut the conversation for nothing.
+	overflowWords = []string{"context_length_exceeded", "maximum context length", "context window", "prompt is too long",
+		"input is too long", "too many tokens", "上下文长度", "上下文窗口"}
+	// quotaWords mark a 429 that is exhausted credit rather than throttling: waiting does not help.
+	quotaWords = []string{"insufficient_quota", "billing_error", "余额", "balance", "quota", "credit"}
+	// failureRules classify a refusal; the first that matches decides, and none means fatal.
+	failureRules = []failureRule{
+		{statuses: []int{http.StatusUnauthorized, http.StatusForbidden}, kind: FailureFatal},
+		{statuses: []int{http.StatusPaymentRequired}, kind: FailureFatal},
+		{statuses: []int{http.StatusTooManyRequests}, words: quotaWords, kind: FailureFatal},
+		{statuses: []int{http.StatusTooManyRequests}, kind: FailureRateLimited},
+		{statuses: []int{http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity}, words: overflowWords, kind: FailureOverflow},
+		// 529 is Anthropic's "overloaded".
+		{statuses: []int{http.StatusRequestTimeout, http.StatusConflict, 529}, kind: FailureRetryable},
+		{from: 500, to: 599, kind: FailureRetryable},
+		{from: 400, to: 499, kind: FailureFatal},
+	}
+	// streamRetryWords are the error types a service sends as an event in the middle of a stream
+	// for what would otherwise be a 529 or a 500 (Anthropic's overloaded_error and api_error).
+	streamRetryWords = []string{"overloaded_error", "api_error"}
+)
+
+func (r failureRule) matches(e *Error) bool {
+	status := r.from <= e.Status && e.Status <= r.to
+	for _, s := range r.statuses {
+		status = status || s == e.Status
+	}
+	if !status {
+		return false
+	}
+	return r.words == nil || containsAny(e.Code+" "+e.Detail, r.words)
+}
+
+func containsAny(text string, words []string) bool {
+	text = strings.ToLower(text)
+	for _, w := range words {
+		if strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// kind is what the refusal means, by failureRules.
+func (e *Error) kind() FailureKind {
+	for _, r := range failureRules {
+		if r.matches(e) {
+			return r.kind
+		}
+	}
+	return FailureFatal
+}
+
+// overflowed reports whether the refusal says the request is longer than the model's context.
+func (e *Error) overflowed() bool { return e.kind() == FailureOverflow }
+
+// Classify says what a failure of Client.Chat means for the caller: retry, wait, shorten, give up,
+// or stop because the caller itself gave up.
+func Classify(err error) Failure {
+	var (
+		apiErr *Error
+		stop   *stopError
+		netErr net.Error
+		urlErr *url.Error
+	)
+	switch {
+	case err == nil:
+		return Failure{}
+	case errors.Is(err, errCallTimeout):
+		// The client's own timeout: the caller still waits, and the next try may be quicker.
+		return Failure{Kind: FailureRetryable}
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		return Failure{Kind: FailureCanceled}
+	case errors.As(err, &apiErr):
+		kind := apiErr.kind()
+		if kind == FailureRateLimited || kind == FailureRetryable {
+			return Failure{Kind: kind, RetryAfter: apiErr.RetryAfter}
+		}
+		return Failure{Kind: kind}
+	case errors.Is(err, errTruncated):
+		return Failure{Kind: FailureRetryable}
+	case errors.As(err, &stop):
+		if stop.retryable {
+			return Failure{Kind: FailureRetryable}
+		}
+		return Failure{Kind: FailureFatal}
+	case errors.Is(err, errTooLarge):
+		return Failure{Kind: FailureFatal}
+	case containsAny(err.Error(), streamRetryWords):
+		return Failure{Kind: FailureRetryable}
+	case errors.As(err, &netErr) || errors.As(err, &urlErr):
+		return Failure{Kind: FailureRetryable}
+	}
+	return Failure{Kind: FailureFatal}
 }
 
 // hideKey masks the key in the text of an error that is not an *Error: an error event in the
@@ -135,6 +340,7 @@ func Describe(err error) string {
 func Explain(err error) (Reason, string) {
 	var apiErr *Error
 	var netErr net.Error
+	var stop *stopError
 	switch {
 	case err == nil:
 		return Reason{}, ""
@@ -146,7 +352,7 @@ func Explain(err error) (Reason, string) {
 		return Reason{Code: "canceled"}, "已取消"
 	case errors.As(err, &apiErr):
 		return explainStatus(apiErr)
-	case errors.Is(err, errTruncated):
+	case errors.Is(err, errTruncated) || (errors.As(err, &stop) && stop.retryable):
 		return Reason{Code: "truncated"}, "模型的响应中途断开，请重试"
 	case errors.Is(err, errNotModelList):
 		return Reason{Code: "not_model_list"}, "这个地址返回的不是模型列表，请检查接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
@@ -162,18 +368,6 @@ func Explain(err error) (Reason, string) {
 	return Reason{Code: "failed"}, "调用模型失败，请稍后重试"
 }
 
-// tooLong reports whether a refusal says the request is longer than the model's context, in the
-// words OpenAI-compatible services and Anthropic use for it.
-func tooLong(detail string) bool {
-	d := strings.ToLower(detail)
-	for _, words := range []string{"context_length_exceeded", "maximum context length", "context length", "context window", "prompt is too long", "too many tokens", "input is too long", "input length", "上下文长度", "上下文窗口"} {
-		if strings.Contains(d, words) {
-			return true
-		}
-	}
-	return false
-}
-
 func explainStatus(e *Error) (Reason, string) {
 	var code, text string
 	switch {
@@ -183,7 +377,7 @@ func explainStatus(e *Error) (Reason, string) {
 		code, text = "not_found", "找不到模型或接口地址（404），请检查模型名和接口地址（OpenAI 兼容服务的地址通常要带 /v1）"
 	case e.Status == http.StatusTooManyRequests:
 		code, text = "rate_limited", "对方限流或额度用尽（429），请稍后重试或检查账户额度"
-	case (e.Status == http.StatusBadRequest || e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusUnprocessableEntity) && tooLong(e.Detail):
+	case e.overflowed():
 		code, text = "context_too_long", fmt.Sprintf("请求超过了模型的上下文长度（%d）。如果模型设置里填的上下文窗口比模型实际支持的大，请调小", e.Status)
 	case e.Status == http.StatusBadRequest || e.Status == http.StatusUnprocessableEntity:
 		code, text = "request_rejected", fmt.Sprintf("对方拒绝了请求（%d），请检查模型名与参数是否被这个服务支持", e.Status)

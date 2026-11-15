@@ -3,7 +3,9 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"slices"
@@ -67,8 +69,9 @@ func decodeNumbers(raw []byte, into any) error {
 	if err := dec.Decode(into); err != nil {
 		return err
 	}
-	if dec.More() {
-		return fmt.Errorf("trailing data")
+	// Anything after the value, a stray bracket included, makes the whole not JSON.
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing data")
 	}
 	return nil
 }
@@ -120,12 +123,7 @@ func convert(v any, t string) (any, bool) {
 		if !ok {
 			return nil, false
 		}
-		s = strings.TrimSpace(s)
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil || math.IsInf(f, 0) || math.IsNaN(f) || t == "integer" && f != math.Trunc(f) {
-			return nil, false
-		}
-		return json.Number(s), true
+		return toNumber(strings.TrimSpace(s), t == "integer")
 	case "boolean":
 		switch v {
 		case "true":
@@ -146,6 +144,36 @@ func convert(v any, t string) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+// toNumber reads s as a number, and as a whole one when integer is set, and writes it as JSON does:
+// "+5", "007" and "5.0" become 5 as an integer, "1e9" becomes 1000000000. A number that is fine as
+// written is kept as written; one JSON cannot hold as written ("+5", ".5", "007") is written out
+// again in the shortest form. What does not read as such a number is not converted.
+func toNumber(s string, integer bool) (json.Number, bool) {
+	if integer {
+		if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return json.Number(strconv.FormatInt(n, 10)), true
+		}
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) {
+		return "", false
+	}
+	if integer {
+		// Within int64, where every whole float64 converts exactly; -2^63 itself is an int64.
+		if f != math.Trunc(f) || f < math.MinInt64 || f >= -math.MinInt64 {
+			return "", false
+		}
+		return json.Number(strconv.FormatInt(int64(f), 10)), true
+	}
+	if json.Valid([]byte(s)) {
+		return json.Number(s), true
+	}
+	if out := strconv.FormatFloat(f, 'g', -1, 64); json.Valid([]byte(out)) {
+		return json.Number(out), true
+	}
+	return "", false
 }
 
 type schemaCheck struct{ list []string }

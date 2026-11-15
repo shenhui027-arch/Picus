@@ -12,6 +12,8 @@ export interface Evidence {
   tool: string;
   finding: string;
   source?: { title: string; heading: string; link: string };
+  /** Set only on a report stored without a submission that passed check: a finding of the model's last draft, or a tool call the platform listed itself. */
+  origin?: 'draft' | 'platform';
 }
 
 export type ActionKind = 'readonly' | 'approval' | 'ticket';

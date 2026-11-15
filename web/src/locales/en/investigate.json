@@ -42,6 +42,8 @@
   "evidence": "Evidence",
   "evidenceSource": "{{title}}",
   "evidenceCollected": "Evidence collected",
+  "evidenceDraft": "Draft",
+  "evidenceDraftHint": "From the model's report draft, which was not accepted; its citation was checked",
   "noEvidence": "No usable evidence was collected.",
   "gapsLead": "Missing information ({{count}}):",
   "traceResume": {

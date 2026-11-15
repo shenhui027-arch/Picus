@@ -47,12 +47,65 @@ func TestCheckArguments(t *testing.T) {
 		{"a required field null", `{"name":null}`, `{"name":null}`, []string{"name：缺少这个必填字段"}},
 		{"not JSON", `{"name":`, ``, []string{"（参数整体）：不是合法的 JSON"}},
 		{"trailing data", `{"name":"n"} {}`, ``, []string{"（参数整体）：不是合法的 JSON"}},
+		{"a stray closing brace", `{"name":"n"}}`, ``, []string{"（参数整体）：不是合法的 JSON"}},
+		{"a stray closing bracket", `{"name":"n"}]`, ``, []string{"（参数整体）：不是合法的 JSON"}},
+		{"trailing spaces are fine", "{\"name\":\"n\"} \n", "{\"name\":\"n\"} \n", nil},
 		{"not an object", `"name"`, ``, []string{"（参数整体）：应为 JSON 对象，收到的是字符串 \"name\""}},
 	}
 	for _, c := range cases {
 		args, problems := CheckArguments(schema, json.RawMessage(c.args))
 		if string(args) != c.want || !slices.Equal(problems, c.problems) {
 			t.Errorf("%s:\n got %s %q\nwant %s %q", c.name, args, problems, c.want, c.problems)
+		}
+	}
+}
+
+// A number written as a string is converted when it reads as one of the type asked for, and comes out
+// as valid JSON: an integer in plain decimal form, a number as written when JSON can hold it and in
+// its shortest form otherwise. Anything else is refused as the wrong type, left as it was written.
+func TestNumbersWrittenAsStrings(t *testing.T) {
+	schema := json.RawMessage(`{"type":"object","properties":{"i":{"type":"integer"},"n":{"type":"number"}}}`)
+	for _, c := range []struct {
+		in   string
+		i, n string // the converted value; "" when it is refused
+	}{
+		{"5", "5", "5"},
+		{"+5", "5", "5"},
+		{"-0", "0", "-0"},
+		{".5", "", "0.5"},
+		{"007", "7", "7"},
+		{"1e9", "1000000000", "1e9"},
+		{"1E+2", "100", "1E+2"},
+		{"5.0", "5", "5.0"},
+		{"5.", "5", "5"},
+		{"9223372036854775807", "9223372036854775807", "9223372036854775807"},
+		{"1e30", "", "1e30"},
+		{"2.5", "", "2.5"},
+		{"Inf", "", ""},
+		{"NaN", "", ""},
+		{"0x10", "", ""},
+		{"", "", ""},
+		{"五", "", ""},
+	} {
+		for _, field := range []string{"i", "n"} {
+			want := c.i
+			if field == "n" {
+				want = c.n
+			}
+			raw, _ := json.Marshal(map[string]string{field: c.in})
+			args, problems := CheckArguments(schema, raw)
+			if !json.Valid(args) {
+				t.Fatalf("%s %q: invalid JSON %s", field, c.in, args)
+			}
+			if want == "" {
+				if len(problems) != 1 || !strings.HasPrefix(problems[0], field+"：应为") || string(args) != string(raw) {
+					t.Errorf("%s %q: want a type error, got %s %q", field, c.in, args, problems)
+				}
+				continue
+			}
+			if exp := `{"` + field + `":` + want + `}`; string(args) != exp || problems != nil {
+				t.Errorf("%s %q: got %s %q, want %s", field, c.in, args, problems, exp)
+			}
 		}
 	}
 }

@@ -75,21 +75,47 @@ func (s *Service) providers(ctx context.Context, id int64) ([]Provider, error) {
 	return items, nil
 }
 
-// enabledProviders are the ids of the providers that are switched on.
-func (s *Service) enabledProviders(ctx context.Context) (map[int64]bool, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id FROM llm_providers WHERE enabled`)
+// endpoint is where a provider is and whether it is switched on: what resolving the profile of
+// one of its models needs (catalog.Resolve matches the service by kind and address).
+type endpoint struct {
+	kind    string
+	baseURL string
+	enabled bool
+}
+
+// endpoints are the endpoints of all providers by id.
+func (s *Service) endpoints(ctx context.Context) (map[int64]endpoint, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, base_url, enabled FROM llm_providers`)
 	if err != nil {
-		return nil, fmt.Errorf("list enabled providers: %w", err)
+		return nil, fmt.Errorf("list providers: %w", err)
 	}
-	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	if err != nil {
-		return nil, fmt.Errorf("list enabled providers: %w", err)
+	defer rows.Close()
+	out := map[int64]endpoint{}
+	for rows.Next() {
+		var id int64
+		var e endpoint
+		if err := rows.Scan(&id, &e.kind, &e.baseURL, &e.enabled); err != nil {
+			return nil, fmt.Errorf("list providers: %w", err)
+		}
+		out[id] = e
 	}
-	out := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		out[id] = true
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list providers: %w", err)
 	}
 	return out, nil
+}
+
+// endpointOf is the endpoint of one provider; errNotFound when there is none.
+func (s *Service) endpointOf(ctx context.Context, id int64) (endpoint, error) {
+	var e endpoint
+	err := s.pool.QueryRow(ctx, `SELECT kind, base_url, enabled FROM llm_providers WHERE id = $1`, id).Scan(&e.kind, &e.baseURL, &e.enabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return e, errNotFound
+	}
+	if err != nil {
+		return e, fmt.Errorf("load provider: %w", err)
+	}
+	return e, nil
 }
 
 // defaults returns the usable default model id per purpose; a purpose without one maps to nil.
