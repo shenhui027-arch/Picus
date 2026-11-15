@@ -389,7 +389,7 @@ func (m *Module) investigate(ctx context.Context, reportID, incidentID int64) {
 		History:       []llm.Message{{Role: llm.RoleUser, Text: incidentMessage(detail, m.loc)}},
 		Prefetch:      opening(detail.Incident, anchor(detail.Incident, detail.Timeline), tools, started, m.loc),
 		Tools:         tools,
-		Final:         submitTool(),
+		Final:         submitTool(language),
 		Limits:        m.limits,
 		OnEvent: func(e agent.Event) {
 			// The run is linked to its report at its first tool call, so its steps can be followed

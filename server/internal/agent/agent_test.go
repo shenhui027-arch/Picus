@@ -408,8 +408,9 @@ func TestDelegationToSpecialist(t *testing.T) {
 	if strings.Join(shape, ",") != strings.Join(want, ",") {
 		t.Fatalf("steps\n%v\nwant\n%v", shape, want)
 	}
-	// The two calls the specialist was refused count as tool calls too.
-	if got[3].Ref != "E1" || res.ToolCalls != 3 || res.Steps != 4 {
+	// The delegation is the one call of the coordinator; the specialist's calls, the two refused
+	// ones included, come out of its own allowance.
+	if got[3].Ref != "E1" || res.ToolCalls != 1 || res.Steps != 4 {
 		t.Fatalf("ref %q calls %d steps %d", got[3].Ref, res.ToolCalls, res.Steps)
 	}
 	var specialistText strings.Builder
@@ -423,14 +424,15 @@ func TestDelegationToSpecialist(t *testing.T) {
 	}
 }
 
-func TestSpecialistSharesToolBudget(t *testing.T) {
+// The delegation spends the coordinator's budget; the specialist's queries do not.
+func TestSpecialistDoesNotSpendTheCoordinatorBudget(t *testing.T) {
 	e := newEngine(t)
 	counters := map[string]*counter{}
 	model := script(
 		use("", call(delegateToolName, `{"specialist":"sre","task":"查 checkout 的错误率"}`)),
 		use("", call("query_promql", `{}`), call("query_logql", `{}`)),
-		// The budget is spent: the specialist gets a last turn to conclude, and so does the coordinator.
-		say("只查到错误率 [E1]。"),
+		say("错误率升高 [E1]，日志有超时 [E2]。"),
+		// The delegation used the coordinator's only call: it gets a last turn to conclude.
 		say("错误率升高 [E1]，其余未能确认。"),
 	)
 	var notices []string
@@ -445,10 +447,57 @@ func TestSpecialistSharesToolBudget(t *testing.T) {
 	if res.Status != StatusLimit || res.StopReason != StopMaxToolCalls || res.ToolCalls != 1 {
 		t.Fatalf("result %+v", res)
 	}
-	if counters["query_promql"].n()+counters["query_logql"].n() != 1 {
-		t.Fatal("specialist went over the shared budget")
+	if counters["query_promql"].n()+counters["query_logql"].n() != 2 {
+		t.Fatal("the specialist was held to the coordinator's budget")
 	}
-	if len(notices) != 1 {
+	if len(notices) != 1 || strings.Contains(notices[0], "专家") {
+		t.Fatalf("notices %v", notices)
+	}
+}
+
+// A specialist has an allowance of its own, MaxSpecialistToolCalls (6 by default).
+func TestSpecialistHasItsOwnToolBudget(t *testing.T) {
+	e := newEngine(t)
+	counters := map[string]*counter{}
+	var seven []llm.ToolCall
+	for i := range 7 {
+		seven = append(seven, call("query_promql", fmt.Sprintf(`{"n":%d}`, i+1)))
+	}
+	model := script(
+		use("", call(delegateToolName, `{"specialist":"sre","task":"查 checkout 的错误率"}`)),
+		use("", seven...),
+		func(req llm.Request) (llm.Response, error) {
+			replies := toolMessages(req)
+			for i, m := range replies {
+				if m.IsError != (i == 6) {
+					return llm.Response{}, fmt.Errorf("reply %d: %+v", i+1, m)
+				}
+			}
+			if len(replies) != 7 || req.ToolChoice != llm.ToolChoiceNone {
+				return llm.Response{}, fmt.Errorf("%d replies, tool choice %q", len(replies), req.ToolChoice)
+			}
+			return say("错误率升高 [E1]。")(req)
+		},
+		func(req llm.Request) (llm.Response, error) {
+			if back := toolMessages(req); len(back) != 1 || !strings.Contains(back[0].Text, "达到上限后") {
+				return llm.Response{}, fmt.Errorf("delegate result %+v", back)
+			}
+			return say("错误率升高 [E1]。")(req)
+		},
+	)
+	var notices []string
+	res := mustRun(t, e, context.Background(), Request{
+		Model: model, Tools: fourTools(counters),
+		OnEvent: func(ev Event) {
+			if ev.Type == EventNotice {
+				notices = append(notices, ev.Message)
+			}
+		},
+	})
+	if res.Status != StatusCompleted || res.ToolCalls != 1 || counters["query_promql"].n() != 6 {
+		t.Fatalf("result %+v, specialist ran %d queries", res, counters["query_promql"].n())
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "SRE 专家") || !strings.Contains(notices[0], "（6 次）") {
 		t.Fatalf("notices %v", notices)
 	}
 }
@@ -834,14 +883,50 @@ func TestFinalTool(t *testing.T) {
 			limits: Limits{MaxSteps: 1},
 			status: StatusLimit, stop: StopMaxSteps,
 		},
+		{
+			// Submissions have their own allowance (3 for an investigation): the ordinary calls
+			// being spent does not take away the chance to correct a rejected report.
+			name: "corrected after the ordinary calls are spent",
+			turns: []turn{
+				use("", call("query_promql", `{}`)),
+				wrapUp(use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}`))),
+				wrapUp(use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E8"]}`))),
+				wrapUp(func(req llm.Request) (llm.Response, error) {
+					replies := toolMessages(req)
+					if last := replies[len(replies)-1]; !last.IsError || !strings.Contains(last.Text, "引用 E8 不存在") {
+						return llm.Response{}, fmt.Errorf("check failure not reported: %+v", last)
+					}
+					return use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`))(req)
+				}),
+			},
+			limits: Limits{MaxToolCalls: 1},
+			status: StatusLimit, stop: StopMaxToolCalls,
+			final: `{"root_cause":"磁盘满","evidence":["E1"]}`,
+		},
+		{
+			name: "rejected until the submissions run out",
+			turns: []turn{
+				use("", call("query_promql", `{}`)),
+				wrapUp(use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}`))),
+				wrapUp(use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}`))),
+				wrapUp(use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E9"]}`))),
+			},
+			limits: Limits{MaxToolCalls: 1},
+			status: StatusLimit, stop: StopFinalRejected,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEngine(t)
 			var checked [][]Step
-			res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: script(tc.turns...),
+			model := script(tc.turns...)
+			res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
 				Tools: []Tool{tool("query_promql", "viewer", nil, "disk 100%")}, Final: reportTool(&checked), Limits: tc.limits})
 			if res.Status != tc.status || res.StopReason != tc.stop || string(res.Final) != tc.final {
 				t.Fatalf("result %+v final %s", res, res.Final)
+			}
+			// Submissions, rejected ones included, are not ordinary tool calls.
+			if res.ToolCalls != 1 || model.calls() != len(tc.turns) {
+				t.Fatalf("%d tool calls, %d of %d turns", res.ToolCalls, model.calls(), len(tc.turns))
 			}
 		})
 	}
@@ -1017,20 +1102,98 @@ func TestSetClockShapesSystemPrompt(t *testing.T) {
 	}
 }
 
-// Once three quarters of the budget are used, the coordinator is told how much and asked to wrap up.
-func TestBudgetNoteNearTheLimit(t *testing.T) {
+// The coordinator is reminded twice, each time once: at half of its ordinary calls to start
+// converging, and with three left to submit while it can still correct a rejected report.
+func TestBudgetNotesAtHalfAndNearTheEnd(t *testing.T) {
 	e := newEngine(t)
-	model := script(
-		use("", call("query_promql", `{"n":1}`), call("query_promql", `{"n":2}`)),
-		use("", call("query_promql", `{"n":3}`)),
-		say("错误率正常 [E1]。"),
-	)
-	mustRun(t, e, context.Background(), Request{Model: model, Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}, Limits: Limits{MaxToolCalls: 4}})
-	if system := model.request(t, 1).System; strings.Contains(system, "/ 4") {
-		t.Fatalf("note before three quarters were used:\n%s", system)
+	var five []llm.ToolCall
+	for i := range 5 {
+		five = append(five, call("query_promql", fmt.Sprintf(`{"n":%d}`, i+1)))
 	}
-	if system := model.request(t, 2).System; !strings.Contains(system, "3 / 4") {
-		t.Fatalf("no note after three quarters were used:\n%s", system)
+	var checked [][]Step
+	model := script(
+		use("", five...),                         // 5 of 10 used
+		use("", call("query_promql", `{"n":6}`)), // still past half: no second half note
+		use("", call("query_promql", `{"n":7}`)), // 3 left
+		use("", call("query_promql", `{"n":8}`)), // still near the end: no second end note
+		use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
+	)
+	res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+		Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}, Final: reportTool(&checked), Limits: Limits{MaxToolCalls: 10}})
+	if res.Status != StatusCompleted {
+		t.Fatalf("result %+v", res)
+	}
+	want := []string{"", "已用一半，开始收拢", "", "现在应调用 submit_report，提交与改正有单独的 3 次", ""}
+	for i, w := range want {
+		system := model.request(t, i).System
+		if n := strings.Count(system, "【额度提醒】"); w == "" && n != 0 || w != "" && (n != 1 || !strings.Contains(system, w)) {
+			t.Fatalf("turn %d: want %q, system prompt:\n%s", i+1, w, system)
+		}
+	}
+}
+
+// A turn cut off at the output limit carries out none of its calls, whole-looking arguments and
+// the final tool included, and counts against neither allowance; the model is asked to resend.
+func TestCutOffCallsAreNotCarriedOut(t *testing.T) {
+	e := newEngine(t)
+	c := &counter{}
+	var checked [][]Step
+	model := script(
+		func(llm.Request) (llm.Response, error) {
+			return llm.Response{StopReason: llm.StopMaxTokens, ToolCalls: []llm.ToolCall{
+				call("query_promql", `{"n":1}`), call("submit_report", `{"root_cause":"磁盘满，因为`)}}, nil
+		},
+		func(req llm.Request) (llm.Response, error) {
+			replies := toolMessages(req)
+			if len(replies) != 2 || !replies[0].IsError || replies[0].Text != msgCutOff || !replies[1].IsError || replies[1].Text != msgCutOff {
+				return llm.Response{}, fmt.Errorf("replies %+v", replies)
+			}
+			// With one ordinary call and one submission allowed, both are still there.
+			if toolNames(req.Tools)[0] != "query_promql" || req.ToolChoice != "" {
+				return llm.Response{}, fmt.Errorf("turn after the cut-off offered %v, choice %q", toolNames(req.Tools), req.ToolChoice)
+			}
+			return use("", call("query_promql", `{"n":2}`))(req)
+		},
+		use("", call("submit_report", `{"root_cause":"磁盘满","evidence":["E1"]}`)),
+	)
+	res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+		Tools: []Tool{tool("query_promql", "viewer", c, "disk 100%")}, Final: reportTool(&checked),
+		Limits: Limits{MaxToolCalls: 1, MaxFinalAttempts: 1}})
+	if res.Final == nil || res.ToolCalls != 1 || c.n() != 1 || c.args[0] != `{"n":2}` || res.Steps != 3 {
+		t.Fatalf("result %+v, ran %v", res, c.args)
+	}
+	got := steps(t, e, res.RunID)
+	if got[1].Name != "query_promql" || got[1].Error != "输出被截断，未执行" || got[1].Ref != "" ||
+		got[2].Name != "submit_report" || got[2].Error != "输出被截断，未执行" || got[2].Status != StepError {
+		t.Fatalf("steps %+v / %+v", got[1], got[2])
+	}
+	if len(checked) != 1 {
+		t.Fatalf("the check ran %d times", len(checked))
+	}
+}
+
+// Three turns in a row cut off at the output limit end the run as max_tokens.
+func TestThreeCutOffsInARowEndTheRun(t *testing.T) {
+	e := newEngine(t)
+	var checked [][]Step
+	// Arguments that parse and would pass the check are still not taken from a cut-off turn.
+	cut := func(llm.Request) (llm.Response, error) {
+		return llm.Response{StopReason: llm.StopMaxTokens, ToolCalls: []llm.ToolCall{call("submit_report", `{"root_cause":"磁盘满","evidence":[]}`)}}, nil
+	}
+	model := script(cut, cut, cut, say("不该问到这一轮"))
+	var notices []string
+	res := mustRun(t, e, context.Background(), Request{Kind: KindInvestigation, Model: model,
+		Tools: []Tool{tool("query_promql", "viewer", nil, "ok")}, Final: reportTool(&checked),
+		OnEvent: func(ev Event) {
+			if ev.Type == EventNotice {
+				notices = append(notices, ev.Message)
+			}
+		}})
+	if res.Status != StatusLimit || res.StopReason != StopMaxTokens || res.Final != nil || model.calls() != 3 || len(checked) != 0 {
+		t.Fatalf("result %+v, %d model calls, %d checks", res, model.calls(), len(checked))
+	}
+	if len(notices) != 1 || !strings.Contains(notices[0], "长度上限") {
+		t.Fatalf("notices %v", notices)
 	}
 }
 

@@ -14,6 +14,8 @@ Base URL 填 `http://<主机>:8089/v1`，密钥随便填，模型名填下面的
 - `picus-fake-loop`：每一轮都调 `query_promql`，演示步数上限。
 - `picus-fake-error`：直接返回 HTTP 500，演示模型失败。
 - `picus-fake-slow`：文字每片之间停 400 毫秒，演示「停止」。
+- `picus-fake-reject`：首次提交的报告 refutation 超长、object 带括号说明，被退回后改正重交，演示退回与改正。
+- `picus-fake-truncate`：首次提交的报告参数只发一半，`finish_reason` 为 `length`（流式与非流式都一样），收到截断提示后重发完整报告，演示截断处理。
 
 调查开场若预取了成功的 `get_rca_candidates` 且返回了候选，假模型先调用一次 `trace_error_summary`，服务取告警服务，时间窗沿用预取结果；
 再对首位候选证据中的第一个 `trace_id` 调用 `get_trace`，对第一个 `template_id` 调用 `log_samples`，然后提交报告。请求没有提供的工具照旧跳过。

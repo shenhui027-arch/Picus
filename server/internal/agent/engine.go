@@ -167,12 +167,14 @@ type run struct {
 	specialistTools map[string][]string // specialist key -> tool names
 	full            map[string]string   // results whose heads were given to the model, keyed by ref
 
-	steps     []Step
-	refs      int
-	turns     int // model turns of the whole run, the specialists' included; bounded by limits.MaxSteps
-	toolCalls int
-	usage     llm.Usage
-	notified  map[string]bool
+	steps      []Step
+	refs       int
+	turns      int // model turns of the whole run, the specialists' included; bounded by limits.MaxSteps
+	toolCalls  int
+	finalCalls int // submissions have a separate allowance, whether accepted or rejected
+	budgetNote int // the last budget reminder the coordinator was given: budgetHalf or budgetEnd
+	usage      llm.Usage
+	notified   map[string]bool
 
 	contextTokens int // of the last turn of the coordinator
 	contextParts  ContextParts
@@ -188,6 +190,8 @@ type loop struct {
 	specialists []specialist // on offer through delegate_task; coordinator only
 	final       *FinalTool   // coordinator only
 	maxTurns    int
+	toolCalls   int // ordinary calls of this specialist; coordinator calls live on run
+	cutOffs     int // turns in a row whose tool calls were cut off at the output limit
 
 	results   []result // results of tool calls carried out, in messages, oldest first
 	lastInput int      // input tokens the provider counted for the last turn; 0 when not reported
@@ -195,6 +199,75 @@ type loop struct {
 }
 
 func (l *loop) allows(name string) bool { return slices.Contains(l.tools, name) }
+
+func (r *run) toolsLeft(l *loop) int {
+	if l.parent != nil {
+		return r.limits.MaxSpecialistToolCalls - l.toolCalls
+	}
+	return r.limits.MaxToolCalls - r.toolCalls
+}
+
+func (r *run) countToolCall(l *loop) {
+	if l.parent != nil {
+		l.toolCalls++
+	} else {
+		r.toolCalls++
+	}
+}
+
+func (r *run) finalFailure(text string) outcome {
+	return outcome{status: StatusLimit, stop: StopFinalRejected, text: text}
+}
+
+// Budget reminders of the coordinator, each given once: half of the ordinary budget used, then
+// close to the end of it.
+const (
+	budgetHalf = 1
+	budgetEnd  = 2
+)
+
+// budgetStage says which reminder the coordinator gets this turn, 0 for none, and marks it given.
+func (r *run) budgetStage(l *loop) int {
+	if l.parent != nil {
+		return 0
+	}
+	stage := 0
+	switch {
+	case r.toolsLeft(l) <= 3 || r.limits.MaxSteps-r.turns <= 2:
+		stage = budgetEnd
+	case r.toolCalls*2 >= r.limits.MaxToolCalls || r.turns*2 >= r.limits.MaxSteps:
+		stage = budgetHalf
+	}
+	if stage <= r.budgetNote {
+		return 0
+	}
+	r.budgetNote = stage
+	return stage
+}
+
+// maxCutOffs is how many turns in a row may be cut off at the output limit before the run ends.
+const maxCutOffs = 3
+
+const msgCutOff = "输出触到长度上限被截断，这一轮的工具调用都没有执行。请缩短后重发：每个字段写短一些，依据只列最关键的几条。"
+
+// cutOff tells whether the model stopped at its output limit. It is the one place that reads the
+// signal, should the llm layer come to report it differently.
+func cutOff(resp llm.Response) bool { return resp.StopReason == llm.StopMaxTokens }
+
+// refuseCutOff answers every call of a turn cut off at the output limit without carrying any out:
+// arguments that happen to parse may still be missing their tail. Nothing is counted against the
+// tool or submission allowances; the turn itself is.
+func (r *run) refuseCutOff(l *loop, calls []llm.ToolCall) *outcome {
+	for _, call := range calls {
+		reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, Text: msgCutOff, IsError: true}
+		if stop := r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
+			Status: StepError, Error: "输出被截断，未执行", Result: reply.Text}); stop != nil {
+			return stop
+		}
+		l.messages = append(l.messages, reply)
+	}
+	return nil
+}
 
 // outcome is how a loop ended.
 type outcome struct {
@@ -241,13 +314,15 @@ func (r *run) loop(l *loop) outcome {
 			out.text = lastText
 			return out
 		}
-		// After a limit is reached, wrap up with only the final tool when present, or answer in text.
-		// If no valid final is submitted, allow one more turn with the same constraints.
+		if l.final != nil && r.finalCalls >= r.limits.MaxFinalAttempts {
+			return r.finalFailure(lastText)
+		}
+		// After an ordinary limit is reached, keep only the final tool until its allowance is spent.
 		wrapUp := ""
 		switch {
 		case turns >= l.maxTurns || r.turns >= r.limits.MaxSteps:
 			wrapUp = StopMaxSteps
-		case r.toolCalls >= r.limits.MaxToolCalls:
+		case r.toolsLeft(l) <= 0:
 			wrapUp = StopMaxToolCalls
 		}
 		system, specs := l.system, r.specs(l)
@@ -260,8 +335,8 @@ func (r *run) loop(l *loop) outcome {
 				specs = []llm.ToolSpec{finalSpec(l.final)}
 				toolChoice = l.final.Name
 			}
-		} else if l.parent == nil && (r.toolCalls*4 >= r.limits.MaxToolCalls*3 || r.turns*4 >= r.limits.MaxSteps*3) {
-			system = joinPrompt(system, budgetNote(r.toolCalls, r.limits.MaxToolCalls, r.turns, r.limits.MaxSteps, l.final))
+		} else if stage := r.budgetStage(l); stage != 0 {
+			system = joinPrompt(system, budgetNote(stage, r.toolCalls, r.limits.MaxToolCalls, r.turns, r.limits.MaxSteps, r.limits.MaxFinalAttempts-r.finalCalls, l.final))
 		}
 
 		parts := r.fit(l, system, specs)
@@ -278,57 +353,30 @@ func (r *run) loop(l *loop) outcome {
 		}
 		calls := withIDs(resp.ToolCalls, r.turns)
 
-		if wrapUp != "" {
-			out := outcome{status: StatusLimit, stop: wrapUp, text: lastText}
-			if l.final == nil {
-				return out
-			}
-			checkFinal := func(calls []llm.ToolCall) ([]llm.Message, json.RawMessage, bool) {
-				var replies []llm.Message
-				called := false
-				for _, call := range calls {
-					if call.Name == l.final.Name {
-						called = true
-						reply, final := r.callFinal(l, call)
-						if final != nil {
-							return nil, final, true
-						}
-						replies = append(replies, reply)
-					} else {
-						replies = append(replies, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID,
-							Text: fmt.Sprintf("收尾阶段只能调用 %s 提交结论，这个调用没有执行。", l.final.Name), IsError: true})
-					}
-				}
-				return replies, nil, called
-			}
-			replies, final, called := checkFinal(calls)
-			if final != nil {
-				out.final = final
-				return out
-			}
-			if len(calls) > 0 {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls})
-				l.messages = append(l.messages, replies...)
-			} else if strings.TrimSpace(resp.Text) != "" {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text})
-			}
-			if !called {
-				l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
-			}
-			resp, retryOut, ok := r.modelTurn(l, system, specs, toolChoice, r.fit(l, system, specs))
-			if !ok {
-				if retryOut.text == "" {
-					retryOut.text = lastText
-				}
-				return retryOut
-			}
-			if resp.Text != "" {
-				lastText = resp.Text
-			}
-			out.text = lastText
-			_, out.final, _ = checkFinal(withIDs(resp.ToolCalls, r.turns))
-			return out
+		if wrapUp != "" && l.final == nil {
+			return outcome{status: StatusLimit, stop: wrapUp, text: lastText}
 		}
+
+		if len(calls) > 0 && cutOff(resp) {
+			// The half-written arguments stay in the step record only: sent back, they would take up the
+			// context, and stricter providers refuse arguments that are not JSON.
+			echoed := make([]llm.ToolCall, len(calls))
+			for i, call := range calls {
+				echoed[i] = call
+				echoed[i].Arguments = json.RawMessage(`{}`)
+			}
+			l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: echoed})
+			if stop := r.refuseCutOff(l, calls); stop != nil {
+				stop.text = lastText
+				return *stop
+			}
+			if l.cutOffs++; l.cutOffs >= maxCutOffs {
+				r.notice(l, StopMaxTokens)
+				return outcome{status: StatusLimit, stop: StopMaxTokens, text: lastText}
+			}
+			continue
+		}
+		l.cutOffs = 0
 
 		if len(calls) == 0 {
 			if resp.StopReason == llm.StopMaxTokens {
@@ -345,6 +393,9 @@ func (r *run) loop(l *loop) outcome {
 					l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
 					continue
 				}
+				if wrapUp != "" {
+					return outcome{status: StatusLimit, stop: wrapUp, text: lastText}
+				}
 				r.notice(l, StopNoFinalAnswer)
 				return outcome{status: StatusLimit, stop: StopNoFinalAnswer, text: lastText}
 			}
@@ -352,6 +403,7 @@ func (r *run) loop(l *loop) outcome {
 		}
 
 		l.messages = append(l.messages, llm.Message{Role: llm.RoleAssistant, Text: resp.Text, ToolCalls: calls})
+		calledFinal := false
 		for _, call := range calls {
 			if out, stopped := r.interrupted(l); stopped {
 				out.text = lastText
@@ -361,7 +413,13 @@ func (r *run) loop(l *loop) outcome {
 			var final json.RawMessage
 			var done *result
 			var stop *outcome
+			if l.final != nil && call.Name == l.final.Name {
+				calledFinal = true
+			}
 			switch {
+			case wrapUp != "" && call.Name != l.final.Name:
+				reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID,
+					Text: fmt.Sprintf("收尾阶段只能调用 %s 提交结论，这个调用没有执行。", l.final.Name), IsError: true}
 			case l.final != nil && call.Name == l.final.Name:
 				reply, final = r.callFinal(l, call)
 			case len(l.specialists) > 0 && call.Name == delegateToolName:
@@ -372,6 +430,9 @@ func (r *run) loop(l *loop) outcome {
 				reply, done, stop = r.callTool(l, call)
 			}
 			if final != nil {
+				if wrapUp != "" {
+					return outcome{status: StatusLimit, stop: wrapUp, text: lastText, final: final}
+				}
 				return outcome{status: StatusCompleted, text: lastText, final: final}
 			}
 			if stop != nil {
@@ -386,6 +447,16 @@ func (r *run) loop(l *loop) outcome {
 				done.message = len(l.messages) - 1
 				l.results = append(l.results, *done)
 			}
+			if l.final != nil && r.finalCalls >= r.limits.MaxFinalAttempts {
+				return r.finalFailure(lastText)
+			}
+		}
+		if wrapUp != "" && !calledFinal {
+			if reminded {
+				return outcome{status: StatusLimit, stop: wrapUp, text: lastText}
+			}
+			reminded = true
+			l.messages = append(l.messages, llm.Message{Role: llm.RoleUser, Text: finalReminder(l.final)})
 		}
 	}
 }
@@ -515,27 +586,26 @@ func (r *run) callTool(l *loop, call llm.ToolCall) (reply llm.Message, done *res
 		return r.readResult(l, call)
 	}
 	reply = llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	if r.toolsLeft(l) <= 0 {
+		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
+		return reply, nil, nil
+	}
 	tool, inRun := r.tools[call.Name]
 	if !inRun || !l.allows(call.Name) || call.Name == readResultToolName {
-		r.toolCalls++
+		r.countToolCall(l)
 		reply.Text, reply.IsError = fmt.Sprintf("没有名为 %s 的工具。只能使用本次提供的工具。", call.Name), true
 		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepDenied, Error: "本次运行没有这个工具", Result: reply.Text})
 	}
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
-		r.toolCalls++
+		r.countToolCall(l)
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象，没有执行。请按工具的参数说明重新调用。", call.Name), true
 		return reply, nil, r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
 	}
-	if r.toolCalls >= r.limits.MaxToolCalls {
-		reply.Text, reply.IsError = "已达到本次运行的工具调用次数上限，这个调用没有执行。", true
-		return reply, nil, nil
-	}
-
 	r.refs++
-	r.toolCalls++
+	r.countToolCall(l)
 	idx, err := r.begin(Step{Kind: StepTool, Name: call.Name, Arguments: args, ParentStepID: l.parent, Ref: fmt.Sprintf("E%d", r.refs)}, true)
 	if err != nil {
 		out := r.storeFailed(err)
@@ -689,9 +759,13 @@ func storableArgs(raw json.RawMessage) json.RawMessage {
 // callFinal handles a call of the final tool. final is set when the arguments passed Check.
 func (r *run) callFinal(l *loop, call llm.ToolCall) (llm.Message, json.RawMessage) {
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	if r.finalCalls >= r.limits.MaxFinalAttempts {
+		reply.Text, reply.IsError = "提交次数已用完，这次调用没有执行。", true
+		return reply, nil
+	}
+	r.finalCalls++
 	args, ok := objectArgs(call.Arguments)
 	if !ok {
-		r.toolCalls++
 		reply.Text, reply.IsError = fmt.Sprintf("调用 %s 的参数不是合法的 JSON 对象。请按参数说明重新提交。", call.Name), true
 		r.record(l, Step{Kind: StepTool, Name: call.Name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: "参数不是合法的 JSON 对象", Result: reply.Text})
@@ -723,8 +797,12 @@ func (r *run) check(f *FinalTool, args json.RawMessage) (err error) {
 // delegate hands a sub-task to a specialist and returns its conclusion to the coordinator.
 func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	reply := llm.Message{Role: llm.RoleTool, ToolCallID: call.ID}
+	if r.toolsLeft(l) <= 0 {
+		reply.Text, reply.IsError = "本次运行的工具调用次数已经用完，不能再委派。请基于已取得的信息作答。", true
+		return reply, nil
+	}
 	refuse := func(name, why, toModel string) (llm.Message, *outcome) {
-		r.toolCalls++
+		r.countToolCall(l)
 		reply.Text, reply.IsError = toModel, true
 		return reply, r.record(l, Step{Kind: StepDelegate, Name: name, Arguments: storableArgs(call.Arguments),
 			Status: StepError, Error: why, Result: reply.Text})
@@ -754,13 +832,11 @@ func (r *run) delegate(l *loop, call llm.ToolCall) (llm.Message, *outcome) {
 	if strings.TrimSpace(in.Task) == "" {
 		return refuse(sp.Name, "子任务为空", "子任务不能为空：请写明要查的对象、时间范围和要回答的问题。")
 	}
-	if r.toolCalls >= r.limits.MaxToolCalls {
-		return refuse(sp.Name, "工具调用次数已用完", "本次运行的工具调用次数已经用完，不能再委派。请基于已取得的信息作答。")
-	}
 	if r.turns >= r.limits.MaxSteps {
 		return refuse(sp.Name, "模型轮数已用完", "本次运行的模型轮数已经用完，不能再委派。请基于已取得的信息作答。")
 	}
 
+	r.countToolCall(l)
 	idx, err := r.begin(Step{Kind: StepDelegate, Name: sp.Name, Arguments: args}, true)
 	if err != nil {
 		out := r.storeFailed(err)
@@ -898,7 +974,11 @@ func (r *run) notice(l *loop, reason string) {
 		}
 		message = fmt.Sprintf("已达到模型轮数上限（%d 轮），已请模型基于已取得的信息作答。", maxTurns)
 	case StopMaxToolCalls:
-		message = fmt.Sprintf("已达到工具调用次数上限（%d 次），已请模型基于已取得的信息作答。", r.limits.MaxToolCalls)
+		limit := r.limits.MaxToolCalls
+		if l.parent != nil {
+			limit = r.limits.MaxSpecialistToolCalls
+		}
+		message = fmt.Sprintf("已达到工具调用次数上限（%d 次），已请模型基于已取得的信息作答。", limit)
 	case StopMaxDuration:
 		message = fmt.Sprintf("已达到总时长上限（%s），运行已停止，已取得的步骤保留。", humanDuration(r.limits.MaxDuration))
 	case StopMaxTokens:
@@ -907,8 +987,8 @@ func (r *run) notice(l *loop, reason string) {
 		message = "模型没有按要求提交结构化结论，只给出了文字回答。"
 	}
 	if l.parent != nil {
-		if reason == StopMaxDuration || reason == StopMaxToolCalls {
-			// These are limits of the whole run: one notice for the run, whoever hit them first.
+		if reason == StopMaxDuration {
+			// The deadline is shared: one notice for the run, whoever hit it first.
 			if r.notified["协调者/"+reason] {
 				return
 			}

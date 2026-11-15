@@ -382,22 +382,12 @@ func TestInvestigateThreeRoundsGroundedEvidence(t *testing.T) {
 			t.Errorf("finding for %s lacks %q: %s", e.Ref, want, e.Finding)
 		}
 	}
-	if len(rep.Actions) < 2 || len(rep.Gaps) != 0 {
+	// submit_report takes at most two actions: the read-only check comes first, then the approval.
+	if len(rep.Actions) != 2 || len(rep.Gaps) != 0 {
 		t.Fatalf("actions/gaps %+v %v", rep.Actions, rep.Gaps)
 	}
-	cited := false
-	for _, a := range rep.Actions {
-		cited = cited || strings.Contains(a.Title, "参考历史案例《订单库连接池打满复盘》")
-	}
-	if !cited {
-		t.Fatalf("no action points at the case: %+v", rep.Actions)
-	}
-	kinds := map[string]bool{}
-	for _, a := range rep.Actions {
-		kinds[a.Kind] = true
-	}
-	if !kinds["readonly"] || !kinds["approval"] || !kinds["ticket"] {
-		t.Fatalf("kinds %v", kinds)
+	if rep.Actions[0].Kind != "readonly" || rep.Actions[1].Kind != "approval" {
+		t.Fatalf("actions %+v", rep.Actions)
 	}
 
 	// A failed tool result is reported as a gap, never turned into evidence.
@@ -460,6 +450,153 @@ func TestScenarioModels(t *testing.T) {
 			}
 		}
 	})
+}
+
+// exchange sends one request, streaming or not, and returns the assistant message and its
+// finish_reason. Unlike ask, it keeps the arguments as sent, whole JSON or not.
+func exchange(t *testing.T, ts *httptest.Server, model string, tools []string, msgs []map[string]any, stream bool) (turnReply, string) {
+	t.Helper()
+	status, body := post(t, ts, map[string]any{"model": model, "stream": stream, "messages": msgs, "tools": toolDefs(tools...)})
+	if status != 200 {
+		t.Fatalf("status %d: %s", status, body)
+	}
+	type callPart struct {
+		Index    int    `json:"index"`
+		ID       string `json:"id"`
+		Function struct{ Name, Arguments string }
+	}
+	var r turnReply
+	if !stream {
+		var resp struct {
+			Choices []struct {
+				Message struct {
+					Content   *string    `json:"content"`
+					ToolCalls []callPart `json:"tool_calls"`
+				}
+				FinishReason string `json:"finish_reason"`
+			}
+		}
+		if err := json.Unmarshal(body, &resp); err != nil {
+			t.Fatal(err)
+		}
+		if m := resp.Choices[0].Message; m.Content != nil {
+			r.Text = *m.Content
+		}
+		for _, c := range resp.Choices[0].Message.ToolCalls {
+			r.Calls = append(r.Calls, fakeCall{c.ID, c.Function.Name, c.Function.Arguments})
+		}
+		return r, resp.Choices[0].FinishReason
+	}
+	var finish string
+	for _, line := range strings.Split(string(body), "\n") {
+		data, ok := strings.CutPrefix(line, "data: ")
+		if !ok || data == "[DONE]" {
+			continue
+		}
+		var ch struct {
+			Choices []struct {
+				Delta struct {
+					Content   string     `json:"content"`
+					ToolCalls []callPart `json:"tool_calls"`
+				}
+				FinishReason *string `json:"finish_reason"`
+			}
+		}
+		if err := json.Unmarshal([]byte(data), &ch); err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range ch.Choices {
+			r.Text += c.Delta.Content
+			for _, tc := range c.Delta.ToolCalls {
+				for len(r.Calls) <= tc.Index {
+					r.Calls = append(r.Calls, fakeCall{})
+				}
+				if tc.ID != "" {
+					r.Calls[tc.Index].ID, r.Calls[tc.Index].Name = tc.ID, tc.Function.Name
+				}
+				r.Calls[tc.Index].Args += tc.Function.Arguments
+			}
+			if c.FinishReason != nil {
+				finish = *c.FinishReason
+			}
+		}
+	}
+	return r, finish
+}
+
+// submissions plays the platform through an investigation until a report is accepted, answering
+// each submit_report with answer. It returns every submission with the finish_reason of its turn.
+func submissions(t *testing.T, ts *httptest.Server, model string, stream bool, answer func(args, finish string) (string, bool)) (subs []fakeCall, finishes []string) {
+	t.Helper()
+	msgs := []map[string]any{{"role": "user", "content": task}}
+	for range 12 {
+		r, finish := exchange(t, ts, model, investigateTools, msgs, stream)
+		if len(r.Calls) == 0 {
+			t.Fatalf("answered with text only: %q", r.Text)
+		}
+		var tcs []map[string]any
+		for _, c := range r.Calls {
+			tcs = append(tcs, map[string]any{"id": c.ID, "type": "function", "function": map[string]any{"name": c.Name, "arguments": c.Args}})
+		}
+		msgs = append(msgs, map[string]any{"role": "assistant", "content": r.Text, "tool_calls": tcs})
+		done := false
+		for _, c := range r.Calls {
+			out := okResults(c.Name, c.Args)
+			if c.Name == toolSubmit {
+				subs, finishes = append(subs, c), append(finishes, finish)
+				out, done = answer(c.Args, finish)
+			}
+			msgs = append(msgs, map[string]any{"role": "tool", "tool_call_id": c.ID, "content": out})
+		}
+		if done {
+			return subs, finishes
+		}
+	}
+	t.Fatal("no report was accepted")
+	return nil, nil
+}
+
+func TestRejectScenarioCorrectsItsReport(t *testing.T) {
+	_, ts := testServer(t)
+	subs, _ := submissions(t, ts, modelReject, false, func(args, _ string) (string, bool) {
+		var in map[string]any
+		_ = json.Unmarshal([]byte(args), &in)
+		if refutation, _ := in["refutation"].(string); len([]rune(refutation)) > 800 {
+			return "结论未通过校验：refutation 共 801 字，上限 800 字。请改正后重新调用 submit_report。", false
+		}
+		return "结论已提交。", true
+	})
+	if len(subs) != 2 {
+		t.Fatalf("%d submissions", len(subs))
+	}
+	var first, second map[string]any
+	if json.Unmarshal([]byte(subs[0].Args), &first) != nil || json.Unmarshal([]byte(subs[1].Args), &second) != nil {
+		t.Fatalf("arguments %q / %q", subs[0].Args, subs[1].Args)
+	}
+	if len([]rune(first["refutation"].(string))) != 801 || first["object"] != "order-api（及下游 mysql-orders）" {
+		t.Fatalf("first submission %v", first)
+	}
+	if _, ok := second["refutation"]; ok || second["object"] != "order-api" {
+		t.Fatalf("corrected submission %v", second)
+	}
+}
+
+func TestTruncateScenarioCutsItsFirstReport(t *testing.T) {
+	_, ts := testServer(t)
+	for _, stream := range []bool{false, true} {
+		subs, finishes := submissions(t, ts, modelTruncate, stream, func(_, finish string) (string, bool) {
+			if finish == "length" {
+				return "输出触到长度上限被截断，这一轮的工具调用都没有执行。请缩短后重发。", false
+			}
+			return "结论已提交。", true
+		})
+		if len(subs) != 2 || finishes[0] != "length" || finishes[1] != "tool_calls" {
+			t.Fatalf("stream %v: %d submissions, finish reasons %v", stream, len(subs), finishes)
+		}
+		if json.Valid([]byte(subs[0].Args)) || !json.Valid([]byte(subs[1].Args)) || !strings.HasPrefix(subs[1].Args, subs[0].Args) {
+			t.Fatalf("stream %v: arguments %q then %q", stream, subs[0].Args, subs[1].Args)
+		}
+	}
 }
 
 const testTicketTool = "mcp_tickets_create_ticket"
@@ -588,18 +725,10 @@ func TestInvestigateKeepsTelemetryRootCauseWhenKnowledgeDisagrees(t *testing.T) 
 		!strings.Contains(after.RootCause, "连接耗尽") || strings.Contains(after.RootCause, "payment-api") {
 		t.Fatalf("knowledge changed the root cause: before %+v, after %+v", before, after)
 	}
-	found := false
-	for _, e := range after.Evidence {
-		if e.Ref == "E5" {
-			found = true
-			for _, want := range []string{"知识库《支付故障复盘》› 处置步骤", "payment-api", "仅供参考", "未作为结论", "文档可能过时"} {
-				if !strings.Contains(e.Finding, want) {
-					t.Errorf("finding lacks %q: %s", want, e.Finding)
-				}
-			}
-		}
-	}
-	if !found || !strings.Contains(strings.Join(after.Gaps, "\n"), "知识库《支付故障复盘》的说法与本次证据不一致，以本次证据为准") {
+	// submit_report takes at most four pieces of evidence: the telemetry of E1-E4 fills them, and the
+	// document read as E5 is left out; the disagreement is still told as a gap.
+	if len(after.Evidence) != 4 || after.Evidence[3].Ref != "E4" ||
+		!strings.Contains(strings.Join(after.Gaps, "\n"), "知识库《支付故障复盘》的说法与本次证据不一致，以本次证据为准") {
 		t.Fatalf("knowledge evidence/gaps = %+v / %v", after.Evidence, after.Gaps)
 	}
 	// The extra read round must not consume either submission attempt.

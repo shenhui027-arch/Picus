@@ -15,34 +15,40 @@ import (
 func DefaultLimits(kind string) Limits {
 	if kind == KindWorkflow {
 		return Limits{
-			MaxSteps:        12,
-			MaxToolCalls:    16,
-			MaxDuration:     15 * time.Minute,
-			MaxResultBytes:  12 << 10,
-			ToolTimeout:     30 * time.Second,
-			ModelTimeout:    2 * time.Minute,
-			SpecialistSteps: 6,
+			MaxSteps:               12,
+			MaxToolCalls:           16,
+			MaxFinalAttempts:       3,
+			MaxSpecialistToolCalls: 6,
+			MaxDuration:            15 * time.Minute,
+			MaxResultBytes:         12 << 10,
+			ToolTimeout:            30 * time.Second,
+			ModelTimeout:           2 * time.Minute,
+			SpecialistSteps:        6,
 		}
 	}
 	if kind == KindInvestigation {
 		return Limits{
-			MaxSteps:        20,
-			MaxToolCalls:    24,
-			MaxDuration:     15 * time.Minute,
-			MaxResultBytes:  16 << 10,
-			ToolTimeout:     45 * time.Second,
-			ModelTimeout:    3 * time.Minute,
-			SpecialistSteps: 8,
+			MaxSteps:               20,
+			MaxToolCalls:           24,
+			MaxFinalAttempts:       3,
+			MaxSpecialistToolCalls: 6,
+			MaxDuration:            15 * time.Minute,
+			MaxResultBytes:         16 << 10,
+			ToolTimeout:            45 * time.Second,
+			ModelTimeout:           3 * time.Minute,
+			SpecialistSteps:        8,
 		}
 	}
 	return Limits{
-		MaxSteps:        16,
-		MaxToolCalls:    20,
-		MaxDuration:     5 * time.Minute,
-		MaxResultBytes:  12 << 10,
-		ToolTimeout:     30 * time.Second,
-		ModelTimeout:    2 * time.Minute,
-		SpecialistSteps: 6,
+		MaxSteps:               16,
+		MaxToolCalls:           20,
+		MaxFinalAttempts:       3,
+		MaxSpecialistToolCalls: 6,
+		MaxDuration:            5 * time.Minute,
+		MaxResultBytes:         12 << 10,
+		ToolTimeout:            30 * time.Second,
+		ModelTimeout:           2 * time.Minute,
+		SpecialistSteps:        6,
 	}
 }
 
@@ -62,13 +68,15 @@ func (l Limits) withDefaults(kind string) Limits {
 		return v
 	}
 	return Limits{
-		MaxSteps:        pickInt(l.MaxSteps, d.MaxSteps),
-		MaxToolCalls:    pickInt(l.MaxToolCalls, d.MaxToolCalls),
-		MaxDuration:     pickDur(l.MaxDuration, d.MaxDuration),
-		MaxResultBytes:  pickInt(l.MaxResultBytes, d.MaxResultBytes),
-		ToolTimeout:     pickDur(l.ToolTimeout, d.ToolTimeout),
-		ModelTimeout:    pickDur(l.ModelTimeout, d.ModelTimeout),
-		SpecialistSteps: pickInt(l.SpecialistSteps, d.SpecialistSteps),
+		MaxSteps:               pickInt(l.MaxSteps, d.MaxSteps),
+		MaxToolCalls:           pickInt(l.MaxToolCalls, d.MaxToolCalls),
+		MaxFinalAttempts:       pickInt(l.MaxFinalAttempts, d.MaxFinalAttempts),
+		MaxSpecialistToolCalls: pickInt(l.MaxSpecialistToolCalls, d.MaxSpecialistToolCalls),
+		MaxDuration:            pickDur(l.MaxDuration, d.MaxDuration),
+		MaxResultBytes:         pickInt(l.MaxResultBytes, d.MaxResultBytes),
+		ToolTimeout:            pickDur(l.ToolTimeout, d.ToolTimeout),
+		ModelTimeout:           pickDur(l.ModelTimeout, d.ModelTimeout),
+		SpecialistSteps:        pickInt(l.SpecialistSteps, d.SpecialistSteps),
 	}
 }
 

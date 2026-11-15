@@ -37,7 +37,7 @@ const promptDelegation = `委派：你可以用 delegate_task 把一个边界清
 - 问题跨越多个层面（例如服务报错，同时怀疑网络或数据库），或某个方面需要连续多次查询时，才委派。
 - 写子任务时交代清楚：要查的对象（服务、主机、设备、数据库）、时间范围（注明时区）、要回答的问题和已知线索。专家看不到你和用户的对话。
 - 专家的结论里带有它取得依据的引用号，汇总时直接沿用这些引用号。
-- 每次委派都消耗本次运行共享的工具调用次数和时间，宁少勿多。`
+- 每次委派占协调者一次普通工具调用；专家查询有独立次数上限，模型轮数和总时长仍共享，宁少勿多。`
 
 const promptFinal = `结束方式：查清楚之后，必须调用 %s 提交结论，而不是只用文字回答。结论里的依据只能引用真实的引用号；没能确认的部分如实写明。调用被退回时，按退回的原因改正后再次提交。`
 
@@ -49,7 +49,7 @@ func promptNow(now time.Time) string {
 	return "当前时间：" + now.Format("2006-01-02 15:04:05 -07:00") + "（" + now.Location().String() + "）。"
 }
 
-// wrapUpNote is added to the system prompt of the extra turn given after a limit is hit.
+// wrapUpNote is added to the system prompt of final-only turns after a limit is hit.
 func wrapUpNote(reason string, final *FinalTool) string {
 	what := "模型轮数"
 	if reason == StopMaxToolCalls {
@@ -57,17 +57,22 @@ func wrapUpNote(reason string, final *FinalTool) string {
 	}
 	note := "【已到上限】本次运行的" + what + "已经用完，不能再调用工具查询。请基于已经取得的信息作答：已经确认的结论（带引用号）、还没能确认的部分，以及用户可以怎样继续查。"
 	if final != nil {
-		note += "现在必须调用 " + final.Name + " 提交结论——这是唯一允许的工具调用，不要只用文字回答；未能确认的部分在结论里如实写明。"
+		note += "现在必须调用 " + final.Name + " 提交结论，这是唯一允许的工具调用。提交和被退回后的改正有单独次数，不占普通工具次数；正文语言遵守工具说明。依据不足以下根因时，用 conclusion = inconclusive 如实提交已经查到的内容和缺口，不要只用文字回答。"
 	}
 	return note
 }
 
-// budgetNote is added to the system prompt of the coordinator once three quarters of the tool calls
-// or of the model turns of the run are used: it says how much is used and asks to wrap up now.
-func budgetNote(usedCalls, maxCalls, usedTurns, maxTurns int, final *FinalTool) string {
-	note := fmt.Sprintf("【额度提醒】本次运行已用 %d / %d 次工具调用、%d / %d 轮。", usedCalls, maxCalls, usedTurns, maxTurns)
+// budgetNote is added to the system prompt of the coordinator for one turn per stage: at half of
+// its ordinary budget it is asked to start converging, near the end to conclude while there is
+// still room to correct a rejected report.
+func budgetNote(stage, usedCalls, maxCalls, usedTurns, maxTurns, finalLeft int, final *FinalTool) string {
+	if stage == budgetHalf {
+		return fmt.Sprintf("【额度提醒】普通工具已用 %d / %d 次、模型轮数已用 %d / %d 轮，已用一半，开始收拢：只查最能确认或推翻当前判断的关键证据，不再铺开新方向。",
+			usedCalls, maxCalls, usedTurns, maxTurns)
+	}
+	note := fmt.Sprintf("【额度提醒】普通工具还剩 %d 次，模型轮数还剩 %d 轮。", max(0, maxCalls-usedCalls), max(0, maxTurns-usedTurns))
 	if final != nil {
-		return note + "请现在就调用 " + final.Name + " 提交结论，没能确认的部分写进缺口。"
+		return note + fmt.Sprintf("现在应调用 %s，提交与改正有单独的 %d 次，不占普通工具次数。正文语言遵守工具说明；没能确认的部分写进缺口。", final.Name, finalLeft)
 	}
 	return note + "请现在收尾：证据已经足够就直接给出结论；只在确实还缺关键证据时再查一两次。"
 }

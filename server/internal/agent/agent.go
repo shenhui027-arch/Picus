@@ -70,14 +70,16 @@ func (e *UserError) Error() string { return e.Message }
 
 // Limits bound one run, sub-tasks included. A zero field takes the default.
 type Limits struct {
-	MaxSteps       int           // model turns of the whole run, those of the specialists included
-	MaxToolCalls   int           // tool calls, those of the specialists included
-	MaxDuration    time.Duration // wall-clock time of the whole run
-	MaxResultBytes int           // size of one tool result as given to the model
-	ToolTimeout    time.Duration // one tool call
-	ModelTimeout   time.Duration // one model turn
-	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. Its turns, tool
-	// calls and time also come out of the budget of the run.
+	MaxSteps               int           // model turns of the whole run, those of the specialists included
+	MaxToolCalls           int           // ordinary calls of the coordinator, delegation included
+	MaxFinalAttempts       int           // final tool calls, including rejected or malformed submissions
+	MaxSpecialistToolCalls int           // ordinary tool calls of each specialist
+	MaxDuration            time.Duration // wall-clock time of the whole run
+	MaxResultBytes         int           // size of one tool result as given to the model
+	ToolTimeout            time.Duration // one tool call
+	ModelTimeout           time.Duration // one model turn
+	// SpecialistSteps caps the model turns of one sub-task handed to a specialist. Its turns and
+	// time also come out of the budget of the run; tool calls have their own limit.
 	SpecialistSteps int
 }
 
@@ -152,7 +154,8 @@ const (
 	StopMaxSteps      = "max_steps"
 	StopMaxToolCalls  = "max_tool_calls"
 	StopMaxDuration   = "max_duration"
-	StopMaxTokens     = "max_tokens"      // the answer of the model was cut off
+	StopMaxTokens     = "max_tokens"      // the answer of the model was cut off, or its calls were cut off three turns in a row
+	StopFinalRejected = "final_rejected"  // the final tool exhausted its attempts without passing Check
 	StopModelError    = "model_error"     // the model call failed
 	StopNoFinalAnswer = "no_final_answer" // a FinalTool was required and the model never called it
 	StopInterrupted   = "interrupted"     // the server stopped while the run was going
@@ -168,7 +171,7 @@ type Result struct {
 	Error       string          // for people, when Status is failed
 	ErrorReason llm.Reason      // the code of Error, when the platform knows one
 	Steps       int             // model turns taken, those of the specialists included
-	ToolCalls   int             // tool calls, refused ones included
+	ToolCalls   int             // ordinary coordinator calls, refused ones and delegation included
 	Duration    time.Duration
 	Usage       llm.Usage
 	// ContextTokens is the input of the last model turn of the coordinator: the current size of the

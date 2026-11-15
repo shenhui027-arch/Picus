@@ -104,19 +104,23 @@ const (
 	conclusionRootCause    = "root_cause"
 	conclusionInconclusive = "inconclusive"
 
-	maxEvidence = 20
-	maxGaps     = 10
-	maxActions  = 8
-	maxRuledOut = 5
+	maxEvidence = 4
+	maxGaps     = 3
+	maxActions  = 2
+	maxRuledOut = 3
 
-	maxRootCause      = 300
-	maxObject         = 200
-	maxFinding        = 500
-	maxGap            = 300
-	maxTitle          = 200
-	maxCommand        = 1000
-	maxRefutation     = 500
-	maxRuledOutReason = 300
+	// At most 2482 characters across all field values, including IDs, times and enums.
+	maxRootCause      = 180
+	maxObject         = 80
+	maxCandidate      = 8
+	maxRef            = 8
+	maxWindow         = 35
+	maxFinding        = 120
+	maxGap            = 100
+	maxTitle          = 50
+	maxCommand        = 100
+	maxRefutation     = 800
+	maxRuledOutReason = 60
 )
 
 // submission is the arguments of submit_report.
@@ -140,47 +144,60 @@ type submission struct {
 const submitName = "submit_report"
 
 const submitDescription = `提交本次事件调查的结构化结论，调查到此结束。
-- conclusion：root_cause（证据足以支持一个根因）或 inconclusive（证据不足，没能确定根因）。
-- root_cause：一句话写明最可能的根因；conclusion 为 root_cause 时必填。
-- candidate：选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果；根因不在候选里、或没有候选时留空串。
-- refutation：为推翻排第一的候选查了什么、有没有推翻，最多 500 字；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
-- ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里最后一次成功的 get_rca_candidates 结果。
-- object：涉及的对象（服务、主机、设备、数据库等）。
-- window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
-- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
-- gaps：没查到、工具失败或没能确认的部分。
-- actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
+正文（root_cause、refutation、evidence 的 finding、gaps、actions 的 title）用 {{language}} 写；ruled_out 的 reason 也用该语言。字数上限按字符计，优先简短，依据只列最关键的几条。
+- conclusion：root_cause（证据足以支持一个根因，10 字符）或 inconclusive（证据不足，没能确定根因，12 字符）；依据不足时如实提交已有依据和缺口。
+- root_cause：最多 180 字，一句话写明最可能的根因；conclusion 为 root_cause 时必填。对象的补充说明也放在这里。
+- candidate：最多 8 字，只写选中的候选编号（如 C1），必须来自本次运行里最后一次成功的 get_rca_candidates 结果，且必须与 object 是同一个对象；根因不在候选里、或没有候选时留空串。
+- refutation：最多 800 字，为推翻排第一的候选查了什么、有没有推翻，只留查询和结论，不重复过程；本次运行最后一次成功的 get_rca_candidates 的 verdict 为 candidates 或 insufficient_baseline 时，conclusion 为 root_cause 就必须填写；基线历史不足时，必须写明本次其它工具结果里的独立证据。
+- ruled_out：最多 3 条，没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]；每条 candidate 最多 8 字，必须来自最后一次成功的 get_rca_candidates 结果，reason 最多 60 字。
+- object：最多 80 字，只写一个对象名，例如 order-api；补充说明写进 root_cause，不在 object 里罗列上下游或告警对象。
+- window_start / window_end：各最多 35 字，问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
+- evidence：最多 4 条，每条 ref 最多 8 字，必须是本次运行里一次成功工具调用的引用号（如 E2）；finding 最多 120 字，只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里。同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
+- gaps：最多 3 条，每条最多 100 字，写没查到、工具失败或没能确认的部分。
+- actions：最多 2 条，建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做，8 字符）、approval（会改动环境，需要审批，8 字符）或 ticket（变更类，走工单，6 字符）；title 必填，最多 50 字，command 可选，最多 100 字。`
 
 var submitSchema = json.RawMessage(`{
   "type": "object",
   "additionalProperties": false,
   "required": ["conclusion", "evidence", "gaps", "actions"],
   "properties": {
-    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"]},
-    "root_cause": {"type": "string"},
-    "candidate": {"type": "string", "description": "选中的候选编号，如 C1；根因不在候选里或没有候选时留空串"},
-    "refutation": {"type": "string", "maxLength": 500, "description": "为推翻排第一的候选查了什么、有没有推翻；基线历史不足时，写明本次其它工具结果里的独立证据"},
-    "ruled_out": {"type": "array", "maxItems": 5, "items": {
+    "conclusion": {"type": "string", "enum": ["root_cause", "inconclusive"], "description": "root_cause（10 字符）或 inconclusive（12 字符）；依据不足就用 inconclusive 如实提交已有依据和缺口"},
+    "root_cause": {"type": "string", "maxLength": 180, "description": "最多 180 字，用 {{language}} 写；一句话根因及对象补充说明，conclusion 为 root_cause 时必填"},
+    "candidate": {"type": "string", "maxLength": 8, "description": "最多 8 字，只写最后一次成功的 get_rca_candidates 中的候选编号，如 C1，必须与 object 是同一个对象；不在候选里时留空串"},
+    "refutation": {"type": "string", "maxLength": 800, "description": "最多 800 字，用 {{language}} 写；为推翻排第一的候选查了什么、有没有推翻，只留查询和结论；基线历史不足时写明本次其它工具的独立证据"},
+    "ruled_out": {"type": "array", "maxItems": 3, "description": "最多 3 条，每条候选编号最多 8 字，理由最多 60 字", "items": {
       "type": "object", "additionalProperties": false, "required": ["candidate", "reason"],
-      "properties": {"candidate": {"type": "string"}, "reason": {"type": "string", "maxLength": 300}}}},
-    "object": {"type": "string"},
-    "window_start": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
-    "window_end": {"type": "string", "description": "RFC3339，带时区；不确定就留空串"},
-    "evidence": {"type": "array", "maxItems": 20, "items": {
+      "properties": {"candidate": {"type": "string", "maxLength": 8, "description": "最多 8 字，最后一次成功的 get_rca_candidates 中未选的候选编号，如 C2"}, "reason": {"type": "string", "maxLength": 60, "description": "最多 60 字，用 {{language}} 写未选该候选的理由"}}}},
+    "object": {"type": "string", "maxLength": 80, "description": "最多 80 字，只写一个对象名，例如 order-api；candidate 必须指向同一个对象，补充说明写进 root_cause"},
+    "window_start": {"type": "string", "maxLength": 35, "description": "最多 35 字，RFC3339，带时区；不确定就留空串"},
+    "window_end": {"type": "string", "maxLength": 35, "description": "最多 35 字，RFC3339，带时区；不确定就留空串"},
+    "evidence": {"type": "array", "maxItems": 4, "description": "最多 4 条，每条 ref 最多 8 字，finding 最多 120 字，用 {{language}} 写；根因至少一条且不能只有知识库", "items": {
       "type": "object", "additionalProperties": false, "required": ["ref", "finding"],
-      "properties": {"ref": {"type": "string"}, "finding": {"type": "string"}}}},
-    "gaps": {"type": "array", "maxItems": 10, "items": {"type": "string"}},
-    "actions": {"type": "array", "maxItems": 8, "items": {
+      "properties": {"ref": {"type": "string", "maxLength": 8, "description": "最多 8 字，本次成功工具调用的引用号，如 E2"}, "finding": {"type": "string", "maxLength": 120, "description": "最多 120 字，用 {{language}} 写引用结果里的事实；提到的候选或日志模板编号须出现在该结果中"}}}},
+    "gaps": {"type": "array", "maxItems": 3, "description": "最多 3 条，用 {{language}} 写缺口，每条最多 100 字", "items": {"type": "string", "maxLength": 100, "description": "最多 100 字，用 {{language}} 写没查到或没能确认的部分"}},
+    "actions": {"type": "array", "maxItems": 2, "description": "最多 2 条建议，每条 title 最多 50 字，用 {{language}} 写，command 最多 100 字", "items": {
       "type": "object", "additionalProperties": false, "required": ["kind", "title"],
       "properties": {
-        "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"]},
-        "title": {"type": "string"},
-        "command": {"type": "string"}}}}
+        "kind": {"type": "string", "enum": ["readonly", "approval", "ticket"], "description": "readonly（只读，8 字符）、approval（需审批，8 字符）或 ticket（工单，6 字符）"},
+        "title": {"type": "string", "maxLength": 50, "description": "必填，最多 50 字，用 {{language}} 写建议操作"},
+        "command": {"type": "string", "maxLength": 100, "description": "可选，最多 100 字，只是建议命令，不代表执行过"}}}}
   }
 }`)
 
-func submitTool() *agent.FinalTool {
-	return &agent.FinalTool{Name: submitName, Description: submitDescription, Schema: submitSchema, Check: check}
+func submitTool(language string) *agent.FinalTool {
+	bodyLanguage := "简体中文"
+	switch language {
+	case "zh-TW":
+		bodyLanguage = "繁體中文"
+	case "en":
+		bodyLanguage = "English"
+	}
+	return &agent.FinalTool{
+		Name:        submitName,
+		Description: strings.ReplaceAll(submitDescription, "{{language}}", bodyLanguage),
+		Schema:      json.RawMessage(strings.ReplaceAll(string(submitSchema), "{{language}}", bodyLanguage)),
+		Check:       func(args json.RawMessage, steps []agent.Step) error { return check(language, args, steps) },
+	}
 }
 
 // citable maps the ref of every successful tool call of the run to its step.
@@ -241,7 +258,7 @@ func mentionedIDs(s string) []string {
 
 // check is the Check of submit_report. Every problem found is listed, so the model can fix them
 // in one go; nothing is cut short silently, because a shortened finding could change its meaning.
-func check(args json.RawMessage, steps []agent.Step) error {
+func check(language string, args json.RawMessage, steps []agent.Step) error {
 	var in submission
 	dec := json.NewDecoder(bytes.NewReader(args))
 	dec.DisallowUnknownFields()
@@ -254,9 +271,9 @@ func check(args json.RawMessage, steps []agent.Step) error {
 
 	var problems []string
 	bad := func(format string, a ...any) { problems = append(problems, fmt.Sprintf(format, a...)) }
-	tooLong := func(what, s string, limit int) {
-		if utf8.RuneCountInString(s) > limit {
-			bad("%s超过 %d 字，请精简", what, limit)
+	tooLong := func(what, s string, limit int, how string) {
+		if n := utf8.RuneCountInString(s); n > limit {
+			bad("%s 共 %d 字，上限 %d 字：%s", what, n, limit, how)
 		}
 	}
 
@@ -272,9 +289,12 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	default:
 		bad("conclusion 只能是 root_cause 或 inconclusive")
 	}
-	tooLong("root_cause ", in.RootCause, maxRootCause)
-	tooLong("object ", in.Object, maxObject)
-	tooLong("refutation ", in.Refutation, maxRefutation)
+	tooLong("root_cause", in.RootCause, maxRootCause, "请精简，只留根因及关键联系")
+	tooLong("object", in.Object, maxObject, "只写一个对象名，补充说明移到 root_cause")
+	tooLong("candidate", in.Candidate, maxCandidate, "只写候选编号，例如 C1")
+	tooLong("refutation", in.Refutation, maxRefutation, "删去重复的过程描述，只留查了什么、结论是什么")
+	tooLong("window_start", in.WindowStart, maxWindow, "使用简短的 RFC3339 时间，不确定就留空串")
+	tooLong("window_end", in.WindowEnd, maxWindow, "使用简短的 RFC3339 时间，不确定就留空串")
 
 	// Candidate IDs are numbered per result, so C1 of one call and C1 of a later call may be
 	// different objects. Only the last successful result counts, as on the report page.
@@ -309,7 +329,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	// A model that read C1 off an earlier call means that call's object; the ID alone cannot tell.
 	// Naming the object the last result gives that ID is what makes the choice unambiguous.
 	if object := objects[in.Candidate]; in.Candidate != "" && object != "" && !namesObject(in.Object, object) {
-		bad("candidate %s 在最后一次 get_rca_candidates 结果里是 %s，与 object %q 不一致；请按最后一次结果选编号，或把 object 写成所选候选的对象", in.Candidate, object, in.Object)
+		bad("candidate %s 的对象是 %s，而 object 写成了 %q：object 只写 %s；若要选其它对象，请按最后一次 get_rca_candidates 结果改 candidate", in.Candidate, object, in.Object, object)
 	}
 	if in.Conclusion == conclusionRootCause && strings.TrimSpace(in.Refutation) == "" {
 		switch verdict {
@@ -321,13 +341,14 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		}
 	}
 	if len(in.RuledOut) > maxRuledOut {
-		bad("ruled_out 最多 %d 条", maxRuledOut)
+		bad("ruled_out 最多 %d 条，当前 %d 条：只留最需要排除的候选", maxRuledOut, len(in.RuledOut))
 	}
 	for i, r := range in.RuledOut {
 		if !slices.Contains(candidates, r.Candidate) {
 			bad("第 %d 条 ruled_out 的 candidate %q 不是本次运行里最后一次成功的 get_rca_candidates 返回的候选编号，可用的编号：%s", i+1, r.Candidate, available)
 		}
-		tooLong(fmt.Sprintf("第 %d 条 ruled_out 的 reason ", i+1), r.Reason, maxRuledOutReason)
+		tooLong(fmt.Sprintf("ruled_out[%d].candidate", i+1), r.Candidate, maxCandidate, "只写候选编号，例如 C2")
+		tooLong(fmt.Sprintf("ruled_out[%d].reason", i+1), r.Reason, maxRuledOutReason, "只留排除该候选的关键理由")
 	}
 
 	start, okStart := parseWindow(in.WindowStart)
@@ -343,7 +364,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 
 	if len(in.Evidence) > maxEvidence {
-		bad("依据最多 %d 条", maxEvidence)
+		bad("依据最多 %d 条，当前 evidence 有 %d 条：合并重复事实，只留关键依据", maxEvidence, len(in.Evidence))
 	}
 	byRef, refs := citable(steps)
 	var unknown []string
@@ -353,7 +374,8 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		if strings.TrimSpace(e.Finding) == "" {
 			bad("第 %d 条依据的 finding 为空", i+1)
 		}
-		tooLong(fmt.Sprintf("第 %d 条依据的 finding ", i+1), e.Finding, maxFinding)
+		tooLong(fmt.Sprintf("evidence[%d].ref", i+1), e.Ref, maxRef, "只写引用号，例如 E2")
+		tooLong(fmt.Sprintf("evidence[%d].finding", i+1), e.Finding, maxFinding, "请精简，只留这次调用里的关键事实")
 		if step, ok := byRef[e.Ref]; !ok {
 			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
 			onlyKnowledge = false
@@ -388,14 +410,14 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 
 	if len(in.Gaps) > maxGaps {
-		bad("gaps 最多 %d 条", maxGaps)
+		bad("gaps 最多 %d 条，当前 %d 条：合并同类缺口，只留关键缺口", maxGaps, len(in.Gaps))
 	}
 	for i, g := range in.Gaps {
-		tooLong(fmt.Sprintf("第 %d 条 gap ", i+1), g, maxGap)
+		tooLong(fmt.Sprintf("gaps[%d]", i+1), g, maxGap, "只留缺什么、怎样补查，不重复调查过程")
 	}
 
 	if len(in.Actions) > maxActions {
-		bad("建议操作最多 %d 条", maxActions)
+		bad("建议操作最多 %d 条，当前 actions 有 %d 条：只留最优先的后续操作", maxActions, len(in.Actions))
 	}
 	for i, a := range in.Actions {
 		if a.Kind != "readonly" && a.Kind != "approval" && a.Kind != "ticket" {
@@ -404,8 +426,41 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		if strings.TrimSpace(a.Title) == "" {
 			bad("第 %d 条建议操作的 title 为空", i+1)
 		}
-		tooLong(fmt.Sprintf("第 %d 条建议操作的 title ", i+1), a.Title, maxTitle)
-		tooLong(fmt.Sprintf("第 %d 条建议操作的 command ", i+1), a.Command, maxCommand)
+		tooLong(fmt.Sprintf("actions[%d].title", i+1), a.Title, maxTitle, "只写操作及对象，删去背景说明")
+		tooLong(fmt.Sprintf("actions[%d].command", i+1), a.Command, maxCommand, "只留简短命令，复杂操作改在 title 中概述并留空 command")
+	}
+	if language == "en" {
+		total, han := 0, 0
+		var chinese []string
+		body := func(field, text string) {
+			n, h := 0, 0
+			for _, c := range text {
+				if !unicode.IsSpace(c) {
+					n++
+					if unicode.Is(unicode.Han, c) {
+						h++
+					}
+				}
+			}
+			total, han = total+n, han+h
+			if h*2 > n {
+				chinese = append(chinese, field)
+			}
+		}
+		body("root_cause", in.RootCause)
+		body("refutation", in.Refutation)
+		for i, e := range in.Evidence {
+			body(fmt.Sprintf("evidence[%d].finding", i+1), e.Finding)
+		}
+		for i, g := range in.Gaps {
+			body(fmt.Sprintf("gaps[%d]", i+1), g)
+		}
+		for i, a := range in.Actions {
+			body(fmt.Sprintf("actions[%d].title", i+1), a.Title)
+		}
+		if han*2 > total {
+			bad("正文要用英文写，当前主要是中文：请用英文重写 %s", strings.Join(chinese, "、"))
+		}
 	}
 
 	if len(problems) > 0 {
@@ -418,6 +473,13 @@ func check(args json.RawMessage, steps []agent.Step) error {
 // one of the parts it lists ("order-api → mysql-orders"), compared exactly and without regard to
 // case. A prefix is not a name: prod-node-1 does not name prod-node-17.
 func namesObject(object, name string) bool {
+	object = strings.TrimSpace(object)
+	for _, parens := range [][2]string{{"（", "）"}, {"(", ")"}} {
+		if before, _, ok := strings.Cut(object, parens[0]); ok && strings.HasSuffix(object, parens[1]) {
+			object = strings.TrimSpace(before)
+			break
+		}
+	}
 	// An edge may be written with or without spaces, and with -> for the arrow.
 	normalize := func(s string) string {
 		return strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(s, "->", "→")), ""))
@@ -493,7 +555,20 @@ func settle(res agent.Result, steps []agent.Step) (out outcome) {
 		agent.StopMaxSteps:      "达到模型轮数上限，模型没有提交结论",
 		agent.StopMaxToolCalls:  "达到工具调用次数上限，模型没有提交结论",
 		agent.StopMaxDuration:   "达到调查的总时长上限，模型没有提交结论",
-		agent.StopMaxTokens:     "模型的回答被截断，没有提交结论",
+		agent.StopMaxTokens:     "模型的输出触到长度上限被截断，没能提交完整报告",
+	}
+	if res.StopReason == agent.StopFinalRejected {
+		last := "没有记录校验信息"
+		for i := len(steps) - 1; i >= 0; i-- {
+			if s := steps[i]; s.Kind == agent.StepTool && s.Name == submitName && s.Status == agent.StepError && s.Error != "" {
+				last = s.Error
+				break
+			}
+		}
+		if utf8.RuneCountInString(last) > 200 {
+			last = string([]rune(last)[:200])
+		}
+		reasons[agent.StopFinalRejected] = "报告多次未通过校验，最后一次的原因是：" + last
 	}
 	reason, ok := reasons[res.StopReason]
 	if !ok {

@@ -425,14 +425,14 @@ func TestDegradedRunsShowNoRootCause(t *testing.T) {
 			},
 		},
 		{
-			name: "cites a wrong ref until the limit",
+			// Submissions have their own allowance of three, past the turn limit too.
+			name: "cites a wrong ref until the submissions run out",
 			steps: []llmtest.Step{call("query_promql", nil), submit(conclusionRootCause, "内存耗尽", "E9"),
-				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9"),
-				submit(conclusionRootCause, "内存耗尽", "E9")}, // the wrap-up gets a second turn
+				submit(conclusionRootCause, "内存耗尽", "E9"), submit(conclusionRootCause, "内存耗尽", "E9")},
 			maxSteps: 3,
 			status:   StatusInconclusive,
 			evidence: []string{"E1"},
-			reason:   "轮数上限",
+			reason:   "报告多次未通过校验，最后一次的原因是：依据引用的 \"E9\"",
 		},
 		{
 			name:     "submits a root cause before any successful call",
@@ -929,7 +929,13 @@ func TestUnreadableEvidenceGivesNoRootCause(t *testing.T) {
 // A report is written in the language of the person who asked for it; an automatic one, or a request
 // that names none, in the deployment's language.
 func TestReportLanguage(t *testing.T) {
-	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""), submit(conclusionInconclusive, ""))
+	// The body of an English report has to be in English, or it is sent back.
+	english := call(submitName, map[string]any{
+		"conclusion": conclusionInconclusive, "root_cause": "", "object": "api",
+		"evidence": []map[string]string{}, "gaps": []string{"No metrics for api in the window"},
+		"actions": []map[string]string{{"kind": "readonly", "title": "Check the memory curve of api"}},
+	})
+	model := llmtest.NewScripted(submit(conclusionInconclusive, ""), english, submit(conclusionInconclusive, ""))
 	setup(t, model)
 	defer testModule.SetLanguage(agent.DefaultLanguage)
 	testModule.SetLanguage("zh-TW")

@@ -84,7 +84,7 @@ func TestCheck(t *testing.T) {
 		{"root cause too long", args(map[string]any{"root_cause": strings.Repeat("长", maxRootCause+1)}), runSteps, "请精简"},
 	}
 	for _, c := range cases {
-		err := check(c.args, c.steps)
+		err := check(agent.DefaultLanguage, c.args, c.steps)
 		switch {
 		case c.want == "" && err != nil:
 			t.Errorf("%s: unexpected %v", c.name, err)
@@ -128,9 +128,9 @@ func TestCheckCandidates(t *testing.T) {
 		{"only an earlier result had it", map[string]any{"candidate": "C4", "refutation": "查过"}, "最后一次成功的 get_rca_candidates", nil},
 		{"ruled out an unknown one", map[string]any{"candidate": "C1", "refutation": "查过", "ruled_out": []map[string]string{{"candidate": "C7", "reason": "x"}}}, "ruled_out", nil},
 		{"no refutation", map[string]any{"candidate": "C1"}, "refutation 不能为空", nil},
-		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "与 object", nil},
+		{"C1 read off the earlier call", map[string]any{"candidate": "C1", "object": "db-a", "refutation": "查过"}, "而 object 写成了", nil},
 		{"the earlier C1's object under its last ID", map[string]any{"candidate": "C2", "object": "db-a", "refutation": "查过"}, "", nil},
-		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "与 object", nil},
+		{"a longer name sharing its prefix", map[string]any{"candidate": "C2", "object": "db-a2", "refutation": "查过"}, "而 object 写成了", nil},
 		{"one of the objects a path names", map[string]any{"candidate": "C2", "object": "api → db-a", "refutation": "查过"}, "", nil},
 		{"an edge written with spaces and ->", map[string]any{"candidate": "C3", "object": "web-gateway -> member-svc", "refutation": "查过"}, "", nil},
 		{"short baseline, root cause without refutation", map[string]any{}, "基线历史不足", short},
@@ -142,9 +142,76 @@ func TestCheckCandidates(t *testing.T) {
 		if c.steps == nil {
 			c.steps = steps
 		}
-		err := check(args(c.over), c.steps)
+		err := check(agent.DefaultLanguage, args(c.over), c.steps)
 		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+}
+
+// A field over its limit is sent back with its name, its length and the limit, so the model knows
+// what to shorten and by how much.
+func TestCheckNamesTheFieldOverItsLimit(t *testing.T) {
+	over := map[string]any{
+		"refutation": strings.Repeat("查", maxRefutation+1),
+		"evidence":   []map[string]string{{"ref": "E1", "finding": "CPU 98%"}, {"ref": "E2", "finding": strings.Repeat("长", maxFinding+5)}},
+		"gaps":       []string{strings.Repeat("缺", maxGap+2)},
+	}
+	err := check(agent.DefaultLanguage, args(over), runSteps)
+	if err == nil {
+		t.Fatal("accepted")
+	}
+	for _, want := range []string{
+		fmt.Sprintf("refutation 共 %d 字，上限 %d 字", maxRefutation+1, maxRefutation),
+		fmt.Sprintf("evidence[2].finding 共 %d 字，上限 %d 字", maxFinding+5, maxFinding),
+		fmt.Sprintf("gaps[1] 共 %d 字，上限 %d 字", maxGap+2, maxGap),
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("lacks %q: %v", want, err)
+		}
+	}
+}
+
+// A note in parentheses after the object is not part of its name: the object is compared without it.
+func TestCheckObjectWithANoteInParentheses(t *testing.T) {
+	steps := append(slices.Clone(runSteps), agent.Step{ID: 20, Kind: agent.StepTool, Name: "get_rca_candidates", Status: agent.StepOK, Ref: "E3",
+		Result: `[E3] 工具 get_rca_candidates 的结果：{"verdict":"candidates","candidates":[{"id":"C1","object":"order-api"},{"id":"C2","object":"mysql-orders"}]}`})
+	for _, c := range []struct {
+		object string
+		ok     bool
+	}{
+		{"order-api（及下游 mysql-orders）", true},
+		{"order-api (and mysql-orders downstream)", true},
+		{"mysql-orders（上游 order-api）", false},
+	} {
+		err := check(agent.DefaultLanguage, args(map[string]any{"candidate": "C1", "object": c.object, "refutation": "查过调用链，没有推翻"}), steps)
+		if (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.object, err)
+		}
+	}
+}
+
+// An English report has to be written in English; a mostly Chinese body is sent back. Other
+// languages are not checked.
+func TestCheckBodyLanguage(t *testing.T) {
+	chinese := args(map[string]any{
+		"root_cause": "api 内存耗尽，进程被系统杀掉",
+		"evidence":   []map[string]string{{"ref": "E1", "finding": "内存使用率持续升高"}, {"ref": "E1", "finding": "持续十分钟没有回落"}},
+	})
+	english := args(map[string]any{
+		"root_cause": "api ran out of memory (OOMKilled)",
+		"evidence":   []map[string]string{{"ref": "E1", "finding": "CPU at 98%"}, {"ref": "E1", "finding": "for 10 minutes"}},
+		"actions":    []map[string]string{{"kind": "approval", "title": "Restart api", "command": "kubectl rollout restart"}},
+	})
+	if err := check("en", chinese, runSteps); err == nil || !strings.Contains(err.Error(), "正文要用英文写") || !strings.Contains(err.Error(), "root_cause") {
+		t.Fatalf("Chinese body in an English report: %v", err)
+	}
+	if err := check("en", english, runSteps); err != nil {
+		t.Fatalf("English body: %v", err)
+	}
+	for _, body := range []json.RawMessage{chinese, english} {
+		if err := check("zh-TW", body, runSteps); err != nil {
+			t.Fatalf("zh-TW is not checked: %v", err)
 		}
 	}
 }
@@ -158,7 +225,7 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 	want := "根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive"
 	for _, ref := range []string{"E1", "E3"} {
 		raw := args(map[string]any{"evidence": evidence(1, ref, "文档中的步骤，仅供参考")})
-		if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), want) {
+		if err := check(agent.DefaultLanguage, raw, steps); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("knowledge ref %s: %v", ref, err)
 		}
 	}
@@ -166,10 +233,10 @@ func TestCheckRootCauseNeedsEvidenceBeyondKnowledge(t *testing.T) {
 		{"ref": "E1", "finding": "文档中的步骤，仅供参考"},
 		{"ref": "E2", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(raw, steps); err != nil {
+	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
 		t.Fatalf("telemetry and knowledge: %v", err)
 	}
-	if err := check(args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
+	if err := check(agent.DefaultLanguage, args(map[string]any{"conclusion": "inconclusive", "evidence": evidence(1, "E1", "文档中的步骤，仅供参考")}), steps); err != nil {
 		t.Fatalf("inconclusive: %v", err)
 	}
 }
@@ -183,7 +250,7 @@ func TestSubmittedKnowledgeEvidenceCarriesItsSource(t *testing.T) {
 		{"ref": "E3", "finding": "《连接池排查》的排查步骤建议核对指标，仅供参考"},
 		{"ref": "E1", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(raw, steps); err != nil {
+	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
 		t.Fatal(err)
 	}
 	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
@@ -204,14 +271,14 @@ func TestPagedKnowledgeEvidenceUsesItsOrigin(t *testing.T) {
 		agent.Step{ID: 16, Kind: agent.StepTool, Name: "read_result", Status: agent.StepOK, Ref: "E5", Arguments: json.RawMessage(`{"ref":"E4"}`), Result: "下一页"},
 	)
 	raw := args(map[string]any{"evidence": evidence(1, "E5", "文档的建议，仅供参考")})
-	if err := check(raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
+	if err := check(agent.DefaultLanguage, raw, steps); err == nil || !strings.Contains(err.Error(), "根因的依据不能只有知识库内容") {
 		t.Fatalf("knowledge page: %v", err)
 	}
 	raw = args(map[string]any{"evidence": []map[string]string{
 		{"ref": "E5", "finding": "文档的建议，仅供参考"},
 		{"ref": "E1", "finding": "本次 CPU 98%"},
 	}})
-	if err := check(raw, steps); err != nil {
+	if err := check(agent.DefaultLanguage, raw, steps); err != nil {
 		t.Fatal(err)
 	}
 	out := settle(agent.Result{Status: agent.StatusCompleted, Final: raw}, steps)
@@ -240,11 +307,11 @@ func TestInsufficientBaselineNeedsCitedIndependentEvidence(t *testing.T) {
 	}
 	over := map[string]any{"refutation": "已查候选，但不足以独立确认", "evidence": evidence(1, "E1", "候选线索")}
 	want := "基线历史不足时，根因必须有候选结果之外的依据"
-	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+	if err := check(agent.DefaultLanguage, args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("candidates alone: %v", err)
 	}
 	over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选续页"}, {"ref": "E3", "finding": "文档建议，仅供参考"}}
-	if err := check(args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
+	if err := check(agent.DefaultLanguage, args(over), steps); err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("candidates page and knowledge: %v", err)
 	}
 	steps = append(steps,
@@ -253,7 +320,7 @@ func TestInsufficientBaselineNeedsCitedIndependentEvidence(t *testing.T) {
 	)
 	for _, ref := range []string{"E4", "E5"} {
 		over["evidence"] = []map[string]string{{"ref": "E2", "finding": "候选线索"}, {"ref": ref, "finding": "本次日志确认 OOMKilled"}}
-		if err := check(args(over), steps); err != nil {
+		if err := check(agent.DefaultLanguage, args(over), steps); err != nil {
 			t.Fatalf("with logs %s: %v", ref, err)
 		}
 	}

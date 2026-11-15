@@ -321,11 +321,63 @@ func decideInvestigate(t *turn) reply {
 	if t.req.Model == modelNoReport {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
+	if t.req.Model == modelReject || t.req.Model == modelTruncate {
+		report := recoveryReport(t, svc)
+		retried := false
+		for _, r := range t.results {
+			if r.Name != toolSubmit {
+				continue
+			}
+			if t.req.Model == modelReject && strings.Contains(r.Content, "未通过校验") ||
+				t.req.Model == modelTruncate && strings.Contains(r.Content, "被截断") {
+				retried = true
+			}
+		}
+		if !retried && t.req.Model == modelReject {
+			report["refutation"] = strings.Repeat("查", 801)
+			report["object"] = "order-api（及下游 mysql-orders）"
+		}
+		return reply{Calls: []call{{toolSubmit, report}}, Truncated: !retried && t.req.Model == modelTruncate}
+	}
 	// The platform answers a rejected report with another tool message, so allow one report retry.
 	if t.rounds >= t.planLen+2 {
 		return reply{Text: "报告仍未通过校验，我不再重试。"}
 	}
 	return reply{Calls: []call{{toolSubmit, buildReport(t, svc)}}}
+}
+
+// recoveryReport is deliberately short: these scenarios exercise submission recovery, not RCA.
+func recoveryReport(t *turn, svc string) map[string]any {
+	fact := "已取得这次查询的结果，仍需核对根因。"
+	gap := "仍缺少确认根因所需的独立依据。"
+	title := "补查缺失数据并人工确认根因"
+	for _, tool := range t.req.Tools {
+		if tool.Function.Name != toolSubmit {
+			continue
+		}
+		switch {
+		case strings.Contains(tool.Function.Description, "English"):
+			fact = "This query returned data; the root cause still needs confirmation."
+			gap = "Independent evidence is still needed to confirm the root cause."
+			title = "Collect missing data and review the cause"
+		case strings.Contains(tool.Function.Description, "繁體中文"):
+			fact = "已取得這次查詢的結果，仍需核對根因。"
+			gap = "仍缺少確認根因所需的獨立依據。"
+			title = "補查缺失資料並人工確認根因"
+		}
+	}
+	evidence := []map[string]any{}
+	for _, r := range t.results {
+		if r.ok() && r.Name != toolSubmit {
+			evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": fact})
+			break
+		}
+	}
+	return map[string]any{
+		"conclusion": "inconclusive", "object": svc,
+		"evidence": evidence, "gaps": []string{gap},
+		"actions": []map[string]any{{"kind": "readonly", "title": title}},
+	}
 }
 
 func buildReport(t *turn, svc string) map[string]any {
@@ -350,7 +402,9 @@ func buildReport(t *turn, svc string) map[string]any {
 			gaps = append(gaps, fmt.Sprintf("%s 没有取到：%s", r.Name, truncate(squeeze(r.Content), 200)))
 			continue
 		}
-		evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": finding(r, svc)})
+		if len(evidence) < 4 {
+			evidence = append(evidence, map[string]any{"ref": r.Ref, "finding": truncate(finding(r, svc), 119)})
+		}
 		if v, ok := parseJSON(r.Content); ok {
 			s, e := window(v)
 			if winStart == "" {
@@ -393,7 +447,7 @@ func buildReport(t *turn, svc string) map[string]any {
 		gaps = append(gaps, "基线历史不足，系统给出的只是线索，分不清是这次新出现的还是平时就有，不能据此认定根因。")
 	case hasBrief && brief.Verdict == "candidates" && len(brief.Candidates) > 0:
 		conclusion = "root_cause"
-		root = truncate(brief.Candidates[0].cause(), 299)
+		root = brief.Candidates[0].cause()
 		object = brief.Candidates[0].Object
 	case len(evidence) == 0:
 		gaps = append(gaps, "没有任何一次工具调用成功，无法给出依据。")
@@ -450,27 +504,39 @@ func buildReport(t *turn, svc string) map[string]any {
 	if len(cases) > 0 {
 		actions = append(actions, map[string]any{"kind": "readonly", "title": "参考历史案例《" + cases[0].Title + "》的处置"})
 	}
+	for _, action := range actions {
+		action["title"] = truncate(action["title"].(string), 49)
+		if command, _ := action["command"].(string); len([]rune(command)) > 100 {
+			delete(action, "command")
+		}
+	}
 	report := map[string]any{
-		"conclusion": conclusion, "root_cause": root, "object": object,
+		"conclusion": conclusion, "root_cause": truncate(root, 179), "object": object,
 		"window_start": winStart, "window_end": winEnd,
-		"evidence": evidence, "gaps": gaps, "actions": actions,
+		"evidence": evidence, "gaps": gaps, "actions": actions[:min(2, len(actions))],
 	}
 	if hasBrief {
 		report["gaps"] = append(gaps, brief.BlindSpots[:min(3, len(brief.BlindSpots))]...)
 		if brief.Verdict == "candidates" && len(brief.Candidates) > 0 {
 			report["candidate"] = brief.Candidates[0].ID
-			report["refutation"] = refutation(t.results[t.prefetched:])
+			report["refutation"] = truncate(refutation(t.results[t.prefetched:]), 799)
 			ruledOut := []map[string]any{}
-			for _, candidate := range brief.Candidates[1:min(6, len(brief.Candidates))] {
+			for _, candidate := range brief.Candidates[1:min(4, len(brief.Candidates))] {
 				reason := "名次靠后，证据弱于所选候选"
 				if len(candidate.Against) > 0 {
-					reason = truncate(candidate.Against[0], 299)
+					reason = truncate(candidate.Against[0], 59)
 				}
 				ruledOut = append(ruledOut, map[string]any{"candidate": candidate.ID, "reason": reason})
 			}
 			report["ruled_out"] = ruledOut
 		}
 	}
+	gaps = report["gaps"].([]string)
+	gaps = gaps[:min(3, len(gaps))]
+	for i, gap := range gaps {
+		gaps[i] = truncate(gap, 99)
+	}
+	report["gaps"] = gaps
 	return report
 }
 
