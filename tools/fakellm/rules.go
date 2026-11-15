@@ -24,6 +24,7 @@ const (
 	toolIncidents        = "query_incidents"
 	toolDevices          = "query_devices"
 	toolKnowledge        = "search_knowledge"
+	toolReadKnowledge    = "read_knowledge"
 	toolTopology         = "get_topology"
 	toolDelegate         = "delegate_task"
 	toolSubmit           = "submit_report"
@@ -284,8 +285,30 @@ func decideInvestigate(t *turn) reply {
 			plan = append(plan, round{"再核对证据中第一个模板的日志原文。", []call{logSamplesCall(templateID)}})
 		}
 	}
-	// Last: whether the knowledge base holds a case like this one.
+	// Read a section only after the search has returned a document reference.
 	plan = append(plan, round{"再看知识库里有没有同类案例。", []call{{toolKnowledge, map[string]any{"query": svc, "type": "case", "limit": 3}}}})
+	var readRef string
+	for _, r := range t.results {
+		if r.Name != toolKnowledge || !r.ok() {
+			continue
+		}
+		hits, _ := knowledgeHits(r.Content)
+		for _, hit := range hits {
+			if _, repo := hit["repo"]; repo {
+				continue
+			}
+			if ref, _ := hit["ref"].(string); ref != "" {
+				readRef = ref
+				break
+			}
+		}
+		if readRef != "" {
+			break
+		}
+	}
+	if readRef != "" {
+		plan = append(plan, round{"读一下最相关的那篇。", []call{{toolReadKnowledge, map[string]any{"ref": readRef}}}})
+	}
 	if t.req.Model == modelNoReport && t.anyTool && t.rounds == 0 {
 		return reply{Text: "数据已经查看过了，但我没有形成可以提交的结论，只能在这里口头说明：需要人工继续排查。"}
 	}
@@ -382,6 +405,27 @@ func buildReport(t *turn, svc string) map[string]any {
 	default:
 		conclusion = "root_cause"
 		root = "日志中出现最多的报错：" + truncate(top, 120)
+	}
+
+	// Knowledge can add a gap, but never select or replace the telemetry's root cause.
+	if conclusion == "root_cause" && object != "" {
+		for _, r := range t.results {
+			if r.Name != toolReadKnowledge || !r.ok() {
+				continue
+			}
+			if v, ok := parseJSON(r.Content); ok {
+				doc, _ := v.(map[string]any)
+				content, _ := doc["content"].(string)
+				title, _ := doc["title"].(string)
+				mentioned := false
+				for _, name := range strings.Split(object, " → ") {
+					mentioned = mentioned || strings.Contains(content, name)
+				}
+				if !mentioned {
+					gaps = append(gaps, "知识库《"+title+"》的说法与本次证据不一致，以本次证据为准")
+				}
+			}
+		}
 	}
 
 	command := errorLogQuery(svc)
@@ -781,7 +825,7 @@ var toolLabels = map[string]string{
 	toolOverview: "服务概览", toolPromQL: "错误率指标", toolLogQL: "报错日志",
 	toolLogOverview: "日志概览", toolLogSamples: "日志原文",
 	toolRCACandidates: "根因候选", toolServiceAnomalies: "服务异常", toolTraceSummary: "调用链错误汇总",
-	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolTopology: "拓扑", toolKube: "Kubernetes",
+	toolIncidents: "事件", toolDevices: "设备", toolKnowledge: "知识库", toolReadKnowledge: "知识库原文", toolTopology: "拓扑", toolKube: "Kubernetes",
 	"query_traces": "调用链", "get_trace": "调用链详情",
 }
 
@@ -1080,6 +1124,25 @@ func finding(r result, svc string) string {
 	case toolTraceSummary:
 		if s := traceSummaryFinding(r.Content); s != "" {
 			return s
+		}
+		return fallback
+	case toolReadKnowledge:
+		if v, ok := parseJSON(r.Content); ok {
+			doc, _ := v.(map[string]any)
+			title, _ := doc["title"].(string)
+			heading, _ := doc["heading"].(string)
+			content, _ := doc["content"].(string)
+			text := "知识库《" + title + "》"
+			if heading != "" {
+				text += "› " + heading
+			}
+			text += "：" + truncate(squeeze(content), 80) + "（仅供参考，未作为结论）"
+			review, _ := doc["needs_review"].(bool)
+			age, _ := doc["age_days"].(float64)
+			if review || age > 180 {
+				text += "；文档可能过时"
+			}
+			return text
 		}
 		return fallback
 	case toolKnowledge:

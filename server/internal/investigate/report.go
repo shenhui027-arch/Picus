@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"picus/internal/agent"
+	"picus/internal/agenttools"
 )
 
 // Report statuses.
@@ -65,6 +66,14 @@ type Evidence struct {
 	StepID  int64  `json:"step_id"`
 	Tool    string `json:"tool"`
 	Finding string `json:"finding"`
+	// Source is where a piece of evidence read from the knowledge base came from; nil for every other.
+	Source *EvidenceSource `json:"source,omitempty"`
+}
+
+type EvidenceSource struct {
+	Title   string `json:"title"`
+	Heading string `json:"heading"`
+	Link    string `json:"link"`
 }
 
 // RuledOut records why a candidate was not selected.
@@ -127,7 +136,7 @@ const submitDescription = `提交本次事件调查的结构化结论，调查�
 - ruled_out：没选的候选为什么不是，格式为 [{"candidate":"C2","reason":"…"}]，最多 5 条，reason 最多 300 字；candidate 必须来自本次运行里最后一次成功的 get_rca_candidates 结果。
 - object：涉及的对象（服务、主机、设备、数据库等）。
 - window_start / window_end：问题的时间窗，RFC3339 格式并带时区，如 2026-11-13T10:05:00+08:00；不确定就留空串。
-- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。
+- evidence：依据，每条 ref 必须是本次运行里一次成功工具调用的引用号（如 E2），finding 只写那次调用里看到的事实，提到的候选编号和日志模板编号必须出现在那次调用的结果里；同一个引用号可以被多条依据引用。conclusion 为 root_cause 时至少一条。引用知识库内容时写明文档和节，并标明仅供参考；根因的依据不能只有知识库内容。
 - gaps：没查到、工具失败或没能确认的部分。
 - actions：建议的后续操作，只是建议，不代表已经执行。kind 取 readonly（只读查询，可以直接做）、approval（会改动环境，需要审批）或 ticket（变更类，走工单）；title 必填，command 可选。`
 
@@ -306,6 +315,7 @@ func check(args json.RawMessage, steps []agent.Step) error {
 	}
 	byRef, refs := citable(steps)
 	var unknown []string
+	onlyKnowledge := len(in.Evidence) > 0
 	for i, e := range in.Evidence {
 		if strings.TrimSpace(e.Finding) == "" {
 			bad("第 %d 条依据的 finding 为空", i+1)
@@ -313,7 +323,11 @@ func check(args json.RawMessage, steps []agent.Step) error {
 		tooLong(fmt.Sprintf("第 %d 条依据的 finding ", i+1), e.Finding, maxFinding)
 		if step, ok := byRef[e.Ref]; !ok {
 			unknown = append(unknown, fmt.Sprintf("%q", e.Ref))
+			onlyKnowledge = false
 		} else {
+			if step.Name != "search_knowledge" && step.Name != "read_knowledge" {
+				onlyKnowledge = false
+			}
 			ids := mentionedIDs(step.Result)
 			for _, id := range mentionedIDs(e.Finding) {
 				if !slices.Contains(ids, id) {
@@ -321,6 +335,9 @@ func check(args json.RawMessage, steps []agent.Step) error {
 				}
 			}
 		}
+	}
+	if in.Conclusion == conclusionRootCause && onlyKnowledge {
+		bad("根因的依据不能只有知识库内容：知识库只是参考，请至少引用一条本次的指标、日志、调用链等工具结果，或把 conclusion 设为 inconclusive")
 	}
 	if len(unknown) > 0 {
 		if len(refs) == 0 {
@@ -460,7 +477,13 @@ func submitted(res agent.Result, steps []agent.Step) outcome {
 	out.windowEnd, _ = parseWindow(in.WindowEnd)
 	for _, e := range in.Evidence {
 		step := byRef[e.Ref]
-		out.evidence = append(out.evidence, Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding})
+		item := Evidence{Ref: e.Ref, StepID: step.ID, Tool: step.Name, Finding: e.Finding}
+		if step.Name == "read_knowledge" {
+			if title, heading, link, ok := agenttools.KnowledgeSource(step.Result); ok {
+				item.Source = &EvidenceSource{Title: title, Heading: heading, Link: link}
+			}
+		}
+		out.evidence = append(out.evidence, item)
 	}
 	if res.Status == agent.StatusLimit {
 		out.gaps = append(out.gaps, gapAfterLimit)

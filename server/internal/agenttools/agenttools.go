@@ -55,6 +55,7 @@ func Builtin(api http.Handler, topology Topology, now func() time.Time) []agent.
 		t.queryDevices(),
 		t.queryIncidents(),
 		t.searchKnowledge(),
+		t.readKnowledge(),
 		t.findDefinition(),
 		t.findReferences(),
 		t.repoVersions(),
